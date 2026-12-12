@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 
 interface PillCommandMenuProps {
   buttonRef: React.RefObject<HTMLDivElement | null>;
+  align: "left" | "right" | "center";
   isRecording: boolean;
   agentAllowed: boolean;
   meetingAllowed: boolean;
@@ -22,6 +23,7 @@ interface PillCommandMenuProps {
  */
 export function PillCommandMenu({
   buttonRef,
+  align,
   isRecording,
   agentAllowed,
   meetingAllowed,
@@ -53,10 +55,15 @@ export function PillCommandMenu({
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, [buttonRef, onClose]);
 
+  // The pill docks against a physical window edge and the window clips anything past it (#2064),
+  // so the menu anchors on that same side, never on a logical start/end.
+  const alignClass =
+    align === "right" ? "right-0" : align === "left" ? "left-0" : "left-1/2 -translate-x-1/2";
+
   return (
     <div
       ref={menuRef}
-      className="absolute bottom-full end-0 mb-3 w-48 overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-lg backdrop-blur-sm"
+      className={`absolute bottom-full ${alignClass} mb-3 w-48 overflow-hidden rounded-lg border border-default bg-surface-primary text-primary shadow-lg backdrop-blur-sm`}
       onMouseEnter={() => {
         setWindowInteractivity(true);
       }}
@@ -67,7 +74,7 @@ export function PillCommandMenu({
       }}
     >
       <button
-        className="w-full px-3 py-2 text-start text-sm font-medium hover:bg-muted focus:bg-muted focus:outline-none"
+        className="w-full px-3 py-2 text-start text-sm font-medium hover:bg-surface-secondary focus:bg-surface-secondary focus:outline-none"
         onClick={onToggleListening}
       >
         {isRecording ? t("app.commandMenu.stopListening") : t("app.commandMenu.startListening")}
@@ -78,9 +85,9 @@ export function PillCommandMenu({
           panel). Stop or finish the recording first. */}
       {agentAllowed && !isRecording && (
         <>
-          <div className="h-px bg-border" />
+          <div className="h-px bg-border-default" />
           <button
-            className="w-full px-3 py-2 text-start text-sm hover:bg-muted focus:bg-muted focus:outline-none"
+            className="w-full px-3 py-2 text-start text-sm hover:bg-surface-secondary focus:bg-surface-secondary focus:outline-none"
             onClick={onAskAssistant}
           >
             {t("app.commandMenu.askAssistant")}
@@ -89,18 +96,18 @@ export function PillCommandMenu({
       )}
       {meetingAllowed && !isRecording && (
         <>
-          <div className="h-px bg-border" />
+          <div className="h-px bg-border-default" />
           <button
-            className="w-full px-3 py-2 text-start text-sm hover:bg-muted focus:bg-muted focus:outline-none"
+            className="w-full px-3 py-2 text-start text-sm hover:bg-surface-secondary focus:bg-surface-secondary focus:outline-none"
             onClick={onStartMeeting}
           >
             {t("app.commandMenu.startMeetingRecording")}
           </button>
         </>
       )}
-      <div className="h-px bg-border" />
+      <div className="h-px bg-border-default" />
       <button
-        className="w-full px-3 py-2 text-start text-sm hover:bg-muted focus:bg-muted focus:outline-none"
+        className="w-full px-3 py-2 text-start text-sm hover:bg-surface-secondary focus:bg-surface-secondary focus:outline-none"
         onClick={onHide}
       >
         {t("app.commandMenu.hideForNow")}

@@ -13,6 +13,23 @@ function getLoginItemArgs(platform) {
   return platform === "win32" ? [HIDDEN_LAUNCH_FLAG] : [];
 }
 
+// Electron 43's GetLoginItemSettingsHelper parses options.path (or process.execPath
+// when omitted) with CommandLine::FromString().GetProgram(), which splits an unquoted
+// path such as `C:\Program Files\OpenWhispr\OpenWhispr.exe` at the space (`C:\Program`)
+// and false-matches unrelated unquoted Program Files Run entries (#3763). Surrounding
+// quotes preserve the full path there and are stripped by FormatCommandLineString.
+function quoteWindowsExecPath(execPath) {
+  if (!execPath) return undefined;
+  return execPath.startsWith('"') && execPath.endsWith('"') ? execPath : `"${execPath}"`;
+}
+
+function getLoginItemOptions(platform, execPath) {
+  const args = getLoginItemArgs(platform);
+  if (platform !== "win32") return { args };
+  const quotedPath = quoteWindowsExecPath(execPath);
+  return quotedPath ? { path: quotedPath, args } : { args };
+}
+
 // For the platforms setLoginItemSettings covers: win32 and darwin.
 function resolveAutoStartState({ platform, loginItemSettings }) {
   if (platform === "win32") {
@@ -36,7 +53,44 @@ function resolveAutoStartState({ platform, loginItemSettings }) {
 // entry rather than adding a second one.
 function needsHiddenFlagMigration({ platform, loginItemSettings }) {
   if (platform !== "win32") return false;
-  return !!loginItemSettings.executableWillLaunchAtLogin && !loginItemSettings.openAtLogin;
+  if (!loginItemSettings.executableWillLaunchAtLogin || loginItemSettings.openAtLogin) {
+    return false;
+  }
+  // Machine-wide (HKLM) Run entries cannot be rewritten through HKCU; migrating
+  // when no user-scope entry is enabled would create a duplicate HKCU entry.
+  if (Array.isArray(loginItemSettings.launchItems)) {
+    return loginItemSettings.launchItems.some((item) => item?.scope === "user" && item.enabled);
+  }
+  return true;
+}
+
+function getUserLaunchItemNames(loginItemSettings) {
+  if (!Array.isArray(loginItemSettings?.launchItems)) return [];
+  return [
+    ...new Set(
+      loginItemSettings.launchItems
+        .filter((item) => item?.scope === "user" && item.name)
+        .map((item) => item.name)
+    ),
+  ];
+}
+
+// User-scope Run entries left under a legacy value name (anything other than the
+// AppUserModelId entry writeLoginItem(true) just wrote). Before migration,
+// openAtLogin was false, so any user entry that already carried --hidden could not
+// have been the canonical key; after migration, any user entry still lacking
+// --hidden was not the key writeLoginItem(true) updated.
+function getDuplicateMigratedLaunchItemNames({ beforeSettings, afterSettings }) {
+  if (!afterSettings?.openAtLogin) return [];
+  const hasHiddenFlag = (item) =>
+    Array.isArray(item?.args) && item.args.includes(HIDDEN_LAUNCH_FLAG);
+  const nonCanonicalFromBefore = (beforeSettings?.launchItems || [])
+    .filter((item) => item?.scope === "user" && item.name && hasHiddenFlag(item))
+    .map((item) => item.name);
+  const nonCanonicalFromAfter = (afterSettings?.launchItems || [])
+    .filter((item) => item?.scope === "user" && item.name && !hasHiddenFlag(item))
+    .map((item) => item.name);
+  return [...new Set([...nonCanonicalFromBefore, ...nonCanonicalFromAfter])];
 }
 
 // Whether the session started this process rather than the user.
@@ -47,41 +101,19 @@ function wasLaunchedHidden({ platform, argv, loginItemSettings }) {
 
 // A relaunch must not replay how this process was launched: --hidden would put the
 // restarted app in the tray, and startup would handle a cold-start deep link again
-// (a sign-in link would restore the session a reset just cleared). An AppImage and
-// the Windows portable build run from a directory that is gone once this process
-// exits (the FUSE mount; the stub's %TEMP% unpack dir), so app.relaunch() cannot
-// bring them back: getRelaunchWaiter() starts the on-disk file from outside instead.
-function getRelaunchOptions({ argv, protocol, appImagePath, portableExecutablePath }) {
+// (a sign-in link would restore the session a reset just cleared). An AppImage runs
+// from a FUSE mount that is gone once this process exits, so app.relaunch() cannot
+// bring it back: getRelaunchWaiter() starts the on-disk file from outside instead.
+function getRelaunchOptions({ argv, protocol, appImagePath }) {
   const args = argv
     .slice(1)
     .filter((arg) => arg !== HIDDEN_LAUNCH_FLAG && !arg.startsWith(`${protocol}://`));
-  const launcherPath = appImagePath || portableExecutablePath;
-  return launcherPath ? { launcherPath, args } : { args };
+  return appImagePath ? { launcherPath: appImagePath, args } : { args };
 }
 
-// The portable stub deletes its unpack dir only after the app exits, so on Windows the
-// waiter must outlive the stub (this process's parent), not just this process.
-function getRelaunchWaiter({
-  platform,
-  launcherPath,
-  args,
-  pid,
-  ppid,
-  systemRoot = "C:\\Windows",
-}) {
-  if (platform === "win32") {
-    const quote = (value) => `'${String(value).replace(/'/g, "''")}'`;
-    const argumentList = args.length ? ` -ArgumentList ${args.map(quote).join(",")}` : "";
-    return {
-      file: `${systemRoot}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`,
-      args: [
-        "-NoProfile",
-        "-NonInteractive",
-        "-Command",
-        `Wait-Process -Id ${ppid}; Start-Process -FilePath ${quote(launcherPath)}${argumentList}`,
-      ],
-    };
-  }
+// Polls until the pid exits (and the FUSE mount with it), then execs the AppImage
+// with the surviving args.
+function getRelaunchWaiter({ launcherPath, args, pid }) {
   return {
     file: "/bin/sh",
     args: [
@@ -97,8 +129,11 @@ function getRelaunchWaiter({
 module.exports = {
   HIDDEN_LAUNCH_FLAG,
   getLoginItemArgs,
+  getLoginItemOptions,
   resolveAutoStartState,
   needsHiddenFlagMigration,
+  getUserLaunchItemNames,
+  getDuplicateMigratedLaunchItemNames,
   wasLaunchedHidden,
   getRelaunchOptions,
   getRelaunchWaiter,

@@ -4,8 +4,12 @@ const debugLogger = require("./debugLogger");
 const GnomeShortcutManager = require("./gnomeShortcut");
 const HyprlandShortcutManager = require("./hyprlandShortcut");
 const KDEShortcutManager = require("./kdeShortcut");
+const CosmicShortcutManager = require("./cosmicShortcut");
+const LinuxDbusService = require("./linuxDbusService");
+const { getLinuxSessionInfo } = require("./linuxSession");
 const { i18nMain } = require("./i18nMain");
 const { parseHotkeyList } = require("./hotkeyList");
+const { createHotkeyRepeatGate } = require("./hotkeyRepeatGate");
 
 // Delay to ensure localStorage is accessible after window load
 const HOTKEY_REGISTRATION_DELAY_MS = 1000;
@@ -19,10 +23,29 @@ const DEFAULT_HOTKEY = "Control+Super";
 // Dictation has a dedicated native path because it also supports push-to-talk.
 const LINUX_NATIVE_TAP_SLOTS = new Set(["meeting", "voiceAgent", "translation"]);
 
+// Settings titles that name each slot in a conflict message, as the renderer does.
+const SLOT_LABEL_KEYS = {
+  dictation: "settingsPage.general.hotkey.title",
+  voiceAgent: "settingsPage.general.voiceAgentHotkey.title",
+  translation: "settingsPage.general.translationHotkey.title",
+  meeting: "settingsPage.general.meetingHotkey.title",
+};
+
 // KDE registration failure reasons — reuse existing i18n keys
 const KDE_FAILURE_REASONS = {
   conflict: (hotkey) => i18nMain.t("hotkey.errors.alreadyRegistered", { hotkey }),
   "modifier-only": (hotkey) => i18nMain.t("hotkey.errors.osReserved", { hotkey }),
+};
+
+// Why GNOME can't grab a key the active keymap maps elsewhere (see gnomeShortcut.js)
+const GNOME_FAILURE_REASONS = {
+  keysym_missing: (hotkey) => i18nMain.t("hotkey.errors.keyNotInKeymap", { hotkey }),
+  keysym_reserved: (hotkey) => i18nMain.t("hotkey.errors.keyReservedByGnome", { hotkey }),
+};
+
+const COSMIC_FAILURE_REASONS = {
+  conflict: (hotkey) => i18nMain.t("hotkey.errors.alreadyRegistered", { hotkey }),
+  read_only: () => i18nMain.t("hotkey.errors.cosmicConfigReadOnly"),
 };
 
 // Right-side single modifiers are handled by native listeners, not globalShortcut
@@ -34,7 +57,7 @@ function isRightSideModifier(hotkey) {
 }
 
 // Modifier-only combos (e.g. "Control+Super") bypass globalShortcut on Windows
-// and use the native low-level keyboard hook instead.
+// and Linux, and use the native low-level keyboard listener instead.
 const MODIFIER_NAMES = new Set([
   "control",
   "ctrl",
@@ -109,8 +132,55 @@ class HotkeyManager extends EventEmitter {
     this.useHyprland = false;
     this.hyprlandInitializationAttempted = false;
     this.hyprlandRegistrationReady = Promise.resolve();
+    // Completion of dictation startup, including any backend/globalShortcut fallback.
+    // Consumers must not use this to delay the windows or the saved-Hold check.
+    this.registrationReady = Promise.resolve();
     this.kdeManager = null;
     this.useKDE = false;
+    this.cosmicManager = null;
+    this.useCosmic = false;
+    this.linuxDbusService = null;
+    this._exclusiveQueue = Promise.resolve();
+    // While the GNOME, Hyprland, or COSMIC registration waits to read the saved hotkey, the
+    // dictation slot holds a placeholder, so a mode change must not re-register it:
+    // the registration takes the mode right after that read.
+    this.nativeRegistrationPending = false;
+    // Injected by main.js: LinuxKeyManager or WindowsKeyManager checkAvailability.
+    // Kept as a function so this module never requires the manager it asks about.
+    // Hold passes its hotkey, which the Linux listener may have refused.
+    this.nativeListenerProbe = null;
+  }
+
+  runExclusive(fn) {
+    const next = (this._exclusiveQueue || Promise.resolve()).then(fn, fn);
+    this._exclusiveQueue = next.catch(() => {});
+    return next;
+  }
+
+  _getOrCreateLinuxDbusService() {
+    if (!this.linuxDbusService) {
+      this.linuxDbusService = new LinuxDbusService();
+      this.linuxDbusService.onHotkeyEvent = (slotName, action) => {
+        const source = this.useGnome
+          ? "gnome"
+          : this.useHyprland
+            ? "hyprland"
+            : this.useCosmic
+              ? "cosmic"
+              : "dbus";
+        this.logSlotHotkeyEvent(source, action, slotName);
+      };
+    }
+    return this.linuxDbusService;
+  }
+
+  async ensureLinuxDbusService(callback) {
+    if (process.platform !== "linux") return false;
+    const service = this._getOrCreateLinuxDbusService();
+    if (typeof callback === "function") {
+      service.setSlotCallback("dictation", callback);
+    }
+    return service.start();
   }
 
   // Ensure a slot exists and return it (slots always use the list shape).
@@ -194,7 +264,18 @@ class HotkeyManager extends EventEmitter {
       suggestions = ["Control+Super", "Control+Shift+K", "Super+Shift+R"];
     }
 
-    return suggestions.filter((s) => s !== failedHotkey).slice(0, 3);
+    const listenerUnavailable = this._isWindowsKeyListenerUnavailable();
+    // A key another slot holds would only be refused as a conflict. Slots without
+    // a callback are placeholders, not registered hotkeys.
+    const boundHotkeys = new Set(
+      [...this.slots.values()].filter((slot) => slot.callback).flatMap((slot) => slot.hotkeys)
+    );
+    const isUsable = (hotkey) =>
+      hotkey !== failedHotkey &&
+      !boundHotkeys.has(hotkey) &&
+      !(listenerUnavailable && isModifierOnlyHotkey(hotkey));
+    const usable = suggestions.filter(isUsable);
+    return (usable.length > 0 ? usable : FALLBACK_HOTKEYS.filter(isUsable)).slice(0, 3);
   }
 
   async registerSlot(slotName, hotkeyInput, callback, options) {
@@ -209,9 +290,18 @@ class HotkeyManager extends EventEmitter {
     }
     // Native Linux backends bind only the primary hotkey.
     const hotkey = hotkeys[0];
+    // GNOME, KDE and Hyprland shortcuts need a regular key; only the evdev
+    // listener, which those desktops do not use, can watch a lone right modifier.
+    if (this.isUsingNativeShortcut() && isRightSideModifier(hotkey)) {
+      return {
+        success: false,
+        error: i18nMain.t("hotkey.errors.rightModifierNeedsListener", { hotkey }),
+      };
+    }
     if (
       hotkeys.length > 1 &&
-      (((this.useGnome || this.useHyprland) && LINUX_NATIVE_TAP_SLOTS.has(slotName)) ||
+      (((this.useGnome || this.useHyprland || this.useCosmic) &&
+        LINUX_NATIVE_TAP_SLOTS.has(slotName)) ||
         (this.useKDE && slotName !== "cancel"))
     ) {
       debugLogger.log(
@@ -232,8 +322,6 @@ class HotkeyManager extends EventEmitter {
         };
       }
 
-      this.unregisterSlot(slotName);
-
       if (slotName === "meeting") {
         this.gnomeManager.setMeetingCallback(callback);
       } else if (slotName === "voiceAgent") {
@@ -242,14 +330,16 @@ class HotkeyManager extends EventEmitter {
         this.gnomeManager.setTranslationCallback(callback);
       }
 
-      const success = await this.gnomeManager.registerKeybinding(gnomeHotkey, slotName);
-      if (!success) {
+      const result = await this.gnomeManager.registerKeybinding(gnomeHotkey, slotName);
+      if (result !== true) {
         debugLogger.log(
           `[HotkeyManager] GNOME keybinding registration failed for slot "${slotName}" ("${hotkey}")`
         );
         return {
           success: false,
-          error: i18nMain.t("hotkey.errors.registrationFailed", { hotkey }),
+          error:
+            GNOME_FAILURE_REASONS[result]?.(hotkey) ||
+            i18nMain.t("hotkey.errors.registrationFailed", { hotkey }),
         };
       }
 
@@ -269,7 +359,7 @@ class HotkeyManager extends EventEmitter {
     // Temporary slots like "cancel" stay on globalShortcut to avoid stale
     // KGlobalAccel registrations after crash (Escape would stop working system-wide).
     if (this.useKDE && this.kdeManager && slotName !== "cancel") {
-      this.unregisterSlot(slotName);
+      await this.unregisterSlot(slotName);
 
       const result = await this.kdeManager.registerKeybinding(
         hotkey,
@@ -295,6 +385,29 @@ class HotkeyManager extends EventEmitter {
       this.slots.set(slotName, slot);
 
       debugLogger.log(`[HotkeyManager] KDE slot "${slotName}" set to "${hotkey}"`);
+      return { success: true, hotkey };
+    }
+
+    if (this.useCosmic && this.cosmicManager && LINUX_NATIVE_TAP_SLOTS.has(slotName)) {
+      const conflict = this._findSlotConflict(slotName, hotkey);
+      if (conflict) return conflict;
+
+      const result = await this.cosmicManager.registerKeybinding(hotkey, slotName, callback);
+      if (result !== true) {
+        return {
+          success: false,
+          error:
+            COSMIC_FAILURE_REASONS[result]?.(hotkey) ||
+            i18nMain.t("hotkey.errors.registrationFailed", { hotkey }),
+        };
+      }
+
+      const slot = this._ensureSlot(slotName);
+      slot.hotkeys = [hotkey];
+      slot.callback = callback;
+      slot.accelerators = [];
+      this.slots.set(slotName, slot);
+      debugLogger.log(`[HotkeyManager] COSMIC slot "${slotName}" set to "${hotkey}"`);
       return { success: true, hotkey };
     }
 
@@ -332,6 +445,18 @@ class HotkeyManager extends EventEmitter {
       slot.callback = callback;
       this.slots.set(slotName, slot);
     }
+    // On GNOME Wayland the X11 grab misses Escape while a Wayland app has focus,
+    // so cancel is also bound through the portal. Not in Hold: GNOME keeps one
+    // approved shortcut list per app, so binding cancel would re-ask for Hold's.
+    if (
+      result.success &&
+      slotName === "cancel" &&
+      this.useGnome &&
+      this.gnomeManager &&
+      this.activationMode !== "push"
+    ) {
+      await this.gnomeManager.registerCancelShortcut(hotkey, callback);
+    }
     return result;
   }
 
@@ -339,48 +464,50 @@ class HotkeyManager extends EventEmitter {
     const slot = this.slots.get(slotName);
     if (!slot || !(slot.hotkeys?.length || slot.accelerators?.length)) return;
 
-    // On KDE (X11 or Wayland), persistent slots are managed via KGlobalAccel
-    if (this.useKDE && this.kdeManager && slotName !== "cancel") {
-      this.kdeManager.unregisterKeybinding(slotName).catch((err) => {
-        debugLogger.warn(
-          `[HotkeyManager] Error unregistering KDE keybinding for slot "${slotName}":`,
-          err.message
-        );
-      });
-      slot.hotkeys = [];
-      slot.accelerators = [];
-      return;
-    }
-
-    // On GNOME, native slots are managed via gsettings, not globalShortcut
-    if (this.useGnome && this.gnomeManager && LINUX_NATIVE_TAP_SLOTS.has(slotName)) {
-      this.gnomeManager.unregisterKeybinding(slotName).catch((err) => {
-        debugLogger.warn(
-          `[HotkeyManager] Error unregistering GNOME keybinding for slot "${slotName}":`,
-          err.message
-        );
-      });
-      slot.hotkeys = [];
-      slot.accelerators = [];
-      return;
-    }
-
-    if (this.useHyprland && this.hyprlandManager && LINUX_NATIVE_TAP_SLOTS.has(slotName)) {
-      return this.hyprlandManager
-        .unregisterKeybinding(slotName)
-        .then((success) => {
-          if (!success) return false;
+    const clearOnResult = (promise, backendLabel) =>
+      promise
+        .then((result) => {
+          if (result === false) return false;
           slot.hotkeys = [];
           slot.accelerators = [];
           return true;
         })
         .catch((err) => {
           debugLogger.warn(
-            `[HotkeyManager] Error unregistering Hyprland keybinding for slot "${slotName}":`,
+            `[HotkeyManager] Error unregistering ${backendLabel} keybinding for slot "${slotName}":`,
             err.message
           );
           return false;
         });
+
+    if (slotName !== "cancel") {
+      if (this.useKDE && this.kdeManager) {
+        return clearOnResult(this.kdeManager.unregisterKeybinding(slotName), "KDE");
+      }
+
+      if (this.useGnome && this.gnomeManager) {
+        const unbind =
+          slotName === "dictation"
+            ? this.gnomeManager
+                .unregisterPushToTalk()
+                .then(() => this.gnomeManager.unregisterKeybinding(slotName))
+            : this.gnomeManager.unregisterKeybinding(slotName);
+        return clearOnResult(unbind, "GNOME");
+      }
+
+      if (this.useCosmic && this.cosmicManager) {
+        return clearOnResult(this.cosmicManager.unregisterKeybinding(slotName), "COSMIC");
+      }
+
+      if (this.useHyprland && this.hyprlandManager) {
+        return clearOnResult(this.hyprlandManager.unregisterKeybinding(slotName), "Hyprland");
+      }
+    }
+
+    if (slotName === "cancel" && this.useGnome && this.gnomeManager) {
+      this.gnomeManager.unregisterCancelShortcut().catch((err) => {
+        debugLogger.warn("[HotkeyManager] Error unregistering GNOME cancel shortcut:", err.message);
+      });
     }
 
     // Release what was actually registered; native-listener entries are null.
@@ -413,6 +540,48 @@ class HotkeyManager extends EventEmitter {
     return (this.slots.get(slotName)?.hotkeys ?? []).includes(key);
   }
 
+  // Debug-log line for a press or release of a bound hotkey: where it came from,
+  // the slots that own it and their activation mode. Key names only, never
+  // dictated text. Unbound keys are skipped because the macOS listener reports
+  // every right modifier and side mouse button, and so is hotkey capture, where
+  // the keys are the new hotkey being typed.
+  logHotkeyEvent(source, action, key) {
+    if (this.isListeningMode) return;
+    const slots = [];
+    for (const [slotName, slot] of this.slots) {
+      if ((slot.hotkeys ?? []).includes(key)) slots.push(slotName);
+    }
+    if (slots.length === 0) return;
+    // Only dictation can hold; every other slot toggles.
+    const activationMode =
+      slots.includes("dictation") && this.activationMode === "push" ? "push" : "tap";
+    debugLogger.debug("Hotkey event", { source, action, key, slots, activationMode }, "hotkey");
+  }
+
+  // Desktop shortcut backends (GNOME, KDE, Hyprland) report a slot, not a key;
+  // they bind only the slot's primary hotkey.
+  logSlotHotkeyEvent(source, action, slotName) {
+    this.logHotkeyEvent(source, action, this.slots.get(slotName)?.hotkeys?.[0]);
+  }
+
+  // Every globalShortcut registration goes through here so its presses reach the
+  // debug log. The callback gets the hotkey that fired, so shared callbacks act
+  // on the right one.
+  registerGlobalShortcut(accelerator, hotkey, callback) {
+    const isPress = createHotkeyRepeatGate();
+    return globalShortcut.register(accelerator, () => {
+      // A held key re-fires on every autorepeat, so log the hold once. A key the
+      // Windows/Linux listener watches is logged there with its down and up.
+      const nativeListenerLogs =
+        process.platform !== "darwin" &&
+        this.getNativeListenerKeys(this.activationMode).includes(hotkey);
+      if (isPress() && !nativeListenerLogs) {
+        this.logHotkeyEvent("global-shortcut", "press", hotkey);
+      }
+      return callback(hotkey);
+    });
+  }
+
   // Name of the slot that owns `key`, or null. First match wins.
   findSlotByHotkey(key) {
     if (!key) return null;
@@ -433,10 +602,20 @@ class HotkeyManager extends EventEmitter {
   getNativeListenerKeys(activationMode) {
     const keys = [];
     for (const [slotName, slot] of this.slots) {
-      for (const hotkey of slot.hotkeys ?? []) {
+      const hotkeys = slot.hotkeys ?? [];
+      const accelerators = slot.accelerators ?? [];
+      for (let i = 0; i < hotkeys.length; i++) {
+        const hotkey = hotkeys[i];
         if (!hotkey || isGlobeLikeHotkey(hotkey) || isMouseButtonHotkey(hotkey)) continue;
         const pushToTalk = slotName === "dictation" && activationMode === "push";
-        if (pushToTalk || isModifierOnlyHotkey(hotkey) || isRightSideModifier(hotkey)) {
+        const usesLinuxListenerOnly =
+          process.platform === "linux" && accelerators.length > i && accelerators[i] === null;
+        if (
+          pushToTalk ||
+          isModifierOnlyHotkey(hotkey) ||
+          isRightSideModifier(hotkey) ||
+          usesLinuxListenerOnly
+        ) {
           keys.push(hotkey);
         }
       }
@@ -444,27 +623,149 @@ class HotkeyManager extends EventEmitter {
     return keys;
   }
 
-  supportsPushToTalk(hotkey = this.currentHotkey) {
+  // What to tell the user when the native listener cannot run. Only a hotkey
+  // refusal names the hotkey; Hold's reason is about the mode, not the key.
+  _nativeListenerFailureMessage(reason, hotkey) {
+    if (reason === "input_access_denied") {
+      return `${i18nMain.t("settingsPage.general.hotkey.linuxPttSetupDescription")} ${i18nMain.t(
+        "settingsPage.general.hotkey.linuxPttPermissionDescription"
+      )}`;
+    }
+    if (process.platform === "win32" && reason === "binary_missing" && hotkey) {
+      return i18nMain.t("hotkey.errors.windowsKeyListenerMissing", { hotkey });
+    }
+    return i18nMain.t("windows.pttUnavailable");
+  }
+
+  // Only the Windows listener can see modifier-only and right-side hotkeys.
+  _isWindowsKeyListenerUnavailable() {
+    return process.platform === "win32" && this.nativeListenerProbe?.().available === false;
+  }
+
+  // GNOME, KDE and Hyprland deliver press and release themselves, so Linux
+  // depends on the bundled evdev listener only once initializeHotkey has settled
+  // on none of them. Startup restores the saved activation mode before that, so
+  // until then nothing may be refused on the listener's account.
+  reliesOnLinuxKeyListener() {
+    return process.platform === "linux" && this.isInitialized && !this.isUsingNativeShortcut();
+  }
+
+  isUnmanagedLinuxWayland() {
+    return (
+      process.platform === "linux" &&
+      !this.isUsingNativeShortcut() &&
+      getLinuxSessionInfo().isWayland
+    );
+  }
+
+  isWaylandXWaylandOnly(hotkey = this.currentHotkey) {
+    if (!this.isInitialized || !this.isUnmanagedLinuxWayland()) return false;
+    if (!this.nativeListenerProbe) return false;
+    const probe = this.nativeListenerProbe(hotkey || "F8");
+    return probe?.available === false;
+  }
+
+  // Windows always holds through its listener, and COSMIC custom shortcuts run
+  // Spawn only on trigger so COSMIC Hold also relies on the Linux evdev listener.
+  _holdReliesOnNativeListener() {
+    return (
+      (process.platform === "win32" && this.isInitialized) ||
+      this.reliesOnLinuxKeyListener() ||
+      (this.useCosmic && this.isInitialized)
+    );
+  }
+
+  // GNOME's portal ends a Hold only when the hotkey's own key comes up while its
+  // modifiers are still down: Mutter sends no Deactivated when a modifier is
+  // released first. The evdev listener kept on the dictation hotkey in Hold
+  // reports that release too, but only when it can read the keyboard and
+  // recognize the hotkey. Without it, Settings asks the user to release the
+  // main key first (releaseKey), and offers the input group when access is
+  // what's missing.
+  getGnomeHoldReleaseHelp(hotkey = this.currentHotkey) {
+    const none = { releaseKey: null, inputAccessDenied: false };
+    // supportsPushToTalk already refuses modifier-only hotkeys on GNOME.
+    if (!this.isUsingGnome() || !hotkey?.includes("+") || !this.supportsPushToTalk(hotkey)) {
+      return none;
+    }
+    const probe = this.nativeListenerProbe?.(hotkey);
+    if (!probe || probe.available) return none;
+    return {
+      releaseKey: hotkey.split("+").pop(),
+      inputAccessDenied: probe.reason === "input_access_denied",
+    };
+  }
+
+  _getHotkeyHoldFailure(hotkey) {
     if (process.platform === "darwin" && hotkey && lacksMacReleaseSignal(hotkey)) {
-      return false;
+      return { hotkey, error: i18nMain.t("hotkey.errors.holdNeedsReleaseKey", { hotkey }) };
     }
-    if (this.isUsingNativeShortcut() && isModifierOnlyHotkey(hotkey)) {
-      return false;
+    // Without the portal no key can hold, so a regular key would not help.
+    if (this.useGnome && this.gnomeManager?.supportsPushToTalk?.() === false) {
+      return { hotkey, error: i18nMain.t("hotkey.errors.holdNeedsGnomePortal") };
     }
-    if (this.useGnome && this.gnomeManager?.supportsPushToTalk) {
-      return this.gnomeManager.supportsPushToTalk();
+    if ((this.useGnome || this.useHyprland || this.useKDE) && isModifierOnlyHotkey(hotkey)) {
+      return { hotkey, error: i18nMain.t("hotkey.errors.holdNeedsRegularKey") };
     }
-    return true;
+    if (this._holdReliesOnNativeListener() && this.nativeListenerProbe) {
+      const { available, reason } = this.nativeListenerProbe(hotkey);
+      if (!available) {
+        const error =
+          reason === "unrecognized_key"
+            ? i18nMain.t("hotkey.errors.holdKeyNotRecognized", { hotkey })
+            : this._nativeListenerFailureMessage(reason);
+        return { hotkey, reason, error };
+      }
+    }
+    return null;
+  }
+
+  // evdev watches every dictation shortcut in Hold. Desktop shortcut backends
+  // bind only the primary, and other platforms keep their primary-key policy.
+  getHoldFailure(hotkeys = this.getSlotHotkeys("dictation")) {
+    const keys = parseHotkeyList(hotkeys);
+    if (!keys.length || !this.reliesOnLinuxKeyListener()) {
+      return this._getHotkeyHoldFailure(keys[0] ?? this.currentHotkey);
+    }
+    for (const key of keys) {
+      const failure = this._getHotkeyHoldFailure(key);
+      if (failure) return failure;
+    }
+    return null;
+  }
+
+  supportsPushToTalk(hotkey = this.currentHotkey) {
+    return !this._getHotkeyHoldFailure(hotkey);
   }
 
   getPushToTalkUnavailableReason(hotkey = this.currentHotkey) {
-    if (process.platform === "darwin" && hotkey && lacksMacReleaseSignal(hotkey)) {
-      return i18nMain.t("hotkey.errors.holdNeedsReleaseKey", { hotkey });
+    return this._getHotkeyHoldFailure(hotkey)?.error ?? i18nMain.t("windows.pttUnavailable");
+  }
+
+  // Returns the dictation shortcut that works in Tap, or null if none does.
+  // The caller tells the user about the replacement and the mode change.
+  useWindowsDictationTapFallback() {
+    const slot = this._ensureSlot("dictation");
+    if (!slot.callback) return null;
+
+    const unavailableHotkeys = slot.hotkeys.filter((_hotkey, index) => !slot.accelerators[index]);
+    if (unavailableHotkeys.length > 0) {
+      const workingHotkeys = slot.hotkeys.filter((_hotkey, index) => slot.accelerators[index]);
+      if (workingHotkeys.length > 0) {
+        // Keep the accelerators that are already registered with Electron.
+        slot.hotkeys = workingHotkeys;
+        slot.accelerators = slot.accelerators.filter(Boolean);
+      } else if (
+        !FALLBACK_HOTKEYS.some((hotkey) => this.setupShortcuts(hotkey, slot.callback).success)
+      ) {
+        this.notifyHotkeyFailure(unavailableHotkeys.join(","), {
+          error: i18nMain.t("windows.pttUnavailable"),
+        });
+        return null;
+      }
+      this.notifyActiveHotkey(slot.hotkeys.join(","));
     }
-    if (this.isUsingNativeShortcut() && isModifierOnlyHotkey(hotkey)) {
-      return i18nMain.t("hotkey.errors.osReserved", { hotkey });
-    }
-    return i18nMain.t("windows.pttUnavailable");
+    return slot.hotkeys.join(",") || null;
   }
 
   async setActivationMode(mode) {
@@ -474,29 +775,38 @@ class HotkeyManager extends EventEmitter {
 
     const hotkey = this.currentHotkey;
     const callback = this.hotkeyCallback;
-    if (nextMode === "push" && !this.supportsPushToTalk(hotkey)) {
-      if (hotkey) {
-        this.notifyHotkeyFailure(hotkey, {
-          error: this.getPushToTalkUnavailableReason(hotkey),
-        });
-      }
+    const holdFailure = nextMode === "push" && this.getHoldFailure();
+    if (holdFailure) {
+      if (holdFailure.hotkey) this.notifyHotkeyFailure(holdFailure.hotkey, holdFailure);
       return false;
     }
 
-    let success = true;
+    if (this.nativeRegistrationPending) {
+      this.activationMode = nextMode;
+      return true;
+    }
+
+    let result = true;
     try {
       if (this.useGnome && this.gnomeManager && hotkey && callback) {
-        success = await this.registerGnomeDictationHotkey(hotkey, callback, nextMode);
+        result = await this.registerGnomeDictationHotkey(hotkey, callback, nextMode);
       } else if (this.useHyprland && this.hyprlandManager && hotkey) {
-        success = await this.hyprlandManager.updateKeybinding(hotkey, nextMode === "push");
-        if (!success) {
+        result = await this.hyprlandManager.updateKeybinding(hotkey, nextMode === "push");
+        if (!result) {
           await this.hyprlandManager.updateKeybinding(hotkey, previousMode === "push");
+        }
+      } else if (this.useCosmic && this.cosmicManager && hotkey) {
+        if (nextMode === "push") {
+          result = await this.cosmicManager.unregisterKeybinding("dictation");
+        } else {
+          result = await this.cosmicManager.registerKeybinding(hotkey, "dictation", callback);
         }
       }
     } catch (err) {
       debugLogger.warn("[HotkeyManager] Failed to change activation mode:", err.message);
-      success = false;
+      result = false;
     }
+    const success = result === true;
 
     if (
       !success &&
@@ -509,7 +819,7 @@ class HotkeyManager extends EventEmitter {
     ) {
       try {
         const restored = await this.registerGnomeDictationHotkey(hotkey, callback, "push");
-        if (!restored) {
+        if (restored !== true) {
           debugLogger.warn("[HotkeyManager] Could not restore GNOME push-to-talk binding");
         }
       } catch (err) {
@@ -523,7 +833,10 @@ class HotkeyManager extends EventEmitter {
     if (!success) {
       if (hotkey) {
         this.notifyHotkeyFailure(hotkey, {
-          error: i18nMain.t("hotkey.errors.registrationFailed", { hotkey }),
+          error:
+            GNOME_FAILURE_REASONS[result]?.(hotkey) ||
+            COSMIC_FAILURE_REASONS[result]?.(hotkey) ||
+            i18nMain.t("hotkey.errors.registrationFailed", { hotkey }),
         });
       }
       return false;
@@ -553,9 +866,39 @@ class HotkeyManager extends EventEmitter {
     return { mouseButtons: [...mouseButtons], suppressGlobeAction };
   }
 
+  // A hotkey only the Linux evdev listener or windows-key-listener.exe can serve
+  // must fail registration when that listener cannot run (no binary, or on Linux
+  // no read access to /dev/input): everything that rescues the user — the
+  // FALLBACK_HOTKEYS loop plus its toast on startup, the inline error in Settings
+  // and onboarding, the slot rollback — hangs off a failed registration, so
+  // reporting success leaves dictation silently dead. Returns null when the
+  // hotkey can be served.
+  _nativeListenerUnavailable(hotkey) {
+    if (process.platform !== "linux" && process.platform !== "win32") return null;
+    if (!this.nativeListenerProbe) return null;
+
+    const { available, reason } = this.nativeListenerProbe(hotkey);
+    if (available) return null;
+
+    debugLogger.warn(`[HotkeyManager] "${hotkey}" rejected - native key listener unavailable`, {
+      reason,
+    });
+    const deniedAccess = reason === "input_access_denied";
+    return {
+      success: false,
+      hotkey,
+      error: this._nativeListenerFailureMessage(reason, hotkey),
+      reason: deniedAccess ? "input_access_denied" : "native_listener_unavailable",
+      // Only regular-key hotkeys avoid the listener that just failed.
+      suggestions: this.getSuggestions(hotkey).filter(
+        (suggestion) => !isModifierOnlyHotkey(suggestion) && !isRightSideModifier(suggestion)
+      ),
+    };
+  }
+
   // Register one hotkey without mutating any slot. `accelerator` is null for
   // hotkeys handled by native listeners.
-  _registerSingleHotkey(hotkey, callback) {
+  _registerSingleHotkey(hotkey, callback, slotName = "dictation") {
     try {
       if (isMouseButtonHotkey(hotkey)) {
         if (process.platform !== "darwin") {
@@ -591,15 +934,37 @@ class HotkeyManager extends EventEmitter {
       }
 
       if (isRightSideModifier(hotkey)) {
+        const unavailable = this._nativeListenerUnavailable(hotkey);
+        if (unavailable) return unavailable;
         debugLogger.log(
           `[HotkeyManager] Right-side modifier "${hotkey}" set - using native listener`
         );
         return { success: true, hotkey, accelerator: null };
       }
 
-      if (isModifierOnlyHotkey(hotkey) && process.platform === "win32") {
+      // Both Windows and Linux watch modifier-only chords with a low-level
+      // listener; Electron cannot build an accelerator without a regular key,
+      // so registering one would fail and reject an otherwise valid hotkey.
+      if (
+        isModifierOnlyHotkey(hotkey) &&
+        (process.platform === "win32" || process.platform === "linux")
+      ) {
+        const unavailable = this._nativeListenerUnavailable(hotkey);
+        if (unavailable) return unavailable;
+        debugLogger.log(`[HotkeyManager] Modifier-only "${hotkey}" set - using native listener`);
+        return { success: true, hotkey, accelerator: null };
+      }
+
+      // On unmanaged Linux Wayland (Sway, Niri, River, Labwc) — and for the
+      // transient `cancel` slot on COSMIC — XWayland globalShortcut only hears keys
+      // while an X11 window has focus. When the evdev listener can read /dev/input,
+      // route through it so shortcuts work across native Wayland and XWayland apps.
+      if (
+        (this.isUnmanagedLinuxWayland() || (this.useCosmic && slotName === "cancel")) &&
+        this.nativeListenerProbe?.(hotkey)?.available === true
+      ) {
         debugLogger.log(
-          `[HotkeyManager] Modifier-only "${hotkey}" set - using Windows native listener`
+          `[HotkeyManager] Wayland "${hotkey}" set for "${slotName}" - using Linux native listener`
         );
         return { success: true, hotkey, accelerator: null };
       }
@@ -609,8 +974,7 @@ class HotkeyManager extends EventEmitter {
         globalShortcut.unregister(accelerator);
       }
 
-      // Pass the triggering hotkey so shared callbacks act on the one that fired.
-      const success = globalShortcut.register(accelerator, () => callback(hotkey));
+      const success = this.registerGlobalShortcut(accelerator, hotkey, callback);
       debugLogger.log(`[HotkeyManager] Registration result for "${hotkey}": ${success}`);
       if (success) {
         return { success: true, hotkey, accelerator };
@@ -627,7 +991,11 @@ class HotkeyManager extends EventEmitter {
       };
     } catch (error) {
       debugLogger.error("Error setting up shortcut", { error: error.message }, "hotkey");
-      return { success: false, hotkey, error: error.message };
+      return {
+        success: false,
+        hotkey,
+        error: i18nMain.t("hotkey.errors.registrationFailed", { hotkey }),
+      };
     }
   }
 
@@ -692,7 +1060,7 @@ class HotkeyManager extends EventEmitter {
     const registeredAccelerators = [];
     const failures = [];
     for (const hotkey of desired) {
-      const res = this._registerSingleHotkey(hotkey, callback);
+      const res = this._registerSingleHotkey(hotkey, callback, slotName);
       if (res.success) {
         registeredHotkeys.push(res.hotkey);
         registeredAccelerators.push(res.accelerator ?? null);
@@ -753,6 +1121,9 @@ class HotkeyManager extends EventEmitter {
     const hyprlandBinding = this.useHyprland
       ? HyprlandShortcutManager.getCanonicalBinding(hotkey)
       : null;
+    const cosmicBinding = this.useCosmic
+      ? (CosmicShortcutManager.convertToCosmicBinding?.(hotkey)?.canonicalKey ?? null)
+      : null;
 
     for (const [otherSlotName, otherSlot] of this.slots) {
       if (otherSlotName === slotName) continue;
@@ -764,10 +1135,18 @@ class HotkeyManager extends EventEmitter {
           (otherHotkey) =>
             HyprlandShortcutManager.getCanonicalBinding(otherHotkey) === hyprlandBinding
         );
+      const hasEquivalentCosmicBinding =
+        cosmicBinding &&
+        otherHotkeys.some(
+          (otherHotkey) =>
+            CosmicShortcutManager.convertToCosmicBinding?.(otherHotkey)?.canonicalKey ===
+            cosmicBinding
+        );
       const match =
         otherHotkeys.includes(hotkey) ||
         (accelerator && otherAccelerators.includes(accelerator)) ||
-        hasEquivalentHyprlandBinding;
+        hasEquivalentHyprlandBinding ||
+        hasEquivalentCosmicBinding;
       if (match) {
         debugLogger.warn(
           `[HotkeyManager] Hotkey "${hotkey}" conflicts with slot "${otherSlotName}"`
@@ -775,7 +1154,9 @@ class HotkeyManager extends EventEmitter {
         return {
           success: false,
           error: i18nMain.t("hotkey.errors.slotConflict", {
-            slot: otherSlotName,
+            slot: SLOT_LABEL_KEYS[otherSlotName]
+              ? i18nMain.t(SLOT_LABEL_KEYS[otherSlotName])
+              : otherSlotName,
             defaultValue: `This hotkey is already used for ${otherSlotName}`,
           }),
           reason: "slot_conflict",
@@ -793,7 +1174,7 @@ class HotkeyManager extends EventEmitter {
       const prevAccel = previousAccelerators?.[i];
       if (!prevAccel) return;
       try {
-        const restored = globalShortcut.register(prevAccel, () => callback(previousHotkey));
+        const restored = this.registerGlobalShortcut(prevAccel, previousHotkey, callback);
         if (restored) {
           debugLogger.log(
             `[HotkeyManager] Restored previous hotkey "${previousHotkey}" after failed registration`
@@ -815,7 +1196,11 @@ class HotkeyManager extends EventEmitter {
     }
 
     try {
-      this.gnomeManager = new GnomeShortcutManager();
+      this.gnomeManager = new GnomeShortcutManager({
+        dbusService: this._getOrCreateLinuxDbusService(),
+      });
+      this.gnomeManager.onHotkeyEvent = (slotName, action) =>
+        this.logSlotHotkeyEvent("gnome", action, slotName);
 
       const dbusOk = await this.gnomeManager.initDBusService(callback);
       if (dbusOk) {
@@ -845,6 +1230,13 @@ class HotkeyManager extends EventEmitter {
     return this.gnomeManager.registerKeybinding(gnomeHotkey);
   }
 
+  // Tap only, for the same reason registerSlot keeps cancel off the portal in
+  // Hold. Escape is the key useAudioRecording binds to the cancel slot.
+  async requestGnomeCancelShortcutApproval() {
+    if (!this.useGnome || !this.gnomeManager || this.activationMode === "push") return false;
+    return this.gnomeManager.requestCancelShortcutApproval("Escape");
+  }
+
   async initializeKDEShortcuts(callback) {
     if (process.platform !== "linux" || !KDEShortcutManager.isKDE()) {
       return false;
@@ -852,6 +1244,8 @@ class HotkeyManager extends EventEmitter {
 
     try {
       this.kdeManager = new KDEShortcutManager();
+      this.kdeManager.onHotkeyEvent = (slotName, action) =>
+        this.logSlotHotkeyEvent("kde", action, slotName);
       const ok = await this.kdeManager.init();
       if (ok) {
         await this.kdeManager.removeRetiredAgentKeybinding();
@@ -895,7 +1289,11 @@ class HotkeyManager extends EventEmitter {
       }
 
       try {
-        this.hyprlandManager = new HyprlandShortcutManager();
+        this.hyprlandManager = new HyprlandShortcutManager({
+          dbusService: this._getOrCreateLinuxDbusService(),
+        });
+        this.hyprlandManager.onHotkeyEvent = (slotName, action) =>
+          this.logSlotHotkeyEvent("hyprland", action, slotName);
 
         const dbusOk = await this.hyprlandManager.initDBusService(callback);
         debugLogger.log("[HotkeyManager] Hyprland D-Bus init result:", dbusOk);
@@ -914,6 +1312,34 @@ class HotkeyManager extends EventEmitter {
     return false;
   }
 
+  async initializeCosmicShortcuts(callback) {
+    if (process.platform !== "linux" || !CosmicShortcutManager.isCosmic()) {
+      return false;
+    }
+
+    try {
+      this.cosmicManager = new CosmicShortcutManager({
+        dbusService: this._getOrCreateLinuxDbusService(),
+      });
+      this.cosmicManager.onHotkeyEvent = (slotName, action) =>
+        this.logSlotHotkeyEvent("cosmic", action, slotName);
+
+      const dbusOk = await this.cosmicManager.initDBusService(callback);
+      if (dbusOk) {
+        this.useCosmic = true;
+        this.hotkeyCallback = callback;
+        debugLogger.log("[HotkeyManager] COSMIC shortcuts initialized via custom RON + D-Bus");
+        return true;
+      }
+    } catch (err) {
+      debugLogger.log("[HotkeyManager] COSMIC shortcut init failed:", err.message);
+      this.cosmicManager = null;
+      this.useCosmic = false;
+    }
+
+    return false;
+  }
+
   async initializeHotkey(mainWindow, callback) {
     if (!mainWindow || !callback) {
       throw new Error("mainWindow and callback are required");
@@ -921,6 +1347,7 @@ class HotkeyManager extends EventEmitter {
 
     this.mainWindow = mainWindow;
     this.hotkeyCallback = callback;
+    this.registrationReady = Promise.resolve();
 
     // Try GNOME native shortcuts on any GNOME session (X11 or Wayland).
     // On Wayland: required (globalShortcut/XGrabKey doesn't work globally).
@@ -931,20 +1358,20 @@ class HotkeyManager extends EventEmitter {
       if (gnomeOk) {
         const registerGnomeHotkey = async () => {
           try {
-            // DE backends bind one accelerator per slot — use the primary hotkey.
-            const hotkey = parseHotkeyList(await this.getSavedHotkey())[0] || DEFAULT_HOTKEY;
-            const success = await this.registerGnomeDictationHotkey(hotkey, callback);
-            if (success) {
+            const hotkey = await this.getSavedDictationHotkey();
+            this.nativeRegistrationPending = false;
+            const result = await this.registerGnomeDictationHotkey(hotkey, callback);
+            if (result === true) {
               this.currentHotkey = hotkey;
               this.notifyActiveHotkey(hotkey);
               debugLogger.log(`[HotkeyManager] GNOME hotkey "${hotkey}" registered successfully`);
             } else {
               const ok = await this.tryNativeFallbacks(hotkey, "GNOME", (fb) =>
-                this.registerGnomeDictationHotkey(fb, callback)
+                this.registerGnomeDictationHotkey(fb, callback).then((r) => r === true)
               );
               if (!ok) {
                 this.useGnome = false;
-                this.loadSavedHotkeyOrDefault(mainWindow, callback);
+                return this.loadSavedHotkeyOrDefault(mainWindow, callback);
               }
             }
           } catch (err) {
@@ -953,11 +1380,14 @@ class HotkeyManager extends EventEmitter {
               err.message
             );
             this.useGnome = false;
-            this.loadSavedHotkeyOrDefault(mainWindow, callback);
+            return this.loadSavedHotkeyOrDefault(mainWindow, callback);
           }
         };
 
-        setTimeout(registerGnomeHotkey, HOTKEY_REGISTRATION_DELAY_MS);
+        this.nativeRegistrationPending = true;
+        this.registrationReady = new Promise((resolve) =>
+          setTimeout(resolve, HOTKEY_REGISTRATION_DELAY_MS)
+        ).then(registerGnomeHotkey);
         this.isInitialized = true;
         return;
       }
@@ -974,8 +1404,8 @@ class HotkeyManager extends EventEmitter {
       if (hyprlandOk) {
         const registerHyprlandHotkey = async () => {
           try {
-            // DE backends bind one accelerator per slot — use the primary hotkey.
-            const hotkey = parseHotkeyList(await this.getSavedHotkey())[0] || DEFAULT_HOTKEY;
+            const hotkey = await this.getSavedDictationHotkey();
+            this.nativeRegistrationPending = false;
 
             const success = await this.hyprlandManager.registerKeybinding(
               hotkey,
@@ -993,7 +1423,7 @@ class HotkeyManager extends EventEmitter {
               );
               if (!ok) {
                 this.useHyprland = false;
-                this.loadSavedHotkeyOrDefault(mainWindow, callback);
+                return this.loadSavedHotkeyOrDefault(mainWindow, callback);
               }
             }
           } catch (err) {
@@ -1002,13 +1432,15 @@ class HotkeyManager extends EventEmitter {
               err.message
             );
             this.useHyprland = false;
-            this.loadSavedHotkeyOrDefault(mainWindow, callback);
+            return this.loadSavedHotkeyOrDefault(mainWindow, callback);
           }
         };
 
-        this.hyprlandRegistrationReady = new Promise((resolve) =>
+        this.nativeRegistrationPending = true;
+        this.registrationReady = new Promise((resolve) =>
           setTimeout(resolve, HOTKEY_REGISTRATION_DELAY_MS)
         ).then(registerHyprlandHotkey);
+        this.hyprlandRegistrationReady = this.registrationReady;
         this.isInitialized = true;
         return;
       }
@@ -1017,13 +1449,13 @@ class HotkeyManager extends EventEmitter {
 
     // Try KDE native shortcuts on any KDE session (X11 or Wayland)
     if (process.platform === "linux" && KDEShortcutManager.isKDE()) {
+      void this.ensureLinuxDbusService(callback).catch(() => {});
       const kdeOk = await this.initializeKDEShortcuts(callback);
 
       if (kdeOk) {
         const registerKDEHotkey = async () => {
           try {
-            // DE backends bind one accelerator per slot — use the primary hotkey.
-            const hotkey = parseHotkeyList(await this.getSavedHotkey())[0] || DEFAULT_HOTKEY;
+            const hotkey = await this.getSavedDictationHotkey();
             const result = await this.kdeManager.registerKeybinding(
               hotkey,
               "dictation",
@@ -1053,7 +1485,7 @@ class HotkeyManager extends EventEmitter {
               this.kdeManager.close();
               this.kdeManager = null;
               this.useKDE = false;
-              this.loadSavedHotkeyOrDefault(mainWindow, callback);
+              return this.loadSavedHotkeyOrDefault(mainWindow, callback);
             }
           } catch (err) {
             debugLogger.log(
@@ -1063,17 +1495,91 @@ class HotkeyManager extends EventEmitter {
             this.kdeManager?.close();
             this.kdeManager = null;
             this.useKDE = false;
-            this.loadSavedHotkeyOrDefault(mainWindow, callback);
+            return this.loadSavedHotkeyOrDefault(mainWindow, callback);
           }
         };
 
-        setTimeout(registerKDEHotkey, HOTKEY_REGISTRATION_DELAY_MS);
+        this.registrationReady = new Promise((resolve) =>
+          setTimeout(resolve, HOTKEY_REGISTRATION_DELAY_MS)
+        ).then(registerKDEHotkey);
+        this.isInitialized = true;
+        return;
+      }
+    }
+
+    // Try COSMIC native shortcuts (Pop!_OS 24.04+, Fedora COSMIC, Arch COSMIC)
+    if (process.platform === "linux" && CosmicShortcutManager.isCosmic()) {
+      const cosmicOk = await this.initializeCosmicShortcuts(callback);
+
+      if (cosmicOk) {
+        const registerCosmicHotkey = async () => {
+          try {
+            const hotkey = await this.getSavedDictationHotkey();
+            this.nativeRegistrationPending = false;
+
+            if (this.activationMode === "push") {
+              await this.cosmicManager.unregisterKeybinding("dictation");
+              this.currentHotkey = hotkey;
+              this.notifyActiveHotkey(hotkey);
+              debugLogger.log(
+                `[HotkeyManager] COSMIC push-to-talk hotkey "${hotkey}" delegated to Linux key listener`
+              );
+              return;
+            }
+
+            const result = await this.cosmicManager.registerKeybinding(
+              hotkey,
+              "dictation",
+              callback
+            );
+            if (result === true) {
+              this.currentHotkey = hotkey;
+              this.notifyActiveHotkey(hotkey);
+              debugLogger.log(`[HotkeyManager] COSMIC hotkey "${hotkey}" registered successfully`);
+            } else if (result === "conflict") {
+              const ok = await this.tryNativeFallbacks(hotkey, "COSMIC", (fb) =>
+                this.cosmicManager
+                  .registerKeybinding(fb, "dictation", callback)
+                  .then((r) => r === true)
+              );
+              if (!ok) {
+                this.currentHotkey = hotkey;
+                this.notifyHotkeyFailure(hotkey, {
+                  error: COSMIC_FAILURE_REASONS.conflict(hotkey),
+                });
+              }
+            } else {
+              debugLogger.log(
+                "[HotkeyManager] COSMIC keybinding failed, falling back to globalShortcut"
+              );
+              this.cosmicManager.close();
+              this.cosmicManager = null;
+              this.useCosmic = false;
+              return this.loadSavedHotkeyOrDefault(mainWindow, callback);
+            }
+          } catch (err) {
+            debugLogger.log(
+              "[HotkeyManager] COSMIC keybinding failed, falling back to globalShortcut:",
+              err.message
+            );
+            this.cosmicManager?.close();
+            this.cosmicManager = null;
+            this.useCosmic = false;
+            return this.loadSavedHotkeyOrDefault(mainWindow, callback);
+          }
+        };
+
+        this.nativeRegistrationPending = true;
+        this.registrationReady = new Promise((resolve) =>
+          setTimeout(resolve, HOTKEY_REGISTRATION_DELAY_MS)
+        ).then(registerCosmicHotkey);
         this.isInitialized = true;
         return;
       }
     }
 
     if (process.platform === "linux") {
+      void this.ensureLinuxDbusService(callback).catch(() => {});
       globalShortcut.unregisterAll();
     }
 
@@ -1086,15 +1592,33 @@ class HotkeyManager extends EventEmitter {
         debugLogger.log(`[HotkeyManager] Hotkey "${envHotkey}" registered from env`);
       } else {
         debugLogger.log(`[HotkeyManager] Env hotkey "${envHotkey}" failed, waiting for page`);
-        this.loadSavedHotkeyOrDefault(mainWindow, callback);
+        this.registrationReady = this.loadSavedHotkeyOrDefault(mainWindow, callback);
       }
     } else {
-      const loadHotkey = () => this.loadSavedHotkeyOrDefault(mainWindow, callback);
-      if (mainWindow.webContents.isLoading()) {
-        mainWindow.webContents.once("did-finish-load", loadHotkey);
-      } else {
-        loadHotkey();
-      }
+      this.registrationReady = new Promise((resolve) => {
+        let settled = false;
+        const loadHotkey = () => {
+          if (settled) return;
+          settled = true;
+          mainWindow.webContents.removeListener?.("did-finish-load", loadHotkey);
+          mainWindow.webContents.removeListener?.("did-stop-loading", loadHotkey);
+          resolve(this.loadSavedHotkeyOrDefault(mainWindow, callback));
+        };
+        const hasMainFrameCheck = typeof mainWindow.webContents.isLoadingMainFrame === "function";
+        const isLoadingDocument = hasMainFrameCheck
+          ? mainWindow.webContents.isLoadingMainFrame()
+          : mainWindow.webContents.isLoading();
+        if (isLoadingDocument) {
+          mainWindow.webContents.once("did-finish-load", loadHotkey);
+          // In Electron 43+, loadFile() resolves on did-finish-load one IPC tick
+          // before did-stop-loading flips isLoadingMainFrame() to false.
+          if (hasMainFrameCheck) {
+            mainWindow.webContents.once("did-stop-loading", loadHotkey);
+          }
+        } else {
+          loadHotkey();
+        }
+      });
     }
 
     this.isInitialized = true;
@@ -1125,6 +1649,7 @@ class HotkeyManager extends EventEmitter {
         }
       }
 
+      let savedFailure = null;
       if (savedHotkey && savedHotkey.trim() !== "") {
         const result = this.setupShortcuts(savedHotkey, callback);
         if (result.success) {
@@ -1133,12 +1658,16 @@ class HotkeyManager extends EventEmitter {
           return;
         }
         debugLogger.log(`[HotkeyManager] Saved hotkey "${savedHotkey}" failed to register`);
-        this.notifyHotkeyFailure(savedHotkey, result);
+        savedFailure = result;
       }
 
       const defaultHotkey = this.getEffectiveDefaultHotkey();
+      // The user knows their saved hotkey, not the default, so a replacement is
+      // reported against the hotkey they chose.
+      const replacedHotkey = savedFailure ? savedHotkey : defaultHotkey;
 
       if (defaultHotkey === "GLOBE") {
+        if (savedFailure) this.notifyHotkeyFailure(savedHotkey, savedFailure);
         this.currentHotkey = "GLOBE";
         debugLogger.log("[HotkeyManager] Using GLOBE key as default on macOS");
         await this._persistHotkeyToEnvFile("GLOBE");
@@ -1150,6 +1679,11 @@ class HotkeyManager extends EventEmitter {
         debugLogger.log(
           `[HotkeyManager] Default hotkey "${defaultHotkey}" registered successfully`
         );
+        // The saved hotkey stays saved so the next launch retries it.
+        if (savedFailure) {
+          this.notifyActiveHotkey(defaultHotkey);
+          this.notifyHotkeyFallback(savedHotkey, defaultHotkey);
+        }
         return;
       }
 
@@ -1160,17 +1694,20 @@ class HotkeyManager extends EventEmitter {
         const fallbackResult = this.setupShortcuts(fallback, callback);
         if (fallbackResult.success) {
           debugLogger.log(`[HotkeyManager] Fallback hotkey "${fallback}" registered successfully`);
-          // Only persist to .env (for loadSavedHotkeyOrDefault fallback path).
-          // Do NOT update localStorage — it holds the user's preferred hotkey so the
-          // app retries it on next startup once the conflict is resolved.
-          await this._persistHotkeyToEnvFile(fallback);
+          // A fallback found without the Windows listener (blocked this session, or
+          // its binary missing as in #2005) isn't saved, so the next launch retries
+          // the saved hotkey (e.g. a re-created window after the helper was blocked).
+          if (!this._isWindowsKeyListenerUnavailable()) {
+            await this._persistHotkeyToEnvFile(fallback);
+          }
           this.notifyActiveHotkey(fallback);
-          this.notifyHotkeyFallback(defaultHotkey, fallback);
+          this.notifyHotkeyFallback(replacedHotkey, fallback);
           return;
         }
       }
 
       debugLogger.log("[HotkeyManager] All hotkey fallbacks failed");
+      if (savedFailure) this.notifyHotkeyFailure(savedHotkey, savedFailure);
       this.notifyHotkeyFailure(defaultHotkey, result);
     } catch (err) {
       debugLogger.error("Failed to initialize hotkey", { error: err.message }, "hotkey");
@@ -1218,6 +1755,12 @@ class HotkeyManager extends EventEmitter {
     }
   }
 
+  // DE backends bind one accelerator per slot, so startup registers the primary
+  // saved hotkey. main.js checks a saved Hold against the same key.
+  async getSavedDictationHotkey() {
+    return parseHotkeyList(await this.getSavedHotkey())[0] || DEFAULT_HOTKEY;
+  }
+
   async getSavedHotkey() {
     // Read localStorage first (user's preferred hotkey), .env as backup.
     // localStorage keeps the preference even after a temporary fallback,
@@ -1251,11 +1794,13 @@ class HotkeyManager extends EventEmitter {
 
   /**
    * Returns the effective default hotkey for the current platform.
-   * On platforms where Control+Super doesn't work (X11 modifier-only,
-   * GNOME gsettings requires a regular key), returns the first fallback (F8).
+   * Where Control+Super doesn't work (X11 modifier-only, GNOME gsettings
+   * requires a regular key, Windows without its key listener), returns the
+   * first fallback (F8).
    */
   getEffectiveDefaultHotkey() {
     if (process.platform === "darwin") return "GLOBE";
+    if (this._isWindowsKeyListenerUnavailable()) return FALLBACK_HOTKEYS[0];
     if (process.platform !== "linux") return DEFAULT_HOTKEY;
 
     const isX11 = !GnomeShortcutManager.isWayland();
@@ -1310,6 +1855,13 @@ class HotkeyManager extends EventEmitter {
   // Tell the renderer which hotkeys actually registered and which failed.
   _notifyStartupRegistration(requestedHotkey, result) {
     this.notifyActiveHotkey(result.hotkeys ? result.hotkeys.join(",") : requestedHotkey);
+    this.notifyRestoreFailures(requestedHotkey, result);
+  }
+
+  // Tell the user which saved hotkeys no longer register, so a slot never goes
+  // silently dead at startup.
+  notifyRestoreFailures(requestedHotkey, result) {
+    if (!result.success) this.notifyHotkeyFailure(requestedHotkey, result);
     for (const failure of result.failures || []) {
       this.notifyHotkeyFailure(failure.hotkey, failure);
     }
@@ -1351,10 +1903,13 @@ class HotkeyManager extends EventEmitter {
       // DE backends bind one accelerator per slot; extras stay in storage.
       const primary = hotkeys[0];
 
-      if (this.activationMode === "push" && !this.supportsPushToTalk(primary)) {
+      const holdFailure = this.activationMode === "push" && this.getHoldFailure(hotkeys);
+      if (holdFailure) return { success: false, message: holdFailure.error };
+
+      if (this.isUsingNativeShortcut() && isRightSideModifier(primary)) {
         return {
           success: false,
-          message: this.getPushToTalkUnavailableReason(primary),
+          message: i18nMain.t("hotkey.errors.rightModifierNeedsListener", { hotkey: primary }),
         };
       }
 
@@ -1367,11 +1922,13 @@ class HotkeyManager extends EventEmitter {
 
       if (this.useGnome && this.gnomeManager) {
         debugLogger.log(`[HotkeyManager] Updating GNOME hotkey to "${primary}"`);
-        const success = await this.registerGnomeDictationHotkey(primary, callback);
-        if (!success) {
+        const result = await this.registerGnomeDictationHotkey(primary, callback);
+        if (result !== true) {
           return {
             success: false,
-            message: i18nMain.t("hotkey.errors.updateFailedCheckFormat", { hotkey: primary }),
+            message:
+              GNOME_FAILURE_REASONS[result]?.(primary) ||
+              i18nMain.t("hotkey.errors.updateFailedCheckFormat", { hotkey: primary }),
           };
         }
         this.currentHotkey = primary;
@@ -1411,6 +1968,43 @@ class HotkeyManager extends EventEmitter {
         return {
           success: true,
           message: `Hotkey updated to: ${primary} (via Hyprland native shortcut)`,
+        };
+      }
+
+      if (this.useCosmic && this.cosmicManager) {
+        debugLogger.log(`[HotkeyManager] Updating COSMIC hotkey to "${primary}"`);
+        if (this.activationMode === "push") {
+          await this.cosmicManager.unregisterKeybinding("dictation");
+        } else {
+          const previousHotkey = this.currentHotkey;
+          const result = await this.cosmicManager.registerKeybinding(
+            primary,
+            "dictation",
+            callback
+          );
+          if (result !== true) {
+            if (previousHotkey && previousHotkey !== primary) {
+              await this.cosmicManager.registerKeybinding(previousHotkey, "dictation", callback);
+            }
+            return {
+              success: false,
+              message:
+                COSMIC_FAILURE_REASONS[result]?.(primary) ||
+                i18nMain.t("hotkey.errors.updateFailedCheckFormat", { hotkey: primary }),
+            };
+          }
+        }
+        this.currentHotkey = primary;
+        this.notifyActiveHotkey(primary);
+        const saved = await this.saveHotkeyToRenderer(hotkeyStr);
+        if (!saved) {
+          debugLogger.warn(
+            "[HotkeyManager] COSMIC hotkey registered but failed to persist to localStorage"
+          );
+        }
+        return {
+          success: true,
+          message: `Hotkey updated to: ${primary} (via COSMIC native shortcut)`,
         };
       }
 
@@ -1525,6 +2119,23 @@ class HotkeyManager extends EventEmitter {
       this.hyprlandManager = null;
       this.useHyprland = false;
     }
+    if (this.cosmicManager) {
+      for (const slotName of [...this.cosmicManager.registeredSlots.keys()]) {
+        this.cosmicManager.unregisterKeybinding(slotName).catch((err) => {
+          debugLogger.warn(
+            `[HotkeyManager] Error unregistering COSMIC keybinding for slot "${slotName}":`,
+            err.message
+          );
+        });
+      }
+      this.cosmicManager.close();
+      this.cosmicManager = null;
+      this.useCosmic = false;
+    }
+    if (this.linuxDbusService) {
+      this.linuxDbusService.close();
+      this.linuxDbusService = null;
+    }
     for (const slotName of this.slots.keys()) {
       const slot = this.slots.get(slotName);
       if (slot) {
@@ -1545,15 +2156,20 @@ class HotkeyManager extends EventEmitter {
 
   getHyprlandConfigStatus() {
     if (!this.hyprlandManager) return null;
-    return HyprlandShortcutManager.getHyprlandConfigStatus();
+    const status = HyprlandShortcutManager.getHyprlandConfigStatus();
+    return { ...status, canWrite: status.canWrite && !this.hyprlandManager.persistencePending };
   }
 
   isUsingKDE() {
     return this.useKDE;
   }
 
+  isUsingCosmic() {
+    return this.useCosmic;
+  }
+
   isUsingNativeShortcut() {
-    return this.useGnome || this.useHyprland || this.useKDE;
+    return this.useGnome || this.useHyprland || this.useKDE || this.useCosmic;
   }
 
   isHotkeyRegistered(hotkey) {

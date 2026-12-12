@@ -12,16 +12,23 @@
 //    on distros that restrict unprivileged user namespaces).
 // 3. Fails the build if required binaries (ffmpeg-static, ps-list vendor exe,
 //    onnx worker script) are missing from app.asar.unpacked/.
+// 4. Fails the build if a ggml library sits beside whisper-server in bin/.
 
 const fs = require("fs");
 const path = require("path");
-const { execFileSync } = require("child_process");
 const { Arch } = require("app-builder-lib");
 const { buildLinuxWrapperScript } = require("./lib/linux-launcher");
+const { signWindowsNativeModules } = require("./lib/windows-signatures");
+const {
+  shouldVerifyLinuxSqliteBaseline,
+  verifyLinuxSqliteBaseline,
+} = require("./verify-linux-sqlite");
 const {
   WINDOWS_ONNXRUNTIME_PRIVATE_NAME,
   WINDOWS_ONNXRUNTIME_UPSTREAM_NAME,
 } = require("./download-sherpa-onnx");
+const { WINDOWS_MSVC_RUNTIME_LIBRARIES } = require("../src/helpers/whisperCppRelease");
+const { LLAMA_SERVER_BIN_SUBDIR } = require("../src/helpers/llamaCppRelease");
 
 // ---------------------------------------------------------------------------
 // macOS resource binary signing
@@ -100,16 +107,41 @@ function collectFrameworks(rootDir) {
   return out;
 }
 
-function isMachOBinary(filePath) {
-  try {
-    const description = execFileSync("file", ["-b", filePath], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    });
+const MACH_O_MAGICS = new Set([
+  0xfeedface, // MH_MAGIC (32-bit BE)
+  0xcefaedfe, // MH_CIGAM (32-bit LE)
+  0xfeedfacf, // MH_MAGIC_64 (64-bit BE)
+  0xcffaedfe, // MH_CIGAM_64 (64-bit LE)
+]);
+const FAT_MAGICS = new Set([0xcafebabe, 0xbebafeca]);
 
-    return description.includes("Mach-O");
+function isMachOBinary(filePath) {
+  let fd;
+  try {
+    fd = fs.openSync(filePath, "r");
+    const header = Buffer.alloc(8);
+    const bytesRead = fs.readSync(fd, header, 0, 8, 0);
+    if (bytesRead < 4) return false;
+    const magic = header.readUInt32BE(0);
+    if (MACH_O_MAGICS.has(magic)) return true;
+    if (FAT_MAGICS.has(magic) && bytesRead >= 8) {
+      // Distinguish universal Mach-O fat binaries from Java .class files (also 0xcafebabe):
+      // fat binaries have a small nfat_arch count (1..20), whereas Java class files have
+      // minor/major version >= 45 in bytes 4..7.
+      const nfatArch = magic === 0xcafebabe ? header.readUInt32BE(4) : header.readUInt32LE(4);
+      return nfatArch >= 1 && nfatArch <= 20;
+    }
+    return false;
   } catch {
     return false;
+  } finally {
+    if (fd !== undefined) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // ignore
+      }
+    }
   }
 }
 
@@ -254,6 +286,61 @@ function verifyWindowsOnnxRuntimePrivatized(binDir) {
   }
 }
 
+// compile:winkeys and download:windows-key-listener only warn when they can't
+// produce the key listener, so without this check a build ships where Hold and
+// modifier-only hotkeys (the default Control+Super) never fire (#2005).
+function verifyWindowsKeyListener(binDir) {
+  const listenerPath = path.join(binDir, "windows-key-listener.exe");
+  if (!fs.existsSync(listenerPath)) {
+    throw new Error(
+      `afterPack: missing ${listenerPath} — run npm run compile:winkeys on Windows (compiles with MSVC, MinGW or Clang, or downloads the prebuilt binary); Push-to-Talk and modifier-only hotkeys would never fire on Windows`
+    );
+  }
+}
+
+// compile:winpaste and download:windows-fast-paste only warn as well. Without
+// the helper every paste goes through PowerShell SendKeys, which is seconds
+// slower and fails where App Control runs PowerShell in Constrained Language
+// Mode; selection editing and the media key lose their native path too.
+function verifyWindowsFastPaste(binDir) {
+  const helperPath = path.join(binDir, "windows-fast-paste.exe");
+  if (!fs.existsSync(helperPath)) {
+    throw new Error(
+      `afterPack: missing ${helperPath} — run npm run compile:winpaste on Windows (downloads the prebuilt binary, or compiles with MSVC, MinGW or Clang); Windows paste would fall back to PowerShell SendKeys`
+    );
+  }
+}
+
+// whisper-server's ggml_backend_load_all() loads every ggml library in its own
+// folder. llama.cpp's, built against another ggml version, abort it at startup
+// on Windows (1.12.1), so they belong in bin/llama (download-llama-server.js).
+const GGML_LIBRARY = /^(lib)?ggml.*\.(dll|dylib|so(\.\d+)*)$/i;
+
+function verifyNoGgmlBesideWhisperServer(binDir) {
+  if (!fs.existsSync(binDir)) return;
+  const strays = fs.readdirSync(binDir).filter((name) => GGML_LIBRARY.test(name));
+  if (strays.length > 0) {
+    throw new Error(
+      `afterPack: ${strays.join(", ")} must not ship in ${binDir} — whisper-server loads every ggml library beside it and crashes on another build's; run npm run download:llama-server to move llama.cpp into bin/llama`
+    );
+  }
+}
+
+// llama.cpp's DLLs import the MSVC runtime, which its archive doesn't ship, and
+// Windows only finds it beside the exe. Without it local AI dies at load on PCs
+// without the VC++ redistributable.
+function verifyWindowsLlamaRuntime(binDir) {
+  const llamaDir = path.join(binDir, LLAMA_SERVER_BIN_SUBDIR);
+  const missing = WINDOWS_MSVC_RUNTIME_LIBRARIES.filter(
+    (library) => !fs.existsSync(path.join(llamaDir, library))
+  );
+  if (missing.length > 0) {
+    throw new Error(
+      `afterPack: ${missing.join(", ")} missing from ${llamaDir} — run npm run download:whisper-cpp, then npm run download:llama-server; llama-server would die at load on PCs without the VC++ redistributable`
+    );
+  }
+}
+
 function verifyUnpackedBinaries(context) {
   const unpackedDir = path.join(resolveResourcesDir(context), "app.asar.unpacked");
   const unpackedModulesDir = path.join(unpackedDir, "node_modules");
@@ -290,10 +377,36 @@ function verifyUnpackedBinaries(context) {
         `afterPack: no fastlist-*.exe in ${psListVendorDir} — ps-list vendor executable was not unpacked from app.asar (asarUnpack/packaging failure); Windows process detection would break`
       );
     }
-    verifyWindowsOnnxRuntimePrivatized(path.join(resolveResourcesDir(context), "bin"));
+    const binDir = path.join(resolveResourcesDir(context), "bin");
+    verifyWindowsOnnxRuntimePrivatized(binDir);
+    verifyWindowsKeyListener(binDir);
+    verifyWindowsFastPaste(binDir);
+    verifyWindowsLlamaRuntime(binDir);
   }
 
   console.log("  afterPack: verified unpacked bundled binaries");
+}
+
+// ---------------------------------------------------------------------------
+// Model catalog pin
+// ---------------------------------------------------------------------------
+
+// Only release.yml pins the signed publication of the bundled catalog. Any other build
+// bundles it as version 0, which every cached publication overrides, even an older one.
+function verifyRegistryPinned(argv, metadata, env = process.env) {
+  if (metadata.publicationCommit) return;
+  const index = argv.findIndex(
+    (arg) => arg === "--publish" || arg === "-p" || arg.startsWith("--publish=")
+  );
+  const policy = index === -1 ? null : (argv[index].split("=")[1] ?? argv[index + 1]);
+  if ((policy && policy !== "never") || env?.REQUIRE_PINNED_REGISTRY === "1") {
+    throw new Error(
+      "afterPack: this build publishes but bundles model catalog version 0. Run `npm run model-registry:pin-release` first."
+    );
+  }
+  console.warn(
+    "  afterPack: model catalog not pinned (version 0); fine for testing, not for release"
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -301,11 +414,22 @@ function verifyUnpackedBinaries(context) {
 // ---------------------------------------------------------------------------
 
 exports.default = async function (context) {
+  verifyRegistryPinned(process.argv, require("../src/models/registryMetadata.json"));
   stripOnnxruntimeBinaries(context);
   wrapLinuxBinary(context);
   verifyMeetingAecHelper(context);
   verifyUnpackedBinaries(context);
+  verifyNoGgmlBesideWhisperServer(path.join(resolveResourcesDir(context), "bin"));
+  if (shouldVerifyLinuxSqliteBaseline(context.electronPlatformName, Arch[context.arch])) {
+    verifyLinuxSqliteBaseline(context.appOutDir, `${context.packager.executableName}-app`);
+  }
   registerMacResourceBinariesForSigning(context);
+  await signWindowsNativeModules(context);
 };
 
 exports.verifyWindowsOnnxRuntimePrivatized = verifyWindowsOnnxRuntimePrivatized;
+exports.verifyWindowsKeyListener = verifyWindowsKeyListener;
+exports.verifyWindowsFastPaste = verifyWindowsFastPaste;
+exports.verifyNoGgmlBesideWhisperServer = verifyNoGgmlBesideWhisperServer;
+exports.verifyWindowsLlamaRuntime = verifyWindowsLlamaRuntime;
+exports.verifyRegistryPinned = verifyRegistryPinned;

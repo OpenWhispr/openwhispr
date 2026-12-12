@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { parseHotkeyList } from "../utils/hotkeys";
 import logger from "../utils/logger";
 
 export interface HyprlandConfigStatus {
@@ -9,8 +10,20 @@ export interface HyprlandConfigStatus {
 export interface HotkeyModeInfo {
   isUsingNativeShortcut: boolean;
   isUsingHyprland: boolean;
+  /**
+   * GNOME only: the hotkey's main key, when Hold can stop only if that key is
+   * released before the modifiers (the evdev listener can't read the keyboard).
+   */
+  gnomeHoldReleaseKey: string | null;
+  /** GNOME only: joining the input group would let Hold stop in any release order. */
+  gnomeHoldInputAccessDenied: boolean;
   supportsPushToTalk: boolean;
   pushToTalkUnavailableReason: string | null;
+  /** Linux only: the evdev listener cannot read /dev/input, which Hold needs. */
+  linuxInputAccessDenied: boolean;
+  /** Unmanaged Wayland without /dev/input access: globalShortcut works only in XWayland apps. */
+  waylandXWaylandOnly: boolean;
+  compositorBindCommand: string;
   hyprlandConfigStatus: HyprlandConfigStatus | null;
   /** False until main has answered; the defaults above are optimistic placeholders. */
   loaded: boolean;
@@ -19,8 +32,13 @@ export interface HotkeyModeInfo {
 const DEFAULT_INFO: HotkeyModeInfo = {
   isUsingNativeShortcut: false,
   isUsingHyprland: false,
+  gnomeHoldReleaseKey: null,
+  gnomeHoldInputAccessDenied: false,
   supportsPushToTalk: true,
   pushToTalkUnavailableReason: null,
+  linuxInputAccessDenied: false,
+  waylandXWaylandOnly: false,
+  compositorBindCommand: "open-whispr --toggle-dictation",
   hyprlandConfigStatus: null,
   loaded: false,
 };
@@ -35,19 +53,26 @@ export function useHotkeyModeInfo(scope: string, hotkey?: string): HotkeyModeInf
 
   useEffect(() => {
     let cancelled = false;
-    const checkHotkeyMode = async () => {
+    let latestRequest = 0;
+    const checkHotkeyMode = async (): Promise<void> => {
+      const request = ++latestRequest;
       try {
         const info = await window.electronAPI?.getHotkeyModeInfo?.(hotkey);
-        if (!info || cancelled) return;
+        if (!info || cancelled || request !== latestRequest) return;
         const hyprlandConfigStatus = info.isUsingHyprland
           ? ((await window.electronAPI?.getHyprlandConfigStatus?.()) ?? null)
           : null;
-        if (cancelled) return;
+        if (cancelled || request !== latestRequest) return;
         setModeInfo({
           isUsingNativeShortcut: info.isUsingNativeShortcut,
           isUsingHyprland: info.isUsingHyprland,
+          gnomeHoldReleaseKey: info.gnomeHoldReleaseKey ?? null,
+          gnomeHoldInputAccessDenied: info.gnomeHoldInputAccessDenied ?? false,
           supportsPushToTalk: info.supportsPushToTalk,
           pushToTalkUnavailableReason: info.pushToTalkUnavailableReason,
+          linuxInputAccessDenied: info.linuxInputAccessDenied ?? false,
+          waylandXWaylandOnly: info.waylandXWaylandOnly ?? false,
+          compositorBindCommand: info.compositorBindCommand ?? "open-whispr --toggle-dictation",
           hyprlandConfigStatus,
           loaded: true,
         });
@@ -55,9 +80,23 @@ export function useHotkeyModeInfo(scope: string, hotkey?: string): HotkeyModeInf
         logger.error("Failed to check hotkey mode", { error }, scope);
       }
     };
-    checkHotkeyMode();
+    const unsubscribeWindows = window.electronAPI?.onWindowsPushToTalkUnavailable?.(
+      ({ reason }) => {
+        if (reason === "startup_failed") void checkHotkeyMode();
+      }
+    );
+    const unsubscribeLinux = window.electronAPI?.onLinuxHotkeyUnrecognized?.((refusedKey) => {
+      if (!hotkey || parseHotkeyList(hotkey).includes(refusedKey)) void checkHotkeyMode();
+    });
+    const unsubscribeLinuxPermission = window.electronAPI?.onLinuxPttPermissionDenied?.(() => {
+      void checkHotkeyMode();
+    });
+    void checkHotkeyMode();
     return () => {
       cancelled = true;
+      unsubscribeWindows?.();
+      unsubscribeLinux?.();
+      unsubscribeLinuxPermission?.();
     };
   }, [scope, hotkey]);
 

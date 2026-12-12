@@ -4,6 +4,7 @@ const { createHash } = require("crypto");
 const path = require("path");
 const { app } = require("electron");
 const debugLogger = require("./debugLogger");
+const { warnGpuFallback } = require("./gpuFallbackLog");
 const {
   downloadFile,
   fetchJson,
@@ -18,12 +19,37 @@ const { getSafeTempDir } = require("./safeTempDir");
 
 const DISK_SPACE_MULTIPLIER = 2.5;
 const FALLBACK_ASSET_SIZE = 100_000_000;
+// Node waits retryDelay, then 2x, 3x… between tries: about 1.5 s in all
+const DELETE_MAX_RETRIES = 5;
+const DELETE_RETRY_DELAY_MS = 100;
+
+const GITHUB_TAG_RELEASE_API_PATTERN =
+  /^https:\/\/api\.github\.com\/repos\/([^/]+\/[^/]+)\/releases\/tags\/([^/?#]+)$/;
 
 function githubReleaseHeaders() {
   const headers = { Accept: "application/vnd.github+json" };
   const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN;
   if (token) headers.Authorization = `Bearer ${token}`;
   return headers;
+}
+
+// When a pack pins both the exact asset filename and its sha256 for a fixed release
+// tag, download straight from github.com's release CDN instead of querying
+// api.github.com (which enforces a 60 req/hr unauthenticated per-IP limit, #3767).
+function resolvePinnedGithubReleaseAsset(releaseUrl, assetConfig, expectedDigests, expectedSizes) {
+  if (!assetConfig.assetName || !expectedDigests?.[assetConfig.assetName]) return null;
+  const match = GITHUB_TAG_RELEASE_API_PATTERN.exec(releaseUrl || "");
+  if (!match) return null;
+  const [, repo, rawTag] = match;
+  const tag = decodeURIComponent(rawTag);
+  return {
+    asset: {
+      name: assetConfig.assetName,
+      browser_download_url: `https://github.com/${repo}/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(assetConfig.assetName)}`,
+      size: expectedSizes?.[assetConfig.assetName] || 0,
+    },
+    version: tag,
+  };
 }
 
 function sha256File(filePath) {
@@ -85,13 +111,39 @@ class GpuBinaryManager {
     const binaryPath = path.join(this.binDir, assetConfig.outputName);
     try {
       if (!fs.existsSync(binaryPath)) return null;
-      if (getMissingRequiredLibraries(this.binDir, assetConfig).length === 0) return binaryPath;
+      const missing = getMissingRequiredLibraries(this.binDir, assetConfig);
+      if (missing.length === 0) return binaryPath;
+      if (this._lastLoggedMissingLibraries !== missing.join(",")) {
+        this._lastLoggedMissingLibraries = missing.join(",");
+        warnGpuFallback("GPU pack binary present but missing required runtime libraries", {
+          pack: this.config.name,
+          binaryPath,
+          missingLibraries: missing,
+        });
+      }
     } catch {}
     return null;
   }
 
   isDownloaded() {
     return this.getBinaryPath() !== null;
+  }
+
+  // The binary is on disk but a library this version requires is missing: a
+  // pack installed by an older release (1.10.0 started requiring the MSVC
+  // runtime in Windows whisper packs), not a pack that was never downloaded.
+  // See #2424.
+  needsUpdate() {
+    const assetConfig = this._getAssetConfig();
+    if (!assetConfig) return false;
+    try {
+      return (
+        fs.existsSync(path.join(this.binDir, assetConfig.outputName)) &&
+        getMissingRequiredLibraries(this.binDir, assetConfig).length > 0
+      );
+    } catch {
+      return false;
+    }
   }
 
   isDownloading() {
@@ -107,6 +159,14 @@ class GpuBinaryManager {
   }
 
   async _resolveAsset(assetConfig) {
+    const pinned = resolvePinnedGithubReleaseAsset(
+      this.config.releaseUrl,
+      assetConfig,
+      this.config.expectedDigests,
+      this.config.expectedSizes
+    );
+    if (pinned) return pinned;
+
     const release = await fetchJson(this.config.releaseUrl, { headers: githubReleaseHeaders() });
     if (!release?.assets) throw new Error(`Could not fetch ${this.config.name} release info`);
 
@@ -152,12 +212,12 @@ class GpuBinaryManager {
     const { signal, abort } = createDownloadSignal();
     this._downloadSignal = { abort };
 
-    const tempDir = getSafeTempDir();
     let archivePath = null;
     let extractDir = null;
     let stagingDir = null;
 
     try {
+      const tempDir = getSafeTempDir();
       await fsPromises.mkdir(this.binRoot, { recursive: true });
       await cleanupStaleDownloads(this.binRoot);
 
@@ -222,7 +282,13 @@ class GpuBinaryManager {
         );
       }
 
-      await fsPromises.rm(this.binDir, { recursive: true, force: true });
+      // Same retries as delete(): the old pack can be briefly locked on Windows
+      await fsPromises.rm(this.binDir, {
+        recursive: true,
+        force: true,
+        maxRetries: DELETE_MAX_RETRIES,
+        retryDelay: DELETE_RETRY_DELAY_MS,
+      });
       await fsPromises.rename(stagingDir, this.binDir);
       stagingDir = null;
 
@@ -250,30 +316,80 @@ class GpuBinaryManager {
     return false;
   }
 
+  // `error` is set when the pack's binary is still on disk afterwards. A pack
+  // on disk is used unless its WHISPER_*_ENABLED flag says "false", so callers
+  // must not report it removed (#3511).
   async delete() {
-    if (!this._getAssetConfig()) return { deletedCount: 0, freedBytes: 0 };
+    const assetConfig = this._getAssetConfig();
+    if (!assetConfig) return { deletedCount: 0, freedBytes: 0, error: null };
 
-    let deletedCount = 0;
-    let freedBytes = 0;
-
-    try {
-      const entries = await fsPromises.readdir(this.binDir);
+    const measureDir = async () => {
+      let count = 0;
+      let bytes = 0;
+      let entries = [];
+      try {
+        entries = await fsPromises.readdir(this.binDir);
+      } catch {
+        return { count: 0, bytes: 0 };
+      }
       for (const entry of entries) {
         try {
           const stats = await fsPromises.stat(path.join(this.binDir, entry));
-          freedBytes += stats.size;
-          deletedCount++;
+          bytes += stats.size;
+          count++;
         } catch {
-          // Still deleted with the directory below
+          // Entry disappeared or is unreadable
         }
       }
-      await fsPromises.rm(this.binDir, { recursive: true, force: true });
-    } catch {
-      // Pack directory may not exist
+      return { count, bytes };
+    };
+
+    const before = await measureDir();
+
+    let rmError = null;
+    try {
+      // Windows refuses to delete a file while antivirus or Smart App Control
+      // still has it open to scan, usually for a moment only
+      await fsPromises.rm(this.binDir, {
+        recursive: true,
+        force: true,
+        maxRetries: DELETE_MAX_RETRIES,
+        retryDelay: DELETE_RETRY_DELAY_MS,
+      });
+    } catch (err) {
+      rmError = err;
     }
 
-    debugLogger.info(`${this.config.name} binary deleted`, { deletedCount, freedBytes });
-    return { deletedCount, freedBytes };
+    const binaryStillExists = fs.existsSync(path.join(this.binDir, assetConfig.outputName));
+    const after = rmError || binaryStillExists ? await measureDir() : { count: 0, bytes: 0 };
+    const deletedCount = Math.max(0, before.count - after.count);
+    const freedBytes = Math.max(0, before.bytes - after.bytes);
+
+    // Leftover companion libraries alone can't run, so only the binary counts
+    if (binaryStillExists) {
+      const error = rmError?.message || "pack binary is still on disk";
+      debugLogger.warn(`${this.config.name} binary could not be deleted`, {
+        error,
+        code: rmError?.code,
+        path: this.binDir,
+        deletedCount,
+        freedBytes,
+      });
+      return { deletedCount, freedBytes, error };
+    }
+
+    if (rmError) {
+      debugLogger.warn(`${this.config.name} binary deleted, but leftover files remain`, {
+        error: rmError.message,
+        code: rmError.code,
+        path: this.binDir,
+        deletedCount,
+        freedBytes,
+      });
+    } else {
+      debugLogger.info(`${this.config.name} binary deleted`, { deletedCount, freedBytes });
+    }
+    return { deletedCount, freedBytes, error: null };
   }
 }
 
@@ -340,7 +456,33 @@ function detectOrphanedGpuPacks(packs) {
   return packs
     .filter(
       ({ manager, enabledEnvVar }) =>
-        process.env[enabledEnvVar] === "true" && manager.isSupported() && !manager.isDownloaded()
+        process.env[enabledEnvVar] === "true" &&
+        manager.isSupported() &&
+        !manager.isDownloaded() &&
+        !manager.needsUpdate()
+    )
+    .map(({ manager }) => manager.config.name);
+}
+
+// Packs an older release installed that this version can't use (needsUpdate).
+// A pack on disk implies the user wants it, unless its flag says "false".
+// Packs sharing a `group` are alternatives for one engine (whisper CUDA and
+// Vulkan): while one of them works, the other is never used and Settings
+// shows only the working one, so an outdated sibling isn't worth a notice.
+function detectOutdatedGpuPacks(packs) {
+  const isEnabled = (envVar) => (process.env[envVar] || "").toLowerCase() !== "false";
+  return packs
+    .filter(
+      ({ manager, enabledEnvVar, group }) =>
+        isEnabled(enabledEnvVar) &&
+        manager.needsUpdate() &&
+        !packs.some(
+          (other) =>
+            group &&
+            other.group === group &&
+            isEnabled(other.enabledEnvVar) &&
+            other.manager.isDownloaded()
+        )
     )
     .map(({ manager }) => manager.config.name);
 }
@@ -348,3 +490,5 @@ function detectOrphanedGpuPacks(packs) {
 module.exports = GpuBinaryManager;
 module.exports.migrateLegacyBinDir = migrateLegacyBinDir;
 module.exports.detectOrphanedGpuPacks = detectOrphanedGpuPacks;
+module.exports.detectOutdatedGpuPacks = detectOutdatedGpuPacks;
+module.exports.DISK_SPACE_MULTIPLIER = DISK_SPACE_MULTIPLIER;

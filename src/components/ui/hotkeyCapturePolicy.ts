@@ -14,3 +14,39 @@ export function shouldRestoreCaptureFocus(
 ): boolean {
   return activeElement === null || activeElement === body;
 }
+
+export interface HeldModifiers {
+  ctrl: boolean;
+  meta: boolean;
+  alt: boolean;
+  shift: boolean;
+}
+
+type ModifierKeyEvent = Pick<
+  KeyboardEvent,
+  "code" | "ctrlKey" | "metaKey" | "altKey" | "shiftKey"
+> & {
+  key?: string;
+};
+
+/**
+ * Modifiers held once this keydown lands. Chromium on X11/XWayland can leave the
+ * pressed key's own modifier out of its flags (a MetaLeft keydown reports metaKey
+ * false while ControlLeft reports ctrlKey true), so the field saw Ctrl+Meta as
+ * Ctrl alone (#2750). Prefer `e.key` when resolved so XKB modifier remaps
+ * (`ctrl:swapcaps`, `altwin:swap_lalt_lwin`) report the mapped modifier.
+ */
+export function heldModifiersAfterKeyDown(
+  e: ModifierKeyEvent,
+  prev?: HeldModifiers
+): HeldModifiers {
+  const hasMappedKey = Boolean(e.key && e.key !== "Unidentified");
+  const pressed = (stem: string, keys: string[]) =>
+    hasMappedKey ? keys.includes(e.key!) : e.code === `${stem}Left` || e.code === `${stem}Right`;
+  return {
+    ctrl: e.ctrlKey || Boolean(prev?.ctrl) || pressed("Control", ["Control"]),
+    meta: e.metaKey || Boolean(prev?.meta) || pressed("Meta", ["Meta", "Super", "OS"]),
+    alt: e.altKey || Boolean(prev?.alt) || pressed("Alt", ["Alt"]),
+    shift: e.shiftKey || Boolean(prev?.shift) || pressed("Shift", ["Shift"]),
+  };
+}

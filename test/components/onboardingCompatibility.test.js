@@ -16,6 +16,7 @@ async function createOnboardingRenderer(t, platform = "linux") {
     noExternal: ["react-i18next"],
     mockModules: {
       "react-i18next": `
+        export const initReactI18next = { type: "3rdParty", init() {} };
         export function useTranslation() {
           return { t(key) { return key; } };
         }
@@ -113,6 +114,25 @@ test("Linux onboarding exposes labelled minimize, maximize, and close controls i
   }
 });
 
+test("Back can be shown and held inert, so the footer stays put while onboarding finishes", async (t) => {
+  const vite = await createOnboardingRenderer(t);
+  const { default: OnboardingShell } = await vite.ssrLoadModule(
+    "/components/onboarding/OnboardingShell.tsx"
+  );
+  const back = (props) =>
+    renderToStaticMarkup(
+      React.createElement(
+        OnboardingShell,
+        { onBack: () => {}, ...props },
+        React.createElement("div")
+      )
+    ).match(/<button[^>]*aria-label="common\.back"[^>]*>/)?.[0];
+
+  assert.ok(back({}), "Back is shown");
+  assert.doesNotMatch(back({}), /\sdisabled=""/);
+  assert.match(back({ backDisabled: true }), /\sdisabled=""/);
+});
+
 test("a denied microphone exposes the existing Linux settings recovery", async (t) => {
   const vite = await createOnboardingRenderer(t);
   const { default: CompactPermissionsStep } = await vite.ssrLoadModule(
@@ -160,6 +180,38 @@ test("Linux onboarding shows paste-tool installation and recheck guidance", asyn
   assert.match(markup, /sudo apt install xdotool/);
   assert.match(markup, />pasteToolsInfo.recheck<\/button>/);
   assertGuidancePrecedesActions(markup, "sudo apt install xdotool");
+});
+
+// COSMIC never recommends wtype because cosmic-comp drops virtual-keyboard modifiers.
+test("COSMIC onboarding does not recommend wtype when uinput is available", async (t) => {
+  const vite = await createOnboardingRenderer(t);
+  const { default: CompactPermissionsStep } = await vite.ssrLoadModule(
+    "/components/onboarding/CompactPermissionsStep.tsx"
+  );
+
+  const render = (available = true) =>
+    renderToStaticMarkup(
+      React.createElement(CompactPermissionsStep, {
+        permissions: permissions({
+          pasteToolsInfo: {
+            platform: "linux",
+            available,
+            method: available ? "uinput" : null,
+            requiresPermission: false,
+            isWayland: true,
+            isWlroots: false,
+            isCosmic: true,
+            hasWtype: false,
+            recommendedInstall: available ? undefined : "xdotool",
+          },
+        }),
+        systemAudio,
+        onContinue: noop,
+      })
+    );
+
+  assert.doesNotMatch(render(true), /sudo apt install wtype/);
+  assert.match(render(false), /sudo apt install xdotool/);
 });
 
 test("permissions offers Back ahead of Continue and gates Continue on microphone access", async (t) => {
@@ -322,10 +374,80 @@ test("provider setup stages mark dictation complete before Assistant", async (t)
     "/components/onboarding/ProviderSetupStep.tsx"
   );
 
-  for (const stepId of ["byok-assistant", "local-assistant"]) {
-    const markup = renderToStaticMarkup(React.createElement(SetupStageStepper, { stepId }));
+  const markup = renderToStaticMarkup(
+    React.createElement(SetupStageStepper, { stepId: "byok-assistant" })
+  );
 
-    assert.match(markup, /data-icon="circle-check"/);
-    assert.doesNotMatch(markup, /data-icon="audio-lines"/);
-  }
+  assert.match(markup, /data-icon="circle-check"/);
+  assert.doesNotMatch(markup, /data-icon="audio-lines"/);
+});
+
+test("the Local card quotes the space its setup needs and offers no warning", async (t) => {
+  installBrowserGlobals(t, {
+    window: { electronAPI: { getPlatform: () => "darwin" } },
+  });
+  const vite = await createRendererServer(t, {
+    cachePrefix: "openwhispr-onboarding-setup-choice-",
+    noExternal: ["react-i18next"],
+    resolveAlias: { "@": require("node:path").resolve(__dirname, "../../src") },
+    mockModules: {
+      "react-i18next": `
+        export function useTranslation() {
+          return { t(key, values) { return values ? key + JSON.stringify(values) : key; } };
+        }
+        export const initReactI18next = { type: "3rdParty", init() {} };
+      `,
+    },
+  });
+  const { default: SetupChoiceStep } = await vite.ssrLoadModule(
+    "/components/onboarding/SetupChoiceStep.tsx"
+  );
+  const render = (props) =>
+    renderToStaticMarkup(
+      React.createElement(SetupChoiceStep, {
+        isSignedIn: true,
+        agentAllowed: true,
+        onSelect: noop,
+        onRequestAuthentication: noop,
+        ...props,
+      })
+    );
+
+  const markup = render({ localSpaceGb: 7, spokenLanguages: ["ar"] });
+  assert.match(markup, /setupChoice\.local\.tradeoffs\.space\{&quot;minimumSpace&quot;:7\}/);
+  assert.match(
+    markup,
+    /setupChoice\.cloud\.pros\.accuracyLanguage\{&quot;language&quot;:&quot;Arabic&quot;\}/
+  );
+  assert.match(
+    markup,
+    /setupChoice\.local\.tradeoffs\.accuracyLanguage\{&quot;language&quot;:&quot;Arabic&quot;\}/
+  );
+  assert.ok(
+    markup.indexOf("setupChoice.cloud.title") < markup.indexOf("setupChoice.local.title"),
+    "OpenWhispr Cloud renders first so users read the recommended option before Local"
+  );
+  assert.match(markup, /setupChoice\.cloud\.features\.assistant/);
+  assert.match(markup, /setupChoice\.local\.tradeoffs\.assistant/);
+  assert.match(
+    render({ agentAllowed: false }),
+    /setupChoice\.cloud\.features\.screenAware[\s\S]*setupChoice\.local\.tradeoffs\.screenAware/
+  );
+  assert.match(markup, /setupChoice\.local\.features\.flagshipModels/);
+  assert.doesNotMatch(markup, /warnings\.|features\.models/);
+  // Bilingual English + non-English still highlights the non-English accuracy delta.
+  assert.match(
+    render({ spokenLanguages: ["en-US", "ar"] }),
+    /setupChoice\.cloud\.pros\.accuracyLanguage\{&quot;language&quot;:&quot;Arabic&quot;\}/
+  );
+  // Multiple non-English languages, English-only, and unset/auto each resolve cleanly.
+  assert.match(
+    render({ spokenLanguages: ["ar", "fr"] }),
+    /setupChoice\.cloud\.pros\.accuracyMultilingual/
+  );
+  assert.match(render({ spokenLanguages: ["en-US"] }), /setupChoice\.cloud\.pros\.accuracyEnglish/);
+  assert.match(render({ spokenLanguages: [] }), /setupChoice\.cloud\.pros\.accuracyUnset/);
+  assert.match(render({ spokenLanguages: ["auto"] }), /setupChoice\.cloud\.pros\.accuracyUnset/);
+  // Until the plan and the space read land, the card keeps its 1 GB floor.
+  assert.match(render({}), /\{&quot;minimumSpace&quot;:1\}/);
 });

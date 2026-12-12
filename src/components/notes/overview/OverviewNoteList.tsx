@@ -8,6 +8,10 @@ import { formatRelativeTime } from "../../../utils/dateFormatting";
 import { useSpaceRoster } from "../../../hooks/useSpaceRoster";
 import { useAuth } from "../../../hooks/useAuth";
 import type { NoteItem, SpaceItem } from "../../../types/electron";
+import { Button } from "../../ui/button";
+import ThemedEmptyIllustration from "../../ui/ThemedEmptyIllustration";
+import notesEmptyLight from "../../../assets/empty-states/notes-empty-light.svg";
+import notesEmptyDark from "../../../assets/empty-states/notes-empty-dark.svg";
 
 interface OverviewNoteListProps {
   notes: NoteItem[];
@@ -34,25 +38,25 @@ export function OverviewNoteList({
 
   if (notes.length === 0) {
     return (
-      <div className="flex flex-col items-center py-8">
-        <p className="text-xs text-foreground/45 dark:text-foreground/45 mb-3">
-          {t("notes.overview.list.empty")}
-        </p>
-        <div className="flex items-center gap-2">
-          <button
-            onClick={onNewNote}
-            className="flex items-center gap-1.5 px-4 h-7 rounded-md bg-primary/8 dark:bg-primary/10 border border-primary/12 dark:border-primary/15 text-xs font-medium text-primary/70 hover:bg-primary/12 hover:text-primary hover:border-primary/20 transition-colors"
-          >
+      <div className="flex min-h-80 flex-col items-center justify-center px-4 py-8 text-center">
+        <ThemedEmptyIllustration
+          light={notesEmptyLight}
+          dark={notesEmptyDark}
+          width={327}
+          height={117}
+          className="[mask-image:linear-gradient(to_right,transparent,black_20%,black_80%,transparent)]"
+        />
+        <h2 className="mt-6 text-lg font-semibold text-primary">{t("notes.empty.title")}</h2>
+        <p className="mt-2 max-w-sm text-sm text-secondary">{t("notes.empty.description")}</p>
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+          <Button onClick={onNewNote} className="px-5 font-medium">
             <Plus size={11} />
             {t("notes.empty.createNote")}
-          </button>
+          </Button>
           {onAddExisting && (
-            <button
-              onClick={onAddExisting}
-              className="flex items-center gap-1.5 px-4 h-7 rounded-md border border-foreground/8 dark:border-white/10 text-xs text-foreground/45 hover:text-foreground/60 hover:border-foreground/15 hover:bg-foreground/3 dark:hover:bg-white/3 transition-colors"
-            >
+            <Button variant="outline" onClick={onAddExisting}>
               {t("notes.addToFolder.addExisting")}
-            </button>
+            </Button>
           )}
         </div>
       </div>
@@ -63,7 +67,7 @@ export function OverviewNoteList({
     <div className="pb-6">
       {groups.map((group) => (
         <div key={group.label}>
-          <div className="pt-4 pb-1 text-[10px] font-semibold text-muted-foreground/70 uppercase tracking-wider select-none">
+          <div className="pt-4 pb-1 text-[10px] font-semibold text-secondary/70 uppercase tracking-wider select-none">
             {group.label}
           </div>
           {group.items.map((note) => {
@@ -77,13 +81,10 @@ export function OverviewNoteList({
               <button
                 key={note.id}
                 onClick={() => onOpenNote(note.id)}
-                className="w-full flex items-center gap-3 px-2 py-2 -mx-2 rounded-md text-start hover:bg-foreground/4 dark:hover:bg-white/4 transition-colors duration-150 focus:outline-none focus-visible:ring-1 focus-visible:ring-ring/30"
+                className="w-full flex items-center gap-3 px-2 py-2 -mx-2 rounded-md text-start hover:bg-text-primary/4 transition-colors duration-150 focus:outline-none focus-visible:ring-1 focus-visible:ring-focus/30"
               >
-                <FileText
-                  size={14}
-                  className="text-foreground/45 dark:text-foreground/45 shrink-0"
-                />
-                <span className="text-[13px] text-foreground/85 truncate flex-1">
+                <FileText size={14} className="text-primary/45 shrink-0" />
+                <span className="text-[13px] text-primary/85 truncate flex-1">
                   {note.title || t("notes.list.untitled")}
                 </span>
                 {authorName && (
@@ -94,12 +95,12 @@ export function OverviewNoteList({
                       image={member?.image}
                       size="sm"
                     />
-                    <span className="text-[11px] text-foreground/45 max-w-28 truncate">
+                    <span className="text-[11px] text-primary/45 max-w-28 truncate">
                       {authorName}
                     </span>
                   </span>
                 )}
-                <span className="text-[11px] text-foreground/45 dark:text-foreground/45 shrink-0 tabular-nums">
+                <span className="text-[11px] text-primary/45 shrink-0 tabular-nums">
                   {formatRelativeTime(note.updated_at, t, locale)}
                 </span>
               </button>

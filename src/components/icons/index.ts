@@ -3,7 +3,51 @@ import { createIcon } from "./createIcon";
 import * as Nucleo from "./nucleo";
 
 export type { IconComponent, IconProps } from "./createIcon";
-export { Circle, Square } from "./primitives";
+export {
+  AlignCenter,
+  AlignJustify,
+  AlignRight,
+  ArrowUp,
+  Bold,
+  ChevronsUpDown,
+  Circle,
+  CopyRounded,
+  DoorOpen,
+  EnvelopePlus,
+  EyeOff,
+  FolderRounded,
+  FontFamily,
+  GitFork,
+  Heading,
+  Highlighter,
+  Italic,
+  Lightbulb,
+  List,
+  ListChecks,
+  ListEnd,
+  ListOrdered,
+  Maximize,
+  MessageCircleQuestion,
+  MicOff,
+  Minimize,
+  Office,
+  Quote,
+  RubyText,
+  SkillStack,
+  Square,
+  SquareSlash,
+  SquareSparkle,
+  Strikethrough,
+  Subscript,
+  Superscript,
+  Table,
+  TextColor,
+  TextSelect,
+  UserMinus,
+  UserSettings,
+  UserXmark,
+  Volume,
+} from "./primitives";
 
 export const AlertCircle = createIcon("alert-circle", Nucleo.CircleWarningOutline24);
 export const AlertTriangle = createIcon("alert-triangle", Nucleo.TriangleWarningOutline24);
@@ -65,6 +109,7 @@ export const Globe2 = createIcon("globe-2", Nucleo.GlobeOutline24);
 export const HardDrive = createIcon("hard-drive", Nucleo.HardDriveOutline24);
 export const HelpCircle = createIcon("help-circle", Nucleo.CircleQuestionOutline24);
 export const Home = createIcon("home", Nucleo.House4Outline24);
+export const ImagePlus = createIcon("image-plus", Nucleo.ImagePlusOutline24);
 export const Info = createIcon("info", Nucleo.CircleInfoOutline24);
 export const Key = createIcon("key", Nucleo.KeyOutline24);
 export const Keyboard = createIcon("keyboard", Nucleo.KeyboardOutline24);
@@ -102,7 +147,6 @@ export const NotebookPen = createIcon("notebook-pen", Nucleo.NotebookOutline24);
 export const PanelLeftClose = createIcon("panel-left-close", Nucleo.LayoutLeftOutline24);
 export const PanelLeftOpen = createIcon("panel-left-open", Nucleo.LayoutLeftOutline24);
 export const PanelRight = createIcon("panel-right", Nucleo.LayoutRightOutline24);
-export const PanelRightClose = createIcon("panel-right-close", Nucleo.SidebarRightOutline24);
 export const Pencil = createIcon("pencil", Nucleo.PencilOutline24);
 export const Play = createIcon("play", Nucleo.MediaPlayOutline24);
 export const Plus = createIcon("plus", Nucleo.PlusOutline24);
@@ -122,7 +166,7 @@ export const ShieldCheck = createIcon("shield-check", Nucleo.ShieldCheckOutline2
 export const Sliders = createIcon("sliders", Nucleo.Sliders2VerticalOutline24);
 export const Smile = createIcon("smile", Nucleo.FaceSmileOutline24);
 export const Sparkles = createIcon("sparkles", Nucleo.SparkleOutline24);
-export const SquarePen = createIcon("square-pen", Nucleo.ComposeOutline24);
+export const Star = createIcon("star", Nucleo.StarOutline24);
 export const Sun = createIcon("sun", Nucleo.SunOutline24);
 export const Terminal = createIcon("terminal", Nucleo.ConsoleOutline24);
 export const TestTube = createIcon("test-tube", Nucleo.TestTubeOutline24);

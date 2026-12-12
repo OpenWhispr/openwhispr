@@ -1,3 +1,4 @@
+import CreatorLinkField from "./CreatorLinkField";
 import React, { useCallback, useEffect, useState, useRef } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
@@ -14,11 +15,10 @@ import { discoverEmailAuth } from "../lib/emailAuthDiscovery";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { BIDI_VALUE_TOKEN, BidiInterpolatedText } from "./ui/BidiInterpolatedText";
-import { AlertCircle, ArrowRight, Building2, Check, Loader2, ChevronLeft } from "./icons";
+import { AlertCircle, ArrowLeft, ArrowRight, Building2, Loader2 } from "./icons";
 import logger from "../utils/logger";
 import { EMAIL_REGEX } from "../utils/validation";
 import { useDebouncedCallback } from "../hooks/useDebouncedCallback";
-import { getCachedPlatform } from "../utils/platform";
 import ForgotPasswordView from "./ForgotPasswordView";
 import { CompactOnboardingFrame } from "./onboarding/OnboardingShell";
 import {
@@ -75,14 +75,14 @@ function ProviderTile({
       disabled={disabled}
       title={title}
       aria-label={label}
-      className="flex h-12 min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-xl bg-[var(--onboarding-surface-secondary)] px-2 text-[var(--onboarding-text-primary)] transition-colors hover:bg-[var(--onboarding-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--onboarding-accent)_40%,transparent)] disabled:pointer-events-none disabled:opacity-100"
+      className="flex min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-xl bg-[var(--onboarding-surface-secondary)] px-2 py-2 text-[var(--onboarding-text-primary)] transition-colors hover:bg-[var(--onboarding-surface-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--onboarding-accent)_40%,transparent)] disabled:pointer-events-none disabled:opacity-100"
     >
       {loading ? (
-        <Loader2 className="size-4 animate-spin text-muted-foreground" />
+        <Loader2 className="size-4 animate-spin text-secondary" />
       ) : (
         <Icon className="size-4" />
       )}
-      <span className="truncate text-[13px]">{label}</span>
+      <span className="truncate text-[13px] leading-5">{label}</span>
     </button>
   );
 }
@@ -166,9 +166,13 @@ export default function AuthenticationStep({
   const [error, setError] = useState<string | null>(null);
   const [forgotPasswordOpen, setForgotPasswordOpen] = useState(false);
   const [oauthProtocolRegistered, setOauthProtocolRegistered] = useState(true);
-  const isMacOS = getCachedPlatform() === "darwin";
 
   const needsVerificationRef = useRef(false);
+  const isExchangingRef = useRef(false);
+  const pendingBrowserSignInRef = useRef<
+    { kind: "social"; provider: SocialProvider } | { kind: "sso" } | null
+  >(null);
+  const focusTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     window.electronAPI
@@ -215,10 +219,12 @@ export default function AuthenticationStep({
   useEffect(() => {
     if (isSocialLoading === null && !isSSOLoading) return;
 
-    let timeout: ReturnType<typeof setTimeout>;
-
     const handleFocus = () => {
-      timeout = setTimeout(() => {
+      if (isExchangingRef.current) return;
+      if (focusTimeoutRef.current) clearTimeout(focusTimeoutRef.current);
+      focusTimeoutRef.current = setTimeout(() => {
+        focusTimeoutRef.current = null;
+        if (isExchangingRef.current) return;
         setIsSocialLoading(null);
         setIsSSOLoading(false);
       }, 1000);
@@ -227,18 +233,59 @@ export default function AuthenticationStep({
     window.addEventListener("focus", handleFocus);
     return () => {
       window.removeEventListener("focus", handleFocus);
-      clearTimeout(timeout);
+      if (focusTimeoutRef.current) {
+        clearTimeout(focusTimeoutRef.current);
+        focusTimeoutRef.current = null;
+      }
     };
   }, [isSocialLoading, isSSOLoading]);
 
+  useEffect(() => {
+    const unsubscribe = window.electronAPI?.onBrowserSignInStatus?.((event) => {
+      if (!pendingBrowserSignInRef.current && !isExchangingRef.current) return;
+      if (event.status === "exchanging") {
+        isExchangingRef.current = true;
+        if (focusTimeoutRef.current) {
+          clearTimeout(focusTimeoutRef.current);
+          focusTimeoutRef.current = null;
+        }
+        const pending = pendingBrowserSignInRef.current;
+        if (pending?.kind === "social") {
+          setIsSocialLoading(pending.provider);
+        } else if (pending?.kind === "sso") {
+          setIsSSOLoading(true);
+        }
+        return;
+      }
+      pendingBrowserSignInRef.current = null;
+      isExchangingRef.current = false;
+      if (focusTimeoutRef.current) {
+        clearTimeout(focusTimeoutRef.current);
+        focusTimeoutRef.current = null;
+      }
+      setIsSocialLoading(null);
+      setIsSSOLoading(false);
+      if (event.status === "failed") {
+        setError(t("auth.errors.generic"));
+      }
+    });
+    return () => {
+      pendingBrowserSignInRef.current = null;
+      isExchangingRef.current = false;
+      unsubscribe?.();
+    };
+  }, [t]);
+
   const handleSocialSignIn = useCallback(
     async (provider: SocialProvider) => {
+      pendingBrowserSignInRef.current = { kind: "social", provider };
       setIsSocialLoading(provider);
       setError(null);
 
       const result = await signInWithSocial(provider);
 
       if (result.error) {
+        pendingBrowserSignInRef.current = null;
         setError(
           result.error.message ||
             t("auth.errors.failedProviderSignIn", {
@@ -257,12 +304,14 @@ export default function AuthenticationStep({
         setError(t("auth.sso.emailRequired"));
         return;
       }
+      pendingBrowserSignInRef.current = { kind: "sso" };
       setIsSSOLoading(true);
       setError(null);
 
       const result = await signInWithSSO(value.trim());
 
       if (result.error) {
+        pendingBrowserSignInRef.current = null;
         setError(result.error.message || t("auth.sso.failed"));
         setIsSSOLoading(false);
       }
@@ -298,6 +347,7 @@ export default function AuthenticationStep({
       if (!data) {
         // No discovery endpoint on this auth server — default to sign-up; an
         // existing email is still caught by the duplicate check at sign-up.
+        pendingBrowserSignInRef.current = null;
         setAuthMode("sign-up");
         return;
       }
@@ -311,6 +361,7 @@ export default function AuthenticationStep({
         if (discovery.required) await startSSOSignIn(email);
         return;
       }
+      pendingBrowserSignInRef.current = null;
       setAuthMode(data.exists ? "sign-in" : "sign-up");
     } catch (err) {
       logger.error("Error checking user existence", err, "auth");
@@ -335,6 +386,7 @@ export default function AuthenticationStep({
         return;
       }
 
+      pendingBrowserSignInRef.current = null;
       setIsSubmitting(true);
       setError(null);
 
@@ -395,6 +447,7 @@ export default function AuthenticationStep({
   );
 
   const handleBack = useCallback(() => {
+    pendingBrowserSignInRef.current = null;
     setAuthMode(null);
     setSsoDiscovery(null);
     setPassword("");
@@ -403,6 +456,7 @@ export default function AuthenticationStep({
   }, []);
 
   const handleForgotPassword = useCallback(() => {
+    pendingBrowserSignInRef.current = null;
     setForgotPasswordOpen(true);
     setError(null);
   }, []);
@@ -425,8 +479,8 @@ export default function AuthenticationStep({
       <CompactOnboardingFrame embedded={embedded}>
         <div className={`${frameInset("pt-48")} text-center`}>
           <h1 className={titleClass}>{t("auth.welcomeTitle")}</h1>
-          <p className="mt-3 text-base text-muted-foreground">{t("auth.welcomeSubtitle")}</p>
-          <div className="mt-8 rounded-xl border border-warning/20 bg-warning/5 p-3 text-sm text-warning">
+          <p className="mt-3 text-base text-secondary">{t("auth.welcomeSubtitle")}</p>
+          <div className="mt-8 rounded-xl border border-amber-solid/20 bg-amber-solid/5 p-3 text-sm text-amber">
             {t("auth.cloudNotConfigured")}
           </div>
           {onContinueWithoutAccount && (
@@ -445,16 +499,15 @@ export default function AuthenticationStep({
     return (
       <CompactOnboardingFrame embedded={embedded}>
         <div className={`${frameInset("pt-48")} text-center`}>
-          <div className="mx-auto flex size-12 items-center justify-center rounded-full border border-border bg-card shadow-sm">
-            <Check className="size-5 text-success" />
-          </div>
-          <p className="mt-6 text-2xl font-medium leading-tight tracking-tight">
-            <span className="block">{t("auth.signedIn.welcomeBack")}</span>
-            {user?.name && <span className="mt-1 block">{user.name}</span>}
-          </p>
-          <Button onClick={onAuthComplete} className="mt-7 h-12 w-fit min-w-32 px-6">
+          {/* One string with the name interpolated, so each locale places the
+              name and its punctuation itself (ja appends さん, ar uses ،). */}
+          <h1 className={`${titleClass} text-balance`}>
+            {user?.name
+              ? t("auth.signedIn.welcomeBackNamed", { name: user.name })
+              : t("auth.signedIn.welcomeBack")}
+          </h1>
+          <Button onClick={onAuthComplete} className="mt-6 h-10 w-full text-[15px]">
             {t("auth.common.continue")}
-            <ArrowRight className="size-4 rtl:rotate-180" />
           </Button>
           {onSignOut && (
             <button
@@ -535,15 +588,15 @@ export default function AuthenticationStep({
           </button>
 
           {!oauthProtocolRegistered && (
-            <p className="mt-3 text-center text-xs leading-tight text-muted-foreground/80">
+            <p className="mt-3 text-center text-xs leading-tight text-secondary/80">
               {t("auth.social.protocolUnavailable")}
             </p>
           )}
 
           {error && (
-            <div className="mt-3 flex items-center gap-2 rounded-md border border-destructive/20 bg-destructive/5 px-3 py-2 text-start">
-              <AlertCircle className="size-3.5 shrink-0 text-destructive" />
-              <p className="text-xs text-destructive">{error}</p>
+            <div className="mt-3 flex items-center gap-2 rounded-md border border-red-solid/20 bg-red-solid/5 px-3 py-2 text-start">
+              <AlertCircle className="size-3.5 shrink-0 text-red-solid" />
+              <p className="text-xs text-red">{error}</p>
             </div>
           )}
         </div>
@@ -558,20 +611,20 @@ export default function AuthenticationStep({
           <button
             type="button"
             onClick={handleBack}
-            className="flex items-center gap-0.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
+            className="flex items-center gap-0.5 text-xs text-secondary transition-colors hover:text-primary"
           >
-            <ChevronLeft className="h-3 w-3 rtl:rotate-180" />
+            <ArrowLeft className="h-3 w-3 rtl:rotate-180" />
             {t("auth.common.back")}
           </button>
 
           <div className="pb-1 text-center">
-            <p dir="ltr" className="mb-2 text-sm leading-tight text-muted-foreground/70">
+            <p dir="ltr" className="mb-2 text-sm leading-tight text-secondary/70">
               {email}
             </p>
-            <p className="text-lg font-semibold leading-tight tracking-tight text-foreground">
+            <p className="text-lg font-semibold leading-tight tracking-tight text-primary">
               {t("auth.sso.companySignInTitle")}
             </p>
-            <p className="mt-1 text-xs leading-snug text-muted-foreground">
+            <p className="mt-1 text-xs leading-snug text-secondary">
               <BidiInterpolatedText
                 text={t(
                   ssoDiscovery.required
@@ -605,9 +658,10 @@ export default function AuthenticationStep({
               type="button"
               variant="ghost"
               size="sm"
-              className="w-full font-normal text-muted-foreground"
+              className="w-full font-normal text-secondary"
               disabled={isSSOLoading}
               onClick={() => {
+                pendingBrowserSignInRef.current = null;
                 setSsoDiscovery(null);
                 setAuthMode(ssoDiscovery.exists ? "sign-in" : "sign-up");
               }}
@@ -617,9 +671,9 @@ export default function AuthenticationStep({
           )}
 
           {error && (
-            <div className="flex items-center gap-1.5 rounded border border-destructive/20 bg-destructive/5 px-2.5 py-1.5">
-              <AlertCircle className="h-3 w-3 shrink-0 text-destructive" />
-              <p className="text-xs leading-snug text-destructive">{error}</p>
+            <div className="flex items-center gap-1.5 rounded border border-red-solid/20 bg-red-solid/5 px-2.5 py-1.5">
+              <AlertCircle className="h-3 w-3 shrink-0 text-red-solid" />
+              <p className="text-xs leading-snug text-red">{error}</p>
             </div>
           )}
         </div>
@@ -660,11 +714,12 @@ export default function AuthenticationStep({
               style={embedded ? undefined : ({ WebkitAppRegion: "no-drag" } as React.CSSProperties)}
               disabled={isSubmitting}
             >
-              <ChevronLeft className="size-3.5 rtl:rotate-180" />
+              <ArrowLeft className="size-3.5 rtl:rotate-180" />
               {t("auth.common.back")}
             </button>
           )}
 
+          <CreatorLinkField />
           <form onSubmit={handleSubmit} className="mt-4 space-y-3 text-start">
             <label className="block space-y-2">
               <span className="text-xs text-[var(--onboarding-text-secondary)]">
@@ -713,9 +768,9 @@ export default function AuthenticationStep({
             </label>
 
             {error && (
-              <div className="px-2.5 py-1.5 rounded bg-destructive/5 border border-destructive/20 flex items-center gap-1.5">
-                <AlertCircle className="w-3 h-3 text-destructive shrink-0" />
-                <p className="text-xs text-destructive leading-snug">{error}</p>
+              <div className="px-2.5 py-1.5 rounded bg-red-solid/5 border border-red-solid/20 flex items-center gap-1.5">
+                <AlertCircle className="w-3 h-3 text-red-solid shrink-0" />
+                <p className="text-xs text-red leading-snug">{error}</p>
               </div>
             )}
 
@@ -775,17 +830,13 @@ export default function AuthenticationStep({
       onClick: () => handleSocialSignIn("google"),
       loading: isSocialLoading === "google",
     },
-    ...(isMacOS
-      ? [
-          {
-            id: "apple",
-            label: "Apple",
-            icon: AppleIcon,
-            onClick: () => handleSocialSignIn("apple"),
-            loading: isSocialLoading === "apple",
-          },
-        ]
-      : []),
+    {
+      id: "apple",
+      label: "Apple",
+      icon: AppleIcon,
+      onClick: () => handleSocialSignIn("apple"),
+      loading: isSocialLoading === "apple",
+    },
     {
       id: "microsoft",
       label: "Microsoft",
@@ -810,6 +861,7 @@ export default function AuthenticationStep({
           {t("auth.welcomeSubtitle")}
         </p>
 
+        <CreatorLinkField />
         <form
           onSubmit={(event) => {
             event.preventDefault();
@@ -860,15 +912,15 @@ export default function AuthenticationStep({
         </div>
 
         {!oauthProtocolRegistered && (
-          <p className="mt-2 text-center text-xs leading-tight text-muted-foreground/80">
+          <p className="mt-2 text-center text-xs leading-tight text-secondary/80">
             {t("auth.social.protocolUnavailable")}
           </p>
         )}
 
         {error && (
-          <div className="mt-2 flex items-center gap-2 rounded-md border border-destructive/20 bg-destructive/5 px-3 py-2 text-start">
-            <AlertCircle className="size-3.5 shrink-0 text-destructive" />
-            <p className="text-xs text-destructive">{error}</p>
+          <div className="mt-2 flex items-center gap-2 rounded-md border border-red-solid/20 bg-red-solid/5 px-3 py-2 text-start">
+            <AlertCircle className="size-3.5 shrink-0 text-red-solid" />
+            <p className="text-xs text-red">{error}</p>
           </div>
         )}
 

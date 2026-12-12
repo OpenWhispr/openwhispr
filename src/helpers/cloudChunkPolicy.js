@@ -1,6 +1,7 @@
 const { createAbortError } = require("./abortError");
 const { formatTimestamp } = require("./speakerMerge");
 const { i18nMain } = require("./i18nMain");
+const { AUDIO_POLICY_REFUSAL_CODES } = require("./audioPolicyRefusals");
 
 // Retry/backoff/concurrency policy for the chunked cloud upload path (#1326).
 // Kept free of electron imports so the rules stay unit-testable.
@@ -47,8 +48,9 @@ const CLOUD_CHUNK_MAX_LOSS_RATIO = 0.5;
 const SILENT_CHUNK = Symbol("silent-cloud-chunk");
 
 // Codes that doom the whole job, not just one chunk: retrying the siblings can
-// only burn time and quota.
-const FATAL_CHUNK_CODES = new Set(["AUTH_EXPIRED", "LIMIT_REACHED"]);
+// only burn time and quota. An org policy refusal must also surface with its
+// code so the caller can refresh the policy and show the org's reason.
+const FATAL_CHUNK_CODES = new Set(["AUTH_EXPIRED", "LIMIT_REACHED", ...AUDIO_POLICY_REFUSAL_CODES]);
 
 const NON_RETRYABLE_CHUNK_CODES = new Set([...FATAL_CHUNK_CODES, "NO_SPEECH_DETECTED"]);
 
@@ -123,7 +125,14 @@ function summarizeChunkResults(results) {
 // omitted, and a known input duration clamps the final gap to its real end. The
 // marker is read by users and pasted by dictation, so it is localized like the
 // [Speaker N] labels in transcriptFormatter.
-function assembleChunkTranscript(results, segmentDurationSeconds, totalDurationSeconds) {
+// `spans` gives each chunk's own start and end in seconds, for chunks cut to
+// varying lengths.
+function assembleChunkTranscript(
+  results,
+  segmentDurationSeconds,
+  totalDurationSeconds,
+  { preserveWhitespace = false, spans } = {}
+) {
   const pieces = [];
   for (let i = 0; i < results.length; i++) {
     if (results[i] === SILENT_CHUNK) continue;
@@ -133,10 +142,10 @@ function assembleChunkTranscript(results, segmentDurationSeconds, totalDurationS
     }
     const gapStart = i;
     while (i + 1 < results.length && results[i + 1] == null) i++;
-    const gapEnd = (i + 1) * segmentDurationSeconds;
+    const gapEnd = spans ? spans[i].end : (i + 1) * segmentDurationSeconds;
     pieces.push(
       i18nMain.t("transcript.missingAudio", {
-        from: formatTimestamp(gapStart * segmentDurationSeconds),
+        from: formatTimestamp(spans ? spans[gapStart].start : gapStart * segmentDurationSeconds),
         to: formatTimestamp(
           Number.isFinite(totalDurationSeconds) && totalDurationSeconds > 0
             ? Math.min(gapEnd, totalDurationSeconds)
@@ -145,7 +154,40 @@ function assembleChunkTranscript(results, segmentDurationSeconds, totalDurationS
       })
     );
   }
-  return pieces.join(" ").replace(/\s+/g, " ").trim();
+  const transcript = pieces.join(" ");
+  return (preserveWhitespace ? transcript : transcript.replace(/\s+/g, " ")).trim();
+}
+
+// Shifts per-chunk timed segments onto the source audio timeline using exact
+// chunk spans; falls back to one chunk-bounded span when a provider returns
+// plain text only.
+function assembleChunkSegments(results, spans) {
+  const segments = [];
+  for (let i = 0; i < results.length; i++) {
+    const result = results[i];
+    if (result == null || result === SILENT_CHUNK) continue;
+    const span = spans?.[i];
+    const chunkStart = Number.isFinite(span?.start) ? span.start : 0;
+    const chunkEnd = Number.isFinite(span?.end) && span.end > chunkStart ? span.end : null;
+    if (Array.isArray(result.segments) && result.segments.length > 0) {
+      let added = 0;
+      for (const seg of result.segments) {
+        const text = typeof seg?.text === "string" ? seg.text.trim() : "";
+        if (!text || !Number.isFinite(seg.start) || !Number.isFinite(seg.end)) continue;
+        const start = chunkStart + Math.max(0, seg.start);
+        const rawEnd = chunkStart + Math.max(seg.start, seg.end);
+        const end = chunkEnd != null ? Math.min(chunkEnd, Math.max(start, rawEnd)) : rawEnd;
+        segments.push({ start, end, text });
+        added += 1;
+      }
+      if (added > 0) continue;
+    }
+    const text = typeof result.text === "string" ? result.text.trim() : "";
+    if (text && chunkEnd != null) {
+      segments.push({ start: chunkStart, end: chunkEnd, text });
+    }
+  }
+  return segments;
 }
 
 function chunkRetryDelayMs(attempt, random = Math.random) {
@@ -246,6 +288,7 @@ module.exports = {
   isTeardownCollateral,
   summarizeChunkResults,
   assembleChunkTranscript,
+  assembleChunkSegments,
   chunkRetryDelayMs,
   abortableSleep,
   createTeardownGate,

@@ -16,6 +16,7 @@ function createHarness() {
     refCursor: 0,
     values: {},
     refs: {},
+    socialSignIns: [],
     effects: [],
     cleanups: [],
     debouncedCalls: 0,
@@ -74,7 +75,7 @@ async function settleAsyncHandler() {
   await new Promise((resolve) => setImmediate(resolve));
 }
 
-test("email authentication discovers accounts, restores drafts, and persists them once per pause", async (t) => {
+async function createAuthenticationRenderer(t) {
   installBrowserGlobals(t, { window: { electronAPI: {} } });
   // The compact Back control is portalled to body (it has to out-stack the
   // onboarding shell's drag band), so rendering reads document.body.
@@ -90,6 +91,7 @@ test("email authentication discovers accounts, restores drafts, and persists the
     cachePrefix: "openwhispr-authentication-step-",
     noExternal: ["react", "react-dom", "react-i18next"],
     mockModules: {
+      "/stores/affiliateStore": `export function useAffiliateStore() { return { enabled: false }; }`,
       // A minimal renderer rather than react-dom: it returns the element tree so
       // the assertions can read rendered output, and it collects effects so the
       // render helper can run them. Nothing here is keyed on hook call order.
@@ -153,7 +155,10 @@ test("email authentication discovers accounts, restores drafts, and persists the
           },
           signIn: { async email() { return {}; } },
         };
-        export async function signInWithSocial() { return {}; }
+        export async function signInWithSocial(provider) {
+          globalThis.__authenticationStepHarness.socialSignIns.push(provider);
+          return {};
+        }
         export async function signInWithSSO(email) {
           const harness = globalThis.__authenticationStepHarness;
           harness.ssoCalls.push(email);
@@ -178,6 +183,8 @@ test("email authentication discovers accounts, restores drafts, and persists the
         return children;
       }`,
       "/utils/logger": `export default { error() {} };`,
+      // Off-macOS on purpose: a platform gate around a provider fails the
+      // Apple sign-in test instead of passing on the Node default.
       "/utils/platform": `export function getCachedPlatform() { return "linux"; }`,
       "/ForgotPasswordView": `export default function ForgotPasswordView() { return null; }`,
       "/OnboardingShell": `
@@ -225,6 +232,12 @@ test("email authentication discovers accounts, restores drafts, and persists the
     await settleAsyncHandler();
     return render(harness, overrides);
   };
+
+  return { render, typeEmail, submitEmail };
+}
+
+test("email authentication discovers accounts, restores drafts, and persists them once per pause", async (t) => {
+  const { render, typeEmail, submitEmail } = await createAuthenticationRenderer(t);
 
   const existingAccount = createHarness();
   existingAccount.discoveryResult = { exists: true };
@@ -399,4 +412,118 @@ test("email authentication discovers accounts, restores drafts, and persists the
   assert.deepEqual(flushedWrites, [
     { authMode: null, email: "gone@example.com", fullName: "", ssoDiscovery: null },
   ]);
+});
+
+test("Apple sign-in is offered off macOS and shares the browser sign-in gate", async (t) => {
+  const { render } = await createAuthenticationRenderer(t);
+
+  const harness = createHarness();
+  const appleTile = providerTile(render(harness), "Apple");
+  assert.ok(appleTile, "Apple sign-in should render on Linux");
+  await appleTile.props.onClick();
+  assert.deepEqual(harness.socialSignIns, ["apple"]);
+
+  globalThis.window.electronAPI.getOAuthProtocolRegistered = async () => false;
+  const unregistered = createHarness();
+  render(unregistered);
+  await settleAsyncHandler();
+  const blockedTile = providerTile(render(unregistered), "Apple");
+  assert.equal(blockedTile.props.disabled, true);
+  assert.equal(blockedTile.props.title, "auth.social.protocolUnavailable");
+});
+
+test("browser sign-in status preserves loading during exchange and handles cancel/failure", async (t) => {
+  const { render, submitEmail } = await createAuthenticationRenderer(t);
+  const focusListeners = new Set();
+  let statusListener = null;
+
+  globalThis.window.addEventListener = (event, fn) => {
+    if (event === "focus") focusListeners.add(fn);
+  };
+  globalThis.window.removeEventListener = (event, fn) => {
+    if (event === "focus") focusListeners.delete(fn);
+  };
+  globalThis.window.electronAPI.onBrowserSignInStatus = (cb) => {
+    statusListener = cb;
+    return () => {
+      if (statusListener === cb) statusListener = null;
+    };
+  };
+
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => t.mock.timers.reset());
+
+  const harness = createHarness();
+  render(harness);
+  assert.ok(statusListener, "should subscribe to browser sign-in status");
+
+  // Unsolicited failed status while idle must not show an error.
+  statusListener({ status: "failed", reason: "token_in_link" });
+  let tree = render(harness);
+  assert.doesNotMatch(textContent(tree), /auth\.errors\.generic/);
+
+  const googleTile = providerTile(tree, "Google");
+  assert.ok(googleTile, "Google sign-in tile should render");
+  await googleTile.props.onClick();
+
+  tree = render(harness);
+  assert.equal(providerTile(tree, "Google").props.loading, true);
+
+  // Window regains focus, scheduling the 1s timeout, before exchanging begins.
+  for (const listener of focusListeners) listener();
+  statusListener({ status: "exchanging" });
+  t.mock.timers.tick(1500);
+  tree = render(harness);
+  assert.equal(
+    providerTile(tree, "Google").props.loading,
+    true,
+    "exchanging must cancel the focus timeout and keep the spinner active"
+  );
+
+  // Additional focus while exchanging also keeps the spinner active.
+  for (const listener of focusListeners) listener();
+  t.mock.timers.tick(1500);
+  tree = render(harness);
+  assert.equal(providerTile(tree, "Google").props.loading, true);
+
+  // Cancelling an account switch clears loading without showing an error.
+  statusListener({ status: "cancelled" });
+  tree = render(harness);
+  assert.equal(providerTile(tree, "Google").props.loading, false);
+  assert.doesNotMatch(textContent(tree), /auth\.errors\.generic/);
+
+  // Late exchanging arriving AFTER the 1s focus timeout re-engages loading until failure.
+  await providerTile(tree, "Google").props.onClick();
+  tree = render(harness);
+  assert.equal(providerTile(tree, "Google").props.loading, true);
+  for (const listener of focusListeners) listener();
+  t.mock.timers.tick(1500);
+  tree = render(harness);
+  assert.equal(providerTile(tree, "Google").props.loading, false);
+
+  statusListener({ status: "exchanging" });
+  tree = render(harness);
+  assert.equal(
+    providerTile(tree, "Google").props.loading,
+    true,
+    "late exchanging must restore the spinner for the pending provider"
+  );
+  for (const listener of focusListeners) listener();
+  t.mock.timers.tick(1500);
+  tree = render(harness);
+  assert.equal(providerTile(tree, "Google").props.loading, true);
+
+  statusListener({ status: "failed", reason: "not_redeemed" });
+  tree = render(harness);
+  assert.equal(providerTile(tree, "Google").props.loading, false);
+  assert.match(textContent(tree), /auth\.errors\.generic/);
+
+  // Unsolicited failed status on the email/password step must not overwrite the form.
+  const emailHarness = createHarness();
+  emailHarness.discoveryResult = { exists: true };
+  await submitEmail(emailHarness, "returning@example.com");
+  statusListener({ status: "failed", reason: "unknown_state" });
+  const passwordTree = render(emailHarness);
+  assert.ok(passwordField(passwordTree));
+  assert.doesNotMatch(textContent(passwordTree), /auth\.errors\.generic/);
 });

@@ -1,16 +1,23 @@
+import { normalizeBaseUrl } from "../config/constants.ts";
+import { resolveSarvamMode, sarvamKeyterms } from "../utils/sarvam.js";
+import { getProviderLanguageHint } from "../utils/languageSupport.ts";
+import { isSecureHttpEndpoint } from "../utils/urlUtils.ts";
+
 // Note recording only offers providers the main process will actually run:
 // meeting prepare/start check ALLOWED_MEETING_PROVIDERS (derived from the
 // streaming client table in meetingStreamingProviders.js) and reject anything
-// else with no user-visible message. Without this intersection, every registry
-// model marked `streaming: true` reaches the notes picker — including
-// dictation-only ones like Gemini Live — and fails silently there. The closure
-// is pinned by test/helpers/meetingStreamingProviders.test.js.
+// else with no user-visible message. The closure is pinned by
+// test/helpers/meetingStreamingProviders.test.js.
 export const MEETING_STREAMING_PROVIDER_IDS = [
   "openai",
   "assemblyai",
   "deepgram",
+  "gemini",
   "corti",
   "tinfoil",
+  "zoom",
+  "sarvam",
+  "elevenlabs",
 ];
 
 export function filterMeetingStreamingProviders(providers) {
@@ -22,10 +29,114 @@ const DEFAULT_MANAGED_PROVIDER = {
   models: [{ id: "gpt-4o-mini-transcribe", default: true }],
 };
 
-const resolveModel = (provider, selectedModel) =>
-  provider.models.find((model) => model.id === selectedModel)?.id ??
-  provider.models.find((model) => model.default)?.id ??
-  provider.models[0]?.id;
+export function mergeMeetingKeyterms(
+  keyterms,
+  attendeeNames,
+  { personalCount = null, cap = Infinity } = {}
+) {
+  const baseList = Array.isArray(keyterms) ? keyterms : [];
+  const validAttendees = Array.isArray(attendeeNames)
+    ? attendeeNames
+        .map((raw) => (typeof raw === "string" ? raw.trim() : ""))
+        .filter((name) => name.length > 0 && !name.includes("@"))
+    : [];
+
+  if (cap <= 0) return [];
+
+  if (personalCount === null) {
+    const seen = new Set();
+    const merged = [];
+    for (const list of [baseList, validAttendees]) {
+      for (const raw of list) {
+        const term = typeof raw === "string" ? raw.trim() : "";
+        if (!term) continue;
+        const key = term.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        merged.push(term);
+        if (merged.length >= cap) return merged;
+      }
+    }
+    return merged;
+  }
+
+  const dedupeTerms = (list) => {
+    const seenLocal = new Set();
+    const out = [];
+    for (const raw of list) {
+      const word = typeof raw === "string" ? raw.trim() : "";
+      if (!word) continue;
+      const key = word.toLowerCase();
+      if (seenLocal.has(key)) continue;
+      seenLocal.add(key);
+      out.push(word);
+    }
+    return out;
+  };
+
+  const splitAt = Math.max(0, personalCount);
+  const personal = dedupeTerms(baseList.slice(0, splitAt));
+  const uniqueAttendees = dedupeTerms(validAttendees);
+  const attendees = Number.isFinite(cap) ? uniqueAttendees.slice(0, cap) : uniqueAttendees;
+
+  const attendeeKeys = new Set(attendees.map((name) => name.toLowerCase()));
+  let nonAttendeePersonalSlots = Number.isFinite(cap)
+    ? Math.max(0, cap - attendees.length)
+    : Infinity;
+  const keptPersonal = [];
+  for (let i = personal.length - 1; i >= 0; i--) {
+    const word = personal[i];
+    if (attendeeKeys.has(word.toLowerCase())) {
+      keptPersonal.push(word);
+    } else if (nonAttendeePersonalSlots > 0) {
+      keptPersonal.push(word);
+      nonAttendeePersonalSlots -= 1;
+    }
+  }
+  keptPersonal.reverse();
+
+  const seen = new Set();
+  const result = [];
+  const pushUnique = (raw) => {
+    const word = typeof raw === "string" ? raw.trim() : "";
+    if (!word) return;
+    const key = word.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    result.push(word);
+  };
+  for (const word of keptPersonal) pushUnique(word);
+  for (const name of attendees) pushUnique(name);
+  for (const word of baseList.slice(splitAt)) {
+    if (result.length >= cap) break;
+    pushUnique(word);
+  }
+  return result.length > cap ? result.slice(0, cap) : result;
+}
+
+const resolveModel = (provider, selectedModel) => {
+  const models = Array.isArray(provider.models) ? provider.models : [];
+  return (
+    models.find((model) => model.id === selectedModel)?.id ??
+    models.find((model) => model.default || model.id === provider.defaultModel)?.id ??
+    models[0]?.id ??
+    provider.model ??
+    provider.defaultModel
+  );
+};
+
+export function resolveMeetingLocalModel({
+  localProvider,
+  whisperModel,
+  parakeetModel,
+  cohereModel,
+}) {
+  if (localProvider === "nvidia") return parakeetModel || "parakeet-tdt-0.6b-v3";
+  if (localProvider === "cohere") return cohereModel || "cohere-transcribe-03-2026";
+  return whisperModel || "base";
+}
+
+const BYOK_KEYTERM_PROVIDER_IDS = new Set(["deepgram", "assemblyai", "zoom", "openai", "gemini"]);
 
 export function resolveMeetingTranscriptionOptions({
   transcriptionMode,
@@ -36,42 +147,70 @@ export function resolveMeetingTranscriptionOptions({
   cohereModel,
   selectedProvider,
   selectedModel,
+  remoteTranscriptionUrl,
+  remoteTranscriptionModel,
   byokProviders,
   managedProviders,
+  sarvamMode,
   cortiEnvironment,
   cortiTenant,
   keyterms,
+  attendeeNames = undefined,
 }) {
+  const mergedKeyterms = attendeeNames?.length
+    ? mergeMeetingKeyterms(keyterms, attendeeNames)
+    : keyterms;
+
   if (transcriptionMode === "local") {
     return {
       provider: "local",
       localProvider,
-      localModel:
-        localProvider === "nvidia"
-          ? parakeetModel || "parakeet-tdt-0.6b-v3"
-          : localProvider === "cohere"
-            ? cohereModel || "cohere-transcribe-03-2026"
-            : whisperModel || "base",
+      localModel: resolveMeetingLocalModel({
+        localProvider,
+        whisperModel,
+        parakeetModel,
+        cohereModel,
+      }),
       language,
     };
   }
 
   if (transcriptionMode === "openwhispr") {
     const provider = managedProviders?.[0] ?? DEFAULT_MANAGED_PROVIDER;
+    const model = resolveModel(provider, selectedModel);
+    const managedKeyterms =
+      provider.id === "sarvam"
+        ? model === "saaras:v4"
+          ? sarvamKeyterms(mergedKeyterms)
+          : undefined
+        : mergedKeyterms;
     return {
       provider: `${provider.id}-realtime`,
-      model: resolveModel(provider, selectedModel),
+      model,
       mode: "openwhispr",
-      language,
+      language: getProviderLanguageHint(provider.id, language),
+      ...(managedKeyterms?.length ? { keyterms: managedKeyterms } : {}),
     };
   }
 
-  // These two are reachable from a settings copy the user never made by hand —
-  // the 1.6.10 follow-flag migration carried a dictation choice Note Recording
-  // cannot serve — so they are sentinels that MeetingRecordingMount translates,
-  // not English sentences. Anything after the colon is an argument.
   if (transcriptionMode === "self-hosted") {
-    throw new Error("unsupportedSelfHosted");
+    const baseUrl = typeof remoteTranscriptionUrl === "string" ? remoteTranscriptionUrl.trim() : "";
+    if (!baseUrl) {
+      throw new Error("missingSelfHostedUrl");
+    }
+    const normalized = normalizeBaseUrl(baseUrl);
+    if (!normalized || !isSecureHttpEndpoint(normalized)) {
+      throw new Error("invalidSelfHostedUrl");
+    }
+    const model =
+      typeof remoteTranscriptionModel === "string" ? remoteTranscriptionModel.trim() : "";
+    return {
+      provider: "self-hosted",
+      mode: "self-hosted",
+      baseUrl,
+      model,
+      language: getProviderLanguageHint("self-hosted", language),
+    };
   }
 
   if (transcriptionMode !== "providers") {
@@ -89,7 +228,7 @@ export function resolveMeetingTranscriptionOptions({
     provider: `${provider.id}-realtime`,
     model: resolveModel(provider, selectedModel),
     mode: "byok",
-    language,
+    language: getProviderLanguageHint(provider.id, language),
   };
 
   if (provider.id === "corti") {
@@ -97,8 +236,21 @@ export function resolveMeetingTranscriptionOptions({
       ...options,
       environment: cortiEnvironment,
       tenant: cortiTenant,
-      keyterms,
+      keyterms: mergedKeyterms,
     };
+  }
+
+  if (provider.id === "sarvam")
+    return {
+      ...options,
+      sarvamMode: resolveSarvamMode(sarvamMode),
+      ...(options.model === "saaras:v4" && { keyterms: sarvamKeyterms(mergedKeyterms) }),
+    };
+  // ElevenLabs takes the dictionary as keyterms on the socket it opens.
+  if (provider.id === "elevenlabs") return { ...options, keyterms: mergedKeyterms };
+
+  if (BYOK_KEYTERM_PROVIDER_IDS.has(provider.id) && mergedKeyterms?.length) {
+    return { ...options, keyterms: mergedKeyterms };
   }
 
   return options;

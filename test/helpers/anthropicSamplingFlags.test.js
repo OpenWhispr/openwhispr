@@ -17,8 +17,12 @@ test("every Anthropic model declares sampling support explicitly", () => {
 
 test("models from Opus 4.7 onward do not receive temperature", () => {
   for (const id of [
+    "claude-fable-5-2",
     "claude-fable-5-1",
     "claude-fable-5",
+    "claude-opus-5-5",
+    "claude-sonnet-5-5",
+    "claude-haiku-5-5",
     "claude-sonnet-5",
     "claude-opus-5",
     "claude-opus-4-8",

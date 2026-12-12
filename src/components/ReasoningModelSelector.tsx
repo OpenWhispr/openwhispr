@@ -1,4 +1,5 @@
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
+import { useRegistryVersion } from "../hooks/useRegistryVersion";
 import { useTranslation } from "react-i18next";
 import type {
   LlamaServerStatus,
@@ -9,7 +10,6 @@ import type {
 } from "../types/electron";
 import { Button } from "./ui/button";
 import { CircleAlert, Cloud, Lock, Zap } from "./icons";
-import ApiKeyInput from "./ui/ApiKeyInput";
 import ModelCardList from "./ui/ModelCardList";
 import LocalModelPicker, { type LocalProvider } from "./LocalModelPicker";
 import { ProviderTabs, type ProviderTabItem } from "./ui/ProviderTabs";
@@ -24,15 +24,25 @@ import {
 import { useTinfoilModels } from "../hooks/useTinfoilModels";
 import { getRemoteProviderIcon } from "../utils/providerIcons";
 import { GetApiKeyLink } from "./ui/GetApiKeyLink";
+import { ConnectionCheckAnnouncer } from "./ui/ConnectionCheckAnnouncer";
+import { ProviderCheckField } from "./ui/ProviderCheckField";
+import { usePanelVisible } from "./ui/usePanelVisible";
+import { useConnectionAutoCheck } from "../hooks/useConnectionAutoCheck";
+import { useCredentialDraft } from "../hooks/useCredentialDraft";
+import { useFocusHold } from "../hooks/useFocusHold";
+import { useTypingPause } from "../hooks/useTypingPause";
 import { getCachedPlatform } from "../utils/platform";
 import { useSettingsStore } from "../stores/settingsStore";
 import {
   filterByokProviderOptionsByPolicy,
   isModeAllowedByPolicy,
   isProviderAllowedByPolicy,
+  isLocalModelAllowedByPolicy,
   reconcileProviderSelection,
 } from "../stores/policyRules";
 import { usePolicySnapshot } from "../hooks/usePolicy";
+import type { InferenceScope, ModelCapability } from "../config/inferenceScopes";
+import { OPENWHISPR_TUNED_LOCAL_PROVIDER_ID } from "../config/cleanupPromptProfiles";
 
 type CloudModelOption = {
   value: string;
@@ -69,6 +79,10 @@ interface ReasoningModelSelectorProps {
   setCustomReasoningApiKey?: (key: string) => void;
   setReasoningMode?: (mode: InferenceMode) => void;
   mode?: "cloud" | "local";
+  modelNeeds?: readonly ModelCapability[];
+  scope?: InferenceScope;
+  // The scope whose settings the pick is saved to, when the list isn't laid out for that scope.
+  selectionScope?: InferenceScope;
 }
 
 function GpuStatusBadge() {
@@ -85,39 +99,62 @@ function GpuStatusBadge() {
     () => localStorage.getItem("llamaVulkanBannerDismissed") === "true"
   );
   const platform = getCachedPlatform();
+  const visible = usePanelVisible();
+  const requests = useRef({ status: 0, action: 0 });
 
   useEffect(() => {
+    if ((!visible && !activating) || downloading) return;
+    let cancelled = false;
     const poll = () => {
+      const request = ++requests.current.status;
+      const isCurrent = () => !cancelled && request === requests.current.status;
       window.electronAPI
         ?.llamaServerStatus?.()
-        .then(setServerStatus)
+        .then((status) => {
+          if (isCurrent()) setServerStatus(status);
+        })
         .catch(() => {});
       if (platform !== "darwin") {
         window.electronAPI
           ?.getLlamaVulkanStatus?.()
-          .then(setVulkanStatus)
+          .then((status) => {
+            if (isCurrent()) setVulkanStatus(status);
+          })
           .catch(() => {});
       }
     };
     poll();
-    const id = setInterval(poll, 5000);
-    return () => clearInterval(id);
-  }, [platform]);
+    const id = setInterval(poll, activating ? 1000 : 5000);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+    };
+  }, [platform, visible, activating, downloading]);
 
   useEffect(() => {
+    let cancelled = false;
     if (platform !== "darwin") {
       window.electronAPI
         ?.detectVulkanGpu?.()
-        .then(setGpuResult)
+        .then((result) => {
+          if (!cancelled) setGpuResult(result);
+        })
         .catch(() => {});
     }
+    return () => {
+      cancelled = true;
+    };
   }, [platform]);
 
   useEffect(() => {
+    const owner = requests.current;
     const cleanup = window.electronAPI?.onLlamaVulkanDownloadProgress?.((data) => {
       setProgress(data);
     });
-    return () => cleanup?.();
+    return () => {
+      owner.action++;
+      cleanup?.();
+    };
   }, []);
 
   useEffect(() => {
@@ -131,49 +168,52 @@ function GpuStatusBadge() {
       setActivating(false);
       setActivationFailed(true);
     }, 10000);
-    const fastPoll = setInterval(() => {
-      window.electronAPI
-        ?.llamaServerStatus?.()
-        .then(setServerStatus)
-        .catch(() => {});
-      window.electronAPI
-        ?.getLlamaVulkanStatus?.()
-        .then(setVulkanStatus)
-        .catch(() => {});
-    }, 1000);
-    return () => {
-      clearTimeout(timeout);
-      clearInterval(fastPoll);
-    };
+    return () => clearTimeout(timeout);
   }, [activating, serverStatus?.gpuAccelerated, vulkanStatus?.downloaded]);
 
   const handleDownload = async () => {
+    const action = ++requests.current.action;
+    requests.current.status++;
+    const isCurrent = () => action === requests.current.action;
     setDownloading(true);
     setError(null);
     try {
       const result = await window.electronAPI?.downloadLlamaVulkanBinary?.();
       if (result?.success) {
-        setVulkanStatus((prev) => (prev ? { ...prev, downloaded: true } : prev));
+        if (isCurrent()) {
+          requests.current.status++;
+          setVulkanStatus((prev) => (prev ? { ...prev, downloaded: true } : prev));
+        }
+        // The pack is installed: finish the native reset even if Settings closed.
         await window.electronAPI?.llamaGpuReset?.();
+        if (!isCurrent()) return;
+        requests.current.status++;
         setActivating(true);
         setActivationFailed(false);
-      } else if (result && !result.cancelled) {
+      } else if (isCurrent() && result && !result.cancelled) {
         setError(result.error || t("gpu.activationFailed"));
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : t("gpu.activationFailed"));
+      if (isCurrent()) setError(err instanceof Error ? err.message : t("gpu.activationFailed"));
     } finally {
-      setDownloading(false);
-      setProgress(null);
+      if (isCurrent()) {
+        setDownloading(false);
+        setProgress(null);
+      }
     }
   };
 
   const handleDelete = async () => {
+    const action = ++requests.current.action;
+    requests.current.status++;
     await window.electronAPI?.deleteLlamaVulkanBinary?.();
+    if (action !== requests.current.action) return;
+    requests.current.status++;
     setVulkanStatus((prev) => (prev ? { ...prev, downloaded: false } : prev));
   };
 
   const handleRetry = async () => {
+    requests.current.status++;
     setActivationFailed(false);
     setActivating(true);
     await window.electronAPI?.llamaGpuReset?.();
@@ -184,8 +224,8 @@ function GpuStatusBadge() {
     if (!serverStatus?.running) return null;
     return (
       <div className="flex items-center gap-1.5 mt-2 px-1">
-        <span className="inline-block w-1.5 h-1.5 rounded-full shrink-0 bg-success" />
-        <span className="text-xs text-muted-foreground">{t("gpu.active")}</span>
+        <span className="inline-block w-1.5 h-1.5 rounded-full shrink-0 bg-green-solid" />
+        <span className="text-xs text-secondary">{t("gpu.active")}</span>
       </div>
     );
   }
@@ -194,17 +234,17 @@ function GpuStatusBadge() {
   if (downloading && progress) {
     return (
       <div className="flex items-center gap-2 mt-2 px-1">
-        <div className="flex-1 h-1 bg-muted rounded-full overflow-hidden">
+        <div className="flex-1 h-1 bg-surface-secondary rounded-full overflow-hidden">
           <div
-            className="h-full bg-primary transition-all"
+            className="h-full bg-brand-solid transition-all"
             style={{ width: `${progress.percentage}%` }}
           />
         </div>
-        <span className="text-xs text-muted-foreground tabular-nums">{progress.percentage}%</span>
+        <span className="text-xs text-secondary tabular-nums">{progress.percentage}%</span>
         <button
           type="button"
           onClick={() => window.electronAPI?.cancelLlamaVulkanDownload?.()}
-          className="text-xs text-muted-foreground hover:text-foreground transition-colors"
+          className="text-xs text-secondary hover:text-primary transition-colors"
         >
           {t("gpu.cancel")}
         </button>
@@ -216,11 +256,11 @@ function GpuStatusBadge() {
   if (error) {
     return (
       <div className="flex items-center gap-1.5 mt-2 px-1">
-        <span className="text-xs text-destructive">{error}</span>
+        <span className="text-xs text-red">{error}</span>
         <button
           type="button"
           onClick={() => setError(null)}
-          className="text-xs text-muted-foreground hover:text-foreground transition-colors ms-1"
+          className="text-xs text-secondary hover:text-primary transition-colors ms-1"
         >
           {t("gpu.dismiss")}
         </button>
@@ -232,8 +272,8 @@ function GpuStatusBadge() {
   if (activating) {
     return (
       <div className="flex items-center gap-1.5 mt-2 px-1">
-        <span className="inline-block w-1.5 h-1.5 rounded-full shrink-0 bg-primary animate-pulse" />
-        <span className="text-xs text-muted-foreground">{t("gpu.activating")}</span>
+        <span className="inline-block w-1.5 h-1.5 rounded-full shrink-0 bg-brand-solid animate-pulse" />
+        <span className="text-xs text-secondary">{t("gpu.activating")}</span>
       </div>
     );
   }
@@ -245,12 +285,12 @@ function GpuStatusBadge() {
     // State 6: Activation failed
     if (!isGpu && activationFailed) {
       return (
-        <div className="mt-2 flex items-start justify-between gap-3 rounded-md border border-warning/40 bg-warning/5 p-2.5">
+        <div className="mt-2 flex items-start justify-between gap-3 rounded-md border border-amber-solid/40 bg-amber-solid/5 p-2.5">
           <div className="flex min-w-0 items-start gap-2">
-            <CircleAlert size={15} className="mt-0.5 shrink-0 text-warning" />
+            <CircleAlert size={15} className="mt-0.5 shrink-0 text-amber-solid" />
             <div className="min-w-0">
-              <p className="text-xs font-medium text-foreground">{t("gpu.activationFailed")}</p>
-              <p className="mt-0.5 text-xs leading-snug text-muted-foreground">
+              <p className="text-xs font-medium text-primary">{t("gpu.activationFailed")}</p>
+              <p className="mt-0.5 text-xs leading-snug text-secondary">
                 {t("gpu.reasoningActivationFailedDescription")}
               </p>
               <Button
@@ -268,7 +308,7 @@ function GpuStatusBadge() {
             onClick={handleDelete}
             size="sm"
             variant="ghost"
-            className="h-6 shrink-0 px-2 text-xs text-muted-foreground hover:text-destructive"
+            className="h-6 shrink-0 px-2 text-xs text-secondary hover:text-red"
           >
             {t("gpu.remove")}
           </Button>
@@ -280,15 +320,13 @@ function GpuStatusBadge() {
     return (
       <div className="flex items-center gap-1.5 mt-2 px-1">
         <span
-          className={`inline-block w-1.5 h-1.5 rounded-full shrink-0 ${isGpu ? "bg-success" : "bg-primary"}`}
+          className={`inline-block w-1.5 h-1.5 rounded-full shrink-0 ${isGpu ? "bg-green-solid" : "bg-brand-solid"}`}
         />
-        <span className="text-xs text-muted-foreground">
-          {isGpu ? t("gpu.active") : t("gpu.ready")}
-        </span>
+        <span className="text-xs text-secondary">{isGpu ? t("gpu.active") : t("gpu.ready")}</span>
         <button
           type="button"
           onClick={handleDelete}
-          className="text-xs text-muted-foreground hover:text-foreground transition-colors ms-auto"
+          className="text-xs text-secondary hover:text-primary transition-colors ms-auto"
         >
           {t("gpu.remove")}
         </button>
@@ -299,11 +337,11 @@ function GpuStatusBadge() {
   // State 7: GPU available, not downloaded — show banner
   if (gpuResult?.available && !dismissed) {
     return (
-      <div className="mt-2 rounded-md border border-primary/20 bg-primary/5 p-2.5">
+      <div className="mt-2 rounded-md border border-brand-solid/20 bg-brand-solid/5 p-2.5">
         <div className="flex items-start gap-2.5">
-          <Zap size={13} className="text-primary shrink-0 mt-0.5" />
+          <Zap size={13} className="text-brand-solid shrink-0 mt-0.5" />
           <div className="flex-1 min-w-0">
-            <p className="text-xs font-medium text-foreground">{t("gpu.reasoningBanner")}</p>
+            <p className="text-xs font-medium text-primary">{t("gpu.reasoningBanner")}</p>
             <div className="flex items-center gap-2 mt-1.5">
               <Button
                 onClick={handleDownload}
@@ -318,7 +356,7 @@ function GpuStatusBadge() {
                   localStorage.setItem("llamaVulkanBannerDismissed", "true");
                   setDismissed(true);
                 }}
-                className="text-xs text-muted-foreground hover:text-foreground transition-colors"
+                className="text-xs text-secondary hover:text-primary transition-colors"
               >
                 {t("gpu.dismiss")}
               </button>
@@ -343,7 +381,11 @@ export default function ReasoningModelSelector({
   setCustomReasoningApiKey,
   setReasoningMode: setReasoningModeProp,
   mode,
+  modelNeeds,
+  scope,
+  selectionScope = scope,
 }: ReasoningModelSelectorProps) {
+  const registryVersion = useRegistryVersion();
   const { t } = useTranslation();
   const openaiApiKey = useSettingsStore((s) => s.openaiApiKey);
   const setOpenaiApiKey = useSettingsStore((s) => s.setOpenaiApiKey);
@@ -359,14 +401,16 @@ export default function ReasoningModelSelector({
   const setTinfoilApiKey = useSettingsStore((s) => s.setTinfoilApiKey);
   const cortiApiKey = useSettingsStore((s) => s.cortiApiKey);
   const setCortiApiKey = useSettingsStore((s) => s.setCortiApiKey);
+  const defaultLocalProvider =
+    scope === "dictationCleanup" && modelRegistry.getProvider(OPENWHISPR_TUNED_LOCAL_PROVIDER_ID)
+      ? OPENWHISPR_TUNED_LOCAL_PROVIDER_ID
+      : "qwen";
   const [selectedMode, setSelectedMode] = useState<"cloud" | "local">(mode || "cloud");
   const [selectedCloudProvider, setSelectedCloudProvider] = useState("openai");
-  const [selectedLocalProvider, setSelectedLocalProvider] = useState("qwen");
+  const [selectedLocalProvider, setSelectedLocalProvider] = useState(defaultLocalProvider);
   const policyState = usePolicySnapshot();
-  const providerAllowed = useCallback(
-    (providerId: string) => isProviderAllowedByPolicy(policyState, "llm", providerId),
-    [policyState]
-  );
+  const providerAllowed = (providerId: string) =>
+    isProviderAllowedByPolicy(policyState, "llm", providerId);
 
   const cloudProviderTabs = useMemo(
     () =>
@@ -388,11 +432,6 @@ export default function ReasoningModelSelector({
   const cloudProviders = cloudProviderTabs;
   const cloudProviderFallback = reconcileProviderSelection(selectedCloudProvider, cloudProviders);
   const displayedCloudProvider = cloudProviderFallback ?? selectedCloudProvider;
-  const {
-    models: tinfoilModels,
-    loading: tinfoilModelsLoading,
-    error: tinfoilModelsError,
-  } = useTinfoilModels(displayedCloudProvider === "tinfoil");
   const modeTabs = [
     ...(isModeAllowedByPolicy(policyState, "llm", "providers") && cloudProviders.length > 0
       ? [{ id: "cloud", name: t("reasoning.mode.cloud") }]
@@ -407,8 +446,86 @@ export default function ReasoningModelSelector({
       ? selectedMode
       : (modeTabs[0]?.id as "cloud" | "local" | undefined));
 
+  const visible = usePanelVisible();
+  const {
+    models: tinfoilModels,
+    loading: tinfoilModelsLoading,
+    error: tinfoilModelsError,
+  } = useTinfoilModels(
+    visible && effectiveMode === "cloud" && displayedCloudProvider === "tinfoil"
+  );
+
+  // One key per hosted provider, shared with every other panel. OpenRouter and Custom check
+  // themselves in OpenAICompatiblePanel.
+  const hostedKeys: Partial<
+    Record<string, { value: string; set: (key: string) => void; url: string }>
+  > = {
+    openai: {
+      value: openaiApiKey,
+      set: setOpenaiApiKey,
+      url: "https://platform.openai.com/api-keys",
+    },
+    anthropic: {
+      value: anthropicApiKey,
+      set: setAnthropicApiKey,
+      url: "https://console.anthropic.com/settings/keys",
+    },
+    gemini: {
+      value: geminiApiKey,
+      set: setGeminiApiKey,
+      url: "https://aistudio.google.com/app/api-keys",
+    },
+    groq: { value: groqApiKey, set: setGroqApiKey, url: "https://console.groq.com/keys" },
+    tinfoil: {
+      value: tinfoilApiKey,
+      set: setTinfoilApiKey,
+      url: "https://tinfoil.sh/inference?utm_source=referral&utm_campaign=openwhispr",
+    },
+    corti: {
+      value: cortiApiKey,
+      set: setCortiApiKey,
+      url: "https://www.corti.ai/?utm_source=referral&utm_campaign=openwhispr",
+    },
+  };
+  const hostedKey = hostedKeys[displayedCloudProvider];
+  const keyDraft = useCredentialDraft();
+  const typedKey = keyDraft.value(displayedCloudProvider, hostedKey?.value ?? "");
+  const editing = useFocusHold();
+  // A tab that is only being browsed has no model of this panel's: the key alone is checked.
+  const checkedModel = localReasoningProvider === displayedCloudProvider ? reasoningModel : "";
+  const delayMs = useTypingPause({
+    typed: typedKey,
+    context: JSON.stringify([displayedCloudProvider, effectiveMode, visible, checkedModel]),
+    held: editing.held,
+  });
+  const check = useConnectionAutoCheck({
+    config: {
+      scope: "reasoning",
+      provider: displayedCloudProvider,
+      apiKey: typedKey,
+      model: checkedModel,
+    },
+    // A hidden panel is not ready to ask; a shown one asks again, and the main process answers
+    // a check it remembers at once.
+    ready:
+      effectiveMode === "cloud" &&
+      providerAllowed(displayedCloudProvider) &&
+      Boolean(typedKey.trim()) &&
+      visible,
+    delayMs,
+  });
+  const followKeyDraft = keyDraft.follow;
+  const refused = check.failure?.errorCode === "credentialsRejected";
+  useEffect(() => {
+    followKeyDraft({
+      phase: check.phase,
+      checked: { [displayedCloudProvider]: typedKey },
+      refused,
+    });
+  }, [check.phase, displayedCloudProvider, typedKey, refused, followKeyDraft]);
+
   const localProviders = useMemo<LocalProvider[]>(() => {
-    return modelRegistry.getAllProviders().map((provider) => ({
+    const mapped = modelRegistry.getAllProviders().map((provider) => ({
       id: provider.id,
       name: provider.name,
       models: provider.models.map((model) => ({
@@ -420,9 +537,21 @@ export default function ReasoningModelSelector({
         descriptionKey: model.descriptionKey,
         specUrl: model.hfRepo ? `https://huggingface.co/${model.hfRepo}` : undefined,
         recommended: model.recommended,
+        legacy: model.legacy,
       })),
     }));
-  }, []);
+    if (scope === "dictationCleanup") {
+      const first = mapped.filter((p) => p.id === OPENWHISPR_TUNED_LOCAL_PROVIDER_ID);
+      const rest = mapped.filter((p) => p.id !== OPENWHISPR_TUNED_LOCAL_PROVIDER_ID);
+      return [...first, ...rest];
+    }
+    return mapped.filter(
+      (p) =>
+        p.id !== OPENWHISPR_TUNED_LOCAL_PROVIDER_ID ||
+        localReasoningProvider === OPENWHISPR_TUNED_LOCAL_PROVIDER_ID
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the catalog changes in place; its version is the signal
+  }, [registryVersion, scope, localReasoningProvider]);
 
   const openaiModelOptions = useMemo<CloudModelOption[]>(() => {
     const { icon, invertInDark } = getRemoteProviderIcon("openai");
@@ -434,7 +563,8 @@ export default function ReasoningModelSelector({
       icon,
       invertInDark,
     }));
-  }, [t]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the catalog changes in place; its version is the signal
+  }, [t, registryVersion]);
 
   const selectedCloudModels = useMemo<CloudModelOption[]>(() => {
     if (displayedCloudProvider === "openai") return openaiModelOptions;
@@ -457,18 +587,32 @@ export default function ReasoningModelSelector({
       icon: iconUrl,
       invertInDark,
     }));
-  }, [displayedCloudProvider, openaiModelOptions, tinfoilModels, t]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the catalog changes in place; its version is the signal
+  }, [displayedCloudProvider, openaiModelOptions, tinfoilModels, t, registryVersion]);
 
+  // Keyed by provider IDs, not the list, so a catalog update doesn't reset browsing.
+  const localProviderIds = localProviders.map((p) => p.id).join("\n");
   useEffect(() => {
-    const localProviderIds = localProviders.map((p) => p.id);
-    if (localProviderIds.includes(localReasoningProvider)) {
+    const ids = localProviderIds.split("\n");
+    if (ids.includes(localReasoningProvider)) {
       setSelectedMode("local");
       setSelectedLocalProvider(localReasoningProvider);
     } else if (CLOUD_PROVIDER_IDS.includes(localReasoningProvider)) {
       setSelectedMode("cloud");
       setSelectedCloudProvider(localReasoningProvider);
+    } else {
+      setSelectedLocalProvider((current) =>
+        ids.includes(current) ? current : defaultLocalProvider
+      );
     }
-  }, [localProviders, localReasoningProvider]);
+  }, [localProviderIds, localReasoningProvider, defaultLocalProvider]);
+
+  useEffect(() => {
+    if (!localProviderIds.split("\n").includes(localReasoningProvider)) {
+      setSelectedLocalProvider(defaultLocalProvider);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reset browsed local tab when switching scope without a committed local provider
+  }, [scope, defaultLocalProvider]);
 
   // A selection commits only on an explicit click: the model together with
   // the provider tab it was clicked under. Tab switching is pure browsing.
@@ -476,6 +620,12 @@ export default function ReasoningModelSelector({
   // (e.g. a download finishing while another tab is browsed) can never commit
   // a mismatched (provider, model) pair.
   const handleModelSelect = (modelId: string) => {
+    if (
+      effectiveMode === "local" &&
+      modelId &&
+      !isLocalModelAllowedByPolicy(policyState, "llm", modelId)
+    )
+      return;
     if (!modelId) {
       setReasoningModel("");
       return;
@@ -499,10 +649,6 @@ export default function ReasoningModelSelector({
       setLocalReasoningProvider("");
       setReasoningModel("");
     }
-
-    if (newMode === "cloud") {
-      window.electronAPI?.llamaServerStop?.();
-    }
   };
 
   const handleCloudProviderChange = (provider: string) => {
@@ -521,6 +667,7 @@ export default function ReasoningModelSelector({
 
   return (
     <div className="space-y-4">
+      <ConnectionCheckAnnouncer announcement={check.announcement} />
       {!mode && (
         <div className="space-y-2">
           {modeTabs.length > 0 ? (
@@ -532,14 +679,14 @@ export default function ReasoningModelSelector({
                 renderIcon={renderModeIcon}
                 colorScheme="purple"
               />
-              <p className="text-xs text-muted-foreground text-center">
+              <p className="text-xs text-secondary text-center">
                 {effectiveMode === "local"
                   ? t("reasoning.mode.localDescription")
                   : t("reasoning.mode.cloudDescription")}
               </p>
             </>
           ) : (
-            <p className="text-xs text-muted-foreground text-center">{t("common.managedByOrg")}</p>
+            <p className="text-xs text-secondary text-center">{t("common.managedByOrg")}</p>
           )}
         </div>
       )}
@@ -572,9 +719,11 @@ export default function ReasoningModelSelector({
                     setLocalReasoningProvider(OPENROUTER_TAB);
                     setReasoningModel(m);
                   }}
+                  provider="openrouter"
                   lockedBaseUrl
                   apiKeyRequired
                   getKeyUrl={OPENROUTER_KEYS_URL}
+                  modelNeeds={modelNeeds}
                 />
               ) : displayedCloudProvider === "custom" ? (
                 <OpenAICompatiblePanel
@@ -592,99 +741,38 @@ export default function ReasoningModelSelector({
                 />
               ) : (
                 <>
-                  {displayedCloudProvider === "openai" && (
-                    <div className="space-y-2">
+                  {hostedKey && (
+                    <div className="space-y-2" onFocus={editing.onFocus} onBlur={editing.onBlur}>
+                      {displayedCloudProvider === "corti" && (
+                        <p className="text-xs text-secondary">{t("reasoning.corti.euOnly")}</p>
+                      )}
                       <div className="flex items-baseline justify-between">
-                        <h4 className="font-medium text-foreground">{t("common.apiKey")}</h4>
-                        <GetApiKeyLink url="https://platform.openai.com/api-keys" />
+                        <h4 className="font-medium text-primary">{t("common.apiKey")}</h4>
+                        <GetApiKeyLink url={hostedKey.url} />
                       </div>
-                      <ApiKeyInput
-                        apiKey={openaiApiKey}
-                        setApiKey={setOpenaiApiKey}
-                        label=""
-                        helpText=""
-                      />
-                    </div>
-                  )}
-
-                  {displayedCloudProvider === "anthropic" && (
-                    <div className="space-y-2">
-                      <div className="flex items-baseline justify-between">
-                        <h4 className="font-medium text-foreground">{t("common.apiKey")}</h4>
-                        <GetApiKeyLink url="https://console.anthropic.com/settings/keys" />
-                      </div>
-                      <ApiKeyInput
-                        apiKey={anthropicApiKey}
-                        setApiKey={setAnthropicApiKey}
-                        label=""
-                        helpText=""
-                      />
-                    </div>
-                  )}
-
-                  {displayedCloudProvider === "gemini" && (
-                    <div className="space-y-2">
-                      <div className="flex items-baseline justify-between">
-                        <h4 className="font-medium text-foreground">{t("common.apiKey")}</h4>
-                        <GetApiKeyLink url="https://aistudio.google.com/app/api-keys" />
-                      </div>
-                      <ApiKeyInput
-                        apiKey={geminiApiKey}
-                        setApiKey={setGeminiApiKey}
-                        label=""
-                        helpText=""
-                      />
-                    </div>
-                  )}
-
-                  {displayedCloudProvider === "groq" && (
-                    <div className="space-y-2">
-                      <div className="flex items-baseline justify-between">
-                        <h4 className="font-medium text-foreground">{t("common.apiKey")}</h4>
-                        <GetApiKeyLink url="https://console.groq.com/keys" />
-                      </div>
-                      <ApiKeyInput
-                        apiKey={groqApiKey}
-                        setApiKey={setGroqApiKey}
-                        label=""
-                        helpText=""
-                      />
-                    </div>
-                  )}
-
-                  {displayedCloudProvider === "tinfoil" && (
-                    <div className="space-y-2">
-                      <div className="flex items-baseline justify-between">
-                        <h4 className="font-medium text-foreground">{t("common.apiKey")}</h4>
-                        <GetApiKeyLink url="https://tinfoil.sh/inference?utm_source=referral&utm_campaign=openwhispr" />
-                      </div>
-                      <ApiKeyInput
-                        apiKey={tinfoilApiKey}
-                        setApiKey={setTinfoilApiKey}
-                        label=""
-                        helpText=""
-                      />
-                    </div>
-                  )}
-
-                  {displayedCloudProvider === "corti" && (
-                    <div className="space-y-2">
-                      <p className="text-xs text-muted-foreground">{t("reasoning.corti.euOnly")}</p>
-                      <div className="flex items-baseline justify-between">
-                        <h4 className="font-medium text-foreground">{t("common.apiKey")}</h4>
-                        <GetApiKeyLink url="https://www.corti.ai/?utm_source=referral&utm_campaign=openwhispr" />
-                      </div>
-                      <ApiKeyInput
-                        apiKey={cortiApiKey}
-                        setApiKey={setCortiApiKey}
-                        label=""
-                        helpText=""
+                      <ProviderCheckField
+                        aria-label={t("common.apiKey")}
+                        check={check}
+                        invalidOn="credentialsRejected"
+                        type="password"
+                        value={typedKey}
+                        onChange={(event) =>
+                          keyDraft.change(
+                            displayedCloudProvider,
+                            event.target.value.trim(),
+                            hostedKey.set
+                          )
+                        }
+                        onBlur={keyDraft.save}
+                        placeholder={t("apiKeyInput.placeholder")}
+                        autoComplete="off"
+                        spellCheck={false}
                       />
                     </div>
                   )}
 
                   <div className="pt-3 space-y-2">
-                    <h4 className="text-sm font-medium text-foreground">
+                    <h4 className="text-sm font-medium text-primary">
                       {t("reasoning.selectModel")}
                     </h4>
                     <ModelCardList
@@ -697,12 +785,12 @@ export default function ReasoningModelSelector({
                     {displayedCloudProvider === "tinfoil" && (
                       <>
                         {tinfoilModelsLoading && (
-                          <p className="text-xs text-muted-foreground">
+                          <p className="text-xs text-secondary">
                             {t("reasoning.tinfoil.refreshingModels")}
                           </p>
                         )}
                         {!tinfoilModelsLoading && tinfoilModelsError && (
-                          <p className="text-xs text-destructive">
+                          <p className="text-xs text-red">
                             {t("reasoning.custom.unableToLoadModels")}
                           </p>
                         )}
@@ -721,10 +809,15 @@ export default function ReasoningModelSelector({
           <LocalModelPicker
             providers={localProviders}
             selectedModel={reasoningModel}
-            selectedProvider={selectedLocalProvider}
+            selectedProvider={
+              localProviders.some((p) => p.id === selectedLocalProvider)
+                ? selectedLocalProvider
+                : defaultLocalProvider
+            }
             onModelSelect={handleModelSelect}
             onProviderSelect={handleLocalProviderChange}
             modelType="llm"
+            selectionScope={selectionScope}
             colorScheme="purple"
           />
           <GpuStatusBadge />

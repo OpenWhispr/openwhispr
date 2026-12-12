@@ -1,33 +1,76 @@
 const { clipboard, systemPreferences } = require("electron");
 const { spawn, spawnSync } = require("child_process");
+const { randomUUID } = require("crypto");
 const { killProcess } = require("../utils/process");
 const path = require("path");
 const fs = require("fs");
 const os = require("os");
 const debugLogger = require("./debugLogger");
+const { getUserTempDir } = require("./safeTempDir");
 const { getLinuxSessionInfo } = require("./linuxSession");
+const { getCosmicActiveAppId } = require("./cosmicToplevel");
+const { PRIVACY_SETTINGS_URL, usesAppControlPicker } = require("./macAppControl");
+const { queryPostEventAccess } = require("./settingsWindowState");
+const { windowsPowerShellEnv } = require("./windowsPowerShell");
 
 const CACHE_TTL_MS = 30000;
 
-// isTrustedAccessibilityClient() is a cheap synchronous syscall, so the cache
-// only exists to debounce the dialog shown on denial.
+// isTrustedAccessibilityClient() is a cheap synchronous syscall (the macOS 27.3
+// input-posting check behind it spawns a short-lived helper), so the cache only
+// exists to debounce the dialog shown on denial.
 const ACCESSIBILITY_CHECK_TTL_MS = 5000;
+
+function pasteCancelledError() {
+  return Object.assign(new Error("Paste cancelled"), { code: "PASTE_CANCELLED" });
+}
 
 const PASTE_DELAYS = {
   darwin: 120,
   win32_fast: 10,
-  win32_nircmd: 30,
   win32_pwsh: 40,
   linux: 50,
 };
 
+// How long a Linux paste or copy waits for the user to let go of held modifiers
+// before giving up and leaving the text on the clipboard. Covers someone still
+// resting on the rest of a push-to-talk chord; a key held on purpose past this
+// surfaces as an unpasted transcript instead of an indefinite wait.
+const MODIFIER_RELEASE_WAIT_MS = 1500;
+
+// How long the macOS fast-paste binary keeps the transcript as a pasteboard
+// promise, waiting for the target to read it (`--await-read` in
+// resources/macos-fast-paste.swift), on top of the time its own work may take.
+const PASTE_READ_BUDGET_MS = 3000;
+const FAST_PASTE_TIMEOUT_MS = 3000;
+
+// Tags the fast-paste binary's transcript item; keep in sync with
+// pasteSessionType in resources/macos-fast-paste.swift.
+const PASTE_SESSION_TYPE = "com.openwhispr.paste-session";
+const PASTE_POSTED = /^PASTE_POSTED( typed)?$/m;
+const PASTE_READ_VERDICT = /^PASTE_(?:READ \d+|NOT_READ|REPLACED|TYPED)$/m;
+
 const RESTORE_DELAYS = {
+  // macOS restores just after the target reads the transcript, but never sooner
+  // than `darwin` after ⌘V, so an early reader (a clipboard manager ignoring the
+  // transient marker) can't trigger a restore before the target pastes.
+  darwin_after_read: 50,
   darwin: 450,
-  win32_nircmd: 500,
   win32_pwsh: 500,
   linux: 800,
   linux_kde_wayland: 1200,
 };
+
+// VS Code can expose its class on Wayland without an X11 PID. In that case
+// the process-based Electron check cannot recognize its integrated terminal.
+// Match complete identities so unrelated apps containing "code" are unaffected.
+const LINUX_VSCODE_CLASSES = new Set([
+  "code",
+  "code-insiders",
+  "code - insiders",
+  "code-oss",
+  "code - oss",
+  "com.microsoft.vscode",
+]);
 
 // Window classes that identify terminal emulators, which expect
 // Ctrl+Shift+V/C instead of Ctrl+V/C. Mirrors terminal_classes in
@@ -60,12 +103,24 @@ const LINUX_TERMINAL_CLASSES = [
   "ptyxis",
   "kgx",
   "org.gnome.console",
+  "cosmicterm",
+  "xst",
+  "stterm",
 ];
 
 // macOS reports localized app names rather than window classes, and iTerm2 has
 // no entry above because it has no Linux window class. Matching it on Linux too
 // is harmless — no such window class exists there.
 const TERMINAL_SIGNATURES = [...LINUX_TERMINAL_CLASSES, "iterm"];
+
+// Omarchy gives terminal-launched apps their own IDs instead of the emulator's
+// class. Keep these prefixes in sync with resources/linux-fast-paste.c.
+const OMARCHY_TERMINAL_PREFIXES = ["org.omarchy.", "tui."];
+
+function isOmarchyTerminalSignature(signature) {
+  const normalized = String(signature || "").toLowerCase();
+  return OMARCHY_TERMINAL_PREFIXES.some((prefix) => normalized.startsWith(prefix));
+}
 
 function writeClipboardInRenderer(webContents, text) {
   if (!webContents || !webContents.executeJavaScript) {
@@ -75,12 +130,40 @@ function writeClipboardInRenderer(webContents, text) {
   return webContents.executeJavaScript(`navigator.clipboard.writeText(${escaped})`);
 }
 
+// wl-copy exits only once the compositor has taken the selection, a round trip a
+// loaded or cold system can stretch past 50 ms. Where wl-copy is required (#2621), a
+// write killed early holds the paste back, so it gets the other clipboard tools' 200 ms.
+const WL_COPY_TIMEOUT_MS = 200;
+
+// The text goes on stdin, never in the arguments: every account on the machine can
+// read /proc/<pid>/cmdline, and wl-copy's forked child keeps its arguments for as long
+// as it owns the selection (Linux also refuses one of 128 KiB or more). Typed, so
+// wl-copy doesn't run xdg-mime to sniff it. stdout and stderr are ignored: the forked
+// child keeps them open while it owns the selection, and spawnSync would wait on a
+// pipe until the timeout killed it.
+function spawnWlCopy(flags, text) {
+  return spawnSync("wl-copy", [...flags, "--type", "text/plain"], {
+    input: text,
+    stdio: ["pipe", "ignore", "ignore"],
+    timeout: WL_COPY_TIMEOUT_MS,
+  });
+}
+
+// xclip also forks a child that owns the selection, and that child keeps the stdout and
+// stderr it inherited, so they're ignored for the same reason.
+function spawnXclip(selection, text) {
+  return spawnSync("xclip", ["-selection", selection], {
+    input: text,
+    stdio: ["pipe", "ignore", "ignore"],
+    timeout: 200,
+  });
+}
+
 class ClipboardManager {
   constructor() {
     this.accessibilityCache = { value: null, expiresAt: 0 };
+    this.postEventAccess = null;
     this.commandAvailabilityCache = new Map();
-    this.nircmdPath = null;
-    this.nircmdChecked = false;
     this.fastPastePath = null;
     this.fastPasteChecked = false;
     this.winFastPastePath = null;
@@ -113,47 +196,28 @@ class ClipboardManager {
     return isWayland;
   }
 
-  _writeClipboardWayland(text, webContents) {
-    const { isKde } = getLinuxSessionInfo();
-
-    // On KDE with XWayland, write to X11 clipboard directly because
-    // wl-copy targets the Wayland clipboard which is desynced from X11
-    if (isKde) {
-      if (this.commandExists("xclip")) {
-        try {
-          const result = spawnSync("xclip", ["-selection", "clipboard"], {
-            input: text,
-            timeout: 200,
-          });
-          if (result.status === 0) {
-            clipboard.writeText(text);
-            return;
-          }
-        } catch {}
-      }
-      if (this.commandExists("xsel")) {
-        try {
-          const result = spawnSync("xsel", ["--clipboard", "--input"], {
-            input: text,
-            timeout: 200,
-          });
-          if (result.status === 0) {
-            clipboard.writeText(text);
-            return;
-          }
-        } catch {}
-      }
-      // Last resort: Electron's clipboard.writeText should work on XWayland
-      clipboard.writeText(text);
-      return;
+  // Where wl-copy is required, a missing one holds back every paste, so its
+  // absence is probed again there instead of read from the cache: a wl-copy
+  // installed after a held-back paste is used by the next one.
+  _wlCopyExists() {
+    if (
+      this.commandAvailabilityCache.get("wl-copy")?.exists === false &&
+      getLinuxSessionInfo().requiresWlCopy
+    ) {
+      this.commandAvailabilityCache.delete("wl-copy");
     }
+    return this.commandExists("wl-copy");
+  }
 
-    if (this.commandExists("wl-copy")) {
+  // True when wl-copy wrote the Wayland clipboard; every other path only reaches
+  // XWayland's.
+  _writeClipboardWayland(text, webContents) {
+    if (this._wlCopyExists()) {
       try {
-        const result = spawnSync("wl-copy", ["--", text], { timeout: 50 });
+        const result = spawnWlCopy([], text);
         if (result.status === 0) {
           clipboard.writeText(text);
-          return;
+          return true;
         }
       } catch {}
     }
@@ -163,32 +227,34 @@ class ClipboardManager {
     }
 
     clipboard.writeText(text);
+    return false;
   }
 
   // PRIMARY selection (X11's "highlight to copy") is what terminals like alacritty,
   // foot, konsole, xterm, and st bind Shift+Insert to. Mirror the transcription
   // there so Shift+Insert pastes reliably regardless of which selection the
   // terminal uses. Falls through wl-copy → xclip → xsel → Electron's selection
-  // target so we cover Wayland, X11, and XWayland setups.
+  // target so we cover Wayland, X11, and XWayland setups. True when wl-copy wrote
+  // the Wayland primary selection.
   _writePrimarySelection(text) {
-    if (process.platform !== "linux") return;
-
-    const { isWayland } = getLinuxSessionInfo();
+    const { isWayland, isKde } = getLinuxSessionInfo();
+    if (process.platform !== "linux" && !isWayland) return false;
 
     if (isWayland && this.commandExists("wl-copy")) {
       try {
-        const result = spawnSync("wl-copy", ["--primary", "--", text], { timeout: 50 });
-        if (result.status === 0) return;
+        const result = spawnWlCopy(["--primary"], text);
+        if (result.status === 0) {
+          // KDE can leave XWayland's selection out of sync with Wayland's, so write both.
+          if (isKde) clipboard.writeText(text, "selection");
+          return true;
+        }
       } catch {}
     }
 
     if (this.commandExists("xclip")) {
       try {
-        const result = spawnSync("xclip", ["-selection", "primary"], {
-          input: text,
-          timeout: 200,
-        });
-        if (result.status === 0) return;
+        const result = spawnXclip("primary", text);
+        if (result.status === 0) return false;
       } catch {}
     }
 
@@ -198,13 +264,14 @@ class ClipboardManager {
           input: text,
           timeout: 200,
         });
-        if (result.status === 0) return;
+        if (result.status === 0) return false;
       } catch {}
     }
 
     try {
       clipboard.writeText(text, "selection");
     } catch {}
+    return false;
   }
 
   _readPrimarySelection() {
@@ -239,11 +306,26 @@ class ClipboardManager {
     return null;
   }
 
-  // Accepts a Linux window class or a macOS app name.
+  // A text type, so a copied image never comes back as raw bytes.
+  _readWaylandClipboardText(type = "text") {
+    if (!this._isWayland() || !this.commandExists("wl-paste")) return null;
+    try {
+      const result = spawnSync("wl-paste", ["--no-newline", "--type", type], { timeout: 200 });
+      if (result.status === 0) return result.stdout.toString();
+    } catch {}
+    return null;
+  }
+
+  // Accepts a Linux window class or a macOS app name. A short name like "st" would
+  // match inside unrelated names ("com.system76.CosmicEdit"), so it must be a whole word.
   isTerminalSignature(signature) {
     if (!signature) return false;
+    if (isOmarchyTerminalSignature(signature)) return true;
     const normalized = String(signature).toLowerCase();
-    return TERMINAL_SIGNATURES.some((term) => normalized.includes(term));
+    const words = normalized.split(/[^a-z0-9]+/);
+    return TERMINAL_SIGNATURES.some((term) =>
+      term.length > 2 ? normalized.includes(term) : words.includes(term)
+    );
   }
 
   isLinuxTerminalWindowClass(windowClass) {
@@ -257,12 +339,12 @@ class ClipboardManager {
   _writeClipboardTextAll(text) {
     if (this._isWayland() && this.commandExists("wl-copy")) {
       try {
-        spawnSync("wl-copy", ["--", text], { timeout: 200 });
+        spawnWlCopy([], text);
       } catch {}
     }
     if (process.platform === "linux" && this.commandExists("xclip")) {
       try {
-        spawnSync("xclip", ["-selection", "clipboard"], { input: text, timeout: 200 });
+        spawnXclip("clipboard", text);
       } catch {}
     }
     if (process.platform === "linux" && this.commandExists("xsel")) {
@@ -297,48 +379,6 @@ class ClipboardManager {
       texts.push(clipboard.readText());
     } catch {}
     return [...new Set(texts.filter((text) => typeof text === "string"))];
-  }
-
-  getNircmdPath() {
-    if (this.nircmdChecked) {
-      return this.nircmdPath;
-    }
-
-    this.nircmdChecked = true;
-
-    if (process.platform !== "win32") {
-      return null;
-    }
-
-    const possiblePaths = [
-      ...(process.resourcesPath ? [path.join(process.resourcesPath, "bin", "nircmd.exe")] : []),
-      path.join(__dirname, "..", "..", "resources", "bin", "nircmd.exe"),
-      path.join(process.cwd(), "resources", "bin", "nircmd.exe"),
-    ];
-
-    for (const nircmdPath of possiblePaths) {
-      try {
-        if (fs.existsSync(nircmdPath)) {
-          this.safeLog(`✅ Found nircmd.exe at: ${nircmdPath}`);
-          this.nircmdPath = nircmdPath;
-          return nircmdPath;
-        }
-      } catch {}
-    }
-
-    this.safeLog("⚠️ nircmd.exe not found, will use PowerShell fallback");
-    return null;
-  }
-
-  getNircmdStatus() {
-    if (process.platform !== "win32") {
-      return { available: false, reason: "Not Windows" };
-    }
-    const nircmdPath = this.getNircmdPath();
-    return {
-      available: !!nircmdPath,
-      path: nircmdPath,
-    };
   }
 
   _resolveNativeBinary(binaryName, platform, cacheKeyChecked, cacheKeyPath) {
@@ -456,10 +496,10 @@ class ClipboardManager {
     return this._ydotoolLegacyChecked;
   }
 
-  _canAccessUinput() {
+  _canAccessUinput({ refresh = false } = {}) {
     if (process.platform !== "linux") return false;
     const now = Date.now();
-    if (this._uinputCache && now < this._uinputCache.expiresAt) {
+    if (!refresh && this._uinputCache && now < this._uinputCache.expiresAt) {
       return this._uinputCache.accessible;
     }
     let accessible = false;
@@ -500,9 +540,26 @@ class ClipboardManager {
     }
   }
 
-  _runPortalPaste(fastPasteBinary, { shiftInsert = false, terminal = false, copy = false } = {}) {
+  async _runPortalPaste(fastPasteBinary, options = {}) {
+    const { shiftInsert = false, terminal = false, copy = false, signal, validateTarget } = options;
+    if (options.validateTarget) await this._validatePasteTarget(options);
+    if (options.isCancelled?.()) throw pasteCancelledError();
     return new Promise((resolve, reject) => {
       const args = ["--portal"];
+      if (signal || validateTarget) {
+        // An older helper must never receive a cancellation signal in the
+        // middle of its modifier chord. Only this protocol treats EOF safely.
+        const capabilities = spawnSync(fastPasteBinary, ["--capabilities"], { timeout: 700 });
+        if (
+          capabilities.status !== 0 ||
+          !/\bportal-cancel-v1\b/.test(capabilities.stdout?.toString() ?? "") ||
+          (validateTarget && !/\bportal-approval-v1\b/.test(capabilities.stdout?.toString() ?? ""))
+        ) {
+          return reject(new Error("portal-cancellation-unavailable"));
+        }
+        args.push("--cancel-on-stdin-close");
+        if (validateTarget) args.push("--await-paste-approval");
+      }
       if (copy) args.push("--copy");
       if (shiftInsert) args.push("--shift-insert");
       else if (terminal) args.push("--terminal");
@@ -521,9 +578,38 @@ class ClipboardManager {
       const proc = spawn(fastPasteBinary, args);
       let stdout = "";
       let stderr = "";
+      let validationError = null;
+      let awaitingValidation = false;
+      let closed = false;
+      const cancel = () => {
+        if (!closed) proc.stdin.end();
+      };
+      const cleanup = () => signal?.removeEventListener("abort", cancel);
+      if (signal || validateTarget) proc.stdin.on("error", () => {});
+      if (signal) {
+        signal.addEventListener("abort", cancel, { once: true });
+        if (signal.aborted) cancel();
+      }
 
       proc.stdout?.on("data", (data) => {
         stdout += data.toString();
+        if (validateTarget && !awaitingValidation && /^PASTE_READY$/m.test(stdout)) {
+          awaitingValidation = true;
+          clearTimeout(timeoutId);
+          timeoutId = setTimeout(() => {
+            timedOut = true;
+            cancel();
+          }, 5000);
+          this._validatePasteTarget(options).then(
+            () => {
+              if (!timedOut && !closed) proc.stdin.write("1");
+            },
+            (error) => {
+              validationError = error;
+              cancel();
+            }
+          );
+        }
       });
 
       proc.stderr?.on("data", (data) => {
@@ -535,15 +621,28 @@ class ClipboardManager {
       // time. With a saved token the session is pre-approved, so fail fast instead
       // of hanging on a stale RemoteDesktop session that no longer responds (#1614).
       const timeoutMs = restoreToken ? 2500 : 15000;
-      const timeoutId = setTimeout(() => {
+      let timeoutId = setTimeout(() => {
         timedOut = true;
-        killProcess(proc, "SIGKILL");
+        if (signal || validateTarget) cancel();
+        else killProcess(proc, "SIGKILL");
       }, timeoutMs);
 
       proc.on("close", (code) => {
-        if (timedOut) return reject(new Error("linux-fast-paste --portal timed out"));
+        closed = true;
+        cleanup();
         clearTimeout(timeoutId);
-        const newToken = stdout.trim();
+        if (validationError) return reject(validationError);
+        // A deadline also closes stdin; only a user abort suppresses fallback.
+        // A helper that already committed its input must still count as success.
+        if (timedOut && (!signal || (code !== 0 && !signal.aborted))) {
+          return reject(new Error("linux-fast-paste --portal timed out"));
+        }
+        if (code === 7) return reject(pasteCancelledError());
+        const newToken = stdout
+          .split(/\r?\n/)
+          .filter((line) => line && line !== "PASTE_READY")
+          .join("\n")
+          .trim();
         if (newToken) {
           this._savePortalToken(newToken);
         }
@@ -566,6 +665,8 @@ class ClipboardManager {
       });
 
       proc.on("error", (error) => {
+        closed = true;
+        cleanup();
         if (timedOut) return;
         clearTimeout(timeoutId);
         reject(error);
@@ -573,7 +674,7 @@ class ClipboardManager {
     });
   }
 
-  _detectKdeWindowClass() {
+  _detectKdeWindowInfo() {
     if (this.commandExists("kdotool")) {
       try {
         const idResult = spawnSync("kdotool", ["getactivewindow"], { timeout: 1000 });
@@ -584,28 +685,38 @@ class ClipboardManager {
           });
           if (classResult.status === 0) {
             const cls = classResult.stdout.toString().toLowerCase().trim();
-            if (cls) return cls;
+            if (cls) {
+              const pidResult = spawnSync("kdotool", ["getwindowpid", winId], { timeout: 1000 });
+              const pid =
+                pidResult.status === 0 ? parseInt(pidResult.stdout.toString().trim(), 10) : null;
+              return { windowClass: cls, pid: Number.isFinite(pid) && pid > 0 ? pid : null };
+            }
           }
         }
       } catch {}
     }
 
     // Fallback (KDE 5 and 6): load a tiny script into KWin via D-Bus that
-    // prints the active window's resourceClass to the journal, read it back.
+    // prints the active window's class and PID to the journal, read it back.
     const qdbus = ["qdbus6", "qdbus"].find((cmd) => this.commandExists(cmd));
     if (qdbus) {
       const journalMarker = `OW_CLASS_${process.pid}`;
       try {
-        if (!this._kwinScriptPath) {
-          this._kwinScriptPath = path.join(os.tmpdir(), `kwin-active-class-${process.pid}.js`);
+        // Revalidate the private directory even when reusing a script. A temp
+        // cleaner may have removed either one since the last paste.
+        const scriptPath = path.join(getUserTempDir(), `kwin-active-class-${process.pid}.js`);
+        if (this._kwinScriptPath !== scriptPath || !fs.existsSync(scriptPath)) {
+          this._kwinScriptPath = null;
           fs.writeFileSync(
-            this._kwinScriptPath,
-            `print("${journalMarker}:" + (workspace.activeWindow ? workspace.activeWindow.resourceClass : ""))`
+            scriptPath,
+            `var w = workspace.activeWindow || workspace.activeClient; print("${journalMarker}:" + JSON.stringify({ windowClass: w ? w.resourceClass : "", pid: w ? w.pid : 0 }))`,
+            { mode: 0o600 }
           );
+          this._kwinScriptPath = scriptPath;
         }
         const loadResult = spawnSync(
           qdbus,
-          ["org.kde.KWin", "/Scripting", "loadScript", this._kwinScriptPath],
+          ["org.kde.KWin", "/Scripting", "loadScript", scriptPath],
           { timeout: 1000, stdio: "pipe" }
         );
         if (loadResult.status === 0) {
@@ -628,7 +739,7 @@ class ClipboardManager {
             "cat",
           ];
 
-          let windowClass = null;
+          let windowInfo = null;
           // Try user journal first; fall back to system journal when
           // /var/log/journal/ is missing and entries land there instead.
           for (const prefix of [["--user"], []]) {
@@ -641,17 +752,22 @@ class ClipboardManager {
               for (let i = lines.length - 1; i >= 0; i--) {
                 const idx = lines[i].indexOf(`${journalMarker}:`);
                 if (idx !== -1) {
-                  const cls = lines[i]
-                    .slice(idx + journalMarker.length + 1)
-                    .trim()
-                    .toLowerCase();
-                  if (cls) {
-                    windowClass = cls;
+                  let info;
+                  try {
+                    info = JSON.parse(lines[i].slice(idx + journalMarker.length + 1));
+                  } catch {
+                    continue;
+                  }
+                  if (typeof info?.windowClass !== "string") continue;
+                  const windowClass = info.windowClass.toLowerCase().trim();
+                  const pid = Number.isFinite(info.pid) && info.pid > 0 ? info.pid : null;
+                  if (windowClass) {
+                    windowInfo = { windowClass, pid };
                     break;
                   }
                 }
               }
-              if (windowClass) break;
+              if (windowInfo) break;
             }
           }
 
@@ -660,7 +776,7 @@ class ClipboardManager {
             stdio: "pipe",
           });
 
-          if (windowClass) return windowClass;
+          if (windowInfo) return windowInfo;
         }
       } catch (err) {
         debugLogger.warn("KWin script fallback failed", { error: err?.message }, "clipboard");
@@ -670,20 +786,105 @@ class ClipboardManager {
     return null;
   }
 
-  _detectHyprlandWindowClass() {
+  _detectKdeWindowClass() {
+    return this._detectKdeWindowInfo()?.windowClass || null;
+  }
+
+  _detectHyprlandWindowInfo() {
     if (!this.commandExists("hyprctl")) return null;
     try {
       const result = spawnSync("hyprctl", ["activewindow", "-j"], { timeout: 1000 });
       if (result.status !== 0) return null;
       const win = JSON.parse(result.stdout.toString());
-      return win.class?.toLowerCase() || null;
+      const windowClass = win.class?.toLowerCase().trim() || null;
+      const pid = Number.isInteger(win.pid) && win.pid > 0 ? win.pid : null;
+      return windowClass || pid ? { windowClass, pid } : null;
     } catch (err) {
       debugLogger.warn("hyprctl window detection failed", { error: err?.message }, "clipboard");
       return null;
     }
   }
 
-  _runLinuxPasteCommand(command, args, label, { expectedOutput } = {}) {
+  _detectHyprlandWindowClass() {
+    return this._detectHyprlandWindowInfo()?.windowClass || null;
+  }
+
+  // A paste or copy chord injected while the user still holds a modifier reaches
+  // the target as a different shortcut (Super+Ctrl+V), and the text is lost.
+  // Resolves { state, waitedMs }: "released" (waitedMs > 0 when it had to wait),
+  // "held" once the wait runs out, or "unknown" when the key state can't be read,
+  // in which case the caller proceeds as it always has.
+  _awaitModifierRelease() {
+    const unknown = { state: "unknown", waitedMs: 0 };
+    const binary = this.resolveLinuxFastPasteBinary();
+    if (!binary) return Promise.resolve(unknown);
+
+    return new Promise((resolve) => {
+      // --capabilities comes first so an older binary that doesn't know the wait
+      // flag prints its capabilities and exits instead of falling through to a paste.
+      const proc = spawn(binary, [
+        "--capabilities",
+        "--await-modifier-release",
+        String(MODIFIER_RELEASE_WAIT_MS),
+      ]);
+      let stdout = "";
+      let settled = false;
+      const settle = (result) => {
+        if (settled) return;
+        settled = true;
+        resolve(result);
+      };
+      // Also kills a helper that reported but is still running this late.
+      const timeoutId = setTimeout(() => {
+        killProcess(proc, "SIGKILL");
+        settle(unknown);
+      }, MODIFIER_RELEASE_WAIT_MS + 1000);
+
+      const settleFromOutput = () => {
+        if (settled) return;
+        const [, state = "unknown", waitedMs = "0"] =
+          stdout.match(/^MODIFIERS (released|held|unknown) (\d+)$/m) || [];
+        if (state === "held" || Number(waitedMs) > 0) {
+          debugLogger.info("Waited for held modifier keys", { state, waitedMs }, "clipboard");
+        }
+        // "unknown" (no /dev/input access on Wayland, or a helper too old for the
+        // flag) means the wait is inert; say so once so support can tell it apart
+        // from a genuine "released".
+        if (state === "unknown" && !this._modifierStateUnreadableLogged) {
+          this._modifierStateUnreadableLogged = true;
+          debugLogger.info(
+            "Modifier key state unreadable, pasting without waiting",
+            { isWayland: getLinuxSessionInfo().isWayland, helperOutput: stdout.trim() },
+            "clipboard"
+          );
+        }
+        settle({ state, waitedMs: Number(waitedMs) });
+      };
+
+      // The helper reports before it closes its X display or its input devices, and
+      // each evdev close waits out a kernel RCU grace period, so resolve on the line,
+      // not on exit.
+      proc.stdout?.on("data", (data) => {
+        stdout += data.toString();
+        if (/^MODIFIERS \w+ \d+\n/m.test(stdout)) settleFromOutput();
+      });
+
+      proc.on("close", () => {
+        clearTimeout(timeoutId);
+        settleFromOutput();
+      });
+
+      proc.on("error", () => {
+        clearTimeout(timeoutId);
+        settle(unknown);
+      });
+    });
+  }
+
+  async _runLinuxPasteCommand(command, args, label, options = {}) {
+    if (options.validateTarget) await this._validatePasteTarget(options);
+    if (options.isCancelled?.()) throw pasteCancelledError();
+    const { expectedOutput } = options;
     return new Promise((resolve, reject) => {
       debugLogger.debug("Attempting Linux paste command", { command, args, label }, "clipboard");
       const proc = spawn(command, args);
@@ -750,6 +951,14 @@ class ClipboardManager {
     }
 
     const keys = Object.keys(data);
+    // A Wayland app's copy can leave an older X11 owner in place on KWin,
+    // and the KDE restore writes the Wayland clipboard too. Plain text only: `--type text`
+    // falls back to the html that Chromium offers with a copied image. A Wayland-only copy
+    // with no plain text (a Spectacle screenshot) isn't saved, so it comes back as X11's text.
+    if (keys.length > 0 && getLinuxSessionInfo().isKde) {
+      const waylandText = this._readWaylandClipboardText("text/plain;charset=utf-8");
+      if (waylandText && waylandText !== text) return { type: "text", data: waylandText };
+    }
     if (keys.length === 1 && keys[0] === "image") {
       return { type: "image", data: data.image };
     }
@@ -758,11 +967,19 @@ class ClipboardManager {
     }
     if (keys.length > 0) return { type: "formats", data };
 
-    return { type: "text", data: text };
+    // The app runs on XWayland, and the compositor refuses its reads of a native
+    // Wayland app's clipboard while a Wayland window is focused (KWin does). Saving
+    // that empty read would make the restore wipe the user's clipboard (#2055).
+    return { type: "text", data: this._readWaylandClipboardText() ?? text };
   }
 
   _restoreClipboard(original) {
     if (!original) return;
+    // The KDE save trusts Wayland text that differs from X11's, so replace the transcript or
+    // sentinel left there. X11 goes last, so KWin 6.0.3+ bridges the rich original to Wayland.
+    if (original.type !== "text" && getLinuxSessionInfo().isKde) {
+      this._writeClipboardWayland(original.data.text ?? "");
+    }
     if (original.type === "formats") {
       clipboard.write(original.data);
     } else if (original.type === "image") {
@@ -773,11 +990,18 @@ class ClipboardManager {
     this.safeLog("🔄 Clipboard restored");
   }
 
-  async _restoreClipboardAfterDelay(original, { delayMs, expectedText, restore } = {}) {
+  async _restoreClipboardAfterDelay(
+    original,
+    { delayMs, expectedText, expectedSession, restore } = {}
+  ) {
     if (!original) return;
     await new Promise((resolve) => setTimeout(resolve, delayMs));
 
-    if (typeof expectedText === "string") {
+    const holdsSession =
+      typeof expectedSession === "string" && this._holdsPasteSession(expectedSession);
+    // An app that rewrote the transcript (a format stripper) drops the session tag,
+    // so the text check still applies.
+    if (!holdsSession && typeof expectedText === "string") {
       let currentText = null;
       try {
         currentText = clipboard.readText();
@@ -802,6 +1026,16 @@ class ClipboardManager {
     }
 
     this._restoreClipboard(original);
+  }
+
+  // Reading the tag never requests the transcript itself, which would count as the
+  // target's read, and it still holds when the binary died before handing it over.
+  _holdsPasteSession(session) {
+    try {
+      return clipboard.readBuffer(PASTE_SESSION_TYPE).toString("utf8") === session;
+    } catch {
+      return false;
+    }
   }
 
   safeLog(...args) {
@@ -874,30 +1108,50 @@ class ClipboardManager {
     }
   }
 
+  async _validatePasteTarget(options) {
+    if (options.isCancelled?.()) throw pasteCancelledError();
+    if (options.validateTarget && !(await options.validateTarget())) {
+      if (options.isCancelled?.()) throw pasteCancelledError();
+      throw Object.assign(new Error("Paste target changed"), { code: "PASTE_TARGET_CHANGED" });
+    }
+    if (options.isCancelled?.()) throw pasteCancelledError();
+  }
+
   async _pasteText(text, options = {}) {
     const startTime = Date.now();
     const platform = process.platform;
     let method = "unknown";
     const webContents = options.webContents;
     const allowClipboardFallback = options.allowClipboardFallback === true;
+    let originalClipboard = null;
+    let originalPrimary = null;
 
     try {
+      if (options.isCancelled?.()) throw pasteCancelledError();
       const shouldRestore = options.restoreClipboard !== false;
-      const originalClipboard = shouldRestore ? this._saveClipboard() : null;
-      const originalPrimary =
-        platform === "linux" && shouldRestore ? this._readPrimarySelection() : null;
+      originalClipboard = shouldRestore ? this._saveClipboard() : null;
+      originalPrimary = platform === "linux" && shouldRestore ? this._readPrimarySelection() : null;
       if (shouldRestore) {
         this.safeLog("💾 Saved original clipboard:", originalClipboard.type);
       }
 
+      // A restored macOS paste hands the transcript to the fast-paste binary, which
+      // puts it on the pasteboard as a transient, this-Mac-only promise; a plain write
+      // here would let clipboard managers and Universal Clipboard pick it up.
+      const fastPasteHoldsTranscript =
+        platform === "darwin" && shouldRestore && !!this.resolveFastPasteBinary();
+
+      // Apps paste the clipboard; terminals given Shift+Insert (niri always sends it)
+      // paste the primary selection.
+      const waylandWrites = { clipboard: false, primary: false };
       if (platform === "linux") {
         if (this._isWayland()) {
-          this._writeClipboardWayland(text, webContents);
+          waylandWrites.clipboard = this._writeClipboardWayland(text, webContents);
         } else {
           clipboard.writeText(text);
         }
-        this._writePrimarySelection(text);
-      } else {
+        waylandWrites.primary = this._writePrimarySelection(text);
+      } else if (!fastPasteHoldsTranscript) {
         clipboard.writeText(text);
       }
       this.safeLog("📋 Text copied to clipboard:", text.substring(0, 50) + "...");
@@ -907,17 +1161,28 @@ class ClipboardManager {
       if (platform === "darwin") {
         method = this.resolveFastPasteBinary() ? "cgevent" : "applescript";
         this.safeLog("🔍 Checking accessibility permissions for paste operation...");
-        const hasPermissions = await this.checkAccessibilityPermissions(allowClipboardFallback);
+        const hasPermissions = await this.checkAccessibilityPermissions(
+          allowClipboardFallback || options.silentAccessibilityCheck === true
+        );
+        if (options.isCancelled?.()) throw pasteCancelledError();
 
         if (!hasPermissions) {
+          if (fastPasteHoldsTranscript) clipboard.writeText(text);
           this.safeLog("⚠️ No accessibility permissions - text copied to clipboard only");
           if (allowClipboardFallback) {
             this.safeLog("✅ Clipboard fallback used (manual paste required)");
-            return { restoreComplete: Promise.resolve(), pasted: false };
+            return {
+              restoreComplete: Promise.resolve(),
+              pasted: false,
+              reason: "accessibility-missing",
+            };
           }
           const errorMsg =
             "Accessibility permissions required for automatic pasting. Text has been copied to clipboard - please paste manually with Cmd+V.";
-          throw new Error(errorMsg);
+          throw Object.assign(new Error(errorMsg), {
+            code: "ACCESSIBILITY_PERMISSION_REQUIRED",
+            clipboardCopied: true,
+          });
         }
 
         this.safeLog("✅ Permissions granted, attempting to paste...");
@@ -926,7 +1191,13 @@ class ClipboardManager {
             ...options,
             expectedClipboardText: text,
           });
+          method = pasteResult?.method || method;
         } catch (firstError) {
+          if (firstError?.code === "PASTE_TARGET_CHANGED") throw firstError;
+          if (firstError?.code === "PASTE_CANCELLED" || options.isCancelled?.()) {
+            throw pasteCancelledError();
+          }
+          if (firstError?.pasteMayHavePosted) throw firstError;
           this.safeLog("⚠️ First paste attempt failed, retrying...", firstError?.message);
           clipboard.writeText(text);
           await new Promise((r) => setTimeout(r, 200));
@@ -934,19 +1205,28 @@ class ClipboardManager {
             ...options,
             expectedClipboardText: text,
           });
+          method = pasteResult?.method || method;
         }
       } else if (platform === "win32") {
-        const winFastPaste = this.resolveWindowsFastPasteBinary();
-        if (winFastPaste) {
-          method = "sendinput";
-        } else {
-          const nircmdPath = this.getNircmdPath();
-          method = nircmdPath ? "nircmd" : "powershell";
-        }
+        method = this.resolveWindowsFastPasteBinary() ? "sendinput" : "powershell";
         pasteResult = await this.pasteWindows(originalClipboard, {
+          ...options,
           expectedClipboardText: text,
           targetWindow: options.targetWindow,
         });
+      } else if (
+        getLinuxSessionInfo().requiresWlCopy &&
+        !(waylandWrites.clipboard && waylandWrites.primary)
+      ) {
+        // Wayland apps here read only what wl-copy wrote: a selection it didn't write
+        // is stale, and a chord could paste it. The text stays unrestored.
+        const reason = this.commandExists("wl-copy") ? "wl-copy-failed" : "wl-copy-missing";
+        debugLogger.warn(
+          "Wayland selections not written, leaving the text unpasted",
+          { reason, written: waylandWrites },
+          "clipboard"
+        );
+        pasteResult = { pasted: false, reason, restoreComplete: Promise.resolve() };
       } else {
         pasteResult = await this.pasteLinux(originalClipboard, {
           ...options,
@@ -964,6 +1244,41 @@ class ClipboardManager {
       });
       return pasteResult || { restoreComplete: Promise.resolve() };
     } catch (error) {
+      if (
+        error?.code === "PASTE_TARGET_CHANGED" ||
+        error?.code === "PASTE_CANCELLED" ||
+        options.isCancelled?.()
+      ) {
+        const restoreComplete = (async () => {
+          await this._restoreClipboardAfterDelay(originalClipboard, {
+            delayMs: 0,
+            expectedText: text,
+            restore: () => {
+              if (
+                platform === "linux" &&
+                this._isWayland() &&
+                this._readWaylandClipboardText() !== text
+              )
+                return;
+              if (platform === "linux" && this._isWayland() && originalClipboard.type === "text") {
+                this._writeClipboardWayland(originalClipboard.data, webContents);
+              } else this._restoreClipboard(originalClipboard);
+            },
+          });
+          if (
+            platform === "linux" &&
+            originalPrimary != null &&
+            this._readPrimarySelection() === text
+          ) {
+            this._writePrimarySelection(originalPrimary);
+          }
+        })();
+        return {
+          pasted: false,
+          reason: error?.code === "PASTE_TARGET_CHANGED" ? "target-changed" : "cancelled",
+          restoreComplete,
+        };
+      }
       this.safeLog("❌ Paste operation failed", {
         platform,
         method,
@@ -978,18 +1293,73 @@ class ClipboardManager {
     const fastPasteBinary = this.resolveFastPasteBinary();
     const useFastPaste = !!fastPasteBinary;
     const pasteDelay = options.fromStreaming ? (useFastPaste ? 15 : 50) : PASTE_DELAYS.darwin;
+    const text = options.expectedClipboardText;
+    // Only a restore needs to know when the target read the transcript.
+    const session =
+      useFastPaste && originalClipboard != null && typeof text === "string" ? randomUUID() : null;
 
     return new Promise((resolve, reject) => {
-      setTimeout(() => {
+      setTimeout(async () => {
+        try {
+          if (options.validateTarget) await this._validatePasteTarget(options);
+          if (options.isCancelled?.()) throw pasteCancelledError();
+        } catch (error) {
+          return reject(error);
+        }
         const pasteProcess = useFastPaste
-          ? spawn(fastPasteBinary)
+          ? spawn(
+              fastPasteBinary,
+              session ? ["--await-read", String(PASTE_READ_BUDGET_MS), "--session", session] : []
+            )
           : spawn("osascript", [
               "-e",
               'tell application "System Events" to key code 9 using command down',
             ]);
 
+        let output = "";
         let errorOutput = "";
         let hasTimedOut = false;
+        // Set once the binary reports the transcript going out (⌘V posted, or typing
+        // begun). From then on it is never retried or handed to osascript, either of
+        // which would paste it twice.
+        let settleRead = null;
+        // Before that, a failed binary leaves the transcript for the fallback or the user.
+        const keepTranscript = () => {
+          if (session && !options.isCancelled?.()) clipboard.writeText(text);
+        };
+
+        if (session) {
+          // An older binary exits without reading the transcript.
+          pasteProcess.stdin.on("error", () => {});
+          pasteProcess.stdin.end(text);
+        }
+
+        pasteProcess.stdout.on("data", (data) => {
+          output += data.toString();
+          const posted = !settleRead && PASTE_POSTED.exec(output);
+          if (!posted) return;
+          const method = posted[1] ? "typed" : "cgevent";
+          const read = new Promise((resolveRead) => {
+            settleRead = resolveRead;
+          });
+          resolve({
+            method,
+            restoreComplete: read.then((verdict) => {
+              debugLogger.debug(
+                "Fast paste finished",
+                { method, verdict: verdict ?? "none" },
+                "clipboard"
+              );
+              return session
+                ? this._restoreAfterPasteRead(
+                    originalClipboard,
+                    { session, expectedText: text },
+                    verdict
+                  )
+                : undefined;
+            }),
+          });
+        });
 
         pasteProcess.stderr.on("data", (data) => {
           errorOutput += data.toString();
@@ -999,6 +1369,13 @@ class ClipboardManager {
           if (hasTimedOut) return;
           clearTimeout(timeoutId);
           pasteProcess.removeAllListeners();
+
+          if (settleRead) {
+            settleRead(code === 0 ? (output.match(PASTE_READ_VERDICT)?.[0] ?? null) : null);
+            return;
+          }
+
+          if (code !== 0 && options.isCancelled?.()) return reject(pasteCancelledError());
 
           if (code === 0) {
             this.safeLog(`Text pasted successfully via ${useFastPaste ? "CGEvent" : "osascript"}`);
@@ -1013,6 +1390,7 @@ class ClipboardManager {
               resolve({ restoreComplete: Promise.resolve() });
             }
           } else if (useFastPaste && code === 3) {
+            keepTranscript();
             this.safeLog("CGEvent paste could not resolve the active keyboard layout", {
               stderr: errorOutput.trim(),
             });
@@ -1021,17 +1399,19 @@ class ClipboardManager {
                 "Paste could not resolve the active keyboard layout. Text is copied to clipboard - please paste manually with Cmd+V."
               )
             );
-          } else if (useFastPaste) {
+          } else if (useFastPaste && this.canPasteWithOsascript()) {
             this.safeLog(
               code === 2
-                ? "CGEvent binary lacks accessibility trust, falling back to osascript"
+                ? "CGEvent binary lacks permission to post input, falling back to osascript"
                 : `CGEvent paste failed (code ${code}), falling back to osascript`,
               { stderr: errorOutput.trim() }
             );
+            keepTranscript();
             this.fastPasteChecked = true;
             this.fastPastePath = null;
             this.pasteMacOSWithOsascript(originalClipboard, options).then(resolve).catch(reject);
           } else {
+            if (useFastPaste) keepTranscript();
             this.accessibilityCache = { value: null, expiresAt: 0 };
             const stderr = errorOutput.trim();
             const errorMsg = `Paste failed (code ${code}${stderr ? `: ${stderr}` : ""}). Text is copied to clipboard - please paste manually with Cmd+V.`;
@@ -1044,30 +1424,68 @@ class ClipboardManager {
           clearTimeout(timeoutId);
           pasteProcess.removeAllListeners();
 
-          if (useFastPaste) {
+          if (settleRead) {
+            settleRead(null);
+            return;
+          }
+          if (options.isCancelled?.()) return reject(pasteCancelledError());
+          if (useFastPaste && this.canPasteWithOsascript()) {
+            keepTranscript();
             this.safeLog("CGEvent paste error, falling back to osascript");
             this.fastPasteChecked = true;
             this.fastPastePath = null;
             this.pasteMacOSWithOsascript(originalClipboard, options).then(resolve).catch(reject);
           } else {
+            if (useFastPaste) keepTranscript();
             const errorMsg = `Paste command failed: ${error.message}. Text is copied to clipboard - please paste manually with Cmd+V.`;
             reject(new Error(errorMsg));
           }
         });
 
-        const timeoutId = setTimeout(() => {
-          hasTimedOut = true;
-          killProcess(pasteProcess, "SIGKILL");
-          pasteProcess.removeAllListeners();
-          const errorMsg =
-            "Paste operation timed out. Text is copied to clipboard - please paste manually with Cmd+V.";
-          reject(new Error(errorMsg));
-        }, 3000);
+        const timeoutId = setTimeout(
+          () => {
+            hasTimedOut = true;
+            killProcess(pasteProcess, "SIGKILL");
+            pasteProcess.removeAllListeners();
+            if (settleRead) {
+              settleRead(null);
+              return;
+            }
+            keepTranscript();
+            const errorMsg =
+              "Paste operation timed out. Text is copied to clipboard - please paste manually with Cmd+V.";
+            // PASTE_POSTED may be waiting unread in the pipe, so retrying could paste twice.
+            reject(Object.assign(new Error(errorMsg), { pasteMayHavePosted: useFastPaste }));
+          },
+          session ? PASTE_READ_BUDGET_MS + FAST_PASTE_TIMEOUT_MS : FAST_PASTE_TIMEOUT_MS
+        );
       }, pasteDelay);
     });
   }
 
+  // `PASTE_READ <ms>`: shortly after the read, but no sooner than the plain delay after
+  // ⌘V. Nothing read in the budget, or replaced: at once. No verdict: the plain delay.
+  // Typed (a Chromium browser): the pasteboard never left the user's clipboard.
+  _restoreAfterPasteRead(originalClipboard, { session, expectedText }, verdict) {
+    if (verdict === "PASTE_TYPED") return Promise.resolve();
+    const readMs = /^PASTE_READ (\d+)$/.exec(verdict ?? "")?.[1];
+    let delayMs = RESTORE_DELAYS.darwin;
+    if (readMs != null) {
+      delayMs = Math.max(RESTORE_DELAYS.darwin_after_read, RESTORE_DELAYS.darwin - Number(readMs));
+    } else if (verdict) {
+      delayMs = 0;
+    }
+    debugLogger.debug("Clipboard restore scheduled", { restoreDelayMs: delayMs }, "clipboard");
+    return this._restoreClipboardAfterDelay(originalClipboard, {
+      delayMs,
+      expectedSession: session,
+      expectedText,
+    });
+  }
+
   async pasteMacOSWithOsascript(originalClipboard, options = {}) {
+    if (options.validateTarget) await this._validatePasteTarget(options);
+    if (options.isCancelled?.()) throw pasteCancelledError();
     return new Promise((resolve, reject) => {
       const pasteProcess = spawn("osascript", [
         "-e",
@@ -1128,12 +1546,18 @@ class ClipboardManager {
       return this.pasteWithFastPaste(fastPastePath, originalClipboard, options);
     }
 
-    return this.pasteWithNircmdOrPowerShell(originalClipboard, options);
+    return this.pasteWithPowerShell(originalClipboard, options);
   }
 
   async pasteWithFastPaste(fastPastePath, originalClipboard, options = {}) {
     return new Promise((resolve, reject) => {
-      setTimeout(() => {
+      setTimeout(async () => {
+        try {
+          if (options.validateTarget) await this._validatePasteTarget(options);
+          if (options.isCancelled?.()) throw pasteCancelledError();
+        } catch (error) {
+          return reject(error);
+        }
         let hasTimedOut = false;
         const startTime = Date.now();
 
@@ -1178,7 +1602,7 @@ class ClipboardManager {
             if (originalClipboard != null) {
               resolve({
                 restoreComplete: this._restoreClipboardAfterDelay(originalClipboard, {
-                  delayMs: RESTORE_DELAYS.win32_nircmd,
+                  delayMs: RESTORE_DELAYS.win32_pwsh,
                   expectedText: options.expectedClipboardText,
                 }),
               });
@@ -1186,92 +1610,11 @@ class ClipboardManager {
               resolve({ restoreComplete: Promise.resolve() });
             }
           } else {
+            if (options.isCancelled?.()) return reject(pasteCancelledError());
             this.safeLog(
-              `❌ Windows fast-paste failed (code ${code}), falling back to nircmd/PowerShell`,
+              `❌ Windows fast-paste failed (code ${code}), falling back to PowerShell`,
               { elapsedMs: elapsed, stderr: stderrData.trim() }
             );
-            this.pasteWithNircmdOrPowerShell(originalClipboard, options)
-              .then(resolve)
-              .catch(reject);
-          }
-        });
-
-        pasteProcess.on("error", (error) => {
-          if (hasTimedOut) return;
-          clearTimeout(timeoutId);
-          this.safeLog("❌ Windows fast-paste error, falling back to nircmd/PowerShell", {
-            elapsedMs: Date.now() - startTime,
-            error: error.message,
-          });
-          this.pasteWithNircmdOrPowerShell(originalClipboard, options).then(resolve).catch(reject);
-        });
-
-        const timeoutId = setTimeout(() => {
-          hasTimedOut = true;
-          this.safeLog("⏱️ Windows fast-paste timeout, falling back to nircmd/PowerShell");
-          killProcess(pasteProcess, "SIGKILL");
-          pasteProcess.removeAllListeners();
-          this.pasteWithNircmdOrPowerShell(originalClipboard, options).then(resolve).catch(reject);
-        }, 2000);
-      }, PASTE_DELAYS.win32_fast);
-    });
-  }
-
-  async pasteWithNircmdOrPowerShell(originalClipboard, options = {}) {
-    const nircmdPath = this.getNircmdPath();
-    if (nircmdPath) {
-      return this.pasteWithNircmd(nircmdPath, originalClipboard, options);
-    }
-    return this.pasteWithPowerShell(originalClipboard, options);
-  }
-
-  async pasteWithNircmd(nircmdPath, originalClipboard, options = {}) {
-    return new Promise((resolve, reject) => {
-      const pasteDelay = PASTE_DELAYS.win32_nircmd;
-      const restoreDelay = RESTORE_DELAYS.win32_nircmd;
-
-      setTimeout(() => {
-        let hasTimedOut = false;
-        const startTime = Date.now();
-
-        this.safeLog(`⚡ nircmd paste starting (delay: ${pasteDelay}ms)`);
-
-        const pasteProcess = spawn(nircmdPath, ["sendkeypress", "ctrl+v"], {
-          windowsHide: true,
-        });
-
-        let errorOutput = "";
-
-        pasteProcess.stderr.on("data", (data) => {
-          errorOutput += data.toString();
-        });
-
-        pasteProcess.on("close", (code) => {
-          if (hasTimedOut) return;
-          clearTimeout(timeoutId);
-
-          const elapsed = Date.now() - startTime;
-
-          if (code === 0) {
-            this.safeLog(`✅ nircmd paste success`, {
-              elapsedMs: elapsed,
-              restoreDelayMs: restoreDelay,
-            });
-            if (originalClipboard != null) {
-              resolve({
-                restoreComplete: this._restoreClipboardAfterDelay(originalClipboard, {
-                  delayMs: restoreDelay,
-                  expectedText: options.expectedClipboardText,
-                }),
-              });
-            } else {
-              resolve({ restoreComplete: Promise.resolve() });
-            }
-          } else {
-            this.safeLog(`❌ nircmd failed (code ${code}), falling back to PowerShell`, {
-              elapsedMs: elapsed,
-              stderr: errorOutput,
-            });
             this.pasteWithPowerShell(originalClipboard, options).then(resolve).catch(reject);
           }
         });
@@ -1279,9 +1622,9 @@ class ClipboardManager {
         pasteProcess.on("error", (error) => {
           if (hasTimedOut) return;
           clearTimeout(timeoutId);
-          const elapsed = Date.now() - startTime;
-          this.safeLog(`❌ nircmd error, falling back to PowerShell`, {
-            elapsedMs: elapsed,
+          if (options.isCancelled?.()) return reject(pasteCancelledError());
+          this.safeLog("❌ Windows fast-paste error, falling back to PowerShell", {
+            elapsedMs: Date.now() - startTime,
             error: error.message,
           });
           this.pasteWithPowerShell(originalClipboard, options).then(resolve).catch(reject);
@@ -1289,13 +1632,13 @@ class ClipboardManager {
 
         const timeoutId = setTimeout(() => {
           hasTimedOut = true;
-          const elapsed = Date.now() - startTime;
-          this.safeLog(`⏱️ nircmd timeout, falling back to PowerShell`, { elapsedMs: elapsed });
+          this.safeLog("⏱️ Windows fast-paste timeout, falling back to PowerShell");
           killProcess(pasteProcess, "SIGKILL");
           pasteProcess.removeAllListeners();
+          if (options.isCancelled?.()) return reject(pasteCancelledError());
           this.pasteWithPowerShell(originalClipboard, options).then(resolve).catch(reject);
         }, 2000);
-      }, pasteDelay);
+      }, PASTE_DELAYS.win32_fast);
     });
   }
 
@@ -1304,7 +1647,13 @@ class ClipboardManager {
       const pasteDelay = PASTE_DELAYS.win32_pwsh;
       const restoreDelay = RESTORE_DELAYS.win32_pwsh;
 
-      setTimeout(() => {
+      setTimeout(async () => {
+        try {
+          if (options.validateTarget) await this._validatePasteTarget(options);
+          if (options.isCancelled?.()) throw pasteCancelledError();
+        } catch (error) {
+          return reject(error);
+        }
         let hasTimedOut = false;
         const startTime = Date.now();
 
@@ -1322,7 +1671,7 @@ class ClipboardManager {
             "-Command",
             "[void][System.Reflection.Assembly]::LoadWithPartialName('System.Windows.Forms');[System.Windows.Forms.SendKeys]::SendWait('^v')",
           ],
-          { windowsHide: true }
+          { windowsHide: true, env: windowsPowerShellEnv() }
         );
 
         let errorOutput = "";
@@ -1398,7 +1747,7 @@ class ClipboardManager {
   }
 
   async pasteLinux(originalClipboard, options = {}) {
-    const { isWayland, xwaylandAvailable, isGnome, isKde, isWlroots, isHyprland } =
+    const { isWayland, xwaylandAvailable, isGnome, isKde, isWlroots, isHyprland, isCosmic } =
       getLinuxSessionInfo();
     const webContents = options.webContents;
     const originalPrimary = options.originalPrimary ?? null;
@@ -1462,10 +1811,12 @@ class ClipboardManager {
       return Promise.resolve();
     };
 
-    // Pre-detect the target window BEFORE our window takes focus or blurs,
-    // so the fast-paste binary and fallback tools know where to send keystrokes.
+    // X11 needs the target before dispatch; Wayland probes only for an X11 fallback.
+    // COSMIC's XWayland keeps naming the last X11 window while a native Wayland
+    // window has focus, so xdotool would name the wrong target even as a fallback.
+    const xdotoolSeesTarget = xdotoolExists && !(isWayland && (!xwaylandAvailable || isCosmic));
     const preDetectTargetWindow = () => {
-      if (!xdotoolExists || (isWayland && !xwaylandAvailable)) return null;
+      if (!xdotoolSeesTarget) return null;
       try {
         const result = spawnSync("xdotool", ["getactivewindow"]);
         return result.status === 0 ? result.stdout.toString().trim() || null : null;
@@ -1475,7 +1826,7 @@ class ClipboardManager {
     };
 
     const preDetectWindowClass = (windowId) => {
-      if (!xdotoolExists || (isWayland && !xwaylandAvailable)) return null;
+      if (!xdotoolSeesTarget) return null;
       try {
         const args = windowId
           ? ["getwindowclassname", windowId]
@@ -1491,7 +1842,7 @@ class ClipboardManager {
     // xdotool, leaving WM_CLASS detection blind. Fall back to the owning process
     // name from /proc/<pid>/comm so terminal-aware paste keys still get chosen.
     const preDetectWindowPid = (windowId) => {
-      if (!xdotoolExists || (isWayland && !xwaylandAvailable)) return null;
+      if (!xdotoolSeesTarget) return null;
       try {
         const args = windowId ? ["getwindowpid", windowId] : ["getactivewindow", "getwindowpid"];
         const result = spawnSync("xdotool", args, { timeout: 1000 });
@@ -1529,46 +1880,83 @@ class ClipboardManager {
       }
     };
 
-    const targetWindowId = preDetectTargetWindow();
-    let detectedWindowClass = preDetectWindowClass(targetWindowId);
+    // Every tool below injects a chord, so wait here once for held modifiers. The
+    // text is already on the clipboard; returning before a restore is scheduled
+    // keeps it there for a manual paste. The wait comes before target detection:
+    // focus can move while a key is held, and the chord must suit the window the
+    // paste will actually reach.
+    const modifiers = await this._awaitModifierRelease();
+    if (options.isCancelled?.()) throw pasteCancelledError();
+    if (modifiers.state === "held") {
+      this.safeLog("⌨️ Modifier keys still held, leaving the text on the clipboard");
+      return { pasted: false, reason: "modifiers-held", restoreComplete: Promise.resolve() };
+    }
+
+    // A guarded paste must use the focus the final probe approved. Restoring
+    // a window detected before that probe could redirect it after focus moved.
+    const targetWindowId = isWayland || options.validateTarget ? null : preDetectTargetWindow();
+    let detectedWindowClass = isWayland ? null : preDetectWindowClass(targetWindowId);
+    let detectedWindowPid = isWayland ? null : preDetectWindowPid(targetWindowId);
 
     if (!detectedWindowClass && isKde) {
-      detectedWindowClass = this._detectKdeWindowClass();
+      const kdeWindow = Object.hasOwn(this, "_detectKdeWindowClass")
+        ? { windowClass: this._detectKdeWindowClass(), pid: null }
+        : this._detectKdeWindowInfo();
+      detectedWindowClass = kdeWindow?.windowClass || null;
+      detectedWindowPid = kdeWindow?.pid || null;
       if (detectedWindowClass) {
         debugLogger.debug("KDE window class detected", { detectedWindowClass }, "clipboard");
       }
     }
 
     if (!detectedWindowClass && isHyprland) {
-      detectedWindowClass = this._detectHyprlandWindowClass();
+      const hyprlandWindow = Object.hasOwn(this, "_detectHyprlandWindowClass")
+        ? { windowClass: this._detectHyprlandWindowClass(), pid: null }
+        : this._detectHyprlandWindowInfo();
+      detectedWindowClass = hyprlandWindow?.windowClass || null;
+      detectedWindowPid = hyprlandWindow?.pid || null;
       if (detectedWindowClass) {
         debugLogger.debug("Hyprland window class detected", { detectedWindowClass }, "clipboard");
       }
     }
 
-    const detectedWindowPid = preDetectWindowPid(targetWindowId);
-    const detectedWindowComm = preDetectWindowComm(detectedWindowPid);
-    const detectedIsElectron = preDetectIsElectron(detectedWindowPid);
-    if (detectedIsElectron) {
-      this.safeLog("🪟 Electron window detected, using Shift+Insert paste", {
-        pid: detectedWindowPid,
-        windowClass: detectedWindowClass,
-      });
+    if (!detectedWindowClass && isCosmic) {
+      detectedWindowClass = await getCosmicActiveAppId();
+      if (options.isCancelled?.()) throw pasteCancelledError();
+      if (detectedWindowClass) {
+        debugLogger.debug("COSMIC window class detected", { detectedWindowClass }, "clipboard");
+      }
     }
-    const windowSignals = [detectedWindowClass, detectedWindowComm].filter(Boolean);
-    const signalsMatch = (needle) => windowSignals.some((signal) => signal.includes(needle));
-    const detectedIsKonsole = signalsMatch("konsole");
 
-    // Shift+Insert is the universal Linux paste shortcut — works in terminals and
-    // GUI apps, and (unlike Ctrl+V) is not intercepted by TUI agents like Codex,
-    // Claude Code, or OpenCode as "paste image". Use it whenever the target window
-    // can't be classified, or for Konsole which silently drops simulated Ctrl+Shift+V.
-    // Electron apps (VS Code, Cursor) host TUI terminals too, so route them to
-    // Shift+Insert on any desktop environment, even when their class is detected.
-    const useShiftInsert =
-      detectedIsKonsole || detectedIsElectron || (isWayland && windowSignals.length === 0);
-    const isTerminalTarget =
-      windowSignals.length > 0 && LINUX_TERMINAL_CLASSES.some((term) => signalsMatch(term));
+    const classifyPasteTarget = (windowClass, pid) => {
+      const windowComm = preDetectWindowComm(pid);
+      const windowSignals = [windowClass, windowComm].filter(Boolean);
+      const isElectron = preDetectIsElectron(pid);
+      if (isElectron) {
+        this.safeLog("🪟 Electron window detected, using Shift+Insert paste", { pid, windowClass });
+      }
+      const isVSCode = windowSignals.some((signal) =>
+        LINUX_VSCODE_CLASSES.has(signal.trim().toLowerCase())
+      );
+      const isKonsole = windowSignals.some((signal) => signal.includes("konsole"));
+      const isTerminalTarget = windowSignals.some((signal) =>
+        this.isLinuxTerminalWindowClass(signal)
+      );
+
+      // Shift+Insert avoids TUI agents' image-paste shortcut and Konsole's Ctrl+Shift+V
+      // focus quirk. It also covers unclassified Wayland targets; COSMIC reports app
+      // identity but no PID, so there only a known terminal leaves Shift+Insert.
+      const useShiftInsert =
+        windowSignals.some(isOmarchyTerminalSignature) ||
+        isKonsole ||
+        isElectron ||
+        isVSCode ||
+        (isWayland && (windowSignals.length === 0 || (isCosmic && !isTerminalTarget)));
+      return { windowComm, windowSignals, isKonsole, isTerminalTarget, useShiftInsert };
+    };
+    const pasteTarget = classifyPasteTarget(detectedWindowClass, detectedWindowPid);
+    const { windowComm, windowSignals, isKonsole, isTerminalTarget, useShiftInsert } = pasteTarget;
+    const signalsMatch = (needle) => windowSignals.some((signal) => signal.includes(needle));
     const hyprlandShortcut = useShiftInsert
       ? { modifiers: "SHIFT", key: "Insert" }
       : isTerminalTarget
@@ -1600,19 +1988,39 @@ class ClipboardManager {
     // focus/grab quirk), and the native fast-paste binary uses XTest. Route Konsole+X11
     // through the xdotool fallback instead, which sends shift+Insert with
     // windowactivate --sync and reliably reaches the target window.
-    const skipFastPasteForKonsole = detectedIsKonsole && !isWayland;
+    const skipFastPasteForKonsole = isKonsole && !isWayland;
 
-    const appendModeFlag = (args) => {
-      if (useShiftInsert) args.push("--shift-insert");
-      else if (isTerminalTarget) args.push("--terminal");
+    const appendModeFlag = (args, target = pasteTarget) => {
+      if (target.useShiftInsert) args.push("--shift-insert");
+      else if (target.isTerminalTarget) args.push("--terminal");
     };
 
-    if (isWayland && isWlroots && wtypeExists) {
+    let xwaylandTarget;
+    const getXwaylandTarget = () =>
+      (xwaylandTarget ??= (() => {
+        // Only an unguarded fallback can target a specific XWayland window. Choose the
+        // shortcut for that window rather than reusing another window's compositor metadata.
+        const windowId = options.validateTarget ? null : preDetectTargetWindow();
+        if (!windowId) return { windowId, target: pasteTarget };
+        const target = classifyPasteTarget(
+          preDetectWindowClass(windowId),
+          preDetectWindowPid(windowId)
+        );
+        return { windowId, target: target.windowSignals.length ? target : pasteTarget };
+      })());
+
+    // cosmic-comp ignores modifier state over zwp_virtual_keyboard_v1 (pop-os/cosmic-comp#2945),
+    // causing wtype to type a bare "v" and exit 0, so restrict wtype to wlroots compositors
+    // and let COSMIC terminals fall through to uinput Shift+Insert (#2987).
+    if (isWayland && wtypeExists && isWlroots) {
       try {
-        await this._runLinuxPasteCommand("wtype", wtypeArgs, "wtype");
+        await this._runLinuxPasteCommand("wtype", wtypeArgs, "wtype", options);
         this.safeLog("✅ Paste successful using wtype");
         return { method: "wtype", restoreComplete: restoreClipboard() };
       } catch (error) {
+        if (error?.code === "PASTE_TARGET_CHANGED") throw error;
+        if (error?.code === "PASTE_CANCELLED" || options.isCancelled?.())
+          throw pasteCancelledError();
         debugLogger.warn(
           "wtype paste failed, falling back",
           { error: error?.message },
@@ -1642,6 +2050,7 @@ class ClipboardManager {
       for (const dispatcher of dispatchers) {
         try {
           await this._runLinuxPasteCommand("hyprctl", dispatcher.args, dispatcher.label, {
+            ...options,
             expectedOutput: "ok",
           });
           this.safeLog("✅ Paste shortcut dispatched by Hyprland", {
@@ -1650,6 +2059,9 @@ class ClipboardManager {
           });
           return { method: "hyprland-sendshortcut", restoreComplete: restoreClipboard() };
         } catch (error) {
+          if (error?.code === "PASTE_TARGET_CHANGED") throw error;
+          if (error?.code === "PASTE_CANCELLED" || options.isCancelled?.())
+            throw pasteCancelledError();
           lastDispatcherError = error;
           debugLogger.debug(
             "Hyprland dispatcher failed",
@@ -1668,17 +2080,27 @@ class ClipboardManager {
 
     if (linuxFastPaste && !skipFastPasteForKonsole) {
       const spawnFastPaste = (args, label) =>
-        this._runLinuxPasteCommand(linuxFastPaste, args, `linux-fast-paste ${label}`);
+        this._runLinuxPasteCommand(linuxFastPaste, args, `linux-fast-paste ${label}`, options);
 
       if (isWayland) {
         const tryUinputPaste = async () => {
           if (this.uinputTimedOut) {
             throw new Error("uinput timed out earlier this session, skipping");
           }
-          const args = ["--uinput", "--shift-insert"];
+          // Setup may have changed permissions since the cached diagnostics probe.
+          if (!this._canAccessUinput({ refresh: true })) {
+            throw new Error("/dev/uinput is not writable, skipping uinput");
+          }
+          const args = [
+            "--uinput",
+            isCosmic && signalsMatch("warp") ? "--terminal" : "--shift-insert",
+          ];
           try {
             await spawnFastPaste(args, "uinput");
           } catch (error) {
+            if (error?.code === "PASTE_TARGET_CHANGED") throw error;
+            if (error?.code === "PASTE_CANCELLED" || options.isCancelled?.())
+              throw pasteCancelledError();
             // A timeout means uinput hangs in this environment (unlike a fast
             // error, which can be transient) — don't re-pay 2s on every paste.
             if (error?.message?.endsWith(" timed out")) {
@@ -1686,9 +2108,9 @@ class ClipboardManager {
             }
             throw error;
           }
-          this.safeLog("✅ Paste successful using native linux-fast-paste (uinput)");
+          this.safeLog("✅ Paste injection dispatched using native linux-fast-paste (uinput)");
           debugLogger.info(
-            "Paste successful",
+            "Paste injection dispatched",
             { tool: "linux-fast-paste", method: "uinput", detectedWindowClass },
             "clipboard"
           );
@@ -1698,12 +2120,23 @@ class ClipboardManager {
         const tryPortalPaste = async () => {
           try {
             await this._runPortalPaste(linuxFastPaste, {
-              shiftInsert: useShiftInsert,
+              isCancelled: options.isCancelled,
+              signal: options.signal,
+              validateTarget: options.validateTarget,
+              // KWin resolves portal keysyms in the active layout only: on a
+              // non-Latin layout there is no XK_v, so Ctrl+V arrives as Ctrl alone
+              // while the helper still exits 0 (#2055). Insert is in every layout,
+              // but Warp binds paste to Ctrl+Shift+V only.
+              shiftInsert: useShiftInsert || (isKde && !signalsMatch("warp")),
               terminal: isTerminalTarget,
             });
             this.safeLog("✅ Paste successful using linux-fast-paste --portal (RemoteDesktop)");
             return { restoreComplete: restoreClipboard() };
           } catch (portalError) {
+            if (portalError?.code === "PASTE_TARGET_CHANGED") throw portalError;
+            if (portalError?.code === "PASTE_CANCELLED" || options.isCancelled?.())
+              throw pasteCancelledError();
+            if (portalError?.message === "portal-cancellation-unavailable") return false;
             if (portalError?.message === "portal-denied") {
               this.portalDenied = true;
             } else if (
@@ -1749,21 +2182,24 @@ class ClipboardManager {
           this.portalTokenPasteFailed = true;
         }
 
-        // GNOME: a running ydotoold already owns a persistent uinput device, so
+        // GNOME/KDE: a running ydotoold already owns a persistent uinput device, so
         // paste through it instead of the throwaway device the binary creates per
-        // paste. Mutter can take 150–500 ms to pick up a hotplugged device, but the
+        // paste. On GNOME, Mutter can take 150–500 ms to pick up a hotplugged device, but the
         // binary destroys its device ~100 ms after creation and exits 0 regardless,
         // so the keystrokes are dropped and the fallbacks never run (#956).
-        if (isGnome && ydotoolDaemonRunning) {
+        if ((isGnome || isKde) && ydotoolDaemonRunning) {
           ydotoolAttempted = true;
           try {
-            await this._runLinuxPasteCommand("ydotool", buildYdotoolArgs(), "ydotool");
+            await this._runLinuxPasteCommand("ydotool", buildYdotoolArgs(), "ydotool", options);
             this.safeLog("✅ Paste successful using ydotool");
             debugLogger.info("Paste successful", { tool: "ydotool" }, "clipboard");
             return { method: "ydotool", restoreComplete: restoreClipboard() };
           } catch (error) {
+            if (error?.code === "PASTE_TARGET_CHANGED") throw error;
+            if (error?.code === "PASTE_CANCELLED" || options.isCancelled?.())
+              throw pasteCancelledError();
             debugLogger.warn(
-              "ydotool paste failed on GNOME, trying uinput",
+              "ydotool paste failed, trying uinput",
               { error: error?.message },
               "clipboard"
             );
@@ -1774,6 +2210,9 @@ class ClipboardManager {
           const uinputPaste = await tryUinputPaste();
           return { method: "uinput", ...uinputPaste };
         } catch (uinputError) {
+          if (uinputError?.code === "PASTE_TARGET_CHANGED") throw uinputError;
+          if (uinputError?.code === "PASTE_CANCELLED" || options.isCancelled?.())
+            throw pasteCancelledError();
           debugLogger.warn("uinput paste failed", { error: uinputError?.message }, "clipboard");
         }
 
@@ -1790,9 +2229,10 @@ class ClipboardManager {
 
         // XTest/XWayland fallback: works for XWayland apps on any Wayland compositor
         if (xwaylandAvailable && !this.xtestTimedOut) {
+          const { windowId, target } = getXwaylandTarget();
           const xtestArgs = [];
-          if (targetWindowId) xtestArgs.push("--window", targetWindowId);
-          appendModeFlag(xtestArgs);
+          if (windowId) xtestArgs.push("--window", windowId);
+          appendModeFlag(xtestArgs, target);
 
           try {
             await spawnFastPaste(xtestArgs, "XTest/XWayland fallback");
@@ -1807,6 +2247,9 @@ class ClipboardManager {
               restoreComplete: restoreClipboard(),
             };
           } catch (xtestError) {
+            if (xtestError?.code === "PASTE_TARGET_CHANGED") throw xtestError;
+            if (xtestError?.code === "PASTE_CANCELLED" || options.isCancelled?.())
+              throw pasteCancelledError();
             if (xtestError?.message?.endsWith(" timed out")) {
               this.xtestTimedOut = true;
             }
@@ -1837,6 +2280,9 @@ class ClipboardManager {
             restoreComplete: restoreClipboard(),
           };
         } catch (error) {
+          if (error?.code === "PASTE_TARGET_CHANGED") throw error;
+          if (error?.code === "PASTE_CANCELLED" || options.isCancelled?.())
+            throw pasteCancelledError();
           this.safeLog(
             `⚠️ Native linux-fast-paste failed: ${error?.message || error}, falling back to system tools`
           );
@@ -1852,27 +2298,13 @@ class ClipboardManager {
     if (isTerminalTarget) {
       this.safeLog(`🖥️ Terminal detected: ${windowSignals.join(" | ")}`);
     }
-    const pasteKeys = useShiftInsert
-      ? "shift+Insert"
-      : isTerminalTarget
-        ? "ctrl+shift+v"
-        : "ctrl+v";
+    const pasteKeysFor = (target) =>
+      target.useShiftInsert ? "shift+Insert" : target.isTerminalTarget ? "ctrl+shift+v" : "ctrl+v";
 
     const canUseYdotool = ydotoolDaemonRunning;
     const canUseXdotool = isWayland ? xwaylandAvailable && xdotoolExists : xdotoolExists;
 
-    // windowactivate ensures the target window (not ours) receives the keystroke
-    const xdotoolArgs = targetWindowId
-      ? ["windowactivate", "--sync", targetWindowId, "key", pasteKeys]
-      : ["key", pasteKeys];
-
-    if (targetWindowId) {
-      this.safeLog(
-        `🎯 Targeting window ID ${targetWindowId} for paste (signals: ${windowSignals.join(" | ") || "none"})`
-      );
-    }
-
-    const xdotoolEntry = canUseXdotool ? [{ cmd: "xdotool", args: xdotoolArgs }] : [];
+    const xdotoolEntry = canUseXdotool ? [{ cmd: "xdotool" }] : [];
     const ydotoolEntry =
       canUseYdotool && !ydotoolAttempted ? [{ cmd: "ydotool", args: buildYdotoolArgs() }] : [];
 
@@ -1895,10 +2327,9 @@ class ClipboardManager {
         availableTools: available.map((c) => c.cmd),
         targetWindowId,
         detectedWindowClass,
-        detectedWindowComm,
+        detectedWindowComm: windowComm,
         inTerminal: isTerminalTarget,
         useShiftInsert,
-        pasteKeys,
       },
       "clipboard"
     );
@@ -1907,7 +2338,13 @@ class ClipboardManager {
       new Promise((resolve, reject) => {
         const delay = isWayland ? 0 : PASTE_DELAYS.linux;
 
-        setTimeout(() => {
+        setTimeout(async () => {
+          try {
+            if (options.validateTarget) await this._validatePasteTarget(options);
+            if (options.isCancelled?.()) throw pasteCancelledError();
+          } catch (error) {
+            return reject(error);
+          }
           debugLogger.debug(
             "Attempting paste",
             {
@@ -1922,6 +2359,11 @@ class ClipboardManager {
           const proc = spawn(tool.cmd, tool.args);
           let stderr = "";
           let stdout = "";
+
+          if (tool.input !== undefined) {
+            proc.stdin?.on("error", () => {});
+            proc.stdin?.end(tool.input);
+          }
 
           proc.stderr?.on("data", (data) => {
             stderr += data.toString();
@@ -1992,11 +2434,23 @@ class ClipboardManager {
     const failedAttempts = [];
     for (const tool of available) {
       try {
+        if (tool.cmd === "xdotool") {
+          const { windowId, target } = isWayland
+            ? getXwaylandTarget()
+            : { windowId: targetWindowId, target: pasteTarget };
+          const pasteKeys = pasteKeysFor(target);
+          tool.args = windowId
+            ? ["windowactivate", "--sync", windowId, "key", pasteKeys]
+            : ["key", pasteKeys];
+        }
         const pasteResult = await pasteWith(tool);
         this.safeLog(`✅ Paste successful using ${tool.cmd}`);
         debugLogger.info("Paste successful", { tool: tool.cmd }, "clipboard");
         return { method: tool.cmd, ...pasteResult };
       } catch (error) {
+        if (error?.code === "PASTE_TARGET_CHANGED") throw error;
+        if (error?.code === "PASTE_CANCELLED" || options.isCancelled?.())
+          throw pasteCancelledError();
         const failureInfo = {
           tool: tool.cmd,
           args: tool.args,
@@ -2021,17 +2475,21 @@ class ClipboardManager {
         "clipboard"
       );
       this.safeLog("🔄 Trying xdotool type fallback for terminal...");
+      // On stdin, not in the arguments, which every account can read in /proc/<pid>/cmdline.
       const textToType = clipboard.readText();
       const typeArgs = targetWindowId
-        ? ["windowactivate", "--sync", targetWindowId, "type", "--clearmodifiers", "--", textToType]
-        : ["type", "--clearmodifiers", "--", textToType];
+        ? ["windowactivate", "--sync", targetWindowId, "type", "--clearmodifiers", "--file", "-"]
+        : ["type", "--clearmodifiers", "--file", "-"];
 
       try {
-        const pasteResult = await pasteWith({ cmd: "xdotool", args: typeArgs });
+        const pasteResult = await pasteWith({ cmd: "xdotool", args: typeArgs, input: textToType });
         this.safeLog("✅ Paste successful using xdotool type fallback");
         debugLogger.info("Terminal paste successful via xdotool type", {}, "clipboard");
         return { method: "xdotool-type", ...pasteResult };
       } catch (error) {
+        if (error?.code === "PASTE_TARGET_CHANGED") throw error;
+        if (error?.code === "PASTE_CANCELLED" || options.isCancelled?.())
+          throw pasteCancelledError();
         const fallbackFailure = {
           tool: "xdotool type",
           args: typeArgs,
@@ -2101,6 +2559,29 @@ class ClipboardManager {
     throw err;
   }
 
+  requestPostEventAccess() {
+    return queryPostEventAccess(true);
+  }
+
+  async hasPostEventAccess() {
+    let access = await queryPostEventAccess(false);
+    // The first spawn after launch is the slow one and has no earlier verdict
+    // to fall back on, so it gets a second try before reading as "not granted".
+    if (access === null && this.postEventAccess === null) {
+      access = await queryPostEventAccess(false);
+    }
+    // A helper that could not answer keeps the last known verdict, so a slow
+    // spawn does not turn a granted paste into a clipboard-only one.
+    if (access !== null) this.postEventAccess = access;
+    return this.postEventAccess === true;
+  }
+
+  // System Events keystrokes need assistive access; on macOS 27.3 a grant made
+  // through the app picker covers input posting only.
+  canPasteWithOsascript() {
+    return !usesAppControlPicker() || systemPreferences.isTrustedAccessibilityClient(false);
+  }
+
   async checkAccessibilityPermissions(silent = false) {
     if (process.platform !== "darwin") return true;
 
@@ -2111,7 +2592,9 @@ class ClipboardManager {
       }
     }
 
-    const allowed = systemPreferences.isTrustedAccessibilityClient(false);
+    const allowed =
+      systemPreferences.isTrustedAccessibilityClient(false) ||
+      (usesAppControlPicker() && (await this.hasPostEventAccess()));
 
     if (!silent) {
       this.accessibilityCache = {
@@ -2134,7 +2617,11 @@ class ClipboardManager {
       testError.includes("(-25006)");
 
     let dialogMessage;
-    if (isStuckPermission) {
+    if (usesAppControlPicker()) {
+      dialogMessage = `To enable automatic pasting, select OpenWhispr in Privacy & Security → System & App Protection Override. Without permission, you can paste the copied text with Command-V.
+
+Would you like to open System Settings now?`;
+    } else if (isStuckPermission) {
       dialogMessage = `🔒 OpenWhispr needs Accessibility permissions, but it looks like you may have OLD PERMISSIONS from a previous version.
 
 ❗ COMMON ISSUE: If you've rebuilt/reinstalled OpenWhispr, the old permissions may be "stuck" and preventing new ones.
@@ -2186,8 +2673,16 @@ Would you like to open System Settings now?`;
   }
 
   openSystemSettings() {
+    const useAppPicker = usesAppControlPicker();
     const settingsCommands = [
-      ["open", ["x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"]],
+      [
+        "open",
+        [
+          useAppPicker
+            ? PRIVACY_SETTINGS_URL
+            : "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
+        ],
+      ],
       ["open", ["-b", "com.apple.systempreferences"]],
       ["open", ["/System/Library/PreferencePanes/Security.prefPane"]],
     ];
@@ -2207,6 +2702,8 @@ Would you like to open System Settings now?`;
           if (settingsCode !== 0) {
             commandIndex++;
             tryNextCommand();
+          } else if (useAppPicker) {
+            void this.requestPostEventAccess();
           }
         });
       } else {
@@ -2233,12 +2730,17 @@ Would you like to open System Settings now?`;
     return clipboard.readText();
   }
 
+  // `xwaylandOnly`: where wl-copy is required (#2621), a write it didn't make reaches
+  // native Wayland apps only while an OpenWhispr window has focus.
   async writeClipboard(text, webContents = null) {
     if (process.platform === "linux" && this._isWayland()) {
-      this._writeClipboardWayland(text, webContents);
-    } else {
-      clipboard.writeText(text);
+      const wroteWayland = this._writeClipboardWayland(text, webContents);
+      return {
+        success: true,
+        xwaylandOnly: !wroteWayland && getLinuxSessionInfo().requiresWlCopy,
+      };
     }
+    clipboard.writeText(text);
     return { success: true };
   }
 
@@ -2268,8 +2770,16 @@ Would you like to open System Settings now?`;
       };
     }
 
-    const { isWayland, xwaylandAvailable, isGnome, isKde, isWlroots, isHyprland } =
-      getLinuxSessionInfo();
+    const {
+      isWayland,
+      xwaylandAvailable,
+      isGnome,
+      isKde,
+      isWlroots,
+      isHyprland,
+      isCosmic,
+      requiresWlCopy,
+    } = getLinuxSessionInfo();
     const linuxFastPaste = this.resolveLinuxFastPasteBinary();
     const hasNativeBinary = !!linuxFastPaste;
     let portalKeysymAvailable = false;
@@ -2321,10 +2831,10 @@ Would you like to open System Settings now?`;
       }
     }
 
-    let method = null;
+    let method;
     if (!isWayland) {
       method = nativeBinaryUsable ? "xtest" : tools[0] || null;
-    } else if (hasWtype) {
+    } else if (hasWtype && isWlroots) {
       method = "wtype";
     } else if (hasHyprlandShortcut) {
       method = "hyprland-sendshortcut";
@@ -2347,6 +2857,8 @@ Would you like to open System Settings now?`;
       hasUinput,
       hasWtype,
       isWlroots,
+      isCosmic,
+      wlCopyMissing: requiresWlCopy && !this._wlCopyExists(),
       tools,
       recommendedInstall,
     };

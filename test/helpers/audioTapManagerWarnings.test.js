@@ -53,14 +53,67 @@ const AudioTapManager = loadManagerClass();
 
 // Same instance-seam style as windowsLoopbackAudioManager.test.js: the binary
 // lookup and the macOS version gate are not what is under test here.
-function createManager() {
-  const manager = new AudioTapManager();
+function createManager(options) {
+  const manager = new AudioTapManager(options);
   manager.isSupported = () => true;
   manager._prepareBinary = () => "/fake/macos-audio-tap";
+  manager._persistPermissionStatus = (status) => {
+    if (status === "granted" || status === "denied") {
+      manager.permissionStatus = status;
+    }
+  };
   return manager;
 }
 
 const emitLine = (child, message) => child.stderr.emit("data", `${JSON.stringify(message)}\n`);
+
+test("native PCM arriving before its clock retains the source sample time across split reads", async () => {
+  for (const legacy of [false, true]) {
+    const manager = createManager();
+    const received = [];
+    const started = manager.start({ onChunk: (pcm, clock) => received.push([pcm.length, clock]) });
+    const child = lastChild;
+    child.stdout.emit("data", Buffer.alloc(4800));
+    emitLine(child, { type: "start", captureClock: !legacy });
+    await started;
+    child.stdout.emit("data", Buffer.alloc(4800));
+    if (!legacy) {
+      assert.deepEqual(received, []);
+      emitLine(child, { type: "capture-clock", hostMs: 2000, epochMs: 1002000 });
+    }
+    child.stdout.emit("data", Buffer.alloc(4800));
+    assert.deepEqual(
+      received.map(([length]) => length),
+      [4800, 4800, 4800]
+    );
+    if (legacy) assert.ok(received.every(([, clock]) => clock == null));
+    else
+      assert.deepEqual(
+        received.map(([, clock]) => clock.hostMs),
+        [2000, 2100, 2200]
+      );
+    await manager.stop();
+  }
+});
+
+test("split stdout reads keep each PCM16 sample intact at its capture time", async () => {
+  const manager = createManager();
+  const received = [];
+  const started = manager.start({
+    onChunk: (pcm, clock) => received.push([Array.from(pcm), clock.hostMs]),
+  });
+  emitLine(lastChild, { type: "capture-clock", hostMs: 100, epochMs: 1000 });
+  emitLine(lastChild, { type: "start", captureClock: true });
+  await started;
+  lastChild.stdout.emit("data", Buffer.from([1]));
+  lastChild.stdout.emit("data", Buffer.from([2, 3, 4, 5]));
+  lastChild.stdout.emit("data", Buffer.from([6]));
+  assert.deepEqual(received, [
+    [[1, 2, 3, 4], 100],
+    [[5, 6], 100 + 4 / 48],
+  ]);
+  await manager.stop();
+});
 
 test("a device_invalidated warning reaches onWarning and not onError", async () => {
   const manager = createManager();
@@ -187,4 +240,69 @@ test("a device warning beside the replacement start acknowledgement triggers ano
   assert.ok(
     interruptions.every((entry) => entry.reason === "device_invalidated" && entry.recovering)
   );
+});
+
+test("start uses promptStartTimeoutMs only while permission status is unknown", async () => {
+  const manager = createManager({
+    startTimeoutMs: 20,
+    promptStartTimeoutMs: 250,
+    requestTimeoutMs: 500,
+  });
+  manager.permissionStatus = "unknown";
+  const received = [];
+
+  const started = manager.start({ onChunk: (pcm) => received.push(pcm.length) });
+  const child = lastChild;
+
+  await new Promise((resolve) => setTimeout(resolve, 45));
+  assert.equal(child.killed, false);
+
+  emitLine(child, { type: "capture-clock", hostMs: 500, epochMs: 1500 });
+  emitLine(child, { type: "start", captureClock: true });
+  await started;
+  child.stdout.emit("data", Buffer.alloc(960));
+
+  assert.equal(manager.permissionStatus, "granted");
+  assert.deepEqual(received, [960]);
+  await manager.stop();
+});
+
+test("a timed-out start drops late PCM flushed during SIGTERM and awaits teardown on retry", async () => {
+  const manager = createManager({
+    startTimeoutMs: 20,
+    promptStartTimeoutMs: 40,
+    requestTimeoutMs: 40,
+  });
+  manager.permissionStatus = "granted";
+  const leaked = [];
+
+  let holdExit = null;
+  const started = manager.start({ onChunk: (pcm) => leaked.push(pcm.length) });
+  const timedOutChild = lastChild;
+  timedOutChild.kill = () => {
+    timedOutChild.killed = true;
+    holdExit = () => timedOutChild.emit("exit", 0, null);
+  };
+
+  await assert.rejects(started, /Timed out starting macOS audio tap/);
+  assert.equal(timedOutChild.killed, true);
+
+  manager.permissionStatus = "unknown";
+  emitLine(timedOutChild, { type: "capture-clock", hostMs: 100, epochMs: 1000 });
+  emitLine(timedOutChild, { type: "start", captureClock: true });
+  timedOutChild.stdout.emit("data", Buffer.alloc(4800));
+  assert.equal(manager.permissionStatus, "granted");
+  assert.deepEqual(leaked, []);
+
+  const retriedChunks = [];
+  const retried = manager.start({ onChunk: (pcm) => retriedChunks.push(pcm.length) });
+  holdExit();
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.notEqual(lastChild, timedOutChild);
+  emitLine(lastChild, { type: "start" });
+  await retried;
+  lastChild.stdout.emit("data", Buffer.alloc(2400));
+  assert.deepEqual(retriedChunks, [2400]);
+  await manager.stop();
 });

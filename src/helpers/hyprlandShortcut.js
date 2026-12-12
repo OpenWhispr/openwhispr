@@ -3,18 +3,11 @@ const fs = require("fs");
 const path = require("path");
 const os = require("os");
 const debugLogger = require("./debugLogger");
+const { getWritableConfigTarget, writeConfigAtomically } = require("./linuxConfigFile");
+const LinuxDbusService = require("./linuxDbusService");
 
-const DBUS_SERVICE_NAME = "com.openwhispr.App";
-const DBUS_OBJECT_PATH = "/com/openwhispr/App";
-const DBUS_INTERFACE = "com.openwhispr.App";
+const { DBUS_SERVICE_NAME, DBUS_OBJECT_PATH, DBUS_INTERFACE, SLOT_DBUS_METHOD } = LinuxDbusService;
 const DBUS_NAME_REQUEST_TIMEOUT_MS = 5000;
-
-const SLOT_TOGGLE_METHOD = {
-  dictation: "Toggle",
-  meeting: "ToggleMeeting",
-  voiceAgent: "ToggleVoiceAgent",
-  translation: "ToggleTranslation",
-};
 
 // Map Electron modifier names to Hyprland modifier names
 const ELECTRON_TO_HYPRLAND_MOD = {
@@ -57,13 +50,14 @@ const ELECTRON_TO_HYPRLAND_KEY = {
   "[": "bracketleft",
   "]": "bracketright",
   "\\": "backslash",
+  "<": "less",
   plus: "plus",
 };
 
 // Valid Electron-format hotkey: optional modifiers joined by +, ending with a key
 // Supports: standalone keys (F4, Space), modifier+key combos, and modifier-only combos (Control+Super)
 const VALID_HOTKEY_PATTERN =
-  /^((CommandOrControl|CmdOrCtrl|Control|Ctrl|Alt|Option|Shift|Super|Meta|Win|Command|Cmd)(\+(CommandOrControl|CmdOrCtrl|Control|Ctrl|Alt|Option|Shift|Super|Meta|Win|Command|Cmd))*(\+)?)?(F([1-9]|1[0-9]|2[0-4])|[A-Za-z0-9]|Space|Escape|Tab|Backspace|Delete|Insert|Home|End|PageUp|PageDown|ArrowUp|ArrowDown|ArrowLeft|ArrowRight|Enter|PrintScreen|ScrollLock|Pause|Backquote|`|,|\.|\/|-|=|;|'|\[|\]|\\|Plus)?$/i;
+  /^((CommandOrControl|CmdOrCtrl|Control|Ctrl|Alt|Option|Shift|Super|Meta|Win|Command|Cmd)(\+(CommandOrControl|CmdOrCtrl|Control|Ctrl|Alt|Option|Shift|Super|Meta|Win|Command|Cmd))*(\+)?)?(F([1-9]|1[0-9]|2[0-4])|[A-Za-z0-9]|Space|Escape|Tab|Backspace|Delete|Insert|Home|End|PageUp|PageDown|ArrowUp|ArrowLeft|ArrowDown|ArrowRight|Enter|PrintScreen|ScrollLock|Pause|Backquote|`|,|\.|\/|-|=|;|'|\[|\]|\\|<|Plus)?$/i;
 
 const BINDS_FILENAMES = {
   conf: "openwhispr-binds.conf",
@@ -77,6 +71,48 @@ const MANAGED_HEADER_VARIANTS = new Set([
   ...MANAGED_HEADER_TEXT,
   "If you delete this file, also remove the matching source line from your Hyprland config.",
 ]);
+
+/** @returns {{ code: string, topLevelLines: boolean[] }} */
+function getLuaCodeStructure(content) {
+  // Keep quoted literals, but ignore comments and long strings containing example code.
+  const code = content.replace(
+    /"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|--\[(=*)\[[\s\S]*?(?:\]\1\]|$)|--[^\n]*|\[(=*)\[[\s\S]*?(?:\]\2\]|$)/g,
+    (token) => (/^["']/.test(token) ? token : token.replace(/[^\r\n]/g, " "))
+  );
+  const structure = code
+    .replace(/"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'/g, (token) =>
+      token.replace(/[^\r\n]/g, " ")
+    )
+    .split("\n");
+  let depth = 0;
+  const topLevelLines = structure.map((line) => {
+    const topLevel = depth === 0;
+    for (const token of line.match(/\b(?:function|if|do|repeat|end|until)\b|[()[\]{}]/g) || []) {
+      depth += /^(?:end|until|[)\]}])$/.test(token) ? -1 : 1;
+    }
+    return topLevel;
+  });
+  return { code, topLevelLines };
+}
+
+/** @returns {boolean} */
+function hasLuaLoadDirective({ code, topLevelLines }, bindsPath) {
+  const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const quoted = `${escape(JSON.stringify(bindsPath))}|${escape(
+    `'${bindsPath.replace(/\\/g, "\\\\").replace(/'/g, "\\'")}'`
+  )}`;
+  const loader = new RegExp(
+    `^\\s*(?:(?:require|dofile)\\s*(?:\\(\\s*(?:${quoted})\\s*\\)|(?:${quoted}))|` +
+      `pcall\\s*\\(\\s*(?:require|dofile)\\s*,\\s*(?:${quoted})\\s*\\))\\s*;?\\s*(?=\\r?\\n|$)`
+  );
+  let offset = 0;
+  for (const [index, line] of code.split("\n").entries()) {
+    if (topLevelLines[index] && /^\s*return\b/.test(line)) break;
+    if (topLevelLines[index] && loader.test(code.slice(offset))) return true;
+    offset += line.length + 1;
+  }
+  return false;
+}
 
 function isManagedHeaderLine(line) {
   return MANAGED_HEADER_VARIANTS.has(line.trim().replace(/^(#|--)\s*/, ""));
@@ -180,23 +216,32 @@ function getBindsFilePath(configPath, format) {
   return path.join(path.dirname(configPath), BINDS_FILENAMES[format]);
 }
 
-let dbus = null;
-
-function getDBus() {
-  if (dbus) return dbus;
-  try {
-    dbus = require("@homebridge/dbus-native");
-    return dbus;
-  } catch (err) {
-    debugLogger.log("[HyprlandShortcut] Failed to load dbus-native:", err.message);
-    return null;
-  }
-}
-
 class HyprlandShortcutManager {
-  constructor({ dbusNameRequestTimeoutMs = DBUS_NAME_REQUEST_TIMEOUT_MS } = {}) {
-    this.bus = null;
-    this.callbacks = {};
+  constructor({
+    dbusNameRequestTimeoutMs = DBUS_NAME_REQUEST_TIMEOUT_MS,
+    dbusService = null,
+  } = {}) {
+    this.dbusService = dbusService;
+    this._ownsDbusService = !dbusService;
+    this.callbacks = new Proxy(
+      {},
+      {
+        set: (target, prop, value) => {
+          target[prop] = value;
+          if (typeof prop === "string") {
+            this.dbusService?.setSlotCallback(prop, value);
+          }
+          return true;
+        },
+        deleteProperty: (target, prop) => {
+          delete target[prop];
+          if (typeof prop === "string") {
+            this.dbusService?.setSlotCallback(prop, null);
+          }
+          return true;
+        },
+      }
+    );
     this.isRegistered = false;
     this.bindings = {};
     this.bindingPtt = {};
@@ -204,6 +249,16 @@ class HyprlandShortcutManager {
     this.persistencePending = false;
     this.config = null;
     this.dbusNameRequestTimeoutMs = dbusNameRequestTimeoutMs;
+    // Set by HotkeyManager to debug-log each press: (slotName, action).
+    this.onHotkeyEvent = null;
+  }
+
+  get bus() {
+    return this.dbusService?.bus ?? null;
+  }
+
+  set bus(value) {
+    if (this.dbusService) this.dbusService.bus = value;
   }
 
   /**
@@ -240,81 +295,27 @@ class HyprlandShortcutManager {
    * Reuses the same D-Bus service name/path as the GNOME integration.
    */
   async initDBusService(callback) {
+    if (!this.dbusService) {
+      this.dbusService = new LinuxDbusService({
+        nameRequestTimeoutMs: this.dbusNameRequestTimeoutMs,
+      });
+      this._ownsDbusService = true;
+    }
+    if (this._ownsDbusService) {
+      this.dbusService.onHotkeyEvent = (slotName, action) => this.onHotkeyEvent?.(slotName, action);
+    }
     this.callbacks.dictation = callback;
-
-    const dbusModule = getDBus();
-    if (!dbusModule) {
-      return false;
+    for (const [slot, cb] of Object.entries(this.callbacks)) {
+      this.dbusService.setSlotCallback(slot, cb);
     }
 
-    try {
-      this.bus = dbusModule.sessionBus();
-      // Without a listener, async socket errors (e.g. a stale
-      // DBUS_SESSION_BUS_ADDRESS) crash the process as an unhandled
-      // "error" event — sessionBus() returns before connecting.
-      let rejectNameRequest;
-      this.bus.connection.on("error", (err) => {
-        debugLogger.log("[HyprlandShortcut] D-Bus connection error:", err.message);
-        rejectNameRequest?.(err);
-      });
-      const nameReply = await new Promise((resolve, reject) => {
-        let settled = false;
-        const finish = (handler, value) => {
-          if (settled) return;
-          settled = true;
-          clearTimeout(timeoutId);
-          rejectNameRequest = null;
-          handler(value);
-        };
-        rejectNameRequest = (err) => finish(reject, err);
-        const timeoutId = setTimeout(
-          () => rejectNameRequest?.(new Error("D-Bus name request timed out")),
-          this.dbusNameRequestTimeoutMs
-        );
-        this.bus.requestName(DBUS_SERVICE_NAME, 0, (err, reply) => {
-          if (err) finish(reject, err);
-          else finish(resolve, reply);
-        });
-      });
-      if (nameReply !== 1 && nameReply !== 4) {
-        throw new Error(`D-Bus name request returned ${nameReply}`);
-      }
-
-      const toggleMethods = {};
-      for (const [slot, method] of Object.entries(SLOT_TOGGLE_METHOD)) {
-        toggleMethods[method] = () => {
-          const cb = this.callbacks[slot];
-          if (typeof cb === "function") cb();
-        };
-      }
-      toggleMethods.PttDown = () => {
-        const cb = this.callbacks.dictation;
-        if (typeof cb === "function") cb(undefined, "down");
-      };
-      toggleMethods.PttUp = () => {
-        const cb = this.callbacks.dictation;
-        if (typeof cb === "function") cb(undefined, "up");
-      };
-      this.bus.exportInterface(toggleMethods, DBUS_OBJECT_PATH, {
-        name: DBUS_INTERFACE,
-        methods: Object.fromEntries(
-          [...Object.values(SLOT_TOGGLE_METHOD), "PttDown", "PttUp"].map((method) => [
-            method,
-            ["", ""],
-          ])
-        ),
-      });
-
-      debugLogger.log("[HyprlandShortcut] D-Bus service initialized successfully");
-      return true;
-    } catch (err) {
-      debugLogger.log("[HyprlandShortcut] Failed to initialize D-Bus service:", err.message);
-      if (this.bus) {
-        this.bus.connection.end();
-        this.bus = null;
-      }
+    const ok = await this.dbusService.start();
+    if (!ok) {
+      debugLogger.log("[HyprlandShortcut] Failed to initialize D-Bus service");
       return false;
     }
+    debugLogger.log("[HyprlandShortcut] D-Bus service initialized successfully");
+    return true;
   }
 
   static isValidHotkey(hotkey) {
@@ -444,7 +445,7 @@ class HyprlandShortcutManager {
     }
 
     const newContent = buildManagedBindsContent([...userLines, ...bindLines], config.format);
-    fs.writeFileSync(config.bindsPath, newContent, "utf-8");
+    if (newContent !== content) writeConfigAtomically(config.bindsPath, newContent);
   }
 
   _persistBinds(config, desiredBinds) {
@@ -465,11 +466,16 @@ class HyprlandShortcutManager {
       throw err;
     }
 
+    const luaStructure = config.format === "lua" ? getLuaCodeStructure(content) : null;
+    if (luaStructure && hasLuaLoadDirective(luaStructure, config.bindsPath)) return true;
+
     const sourceLine =
       config.format === "lua"
         ? `pcall(require, ${JSON.stringify(config.bindsPath)})`
         : `source = ${config.bindsPath}`;
-    const lines = content.split("\n").filter((line) => {
+    const lines = content.split("\n").filter((line, index) => {
+      // Removing a nested call can invalidate its surrounding expression.
+      if (luaStructure && !luaStructure.topLevelLines[index]) return true;
       if (!line.includes(BINDS_FILENAMES[config.format])) return true;
       const trimmed = line.trim();
       return config.format === "lua"
@@ -493,7 +499,7 @@ class HyprlandShortcutManager {
     const newContent = lines.join("\n");
     if (newContent === content) return true;
 
-    fs.writeFileSync(config.path, newContent, "utf-8");
+    writeConfigAtomically(config.path, newContent);
     debugLogger.log(`[HyprlandShortcut] Added binding load directive to ${config.path}`);
     return true;
   }
@@ -610,24 +616,15 @@ class HyprlandShortcutManager {
   static getHyprlandConfigStatus() {
     const config = getHyprlandConfig();
     const mainConfig = config.path;
-    const configDir = path.dirname(mainConfig);
     const status = {
       path: mainConfig,
       canWrite: false,
     };
 
     try {
-      fs.accessSync(mainConfig, fs.constants.F_OK | fs.constants.W_OK);
-      if (!fs.statSync(mainConfig).isFile()) {
-        throw new Error(`Hyprland config is not a file: ${mainConfig}`);
-      }
-      fs.accessSync(configDir, fs.constants.W_OK);
-      if (fs.existsSync(config.bindsPath)) {
-        fs.accessSync(config.bindsPath, fs.constants.W_OK);
-        if (!fs.statSync(config.bindsPath).isFile()) {
-          throw new Error(`Managed binds path is not a file: ${config.bindsPath}`);
-        }
-      }
+      fs.accessSync(mainConfig, fs.constants.F_OK);
+      getWritableConfigTarget(mainConfig);
+      getWritableConfigTarget(config.bindsPath);
       status.canWrite = true;
     } catch (err) {
       debugLogger.log(
@@ -649,7 +646,7 @@ class HyprlandShortcutManager {
       return false;
     }
 
-    const method = SLOT_TOGGLE_METHOD[slotName];
+    const method = SLOT_DBUS_METHOD[slotName];
     if (!method) {
       debugLogger.log(`[HyprlandShortcut] Unknown slot "${slotName}"`);
       return false;
@@ -834,9 +831,8 @@ class HyprlandShortcutManager {
    * Clean up D-Bus connection.
    */
   close() {
-    if (this.bus) {
-      this.bus.connection.end();
-      this.bus = null;
+    if (this._ownsDbusService && this.dbusService) {
+      this.dbusService.close();
     }
   }
 }

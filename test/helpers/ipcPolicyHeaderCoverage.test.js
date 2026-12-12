@@ -56,9 +56,11 @@ test("chunk pool recovery cannot abort inline multipart uploads", () => {
 });
 
 test("the shared realtime-token helper applies policy headers", () => {
+  // realtimeTokenProviders.test.js pins that createServerTokenPoster sends its
+  // request through withPolicyHeaders; this pins that main hands it the real one.
   assert.match(
     source,
-    /const postServerToken[\s\S]{0,900}?headers:\s*withPolicyHeaders\(/,
+    /createServerTokenPoster\(\{[\s\S]{0,300}?\bwithPolicyHeaders,/,
     "the shared realtime-token helper must apply policy headers"
   );
 });
@@ -105,4 +107,25 @@ test("policy headers are not injected into BYOK or self-hosted transports", () =
     assert.notEqual(anchorIndex, -1, `anchor ${anchor} must exist in ipcHandlers.js`);
     assert.doesNotMatch(source.slice(anchorIndex, anchorIndex + 1200), /withPolicyHeaders/);
   }
+});
+
+test("cloud requests and the usage request name the active workspace", () => {
+  // Every limit check is scoped to the workspace the user is in (the API's
+  // x-openwhispr-workspace-id); usage stays outside the policy headers.
+  assert.match(
+    source,
+    /const withPolicyHeaders = \(headers\) =>\s*withPolicyRequestHeaders\(headers, app\.getVersion\(\), this\.databaseManager\.activeWorkspaceId\)/
+  );
+  assert.equal(
+    (
+      source.match(
+        /createCloudApiRequestHandler\(\{[\s\S]{0,200}?getWorkspaceId: getActiveWorkspaceId,/g
+      ) ?? []
+    ).length,
+    2
+  );
+  assert.match(
+    source,
+    /proxyFetch\(`\$\{apiUrl\}\/api\/usage`, \{\s*headers: withWorkspaceHeader\(authHeader, this\.databaseManager\.activeWorkspaceId\),/
+  );
 });

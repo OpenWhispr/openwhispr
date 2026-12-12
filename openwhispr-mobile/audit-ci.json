@@ -1,0 +1,7 @@
+{
+  "$schema": "https://github.com/IBM/audit-ci/raw/main/docs/schema.json",
+  "high": true,
+  "package-manager": "npm",
+  "extra-args": ["--package-lock-only", "--ignore-scripts"],
+  "allowlist": []
+}

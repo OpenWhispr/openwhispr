@@ -30,6 +30,99 @@ static BOOL g_altDown = FALSE;
 static BOOL g_shiftDown = FALSE;
 static BOOL g_leftWinDown = FALSE;
 static BOOL g_rightWinDown = FALSE;
+static BOOL g_altGrCtrlDown = FALSE;
+
+// Single-producer (hook thread) / single-consumer (output thread) ring buffer
+// so LowLevelKeyboardProc never blocks the Raw Input Thread on stdout pipe I/O.
+typedef enum {
+    EVENT_NONE = 0,
+    EVENT_READY = 1,
+    EVENT_KEY_DOWN = 2,
+    EVENT_KEY_UP = 3
+} OutputEventType;
+
+#define OUTPUT_QUEUE_CAPACITY 256
+static OutputEventType g_outputQueue[OUTPUT_QUEUE_CAPACITY];
+static volatile LONG g_outputHead = 0;
+static volatile LONG g_outputTail = 0;
+static volatile LONG g_outputStop = 0;
+static HANDLE g_outputEvent = NULL;
+static HANDLE g_outputThread = NULL;
+
+static void EnqueueOutputEvent(OutputEventType event) {
+    LONG head = g_outputHead;
+    LONG nextHead = (head + 1) & (OUTPUT_QUEUE_CAPACITY - 1);
+    LONG tail = InterlockedCompareExchange(&g_outputTail, 0, 0);
+    if (nextHead != tail) {
+        g_outputQueue[head] = event;
+        InterlockedExchange(&g_outputHead, nextHead);
+        if (g_outputEvent) {
+            SetEvent(g_outputEvent);
+        }
+    }
+}
+
+static DWORD WINAPI OutputThreadProc(LPVOID param) {
+    (void)param;
+    for (;;) {
+        if (WaitForSingleObject(g_outputEvent, INFINITE) != WAIT_OBJECT_0) {
+            break;
+        }
+        BOOL flushed = FALSE;
+        for (;;) {
+            LONG tail = g_outputTail;
+            LONG head = InterlockedCompareExchange(&g_outputHead, 0, 0);
+            if (tail == head) {
+                break;
+            }
+            OutputEventType event = g_outputQueue[tail];
+            InterlockedExchange(&g_outputTail, (tail + 1) & (OUTPUT_QUEUE_CAPACITY - 1));
+            if (event == EVENT_READY) {
+                printf("READY\n");
+                flushed = TRUE;
+            } else if (event == EVENT_KEY_DOWN) {
+                printf("KEY_DOWN\n");
+                flushed = TRUE;
+            } else if (event == EVENT_KEY_UP) {
+                printf("KEY_UP\n");
+                flushed = TRUE;
+            }
+        }
+        if (flushed) {
+            fflush(stdout);
+        }
+        if (InterlockedCompareExchange(&g_outputStop, 0, 0)) {
+            break;
+        }
+    }
+    return 0;
+}
+
+static void StopOutputThread(void) {
+    BOOL exited = TRUE;
+    if (g_outputThread) {
+        InterlockedExchange(&g_outputStop, 1);
+        if (g_outputEvent) {
+            SetEvent(g_outputEvent);
+        }
+        exited = (WaitForSingleObject(g_outputThread, 1000) == WAIT_OBJECT_0);
+        CloseHandle(g_outputThread);
+        g_outputThread = NULL;
+    }
+    if (exited && g_outputEvent) {
+        CloseHandle(g_outputEvent);
+        g_outputEvent = NULL;
+    }
+}
+
+#define OPENWHISPR_INJECTED_EXTRA_INFO ((ULONG_PTR)0x4F574650)
+
+// On AltGr layouts (e.g. AZERTY) Windows sends a synthetic Left Ctrl before
+// every Right Alt press, marked by 0x200 in its scan code. It is not a Ctrl
+// press, so AltGr must not satisfy a Ctrl+Alt hotkey. See #2762.
+static BOOL IsAltGrCtrl(const KBDLLHOOKSTRUCT* kbd) {
+    return kbd->vkCode == VK_LCONTROL && (kbd->scanCode & 0x200);
+}
 
 static BOOL IsCtrlVk(DWORD vkCode) {
     return vkCode == VK_CONTROL || vkCode == VK_LCONTROL || vkCode == VK_RCONTROL;
@@ -85,8 +178,11 @@ static BOOL IsRequiredModifierEvent(DWORD vkCode) {
 // triggered the current hook callback, but accurate for all other keys.
 // This corrects stale state caused by missed key-up events (e.g. Win+L lock).
 static void SyncModifierState(DWORD currentVkCode) {
+    // GetAsyncKeyState reports AltGr's synthetic Left Ctrl as held, so it is
+    // read per side and Left Ctrl is ignored while that synthetic press is down.
     if (!IsCtrlVk(currentVkCode))
-        g_ctrlDown = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+        g_ctrlDown = (GetAsyncKeyState(VK_RCONTROL) & 0x8000) != 0 ||
+                     ((GetAsyncKeyState(VK_LCONTROL) & 0x8000) != 0 && !g_altGrCtrlDown);
     if (!IsAltVk(currentVkCode))
         g_altDown = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
     if (!IsShiftVk(currentVkCode))
@@ -137,12 +233,19 @@ DWORD ParseKeyCode(const char* keyName) {
 
     // Special keys
     if (_stricmp(keyName, "Pause") == 0) return VK_PAUSE;
+    if (_stricmp(keyName, "PrintScreen") == 0) return VK_SNAPSHOT;
     if (_stricmp(keyName, "ScrollLock") == 0) return VK_SCROLL;
     if (_stricmp(keyName, "Insert") == 0) return VK_INSERT;
+    if (_stricmp(keyName, "Delete") == 0 || _stricmp(keyName, "Del") == 0) return VK_DELETE;
+    if (_stricmp(keyName, "Backspace") == 0) return VK_BACK;
     if (_stricmp(keyName, "Home") == 0) return VK_HOME;
     if (_stricmp(keyName, "End") == 0) return VK_END;
     if (_stricmp(keyName, "PageUp") == 0) return VK_PRIOR;
     if (_stricmp(keyName, "PageDown") == 0) return VK_NEXT;
+    if (_stricmp(keyName, "Left") == 0) return VK_LEFT;
+    if (_stricmp(keyName, "Up") == 0) return VK_UP;
+    if (_stricmp(keyName, "Right") == 0) return VK_RIGHT;
+    if (_stricmp(keyName, "Down") == 0) return VK_DOWN;
     if (_stricmp(keyName, "Space") == 0) return VK_SPACE;
     if (_stricmp(keyName, "Escape") == 0 || _stricmp(keyName, "Esc") == 0) return VK_ESCAPE;
     if (_stricmp(keyName, "Tab") == 0) return VK_TAB;
@@ -171,6 +274,7 @@ DWORD ParseKeyCode(const char* keyName) {
     if (strcmp(keyName, ",") == 0) return VK_OEM_COMMA;
     if (strcmp(keyName, ".") == 0) return VK_OEM_PERIOD;
     if (strcmp(keyName, "/") == 0) return VK_OEM_2;
+    if (strcmp(keyName, "<") == 0) return VK_OEM_102;
 
     // Single letter/number - convert to VK code
     if (strlen(keyName) == 1) {
@@ -193,6 +297,21 @@ LRESULT CALLBACK LowLevelKeyboardProc(int nCode, WPARAM wParam, LPARAM lParam) {
         KBDLLHOOKSTRUCT* kbd = (KBDLLHOOKSTRUCT*)lParam;
         BOOL isKeyDown = (wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN);
         BOOL isKeyUp = (wParam == WM_KEYUP || wParam == WM_SYSKEYUP);
+
+        if (IsAltGrCtrl(kbd)) {
+            g_altGrCtrlDown = isKeyDown;
+            return CallNextHookEx(g_hook, nCode, wParam, lParam);
+        }
+
+        // Ignore synthetic keystrokes injected by windows-fast-paste while still
+        // allowing external remappers, pedals, Stream Decks, and mouse buttons.
+        if ((kbd->flags & LLKHF_INJECTED) && kbd->dwExtraInfo == OPENWHISPR_INJECTED_EXTRA_INFO) {
+            return CallNextHookEx(g_hook, nCode, wParam, lParam);
+        }
+
+        // A real Left Ctrl event clears a synthetic press whose key-up was missed.
+        if (kbd->vkCode == VK_LCONTROL) g_altGrCtrlDown = FALSE;
+
         BOOL isModifierEvent = IsCtrlVk(kbd->vkCode) || IsAltVk(kbd->vkCode) ||
                                IsShiftVk(kbd->vkCode) || IsWinVk(kbd->vkCode);
 
@@ -205,8 +324,7 @@ LRESULT CALLBACK LowLevelKeyboardProc(int nCode, WPARAM wParam, LPARAM lParam) {
         if (g_isKeyDown && isKeyUp && IsRequiredModifierEvent(kbd->vkCode) &&
             !AreRequiredModifiersPressed()) {
             g_isKeyDown = FALSE;
-            printf("KEY_UP\n");
-            fflush(stdout);
+            EnqueueOutputEvent(EVENT_KEY_UP);
         }
 
         // Self-heal a missed target-key KEY_UP. GetAsyncKeyState is only reliable
@@ -214,22 +332,19 @@ LRESULT CALLBACK LowLevelKeyboardProc(int nCode, WPARAM wParam, LPARAM lParam) {
         if (g_isKeyDown && !g_useModifiersOnly && kbd->vkCode != g_targetVk &&
             !(GetAsyncKeyState(g_targetVk) & 0x8000)) {
             g_isKeyDown = FALSE;
-            printf("KEY_UP\n");
-            fflush(stdout);
+            EnqueueOutputEvent(EVENT_KEY_UP);
         }
 
         if (g_useModifiersOnly) {
             if (isKeyDown) {
                 if (!g_isKeyDown && AreRequiredModifiersPressed()) {
                     g_isKeyDown = TRUE;
-                    printf("KEY_DOWN\n");
-                    fflush(stdout);
+                    EnqueueOutputEvent(EVENT_KEY_DOWN);
                 }
             } else if (isKeyUp) {
                 if (g_isKeyDown && !AreRequiredModifiersPressed()) {
                     g_isKeyDown = FALSE;
-                    printf("KEY_UP\n");
-                    fflush(stdout);
+                    EnqueueOutputEvent(EVENT_KEY_UP);
                 }
             }
             return CallNextHookEx(g_hook, nCode, wParam, lParam);
@@ -241,15 +356,13 @@ LRESULT CALLBACK LowLevelKeyboardProc(int nCode, WPARAM wParam, LPARAM lParam) {
                 // Only trigger if modifiers are satisfied and not already down
                 if (!g_isKeyDown && AreRequiredModifiersPressed()) {
                     g_isKeyDown = TRUE;
-                    printf("KEY_DOWN\n");
-                    fflush(stdout);
+                    EnqueueOutputEvent(EVENT_KEY_DOWN);
                 }
             } else if (isKeyUp) {
                 // Target key released
                 if (g_isKeyDown) {
                     g_isKeyDown = FALSE;
-                    printf("KEY_UP\n");
-                    fflush(stdout);
+                    EnqueueOutputEvent(EVENT_KEY_UP);
                 }
             }
         }
@@ -337,28 +450,47 @@ int main(int argc, char* argv[]) {
         g_useModifiersOnly = TRUE;
     }
 
+    // Its own exit code, so the app doesn't read an unsupported key as Windows
+    // blocking the listener (windowsKeyManager.js INVALID_KEY_EXIT_CODE).
     if (g_targetVk == 0 && !g_useModifiersOnly) {
         fprintf(stderr, "Error: Invalid key '%s'\n", argv[1]);
-        return 1;
+        return 2;
     }
 
     // Log what we're listening for
-    fprintf(stderr, "Listening for: %s (VK=0x%02X, Ctrl=%d, Alt=%d, Shift=%d, Win=%d, ModOnly=%d)\n",
+    fprintf(stderr, "Listening for: %s (VK=0x%02lX, Ctrl=%d, Alt=%d, Shift=%d, Win=%d, ModOnly=%d)\n",
             argv[1], g_targetVk, g_requireCtrl, g_requireAlt, g_requireShift, g_requireWin, g_useModifiersOnly);
+
+    // Keep the low-level keyboard hook responsive even during CPU-heavy local inference.
+    SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS);
 
     // Set up console handler for clean shutdown
     SetConsoleCtrlHandler(ConsoleHandler, TRUE);
+
+    g_outputEvent = CreateEvent(NULL, FALSE, FALSE, NULL);
+    if (!g_outputEvent) {
+        fprintf(stderr, "Error: Failed to create output event (error %lu)\n", GetLastError());
+        return 1;
+    }
+
+    g_outputThread = CreateThread(NULL, 0, OutputThreadProc, NULL, 0, NULL);
+    if (!g_outputThread) {
+        fprintf(stderr, "Error: Failed to create output thread (error %lu)\n", GetLastError());
+        CloseHandle(g_outputEvent);
+        g_outputEvent = NULL;
+        return 1;
+    }
 
     // Install the low-level keyboard hook
     g_hook = SetWindowsHookEx(WH_KEYBOARD_LL, LowLevelKeyboardProc, NULL, 0);
     if (!g_hook) {
         fprintf(stderr, "Error: Failed to install keyboard hook (error %lu)\n", GetLastError());
+        StopOutputThread();
         return 1;
     }
 
-    // Signal that we're ready
-    printf("READY\n");
-    fflush(stdout);
+    // Signal that we're ready via the output thread so only one thread writes stdout
+    EnqueueOutputEvent(EVENT_READY);
 
     // Message loop - required for low-level hooks to work
     MSG msg;
@@ -368,5 +500,7 @@ int main(int argc, char* argv[]) {
     }
 
     UnhookWindowsHookEx(g_hook);
+    g_hook = NULL;
+    StopOutputThread();
     return 0;
 }
