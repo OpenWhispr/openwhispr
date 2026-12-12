@@ -66,7 +66,16 @@ export function isSecureHttpEndpoint(url: string): boolean {
  */
 export function withHttpsScheme(url: string): string {
   const trimmed = url.trim();
-  return !trimmed || trimmed.includes("://") ? trimmed : `https://${trimmed}`;
+  if (!trimmed || trimmed.includes("://")) return trimmed;
+  const authority = trimmed.split(/[/?#]/, 1)[0];
+  if (
+    !authority.includes(".") &&
+    !authority.includes(":") &&
+    authority.toLowerCase() !== "localhost"
+  ) {
+    return trimmed;
+  }
+  return `https://${trimmed}`;
 }
 
 // A bare "host/path" base still matches, and a subdomain counts as the same provider.
@@ -95,7 +104,9 @@ export const DEFAULT_AZURE_TRANSCRIPTION_API_VERSION = "2025-03-01-preview";
 export function isAzureOpenAIEndpoint(url: string): boolean {
   if (!url) return false;
   try {
-    const host = new URL(withHttpsScheme(url)).hostname.toLowerCase();
+    const parsed = new URL(withHttpsScheme(url));
+    if (parsed.protocol !== "https:") return false;
+    const host = parsed.hostname.toLowerCase();
     return AZURE_HOST_SUFFIXES.some((suffix) => host.endsWith(suffix));
   } catch {
     return false;
@@ -117,6 +128,7 @@ export function buildAzureTranscriptionUrl(
   if (!base) return null;
   try {
     const parsed = new URL(withHttpsScheme(base));
+    if (parsed.protocol !== "https:") return null;
     const path = parsed.pathname.replace(/\/+$/, "");
 
     if (/\/audio\/(transcriptions|translations)$/i.test(path)) {
@@ -150,10 +162,11 @@ export function buildManagedAzureTranscriptionUrl(
   deployment: string,
   apiVersion: string
 ): string | null {
-  if (!endpoint) return null;
   let origin: string;
   try {
-    origin = new URL(withHttpsScheme(endpoint)).origin;
+    const parsed = new URL(endpoint);
+    if (parsed.protocol !== "https:") return null;
+    origin = parsed.origin;
   } catch {
     return null;
   }

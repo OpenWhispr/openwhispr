@@ -18,6 +18,7 @@ import {
   isAzureOpenAIEndpoint,
   buildAzureTranscriptionUrl,
   matchesHost,
+  withHttpsScheme,
 } from "../utils/urlUtils.ts";
 import {
   isHostedSttEndpoint,
@@ -483,7 +484,7 @@ export function resolveTranscriptionRoute({
   // instead of breaking that population, and everything else fails closed.
   if (s.transcriptionMode === "self-hosted") {
     if (isSelfHostedTranscription(s)) {
-      const rawUrl = (s.remoteTranscriptionUrl || "").trim();
+      const rawUrl = withHttpsScheme(s.remoteTranscriptionUrl || "");
       const base = normalizeBaseUrl(rawUrl);
       if (!base || !isSecureHttpEndpoint(base)) {
         return error("Self-hosted transcription URL is invalid or unsupported");
@@ -566,10 +567,11 @@ export function resolveTranscriptionRoute({
   }
 
   if (provider === "custom") {
-    const rawUrl = (s.cloudTranscriptionBaseUrl || "").trim();
+    const configuredUrl = (s.cloudTranscriptionBaseUrl || "").trim();
+    const rawUrl = withHttpsScheme(configuredUrl);
     const base = normalizeBaseUrl(rawUrl);
     if (
-      !rawUrl ||
+      !configuredUrl ||
       // The untouched store default — Custom was selected but never configured;
       // passing it through would route the custom key + audio to OpenAI.
       rawUrl === API_ENDPOINTS.TRANSCRIPTION_BASE ||

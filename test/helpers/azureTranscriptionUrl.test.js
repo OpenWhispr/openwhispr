@@ -77,15 +77,16 @@ test("a bare Azure resource base still rebuilds from the deployment name", async
   );
 });
 
-test("isAzureOpenAIEndpoint supports scheme-less endpoints", async () => {
+test("isAzureOpenAIEndpoint supports scheme-less endpoints and rejects plain http", async () => {
   const { isAzureOpenAIEndpoint } = await import("../../src/utils/urlUtils.ts");
 
   assert.equal(isAzureOpenAIEndpoint("r.cognitiveservices.azure.com/openai/v1"), true);
   assert.equal(isAzureOpenAIEndpoint("r.openai.azure.com"), true);
   assert.equal(isAzureOpenAIEndpoint("r.services.ai.azure.com/openai/v1"), true);
+  assert.equal(isAzureOpenAIEndpoint("http://r.openai.azure.com"), false);
 });
 
-test("buildAzureTranscriptionUrl and buildManagedAzureTranscriptionUrl support scheme-less endpoints", async () => {
+test("buildAzureTranscriptionUrl supports scheme-less user endpoints while managed requires explicit https", async () => {
   const { buildAzureTranscriptionUrl, buildManagedAzureTranscriptionUrl } =
     await import("../../src/utils/urlUtils.ts");
 
@@ -105,8 +106,17 @@ test("buildAzureTranscriptionUrl and buildManagedAzureTranscriptionUrl support s
     "https://r.cognitiveservices.azure.com/openai/deployments/my-deploy/audio/transcriptions?api-version=2024-06-01"
   );
 
+  assert.equal(buildAzureTranscriptionUrl("http://r.openai.azure.com", "whisper-1"), null);
   assert.equal(
     buildManagedAzureTranscriptionUrl("r.openai.azure.com", "whisper", "2024-06-01"),
+    null
+  );
+  assert.equal(
+    buildManagedAzureTranscriptionUrl("http://r.openai.azure.com", "whisper", "2024-06-01"),
+    null
+  );
+  assert.equal(
+    buildManagedAzureTranscriptionUrl("https://r.openai.azure.com", "whisper", "2024-06-01"),
     "https://r.openai.azure.com/openai/deployments/whisper/audio/transcriptions?api-version=2024-06-01"
   );
 });
