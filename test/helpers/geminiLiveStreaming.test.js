@@ -345,7 +345,10 @@ test("zh-TW finals that arrive per character keep the characters together (#3196
 
       // A slow speaker makes the server close a turn per character, and the
       // client must not turn each turn boundary into a space inside a word.
-      assert.equal(streaming.getFullTranscript(), "現在語音識別的速度真是快到沒朋友。 Gemini 3.5 很快");
+      assert.equal(
+        streaming.getFullTranscript(),
+        "現在語音識別的速度真是快到沒朋友。 Gemini 3.5 很快"
+      );
       assert.equal(finals.at(-1), "現在語音識別的速度真是快到沒朋友。 Gemini 3.5 很快");
       assert.ok(!/現 在/.test(finals.at(-1)), finals.at(-1));
     },

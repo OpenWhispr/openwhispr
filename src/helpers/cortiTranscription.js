@@ -110,7 +110,9 @@ async function transcribeAudio({
     );
 
     return {
-      text: joinTranscriptSegments((transcript.transcripts || []).map((utterance) => utterance.text)),
+      text: joinTranscriptSegments(
+        (transcript.transcripts || []).map((utterance) => utterance.text)
+      ),
     };
   } finally {
     // Dictation audio must not persist on Corti's servers — deleting the
