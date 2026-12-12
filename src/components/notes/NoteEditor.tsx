@@ -2427,9 +2427,9 @@ export default function NoteEditor({
                   className={cn(SPLIT_BUTTON_SEGMENT_CLASS, "w-[30px] justify-center")}
                 >
                   {copied ? (
-                    <Check size={13} className="text-primary" />
+                    <Check size={13} className="text-brand-solid" />
                   ) : (
-                    <Copy size={13} className="text-foreground/60" />
+                    <Copy size={13} className="text-primary/60" />
                   )}
                 </button>
                 {viewMode === "transcript" && (
@@ -2444,7 +2444,7 @@ export default function NoteEditor({
                           title={t("notes.editor.copyOptions")}
                           className={cn(SPLIT_BUTTON_SEGMENT_CLASS, "w-[22px] justify-center")}
                         >
-                          <ChevronDown size={11} className="text-foreground/60" />
+                          <ChevronDown size={11} className="text-primary/60" />
                         </button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end" sideOffset={6} className="min-w-48 p-1">
@@ -2458,7 +2458,7 @@ export default function NoteEditor({
                               {t(TRANSCRIPT_COPY_FORMAT_LABEL_KEYS[format])}
                             </span>
                             {format === transcriptCopyFormat && (
-                              <Check size={11} className="text-primary shrink-0" />
+                              <Check size={11} className="text-brand-solid shrink-0" />
                             )}
                           </DropdownMenuItem>
                         ))}
