@@ -234,6 +234,9 @@ function useSettingsLifecycle(): AutoLearnCorrectionsValue {
   // policy-effective local models for all scopes before main decides to stop the shared server.
   const preferredLanguage = useSettingsStore((settings) => settings.preferredLanguage);
   const keepLocalModelLoaded = useSettingsStore((settings) => settings.keepLocalModelLoaded);
+  const unloadTranscriptionModelWhenIdle = useSettingsStore(
+    (settings) => settings.unloadTranscriptionModelWhenIdle
+  );
   const policySnapshot = usePolicySnapshot();
   const dictationSpeechPrefs = useSettingsStore(
     useShallow((state) => selectDictationSpeechPrefs(state, policySnapshot))
@@ -313,6 +316,7 @@ function useSettingsLifecycle(): AutoLearnCorrectionsValue {
         ...localServerPrefs,
         localCleanupPrompt,
         keepLocalModelLoaded,
+        unloadTranscriptionModelWhenIdle,
         policySettled,
       })
       .catch((err) =>
@@ -328,6 +332,7 @@ function useSettingsLifecycle(): AutoLearnCorrectionsValue {
     localServerPrefs,
     localCleanupPrompt,
     keepLocalModelLoaded,
+    unloadTranscriptionModelWhenIdle,
     policySettled,
     signOuts,
   ]);

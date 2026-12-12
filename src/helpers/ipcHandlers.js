@@ -6273,6 +6273,10 @@ class IPCHandlers {
       );
     });
 
+    ipcMain.handle("whisper-server-warm", async (event, modelName) => {
+      return this.whisperManager.warmForDictation(modelName);
+    });
+
     ipcMain.handle("whisper-server-stop", async () => {
       return this.whisperManager.stopServer();
     });
@@ -8771,6 +8775,9 @@ class IPCHandlers {
       const keepResident = prefs.keepLocalModelLoaded === true;
       modelManager.serverManager.setKeepResident(keepResident);
       this.parakeetManager?.serverManager?.cohereOnnxServer?.setKeepResident?.(keepResident);
+      this.whisperManager?.serverManager?.setUnloadWhenIdle?.(
+        prefs.unloadTranscriptionModelWhenIdle === true
+      );
 
       // A signed-in window whose workspace policy is still loading reports
       // unclamped modes, so it neither pre-warms nor stops the shared
