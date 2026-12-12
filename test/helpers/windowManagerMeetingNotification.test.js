@@ -57,6 +57,7 @@ class FakeBrowserWindow extends EventEmitter {
   setBounds(bounds) {
     this.bounds = bounds;
   }
+  setMinimumSize() {}
   setFocusable(value) {
     (this.focusEvents ||= []).push(value ? "focusable" : "passive");
   }
