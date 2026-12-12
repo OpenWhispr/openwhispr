@@ -540,7 +540,7 @@ test("agent hotkey presses reach the agent window, except onboarding's demo", ()
   assert.deepEqual(events, [["agent", "hotkey"]]);
 });
 
-test("while the agent window records, every dictation press is held off", () => {
+test("while the agent window records, a dictation toggle ends its take and other presses are held off", () => {
   const sent = [];
   const userRecording = [];
   const manager = normalWindowManager();
@@ -554,9 +554,14 @@ test("while the agent window records, every dictation press is held off", () => 
   manager.meetingDetectionEngine = { setUserRecording: (value) => userRecording.push(value) };
   manager.showDictationPanel = () => undefined;
   let agentRecording = true;
-  manager.agentWindow = { isRecording: () => agentRecording };
+  const agentPresses = [];
+  manager.agentWindow = {
+    isRecording: () => agentRecording,
+    handleHotkey: () => agentPresses.push("hotkey"),
+  };
 
   manager.sendToggleDictation();
+  assert.deepEqual(agentPresses, ["hotkey"]);
   manager.sendToggleTranslation();
   manager.sendStartDictation();
   assert.deepEqual(sent, []);
