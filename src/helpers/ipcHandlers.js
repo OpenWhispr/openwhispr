@@ -14313,7 +14313,12 @@ class IPCHandlers {
       let displayName = meetingGatewaySpeakerNames.get(speakerId) || null;
       if (!displayName && normalizedEmb) {
         const matchedProfile = matchEmbeddingAgainstLocalProfiles(normalizedEmb);
-        if (matchedProfile) {
+        const claimedByOther =
+          matchedProfile?.id != null &&
+          [...meetingGatewaySpeakerProfiles.entries()].some(
+            ([otherId, pid]) => otherId !== speakerId && pid === matchedProfile.id
+          );
+        if (matchedProfile && !claimedByOther) {
           displayName = matchedProfile.display_name || null;
           meetingGatewaySpeakerProfiles.set(speakerId, matchedProfile.id);
           if (displayName) {
@@ -21547,7 +21552,7 @@ class IPCHandlers {
     setImmediate(async () => {
       try {
         const speakerEmbeddings = require("./speakerEmbeddings");
-        const { matchVoiceToProfile } = require("./diarizationPolicy");
+        const { assignProfilesToVoices } = require("./diarizationPolicy");
         const similarity = (a, b) => speakerEmbeddings.cosineSimilarity(a, b);
         const profileVoices = this._speakerProfileVoices();
         const noteIds = this.databaseManager.getNotesWithUnmappedSpeakers();
@@ -21557,19 +21562,26 @@ class IPCHandlers {
           const embeddings = this.databaseManager.getNoteSpeakerEmbeddings(noteId);
           const existing = this.databaseManager.getSpeakerMappings(noteId);
           const mappedSpeakers = new Set(existing.map((m) => m.speaker_id));
+          const unmappedVoices = [];
           for (const emb of embeddings) {
             if (mappedSpeakers.has(emb.speaker_id)) continue;
-
             const speakerEmb = bufferToFloat32(emb.embedding);
-            if (!speakerEmb) continue;
-            // The speaker is this profile's person only if no other profile is
-            // as close a match.
-            const match = matchVoiceToProfile(speakerEmb, noteProfileVoices, similarity);
-
+            if (speakerEmb) unmappedVoices.push([emb.speaker_id, speakerEmb]);
+          }
+          const assignments = assignProfilesToVoices(
+            unmappedVoices,
+            noteProfileVoices,
+            similarity,
+            {
+              claimedProfileIds: existing.map((m) => m.profile_id),
+              claimedNames: existing.map((m) => m.display_name),
+            }
+          );
+          for (const [speakerId, match] of assignments) {
             if (match?.confirmed && match.profile.id === profile.id) {
               this.databaseManager.setSpeakerMapping(
                 noteId,
-                emb.speaker_id,
+                speakerId,
                 profile.id,
                 profile.display_name
               );
@@ -21580,7 +21592,7 @@ class IPCHandlers {
                   const segments = JSON.parse(note.transcript);
                   let changed = false;
                   for (const seg of segments) {
-                    if (seg.speaker === emb.speaker_id && !seg.speakerName) {
+                    if (seg.speaker === speakerId && !seg.speakerName) {
                       if (canAutoRelabelSpeaker(seg)) {
                         applyConfirmedSpeaker(seg, {
                           speakerName: profile.display_name,
@@ -21811,7 +21823,12 @@ class IPCHandlers {
   }
 
   // Returns, per named live speaker, the voice its name went to.
-  _reconcileLiveSpeakerState(liveSpeakerState, speakerEmbeddingsMap, enrichedSegments) {
+  _reconcileLiveSpeakerState(
+    liveSpeakerState,
+    speakerEmbeddingsMap,
+    enrichedSegments,
+    fallbackNoteId = null
+  ) {
     const namedVoices = new Map();
     if (!liveSpeakerState || !speakerEmbeddingsMap) {
       return namedVoices;
@@ -21885,6 +21902,8 @@ class IPCHandlers {
           });
           mappingChanges.set(bestEntry.noteId, changes);
         }
+      } else if (fallbackNoteId != null && profileId != null && displayName) {
+        this.databaseManager?.setSpeakerMapping?.(fallbackNoteId, mappedId, profileId, displayName);
       }
 
       this._applySpeakerName(enrichedSegments, mappedId, displayName);
@@ -21896,6 +21915,72 @@ class IPCHandlers {
       this.databaseManager.remapSpeakers(noteId, changes);
     }
     return namedVoices;
+  }
+
+  _applyPostCallProfileMatches({
+    noteId,
+    speakerEmbeddingsMap,
+    enrichedSegments,
+    profileVoices,
+    similarity,
+  }) {
+    if (!speakerEmbeddingsMap || !profileVoices?.length) return;
+    const { assignProfilesToVoices } = require("./diarizationPolicy");
+
+    const claimedProfileIds = new Set();
+    const claimedNames = new Set();
+    if (noteId != null) {
+      for (const m of this.databaseManager?.getSpeakerMappings?.(noteId) || []) {
+        if (m?.profile_id != null) claimedProfileIds.add(m.profile_id);
+        if (m?.display_name) claimedNames.add(m.display_name);
+      }
+    }
+    for (const seg of enrichedSegments) {
+      if (seg?.speakerName && !seg.speakerIsPlaceholder) {
+        claimedNames.add(seg.speakerName);
+      }
+    }
+
+    const unmappedVoices = [];
+    for (const [mappedId, embArr] of Object.entries(speakerEmbeddingsMap)) {
+      const alreadyMapped = enrichedSegments.some(
+        (segment) => segment.speaker === mappedId && segment.speakerName
+      );
+      if (!alreadyMapped && Array.isArray(embArr) && embArr.length > 0) {
+        unmappedVoices.push([mappedId, new Float32Array(embArr)]);
+      }
+    }
+
+    const assignments = assignProfilesToVoices(unmappedVoices, profileVoices, similarity, {
+      claimedProfileIds,
+      claimedNames,
+    });
+    for (const [mappedId, match] of assignments) {
+      if (match.confirmed && noteId != null && match.profile?.id != null) {
+        this.databaseManager?.setSpeakerMapping?.(
+          noteId,
+          mappedId,
+          match.profile.id,
+          match.profile.display_name
+        );
+      }
+      for (const seg of enrichedSegments) {
+        if (seg.speaker !== mappedId) continue;
+        if (match.confirmed) {
+          applyConfirmedSpeaker(seg, {
+            speakerName: match.profile.display_name,
+            speakerIsPlaceholder: false,
+            suggestedName: null,
+            suggestedProfileId: null,
+          });
+        } else {
+          applySuggestedSpeaker(seg, {
+            suggestedName: match.profile.display_name,
+            suggestedProfileId: match.profile.id,
+          });
+        }
+      }
+    }
   }
 
   // The renderer's base covers the transcript it resumes; mappings and embeddings
@@ -22087,7 +22172,6 @@ class IPCHandlers {
     if (diarizationEnabled && gatewayOnlineDiarization?.turns?.length > 0) {
       if (rawPcmPath) void removeTemporaryAudio(rawPcmPath);
       try {
-        const { matchVoiceToProfile } = require("./diarizationPolicy");
         const { splitMultiSpeakerTurn } = require("./diarizationTurnSplit");
         const speakerEmb = require("./speakerEmbeddings");
         const similarity = (a, b) => speakerEmb.cosineSimilarity(a, b);
@@ -22165,40 +22249,20 @@ class IPCHandlers {
         const namedVoices = this._reconcileLiveSpeakerState(
           liveSpeakerState ?? gatewayOnlineDiarization.liveSpeakerState ?? null,
           speakerEmbeddingsMap,
-          enrichedSegments
+          enrichedSegments,
+          noteId
         );
 
         if (speakerEmbeddingsMap) {
           try {
             const profileVoices = this._speakerProfileVoices(noteId);
-            for (const [mappedId, embArr] of Object.entries(speakerEmbeddingsMap)) {
-              const alreadyMapped = enrichedSegments.some(
-                (segment) => segment.speaker === mappedId && segment.speakerName
-              );
-              if (alreadyMapped) continue;
-              const match = matchVoiceToProfile(
-                new Float32Array(embArr),
-                profileVoices,
-                similarity
-              );
-              if (!match) continue;
-              for (const seg of enrichedSegments) {
-                if (seg.speaker !== mappedId) continue;
-                if (match.confirmed) {
-                  applyConfirmedSpeaker(seg, {
-                    speakerName: match.profile.display_name,
-                    speakerIsPlaceholder: false,
-                    suggestedName: null,
-                    suggestedProfileId: null,
-                  });
-                } else {
-                  applySuggestedSpeaker(seg, {
-                    suggestedName: match.profile.display_name,
-                    suggestedProfileId: match.profile.id,
-                  });
-                }
-              }
-            }
+            this._applyPostCallProfileMatches({
+              noteId,
+              speakerEmbeddingsMap,
+              enrichedSegments,
+              profileVoices,
+              similarity,
+            });
           } catch (err) {
             debugLogger.debug("Gateway auto speaker recognition skipped", { error: err.message });
           }
@@ -22273,6 +22337,28 @@ class IPCHandlers {
             error: error.message,
           });
         }
+        let profileVoices = [];
+        try {
+          profileVoices = this._speakerProfileVoices(noteId) || [];
+        } catch (_) {}
+
+        const liveVoices = liveSpeakerState
+          ? Object.entries(liveSpeakerState)
+              .map(([id, data]) => {
+                const key =
+                  data?.profileId != null
+                    ? `p:${data.profileId}`
+                    : data?.displayName
+                      ? `n:${String(data.displayName).trim().toLowerCase()}`
+                      : null;
+                const voice = Array.isArray(data?.embedding)
+                  ? new Float32Array(data.embedding)
+                  : null;
+                return key && voice ? { id, key, voice } : null;
+              })
+              .filter(Boolean)
+          : [];
+
         // Voices were only measured on the remote side (#2641). On the mic track a
         // merge could fold the other person into the user, and one cluster there
         // labels every line "you".
@@ -22285,16 +22371,31 @@ class IPCHandlers {
             diarizationSegments,
             centroids,
             similarity,
-            countedVoices
+            countedVoices,
+            { profileVoices, liveVoices }
           );
         }
         // The count is what tells a quiet participant from a phantom. With none,
         // a one-on-one is the likeliest call, so only the largest cluster is
-        // safe from the phantom rule: a sliver split off the one remote voice
-        // doesn't become a second speaker.
+        // safe from the phantom rule unless a cluster's voice confirms a stored profile.
+        let confirmedProfileClusters = null;
+        if (speakerCap == null && profileVoices.length > 0 && centroids.size > 0) {
+          confirmedProfileClusters = new Set();
+          for (const [spk, centroid] of centroids) {
+            if (matchVoiceToProfile(centroid, profileVoices, similarity)?.confirmed) {
+              confirmedProfileClusters.add(spk);
+            }
+          }
+          if (confirmedProfileClusters.size === 0) confirmedProfileClusters = null;
+        }
         diarizationSegments = dropNegligibleClusters(
           diarizationSegments,
-          speakerCap == null ? { protectedCount: 1 } : { voiced: centroids }
+          speakerCap == null
+            ? {
+                protectedCount: 1,
+                ...(confirmedProfileClusters && { voiced: confirmedProfileClusters }),
+              }
+            : { voiced: centroids }
         );
         // With no count, one remote voice holding nearly all the speech beside
         // short slivers is a one-on-one call: the slivers are the same voice. (An
@@ -22456,7 +22557,8 @@ class IPCHandlers {
         const namedVoices = this._reconcileLiveSpeakerState(
           liveSpeakerState,
           speakerEmbeddingsMap,
-          enrichedSegments
+          enrichedSegments,
+          noteId
         );
         // If a named live speaker missed voice reconciliation when liveSpeakersSplit is
         // false, carry its unambiguous unsplit name onto its split parts before profile matching.
@@ -22497,44 +22599,13 @@ class IPCHandlers {
 
         if (speakerEmbeddingsMap) {
           try {
-            const profileVoices = this._speakerProfileVoices(noteId);
-
-            for (const [mappedId, embArr] of Object.entries(speakerEmbeddingsMap)) {
-              const alreadyMapped = enrichedSegments.some(
-                (segment) => segment.speaker === mappedId && segment.speakerName
-              );
-              if (alreadyMapped) {
-                continue;
-              }
-
-              const match = matchVoiceToProfile(
-                new Float32Array(embArr),
-                profileVoices,
-                similarity
-              );
-              if (!match) {
-                continue;
-              }
-
-              for (const seg of enrichedSegments) {
-                if (seg.speaker !== mappedId) {
-                  continue;
-                }
-                if (match.confirmed) {
-                  applyConfirmedSpeaker(seg, {
-                    speakerName: match.profile.display_name,
-                    speakerIsPlaceholder: false,
-                    suggestedName: null,
-                    suggestedProfileId: null,
-                  });
-                } else {
-                  applySuggestedSpeaker(seg, {
-                    suggestedName: match.profile.display_name,
-                    suggestedProfileId: match.profile.id,
-                  });
-                }
-              }
-            }
+            this._applyPostCallProfileMatches({
+              noteId,
+              speakerEmbeddingsMap,
+              enrichedSegments,
+              profileVoices,
+              similarity,
+            });
           } catch (err) {
             debugLogger.debug("Auto speaker recognition skipped", { error: err.message });
           }

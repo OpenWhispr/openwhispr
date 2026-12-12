@@ -13,6 +13,7 @@ const {
   isCollapsedDiarization,
   mergeClustersByVoice,
   matchVoiceToProfile,
+  assignProfilesToVoices,
   dropVoicelessClustersOverCap,
   capSpeakerClustersByVoice,
 } = require("../../src/helpers/diarizationPolicy");
@@ -516,4 +517,75 @@ test("a profile at 0.55 is suggested, and one at 0.45 is not", () => {
 test("two profiles within 0.03 of each other only suggest the closer one", () => {
   assert.deepEqual(matchOf(profileVoice(1, 0.8), profileVoice(2, 0.78)), [1, false]);
   assert.deepEqual(matchOf(profileVoice(1, 0.8), profileVoice(2, 0.76)), [1, true]);
+});
+
+test("mergeClustersByVoice keeps distinct stored profiles and distinct live voices apart", () => {
+  const segments = [
+    ...cluster("speaker_0", 10, 10),
+    ...cluster("speaker_1", 4, 10),
+    ...cluster("speaker_2", 6, 10),
+  ];
+  // speaker_0 and speaker_1 are two splits of Profile 1; speaker_2 matches Profile 2
+  // even though its centroid has >= 0.50 cosine similarity with speaker_0.
+  const centroids = new Map([
+    ["speaker_0", [1, 0, 0]],
+    ["speaker_1", [0.92, 0.39, 0]],
+    ["speaker_2", [0.52, 0, 0.854]],
+  ]);
+  const profileVoices = [
+    { profile: { id: 1, display_name: "Jason" }, voice: [1, 0, 0] },
+    { profile: { id: 2, display_name: "Friedberg" }, voice: [0.3, 0, 0.954] },
+  ];
+  const merged = mergeClustersByVoice(segments, centroids, dot, 0, { profileVoices });
+  assert.deepEqual(speakersOf(merged), ["speaker_0", "speaker_2"]);
+  assert.equal(merged.filter((s) => s.speaker === "speaker_0").length, 14);
+  assert.equal(merged.filter((s) => s.speaker === "speaker_2").length, 6);
+
+  // Named live voices also protect distinct speakers from folding into one at 0.50.
+  const liveSegments = [...cluster("speaker_0", 8, 10), ...cluster("speaker_1", 6, 10)];
+  const liveCentroids = new Map([
+    ["speaker_0", [1, 0, 0]],
+    ["speaker_1", [0.55, 0, 0.835]],
+  ]);
+  const liveVoices = [
+    { key: "n:jason", voice: [1, 0, 0] },
+    { key: "n:chamath", voice: [0.3, 0, 0.954] },
+  ];
+  assert.equal(
+    mergeClustersByVoice(liveSegments, liveCentroids, dot, 0, { liveVoices }),
+    liveSegments
+  );
+});
+
+test("assignProfilesToVoices awards each profile to at most one cluster and skips pre-claimed identities", () => {
+  const profiles = [
+    { profile: { id: 10, display_name: "Jason Calacanis" }, voice: [1, 0, 0] },
+    { profile: { id: 20, display_name: "David Sacks" }, voice: [0, 1, 0] },
+    { profile: { id: 30, display_name: "Rick Smith" }, voice: [0, 0, 1] },
+  ];
+
+  // speaker_0 strongly matches Jason (0.90); speaker_1 is an unenrolled speaker
+  // whose closest stored voice is also Jason at 0.53 (above suggestion bar) with
+  // distractor Rick Smith at 0.51. Jason goes only to speaker_0, and speaker_1
+  // neither duplicates Jason nor gets falsely promoted to Rick Smith.
+  const assignments = assignProfilesToVoices(
+    [
+      ["speaker_1", [0.53, 0, 0.51]],
+      ["speaker_0", [0.9, 0.1, 0]],
+      ["speaker_2", [0.05, 0.85, 0]],
+    ],
+    profiles,
+    dot
+  );
+  assert.equal(assignments.get("speaker_0")?.profile.id, 10);
+  assert.equal(assignments.get("speaker_0")?.confirmed, true);
+  assert.equal(assignments.get("speaker_2")?.profile.id, 20);
+  assert.equal(assignments.get("speaker_2")?.confirmed, true);
+  assert.equal(assignments.has("speaker_1"), false);
+
+  // Pre-claimed live/mapped names and profile IDs are also skipped.
+  const preClaimed = assignProfilesToVoices([["speaker_3", [0.55, 0, 0]]], profiles, dot, {
+    claimedNames: ["jason calacanis"],
+  });
+  assert.equal(preClaimed.size, 0);
 });
