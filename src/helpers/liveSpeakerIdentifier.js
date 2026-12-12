@@ -212,6 +212,27 @@ function normalizeVadStateName(name) {
     .toLowerCase();
 }
 
+function isVadStateTensorName(name) {
+  return /^state\w*$|^(?:new_)?[hc]n?$/i.test(String(name || ""));
+}
+
+function getVadInputShape(session, name) {
+  const meta = session?.inputMetadata;
+  const entry = Array.isArray(meta) ? meta.find((item) => item?.name === name) : meta?.[name];
+  return normalizeVadShape(entry?.dimensions || entry?.shape);
+}
+
+function matchVadStateOutputName(inputName, stateOutputs) {
+  const expected = normalizeVadStateName(inputName);
+  return (
+    stateOutputs.find((out) => normalizeVadStateName(out) === `new${expected}`) ||
+    stateOutputs.find((out) => normalizeVadStateName(out) === `${expected}n`) ||
+    stateOutputs.find((out) => normalizeVadStateName(out).startsWith(expected)) ||
+    stateOutputs.find((out) => normalizeVadStateName(out).endsWith(expected)) ||
+    null
+  );
+}
+
 function getBufferFloat32View(buffer) {
   return bufferToFloat32(buffer);
 }
@@ -743,10 +764,8 @@ class LiveSpeakerIdentifier {
     if (!ort) return;
 
     this.session = await ort.InferenceSession.create(vadModelPath, VAD_SESSION_OPTIONS);
-    this.vadStateInputs = (this.session.inputNames || []).filter((name) => /state|h|c/i.test(name));
-    this.vadStateOutputs = (this.session.outputNames || []).filter((name) =>
-      /state|h|c/i.test(name)
-    );
+    this.vadStateInputs = (this.session.inputNames || []).filter(isVadStateTensorName);
+    this.vadStateOutputs = (this.session.outputNames || []).filter(isVadStateTensorName);
     this._resetVadRuntimeState();
   }
 
@@ -793,8 +812,7 @@ class LiveSpeakerIdentifier {
     }
 
     for (const name of this.vadStateInputs) {
-      const metadata = this.session.inputMetadata?.[name];
-      const shape = normalizeVadShape(metadata?.dimensions || metadata?.shape);
+      const shape = getVadInputShape(this.session, name);
       const size = shape.reduce((total, dim) => total * dim, 1);
       this.vadStates.set(name, new Float32Array(size));
     }
@@ -912,8 +930,7 @@ class LiveSpeakerIdentifier {
     }
 
     for (const stateName of this.vadStateInputs) {
-      const metadata = this.session.inputMetadata?.[stateName];
-      const shape = normalizeVadShape(metadata?.dimensions || metadata?.shape);
+      const shape = getVadInputShape(this.session, stateName);
       const state =
         this.vadStates.get(stateName) || new Float32Array(shape.reduce((a, b) => a * b, 1));
 
@@ -938,10 +955,7 @@ class LiveSpeakerIdentifier {
     }
 
     for (const inputName of this.vadStateInputs) {
-      const expectedName = normalizeVadStateName(inputName);
-      const matchingOutput = this.vadStateOutputs.find((outputName) =>
-        normalizeVadStateName(outputName).startsWith(expectedName)
-      );
+      const matchingOutput = matchVadStateOutputName(inputName, this.vadStateOutputs);
       const output = (matchingOutput && results[matchingOutput]) || results[inputName];
 
       if (output?.data) {
@@ -1190,7 +1204,7 @@ class LiveSpeakerIdentifier {
   }
 
   _findStoredProfileMatch(embedding) {
-    let profiles = [];
+    let profiles;
 
     try {
       profiles = [...(this.getSpeakerProfiles?.() || [])];
@@ -1296,13 +1310,28 @@ class LiveSpeakerIdentifier {
       this.gated &&
       speakerEmbeddings.cosineSimilarity(embedding, this.transientEmbeddings.get(speakerId)) <
         MATCH_THRESHOLD;
-    const matchedProfile = !speakerId || weakMatch ? this._findStoredProfileMatch(embedding) : null;
+    const unnamedMatch =
+      Boolean(speakerId) &&
+      !this.transientProfileIds.has(speakerId) &&
+      !this.transientDisplayNames.has(speakerId);
+    const matchedProfile =
+      !speakerId || weakMatch || unnamedMatch ? this._findStoredProfileMatch(embedding) : null;
     if (matchedProfile) {
-      speakerId = this._findTransientSpeakerForProfile(matchedProfile.id);
-      if (!speakerId) {
+      const profileSpeakerId = this._findTransientSpeakerForProfile(matchedProfile.id);
+      const boundToOtherCluster = [...this.transientProfileIds.entries()].some(
+        ([id, pid]) => pid === matchedProfile.id && id !== speakerId
+      );
+      if (profileSpeakerId) {
+        speakerId = profileSpeakerId;
+        if (updateCentroid) {
+          this._updateCentroid(speakerId, embedding);
+        }
+      } else if (speakerId && !weakMatch && !boundToOtherCluster) {
+        if (updateCentroid) {
+          this._updateCentroid(speakerId, embedding);
+        }
+      } else {
         ({ speakerId, forced } = this._assignOrForceCluster(embedding));
-      } else if (updateCentroid) {
-        this._updateCentroid(speakerId, embedding);
       }
 
       // A forced at-cap fold lands on someone else's cluster — retagging it
