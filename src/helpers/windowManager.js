@@ -1066,15 +1066,17 @@ class WindowManager {
     }
     if (this.mainWindow && !this.mainWindow.isDestroyed()) {
       const isStarting = !this._isDictatingToggle;
-      // Capture the paste target and any selection on every toggle press,
-      // before the overlay steals focus — the paste can't refocus the target
-      // otherwise (#668). The renderer owns the real recording state and may
-      // decline a toggle (mic error, silence gate, Esc cancel), so gating this
-      // on _isDictatingToggle desyncs and leaves a stale target from a
-      // previous app. Press-time capture matches the dictation hotkey call
-      // sites in main.js; a stop-press capture resolves the same frontmost
-      // app, since NSWorkspace ignores the overlay panel.
-      const targetPidPromise = this.textEditMonitor?.captureTargetPid?.();
+      // Capture the paste target and any selection before the overlay steals
+      // focus — the paste can't refocus the target otherwise (#668). A stop
+      // press keeps the macOS app captured when recording began, so a user who
+      // switched apps while speaking still gets the text where they started.
+      // If this state lags the renderer and the press actually starts a
+      // recording, the renderer refreshes the target as recording begins
+      // (capture-dictation-target), so no target outlives its dictation.
+      const keepRecordingTarget = !isStarting && this.textEditMonitor?.lastTargetPid != null;
+      const targetPidPromise = keepRecordingTarget
+        ? undefined
+        : this.textEditMonitor?.captureTargetPid?.();
       void this.selectionManager?.captureTarget?.({ force: !isStarting });
       if (!isStarting) {
         this._mainWindowPlacementCoordinator.cancelPending();
