@@ -69,6 +69,11 @@ const INFERENCE_DECODER_FIELDS = Object.freeze({
   entropy_thold: "2.8",
   logprob_thold: "-1.25",
 });
+const WAV_HEADER_BYTES = 44;
+// Multi-window recordings over 2 minutes pass max_context=0 per /inference request so
+// whisper.cpp's carried text context cannot lock into a multi-minute repetition loop (#2336),
+// while short dictations keep full initial_prompt dictionary and zh-CN/zh-TW script biasing.
+const LONG_AUDIO_CONTEXT_CUTOFF_SECONDS = 120;
 
 function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
@@ -1108,7 +1113,8 @@ class WhisperServerManager extends EventEmitter {
     });
 
     // signal is optional; only cancellable uploads pass one.
-    const { language, initialPrompt, signal, skipDecoderThresholds } = options;
+    const { language, initialPrompt, signal, skipDecoderThresholds, disableContextCarryover } =
+      options;
     if (signal?.aborted) throw createAbortError("whisper-server transcription cancelled");
 
     // whisper.cpp wants 16 kHz mono PCM16; a renderer PCM tap delivers exactly that.
@@ -1147,6 +1153,14 @@ class WhisperServerManager extends EventEmitter {
             `${value}\r\n`
         );
       }
+    }
+
+    const audioSeconds =
+      Math.max(0, finalBuffer.length - WAV_HEADER_BYTES) / PCM16_MONO_16K_BYTES_PER_SECOND;
+    if (disableContextCarryover === true || audioSeconds > LONG_AUDIO_CONTEXT_CUTOFF_SECONDS) {
+      parts.push(
+        `--${boundary}\r\n` + `Content-Disposition: form-data; name="max_context"\r\n\r\n` + `0\r\n`
+      );
     }
 
     // Add initial prompt for custom dictionary words
@@ -1498,6 +1512,7 @@ module.exports = WhisperServerManager;
 module.exports.buildWhisperServerArgs = buildWhisperServerArgs;
 module.exports.buildWhisperSpawnEnv = buildWhisperSpawnEnv;
 module.exports.INFERENCE_DECODER_FIELDS = INFERENCE_DECODER_FIELDS;
+module.exports.LONG_AUDIO_CONTEXT_CUTOFF_SECONDS = LONG_AUDIO_CONTEXT_CUTOFF_SECONDS;
 module.exports.parseVulkanDevices = parseVulkanDevices;
 module.exports.resolveVulkanPinAction = resolveVulkanPinAction;
 module.exports.getVadSignature = getVadSignature;

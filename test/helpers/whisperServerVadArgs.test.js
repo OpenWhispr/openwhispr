@@ -80,6 +80,9 @@ test("buildWhisperServerArgs suppresses the segment wrap without disabling times
   // tokens, so whisper.cpp advanced `seek` a full 30s window regardless of where the
   // decode stopped and silently dropped everything in between (#2150).
   assert.equal(args.includes("--no-timestamps"), false);
+  // Global --max-context 0 would zero out initial_prompt tokens on short dictations
+  // (custom dictionary + zh-CN/zh-TW script prompts); long audio sends max_context=0 per request.
+  assert.equal(args.includes("--max-context"), false);
 });
 
 test("buildWhisperServerArgs includes thread count when provided", () => {
