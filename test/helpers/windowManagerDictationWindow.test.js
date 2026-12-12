@@ -1,7 +1,11 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const { EventEmitter } = require("node:events");
+const fs = require("node:fs");
 const Module = require("node:module");
+const path = require("node:path");
 const { pathToFileURL } = require("node:url");
+const vm = require("node:vm");
 
 // Same stub set as windowManagerMeetingNotification.test.js: WindowManager
 // pulls in electron + sibling managers at require time.
@@ -586,3 +590,185 @@ test("idle-only hide refuses to hide the dictation pill while a dictation is act
   manager.hideDictationPanel({ onlyIfIdle: true });
   assert.equal(fake.window.isVisible(), false);
 });
+
+// A tap-mode stop press must paste back into the app the dictation started in,
+// even when the user switched apps while speaking.
+const EDITOR_PID = 1111;
+const BROWSER_PID = 2222;
+
+// TextEditMonitor as the dictation sees it: every capture reads the app in front.
+function fakeTargetMonitor(frontmostPid) {
+  return {
+    frontmostPid,
+    lastTargetPid: null,
+    captures: 0,
+    captureTargetPid() {
+      this.captures += 1;
+      this.lastTargetPid = this.frontmostPid;
+      return Promise.resolve(this.lastTargetPid);
+    },
+  };
+}
+
+function dictationManager(monitor, activationMode = "tap") {
+  const { manager } = makeManager({ visible: true });
+  const sent = [];
+  manager.mainWindow.webContents = { send: (channel) => sent.push(channel) };
+  manager.hotkeyManager = { isInListeningMode: () => false };
+  manager.textEditMonitor = monitor;
+  manager._cachedActivationMode = activationMode;
+  manager._repositionToActiveDisplay = async () => undefined;
+  return { manager, sent };
+}
+
+function startRecording(manager, attempt) {
+  manager.setDictationLifecycleState("preparing", attempt);
+  manager.setDictationLifecycleState("recording", attempt);
+}
+
+function finishDictation(manager, attempt) {
+  manager.setDictationLifecycleState("processing", attempt);
+  manager.setDictationLifecycleState("idle", attempt);
+}
+
+test("a tap stop press keeps the app the dictation started in", () => {
+  const monitor = fakeTargetMonitor(EDITOR_PID);
+  const { manager, sent } = dictationManager(monitor);
+
+  manager.sendToggleDictation();
+  startRecording(manager, "attempt-1");
+  monitor.frontmostPid = BROWSER_PID;
+  manager.sendToggleDictation();
+
+  assert.equal(monitor.lastTargetPid, EDITOR_PID);
+  assert.equal(monitor.captures, 1);
+  assert.equal(sent.filter((channel) => channel === "toggle-dictation").length, 2);
+});
+
+test("a tap start after a dictation ends captures the app in front now", () => {
+  const monitor = fakeTargetMonitor(EDITOR_PID);
+  const { manager } = dictationManager(monitor);
+
+  manager.sendToggleDictation();
+  startRecording(manager, "attempt-1");
+  manager.sendToggleDictation();
+  finishDictation(manager, "attempt-1");
+  monitor.frontmostPid = BROWSER_PID;
+  manager.sendToggleDictation();
+
+  assert.equal(monitor.lastTargetPid, BROWSER_PID);
+});
+
+test("a tap stop press captures the app in front when none was captured", () => {
+  const monitor = fakeTargetMonitor(BROWSER_PID);
+  const { manager } = dictationManager(monitor);
+
+  startRecording(manager, "attempt-1");
+  manager.sendToggleDictation();
+
+  assert.equal(monitor.lastTargetPid, BROWSER_PID);
+  assert.equal(monitor.captures, 1);
+});
+
+// Runs main.js's macOS native hotkey handlers (Globe, right-side modifiers,
+// mouse buttons) against a real WindowManager.
+function loadMacHotkeyHandlers({ manager, monitor, hotkey }) {
+  const main = fs.readFileSync(path.join(__dirname, "../../main.js"), "utf8");
+  const start = main.indexOf(
+    '  if (process.platform === "darwin") {\n    const { isGlobeLikeHotkey, isMouseButtonHotkey }'
+  );
+  assert.notEqual(start, -1);
+  const block = main.slice(start, main.indexOf("\n  }\n", start) + "\n  }\n".length);
+  const globeKeyManager = new EventEmitter();
+  globeKeyManager.start = () => undefined;
+  globeKeyManager.setConfiguration = () => undefined;
+  const timers = [];
+  const clock = { now: 1_000_000 };
+  vm.runInNewContext(block, {
+    process: { platform: "darwin" },
+    require: (request) => {
+      assert.equal(request, "./src/helpers/hotkeyManager");
+      return {
+        isGlobeLikeHotkey: (key) => key === "GLOBE" || key === "Fn",
+        isMouseButtonHotkey: (key) => /^MouseButton[45]$/i.test(key || ""),
+      };
+    },
+    Date: { now: () => clock.now },
+    setTimeout: (callback) => timers.push(callback),
+    globeKeyManager,
+    hotkeyManager: {
+      getCurrentHotkey: () => hotkey,
+      getSlotHotkeys: (slot) => (slot === "dictation" ? [hotkey] : []),
+      slotHasHotkey: (slot, key) => slot === "dictation" && key === hotkey,
+      logHotkeyEvent: () => undefined,
+      isInListeningMode: () => false,
+      on: () => undefined,
+    },
+    windowManager: manager,
+    textEditMonitor: monitor,
+    isLiveWindow: (candidate) => Boolean(candidate) && !candidate.isDestroyed(),
+    debugLogger: { debug: () => undefined, info: () => undefined, warn: () => undefined },
+    clipboardManager: {},
+    ipcMain: { on: () => undefined, handle: () => undefined },
+    macAccessibilityFeaturesReady: false,
+    startMacAccessibilityFeatures: null,
+    syncMacNativeHotkeyConfiguration: () => undefined,
+  });
+  return {
+    globeKeyManager,
+    clock,
+    runTimers: () => timers.splice(0).forEach((callback) => callback()),
+  };
+}
+
+const MAC_NATIVE_HOTKEYS = [
+  { hotkey: "RightOption", down: "right-modifier-down", up: "right-modifier-up" },
+  { hotkey: "GLOBE", down: "globe-down", up: "globe-up" },
+  { hotkey: "MouseButton4", down: "mouse-button-down", up: "mouse-button-up" },
+];
+
+for (const { hotkey, down } of MAC_NATIVE_HOTKEYS) {
+  test(`a ${hotkey} tap stop pastes back into the app the dictation started in`, () => {
+    const monitor = fakeTargetMonitor(EDITOR_PID);
+    const { manager, sent } = dictationManager(monitor);
+    const { globeKeyManager } = loadMacHotkeyHandlers({ manager, monitor, hotkey });
+
+    globeKeyManager.emit(down, hotkey);
+    startRecording(manager, "attempt-1");
+    monitor.frontmostPid = BROWSER_PID;
+    globeKeyManager.emit(down, hotkey);
+
+    assert.equal(monitor.lastTargetPid, EDITOR_PID);
+    assert.equal(monitor.captures, 1);
+    assert.equal(sent.filter((channel) => channel === "toggle-dictation").length, 2);
+  });
+}
+
+for (const { hotkey, down, up } of MAC_NATIVE_HOTKEYS) {
+  test(`${hotkey} push-to-talk captures the app in front at each press, never at release`, () => {
+    const monitor = fakeTargetMonitor(EDITOR_PID);
+    const { manager, sent } = dictationManager(monitor, "push");
+    const { globeKeyManager, clock, runTimers } = loadMacHotkeyHandlers({
+      manager,
+      monitor,
+      hotkey,
+    });
+
+    globeKeyManager.emit(down, hotkey);
+    runTimers();
+    startRecording(manager, "attempt-1");
+    const capturesWhileHeld = monitor.captures;
+    monitor.frontmostPid = BROWSER_PID;
+    globeKeyManager.emit(up, hotkey);
+
+    assert.ok(sent.includes("start-dictation"));
+    assert.ok(sent.includes("stop-dictation"));
+    assert.equal(monitor.lastTargetPid, EDITOR_PID);
+    assert.equal(monitor.captures, capturesWhileHeld);
+
+    finishDictation(manager, "attempt-1");
+    clock.now += 1000;
+    globeKeyManager.emit(down, hotkey);
+    assert.equal(monitor.lastTargetPid, BROWSER_PID);
+  });
+}
