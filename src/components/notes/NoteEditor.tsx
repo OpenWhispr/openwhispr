@@ -17,6 +17,7 @@ import {
   Plus,
   Check,
   ChevronDown,
+  Copy,
   ShieldCheck,
   Users,
   AlertTriangle,
@@ -47,6 +48,7 @@ import {
 import { NoteSharingService } from "../../services/NoteSharingService";
 import { fetchSpaceRoster, useSpaceRoster } from "../../hooks/useSpaceRoster";
 import { useAuth } from "../../hooks/useAuth";
+import { useToast } from "../ui/useToast";
 import { RichTextEditor } from "../ui/RichTextEditor";
 import { NoteBacklinks } from "../ui/editorBlocks/NoteBacklinks";
 import type { Editor } from "@tiptap/react";
@@ -155,6 +157,27 @@ const TRANSCRIPT_EXPORT_LABEL_KEYS = {
   srt: "notes.editor.asSubtitles",
   md: "notes.editor.asTranscriptMarkdown",
   json: "notes.editor.asJson",
+} as const;
+type TranscriptCopyFormat = "clean" | "md";
+const TRANSCRIPT_COPY_FORMAT_KEY = "transcriptCopyFormat";
+const TRANSCRIPT_COPY_FORMAT_LABEL_KEYS = {
+  clean: "notes.editor.withoutTimestamps",
+  md: "notes.editor.withTimestamps",
+} as const;
+const TRANSCRIPT_COPY_TOOLTIP_KEYS = {
+  clean: "notes.editor.copyTranscriptWithoutTimestamps",
+  md: "notes.editor.copyTranscriptWithTimestamps",
+} as const;
+function readTranscriptCopyFormat(): TranscriptCopyFormat {
+  try {
+    return localStorage.getItem(TRANSCRIPT_COPY_FORMAT_KEY) === "md" ? "md" : "clean";
+  } catch {
+    return "clean";
+  }
+}
+const COPY_LABEL_KEYS = {
+  raw: "notes.editor.copyNotes",
+  enhanced: "notes.editor.copySummary",
 } as const;
 const NOTE_EXPORT_LABEL_KEYS = {
   md: "notes.editor.asMarkdown",
@@ -1996,6 +2019,76 @@ export default function NoteEditor({
   const noteDate = formatNoteDate(note.created_at, locale);
   const shortDate = formatShortDate(note.created_at, locale);
 
+  const { toast } = useToast();
+  const [copied, setCopied] = useState(false);
+  const [transcriptCopyFormat, setTranscriptCopyFormat] =
+    useState<TranscriptCopyFormat>(readTranscriptCopyFormat);
+  const copiedTimeoutRef = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (copiedTimeoutRef.current) window.clearTimeout(copiedTimeoutRef.current);
+    },
+    []
+  );
+  // The live transcript isn't saved until recording stops, so the stored copy would be stale.
+  const canCopy =
+    viewMode === "transcript"
+      ? hasMeetingTranscript && !isRecording
+      : viewMode === "enhanced"
+        ? !!enhancement?.content.trim()
+        : !!note.content.trim();
+
+  const handleCopy = useCallback(
+    async (format: TranscriptCopyFormat = transcriptCopyFormat) => {
+      try {
+        let text: string;
+        if (viewMode === "transcript") {
+          const result = await window.electronAPI.formatTranscript(note.id, format, {
+            recorderLabel: exportRecorderLabel,
+          });
+          if (!result.success || result.content == null) throw new Error(result.error);
+          text = result.content;
+        } else {
+          text = viewMode === "enhanced" ? (enhancement?.content ?? "") : note.content;
+        }
+        await navigator.clipboard.writeText(text);
+        setCopied(true);
+        if (copiedTimeoutRef.current) window.clearTimeout(copiedTimeoutRef.current);
+        copiedTimeoutRef.current = window.setTimeout(() => setCopied(false), 1500);
+      } catch (err) {
+        console.error("Note copy failed:", err);
+        toast({ title: t("notes.editor.copyFailed"), variant: "destructive" });
+      }
+    },
+    [
+      transcriptCopyFormat,
+      viewMode,
+      note.id,
+      note.content,
+      enhancement?.content,
+      exportRecorderLabel,
+      toast,
+      t,
+    ]
+  );
+
+  const copyTranscriptAs = useCallback(
+    (format: TranscriptCopyFormat) => {
+      setTranscriptCopyFormat(format);
+      try {
+        localStorage.setItem(TRANSCRIPT_COPY_FORMAT_KEY, format);
+      } catch {}
+      void handleCopy(format);
+    },
+    [handleCopy]
+  );
+
+  const copyLabel = copied
+    ? t("notes.editor.copied")
+    : viewMode === "transcript"
+      ? t(TRANSCRIPT_COPY_TOOLTIP_KEYS[transcriptCopyFormat])
+      : t(COPY_LABEL_KEYS[viewMode as keyof typeof COPY_LABEL_KEYS]);
+
   const openShare = useCallback((intent: "open" | "copy-link") => {
     setShareIntent(intent);
     setShareDialogOpen(true);
@@ -2318,6 +2411,62 @@ export default function NoteEditor({
                 />
               )}
               {canEditNote && isRecording && <MicMuteButton />}
+              <div
+                className={cn(
+                  SPLIT_BUTTON_GROUP_CLASS,
+                  "h-[30px] shrink-0",
+                  !canCopy && "pointer-events-none opacity-40"
+                )}
+              >
+                <button
+                  type="button"
+                  onClick={() => void handleCopy()}
+                  disabled={!canCopy}
+                  aria-label={copyLabel}
+                  title={copyLabel}
+                  className={cn(SPLIT_BUTTON_SEGMENT_CLASS, "w-[30px] justify-center")}
+                >
+                  {copied ? (
+                    <Check size={13} className="text-brand-solid" />
+                  ) : (
+                    <Copy size={13} className="text-primary/60" />
+                  )}
+                </button>
+                {viewMode === "transcript" && (
+                  <>
+                    <span aria-hidden="true" className={SPLIT_BUTTON_DIVIDER_CLASS} />
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <button
+                          type="button"
+                          disabled={!canCopy}
+                          aria-label={t("notes.editor.copyOptions")}
+                          title={t("notes.editor.copyOptions")}
+                          className={cn(SPLIT_BUTTON_SEGMENT_CLASS, "w-[22px] justify-center")}
+                        >
+                          <ChevronDown size={11} className="text-primary/60" />
+                        </button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end" sideOffset={6} className="min-w-48 p-1">
+                        {(["clean", "md"] as const).map((format) => (
+                          <DropdownMenuItem
+                            key={format}
+                            onClick={() => copyTranscriptAs(format)}
+                            className="text-xs gap-2 rounded-md px-2 py-1.5"
+                          >
+                            <span className="flex-1">
+                              {t(TRANSCRIPT_COPY_FORMAT_LABEL_KEYS[format])}
+                            </span>
+                            {format === transcriptCopyFormat && (
+                              <Check size={11} className="text-brand-solid shrink-0" />
+                            )}
+                          </DropdownMenuItem>
+                        ))}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </>
+                )}
+              </div>
               <div className={cn(SPLIT_BUTTON_GROUP_CLASS, "h-[30px] shrink-0")}>
                 <button
                   type="button"

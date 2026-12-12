@@ -285,7 +285,26 @@ function formatMd(note, segments, speakerMappings, { recorderLabel } = {}) {
   return lines.join("\n");
 }
 
+// For pasting into a chat or an AI: no title, dates or timestamps, and one line
+// per speaker turn. A transcript with no speaker identity is plain paragraphs.
+function formatClean(note, segments, speakerMappings, { recorderLabel } = {}) {
+  const merged = mergeSegments(normalizeSegmentTimestamps(segments, note));
+  const labelled =
+    !isUntimed(segments) && merged.some((seg) => seg.speaker || seg.speakerName || seg.source);
+  if (!labelled) return merged.map((seg) => seg.text).join("\n\n");
+
+  const turns = [];
+  for (const seg of merged) {
+    const speaker = resolveSpeaker(seg, speakerMappings, recorderLabel);
+    const last = turns.at(-1);
+    if (last?.speaker === speaker) last.text += ` ${seg.text}`;
+    else turns.push({ speaker, text: seg.text });
+  }
+  return turns.map(({ speaker, text }) => `${speaker}: ${text}`).join("\n");
+}
+
 module.exports = {
+  formatClean,
   formatTxt,
   formatSrt,
   formatJson,
