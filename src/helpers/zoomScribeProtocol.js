@@ -179,9 +179,9 @@ export function parseFastResponse(payload, model) {
     return cleanZoomScribeText(result.text_display, model);
   if (Array.isArray(result?.segments)) {
     return cleanZoomScribeText(
-      result.segments
-        .map((segment) => (typeof segment?.text === "string" ? segment.text : ""))
-        .join(" "),
+      joinTranscriptSegments(
+        result.segments.map((segment) => (typeof segment?.text === "string" ? segment.text : ""))
+      ),
       model
     );
   }

@@ -20,13 +20,13 @@ test("keeps Chinese characters together when one turn arrives per character", ()
   );
 });
 
-test("keeps Chinese, Japanese and Korean turns together", () => {
+test("keeps Chinese and Japanese turns together while preserving Korean word spaces", () => {
   assert.equal(
     joinTranscriptSegments(["這是第一句。", "這是第二句。"]),
     "這是第一句。這是第二句。"
   );
   assert.equal(joinTranscriptSegments(["今日はいい天気", "ですね。"]), "今日はいい天気ですね。");
-  assert.equal(joinTranscriptSegments(["안녕하세요", "반갑습니다."]), "안녕하세요반갑습니다.");
+  assert.equal(joinTranscriptSegments(["안녕하세요", "반갑습니다."]), "안녕하세요 반갑습니다.");
 });
 
 test("keeps the space between Chinese and Latin words, acronyms, model names and numbers", () => {
@@ -39,11 +39,13 @@ test("keeps the space between Chinese and Latin words, acronyms, model names and
   assert.equal(joinTranscriptSegments(["10:30", "開會"]), "10:30 開會");
 });
 
-test("adds no space beside Chinese punctuation or quotes", () => {
+test("adds no space beside Chinese punctuation or quotes, while keeping Latin quote spacing", () => {
   assert.equal(joinTranscriptSegments(["他說", "「你好」"]), "他說「你好」");
   assert.equal(joinTranscriptSegments(["真的嗎", "？"]), "真的嗎？");
   assert.equal(joinTranscriptSegments(["第一項、", "第二項"]), "第一項、第二項");
   assert.equal(joinTranscriptSegments(["他說", "“你好”"]), "他說“你好”");
+  assert.equal(joinTranscriptSegments(["等一下…", "…好的"]), "等一下……好的");
+  assert.equal(joinTranscriptSegments(["He said “hi”", "你好"]), "He said “hi” 你好");
 });
 
 test("does not duplicate whitespace a segment already carries", () => {

@@ -1,5 +1,5 @@
 import type { InferenceMode } from "../types/electron";
-import { joinTranscriptSegments } from "./transcriptJoiner";
+import { joinTranscriptSegments } from "./transcriptJoiner.js";
 
 export function supportsLiveTranscriptionPreview(
   mode: InferenceMode,
