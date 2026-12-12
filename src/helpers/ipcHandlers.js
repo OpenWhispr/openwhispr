@@ -14780,18 +14780,32 @@ class IPCHandlers {
 
       let chunk = null;
       let consumedEntries = allEntries;
-      if (periodic && typeof takeReadyLocalChunk === "function") {
+      const idleLimitMs =
+        typeof LOCAL_MEETING_CHUNK_INTERVAL_MS === "number"
+          ? LOCAL_MEETING_CHUNK_INTERVAL_MS
+          : 5000;
+      const idleForce =
+        periodic && (meetingLocalBuffers.idleState?.[source]?.idleMs ?? 0) >= idleLimitMs;
+      if (periodic && !idleForce && typeof takeReadyLocalChunk === "function") {
         const taken = takeReadyLocalChunk(allEntries);
         if (!taken) return false;
         chunk = taken.chunk;
         consumedEntries = taken.consumedEntries;
         meetingLocalBuffers[source] = taken.remainingEntries;
+        if (meetingLocalBuffers.idleState?.[source]) {
+          meetingLocalBuffers.idleState[source] = { tail: null, idleMs: 0 };
+        }
       } else {
-        const flushed =
-          typeof takeReadyLocalChunk === "function"
-            ? takeReadyLocalChunk(allEntries, { force: true })
-            : null;
-        chunk = flushed ? flushed.chunk : describeLocalChunk(allEntries);
+        if (meetingLocalBuffers.idleState?.[source]) {
+          meetingLocalBuffers.idleState[source] = { tail: null, idleMs: 0 };
+        }
+        if (typeof takeReadyLocalChunk === "function") {
+          const flushed = takeReadyLocalChunk(allEntries, { force: true });
+          chunk = flushed ? flushed.chunk : null;
+          consumedEntries = flushed ? flushed.consumedEntries : [];
+        } else {
+          chunk = describeLocalChunk(allEntries);
+        }
         meetingLocalBuffers[source] = [];
       }
       if (!chunk) return false;
@@ -15145,6 +15159,46 @@ class IPCHandlers {
     const transcribeAllLocalBuffers = ({ periodic = false } = {}) => {
       if (this._audioFeaturePolicy.activeFailure("meeting")) return Promise.resolve();
       if (meetingLocalTranscribePromise) return meetingLocalTranscribePromise;
+      if (periodic && typeof takeReadyLocalChunk === "function") {
+        const pollMs =
+          typeof LOCAL_MEETING_CHUNK_POLL_MS === "number"
+            ? LOCAL_MEETING_CHUNK_POLL_MS
+            : LOCAL_MEETING_CHUNK_INTERVAL_MS;
+        const idleLimitMs =
+          typeof LOCAL_MEETING_CHUNK_INTERVAL_MS === "number"
+            ? LOCAL_MEETING_CHUNK_INTERVAL_MS
+            : 5000;
+        const idleState = (meetingLocalBuffers.idleState ??= {
+          mic: { tail: null, idleMs: 0 },
+          system: { tail: null, idleMs: 0 },
+        });
+        let anyReady = false;
+        for (const src of ["system", "mic"]) {
+          const entries = meetingLocalBuffers[src];
+          const tail = entries.at(-1) ?? null;
+          if (!tail) {
+            idleState[src] = { tail: null, idleMs: 0 };
+            continue;
+          }
+          if (idleState[src].tail === tail) {
+            idleState[src].idleMs += pollMs;
+          } else {
+            idleState[src] = { tail, idleMs: pollMs };
+          }
+          const hasFresh = entries.some((e) => !e.isOverlapPrefix);
+          if (!hasFresh) {
+            if (idleState[src].idleMs >= idleLimitMs) {
+              meetingLocalBuffers[src] = [];
+              idleState[src] = { tail: null, idleMs: 0 };
+            }
+            continue;
+          }
+          if (idleState[src].idleMs >= idleLimitMs || takeReadyLocalChunk(entries) !== null) {
+            anyReady = true;
+          }
+        }
+        if (!anyReady) return Promise.resolve();
+      }
       meetingLocalTranscribePromise = (async () => {
         try {
           do {

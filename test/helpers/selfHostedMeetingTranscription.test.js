@@ -20,6 +20,7 @@ const {
 } = require("../../src/helpers/selfHostedSttHeaders.js");
 const { PROVIDER_ERROR_CODES } = require("../../src/helpers/providerHttpErrors.js");
 const { pcm16ToWav } = require("../../src/utils/audioUtils");
+const { joinTranscriptSegments } = require("../../src/utils/transcriptJoiner.js");
 const { computeChunkStats, resolveMicChunkAction } = require("../../src/helpers/meetingMicGate");
 const { localBufferEntry, describeLocalChunk } = require("../../src/helpers/meetingLocalChunk");
 const {
@@ -563,6 +564,7 @@ function createSelfHostedMeetingHarness({ fetchImpl, localOnly = false, storedHe
     localBufferEntry,
     describeLocalChunk,
     pcm16ToWav,
+    joinTranscriptSegments,
     computeChunkStats,
     resolveMicChunkAction,
     isLocalModelPolicyRefusal: () => false,
