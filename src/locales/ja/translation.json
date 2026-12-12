@@ -5667,6 +5667,7 @@
       "reasoning": "推論",
       "stopped": "停止しました",
       "stepLimit": "ステップ数の上限に達したため一時停止しました。",
+      "outputLimit": "モデルの出力上限に達したため、この回答は途中で終了しました。",
       "continue": "続ける",
       "continueMessage": "続けて",
       "failed": "この返信は失敗しました。",

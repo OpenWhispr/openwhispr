@@ -5691,6 +5691,7 @@
       "reasoning": "Ragionamento",
       "stopped": "Interrotto",
       "stepLimit": "In pausa dopo il numero massimo di passaggi.",
+      "outputLimit": "Questa risposta si è interrotta al limite di output del modello.",
       "continue": "Continua",
       "continueMessage": "Continua",
       "failed": "Questa risposta non è riuscita.",

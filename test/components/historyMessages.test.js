@@ -607,6 +607,18 @@ test("a reply with nothing left in it stays out, whatever its turn's status", as
   );
 });
 
+test("an output limit before any answer is noted without sending an empty assistant message", async () => {
+  const { toHistoryMessages } = await load();
+  const exhausted = { ...assistant("", undefined), turn: { startedAt: 1, status: "output_limit" } };
+  const history = toHistoryMessages([user("Explain the plan"), exhausted, user("Try again")], {
+    toolHistory: "none",
+  });
+  assert.deepEqual(
+    history.map((message) => [message.role, message.content]),
+    [["user", "Explain the plan\n\n(The model hit its output limit before replying.)\n\nTry again"]]
+  );
+});
+
 // The same turn with structured history: the model reads each call and its
 // outcome as its own tool messages, never as text it could imitate.
 const pair = (toolCallId, toolName, input, result) => [

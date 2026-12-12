@@ -277,6 +277,25 @@ test("a run stopped by the step cap is marked so the user can continue it", asyn
   assert.equal(harness.completed[0][3].turn.status, "step_limit");
 });
 
+for (const content of ["The first part of the answer.", ""]) {
+  test(`a reply at the output limit is marked incomplete ${content ? "with" : "without"} text`, async (t) => {
+    const harness = await renderChatStreaming(t, { allowInteractions: true });
+    harness.setStream(() =>
+      (async function* () {
+        if (content) yield { type: "content", text: content };
+        yield { type: "done", finishReason: "length" };
+      })()
+    );
+    await harness.captured.sendToAI("Explain the whole plan", []);
+
+    const [[, savedContent, , details]] = harness.completed;
+    assert.equal(details.turn.status, "output_limit");
+    assert.equal(harness.assistant().turn.status, "output_limit");
+    assert.equal(savedContent, content);
+    assert.equal(harness.assistant().isStreaming, false);
+  });
+}
+
 // The service asks the hook whether a final answer's claim is backed, as
 // ReasoningService does, and streams what follows from the answer.
 test("an answer asked again replaces the claim it made, and one still claiming is flagged", async (t) => {

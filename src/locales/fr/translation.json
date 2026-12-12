@@ -6065,6 +6065,7 @@
       "reasoning": "Raisonnement",
       "stopped": "Arrêté",
       "stepLimit": "En pause après le nombre maximal d'étapes.",
+      "outputLimit": "Cette réponse s’est arrêtée à la limite de sortie du modèle.",
       "continue": "Continuer",
       "continueMessage": "Continue",
       "failed": "Cette réponse a échoué.",

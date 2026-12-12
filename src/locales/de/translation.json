@@ -6035,6 +6035,7 @@
       "reasoning": "Gedankengang",
       "stopped": "Angehalten",
       "stepLimit": "Nach der maximalen Anzahl von Schritten pausiert.",
+      "outputLimit": "Diese Antwort wurde am Ausgabelimit des Modells beendet.",
       "continue": "Fortfahren",
       "continueMessage": "Mach weiter",
       "failed": "Diese Antwort ist fehlgeschlagen.",

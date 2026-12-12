@@ -6035,6 +6035,7 @@
       "reasoning": "Reasoning",
       "stopped": "Stopped",
       "stepLimit": "Paused after the maximum number of steps.",
+      "outputLimit": "This reply stopped at the model’s output limit.",
       "continue": "Continue",
       "continueMessage": "Continue",
       "failed": "This reply failed.",
