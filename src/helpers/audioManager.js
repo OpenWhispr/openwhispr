@@ -173,6 +173,7 @@ import { selectionEditToneSentence } from "../config/prompts/toneStyle";
 import { syncService } from "../services/SyncService.js";
 import { evaluateFinishedRecording, withSalvageWarning } from "./recordingValidation";
 import { isEmptyRecording } from "./recordingGuard";
+import { shouldRetryWithoutScreenContext } from "../utils/screenContextFallback";
 import { startRecordingSpool, takeInterruptedRecordings } from "./recordingSpool";
 import {
   analyzeDictionaryPromptFragment,
@@ -269,26 +270,6 @@ function throwIfRecordingCancelled(wasCancelled, transcript = "") {
     if (typeof transcript === "string" && transcript) error.transcript = transcript;
     throw error;
   }
-}
-
-function isScreenContextRejection(error) {
-  if (error.name === "AbortError" || error.name === "TimeoutError") return false;
-  const status = error.status ?? error.statusCode ?? error.technicalDetails?.status;
-  if (status != null && ![400, 413, 415, 422].includes(status)) return false;
-  if (status === 413 || error.code === PROVIDER_ERROR_CODES.PAYLOAD_TOO_LARGE) return true;
-
-  // BYOK wraps the provider's response in a generic message. Cloud forwards
-  // just the error code and message.
-  const detail = error.technicalDetails?.underlyingError ?? error.message;
-  const reason = [error.code, detail].join("\n").replaceAll("_", " ");
-  return (
-    /\b(?:invalid|unsupported|rejected|doesn't support|does not support) (?:the )?(?:images?|vision|screen ?context)\b/i.test(
-      reason
-    ) ||
-    /\b(?:images?|vision|screen ?context)(?: inputs?| url)? (?:is |are )?(?:rejected|unsupported|not supported|too large|invalid|only supported)\b/i.test(
-      reason
-    )
-  );
 }
 
 function createAssemblyAiAudioQueue(send) {
@@ -3501,7 +3482,7 @@ class AudioManager {
       // processAgentCommand) — keep the retry config clean of them too.
       if (config?.screenContext) {
         throwIfRecordingCancelled(wasCancelled);
-        if (!isScreenContextRejection(error)) throw error;
+        if (!shouldRetryWithoutScreenContext(error)) throw error;
         const {
           screenContext,
           rawScreenContext,

@@ -3660,6 +3660,7 @@ declare global {
         cleanupApplied?: boolean;
         error?: string;
         code?: string;
+        status?: number;
       }>;
       cancelCloudReason?: () => void;
       cloudStreamingUsage?: (

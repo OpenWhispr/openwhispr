@@ -216,21 +216,29 @@ test("a screenshot the model refuses costs the edit nothing: it runs once more w
   assert.doesNotMatch(configs[1].systemPrompt, /SCREEN CONTEXT:/);
   assert.match(configs[1].systemPrompt, /__OPENWHISPR_SELECTION_COMPLETE_/);
 
-  // Without a screenshot, or once cancelled, a failure is the answer.
-  for (const [options, controller] of [
-    [{}, new AbortController()],
-    [{ attachment }, new AbortController()],
+  // Without a screenshot, once cancelled, or on timeouts/429s/outages, a failure is the answer.
+  for (const [options, controller, failure] of [
+    [{}, new AbortController(), new Error("image rejected")],
+    [{ attachment }, new AbortController(), new Error("image rejected")],
+    [
+      { attachment },
+      null,
+      Object.assign(new Error("Timed out"), { name: "TimeoutError", code: "LLM_REQUEST_TIMEOUT" }),
+    ],
+    [{ attachment }, null, Object.assign(new Error("Rate limited"), { status: 429 })],
+    [{ attachment }, null, new Error("provider down")],
   ]) {
     configs.length = 0;
+    const activeController = controller ?? new AbortController();
     t.mock.method(service, "processText", async (...args) => {
       configs.push(args[3]);
-      if (options.attachment) controller.abort();
-      throw new Error("provider down");
+      if (controller && options.attachment) activeController.abort();
+      throw failure;
     });
     await assert.rejects(
-      editSelectedText("Elaborate this", "Short.", { ...options, signal: controller.signal })
+      editSelectedText("Elaborate this", "Short.", { ...options, signal: activeController.signal })
     );
-    assert.equal(configs.length, 1);
+    assert.equal(configs.length, 1, failure.message);
   }
 });
 

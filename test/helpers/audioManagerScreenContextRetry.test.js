@@ -149,9 +149,15 @@ test("only screenshot rejections allow a command to be sent again", async (t) =>
     llmRequestTimeoutError(30),
     asProviderError(llmRequestTimeoutError(30), provider),
     httpError(400, "Invalid temperature"),
+    httpError(401, "Incorrect API key provided"),
+    httpError(402, "Insufficient credits"),
+    httpError(404, "The model 'gpt-99' does not exist"),
     httpError(429, "Image processing rate limit exceeded"),
     httpError(503, "Image processing unavailable"),
     Object.assign(new Error("Image rejected"), { statusCode: 503 }),
+    Object.assign(new Error("Rate limit exceeded"), { status: 429 }),
+    Object.assign(new Error("Request timed out"), { code: "SERVER_ERROR" }),
+    Object.assign(new Error("Output truncated"), { code: "CLEANUP_TRUNCATED" }),
     new DOMException("Image rejected", "AbortError"),
     new Error("Failed to fetch"),
   ]) {
@@ -168,8 +174,14 @@ test("only screenshot rejections allow a command to be sent again", async (t) =>
   for (const error of [
     httpError(400, "This model does not support image inputs"),
     httpError(400, "Invalid content type. image_url is only supported by certain models"),
+    httpError(400, "Multimodal input is not supported"),
+    httpError(404, "No endpoints found that support image input"),
     httpError(413, "Payload too large"),
+    httpError(415, "Unsupported Media Type"),
+    httpError(422, "Invalid type for 'messages[0].content': expected a string, got an array"),
+    httpError(500, "image input is not supported - hint: provide the mmproj"),
     Object.assign(new Error("Bad request"), { code: "INVALID_SCREEN_CONTEXT" }),
+    Object.assign(new Error("Expired"), { code: "SCREEN_CONTEXT_EXPIRED" }),
   ]) {
     setProcessText(async (_text, _model, _agent, options) => {
       if (options.screenContext) throw error;
