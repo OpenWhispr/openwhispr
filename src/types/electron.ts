@@ -4559,6 +4559,21 @@ declare global {
         email?: string | null,
         profileId?: number | null
       ) => Promise<{ success: boolean; profileId: number | null }>;
+      lockLiveMeetingSegment?: (
+        noteId: number,
+        segmentId: string,
+        displayName: string,
+        profileId?: number | null,
+        email?: string | null,
+        meta?: {
+          speakerId?: string;
+          startTime?: number;
+          endTime?: number;
+          text?: string;
+          source?: "mic" | "system";
+          isYou?: boolean;
+        }
+      ) => Promise<{ success: boolean; speakerId?: string | null; profileId?: number | null }>;
       removeSpeakerMapping?: (noteId: number, speakerId: string) => Promise<{ success: boolean }>;
       getSpeakerProfiles?: () => Promise<
         Array<{

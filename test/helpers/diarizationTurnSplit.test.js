@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const {
   splitIntoSentenceSpans,
+  allocateSentenceWindows,
   estimateSentenceTimeRanges,
   splitMultiSpeakerTurn,
 } = require("../../src/helpers/diarizationTurnSplit");
@@ -126,13 +127,76 @@ test("the parts hold the row's text exactly, with no spaces added between CJK se
   assert.equal(spacedParts[0].text, "First   sentence here.\nSecond one here.");
 });
 
-test("a turn shorter than 8 s is never split", () => {
+test("a turn shorter than 3 s is never split, while rapid >= 3 s two-speaker handoffs split cleanly", () => {
   const halves = (end) => [
     { start: 0, end: end / 2, speaker: "speaker_00" },
     { start: end / 2, end, speaker: "speaker_01" },
   ];
-  assert.equal(split(systemRow(FOUR, 0, 7.9), halves(7.9)), null);
-  assert.equal(split(systemRow(FOUR, 0, 8), halves(8)).length, 2);
+  assert.equal(split(systemRow(FOUR, 0, 2.9), halves(2.9)), null);
+  assert.equal(split(systemRow(FOUR, 0, 3.0), halves(3.0)).length, 2);
+});
+
+test("rapid 4.5 s two-speaker back-and-forth splits cleanly", () => {
+  const rapidText = "Ready to ship? Yeah, push it.";
+  const parts = split(systemRow(rapidText, 10, 14.5), [
+    { start: 10, end: 12.1, speaker: "speaker_00" },
+    { start: 12.1, end: 14.5, speaker: "speaker_01" },
+  ]);
+  assert.ok(parts, "4.5 s rapid two-speaker turn should split");
+  assert.deepEqual(
+    parts.map((part) => ({ text: part.text, speaker: part.speaker })),
+    [
+      { text: "Ready to ship?", speaker: "speaker_0" },
+      { text: "Yeah, push it.", speaker: "speaker_1" },
+    ]
+  );
+});
+
+test("allocateSentenceWindows supports { text, startOffsetMs / startTime, endOffsetMs / endTime } sentenceTimings", () => {
+  const rapidText = "Ready to ship? Yeah, push it right now please.";
+  // Character-proportional guess would put most of the 5s turn on sentence 2,
+  // whereas explicit sentenceTimings place sentence 1 on 10..13.5s and sentence 2 on 13.6..15.0s.
+  const diarization = [
+    { start: 10, end: 13.5, speaker: "speaker_00" },
+    { start: 13.6, end: 15.0, speaker: "speaker_01" },
+  ];
+
+  const withOffsetMs = split(
+    systemRow(rapidText, 10, 15, {
+      sentenceTimings: [
+        { text: "Ready to ship?", startOffsetMs: 10_000, endOffsetMs: 13_500 },
+        { text: "Yeah, push it right now please.", startOffsetMs: 13_600, endOffsetMs: 15_000 },
+      ],
+    }),
+    diarization
+  );
+  assert.deepEqual(
+    withOffsetMs.map((part) => ({
+      text: part.text,
+      speaker: part.speaker,
+      timestamp: part.timestamp,
+      endTimestamp: part.endTimestamp,
+    })),
+    [
+      { text: "Ready to ship?", speaker: "speaker_0", timestamp: 10, endTimestamp: 13.5 },
+      {
+        text: "Yeah, push it right now please.",
+        speaker: "speaker_1",
+        timestamp: 13.6,
+        endTimestamp: 15,
+      },
+    ]
+  );
+
+  const spans = splitIntoSentenceSpans(rapidText);
+  const windows = allocateSentenceWindows(spans, rapidText.length, 10, 15, [
+    { text: "Ready to ship?", startTime: 10, endTime: 13.2 },
+    { text: "Yeah, push it right now please.", startTime: 13.4, endTime: 15 },
+  ]);
+  assert.deepEqual(windows, [
+    { start: 10, end: 13.2 },
+    { start: 13.4, end: 15 },
+  ]);
 });
 
 test("sentences handle contractions, possessives, ordinals, accented words, ellipses, and repeated dots", () => {
@@ -192,16 +256,16 @@ test("sentences handle contractions, possessives, ordinals, accented words, elli
   assert.ok(performance.now() - start < 1500, "repeated punctuation stayed linear");
 });
 
-test("a second speaker needs 1.5 s in the turn to split it", () => {
+test("a second speaker needs 1.0 s in the turn to split it", () => {
   const firstEnd = "Alpha alpha alpha alpha alpha alpha alpha.".length;
   const text = "Alpha alpha alpha alpha alpha alpha alpha. Bravo ok.";
   const withSecondSpeakerFor = (seconds) => [
     { start: 0, end: 20 - seconds, speaker: "speaker_00" },
     { start: 20 - seconds, end: 20, speaker: "speaker_01" },
   ];
-  const row = systemRow(text, 0, 20, { sentenceTimings: [{ charEnd: firstEnd, at: 18.5 }] });
-  assert.equal(split(row, withSecondSpeakerFor(1.4)), null);
-  const atThreshold = split(row, withSecondSpeakerFor(1.5));
+  const row = systemRow(text, 0, 20, { sentenceTimings: [{ charEnd: firstEnd, at: 19.0 }] });
+  assert.equal(split(row, withSecondSpeakerFor(0.9)), null);
+  const atThreshold = split(row, withSecondSpeakerFor(1.0));
   assert.deepEqual(
     atThreshold.map((part) => part.speaker),
     ["speaker_0", "speaker_1"]
@@ -209,10 +273,10 @@ test("a second speaker needs 1.5 s in the turn to split it", () => {
 });
 
 test("a speaker heard only briefly never takes a sentence", () => {
-  // speaker_02's 1 s is the only speech in the second sentence (5-10 s).
+  // speaker_02's 0.8 s is the only speech in the second sentence (5-10 s).
   const parts = split(systemRow(FOUR, 0, 20), [
     { start: 0, end: 5, speaker: "speaker_00" },
-    { start: 7, end: 8, speaker: "speaker_02" },
+    { start: 7, end: 7.8, speaker: "speaker_02" },
     { start: 10, end: 20, speaker: "speaker_01" },
   ]);
   assert.deepEqual(

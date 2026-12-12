@@ -14,6 +14,10 @@ const {
   getAvailableParallelism,
 } = require("../utils/serverUtils");
 const { getModelsDirForService } = require("./modelDirUtils");
+const {
+  hasCompleteDiarizationModels,
+  getDevDiarizationModelsDir,
+} = require("./diarizationModelsDir");
 const { convertToWav } = require("./ffmpegUtils");
 const { getSafeTempDir } = require("./safeTempDir");
 const { applyConfirmedSpeaker, isSpeakerLocked } = require("./speakerAssignmentPolicy");
@@ -110,12 +114,23 @@ class DiarizationManager {
     return path.join(process.resourcesPath, "bin", "diarization-models");
   }
 
+  getDevModelsDir() {
+    return getDevDiarizationModelsDir();
+  }
+
   _resolveModelPath(relativePath) {
     const bundledModelsDir = this.getBundledModelsDir();
     if (bundledModelsDir) {
       const bundledPath = path.join(bundledModelsDir, relativePath);
       if (fs.existsSync(bundledPath)) {
         return bundledPath;
+      }
+    }
+
+    if (this.getModelsDir === DiarizationManager.prototype.getModelsDir) {
+      const devModelsDir = this.getDevModelsDir();
+      if (hasCompleteDiarizationModels(devModelsDir, fs)) {
+        return path.join(devModelsDir, relativePath);
       }
     }
 

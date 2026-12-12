@@ -435,6 +435,7 @@ const {
   applyConfirmedSpeaker,
   applySuggestedSpeaker,
   canAutoRelabelSpeaker,
+  isSpeakerLocked,
 } = require("./speakerAssignmentPolicy");
 const { normalizeStoredSpeakerCount } = require("./speakerCount");
 const {
@@ -448,6 +449,7 @@ const screenContextCapture = require("./screenContextCapture");
 const { classifyToneAppCategory } = require("./toneAppCategories");
 const {
   DEFAULT_EXPECTED_SPEAKER_COUNT,
+  EMBEDDING_DIM,
   EMBEDDING_VERSION,
   MAX_SPEAKER_COUNT,
 } = require("../constants/speakerDetection.json");
@@ -1953,11 +1955,18 @@ class IPCHandlers {
     };
   }
 
+  _getConfirmedLiveSpeakerCount() {
+    return (
+      this._getActiveLiveConfirmedSpeakerCount?.() ??
+      liveSpeakerIdentifier.getConfirmedSpeakerCount()
+    );
+  }
+
   _applyLiveSpeakerLimit() {
     const config = this.activeMeetingSpeakerConfig;
     if (!config) return;
     liveSpeakerIdentifier.setSpeakerLimit(
-      resolveLiveSpeakerLimit(config, liveSpeakerIdentifier.getConfirmedSpeakerCount())
+      resolveLiveSpeakerLimit(config, this._getConfirmedLiveSpeakerCount())
     );
   }
 
@@ -1979,6 +1988,7 @@ class IPCHandlers {
     // (or before start): building a config then would hand the next session a
     // stale one, since start keeps a config it finds. Start resolves its own.
     liveSpeakerIdentifier.setEnabled(enabled);
+    this._setGatewayLiveSpeakerEnabled?.(enabled);
     this._applyLiveSpeakerLimit();
     if (!enabled && typeof this._discardMeetingDiarizationSpools === "function") {
       this._discardMeetingDiarizationSpools();
@@ -1995,7 +2005,7 @@ class IPCHandlers {
     const config = this.activeMeetingSpeakerConfig;
     if (!config?.auto) return;
 
-    const expectedCount = autoDisplayCount(liveSpeakerIdentifier.getConfirmedSpeakerCount());
+    const expectedCount = autoDisplayCount(this._getConfirmedLiveSpeakerCount());
     if (expectedCount === config.expectedCount) return;
 
     this.activeMeetingSpeakerConfig = { ...config, expectedCount };
@@ -2038,7 +2048,7 @@ class IPCHandlers {
     if (!config.auto && noteCount <= config.expectedCount) return;
 
     const expectedCount = config.auto
-      ? Math.max(noteCount, autoDisplayCount(liveSpeakerIdentifier.getConfirmedSpeakerCount()))
+      ? Math.max(noteCount, autoDisplayCount(this._getConfirmedLiveSpeakerCount()))
       : noteCount;
 
     this.activeMeetingSpeakerConfig = {
@@ -2060,7 +2070,7 @@ class IPCHandlers {
   }
 
   _resumeAutoSpeakerMode({ autoEnded: _autoEnded, ...config }) {
-    const expectedCount = autoDisplayCount(liveSpeakerIdentifier.getConfirmedSpeakerCount());
+    const expectedCount = autoDisplayCount(this._getConfirmedLiveSpeakerCount());
     this.activeMeetingSpeakerConfig = { ...config, expectedCount, auto: true };
     this._applyLiveSpeakerLimit();
     broadcastToWindows("meeting-session-speaker-config-updated", {
@@ -12019,6 +12029,17 @@ class IPCHandlers {
     };
 
     const applyLiveIdentificationToRows = (identification) => {
+      if (identification.speechStartTime != null) {
+        for (const earlier of meetingLiveIdentifications) {
+          if (
+            earlier.speechEndTime != null &&
+            earlier.speechEndTime <= identification.speechStartTime &&
+            earlier.endTime > identification.speechStartTime
+          ) {
+            earlier.endTime = identification.speechStartTime;
+          }
+        }
+      }
       meetingLiveIdentifications = pruneIdentifications(
         [...meetingLiveIdentifications, identification],
         identification.endTime,
@@ -12289,6 +12310,25 @@ class IPCHandlers {
       const systemAudioHeard = meetingSystemAudioHeard;
       const diarizationSegments = meetingDiarizationSegments;
       const retractedSegments = meetingRetractedMicSegments;
+      const gatewayOnlineDiarization =
+        this?._gatewayOnlineDiarizationActive &&
+        typeof meetingGatewayTurns !== "undefined" &&
+        meetingGatewayTurns.length > 0
+          ? {
+              turns: [...meetingGatewayTurns],
+              speakerEmbeddings: Object.fromEntries(
+                Array.from(meetingGatewaySpeakerEmbeddings.entries(), ([id, vec]) => [
+                  id,
+                  Array.from(vec),
+                ])
+              ),
+              speakerDurations: Object.fromEntries(meetingGatewaySpeakerDurations.entries()),
+              liveSpeakerState:
+                typeof buildGatewayTransientSpeakerState === "function"
+                  ? buildGatewayTransientSpeakerState()
+                  : null,
+            }
+          : null;
       const systemStream = meetingDiarizationStream;
       const micStream = meetingMicDiarizationStream;
       meetingDiarizationStream = null;
@@ -12310,6 +12350,9 @@ class IPCHandlers {
       meetingDiarizationSegments = [];
       meetingLiveIdentifications = [];
       meetingRetractedMicSegments = [];
+      if (typeof resetGatewayOnlineDiarizationState === "function") {
+        resetGatewayOnlineDiarizationState();
+      }
       const { pcmPath, startedAt, diarizedSource, cleanupPcmPaths } = resolveDiarizationInput({
         systemPcmPath,
         micPcmPath,
@@ -12327,6 +12370,7 @@ class IPCHandlers {
         diarizationStartedAt: captureClocks[diarizedSource]?.firstSampleAt ?? startedAt,
         diarizedSource,
         captureClock: captureClocks[diarizedSource],
+        gatewayOnlineDiarization,
       };
     };
 
@@ -12344,6 +12388,28 @@ class IPCHandlers {
         }
         win.webContents.send(channel, data);
       };
+
+      if (source === "system") {
+        const onGatewayReady = () => {
+          if (typeof activateGatewayOnlineDiarization === "function") {
+            activateGatewayOnlineDiarization();
+          }
+        };
+        streaming.onGatewaySpeakerDiarizationReady = onGatewayReady;
+        streaming.onSpeakerIdentification = (event) => {
+          if (typeof handleGatewaySpeakerIdentification === "function") {
+            handleGatewaySpeakerIdentification(event, win);
+          }
+        };
+        streaming.onSpeakerSummary = (summary) => {
+          if (typeof handleGatewaySpeakerSummary === "function") {
+            handleGatewaySpeakerSummary(summary);
+          }
+        };
+        if (streaming.gatewaySpeakerDiarizationActive) {
+          onGatewayReady();
+        }
+      }
 
       streaming.onPartialTranscript = (text) => {
         if (source === "system") {
@@ -12388,9 +12454,22 @@ class IPCHandlers {
           return;
         }
         const latestSegment = filterDecision.text;
-        // Sentence offsets only fit the text they were measured on.
+        // Sentence offsets only fit the text they were measured on; span-based
+        // { text, startOffsetMs/startTime, endOffsetMs/endTime } entries survive outer trim.
+        const hasSpanTimings =
+          Array.isArray(finalOptions?.sentenceTimings) &&
+          finalOptions.sentenceTimings.some(
+            (item) =>
+              item &&
+              (item.startOffsetMs != null ||
+                item.endOffsetMs != null ||
+                item.startTime != null ||
+                item.endTime != null)
+          );
         const sentenceTimings =
-          latestSegment === rawSegment && Array.isArray(finalOptions?.sentenceTimings)
+          Array.isArray(finalOptions?.sentenceTimings) &&
+          (latestSegment === rawSegment ||
+            (hasSpanTimings && latestSegment.trim() === String(rawSegment || "").trim()))
             ? finalOptions.sentenceTimings
             : null;
         const replaceText = finalOptions?.replaceText ?? null;
@@ -12698,16 +12777,45 @@ class IPCHandlers {
       return replayed;
     };
 
+    const buildGatewaySpeakerDiarizationOptions = () => {
+      if (typeof resolveDiarizationEnabled === "function" && !resolveDiarizationEnabled()) {
+        return undefined;
+      }
+      const limit =
+        typeof resolveSessionSpeakerLimit === "function" ? resolveSessionSpeakerLimit() : null;
+      const streamSeeds = this._meetingSystemStreaming?.getSeedSpeakers?.() || [];
+      const fallbackSeeds =
+        !streamSeeds.length && typeof getActiveGatewaySeedSpeakers === "function"
+          ? getActiveGatewaySeedSpeakers()
+          : [];
+      const seedSpeakers = streamSeeds.length ? streamSeeds : fallbackSeeds;
+      return {
+        enabled: true,
+        maxSpeakers: limit?.maxSpeakers ?? MAX_SPEAKER_COUNT - 1,
+        ...(seedSpeakers.length ? { seedSpeakers } : {}),
+      };
+    };
+
     // Labels the socket for field logs and, for system, swaps in the more
     // sensitive threshold (see MEETING_SYSTEM_VAD_THRESHOLD).
-    const withMeetingSourceConnectOpts = (connectOpts, source, provider) => ({
-      ...connectOpts,
-      streamLabel: source,
-      ...(provider === "openai-realtime" &&
-        connectOpts.mode === "byok" &&
-        isOpenAiLiveTranscribeModel(connectOpts.model) && { manualMeetingTurns: true }),
-      ...(source === "system" ? { vadThreshold: MEETING_SYSTEM_VAD_THRESHOLD } : {}),
-    });
+    const withMeetingSourceConnectOpts = (connectOpts, source, provider) => {
+      const speakerDiarizationOptions =
+        source === "system" &&
+        provider === "gemini-realtime" &&
+        connectOpts.mode !== "byok" &&
+        typeof buildGatewaySpeakerDiarizationOptions === "function"
+          ? buildGatewaySpeakerDiarizationOptions()
+          : undefined;
+      return {
+        ...connectOpts,
+        streamLabel: source,
+        ...(provider === "openai-realtime" &&
+          connectOpts.mode === "byok" &&
+          isOpenAiLiveTranscribeModel(connectOpts.model) && { manualMeetingTurns: true }),
+        ...(source === "system" ? { vadThreshold: MEETING_SYSTEM_VAD_THRESHOLD } : {}),
+        ...(speakerDiarizationOptions ? { speakerDiarizationOptions } : {}),
+      };
+    };
 
     const reconnectMeetingStreams = ({
       restoreOldOnFailure = false,
@@ -13603,6 +13711,15 @@ class IPCHandlers {
     let meetingLiveSpeakerState = null;
     let meetingLiveSpeakerStartedAt = null;
     let meetingReclusterTimer = null;
+    this._gatewayOnlineDiarizationActive = false;
+    let meetingGatewayDiarizationEnabled = true;
+    const meetingGatewaySpeakerIdMap = new Map();
+    const meetingGatewaySpeakerEmbeddings = new Map();
+    const meetingGatewaySpeakerNames = new Map();
+    const meetingGatewaySpeakerProfiles = new Map();
+    const meetingGatewaySpeakerNoteIds = new Map();
+    const meetingGatewaySpeakerDurations = new Map();
+    let meetingGatewayTurns = [];
 
     let meetingLocalMode = false;
     let meetingLocalBuffers = { mic: [], system: [] };
@@ -13686,7 +13803,10 @@ class IPCHandlers {
       if (!isOneOnOneSession() || meetingOneOnOneProfileBound || !speakerId) return;
       if (!resolveDiarizationEnabled()) return;
       if (!identification?.finalized) return;
-      if (liveSpeakerIdentifier.getConfirmedSpeakerCount() !== 1) return;
+      const confirmedSpeakers = this._gatewayOnlineDiarizationActive
+        ? meetingGatewaySpeakerEmbeddings.size
+        : liveSpeakerIdentifier.getConfirmedSpeakerCount();
+      if (confirmedSpeakers !== 1) return;
       const attendeeEmail = (meetingOneOnOneAttendee.email || "").toLowerCase().trim();
       if (
         attendeeEmail &&
@@ -13708,7 +13828,9 @@ class IPCHandlers {
       ) {
         return;
       }
-      const embedding = liveSpeakerIdentifier.getSpeakerEmbedding(speakerId);
+      const embedding = this._gatewayOnlineDiarizationActive
+        ? meetingGatewaySpeakerEmbeddings.get(speakerId) || null
+        : liveSpeakerIdentifier.getSpeakerEmbedding(speakerId);
       if (!embedding) return;
       try {
         const buffer = Buffer.from(embedding.buffer, embedding.byteOffset, embedding.byteLength);
@@ -13718,12 +13840,17 @@ class IPCHandlers {
           buffer
         );
         this.broadcastUpdatedProfileNotes?.();
-        liveSpeakerIdentifier.mapSpeaker(
-          speakerId,
-          profile.id,
-          meetingOneOnOneAttendee.displayName,
-          null
-        );
+        if (this._gatewayOnlineDiarizationActive) {
+          meetingGatewaySpeakerProfiles.set(speakerId, profile.id);
+          meetingGatewaySpeakerNames.set(speakerId, meetingOneOnOneAttendee.displayName);
+        } else {
+          liveSpeakerIdentifier.mapSpeaker(
+            speakerId,
+            profile.id,
+            meetingOneOnOneAttendee.displayName,
+            null
+          );
+        }
         meetingOneOnOneProfileBound = true;
       } catch (error) {
         debugLogger.warn(
@@ -14037,7 +14164,447 @@ class IPCHandlers {
       }
     };
 
+    const GATEWAY_PROFILE_MATCH_THRESHOLD = 0.6;
+    const GATEWAY_PROFILE_MATCH_MARGIN = 0.03;
+    const GATEWAY_AD_HOC_MATCH_THRESHOLD = 0.68;
+    const GATEWAY_AD_HOC_MATCH_MARGIN = 0.06;
+
+    const resetGatewayOnlineDiarizationState = () => {
+      this._gatewayOnlineDiarizationActive = false;
+      if (typeof meetingGatewayDiarizationEnabled !== "undefined") {
+        meetingGatewayDiarizationEnabled = true;
+      }
+      if (typeof meetingGatewaySpeakerIdMap !== "undefined") {
+        meetingGatewaySpeakerIdMap.clear();
+        meetingGatewaySpeakerEmbeddings.clear();
+        meetingGatewaySpeakerNames.clear();
+        meetingGatewaySpeakerProfiles.clear();
+        meetingGatewaySpeakerNoteIds.clear();
+        meetingGatewaySpeakerDurations.clear();
+        meetingGatewayTurns = [];
+      }
+    };
+
+    const getActiveGatewaySeedSpeakers = () => {
+      const seeds = [];
+      for (const [speakerId, vec] of meetingGatewaySpeakerEmbeddings.entries()) {
+        if (vec instanceof Float32Array && vec.length === EMBEDDING_DIM) {
+          seeds.push({
+            speakerId,
+            embedding: Buffer.from(vec.buffer, vec.byteOffset, vec.byteLength).toString("base64"),
+          });
+        }
+      }
+      return seeds;
+    };
+
+    const buildGatewayTransientSpeakerState = () => {
+      const state = {};
+      for (const [speakerId, vec] of meetingGatewaySpeakerEmbeddings.entries()) {
+        state[speakerId] = {
+          embedding: Array.from(vec),
+          displayName: meetingGatewaySpeakerNames.get(speakerId) || null,
+          profileId: meetingGatewaySpeakerProfiles.get(speakerId) ?? null,
+          noteId: meetingGatewaySpeakerNoteIds.get(speakerId) ?? meetingNoteId ?? null,
+        };
+      }
+      return state;
+    };
+
+    const resolveGatewayLocalSpeakerId = (rawSpeakerId) => {
+      if (!rawSpeakerId) return null;
+      const existing = meetingGatewaySpeakerIdMap.get(rawSpeakerId);
+      if (existing) return existing;
+      let mapped = rawSpeakerId;
+      if (meetingSpeakerIndexBase > 0) {
+        const match = /^speaker_(\d+)$/.exec(rawSpeakerId);
+        if (match) {
+          const idx = Number(match[1]);
+          if (Number.isSafeInteger(idx) && idx < meetingSpeakerIndexBase) {
+            mapped = `speaker_${idx + meetingSpeakerIndexBase}`;
+          }
+        }
+      }
+      meetingGatewaySpeakerIdMap.set(rawSpeakerId, mapped);
+      return mapped;
+    };
+
+    const matchEmbeddingAgainstLocalProfiles = (embedding) => {
+      if (!(embedding instanceof Float32Array) || embedding.length === 0) return null;
+      let profiles = [];
+      try {
+        profiles = getLiveSpeakerProfiles() || [];
+      } catch {
+        return null;
+      }
+      const speakerEmb = require("./speakerEmbeddings");
+      let bestProfile = null;
+      let bestSimilarity = 0;
+      let secondBestSimilarity = 0;
+
+      for (const profile of profiles) {
+        if (!profile?.embedding) continue;
+        const profileVec =
+          profile.embedding instanceof Float32Array
+            ? profile.embedding
+            : Array.isArray(profile.embedding)
+              ? new Float32Array(profile.embedding)
+              : bufferToFloat32(profile.embedding);
+        if (!profileVec?.length) continue;
+        const sim = speakerEmb.cosineSimilarity(embedding, profileVec);
+        if (sim > bestSimilarity) {
+          secondBestSimilarity = bestSimilarity;
+          bestSimilarity = sim;
+          bestProfile = profile;
+        } else if (sim > secondBestSimilarity) {
+          secondBestSimilarity = sim;
+        }
+      }
+
+      if (!bestProfile) return null;
+      const threshold = bestProfile.strictMatch
+        ? GATEWAY_AD_HOC_MATCH_THRESHOLD
+        : GATEWAY_PROFILE_MATCH_THRESHOLD;
+      const margin = bestProfile.strictMatch
+        ? GATEWAY_AD_HOC_MATCH_MARGIN
+        : GATEWAY_PROFILE_MATCH_MARGIN;
+      return bestSimilarity >= threshold && bestSimilarity - secondBestSimilarity >= margin
+        ? bestProfile
+        : null;
+    };
+
+    const activateGatewayOnlineDiarization = () => {
+      if (!resolveDiarizationEnabled()) return;
+      this._gatewayOnlineDiarizationActive = true;
+      meetingGatewayDiarizationEnabled = true;
+      if (meetingLiveSpeakerActive) {
+        void stopLiveSpeakerIdentification();
+      }
+      if (meetingDiarizationStream) {
+        if (typeof meetingClockByPcm !== "undefined") {
+          meetingClockByPcm.delete(meetingDiarizationStream);
+        }
+        void discardMeetingPcm(meetingDiarizationStream);
+        meetingDiarizationStream = null;
+        meetingDiarizationStartedAt = null;
+      }
+      dropMeetingMicDiarizationCapture();
+    };
+
+    const handleGatewaySpeakerIdentification = (event, win) => {
+      if (
+        !this._gatewayOnlineDiarizationActive ||
+        !meetingGatewayDiarizationEnabled ||
+        !resolveDiarizationEnabled() ||
+        !event?.speakerId
+      ) {
+        return;
+      }
+      const speakerId = resolveGatewayLocalSpeakerId(event.speakerId);
+      if (!speakerId) return;
+
+      const normalizedEmb = event.embedding ? normalizeEmbedding(event.embedding) : null;
+      if (normalizedEmb) {
+        if (!event.tentative || !meetingGatewaySpeakerEmbeddings.has(speakerId)) {
+          meetingGatewaySpeakerEmbeddings.set(speakerId, normalizedEmb);
+        }
+      }
+
+      let displayName = meetingGatewaySpeakerNames.get(speakerId) || null;
+      if (!displayName && normalizedEmb) {
+        const matchedProfile = matchEmbeddingAgainstLocalProfiles(normalizedEmb);
+        if (matchedProfile) {
+          displayName = matchedProfile.display_name || null;
+          meetingGatewaySpeakerProfiles.set(speakerId, matchedProfile.id);
+          if (displayName) {
+            meetingGatewaySpeakerNames.set(speakerId, displayName);
+          }
+          if (meetingNoteId != null) {
+            meetingGatewaySpeakerNoteIds.set(speakerId, meetingNoteId);
+          }
+        }
+      }
+
+      const startTime =
+        event.startTimeSec != null ? Math.round(event.startTimeSec * 1000) : undefined;
+      const endTime = event.endTimeSec != null ? Math.round(event.endTimeSec * 1000) : undefined;
+      const speechStartTime =
+        event.speechStartTimeSec != null ? Math.round(event.speechStartTimeSec * 1000) : undefined;
+      const speechEndTime =
+        event.speechEndTimeSec != null ? Math.round(event.speechEndTimeSec * 1000) : undefined;
+      if (startTime == null || endTime == null) return;
+
+      const turnStartSec = event.speechStartTimeSec ?? event.startTimeSec ?? 0;
+      const turnEndSec = event.speechEndTimeSec ?? event.endTimeSec ?? turnStartSec;
+      const turnDurationSec = Math.max(0, turnEndSec - turnStartSec);
+      if (!event.tentative && !event.retroactive && turnDurationSec > 0) {
+        meetingGatewaySpeakerDurations.set(
+          speakerId,
+          (meetingGatewaySpeakerDurations.get(speakerId) || 0) + turnDurationSec
+        );
+      }
+
+      const isInitialAttendee =
+        isOneOnOneSession() && speakerId === `speaker_${meetingSpeakerIndexBase}`;
+      if (isInitialAttendee && !displayName) {
+        bindOneOnOneAttendeeToSpeaker(speakerId, {
+          finalized: !event.tentative && !event.retroactive,
+          speechStartTime: turnStartSec,
+          speechEndTime: turnEndSec,
+          startTime: event.startTimeSec,
+          endTime: event.endTimeSec,
+        });
+      }
+      if (!displayName && isInitialAttendee) {
+        displayName = meetingOneOnOneAttendee.displayName || null;
+      }
+
+      meetingGatewayTurns.push({
+        speaker: speakerId,
+        startMs: speechStartTime ?? startTime,
+        endMs: speechEndTime ?? endTime,
+        tentative: Boolean(event.tentative),
+      });
+
+      const retainFromTime = oldestPendingLocalSystemAudio();
+      const enrichedIdentification = {
+        ...(retainFromTime != null && { retainFromTime }),
+        speakerId,
+        displayName,
+        startTime,
+        endTime,
+        ...(speechStartTime != null &&
+          speechEndTime != null && {
+            speechStartTime,
+            speechEndTime,
+          }),
+        ...(event.tentative ? { tentative: true } : {}),
+        ...(event.retroactive ? { retroactive: true } : {}),
+        ...(event.rejudged ? { rejudged: true } : {}),
+      };
+
+      if (win && !win.isDestroyed()) {
+        win.webContents.send("meeting-speaker-identified", enrichedIdentification);
+      }
+      applyLiveIdentificationToRows(enrichedIdentification);
+      this._syncAutoSpeakerDisplayCount();
+    };
+
+    const handleGatewaySpeakerSummary = (summary) => {
+      if (!summary || typeof summary !== "object") return;
+      const speakers = Array.isArray(summary.speakers) ? summary.speakers : [];
+      for (const item of speakers) {
+        if (!item?.speakerId) continue;
+        const speakerId = resolveGatewayLocalSpeakerId(item.speakerId);
+        if (!speakerId) continue;
+        let vec = null;
+        if (item.embedding instanceof Float32Array) {
+          vec = normalizeEmbedding(item.embedding);
+        } else if (typeof item.embedding === "string" && item.embedding) {
+          vec = normalizeEmbedding(bufferToFloat32(Buffer.from(item.embedding, "base64")));
+        }
+        if (vec) {
+          meetingGatewaySpeakerEmbeddings.set(speakerId, vec);
+        }
+        if (Number.isFinite(item.speechDurationSec) && item.speechDurationSec > 0) {
+          meetingGatewaySpeakerDurations.set(speakerId, item.speechDurationSec);
+        }
+      }
+    };
+
+    this._getActiveLiveConfirmedSpeakerCount = () =>
+      this._gatewayOnlineDiarizationActive
+        ? meetingGatewaySpeakerEmbeddings.size
+        : liveSpeakerIdentifier.getConfirmedSpeakerCount();
+
+    this._getGatewayLiveSpeakerEmbedding = (speakerId) => {
+      if (!this._gatewayOnlineDiarizationActive || !speakerId) return null;
+      const vec = meetingGatewaySpeakerEmbeddings.get(speakerId);
+      return vec ? new Float32Array(vec) : null;
+    };
+
+    this._mapGatewayLiveSpeaker = (speakerId, profileId, displayName, noteId) => {
+      if (!this._gatewayOnlineDiarizationActive || !speakerId) return false;
+      if (!meetingGatewaySpeakerEmbeddings.has(speakerId)) return false;
+      if (profileId != null) meetingGatewaySpeakerProfiles.set(speakerId, profileId);
+      if (displayName) meetingGatewaySpeakerNames.set(speakerId, displayName);
+      if (noteId != null) meetingGatewaySpeakerNoteIds.set(speakerId, noteId);
+      return true;
+    };
+
+    this._setGatewayLiveSpeakerEnabled = (enabled) => {
+      meetingGatewayDiarizationEnabled = enabled !== false;
+    };
+
+    this._lockActiveMeetingSegment = async ({
+      noteId,
+      segmentId,
+      displayName,
+      profileId = null,
+      email = null,
+      meta = null,
+    }) => {
+      const wantSource = meta?.source || null;
+      const wantStart = meta?.startTime ?? null;
+      const wantText = typeof meta?.text === "string" ? meta.text.trim() : "";
+
+      let matchedIndex = -1;
+      for (let i = meetingDiarizationSegments.length - 1; i >= 0; i -= 1) {
+        const seg = meetingDiarizationSegments[i];
+        if (segmentId && seg.id && seg.id === segmentId) {
+          matchedIndex = i;
+          break;
+        }
+        if (wantSource && seg.source !== wantSource) continue;
+        if (wantStart != null && seg.timestamp === wantStart) {
+          if (!wantText || (seg.text || "").trim() === wantText) {
+            matchedIndex = i;
+            break;
+          }
+        }
+      }
+      if (matchedIndex === -1 && wantText) {
+        for (let i = meetingDiarizationSegments.length - 1; i >= 0; i -= 1) {
+          const seg = meetingDiarizationSegments[i];
+          if (wantSource && seg.source !== wantSource) continue;
+          if ((seg.text || "").trim() === wantText) {
+            matchedIndex = i;
+            break;
+          }
+        }
+      }
+
+      const targetSeg = matchedIndex >= 0 ? meetingDiarizationSegments[matchedIndex] : null;
+      const startEpoch = wantStart ?? targetSeg?.timestamp ?? null;
+      let endEpoch = meta?.endTime ?? targetSeg?.endTimestamp ?? null;
+      if (
+        endEpoch == null &&
+        startEpoch != null &&
+        (targetSeg?.source ?? wantSource) === "system"
+      ) {
+        const textForDuration = targetSeg?.text || wantText;
+        const wordCount = textForDuration ? textForDuration.trim().split(/\s+/).length : 3;
+        const estDurationMs = Math.max(1200, Math.min(12000, wordCount * 400));
+        let nextSysStart = null;
+        if (matchedIndex >= 0) {
+          for (let j = matchedIndex + 1; j < meetingDiarizationSegments.length; j += 1) {
+            const candidate = meetingDiarizationSegments[j];
+            if (candidate.source === "system" && candidate.timestamp != null) {
+              nextSysStart = candidate.timestamp;
+              break;
+            }
+          }
+        }
+        endEpoch =
+          nextSysStart != null && nextSysStart > startEpoch
+            ? Math.min(nextSysStart, startEpoch + estDurationMs)
+            : startEpoch + estDurationMs;
+      }
+
+      let taught = null;
+      let gatewayEmbeddingBuffer = null;
+      if (!meta?.isYou && startEpoch != null && endEpoch != null && endEpoch > startEpoch) {
+        if (this._gatewayOnlineDiarizationActive) {
+          const heard = pickSpeakerForRange(meetingLiveIdentifications, startEpoch, endEpoch);
+          const vec = heard?.speakerId
+            ? meetingGatewaySpeakerEmbeddings.get(heard.speakerId)
+            : null;
+          if (vec) {
+            gatewayEmbeddingBuffer = Buffer.from(vec.buffer, vec.byteOffset, vec.byteLength);
+          }
+        } else {
+          const clock = this._meetingLiveSpeakerClock;
+          const captureStart = clock?.firstSampleAt ?? meetingLiveSpeakerStartedAt;
+          if (captureStart != null || startEpoch < 1e9) {
+            const startSec =
+              startEpoch > 1e9
+                ? (clock?.streamOffsetMs?.(startEpoch - captureStart) ??
+                    Math.max(0, startEpoch - captureStart)) / 1000
+                : startEpoch;
+            const endSec =
+              endEpoch > 1e9
+                ? (clock?.streamOffsetMs?.(endEpoch - captureStart) ??
+                    Math.max(0, endEpoch - captureStart)) / 1000
+                : endEpoch;
+            taught = await liveSpeakerIdentifier.teachSpeakerFromRange(startSec, endSec, {
+              displayName,
+              profileId,
+              noteId,
+            });
+          }
+        }
+      }
+
+      const assignedSpeaker = meta?.isYou
+        ? "you"
+        : taught?.speakerId ||
+          meta?.speakerId ||
+          `override_${String(segmentId || Date.now()).slice(-8)}`;
+
+      if (targetSeg) {
+        targetSeg.speaker = assignedSpeaker;
+        targetSeg.speakerName = displayName;
+        targetSeg.speakerIsPlaceholder = false;
+        targetSeg.speakerLocked = true;
+        targetSeg.speakerLockSource = "user";
+        targetSeg.speakerStatus = "locked";
+        delete targetSeg.suggestedName;
+        delete targetSeg.suggestedProfileId;
+      }
+
+      const embeddingBuffer = taught?.embeddingBuffer || gatewayEmbeddingBuffer;
+      const hasValidEmbedding = Boolean(normalizeEmbedding(bufferToFloat32(embeddingBuffer)));
+      let resolvedProfileId = profileId ?? null;
+      if (!meta?.isYou) {
+        if (hasValidEmbedding) {
+          const profile = this.databaseManager.upsertSpeakerProfile(
+            displayName,
+            email || null,
+            embeddingBuffer,
+            resolvedProfileId,
+            { allowOutlierOverride: true }
+          );
+          resolvedProfileId = profile.id;
+          if (taught?.speakerId) {
+            liveSpeakerIdentifier.mapSpeaker(
+              taught.speakerId,
+              resolvedProfileId,
+              displayName,
+              noteId
+            );
+            this.databaseManager.setSpeakerMapping(
+              noteId,
+              taught.speakerId,
+              resolvedProfileId,
+              displayName
+            );
+          }
+          this.broadcastUpdatedProfileNotes?.();
+          this._retroactiveMapping?.(profile);
+        } else {
+          const profile = this.databaseManager.linkSpeakerProfile(
+            displayName,
+            email || null,
+            resolvedProfileId
+          );
+          if (profile) {
+            resolvedProfileId = profile.id;
+            this.broadcastUpdatedProfileNotes?.();
+          }
+        }
+      }
+
+      this._syncAutoSpeakerDisplayCount();
+      return {
+        speakerId: assignedSpeaker,
+        profileId: resolvedProfileId,
+      };
+    };
+
     const startLiveSpeakerIdentification = async (win, systemAudioMode) => {
+      if (this._gatewayOnlineDiarizationActive) {
+        return false;
+      }
       await stopLiveSpeakerIdentification();
 
       meetingLiveSpeakerTarget = { win, systemAudioMode };
@@ -14621,6 +15188,9 @@ class IPCHandlers {
       meetingDiarizationSegments = [];
       meetingLiveIdentifications = [];
       meetingRetractedMicSegments = [];
+      if (typeof resetGatewayOnlineDiarizationState === "function") {
+        resetGatewayOnlineDiarizationState();
+      }
       meetingLocalWin = null;
       meetingConnectionOptions = null;
       meetingConnectionWin = null;
@@ -15836,7 +16406,7 @@ class IPCHandlers {
         // Audio the renderer held through the connect arrives in a burst; its
         // capture time, not its arrival, places its samples.
         const chunkCapturedAt = capturedAt ?? receivedAt;
-        if (meetingLiveSpeakerActive) {
+        if (meetingLiveSpeakerActive && !this._gatewayOnlineDiarizationActive) {
           // identification.startTime counts samples from the first chunk the
           // identifier sees, so the wall-clock anchor has to be the capture of
           // that chunk. Stamping it when identification starts is only correct
@@ -15854,6 +16424,7 @@ class IPCHandlers {
         }
 
         if (
+          !this._gatewayOnlineDiarizationActive &&
           !meetingDiarizationStream &&
           meetingDiarizationStartedAt == null &&
           (typeof meetingDiarizationOpenFailed === "undefined" || !meetingDiarizationOpenFailed)
@@ -15869,7 +16440,9 @@ class IPCHandlers {
             }
           }
         }
-        writeMeetingPcm(meetingDiarizationStream, outboundBuffer, chunkCapturedAt);
+        if (!this._gatewayOnlineDiarizationActive) {
+          writeMeetingPcm(meetingDiarizationStream, outboundBuffer, chunkCapturedAt);
+        }
 
         if (!synthetic) {
           // Every real chunk feeds the watchdog, including actual silence.
@@ -15902,7 +16475,7 @@ class IPCHandlers {
         // raw mic capture so an in-person recording can be diarized. Written
         // pre-AEC/pre-gate so the timeline stays continuous, like the system
         // capture above.
-        if (!meetingSystemAudioHeard) {
+        if (!meetingSystemAudioHeard && !this._gatewayOnlineDiarizationActive) {
           const micCapturedAt = capturedAt ?? Date.now();
           if (
             !meetingMicDiarizationStream &&
@@ -16362,6 +16935,7 @@ class IPCHandlers {
           diarizationStartedAt,
           diarizedSource,
           captureClock,
+          gatewayOnlineDiarization,
         } = await captureMeetingDiarizationState();
         // An empty accepted transcript is intentional when every final was filtered.
         // Provider accumulators still contain those rejected rows.
@@ -16380,13 +16954,17 @@ class IPCHandlers {
           diarizationStartedAt,
           diarizationSegments,
           diarizationWin,
-          liveSpeakerState,
+          liveSpeakerState ?? gatewayOnlineDiarization?.liveSpeakerState ?? null,
           sessionSpeakerConfigSnapshot,
           noteIdSnapshot,
           diarizedSource,
           speakerIndexBaseSnapshot,
           retractedSegments,
-          ...(captureClock ? [captureClock] : [])
+          ...(gatewayOnlineDiarization
+            ? [captureClock ?? null, gatewayOnlineDiarization]
+            : captureClock
+              ? [captureClock]
+              : [])
         );
 
         return {
@@ -20671,7 +21249,9 @@ class IPCHandlers {
           // recorded may borrow the live voice or name the live speaker.
           const isRecordingNote = noteId === this._activeMeetingNoteId;
           const liveSpeakerEmbedding = isRecordingNote
-            ? liveSpeakerIdentifier.getSpeakerEmbedding(speakerId)
+            ? liveSpeakerIdentifier.getSpeakerEmbedding(speakerId) ||
+              this._getGatewayLiveSpeakerEmbedding?.(speakerId) ||
+              null
             : null;
           const speakerEmbeddingBuffer =
             noteSpeakerEmbedding?.embedding ||
@@ -20713,6 +21293,7 @@ class IPCHandlers {
           this.databaseManager.setSpeakerMapping(noteId, speakerId, resolvedProfileId, displayName);
           if (isRecordingNote) {
             liveSpeakerIdentifier.mapSpeaker(speakerId, resolvedProfileId, displayName, noteId);
+            this._mapGatewayLiveSpeaker?.(speakerId, resolvedProfileId, displayName, noteId);
           }
           return { success: true, profileId: resolvedProfileId };
         } catch (error) {
@@ -20722,6 +21303,56 @@ class IPCHandlers {
             error: error?.message || String(error),
           });
           return { success: false, error: error?.message || "Failed to set speaker mapping" };
+        }
+      }
+    );
+
+    ipcMain.handle(
+      "lock-live-meeting-segment",
+      async (
+        _event,
+        noteId,
+        segmentId,
+        displayName,
+        profileId = null,
+        email = null,
+        meta = null
+      ) => {
+        try {
+          if (!displayName) {
+            return { success: false, error: "Missing displayName" };
+          }
+          if (
+            noteId != null &&
+            noteId === this._activeMeetingNoteId &&
+            this._lockActiveMeetingSegment
+          ) {
+            const locked = await this._lockActiveMeetingSegment({
+              noteId,
+              segmentId,
+              displayName,
+              profileId,
+              email,
+              meta,
+            });
+            return {
+              success: true,
+              speakerId: locked?.speakerId ?? null,
+              profileId: locked?.profileId ?? profileId ?? null,
+            };
+          }
+          return {
+            success: true,
+            speakerId: meta?.speakerId ?? null,
+            profileId: profileId ?? null,
+          };
+        } catch (error) {
+          debugLogger.error("Failed to lock live meeting segment", {
+            noteId,
+            segmentId,
+            error: error?.message || String(error),
+          });
+          return { success: false, error: error?.message || "Failed to lock live meeting segment" };
         }
       }
     );
@@ -21307,7 +21938,8 @@ class IPCHandlers {
     diarizedSource = "system",
     speakerIndexBase = 0,
     retractedSegments = [],
-    captureClock = null
+    captureClock = null,
+    gatewayOnlineDiarization = null
   ) {
     const startMs =
       (Number.isFinite(audioStartedAt) && audioStartedAt) ||
@@ -21323,10 +21955,42 @@ class IPCHandlers {
       ...(seg.endTimestamp != null ? { endTimestamp: toSeconds(seg.endTimestamp) } : {}),
       ...(Array.isArray(seg.sentenceTimings) && seg.sentenceTimings.length > 0
         ? {
-            sentenceTimings: seg.sentenceTimings.map((anchor) => ({
-              charEnd: anchor.charEnd,
-              at: toSeconds(anchor.atMs),
-            })),
+            sentenceTimings: seg.sentenceTimings.map((anchor) => {
+              if (
+                anchor &&
+                (anchor.startOffsetMs != null ||
+                  anchor.endOffsetMs != null ||
+                  anchor.startTime != null ||
+                  anchor.endTime != null)
+              ) {
+                const mapSpanValue = (timeVal, offsetMsVal) => {
+                  if (timeVal != null && Number.isFinite(timeVal)) {
+                    return timeVal > 1e9 ? toSeconds(timeVal) : timeVal;
+                  }
+                  if (offsetMsVal != null && Number.isFinite(offsetMsVal)) {
+                    if (captureClock && typeof captureClock.elapsedMs === "function" && isEpochMs) {
+                      const origin = captureClock.firstSampleAt ?? startMs;
+                      return toSeconds(origin + captureClock.elapsedMs(offsetMsVal));
+                    }
+                    return offsetMsVal / 1000;
+                  }
+                  return undefined;
+                };
+                const startTime = mapSpanValue(anchor.startTime, anchor.startOffsetMs);
+                const endTime = mapSpanValue(anchor.endTime, anchor.endOffsetMs);
+                return {
+                  ...(anchor.text != null ? { text: anchor.text } : {}),
+                  ...(startTime !== undefined ? { startTime } : {}),
+                  ...(endTime !== undefined ? { endTime } : {}),
+                  ...(anchor.startOffsetMs != null ? { startOffsetMs: anchor.startOffsetMs } : {}),
+                  ...(anchor.endOffsetMs != null ? { endOffsetMs: anchor.endOffsetMs } : {}),
+                };
+              }
+              return {
+                charEnd: anchor.charEnd,
+                at: anchor.at != null ? anchor.at : toSeconds(anchor.atMs),
+              };
+            }),
           }
         : {}),
     }));
@@ -21373,6 +22037,142 @@ class IPCHandlers {
       });
 
     const diarizationEnabled = (sessionConfig?.enabled ?? this.speakerDiarizationEnabled) !== false;
+
+    if (diarizationEnabled && gatewayOnlineDiarization?.turns?.length > 0) {
+      if (rawPcmPath) void removeTemporaryAudio(rawPcmPath);
+      try {
+        const { matchVoiceToProfile } = require("./diarizationPolicy");
+        const { splitMultiSpeakerTurn } = require("./diarizationTurnSplit");
+        const speakerEmb = require("./speakerEmbeddings");
+        const similarity = (a, b) => speakerEmb.cosineSimilarity(a, b);
+
+        const gatewayTurnsSec = gatewayOnlineDiarization.turns
+          .filter((t) => !t.tentative && Number.isFinite(t.startMs) && Number.isFinite(t.endMs))
+          .map((t) => ({
+            speaker: t.speaker,
+            start: toSeconds(t.startMs),
+            end: toSeconds(t.endMs),
+          }))
+          .filter((t) => t.end > t.start);
+        const identitySpeakerMap = new Map(gatewayTurnsSec.map((t) => [t.speaker, t.speaker]));
+
+        const enrichedSegments = kept.flatMap((seg) => {
+          const enriched = { ...seg };
+          if (seg.source === "mic") {
+            applyConfirmedSpeaker(enriched, { speaker: "you", speakerIsPlaceholder: false });
+            return [enriched];
+          }
+          if (
+            seg.source === diarizedSource &&
+            seg.timestamp != null &&
+            seg.endTimestamp != null &&
+            seg.endTimestamp > seg.timestamp &&
+            gatewayTurnsSec.length > 0
+          ) {
+            const parts = splitMultiSpeakerTurn(enriched, gatewayTurnsSec, {
+              segStart: seg.timestamp,
+              segEnd: seg.endTimestamp,
+              speakerMap: identitySpeakerMap,
+              maxNearestDistance: 5.0,
+            });
+            if (parts) return parts;
+          }
+          return [enriched];
+        });
+
+        const rawEmbeddings = gatewayOnlineDiarization.speakerEmbeddings || {};
+        const speakerEmbeddingsMap = Object.keys(rawEmbeddings).length > 0 ? rawEmbeddings : null;
+
+        if (noteId != null && speakerEmbeddingsMap) {
+          const durations = gatewayOnlineDiarization.speakerDurations || {};
+          if (!this._diarizationClusterDurationsByNote) {
+            this._diarizationClusterDurationsByNote = new Map();
+          }
+          const existingDurations =
+            this._diarizationClusterDurationsByNote.get(noteId) || new Map();
+          for (const [spkId, secs] of Object.entries(durations)) {
+            if (Number(secs) > 0) {
+              existingDurations.set(spkId, (existingDurations.get(spkId) || 0) + Number(secs));
+            }
+          }
+          this._diarizationClusterDurationsByNote.set(noteId, existingDurations);
+
+          if (typeof this.databaseManager?.saveNoteSpeakerEmbeddings === "function") {
+            const buffers = {};
+            for (const [speakerId, arr] of Object.entries(speakerEmbeddingsMap)) {
+              buffers[speakerId] = Buffer.from(new Float32Array(arr).buffer);
+            }
+            this.databaseManager.saveNoteSpeakerEmbeddings(noteId, buffers);
+          }
+
+          let maxNumeric = speakerIndexBase;
+          for (const spkId of Object.keys(speakerEmbeddingsMap)) {
+            const m = /^speaker_(\d+)$/.exec(spkId);
+            if (m) maxNumeric = Math.max(maxNumeric, Number(m[1]) + 1);
+          }
+          this._diarizationSpeakerReservations.set(sessionId, {
+            noteId,
+            ceiling: maxNumeric,
+          });
+        }
+
+        const namedVoices = this._reconcileLiveSpeakerState(
+          liveSpeakerState ?? gatewayOnlineDiarization.liveSpeakerState ?? null,
+          speakerEmbeddingsMap,
+          enrichedSegments
+        );
+
+        if (speakerEmbeddingsMap) {
+          try {
+            const profileVoices = this._speakerProfileVoices(noteId);
+            for (const [mappedId, embArr] of Object.entries(speakerEmbeddingsMap)) {
+              const alreadyMapped = enrichedSegments.some(
+                (segment) => segment.speaker === mappedId && segment.speakerName
+              );
+              if (alreadyMapped) continue;
+              const match = matchVoiceToProfile(
+                new Float32Array(embArr),
+                profileVoices,
+                similarity
+              );
+              if (!match) continue;
+              for (const seg of enrichedSegments) {
+                if (seg.speaker !== mappedId) continue;
+                if (match.confirmed) {
+                  applyConfirmedSpeaker(seg, {
+                    speakerName: match.profile.display_name,
+                    speakerIsPlaceholder: false,
+                    suggestedName: null,
+                    suggestedProfileId: null,
+                  });
+                } else {
+                  applySuggestedSpeaker(seg, {
+                    suggestedName: match.profile.display_name,
+                    suggestedProfileId: match.profile.id,
+                  });
+                }
+              }
+            }
+          } catch (err) {
+            debugLogger.debug("Gateway auto speaker recognition skipped", { error: err.message });
+          }
+        }
+
+        send({
+          segments: enrichedSegments,
+          speakerEmbeddings: speakerEmbeddingsMap,
+          ...(speakerEmbeddingsMap && {
+            reconciledLiveSpeakerIds: Object.fromEntries(
+              Array.from(namedVoices, ([liveId, match]) => [liveId, match.speaker])
+            ),
+          }),
+        });
+      } catch (err) {
+        debugLogger.warn("Gateway online diarization finalization failed", { error: err.message });
+        sendUndiarized();
+      }
+      return;
+    }
 
     if (!diarizationEnabled || !this.diarizationManager?.isAvailable() || !rawPcmPath) {
       if (rawPcmPath) void removeTemporaryAudio(rawPcmPath);
@@ -21555,9 +22355,43 @@ class IPCHandlers {
         // turn was split across voices, so reconciliation and profile matching name the
         // matching voices. null (not undefined) signals the renderer to clear inherited names.
         const hasOfflineVoices = Object.keys(speakerEmbeddingsMap || {}).length > 0;
-        const liveSpeakersSplit =
+        const liveIdBySegId = new Map();
+        for (const seg of kept) {
+          if (
+            seg.source === diarizedSource &&
+            seg.id &&
+            seg.speaker &&
+            seg.speaker !== "you" &&
+            !String(seg.speaker).startsWith("override_") &&
+            !isSpeakerLocked(seg)
+          ) {
+            liveIdBySegId.set(seg.id, seg.speaker);
+          }
+        }
+        const offlineSpeakersByLiveId = new Map();
+        if (hasOfflineVoices && liveIdBySegId.size > 0) {
+          for (const segment of enrichedSegments) {
+            if (segment.source !== diarizedSource || !segment.speaker) continue;
+            const originId = segment.splitGroupId || segment.id;
+            const liveId = originId ? liveIdBySegId.get(originId) : undefined;
+            if (!liveId) continue;
+            let offlineSet = offlineSpeakersByLiveId.get(liveId);
+            if (!offlineSet) {
+              offlineSet = new Set();
+              offlineSpeakersByLiveId.set(liveId, offlineSet);
+            }
+            offlineSet.add(segment.speaker);
+          }
+        }
+        const splitLiveIdSet = new Set(
+          Array.from(offlineSpeakersByLiveId.entries())
+            .filter(([, offlineIds]) => offlineIds.size >= 2)
+            .map(([liveId]) => liveId)
+        );
+        const speakerCountGrew =
           hasOfflineVoices &&
           speakerSet.size > Math.max(1, Object.keys(liveSpeakerState || {}).length);
+        const liveSpeakersSplit = hasOfflineVoices && (speakerCountGrew || splitLiveIdSet.size > 0);
         let hasSplitParts = false;
         if (hasOfflineVoices) {
           for (const segment of enrichedSegments) {

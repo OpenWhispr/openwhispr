@@ -1831,3 +1831,140 @@ test("while post-call diarization is running, queued summary shows speaker-wait 
     await unmount();
   }
 });
+
+test("handleMapSpeaker All turns preserves individually locked rows while still allowing cluster renames Josh -> Joshua, and live handleAssignSegment locks on store + IPC", async (t) => {
+  const { render, click, latest, unmount, vite } = await loadNoteEditor(t);
+  const { useMeetingRecordingStore, lockSegmentSpeaker } = await vite.ssrLoadModule(
+    "/stores/meetingRecordingStore.ts"
+  );
+
+  const persistedTranscripts = [];
+  const liveSegmentLocks = [];
+  globalThis.window.electronAPI.setSpeakerMapping = async () => ({ success: true });
+  globalThis.window.electronAPI.getSpeakerMappings = async () => [];
+  globalThis.window.electronAPI.updateNote = async (_id, patch) => {
+    if (patch?.transcript) persistedTranscripts.push(JSON.parse(patch.transcript));
+    return { success: true };
+  };
+  globalThis.window.electronAPI.lockLiveMeetingSegment = async (...args) => {
+    liveSegmentLocks.push(args);
+    return { success: true, speakerId: "speaker_1", profileId: 9 };
+  };
+
+  // Post-call: turn 1 on speaker_0 was individually locked to "Josh", turns 2 & 3 on speaker_0 are unlocked.
+  const initialTranscript = JSON.stringify([
+    {
+      id: "s1",
+      source: "system",
+      speaker: "speaker_0",
+      speakerName: "Josh",
+      speakerLocked: true,
+      speakerLockSource: "user",
+      speakerStatus: "locked",
+      text: "Hey Chad.",
+    },
+    { id: "s2", source: "system", speaker: "speaker_0", text: "Yeah, I am here." },
+    { id: "s3", source: "system", speaker: "speaker_0", text: "Let us review the PR." },
+  ]);
+
+  try {
+    await render(undefined, {
+      note: { ...NOTE, content: "", transcript: initialTranscript },
+    });
+    await click("transcript");
+
+    let chat;
+    walk(latest(), (node) => {
+      if (node.props.onMapSpeaker && Array.isArray(node.props.segments)) chat = node;
+    });
+    assert.ok(chat);
+
+    // Mapping speaker_0 ("All turns") to "Chad" must preserve s1 ("Josh") on a detached override_* id!
+    await React.act(async () => {
+      await chat.props.onMapSpeaker("speaker_0", "Chad", "chad@acme.com", 2);
+    });
+
+    const afterChad = persistedTranscripts.at(-1);
+    assert.ok(afterChad);
+    assert.equal(afterChad[0].speakerName, "Josh", "individually locked Josh turn is preserved");
+    assert.ok(
+      afterChad[0].speaker.startsWith("override_"),
+      "preserved Josh turn detaches from speaker_0 so speakerMappings[speaker_0]=Chad cannot clobber it"
+    );
+    assert.equal(afterChad[1].speakerName, "Chad");
+    assert.equal(afterChad[1].speaker, "speaker_0");
+    assert.equal(afterChad[2].speakerName, "Chad");
+
+    // Now renaming "Chad" -> "Chadwick" across All turns on speaker_0 updates all Chad rows cleanly!
+    chat = null;
+    walk(latest(), (node) => {
+      if (node.props.onMapSpeaker && Array.isArray(node.props.segments)) chat = node;
+    });
+    await React.act(async () => {
+      await chat.props.onMapSpeaker("speaker_0", "Chadwick", "chad@acme.com", 2);
+    });
+    const afterChadwick = persistedTranscripts.at(-1);
+    assert.equal(afterChadwick[0].speakerName, "Josh");
+    assert.equal(afterChadwick[1].speakerName, "Chadwick");
+    assert.equal(afterChadwick[2].speakerName, "Chadwick");
+
+    // Live transcript: onAssignSegment calls onLiveSegmentLock + window.electronAPI.lockLiveMeetingSegment.
+    await React.act(async () => {
+      useMeetingRecordingStore.setState({
+        isRecording: true,
+        recordingNoteId: NOTE.id,
+        segments: [
+          {
+            id: "live-1",
+            source: "system",
+            speaker: "speaker_0",
+            speakerName: "Josh",
+            timestamp: 1000,
+            endTimestamp: 3000,
+            text: "First live turn",
+          },
+          {
+            id: "live-2",
+            source: "system",
+            speaker: "speaker_0",
+            speakerName: "Josh",
+            timestamp: 3200,
+            endTimestamp: 5500,
+            text: "Second live turn by Chad",
+          },
+        ],
+      });
+    });
+    await render(undefined, {
+      note: { ...NOTE, content: "", transcript: "" },
+      isRecording: true,
+      onLiveSegmentLock: lockSegmentSpeaker,
+    });
+    await click("transcript");
+
+    let liveChat;
+    walk(latest(), (node) => {
+      if (node.props.onAssignSegment && node.props.isRecording === true) liveChat = node;
+    });
+    assert.ok(liveChat, "LiveMeetingTranscriptChat receives onAssignSegment");
+
+    await React.act(async () => {
+      await liveChat.props.onAssignSegment("live-2", "Chad", "chad@acme.com", 9);
+    });
+    assert.equal(liveSegmentLocks.length, 1);
+    assert.equal(liveSegmentLocks[0][0], NOTE.id);
+    assert.equal(liveSegmentLocks[0][1], "live-2");
+    assert.equal(liveSegmentLocks[0][2], "Chad");
+    assert.equal(liveSegmentLocks[0][3], 9);
+    assert.equal(liveSegmentLocks[0][4], "chad@acme.com");
+  } finally {
+    await React.act(async () => {
+      useMeetingRecordingStore.setState({
+        isRecording: false,
+        recordingNoteId: null,
+        segments: [],
+      });
+    });
+    await unmount();
+  }
+});

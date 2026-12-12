@@ -349,16 +349,25 @@ function SpeakerLabel({
     : undefined;
 
   const scopeControl =
-    !isRecording && onAssignSegment && clusterTurnCount > 1
+    onAssignSegment && clusterTurnCount > 1
       ? {
           turnCount: clusterTurnCount,
           onSelectSingle: (name: string, email?: string | null, profileId?: number) => {
             onAssignSegment(segment.id, name, email, profileId);
             handleOpenChange(false);
           },
-          onSelectSingleCluster: handleAssignCluster,
+          onSelectSingleCluster: !isRecording ? handleAssignCluster : undefined,
         }
       : undefined;
+
+  const hasConfirmedUserAssignedName = Boolean(
+    (resolvedName || segment.speakerName) &&
+    !segment.speakerIsPlaceholder &&
+    !segment.suggestedName &&
+    (isNameFromMapping || isTranscriptSpeakerLocked(segment) || segment.speakerNameFromUser)
+  );
+  const defaultScope: "all" | "single" =
+    scopeControl && hasConfirmedUserAssignedName ? "single" : "all";
 
   const speakerContext = rosterEntry
     ? {
@@ -427,6 +436,7 @@ function SpeakerLabel({
                 },
               }}
               scopeControl={scopeControl}
+              defaultScope={defaultScope}
               mergeTargets={mergeTargets}
               onMergeWith={handleMergeWith}
               onRequestSplit={
@@ -512,6 +522,7 @@ function SpeakerLabel({
           onSelectCluster={handleAssignCluster}
           speakerContext={speakerContext}
           scopeControl={scopeControl}
+          defaultScope={defaultScope}
           mergeTargets={mergeTargets}
           onMergeWith={handleMergeWith}
           onRequestSplit={

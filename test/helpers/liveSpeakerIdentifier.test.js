@@ -1060,7 +1060,7 @@ test("a promotion emits the earlier windows first, flagged retroactive", async (
   );
   assert.deepEqual(
     emitted.map((e) => e.startTime),
-    [0, 9.25, 19.25, 29.25],
+    [0, 9.75, 19.75, 29.75],
     "the earlier windows go out oldest first, before the current one"
   );
 });
@@ -1280,4 +1280,102 @@ test("bufferToFloat32 and stored profile matching handle unaligned SQLite BLOBs 
     { id: 2, display_name: "Unaligned Alice", embedding: unaligned },
   ];
   assert.equal(identifier._findStoredProfileMatch(query)?.display_name, "Unaligned Alice");
+});
+
+test("padding is tightened to 0.25s and clamped against adjacent VAD speech boundaries", async () => {
+  let activeVoice = voiceA;
+  const { LiveSpeakerIdentifier } = loadIdentifier({
+    extractEmbeddingFromSamples: async () => activeVoice,
+  });
+  const identifier = new LiveSpeakerIdentifier();
+  identifier.setSpeakerLimit({ maxSpeakers: 4, gated: false });
+  const emitted = [];
+  identifier.onSpeakerIdentified = (event) => emitted.push(event);
+
+  // Speaker A speaks [0, 3.0s].
+  identifier.speechActive = true;
+  identifier.speechChunks = [new Float32Array(16000 * 3)];
+  identifier.segmentStartSample = 0;
+  identifier.segmentEndSample = 16000 * 3;
+  await identifier._finalizeSpeechSegment();
+
+  // Speaker B replies after a 0.1s pause ([3.1s, 5.1s]); left 0.25s padding would bleed to 2.85s
+  // into Speaker A's turn unless clamped to Speaker A's 3.0s speech end.
+  activeVoice = voiceB;
+  identifier.speechActive = true;
+  identifier.speechChunks = [new Float32Array(16000 * 2)];
+  identifier.segmentStartSample = Math.round(16000 * 3.1);
+  identifier.segmentEndSample = Math.round(16000 * 5.1);
+  await identifier._finalizeSpeechSegment();
+
+  assert.equal(emitted.length, 2);
+  assert.equal(emitted[0].endTime, 3.25);
+  assert.equal(emitted[1].speechStartTime, 3.1);
+  assert.equal(
+    emitted[1].startTime,
+    3.0,
+    "Speaker B's left padding must clamp at Speaker A's 3.0s VAD speech end"
+  );
+  assert.equal(emitted[1].endTime, 5.35);
+});
+
+test("teachSpeakerFromRange slices the 60s ring buffer, promotes a dedicated cluster, and recognizes the next utterance", async () => {
+  let extractedFromSlice = null;
+  let nextUtteranceVoice = voiceB;
+  const { LiveSpeakerIdentifier } = loadIdentifier({
+    extractEmbeddingFromSamples: async (samples) => {
+      let sum = 0;
+      for (let i = 0; i < samples.length; i += 1) sum += Math.abs(samples[i]);
+      if (sum / samples.length > 0.3) {
+        extractedFromSlice = samples;
+        return voiceB;
+      }
+      return nextUtteranceVoice;
+    },
+  });
+
+  const identifier = new LiveSpeakerIdentifier();
+  identifier.setSpeakerLimit({ maxSpeakers: 4, gated: true });
+  // Speaker 0 ("Josh") is already established.
+  identifier._resolveSpeakerForEmbedding(voiceA, { updateCentroid: true });
+  identifier.mapSpeaker("speaker_0", 10, "Josh", 99);
+
+  // Hold an earlier brief utterance from Chad as a gated candidate so teaching absorbs/clears it.
+  identifier._resolveSpeakerForEmbedding(voiceB, {
+    updateCentroid: true,
+    segment: { seconds: 2, startTime: 1, endTime: 3 },
+  });
+  assert.equal(identifier._candidates.length, 1);
+
+  // Feed 6s of 16 kHz audio into the ring buffer: [0..3s] quiet (0.05), [3..5.5s] Chad (0.5), [5.5..6s] quiet.
+  identifier._appendToRingBuffer(new Float32Array(16000 * 3).fill(0.05));
+  identifier._appendToRingBuffer(new Float32Array(Math.round(16000 * 2.5)).fill(0.5));
+  identifier._appendToRingBuffer(new Float32Array(Math.round(16000 * 0.5)).fill(0.05));
+
+  // Reject out-of-bounds (< 1s or > 15s) teaching windows cleanly.
+  assert.equal(await identifier.teachSpeakerFromRange(3.0, 3.6, { displayName: "Chad" }), null);
+  assert.equal(await identifier.teachSpeakerFromRange(0, 16.0, { displayName: "Chad" }), null);
+
+  const taught = await identifier.teachSpeakerFromRange(3.0, 5.5, {
+    displayName: "Chad",
+    profileId: 22,
+    noteId: 99,
+  });
+  assert.ok(taught, "valid [3.0s, 5.5s] turn must extract voiceprint and register speaker");
+  assert.equal(taught.speakerId, "speaker_1");
+  assert.ok(Buffer.isBuffer(taught.embeddingBuffer));
+  assert.equal(taught.embeddingBuffer.byteLength, voiceB.byteLength);
+  assert.ok(extractedFromSlice && extractedFromSlice.length === Math.round(16000 * 2.5));
+  assert.equal(identifier._candidates.length, 0, "matching pending candidate is cleared");
+  assert.equal(identifier.transientDisplayNames.get("speaker_0"), "Josh");
+  assert.equal(identifier.transientDisplayNames.get("speaker_1"), "Chad");
+
+  // Chad's very next utterance in gated mode immediately resolves to "Chad" (speaker_1), not held!
+  nextUtteranceVoice = voiceB;
+  const resolvedNext = identifier._resolveSpeakerForEmbedding(voiceB, {
+    updateCentroid: true,
+    segment: { seconds: 2.0, startTime: 7, endTime: 9 },
+  });
+  assert.equal(resolvedNext.speakerId, "speaker_1");
+  assert.equal(resolvedNext.displayName, "Chad");
 });
