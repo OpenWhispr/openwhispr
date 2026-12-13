@@ -278,13 +278,21 @@ class ParakeetServerManager {
         await this.cohereOnnxServer.start(modelName, modelDir);
       } else if (useCoreMl) {
         if (this.wsServer.process || this.wsServer.startupPromise) await this.wsServer.stop();
-        if (this.cohereOnnxServer.child || this.cohereOnnxServer.startupPromise)
+        if (
+          this.cohereOnnxServer.child ||
+          this.cohereOnnxServer.startupPromise ||
+          this.cohereOnnxServer.stoppingPromise
+        )
           await this.cohereOnnxServer.stop();
         await this.coreMlServer.start(modelName, getCoreMlModelDir(modelDir));
       } else {
         if (this.coreMlServer.process || this.coreMlServer.startupPromise)
           await this.coreMlServer.stop();
-        if (this.cohereOnnxServer.child || this.cohereOnnxServer.startupPromise)
+        if (
+          this.cohereOnnxServer.child ||
+          this.cohereOnnxServer.startupPromise ||
+          this.cohereOnnxServer.stoppingPromise
+        )
           await this.cohereOnnxServer.stop();
         // Awaiting unconditionally also covers a startup's warm-up completion.
         await this.wsServer.start(
@@ -456,7 +464,11 @@ class ParakeetServerManager {
     if (this.shouldUseCoreMl(modelName)) {
       try {
         if (this.wsServer.process || this.wsServer.startupPromise) await this.wsServer.stop();
-        if (this.cohereOnnxServer.child || this.cohereOnnxServer.startupPromise)
+        if (
+          this.cohereOnnxServer.child ||
+          this.cohereOnnxServer.startupPromise ||
+          this.cohereOnnxServer.stoppingPromise
+        )
           await this.cohereOnnxServer.stop();
         await this.coreMlServer.start(modelName, getCoreMlModelDir(modelDir));
         return { success: true, port: this.coreMlServer.port, backend: "coreml-ane" };
@@ -477,7 +489,11 @@ class ParakeetServerManager {
     try {
       if (this.coreMlServer.process || this.coreMlServer.startupPromise)
         await this.coreMlServer.stop();
-      if (this.cohereOnnxServer.child || this.cohereOnnxServer.startupPromise)
+      if (
+        this.cohereOnnxServer.child ||
+        this.cohereOnnxServer.startupPromise ||
+        this.cohereOnnxServer.stoppingPromise
+      )
         await this.cohereOnnxServer.stop();
       await this.wsServer.start(
         modelName,
