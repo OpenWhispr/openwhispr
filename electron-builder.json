@@ -229,8 +229,10 @@
   "deb": {
     "afterInstall": "resources/linux/after-install.sh",
     "afterRemove": "resources/linux/after-remove.sh",
-    "depends": ["ydotool", "libpipewire-0.3-0"],
+    "depends": ["libpipewire-0.3-0"],
     "fpm": [
+      "--deb-recommends",
+      "ydotool",
       "--deb-recommends",
       "ydotoold",
       "--deb-suggests",
