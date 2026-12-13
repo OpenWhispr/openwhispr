@@ -673,7 +673,9 @@ test("a tap stop press captures the app in front when none was captured", () => 
 // Runs main.js's macOS native hotkey handlers (Globe, right-side modifiers,
 // mouse buttons) against a real WindowManager.
 function loadMacHotkeyHandlers({ manager, monitor, hotkey }) {
-  const main = fs.readFileSync(path.join(__dirname, "../../main.js"), "utf8");
+  const main = fs
+    .readFileSync(path.join(__dirname, "../../main.js"), "utf8")
+    .replace(/\r\n/g, "\n");
   const start = main.indexOf(
     '  if (process.platform === "darwin") {\n    const { isGlobeLikeHotkey, isMouseButtonHotkey }'
   );

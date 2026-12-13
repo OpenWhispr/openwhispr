@@ -1998,13 +1998,13 @@ async function startApp() {
         } else if (mainWindowLive) {
           const activationMode = windowManager.getActivationMode();
           if (activationMode === "push") {
-            // Capture target app PID BEFORE showing the overlay
-            const targetPidPromise = textEditMonitor?.captureTargetPid?.();
             const now = Date.now();
             if (now - globeLastStopTime < POST_STOP_COOLDOWN_MS) {
               debugLogger?.debug("[Globe] Ignored — cooldown active");
               return;
             }
+            // Capture target app PID BEFORE showing the overlay
+            const targetPidPromise = textEditMonitor?.captureTargetPid?.();
             windowManager.showDictationPanel({ reposition: true, targetPidPromise });
             windowManager.sendPrepareDictation();
             const pressTime = now;
@@ -2127,10 +2127,10 @@ async function startApp() {
 
       const activationMode = windowManager.getActivationMode();
       if (activationMode === "push") {
-        const targetPidPromise = textEditMonitor?.captureTargetPid?.();
         if (rightModActiveKey && rightModActiveKey !== modifier) return;
         const now = Date.now();
         if (now - rightModLastStopTime < POST_STOP_COOLDOWN_MS) return;
+        const targetPidPromise = textEditMonitor?.captureTargetPid?.();
         windowManager.showDictationPanel({ reposition: true, targetPidPromise });
         windowManager.sendPrepareDictation();
         const pressTime = now;
@@ -2218,10 +2218,10 @@ async function startApp() {
       const activationMode = windowManager.getActivationMode();
 
       if (activationMode === "push") {
-        const targetPidPromise = textEditMonitor?.captureTargetPid?.();
         if (mouseButtonActiveButton && mouseButtonActiveButton !== button) return;
         const now = Date.now();
         if (now - mouseButtonLastStopTime < POST_STOP_COOLDOWN_MS) return;
+        const targetPidPromise = textEditMonitor?.captureTargetPid?.();
         windowManager.showDictationPanel({ reposition: true, targetPidPromise });
         windowManager.sendPrepareDictation();
         const pressTime = now;
