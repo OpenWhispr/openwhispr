@@ -95,16 +95,32 @@ function getLuaCodeStructure(content) {
   return { code, topLevelLines };
 }
 
+function escapeRegex(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function buildLuaLoaderPattern(pathPattern, verbs = "dofile") {
+  return new RegExp(
+    `^[ \\t]*(?:(?:${verbs})\\s*(?:\\(\\s*(?:${pathPattern})\\s*\\)|(?:${pathPattern}))|` +
+      `pcall\\s*\\(\\s*(?:${verbs})\\s*,\\s*(?:${pathPattern})\\s*\\))[ \\t]*;?[ \\t]*(?=\\r?\\n|$)`
+  );
+}
+
+const STALE_LUA_BINDS_PATH_PATTERN = [
+  `"(?:(?:\\\\.|[^"\\\\])*?(?:\\/|\\\\\\\\|\\\\))?${escapeRegex(BINDS_FILENAMES.lua)}"`,
+  `'(?:(?:\\\\.|[^'\\\\])*?(?:\\/|\\\\\\\\|\\\\))?${escapeRegex(BINDS_FILENAMES.lua)}'`,
+].join("|");
+const STALE_LUA_LOADER_PATTERN = buildLuaLoaderPattern(
+  STALE_LUA_BINDS_PATH_PATTERN,
+  "require|dofile"
+);
+
 /** @returns {boolean} */
 function hasLuaLoadDirective({ code, topLevelLines }, bindsPath) {
-  const escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const quoted = `${escape(JSON.stringify(bindsPath))}|${escape(
+  const quoted = `${escapeRegex(JSON.stringify(bindsPath))}|${escapeRegex(
     `'${bindsPath.replace(/\\/g, "\\\\").replace(/'/g, "\\'")}'`
   )}`;
-  const loader = new RegExp(
-    `^\\s*(?:(?:require|dofile)\\s*(?:\\(\\s*(?:${quoted})\\s*\\)|(?:${quoted}))|` +
-      `pcall\\s*\\(\\s*(?:require|dofile)\\s*,\\s*(?:${quoted})\\s*\\))\\s*;?\\s*(?=\\r?\\n|$)`
-  );
+  const loader = buildLuaLoaderPattern(quoted);
   let offset = 0;
   for (const [index, line] of code.split("\n").entries()) {
     if (topLevelLines[index] && /^\s*return\b/.test(line)) break;
@@ -112,6 +128,25 @@ function hasLuaLoadDirective({ code, topLevelLines }, bindsPath) {
     offset += line.length + 1;
   }
   return false;
+}
+
+function stripStaleLuaLoaders(lines, { code, topLevelLines }) {
+  const codeLines = code.split("\n");
+  const kept = [];
+  let offset = 0;
+  for (let index = 0; index < lines.length;) {
+    const match = topLevelLines[index] ? STALE_LUA_LOADER_PATTERN.exec(code.slice(offset)) : null;
+    if (match) {
+      const span = match[0].split("\n").length;
+      for (let i = 0; i < span; i++) offset += codeLines[index + i].length + 1;
+      index += span;
+      continue;
+    }
+    kept.push(lines[index]);
+    offset += codeLines[index].length + 1;
+    index += 1;
+  }
+  return kept;
 }
 
 function isManagedHeaderLine(line) {
@@ -471,17 +506,16 @@ class HyprlandShortcutManager {
 
     const sourceLine =
       config.format === "lua"
-        ? `pcall(require, ${JSON.stringify(config.bindsPath)})`
+        ? `pcall(dofile, ${JSON.stringify(config.bindsPath)})`
         : `source = ${config.bindsPath}`;
-    const lines = content.split("\n").filter((line, index) => {
-      // Removing a nested call can invalidate its surrounding expression.
-      if (luaStructure && !luaStructure.topLevelLines[index]) return true;
-      if (!line.includes(BINDS_FILENAMES[config.format])) return true;
-      const trimmed = line.trim();
-      return config.format === "lua"
-        ? !/^(?:dofile|require)\s*\(|^pcall\s*\(\s*require\s*,/.test(trimmed)
-        : !/^source\s*=/.test(trimmed);
-    });
+    const rawLines = content.split("\n");
+    // Removing a nested call can invalidate its surrounding expression; only
+    // top-level managed loaders outside comments and strings are replaced.
+    const lines = luaStructure
+      ? stripStaleLuaLoaders(rawLines, luaStructure)
+      : rawLines.filter(
+          (line) => !(line.includes(BINDS_FILENAMES.conf) && /^source\s*=/.test(line.trim()))
+        );
 
     let insertionIndex = lines.length;
     while (insertionIndex > 0 && lines[insertionIndex - 1] === "") insertionIndex -= 1;
