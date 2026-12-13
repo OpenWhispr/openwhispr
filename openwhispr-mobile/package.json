@@ -42,7 +42,7 @@
     "@react-native-menu/menu": "^2.0.0",
     "@sentry/react-native": "~8.28.1",
     "@shopify/flash-list": "~2.3.2",
-    "better-auth": "1.7.14",
+    "better-auth": "1.7.30",
     "buffer": "^6.0.3",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
