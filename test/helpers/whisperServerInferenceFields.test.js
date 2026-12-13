@@ -155,3 +155,36 @@ test("local Whisper auto-detects cloud-only preferences and keeps its own langua
   }
   assert.deepEqual(languages, [null, null, "bn", "mt", "haw"]);
 });
+
+test("sends max_context=0 per request only on long recordings (>120s) or explicit opt-in (#2336)", async (t) => {
+  const { server, port, getBody } = await startCapturingServer();
+  t.after(() => server.close());
+
+  const manager = createManager(port);
+  const cutoffBytes = 44 + WhisperServerManager.LONG_AUDIO_CONTEXT_CUTOFF_SECONDS * 32000;
+
+  // At or below 120s, omit max_context so dictionary and Chinese prompts remain active.
+  await manager.transcribe(Buffer.alloc(cutoffBytes), {
+    language: "zh",
+    initialPrompt: "以下是普通话的句子。 OpenWhispr",
+  });
+  let body = getBody();
+  assert.equal(fieldValue(body, "max_context"), null);
+  assert.equal(
+    Buffer.from(fieldValue(body, "prompt"), "latin1").toString("utf8"),
+    "以下是普通话的句子。 OpenWhispr"
+  );
+
+  // Above 120s, disable decode-window text carryover so repeated sentences cannot loop.
+  await manager.transcribe(Buffer.alloc(cutoffBytes + 32000), { language: "ru" });
+  body = getBody();
+  assert.equal(fieldValue(body, "max_context"), "0");
+
+  // Explicit opt-in disables context carryover regardless of buffer size.
+  await manager.transcribe(Buffer.from("short"), {
+    language: "en",
+    disableContextCarryover: true,
+  });
+  body = getBody();
+  assert.equal(fieldValue(body, "max_context"), "0");
+});

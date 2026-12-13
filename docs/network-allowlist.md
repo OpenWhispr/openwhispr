@@ -30,26 +30,31 @@ Blocking it is safe: the app keeps its bundled and last verified model list.
 
 ## Required for streaming transcription
 
-OpenWhispr Cloud routes streaming sessions through one of four providers.
-Allowlist all four unless a specific provider is pinned in configuration.
+OpenWhispr Cloud routes live dictation and meeting streaming sessions through
+its hosted gateways and partner providers. Allowlist all rows below unless a
+specific provider is pinned in configuration.
 
-| Host                                | Protocol   | Port | Purpose                                                                                 |
-| ----------------------------------- | ---------- | ---- | --------------------------------------------------------------------------------------- |
-| `api.deepgram.com`                  | WSS        | 443  | Deepgram streaming transcription.                                                       |
-| `api.openai.com`                    | WSS, HTTPS | 443  | OpenAI Realtime streaming transcription.                                                |
-| `streaming.assemblyai.com`          | WSS, HTTPS | 443  | AssemblyAI streaming transcription. Token endpoint is HTTPS; live session is WSS.       |
-| `generativelanguage.googleapis.com` | WSS, HTTPS | 443  | Gemini Live streaming transcription. Live session is WSS; batch transcription is HTTPS. |
+| Host                                        | Protocol   | Port | Purpose                                                                                 |
+| ------------------------------------------- | ---------- | ---- | --------------------------------------------------------------------------------------- |
+| `*.gizmovoice.ai`, `orukeet.openwhispr.com` | WSS, HTTPS | 443  | OpenWhispr Hosted STT and regional streaming gateways.                                  |
+| `openwhispr-gemini-stt-*.run.app`           | WSS        | 443  | OpenWhispr regional Gemini Live streaming gateway.                                      |
+| `api.deepgram.com`                          | WSS        | 443  | Deepgram streaming transcription.                                                       |
+| `api.openai.com`                            | WSS, HTTPS | 443  | OpenAI Realtime streaming transcription.                                                |
+| `streaming.assemblyai.com`                  | WSS, HTTPS | 443  | AssemblyAI streaming transcription. Token endpoint is HTTPS; live session is WSS.       |
+| `generativelanguage.googleapis.com`         | WSS, HTTPS | 443  | Gemini Live streaming transcription. Live session is WSS; batch transcription is HTTPS. |
 
 ## Required for local model downloads
 
-Contacted only when a user opts into a local model (Whisper, Parakeet, or a
-local GGUF reasoning model). Not required for cloud-only installs.
+Contacted only when a user opts into a local speech model (Ribbon 1, Whisper,
+Parakeet, Cohere Transcribe, Orukeet, or Fourier) or a local GGUF language
+model (such as OpenWhispr Text Edit or Qwen). Not required for cloud-only
+installs.
 
-| Host                                                    | Protocol | Port | Purpose                                                                     |
-| ------------------------------------------------------- | -------- | ---- | --------------------------------------------------------------------------- |
-| `huggingface.co`                                        | HTTPS    | 443  | Whisper GGML, Parakeet, GGUF, and embedding model downloads.                |
-| `cdn-lfs.huggingface.co`, `cdn-lfs-us-1.huggingface.co` | HTTPS    | 443  | HuggingFace large-file CDN (LFS-backed model files).                        |
-| `github.com`, `objects.githubusercontent.com`           | HTTPS    | 443  | sherpa-onnx, llama.cpp, whisper.cpp, and Qdrant binaries (GitHub releases). |
+| Host                                                    | Protocol | Port | Purpose                                                                                                                                                |
+| ------------------------------------------------------- | -------- | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `huggingface.co`                                        | HTTPS    | 443  | Ribbon 1 (ONNX and Core ML), OpenWhispr Text Edit (GGUF), Whisper GGML, Parakeet, Cohere Transcribe 2 and 2 Nano, Fourier, GGUF, and embedding models. |
+| `cdn-lfs.huggingface.co`, `cdn-lfs-us-1.huggingface.co` | HTTPS    | 443  | HuggingFace large-file CDN (LFS-backed model files).                                                                                                   |
+| `github.com`, `objects.githubusercontent.com`           | HTTPS    | 443  | sherpa-onnx, llama.cpp, whisper.cpp, and Qdrant binaries (GitHub releases).                                                                            |
 
 ## Required for Google Calendar (optional feature)
 
@@ -95,18 +100,22 @@ provider. Skip any provider not in use.
 
 | Host                                                                             | Protocol   | Port | Used when                                                                                                                                                                                                                                                                                                                                                |
 | -------------------------------------------------------------------------------- | ---------- | ---- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `api.openai.com`                                                                 | HTTPS      | 443  | OpenAI API key configured (transcription or reasoning).                                                                                                                                                                                                                                                                                                  |
+| `api.openai.com`                                                                 | WSS, HTTPS | 443  | OpenAI API key configured. Batch transcription and AI reasoning use HTTPS; Realtime dictation and Note Recording (`GPT-Live-Transcribe`, `GPT-4o`) open a WSS session.                                                                                                                                                                                   |
 | `*.cognitiveservices.azure.com`, `*.openai.azure.com`, `*.services.ai.azure.com` | HTTPS      | 443  | Azure AI Foundry / Azure OpenAI speech-to-text configured (custom transcription provider pointed at your own Azure resource endpoint).                                                                                                                                                                                                                   |
 | `api.anthropic.com`                                                              | HTTPS      | 443  | Anthropic API key configured.                                                                                                                                                                                                                                                                                                                            |
-| `generativelanguage.googleapis.com`                                              | WSS, HTTPS | 443  | Gemini API key configured. Batch transcription is HTTPS; the Live streaming model opens a WSS session.                                                                                                                                                                                                                                                   |
+| `generativelanguage.googleapis.com`                                              | WSS, HTTPS | 443  | Gemini API key configured. Batch transcription and AI reasoning use HTTPS; Gemini Live dictation and Note Recording open a WSS session.                                                                                                                                                                                                                  |
 | `api.groq.com`                                                                   | HTTPS      | 443  | Groq API key configured.                                                                                                                                                                                                                                                                                                                                 |
+| `api.x.ai`                                                                       | WSS, HTTPS | 443  | xAI API key configured. Batch speech-to-text and the key check use HTTPS; live dictation and Note Recording open a WSS session.                                                                                                                                                                                                                          |
+| `api.*.corti.app`, `auth.*.corti.app`, `ai.eu.corti.app`                         | WSS, HTTPS | 443  | Corti credentials configured (`eu` or `us` region). OAuth token exchange uses `auth.<region>.corti.app`; batch transcription and live WSS streaming use `api.<region>.corti.app`; AI reasoning and model listing use `ai.eu.corti.app`.                                                                                                                  |
 | `atc.tinfoil.sh`, `*.tinfoil.sh`                                                 | WSS, HTTPS | 443  | Tinfoil API key configured. `atc.tinfoil.sh` serves the enclave attestation bundle (verified locally against an embedded sigstore root). Inference and realtime transcription connect to an enclave host assigned dynamically at runtime (e.g. `inference.tinfoil.sh`, `router.infN.tinfoil.sh`), so allowlist `*.tinfoil.sh` rather than pinning hosts. |
 | `api.mistral.ai`                                                                 | HTTPS      | 443  | Mistral API key configured.                                                                                                                                                                                                                                                                                                                              |
 | `api.deepgram.com`                                                               | WSS, HTTPS | 443  | Deepgram API key configured. Realtime-only: dictation and note recording open a WSS session (there is no file-upload or retry path); the key check calls `/v1/auth/token` over HTTPS.                                                                                                                                                                    |
 | `streaming.assemblyai.com`                                                       | WSS, HTTPS | 443  | AssemblyAI API key configured. `/v3/token` mints the short-lived session token over HTTPS; the live session is WSS. Realtime, except the Dictation model.                                                                                                                                                                                                |
 | `api.assemblyai.com`                                                             | HTTPS      | 443  | AssemblyAI API key configured. Credential check when onboarding or Settings checks the key (`/v2/transcript`).                                                                                                                                                                                                                                           |
+| `api.zoom.us`                                                                    | WSS, HTTPS | 443  | Zoom Scribe API key configured. Live (dictation, meetings) opens WSS on `/v2/aiservices/scribe/live`; key validation also uses the Live WSS handshake; batch transcription uses HTTPS on `/v2/aiservices/scribe/transcribe`.                                                                                                                             |
 | `dictation.assemblyai.com`                                                       | HTTPS      | 443  | AssemblyAI API key configured with the Dictation model. Dictation, retry, assistant voice takes: the finished recording is sent to `/v1/transcribe`, which returns the transcript and its cleanup.                                                                                                                                                       |
-| `api.elevenlabs.io`                                                              | WSS, HTTPS | 443  | ElevenLabs API key configured. Batch transcription, file upload and the key check call `/v1/speech-to-text` over HTTPS; Note Recording opens a WSS session at `/v1/speech-to-text/realtime`.                                                                                                                                                             |
+| `api.elevenlabs.io`                                                              | WSS, HTTPS | 443  | ElevenLabs API key configured. Batch transcription, file upload and the key check call `/v1/speech-to-text` over HTTPS; `Scribe v3 Live` dictation, voice drafts and Note Recording open a WSS session at `/v1/speech-to-text/realtime`.                                                                                                                 |
+| `api.cohere.com`                                                                 | HTTPS      | 443  | Cohere API key configured. Batch transcription, file upload and the key check all call `/v2/audio/transcriptions`.                                                                                                                                                                                                                                       |
 | `api.sarvam.ai`                                                                  | WSS, HTTPS | 443  | Sarvam AI API key configured. Uploads, retries, dictation's batch fallback and the key check call `/speech-to-text` over HTTPS; dictation and Note Recording open a WSS session at `/speech-to-text-realtime/ws`.                                                                                                                                        |
 | `openrouter.ai`                                                                  | HTTPS      | 443  | OpenRouter selected as a reasoning or transcription provider (`/api/v1/models` is fetched even without a key; the key check calls `/api/v1/key`).                                                                                                                                                                                                        |
 
@@ -179,6 +188,7 @@ curl -v https://api.openwhispr.com/api/health
 curl -v https://api.deepgram.com/v1/projects
 curl -v https://api.openai.com/v1/models
 curl -v https://streaming.assemblyai.com/v3/token
+curl -v https://api.zoom.us/v2/aiservices/scribe/transcribe
 curl -v https://generativelanguage.googleapis.com/v1beta/models
 
 # Model downloads (only if local mode is in use)

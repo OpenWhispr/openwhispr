@@ -142,10 +142,11 @@ test("a publish the OS refuses keeps the verified bundle for the next attempt", 
   const { root, target, config, download } = await fixture(t);
   const fsSync = require("node:fs");
   const rename = fsSync.renameSync;
-  let refusals = 1;
+  // Windows tries a refused rename again (renameWithRetry), so the OS keeps
+  // refusing until the first attempt has failed.
+  let refusing = true;
   t.mock.method(fsSync, "renameSync", (from, to) => {
-    if (refusals-- > 0)
-      throw Object.assign(new Error("operation not permitted"), { code: "EPERM" });
+    if (refusing) throw Object.assign(new Error("operation not permitted"), { code: "EPERM" });
     return rename(from, to);
   });
   const fetched = [];
@@ -164,6 +165,7 @@ test("a publish the OS refuses keeps the verified bundle for the next attempt", 
   assert.equal(fetched.length, files.length + 1);
 
   fetched.length = 0;
+  refusing = false;
   await run();
   assert.deepEqual(fetched, [], "nothing is downloaded again");
   assert.deepEqual(await fs.readdir(root), [id]);

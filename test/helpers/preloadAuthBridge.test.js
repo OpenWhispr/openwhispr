@@ -73,6 +73,25 @@ test("auth token-state listener strips the Electron event object", () => {
   assert.equal(listeners.has("auth-token-state-changed"), false);
 });
 
+test("browser sign-in IPC invoke and status listener forward cleanly", async () => {
+  const { api, invocations, listeners } = loadPreloadApi();
+
+  await api.beginDesktopOAuthSignIn();
+  assert.deepEqual(invocations, [["auth-begin-oauth-signin"]]);
+
+  const payload = { status: "exchanging" };
+  let received;
+  const unsubscribe = api.onBrowserSignInStatus((status) => {
+    received = status;
+  });
+
+  listeners.get("auth-browser-sign-in-status")?.({ sender: "ipc" }, payload);
+
+  assert.equal(received, payload);
+  unsubscribe();
+  assert.equal(listeners.has("auth-browser-sign-in-status"), false);
+});
+
 test("account ownership operations forward the account and credential generation", async () => {
   const { api, invocations } = loadPreloadApi();
 
@@ -159,20 +178,25 @@ test("meeting system-audio availability forwards the scoped session", async () =
   ]);
 });
 
-test("meeting auto-end listener strips the event and can unsubscribe", () => {
-  const { api, listeners } = loadPreloadApi();
-  const payload = { sessionId: "meeting-2" };
-  let received;
-  const unsubscribe = api.onMeetingAutoEndRequested((request) => {
-    received = request;
+for (const [method, channel, payload] of [
+  ["onMeetingAutoEndRequested", "meeting-auto-end-requested", { sessionId: "meeting-2" }],
+  ["onMeetingStopRequested", "meeting-stop-requested", { sessionId: "meeting-2" }],
+  ["onMeetingRecordingSwitched", "meeting-recording-switched", "Standup"],
+]) {
+  test(`${channel} listener strips the event and can unsubscribe`, () => {
+    const { api, listeners } = loadPreloadApi();
+    let received;
+    const unsubscribe = api[method]((request) => {
+      received = request;
+    });
+
+    listeners.get(channel)?.({ sender: "ipc" }, payload);
+
+    assert.equal(received, payload);
+    unsubscribe();
+    assert.equal(listeners.has(channel), false);
   });
-
-  listeners.get("meeting-auto-end-requested")?.({ sender: "ipc" }, payload);
-
-  assert.equal(received, payload);
-  unsubscribe();
-  assert.equal(listeners.has("meeting-auto-end-requested"), false);
-});
+}
 
 test("note and folder sync receipts forward their originating sign-in", async () => {
   const { api, invocations } = loadPreloadApi();

@@ -6,6 +6,7 @@ const { DICTATION_LIFECYCLE } = require("./dictationLifecycle");
 function createLocalCleanupPrewarm(modelManager) {
   let active = false;
   let modelId = null;
+  let systemPrompt;
   let controller = null;
 
   function update() {
@@ -14,15 +15,22 @@ function createLocalCleanupPrewarm(modelManager) {
     if (!active || !modelId) return;
 
     controller = new AbortController();
-    modelManager.prewarmServer(modelId, controller.signal).catch((error) => {
+    const args =
+      systemPrompt !== undefined
+        ? [modelId, controller.signal, systemPrompt]
+        : [modelId, controller.signal];
+    modelManager.prewarmServer(...args).catch((error) => {
       debugLogger.debug("llama-server dictation pre-warm failed", { error: error.message });
     });
   }
 
   return {
-    setModel(nextModel) {
-      if (modelId === nextModel) return;
+    setModel(nextModel, nextPrompt) {
+      const normalizedPrompt =
+        nextModel && typeof nextPrompt === "string" && nextPrompt ? nextPrompt : undefined;
+      if (modelId === nextModel && systemPrompt === normalizedPrompt) return;
       modelId = nextModel;
+      systemPrompt = normalizedPrompt;
       update();
     },
     setLifecycleState(state, voiceAgentRequested = false) {

@@ -1,6 +1,6 @@
 const fs = require("node:fs");
 const { registryData, listRunnableLocalModels } = require("../models/registryData.js");
-const { getModelType } = require("./parakeetModelInfo");
+const { getModelType, isCohereModelType } = require("./parakeetModelInfo");
 
 function failedStatus(model, error) {
   return { model, success: false, downloaded: false, error: error.message, code: error.code };
@@ -40,7 +40,7 @@ function listLocalTranscriptionModels({ whisperManager, parakeetManager, env = p
       const provider =
         section === "whisperModels"
           ? "whisper"
-          : getModelType(model) === "cohere-transcribe"
+          : isCohereModelType(getModelType(model))
             ? "cohere"
             : "nvidia";
       const row = {

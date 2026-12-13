@@ -139,7 +139,7 @@ function RecoveryChoices({ request }: { request: MeetingModelRecoveryRequest }):
           </DialogDescription>
         </DialogHeader>
         {candidates === null && !listFailed && (
-          <p role="status" className="text-sm text-muted-foreground">
+          <p role="status" className="text-sm text-secondary">
             {t("common.loading")}
           </p>
         )}
@@ -149,7 +149,7 @@ function RecoveryChoices({ request }: { request: MeetingModelRecoveryRequest }):
               <label className="grid gap-1 text-sm">
                 {t("notes.meeting.modelRecovery.installedModels")}
                 <select
-                  className="w-full rounded-md border bg-background px-2 py-1.5"
+                  className="w-full rounded-md border bg-surface-primary px-2 py-1.5"
                   value={selected.modelId}
                   onChange={(event) => setSelectedId(event.target.value)}
                 >
@@ -178,7 +178,7 @@ function RecoveryChoices({ request }: { request: MeetingModelRecoveryRequest }):
             >
               {t("notes.meeting.modelRecovery.recordWith", { model: selected.name })}
             </Button>
-            <p className="text-xs text-muted-foreground">
+            <p className="text-xs text-secondary">
               {selected.usedForDictation
                 ? t("notes.meeting.modelRecovery.dictation")
                 : t("notes.meeting.modelRecovery.local")}
@@ -204,7 +204,7 @@ function RecoveryChoices({ request }: { request: MeetingModelRecoveryRequest }):
             >
               {t("notes.meeting.modelRecovery.cloud")}
             </Button>
-            <p className="text-xs text-muted-foreground">
+            <p className="text-xs text-secondary">
               {t("notes.meeting.modelRecovery.cloudDisclosure")}
             </p>
           </div>

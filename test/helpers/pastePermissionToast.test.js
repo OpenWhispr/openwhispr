@@ -88,10 +88,22 @@ test("permission toasts persist through actions and compose close with provider 
   await React.act(async () =>
     context.toast({ title: "Short", presentation: "dictation-error", actions: [] })
   );
-  assert.equal(globalThis.__recoveryCardProps.onDismiss, undefined);
+  assert.equal(typeof globalThis.__recoveryCardProps.onDismiss, "function");
   await React.act(async () => t.mock.timers.tick(3001));
   await React.act(async () => t.mock.timers.tick(201));
   assert.equal(context.toastCount, 0, "generic timer unchanged");
+  await React.act(async () =>
+    context.toast({
+      title: "Locked",
+      presentation: "dictation-error",
+      dismissible: false,
+      actions: [],
+    })
+  );
+  assert.equal(globalThis.__recoveryCardProps.onDismiss, undefined);
+  await React.act(async () => t.mock.timers.tick(3001));
+  await React.act(async () => t.mock.timers.tick(201));
+  assert.equal(context.toastCount, 0);
   await React.act(async () =>
     context.toast({
       title: "Transcript",
@@ -183,6 +195,8 @@ test("real card keeps copy local, guards pending clicks, resets feedback and ren
   );
   const closeButton = findElement(h.container, (e) => e.getAttribute("aria-label") === "Close");
   assert.ok(closeButton);
+  assert.match(closeButton.getAttribute("class") ?? "", /(?:^|\s)-start-2\b/);
+  assert.match(closeButton.getAttribute("class") ?? "", /(?:^|\s)-top-2\b/);
   await React.act(async () => click(closeButton));
   assert.equal(closed, 1);
   await React.act(async () => click(getCopy()));
@@ -376,10 +390,10 @@ test("the real clipboard fallback card keeps Settings open and dismisses on Don'
   assert.equal(card.getAttribute("role"), "status");
   assert.equal(card.getAttribute("aria-live"), "polite");
   const errorIcon = (root) =>
-    findElement(root, (e) => /\btext-destructive\b/.test(e.getAttribute("class") ?? ""));
+    findElement(root, (e) => /\btext-red-solid\b/.test(e.getAttribute("class") ?? ""));
   assert.equal(errorIcon(card), null, "a notice carries no error icon");
   assert.ok(findElement(h.container, (e) => e.getAttribute("data-toast-stack") !== null));
-  assert.match(card.getAttribute("class"), /\bbg-surface-0\b/);
+  assert.match(card.getAttribute("class"), /\bbg-surface-primary\b/);
   assert.ok(h.container.textContent.includes("Copied, not pasted"));
   assert.ok(button(copy.openSettings));
   await React.act(async () => click(button(copy.openSettings)));

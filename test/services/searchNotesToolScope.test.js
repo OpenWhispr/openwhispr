@@ -511,6 +511,7 @@ test("update_note refuses another workspace's private note", async (t) => {
     window: {
       electronAPI: {
         getNote: async (id) => NOTES.find((candidate) => candidate.id === id) ?? null,
+        getSpaces: async () => SPACES,
         updateNote: async (id, changes) => {
           updates.push({ id, changes });
           return { success: true, note: { ...NOTES.find((n) => n.id === id), ...changes } };

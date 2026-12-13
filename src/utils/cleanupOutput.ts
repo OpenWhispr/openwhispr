@@ -57,3 +57,71 @@ export function assertValidCleanupOutput(rawText: string, output: string): void 
     }
   );
 }
+
+const FILLER_WORDS = new Set(
+  "um uh er erm ah hmm mm mhm like so yeah okay ok well right".split(" ")
+);
+// An empty answer is right when the speech was only filler, so it takes this
+// many other words before it reads as a failure.
+const MIN_SPOKEN_WORDS_FOR_EMPTY_CHECK = 4;
+// Cleanup removes words far more often than it adds them. Short dictations can
+// still grow a lot in proportion (spelled-out numbers, expanded shorthand).
+const RUNAWAY_WORD_RATIO = 1.5;
+const RUNAWAY_MIN_WORDS = 8;
+
+/**
+ * A wider check than assertValidCleanupOutput, for models with a cleanup prompt
+ * profile: rejects an empty answer to real speech and an answer far longer than
+ * what was said (a runaway repeat, or the model answering instead of cleaning).
+ * Throws the same error code, so the raw text is kept and the notice is raised.
+ */
+export function assertPlausibleCleanupOutput(rawText: string, output: string): void {
+  const rawTokens = comparisonTokens(rawText);
+  const outputTokens = comparisonTokens(output);
+
+  let reason: string;
+  let message: string;
+  let messageKey: string | undefined;
+  if (outputTokens.length === 0) {
+    const spoken = rawTokens.filter((token) => !FILLER_WORDS.has(token)).length;
+    if (spoken < MIN_SPOKEN_WORDS_FOR_EMPTY_CHECK) return;
+    reason = "empty_output";
+    message = "AI cleanup returned nothing. The original text was kept.";
+    messageKey = "hooks.audioRecording.errorDescriptions.cleanupEmptyReply";
+  } else if (
+    outputTokens.length > RUNAWAY_MIN_WORDS &&
+    outputTokens.length > rawTokens.length * RUNAWAY_WORD_RATIO
+  ) {
+    reason = "runaway_output";
+    // English only for now: the one profiled model is English only.
+    message = "AI cleanup returned far more text than was dictated. The original text was kept.";
+  } else {
+    return;
+  }
+
+  logger.logReasoning("CLEANUP_OUTPUT_REJECTED", {
+    reason,
+    inputLength: rawText.length,
+    outputLength: output.length,
+  });
+  throw Object.assign(new Error(message), {
+    code: "CLEANUP_OUTPUT_INVALID",
+    ...(messageKey ? { messageKey } : {}),
+  });
+}
+
+const COMBINED_TRUNCATION_MIN_SPOKEN_WORDS = 60;
+const COMBINED_TRUNCATION_MIN_RATIO = 0.25;
+
+/**
+ * Safety net for inline streaming-gateway cleanup: if a multi-sentence dictation
+ * comes back far shorter than spoken (e.g. a partial-session slice), return false
+ * so audioManager seamlessly falls back to /api/reason on the full transcript
+ * without raising an error toast or blocking genuine self-corrections.
+ */
+export function isPlausibleCombinedCleanup(rawText: string, cleanupText: string): boolean {
+  const spokenCount = comparisonTokens(rawText).filter((token) => !FILLER_WORDS.has(token)).length;
+  if (spokenCount < COMBINED_TRUNCATION_MIN_SPOKEN_WORDS) return true;
+  const outputTokens = comparisonTokens(cleanupText);
+  return outputTokens.length >= spokenCount * COMBINED_TRUNCATION_MIN_RATIO;
+}

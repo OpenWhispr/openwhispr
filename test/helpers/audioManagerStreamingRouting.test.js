@@ -78,10 +78,7 @@ test("Gemini's live model routes onto the gemini-streaming-* channels", async (t
 
   assert.equal(manager.getStreamingProviderName(), "gemini");
   const provider = manager.getStreamingProvider("gemini");
-  assert.equal(provider.awaitsFinalTranscript, true);
-  // Pinned to geminiLiveStreaming.js's DISCONNECT_TIMEOUT_MS: both sides
-  // measure the same 3s from audioStreamEnd.
-  assert.equal(provider.finalCeilingMs, 3000);
+  assert.equal(provider.finalizeAcknowledged, true);
   assert.equal(provider.preferStopTranscript, true);
 
   const options = { provider: "gemini", model: "gemini-3.5-transcribe-live", mode: "byok" };
@@ -175,6 +172,20 @@ test("after Cloud onboarding, dictation follows the server's streaming configura
 
   manager.sttConfig = { dictation: { mode: "batch" }, streamingProvider: "deepgram" };
   assert.equal(manager.shouldUseStreaming(), false);
+
+  setSettings({
+    transcriptionMode: "openwhispr",
+    cloudTranscriptionMode: "openwhispr",
+    cloudTranscriptionProvider: "elevenlabs",
+    cloudTranscriptionModel: "scribe_v3_live",
+  });
+  manager.sttConfig = { dictation: { mode: "streaming" }, streamingProvider: "openai-realtime" };
+  assert.equal(
+    manager.shouldUseStreaming(),
+    true,
+    "leftover BYOK ElevenLabs selection must not disable OpenWhispr Cloud streaming"
+  );
+  assert.equal(manager.getStreamingProviderName(), "openai-realtime");
 });
 
 test("new BYOK streaming models never override managed cloud routing", async (t) => {
@@ -228,8 +239,8 @@ test("explicit Orukeet custom endpoint uses PCM streaming without cloud login", 
     isSignedIn: false,
   });
   assert.equal(manager.shouldUseStreaming(), true);
-  assert.equal(manager.getStreamingProviderName(), "orukeet");
-  assert.equal(manager.getStreamingProvider("orukeet").finalizeAcknowledged, true);
+  assert.equal(manager.getStreamingProviderName(), "hosted-stt");
+  assert.equal(manager.getStreamingProvider("hosted-stt").finalizeAcknowledged, true);
   setSettings({
     transcriptionMode: "self-hosted",
     cloudTranscriptionProvider: "custom",
@@ -241,14 +252,14 @@ test("explicit Orukeet custom endpoint uses PCM streaming without cloud login", 
 
 test("managed Orukeet rollout overrides stale personal provider and model without a key", async (t) => {
   const manager = await loadManager(t);
-  manager.sttConfig = { dictation: { mode: "streaming" }, streamingProvider: "orukeet" };
+  manager.sttConfig = { dictation: { mode: "streaming" }, streamingProvider: "hosted-stt" };
   setSettings({
     cloudTranscriptionMode: "openwhispr",
     cloudTranscriptionProvider: "gemini",
     cloudTranscriptionModel: "gemini-3.5-transcribe",
   });
   assert.equal(manager.shouldUseStreaming(), true);
-  assert.equal(manager.getStreamingProviderName(), "orukeet");
+  assert.equal(manager.getStreamingProviderName(), "hosted-stt");
   const calls = [];
   globalThis.window.electronAPI.dictationRealtimeWarmup = async (options) => {
     calls.push(options);
@@ -256,7 +267,7 @@ test("managed Orukeet rollout overrides stale personal provider and model withou
   };
   await manager.warmupStreamingConnection();
   assert.equal(calls[0].mode, "openwhispr");
-  assert.equal(calls[0].provider, "orukeet");
+  assert.equal(calls[0].provider, "hosted-stt");
   assert.equal(calls[0].model, "orukeet-v0.1.0");
   assert.equal(calls[0].baseUrl, undefined);
   setSettings({ cloudTranscriptionMode: "openwhispr", isSignedIn: false });
@@ -268,17 +279,17 @@ test("managed Orukeet rollout overrides stale personal provider and model withou
   assert.equal(manager.getStreamingProviderName(), "openai-realtime");
 });
 
-const orukeetConfig = { dictation: { mode: "streaming" }, streamingProvider: "orukeet" };
+const hostedSttConfig = { dictation: { mode: "streaming" }, streamingProvider: "hosted-stt" };
 const managedSettings = (overrides) =>
   setSettings({ cloudTranscriptionMode: "openwhispr", isSignedIn: true, ...overrides });
 
 test("managed Orukeet only streams languages the model covers", async (t) => {
   const manager = await loadManager(t);
-  manager.sttConfig = orukeetConfig;
+  manager.sttConfig = hostedSttConfig;
 
   managedSettings({ preferredLanguage: "fr" });
   assert.equal(manager.shouldUseStreaming(), true);
-  assert.equal(manager.getStreamingProviderName(), "orukeet");
+  assert.equal(manager.getStreamingProviderName(), "hosted-stt");
 
   managedSettings({ preferredLanguage: "ja" });
   assert.equal(manager.shouldUseStreaming(), false);
@@ -292,7 +303,7 @@ test("managed Orukeet only streams languages the model covers", async (t) => {
 
 test("a refused managed Orukeet session starts a batch recording instead of failing", async (t) => {
   const manager = await loadManager(t);
-  manager.sttConfig = orukeetConfig;
+  manager.sttConfig = hostedSttConfig;
   managedSettings({ preferredLanguage: "fr" });
   const errors = [];
   manager.onError = (error) => errors.push(error);
@@ -307,9 +318,9 @@ test("a refused managed Orukeet session starts a batch recording instead of fail
   assert.equal(manager.sttConfig, null);
   assert.equal(manager.streamingFallbackReason, "feature_disabled");
 
-  manager.sttConfig = orukeetConfig;
+  manager.sttConfig = hostedSttConfig;
   assert.deepEqual(classify({ success: false, status: 503 }), { needsFallback: true });
-  assert.equal(manager.sttConfig, orukeetConfig);
+  assert.equal(manager.sttConfig, hostedSttConfig);
   assert.equal(manager.streamingFallbackReason, "session_unavailable");
 
   assert.throws(() => classify({ success: false, code: "POLICY_MODE_BLOCKED", status: 403 }), {
@@ -338,7 +349,7 @@ test("the weekly word quota on a managed Orukeet start opens the upgrade prompt"
     settingsKey: "__streamingRoutingSettings",
   });
   const manager = createManager();
-  manager.sttConfig = orukeetConfig;
+  manager.sttConfig = hostedSttConfig;
   managedSettings({ preferredLanguage: "fr" });
   const prompts = [];
   window.electronAPI.notifyLimitReached = (data) => prompts.push(data);
@@ -408,7 +419,7 @@ test("a cloud upload reports why it was batch instead of the managed Orukeet str
       configurable: true,
     });
   });
-  manager.sttConfig = orukeetConfig;
+  manager.sttConfig = hostedSttConfig;
   const captured = [];
   globalThis.window.electronAPI.cloudTranscribe = async (_audio, opts) => {
     captured.push(opts.streamingFallbackReason);
@@ -681,13 +692,13 @@ for (const translationRequested of [false, true]) {
 test("opt-in language routing refreshes within 30 seconds for rollback without changing normal cache TTL", async (t) => {
   const manager = await loadManager(t);
   for (const mode of ["shadow", "supported-0.30", "supported-0.10"]) {
-    manager.setSttConfig({ orukeetLanguageRouting: mode });
+    manager.setSttConfig({ hostedSttLanguageRouting: mode });
     const at = manager.sttConfigFetchedAt;
     assert.equal(manager.isSttConfigStale(at + 30000), false);
     assert.equal(manager.isSttConfigStale(at + 30001), true);
   }
   for (const mode of [undefined, "off", "invalid"]) {
-    manager.setSttConfig({ orukeetLanguageRouting: mode });
+    manager.setSttConfig({ hostedSttLanguageRouting: mode });
     const at = manager.sttConfigFetchedAt;
     assert.equal(manager.isSttConfigStale(at + 30001), false);
     assert.equal(manager.isSttConfigStale(at + 900001), true);
@@ -696,10 +707,39 @@ test("opt-in language routing refreshes within 30 seconds for rollback without c
 
 test("combined-pipeline config expires after 30 seconds even when language routing is off", async (t) => {
   const manager = await loadManager(t);
-  manager.setSttConfig({ orukeetLanguageRouting: "off", orukeetPipeline: "gemma12" });
+  manager.setSttConfig({ hostedSttLanguageRouting: "off", hostedSttPipeline: "gemma12" });
   const at = manager.sttConfigFetchedAt;
   assert.equal(manager.isSttConfigStale(at + 30000), false);
   assert.equal(manager.isSttConfigStale(at + 30001), true);
+
+  manager.setSttConfig({ geminiPipeline: "gemma31" });
+  const geminiAt = manager.sttConfigFetchedAt;
+  assert.equal(manager.isSttConfigStale(geminiAt + 30000), false);
+  assert.equal(manager.isSttConfigStale(geminiAt + 30001), true);
+});
+
+test("managed Gemini rollout overrides stale personal provider and model without a key", async (t) => {
+  const manager = await loadManager(t);
+  manager.sttConfig = { dictation: { mode: "streaming" }, streamingProvider: "gemini" };
+  setSettings({
+    cloudTranscriptionMode: "openwhispr",
+    cloudTranscriptionProvider: "openai",
+    cloudTranscriptionModel: "gpt-4o-mini-transcribe",
+    openaiApiKey: "",
+    geminiApiKey: "",
+  });
+  assert.equal(manager.shouldUseStreaming(), true);
+  assert.equal(manager.getStreamingProviderName(), "gemini");
+  const calls = [];
+  globalThis.window.electronAPI.geminiStreamingWarmup = async (options) => {
+    calls.push(options);
+    return { success: true };
+  };
+  await manager.warmupStreamingConnection();
+  assert.equal(calls[0].mode, "openwhispr");
+  assert.equal(calls[0].provider, "gemini");
+  setSettings({ cloudTranscriptionMode: "openwhispr", isSignedIn: false });
+  assert.equal(manager.shouldUseStreaming(), false);
 });
 
 test("an enrolled English dictation leaves the managed stream and requests Fourier on the normal cloud upload", async (t) => {
@@ -712,7 +752,7 @@ test("an enrolled English dictation leaves the managed stream and requests Fouri
   manager.setSttConfig({
     success: true,
     dictation: { mode: "streaming" },
-    streamingProvider: "orukeet",
+    streamingProvider: "hosted-stt",
     optionalBatchModelAccount: "a",
     optionalBatchModels: [{ id: "oruk-fourier-2b", languages: ["en"] }],
   });

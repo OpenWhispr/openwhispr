@@ -2469,3 +2469,38 @@ test("approved edits replace the claimed destination and content for every appro
   }
   assert.equal(commits.length, 4);
 });
+
+test("email_draft asks for an alternate address before a Gmail card for a group", async (t) => {
+  installBrowserGlobals(t);
+  const { createEmailDraftTool } = await loadEmail();
+  const result = await createEmailDraftTool("gmailSend").execute({
+    to: ["aviv@example.com", "דני@example.com"],
+  });
+  assert.equal(result.data.status, "needs_clarification");
+  assert.match(result.data.message, /alternate addresses/);
+  assert.match(result.data.message, /Do not omit/);
+});
+
+test("a compose draft opens for a right-to-left local part: the email app shows the address", async (t) => {
+  for (const target of ["gmail", "outlookWork", "outlookPersonal", "mailto"]) {
+    const calls = [];
+    installBrowserGlobals(t, {
+      window: {
+        electronAPI: {
+          connectorRunDirect: async (...args) => {
+            calls.push(args);
+            return { state: "sent", destinationLabel: "aviv@example.com +1", bodyCopied: false };
+          },
+        },
+      },
+    });
+    const { createEmailDraftTool } = await loadEmail();
+    const result = await createEmailDraftTool(target).execute({
+      to: ["aviv@example.com", "דני@example.com"],
+      subject: "Lunch",
+    });
+    assert.notEqual(result.data?.status, "needs_clarification", target);
+    assert.equal(calls.length, 1, target);
+    assert.deepEqual(calls[0][2].to, ["aviv@example.com", "דני@example.com"], target);
+  }
+});

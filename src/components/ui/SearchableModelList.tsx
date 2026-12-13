@@ -201,7 +201,6 @@ export default function SearchableModelList({
   };
 
   const activeRow = activeIndex >= 0 ? rows[activeIndex] : undefined;
-  const activeId = activeRow?.type === "model" ? `${listboxId}-${activeRow.data.value}` : undefined;
   const selectedMatches = !!selectedOption && matchesQuery(selectedOption, normalizedQuery);
   const showEmpty = normalizedQuery.length > 0 && matchCount === 0 && !selectedMatches;
 
@@ -210,7 +209,7 @@ export default function SearchableModelList({
       <div dir="ltr" className="relative">
         <Search
           size={14}
-          className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground/70 pointer-events-none"
+          className="absolute left-2.5 top-1/2 -translate-y-1/2 text-secondary/70 pointer-events-none"
         />
         <Input
           dir="ltr"
@@ -219,19 +218,22 @@ export default function SearchableModelList({
           onKeyDown={handleKeyDown}
           placeholder={t("reasoning.custom.searchPlaceholder")}
           aria-label={t("reasoning.custom.searchPlaceholder")}
-          role="combobox"
-          aria-expanded={rows.length > 0}
+          type="search"
           aria-controls={listboxId}
-          aria-activedescendant={activeId}
-          className="h-9 pl-8 text-sm"
+          aria-describedby={`${listboxId}-active`}
+          className="h-9 pl-8 text-sm [&::-webkit-search-cancel-button]:appearance-none"
         />
       </div>
+
+      <span id={`${listboxId}-active`} role="status" className="sr-only">
+        {activeRow?.type === "model" ? activeRow.data.label : ""}
+      </span>
 
       {rows.length > 0 && (
         <div ref={scrollRef} className="overflow-y-auto pe-0.5 max-h-80">
           <div
             id={listboxId}
-            role="listbox"
+            role="group"
             aria-label={t("reasoning.custom.searchPlaceholder")}
             style={{ height: virtualizer.getTotalSize(), width: "100%", position: "relative" }}
           >
@@ -253,25 +255,23 @@ export default function SearchableModelList({
                 >
                   {row.type === "header" ? (
                     <div className="flex items-center gap-1.5 px-0.5 pt-2 pb-1">
-                      <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground/70">
+                      <span className="text-[11px] font-medium uppercase tracking-wide text-secondary/70">
                         {row.label}
                       </span>
-                      <span className="text-[11px] text-muted-foreground/70 tabular-nums">
+                      <span className="text-[11px] text-secondary/70 tabular-nums">
                         {row.count}
                       </span>
                     </div>
                   ) : (
                     <div
-                      id={`${listboxId}-${row.data.value}`}
-                      role="option"
-                      aria-selected={row.data.value === selectedModel}
-                      className={`pb-0.5 rounded-md ${isActive ? "ring-1 ring-primary/50" : ""}`}
+                      className={`pb-0.5 rounded-md ${isActive ? "ring-1 ring-brand-solid/50" : ""}`}
                     >
                       <ModelCard
                         model={row.data}
                         isSelected={row.data.value === selectedModel}
                         onSelect={onModelSelect}
                         truncateDescription
+                        tabStop={false}
                       />
                     </div>
                   )}
@@ -283,7 +283,7 @@ export default function SearchableModelList({
       )}
 
       {showEmpty && (
-        <p className="text-xs text-muted-foreground py-3 text-center">
+        <p className="text-xs text-secondary py-3 text-center">
           {t("reasoning.custom.noSearchResults", { query: query.trim() })}
         </p>
       )}

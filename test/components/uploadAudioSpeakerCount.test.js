@@ -41,7 +41,6 @@ test("the speaker count is offered only when the local diarizer labels the uploa
     mockModules: {
       "/hooks/useAuth": `export const useAuth = () => ({ isSignedIn: true, user: null });`,
       "/hooks/useUsage": `export const useUsage = () => null;`,
-      "/hooks/useSettings": `export const useSettings = () => ({});`,
       "/ui/useToast": `export const useToast = () => ({ toast() {} });`,
       "/lib/auth": `export const withSessionRefresh = fn => fn();`,
       "/utils/generateTitle": `export const generateNoteTitle = async () => "";`,

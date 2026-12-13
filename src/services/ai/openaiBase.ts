@@ -1,7 +1,7 @@
 import { API_ENDPOINTS, ensureV1Suffix, isGeminiOpenAIBase } from "../../config/constants";
 import { usePolicyStore } from "../../stores/policyStore";
 import { getSettings } from "../../stores/settingsStore";
-import { isSecureHttpEndpoint, matchesHost } from "../../utils/urlUtils";
+import { isSecureHttpEndpoint, matchesHost, withHttpsScheme } from "../../utils/urlUtils";
 import logger from "../../utils/logger";
 import i18n from "../../i18n";
 import { PROVIDER_ERROR_CODES, providerError } from "../../helpers/providerHttpErrors.js";
@@ -87,7 +87,7 @@ export async function resolveCustomLlmKey(storedKey?: string): Promise<string> {
 }
 
 export function resolveSelfHostedOpenAIBase(configuredBaseUrl: string): string {
-  const normalized = ensureV1Suffix(configuredBaseUrl.trim());
+  const normalized = ensureV1Suffix(withHttpsScheme(configuredBaseUrl));
   if (!normalized || !isSecureHttpEndpoint(normalized)) {
     throw new Error(i18n.t("reasoning.custom.httpsRequired"));
   }

@@ -1,6 +1,7 @@
 const { execFile } = require("child_process");
 const { resolveBundledBinary } = require("./binaryResolver");
 const debugLogger = require("./debugLogger");
+const { windowsPowerShellEnv } = require("./windowsPowerShell");
 
 const COMMAND_TIMEOUT_MS = 3000;
 // A failed lookup is retried after this long, so a transient error (a busy
@@ -177,13 +178,11 @@ function createSystemDefaultMicrophoneResolver({
       ? `${process.env.SystemRoot}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`
       : "powershell.exe";
     return parseJsonResult(
-      await run(shell, [
-        "-NoLogo",
-        "-NoProfile",
-        "-NonInteractive",
-        "-Command",
-        WINDOWS_DEFAULT_INPUT_SCRIPT,
-      ])
+      await run(
+        shell,
+        ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", WINDOWS_DEFAULT_INPUT_SCRIPT],
+        { env: windowsPowerShellEnv() }
+      )
     );
   };
 

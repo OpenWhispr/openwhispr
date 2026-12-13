@@ -39,6 +39,8 @@ export function useCalendarConnect() {
         if (result === "denied") {
           setAppleDenied(true);
           setError(t("integrations.appleCalendar.permissionDeniedDescription"));
+        } else if (result === "microsoft_identity_conflict") {
+          setError(t("integrations.microsoftCalendar.identityConflict"));
         } else if (result === "failed") {
           setError(t(`${CALENDAR_I18N_KEYS[provider]}.connectFailedDescription`));
         }

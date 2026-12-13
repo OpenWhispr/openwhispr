@@ -14,9 +14,11 @@ const createMeetingAutoEndController = require("./meetingAutoEndController");
 const { createMeetingAudioActivityMonitor } = require("./meetingAudioActivityMonitor");
 const { broadcastToWindows } = require("./windowBroadcast");
 const { isIgnorableCaptureApp } = require("./meetingCaptureApps");
+const { mobileGoogleEventId } = require("./calendarNoteLink");
 
 const IMMINENT_THRESHOLD_MS = 5 * 60 * 1000;
 const AUTO_END_TICK_MS = 1000;
+const RECORDING_SWITCH_STOP_TIMEOUT_MS = 5000;
 
 const PLACEHOLDER_PREFIX = { __detected__: "detected", __manual__: "manual" };
 
@@ -68,6 +70,7 @@ class MeetingDetectionEngine {
     this._meetingModeActive = false;
     this._meetingNoteSession = null;
     this._notificationQueue = [];
+    this._pendingReminders = new Set();
     this._postRecordingCooldown = null;
     this._recordingSession = null;
     this._now = now;
@@ -268,6 +271,8 @@ class MeetingDetectionEngine {
     // releases it the way it does after an automatic start.
     if (this._meetingNoteSession?.noteOnly) this._meetingModeActive = true;
     this._clearMeetingNoteSession();
+    const calendarEventId =
+      noteId != null ? (this.databaseManager?.getNote?.(noteId)?.calendar_event_id ?? null) : null;
     this._recordingSession = {
       sessionId,
       autoEndEligible: autoEndEligible === true,
@@ -277,6 +282,8 @@ class MeetingDetectionEngine {
       // Lets a second manual start surface this recording instead of opening a
       // new note over it.
       noteId,
+      // Preserves same-event identity even if the note vanishes into a recovery copy.
+      calendarEventId,
     };
     this._syncMeetingProcessDetector();
 
@@ -363,21 +370,65 @@ class MeetingDetectionEngine {
     if (this._meetingModeActive) this.setMeetingModeActive(false);
     this._syncAudioActivityDetector();
     this._syncMeetingProcessDetector();
+    session.onSwitchStopped?.();
     return true;
   }
 
   // Calendar reminders enter the same pipeline as mic detections, so they share
   // the recording gates, queueing, cooldowns, and the overlay window.
-  handleCalendarReminder(event) {
-    const detect = () =>
-      this._handleDetection("calendar", event.id, { event, detectedAt: Date.now() });
+  handleCalendarReminder(event, delivery) {
+    const data = { event, delivery, detectedAt: Date.now() };
     // A reminder can fire before the policy's first load at launch; fetch it
     // rather than judge the meeting on a policy that hasn't arrived.
     if (this.windowManager.getMeetingRecordingRefusal?.()?.code === "POLICY_UNRESOLVABLE") {
-      void this.windowManager.resolveMeetingRecordingRefusal().then(detect);
+      this._pendingReminders.add(data);
+      void this._resolveReminder(data);
       return;
     }
-    detect();
+    this._handleDetection("calendar", event.id, data);
+  }
+
+  async _resolveReminder(data) {
+    try {
+      await this.windowManager.resolveMeetingRecordingRefusal();
+      if (this._pendingReminders.delete(data) && this._refreshReminder(data)) {
+        this._handleDetection("calendar", data.event.id, data);
+      }
+    } catch (error) {
+      this._pendingReminders.delete(data);
+      this._cancelReminder(data);
+      debugLogger.warn("Could not deliver calendar reminder", { error: error.message }, "meeting");
+    }
+  }
+
+  _cancelReminder(data) {
+    if (data?.delivery) this.reminderScheduler.cancelReminder(data.delivery);
+  }
+
+  _refreshReminder(data) {
+    if (!data?.delivery) return true;
+    try {
+      const current = this.reminderScheduler.refreshReminder(data.event, data.delivery);
+      if (current) {
+        data.event = current;
+        return true;
+      }
+    } catch (error) {
+      debugLogger.warn("Could not refresh calendar reminder", { error: error.message }, "meeting");
+    }
+    this._cancelReminder(data);
+    return false;
+  }
+
+  // Policy lookups and prompts waiting for dictation can outlive the
+  // account. Release undelivered reminders so they can fire on return.
+  retireNotificationScope(loadingDetection) {
+    this._cancelReminder(loadingDetection?.data);
+    for (const data of this._pendingReminders) this._cancelReminder(data);
+    for (const { data } of this._notificationQueue) this._cancelReminder(data);
+    this._pendingReminders.clear();
+    this._notificationQueue = [];
+    this.activeDetections.clear();
   }
 
   _handleDetection(source, key, data) {
@@ -406,7 +457,11 @@ class MeetingDetectionEngine {
       return;
     }
 
-    if (this.activeDetections.has(detectionId)) {
+    const active = this.activeDetections.get(detectionId);
+    if (active) {
+      // A calendar selection reset can re-arm a meeting still queued behind
+      // dictation. Keep its place but validate the new reservation on flush.
+      if (data?.delivery && this._notificationQueue.includes(active)) active.data = data;
       debugLogger.debug("Detection already active, skipping", { detectionId }, "meeting");
       return;
     }
@@ -431,8 +486,9 @@ class MeetingDetectionEngine {
     // the recording UI while the tracked recording is still active.
     if (this._userRecording || this._postRecordingCooldown || this._recordingSession) {
       debugLogger.info("Detection queued — user is recording", { detectionId, source }, "meeting");
-      this._notificationQueue.push({ source, key, data });
-      this.activeDetections.set(detectionId, { source, key, data });
+      const queued = { source, key, data };
+      this._notificationQueue.push(queued);
+      this.activeDetections.set(detectionId, queued);
       return;
     }
 
@@ -584,16 +640,34 @@ class MeetingDetectionEngine {
       meetingDestinationContext(db, owner, this.windowManager.meetingRecentDestinations);
     const eventId = notificationCalendarEventId(owner);
     const calendarEvent = eventId ? db.getCalendarEventById(eventId) : null;
+    const eventProvider = owner.detection?.event?.provider ?? calendarEvent?.provider ?? null;
     const attendeeRefusal =
       owner.prompt.recordingRefusal ?? this._attendeeRefusal(calendarEvent, eventId);
     if (attendeeRefusal) {
       owner.prompt.recordingRefusal = attendeeRefusal;
       return { success: false, code: attendeeRefusal };
     }
+    // A recording that began after this card appeared: the card for its own
+    // meeting opens that note, and one for any other meeting stops it first.
+    // Under manual transcription policy, the card only opens a note without capturing.
+    if (this._recordingSession && !this._isManualTranscriptionStart()) {
+      if (this._isRecordingCalendarEvent(eventId, eventProvider)) {
+        await this._showActiveRecordingNote({ activate: action !== "join" });
+        if (this.windowManager.isMeetingNotificationOwner?.(owner) !== false) {
+          this.activeDetections.delete(owner.prompt.detectionId);
+          this.windowManager.dismissMeetingNotification({ notifyEngine: false });
+        }
+        return { success: true, value: null };
+      }
+      await this._stopRecordingForSwitch();
+    }
     let note = owner.committedNoteId
       ? db.getNote(owner.committedNoteId)
       : eventId
-        ? db.getOwnNoteByCalendarEventId(eventId, { throwOnError: true })
+        ? db.getOwnNoteByCalendarEventId(eventId, {
+            throwOnError: true,
+            provider: eventProvider,
+          })
         : null;
     const matches = (ref, row) =>
       ref &&
@@ -617,6 +691,7 @@ class MeetingDetectionEngine {
         folderId: folder.id,
         spaceId: folder.space_id,
         eventId,
+        provider: eventProvider,
         participants: tagEventAttendeesJson(calendarEvent?.attendees, eventId),
       });
       note = result.note;
@@ -661,6 +736,72 @@ class MeetingDetectionEngine {
     return refusal;
   }
 
+  _isManualTranscriptionStart() {
+    const mode = this.windowManager.getMeetingAttendeePolicy?.()?.transcriptionStart;
+    return mode != null && mode !== "automatic";
+  }
+
+  _isRecordingCalendarEvent(eventId, provider = null) {
+    if (!this._recordingSession || !eventId) return false;
+    if (this._recordingSession.calendarEventId === eventId) return true;
+    if (
+      provider === "google" &&
+      mobileGoogleEventId(this._recordingSession.calendarEventId) === eventId
+    ) {
+      return true;
+    }
+    const { noteId } = this._recordingSession;
+    return (
+      noteId != null &&
+      this.databaseManager.getOwnNoteByCalendarEventId(eventId, { provider })?.id === noteId
+    );
+  }
+
+  async _showActiveRecordingNote(options) {
+    const { sessionId, noteId } = this._recordingSession;
+    debugLogger.info("Meeting start ignored — a recording is live", { noteId }, "meeting");
+    if (noteId != null) {
+      await this.windowManager.queueNoteNavigation(
+        { noteId, recordingSessionId: sessionId },
+        options
+      );
+    }
+  }
+
+  // Each meeting records in its own note, so a start for another meeting stops
+  // the live recording and waits for main to end its session. A renderer that
+  // doesn't stop in time leaves the new start to its own busy notice.
+  _stopRecordingForSwitch() {
+    const session = this._recordingSession;
+    session.switchStop ??= new Promise((resolve) => {
+      const { sessionId, noteId, ownerWebContents } = session;
+      const timer = setTimeout(() => resolve(false), RECORDING_SWITCH_STOP_TIMEOUT_MS);
+      session.onSwitchStopped = () => {
+        clearTimeout(timer);
+        resolve(true);
+      };
+      debugLogger.info("Stopping the live recording for another meeting", { noteId }, "meeting");
+      try {
+        ownerWebContents.send("meeting-stop-requested", { sessionId });
+      } catch (error) {
+        debugLogger.error(
+          "Failed to request a meeting stop for another meeting",
+          { error: error?.message, sessionId },
+          "meeting"
+        );
+        clearTimeout(timer);
+        resolve(false);
+      }
+    }).then((stopped) => {
+      if (stopped) {
+        const note = session.noteId != null ? this.databaseManager.getNote(session.noteId) : null;
+        this.windowManager.sendMeetingRecordingSwitched?.(note?.title ?? "");
+      }
+      return stopped;
+    });
+    return session.switchStop;
+  }
+
   async startManualMeeting(options) {
     const refusal = await this._meetingStartRefusal(options?.startSource);
     if (refusal) {
@@ -671,12 +812,7 @@ class MeetingDetectionEngine {
 
     // A live meeting already owns a note: a second start would leave the recording
     // running in it behind a new, empty one. Surface the live note instead.
-    if (this._recordingSession) {
-      const { noteId } = this._recordingSession;
-      debugLogger.info("Manual meeting ignored — a recording is live", { noteId }, "meeting");
-      if (noteId != null) await this.windowManager.queueNoteNavigation({ noteId }, options);
-      return;
-    }
+    if (this._recordingSession) return this._showActiveRecordingNote(options);
 
     const activeEvents = this.databaseManager.getActiveEvents();
     if (activeEvents?.length > 0) {
@@ -733,7 +869,19 @@ class MeetingDetectionEngine {
     if (code && trigger === "calendar-join" && getMeetingJoinUrl(event) && !options?.notesOnly)
       return attendeeRefusal;
 
-    let note = this.databaseManager.getOwnNoteByCalendarEventId(event.id);
+    // A join for the meeting already recording opens its note; one for any other
+    // meeting stops that recording first. Under manual transcription policy,
+    // calendar joins open the event's note without capturing, beside the recording.
+    const manualStart = trigger !== "hotkey" && this._isManualTranscriptionStart();
+    if (this._recordingSession && !code && !options?.notesOnly && !manualStart) {
+      if (this._isRecordingCalendarEvent(event.id, event.provider ?? null))
+        return this._showActiveRecordingNote(options);
+      await this._stopRecordingForSwitch();
+    }
+
+    let note = this.databaseManager.getOwnNoteByCalendarEventId(event.id, {
+      provider: event.provider ?? null,
+    });
     let folderId = note?.folder_id ?? null;
     if (!note?.id) {
       note = this.databaseManager.saveNote(event.summary || "New note", "", "meeting")?.note;
@@ -748,7 +896,7 @@ class MeetingDetectionEngine {
       broadcastToWindows("note-added", result?.note || note);
     }
     const destination = { noteId: note.id, spaceId: note.space_id, folderId };
-    if (code || options?.notesOnly) {
+    if (code || options?.notesOnly || (this._recordingSession && manualStart)) {
       await this.windowManager.queueNoteNavigation(destination, options);
       return attendeeRefusal;
     }
@@ -827,10 +975,10 @@ class MeetingDetectionEngine {
     const queued = this._notificationQueue;
     this._notificationQueue = [];
     // Queued before its note opened, so the check on arrival couldn't catch it.
-    const pending = queued.filter(({ source, key }) => {
-      const belongs = this._belongsToMeetingNote(source, key);
-      if (belongs) this.activeDetections.delete(`${source}:${key}`);
-      return !belongs;
+    const pending = queued.filter(({ source, key, data }) => {
+      if (!this._belongsToMeetingNote(source, key) && this._refreshReminder(data)) return true;
+      this.activeDetections.delete(`${source}:${key}`);
+      return false;
     });
     if (pending.length === 0) return;
     const [best, ...discarded] = pending;
@@ -979,13 +1127,12 @@ class MeetingDetectionEngine {
     this._recordingSession = null;
     this.meetingProcessDetector.stop();
     this.audioActivityDetector.stop();
-    this.activeDetections.clear();
+    this.retireNotificationScope();
     this._meetingModeActive = false;
     if (this._postRecordingCooldown) {
       clearTimeout(this._postRecordingCooldown);
       this._postRecordingCooldown = null;
     }
-    this._notificationQueue = [];
   }
 }
 

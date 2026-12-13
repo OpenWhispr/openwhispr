@@ -7,7 +7,7 @@ export default function SecretRefErrorText({ code }: { code?: string | null }) {
   const message = describeSecretRefError(code, t);
   if (!message) return null;
   return (
-    <p role="alert" className="text-xs text-destructive mt-1">
+    <p role="alert" className="text-xs text-red mt-1">
       {message}
     </p>
   );

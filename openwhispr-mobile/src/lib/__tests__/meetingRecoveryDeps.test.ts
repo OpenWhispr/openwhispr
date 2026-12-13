@@ -85,6 +85,33 @@ afterEach(() => {
 });
 
 describe('createMeetingRecoveryDeps', () => {
+  it.each([null, 0, 44])('releases an interrupted calendar note with %s bytes', async (size) => {
+    const { repo, seed, deps } = setUp();
+    const id = seed({ status: 'recording' });
+    repo.updateNoteCalendarContext(id, {
+      calendarEventId: JSON.stringify({ calendarId: 'primary', eventId: 'evt' }),
+      participants: null,
+    });
+    getInfo.mockResolvedValue(size == null ? { exists: false } : { exists: true, size });
+    const transitionStatus = jest.fn();
+    (useNotesStore.getState as jest.Mock).mockReturnValue({ transitionStatus });
+    await recoverOrphanedMeetings(deps);
+    expect(transitionStatus).toHaveBeenCalledWith(id, 'idle');
+    expect(repo.getNoteById(id)?.sourceFile).toBeNull();
+    if (size != null) expect(deleteFile).toHaveBeenCalledWith(wav(id), { idempotent: true });
+  });
+
+  it('keeps a calendar note recording with audio for recovery', async () => {
+    const { repo, seed, deps } = setUp();
+    const id = seed({ status: 'recording' });
+    getInfo.mockRejectedValueOnce(new Error('unreadable'));
+    expect(await deps.releaseEmptyCapture(id)).toBe(false);
+    getInfo.mockResolvedValue({ exists: true, size: 4096 });
+    expect(await deps.releaseEmptyCapture(id)).toBe(false);
+    expect(deleteFile).not.toHaveBeenCalled();
+    expect(repo.getNoteById(id)?.sourceFile).toBe(wav(id));
+  });
+
   describe('listProcessedRecordings', () => {
     it('lists only done meetings from before this runtime that link their managed recording', () => {
       const { seed, deps } = setUp();

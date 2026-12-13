@@ -599,6 +599,16 @@ export function getBoundSessionGeneration(userId: string | null): number | null 
   return snapshot.sessionGeneration;
 }
 
+// A rejected credential has no bound session to reconcile. Main still needs
+// the generation to release ownership and supersede outstanding owner checks.
+export function getRejectedSessionGeneration(): number | null {
+  return snapshot.hasToken &&
+    !snapshot.sessionResolved &&
+    snapshot.sessionRejectedGeneration === snapshot.observedGeneration
+    ? snapshot.sessionRejectedGeneration
+    : null;
+}
+
 export function commitValidatedAuthContext(generation: number, userId: string): boolean {
   if (
     !validGeneration(generation) ||
@@ -625,6 +635,11 @@ export function getValidatedAuthGeneration(): number | null {
 
 export function hasValidatedAuthContext(): boolean {
   return getValidatedAuthGeneration() != null;
+}
+
+export async function isSignedOutGeneration(generation: number): Promise<boolean> {
+  const state = await readAuthTokenState();
+  return state.generation === generation && state.token === null;
 }
 
 export async function assertAuthGenerationCurrent(generation: number): Promise<void> {

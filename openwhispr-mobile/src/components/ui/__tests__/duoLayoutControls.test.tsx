@@ -185,9 +185,7 @@ describe('iPhone Duo wide-window and outer-display controls', () => {
   });
 
   it('constrains NotesTopBar to the readable column on wide windows', () => {
-    const { toJSON } = render(
-      <NotesTopBar title="Folders" searchValue="" onSearchChange={jest.fn()} />,
-    );
+    const { toJSON } = render(<NotesTopBar title="Folders" onSearchPress={jest.fn()} />);
     const root = toJSON() as JsonNode;
     const flat = StyleSheet.flatten(root.props?.style as never) as Record<string, unknown>;
     expect(flat).toMatchObject({

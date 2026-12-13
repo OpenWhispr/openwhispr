@@ -7,6 +7,7 @@ const Module = require("node:module");
 const { managedPolicy } = require("./harness/policyFixtures");
 const { deferred } = require("./harness/deferred");
 const { withDevicePolicy } = require("./harness/devicePolicy");
+const { createSessionOwners } = require("./harness/sessionOwners");
 const { productOperationAllowed } = require("../../src/helpers/productPolicy");
 
 const handlersModulePath = require.resolve("../../src/helpers/ipcHandlers");
@@ -29,6 +30,7 @@ const SIXTEEN_MINUTES = 16 * 60 * 1000;
 // main policy lookup, policy manager, cache and binding file. Only the network,
 // the token store and the native servers are stand-ins.
 const handlers = new Map();
+const sessionOwners = createSessionOwners();
 let tokenState = { token: null, generation: 0 };
 let policyFetch = async () => {
   throw new Error("offline");
@@ -45,12 +47,18 @@ const electronStub = {
     requestSingleInstanceLock: () => true,
   },
   ipcMain: {
-    handle: (channel, fn) => handlers.set(channel, fn),
+    handle: (channel, fn) =>
+      handlers.set(
+        channel,
+        sessionOwners.trusting(channel, fn, () => tokenState.token)
+      ),
     on: () => {},
     removeHandler: () => {},
   },
   net: {
     fetch: (url, init) => {
+      const session = sessionOwners.answer(url, init);
+      if (session) return Promise.resolve(session);
       if (String(url).endsWith("/api/workspace-policy")) {
         fetchedHeaders.push(init.headers);
         return policyFetch(init);
@@ -123,8 +131,6 @@ const managed = (allowedLocalModels, updatedAt = "2026-11-02T00:00:00.000Z") =>
       }),
     },
   });
-
-const LLM_MODEL = "qwen3.5-0.8b-q4_k_m";
 
 function nativeServer() {
   return {

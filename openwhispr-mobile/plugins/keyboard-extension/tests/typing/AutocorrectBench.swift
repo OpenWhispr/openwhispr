@@ -3,6 +3,19 @@ import Foundation
 /// Criterion 4. The candidate generator is the bundled lexicon alone (no UITextChecker), so
 /// the figures are the same on every machine.
 enum AutocorrectBench {
+  /// The text before a word: its context and a space, or none after a French elision
+  /// ("l'", "qu'"), which the word follows directly.
+  static func before(_ context: String, language: TypingLanguage) -> String {
+    guard !context.isEmpty else { return "" }
+    if context.hasSuffix("'"), !language.elisions.isEmpty {
+      let token = context.split(separator: " ").last ?? ""
+      if language.elisions.contains(token.dropLast().lowercased()) {
+        return context
+      }
+    }
+    return context + " "
+  }
+
   /// Types `word` after `context` and returns what stands in its place after a space.
   static func typed(_ word: String, after context: String, session: TypingSession) -> String {
     session.reset()
@@ -39,7 +52,7 @@ enum AutocorrectBench {
 
     /// Whether the lexicon has the word as written: when it doesn't, no setting can produce it.
     func known(_ word: String) -> Bool {
-      let ids = corrector.lexicon.ids(forKey: TypingLexicon.key(of: word))
+      let ids = corrector.lexicon.ids(forKey: corrector.lexicon.key(of: word))
       return ids.contains { corrector.lexicon.word($0) == word || corrector.lexicon.word($0) == word.lowercased() }
     }
 
@@ -62,8 +75,7 @@ enum AutocorrectBench {
     for line in environment.lines("typos.\(language)-\(layout).\(environment.split).tsv") {
       let fields = line.components(separatedBy: "\t")
       guard fields.count == 3 else { continue }
-      let context = fields[0].isEmpty ? "" : fields[0] + " "
-      let result = typed(fields[1], after: context, session: session)
+      let result = typed(fields[1], after: before(fields[0], language: environment.language), session: session)
       total += 1
       let inLexicon = known(fields[2])
       if !inLexicon { missing += 1 }
@@ -71,6 +83,23 @@ enum AutocorrectBench {
       if result == fields[1] { unchanged += 1 }
     }
     print("typos \(language)-\(layout) \(environment.split): top-1 \(percent(right, total)) (\(right)/\(total)), left unchanged \(percent(unchanged, total)), intended word not in the lexicon \(percent(missing, total))")
+
+    // Accents: Spanish and French words typed with their plain letters, as their keyboards
+    // (which have no accent keys) are typed, in their sentence.
+    if corrector.lexicon.foldsAccents {
+      right = 0; total = 0; unchanged = 0; missing = 0
+      for line in environment.lines("accents.\(language).\(environment.split).tsv") {
+        let fields = line.components(separatedBy: "\t")
+        guard fields.count == 3 else { continue }
+        let result = typed(fields[1], after: before(fields[0], language: environment.language), session: session)
+        total += 1
+        let inLexicon = known(fields[2])
+        if !inLexicon { missing += 1 }
+        if result == fields[2] { right += 1 } else if verbose { print("  accent\(inLexicon ? "" : "-oov")  \(fields[0]) | \(fields[1]) → \(result)  (want \(fields[2]))") }
+        if result == fields[1] { unchanged += 1 }
+      }
+      print("accents \(language) \(environment.split): top-1 \(percent(right, total)) (\(right)/\(total)), left unchanged \(percent(unchanged, total)), intended word not in the lexicon \(percent(missing, total))")
+    }
 
     // Over-correction: type every sentence as written and count the words that change. The
     // headline figure is strict: every changed word counts. Changes that only add a capital

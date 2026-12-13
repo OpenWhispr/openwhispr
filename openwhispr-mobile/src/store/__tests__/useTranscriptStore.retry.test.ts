@@ -1406,4 +1406,34 @@ describe('clearing history', () => {
     expect(mockClearKeyboardProviderRecovery).not.toHaveBeenCalled();
     expect(mockClearKeyboardDirectOutbox).not.toHaveBeenCalled();
   });
+
+  it('preserves spokenDurationMs across retry and backfills from duration when absent on dictation retry', async () => {
+    const now = Date.now();
+    await load([
+      failedTranscript({
+        id: 'with-spoken',
+        updatedAt: now,
+        spokenDurationMs: 4321,
+        duration: 4.3,
+      }),
+      failedTranscript({
+        id: 'legacy-failed',
+        updatedAt: now,
+        duration: 2.5,
+        requestContext: 'keyboard',
+      }),
+    ]);
+
+    mockTranscribeAndCleanup.mockResolvedValue({
+      text: 'Retried text',
+      originalText: 'Retried text',
+      transcription: { duration: 0, provider: 'cloud' },
+    });
+
+    const first = await useTranscriptStore.getState().retryTranscript('with-spoken');
+    expect(first.spokenDurationMs).toBe(4321);
+
+    const second = await useTranscriptStore.getState().retryTranscript('legacy-failed');
+    expect(second.spokenDurationMs).toBe(2500);
+  });
 });

@@ -446,3 +446,36 @@ test("managed Anthropic accepts only member metadata and owns all five text scop
       null
     );
 });
+
+test("a managed Bedrock region follows the same partition rule as the request check", () => {
+  const { bedrockRegion } = require("../../src/helpers/cloudRegions.js");
+  const accepts = (region) => {
+    try {
+      return bedrockRegion(region) === region;
+    } catch {
+      return false;
+    }
+  };
+  for (const region of [
+    "us-east-1",
+    "ap-southeast-3",
+    "il-central-1",
+    "us-gov-west-1",
+    "us-gov-east-1",
+    "us-west-12",
+    "us-iso-east-1",
+    "us-isob-east-1",
+    "eusc-de-east-1",
+    "cn-north-1",
+    "cn-northwest-1",
+  ]) {
+    const roleArn = region.startsWith("us-gov-")
+      ? "arn:aws-us-gov:iam::123456789012:role/OpenWhispr"
+      : "arn:aws:iam::123456789012:role/OpenWhispr";
+    const managed = validateManagedEnterpriseEnvelope(
+      envelope([provider({ config: { ...provider().config, roleArn, region } })]),
+      "workspace-a"
+    );
+    assert.equal(Boolean(managed), accepts(region), region);
+  }
+});

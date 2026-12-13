@@ -397,3 +397,26 @@ test("a skill proposal waits above the assistant pill and stops waiting after it
   );
   assert.equal(findPendingCard([], {}, {}, { skillApprovals }), null);
 });
+
+test("a teamspace note card waits above the assistant pill until Save or Cancel", async () => {
+  const { findPendingCard, voiceReplyCard, findPendingCards } = await load();
+  const messages = [
+    {
+      id: "m1",
+      toolCalls: [{ id: "c1", name: "create_note", arguments: "{}", status: "executing" }],
+    },
+  ];
+  const noteApprovals = { "m1::c1": { state: "pending" } };
+  const card = findPendingCard(messages, {}, {}, { noteApprovals });
+  assert.equal(card.id, "m1::c1:note");
+  assert.equal(card.interaction, null, "an answer card, as a skill card is");
+  // A spoken yes never approves it: only the card's own Create or Save does.
+  assert.equal(voiceReplyCard(findPendingCards(messages, {}, {}, { noteApprovals }), {}), null);
+  for (const state of ["saving", "saved", "declined", "outdated", "not_saved"]) {
+    assert.equal(
+      findPendingCard(messages, {}, {}, { noteApprovals: { "m1::c1": { state } } }),
+      null,
+      state
+    );
+  }
+});

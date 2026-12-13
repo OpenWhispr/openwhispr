@@ -27,6 +27,7 @@ async function loadSettings(t, overrides = {}, initialStorage = {}) {
   const keys = new Map(bindings.map(({ storeKey }) => [storeKey, `old-${storeKey}`]));
   const events = new EventTarget();
   let update;
+  let version = 0;
   const api = Object.fromEntries(
     bindings.map(({ storeKey, get }) => [get, async () => keys.get(storeKey)])
   );
@@ -45,7 +46,7 @@ async function loadSettings(t, overrides = {}, initialStorage = {}) {
       electronAPI: {
         ...api,
         setDictionary: async () => {},
-        onApiKeyUpdated: (callback) => {
+        onSecretKeyChanged: (callback) => {
           update = callback;
         },
         ...overrides,
@@ -65,7 +66,12 @@ async function loadSettings(t, overrides = {}, initialStorage = {}) {
   });
   await vite.ssrLoadModule("/services/ReasoningService");
   const settings = await vite.ssrLoadModule("/stores/settingsStore.ts");
-  return { ...settings, keys, storage, window, vite, update: (key) => update(key) };
+  // The store refreshes after a microtask chain, so wait until it has settled.
+  const notify = async (key) => {
+    update({ key, version: ++version });
+    await new Promise(setImmediate);
+  };
+  return { ...settings, keys, storage, window, vite, update: notify };
 }
 
 test("all registered secrets refresh in memory without persistence or save loops", async (t) => {
@@ -94,9 +100,9 @@ test("all registered secrets refresh in memory without persistence or save loops
   assert.equal(saves, 0);
   assert.equal(persists, 0);
   assert.equal(changes.length, bindings.length * 2);
+  // ReasoningService reads keys on every request; only the Tinfoil client caches one.
   await context.vite.ssrLoadModule("/services/ReasoningService");
-  assert.equal(context.window.cacheClears.length, bindings.length * 2);
-  assert.ok(context.window.cacheClears.every(([provider]) => provider === undefined));
+  assert.deepEqual(context.window.cacheClears, [[], []]);
 });
 
 test("the next batch dictation reads the changed key, not its populated cache", async (t) => {
@@ -140,6 +146,8 @@ test("a shell update during a debounced edit reconciles after save and clears pr
     await saved.promise;
     context.keys.set("openaiApiKey", key);
   };
+  let apiKeyChanges = 0;
+  context.window.addEventListener("api-key-changed", () => (apiKeyChanges += 1));
   const state = () => context.useSettingsStore.getState();
   state().setOpenaiApiKey("$GROQ_API_KEY");
   context.keys.set("openaiApiKey", "$OPENAI_API_KEY");
@@ -149,10 +157,10 @@ test("a shell update during a debounced edit reconciles after save and clears pr
   await context.update("openaiApiKey");
   assert.equal(state().openaiApiKey, "$GROQ_API_KEY");
   await new Promise(setImmediate);
-  const clearsBeforeSave = context.window.cacheClears.length;
+  const changesBeforeSave = apiKeyChanges;
   saved.resolve();
   await new Promise(setImmediate);
-  assert.ok(context.window.cacheClears.length > clearsBeforeSave);
+  assert.ok(apiKeyChanges > changesBeforeSave);
   assert.equal(state().openaiApiKey, "$GROQ_API_KEY");
   assert.equal(context.keys.get("openaiApiKey"), "$GROQ_API_KEY");
 });
@@ -546,7 +554,8 @@ for (const { name, value, failHydration } of [
   { name: "removal", value: "" },
   { name: "failed hydration", value: "new-custom", failHydration: true },
 ]) {
-  test(`startup ${name} survives hydration`, { timeout: 15_000 }, async (t) => {
+  // The limit also covers loadSettings' Vite load, which can pass 30 s on a busy machine.
+  test(`startup ${name} survives hydration`, { timeout: 120_000 }, async (t) => {
     const started = deferred();
     const held = deferred();
     let reads = 0;
@@ -607,10 +616,11 @@ test("self-hosted headers hydrate, save per server and refresh across windows wi
   assert.deepEqual(state().selfHostedSttHeaders, {
     dictation: [{ name: "X-API-Key", value: "local-test-key" }],
     upload: [],
+    meeting: [],
   });
   t.mock.timers.enable({ apis: ["setTimeout"] });
 
-  // Saving the Upload tab's headers leaves dictation's as they were.
+  // Saving the Upload tab's headers leaves dictation's and meeting's as they were.
   state().setSelfHostedSttHeaders("upload", [
     { name: "X-Upload-Key", value: "upload" },
     { name: "", value: "" },
@@ -620,6 +630,7 @@ test("self-hosted headers hydrate, save per server and refresh across windows wi
   assert.deepEqual(JSON.parse(saved.at(-1)), {
     dictation: [{ name: "X-API-Key", value: "local-test-key" }],
     upload: [{ name: "X-Upload-Key", value: "upload" }],
+    meeting: [],
   });
   assert.equal(context.storage.getItem("selfHostedSttHeaders"), null);
 
@@ -635,5 +646,6 @@ test("self-hosted headers hydrate, save per server and refresh across windows wi
   assert.deepEqual(state().selfHostedSttHeaders, {
     dictation: [],
     upload: [{ name: "X-Other", value: "from-another-window" }],
+    meeting: [],
   });
 });

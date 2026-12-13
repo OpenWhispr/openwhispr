@@ -17,6 +17,7 @@ import {
 } from '@/lib/notes/meetingCapture';
 import { reportCaptureInterrupted, reportSessionEnded } from '@/lib/meetingCaptureTelemetry';
 import { WAV_HEADER_BYTES } from '@/lib/notes/wavRange';
+import { createMeetingHallucinationGuard } from '@/lib/notes/meetingHallucinationFilter';
 
 export type { CloudMeetingStatus, MeetingStartFailure } from '@/lib/notes/meetingCapture';
 
@@ -88,6 +89,7 @@ export function useCloudMeeting({
   enabled,
   retained = true,
   language,
+  keyterms,
   recordingUri,
   onUtterance,
 }: {
@@ -99,6 +101,7 @@ export function useCloudMeeting({
    */
   retained?: boolean;
   language?: string;
+  keyterms?: string[];
   /** Where the capture module also writes the meeting's audio; none means no recording. */
   recordingUri?: string;
   onUtterance?: (utterance: RealtimeUtterance, index: number, capturedMs: number) => void;
@@ -162,6 +165,10 @@ export function useCloudMeeting({
   }
 
   const sessionRef = useRef<RealtimeSession | null>(null);
+  const pendingCaptureRef = useRef<{
+    start: Promise<RealtimeSession>;
+    claimed: boolean;
+  } | null>(null);
   const stoppedRef = useRef(false);
   // Bumped per recording so a previous session still draining its last turn can't write
   // into the next one.
@@ -173,12 +180,19 @@ export function useCloudMeeting({
   const captureLostReasonRef = useRef<string | null>(null);
   // Set when the recording file stopped during the current session; cleared per session.
   const recordingFailedRef = useRef(false);
+  // Kept across enabled→false while stop() drains so writer failures during finish() are observed.
+  const failedSubRef = useRef<{ remove: () => void } | null>(null);
+  const stoppingRef = useRef(false);
+  const retainedRef = useRef(retained);
+  retainedRef.current = retained;
   // Captured when the session starts: `stop` is memoized and the option may only arrive then.
   const recordingUriRef = useRef<string | undefined>(undefined);
   // A failed first connect is not a reconnect: nothing was connected to lose.
   const connectedRef = useRef(true);
   const onUtteranceRef = useRef(onUtterance);
   onUtteranceRef.current = onUtterance;
+  const droppedItemIdsRef = useRef<Set<string>>(new Set());
+  const trimmedTextsRef = useRef<Map<string, string>>(new Map());
 
   useEffect(() => {
     if (!enabled) return;
@@ -191,6 +205,8 @@ export function useCloudMeeting({
     const fresh = initialCloudMeetingSession(Date.now());
     stoppedRef.current = false;
     utteranceCountRef.current = fresh.utteranceCount;
+    droppedItemIdsRef.current = new Set();
+    trimmedTextsRef.current = new Map();
     clockRef.current = fresh.clock;
     micCapturingRef.current = fresh.capturing;
     captureLostReasonRef.current = null;
@@ -200,7 +216,8 @@ export function useCloudMeeting({
     connectedRef.current = !recordingUri;
     // Attached before start: a file that can't be opened is reported before start resolves.
     // The generation check keeps an earlier session's late event off this one.
-    const failedSubscription = addRecordingFailedListener(() => {
+    failedSubRef.current?.remove();
+    failedSubRef.current = addRecordingFailedListener(() => {
       if (generationRef.current !== generation) return;
       recordingFailedRef.current = true;
       setRecording(false);
@@ -228,20 +245,56 @@ export function useCloudMeeting({
       setFailed(true);
       reportEnded();
     };
-    startRealtimeMeetingWs(
-      { language, recordingUri },
+    let dictionaryTerms = keyterms;
+    if (dictionaryTerms === undefined) {
+      try {
+        /* eslint-disable @typescript-eslint/no-var-requires */
+        const { buildEffectiveDictionaryWords } =
+          require('@/lib/dictationHints') as typeof import('@/lib/dictationHints');
+        /* eslint-enable @typescript-eslint/no-var-requires */
+        dictionaryTerms = buildEffectiveDictionaryWords();
+      } catch {
+        dictionaryTerms = undefined;
+      }
+    }
+    const hallucinationGuard = createMeetingHallucinationGuard({ language, dictionaryTerms });
+    const start = startRealtimeMeetingWs(
+      {
+        language,
+        recordingUri,
+        ...(dictionaryTerms !== undefined ? { keyterms: dictionaryTerms } : {}),
+      },
       {
         onPartial: (text) => {
           if (isLive()) setPartialText(text);
         },
+        onAudioActivity: ({ startMs, endMs, rms, peak }) => {
+          if (!isCurrent()) return;
+          hallucinationGuard.recordAudioActivity(startMs, endMs, rms, peak);
+        },
         onUtterance: (utterance) => {
           // Still delivered while Stop drains the last turn, so it is saved too.
           if (!isCurrent()) return;
+          const decision = hallucinationGuard.evaluateFinal(utterance.text, {
+            startMs: utterance.startMs,
+            endMs: utterance.endMs,
+            avgLogprob: utterance.avgLogprob,
+          });
+          if (decision.action === 'drop') {
+            droppedItemIdsRef.current.add(utterance.itemId);
+            setPartialText('');
+            return;
+          }
+          if (decision.action === 'trim') {
+            trimmedTextsRef.current.set(utterance.itemId, decision.text);
+          }
+          const cleanUtterance =
+            decision.action === 'trim' ? { ...utterance, text: decision.text } : utterance;
           const index = utteranceCountRef.current;
           utteranceCountRef.current += 1;
-          setUtterances((prev) => [...prev, utterance]);
+          setUtterances((prev) => [...prev, cleanUtterance]);
           setPartialText('');
-          onUtteranceRef.current?.(utterance, index, liveSession?.capturedMs() ?? 0);
+          onUtteranceRef.current?.(cleanUtterance, index, liveSession?.capturedMs() ?? 0);
         },
         onError: (e) => {
           // Recorded for display only: the reducer forwards non-fatal server errors too, and
@@ -291,10 +344,14 @@ export function useCloudMeeting({
           setCapturing(next);
         },
       },
-    )
+    );
+    const capture = recordingUri ? { start, claimed: false } : null;
+    pendingCaptureRef.current = capture;
+    start
       .then((session) => {
-        // Stop pressed while connecting already answered with no utterances; nothing would
-        // stop this session later while the screen keeps the hook enabled.
+        // Stop owns the writer, even when the effect has since been cleaned up.
+        if (capture?.claimed) return;
+        if (pendingCaptureRef.current === capture) pendingCaptureRef.current = null;
         if (cancelled || stoppedRef.current) {
           void session.stop();
           return;
@@ -308,19 +365,39 @@ export function useCloudMeeting({
         setStarted(true);
       })
       .catch((e) => {
+        if (pendingCaptureRef.current === capture) pendingCaptureRef.current = null;
         if (!cancelled) failStart(e);
       });
 
     return () => {
       cancelled = true;
+      pendingCaptureRef.current = null;
       stoppedRef.current = true;
-      failedSubscription?.remove();
+      if (!stoppingRef.current && !retainedRef.current) {
+        failedSubRef.current?.remove();
+        failedSubRef.current = null;
+      }
       void sessionRef.current?.stop();
       sessionRef.current = null;
     };
     // Start once when enabled; language is captured at start and never re-triggers.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabled]);
+
+  useEffect(() => {
+    if (!enabled && !retained && !stoppingRef.current) {
+      failedSubRef.current?.remove();
+      failedSubRef.current = null;
+    }
+  }, [enabled, retained]);
+
+  useEffect(
+    () => () => {
+      failedSubRef.current?.remove();
+      failedSubRef.current = null;
+    },
+    [],
+  );
 
   useEffect(() => {
     // Keep ticking through reconnects and interruptions: the captured clock is how a
@@ -358,19 +435,43 @@ export function useCloudMeeting({
   }, [started, micCapturing]);
 
   const stop = useCallback(async (): Promise<CloudMeetingResult> => {
+    const stopGeneration = generationRef.current;
     stoppedRef.current = true;
-    const session = sessionRef.current;
-    sessionRef.current = null;
-    if (!session) return { utterances: [], droppedWindows: [], recordingUri: null };
-    await session.stop();
-    // Read after the stop settles: the stop itself can add dropped windows or fail the file.
-    const uri = recordingUriRef.current;
-    const usable = !!uri && (!recordingFailedRef.current || (await recordingHoldsAudio(uri)));
-    return {
-      utterances: session.utterances(),
-      droppedWindows: session.droppedWindows(),
-      recordingUri: uri && usable ? uri : null,
-    };
+    stoppingRef.current = true;
+    try {
+      const uri = recordingUriRef.current;
+      let session = sessionRef.current;
+      sessionRef.current = null;
+      const pending = pendingCaptureRef.current;
+      if (!session && pending) {
+        // A recorded session starts locally, before connecting. Drain that writer
+        // before anyone checks whether the file is empty or reuses its path.
+        pending.claimed = true;
+        pendingCaptureRef.current = null;
+        session = await pending.start.catch(() => null);
+      }
+      if (!session) return { utterances: [], droppedWindows: [], recordingUri: null };
+      await session.stop();
+      // Read after the stop settles: the stop itself can add dropped windows or fail the file.
+      const usable = !!uri && (!recordingFailedRef.current || (await recordingHoldsAudio(uri)));
+      const droppedIds = droppedItemIdsRef.current;
+      const trimmedTexts = trimmedTextsRef.current;
+      const filteredUtterances = session
+        .utterances()
+        .filter((u) => !droppedIds.has(u.itemId))
+        .map((u) => (trimmedTexts.has(u.itemId) ? { ...u, text: trimmedTexts.get(u.itemId)! } : u));
+      return {
+        utterances: filteredUtterances,
+        droppedWindows: session.droppedWindows(),
+        recordingUri: uri && usable ? uri : null,
+      };
+    } finally {
+      if (generationRef.current === stopGeneration) {
+        stoppingRef.current = false;
+        failedSubRef.current?.remove();
+        failedSubRef.current = null;
+      }
+    }
   }, []);
 
   const status = deriveCloudMeetingStatus({

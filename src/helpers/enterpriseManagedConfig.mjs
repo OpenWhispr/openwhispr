@@ -14,7 +14,8 @@ const ENTERPRISE_TRANSCRIPTION_SCOPE = "transcription";
 const ENTERPRISE_PROVIDERS = ["bedrock", "azure", "openai-compatible", "anthropic"];
 const PROVIDER_MODES = ["disabled", "managed_default", "managed_required"];
 const AWS_ROLE_ARN = /^arn:(aws|aws-us-gov):iam::\d{12}:role\/[A-Za-z0-9+=,.@_/-]{1,512}$/;
-const AWS_REGION = /^[a-z]{2}(?:-gov)?-[a-z]+-\d$/;
+// The same rule as cloudRegions.js's Bedrock region: commercial and GovCloud only.
+const AWS_REGION = /^(?!cn-)[a-z]{2}(?:-gov)?-[a-z]+-\d{1,2}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const AZURE_LEGACY_API_VERSION = /^\d{4}-\d{2}-\d{2}(?:-preview)?$/;
 

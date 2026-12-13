@@ -40,6 +40,7 @@ const ARABIC_PLURAL_BASES = [
   "settingsPage.billing.addSeats.confirm",
   "settingsPage.billing.personal.badges.trial",
   "settingsPage.billing.workspace.badges.trial",
+  "settingsPage.billing.workspacePlan.memberCount",
   "settingsPage.privacy.retentionDays",
   "settingsPage.privacy.audioStorageHistoryFiles",
   "settingsPage.privacy.hoursAgo",
@@ -92,6 +93,19 @@ const ARABIC_PLURAL_BASES = [
   "skills.toasts.uploaded",
   "skills.upload.fileCount",
   "skills.upload.submitCount",
+  "notes.speaker.turnCount",
+  "notes.speaker.scopeAllTurns",
+  "dictionary.snippets.variablesCount",
+  "agentMode.confirmation.deleteNotesBatchPrompt",
+  "agentMode.confirmation.deleteNotesBatchAllSharedPrompt",
+  "agentMode.confirmation.deleteNotesBatchSomeSharedPrompt",
+  "agentMode.confirmation.deleteNotesBatchConfirm",
+  "agentMode.confirmation.folderTargetSubfolders",
+  "agentMode.confirmation.folderTargetSubfoldersTeam",
+  "agentMode.confirmation.deleteFolderAndNotesPrompt",
+  "agentMode.confirmation.deleteFolderMoveNotesPrompt",
+  "agentMode.confirmation.deleteFolderUnfileNotesPrompt",
+  "agentMode.confirmation.deleteFolderWithNotesConfirm",
 ];
 const ARABIC_NUMBER_NEUTRAL_TEMPLATES = {
   "workspaces.invite.seatUsage": "المقاعد المستخدمة: {{used}} من أصل {{seats}}",
@@ -147,6 +161,14 @@ function registryDescriptionKeys(node, out = []) {
   }
   return out;
 }
+
+test("packaged UI dictionaries contain only string leaves", () => {
+  for (const language of languages) {
+    for (const [key, value] of flatten(load(language, "translation"))) {
+      assert.equal(typeof value, "string", `${language}: ${key}`);
+    }
+  }
+});
 
 test("every t() key referenced in source resolves in en", () => {
   const keys = new Set();

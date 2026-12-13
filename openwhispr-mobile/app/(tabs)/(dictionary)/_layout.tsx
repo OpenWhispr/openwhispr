@@ -7,6 +7,9 @@ export default function DictionaryLayout() {
   return (
     <Stack screenOptions={{ ...customHeaderStackOptions, contentStyle }}>
       <Stack.Screen name="index" />
+      <Stack.Screen name="dictionary" />
+      <Stack.Screen name="snippets" />
+      <Stack.Screen name="style" />
     </Stack>
   );
 }

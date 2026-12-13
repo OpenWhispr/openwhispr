@@ -201,6 +201,127 @@ test("resolveMicChunkAction only consults isSystemSpeaking when the chunk is qui
   assert.equal(calls, 1);
 });
 
+test("resolveMicChunkAction: quiet local speech during system speech is NOT gated when no bleed has been observed (headphone call)", () => {
+  assert.deepEqual(
+    gate.resolveMicChunkAction({
+      mode: "streaming",
+      source: "mic",
+      rms: 0.01,
+      peak: 0.06,
+      sampleCount: 800,
+      isSystemSpeaking: () => true,
+      bleedObserved: false,
+    }),
+    { action: "send", reason: null }
+  );
+  assert.deepEqual(
+    gate.resolveMicChunkAction({
+      mode: "local",
+      source: "mic",
+      rms: 0.01,
+      peak: 0.06,
+      sampleCount: 800,
+      isSystemSpeaking: () => true,
+      bleedObserved: false,
+    }),
+    { action: "send", reason: null }
+  );
+  // True silence is still gated even without bleed.
+  assert.deepEqual(
+    gate.resolveMicChunkAction({
+      mode: "streaming",
+      source: "mic",
+      rms: 0.001,
+      peak: 0.04,
+      sampleCount: 800,
+      isSystemSpeaking: () => true,
+      bleedObserved: false,
+    }),
+    { action: "zero", reason: "silence" }
+  );
+  assert.deepEqual(
+    gate.resolveMicChunkAction({
+      mode: "local",
+      source: "mic",
+      rms: 0.001,
+      peak: 0.04,
+      sampleCount: 800,
+      isSystemSpeaking: () => true,
+      bleedObserved: false,
+    }),
+    { action: "skip", reason: "silence" }
+  );
+});
+
+test("resolveMicChunkAction: verified local speech below the 0.018 bleed ceiling sends during double-talk while bleed stays gated", () => {
+  for (const [mode, blockedAction, blockedReason] of [
+    ["streaming", "zero", "bleed_floor"],
+    ["local", "skip", "system_dominant"],
+  ]) {
+    for (const state of ["double_talk", "clean_local"]) {
+      assert.deepEqual(
+        gate.resolveMicChunkAction({
+          mode,
+          source: "mic",
+          rms: 0.01,
+          peak: 0.04,
+          sampleCount: 800,
+          isSystemSpeaking: () => true,
+          bleedObserved: true,
+          echoAnalysis: { state },
+        }),
+        { action: "send", reason: null },
+        `${mode} + ${state} at 0.01 RMS must send`
+      );
+    }
+
+    assert.deepEqual(
+      gate.resolveMicChunkAction({
+        mode,
+        source: "mic",
+        rms: 0.004,
+        peak: 0.015,
+        sampleCount: 800,
+        isSystemSpeaking: () => true,
+        bleedObserved: true,
+        echoAnalysis: { state: "clean_local", rms: 0.004 },
+        localSpeechActive: false,
+      }),
+      { action: blockedAction, reason: blockedReason }
+    );
+
+    assert.deepEqual(
+      gate.resolveMicChunkAction({
+        mode,
+        source: "mic",
+        rms: 0.004,
+        peak: 0.015,
+        sampleCount: 800,
+        isSystemSpeaking: () => true,
+        bleedObserved: true,
+        echoAnalysis: { state: "clean_local", rms: 0.004 },
+        localSpeechActive: true,
+      }),
+      { action: "send", reason: null }
+    );
+
+    assert.deepEqual(
+      gate.resolveMicChunkAction({
+        mode,
+        source: "mic",
+        rms: 0.01,
+        peak: 0.04,
+        sampleCount: 800,
+        isSystemSpeaking: () => true,
+        bleedObserved: true,
+        echoAnalysis: { state: "suspected_render_bleed", rms: 0.01 },
+        localSpeechActive: true,
+      }),
+      { action: blockedAction, reason: blockedReason }
+    );
+  }
+});
+
 test("exports the exact production thresholds", () => {
   assert.equal(gate.MEETING_MIC_SILENCE_RMS, 0.0015);
   assert.equal(gate.MEETING_MIC_SILENCE_PEAK, 0.05);

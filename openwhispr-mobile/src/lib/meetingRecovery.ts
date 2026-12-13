@@ -4,6 +4,9 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as Network from 'expo-network';
 import type { Note, NotesRepository } from '@/data';
 import { notesRepository } from '@/data';
+import { calendarEventKeyFromNote } from '@/lib/calendar/upcomingMeetings';
+import { activeMeetingNoteId } from '@/lib/notes/activeMeeting';
+import { discardEmptyRecording } from '@/lib/notes/wavRange';
 import { isCaptureLeaseHeld } from '@/lib/captureLease';
 import { canTransition } from '@/lib/diarization/transcriptionStatus';
 import { tryParseNoteTimestamp } from '@/lib/parseNoteTimestamp';
@@ -53,6 +56,8 @@ export const STALE_RECORDING_MS = 7 * 24 * 60 * 60 * 1000;
 export interface MeetingRecoveryDeps {
   listNotes(): Note[];
   markFailed(noteId: number): void;
+  /** Returns to idle only when the managed file is missing or empty. */
+  releaseEmptyCapture(noteId: number): Promise<boolean>;
   /** done → failed through the legal moves, for a done note whose audio was never transcribed. */
   reopenAsFailed(noteId: number): void;
   /** Settles once a resume can run without iOS suspending it. */
@@ -310,6 +315,19 @@ async function recoverOrphan(
 ): Promise<void> {
   const markerKey = `${MEETING_RESUME_MARKER_PREFIX}${note.id}`;
   const alreadyAttempted = deps.storage.getItem(markerKey) != null;
+  // The note can predate this runtime even when its recording started just now.
+  if (activeMeetingNoteId() === note.id) return;
+  if (
+    note.transcriptionStatus === 'recording' &&
+    calendarEventKeyFromNote(note.calendarEventId ?? null) != null &&
+    !note.transcript &&
+    !deps.hasTranscript(note.id) &&
+    (!note.sourceFile || isManagedMeetingAudioUri(note.id, note.sourceFile)) &&
+    (await deps.releaseEmptyCapture(note.id))
+  ) {
+    if (alreadyAttempted) deps.storage.removeItem(markerKey);
+    return;
+  }
   // A killed meeting's recording was never linked or closed; one stopped normally was linked
   // at Stop with a complete header.
   const hasRecording =
@@ -413,6 +431,7 @@ async function recoverOrphan(
  * - A killed meeting with a recording and no transcript is marked failed and resumed once
  *   through Retry. The marker is set before the resume and cleared when it settles, so a resume
  *   that itself kills the app is not retried on the next launch.
+ * - An interrupted calendar meeting with no transcript or audio can be recorded again.
  * - Anything else is marked failed, which surfaces the note's Retry.
  * - A failed meeting's recording older than STALE_RECORDING_MS is deleted, and a done meeting
  *   that still owes audio from its recording gets it transcribed when online, as does a meeting
@@ -651,7 +670,12 @@ const resumeOwedBackfill = (noteId: number): Promise<void> =>
 
 type RecoveryRepository = Pick<
   NotesRepository,
-  'getAllNotes' | 'getNoteById' | 'getSegments' | 'getSpeakers' | 'restoreMeetingRecordingPath'
+  | 'getAllNotes'
+  | 'getNoteById'
+  | 'getSegments'
+  | 'getSpeakers'
+  | 'restoreMeetingRecordingPath'
+  | 'updateNoteMeta'
 >;
 
 /** The production wiring for `repairMeetingRecordings`. */
@@ -686,6 +710,19 @@ export function createMeetingRecoveryDeps(input: {
     listNotes: () =>
       repository.getAllNotes().filter((note) => createdBeforeRuntime(note, runtimeStartedAtMs)),
     markFailed: (noteId) => useNotesStore.getState().transitionStatus(noteId, 'failed'),
+    releaseEmptyCapture: async (noteId) => {
+      const uri = meetingRecordingUri(noteId);
+      if (!(await discardEmptyRecording(uri).catch(() => false))) return false;
+      const current = repository.getNoteById(noteId);
+      if (!current || current.deletedAt != null || current.transcriptionStatus !== 'recording') {
+        return false;
+      }
+      if (current.sourceFile === uri) {
+        repository.updateNoteMeta(noteId, { sourceFile: null });
+      }
+      useNotesStore.getState().transitionStatus(noteId, 'idle');
+      return true;
+    },
     reopenAsFailed: (noteId) => {
       // done may only move to transcribing; a kill between the two leaves an orphan with
       // a recording and no transcript, which the next launch marks failed and resumes.

@@ -10,21 +10,30 @@ const ARCH_CPU_TYPE = {
 };
 
 const DEFAULT_SAMPLE_RATE = 24000;
-const DEFAULT_CHUNK_MS = 100;
+const DEFAULT_CHUNK_MS = 50;
 const START_TIMEOUT_MS = 3000;
+const PROMPT_START_TIMEOUT_MS = 15000;
 const REQUEST_TIMEOUT_MS = 60000;
 const STOP_TIMEOUT_MS = 5000;
 
 class AudioTapManager {
-  constructor() {
+  constructor({
+    startTimeoutMs = START_TIMEOUT_MS,
+    promptStartTimeoutMs = PROMPT_START_TIMEOUT_MS,
+    requestTimeoutMs = REQUEST_TIMEOUT_MS,
+  } = {}) {
     this.process = null;
     this.stderrBuffer = "";
     this.onChunk = null;
     this.onError = null;
     this.onWarning = null;
     this.isStopping = false;
+    this._startTimeoutMs = startTimeoutMs;
+    this._promptStartTimeoutMs = promptStartTimeoutMs;
+    this._requestTimeoutMs = requestTimeoutMs;
     this.permissionStatus = this._loadPermissionStatus();
     this._requestPromise = null;
+    this._stopPromise = null;
   }
 
   isSupported() {
@@ -113,7 +122,10 @@ class AudioTapManager {
     if (!this.isSupported()) {
       throw new Error("macOS 14.2 or later is required for native system audio capture.");
     }
-    if (this.process) {
+    if (this._stopPromise) {
+      await this._stopPromise;
+    }
+    if (this.process && !this.isStopping) {
       this.onChunk = onChunk || null;
       this.onError = onError || null;
       this.onWarning = onWarning || null;
@@ -139,13 +151,16 @@ class AudioTapManager {
 
     await new Promise((resolve, reject) => {
       let settled = false;
+      let startAborted = false;
+      const startupTimeoutMs =
+        this.permissionStatus === "unknown" ? this._promptStartTimeoutMs : this._startTimeoutMs;
       const timeout = setTimeout(() => {
         finish(
           reject,
           new Error("Timed out starting macOS audio tap. Check System Audio permissions."),
           true
         );
-      }, START_TIMEOUT_MS);
+      }, startupTimeoutMs);
 
       const finish = (callback, value, shouldStop = false) => {
         if (settled) {
@@ -154,6 +169,10 @@ class AudioTapManager {
         settled = true;
         clearTimeout(timeout);
         if (shouldStop) {
+          startAborted = true;
+          this.onChunk = null;
+          this.onError = null;
+          this.onWarning = null;
           void this.stop();
         }
         callback(value);
@@ -167,6 +186,7 @@ class AudioTapManager {
       let trailingByte = null;
       const earlyPcm = [];
       const deliver = (read) => {
+        if (startAborted) return;
         // The pipe can split inside a PCM16 sample.
         const pcm = trailingByte ? Buffer.concat([trailingByte, read]) : read;
         const alignedLength = pcm.length - (pcm.length % 2);
@@ -189,7 +209,7 @@ class AudioTapManager {
         earlyPcm.length = 0;
       };
       child.stdout.on("data", (chunk) => {
-        if (this.process !== child) return;
+        if (startAborted || this.process !== child) return;
         if (clockReady) deliver(chunk);
         else earlyPcm.push(chunk);
       });
@@ -200,19 +220,21 @@ class AudioTapManager {
         }
         this._consumeStderr(chunk, (message) => {
           if (message.type === "capture-clock") {
+            if (startAborted) return;
             captureClock = message;
             releasePcm();
             return;
           }
           if (message.type === "start") {
-            if (!message.captureClock) releasePcm();
             this._persistPermissionStatus("granted");
+            if (startAborted) return;
+            if (!message.captureClock) releasePcm();
             finish(resolve);
             return;
           }
 
           if (message.type === "warning") {
-            this.onWarning?.(message);
+            if (!startAborted) this.onWarning?.(message);
             return;
           }
 
@@ -223,7 +245,7 @@ class AudioTapManager {
             }
             if (!settled) {
               finish(reject, error, true);
-            } else {
+            } else if (!startAborted) {
               this.onError?.(error);
             }
           }
@@ -265,6 +287,9 @@ class AudioTapManager {
   }
 
   async stop() {
+    if (this._stopPromise) {
+      return this._stopPromise;
+    }
     if (!this.process) {
       return;
     }
@@ -272,36 +297,42 @@ class AudioTapManager {
     const child = this.process;
     this.isStopping = true;
 
-    await new Promise((resolve) => {
-      const timeout = setTimeout(() => {
+    this._stopPromise = (async () => {
+      await new Promise((resolve) => {
+        const timeout = setTimeout(() => {
+          try {
+            child.kill("SIGKILL");
+          } catch {
+            resolve();
+          }
+        }, STOP_TIMEOUT_MS);
+
+        child.once("exit", () => {
+          clearTimeout(timeout);
+          resolve();
+        });
+
         try {
-          child.kill("SIGKILL");
+          child.kill("SIGTERM");
         } catch {
+          clearTimeout(timeout);
           resolve();
         }
-      }, STOP_TIMEOUT_MS);
-
-      child.once("exit", () => {
-        clearTimeout(timeout);
-        resolve();
       });
 
-      try {
-        child.kill("SIGTERM");
-      } catch {
-        clearTimeout(timeout);
-        resolve();
+      if (this.process === child) {
+        this.process = null;
       }
+      this.stderrBuffer = "";
+      this.onChunk = null;
+      this.onError = null;
+      this.onWarning = null;
+      this.isStopping = false;
+    })().finally(() => {
+      this._stopPromise = null;
     });
 
-    if (this.process === child) {
-      this.process = null;
-    }
-    this.stderrBuffer = "";
-    this.onChunk = null;
-    this.onError = null;
-    this.onWarning = null;
-    this.isStopping = false;
+    return this._stopPromise;
   }
 
   async _probeForAccess() {
@@ -318,7 +349,7 @@ class AudioTapManager {
       let settled = false;
       const timeout = setTimeout(() => {
         finish(resolve, { granted: false, status: "unknown" }, true);
-      }, REQUEST_TIMEOUT_MS);
+      }, this._requestTimeoutMs);
 
       const finish = (callback, value, shouldStop = false) => {
         if (settled) {

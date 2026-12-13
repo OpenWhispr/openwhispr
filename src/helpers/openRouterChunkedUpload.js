@@ -64,21 +64,31 @@ async function transcribeOpenRouterChunks({
   const chunkDir = fs.mkdtempSync(path.join(getSafeTempDir(), "ow-openrouter-chunks-"));
   try {
     onProgress?.({ stage: "splitting", chunksTotal: 0, chunksCompleted: 0 });
-    const { chunkPaths, durationSeconds } = await split(inputPath, chunkDir, {
+    const { chunkPaths, chunkOffsets, durationSeconds } = await split(inputPath, chunkDir, {
       segmentDuration: segmentSeconds,
       audioBitrate: PIECE_BITRATE,
       audioOnly: true,
+      snapToSilence: true,
       signal,
     });
-    const pieces =
-      chunkPaths.length > 1 && fs.statSync(chunkPaths.at(-1)).size < MIN_LAST_PIECE_BYTES
-        ? chunkPaths.slice(0, -1)
-        : chunkPaths;
+    const droppedSliver =
+      chunkPaths.length > 1 && fs.statSync(chunkPaths.at(-1)).size < MIN_LAST_PIECE_BYTES;
+    const pieces = droppedSliver ? chunkPaths.slice(0, -1) : chunkPaths;
+    const offsets =
+      Array.isArray(chunkOffsets) && chunkOffsets.length >= pieces.length
+        ? chunkOffsets.slice(0, pieces.length)
+        : null;
     const totalChunks = pieces.length;
     // A length estimate shorter than the pieces themselves is wrong; left in, it
     // would end a missing-audio marker before it starts.
-    const knownDuration =
-      durationSeconds > (totalChunks - 1) * segmentSeconds ? durationSeconds : null;
+    const minExpectedDuration = offsets ? offsets.at(-1) : (totalChunks - 1) * segmentSeconds;
+    const knownDuration = durationSeconds > minExpectedDuration ? durationSeconds : null;
+    const spans = offsets
+      ? offsets.map((start, i) => ({
+          start,
+          end: offsets[i + 1] ?? knownDuration ?? start + segmentSeconds,
+        }))
+      : undefined;
     onProgress?.({ stage: "transcribing", chunksTotal: totalChunks, chunksCompleted: 0 });
 
     const transcribeWithRetries = async (piece) => {
@@ -138,6 +148,7 @@ async function transcribeOpenRouterChunks({
     return {
       text: assembleChunkTranscript(results, segmentSeconds, knownDuration, {
         preserveWhitespace: true,
+        ...(spans ? { spans } : {}),
       }),
       ...(failedChunks > 0
         ? { warning: `${failedChunks} of ${totalChunks} chunks failed`, failedChunks, totalChunks }

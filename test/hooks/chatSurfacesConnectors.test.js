@@ -137,7 +137,7 @@ test("a note of unknown ownership reads as someone else's, and one without parti
   });
 });
 
-test("a folder or space chat never offers the connector tools", async (t) => {
+test("a folder or space chat asks before team note writes but never offers the connector tools", async (t) => {
   const options = await streamingOptionsOf(t, "/hooks/useContainerChat.ts", "useContainerChat", {
     space: { id: 1, name: "Team" },
     folder: null,
@@ -146,6 +146,7 @@ test("a folder or space chat never offers the connector tools", async (t) => {
 
   assert.notEqual(options.allowConnectors, true);
   assert.equal(options.noteMeeting, undefined);
+  assert.equal(options.allowNoteApprovals, true);
 });
 
 test("leaving a note chat's conversation cancels its turn, so a waiting card can't hold the next send", async (t) => {

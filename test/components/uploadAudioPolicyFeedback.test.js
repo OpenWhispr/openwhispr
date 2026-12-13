@@ -56,7 +56,6 @@ test("upload policy feedback names the disabled feature independently of recordi
       // Signed in to OpenWhispr Cloud, so the provider is ready and the inputs render.
       "/hooks/useAuth": `export const useAuth = () => ({ isSignedIn: true, user: null });`,
       "/hooks/useUsage": `export const useUsage = () => null;`,
-      "/hooks/useSettings": `export const useSettings = () => ({});`,
       "/lib/auth": `export const withSessionRefresh = fn => fn();`,
       "/utils/generateTitle": `export const generateNoteTitle = async () => "";`,
     },

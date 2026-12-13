@@ -220,6 +220,58 @@ test("Stop keeps the partial answer and its finished tool step, saved as a stopp
   assert.equal(writes[1].metadata.toolCalls[0].status, "completed");
 });
 
+test("Stop keeps the main chat claimed until an approved note's outcome reaches history", async (t) => {
+  const write = deferred();
+  let released = false;
+  const { store, send, state, writes, vite, reasoning } = await setupChatTurns(t, {
+    getPrivateSpaceId: async () => 1,
+    getSpaces: async () => [{ kind: "private", id: 1 }],
+    getNote: async () => ({ id: 1, space_id: 1, title: "Plan", content: "Before", is_shared: 1 }),
+    updateNote: () => write.promise,
+    claimAgentConversation: async () => ({ owned: true }),
+    releaseAgentConversation: async (id) => {
+      if (id === 2) released = true;
+    },
+  });
+  const approvals = await vite.ssrLoadModule("/stores/noteApprovalStore.ts");
+  reasoning.processTextStreamingAI = async function* (_m, _n, _p, _c, tools) {
+    const args = { id: 1, content: "After" };
+    yield {
+      type: "tool_calls",
+      calls: [{ id: "edit", name: "update_note", arguments: JSON.stringify(args) }],
+    };
+    await tools.update_note.execute(args, { toolCallId: "edit", messages: [] });
+  };
+  const selection = { kind: "conversation", conversationId: 2 };
+  store.selectChat(selection);
+  send("Update my plan");
+  const card = () => Object.values(approvals.useNoteApprovalStore.getState().entries)[0];
+  await until(card);
+  void approvals.saveNoteApproval(card().key);
+  store.cancelChatTurn(selection);
+  await flush();
+  assert.equal(state().entries["conversation:2"].running, false);
+  assert.equal(released, false);
+  reasoning.processTextStreamingAI = async function* () {
+    yield { type: "content", text: "Follow-up" };
+  };
+  assert.equal(send("Did the edit work?"), false);
+  store.selectChat({ kind: "conversation", conversationId: 3 });
+  assert.equal(send("Another question"), true);
+  await until(() => !state().entries["conversation:3"].running);
+  store.selectChat(selection);
+  assert.equal(released, false);
+  write.resolve({ success: false });
+  await until(() => released);
+  assert.equal(writes[1].metadata.toolCalls[0].metadata.status, "failed");
+  assert.equal(send("Did the edit work?"), true);
+  await until(() => !state().entries["conversation:2"].running);
+  assert.equal(
+    state().entries["conversation:2"].messages[1].toolCalls[0].metadata.status,
+    "failed"
+  );
+});
+
 test("Stop before any text keeps the stopped reply, as it is saved", async (t) => {
   const fixture = await setupChatTurns(t);
   const { store, state, send, streams, writes } = fixture;

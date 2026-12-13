@@ -7,7 +7,10 @@ import {
   type EnterpriseTextProvider,
 } from "../../../models/ModelRegistry";
 import { getSettings } from "../../../stores/settingsStore";
-import { getEnterpriseCallSettings } from "../enterpriseSettings";
+import {
+  getEnterpriseCallSettings,
+  waitForEnterpriseSecretPublication,
+} from "../enterpriseSettings";
 import { wrapCleanupTranscript } from "../../../config/prompts";
 import { getLlmRequestTimeoutSeconds } from "../../../helpers/llmRequestTimeout.js";
 import logger from "../../../utils/logger";
@@ -34,6 +37,12 @@ export const enterpriseProvider: InferenceProvider = {
         ? getCloudModel(model, "anthropic")?.supportsTemperature === true
         : getOpenAiApiConfig(model).supportsTemperature;
 
+    const callSettings = getEnterpriseCallSettings(
+      enterpriseId,
+      config.inferenceScope || "dictationCleanup"
+    );
+    await waitForEnterpriseSecretPublication(enterpriseId, callSettings);
+
     const startTime = Date.now();
     const signal = requestSignal(config.requestId);
     if (signal?.aborted) throw requestCancelledError();
@@ -47,7 +56,7 @@ export const enterpriseProvider: InferenceProvider = {
         provider: enterpriseId,
         supportsTemperature,
         timeoutMs: getLlmRequestTimeoutSeconds({ scope: config.inferenceScope }) * 1000,
-        ...getEnterpriseCallSettings(enterpriseId, config.inferenceScope || "dictationCleanup"),
+        ...callSettings,
       });
     } finally {
       signal?.removeEventListener("abort", cancel);

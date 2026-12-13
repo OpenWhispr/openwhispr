@@ -22,20 +22,18 @@ export default function LinuxPttSetupInfo({
     return null;
   }
 
-  const textClass = releaseOrder ? "text-muted-foreground" : "text-warning dark:text-warning";
+  const textClass = releaseOrder ? "text-secondary" : "text-amber";
 
   return (
     <InfoBox variant={releaseOrder ? "info" : "warning"} className="mt-3">
       <div className="flex items-start gap-3">
         <Info
           className={`w-6 h-6 flex-shrink-0 mt-0.5 ${
-            releaseOrder ? "text-info" : "text-warning dark:text-warning"
+            releaseOrder ? "text-brand-solid" : "text-amber-solid"
           }`}
         />
         <div className="flex-1">
-          <h3
-            className={`font-semibold ${releaseOrder ? "text-foreground" : "text-warning dark:text-warning"}`}
-          >
+          <h3 className={`font-semibold ${releaseOrder ? "text-primary" : "text-amber"}`}>
             {t(
               releaseOrder
                 ? "settingsPage.general.hotkey.gnomeHoldSetupTitle"

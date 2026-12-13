@@ -27,6 +27,7 @@ interface MockNote {
 const mockState = {
   notes: [] as MockNote[],
   createMeetingNote: jest.fn(),
+  beginMeetingInNote: jest.fn(),
   updateNote: jest.fn(),
   transitionStatus: jest.fn(),
   deleteNote: jest.fn(),
@@ -106,8 +107,15 @@ jest.mock('@/lib/alerts', () => ({ alertMeetingStartFailed: jest.fn() }));
 jest.mock('@/lib/permissions', () => ({ showMicPermissionAlert: jest.fn() }));
 
 const mockUpdateNoteMeta = jest.fn();
+let mockStoredNote: Record<string, unknown> | null = null;
+let mockStoredSegments: unknown[] = [];
 jest.mock('@/data', () => ({
-  notesRepository: { updateNoteMeta: (...args: unknown[]) => mockUpdateNoteMeta(...args) },
+  notesRepository: {
+    updateNoteMeta: (...args: unknown[]) => mockUpdateNoteMeta(...args),
+    getTranscriptionStatus: () => 'recording',
+    getNoteById: () => mockStoredNote,
+    getSegments: () => mockStoredSegments,
+  },
 }));
 
 const mockCopyAsync = jest.fn();
@@ -223,7 +231,9 @@ beforeEach(() => {
   mockRecording.cancelRecording.mockResolvedValue(undefined);
   mockCopyAsync.mockResolvedValue(undefined);
   mockDeleteAsync.mockResolvedValue(undefined);
-  mockGetInfoAsync.mockResolvedValue({ exists: false });
+  mockStoredNote = null;
+  mockStoredSegments = [];
+  mockGetInfoAsync.mockResolvedValue({ exists: true, size: 4096 });
   const result: CloudMeetingResult = {
     utterances: [],
     droppedWindows: [],
@@ -488,8 +498,76 @@ describe('MeetingSessionProvider', () => {
     expect(session.phase).toBe('idle');
   });
 
+  describe('Stop before a new cloud meeting connects', () => {
+    beforeEach(() => {
+      mockStoredNote = { id: 42, title: 'Untitled meeting', content: '' };
+      mockGetInfoAsync.mockResolvedValue({ exists: false });
+      mockCloud.status = 'connecting';
+      mockCloud.stop.mockResolvedValue({ utterances: [], droppedWindows: [], recordingUri: null });
+      renderProvider();
+      act(() => {
+        session.startCloud(input);
+      });
+    });
+
+    it('removes only the empty placeholder after releasing the live-note guard', async () => {
+      let activeAtDelete: boolean | null = null;
+      mockState.deleteNote.mockImplementationOnce(() => {
+        activeAtDelete = isMeetingActive();
+      });
+      await act(async () => {
+        await session.stop();
+      });
+      expect(mockState.deleteNote).toHaveBeenCalledWith(42);
+      expect(activeAtDelete).toBe(false);
+      expect(mockState.finalizeCloudMeeting).not.toHaveBeenCalled();
+      expect(alertMeetingStartFailed).toHaveBeenCalledWith(
+        expect.stringContaining('Nothing was recorded'),
+      );
+      expect(session.phase).toBe('idle');
+      expect(session.finishedNoteId).toBeNull();
+    });
+
+    it('saves typed notes and keeps them editable', async () => {
+      act(() => session.setRawNotes('Pricing'));
+      await act(async () => {
+        await session.stop();
+      });
+      expect(mockState.updateNote).toHaveBeenCalledWith(42, { content: 'Pricing' });
+      expect(mockState.deleteNote).not.toHaveBeenCalled();
+      expect(mockState.transitionStatus).toHaveBeenCalledWith(42, 'idle');
+    });
+
+    it.each(['title', 'content', 'calendarEventId', 'enhancedContent', 'conflictServerNote'])(
+      'keeps a note with an updated %s',
+      async (field) => {
+        mockStoredNote = { ...mockStoredNote, [field]: 'Saved' };
+        await act(async () => {
+          await session.stop();
+        });
+        expect(mockState.deleteNote).not.toHaveBeenCalled();
+        expect(mockState.transitionStatus).toHaveBeenCalledWith(42, 'idle');
+      },
+    );
+
+    it('keeps audio even if the session returned before it linked the file', async () => {
+      mockGetInfoAsync.mockResolvedValue({ exists: true, size: 4096 });
+      await act(async () => {
+        await session.stop();
+      });
+      expect(mockState.deleteNote).not.toHaveBeenCalled();
+      expect(mockState.finalizeCloudMeeting).toHaveBeenCalledWith(
+        42,
+        expect.objectContaining({ recordingUri: 'file:///docs/meeting-audio/42.wav' }),
+        expect.any(Number),
+        expect.anything(),
+      );
+    });
+  });
+
   it('a cloud stop that errored with nothing transcribed marks the note failed', async () => {
     mockCloud.status = 'error';
+    mockGetInfoAsync.mockResolvedValue({ exists: false });
     mockCloud.stop.mockResolvedValue({ utterances: [], droppedWindows: [] });
     renderProvider();
     act(() => {
@@ -713,6 +791,219 @@ describe('MeetingSessionProvider', () => {
     });
     expect(mockCloud.stop).toHaveBeenCalledTimes(1);
     expect(mockState.finalizeCloudMeeting).toHaveBeenCalledTimes(1);
+  });
+
+  describe('recording into a note made from Coming up', () => {
+    const existing = { ...input, folderId: undefined, noteId: 11 };
+    beforeEach(() => {
+      mockState.beginMeetingInNote.mockImplementation(() => {
+        const note = meetingNote(11);
+        mockState.notes = [note];
+        return note;
+      });
+    });
+
+    it('records into that note instead of creating one', async () => {
+      renderProvider();
+      let started = false;
+      await act(async () => {
+        started = await session.startLocal(existing);
+      });
+      expect(started).toBe(true);
+      expect(mockState.createMeetingNote).not.toHaveBeenCalled();
+      expect(mockState.beginMeetingInNote).toHaveBeenCalledWith(11, { expectedSpeakerCount: 3 });
+      expect(session.noteId).toBe(11);
+      expect(session.phase).toBe('recording');
+    });
+
+    it('stops the recorder when the note was recorded meanwhile', async () => {
+      mockState.beginMeetingInNote.mockReturnValue(null);
+      renderProvider();
+      let started = true;
+      await act(async () => {
+        started = await session.startLocal(existing);
+      });
+      expect(started).toBe(false);
+      expect(mockRecording.cancelRecording).toHaveBeenCalled();
+      expect(alertMeetingStartFailed).toHaveBeenCalled();
+      expect(session.phase).toBe('idle');
+    });
+
+    it('explains a refused cloud target without starting a second note', () => {
+      mockState.beginMeetingInNote.mockReturnValue(null);
+      renderProvider();
+      act(() => {
+        expect(session.startCloud(existing)).toBe(false);
+      });
+      expect(alertMeetingStartFailed).toHaveBeenCalled();
+      expect(mockState.createMeetingNote).not.toHaveBeenCalled();
+      expect(session.phase).toBe('idle');
+    });
+
+    it('keeps the note, waiting for its recording, when a cloud start is refused', () => {
+      const view = renderProvider();
+      act(() => {
+        session.startCloud(existing);
+      });
+      expect(mockState.beginMeetingInNote).toHaveBeenCalledWith(11, {
+        expectedSpeakerCount: 3,
+        diarizationEnabled: false,
+      });
+
+      act(() => {
+        refuseCloudStart();
+        view.rerender(providerTree());
+      });
+
+      expect(session.phase).toBe('idle');
+      expect(mockState.deleteNote).not.toHaveBeenCalled();
+      expect(mockState.transitionStatus).toHaveBeenCalledWith(11, 'idle');
+    });
+
+    describe('when the finish captured nothing', () => {
+      beforeEach(() => {
+        mockGetInfoAsync.mockResolvedValue({ exists: false });
+        mockStoredNote = { id: 11, sourceFile: null };
+        mockStoredSegments = [];
+      });
+      afterEach(() => {
+        mockStoredNote = null;
+      });
+
+      it('lets a local meeting be recorded again instead of failing the note', async () => {
+        mockRecording.stopRecordingRaw.mockResolvedValue(null);
+        renderProvider();
+        await act(async () => {
+          await session.startLocal(existing);
+        });
+        await act(async () => {
+          await session.stop();
+        });
+
+        expect(mockState.transitionStatus).toHaveBeenCalledWith(11, 'idle');
+        expect(mockState.transitionStatus).not.toHaveBeenCalledWith(11, 'failed');
+        expect(alertMeetingStartFailed).toHaveBeenCalledWith(
+          'Nothing was recorded. Tap Record meeting to try again.',
+        );
+        expect(session.phase).toBe('idle');
+      });
+
+      it('releases a local recording with only a WAV header', async () => {
+        mockGetInfoAsync.mockResolvedValue({ exists: true, size: 44 });
+        renderProvider();
+        await act(async () => {
+          await session.startLocal(existing);
+        });
+        await act(async () => {
+          await session.stop();
+        });
+        expect(mockState.runMeetingPipeline).not.toHaveBeenCalled();
+        expect(mockState.transitionStatus).toHaveBeenCalledWith(11, 'idle');
+      });
+
+      it.each(['connecting', 'error'])('releases an empty %s cloud meeting', async (status) => {
+        mockCloud.status = status;
+        mockCloud.stop.mockResolvedValue({ utterances: [], droppedWindows: [] });
+        renderProvider();
+        act(() => {
+          session.startCloud(existing);
+        });
+        await act(async () => {
+          await session.stop();
+        });
+
+        expect(mockState.transitionStatus).toHaveBeenCalledWith(11, 'idle');
+        expect(mockState.transitionStatus).not.toHaveBeenCalledWith(11, 'failed');
+      });
+
+      it.each([44, 4096])(
+        'checks a stopped cloud file of %i bytes before retrying',
+        async (size) => {
+          const recordingUri = 'file:///docs/meeting-audio/11.wav';
+          mockGetInfoAsync.mockResolvedValue({ exists: true, size });
+          mockCloud.stop.mockResolvedValue({ utterances: [], droppedWindows: [], recordingUri });
+          renderProvider();
+          act(() => {
+            session.startCloud(existing);
+          });
+          await act(async () => {
+            await session.stop();
+          });
+          if (size === 44) {
+            expect(mockDeleteAsync).toHaveBeenCalledWith(recordingUri, { idempotent: true });
+            expect(mockState.transitionStatus).toHaveBeenCalledWith(11, 'idle');
+            expect(mockState.finalizeCloudMeeting).not.toHaveBeenCalled();
+          } else {
+            expect(mockDeleteAsync).not.toHaveBeenCalled();
+            expect(mockState.finalizeCloudMeeting).toHaveBeenCalled();
+          }
+        },
+      );
+
+      it('still fails a note that kept a recording, so Retry can use it', async () => {
+        mockStoredNote = { id: 11, sourceFile: 'file:///docs/meeting-audio/11.wav' };
+        mockCloud.stop.mockRejectedValue(new Error('finalize failed'));
+        renderProvider();
+        act(() => {
+          session.startCloud(existing);
+        });
+        await act(async () => {
+          await session.stop();
+        });
+
+        expect(mockState.transitionStatus).toHaveBeenCalledWith(11, 'failed');
+        expect(mockState.transitionStatus).not.toHaveBeenCalledWith(11, 'idle');
+      });
+
+      it('preserves a cloud recording when getInfoAsync throws transiently', async () => {
+        const recordingUri = 'file:///docs/meeting-audio/11.wav';
+        mockGetInfoAsync.mockRejectedValue(new Error('disk busy'));
+        mockCloud.stop.mockResolvedValue({ utterances: [], droppedWindows: [], recordingUri });
+        renderProvider();
+        act(() => {
+          session.startCloud(existing);
+        });
+        await act(async () => {
+          await session.stop();
+        });
+
+        expect(mockDeleteAsync).not.toHaveBeenCalled();
+        expect(mockState.finalizeCloudMeeting).toHaveBeenCalled();
+      });
+
+      it('does not delete a 44-byte file or release the note when cloud stop() rejects', async () => {
+        mockGetInfoAsync.mockResolvedValue({ exists: true, size: 44 });
+        mockCloud.stop.mockRejectedValue(new Error('stop failed'));
+        renderProvider();
+        act(() => {
+          session.startCloud(existing);
+        });
+        await act(async () => {
+          await session.stop();
+        });
+
+        expect(mockDeleteAsync).not.toHaveBeenCalled();
+        expect(mockState.transitionStatus).toHaveBeenCalledWith(11, 'failed');
+        expect(mockState.transitionStatus).not.toHaveBeenCalledWith(11, 'idle');
+      });
+
+      it('fails without deleting when local copyAsync throws after capturing real audio', async () => {
+        mockGetInfoAsync.mockResolvedValueOnce({ exists: true, size: 4096 });
+        mockGetInfoAsync.mockResolvedValueOnce({ exists: false });
+        mockCopyAsync.mockRejectedValueOnce(new Error('disk full'));
+        renderProvider();
+        await act(async () => {
+          await session.startLocal(input);
+        });
+        await act(async () => {
+          await session.stop();
+        });
+
+        expect(mockState.deleteNote).not.toHaveBeenCalled();
+        expect(mockState.transitionStatus).toHaveBeenCalledWith(42, 'failed');
+        expect(alertMeetingStartFailed).not.toHaveBeenCalled();
+      });
+    });
   });
 
   describe('a cloud start that fails', () => {
@@ -1010,6 +1301,17 @@ describe('MeetingSessionProvider', () => {
       expect(mockState.finalizeCloudMeeting).toHaveBeenCalledTimes(1);
       expect(session.phase).toBe('idle');
       expect(isMeetingActive()).toBe(false);
+    });
+
+    it('cancels when the account changes while the microphone starts', async () => {
+      setMockUser('first');
+      mockRecording.startRecording.mockImplementationOnce(async () => setMockUser('second'));
+      renderProvider();
+      await act(async () => {
+        expect(await session.startLocal(input)).toBe(false);
+      });
+      expect(mockRecording.cancelRecording).toHaveBeenCalled();
+      expect(mockState.createMeetingNote).not.toHaveBeenCalled();
     });
 
     it('stopActiveMeeting waits for a finish already in flight', async () => {

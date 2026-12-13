@@ -15,6 +15,14 @@ jest.mock('@/services/transcription/LocalParakeetService', () => ({
     stagedDownloadBytes: jest.fn(async () => 0),
   },
 }));
+jest.mock('@/services/reasoning/LocalCleanupModelService', () => ({
+  LocalCleanupModelService: {
+    isAvailable: jest.fn(() => true),
+    downloadModel: jest.fn(async () => undefined),
+    cancelModelDownload: jest.fn(async () => undefined),
+    stagedDownloadBytes: jest.fn(async () => 0),
+  },
+}));
 jest.mock('expo-file-system/legacy', () => ({
   getFreeDiskStorageAsync: jest.fn(async () => 64 * 1024 * 1024 * 1024),
 }));
@@ -22,23 +30,26 @@ jest.mock('@/store/useConfigStore', () => ({
   useConfigStore: { getState: () => ({ updateConfig: jest.fn(async () => undefined) }) },
 }));
 
+import { Platform } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
 import { LocalWhisperService } from '@/services/transcription/LocalWhisperService';
 import { LocalParakeetService } from '@/services/transcription/LocalParakeetService';
+import { LocalCleanupModelService } from '@/services/reasoning/LocalCleanupModelService';
 import { useModelDownloadStore } from '../useModelDownloadStore';
 
 const mockWhisper = LocalWhisperService as jest.Mocked<typeof LocalWhisperService>;
 const mockParakeet = LocalParakeetService as jest.Mocked<typeof LocalParakeetService>;
+const mockCleanup = LocalCleanupModelService as jest.Mocked<typeof LocalCleanupModelService>;
 const mockGetFreeDiskStorage = FileSystem.getFreeDiskStorageAsync as jest.MockedFunction<
   typeof FileSystem.getFreeDiskStorageAsync
 >;
 
 /** The store awaits its staged-size and free-space checks before it reaches downloadModel. */
-async function untilCalled(mock: { mock: { calls: unknown[] } }): Promise<void> {
-  for (let i = 0; i < 20 && mock.mock.calls.length === 0; i += 1) {
+async function untilCalled(mock: { mock: { calls: unknown[] } }, times = 1): Promise<void> {
+  for (let i = 0; i < 20 && mock.mock.calls.length < times; i += 1) {
     await Promise.resolve();
   }
-  expect(mock).toHaveBeenCalled();
+  expect(mock).toHaveBeenCalledTimes(times);
 }
 
 describe('useModelDownloadStore', () => {
@@ -47,9 +58,18 @@ describe('useModelDownloadStore', () => {
     useModelDownloadStore.getState().reset();
     useModelDownloadStore.setState({ completedCount: 0 });
     mockWhisper.isAvailable.mockReturnValue(true);
+    mockWhisper.downloadModel.mockResolvedValue(undefined);
+    mockWhisper.cancelModelDownload.mockResolvedValue(undefined);
     mockParakeet.isAvailable.mockReturnValue(true);
+    mockParakeet.downloadModel.mockResolvedValue(undefined);
+    mockParakeet.cancelModelDownload.mockResolvedValue(undefined);
+    mockParakeet.prepare.mockResolvedValue(undefined);
+    mockCleanup.isAvailable.mockReturnValue(true);
+    mockCleanup.downloadModel.mockResolvedValue(undefined);
+    mockCleanup.cancelModelDownload.mockResolvedValue(undefined);
     mockGetFreeDiskStorage.mockResolvedValue(64 * 1024 * 1024 * 1024);
     mockParakeet.stagedDownloadBytes.mockResolvedValue(0);
+    mockCleanup.stagedDownloadBytes.mockResolvedValue(0);
   });
 
   it('tracks whisper downloads under their own key', async () => {
@@ -254,5 +274,83 @@ describe('useModelDownloadStore', () => {
     resolveDownload?.();
     await start;
     expect(useModelDownloadStore.getState().downloads['parakeet-v2'].status).toBe('idle');
+    expect(mockParakeet.prepare).not.toHaveBeenCalled();
+  });
+
+  it('requires peak zip + unpacked space for Ribbon 1, and extraction space even when zip is staged', async () => {
+    // 1 GB free is not enough from scratch (~1.32 GB peak needed for zip + extracted CoreML bundle).
+    mockParakeet.stagedDownloadBytes.mockResolvedValue(0);
+    mockGetFreeDiskStorage.mockResolvedValue(1_000_000_000);
+    await useModelDownloadStore.getState().startDownload('openwhispr-ribbon-1');
+    expect(useModelDownloadStore.getState().downloads['openwhispr-ribbon-1'].status).toBe('error');
+    expect(mockParakeet.downloadModel).not.toHaveBeenCalled();
+
+    // Even with the full 556 MB archive.zip staged, 500 MB free is not enough for ~762 MB unpack.
+    useModelDownloadStore.getState().reset('openwhispr-ribbon-1');
+    mockParakeet.stagedDownloadBytes.mockResolvedValue(556_001_729);
+    mockGetFreeDiskStorage.mockResolvedValue(500_000_000);
+    await useModelDownloadStore.getState().startDownload('openwhispr-ribbon-1');
+    expect(useModelDownloadStore.getState().downloads['openwhispr-ribbon-1'].status).toBe('error');
+    expect(mockParakeet.downloadModel).not.toHaveBeenCalled();
+
+    // With 900 MB free and zip staged, extraction succeeds.
+    useModelDownloadStore.getState().reset('openwhispr-ribbon-1');
+    mockGetFreeDiskStorage.mockResolvedValue(900_000_000);
+    await useModelDownloadStore.getState().startDownload('openwhispr-ribbon-1');
+    expect(mockParakeet.downloadModel).toHaveBeenCalledWith('ribbon-1', expect.any(Function));
+  });
+
+  it('frees the row at once when cancelled while preparing, and queues one cleanup', async () => {
+    let finishPrepare: (() => void) | undefined;
+    mockParakeet.prepare.mockImplementation(
+      () => new Promise<void>((resolve) => (finishPrepare = resolve)),
+    );
+    // deleteModel waits behind the native prepare, as it does on the service's serial chain.
+    let finishDelete: (() => void) | undefined;
+    mockParakeet.deleteModel.mockImplementation(
+      () => new Promise<void>((resolve) => (finishDelete = resolve)),
+    );
+    const row = (): string => useModelDownloadStore.getState().downloads['parakeet-v3'].status;
+
+    const start = useModelDownloadStore.getState().startDownload('parakeet-v3');
+    await untilCalled(mockParakeet.prepare);
+    expect(row()).toBe('preparing');
+
+    const cancel = useModelDownloadStore.getState().cancelDownload('parakeet-v3');
+    expect(row()).toBe('idle');
+    const again = useModelDownloadStore.getState().cancelDownload('parakeet-v3');
+    await untilCalled(mockParakeet.deleteModel);
+
+    // A restart waits for the cleanup, so the queued delete can't remove the new download.
+    const restart = useModelDownloadStore.getState().startDownload('parakeet-v3');
+    expect(row()).toBe('downloading');
+    await Promise.resolve();
+    expect(mockParakeet.downloadModel).toHaveBeenCalledTimes(1);
+
+    finishPrepare?.();
+    finishDelete?.();
+    await Promise.all([start, cancel, again]);
+    expect(mockParakeet.cancelModelDownload).toHaveBeenCalledTimes(1);
+    expect(mockParakeet.deleteModel).toHaveBeenCalledTimes(1);
+
+    await untilCalled(mockParakeet.prepare, 2);
+    expect(mockParakeet.downloadModel).toHaveBeenCalledTimes(2);
+    finishPrepare?.();
+    await restart;
+    expect(row()).toBe('completed');
+  });
+
+  it('uses platform-specific rebuild instructions when cleanup native module is missing', async () => {
+    const originalOS = Platform.OS;
+    Platform.OS = 'android';
+    mockCleanup.isAvailable.mockReturnValue(false);
+    try {
+      await useModelDownloadStore.getState().startDownload('openwhispr-text-edit-2b-v1-q4_k_m');
+      expect(
+        useModelDownloadStore.getState().downloads['openwhispr-text-edit-2b-v1-q4_k_m'].error,
+      ).toContain('npx expo run:android');
+    } finally {
+      Platform.OS = originalOS;
+    }
   });
 });

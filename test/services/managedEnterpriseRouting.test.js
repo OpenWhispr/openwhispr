@@ -45,7 +45,7 @@ for (const scenario of [
         dispatchEvent() {},
         electronAPI: {
           setDictionary: async () => {},
-          onApiKeyUpdated: (callback) => {
+          onSecretKeyChanged: (callback) => {
             update = callback;
           },
           getBedrockAccessKeyId: async () => (imported ? "synthetic-id" : ""),
@@ -63,9 +63,11 @@ for (const scenario of [
     await initializeSettings();
     if (!imported) {
       imported = true;
+      let version = 0;
       for (const key of ["bedrockAccessKeyId", "bedrockSecretAccessKey", "vertexApiKey"]) {
-        await update(key);
+        update({ key, version: ++version });
       }
+      await new Promise(setImmediate);
     }
     const bedrock = getEnterpriseCallSettings("bedrock", "dictationCleanup");
     const vertex = getEnterpriseCallSettings("vertex", "chatIntelligence");

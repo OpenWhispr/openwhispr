@@ -15,6 +15,20 @@ const NOTE = {
   updated_at: "2026-10-01 10:00:00",
 };
 
+// A chat turn's context for each tool call, as the registry makes it.
+function turnContext({ signal = new AbortController().signal, slots = Infinity } = {}) {
+  let call = 0;
+  let used = 0;
+  return () => ({
+    messageId: "msg-1",
+    toolCallId: `call-${++call}`,
+    signal,
+    onApprovalRequested() {},
+    claimTurnSlot: () => ++used <= slots,
+    releaseTurnSlot: () => used--,
+  });
+}
+
 test.beforeEach(async () => {
   global.window = {
     location: { origin: "https://desktop.test" },
@@ -224,9 +238,19 @@ test("create_note files into a teamspace of the active workspace only", async (t
     },
   });
   const { createCreateNoteTool } = await vite.ssrLoadModule("/services/tools/createNoteTool.ts");
+  // A teamspace note is written once the user approves its card; here every card is approved.
+  const approvals = await vite.ssrLoadModule("/stores/noteApprovalStore.ts");
+  t.after(
+    approvals.useNoteApprovalStore.subscribe((state) => {
+      for (const entry of Object.values(state.entries))
+        if (entry.state === "pending") void approvals.saveNoteApproval(entry.key);
+    })
+  );
+  const context = turnContext();
   // The read scope: A's Private, its teamspace and the legacy one.
-  const createNoteTool = createCreateNoteTool({ spaceIds: [1, 2, 6] });
-  const create = (space) => createNoteTool.execute({ title: "Plan", content: "Ship it", space });
+  const createNoteTool = createCreateNoteTool({ spaceIds: [1, 2, 6], askApproval: true });
+  const create = (space) =>
+    createNoteTool.execute({ title: "Plan", content: "Ship it", space }, context());
   const savedSpaceId = () => saved.at(-1)[6];
 
   // Another workspace's teamspace is unknown here: the note would sync there.
@@ -253,14 +277,19 @@ test("create_note files into a teamspace of the active workspace only", async (t
   };
   const colliding = createCreateNoteTool({
     spaceIds: [1, 2, 6],
+    askApproval: true,
     protectNotes: async (notes) => protectedIds.push(...notes.map((note) => note.id)),
   });
   for (const name of ["Personal", "Private", "Privé"]) {
     globalThis.window.electronAPI.getSpaces = async () =>
       initialSpaces.map((space) => (space.id === 2 || space.id === 3 ? { ...space, name } : space));
     assert.equal(
-      (await colliding.execute({ title: "Plan", content: "Ship", space: name.toLowerCase() }))
-        .success,
+      (
+        await colliding.execute(
+          { title: "Plan", content: "Ship", space: name.toLowerCase() },
+          context()
+        )
+      ).success,
       true
     );
     assert.equal(savedSpaceId(), 2, name);

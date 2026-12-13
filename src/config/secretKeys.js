@@ -88,11 +88,25 @@ const BYOK_API_KEYS = [
     storeKey: "assemblyaiApiKey",
   },
   {
+    base: "zoom-scribe",
+    env: "ZOOM_SCRIBE_API_KEY",
+    get: "getZoomScribeKey",
+    save: "saveZoomScribeKey",
+    storeKey: "zoomScribeApiKey",
+  },
+  {
     base: "elevenlabs",
     env: "ELEVENLABS_API_KEY",
     get: "getElevenlabsKey",
     save: "saveElevenlabsKey",
     storeKey: "elevenlabsApiKey",
+  },
+  {
+    base: "cohere",
+    env: "COHERE_API_KEY",
+    get: "getCohereKey",
+    save: "saveCohereKey",
+    storeKey: "cohereApiKey",
   },
   // Per-scope Custom-endpoint keys. Dictation cleanup's counterpart predates
   // this manifest and keeps its bespoke accessors (CUSTOM_CLEANUP_API_KEY).
@@ -174,6 +188,13 @@ const EXTRA_SECRET_STORE_KEYS = {
   VERTEX_API_KEY: "vertexApiKey",
 };
 
+// Metadata only: events identify the changed renderer field, never its value.
+const SECRET_STORE_KEYS_BY_ENV = {
+  ...Object.fromEntries(BYOK_API_KEYS.map((key) => [key.env, key.storeKey])),
+  ...EXTRA_SECRET_STORE_KEYS,
+  SELF_HOSTED_STT_HEADERS: "selfHostedSttHeaders",
+};
+
 function secretStoreKey(envName) {
   const byok = BYOK_API_KEYS.find((k) => k.env === envName);
   return byok ? byok.storeKey : EXTRA_SECRET_STORE_KEYS[envName] || null;
@@ -185,5 +206,6 @@ module.exports = {
   SECRET_ENV_NAMES,
   NON_REF_SECRET_ENV,
   EXTRA_SECRET_STORE_KEYS,
+  SECRET_STORE_KEYS_BY_ENV,
   secretStoreKey,
 };

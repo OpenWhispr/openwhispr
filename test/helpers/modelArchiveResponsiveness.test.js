@@ -70,8 +70,9 @@ test("JavaScript bzip2 fallback extraction keeps the main event loop responsive"
   manager._runSystemTar = async () => {
     throw new Error("Native tar unavailable");
   };
-  await assertResponsive(() => manager._runTarExtract(archivePath, dir));
-  assert.equal(fs.statSync(path.join(dir, "root/weights.bin")).size, 64 * 1024 * 1024);
+  const extractDir = path.join(dir, "extract");
+  await assertResponsive(() => manager._runTarExtract(archivePath, extractDir));
+  assert.equal(fs.statSync(path.join(extractDir, "root/weights.bin")).size, 64 * 1024 * 1024);
 });
 
 test("missing and corrupt archives reject instead of reporting successful verification", async (t) => {

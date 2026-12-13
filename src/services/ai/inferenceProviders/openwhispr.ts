@@ -17,7 +17,7 @@ export const openwhisprProvider: InferenceProvider = {
 
     const customPrompt = config.systemPrompt
       ? undefined
-      : getSettings().customPrompts.cleanup || undefined;
+      : (config.cleanupPrompt ?? getSettings().customPrompts.cleanup) || undefined;
 
     // "agent" only rides with a screenshot (which already requires the new
     // API) — older servers reject unknown promptMode values, so plain agent
@@ -49,10 +49,11 @@ export const openwhisprProvider: InferenceProvider = {
       });
 
       if (!res?.success) {
-        const err: Error & { code?: string } = new Error(
+        const err: Error & { code?: string; status?: number } = new Error(
           res?.error || "OpenWhispr cloud reasoning failed"
         );
         err.code = res?.code;
+        if (typeof res?.status === "number") err.status = res.status;
         throw err;
       }
 

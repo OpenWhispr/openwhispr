@@ -536,6 +536,8 @@ test("deleting an account leaves none of its subfolders' notes' text", async (t)
   const note = saveMirroredNote(db, "Secret", child.id);
   await settle();
   writeUserFile(privateDir, "P", "Q", "photo.png");
+  // What set-active-account-scope leaves once the server vouched for the bearer.
+  require("../../src/helpers/accountScopeBinding").persist("test-account", tokenState.token);
 
   const result = await invoke("delete-account-data", "test-account", tokenState.generation);
   await settle();

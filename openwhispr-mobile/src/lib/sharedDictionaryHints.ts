@@ -11,6 +11,18 @@ export function sharedWordKey(word: string): string {
 }
 
 /**
+ * Whether a personal word has moved into a shared list: it stays a personal row but applies as a
+ * team word while its shared copy applies (`sharedWordsLower`), so the user's own list and its
+ * count leave it out until that copy is gone.
+ */
+export function isMovedToSharedList(
+  entry: { word: string; sharedAt: number | null },
+  sharedWordsLower: ReadonlySet<string>,
+): boolean {
+  return !!entry.sharedAt && sharedWordsLower.has(sharedWordKey(entry.word));
+}
+
+/**
  * Teammates' words are data another person controls, so they never join the
  * user's own list in a prompt: they go in a JSON array labelled as hints.
  * English in every locale. A verbatim copy of openwhispr-api lib/prompts.ts and

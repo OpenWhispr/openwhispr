@@ -1,5 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const { registerUiTranslationBundles } = require("../lib/uiTranslationFixtures");
 const { createRendererServer, installBrowserGlobals } = require("./rendererTestHarness");
 
 const snapshot = (overrides = {}) => ({
@@ -80,6 +81,7 @@ test("a local-only device refuses sign-in in the user's language", async (t) => 
   );
   const { default: i18n } = await vite.ssrLoadModule("/i18n.ts");
   const { signInWithSocial, signInWithSSO } = await vite.ssrLoadModule("/lib/auth.ts");
+  registerUiTranslationBundles(i18n, ["es"]);
   await i18n.changeLanguage("es");
   t.after(() => i18n.changeLanguage("en"));
   const message = require("../../src/locales/es/translation.json").auth.errors

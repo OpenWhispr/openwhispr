@@ -1,4 +1,4 @@
-import { isOrukeetEndpoint, isSelfHostedTranscription } from "./selfHostedTranscription.js";
+import { isHostedSttEndpoint, isSelfHostedTranscription } from "./selfHostedTranscription.js";
 import { providerError, PROVIDER_ERROR_CODES } from "./providerHttpErrors.js";
 
 // Only an intentionally blank credential permits an anonymous Custom request.
@@ -13,5 +13,5 @@ export function customTranscriptionKeyForRequest(rawKey, resolvedKey) {
 }
 
 export function shouldSkipTranscriptionApiKey(settings) {
-  return isSelfHostedTranscription(settings) && !isOrukeetEndpoint(settings);
+  return isSelfHostedTranscription(settings) && !isHostedSttEndpoint(settings);
 }

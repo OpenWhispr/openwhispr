@@ -1,5 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const { registerUiTranslationBundles } = require("../lib/uiTranslationFixtures");
 const { installBrowserGlobals } = require("../lib/rendererTestHarness");
 
 const record = { objectType: "Opportunity", recordId: "006000000000001AAA" };
@@ -761,6 +762,7 @@ test("a person's Name is labelled as a person's name, in languages that word it 
   });
   const i18n = await loadI18n();
   const previous = i18n.language;
+  registerUiTranslationBundles(i18n, ["ru", "de"]);
   await i18n.changeLanguage("ru");
   t.after(() => i18n.changeLanguage(previous));
   const contact = await registry

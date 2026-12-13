@@ -14,6 +14,7 @@ process.resourcesPath = tmpUserData; // Electron-only global; harmless dummy for
 const fakeElectron = {
   app: { getPath: () => tmpUserData },
   safeStorage: { isEncryptionAvailable: () => false },
+  BrowserWindow: { getAllWindows: () => [] },
 };
 function parseEnvLines(buffer) {
   const out = {};
@@ -56,6 +57,24 @@ Module._load = function (request, ...rest) {
 
 const { BYOK_API_KEYS, SECRET_ENV_NAMES } = require("../../src/config/secretKeys");
 const EnvironmentManager = require("../../src/helpers/environment");
+// These are accessor/manifest checks, not disk tests. Never read a developer's
+// .env or copy inherited credentials into the fixture's plaintext fallback.
+const loadEnvironmentVariables = EnvironmentManager.prototype.loadEnvironmentVariables;
+EnvironmentManager.prototype.loadEnvironmentVariables = () => {};
+const writeEnvFileAtomic = EnvironmentManager.prototype._writeEnvFileAtomic;
+EnvironmentManager.prototype._writeEnvFileAtomic = async () => {};
+
+test("device erasure only starts signed out and stops new credentials until relaunch", () => {
+  const store = require("../../src/helpers/tokenStore");
+  const active = store.set("synthetic-session");
+  assert.equal(store.beginDeviceErase(active.generation), false);
+  const guest = store.clear();
+  assert.equal(store.beginDeviceErase(active.generation), false);
+  assert.equal(store.beginDeviceErase(guest.generation), true);
+  assert.equal(store.set("late-browser-callback").success, false);
+  assert.equal(store.setIfGeneration("late-rotation", guest.generation).success, false);
+  assert.equal(store.get(), null);
+});
 
 beforeEach(() => {
   EnvironmentManager._resetShellImportedSecrets();
@@ -123,6 +142,7 @@ test("custom transcription key can reference $OPENAI_API_KEY", () => {
 test("shell-imported secrets are not written to plaintext .env", async () => {
   const previousOpenAI = process.env.OPENAI_API_KEY;
   const env = new EnvironmentManager();
+  env._writeEnvFileAtomic = writeEnvFileAtomic;
   process.env.OPENAI_API_KEY = "sk-imported-shell";
   env._shellImportedSecrets.add("OPENAI_API_KEY");
   const result = await env.saveAllKeysToEnvFile();
@@ -136,6 +156,7 @@ test("shell-imported secrets are not written to plaintext .env", async () => {
 test("getRawKey returns $NAME for shell-imported secrets and saving that ref does not persist", async () => {
   const previousOpenAI = process.env.OPENAI_API_KEY;
   const env = new EnvironmentManager();
+  env._writeEnvFileAtomic = writeEnvFileAtomic;
   process.env.OPENAI_API_KEY = "sk-imported-shell";
   env._shellImportedSecrets.add("OPENAI_API_KEY");
   assert.equal(env.getRawKey("OPENAI_API_KEY"), "$OPENAI_API_KEY");
@@ -242,6 +263,8 @@ test("self-hosted header JSON round-trips through the existing plaintext fallbac
   const previous = process.env.SELF_HOSTED_STT_HEADERS;
   try {
     const env = new EnvironmentManager();
+    // This round trip is a disk test: write the fixture's own .env for real.
+    env._writeEnvFileAtomic = writeEnvFileAtomic;
     env.saveSelfHostedSttHeaders(serialized);
     await env.saveAllKeysToEnvFile();
     const saved = require("dotenv").parse(fs.readFileSync(path.join(tmpUserData, ".env")));
@@ -299,7 +322,11 @@ function isolateCleanupSettings(t) {
   process.env = {};
   const settingsDir = fs.mkdtempSync(path.join(os.tmpdir(), "ow-cleanup-settings-"));
   t.mock.method(fakeElectron.app, "getPath", () => settingsDir);
+  EnvironmentManager.prototype.loadEnvironmentVariables = loadEnvironmentVariables;
+  EnvironmentManager.prototype._writeEnvFileAtomic = writeEnvFileAtomic;
   t.after(() => {
+    EnvironmentManager.prototype.loadEnvironmentVariables = () => {};
+    EnvironmentManager.prototype._writeEnvFileAtomic = async () => {};
     process.env = originalEnvironment;
     fs.rmSync(settingsDir, { recursive: true, force: true });
   });
@@ -416,7 +443,9 @@ test("an acknowledged migration survives restart with the plaintext fallback", a
   const file = path.join(fakeElectron.app.getPath("userData"), ".env");
   fs.writeFileSync(file, "# Existing user configuration\nUNRELATED_FLAG=keep\n");
   process.env.GROQ_API_KEY = "launcher-only";
-  assert.deepEqual(await env.saveOpenrouterKey("from-legacy#custom", "if-empty"), { success: true });
+  assert.deepEqual(await env.saveOpenrouterKey("from-legacy#custom", "if-empty"), {
+    success: true,
+  });
   process.env = require("dotenv").parse(fs.readFileSync(file));
   assert.equal(process.env.UNRELATED_FLAG, "keep");
   assert.equal(process.env.GROQ_API_KEY, undefined);
@@ -428,19 +457,28 @@ test("a migration blocked by storage failure preserves the displaced shell alias
   const env = isolateCleanupSettings(t);
   process.env.TRANSLATION_CUSTOM_API_KEY = "shell-translation";
   env._shellImportedSecrets.add("TRANSLATION_CUSTOM_API_KEY");
-  const write = t.mock.method(env, "_persistMigratedPlaintext", async () => { throw new Error("disk full"); });
+  const write = t.mock.method(env, "_persistMigratedPlaintext", async () => {
+    throw new Error("disk full");
+  });
   assert.equal((await env.saveTranslationCustomKey("older-user-setting", true)).success, false);
   assert.equal(env.getRawKey("TRANSLATION_CUSTOM_API_KEY"), "$TRANSLATION_CUSTOM_API_KEY");
   assert.equal(env.getTranslationCustomKey(), "shell-translation");
   write.mock.restore();
-  assert.deepEqual(await env.saveTranslationCustomKey("older-user-setting", true), { success: true });
+  assert.deepEqual(await env.saveTranslationCustomKey("older-user-setting", true), {
+    success: true,
+  });
 });
 
 test("concurrent migrations observe the same disk failure and a later user edit survives it", async (t) => {
   const env = isolateCleanupSettings(t);
   let rejectWrite;
-  t.mock.method(env, "_persistMigratedPlaintext", () =>
-    new Promise((_resolve, reject) => { rejectWrite = reject; })
+  t.mock.method(
+    env,
+    "_persistMigratedPlaintext",
+    () =>
+      new Promise((_resolve, reject) => {
+        rejectWrite = reject;
+      })
   );
   const first = env.saveOpenrouterKey("upgrade-source", "if-empty");
   const second = env.saveOpenrouterKey("another-window", "if-empty");
@@ -456,7 +494,9 @@ test("an unreadable encrypted upgrade slot survives conditional migration until 
   const crypto = require("../../src/helpers/secretCrypto");
   t.mock.method(crypto, "isAvailable", () => true);
   t.mock.method(crypto, "encrypt", (value) => Buffer.from(value));
-  const decrypt = t.mock.method(crypto, "decrypt", () => { throw new Error("locked"); });
+  const decrypt = t.mock.method(crypto, "decrypt", () => {
+    throw new Error("locked");
+  });
   const slot = env._getSecretFilePath("TRANSLATION_CUSTOM_API_KEY");
   fs.mkdirSync(path.dirname(slot), { recursive: true });
   fs.writeFileSync(slot, "encrypted-old-setting");
@@ -470,7 +510,8 @@ test("an unreadable encrypted upgrade slot survives conditional migration until 
       passwdShell: "/bin/bash",
       existsSync: () => true,
       execFile: async () => ({
-        stdout: shell.ENV_EXPORT_SENTINEL +
+        stdout:
+          shell.ENV_EXPORT_SENTINEL +
           "\nTRANSLATION_CUSTOM_API_KEY=wrong-shell-account\0GROQ_API_KEY=shell-account\0",
       }),
     })
@@ -723,7 +764,9 @@ test("migration and restart retain encrypted legacy keys referenced by other sco
   const clear = t.mock.method(restarted, "_saveSecretKey");
   restarted.saveCleanupCustomKey("");
   await Promise.all(clear.mock.calls.map((call) => call.result));
-  process.env = require("dotenv").parse(fs.readFileSync((await restarted.saveAllKeysToEnvFile()).path));
+  process.env = require("dotenv").parse(
+    fs.readFileSync((await restarted.saveAllKeysToEnvFile()).path)
+  );
   assert.equal(process.env.CUSTOM_REASONING_API_KEY, undefined);
   await restarted._loadAllSecrets();
   assert.equal(restarted.getRawCleanupCustomKey(), "");
@@ -761,7 +804,9 @@ test("interrupted migration preserves an existing encrypted slot when the keyrin
   const crypto = require("../../src/helpers/secretCrypto");
   t.mock.method(crypto, "isAvailable", () => true);
   t.mock.method(crypto, "encrypt", (value) => Buffer.from(value));
-  const decrypt = t.mock.method(crypto, "decrypt", () => { throw new Error("locked"); });
+  const decrypt = t.mock.method(crypto, "decrypt", () => {
+    throw new Error("locked");
+  });
   const slot = env._getSecretFilePath("OPENAI_API_KEY");
   fs.mkdirSync(path.dirname(slot), { recursive: true });
   fs.writeFileSync(slot, "encrypted-user-setting");
@@ -1127,7 +1172,9 @@ test("two failed locked edits restore the last usable credential in memory and o
   const edit = env.saveCleanupCustomKey("replacement-account");
   assert.equal((await clear).success, false);
   assert.deepEqual(await edit, {
-    success: false, reason: "storage-unavailable", retained: "$CUSTOM_CLEANUP_API_KEY",
+    success: false,
+    reason: "storage-unavailable",
+    retained: "$CUSTOM_CLEANUP_API_KEY",
   });
   assert.equal(env.getCleanupCustomKey(), "$OLD_PASSWORD");
   assert.equal(env.getRawCleanupCustomKey(), "$CUSTOM_CLEANUP_API_KEY");

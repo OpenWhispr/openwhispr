@@ -154,6 +154,7 @@ describe('drainKeyboardDirectOutbox', () => {
         requestContext: 'keyboard',
         keyboardTone: 'formal',
         duration: 4,
+        spokenDurationMs: 4000,
         createdAt: NOW - 29 * MINUTE,
       },
     ]);
@@ -290,6 +291,7 @@ describe('drainKeyboardDirectOutbox', () => {
         audioFileName: 'job-1.m4a',
         audioMimeType: 'audio/mp4',
         duration: 4,
+        spokenDurationMs: 4000,
         provider: 'cloud',
         requestContext: 'keyboard',
         keyboardTone: 'formal',
@@ -336,7 +338,7 @@ describe('drainKeyboardDirectOutbox', () => {
       'job-1.pcm': 'x'.repeat(64000),
     });
     await drainKeyboardDirectOutbox(h.deps);
-    expect(h.failed).toEqual([expect.objectContaining({ duration: 2 })]);
+    expect(h.failed).toEqual([expect.objectContaining({ duration: 2, spokenDurationMs: 2000 })]);
   });
 
   it('leaves a recent pending dictation to the keyboard', async () => {
@@ -454,6 +456,7 @@ describe('drainKeyboardDirectOutbox', () => {
         requestContext: 'keyboard',
         keyboardTone: 'formal',
         duration: 4,
+        spokenDurationMs: 4000,
         createdAt: NOW - 29 * MINUTE,
       },
     ]);
@@ -483,6 +486,7 @@ describe('drainKeyboardDirectOutbox', () => {
         audioFileName: 'job-1.wav',
         audioMimeType: 'audio/wav',
         duration: 4,
+        spokenDurationMs: 4000,
         provider: 'local',
         localOnly: true,
         requestContext: 'keyboard',
@@ -546,6 +550,47 @@ describe('drainKeyboardDirectOutbox', () => {
     expect(h.events).toEqual([expect.objectContaining({ provider: 'cloud' })]);
     expect(h.failed).toEqual([expect.objectContaining({ id: 'job-2', provider: 'cloud' })]);
     expect(h.failed[0]).not.toHaveProperty('localOnly');
+  });
+
+  it('drops a voice assistant instruction instead of making it a History row', async () => {
+    const h = harness({
+      'job-1.json': JSON.stringify(
+        record({
+          engine: 'assistant',
+          status: 'pending',
+          startedAtMs: NOW - 20 * MINUTE,
+          text: null,
+          originalText: null,
+        }),
+      ),
+      'job-1.m4a': 'audio',
+      'job-2.json': JSON.stringify(
+        record({ jobId: 'job-2', engine: 'assistant', status: 'failed', text: null }),
+      ),
+      'job-2.pcm': 'raw',
+      'job-3.json': JSON.stringify(
+        record({ jobId: 'job-3', engine: 'assistant', status: 'completed', text: 'rewrite it' }),
+      ),
+      'job-4.json': JSON.stringify(
+        record({
+          jobId: 'job-4',
+          engine: 'assistant',
+          status: 'pending',
+          startedAtMs: NOW - 2 * MINUTE,
+          text: null,
+          originalText: null,
+        }),
+      ),
+      'job-4.m4a': 'in-flight',
+    });
+    expect(await drainKeyboardDirectOutbox(h.deps)).toEqual({
+      completed: 0,
+      failed: 0,
+      dropped: 3,
+    });
+    expect(h.added).toEqual([]);
+    expect(h.failed).toEqual([]);
+    expect(Object.keys(h.disk).sort()).toEqual(['job-4.json', 'job-4.m4a']);
   });
 
   it('treats an engine it does not know as local, never as cloud', async () => {

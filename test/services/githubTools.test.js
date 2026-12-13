@@ -794,7 +794,9 @@ test("a sent issue tells the model who GitHub notified, from the card as sent", 
   const mentioned = githubCreateIssueTool.execute({ title: "Ping @alice" }, context());
   const key = await cardFor(approvals, "call-1");
   // The user adds someone on the card before Send.
-  approvals.updateApprovalDraft(key, { fields: { body: "See `@bob` and @Alice, cc @carol" } });
+  approvals.updateApprovalDraft(key, {
+    fields: { body: "See `@bob` and @Alice, cc @ca\u00ADrol" },
+  });
   await approvals.approveAction(key);
   const quiet = githubCreateIssueTool.execute({ title: "Login times out" }, context());
   await approvals.approveAction(await cardFor(approvals, "call-2"));
@@ -803,15 +805,15 @@ test("a sent issue tells the model who GitHub notified, from the card as sent", 
   assert.equal("notified" in (await quiet).data, false);
 });
 
-test("an unedited send reports who GitHub notified from what the call prepared", async (t) => {
+test("unedited issues and comments report mentions from the normalized card", async (t) => {
   // The card reports final fields only when the user edited them.
   const answers = [
     { ...ISSUE_PREVIEW, fields: { title: "Ping @alice", body: "cc @bob" } },
     {
       verbKey: "comment",
       destinationLabel: "acme/api#4",
-      body: "Thanks @carol",
-      fields: { body: "Thanks @carol" },
+      body: "Thanks @danielle",
+      fields: { body: "Thanks @danielle" },
     },
   ];
   let prepared = 0;
@@ -838,12 +840,12 @@ test("an unedited send reports who GitHub notified from what the call prepared",
   const { context } = await turn();
 
   const created = githubCreateIssueTool.execute(
-    { title: "Ping\n@alice", body: "cc @bob" },
+    { title: "Ping\n@al\u00ADice", body: "cc @b\u200Bob" },
     context()
   );
   await approvals.approveAction(await cardFor(approvals, "call-1"));
   const commented = githubCommentTool.execute(
-    { target: "acme/api#4", body: "Thanks @carol" },
+    { target: "acme/api#4", body: "Thanks @dan\u00ADielle" },
     context()
   );
   await approvals.approveAction(await cardFor(approvals, "call-2"));
@@ -853,7 +855,7 @@ test("an unedited send reports who GitHub notified from what the call prepared",
   assert.equal("final" in issue, false);
   assert.deepEqual(issue.notified, ["@alice", "@bob"]);
   assert.equal("final" in comment, false);
-  assert.deepEqual(comment.notified, ["@carol"]);
+  assert.deepEqual(comment.notified, ["@danielle"]);
 });
 
 test("titles and bodies are measured in characters, as the card and main measure them", async (t) => {

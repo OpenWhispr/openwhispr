@@ -55,6 +55,7 @@ export function useAgentChat({
     sourceNoteId: persistence.noteId ?? undefined,
     allowConnectors: true,
     allowInteractions: true,
+    allowNoteApprovals: true,
     skillsEnabled: true,
     onStreamComplete: persistence.saveAssistantMessage,
     claimConversation: persistence.claimConversation,

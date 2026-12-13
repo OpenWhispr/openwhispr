@@ -3,7 +3,6 @@ import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { Text } from '@/components/ui/Text';
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { SwipeableCard } from '@/components/ui/SwipeableCard';
-import { SearchField } from '@/components/ui/SearchField';
 import { Fab, FAB_BOTTOM_PADDING } from '@/components/ui/Fab';
 import { AddSnippetSheet } from '@/components/features/AddSnippetSheet';
 import { useSnippetsStore } from '@/store/useSnippetsStore';
@@ -31,11 +30,14 @@ function SnippetRow({
         className="bg-secondarySystemGroupedBackground px-4 py-3.5"
       >
         <View className="flex-row items-center gap-2">
-          <Text className="shrink-0 text-[15px] font-semibold text-label" numberOfLines={1}>
+          <Text
+            className="max-w-[40%] shrink-0 text-[15px] font-semibold text-label"
+            numberOfLines={1}
+          >
             {snippet.trigger}
           </Text>
           <SystemIcon name="arrow.right" mdName="ArrowRight" size={12} color="tertiaryLabel" />
-          <Text className="min-w-0 flex-1 text-[15px] text-secondaryLabel" numberOfLines={1}>
+          <Text className="min-w-0 flex-1 text-[15px] text-secondaryLabel" numberOfLines={2}>
             {snippet.replacement}
           </Text>
         </View>
@@ -74,13 +76,12 @@ function EmptyState({ onAdd }: { onAdd: () => void }) {
   );
 }
 
-export function SnippetsView() {
+export function SnippetsView({ query = '' }: { query?: string }) {
   const entries = useSnippetsStore((s) => s.entries);
   const addSnippet = useSnippetsStore((s) => s.addSnippet);
   const updateSnippet = useSnippetsStore((s) => s.updateSnippet);
   const removeSnippet = useSnippetsStore((s) => s.removeSnippet);
 
-  const [query, setQuery] = useState('');
   const [sheetOpen, setSheetOpen] = useState(false);
   const [editing, setEditing] = useState<Snippet | null>(null);
 
@@ -136,14 +137,9 @@ export function SnippetsView() {
           contentContainerStyle={[readableColumn, { paddingBottom: FAB_BOTTOM_PADDING }]}
           showsVerticalScrollIndicator={false}
         >
-          <View className="mx-4 mb-3 mt-3 flex-row">
-            <SearchField
-              value={query}
-              onChangeText={setQuery}
-              placeholder="Search snippets"
-              accessibilityLabel="Search snippets"
-            />
-          </View>
+          <Text className="mx-5 mb-3 mt-2 text-[14px] leading-5 text-secondaryLabel">
+            Say the cue while you dictate and OpenWhispr writes the full text for you.
+          </Text>
 
           {hasNoResults ? (
             <View className="items-center px-8 pt-12">

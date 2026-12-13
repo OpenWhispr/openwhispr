@@ -1,10 +1,9 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
 const vm = require("node:vm");
+const { readSource } = require("./harness/sourceText");
 
-const main = fs.readFileSync(path.join(__dirname, "../../main.js"), "utf8");
+const main = readSource("main.js");
 const start = main.indexOf("function registerOpenWhisprProtocol() {");
 assert.notEqual(start, -1);
 const source = main.slice(start, main.indexOf("\n}\n", start) + 2);

@@ -180,23 +180,24 @@ Until then, release the main key first: for Ctrl+Shift+D, lift D while Ctrl and 
 
 **macOS:**
 
-1. Grant Screen Recording permission: System Settings → Privacy & Security → Screen Recording → enable OpenWhispr
-2. Restart the app after granting permission
-3. Ensure Google Calendar is connected in Integrations
+1. Grant Screen & System Audio Recording permission: System Settings → Privacy & Security → Screen & System Audio Recording → enable OpenWhispr
+2. Restart the app after granting permission if audio capture was already running
+3. Connect Google Calendar, Microsoft Outlook, or Apple Calendar in Integrations if you want calendar-based meeting prompts
 
 **Windows:**
 
-1. System audio is captured by `windows-system-audio-helper.exe` (WASAPI process loopback), which hears every app on every output device — no permission prompt is needed
-2. If the helper is missing or fails (requires Windows 10 2004+), OpenWhispr automatically falls back to Chromium loopback, which only hears the _default_ output device — make sure your meeting app plays through the default device in that case
-3. On some machines the helper starts successfully but captures only digital silence — and Microsoft Teams call audio appears to be hidden from it regardless of configuration. OpenWhispr detects this a few seconds in (its capture is silent while an output device is still metering audio), starts Chromium loopback alongside, and switches the recording to it once it hears audio the helper is missing; the debug log shows `Windows system audio helper captured only silence, starting renderer loopback beside it`, then `Renderer loopback took over system audio capture`. The check runs for the whole meeting, so a call that goes missing after some other sound was captured still switches over — though audio playing continuously alongside the meeting (music in a browser tab, say) can mask it, since our capture never falls silent
-4. If transcription shows "Continuing with microphone only", system audio capture failed entirely; check debug logs for `windows-system-audio-helper` entries
+1. `windows-system-audio-helper.exe` captures media and call audio directly from each active Windows output device using WASAPI loopback. It follows devices as they connect or disconnect and needs no permission prompt
+2. If the helper is unavailable, OpenWhispr falls back to Chromium loopback. Set your meeting app to play through the default Windows output device so Chromium can hear it
+3. If no output device can be captured for a few seconds mid-meeting, OpenWhispr starts Chromium loopback beside the helper and switches to it once it hears audio the helper is missing; the debug log shows `Windows system audio helper captured only silence, starting renderer loopback beside it`
+4. Everything played on your output devices is recorded, including OpenWhispr's own sounds: answers you have the assistant read aloud during a meeting appear in its transcript
+5. If transcription shows "Continuing with microphone only", check the debug logs for `windows-system-audio-helper` errors
 
 **All Platforms:**
 
-1. Check that meeting detection is enabled in settings
-2. Verify your OpenAI API key is valid (required for Realtime API transcription)
-3. Ensure your meeting app (Zoom, Teams, FaceTime) is running — process detection looks for known meeting applications
-4. If auto-detection fails, you can manually start recording from the in-app meeting prompt (an always-on-top overlay card — it works even with Focus/Do Not Disturb on and never appears in screen shares)
+1. Check that meeting detection is enabled in Settings → Meetings
+2. Verify your selected Note Recording transcription mode (OpenWhispr Cloud, an on-device speech model, a self-hosted endpoint, or a streaming BYOK/enterprise provider) is configured and ready
+3. Ensure your meeting app (Zoom, Teams, Meet, Webex, Slack, FaceTime) is running — process and mic detection watch active calls
+4. If auto-detection doesn't appear, start recording manually from Notes or the in-app meeting prompt (an always-on-top overlay card that never appears in screen shares)
 
 ### Voice Assistant Issues
 
@@ -221,7 +222,7 @@ Until then, release the main key first: for Ctrl+Shift+D, lift D while Ctrl and 
 
 **Antivirus / Windows Defender blocking binaries:**
 
-whisper.cpp and FFmpeg may be quarantined silently. Add OpenWhispr to exclusions: Settings → Virus & threat protection → Exclusions.
+`whisper-server`, `sherpa-onnx`, `llama-server`, and FFmpeg may be quarantined silently. Add OpenWhispr to exclusions: Settings → Virus & threat protection → Exclusions.
 
 **Permission errors:**
 
@@ -231,9 +232,9 @@ Right-click OpenWhispr → Run as administrator (or set permanently in Propertie
 
 Allow OpenWhispr through Windows Firewall when using cloud transcription providers.
 
-**Firewall prompt for sherpa-onnx (local Parakeet transcription):**
+**Firewall prompt for sherpa-onnx (local Ribbon 1, Parakeet, and Cohere transcription):**
 
-Windows may ask whether to allow `sherpa-onnx-ws-win32-x64` on public and private networks the first time local Parakeet transcription starts. The bundled sherpa-onnx server only serves OpenWhispr itself over `127.0.0.1`, but it has no loopback-only bind option, so Windows sees it listening on all interfaces. Either choice is safe — Windows never filters loopback traffic, so transcription works even if you click Cancel. All-users installs register a firewall rule that blocks outside access and suppresses the prompt entirely; per-user installs may still see it once.
+Windows may ask whether to allow `sherpa-onnx-ws-win32-x64` on public and private networks the first time local ONNX speech transcription starts. The bundled sherpa-onnx server only serves OpenWhispr itself over `127.0.0.1`, but it has no loopback-only bind option, so Windows sees it listening on all interfaces. Either choice is safe — Windows never filters loopback traffic, so transcription works even if you click Cancel. All-users installs register a firewall rule that blocks outside access and suppresses the prompt entirely; per-user installs may still see it once.
 
 **Complete reset (after uninstalling):**
 

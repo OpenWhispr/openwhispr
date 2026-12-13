@@ -3,6 +3,7 @@ import type { ToolDefinition, ToolExecutionContext, ToolResult } from "../ToolRe
 import {
   bareEmailAddress,
   buildComposeRequest,
+  isContactEmailAddress,
   isValidEmailAddress,
   recipientLabel,
 } from "../../../helpers/connectors/emailCompose";
@@ -125,12 +126,24 @@ interface Recipients {
 }
 
 // Names and malformed addresses go back to the model, which fixes the call
-// or looks the person up; nothing is prepared or opened for them.
-function recipientsOrQuestion(args: Record<string, unknown>): Recipients | ToolResult {
+// or looks the person up; nothing is prepared or opened for them. Only the
+// Gmail card refuses addresses it can't show faithfully (isValidEmailAddress);
+// a compose window shows the user the address in their own email app.
+function recipientsOrQuestion(
+  args: Record<string, unknown>,
+  { onCard }: { onCard: boolean }
+): Recipients | ToolResult {
   const to = addressList(args.to);
   const cc = addressList(args.cc);
-  const invalid = [...to, ...cc].filter((address) => !isValidEmailAddress(address));
+  const accepts = onCard ? isValidEmailAddress : isContactEmailAddress;
+  const invalid = [...to, ...cc].filter((address) => !accepts(address));
   if (to.length === 0 || invalid.length > 0) {
+    const unsupported = invalid.filter(isContactEmailAddress);
+    if (unsupported.length > 0) {
+      return needsClarificationResult(
+        `The email card cannot display these mixed-direction addresses reliably: ${unsupported.map((address) => JSON.stringify(address)).join(", ")}. Ask the user for alternate addresses before drafting. Do not omit these recipients or retry the same addresses.`
+      );
+    }
     const rejected = invalid.map((address) => JSON.stringify(address)).join(", ");
     return needsClarificationResult(
       `Every recipient must be an email address like name@example.com${rejected ? ` (not ${rejected})` : ""}. If you already know the address, call email_draft again with it. If you only have a name, call find_contact first.`
@@ -207,7 +220,7 @@ function createGmailSendTool(canConnect: boolean): ToolDefinition {
       args: Record<string, unknown>,
       context?: ToolExecutionContext
     ): Promise<ToolResult> {
-      const recipients = recipientsOrQuestion(args);
+      const recipients = recipientsOrQuestion(args, { onCard: true });
       if (isToolResult(recipients)) return recipients;
       if (context?.signal.aborted) return notSentResult("cancelled");
 
@@ -267,7 +280,7 @@ function createComposeDraftTool(target: ComposeTarget): ToolDefinition {
       args: Record<string, unknown>,
       context?: ToolExecutionContext
     ): Promise<ToolResult> {
-      const recipients = recipientsOrQuestion(args);
+      const recipients = recipientsOrQuestion(args, { onCard: false });
       if (isToolResult(recipients)) return recipients;
       const { to, cc } = recipients;
 

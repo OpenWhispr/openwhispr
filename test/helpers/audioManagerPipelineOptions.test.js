@@ -34,7 +34,7 @@ async function load(t, cachePrefix) {
   usePolicyStore.setState({ status: "unmanaged", policy: null });
   const createManager = (fields) =>
     Object.assign(Object.create(AudioManager.prototype), {
-      sttConfig: { orukeetPipeline: "gemma12" },
+      sttConfig: { hostedSttPipeline: "gemma12" },
       ...fields,
     });
   return { window, useSettingsStore, usePolicyStore, createManager };
@@ -43,7 +43,7 @@ async function load(t, cachePrefix) {
 test("combined cleanup options honor every eligibility guard and use the actual prompt/dictionary", async (t) => {
   const { window, useSettingsStore, usePolicyStore, createManager } = await load(
     t,
-    "orukeet-pipeline-guards-"
+    "hosted-stt-pipeline-guards-"
   );
   const manager = createManager();
   useSettingsStore.setState(good);
@@ -98,7 +98,7 @@ test("combined cleanup options honor every eligibility guard and use the actual 
       {
         voiceAgentRequested: false,
         translationRequested: false,
-        sttConfig: { orukeetPipeline: "gemma12" },
+        sttConfig: { hostedSttPipeline: "gemma12" },
       },
       entry.manager
     );
@@ -112,7 +112,7 @@ test("combined cleanup options honor every eligibility guard and use the actual 
   Object.assign(manager, {
     voiceAgentRequested: false,
     translationRequested: false,
-    sttConfig: { orukeetPipeline: "gemma12" },
+    sttConfig: { hostedSttPipeline: "gemma12" },
   });
   const policy = {
     version: 1,
@@ -134,7 +134,7 @@ test("combined cleanup options honor every eligibility guard and use the actual 
   const calls = [];
   manager.isRecordingAllowedByPolicy = () => true;
   manager.shouldUseStreaming = () => true;
-  manager.getStreamingProviderName = () => "orukeet";
+  manager.getStreamingProviderName = () => "hosted-stt";
   manager.cacheMicrophoneDeviceId = async () => {};
   manager.getKeyterms = () => [];
   window.electronAPI.dictationRealtimeWarmup = async (options) => {
@@ -157,9 +157,9 @@ test("combined cleanup options honor every eligibility guard and use the actual 
   assert.ok(calls[0].pipelineOptions);
 });
 
-// An Orukeet streaming start, its app classified only when the test calls
+// A Hosted STT streaming start, its app classified only when the test calls
 // classify().
-async function loadOrukeetStart(t, cachePrefix, settings = good) {
+async function loadHostedSttStart(t, cachePrefix, settings = good) {
   const { window, useSettingsStore, createManager } = await load(t, cachePrefix);
   useSettingsStore.setState(settings);
   const classifier = {};
@@ -191,7 +191,7 @@ async function loadOrukeetStart(t, cachePrefix, settings = good) {
       createMediaStreamSource: () => audioNode,
       createAnalyser: () => audioNode,
     }),
-    getStreamingProviderName: () => "orukeet",
+    getStreamingProviderName: () => "hosted-stt",
     getStreamingProvider: () => ({
       onPartial: () => () => {},
       onFinal: () => () => {},
@@ -220,8 +220,8 @@ async function loadOrukeetStart(t, cachePrefix, settings = good) {
 }
 
 // With Tone & Style on and the built-in cleanup prompt.
-const loadTonedOrukeetStart = (t, cachePrefix) =>
-  loadOrukeetStart(t, cachePrefix, {
+const loadTonedHostedSttStart = (t, cachePrefix) =>
+  loadHostedSttStart(t, cachePrefix, {
     ...good,
     toneStyleEnabled: true,
     customPrompts: { cleanup: "" },
@@ -232,16 +232,16 @@ const tick = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // The capture is stereo (#472) and the worklet reads one channel, so Web Audio
 // mixes both down first, as the batch path's FFmpeg -ac 1 does.
 test("a streaming start has Web Audio mix the microphone down to the one channel its PCM worklet reads", async (t) => {
-  const { manager } = await loadOrukeetStart(t, "orukeet-pipeline-stereo-");
+  const { manager } = await loadHostedSttStart(t, "hosted-stt-pipeline-stereo-");
   assert.equal(await manager.startStreamingRecording(), true);
   assert.equal(manager.streamingProcessor.options?.channelCount, 1);
   assert.equal(manager.streamingProcessor.options?.channelCountMode, "explicit");
 });
 
 test("with a custom cleanup prompt, which takes no tone, a start and the next warmup mint combined cleanup with no app known", async (t) => {
-  const { window, useSettingsStore, manager, minted } = await loadTonedOrukeetStart(
+  const { window, useSettingsStore, manager, minted } = await loadTonedHostedSttStart(
     t,
-    "orukeet-pipeline-tone-custom-"
+    "hosted-stt-pipeline-tone-custom-"
   );
   useSettingsStore.setState({ customPrompts: good.customPrompts });
 
@@ -266,9 +266,9 @@ test("with a custom cleanup prompt, which takes no tone, a start and the next wa
 });
 
 test("with Tone & Style on, a streaming start holds audio while it waits to mint combined cleanup for the app it learns in time, and the next warmup expects the same", async (t) => {
-  const { window, manager, minted, sent, workletPort, classify } = await loadTonedOrukeetStart(
+  const { window, manager, minted, sent, workletPort, classify } = await loadTonedHostedSttStart(
     t,
-    "orukeet-pipeline-tone-"
+    "hosted-stt-pipeline-tone-"
   );
 
   manager.beginToneStyleCapture();
@@ -314,7 +314,10 @@ test("with Tone & Style on, a streaming start holds audio while it waits to mint
 });
 
 test("the start's wait for the app counts from the capture, so it overlaps the mic opening", async (t) => {
-  const { manager, minted } = await loadTonedOrukeetStart(t, "orukeet-pipeline-tone-deadline-");
+  const { manager, minted } = await loadTonedHostedSttStart(
+    t,
+    "hosted-stt-pipeline-tone-deadline-"
+  );
   manager.beginToneStyleCapture();
   // The mic took the whole 250 ms to open: the start mints at once.
   await tick(260);
@@ -326,9 +329,9 @@ test("the start's wait for the app counts from the capture, so it overlaps the m
 });
 
 test("a start cancelled while it waits for the app mints no session", async (t) => {
-  const { manager, minted, classify } = await loadTonedOrukeetStart(
+  const { manager, minted, classify } = await loadTonedHostedSttStart(
     t,
-    "orukeet-pipeline-tone-cancel-"
+    "hosted-stt-pipeline-tone-cancel-"
   );
   manager.beginToneStyleCapture();
   const starting = manager.startStreamingRecording();
@@ -342,7 +345,7 @@ test("a start cancelled while it waits for the app mints no session", async (t) 
 });
 
 test("combined cleanup options carry shared words in sharedDictionary only when there are some", async (t) => {
-  const { useSettingsStore, createManager } = await load(t, "orukeet-pipeline-shared-");
+  const { useSettingsStore, createManager } = await load(t, "hosted-stt-pipeline-shared-");
   const manager = createManager();
   useSettingsStore.setState({
     ...good,

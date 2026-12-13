@@ -480,4 +480,8 @@ export interface NotesRepository {
   restoreMeetingRecordingPath(noteId: number, sourceFile: string): void;
   /** Update selected calendar context; public notes mark pending sync, private notes stay local-only. */
   updateNoteCalendarContext(noteId: number, updates: MeetingCalendarContextUpdate): void;
+  /** Every live note linked to a calendar event, with the link as stored. */
+  getCalendarLinkedNotes(userId: string): CalendarLinkedNote[];
 }
+
+export type CalendarLinkedNote = Pick<Note, 'id' | 'calendarEventId'>;

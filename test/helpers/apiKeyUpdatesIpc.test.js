@@ -1,3 +1,4 @@
+const { createSessionOwners } = require("./harness/sessionOwners");
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const Module = require("node:module");
@@ -47,6 +48,7 @@ const bindings = [
 ];
 const storeKeyForEnv = Object.fromEntries(bindings.map(({ env, storeKey }) => [env, storeKey]));
 const handlers = new Map();
+const sessionOwners = createSessionOwners();
 const eventHandlers = new Map();
 const keys = new Map();
 const notifications = [];
@@ -145,10 +147,14 @@ class FakeStreaming {
     this.warmToken = null;
     return { text: "" };
   }
+  resetWarmIdleTimer(timeoutMs) {
+    this.idleTimerResets = (this.idleTimerResets || 0) + 1;
+    this.lastIdleTimeoutMs = timeoutMs;
+  }
 }
 FakeStreaming.normalizeLanguage =
   require("../../src/helpers/openaiRealtimeStreaming").normalizeLanguage;
-class FakeOrukeet extends FakeStreaming {}
+class FakeHostedStt extends FakeStreaming {}
 
 const modulePath = require.resolve("../../src/helpers/ipcHandlers");
 // Meetings resolve their streaming clients through this table instead.
@@ -170,7 +176,11 @@ const electron = {
     isPackaged: false,
   },
   ipcMain: {
-    handle: (name, fn) => handlers.set(name, fn),
+    handle: (name, fn) =>
+      handlers.set(
+        name,
+        sessionOwners.trusting(name, fn, () => "account")
+      ),
     on: (name, fn) => eventHandlers.set(name, fn),
     removeHandler() {},
   },
@@ -181,14 +191,15 @@ const electron = {
   },
   net: {
     // BYOK mints present the saved key; managed ones present the account session.
-    fetch: async (url, init) => ({
-      ok: true,
-      json: async () => {
-        if (url.endsWith("/api/workspaces")) return { data: [] };
-        const token = await fetchToken(init.headers.Authorization);
-        return { token, clientSecret: token, clientSecrets: [token, token] };
+    fetch: async (url, init) =>
+      sessionOwners.answer(url, init) ?? {
+        ok: true,
+        json: async () => {
+          if (url.endsWith("/api/workspaces")) return { data: [] };
+          const token = await fetchToken(init.headers.Authorization);
+          return { token, clientSecret: token, clientSecrets: [token, token] };
+        },
       },
-    }),
   },
   shell: {},
   dialog: {},
@@ -205,8 +216,8 @@ Module._load = function (request, parent, isMain) {
   }
   if (parent?.filename === modulePath) {
     if (streamingModules.includes(request)) return FakeStreaming;
-    if (request === "./orukeetStreaming")
-      return { OrukeetStreaming: FakeOrukeet, MANAGED_STREAM_OPTIONS: {} };
+    if (request === "./hostedSttStreaming")
+      return { HostedSttStreaming: FakeHostedStt, MANAGED_STREAM_OPTIONS: {} };
     if (request === "./geminiLiveStreaming")
       return {
         ...originalLoad.call(this, request, parent, isMain),
@@ -803,16 +814,15 @@ function withManagedApi(t) {
 const rodeWarm = (provider, property, result) =>
   provider === "gemini" ? result.usedWarmConnection : target[property].rodeWarm;
 
-test("every secret saver notifies peers by name only, including removal", () => {
+// Renderers hear about a change from the environment manager's secret-key-changed event.
+test("every secret saver saves its key, including removal, without notifying windows itself", () => {
   for (const { channel, storeKey, get } of bindings) {
     for (const value of ["secret-sentinel", ""]) {
       notifications.length = 0;
       assert.deepEqual(invoke(channel, value), { success: true });
       assert.equal(environmentManager[get](), value);
-      assert.deepEqual(notifications, [[2, "api-key-updated", storeKey]]);
-      notifications.length = 0;
       assert.deepEqual(invoke(channel, value), { success: true });
-      assert.deepEqual(notifications, [], `${storeKey} re-saved unchanged`);
+      assert.deepEqual(notifications, [], storeKey);
     }
   }
   assert.throws(
@@ -823,55 +833,59 @@ test("every secret saver notifies peers by name only, including removal", () => 
 
 test("re-saving an unedited $VAR reference is no change", () => {
   notifications.length = 0;
-  invoke("save-custom-transcription-key", "$OPENAI_API_KEY");
-  assert.deepEqual(notifications, [[2, "api-key-updated", "customTranscriptionApiKey"]]);
-  notifications.length = 0;
-  invoke("save-custom-transcription-key", "$OPENAI_API_KEY");
+  const before = invoke("get-sarvam-key-generation");
+  invoke("save-sarvam-key", "$OPENAI_API_KEY");
+  const afterSave = invoke("get-sarvam-key-generation");
+  assert.equal(afterSave, before + 1);
+  invoke("save-sarvam-key", "$OPENAI_API_KEY");
+  assert.equal(invoke("get-sarvam-key-generation"), afterSave);
   assert.deepEqual(notifications, []);
-  invoke("save-custom-transcription-key", "");
+  invoke("save-sarvam-key", "");
 });
 
 test("a rejected $VAR reference notifies no one", (t) => {
-  const save = environmentManager.saveCustomTranscriptionKey;
+  const save = environmentManager.saveSarvamKey;
   t.after(() => {
-    environmentManager.saveCustomTranscriptionKey = save;
+    environmentManager.saveSarvamKey = save;
   });
-  environmentManager.saveCustomTranscriptionKey = () => ({
+  environmentManager.saveSarvamKey = () => ({
     success: false,
     reason: "unknown-ref",
   });
   notifications.length = 0;
-  assert.deepEqual(invoke("save-custom-transcription-key", "$MY_COMPANY_KEY"), {
+  const before = invoke("get-sarvam-key-generation");
+  assert.deepEqual(invoke("save-sarvam-key", "$MY_COMPANY_KEY"), {
     success: false,
     reason: "unknown-ref",
   });
+  assert.equal(invoke("get-sarvam-key-generation"), before);
   assert.deepEqual(notifications, []);
 });
 
-test("a delayed legacy migration that retains an explicit clear does not notify peers", (t) => {
+test("a delayed legacy migration that retains an explicit clear does not bump key generation", (t) => {
   const retained = { success: true, retained: "" };
-  t.mock.method(environmentManager, "saveTranslationCustomKey", (_key, migrateLegacy) => {
+  t.mock.method(environmentManager, "saveSarvamKey", (_key, migrateLegacy) => {
     assert.equal(migrateLegacy, true);
     return retained;
   });
-  notifications.length = 0;
-  assert.deepEqual(invoke("save-translation-custom-key", "stale-copy", true), retained);
-  assert.deepEqual(notifications, []);
+  const before = invoke("get-sarvam-key-generation");
+  assert.deepEqual(invoke("save-sarvam-key", "stale-copy", true), retained);
+  assert.equal(invoke("get-sarvam-key-generation"), before);
 });
 
 for (const [scenario, displayed, migration] of [
-  ["migrating a literal with the shell marker's spelling", "$TRANSLATION_CUSTOM_API_KEY", true],
+  ["migrating a literal with the shell marker's spelling", "$SARVAM_API_KEY", true],
   ["clearing an unreadable vault entry", "", false],
 ]) {
-  test(`${scenario} invalidates peer credentials`, async (t) => {
+  test(`${scenario} invalidates cached streaming credentials`, async (t) => {
     t.mock.method(environmentManager, "getRawFieldValue", () => displayed);
-    t.mock.method(environmentManager, "saveTranslationCustomKey", async () => ({
+    t.mock.method(environmentManager, "saveSarvamKey", async () => ({
       success: true,
       stored: displayed,
     }));
-    notifications.length = 0;
-    await invoke("save-translation-custom-key", displayed, migration);
-    assert.deepEqual(notifications, [[2, "api-key-updated", "translationCustomApiKey"]]);
+    const before = invoke("get-sarvam-key-generation");
+    await invoke("save-sarvam-key", displayed, migration);
+    assert.equal(invoke("get-sarvam-key-generation"), before + 1);
   });
 }
 
@@ -886,21 +900,26 @@ test("startup seeding asks main to fill only an empty destination", (t) => {
   assert.deepEqual(notifications, []);
 });
 
-test("a pending upgrade save only notifies peers after it is durable", async (t) => {
+test("a pending upgrade save only bumps credential generation after it is durable", async (t) => {
   let finish;
-  t.mock.method(environmentManager, "saveOpenrouterKey", () =>
-    new Promise((resolve) => { finish = resolve; })
+  t.mock.method(
+    environmentManager,
+    "saveSarvamKey",
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      })
   );
-  notifications.length = 0;
-  const failed = invoke("save-openrouter-key", "older-copy", "if-empty");
-  assert.deepEqual(notifications, []);
+  const before = invoke("get-sarvam-key-generation");
+  const failed = invoke("save-sarvam-key", "older-copy", "if-empty");
+  assert.equal(invoke("get-sarvam-key-generation"), before);
   finish({ success: false, reason: "storage-unavailable" });
   assert.equal((await failed).success, false);
-  assert.deepEqual(notifications, []);
-  const success = invoke("save-openrouter-key", "older-copy", "if-empty");
+  assert.equal(invoke("get-sarvam-key-generation"), before);
+  const success = invoke("save-sarvam-key", "older-copy", "if-empty");
   finish({ success: true });
   await success;
-  assert.deepEqual(notifications, [[2, "api-key-updated", "openrouterApiKey"]]);
+  assert.equal(invoke("get-sarvam-key-generation"), before + 1);
 });
 
 // provider, the instance it keeps, the saver of the key it reads, and the session
@@ -1138,6 +1157,71 @@ test("gemini: live registry IDs reach the selected connection without a prefix r
   await invoke("gemini-streaming-stop");
 });
 
+test("assemblyai: a warmup while already warm resets the warm idle timer", async () => {
+  target.assemblyAiStreaming = null;
+  invoke("save-assemblyai-key", "A");
+  await invoke("assemblyai-streaming-warmup", { mode: "byok" });
+  assert.equal(target.assemblyAiStreaming.hasWarmConnection(), true);
+  const result = await invoke("assemblyai-streaming-warmup", {
+    mode: "byok",
+    idleTimeoutMs: 60000,
+  });
+  assert.equal(result.alreadyWarm, true);
+  assert.equal(target.assemblyAiStreaming.idleTimerResets, 1);
+  assert.equal(target.assemblyAiStreaming.lastIdleTimeoutMs, 60000);
+});
+
+test("deepgram: a warmup while already warm resets the warm idle timer", async () => {
+  target.deepgramStreaming = null;
+  invoke("save-deepgram-key", "A");
+  await invoke("deepgram-streaming-warmup", { mode: "byok" });
+  assert.equal(target.deepgramStreaming.hasWarmConnection(), true);
+  const result = await invoke("deepgram-streaming-warmup", {
+    mode: "byok",
+    idleTimeoutMs: 45000,
+  });
+  assert.equal(result.alreadyWarm, true);
+  assert.equal(target.deepgramStreaming.idleTimerResets, 1);
+  assert.equal(target.deepgramStreaming.lastIdleTimeoutMs, 45000);
+});
+
+test("corti: a warmup while already warm resets the warm idle timer", async () => {
+  target.cortiStreaming = null;
+  invoke("save-corti-client-secret", "A");
+  await invoke("corti-streaming-warmup", { mode: "byok" });
+  assert.equal(target.cortiStreaming.hasWarmConnection(), true);
+  const result = await invoke("corti-streaming-warmup", {
+    mode: "byok",
+    idleTimeoutMs: 30000,
+  });
+  assert.equal(result.alreadyWarm, true);
+  assert.equal(target.cortiStreaming.idleTimerResets, 1);
+  assert.equal(target.cortiStreaming.lastIdleTimeoutMs, 30000);
+});
+
+test("gemini: idle warm connection closes on timeout and active start cancels the timer", async () => {
+  target.geminiStreaming = null;
+  invoke("save-gemini-key", "A");
+
+  const warmRes = await invoke("gemini-streaming-warmup", { mode: "byok", idleTimeoutMs: 40 });
+  assert.equal(warmRes.success, true);
+  assert.equal(target.geminiStreaming.isConnected, true);
+
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  assert.equal(target.geminiStreaming.isConnected, false);
+
+  await invoke("gemini-streaming-warmup", { mode: "byok", idleTimeoutMs: 40 });
+  const startRes = await invoke("gemini-streaming-start", { mode: "byok" });
+  assert.equal(startRes.success, true);
+  assert.equal(startRes.usedWarmConnection, true);
+
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  assert.equal(target.geminiStreaming.isConnected, true);
+
+  await invoke("gemini-streaming-stop");
+  assert.equal(target.geminiStreaming.isConnected, false);
+});
+
 test("gemini: a warm socket never crosses between managed and BYOK", async (t) => {
   withManagedApi(t);
   target.geminiStreaming = null;
@@ -1151,6 +1235,92 @@ test("gemini: a warm socket never crosses between managed and BYOK", async (t) =
   result = await invoke("gemini-streaming-start", { mode: "openwhispr" });
   assert.equal(result.usedWarmConnection, false);
   assert.equal(target.geminiStreaming.token, "token-Bearer account");
+  await invoke("gemini-streaming-stop");
+});
+
+test("gemini: warmup only vouches for live-partial capability when the warm socket matches the requested language", async (t) => {
+  withManagedApi(t);
+  target.geminiStreaming = null;
+  const originalFetch = electron.net.fetch;
+  t.after(async () => {
+    electron.net.fetch = originalFetch;
+    await invoke("gemini-streaming-stop");
+  });
+  electron.net.fetch = async (url, init) => {
+    if (url.endsWith("/api/gemini-live-token")) {
+      const body = JSON.parse(init.body || "{}");
+      const batched = body.language === "ru";
+      return {
+        ok: true,
+        json: async () => ({
+          token: `tok-${body.language || "auto"}`,
+          websocketUrl: "wss://gateway.openwhispr.test/v1/live",
+          supportsLivePartials: !batched,
+        }),
+      };
+    }
+    return originalFetch(url, init);
+  };
+
+  const enWarm = await invoke("gemini-streaming-warmup", { mode: "openwhispr", language: "en" });
+  assert.equal(enWarm.success, true);
+  assert.equal(enWarm.supportsLivePartials, true);
+
+  const enRepeat = await invoke("gemini-streaming-warmup", { mode: "openwhispr", language: "en" });
+  assert.equal(enRepeat.alreadyWarm, true);
+  assert.equal(enRepeat.supportsLivePartials, true);
+
+  const ruWarm = await invoke("gemini-streaming-warmup", { mode: "openwhispr", language: "ru" });
+  assert.equal(ruWarm.alreadyWarm, true);
+  assert.equal(ruWarm.supportsLivePartials, undefined);
+
+  const ruStart = await invoke("gemini-streaming-start", { mode: "openwhispr", language: "ru" });
+  assert.equal(ruStart.usedWarmConnection, false);
+  assert.equal(ruStart.supportsLivePartials, false);
+});
+
+test("gemini: stopping during a cold token mint aborts the start immediately without dialing a socket", async (t) => {
+  withManagedApi(t);
+  target.geminiStreaming = null;
+  const originalFetch = electron.net.fetch;
+  const mintEntered = deferred();
+  const mintGate = deferred();
+  let connected = false;
+  const originalConnect = FakeStreaming.prototype.connect;
+  t.after(() => {
+    electron.net.fetch = originalFetch;
+    FakeStreaming.prototype.connect = originalConnect;
+    mintGate.resolve();
+  });
+  FakeStreaming.prototype.connect = async function (options) {
+    connected = true;
+    return originalConnect.call(this, options);
+  };
+  electron.net.fetch = async (url, init) => {
+    if (url.endsWith("/api/gemini-live-token")) {
+      mintEntered.resolve();
+      await mintGate.promise;
+      return {
+        ok: true,
+        json: async () => ({
+          token: "late-token",
+          websocketUrl: "wss://gateway.openwhispr.test/v1/live",
+        }),
+      };
+    }
+    return originalFetch(url, init);
+  };
+
+  const starting = invoke("gemini-streaming-start", { mode: "openwhispr", language: "en" });
+  await mintEntered.promise;
+  await invoke("gemini-streaming-stop");
+  const startRes = await starting;
+  mintGate.resolve();
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(startRes.success, false);
+  assert.equal(startRes.code, "TRANSCRIPTION_CANCELLED");
+  assert.equal(connected, false);
 });
 
 for (const inFlight of [false, true]) {
@@ -1239,7 +1409,7 @@ for (const [provider, saveChannel, mode] of [
   ["openai-realtime", "save-openai-key", "byok"],
   ["tinfoil-realtime", "save-tinfoil-key", "byok"],
   ["tinfoil-realtime", "save-tinfoil-key", "openwhispr"],
-  ["orukeet", "save-custom-transcription-key", "byok"],
+  ["hosted-stt", "save-custom-transcription-key", "byok"],
 ]) {
   const options = { mode, provider, baseUrl: "https://example.com/v1" };
 
@@ -2230,12 +2400,14 @@ test("valid inference restrictions retire active provider streams without disabl
   );
   assert.ok(proxyChannels.includes("proxy-elevenlabs-transcription"));
   assert.ok(proxyChannels.includes("proxy-assemblyai-transcription"));
+  assert.ok(proxyChannels.includes("proxy-zoom-scribe-transcription"));
   for (const channel of proxyChannels)
     assert.equal((await invoke(channel, {})).code, "DEVICE_POLICY_BLOCKED", channel);
   for (const path of [
     "/api/reason",
     "/api/transcribe",
     "/api/agent/stream",
+    "/api/agent/screen-context",
     "/api/stt/orukeet/session",
   ])
     assert.equal(
@@ -2682,6 +2854,236 @@ test("an in-person confirmation surfaces the control panel before asking", async
   ]);
 });
 
+test("the in-person question answers yes, and says continue when a notice follows", async (t) => {
+  const policy = defaultDevicePolicy();
+  target.databaseManager = { getNote: () => ({ calendar_event_id: null }) };
+  target.windowManager = { controlPanelWindow: windows[1], showControlPanel() {} };
+  const dialogs = [];
+  electron.dialog.showMessageBox = async (_parent, dialog) => {
+    dialogs.push(dialog);
+    return { response: 1 };
+  };
+  t.after(() => {
+    delete target.databaseManager;
+    delete target.windowManager;
+    delete electron.dialog.showMessageBox;
+  });
+  for (const participantNotification of ["off", "required"]) {
+    policy.meetings = { externalAttendees: "blocked", participantNotification };
+    setWorkspacePolicy({ success: true, managed: true, policy });
+    await invoke("check-meeting-recording-start", {
+      sessionId: participantNotification,
+      noteId: 41,
+    });
+  }
+  assert.deepEqual(
+    dialogs.map(({ buttons, noLink }) => [buttons[0], noLink]),
+    [
+      [i18nMain.t("notes.meeting.internalAttendeesConfirm"), true],
+      [i18nMain.t("notes.meeting.internalAttendeesContinue"), true],
+    ]
+  );
+});
+
+test("in-app participant notice keeps the gate closed until automatic post or member confirmation, and only main supplies audit proof", async (t) => {
+  resetMeeting(t);
+  const policy = defaultDevicePolicy();
+  policy.meetings = { participantNotification: "required" };
+  setWorkspacePolicy({ success: true, managed: true, policy });
+  invoke("save-deepgram-key", "A");
+  const options = {
+    provider: "deepgram-realtime",
+    mode: "byok",
+    sessionId: "manual-notice",
+    noteId: 23,
+  };
+  const started = [];
+  const prompts = [];
+  const answers = ["cancel", "retry", "confirm"];
+  const autoAttempts = [];
+  const originalWindowManager = target.windowManager;
+  const originalNotifier = target._meetingParticipantNotifier;
+  target.windowManager = { controlPanelWindow: windows[1], showControlPanel() {} };
+  target._meetingParticipantNotifier = {
+    attemptAutomaticNotice: async ({ noticeText }) => {
+      autoAttempts.push(noticeText);
+      return { status: "fallback", reason: "no_active_meeting", client: "zoom" };
+    },
+  };
+  editor.send = (channel, payload) => {
+    if (channel === "meeting-participant-notice-prompt") {
+      assert.equal(target._meetingAdmission.checkStart(editor, options).success, false);
+      prompts.push(payload);
+      const action = answers.shift();
+      queueMicrotask(() => {
+        eventHandlers.get("answer-meeting-participant-notice")(
+          { sender: editor },
+          { sessionId: payload.sessionId, action }
+        );
+      });
+    }
+  };
+  target.meetingAuditLog = {
+    recordingStarted: (entry) => started.push(entry),
+    recordingStopped() {},
+    recordingRefused() {},
+  };
+  t.after(() => {
+    target.windowManager = originalWindowManager;
+    target._meetingParticipantNotifier = originalNotifier;
+    delete editor.send;
+    delete target.meetingAuditLog;
+  });
+  assert.equal(
+    (await invoke("check-meeting-recording-start", options)).code,
+    "AUDIO_OPERATION_CANCELLED"
+  );
+  assert.equal(
+    (
+      await invoke("meeting-transcription-start", {
+        ...options,
+        notificationMethod: "told-by-member",
+      })
+    ).code,
+    "POLICY_PARTICIPANT_NOTIFICATION_REQUIRED"
+  );
+  assert.deepEqual(started, []);
+  assert.deepEqual(await invoke("check-meeting-recording-start", options), {
+    success: true,
+    notificationMethod: "told-by-member",
+  });
+  assert.equal((await invoke("meeting-transcription-start", options)).success, true);
+  assert.deepEqual(started, [
+    {
+      sessionId: options.sessionId,
+      noteId: 23,
+      trigger: undefined,
+      notificationMethod: "told-by-member",
+    },
+  ]);
+  const notice = i18nMain.t("notes.meeting.participantNotice");
+  assert.equal(prompts.length, 3);
+  assert.ok(
+    prompts.every((prompt) => prompt.notice === notice && prompt.reason === "no_active_meeting")
+  );
+  assert.deepEqual(autoAttempts, [notice, notice, notice]);
+  await invoke("meeting-transcription-stop", options.sessionId);
+
+  // Automatic chat post admits directly without prompting and audits posted-by-openwhispr.
+  const autoEvents = [];
+  editor.send = (channel, payload) => autoEvents.push([channel, payload]);
+  target._meetingParticipantNotifier = {
+    attemptAutomaticNotice: async () => ({ status: "posted", client: "zoom" }),
+  };
+  const autoOptions = { ...options, sessionId: "auto-notice", noteId: 24 };
+  assert.deepEqual(await invoke("check-meeting-recording-start", autoOptions), {
+    success: true,
+    notificationMethod: "posted-by-openwhispr",
+  });
+  assert.equal((await invoke("meeting-transcription-start", autoOptions)).success, true);
+  assert.deepEqual(started.at(-1), {
+    sessionId: autoOptions.sessionId,
+    noteId: 24,
+    trigger: undefined,
+    notificationMethod: "posted-by-openwhispr",
+  });
+  assert.ok(
+    autoEvents.some(
+      ([channel, payload]) =>
+        channel === "meeting-participant-notice-posted" &&
+        payload.sessionId === "auto-notice" &&
+        payload.client === "zoom"
+    )
+  );
+  await invoke("meeting-transcription-stop", autoOptions.sessionId);
+});
+
+test("meeting-transcription-send drops audio without an admitted start and main-revoked starts audit refusals", async (t) => {
+  resetMeeting(t);
+  const policy = defaultDevicePolicy();
+  policy.meetings = { participantNotification: "required" };
+  setWorkspacePolicy({ success: true, managed: true, policy });
+  invoke("save-deepgram-key", "A");
+  const refused = [];
+  target.meetingAuditLog = {
+    recordingStarted() {},
+    recordingStopped() {},
+    recordingRefused: (entry) => refused.push(entry),
+  };
+  t.after(() => {
+    delete target.meetingAuditLog;
+  });
+
+  // Pre-warming streaming without meeting-transcription-start cannot forward audio.
+  await invoke("meeting-transcription-prepare", {
+    provider: "deepgram-realtime",
+    mode: "byok",
+  });
+  const sentChunks = [];
+  for (const streaming of meetingStreams()) {
+    streaming.sendAudio = (buf) => {
+      sentChunks.push(buf);
+      return true;
+    };
+  }
+  eventHandlers.get("meeting-transcription-send")(
+    { sender: editor },
+    new Uint8Array(4800).buffer,
+    "mic"
+  );
+  assert.deepEqual(sentChunks, [], "unadmitted prepared streams must drop audio");
+
+  // Pending start revoked when participantNotification flips on writes a refusal audit entry.
+  policy.meetings = { participantNotification: "off" };
+  setWorkspacePolicy({ success: true, managed: true, policy });
+  const pending = { sessionId: "revoked-pending", noteId: 91 };
+  assert.equal((await invoke("check-meeting-recording-start", pending)).success, true);
+  policy.meetings = { participantNotification: "required" };
+  setWorkspacePolicy({ success: true, managed: true, policy });
+  target._meetingAdmission.recheck();
+  assert.deepEqual(refused, [
+    {
+      reason: "POLICY_PARTICIPANT_NOTIFICATION_REQUIRED",
+      trigger: undefined,
+      noteId: 91,
+    },
+  ]);
+
+  // Aborting an active participant notice prompt dismisses the dialog and resolves as cancelled.
+  const opened = Promise.withResolvers();
+  const dismissed = [];
+  const originalWindowManager = target.windowManager;
+  const originalNotifier = target._meetingParticipantNotifier;
+  target.windowManager = { controlPanelWindow: windows[1], showControlPanel() {} };
+  target._meetingParticipantNotifier = {
+    attemptAutomaticNotice: async () => ({
+      status: "fallback",
+      reason: "unsupported_client",
+      client: null,
+    }),
+  };
+  editor.send = (channel, payload) => {
+    if (channel === "meeting-participant-notice-prompt") {
+      opened.resolve(payload);
+    } else if (channel === "meeting-participant-notice-dismiss") {
+      dismissed.push(payload);
+    }
+  };
+  t.after(() => {
+    target.windowManager = originalWindowManager;
+    target._meetingParticipantNotifier = originalNotifier;
+    delete editor.send;
+  });
+  const pendingNotice = invoke("check-meeting-recording-start", {
+    sessionId: "aborted-notice",
+    noteId: 92,
+  });
+  await opened.promise;
+  target._meetingAdmission.cancelPending();
+  assert.equal((await pendingNotice).code, "AUDIO_OPERATION_CANCELLED");
+  assert.deepEqual(dismissed, [{ sessionId: "aborted-notice" }]);
+});
+
 test("a local decode retains its speaker through a later identification and meeting stop", async (t) => {
   resetMeeting(t);
   useNoteSpeakerConfig(t, {});
@@ -2745,4 +3147,116 @@ test("a local decode retains its speaker through a later identification and meet
   assert.equal((await invoke("meeting-transcription-stop")).success, true);
   assert.equal(saved[0].text, "Delayed audio");
   assert.equal(saved[0].speaker, "speaker_0");
+});
+
+test("screen context pre-uploads in parallel, sends screenContextId, and falls back inline on 409", async (t) => {
+  const previousApiUrl = process.env.OPENWHISPR_API_URL;
+  process.env.OPENWHISPR_API_URL = "https://api.openwhispr.test";
+  const screenContextCapture = require("../../src/helpers/screenContextCapture");
+  const targetReady = deferred();
+  const capturedBounds = [];
+  target.windowManager = { controlPanelWindow: null };
+  target.textEditMonitor = {
+    lastTargetPid: null,
+    _captureTargetPromise: targetReady.promise.then(() => {
+      target.textEditMonitor.lastTargetPid = 777;
+      target.textEditMonitor._captureTargetPromise = null;
+    }),
+    getTargetWindowBounds: async (pid) => ({ x: pid, y: 20, width: 1200, height: 800 }),
+    getAppContext: async (pid) => ({
+      appName: `Cursor\n(${pid})`,
+      windowTitle: 'chatTurnEngine.ts — "OpenWhispr"',
+      urlHost: "github.com",
+    }),
+  };
+  t.after(() => {
+    process.env.OPENWHISPR_API_URL = previousApiUrl;
+    delete target.windowManager;
+    delete target.textEditMonitor;
+  });
+
+  t.mock.method(screenContextCapture, "captureActiveDisplay", async (bounds) => {
+    capturedBounds.push(bounds);
+    return { mediaType: "image/jpeg", data: "/9j/4AAQSkZJRgABAQAAAQABAAD/2w==" };
+  });
+
+  const requests = [];
+  let streamCalls = 0;
+  t.mock.method(electron.net, "fetch", async (url, init) => {
+    const parsedBody = init?.body ? JSON.parse(init.body) : null;
+    requests.push({ url: String(url), body: parsedBody });
+    if (String(url).endsWith("/api/agent/screen-context")) {
+      return new Response(
+        JSON.stringify({
+          screenContextId: "11111111-2222-4333-8444-555555555555",
+          expiresInSeconds: 180,
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    if (String(url).endsWith("/api/agent/stream")) {
+      streamCalls += 1;
+      if (streamCalls === 1) {
+        return new Response('{"type":"text","text":"First reply"}\n', { status: 200 });
+      }
+      if (streamCalls === 2) {
+        return new Response(JSON.stringify({ error: "Expired", code: "SCREEN_CONTEXT_EXPIRED" }), {
+          status: 409,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response('{"type":"text","text":"Fallback reply"}\n', { status: 200 });
+    }
+    return new Response("{}", { status: 200 });
+  });
+
+  const capturing = invoke("capture-screen-context", { preuploadCloud: true });
+  targetReady.resolve();
+  const captured = await capturing;
+
+  assert.deepEqual(capturedBounds, [{ x: 777, y: 20, width: 1200, height: 800 }]);
+  assert.deepEqual(captured.activeWindow, {
+    appName: "Cursor (777)",
+    windowTitle: 'chatTurnEngine.ts — "OpenWhispr"',
+    urlHost: "github.com",
+  });
+
+  // Let the background pre-upload settle.
+  await new Promise(setImmediate);
+  await new Promise(setImmediate);
+
+  const chunks = [];
+  const sender = {
+    id: 1,
+    isDestroyed: () => false,
+    send: (channel, payload) => chunks.push([channel, payload]),
+    once() {},
+    removeListener() {},
+  };
+
+  await eventHandlers.get("cloud-agent-stream-start")(
+    { sender },
+    "req-fast",
+    [{ role: "user", content: "What is on screen?" }],
+    { screenContext: { mediaType: captured.mediaType, data: captured.data } }
+  );
+  const firstStreamReq = requests.find((r) => r.url.endsWith("/api/agent/stream"));
+  assert.equal(firstStreamReq.body.screenContextId, "11111111-2222-4333-8444-555555555555");
+  assert.equal(firstStreamReq.body.screenContext, undefined);
+
+  // Simulate cache expiry on the server (409) -> transparent inline retry.
+  chunks.length = 0;
+  await eventHandlers.get("cloud-agent-stream-start")(
+    { sender },
+    "req-expired",
+    [{ role: "user", content: "Try again" }],
+    { screenContext: { mediaType: captured.mediaType, data: captured.data } }
+  );
+  const streamReqs = requests.filter((r) => r.url.endsWith("/api/agent/stream"));
+  assert.equal(streamReqs.length, 3);
+  assert.equal(streamReqs[1].body.screenContextId, "11111111-2222-4333-8444-555555555555");
+  assert.equal(streamReqs[2].body.screenContextId, undefined);
+  assert.equal(streamReqs[2].body.screenContext.data, captured.data);
+  assert.equal(chunks[0][0], "cloud-agent-stream-chunk");
+  assert.equal(chunks[0][1].chunk.text, "Fallback reply");
 });

@@ -19,14 +19,19 @@ const GEOMETRY_TOLERANCE = 0.02;
 const EDGES = ["top", "right", "bottom", "left"];
 
 // Runs in plasmashell's script engine. A panel's height is its thickness on
-// every edge, and only an always-visible panel reserves space.
+// every edge, and only an always-visible panel reserves space. Panels from
+// disconnected screens stay in Plasma's config with screen >= screenCount, and
+// reading config-backed properties (height/hiding) on them crashes plasmashell
+// in KConfigGroup::config() (#3659).
 const SNAPSHOT_SCRIPT = [
   "var screens = [];",
   "for (var i = 0; i < screenCount; i++) {",
   "  var g = screenGeometry(i);",
   "  screens.push({ x: g.x, y: g.y, width: g.width, height: g.height });",
   "}",
-  "print(JSON.stringify({ screens: screens, panels: panels().map(function (p) {",
+  "print(JSON.stringify({ screens: screens, panels: panels().filter(function (p) {",
+  "  return p.screen >= 0 && p.screen < screenCount;",
+  "}).map(function (p) {",
   "  return { screen: p.screen, location: p.location, thickness: p.height, hiding: p.hiding };",
   "}) }));",
 ].join("\n");

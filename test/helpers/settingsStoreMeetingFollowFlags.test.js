@@ -194,8 +194,8 @@ test("Note Recording modes survive the follow-flag migration", async (t) => {
     assert.equal(state.noteFormattingMode, "providers");
   });
 
-  // Parity with everyone who ran 1.6.8: Note Recording rejects self-hosted with
-  // a clear error rather than silently using OpenWhispr Cloud.
+  // Parity with everyone who ran 1.6.8: Note Recording preserves the copied
+  // self-hosted mode and URL rather than silently using OpenWhispr Cloud.
   await t.test(
     "a ≤1.6.7 custom-endpoint profile copies self-hosted and its remote type",
     async () => {

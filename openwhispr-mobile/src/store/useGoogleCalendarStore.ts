@@ -1,13 +1,18 @@
 import { create } from 'zustand';
-import { calendarRepository } from '@/data/calendarRepository';
+import { useAuthStore } from './useAuthStore';
+import { calendarRepository, resetCalendarRepository } from '@/data/calendarRepository';
 import type { GoogleCalendar, GoogleCalendarAccount } from '@/data/calendarTypes';
 import {
   connectGoogleCalendarAccount,
   disconnectGoogleCalendarAccount,
   refreshGoogleCalendarAccount,
 } from '@/services/calendar/GoogleCalendarService';
-import { syncSelectedGoogleCalendarEventWindow } from '@/services/calendar/googleCalendarSync';
+import {
+  CalendarConnectionChangedError,
+  syncSelectedGoogleCalendarEventWindow,
+} from '@/services/calendar/googleCalendarSync';
 import type { ExchangeGoogleCalendarCodeInput } from '@/services/calendar/googleCalendarAuth';
+import { calendarOwnerUserId } from '@/lib/calendar/calendarAccountStatus';
 import { getErrorMessage } from '@/lib/utils';
 
 type AccountFlagMap = Record<number, boolean>;
@@ -18,6 +23,7 @@ type CalendarSnapshot = {
 };
 
 interface GoogleCalendarState extends CalendarSnapshot {
+  accountRevision: number;
   isLoading: boolean;
   isConnecting: boolean;
   isAuthSessionActive: boolean;
@@ -54,6 +60,7 @@ const flag = (state: AccountFlagMap, id: number, value: boolean): AccountFlagMap
 });
 
 export const useGoogleCalendarStore = create<GoogleCalendarState>((set) => ({
+  accountRevision: 0,
   accounts: [],
   calendarsByAccountId: {},
   isLoading: false,
@@ -73,88 +80,103 @@ export const useGoogleCalendarStore = create<GoogleCalendarState>((set) => ({
     }
   },
 
-  connect: async (input) => {
-    set({ isConnecting: true, error: null });
-    try {
-      const account = await connectGoogleCalendarAccount(input);
-      set({ ...readSnapshot(), isConnecting: false });
-      return account;
-    } catch (error) {
-      set({
-        ...readSnapshot(),
-        isConnecting: false,
-        error: getErrorMessage(error, 'Failed to connect Google Calendar'),
-      });
-      throw error;
-    }
-  },
+  connect: (input) =>
+    updateCalendar(
+      () => connectGoogleCalendarAccount(input),
+      (_, active) => ({ isConnecting: active }),
+      'Failed to connect Google Calendar',
+    ),
 
-  refresh: async (accountId) => {
-    set((state) => ({
-      refreshingAccountIds: flag(state.refreshingAccountIds, accountId, true),
-      error: null,
-    }));
-    try {
-      await refreshGoogleCalendarAccount(accountId);
-      set((state) => ({
-        ...readSnapshot(),
-        refreshingAccountIds: flag(state.refreshingAccountIds, accountId, false),
-      }));
-    } catch (error) {
-      set((state) => ({
-        ...readSnapshot(),
-        refreshingAccountIds: flag(state.refreshingAccountIds, accountId, false),
-        error: getErrorMessage(error, 'Failed to refresh Google Calendar'),
-      }));
-      throw error;
-    }
-  },
+  refresh: (accountId) =>
+    updateCalendar(
+      () => refreshGoogleCalendarAccount(accountId),
+      (state, active) => ({
+        refreshingAccountIds: flag(state.refreshingAccountIds, accountId, active),
+      }),
+      'Failed to refresh Google Calendar',
+    ),
 
-  disconnect: async (accountId) => {
-    set((state) => ({
-      disconnectingAccountIds: flag(state.disconnectingAccountIds, accountId, true),
-      error: null,
-    }));
-    try {
-      await disconnectGoogleCalendarAccount(accountId);
-      set((state) => ({
-        ...readSnapshot(),
-        disconnectingAccountIds: flag(state.disconnectingAccountIds, accountId, false),
-      }));
-    } catch (error) {
-      set((state) => ({
-        ...readSnapshot(),
-        disconnectingAccountIds: flag(state.disconnectingAccountIds, accountId, false),
-        error: getErrorMessage(error, 'Failed to disconnect Google Calendar'),
-      }));
-      throw error;
-    }
-  },
+  disconnect: (accountId) =>
+    updateCalendar(
+      () => disconnectGoogleCalendarAccount(accountId),
+      (state, active) => ({
+        disconnectingAccountIds: flag(state.disconnectingAccountIds, accountId, active),
+      }),
+      'Failed to disconnect Google Calendar',
+    ),
 
-  setCalendarSelected: async (accountId, calendarLocalId, selected) => {
-    set((state) => ({
-      togglingCalendarIds: flag(state.togglingCalendarIds, calendarLocalId, true),
-      error: null,
-    }));
-    try {
-      calendarRepository.setCalendarSelected(calendarLocalId, selected);
-      if (selected) {
-        await syncSelectedGoogleCalendarEventWindow(accountId);
-      }
-      set((state) => ({
-        ...readSnapshot(),
-        togglingCalendarIds: flag(state.togglingCalendarIds, calendarLocalId, false),
-      }));
-    } catch (error) {
-      set((state) => ({
-        ...readSnapshot(),
-        togglingCalendarIds: flag(state.togglingCalendarIds, calendarLocalId, false),
-        error: getErrorMessage(error, 'Failed to update Google Calendar selection'),
-      }));
-      throw error;
-    }
-  },
+  setCalendarSelected: (accountId, calendarLocalId, selected) =>
+    updateCalendar(
+      async () => {
+        calendarRepository.setCalendarSelected(calendarLocalId, selected);
+        if (selected) {
+          try {
+            await syncSelectedGoogleCalendarEventWindow(accountId);
+          } catch (error) {
+            if (!(error instanceof CalendarConnectionChangedError)) throw error;
+          }
+        }
+      },
+      (state, active) => ({
+        togglingCalendarIds: flag(state.togglingCalendarIds, calendarLocalId, active),
+      }),
+      'Failed to update Google Calendar selection',
+    ),
 
   setAuthSessionActive: (active) => set({ isAuthSessionActive: active }),
   clearError: () => set({ error: null }),
 }));
+
+// Keep results and errors from crossing even a sign-out followed by a sign-in as the same user.
+async function updateCalendar<T>(
+  operation: () => Promise<T>,
+  busy: (state: GoogleCalendarState, active: boolean) => Partial<GoogleCalendarState>,
+  failureMessage: string,
+): Promise<T> {
+  const { getState, setState } = useGoogleCalendarStore;
+  const revision = getState().accountRevision;
+  const finish = (error: string | null): void => {
+    if (getState().accountRevision !== revision) throw new Error('Calendar account changed.');
+    let snapshot: CalendarSnapshot | null = null;
+    try {
+      snapshot = readSnapshot();
+    } catch (snapshotError) {
+      setState((state) => ({ ...busy(state, false), error }));
+      throw snapshotError;
+    }
+    setState((state) => ({ ...busy(state, false), ...snapshot, error }));
+  };
+  setState((state) => ({ ...busy(state, true), error: null }));
+  let result: T;
+  try {
+    result = await operation();
+  } catch (error) {
+    finish(getErrorMessage(error, failureMessage));
+    throw error;
+  }
+  finish(null);
+  return result;
+}
+
+let ownerId: string | null | undefined;
+
+// Registered before auth initialization. Clear the in-memory view synchronously even if the next
+// owner's calendar read fails. The repository keeps each owner's rows separately.
+export function startCalendarAccountObserver(): () => void {
+  const observe = (): void => {
+    const id = calendarOwnerUserId(useAuthStore.getState().user);
+    if (id === ownerId) return;
+    ownerId = id;
+    resetCalendarRepository();
+    useGoogleCalendarStore.setState((state) => ({
+      ...useGoogleCalendarStore.getInitialState(),
+      accountRevision: state.accountRevision + 1,
+    }));
+  };
+  observe();
+  const unsubscribe = useAuthStore.subscribe(observe);
+  return () => {
+    unsubscribe();
+    ownerId = undefined;
+  };
+}

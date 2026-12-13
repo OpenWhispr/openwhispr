@@ -12,6 +12,7 @@ swiftc -swift-version 5 -parse-as-library \
   "$IOS/DirectAudioEncoder.swift" \
   "$IOS/SnippetExpander.swift" \
   "$IOS/DirectDictationRequests.swift" \
+  "$IOS/DirectAssistant.swift" \
   "$IOS/DirectDictationStore.swift" \
   "$IOS/DirectLocalTranscription.swift" \
   "$IOS/DirectDictation.swift" \

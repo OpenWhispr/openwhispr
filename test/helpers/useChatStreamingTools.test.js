@@ -1656,7 +1656,7 @@ test("cloud caret delivery follows the real IPC completion and recovers a reject
       requests.push({ messages, options });
       queueMicrotask(() => {
         if (scenario === "image failure" && options.screenContext) {
-          listeners.error({ requestId, error: "API error: 500" });
+          listeners.error({ requestId, error: "Vision request failed" });
           return;
         }
         listeners.chunk({

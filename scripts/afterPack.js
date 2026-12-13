@@ -16,7 +16,6 @@
 
 const fs = require("fs");
 const path = require("path");
-const { execFileSync } = require("child_process");
 const { Arch } = require("app-builder-lib");
 const { buildLinuxWrapperScript } = require("./lib/linux-launcher");
 const { signWindowsNativeModules } = require("./lib/windows-signatures");
@@ -108,16 +107,41 @@ function collectFrameworks(rootDir) {
   return out;
 }
 
-function isMachOBinary(filePath) {
-  try {
-    const description = execFileSync("file", ["-b", filePath], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    });
+const MACH_O_MAGICS = new Set([
+  0xfeedface, // MH_MAGIC (32-bit BE)
+  0xcefaedfe, // MH_CIGAM (32-bit LE)
+  0xfeedfacf, // MH_MAGIC_64 (64-bit BE)
+  0xcffaedfe, // MH_CIGAM_64 (64-bit LE)
+]);
+const FAT_MAGICS = new Set([0xcafebabe, 0xbebafeca]);
 
-    return description.includes("Mach-O");
+function isMachOBinary(filePath) {
+  let fd;
+  try {
+    fd = fs.openSync(filePath, "r");
+    const header = Buffer.alloc(8);
+    const bytesRead = fs.readSync(fd, header, 0, 8, 0);
+    if (bytesRead < 4) return false;
+    const magic = header.readUInt32BE(0);
+    if (MACH_O_MAGICS.has(magic)) return true;
+    if (FAT_MAGICS.has(magic) && bytesRead >= 8) {
+      // Distinguish universal Mach-O fat binaries from Java .class files (also 0xcafebabe):
+      // fat binaries have a small nfat_arch count (1..20), whereas Java class files have
+      // minor/major version >= 45 in bytes 4..7.
+      const nfatArch = magic === 0xcafebabe ? header.readUInt32BE(4) : header.readUInt32LE(4);
+      return nfatArch >= 1 && nfatArch <= 20;
+    }
+    return false;
   } catch {
     return false;
+  } finally {
+    if (fd !== undefined) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // ignore
+      }
+    }
   }
 }
 
@@ -369,13 +393,13 @@ function verifyUnpackedBinaries(context) {
 
 // Only release.yml pins the signed publication of the bundled catalog. Any other build
 // bundles it as version 0, which every cached publication overrides, even an older one.
-function verifyRegistryPinned(argv, metadata) {
+function verifyRegistryPinned(argv, metadata, env = process.env) {
   if (metadata.publicationCommit) return;
   const index = argv.findIndex(
     (arg) => arg === "--publish" || arg === "-p" || arg.startsWith("--publish=")
   );
   const policy = index === -1 ? null : (argv[index].split("=")[1] ?? argv[index + 1]);
-  if (policy && policy !== "never") {
+  if ((policy && policy !== "never") || env?.REQUIRE_PINNED_REGISTRY === "1") {
     throw new Error(
       "afterPack: this build publishes but bundles model catalog version 0. Run `npm run model-registry:pin-release` first."
     );

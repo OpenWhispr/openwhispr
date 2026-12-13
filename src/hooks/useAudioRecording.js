@@ -13,7 +13,7 @@ import AudioManager from "../helpers/audioManager";
 import logger from "../utils/logger";
 import { playStartCue, playStopCue } from "../utils/dictationCues";
 import { getSettings } from "../stores/settingsStore";
-import { expandSnippets, snippetLocale } from "../utils/snippets";
+import { expandSnippetsWithRuntimeContext } from "../utils/snippetRuntimeContext";
 import { getRecordingErrorTitle, getRecordingErrorDescription } from "../utils/recordingErrors";
 import { providerErrorActions, providerErrorToastProps } from "../utils/describeProviderError";
 import {
@@ -22,6 +22,7 @@ import {
   dismissPastePermissionNotice,
 } from "../utils/permissions";
 import { getCachedPlatform } from "../utils/platform";
+import { UPGRADE_PROMPT_TARGET } from "../helpers/settingsTargets.js";
 import { needsSttConfigBeforeStart } from "../helpers/sttConfigPolicy";
 import { FOURIER_PREFERENCE_PREFIX } from "../helpers/fourierPilotSelection";
 import { holdsAudioUntilConnected, isByokAssemblyAiStream } from "../helpers/transcriptionFallback";
@@ -35,13 +36,14 @@ import {
 } from "../stores/policyRules";
 import {
   allowsPersonalDictationCleanup,
+  getManagedTranscriptionResolution,
   isManagedTranscriptionActive,
 } from "../services/managedTranscription";
 import { usePolicyStore } from "../stores/policyStore";
 import { getOnboardingDemoKind } from "../utils/onboardingDemo";
 import {
   buildLiveTranscriptionPreview,
-  shouldShowByokStreamingPreview,
+  shouldShowStreamingPreview,
 } from "../utils/transcriptionPreview";
 import { canStartDictation } from "../utils/dictationReadiness";
 import { recordCleanupFailure } from "../stores/cleanupFailureStore";
@@ -94,6 +96,42 @@ async function loadSttConfig(manager) {
   }
 }
 
+// Short enough that a dictation which goes ahead still keeps the opening words
+// buffered while it waited (PRE_ROLL_MAX_AGE_MS, 2 s from the mic opening).
+const CLOUD_LIMIT_CHECK_TIMEOUT_MS = 1200;
+
+// Transcription on OpenWhispr Cloud, routed as processAudio routes a recording.
+function usesOpenWhisprCloudTranscription() {
+  const settings = getSettings();
+  return (
+    !getManagedTranscriptionResolution() &&
+    !settings.useLocalWhisper &&
+    settings.cloudTranscriptionMode === "openwhispr" &&
+    settings.isSignedIn
+  );
+}
+
+// "reached" or "clear", or "unknown" when the API gave no answer in time. Only
+// "reached" holds a dictation back.
+async function readCloudLimit() {
+  let timer;
+  const timeout = new Promise((resolve) => {
+    timer = setTimeout(resolve, CLOUD_LIMIT_CHECK_TIMEOUT_MS, null);
+  });
+  try {
+    const usage = await Promise.race([window.electronAPI?.cloudUsage?.(), timeout]);
+    if (!usage?.success) return "unknown";
+    return !usage.isSubscribed && usage.limit > 0 && usage.wordsUsed >= usage.limit
+      ? "reached"
+      : "clear";
+  } catch (error) {
+    logger.warn("Cloud usage check failed", { error: error?.message });
+    return "unknown";
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export const useAudioRecording = (toast, options = {}) => {
   const { t } = useTranslation();
   const [isRecording, setIsRecording] = useState(false);
@@ -122,6 +160,7 @@ export const useAudioRecording = (toast, options = {}) => {
   const pushForceStoppedRef = useRef(false);
   const stopLockRef = useRef(false);
   const preparationGenerationRef = useRef(0);
+  const mediaSessionIdRef = useRef(null);
   const dictationErrorGenerationRef = useRef(0);
   const wasRecordingRef = useRef(false);
   const pastesInFlightRef = useRef(0);
@@ -131,6 +170,9 @@ export const useAudioRecording = (toast, options = {}) => {
   const onDemoEventRef = useRef(options.onDemoEvent);
   const reportedLifecycleRef = useRef(null);
   const recordingAttemptRef = useRef(null);
+  // This window has seen the weekly Cloud limit used up, so a batch dictation
+  // checks before recording one the API would refuse.
+  const cloudLimitSeenRef = useRef(false);
   const lastStartOptionsRef = useRef({
     voiceAgentRequested: false,
     translationRequested: false,
@@ -198,6 +240,20 @@ export const useAudioRecording = (toast, options = {}) => {
     return reply;
   }, []);
 
+  const startMediaPauseSession = useCallback(() => {
+    if (mediaSessionIdRef.current || !getSettings().pauseMediaOnDictation) return;
+    const sessionId = crypto.randomUUID();
+    mediaSessionIdRef.current = sessionId;
+    window.electronAPI?.pauseMediaPlayback?.(sessionId);
+  }, []);
+
+  const endMediaPauseSession = useCallback(() => {
+    const sessionId = mediaSessionIdRef.current;
+    if (!sessionId) return;
+    mediaSessionIdRef.current = null;
+    window.electronAPI?.resumeMediaPlayback?.(sessionId, getSettings().pauseMediaOnDictation);
+  }, []);
+
   const reserveRecording = useCallback(() => {
     if (recordingAttemptRef.current) {
       // Main keeps a cancelled attempt until its mic open settles and refuses
@@ -235,6 +291,27 @@ export const useAudioRecording = (toast, options = {}) => {
       );
     },
     [reportLifecycle]
+  );
+
+  // Every weekly Cloud limit pill: a notice rather than a failure, offering the
+  // limit dialog where the user is in place of a Retry the limit would refuse.
+  const showCloudLimitPill = useCallback(
+    (description) => {
+      dictationErrorGenerationRef.current += 1;
+      toast({
+        title: t("upgradePrompt.weeklyLimit"),
+        description,
+        variant: "default",
+        presentation: "dictation-error",
+        actions: [
+          {
+            label: t("hooks.audioRecording.errorActions.upgrade"),
+            onClick: () => void window.electronAPI?.openSettingsSection?.(UPGRADE_PROMPT_TARGET),
+          },
+        ],
+      });
+    },
+    [t, toast]
   );
 
   const performStartRecording = useCallback(
@@ -366,11 +443,29 @@ export const useAudioRecording = (toast, options = {}) => {
         if (!current()) return false;
 
         const usesStreaming = manager.shouldUseStreaming();
+        // At the weekly limit a streaming start is refused before the user speaks,
+        // a batch upload only after the whole dictation, so batch asks first.
+        if (cloudLimitSeenRef.current && !usesStreaming && usesOpenWhisprCloudTranscription()) {
+          const limit = await readCloudLimit();
+          if (!current()) return false;
+          if (limit === "reached") {
+            showCloudLimitPill(t("controlPanel.limit.weeklyDescription"));
+            return false;
+          }
+          if (limit === "clear") cloudLimitSeenRef.current = false;
+        }
         const providerName = usesStreaming ? manager.getStreamingProviderName?.() : null;
-        if (providerName === "sarvam" && stopRequestedDuringStartRef.current) return false;
+        if (
+          (providerName === "sarvam" || providerName === "gemini") &&
+          stopRequestedDuringStartRef.current
+        ) {
+          return false;
+        }
+        const settings = getSettings();
         const streamRoute = {
           providerName,
-          cloudTranscriptionMode: getSettings().cloudTranscriptionMode,
+          cloudTranscriptionMode: settings.cloudTranscriptionMode,
+          cloudTranscriptionModel: settings.cloudTranscriptionModel,
         };
         const connectsPerRecording =
           usesStreaming &&
@@ -401,6 +496,7 @@ export const useAudioRecording = (toast, options = {}) => {
         // until the next hotkey press. Honor it now that we started.
         if (didStart && stopRequestedDuringStartRef.current && manager.getState().isRecording) {
           window.electronAPI?.unregisterCancelHotkey?.();
+          endMediaPauseSession();
           // Cue semantics mirror performStopRecording: unconditional for
           // streaming, gated on the stop landing for batch.
           if (audioManagerRef.current.getState().isStreaming) {
@@ -419,9 +515,7 @@ export const useAudioRecording = (toast, options = {}) => {
           didStart &&
           audioManagerRef.current.getState().isRecording
         ) {
-          if (getSettings().pauseMediaOnDictation) {
-            window.electronAPI?.pauseMediaPlayback?.();
-          }
+          startMediaPauseSession();
           window.electronAPI?.registerCancelHotkey?.("Escape");
           void playStartCue();
         }
@@ -444,7 +538,16 @@ export const useAudioRecording = (toast, options = {}) => {
         if (manager) reportManagerLifecycle(manager, attempt ?? recordingAttemptRef.current);
       }
     },
-    [t, toast, dismissDictationError, reserveRecording, reportManagerLifecycle]
+    [
+      t,
+      toast,
+      dismissDictationError,
+      reserveRecording,
+      reportManagerLifecycle,
+      showCloudLimitPill,
+      startMediaPauseSession,
+      endMediaPauseSession,
+    ]
   );
 
   const performStopRecording = useCallback(async () => {
@@ -455,11 +558,13 @@ export const useAudioRecording = (toast, options = {}) => {
       setIsStopping(true);
       const manager = audioManagerRef.current;
       const state = manager?.getState();
+      const activeProvider = manager?.getActiveStreamingProviderName?.();
       if (
         state?.isStreamingStartInProgress &&
-        manager.getActiveStreamingProviderName() === "sarvam"
+        (activeProvider === "sarvam" || activeProvider === "gemini")
       ) {
         if (!state.isRecording) return manager.cancelStreamingRecording();
+        endMediaPauseSession();
         void playStopCue();
         return manager.stopStreamingRecording();
       }
@@ -482,6 +587,7 @@ export const useAudioRecording = (toast, options = {}) => {
       setIsStopping(true);
       // The thinking state paints alongside finalization rather than ahead of
       // it, so a busy GPU never holds up the transcript.
+      endMediaPauseSession();
 
       if (currentState.isStreaming || currentState.isStreamingStartInProgress) {
         void playStopCue();
@@ -499,7 +605,7 @@ export const useAudioRecording = (toast, options = {}) => {
       stopLockRef.current = false;
       setIsStopping(false);
     }
-  }, []);
+  }, [endMediaPauseSession]);
 
   useEffect(() => {
     audioManagerRef.current = new AudioManager();
@@ -536,6 +642,9 @@ export const useAudioRecording = (toast, options = {}) => {
     }) => {
       const errorGeneration = ++dictationErrorGenerationRef.current;
       const isCurrent = () => errorGeneration === dictationErrorGenerationRef.current;
+      const onClose = () => {
+        if (isCurrent()) dictationErrorGenerationRef.current += 1;
+      };
       onDictationError?.();
       if (code === "ACCESSIBILITY_PERMISSION_REQUIRED") {
         let settingsOpening = false;
@@ -616,9 +725,7 @@ export const useAudioRecording = (toast, options = {}) => {
           presentation: "dictation-error",
           duration: 0,
           dismissible: true,
-          onClose: () => {
-            if (isCurrent()) dictationErrorGenerationRef.current += 1;
-          },
+          onClose,
           actions,
         });
         return;
@@ -682,6 +789,7 @@ export const useAudioRecording = (toast, options = {}) => {
         presentation: "dictation-error",
         // Long enough to follow the steps into the Sound dialog, still timed.
         duration: showsExclusiveModeSteps ? EXCLUSIVE_MODE_STEPS_DURATION_MS : duration,
+        onClose,
         actions,
       });
     };
@@ -715,6 +823,32 @@ export const useAudioRecording = (toast, options = {}) => {
         ),
         variant: "destructive",
       });
+    };
+
+    const syncStreamingPreview = (partialText = "") => {
+      const settings = getSettings();
+      const activeProvider =
+        audioManagerRef.current?.getActiveStreamingProviderName?.() ??
+        audioManagerRef.current?.getStreamingProviderName?.();
+      if (
+        activeProvider !== "tinfoil-realtime" &&
+        shouldShowStreamingPreview(
+          settings.showTranscriptionPreview,
+          settings.cloudTranscriptionMode,
+          !!audioManagerRef.current?.voiceAgentRequested,
+          audioManagerRef.current?.streamingSupportsLivePartials !== false
+        )
+      ) {
+        const previewText = buildLiveTranscriptionPreview(
+          audioManagerRef.current?.streamingFinalText,
+          partialText
+        );
+        window.electronAPI
+          ?.updateDictationPreview?.(previewText)
+          ?.catch((error) =>
+            logger.warn("Failed to update transcription preview", { error: error?.message })
+          );
+      }
     };
 
     audioManagerRef.current.setCallbacks({
@@ -751,9 +885,7 @@ export const useAudioRecording = (toast, options = {}) => {
           startEffectsOnReportRef.current &&
           !stopRequestedDuringStartRef.current
         ) {
-          if (getSettings().pauseMediaOnDictation) {
-            window.electronAPI?.pauseMediaPlayback?.();
-          }
+          startMediaPauseSession();
           window.electronAPI?.registerCancelHotkey?.("Escape");
           if (startCuePendingRef.current) {
             startCuePendingRef.current = false;
@@ -767,10 +899,8 @@ export const useAudioRecording = (toast, options = {}) => {
         }
         if (!isRecording) {
           window.electronAPI?.unregisterCancelHotkey?.();
-          // Resume media the instant recording ends, not after transcription.
-          if (wasRecordingRef.current && getSettings().pauseMediaOnDictation) {
-            window.electronAPI?.resumeMediaPlayback?.();
-          }
+          // End the media session the instant recording ends, not after transcription.
+          if (wasRecordingRef.current) endMediaPauseSession();
         }
         wasRecordingRef.current = isRecording;
         setIsRecording(isRecording);
@@ -821,7 +951,10 @@ export const useAudioRecording = (toast, options = {}) => {
         }
         const title = getRecordingErrorTitle(error, t);
         const description = getRecordingErrorDescription(error, t);
-        if (error?.variant === "default") {
+        if (error?.code === "LIMIT_REACHED") {
+          cloudLimitSeenRef.current = true;
+          showCloudLimitPill(description);
+        } else if (error?.variant === "default") {
           // Informational outcomes (SCREEN_CONTEXT_SKIPPED after a successful
           // text-only retry) are notices, not failures: no card, no Retry.
           toast({ title, description, variant: "default" });
@@ -839,9 +972,7 @@ export const useAudioRecording = (toast, options = {}) => {
             technicalDetails: error?.technicalDetails,
           });
         }
-        if (getSettings().pauseMediaOnDictation) {
-          window.electronAPI?.resumeMediaPlayback?.();
-        }
+        endMediaPauseSession();
       },
       onNoAudio: () => {
         setIsPreparing(false);
@@ -852,9 +983,7 @@ export const useAudioRecording = (toast, options = {}) => {
           message: t("hooks.audioRecording.noAudio.title"),
         });
         window.electronAPI?.hideDictationPreview?.();
-        if (getSettings().pauseMediaOnDictation) {
-          window.electronAPI?.resumeMediaPlayback?.();
-        }
+        endMediaPauseSession();
         showDictationError({
           title: t("hooks.audioRecording.noAudio.title"),
           description: t("hooks.audioRecording.noAudio.description"),
@@ -863,25 +992,10 @@ export const useAudioRecording = (toast, options = {}) => {
       onPartialTranscript: (text) => {
         onDemoEventRef.current?.({ kind: demoKindRef.current, status: "partial", text });
         setPartialTranscript(text);
-        const settings = getSettings();
-        if (
-          audioManagerRef.current?.getStreamingProviderName?.() !== "tinfoil-realtime" &&
-          shouldShowByokStreamingPreview(
-            settings.showTranscriptionPreview,
-            settings.cloudTranscriptionMode,
-            !!audioManagerRef.current?.voiceAgentRequested
-          )
-        ) {
-          const previewText = buildLiveTranscriptionPreview(
-            audioManagerRef.current?.streamingFinalText,
-            text
-          );
-          window.electronAPI
-            ?.updateDictationPreview?.(previewText)
-            .catch((error) =>
-              logger.warn("Failed to update transcription preview", { error: error?.message })
-            );
-        }
+        syncStreamingPreview(text);
+      },
+      onStreamingCommit: () => {
+        syncStreamingPreview("");
       },
       onTranscriptionComplete: async (result, sameOwner) => {
         if (result.success) {
@@ -931,9 +1045,11 @@ export const useAudioRecording = (toast, options = {}) => {
           // expansion is a dictation convenience and can otherwise mutate a
           // legitimate replacement that happens to contain a snippet trigger.
           if (!result.selectionEdit?.sessionId && !outlivedAccount) {
-            result.text = expandSnippets(result.text, getSettings().snippets, {
-              locale: snippetLocale(getSettings().uiLanguage),
-            });
+            result.text = await expandSnippetsWithRuntimeContext(
+              result.text,
+              getSettings().snippets,
+              getSettings().uiLanguage
+            );
           }
 
           setTranscript(result.text);
@@ -963,9 +1079,11 @@ export const useAudioRecording = (toast, options = {}) => {
             window.electronAPI?.hideDictationPreview?.();
             const { screenContext, transcript, selectedContext } = result.assistantConversation;
             const command = {
-              text: expandSnippets(transcript, getSettings().snippets, {
-                locale: snippetLocale(getSettings().uiLanguage),
-              }),
+              text: await expandSnippetsWithRuntimeContext(
+                transcript,
+                getSettings().snippets,
+                getSettings().uiLanguage
+              ),
               attachment: screenContext
                 ? { image: screenContext.data, mediaType: screenContext.mediaType }
                 : null,
@@ -1293,7 +1411,8 @@ export const useAudioRecording = (toast, options = {}) => {
             });
           }
 
-          // Cloud usage: limit reached after this transcription
+          // Each Cloud upload's answer says whether the weekly limit is now used up.
+          if (result.source === "openwhispr") cloudLimitSeenRef.current = !!result.limitReached;
           if (result.source === "openwhispr" && result.limitReached) {
             // Notify control panel to show UpgradePrompt dialog
             window.electronAPI?.notifyLimitReached?.({
@@ -1303,6 +1422,8 @@ export const useAudioRecording = (toast, options = {}) => {
                   ? result.wordsUsed + result.wordsRemaining
                   : 2000,
             });
+            // The control panel may be hidden or not yet open, so the pill says it here.
+            showCloudLimitPill(t("upgradePrompt.limitDescription"));
           }
 
           if (audioManagerRef.current.shouldUseStreaming()) {
@@ -1400,11 +1521,12 @@ export const useAudioRecording = (toast, options = {}) => {
       });
     };
     loadAndWarmSttConfig();
-    // The config is per account (the Orukeet rollout and its Gemma pipeline pick
-    // accounts), so a sign-in, sign-out or account switch fetches it again
+    // The config is per account (the Hosted STT rollout and its combined cleanup
+    // pipeline pick accounts), so a sign-in, sign-out or account switch fetches it again
     // instead of keeping the previous account's copy for the rest of its TTL.
     // An account change is no reason to open the mic.
     const unsubscribeAuthBoundary = subscribeAuthBoundary(() => {
+      cloudLimitSeenRef.current = false;
       audioManagerRef.current.invalidateSttConfig();
       loadAndWarmSttConfig({ warmMic: false });
     });
@@ -1531,21 +1653,18 @@ export const useAudioRecording = (toast, options = {}) => {
       disposeCancelPreparation?.();
       disposeStop?.();
       disposeForceStopped?.();
+      // cleanup() ends recording without a state report, so release these here.
+      if (wasRecordingRef.current) {
+        wasRecordingRef.current = false;
+        window.electronAPI?.unregisterCancelHotkey?.();
+      }
+      endMediaPauseSession();
       if (audioManagerRef.current) {
         audioManagerRef.current.cleanup();
         if (!startLockRef.current && !audioManagerRef.current.getState().isPreparing) {
           reportLifecycle("idle");
         } else {
           reportManagerLifecycle(audioManagerRef.current);
-        }
-      }
-      // cleanup() ends a recording without reporting it, so nothing else releases
-      // these, and the next start would read as a repeat of this recording.
-      if (wasRecordingRef.current) {
-        wasRecordingRef.current = false;
-        window.electronAPI?.unregisterCancelHotkey?.();
-        if (getSettings().pauseMediaOnDictation) {
-          window.electronAPI?.resumeMediaPlayback?.();
         }
       }
     };
@@ -1559,6 +1678,9 @@ export const useAudioRecording = (toast, options = {}) => {
     reportLifecycle,
     reportManagerLifecycle,
     reserveRecording,
+    showCloudLimitPill,
+    startMediaPauseSession,
+    endMediaPauseSession,
     t,
   ]);
 
@@ -1571,9 +1693,7 @@ export const useAudioRecording = (toast, options = {}) => {
       audioManagerRef.current.cancelPreparedMicCapture?.();
       window.electronAPI?.unregisterCancelHotkey?.();
       const state = audioManagerRef.current.getState();
-      if (getSettings().pauseMediaOnDictation) {
-        window.electronAPI?.resumeMediaPlayback?.();
-      }
+      endMediaPauseSession();
       // A streaming start in its mic-open phase is not yet `isStreaming`;
       // only the streaming cancel knows how to abandon it.
       if (state.isStreaming || state.isStreamingStartInProgress) {
@@ -1584,7 +1704,7 @@ export const useAudioRecording = (toast, options = {}) => {
       return cancelled;
     }
     return false;
-  }, [reportManagerLifecycle]);
+  }, [endMediaPauseSession, reportManagerLifecycle]);
 
   const cancelProcessing = useCallback(() => {
     if (audioManagerRef.current) {

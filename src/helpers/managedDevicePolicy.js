@@ -6,6 +6,7 @@ const { promisify } = require("node:util");
 const debugLogger = require("./debugLogger");
 const { isValidPolicyShape } = require("./policyValidation");
 const { registryData } = require("../models/registryData.js");
+const { windowsPowerShellEnv } = require("./windowsPowerShell");
 
 const execute = promisify(execFile);
 const DEVICE_KEYS = ["Policy", "RequireSignIn", "AuditLogPath", "DisableMeetingRecording"];
@@ -135,7 +136,10 @@ function normalizeDeviceValues(input) {
 async function readTrustedJson(filePath, { fileSystem = fs.promises, ownerId = 0 } = {}) {
   let handle;
   try {
-    handle = await fileSystem.open(filePath, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    handle = await fileSystem.open(
+      filePath,
+      fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW || 0)
+    );
     const stat = await handle.stat();
     if (
       !stat.isFile() ||
@@ -164,7 +168,7 @@ async function readLinuxValues({
 } = {}) {
   try {
     const stat = await fileSystem.lstat(directory);
-    const parent = await fileSystem.stat(path.dirname(directory));
+    const parent = await fileSystem.stat(path.posix.dirname(directory));
     if (
       !stat.isDirectory() ||
       stat.isSymbolicLink() ||
@@ -179,8 +183,8 @@ async function readLinuxValues({
     throw error;
   }
   const [policy, device] = await Promise.all([
-    readTrustedJson(path.join(directory, "policy.json"), { fileSystem, ownerId }),
-    readTrustedJson(path.join(directory, "device.json"), { fileSystem, ownerId }),
+    readTrustedJson(path.posix.join(directory, "policy.json"), { fileSystem, ownerId }),
+    readTrustedJson(path.posix.join(directory, "device.json"), { fileSystem, ownerId }),
   ]);
   if (device !== undefined && !isPlainObject(device)) {
     throw invalidDeployment("Invalid Linux device settings");
@@ -300,6 +304,7 @@ async function readRegistryWithPowerShell(run) {
     await run(powershell, ["-NoProfile", "-NonInteractive", "-Command", script], {
       timeout: READER_TIMEOUT_MS * 2,
       windowsHide: true,
+      env: windowsPowerShellEnv(),
     });
     return JSON.parse((await fs.promises.readFile(file, "utf8")).replace(/^\uFEFF/, ""));
   } finally {
@@ -347,11 +352,11 @@ async function hasPolicyEvidence({
   const preferences = `${MACOS_PREFERENCES_DOMAIN}.plist`;
   const files =
     platform === "linux"
-      ? ["policy.json", "device.json"].map((name) => path.join(LINUX_POLICY_DIRECTORY, name))
+      ? ["policy.json", "device.json"].map((name) => path.posix.join(LINUX_POLICY_DIRECTORY, name))
       : platform === "darwin"
         ? [
-            path.join("/Library/Managed Preferences", preferences),
-            path.join("/Library/Managed Preferences", os.userInfo().username, preferences),
+            path.posix.join("/Library/Managed Preferences", preferences),
+            path.posix.join("/Library/Managed Preferences", os.userInfo().username, preferences),
           ]
         : [];
   const found = await Promise.all(
@@ -397,7 +402,7 @@ function createManagedDevicePolicy({
     if (platform !== "linux" && platform !== "darwin") return;
     const parent = platform === "linux" ? "/etc" : "/Library";
     const name = platform === "linux" ? "openwhispr" : "Managed Preferences";
-    for (const directory of [parent, path.join(parent, name)]) {
+    for (const directory of [parent, path.posix.join(parent, name)]) {
       if (watchers.has(directory)) continue;
       try {
         const watcher = fs.watch(

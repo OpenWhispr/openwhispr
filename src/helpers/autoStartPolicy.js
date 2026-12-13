@@ -13,6 +13,23 @@ function getLoginItemArgs(platform) {
   return platform === "win32" ? [HIDDEN_LAUNCH_FLAG] : [];
 }
 
+// Electron 43's GetLoginItemSettingsHelper parses options.path (or process.execPath
+// when omitted) with CommandLine::FromString().GetProgram(), which splits an unquoted
+// path such as `C:\Program Files\OpenWhispr\OpenWhispr.exe` at the space (`C:\Program`)
+// and false-matches unrelated unquoted Program Files Run entries (#3763). Surrounding
+// quotes preserve the full path there and are stripped by FormatCommandLineString.
+function quoteWindowsExecPath(execPath) {
+  if (!execPath) return undefined;
+  return execPath.startsWith('"') && execPath.endsWith('"') ? execPath : `"${execPath}"`;
+}
+
+function getLoginItemOptions(platform, execPath) {
+  const args = getLoginItemArgs(platform);
+  if (platform !== "win32") return { args };
+  const quotedPath = quoteWindowsExecPath(execPath);
+  return quotedPath ? { path: quotedPath, args } : { args };
+}
+
 // For the platforms setLoginItemSettings covers: win32 and darwin.
 function resolveAutoStartState({ platform, loginItemSettings }) {
   if (platform === "win32") {
@@ -36,7 +53,44 @@ function resolveAutoStartState({ platform, loginItemSettings }) {
 // entry rather than adding a second one.
 function needsHiddenFlagMigration({ platform, loginItemSettings }) {
   if (platform !== "win32") return false;
-  return !!loginItemSettings.executableWillLaunchAtLogin && !loginItemSettings.openAtLogin;
+  if (!loginItemSettings.executableWillLaunchAtLogin || loginItemSettings.openAtLogin) {
+    return false;
+  }
+  // Machine-wide (HKLM) Run entries cannot be rewritten through HKCU; migrating
+  // when no user-scope entry is enabled would create a duplicate HKCU entry.
+  if (Array.isArray(loginItemSettings.launchItems)) {
+    return loginItemSettings.launchItems.some((item) => item?.scope === "user" && item.enabled);
+  }
+  return true;
+}
+
+function getUserLaunchItemNames(loginItemSettings) {
+  if (!Array.isArray(loginItemSettings?.launchItems)) return [];
+  return [
+    ...new Set(
+      loginItemSettings.launchItems
+        .filter((item) => item?.scope === "user" && item.name)
+        .map((item) => item.name)
+    ),
+  ];
+}
+
+// User-scope Run entries left under a legacy value name (anything other than the
+// AppUserModelId entry writeLoginItem(true) just wrote). Before migration,
+// openAtLogin was false, so any user entry that already carried --hidden could not
+// have been the canonical key; after migration, any user entry still lacking
+// --hidden was not the key writeLoginItem(true) updated.
+function getDuplicateMigratedLaunchItemNames({ beforeSettings, afterSettings }) {
+  if (!afterSettings?.openAtLogin) return [];
+  const hasHiddenFlag = (item) =>
+    Array.isArray(item?.args) && item.args.includes(HIDDEN_LAUNCH_FLAG);
+  const nonCanonicalFromBefore = (beforeSettings?.launchItems || [])
+    .filter((item) => item?.scope === "user" && item.name && hasHiddenFlag(item))
+    .map((item) => item.name);
+  const nonCanonicalFromAfter = (afterSettings?.launchItems || [])
+    .filter((item) => item?.scope === "user" && item.name && !hasHiddenFlag(item))
+    .map((item) => item.name);
+  return [...new Set([...nonCanonicalFromBefore, ...nonCanonicalFromAfter])];
 }
 
 // Whether the session started this process rather than the user.
@@ -75,8 +129,11 @@ function getRelaunchWaiter({ launcherPath, args, pid }) {
 module.exports = {
   HIDDEN_LAUNCH_FLAG,
   getLoginItemArgs,
+  getLoginItemOptions,
   resolveAutoStartState,
   needsHiddenFlagMigration,
+  getUserLaunchItemNames,
+  getDuplicateMigratedLaunchItemNames,
   wasLaunchedHidden,
   getRelaunchOptions,
   getRelaunchWaiter,

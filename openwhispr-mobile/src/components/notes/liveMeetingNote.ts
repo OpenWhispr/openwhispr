@@ -10,3 +10,10 @@ export const LiveMeetingNoteContext = createContext<number | null>(null);
 export function useLiveMeetingNoteId(): number | null {
   return useContext(LiveMeetingNoteContext);
 }
+
+/** Whether a meeting is open (recording or finishing). Changes only when one starts or ends. */
+export const MeetingOpenContext = createContext<boolean>(false);
+
+export function useMeetingOpen(): boolean {
+  return useContext(MeetingOpenContext);
+}

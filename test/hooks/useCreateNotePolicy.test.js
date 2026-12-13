@@ -12,13 +12,15 @@ test("new notes stay open without recording when policy changes during save", as
   const saved = Promise.withResolvers();
   const starts = [];
   const opened = [];
+  const prepared = [];
+  const cancelled = [];
   let root;
   t.after(async () => {
     if (root) await React.act(async () => root.unmount());
   });
   installBrowserGlobals(t, { window: { electronAPI: { saveNote: () => saved.promise } } });
   const container = installHookDom(t);
-  globalThis.__notePolicyTest = { allowed: true, starts, opened };
+  globalThis.__notePolicyTest = { allowed: true, starts, opened, prepared, cancelled };
   t.after(() => delete globalThis.__notePolicyTest);
   const vite = await createRendererServer(t, {
     cachePrefix: "new-note-policy-",
@@ -26,6 +28,8 @@ test("new notes stay open without recording when policy changes during save", as
       "react-i18next": "export const useTranslation = () => ({ t: (key) => key });",
       "./usePolicy": `export const useTranscriptionContextAllowed = () => true;`,
       "/stores/meetingRecordingStore": `export const useMeetingRecordingStore = (select) => select({isRecording:false});
+      export const prepareTranscription = async () => { globalThis.__notePolicyTest.prepared.push(true); };
+      export const cancelPreparedTranscription = () => { globalThis.__notePolicyTest.cancelled.push(true); };
       export const startRecording = async (args) => { globalThis.__notePolicyTest.starts.push(args); return true; };`,
       "/stores/noteStore": `export const useActiveContext = () => null;
       export const revealContainer = () => {}; export const setActiveContext = () => {};
@@ -50,6 +54,8 @@ test("new notes stay open without recording when policy changes during save", as
   });
   assert.deepEqual(opened, [41]);
   assert.deepEqual(starts, []);
+  assert.equal(prepared.length, 1);
+  assert.equal(cancelled.length, 1);
   globalThis.__notePolicyTest.allowed = true;
   await React.act(async () => {
     await createNote();

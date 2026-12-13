@@ -1,11 +1,8 @@
 import i18n from "../../i18n";
-import {
-  getSettings,
-  LLM_ENTERPRISE_POLICY_PROVIDER_IDS,
-  type SettingsState,
-} from "../../stores/settingsStore";
+import * as settingsStore from "../../stores/settingsStore";
+import { getSettings, LLM_ENTERPRISE_POLICY_PROVIDER_IDS } from "../../stores/settingsStore";
 import { usePolicyStore } from "../../stores/policyStore";
-import type { EnterpriseProvider, EnterpriseTextProvider } from "../../models/ModelRegistry";
+import type { EnterpriseTextProvider } from "../../models/ModelRegistry";
 import type { InferenceScope } from "../../config/inferenceScopes";
 import type { ManagedEnterpriseRequestContext } from "../../types/enterpriseIdentity";
 import {
@@ -13,56 +10,34 @@ import {
   getManagedScopeResolution,
   useEnterpriseIdentityStore,
 } from "../../stores/enterpriseIdentityStore";
+import {
+  getManualEnterpriseCallSettings,
+  type ManualEnterpriseCallSettings,
+} from "./manualEnterpriseSettings";
 
-type ManualEnterpriseCallSettings =
-  | Pick<
-      SettingsState,
-      | "bedrockRegion"
-      | "bedrockProfile"
-      | "bedrockAccessKeyId"
-      | "bedrockSecretAccessKey"
-      | "bedrockSessionToken"
-    >
-  | (Pick<SettingsState, "azureEndpoint" | "azureApiVersion" | "azureApiKey"> & { apiKey: string })
-  | (Pick<SettingsState, "vertexProject" | "vertexLocation" | "vertexApiKey"> & { apiKey: string });
+export { getManualEnterpriseCallSettings };
+
+const ENTERPRISE_SECRET_KEYS: Record<string, readonly string[]> = {
+  bedrock: ["bedrockAccessKeyId", "bedrockSecretAccessKey", "bedrockSessionToken"],
+  azure: ["azureApiKey"],
+  vertex: ["vertexApiKey"],
+};
+
+export async function waitForEnterpriseSecretPublication(
+  provider: string,
+  settings?: EnterpriseCallSettings
+): Promise<void> {
+  if (settings?.managedContext) return;
+  const wait = settingsStore.waitForSecretPublication as
+    ((storeKey: string) => Promise<void>) | undefined;
+  const keys = ENTERPRISE_SECRET_KEYS[provider];
+  if (!wait || !keys) return;
+  await Promise.all(keys.map((key) => wait(key)));
+}
 
 export type EnterpriseCallSettings =
   | (ManualEnterpriseCallSettings & { managedContext?: undefined })
   | { managedContext: ManagedEnterpriseRequestContext };
-
-export function getManualEnterpriseCallSettings(
-  provider: EnterpriseProvider,
-  settings: SettingsState
-): ManualEnterpriseCallSettings {
-  switch (provider) {
-    case "bedrock": {
-      const useKeys = settings.bedrockAuthMode === "keys";
-      return {
-        bedrockRegion: settings.bedrockRegion,
-        bedrockProfile: settings.bedrockAuthMode === "sso" ? settings.bedrockProfile : "",
-        bedrockAccessKeyId: useKeys ? settings.bedrockAccessKeyId : "",
-        bedrockSecretAccessKey: useKeys ? settings.bedrockSecretAccessKey : "",
-        bedrockSessionToken: useKeys ? settings.bedrockSessionToken : "",
-      };
-    }
-    case "azure":
-      return {
-        azureEndpoint: settings.azureEndpoint,
-        azureApiVersion: settings.azureApiVersion,
-        azureApiKey: settings.azureApiKey,
-        apiKey: settings.azureApiKey,
-      };
-    case "vertex": {
-      const apiKey = settings.vertexAuthMode === "apikey" ? settings.vertexApiKey : "";
-      return {
-        vertexProject: settings.vertexProject,
-        vertexLocation: settings.vertexLocation,
-        vertexApiKey: apiKey,
-        apiKey,
-      };
-    }
-  }
-}
 
 export function getEnterpriseCallSettings(
   provider: EnterpriseTextProvider,

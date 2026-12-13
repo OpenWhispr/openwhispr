@@ -13,7 +13,11 @@ import {
 } from '@/lib/localReasoning';
 import { formatTranscriptForExport } from '@/lib/diarization/transcriptDisplay';
 import { parseCalendarParticipants } from '@/lib/calendar/meetingContext';
-import { buildMeetingNotesInput, type MeetingNotesContext } from '@/lib/notes/meetingNotesInput';
+import {
+  buildMeetingNotesInput,
+  transcriptHasSpeakerLabels,
+  type MeetingNotesContext,
+} from '@/lib/notes/meetingNotesInput';
 import {
   buildActionSystemPrompt,
   isDefaultGenerateNotesAction,
@@ -116,11 +120,16 @@ export function renderStructuredMeetingNotesToMarkdown(notes: StructuredMeetingN
     .join('\n\n');
 }
 
-function resolveMeetingContext(note: Note): MeetingNotesContext | undefined {
+function resolveMeetingContext(
+  note: Note,
+  hasLabeledSpeakers: boolean,
+): MeetingNotesContext | undefined {
   if (!note.calendarEventId) return undefined;
   return {
     eventTitle: note.title,
-    participants: parseCalendarParticipants(note.participants ?? null) ?? [],
+    participants: hasLabeledSpeakers
+      ? (parseCalendarParticipants(note.participants ?? null) ?? [])
+      : [],
   };
 }
 
@@ -367,14 +376,16 @@ export async function generateLocalMeetingNotes(
     options.actionPrompt ??
     notesRepository.getActions().find(isDefaultGenerateNotesAction)?.prompt ??
     DEFAULT_LOCAL_MEETING_ACTION_PROMPT;
+  const hasLabeledSpeakers = transcriptHasSpeakerLabels(segments);
   const instructions = buildActionSystemPrompt({
     actionPrompt,
     inputKind: 'meeting-transcript',
     isDefaultGenerateNotesAction: true,
+    hasSpeakerLabels: hasLabeledSpeakers,
   });
   const readiness = await getLocalReasoningReadiness();
   const budget = getLocalInputTokenBudget(readiness);
-  const meetingContext = resolveMeetingContext(note);
+  const meetingContext = resolveMeetingContext(note, hasLabeledSpeakers);
   const chunkOverhead = await countLocalInputTokens({
     instructions,
     prompt: buildChunkInput({ note, lines: [], meetingContext }),

@@ -16,6 +16,7 @@ test("closing Settings with the Bedrock session token focused commits its draft"
       electronAPI: {
         saveBedrockSessionToken: async (value) => {
           saved.push(value);
+          return { success: true };
         },
       },
       dispatchEvent: () => true,
@@ -45,13 +46,10 @@ test("closing Settings with the Bedrock session token focused commits its draft"
     return null;
   }
   const root = createRoot(container);
-  t.mock.timers.enable({ apis: ["setTimeout"] });
-  t.after(() => t.mock.timers.reset());
   await React.act(async () => root.render(React.createElement(Harness)));
   await React.act(async () => token.props.onChange({ target: { value: "$GROQ_API_KEY" } }));
   assert.equal(useSettingsStore.getState().bedrockSessionToken, "old-session");
   await React.act(async () => root.unmount());
   assert.equal(useSettingsStore.getState().bedrockSessionToken, "$GROQ_API_KEY");
-  await React.act(async () => t.mock.timers.tick(250));
   assert.deepEqual(saved, ["$GROQ_API_KEY"]);
 });

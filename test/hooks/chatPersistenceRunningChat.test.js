@@ -569,6 +569,163 @@ for (const failure of ["owned elsewhere", "claim rejected"]) {
   });
 }
 
+async function startApprovedSave(t) {
+  const h = await mountPersistence(t, { streaming: true, agent: true });
+  const note = { id: 1, space_id: 1, title: "Plan", content: "Before", is_shared: 1 };
+  let finish;
+  Object.assign(h.db.api, {
+    getPrivateSpaceId: async () => 1,
+    getSpaces: async () => [{ kind: "private", id: 1 }],
+    getDatabaseAccountScope: async () => ({ accountId: "account-a" }),
+    getNoteWriteGuard: async () => ({ accountId: "account-a" }),
+    protectConversation: async () => ({ success: true }),
+    getNote: async () => ({ ...note }),
+    updateNote: (_id, changes) =>
+      new Promise((resolve) => {
+        finish = () => {
+          Object.assign(note, changes);
+          resolve({ success: true });
+        };
+      }),
+  });
+  const approvals = await h.vite.ssrLoadModule("/stores/noteApprovalStore.ts");
+  const { syncService } = await h.vite.ssrLoadModule("/services/SyncService.ts");
+  t.mock.method(syncService, "debouncedPush", () => {});
+  let runs = 0;
+  h.service.processTextStreamingAI = async function* (_m, _n, _p, _c, tools) {
+    const first = ++runs === 1;
+    if (first) yield { type: "content", text: "Proposing an edit." };
+    const args = { id: note.id, content: first ? "After" : "Another proposal" };
+    yield {
+      type: "tool_calls",
+      calls: [{ id: "edit", name: "update_note", arguments: JSON.stringify(args) }],
+    };
+    const running = tools.update_note.execute(args, { toolCallId: "edit", messages: [] });
+    await new Promise(setImmediate);
+    const card = Object.values(approvals.useNoteApprovalStore.getState().entries).find(
+      (entry) => entry.state === "pending"
+    );
+    assert.ok(card);
+    if (first) void approvals.saveNoteApproval(card.key);
+    else approvals.declineNoteApproval(card.key);
+    await running;
+    yield { type: "content", text: "Regenerated reply." };
+  };
+  let sending;
+  await h.act(async () => {
+    sending = h.current().send("Update my plan");
+    for (let i = 0; i < 20 && !finish; i++) await new Promise(setImmediate);
+    assert.ok(finish);
+  });
+  return { h, note, sending, finish, runs: () => runs };
+}
+
+test("unmount during Save holds the conversation until its receipt is recorded", async (t) => {
+  const { h, sending, finish } = await startApprovedSave(t);
+  const id = h.current().conversationId;
+  await h.unmount();
+  await sending;
+  assert.equal((await h.db.api.claimAgentConversation(id, "peer")).owned, false);
+  finish();
+  await new Promise(setImmediate);
+  assert.equal(JSON.parse(h.db.rows.at(-1).metadata).toolCalls[0].metadata.status, "saved");
+  assert.equal((await h.db.api.claimAgentConversation(id, "peer")).owned, true);
+});
+
+test("Stop during an approved note save holds regeneration until its receipt is recorded", async (t) => {
+  const { h, note, sending, finish, runs } = await startApprovedSave(t);
+  await h.act(async () => {
+    h.current().cancel();
+    await sending;
+  });
+  const regenerate = () => h.act(() => h.current().regenerate(h.current().messages.at(-1)));
+  await regenerate();
+  assert.equal(runs(), 1);
+  const id = h.current().conversationId;
+  assert.equal((await h.db.api.claimAgentConversation(id, "peer")).owned, false);
+  // The note IPC can settle while its history update is still in flight.
+  const update = h.db.api.updateAgentMessage;
+  let release;
+  const delayed = new Promise((resolve) => (release = resolve));
+  h.db.api.updateAgentMessage = async (...args) => {
+    await delayed;
+    return update(...args);
+  };
+  await h.act(async () => finish());
+  await h.act(async () => {
+    const replacing = h.current().regenerate(h.current().messages.at(-1));
+    await new Promise(setImmediate);
+    release();
+    await replacing;
+  });
+  assert.equal(note.content, "After");
+  assert.equal(h.db.rows.length, 2);
+  const reply = h.db.rows.at(-1);
+  assert.equal(reply.content, "Regenerated reply.");
+  const { toolCalls, turn } = JSON.parse(reply.metadata);
+  assert.equal(turn.status, "complete");
+  assert.deepEqual(
+    toolCalls.map((call) => call.metadata.status),
+    ["saved", "declined"]
+  );
+  assert.notEqual(toolCalls[0].id, toolCalls[1].id);
+  assert.equal((await h.db.api.claimAgentConversation(id, "peer")).owned, true);
+});
+
+test("a stopped note save holds only its own conversation and releases even on failure", async (t) => {
+  const h = await mountPersistence(t);
+  const original = await h.db.api.createAgentConversation("Original");
+  const other = await h.db.api.createAgentConversation("Other");
+  let fail;
+  const pending = new Promise((_, reject) => (fail = reject));
+  await h.act(async () => {
+    const claim = await h.current().claimConversation(original.id);
+    claim.holdForNoteReceipt(pending);
+    await claim.release();
+    await h.current().loadConversation(other.id);
+  });
+  assert.equal(h.current().conversationId, other.id);
+  assert.equal((await h.db.api.claimAgentConversation(original.id, "peer")).owned, false);
+  await h.act(async () => {
+    const reopening = h.current().loadConversation(original.id);
+    fail(new Error("Note unavailable"));
+    assert.equal(await reopening, true);
+  });
+  assert.equal((await h.db.api.claimAgentConversation(original.id, "peer")).owned, true);
+});
+
+test("a text-only regeneration retains note and folder writes, including private writes", async (t) => {
+  const h = await mountPersistence(t, { streaming: true, agent: true });
+  const conversation = await h.db.api.createAgentConversation("Shared");
+  const card = { card: "note", kind: "create", audience: "team", title: "Plan" };
+  const effects = [
+    { ...card, status: "saved", id: 1 },
+    { ...card, status: "failed", createdFolder: "Projects" },
+    { title: "Personal", id: 2 },
+  ];
+  const calls = [...effects, { ...card, status: "declined" }].map((metadata, i) => ({
+    id: String(i),
+    name: "create_note",
+    arguments: "{}",
+    status: "completed",
+    metadata,
+  }));
+  await h.db.api.addAgentMessage(conversation.id, "user", "Create the notes");
+  await h.db.api.addAgentMessage(conversation.id, "assistant", "Original", { toolCalls: calls });
+  await h.act(() => h.current().switchChat(conversation.id));
+  h.service.processTextStreamingAI = async function* () {
+    yield { type: "content", text: "Replacement" };
+  };
+  await h.act(() => h.current().regenerate(h.current().messages.at(-1)));
+  await h.act(() => h.current().switchChat(conversation.id));
+  const loaded = h.current().messages.at(-1);
+  assert.equal(loaded.content, "Replacement");
+  assert.deepEqual(
+    loaded.toolCalls.map((call) => call.metadata),
+    effects
+  );
+});
+
 test("a regeneration stopped by New chat completes the reply's own row", async (t) => {
   const h = await mountPersistence(t, { streaming: true, agent: true });
   const conversation = await h.db.api.createAgentConversation("Regenerated");

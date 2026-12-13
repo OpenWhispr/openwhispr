@@ -155,3 +155,55 @@ test("auth sign-out closes the activation stream while its credential is still v
   await signOut();
   assert.deepEqual(calls, ["activation closed", "remote revoked", "local cleared", "signed out"]);
 });
+
+test("sign-out after deletion only clears the departing session", async () => {
+  const calls = [];
+  let current = true;
+  const signOut = vm.runInNewContext(
+    `${extractFunction("../../src/lib/auth.ts", "signOutDeletedAccount").replace(/^export /, "")}\nsignOutDeletedAccount;`,
+    {
+      credentialAccountCache: {},
+      window: {
+        electronAPI: {
+          authClearSession: async (generation) => {
+            calls.push(generation);
+            return { success: true, tokenState: { generation: generation + 1, token: null } };
+          },
+        },
+      },
+      isSignedOutGeneration: async (generation) => current && generation === 8,
+      markSignedOutState: () => calls.push("signed out"),
+    }
+  );
+  assert.equal((await signOut(7)).authGeneration, 8);
+  current = false;
+  await assert.rejects(signOut(7));
+  assert.deepEqual(calls, [7, "signed out", 7]);
+});
+
+test("an open delete confirmation cannot follow another sign-in", async () => {
+  const calls = [];
+  let generation = 7;
+  const context = vm.createContext({
+    user: { id: "first" },
+    deletionGeneration: { current: null },
+    getBoundSessionGeneration: () => generation,
+    getValidatedAuthGeneration: () => generation,
+    setEraseDeviceData() {},
+    setIsDeleteAccountDialogOpen() {},
+    showAlertDialog: () => calls.push("refused"),
+    t: (key) => key,
+  });
+  const settings = "../../src/components/SettingsPage.tsx";
+  vm.runInContext(
+    extractFunction(settings, "handleDeleteAccount") + "\nhandleDeleteAccount();",
+    context
+  );
+  generation++;
+  context.user = { id: "replacement" };
+  await vm.runInContext(
+    extractFunction(settings, "confirmDeleteAccount") + "\nconfirmDeleteAccount();",
+    context
+  );
+  assert.deepEqual(calls, ["refused"]);
+});

@@ -104,6 +104,27 @@ test("nothing is written while the device is unmanaged", async () => {
   assert.equal(fs.existsSync(path.join(userData, "audit")), false);
 });
 
+test("only a recognized announcement method is recorded on its own start", async () => {
+  const { log } = harness();
+  for (const method of ["told-by-member", "arbitrary content"]) {
+    log.recordingStarted({ sessionId: "s1", notificationMethod: method });
+    log.recordingStopped({ sessionId: "s1", reason: "user" });
+  }
+  await log.flush();
+  assert.deepEqual(
+    lines().map(({ participantsNotified, notificationMethod }) => [
+      participantsNotified,
+      notificationMethod,
+    ]),
+    [
+      [true, "told-by-member"],
+      [null, null],
+      [null, null],
+      [null, null],
+    ]
+  );
+});
+
 test("a refusal records its trigger and policy code", async () => {
   const { log } = harness();
   log.recordingRefused({
@@ -586,5 +607,37 @@ test("a session id that isn't id-shaped is logged as null", async () => {
   assert.deepEqual(
     lines().map((line) => line.sessionId),
     [null, null, "6f1c-ok_id"]
+  );
+});
+
+test("recording.started records posted-by-openwhispr and told-by-member, rejecting unknown methods", async () => {
+  const { log } = harness();
+  log.recordingStarted({
+    sessionId: "auto-1",
+    noteId: 1,
+    trigger: "record-button",
+    notificationMethod: "posted-by-openwhispr",
+  });
+  log.recordingStarted({
+    sessionId: "manual-1",
+    noteId: 2,
+    trigger: "record-button",
+    notificationMethod: "told-by-member",
+  });
+  log.recordingStarted({
+    sessionId: "invalid-1",
+    noteId: 3,
+    trigger: "record-button",
+    notificationMethod: "spoofed-method",
+  });
+  await log.flush();
+  const starts = lines().filter((line) => line.event === "recording.started");
+  assert.deepEqual(
+    starts.map((line) => line.notificationMethod),
+    ["posted-by-openwhispr", "told-by-member", null]
+  );
+  assert.deepEqual(
+    starts.map((line) => line.participantsNotified),
+    [true, true, null]
   );
 });

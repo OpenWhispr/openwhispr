@@ -11,10 +11,15 @@ import {
   isLocalReasoningRequired,
   LocalReasoningError,
 } from '@/lib/localReasoning';
+import { isLocalCleanupOptionKey, LOCAL_CLEANUP_MODEL_SPECS } from '@/lib/localCleanupCatalog';
 import {
   buildLocalReasoningInstructions,
   LocalReasoningService,
 } from '@/services/reasoning/LocalReasoningService';
+import {
+  LocalCleanupModelService,
+  resolveLocalCleanupChoice,
+} from '@/services/reasoning/LocalCleanupModelService';
 
 interface ApiErrorLike {
   status?: number;
@@ -108,9 +113,11 @@ export class ReasoningService {
       // and skip server-side resolution.
       body.systemPrompt = options.systemPrompt;
     } else {
-      // Let the API resolve a localized cleanup prompt from these fields. promptMode "cleanup" keeps
-      // the API from treating a dictation that addresses the assistant by name as a command: the
-      // voice assistant is the keyboard's compose button.
+      // Let the API resolve the cleanup prompt: `language` is the spoken dictation
+      // language, while `locale` is the UI locale (omitted on English-only Mobile).
+      // promptMode "cleanup" keeps the API from treating a dictation that addresses
+      // the assistant by name as a command: the voice assistant is the keyboard's
+      // compose button.
       body.promptMode = 'cleanup';
       if (options.language) body.language = options.language;
       if (options.locale) body.locale = options.locale;
@@ -202,49 +209,79 @@ export class ReasoningService {
         : request;
 
     if (localRequired) {
-      if (!localRequest.systemPrompt && !allowCloudFallback) {
-        throw new LocalReasoningError(
-          'LOCAL_REASONING_UNAVAILABLE',
-          'This content cannot be sent to cloud AI without explicit confirmation.',
-        );
+      let precomputedAppleReadiness:
+        | Awaited<ReturnType<typeof getLocalReasoningReadiness>>
+        | undefined;
+      let skipAppleFm = false;
+
+      if (scope === 'cleanup' && purpose !== 'translation' && !systemPrompt) {
+        const pickedCleanupModel =
+          selection?.mode === 'local' && isLocalCleanupOptionKey(selection.modelId)
+            ? selection.modelId
+            : undefined;
+        const { choice, appleReadiness } = await resolveLocalCleanupChoice(pickedCleanupModel);
+        precomputedAppleReadiness = appleReadiness;
+
+        if (choice.engine === 'openwhispr-gguf') {
+          try {
+            return await LocalCleanupModelService.cleanText(choice.modelId, request);
+          } catch (error) {
+            if (!allowCloudFallback || signal?.aborted) throw error;
+          }
+          skipAppleFm = true;
+        } else if (choice.engine === 'none' && !allowCloudFallback) {
+          const message = LocalCleanupModelService.isAvailable()
+            ? `Download "${LOCAL_CLEANUP_MODEL_SPECS[choice.preferred].title}" in Settings → AI Models → Text Cleanup or enable Apple Intelligence to run cleanup on-device.`
+            : getLocalReasoningUnavailableMessage(appleReadiness);
+          throw new LocalReasoningError('LOCAL_REASONING_UNAVAILABLE', message, {
+            readiness: appleReadiness,
+          });
+        }
       }
 
-      if (localRequest.systemPrompt) {
-        const readiness = await getLocalReasoningReadiness();
-        if (readiness.status === 'ready') {
-          const instructions = buildLocalReasoningInstructions(localRequest);
-          const fits =
-            (await fitsLocalReasoningBudget({
-              instructions,
-              prompt: localRequest.text,
-              readiness,
-            })) &&
-            // The input fitting the context isn't enough for cleanup: its reply is as long as the
-            // transcript, and Apple Intelligence cuts it off at LOCAL_OUTPUT_TOKEN_RESERVE without an
-            // error.
-            (scope !== 'cleanup' || (await fitsLocalCleanupOutput(text)));
-
-          if (!fits) {
-            if (!allowCloudFallback) {
-              throw new LocalReasoningError(
-                'LOCAL_CONTEXT_LIMIT',
-                'This request is too large for local Apple Intelligence.',
-              );
-            }
-          } else {
-            try {
-              return await LocalReasoningService.processText(localRequest);
-            } catch (error) {
-              // A cancelled or timed-out request is over; it must not start again in the cloud.
-              if (!allowCloudFallback || signal?.aborted) throw error;
-            }
-          }
-        } else if (!allowCloudFallback) {
+      if (!skipAppleFm) {
+        if (!localRequest.systemPrompt && !allowCloudFallback) {
           throw new LocalReasoningError(
             'LOCAL_REASONING_UNAVAILABLE',
-            getLocalReasoningUnavailableMessage(readiness),
-            { readiness },
+            'This content cannot be sent to cloud AI without explicit confirmation.',
           );
+        }
+
+        if (localRequest.systemPrompt) {
+          const readiness = precomputedAppleReadiness ?? (await getLocalReasoningReadiness());
+          if (readiness.status === 'ready') {
+            const instructions = buildLocalReasoningInstructions(localRequest);
+            const fits =
+              (await fitsLocalReasoningBudget({
+                instructions,
+                prompt: localRequest.text,
+                readiness,
+              })) &&
+              // The input fitting the context isn't enough for cleanup: its reply is as long as the
+              // transcript, and Apple Intelligence cuts it off at LOCAL_OUTPUT_TOKEN_RESERVE.
+              (scope !== 'cleanup' || (await fitsLocalCleanupOutput(text)));
+
+            if (!fits) {
+              if (!allowCloudFallback) {
+                throw new LocalReasoningError(
+                  'LOCAL_CONTEXT_LIMIT',
+                  'This request is too large for local Apple Intelligence.',
+                );
+              }
+            } else {
+              try {
+                return await LocalReasoningService.processText(localRequest);
+              } catch (error) {
+                if (!allowCloudFallback || signal?.aborted) throw error;
+              }
+            }
+          } else if (!allowCloudFallback) {
+            throw new LocalReasoningError(
+              'LOCAL_REASONING_UNAVAILABLE',
+              getLocalReasoningUnavailableMessage(readiness),
+              { readiness },
+            );
+          }
         }
       }
     }

@@ -8,6 +8,7 @@ const tokenFile = () => path.join(app.getPath("userData"), "auth-token.bin");
 
 let cached = null;
 let generation = 0;
+let erasingDevice = false;
 const listeners = new Set();
 
 function state() {
@@ -64,6 +65,7 @@ function get() {
 }
 
 function set(token) {
+  if (erasingDevice) return { success: false, code: "AUTH_CONTEXT_CHANGED", ...state() };
   if (typeof token !== "string" || !token) return { success: false, ...state() };
   const current = get();
   if (current === token) return { success: true, ...state() };
@@ -76,6 +78,14 @@ function set(token) {
     debugLogger.error("tokenStore.set failed", { error: err?.message });
     return { success: false, ...state() };
   }
+}
+
+// Device erase closes SQLite and requires a relaunch. A sign-in (including
+// an OAuth callback) can't land midway through erasing the signed-out device.
+function beginDeviceErase(expectedGeneration) {
+  if (erasingDevice || generation !== expectedGeneration || get()) return false;
+  erasingDevice = true;
+  return true;
 }
 
 function setIfGeneration(token, expectedGeneration) {
@@ -122,4 +132,4 @@ function subscribe(listener) {
   return () => listeners.delete(listener);
 }
 
-module.exports = { get, getState, set, setIfGeneration, clear, subscribe };
+module.exports = { get, getState, set, setIfGeneration, beginDeviceErase, clear, subscribe };

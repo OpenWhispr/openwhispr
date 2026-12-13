@@ -381,3 +381,73 @@ test("a folder delete is refused only while it holds the note being recorded", a
   assert.equal(await store.recordingNoteInFolders(new Set([6])), null);
   await store.stopRecording();
 });
+
+test("deleting the note while stop is draining keeps tail lines on the tombstone without creating a rescue copy", async (t) => {
+  const { api, listeners, state, saves, kept } = createElectronAPI();
+  const store = await loadStore(t, api);
+  await startRecording(store, listeners);
+
+  let releaseStop;
+  const stopGate = new Promise((resolve) => {
+    releaseStop = resolve;
+  });
+  api.meetingTranscriptionStop = async () => {
+    await stopGate;
+    listeners.segment?.(final("closing words during stop"));
+    return { success: true };
+  };
+
+  const stopping = store.stopRecording();
+  await settle();
+
+  // Folder deletion stays guarded while the stop is still draining.
+  assert.equal((await store.recordingNoteInFolders(new Set([5])))?.id, NOTE_ID);
+
+  // User deletes the note right after clicking Stop, before main finishes stopping.
+  store.markRecordingNoteDeletedByUser(NOTE_ID);
+  state.stored = { ...state.stored, deleted_at: "2026-11-19 10:00:00" };
+  listeners.noteDeleted({ id: NOTE_ID });
+
+  releaseStop();
+  await stopping;
+
+  assert.equal(saves.length, 0, "user delete during stop must not resurrect a rescue copy");
+  assert.equal(kept.length, 1);
+  assert.equal(kept[0][0], NOTE_ID);
+  assert.match(kept[0][1], /closing words during stop/);
+  assert.equal(
+    store.recordingNoteInFolders(new Set([5])),
+    null,
+    "guarded folder is free once stop settles"
+  );
+});
+
+test("a remote note deletion while stop is draining rescues the transcript and editor edits into one copy", async (t) => {
+  const { api, listeners, state, saves } = createElectronAPI();
+  const store = await loadStore(t, api);
+  await startRecording(store, listeners);
+
+  let releaseStop;
+  const stopGate = new Promise((resolve) => {
+    releaseStop = resolve;
+  });
+  api.meetingTranscriptionStop = async () => {
+    await stopGate;
+    return { success: true, diarizationSessionId: "diar-remote-stop-loss" };
+  };
+
+  const stopping = store.stopRecording();
+  await settle();
+
+  // Deleted elsewhere after Write 1 landed, while main is still draining the stop.
+  state.stored = null;
+  listeners.noteDeleted({ id: NOTE_ID });
+  assert.equal(await store.rescueRecordingNote(NOTE_ID), 500);
+
+  releaseStop();
+  await stopping;
+
+  assert.equal(saves.length, 1, "one shared rescue copy even when stop added no tail lines");
+  assert.match(saves[0][7], /said before the delete/);
+  assert.equal(store.useMeetingRecordingStore.getState().recordingNoteId, 500);
+});

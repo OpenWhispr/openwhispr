@@ -179,6 +179,7 @@ export default function LocalWhisperPicker({
               description: t("transcription.fallback.whisperModelDescription"),
               size: t("common.unknown"),
               recommended: false,
+              legacy: false,
             };
             return {
               value: modelId,
@@ -187,6 +188,7 @@ export default function LocalWhisperPicker({
               icon: whisperIcon,
               invertInDark: true,
               recommended: info.recommended,
+              legacy: info.legacy,
               isDownloaded: model.downloaded,
               isDownloading: isDownloadingModel(modelId),
               isCancelling: isCancellingModel(modelId),

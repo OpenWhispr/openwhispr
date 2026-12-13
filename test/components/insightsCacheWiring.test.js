@@ -1,9 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { readFileSync } = require("node:fs");
-const { join } = require("node:path");
-
-const read = (relativePath) => readFileSync(join(__dirname, "../..", relativePath), "utf8");
+const { readSource: read } = require("../helpers/harness/sourceText");
 
 // Reopening Insights paints what this session already fetched. What it must
 // never do is hide a newer answer the user asked for, or keep a board a gate
@@ -23,7 +20,7 @@ test("the leaderboard paints a kept board first and never keeps one a gate refus
         load.indexOf("LeaderboardService.getLeaderboard("),
     "a fresh kept board settles the spinner of the load it retired"
   );
-  assert.ok(load.includes("cacheLeaderboard(accountId, responseRequestKey, nextLeaderboard)"));
+  assert.ok(load.includes("cacheLeaderboard(accountId, responseRequestKey, response)"));
   assert.ok(
     section.includes(
       "clearCachedLeaderboards({ revalidate: false });\n                  void load();"

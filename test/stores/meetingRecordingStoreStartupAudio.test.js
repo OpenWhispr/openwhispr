@@ -91,6 +91,8 @@ async function pendingStartup(
     loopback = false,
     canAutoStart,
     onDisplayRequest,
+    noteId = null,
+    admission = false,
     settings = {},
     onAddModule,
     noteArgs,
@@ -160,6 +162,10 @@ async function pendingStartup(
     onMeetingSystemAudioSilent: noop,
     onMeetingSystemAudioInterrupted: noop,
     onMeetingSystemAudioResumed: noop,
+    ...(admission && {
+      checkMeetingRecordingStart: async () => ({ success: true }),
+      releaseMeetingRecordingStart: () => {},
+    }),
   };
   installMicCaptureGlobals(t);
   const acquire = navigator.mediaDevices.getUserMedia;
@@ -243,7 +249,7 @@ async function pendingStartup(
   const store = await vite.ssrLoadModule("/stores/meetingRecordingStore.ts");
   const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
   const preparing = prewarm ? store.prepareTranscription() : Promise.resolve();
-  const starting = store.startRecording({ ...START_ARGS, ...noteArgs, canAutoStart });
+  const starting = store.startRecording({ ...START_ARGS, noteId, ...noteArgs, canAutoStart });
   t.after(async () => {
     ready.resolve(CONNECTED);
     availability.resolve({ success: true });
@@ -280,6 +286,107 @@ async function pendingStartup(
     resources: () => ({ stoppedTracks, closedContexts, mainStarts, mainStops }),
   };
 }
+
+test("only the owning note can reuse a starting or live recording", async (t) => {
+  const session = await pendingStartup(t, { noteId: 11 });
+  const start = (noteId, canAutoStart) =>
+    session.store.startRecording({ ...START_ARGS, noteId, canAutoStart });
+  assert.equal(await start(11), true);
+  assert.equal(session.store.useMeetingRecordingStore.getState().error, null);
+  assert.equal(await start(12), "busy");
+  const queued = start(12, () => true);
+  await session.finish();
+  assert.equal(await queued, "busy");
+  assert.equal(await start(12), "busy");
+  assert.equal(await start(11), true);
+  const state = session.store.useMeetingRecordingStore.getState();
+  assert.equal(state.recordingNoteId, 11);
+  assert.equal(state.error, "recordingInAnotherNote");
+  assert.equal(state.errorNonce, 3, "each competing request re-notifies");
+  assert.equal(session.resources().mainStarts, 1);
+
+  await session.store.stopRecording();
+  assert.equal(
+    session.store.useMeetingRecordingStore.getState().error,
+    null,
+    "busy notice clears when the recording stops"
+  );
+  assert.equal(await start(12), true);
+  assert.equal(session.store.useMeetingRecordingStore.getState().recordingNoteId, 12);
+  assert.equal(session.resources().mainStarts, 2);
+  await session.store.stopRecording();
+});
+
+test("a queued start another note replaced reports its cancellation, not the live recording", async (t) => {
+  const session = await pendingStartup(t, { noteId: 10, admission: true });
+  const start = (noteId) =>
+    session.store.startRecording({ ...START_ARGS, noteId, canAutoStart: () => true });
+  const replaced = start(11);
+  const latest = start(12);
+  await session.finish();
+  assert.equal(await replaced, "cancelled");
+  assert.equal(await latest, "busy");
+  const state = session.store.useMeetingRecordingStore.getState();
+  assert.equal(state.recordingNoteId, 10);
+  assert.equal(state.error, "recordingInAnotherNote");
+  assert.equal(state.errorNonce, 1, "only the request that still stood was refused");
+  assert.equal(session.resources().mainStarts, 1);
+});
+
+test("a replaced queued start skips policy checks when the active start fails", async (t) => {
+  const session = await pendingStartup(t, { noteId: 10, admission: true });
+  let disabledChecks = 0;
+  let refusedReports = 0;
+  globalThis.window.electronAPI.isMeetingRecordingDisabled = async () => {
+    disabledChecks += 1;
+    return true;
+  };
+  globalThis.window.electronAPI.meetingRecordingRefused = () => {
+    refusedReports += 1;
+  };
+  const start = (noteId) =>
+    session.store.startRecording({ ...START_ARGS, noteId, canAutoStart: () => true });
+  const replaced = start(11);
+  const latest = start(12);
+  await session.finish({ success: false, error: "connect failed" });
+  assert.equal(await replaced, "cancelled");
+  assert.equal(await latest, false);
+  assert.equal(disabledChecks, 1, "only the surviving queued request ran the disabled check");
+  assert.equal(refusedReports, 1, "the replaced request never reported a policy refusal");
+});
+
+test("a queued automatic start that loses consent suppresses silently instead of reporting busy", async (t) => {
+  const session = await pendingStartup(t, { noteId: 10 });
+  let autoAllowed = true;
+  const queued = session.store.startRecording({
+    ...START_ARGS,
+    noteId: 11,
+    canAutoStart: () => autoAllowed,
+  });
+  autoAllowed = false;
+  await session.finish();
+  assert.equal(await queued, false);
+  const state = session.store.useMeetingRecordingStore.getState();
+  assert.equal(state.recordingNoteId, 10);
+  assert.equal(state.error, null);
+});
+
+test("stopRecording clears awaitingMeetingAdmission so an explicit Record on that note starts", async (t) => {
+  const session = await pendingStartup(t, { noteId: 10, admission: true });
+  const queued = session.store.startRecording({
+    ...START_ARGS,
+    noteId: 11,
+    canAutoStart: () => true,
+  });
+  const stopping = session.store.stopRecording();
+  const explicit = session.store.startRecording({ ...START_ARGS, noteId: 11 });
+  await session.finish();
+  await stopping;
+  assert.equal(await queued, "cancelled");
+  assert.equal(await explicit, true);
+  assert.equal(session.store.useMeetingRecordingStore.getState().recordingNoteId, 11);
+  await session.store.stopRecording();
+});
 
 const EXHAUSTED = {
   success: false,
@@ -1200,4 +1307,213 @@ test("a duplicate shares the pending confirmation and a different note supersede
   ]);
   assert.deepEqual(prompts, [1, 2]);
   assert.equal(starts, 0);
+});
+
+async function noticeStartup(t) {
+  const captures = [];
+  installMicCaptureGlobals(t);
+  navigator.mediaDevices.getUserMedia = async () => {
+    captures.push("mic");
+  };
+  navigator.mediaDevices.getDisplayMedia = async () => {
+    captures.push("display");
+  };
+  const api = {
+    checkSystemAudioAccess: async () => {
+      captures.push("access");
+      return LOOPBACK;
+    },
+    meetingTranscriptionStart: async () => {
+      captures.push("main");
+      return { success: false };
+    },
+  };
+  installBrowserGlobals(t, { window: { electronAPI: api } });
+  const vite = await createRendererServer(t, { cachePrefix: "meeting-notice-bridge-" });
+  const { startRecording, useMeetingRecordingStore } = await vite.ssrLoadModule(
+    "/stores/meetingRecordingStore.ts"
+  );
+  const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
+  const { defaultDevicePolicy } = require("../../src/helpers/managedDevicePolicy");
+  const policy = defaultDevicePolicy();
+  const setMode = (participantNotification) =>
+    usePolicyStore.setState({
+      status: "managed",
+      policy: { ...policy, meetings: { participantNotification } },
+    });
+  setMode("required");
+  return { api, captures, setMode, startRecording, useMeetingRecordingStore };
+}
+
+test("required notice keeps capture off with an absent, failing or outdated admission bridge", async (t) => {
+  const { api, captures, setMode, startRecording, useMeetingRecordingStore } =
+    await noticeStartup(t);
+  const refused = async (bridge, code) => {
+    api.checkMeetingRecordingStart = bridge;
+    useMeetingRecordingStore.setState({ error: null });
+    assert.equal(await startRecording(START_ARGS), false);
+    assert.equal(useMeetingRecordingStore.getState().error, code);
+    assert.equal(useMeetingRecordingStore.getState().isRecording, false);
+    assert.equal(useMeetingRecordingStore.getState().recordingStartedAt, null);
+    assert.deepEqual(captures, []);
+  };
+  for (const bridge of [
+    undefined,
+    async () => {
+      throw new Error("unavailable");
+    },
+    async () => ({ success: true }),
+    async () => ({ success: false }),
+    async () => ({}),
+  ])
+    await refused(bridge, "POLICY_PARTICIPANT_NOTIFICATION_REQUIRED");
+  // A refusal without a code or a malformed payload fails closed even when no notice is required.
+  setMode("off");
+  await refused(async () => ({ success: false }), "POLICY_ATTENDEES_UNVERIFIABLE");
+  await refused(async () => ({}), "POLICY_ATTENDEES_UNVERIFIABLE");
+});
+
+test("cancelling a required participant notice returns cancelled with no error or refusal audit", async (t) => {
+  const { api, captures, startRecording, useMeetingRecordingStore } = await noticeStartup(t);
+  const refusals = [];
+  api.meetingRecordingRefused = (payload) => refusals.push(payload);
+  api.checkMeetingRecordingStart = async () => ({
+    success: false,
+    code: "AUDIO_OPERATION_CANCELLED",
+  });
+  useMeetingRecordingStore.setState({ error: null });
+  assert.equal(await startRecording(START_ARGS), "cancelled");
+  assert.equal(useMeetingRecordingStore.getState().error, null);
+  assert.equal(useMeetingRecordingStore.getState().isRecording, false);
+  assert.equal(useMeetingRecordingStore.getState().recordingStartedAt, null);
+  assert.deepEqual(refusals, []);
+  assert.deepEqual(captures, []);
+});
+
+test("a notice newly required before capture releases the note whether renderer or main observes it first", async (t) => {
+  const { api, captures, setMode, startRecording, useMeetingRecordingStore } =
+    await noticeStartup(t);
+  setMode("off");
+  api.checkMeetingRecordingStart = async () => ({ success: true });
+  api.checkSystemAudioAccess = async () => {
+    setMode("required");
+    return LOOPBACK;
+  };
+  useMeetingRecordingStore.setState({ error: null });
+  assert.equal(await startRecording(START_ARGS), false);
+  assert.equal(
+    useMeetingRecordingStore.getState().error,
+    "POLICY_PARTICIPANT_NOTIFICATION_REQUIRED"
+  );
+  assert.equal(useMeetingRecordingStore.getState().isRecording, false);
+  assert.equal(useMeetingRecordingStore.getState().recordingStartedAt, null);
+  assert.deepEqual(captures, []);
+
+  const checking = Promise.withResolvers();
+  const access = Promise.withResolvers();
+  let revoke;
+  let sessionId;
+  api.onMeetingRecordingAdmissionRevoked = (callback) => {
+    revoke = callback;
+    return () => {};
+  };
+  api.checkMeetingRecordingStart = (options) => {
+    sessionId = options.sessionId;
+    return Promise.resolve({ success: true });
+  };
+  setMode("off");
+  api.checkSystemAudioAccess = () => {
+    checking.resolve();
+    return access.promise;
+  };
+  useMeetingRecordingStore.setState({ error: null });
+  const revoked = startRecording(START_ARGS);
+  await checking.promise;
+  revoke({ sessionId, code: "POLICY_PARTICIPANT_NOTIFICATION_REQUIRED" });
+  access.resolve(LOOPBACK);
+  assert.equal(await revoked, false, "a revoked start must release its note");
+  assert.equal(
+    useMeetingRecordingStore.getState().error,
+    "POLICY_PARTICIPANT_NOTIFICATION_REQUIRED"
+  );
+  assert.equal(useMeetingRecordingStore.getState().isRecording, false);
+  assert.equal(useMeetingRecordingStore.getState().recordingStartedAt, null);
+  assert.deepEqual(captures, []);
+});
+
+test("a required notice keeps the timer and capture off until the member confirms and requires fresh confirmation on restart", async (t) => {
+  const { api, captures, startRecording, useMeetingRecordingStore } = await noticeStartup(t);
+  const requested = Promise.withResolvers();
+  const answer = Promise.withResolvers();
+  const sessions = [];
+  api.checkMeetingRecordingStart = (options) => {
+    sessions.push(options.sessionId);
+    if (sessions.length === 1) {
+      requested.resolve();
+      return answer.promise;
+    }
+    return Promise.resolve({ success: false, code: "AUDIO_OPERATION_CANCELLED" });
+  };
+  const starting = startRecording(START_ARGS);
+  await requested.promise;
+  assert.equal(useMeetingRecordingStore.getState().recordingStartedAt, null);
+  assert.deepEqual(captures, []);
+  answer.resolve({ success: true, notificationMethod: "told-by-member" });
+  await starting;
+  assert.ok(captures.includes("main"));
+  assert.ok(captures.includes("display"));
+
+  // A restart on the same note must request a fresh confirmation with a new sessionId.
+  captures.length = 0;
+  assert.equal(await startRecording(START_ARGS), "cancelled");
+  assert.equal(sessions.length, 2);
+  assert.notEqual(sessions[0], sessions[1]);
+  assert.deepEqual(captures, []);
+});
+
+test("superseded prepareTranscription awaits meetingTranscriptionCancel before the next prepare starts", async (t) => {
+  const events = [];
+  const firstPrepare = Promise.withResolvers();
+  const firstCancel = Promise.withResolvers();
+  const secondPrepareStarted = Promise.withResolvers();
+  let prepareCalls = 0;
+
+  installMicCaptureGlobals(t);
+  installBrowserGlobals(t, {
+    window: {
+      electronAPI: {
+        meetingTranscriptionPrepare: () => {
+          prepareCalls += 1;
+          const callNum = prepareCalls;
+          events.push(`prepare-start-${callNum}`);
+          if (callNum === 1) return firstPrepare.promise;
+          secondPrepareStarted.resolve();
+          return Promise.resolve({ success: true });
+        },
+        meetingTranscriptionCancel: () => {
+          events.push("cancel-start");
+          return firstCancel.promise.then(() => {
+            events.push("cancel-done");
+          });
+        },
+      },
+    },
+  });
+
+  const vite = await createRendererServer(t, { cachePrefix: "meeting-prepare-cancel-order-" });
+  const { prepareTranscription } = await vite.ssrLoadModule("/stores/meetingRecordingStore.ts");
+
+  const p1 = prepareTranscription(["Alice"]);
+  // Wait for first prepare IPC to start
+  while (prepareCalls < 1) await new Promise((r) => setTimeout(r, 5));
+
+  // Supersede with different attendeeNames -> must wait for p1 AND p1's cancel to finish before prepare-start-2
+  const p2 = prepareTranscription(["Bob"]);
+  firstPrepare.resolve({ success: true });
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(events, ["prepare-start-1", "cancel-start"]);
+
+  firstCancel.resolve();
+  await Promise.all([p1, p2, secondPrepareStarted.promise]);
+  assert.deepEqual(events, ["prepare-start-1", "cancel-start", "cancel-done", "prepare-start-2"]);
 });

@@ -49,3 +49,29 @@ test("a yen invoice displays the full amount returned by Stripe", () => {
     (2000).toLocaleString(undefined, { style: "currency", currency: "JPY" })
   );
 });
+
+test("price lines are per month for Pro, per seat for Business, or per member for a workspace", () => {
+  const { planPriceLine } = require("../../src/components/settings/billing/billingFormat.ts");
+  const en = require("../../src/locales/en/translation.json");
+  const t = (key, values = {}) =>
+    key
+      .split(".")
+      .reduce((value, part) => value?.[part], en)
+      .replace(/{{\s*(\w+)\s*}}/g, (_, name) => values[name]);
+
+  assert.equal(planPriceLine(t, "pro", false), "$8 / month");
+  assert.equal(planPriceLine(t, "business", true), "$13.33 / seat / month, billed yearly");
+  assert.equal(planPriceLine(t, "pro", false, true), "$8 / member / month");
+  assert.equal(planPriceLine(t, "pro", true, true), "$6.67 / member / month, billed yearly");
+  assert.equal(planPriceLine(t, "business", false, true), "$16 / member / month");
+});
+
+test("the list prices in cents match the pricing strings", () => {
+  const { PLAN_PRICE_CENTS } = require("../../src/components/settings/billing/billingFormat.ts");
+  const { pricing } = require("../../src/locales/en/translation.json").settingsPage.account;
+  const dollars = (cents) => (cents / 100).toFixed(2).replace(/\.00$/, "");
+  for (const plan of ["pro", "business"]) {
+    assert.equal("$" + dollars(PLAN_PRICE_CENTS[plan].monthly), pricing[plan].monthlyPrice);
+    assert.equal("$" + dollars(PLAN_PRICE_CENTS[plan].annual / 12), pricing[plan].annualEquivalent);
+  }
+});

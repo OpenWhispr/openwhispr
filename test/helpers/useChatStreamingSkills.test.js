@@ -548,7 +548,7 @@ test("a skill the user took off the chat leaves its list and load_skill too", as
   assert.deepEqual(loadSkillEnum(toolDefinitions[0]), ["weekly-recap"]);
 });
 
-test("someone with no skills is offered no skill tools, unless the creator is attached", async (t) => {
+test("someone with no skills is offered only propose_skill, with or without the creator attached", async (t) => {
   const { api } = skillsApi({ skills: [] });
   const { captured, offeredTools } = await renderChat(t, SKILLS_ON, { electronAPI: api });
 
@@ -559,7 +559,7 @@ test("someone with no skills is offered no skill tools, unless the creator is at
 
   assert.deepEqual(
     offeredTools.map((tools) => tools.filter((name) => name.includes("skill"))),
-    [[], ["propose_skill"]]
+    [["propose_skill"], ["propose_skill"]]
   );
 });
 

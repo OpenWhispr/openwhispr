@@ -100,6 +100,36 @@ test("Gemini batch routes honor model retirements after a catalog update", async
   }
 });
 
+test("the GPT-Live-Transcribe batch fallback honors catalog retirement", async (t) => {
+  const store = require("../../src/models/registryData.js");
+  const { resolveTranscriptionRoute } = await import("../../src/helpers/transcriptionRoute.ts");
+  const previous = store.getRegistrySnapshot();
+  t.after(() =>
+    store.replaceRegistryData({ ...previous, manifestVersion: store.getRegistryVersion() + 1 })
+  );
+  const catalog = nextCatalog();
+  const openai = catalog.transcriptionProviders.find((provider) => provider.id === "openai");
+  const oldBatch = openai.models.find((model) => model.id === "gpt-transcribe");
+  Object.assign(oldBatch, { retired: true, replacement: "gpt-5-transcribe" });
+  openai.defaultModel = "gpt-5-transcribe";
+  assertCompatibleCatalog(catalog, seed);
+  store.replaceRegistryData({
+    data: acceptCatalog(catalog, seed, require("../../package.json").version),
+    manifestVersion: store.getRegistryVersion() + 1,
+  });
+
+  for (const model of ["gpt-live-transcribe", "gpt-live-transcribe-2026-08-21"]) {
+    const route = resolveTranscriptionRoute({
+      settings: {
+        transcriptionMode: "providers",
+        cloudTranscriptionProvider: "openai",
+        cloudTranscriptionModel: model,
+      },
+    });
+    assert.equal(route.model, "gpt-5-transcribe", `batch route for ${model}`);
+  }
+});
+
 test("dictation honors a new Gemini batch selection and retains streaming fallbacks", async (t) => {
   const { createManager, setSettings, vite } = await loadAudioManager(t, {
     cachePrefix: "openwhispr-registry-batch-routing-",

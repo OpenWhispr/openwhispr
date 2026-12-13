@@ -1,5 +1,5 @@
 const { parseEventTime } = require("../calendarAvailability");
-const { isValidEmailAddress } = require("./emailCompose");
+const { isContactEmailAddress } = require("./emailCompose");
 
 const { NON_PERSON_CALENDAR_ADDRESS } = require("../eventAttendees");
 
@@ -87,7 +87,7 @@ function personAttendees(sources, attendees, { organizerEmail = null } = {}) {
   for (const attendee of all) {
     if (!attendee || attendee.self === true || attendee.resource === true) continue;
     const email = typeof attendee.email === "string" ? attendee.email.trim() : "";
-    if (!isPersonAddress(email) || !isValidEmailAddress(email)) continue;
+    if (!isPersonAddress(email) || !isContactEmailAddress(email)) continue;
     const key = email.toLowerCase();
     if (excluded.has(key) || seen.has(key)) continue;
     seen.add(key);

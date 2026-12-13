@@ -36,3 +36,16 @@ export function settleBillingRequest(
     ? { kind: "personal" }
     : request;
 }
+
+/**
+ * One plan per workspace: Plan & Billing shows the active workspace (Settings' workspace), once
+ * the list says the API sends `billing_model`. `null` keeps the Personal view and its picker, for
+ * an older API or when no workspace is listed.
+ */
+export function workspacePlanView(
+  loaded: boolean,
+  workspace: Workspace | null
+): Exclude<PlansBillingView, { kind: "personal" }> | null {
+  if (!loaded) return { kind: "workspaceLoading", workspaceId: workspace?.id ?? "" };
+  return workspace?.billing_model ? { kind: "workspace", workspace } : null;
+}

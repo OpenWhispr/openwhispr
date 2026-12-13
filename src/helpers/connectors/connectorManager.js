@@ -632,12 +632,19 @@ function createConnectorManager({
   // connector would otherwise keep because another login shares it.
   // `removingAll` (account deletion, Reset app data) tells a connector that
   // every login is going, not just this one.
-  async function disconnect(connectorId, { erasingDevice = false, removingAll = false } = {}) {
+  function disconnect(connectorId, options) {
+    return disconnectAccount(getAccountId(), connectorId, options);
+  }
+
+  async function disconnectAccount(
+    accountId,
+    connectorId,
+    { erasingDevice = false, removingAll = false } = {}
+  ) {
     const connector = byId.get(connectorId);
     if (!connector?.revoke || !credentials) {
       return { status: "unavailable", reason: "unknown_connector" };
     }
-    const accountId = getAccountId();
     if (!accountId) return { status: "unavailable", reason: "signed_out" };
     const entry = credentials.read(accountId, connectorId);
     let grantKept = false;
@@ -673,11 +680,14 @@ function createConnectorManager({
   }
 
   // In parallel, so an offline account deletion waits one revoke deadline.
-  async function disconnectAll(options) {
+  // A completed remote deletion may already have cleared the active scope.
+  async function disconnectAll(options, accountId = getAccountId()) {
     await Promise.all(
       [...byId.values()]
         .filter((connector) => connector.revoke)
-        .map((connector) => disconnect(connector.id, { ...options, removingAll: true }))
+        .map((connector) =>
+          disconnectAccount(accountId, connector.id, { ...options, removingAll: true })
+        )
     );
   }
 

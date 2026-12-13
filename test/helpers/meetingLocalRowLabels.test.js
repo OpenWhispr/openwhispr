@@ -8,6 +8,7 @@ const {
   applyConfirmedSpeaker,
   canAutoRelabelSpeaker,
 } = require("../../src/helpers/speakerAssignmentPolicy");
+const { isSystemEchoCandidate } = require("../../src/helpers/meetingMicHoldback");
 
 const source = fs.readFileSync(path.join(__dirname, "../../src/helpers/ipcHandlers.js"), "utf8");
 
@@ -30,6 +31,7 @@ function harness(identifications = []) {
     ...speakerRangeMatch,
     applyConfirmedSpeaker,
     canAutoRelabelSpeaker,
+    isSystemEchoCandidate,
     Date,
   };
   vm.createContext(context);
@@ -273,6 +275,8 @@ function stopHarness(identifications) {
     meetingMicDiarizationStream: null,
     meetingRetractedMicSegments: [],
     meetingSystemAudioHandover: { reset: () => {} },
+    meetingSustainedSystemAudio: { reset: () => {} },
+    meetingAnySystemAudioHeard: false,
     resolveDiarizationInput: () => ({ cleanupPcmPaths: [] }),
     fs: { unlink: () => {} },
   });

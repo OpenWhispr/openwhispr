@@ -660,3 +660,56 @@ test("a manual takeover refuses a newly configured route while workspace policy 
   assert.deepEqual(starts, []);
   assert.equal(api.meetingRecordingRefused.mock.calls[0].arguments[0].startSource, "record-button");
 });
+
+test("mid-start local model failure offers recovery before re-prompting participant notice and preserves Use Cloud", async (t) => {
+  const { vite, store, api, starts } = await setup(t);
+  const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
+  const { defaultDevicePolicy } = require("../../src/helpers/managedDevicePolicy");
+  const recovery = await vite.ssrLoadModule("/stores/meetingModelRecovery.ts");
+  const auth = await vite.ssrLoadModule("/lib/authRequestContext.ts");
+  globalThis.window.location = { origin: "https://desktop.openwhispr.test" };
+  api.authGetTokenState = async () => ({ token: "fixture", generation: 1 });
+  await auth.handleAuthRequestSuccess({
+    data: { user: { id: "member" }, session: { id: "session" } },
+    response: new Response("{}"),
+    request: {
+      url: "/get-session",
+      headers: new Headers({ Authorization: "Bearer fixture" }),
+      openWhisprAuthGeneration: 1,
+    },
+  });
+  assert.equal(auth.commitValidatedAuthContext(1, "member"), true);
+
+  const policy = defaultDevicePolicy();
+  usePolicyStore.setState({
+    status: "managed",
+    appVersion: "1.12.3",
+    policy: { ...policy, meetings: { participantNotification: "required" } },
+  });
+  const events = [];
+  api.checkParakeetModelStatus = async (model) => ({ model, success: true, downloaded: true });
+  api.checkMeetingRecordingStart = async () => {
+    events.push("notice");
+    return { success: true, notificationMethod: "told-by-member" };
+  };
+  api.meetingTranscriptionStart = async (options) => {
+    starts.push(options);
+    if (starts.length === 1) return { success: false, code: "MEETING_LOCAL_MODEL_MISSING" };
+    return { success: false, error: "Test connection closed" };
+  };
+
+  const starting = store.startRecording(startArgs);
+  const request = await nextRequest(recovery);
+  events.push("recovery");
+  assert.deepEqual(
+    events,
+    ["notice", "recovery"],
+    "model recovery opens before a second participant notice prompt"
+  );
+  recovery.answerMeetingModelRecovery(request.sessionId, { kind: "cloud" });
+  await starting;
+  assert.equal(recovery.useMeetingModelRecovery.getState().request, null);
+  assert.deepEqual(events, ["notice", "recovery", "notice"]);
+  assert.equal(starts.length, 2);
+  assert.equal(starts[1].mode, "openwhispr");
+});

@@ -108,6 +108,26 @@ describe('startKeyboardTypingSync', () => {
     stopAgain();
   });
 
+  it('mirrors and adopts Spanish, French, and AZERTY', async () => {
+    setConfig({ keyboardTypingLanguage: 'es', keyboardTypingLayout: 'qwerty' });
+    const stopSpanish = startKeyboardTypingSync();
+    await settle();
+    expect(store.keyboard_typing_language).toBe('es');
+    expect(store.keyboard_typing_layout).toBe('qwerty');
+    stopSpanish();
+
+    setConfig({ keyboardTypingLanguage: 'en', keyboardTypingLayout: 'qwerty' });
+    store.keyboard_typing_language = 'fr';
+    store.keyboard_typing_layout = 'azerty';
+    const stopFrench = startKeyboardTypingSync();
+    await settle();
+    expect(useConfigStore.getState().config?.keyboardTypingLanguage).toBe('fr');
+    expect(useConfigStore.getState().config?.keyboardTypingLayout).toBe('azerty');
+    expect(store.keyboard_typing_language).toBe('fr');
+    expect(store.keyboard_typing_layout).toBe('azerty');
+    stopFrench();
+  });
+
   it('mirrors and adopts the Swiss French keys', async () => {
     setConfig({ keyboardTypingLanguage: 'fr_CH' });
     const stop = startKeyboardTypingSync();
@@ -157,8 +177,8 @@ describe('startKeyboardTypingSync', () => {
 
   it('replaces an invalid stored value from config', async () => {
     setConfig({ keyboardTypingLanguage: 'en' });
-    store.keyboard_typing_language = 'fr';
-    store.keyboard_typing_layout = 'azerty';
+    store.keyboard_typing_language = 'it';
+    store.keyboard_typing_layout = 'dvorak';
     const stop = startKeyboardTypingSync();
     await settle();
     expect(useConfigStore.getState().config?.keyboardTypingLanguage).toBe('en');
@@ -169,7 +189,7 @@ describe('startKeyboardTypingSync', () => {
   });
 
   it('treats an unknown saved value as unset', async () => {
-    setConfig({ keyboardTypingLanguage: 'fr' as never, keyboardTypingLayout: 'azerty' as never });
+    setConfig({ keyboardTypingLanguage: 'it' as never, keyboardTypingLayout: 'dvorak' as never });
     const stop = startKeyboardTypingSync();
     await settle();
     expect('keyboard_typing_language' in store).toBe(false);

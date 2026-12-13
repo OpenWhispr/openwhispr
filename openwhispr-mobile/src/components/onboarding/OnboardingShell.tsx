@@ -24,6 +24,8 @@ interface OnboardingShellProps {
   subtitle?: string;
   ctaLabel: string;
   ctaDisabled?: boolean;
+  /** Runs when the user taps the button while it is disabled, to say why it is. */
+  onDisabledCtaPress?: () => void;
   ctaLoading?: boolean;
   onCta: () => void | Promise<unknown>;
   secondaryCtaLabel?: string;
@@ -46,6 +48,7 @@ export function OnboardingShell({
   subtitle,
   ctaLabel,
   ctaDisabled,
+  onDisabledCtaPress,
   ctaLoading,
   onCta,
   secondaryCtaLabel,
@@ -167,14 +170,21 @@ export function OnboardingShell({
               </Pressable>
             </View>
           ) : null}
-          <Button
-            onPress={() => run('primary')}
-            disabled={ctaDisabled || busy}
-            loading={ctaLoading || busyAction === 'primary'}
-            size="lg"
+          {/* A disabled button takes no touches, so this wrapper catches the tap on it. */}
+          <Pressable
+            accessible={false}
+            disabled={!ctaDisabled || busy || !onDisabledCtaPress}
+            onPress={onDisabledCtaPress}
           >
-            {ctaLabel}
-          </Button>
+            <Button
+              onPress={() => run('primary')}
+              disabled={ctaDisabled || busy}
+              loading={ctaLoading || busyAction === 'primary'}
+              size="lg"
+            >
+              {ctaLabel}
+            </Button>
+          </Pressable>
           {secondaryCtaLabel && onSecondaryCta ? (
             secondaryCtaVariant === 'card' ? (
               <Pressable

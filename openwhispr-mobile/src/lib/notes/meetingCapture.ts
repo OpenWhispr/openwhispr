@@ -320,6 +320,20 @@ export function formatClock(seconds: number): string {
   return hours > 0 ? `${hours}:${minutes}:${secs}` : `${minutes}:${secs}`;
 }
 
+/** Elapsed time as VoiceOver should say it: "1 hour 2 minutes 5 seconds", "0 seconds". */
+export function spokenDuration(seconds: number): string {
+  const total = Math.max(0, Math.floor(seconds));
+  const parts: Array<[number, string]> = [
+    [Math.floor(total / 3600), 'hour'],
+    [Math.floor((total % 3600) / 60), 'minute'],
+    [total % 60, 'second'],
+  ];
+  const spoken = parts
+    .filter(([value]) => value > 0)
+    .map(([value, unit]) => `${value} ${unit}${value === 1 ? '' : 's'}`);
+  return spoken.length > 0 ? spoken.join(' ') : '0 seconds';
+}
+
 export interface MeetingBarState {
   label: string;
   recordingAudio: boolean;

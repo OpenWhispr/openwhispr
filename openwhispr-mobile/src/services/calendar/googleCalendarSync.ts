@@ -5,7 +5,13 @@ import type {
   UpsertGoogleCalendarEventInput,
   UpsertGoogleCalendarInput,
 } from '@/data/calendarTypes';
-import { calendarRepository } from '@/data/calendarRepository';
+import { getCalendarRepository } from '@/data/calendarRepository';
+import {
+  isCalendarUser,
+  meetingCalendarContext,
+  normalizeEmail,
+  type MeetingCalendarContext,
+} from '@/lib/calendar/meetingContext';
 import {
   fetchGoogleCalendarEventsPage,
   fetchGoogleCalendarListPage,
@@ -17,6 +23,8 @@ import {
 import { getGoogleCalendarClientId, getGoogleCalendarRequiredScopes } from './googleCalendarConfig';
 import {
   GoogleCalendarAuthError,
+  calendarCredentialRef,
+  deleteGoogleCalendarTokens,
   hasRequiredGoogleCalendarScopes,
   refreshStoredGoogleCalendarToken,
 } from './googleCalendarAuth';
@@ -42,11 +50,6 @@ interface SyncDeps {
   fetchCalendarListPage?: typeof fetchGoogleCalendarListPage;
   fetchEventsPage?: typeof fetchGoogleCalendarEventsPage;
 }
-
-const normalizeEmail = (email: string | null | undefined): string | null => {
-  const trimmed = email?.trim().toLowerCase();
-  return trimmed || null;
-};
 
 const normalizeDisplayName = (displayName: string | null | undefined): string | null => {
   const trimmed = displayName?.trim();
@@ -124,19 +127,23 @@ export function normalizeCalendarListEntry(
     summary: entry.summary ?? null,
     isPrimary: !!entry.primary,
     accessRole: entry.accessRole ?? null,
-    selected: entry.primary ? true : undefined,
   };
 }
 
 export function normalizeCalendarEvent(
   event: RawGoogleCalendarEvent,
   googleCalendarId: string,
+  calendar?: MeetingCalendarContext,
 ): UpsertGoogleCalendarEventInput | null {
   if (!event.id || event.status === 'cancelled') return null;
   const start = parseGoogleEventTime(event.start);
   const end = parseGoogleEventTime(event.end) ?? start;
   if (!start || !end) return null;
   const summary = event.visibility === 'private' && !event.summary ? 'Busy' : event.summary;
+  const attendees = normalizeCalendarParticipants(event);
+  if (calendar) {
+    for (const participant of attendees) participant.self = isCalendarUser(participant, calendar);
+  }
 
   return {
     googleCalendarId,
@@ -151,9 +158,11 @@ export function normalizeCalendarEvent(
     status: event.status ?? null,
     organizerEmail: normalizeEmail(event.organizer?.email),
     creatorEmail: normalizeEmail(event.creator?.email),
-    attendees: normalizeCalendarParticipants(event),
+    attendees,
     updated: event.updated ?? null,
     htmlLink: event.htmlLink ?? null,
+    eventType: event.eventType ?? null,
+    transparency: event.transparency ?? null,
   };
 }
 
@@ -173,9 +182,24 @@ async function getFreshAccessToken(account: GoogleCalendarAccount): Promise<stri
   }
   const refreshed = await refreshStoredGoogleCalendarToken({
     clientId,
-    googleSubject: account.googleSubject,
+    credentialRef: calendarCredentialRef(account),
   });
   return refreshed.accessToken;
+}
+
+export class CalendarConnectionChangedError extends Error {
+  constructor() {
+    super('Google Calendar connection changed.');
+    this.name = 'CalendarConnectionChangedError';
+  }
+}
+
+export function isCurrentConnection(
+  repo: CalendarRepository,
+  account: Pick<GoogleCalendarAccount, 'id' | 'credentialRef'>,
+): boolean {
+  const current = repo.getAccountById(account.id);
+  return current !== null && current.credentialRef === account.credentialRef;
 }
 
 async function resolveAccessTokenForSync(
@@ -184,8 +208,15 @@ async function resolveAccessTokenForSync(
   getAccessToken: (account: GoogleCalendarAccount) => Promise<string>,
 ): Promise<string> {
   try {
-    return await getAccessToken(account);
+    const token = await getAccessToken(account);
+    if (!isCurrentConnection(repo, account)) {
+      // A late refresh may have rewritten a key already retired by disconnect or reconnect.
+      await deleteGoogleCalendarTokens(calendarCredentialRef(account));
+      throw new CalendarConnectionChangedError();
+    }
+    return token;
   } catch (error) {
+    if (!isCurrentConnection(repo, account)) throw new CalendarConnectionChangedError();
     if (error instanceof GoogleCalendarAuthError) {
       const nextStatus = GOOGLE_AUTH_RECONNECT_CODES.has(error.code) ? 'needs_reconnect' : 'error';
       repo.updateAccountStatus(account.id, nextStatus, error.message);
@@ -210,8 +241,8 @@ async function resolveAccessTokenForSync(
 export async function syncGoogleCalendarList(
   accountId: number,
   deps: SyncDeps = {},
-): Promise<void> {
-  const repo = deps.repo ?? calendarRepository;
+): Promise<boolean> {
+  const repo = deps.repo ?? getCalendarRepository();
   const account = repo.getAccountById(accountId);
   if (!account) throw new Error(`Google Calendar account ${accountId} not found`);
   const accessToken = await resolveAccessTokenForSync(
@@ -231,6 +262,7 @@ export async function syncGoogleCalendarList(
   try {
     do {
       const page = await fetchPage(accessToken, { pageToken, syncToken });
+      if (!isCurrentConnection(repo, account)) return false;
       deletedCalendarIds.push(
         ...(page.items ?? [])
           .filter((entry) => entry.deleted && entry.id)
@@ -246,15 +278,16 @@ export async function syncGoogleCalendarList(
       nextSyncToken = page.nextSyncToken ?? nextSyncToken;
     } while (pageToken);
   } catch (error) {
-    if (error instanceof GoogleCalendarApiError && error.status === 410) {
+    if (!isCurrentConnection(repo, account)) throw new CalendarConnectionChangedError();
+    if (initialSyncToken && error instanceof GoogleCalendarApiError && error.status === 410) {
       addGoogleCalendarBreadcrumb('calendar_list_sync_token_expired');
-      repo.clearCalendarCacheForAccount(accountId);
-      await syncGoogleCalendarList(accountId, {
+      // Drop only the expired sync token so cached events and secondary selections survive if the retry fails.
+      repo.clearCalendarListSyncToken(accountId);
+      return await syncGoogleCalendarList(accountId, {
         ...deps,
         repo,
         getAccessToken: async () => accessToken,
       });
-      return;
     }
     const nextStatus = statusForSyncError(error);
     repo.updateAccountStatus(accountId, nextStatus, messageForError(error, 'Sync failed'));
@@ -272,13 +305,14 @@ export async function syncGoogleCalendarList(
   }
   if (nextSyncToken !== null) repo.setCalendarListSyncToken(accountId, nextSyncToken);
   repo.markAccountSynced(accountId, (deps.now?.() ?? new Date()).toISOString());
+  return true;
 }
 
 export async function syncSelectedGoogleCalendarEventWindow(
   accountId: number,
   deps: SyncDeps = {},
 ): Promise<void> {
-  const repo = deps.repo ?? calendarRepository;
+  const repo = deps.repo ?? getCalendarRepository();
   const account = repo.getAccountById(accountId);
   if (!account) throw new Error(`Google Calendar account ${accountId} not found`);
   const accessToken = await resolveAccessTokenForSync(
@@ -293,6 +327,11 @@ export async function syncSelectedGoogleCalendarEventWindow(
 
   try {
     for (const calendar of repo.getSelectedCalendars(accountId)) {
+      const context = meetingCalendarContext(
+        calendar.googleCalendarId,
+        !!calendar.isPrimary,
+        account.email,
+      );
       let pageToken: string | null = null;
       const events: UpsertGoogleCalendarEventInput[] = [];
       do {
@@ -302,9 +341,10 @@ export async function syncSelectedGoogleCalendarEventWindow(
           timeMax: windowEnd,
           pageToken,
         });
+        if (!isCurrentConnection(repo, account)) return;
         events.push(
           ...(page.items ?? [])
-            .map((event) => normalizeCalendarEvent(event, calendar.googleCalendarId))
+            .map((event) => normalizeCalendarEvent(event, calendar.googleCalendarId, context))
             .filter((event): event is UpsertGoogleCalendarEventInput => !!event),
         );
         pageToken = page.nextPageToken ?? null;
@@ -320,6 +360,7 @@ export async function syncSelectedGoogleCalendarEventWindow(
       });
     }
   } catch (error) {
+    if (!isCurrentConnection(repo, account)) throw new CalendarConnectionChangedError();
     const nextStatus = statusForSyncError(error);
     repo.updateAccountStatus(accountId, nextStatus, messageForError(error, 'Event sync failed'));
     captureGoogleCalendarException(error, 'event_window_sync', {

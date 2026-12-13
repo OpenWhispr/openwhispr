@@ -9,9 +9,9 @@ export type ProcessingMode = 'cloud' | 'private' | 'providers';
 export type TranscriptionProvider = 'local' | 'cloud' | 'byok';
 export type KeyboardTone = 'default' | 'formal' | 'casual' | 'very_casual' | 'excited';
 // 'other': a language the keyboard has no word list for, typed without suggestions or autocorrect.
-// 'fr_CH': the same, with è, é and à on keys of their own.
-export type KeyboardTypingLanguage = 'en' | 'de' | 'fr_CH' | 'other';
-export type KeyboardTypingLayout = 'qwerty' | 'qwertz';
+// 'fr_CH': the same, with è, é and à on keys of their own ('fr' is French with typing help).
+export type KeyboardTypingLanguage = 'en' | 'de' | 'es' | 'fr' | 'fr_CH' | 'other';
+export type KeyboardTypingLayout = 'qwerty' | 'qwertz' | 'azerty';
 export type InferenceMode = 'openwhispr' | 'local' | 'providers';
 
 export interface UserConfig {
@@ -53,6 +53,9 @@ export interface UserConfig {
   // Records and transcribes in the keyboard, without opening the app. Unset is on; read it
   // through keyboardDirectDictationEnabled.
   keyboardDirectDictation?: boolean;
+  // Dictating in the keyboard while other audio plays pauses it for the take instead of opening
+  // the app. Unset is on; read it through keyboardDirectPauseAudioEnabled.
+  keyboardDirectPauseAudio?: boolean;
   // The keyboard's typing help (src/lib/keyboardTypingSync.ts), apart from the dictation language.
   // Unset or null follows the device's languages / the typing language; haptics and word
   // suggestions default on.
@@ -102,6 +105,8 @@ export interface Transcript extends CleanupInferenceSnapshot {
   audioFileName?: string;
   audioMimeType?: string;
   duration?: number;
+  /** Measured recording length in ms (distinct from provider-reported `duration`). */
+  spokenDurationMs?: number;
   provider: TranscriptionProvider;
   /**
    * Recorded for the keyboard's Local engine, which promises the take never leaves this iPhone:
@@ -131,8 +136,9 @@ export interface ReasoningRequest {
   maxTokens?: number;
   signal?: AbortSignal;
   timeoutMs?: number;
-  // When systemPrompt is omitted, the API resolves a localized cleanup prompt
-  // from these fields via openwhispr-api/lib/prompts.ts.
+  // When systemPrompt is omitted, the API resolves the cleanup prompt via
+  // openwhispr-api/lib/prompts.ts: `language` is the spoken dictation language,
+  // and `locale` is the UI locale (omitted on English-only Mobile).
   language?: string;
   locale?: string;
   customDictionary?: string[];

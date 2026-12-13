@@ -4,6 +4,7 @@ import { requiresRealAccount } from '@/lib/accountAccess';
 import { captureDictationContext, recordDictationCompleted } from '@/lib/productEvents';
 import { translationFailureReason } from '@/lib/keyboardTranslation';
 import { countSpokenWords } from '@/lib/wordCount';
+import { normalizeSpokenDurationMs } from '@/lib/dictationStats';
 import { useAuthStore } from '@/store/useAuthStore';
 import {
   useTranscriptStore,
@@ -43,7 +44,7 @@ interface DirectDictationRecord {
   text?: string | null;
   originalText?: string | null;
   cleanupApplied?: boolean | null;
-  /** "cloud", "parakeet-v2" or "parakeet-v3"; none on records from before Local existed. */
+  /** "cloud", "openwhispr-ribbon-1", "parakeet-v2" or "parakeet-v3"; none on records from before Local existed. */
   engine?: string;
   /** The keyboard's target when the dictation started. */
   translationTarget?: string | null;
@@ -111,6 +112,12 @@ function isLocalTake(record: DirectDictationRecord): boolean {
   return record.engine != null && record.engine !== 'cloud';
 }
 
+// The spoken instruction of a voice assistant request the keyboard ran itself
+// (DirectDictationRecord.assistantEngine). It is never a dictation: no History row, no retry.
+function isAssistantTake(record: DirectDictationRecord): boolean {
+  return record.engine === 'assistant';
+}
+
 function durationSeconds(record: DirectDictationRecord): number | undefined {
   return record.durationMs ? record.durationMs / 1000 : undefined;
 }
@@ -147,6 +154,13 @@ export async function drainKeyboardDirectOutbox(
     // The keyboard may still send it when it next appears.
     if (record.status === 'pending' && deps.now() - record.startedAtMs < RESUME_WINDOW_MS) continue;
 
+    // The keyboard removes these itself; one it was killed over is only leftover audio.
+    if (isAssistantTake(record)) {
+      await removeJob(record.jobId);
+      result.dropped += 1;
+      continue;
+    }
+
     const imported = await deps.hasTranscript(record.jobId);
     if (!mayWrite()) break;
     if (imported) {
@@ -157,6 +171,7 @@ export async function drainKeyboardDirectOutbox(
     const provider: TranscriptionProvider = isLocalTake(record) ? 'local' : 'cloud';
     if (record.status === 'completed' && record.text) {
       const occurredAt = record.completedAtMs ?? record.startedAtMs;
+      const spokenDurationMs = normalizeSpokenDurationMs(record.durationMs);
       await deps.addTranscript(
         {
           id: record.jobId,
@@ -173,6 +188,7 @@ export async function drainKeyboardDirectOutbox(
               ? translationFailureReason(record.translationTarget)
               : undefined,
           duration: durationSeconds(record),
+          ...(spokenDurationMs !== undefined ? { spokenDurationMs } : {}),
           createdAt: occurredAt,
         },
         mayWrite,
@@ -199,6 +215,9 @@ export async function drainKeyboardDirectOutbox(
       result.dropped += 1;
       continue;
     }
+    const failedSpokenDurationMs =
+      normalizeSpokenDurationMs(record.durationMs) ??
+      normalizeSpokenDurationMs(audio.duration ? audio.duration * 1000 : undefined);
     await deps.addFailedTranscript(
       {
         id: record.jobId,
@@ -207,6 +226,9 @@ export async function drainKeyboardDirectOutbox(
         audioFileName: audio.name,
         audioMimeType: audio.mimeType,
         duration: durationSeconds(record) ?? audio.duration,
+        ...(failedSpokenDurationMs !== undefined
+          ? { spokenDurationMs: failedSpokenDurationMs }
+          : {}),
         provider,
         ...(provider === 'local' ? { localOnly: true } : {}),
         requestContext: 'keyboard',

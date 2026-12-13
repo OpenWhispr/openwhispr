@@ -106,11 +106,13 @@ export function FormSheet({
                 <View className="mb-2 self-center h-1.5 w-9 rounded-full bg-quaternaryLabel" />
                 <View className="flex-row items-start justify-between">
                   <View className="flex-1 pr-3">
-                    <Text accessibilityRole="header" className="text-[19px] font-bold text-label">
+                    <Text accessibilityRole="header" className="text-[24px] font-bold text-label">
                       {title}
                     </Text>
                     {subtitle ? (
-                      <Text className="mt-1 text-[13px] text-secondaryLabel">{subtitle}</Text>
+                      <Text className="mt-1.5 text-[15px] leading-[21px] text-secondaryLabel">
+                        {subtitle}
+                      </Text>
                     ) : null}
                   </View>
                   <GlassIconButton onPress={onClose} accessibilityLabel="Close" size={30}>
@@ -121,7 +123,7 @@ export function FormSheet({
             </GestureDetector>
 
             <ScrollView
-              className="mt-4 flex-1"
+              className="mt-7 flex-1"
               keyboardShouldPersistTaps="handled"
               showsVerticalScrollIndicator={false}
             >
