@@ -187,3 +187,31 @@ test("removeEventAttendees takes off only the attendees that event added", async
     fromOtherEvent,
   ]);
 });
+
+test("everyone includes people who need an alternate email address", async () => {
+  const { personAttendees } = require("../../src/helpers/connectors/contactSearch.js");
+  const { noteAttendeesContext } = await load();
+  const people = personAttendees({}, [
+    { displayName: "Aviv", email: "aviv@example.com" },
+    { displayName: "Dani", email: "דני@example.com" },
+  ]);
+  assert.equal(people.length, 2);
+  const block = noteAttendeesContext(people, { gmailSend: true });
+  assert.ok(block.includes("- Dani <דני@example.com> [alternate email required]"));
+  assert.match(block, /ask the user for another address/);
+});
+
+test("only Gmail send asks for another address; a compose window opens it as is", async () => {
+  const { noteAttendeesContext } = await load();
+  const people = [
+    { name: "Aviv", email: "aviv@example.com" },
+    { name: "Dani", email: "דני@example.com" },
+  ];
+  for (const block of [
+    noteAttendeesContext(people),
+    noteAttendeesContext(people, { gmailSend: false }),
+  ]) {
+    assert.ok(block.includes("- Dani <דני@example.com>\n"));
+    assert.doesNotMatch(block, /alternate email required|another address/);
+  }
+});

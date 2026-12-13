@@ -14,6 +14,7 @@ const createCalendarRepo = () => {
     db,
     repo: new LocalCalendarRepository(
       db as unknown as ConstructorParameters<typeof LocalCalendarRepository>[0],
+      'user-1',
     ),
   };
 };
@@ -185,6 +186,45 @@ describe('LocalCalendarRepository', () => {
     ).toHaveLength(1);
   });
 
+  it('stores and updates an event’s type and transparency', () => {
+    const { repo, db } = createCalendarRepo();
+    const account = repo.upsertAccount({ googleSubject: 'google-sub-1' });
+    repo.upsertCalendars(account.id, [{ googleCalendarId: 'primary', selected: true }]);
+    const calendar = repo.getCalendarByGoogleId(account.id, 'primary')!;
+    const write = (eventType: string | null, transparency: string | null) =>
+      repo.replaceEventsForCalendarWindow({
+        accountId: account.id,
+        calendarLocalId: calendar.id,
+        googleCalendarId: calendar.googleCalendarId,
+        windowStart: '2026-06-23T00:00:00.000Z',
+        windowEnd: '2026-06-30T00:00:00.000Z',
+        events: [
+          {
+            googleCalendarId: calendar.googleCalendarId,
+            googleEventId: 'block',
+            startAt: '2026-06-24T09:00:00.000Z',
+            endAt: '2026-06-24T17:00:00.000Z',
+            eventType,
+            transparency,
+          },
+        ],
+      });
+    const stored = () =>
+      db
+        .select({
+          eventType: googleCalendarEvents.eventType,
+          transparency: googleCalendarEvents.transparency,
+        })
+        .from(googleCalendarEvents)
+        .where(eq(googleCalendarEvents.googleEventId, 'block'))
+        .get();
+
+    write('focusTime', 'opaque');
+    expect(stored()).toEqual({ eventType: 'focusTime', transparency: 'opaque' });
+    write(null, 'transparent');
+    expect(stored()).toEqual({ eventType: null, transparency: 'transparent' });
+  });
+
   it('upserts an event whose stored row no longer overlaps the sync window (rescheduled across syncs)', () => {
     const { repo, db } = createCalendarRepo();
     const account = repo.upsertAccount({ googleSubject: 'google-sub-1' });
@@ -306,4 +346,39 @@ describe('LocalCalendarRepository', () => {
     expect(db.select().from(googleCalendarEvents).all()).toEqual([]);
     expect(db.select().from(googleCalendarSyncState).all()).toEqual([]);
   });
+});
+
+it('hides legacy connections until reauthorized and keeps them scoped across account switches', () => {
+  const { repo, db } = createCalendarRepo();
+  const legacy = db
+    .insert(googleCalendarAccounts)
+    .values({ googleSubject: 'legacy' })
+    .returning()
+    .get();
+  expect(repo.getAccounts()).toEqual([]);
+  expect(repo.getAccountById(legacy.id)).toBeNull();
+  const claimed = repo.upsertAccount({ googleSubject: 'legacy' });
+  expect(claimed.ownerUserId).toBe('user-1');
+  const other = new LocalCalendarRepository(
+    db as unknown as ConstructorParameters<typeof LocalCalendarRepository>[0],
+    'user-2',
+  );
+  expect(other.getAccounts()).toEqual([]);
+  expect(other.getAccountByGoogleSubject('legacy')).toBeNull();
+  expect(other.getAccountById(claimed.id)).toBeNull();
+  const second = other.upsertAccount({ googleSubject: 'legacy', credentialRef: 'second' });
+  expect(second.id).not.toBe(claimed.id);
+  expect(other.hasAnotherGoogleConnection(second.id)).toBe(true);
+  const [firstCalendar] = repo.upsertCalendars(claimed.id, [
+    { googleCalendarId: 'primary', isPrimary: true },
+  ]);
+  repo.setCalendarListSyncToken(claimed.id, 'first-sync');
+  expect(other.getCalendars(claimed.id)).toEqual([]);
+  expect(other.getCalendarListSyncToken(claimed.id)).toBeNull();
+  other.setCalendarSelected(firstCalendar.id, false);
+  other.clearCalendarCacheForAccount(claimed.id);
+  other.deleteAccountData(claimed.id);
+  expect(repo.getSelectedCalendars(claimed.id)).toEqual([firstCalendar]);
+  expect(repo.getCalendarListSyncToken(claimed.id)).toBe('first-sync');
+  expect(repo.getAccounts()).toEqual([claimed]);
 });

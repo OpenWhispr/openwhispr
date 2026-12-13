@@ -33,10 +33,68 @@ function isNativeBindingUnavailable(error) {
   );
 }
 
+// Calendars only show through a login of the signed-in account (or, signed
+// out, one connected signed out), so the calendars these tests save come with
+// one, as a connect would store it.
+function withCalendarLogins(db) {
+  for (const provider of ["google", "microsoft"]) {
+    const name = provider === "google" ? "Google" : "Microsoft";
+    const saveCalendars = db[`save${name}Calendars`].bind(db);
+    db[`save${name}Calendars`] = (calendars, accountEmail) => {
+      if (accountEmail) {
+        db.db
+          .prepare(
+            `INSERT OR IGNORE INTO ${provider}_calendar_tokens
+               (${provider}_email, access_token, refresh_token, expires_at, scope, account_id)
+             VALUES (?, 'access', 'refresh', 0, 'scope', ?)`
+          )
+          .run(accountEmail, db.activeAccountId);
+      }
+      return saveCalendars(calendars, accountEmail);
+    };
+  }
+  return db;
+}
+
+// The REST events these tests store directly read as synced by a connected
+// login: each provider's test address has one (signed out, as the tests run),
+// and an event whose calendar the test didn't create gets an unselected one,
+// so selected-calendar queries still leave it out as before.
+const TEST_CALENDAR_ADDRESSES = ["google@example.com", "microsoft@example.com", "me@example.com"];
+
+function withStoredEventCalendars(db) {
+  for (const provider of ["google", "microsoft"]) {
+    for (const email of TEST_CALENDAR_ADDRESSES) {
+      db.db
+        .prepare(
+          `INSERT OR IGNORE INTO ${provider}_calendar_tokens
+             (${provider}_email, access_token, refresh_token, expires_at, scope, account_id)
+           VALUES (?, 'access', 'refresh', 0, 'scope', ?)`
+        )
+        .run(email, db.activeAccountId);
+    }
+  }
+  const upsertCalendarEvents = db.upsertCalendarEvents.bind(db);
+  db.upsertCalendarEvents = (events) => {
+    for (const event of events) {
+      const provider = event.provider || "google";
+      if (provider === "apple") continue;
+      db.db
+        .prepare(
+          `INSERT OR IGNORE INTO ${provider}_calendars (id, summary, is_selected, account_email)
+           SELECT ?, ?, 0, ? WHERE NOT EXISTS (SELECT 1 FROM ${provider}_calendars WHERE id = ?)`
+        )
+        .run(event.calendar_id, event.calendar_id, `${provider}@example.com`, event.calendar_id);
+    }
+    return upsertCalendarEvents(events);
+  };
+  return db;
+}
+
 function createDb(t) {
   userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-calendar-db-"));
   try {
-    return new DatabaseManager();
+    return withStoredEventCalendars(withCalendarLogins(new DatabaseManager()));
   } catch (error) {
     if (isNativeBindingUnavailable(error)) {
       t.skip("better-sqlite3 native binding is not available for this Node runtime");
@@ -71,6 +129,7 @@ test("Apple snapshots retain events referenced by meeting notes", (t) => {
   db.replaceAppleCalendarEvents([]);
 
   assert.equal(db.getCalendarEventById("linked-event")?.summary, "linked-event");
+  assert.equal(db.getCalendarEventById("linked-event")?.attendees_omitted, 1);
   assert.equal(db.getCalendarEventById("unlinked-event"), null);
   db.db.close();
 });
@@ -88,6 +147,42 @@ function restEvent(provider, calendarId, id, overrides = {}) {
     ...overrides,
   };
 }
+
+test("synced mobile links resolve to Google instances without losing link metadata", (t) => {
+  const db = createDb(t);
+  if (!db) return;
+  const id = "series_20260722T100000Z";
+  const next = "series_20260723T100000Z";
+  const mobileLink = (eventId) =>
+    JSON.stringify({
+      provider: "google_calendar",
+      calendarId: "cal",
+      eventId,
+      iCalUID: "series",
+    });
+  db.upsertCalendarEvents([
+    restEvent("google", "cal", id),
+    restEvent("google", "cal", next),
+    restEvent("microsoft", "ms", "other"),
+  ]);
+  const note = db.saveNote("From mobile", "", "meeting").note;
+  db.updateNote(note.id, { calendar_event_id: mobileLink(id) });
+  const resumed = db.createMeetingNoteForNotification({ title: "Meeting", eventId: id });
+  assert.equal(resumed.created, false);
+  assert.equal(resumed.note.id, note.id);
+  assert.equal(resumed.note.calendar_event_id, mobileLink(id));
+  assert.equal(db.getOwnNoteByCalendarEventId(next), null);
+  assert.equal(db.getCalendarEventById(mobileLink(id)).id, id);
+  assert.equal(db.getCalendarEventById(mobileLink("other")), null);
+  assert.equal(db.getCalendarEventById("{broken"), null);
+  db.upsertCalendarEvents([restEvent("microsoft", "ms", id)]);
+  assert.equal(db.getOwnNoteByCalendarEventId(id, { provider: "google" }).id, note.id);
+  assert.equal(db.getOwnNoteByCalendarEventId(id, { provider: "microsoft" }), null);
+  db.removeStaleCalendarEvents("google", "cal", []);
+  assert.equal(db.getCalendarEventById(mobileLink(id)).attendees_omitted, 1);
+  assert.equal(db.getCalendarEventById(next), null);
+  db.db.close();
+});
 
 test("full-sync prune drops stale events but keeps fresh, note-linked, and other-scope rows", (t) => {
   const db = createDb(t);
@@ -108,6 +203,8 @@ test("full-sync prune drops stale events but keeps fresh, note-linked, and other
   assert.equal(db.getCalendarEventById("fresh")?.summary, "fresh");
   assert.equal(db.getCalendarEventById("stale"), null);
   assert.equal(db.getCalendarEventById("stale-linked")?.summary, "stale-linked");
+  assert.equal(db.getCalendarEventById("stale-linked")?.attendees_omitted, 1);
+  assert.equal(db.getCalendarEventById("fresh")?.attendees_omitted, 0);
   assert.equal(db.getCalendarEventById("other-calendar")?.summary, "other-calendar");
   assert.equal(db.getCalendarEventById("other-provider")?.summary, "other-provider");
   db.db.close();
@@ -150,7 +247,7 @@ function insertCalendar(db, provider, id, selected = 1) {
   const table = provider === "google" ? "google_calendars" : "microsoft_calendars";
   db.db
     .prepare(
-      `INSERT INTO ${table} (id, summary, is_selected, is_primary, account_email) VALUES (?, ?, ?, 1, ?)`
+      `INSERT OR REPLACE INTO ${table} (id, summary, is_selected, is_primary, account_email) VALUES (?, ?, ?, 1, ?)`
     )
     .run(id, id, selected, `${provider}@example.com`);
 }
@@ -249,7 +346,7 @@ test("reopening a pre-v2 database clears microsoft sync tokens once", (t) => {
   assert.equal(calendar.sync_token, null);
   assert.equal(calendar.sync_token_expires_at, null);
   // Reopening runs every later migration too.
-  assert.equal(reopened.db.pragma("user_version", { simple: true }), 6);
+  assert.equal(reopened.db.pragma("user_version", { simple: true }), 7);
   reopened.db.close();
 });
 
@@ -305,7 +402,7 @@ test("Google shared RSVP repair is scoped, preserves notes, and runs once", (t) 
     assert.equal(repaired.getCalendarEventById(id).self_response_status, "declined");
   }
   // Reopening also runs the v5 lookback reset, which clears every REST token.
-  assert.equal(repaired.db.pragma("user_version", { simple: true }), 6);
+  assert.equal(repaired.db.pragma("user_version", { simple: true }), 7);
   const calendars = repaired.getGoogleCalendars();
   assert.equal(calendars.find((c) => c.id === "shared").sync_token, null);
   assert.equal(calendars.find((c) => c.id === "shared").sync_token_expires_at, null);
@@ -823,4 +920,132 @@ test("the week's window, to the end of the sixth day after today, covers that da
     ["day-6"]
   );
   db.db.close();
+});
+
+test("the canonical calendar row persists incomplete rosters and clears the flag on a full invite", (t) => {
+  const db = createDb(t);
+  if (!db) return;
+  const event = restEvent("google", "cal", "invite");
+  db.upsertCalendarEvents([{ ...event, attendees_omitted: true }]);
+  assert.equal(db.getCalendarEventById(event.id).attendees_omitted, 1);
+  db.upsertCalendarEvents([event]);
+  assert.equal(db.getCalendarEventById(event.id).attendees_omitted, 0);
+  db.db.close();
+});
+
+test("legacy provider rosters must refresh before they count as complete", (t) => {
+  const db = createDb(t);
+  if (!db) return;
+  for (const provider of ["google", "microsoft"]) {
+    insertCalendar(db, provider, provider);
+    db.db.prepare(`UPDATE ${provider}_calendars SET sync_token = 'stale'`).run();
+  }
+  db.upsertCalendarEvents([restEvent("google", "google", "legacy"), appleEvent("legacy-apple")]);
+  db.db.exec("ALTER TABLE calendar_events DROP COLUMN attendees_omitted");
+  db.db.close();
+  const migrated = new DatabaseManager();
+  assert.equal(migrated.getCalendarEventById("legacy").attendees_omitted, 1);
+  assert.equal(migrated.getCalendarEventById("legacy-apple").attendees_omitted, 1);
+  for (const provider of ["google", "microsoft"])
+    assert.equal(
+      migrated.db.prepare(`SELECT sync_token FROM ${provider}_calendars WHERE id = ?`).get(provider)
+        .sync_token,
+      null
+    );
+  migrated.upsertCalendarEvents([restEvent("google", "google", "legacy")]);
+  migrated.updateCalendarSyncToken("google", "fresh", Date.now() + 60000);
+  migrated.db.close();
+  const reopened = new DatabaseManager();
+  assert.equal(reopened.getCalendarEventById("legacy").attendees_omitted, 0);
+  assert.equal(
+    reopened.db.prepare("SELECT sync_token FROM google_calendars WHERE id = 'google'").get()
+      .sync_token,
+    "fresh"
+  );
+  reopened.db.close();
+});
+
+test("calendar write notifications see committed rows, including empty snapshots and removals", (t) => {
+  const db = createDb(t);
+  if (!db) return;
+  const statuses = [];
+  db.onCalendarEventsUpdated = () => {
+    assert.equal(db.db.inTransaction, false);
+    statuses.push(db.getCalendarEventById("event")?.attendees_omitted ?? "missing");
+  };
+  db.replaceAppleCalendarEvents([appleEvent("event")]);
+  db.replaceAppleCalendarEvents([]);
+  db.upsertCalendarEvents([restEvent("google", "g", "event")]);
+  db.removeCalendarEvents(["event"]);
+  db.upsertCalendarEvents([restEvent("google", "g", "event")]);
+  db.removeStaleCalendarEvents("google", "g", []);
+  assert.deepEqual(statuses, [0, "missing", 0, "missing", 0, "missing"]);
+  db.db.close();
+});
+
+test("linking a confirmed in-person recording to a cached external invite stops it at commit", async (t) => {
+  const db = createDb(t);
+  if (!db) return;
+  const {
+    createMeetingRecordingAdmission,
+  } = require("../../src/helpers/meetingRecordingAdmission");
+  const owner = new (require("node:events").EventEmitter)();
+  const note = db.saveNote("Notes by hand", "Keep these notes", "meeting").note;
+  db.upsertCalendarEvents([
+    appleEvent("outside", {
+      attendees: '[{"email":"guest@outside.test"}]',
+      attendees_count: 1,
+    }),
+  ]);
+  const refusals = [];
+  const gate = createMeetingRecordingAdmission({
+    getPolicy: () => ({ externalAttendees: "blocked", internalDomains: ["internal.test"] }),
+    resolveFeature: async () => null,
+    generation: () => 1,
+    getNote: (id) => db.getNote(id),
+    getEvent: (id) => db.getCalendarEventById(id),
+    confirmInternal: async () => true,
+    onRevoked: (attempt, code) => refusals.push([attempt.sessionId, code]),
+  });
+  const args = { noteId: note.id, sessionId: "unlinked-meeting" };
+  assert.equal((await gate.prepare(owner, args)).success, true);
+  assert.equal(gate.start(owner, args).success, true);
+  db.onCalendarEventsUpdated = (noteId) => gate.recheck(noteId);
+  assert.throws(
+    db.db.transaction(() => {
+      db.updateNote(note.id, { calendar_event_id: "outside" });
+      throw new Error("rollback");
+    }),
+    /rollback/
+  );
+  await Promise.resolve();
+  assert.deepEqual(refusals, []);
+  db.updateNote(note.id, { calendar_event_id: "outside" });
+  assert.deepEqual(refusals, [[args.sessionId, "POLICY_EXTERNAL_ATTENDEES"]]);
+  assert.equal(db.getNote(note.id).content, "Keep these notes");
+});
+
+test("Apple organizer identity is refreshed on upgrade and kept out of contacts", (t) => {
+  const db = createDb(t);
+  if (!db) return;
+  insertAppleCalendar(db, "apple-calendar");
+  const event = appleEvent("apple-organizer");
+  db.upsertCalendarEvents([event]);
+  db.db.exec("ALTER TABLE calendar_events DROP COLUMN organizer_self");
+  db.db.close();
+
+  const migrated = new DatabaseManager();
+  try {
+    assert.equal(migrated.getCalendarEventById(event.id).attendees_omitted, 1);
+    migrated.replaceAppleCalendarEvents([
+      { ...event, organizer_email: "me@personal.test", organizer_self: true },
+    ]);
+    const saved = migrated.getCalendarEventById(event.id);
+    assert.equal(saved.organizer_self, 1);
+    assert.equal(saved.organizer_email, "me@personal.test");
+    assert.equal(saved.attendees_omitted, 0);
+    assert.ok(migrated.getContactLookupSources().excludedEmails.includes("me@personal.test"));
+  } finally {
+    migrated.db.close();
+  }
 });

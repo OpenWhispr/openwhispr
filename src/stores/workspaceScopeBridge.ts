@@ -1,5 +1,9 @@
 import logger from "../utils/logger";
-import { publishWorkspaceScope, useWorkspaceStore } from "./workspaceStore";
+import {
+  onWorkspaceScopePublished,
+  publishWorkspaceScope,
+  useWorkspaceStore,
+} from "./workspaceStore";
 
 /**
  * Keeps main's workspace scope in step with this window's workspace store: on start, whenever
@@ -7,7 +11,8 @@ import { publishWorkspaceScope, useWorkspaceStore } from "./workspaceStore";
  * changes, and after every account change in main. Main starts a launch from the account's saved scope (a login launch may never open
  * this window) and forgets the scope on an account change in a running session, as this store
  * does (D43). Once the default workspace is known, main binds the account's pending Private to
- * it, again after each account change.
+ * it, again after each account change. When main takes another active workspace, usage is read
+ * again, since main asks for it in that workspace.
  *
  * The sign-in claim of signed-out notes isn't sent from here: main runs it inside
  * set-active-account-scope, the one moment such notes become the account's, and a later call
@@ -63,6 +68,14 @@ export function startWorkspaceScopeBridge(): () => void {
       sync();
     }
   });
+  // Main asks /api/usage in its active workspace: once it takes another one, that workspace's plan
+  // and limits are read.
+  let usageWorkspaceId: string | null | undefined;
+  const stopUsageRefresh = onWorkspaceScopePublished(({ activeWorkspaceId }) => {
+    if (activeWorkspaceId === usageWorkspaceId) return;
+    usageWorkspaceId = activeWorkspaceId;
+    window.dispatchEvent?.(new Event("usage-changed"));
+  });
   // Sent on every change of main's account scope, a token rotation included, since resending
   // is harmless; the bind is repeated only when the account itself changed.
   const unsubscribeAccount = api.onDatabaseAccountScopeChanged?.((scope) => {
@@ -78,5 +91,6 @@ export function startWorkspaceScopeBridge(): () => void {
     stopped = true;
     unsubscribeStore();
     unsubscribeAccount?.();
+    stopUsageRefresh();
   };
 }

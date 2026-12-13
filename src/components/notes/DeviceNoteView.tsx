@@ -21,9 +21,7 @@ interface DeviceNoteViewProps {
 function Section({ heading, children }: { heading: string; children: React.ReactNode }) {
   return (
     <section className="mt-6">
-      <h2 className="mb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground">
-        {heading}
-      </h2>
+      <h2 className="mb-2 text-xs font-medium uppercase tracking-wide text-secondary">{heading}</h2>
       {children}
     </section>
   );
@@ -102,21 +100,19 @@ export function DeviceNoteView({ id }: DeviceNoteViewProps) {
   return (
     <div className="flex-1 min-h-0 overflow-y-auto">
       <div className={`${PAGE_CONTENT_WIDTH_CLASS} px-5 pt-5 pb-10`}>
-        <div className="mb-5 flex items-center justify-between gap-3 rounded-lg border border-border/50 bg-muted/40 px-3 py-2">
-          <p className="text-sm text-muted-foreground">{t("notes.deviceNotes.banner")}</p>
+        <div className="mb-5 flex items-center justify-between gap-3 rounded-lg border border-default/50 bg-surface-secondary/40 px-3 py-2">
+          <p className="text-sm text-secondary">{t("notes.deviceNotes.banner")}</p>
           <Button size="sm" onClick={handleMove} disabled={moving}>
             {t("notes.deviceNotes.moveNote")}
           </Button>
         </div>
         <h1
           dir="auto"
-          className="text-3xl font-medium leading-tight tracking-[-0.01em] text-foreground [overflow-wrap:anywhere]"
+          className="text-3xl font-medium leading-tight tracking-[-0.01em] text-primary [overflow-wrap:anywhere]"
         >
           {note.title || t("notes.editor.untitled")}
         </h1>
-        <p className="mt-3 text-sm text-muted-foreground">
-          {formatNoteDate(note.created_at, locale)}
-        </p>
+        <p className="mt-3 text-sm text-secondary">{formatNoteDate(note.created_at, locale)}</p>
         {note.content && (
           <Section heading={t("notes.deviceNotes.notesHeading")}>
             <MarkdownRenderer content={note.content} />
@@ -130,16 +126,15 @@ export function DeviceNoteView({ id }: DeviceNoteViewProps) {
         {transcript && (
           <Section heading={t("notes.deviceNotes.transcriptHeading")}>
             {transcriptLines.length > 0 ? (
-              <div className="space-y-1.5 text-sm text-foreground">
+              <div className="space-y-1.5 text-sm text-primary">
                 {transcriptLines.map((line) => (
                   <p key={line.id} dir="auto">
-                    <span className="font-medium text-muted-foreground">{line.speaker}:</span>{" "}
-                    {line.text}
+                    <span className="font-medium text-secondary">{line.speaker}:</span> {line.text}
                   </p>
                 ))}
               </div>
             ) : (
-              <p className="whitespace-pre-wrap text-sm text-foreground">{transcript}</p>
+              <p className="whitespace-pre-wrap text-sm text-primary">{transcript}</p>
             )}
           </Section>
         )}

@@ -8,32 +8,27 @@ import {
   useActiveContext,
 } from "../stores/noteStore";
 import {
+  cancelPreparedTranscription,
+  prepareTranscription,
   startRecording,
   useMeetingRecordingStore,
   type StartRecordingResult,
 } from "../stores/meetingRecordingStore";
 import { useTranscriptionContextAllowed } from "./usePolicy";
-import { parseSeedSegments } from "../utils/parseTranscriptSegments";
-import { isExplicitSpeakerCount, resolveExpectedSpeakerCount } from "../utils/participants";
-import { isMeetingAutoEndEligible } from "../helpers/meetingRecordingSession";
+import { getMeetingNoteRecordingArgs } from "../helpers/meetingRecordingNote";
 
 /** Start a meeting recording seeded with the note's transcript and speaker setup. */
 export function startRecordingForNote(
   note: NoteItem | null,
   recorderName: string | undefined,
   startSource: MeetingStartSource,
-  canAutoStart?: () => boolean
+  canAutoStart?: () => boolean,
+  noteSessionId?: string
 ): Promise<StartRecordingResult> {
   return startRecording({
-    noteId: note?.id ?? null,
-    noteTitle: note?.title ?? null,
-    folderId: note?.folder_id ?? null,
-    seedSegments: parseSeedSegments(note?.transcript),
+    ...getMeetingNoteRecordingArgs(note),
     recorderName,
-    diarizationEnabled: note?.diarization_enabled == null ? null : note.diarization_enabled === 1,
-    expectedCount: resolveExpectedSpeakerCount(note),
-    expectedCountIsExplicit: isExplicitSpeakerCount(note?.expected_speaker_count),
-    autoEndEligible: isMeetingAutoEndEligible(note),
+    noteSessionId,
     startSource,
     canAutoStart,
   });
@@ -52,6 +47,10 @@ export function useCreateNote(canAutoStart: () => boolean) {
 
   const createNoteIn = useCallback(
     async (spaceId: number | null, folderId: number | null) => {
+      const willAutoRecord = recordingAllowed && !isRecording && canAutoStart();
+      if (willAutoRecord) {
+        void prepareTranscription();
+      }
       const result = await window.electronAPI.saveNote(
         t("notes.list.untitledNote"),
         "",
@@ -61,12 +60,17 @@ export function useCreateNote(canAutoStart: () => boolean) {
         folderId,
         spaceId
       );
-      if (!result.success || !result.note) return;
+      if (!result.success || !result.note) {
+        if (willAutoRecord) cancelPreparedTranscription();
+        return;
+      }
       setActiveContext(result.note.space_id, result.note.folder_id);
       revealContainer(result.note.space_id, result.note.folder_id);
       setActiveNoteId(result.note.id);
       if (recordingAllowed && !isRecording && canAutoStart()) {
         void startRecordingForNote(result.note, undefined, "new-note", canAutoStart);
+      } else if (willAutoRecord) {
+        cancelPreparedTranscription();
       }
     },
     [t, recordingAllowed, isRecording, canAutoStart]

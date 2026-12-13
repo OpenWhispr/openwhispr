@@ -385,6 +385,7 @@ test("linear_create_issue refuses what Linear can't take before main", async (t)
 
   for (const [args, status, errorCode] of [
     [{ title: " \n " }, "needs_clarification", undefined],
+    [{ title: "\u200B\u2028" }, "needs_clarification", undefined],
     [{ title: "x".repeat(257) }, "failed", "too_long"],
     [{ title: "Crash", description: "y".repeat(65537) }, "failed", "too_long"],
     [{ title: "Crash", description: 5 }, "failed", "invalid_input"],
@@ -398,6 +399,47 @@ test("linear_create_issue refuses what Linear can't take before main", async (t)
     assert.deepEqual(context.claims, []);
   }
   assert.equal(prepared, 0);
+});
+
+test("Linear tools strip hidden characters before emptiness and length checks", async (t) => {
+  const calls = [];
+  installBrowserGlobals(t, {
+    window: {
+      electronAPI: {
+        connectorPrepare: async (...params) => {
+          calls.push(params);
+          return { status: "failed", errorCode: "refused", message: "stop here" };
+        },
+      },
+    },
+  });
+  await setLinearStatus();
+  const { linearCreateIssueTool, linearCommentTool } = await loadLinear();
+
+  const hiddenOnlyComment = await linearCommentTool.execute(
+    { issue: "ENG-123", body: "\u200B\u2060" },
+    linearContext("m6b", "call-empty")
+  );
+  assert.deepEqual(
+    [hiddenOnlyComment.data.status, hiddenOnlyComment.data.errorCode],
+    ["failed", "missing_body"]
+  );
+  assert.equal(calls.length, 0);
+
+  const title = "a".repeat(256);
+  const description = "b".repeat(65536);
+  await linearCreateIssueTool.execute(
+    { title: `${title}\u200B`, description: `${description}\u200B` },
+    linearContext("m6b", "call-create")
+  );
+  await linearCommentTool.execute(
+    { issue: "ENG-123", body: `${description}\u200B` },
+    linearContext("m6b", "call-comment")
+  );
+  assert.deepEqual(calls, [
+    ["linear", "create_issue", { title, description }],
+    ["linear", "comment", { issue: "ENG-123", body: description }],
+  ]);
 });
 
 test("an uncertain create says so, points at Linear, and tells the model not to retry", async (t) => {

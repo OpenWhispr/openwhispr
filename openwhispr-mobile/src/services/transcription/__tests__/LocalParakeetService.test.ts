@@ -16,7 +16,12 @@ jest.mock('../parakeetModelDownloader', () => ({
   stagedParakeetBytes: jest.fn(async () => 0),
 }));
 
+jest.mock('@/lib/keyboardLocalEngine', () => ({
+  refreshKeyboardLocalEngine: jest.fn(async () => undefined),
+}));
+
 import { ParakeetASR } from '../../../../modules/parakeet-asr/src';
+import { refreshKeyboardLocalEngine } from '@/lib/keyboardLocalEngine';
 import { LocalParakeetService } from '../LocalParakeetService';
 import {
   cancelParakeetDownload,
@@ -117,11 +122,29 @@ describe('LocalParakeetService.transcribe', () => {
     expect(mockNative.prepare).toHaveBeenCalledTimes(2);
   });
 
+  it('re-prepares the previous version after a failed switch to another one', async () => {
+    await LocalParakeetService.transcribe('file://a.wav', { version: 'v3' });
+    mockNative.prepare.mockRejectedValueOnce(new Error('load failed'));
+    await expect(
+      LocalParakeetService.transcribe('file://b.wav', { version: 'ribbon-1' }),
+    ).rejects.toThrow('load failed');
+
+    await LocalParakeetService.transcribe('file://c.wav', { version: 'v3' });
+    expect(mockNative.prepare.mock.calls).toEqual([['v3'], ['ribbon-1'], ['v3']]);
+  });
+
   it('releases before deleting the currently-loaded version', async () => {
     await LocalParakeetService.transcribe('file://a.wav', { version: 'v2' });
     await LocalParakeetService.deleteModel('v2');
     expect(mockNative.release).toHaveBeenCalledTimes(1);
     expect(mockNative.deleteModel).toHaveBeenCalledWith('v2');
+  });
+
+  it("refreshes the keyboard's engine after a download and after a delete", async () => {
+    await LocalParakeetService.downloadModel('v3');
+    expect(refreshKeyboardLocalEngine).toHaveBeenCalledTimes(1);
+    await LocalParakeetService.deleteModel('v3');
+    expect(refreshKeyboardLocalEngine).toHaveBeenCalledTimes(2);
   });
 
   it("downloads through the background downloader with the caller's callback", async () => {

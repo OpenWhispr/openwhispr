@@ -1,4 +1,8 @@
-import { buildActionSystemPrompt } from '@/lib/notes/generateNotesPrompt';
+import {
+  buildActionSystemPrompt,
+  MEETING_OUTPUT_LANGUAGE_RULE,
+  NOTE_OUTPUT_LANGUAGE_RULE,
+} from '@/lib/notes/generateNotesPrompt';
 
 describe('buildActionSystemPrompt', () => {
   it('keeps calendar participants context-only for default meeting notes generation', () => {
@@ -20,6 +24,21 @@ describe('buildActionSystemPrompt', () => {
     expect(prompt).toContain('Never output "Unknown speaker" or any equivalent placeholder');
     expect(prompt).toContain('Do not infer ownership from the attendee list alone');
     expect(prompt).toContain('Do not list attendees just because they were provided.');
+    expect(prompt).not.toContain('This transcript has no speaker labels');
+  });
+
+  it('adds the unlabeled-transcript rule among the content rules, ahead of the instructions', () => {
+    const prompt = buildActionSystemPrompt({
+      actionPrompt: 'Transform this meeting into notes.',
+      inputKind: 'meeting-transcript',
+      isDefaultGenerateNotesAction: true,
+      hasSpeakerLabels: false,
+    });
+
+    expect(prompt).toMatch(
+      /action owner\.\n- This transcript has no speaker labels; [^\n]+\n- Use calendar participants/,
+    );
+    expect(prompt.endsWith('Instructions: Transform this meeting into notes.')).toBe(true);
   });
 });
 
@@ -38,5 +57,43 @@ describe('buildActionSystemPrompt shared dictionary', () => {
     );
     expect(personalOnly).not.toContain('Shared team dictionary');
     expect(buildActionSystemPrompt({ ...input, sharedDictionary: [] })).toBe(personalOnly);
+  });
+});
+
+describe('buildActionSystemPrompt output language', () => {
+  it('tells the meeting prompt to keep the meeting language', () => {
+    const prompt = buildActionSystemPrompt({
+      actionPrompt: 'x',
+      inputKind: 'meeting-transcript',
+      isDefaultGenerateNotesAction: true,
+    });
+    expect(prompt).toContain(MEETING_OUTPUT_LANGUAGE_RULE);
+    expect(prompt.indexOf(MEETING_OUTPUT_LANGUAGE_RULE)).toBeLessThan(
+      prompt.indexOf('CONTENT RULES:'),
+    );
+  });
+
+  it('tells the plain-note prompt to keep the note language', () => {
+    const prompt = buildActionSystemPrompt({
+      actionPrompt: 'x',
+      inputKind: 'plain-note',
+      isDefaultGenerateNotesAction: false,
+    });
+    expect(prompt).toContain(NOTE_OUTPUT_LANGUAGE_RULE);
+    expect(prompt.indexOf(NOTE_OUTPUT_LANGUAGE_RULE)).toBeLessThan(
+      prompt.indexOf('Instructions: '),
+    );
+  });
+
+  it('lets an action that asks for a language override the language rules', () => {
+    const prompt = buildActionSystemPrompt({
+      actionPrompt: 'Translate these notes into English.',
+      inputKind: 'plain-note',
+      isDefaultGenerateNotesAction: false,
+    });
+    for (const rule of [NOTE_OUTPUT_LANGUAGE_RULE, MEETING_OUTPUT_LANGUAGE_RULE]) {
+      expect(rule).toContain('Unless the instructions below ask for another language');
+    }
+    expect(prompt.endsWith('Instructions: Translate these notes into English.')).toBe(true);
   });
 });

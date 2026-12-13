@@ -236,3 +236,40 @@ it('recovers an on-device keyboard job with no text route, sending only cleanup 
   expect(route?.cleanupRoute).toEqual({ mode: 'local', scope: 'cleanup' });
   expect(route?.agentRoute).toEqual({ mode: 'openwhispr', scope: 'agent' });
 });
+
+it('preserves valid local cleanup modelId on keyboard routes and strips invalid ones', () => {
+  for (const modelId of ['openwhispr-text-edit-2b-v1-q4_k_m', 'apple-fm']) {
+    mockStorage.set(
+      'keyboard_inference_route',
+      JSON.stringify({
+        version: 1,
+        jobId: `job-${modelId}`,
+        route: {
+          provider: 'local',
+          cleanupRoute: { mode: 'local', scope: 'cleanup', modelId },
+        },
+      }),
+    );
+    expect(readKeyboardInferenceRoute(`job-${modelId}`)?.cleanupRoute).toEqual({
+      mode: 'local',
+      scope: 'cleanup',
+      modelId,
+    });
+  }
+
+  mockStorage.set(
+    'keyboard_inference_route',
+    JSON.stringify({
+      version: 1,
+      jobId: 'job-invalid',
+      route: {
+        provider: 'cloud',
+        cleanupRoute: { mode: 'local', scope: 'cleanup', modelId: 'unknown-model' },
+      },
+    }),
+  );
+  expect(readKeyboardInferenceRoute('job-invalid')?.cleanupRoute).toEqual({
+    mode: 'local',
+    scope: 'cleanup',
+  });
+});

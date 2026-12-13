@@ -1,3 +1,10 @@
+import {
+  PLANS_BILLING_TARGET,
+  PLANS_BILLING_WORKSPACE_PREFIX,
+  plansBillingTarget,
+  isPlansBillingTarget,
+} from "../helpers/settingsTargets.js";
+
 export type SettingsSectionType =
   | "account"
   | "general"
@@ -11,7 +18,8 @@ export type SettingsSectionType =
   | "speechToText"
   | "llms"
   | "privacyData"
-  | "system";
+  | "system"
+  | "help";
 
 export type SettingsNavGroup = "account" | "workspace" | "aiModels" | "system";
 
@@ -49,6 +57,8 @@ export const SECTION_ALIASES: Record<string, SettingsSectionType> = {
   permissions: "privacyData",
   developer: "system",
   workspace: "workspaceGeneral",
+  support: "help",
+  feedback: "help",
 };
 
 export const LEGACY_SUB_TAB: Record<string, string> = {
@@ -77,6 +87,8 @@ export function buildSettingsNav({
   hasWorkspace,
   canManageSettings,
 }: SettingsNavInput): SettingsNavEntry[] {
+  // A workspace has one plan, so Plan & Billing sits with the workspace once signed in; signed
+  // out there is no workspace, and it stays under Account.
   const workspace: SettingsNavEntry[] = !isSignedIn
     ? []
     : [
@@ -87,6 +99,7 @@ export function buildSettingsNav({
               { id: "workspaceTeamspaces", group: "workspace" },
             ] as const)
           : []),
+        { id: "plansBilling", group: "workspace" },
         ...(hasWorkspace && canManageSettings
           ? [{ id: "workspaceDeveloper", group: "workspace" } as const]
           : []),
@@ -97,13 +110,22 @@ export function buildSettingsNav({
     { id: "general", group: "account" },
     { id: "toneStyle", group: "account" },
     { id: "hotkeys", group: "account" },
-    { id: "plansBilling", group: "account" },
+    ...(isSignedIn ? [] : [{ id: "plansBilling", group: "account" } as const]),
     ...workspace,
     { id: "speechToText", group: "aiModels" },
     { id: "llms", group: "aiModels" },
     { id: "privacyData", group: "system" },
     { id: "system", group: "system" },
+    { id: "help", group: "system" },
   ];
+}
+
+export type PlansBillingRequest = { kind: "personal" } | { kind: "workspace"; workspaceId: string };
+
+export function parsePlansBillingTarget(target: string | undefined): PlansBillingRequest | null {
+  if (!isPlansBillingTarget(target)) return null;
+  if (target === PLANS_BILLING_TARGET) return { kind: "personal" };
+  return { kind: "workspace", workspaceId: target.slice(PLANS_BILLING_WORKSPACE_PREFIX.length) };
 }
 
 export function resolveSettingsSection(
@@ -111,6 +133,9 @@ export function resolveSettingsSection(
   available: SettingsNavEntry[]
 ): SettingsSectionType {
   if (!requested) return "account";
+  if (isPlansBillingTarget(requested)) {
+    return available.some((entry) => entry.id === "plansBilling") ? "plansBilling" : "account";
+  }
   const section = SECTION_ALIASES[requested] ?? requested;
   if (available.some((entry) => entry.id === section)) return section as SettingsSectionType;
   // A workspace page the user can't see (no workspace yet, or no manage_settings) still lands
@@ -122,4 +147,11 @@ export function resolveSettingsSection(
     return "workspaceGeneral";
   }
   return "account";
+}
+
+export type WorkspacePlanSection = `plansBilling:workspace:${string}`;
+
+// plansBillingTarget is untyped JS (shared with main); this gives openSettingsSection its literal.
+export function workspacePlanSection(workspaceId: string): WorkspacePlanSection {
+  return plansBillingTarget(workspaceId) as WorkspacePlanSection;
 }

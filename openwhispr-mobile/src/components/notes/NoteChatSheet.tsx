@@ -7,6 +7,7 @@ import {
   TextInput,
   useWindowDimensions,
   View,
+  type ScrollViewInstance,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text } from '@/components/ui/Text';
@@ -17,6 +18,7 @@ import { useKeyboardHeight } from '@/hooks/useKeyboardHeight';
 import { BRAND } from '@/config/colors';
 import type { ChatOverNoteMessage } from '@/lib/notes/chatOverNote';
 import type { NoteChatSuggestion } from '@/lib/notes/noteChatSuggestions';
+import { readableColumn } from '@/components/ui/readableColumn';
 
 const INPUT_KEYBOARD_GAP = 10;
 
@@ -53,7 +55,7 @@ export function NoteChatSheet({
 }: NoteChatSheetProps) {
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<ScrollViewInstance>(null);
   const keyboardHeight = useKeyboardHeight(visible);
   const canSubmit = canSend && draft.trim().length > 0 && !isProcessing;
   const hasMessages = messages.length > 0;
@@ -73,7 +75,10 @@ export function NoteChatSheet({
       onRequestClose={onClose}
       statusBarTranslucent
     >
-      <View className="flex-1 justify-end">
+      <View
+        className="flex-1 justify-end"
+        style={{ paddingLeft: insets.left, paddingRight: insets.right }}
+      >
         <Pressable
           accessibilityLabel="Dismiss note chat"
           onPress={onClose}
@@ -81,11 +86,10 @@ export function NoteChatSheet({
         />
         <View
           className="rounded-t-[28px] bg-systemBackground px-5 pt-3"
-          style={{
-            height: sheetHeight,
-            paddingBottom: bottomPad,
-            borderCurve: 'continuous',
-          }}
+          style={[
+            readableColumn,
+            { height: sheetHeight, paddingBottom: bottomPad, borderCurve: 'continuous' },
+          ]}
         >
           <View className="mb-2 self-center h-1.5 w-9 rounded-full bg-quaternaryLabel" />
           <View className="mb-3 flex-row items-center justify-between">

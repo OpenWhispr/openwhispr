@@ -5,7 +5,8 @@ import {
   ScrollView,
   StyleSheet,
   View,
-  type TextInput,
+  type ScrollViewInstance,
+  type TextInputInstance,
 } from 'react-native';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -41,6 +42,7 @@ import type { ChatConversationSummary, ChatMessage } from '@/lib/chat/types';
 import { useChatStore } from '@/store/useChatStore';
 import { useNotesStore } from '@/store/useNotesStore';
 import { useProcessingModeStore } from '@/store/useProcessingModeStore';
+import { readableColumn } from '@/components/ui/readableColumn';
 
 // How close to the end counts as reading the latest message, so new content keeps it in view.
 const NEAR_BOTTOM_PX = 80;
@@ -52,9 +54,9 @@ export function ChatConversationScreen(): React.JSX.Element {
   const { id } = useLocalSearchParams<{ id: string }>();
   const conversationId = id && id !== NEW_CHAT_ID ? id : null;
   const insets = useSafeAreaInsets();
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<ScrollViewInstance>(null);
   const [draft, setDraft] = useState('');
-  const inputRef = useRef<TextInput>(null);
+  const inputRef = useRef<TextInputInstance>(null);
   const focusedRef = useRef(false);
   const nearBottomRef = useRef(true);
   const wasWorkingRef = useRef(false);
@@ -286,7 +288,7 @@ export function ChatConversationScreen(): React.JSX.Element {
       <ScrollView
         ref={scrollRef}
         className="flex-1"
-        contentContainerStyle={styles.messages}
+        contentContainerStyle={[readableColumn, styles.messages]}
         keyboardDismissMode="interactive"
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}

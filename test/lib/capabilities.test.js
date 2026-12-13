@@ -11,6 +11,7 @@ const WORKSPACE_CAPABILITIES = [
   "delete_workspace",
   "transfer_ownership",
   "leave",
+  "upgrade_workspace",
 ];
 
 function allowed(workspace) {
@@ -70,14 +71,26 @@ test("owner fallback matches the API table", () => {
   );
 });
 
-test("admin fallback cannot manage billing, delete or transfer, and can leave", () => {
+test("admin fallback cannot manage billing, delete or transfer, and can leave and upgrade", () => {
   assert.deepEqual(allowed({ role: "admin" }), [
     "manage_members",
     "manage_teams",
     "create_spaces",
     "manage_settings",
     "leave",
+    "upgrade_workspace",
   ]);
+});
+
+test("an API without upgrade_workspace lets nobody upgrade the workspace", () => {
+  // Its workspaces have no billing_model either, so they keep today's views.
+  const capabilities = Object.fromEntries(
+    WORKSPACE_CAPABILITIES.filter((name) => name !== "upgrade_workspace").map((name) => [
+      name,
+      true,
+    ])
+  );
+  assert.equal(workspaceCan({ role: "owner", capabilities }, "upgrade_workspace"), false);
 });
 
 test("member fallback can only leave", () => {

@@ -1,747 +1,882 @@
 /**
- * Windows System Audio Helper
+ * Windows system audio helper for meeting transcription.
  *
- * Captures system audio for meeting transcription via WASAPI process
- * loopback (VAD\Process_Loopback, Windows 10 2004+). Runs in EXCLUDE mode
- * against OpenWhispr's own process tree, so it hears every application on
- * every render endpoint — independent of the default output device — while
- * never re-capturing OpenWhispr's own sounds.
+ * probe prints one JSON capability object. start captures the shared mix on
+ * each active render endpoint, including communications streams. stdout carries
+ * mono s16le PCM, stderr carries newline-delimited JSON, and stdin EOF stops
+ * capture. --sample-rate selects the output rate (default 24000 Hz).
+ * --exclude-pid is accepted for compatibility with older callers. version
+ * prints HELPER_VERSION. If no output device can be captured for a few seconds
+ * mid-session, a capture_silent warning lets the caller start its own loopback.
  *
- * Commands:
- *   windows-system-audio-helper.exe probe
- *     Prints a single JSON capability object to stdout and exits.
- *   windows-system-audio-helper.exe start [--exclude-pid N] [--sample-rate N]
- *     Streams raw PCM (mono, 16-bit signed little-endian, --sample-rate Hz,
- *     default 24000) to stdout. Emits line-delimited JSON events to stderr:
- *       {"type":"start"} once capture is running,
- *       {"type":"warning","code":...,"message":...} for recoverable issues,
- *       {"type":"error","code":...,"message":...} before exiting with code 2.
- *     Exits when stdin closes (parent death), on Ctrl+C/SIGTERM, or on a
- *     fatal capture error. Injects silence while no application renders
- *     audio so the output timeline stays continuous.
- *
- * Compile with: cl /O2 windows-system-audio-helper.c /Fe:windows-system-audio-helper.exe ole32.lib mmdevapi.lib
- * Or with MinGW: gcc -O2 windows-system-audio-helper.c -o windows-system-audio-helper.exe -lole32 -lmmdevapi
+ * MSVC:  cl /O2 windows-system-audio-helper.c ole32.lib
+ * MinGW: gcc -O2 windows-system-audio-helper.c -o windows-system-audio-helper.exe -lole32 -lm
  */
+
+/* Single source of truth for the release tag (windows-system-audio-helper-v<version>).
+ * The publisher workflow tags the release from it, and the download script pins
+ * to it and replaces a binary whose version output differs. Bump it on any
+ * protocol or behavior change. */
+#define HELPER_VERSION "1.3.0"
 
 #define WIN32_LEAN_AND_MEAN
 #define COBJMACROS
-#define CINTERFACE
-
 #include <windows.h>
-#include <initguid.h>
 #include <mmdeviceapi.h>
 #include <audioclient.h>
-#include <endpointvolume.h>
-#include <fcntl.h>
-#include <io.h>
-#include <stdarg.h>
+#include <mmreg.h>
+#include <errno.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-/* The SDK declares these WASAPI IIDs via MIDL_INTERFACE for C++ __uuidof
- * only — no import library defines them and <initguid.h> skips them in C —
- * so they must be defined in-source to link. */
-DEFINE_GUID(IID_IAudioClient,
-    0x1cb9ad4c, 0xdbfa, 0x4c32, 0xb1, 0x78, 0xc2, 0xf5, 0x68, 0xa7, 0x03, 0xb2);
-DEFINE_GUID(IID_IAudioCaptureClient,
-    0xc8adbd64, 0xe71e, 0x48a0, 0xa4, 0xde, 0x18, 0x5c, 0x39, 0x5c, 0xd3, 0x17);
-DEFINE_GUID(IID_IActivateAudioInterfaceCompletionHandler,
-    0x41d949ab, 0x9862, 0x444a, 0x80, 0xf6, 0xc2, 0x61, 0x33, 0x4d, 0xa5, 0xeb);
-
-#if defined(__has_include)
-#if __has_include(<audioclientactivationparams.h>)
-#include <audioclientactivationparams.h>
-#define HAVE_ACTIVATION_PARAMS_HEADER 1
-#endif
-#endif
-
-#ifndef HAVE_ACTIVATION_PARAMS_HEADER
-#define VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK L"VAD\\Process_Loopback"
-
-typedef enum {
-    PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE = 0,
-    PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE = 1
-} PROCESS_LOOPBACK_MODE;
-
-typedef enum {
-    AUDIOCLIENT_ACTIVATION_TYPE_DEFAULT = 0,
-    AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK = 1
-} AUDIOCLIENT_ACTIVATION_TYPE;
-
-typedef struct {
-    DWORD TargetProcessId;
-    PROCESS_LOOPBACK_MODE ProcessLoopbackMode;
-} AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS;
-
-typedef struct {
-    AUDIOCLIENT_ACTIVATION_TYPE ActivationType;
-    union {
-        AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS ProcessLoopbackParams;
-    } DUMMYUNIONNAME;
-} AUDIOCLIENT_ACTIVATION_PARAMS;
-#endif
-
-#ifndef AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
-#define AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM 0x80000000
-#endif
-#ifndef AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY
-#define AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY 0x08000000
-#endif
-
-DEFINE_GUID(HELPER_IID_IAgileObject,
-    0x94ea2b94, 0xe9cc, 0x49e0, 0xc0, 0xff, 0xee, 0x64, 0xca, 0x8f, 0x5b, 0x90);
-
-/* Render-endpoint metering, used to tell a broken capture apart from a quiet
- * machine. Locally named for the same reason as the IIDs above. */
-DEFINE_GUID(HELPER_CLSID_MMDeviceEnumerator,
-    0xbcde0395, 0xe52f, 0x467c, 0x8e, 0x3d, 0xc4, 0x57, 0x92, 0x91, 0x69, 0x2e);
-DEFINE_GUID(HELPER_IID_IMMDeviceEnumerator,
-    0xa95664d2, 0x9614, 0x4f35, 0xa7, 0x46, 0xde, 0x8d, 0xb6, 0x36, 0x17, 0xe6);
-DEFINE_GUID(HELPER_IID_IAudioMeterInformation,
-    0xc02216f6, 0x8c67, 0x4b5b, 0x9d, 0x00, 0xd0, 0x08, 0xe7, 0x3e, 0x00, 0x64);
+/* Private constants let both C toolchains link with just ole32. */
+static const GUID clsidEnumerator =
+    {0xbcde0395, 0xe52f, 0x467c, {0x8e, 0x3d, 0xc4, 0x57, 0x92, 0x91, 0x69, 0x2e}};
+static const GUID iidEnumerator =
+    {0xa95664d2, 0x9614, 0x4f35, {0xa7, 0x46, 0xde, 0x8d, 0xb6, 0x36, 0x17, 0xe6}};
+static const GUID iidUnknown =
+    {0, 0, 0, {0xc0, 0, 0, 0, 0, 0, 0, 0x46}};
+static const GUID iidNotification =
+    {0x7991eec9, 0x7e89, 0x4d85, {0x83, 0x90, 0x6c, 0x70, 0x3c, 0xec, 0x60, 0xc0}};
+static const GUID iidAudioClient =
+    {0x1cb9ad4c, 0xdbfa, 0x4c32, {0xb1, 0x78, 0xc2, 0xf5, 0x68, 0xa7, 0x03, 0xb2}};
+static const GUID iidCaptureClient =
+    {0xc8adbd64, 0xe71e, 0x48a0, {0xa4, 0xde, 0x18, 0x5c, 0x39, 0x5c, 0xd3, 0x17}};
 
 #define DEFAULT_SAMPLE_RATE 24000
-#define CAPTURE_CHANNELS 2
-#define BYTES_PER_SAMPLE 2
-#define ACTIVATION_TIMEOUT_MS 4000
-#define CAPTURE_WAIT_TIMEOUT_MS 100
-/* Fill silence once the emitted timeline lags the wall clock by this much. */
-#define SILENCE_GAP_THRESHOLD_MS 100
-/* Beyond this the clock jumped (system sleep/resume); rebase instead of
- * flooding the pipe with hours of silence. */
-#define SILENCE_GAP_MAX_MS 5000
-#define SILENCE_FILL_CHUNK_FRAMES 2400
-#define BUFFER_DURATION_HNS 200000 /* 20 ms, matches the Microsoft sample */
-/* Sample magnitude (of 32767) above which captured audio counts as real and
- * not converter dither — roughly -60 dBFS. */
-#define CAPTURE_AUDIBLE_LEVEL 32
-/* Render-endpoint peak (0.0-1.0) above which something is audibly playing. */
-#define ENDPOINT_AUDIBLE_PEAK 0.01f
-/* Consecutive one-second checks with a playing endpoint and a silent capture
- * before we call process loopback broken. */
-#define CAPTURE_SILENT_CONFIRM_TICKS 5
+#define MAX_SAMPLE_RATE 384000
+#define HNS_PER_SECOND 10000000
+#define BUFFER_DURATION_HNS 1000000 /* 100 ms of endpoint buffering */
+#define POLL_MS 10
+#define REFRESH_MS 2000
+#define CHANGE_RETRY_MS 100 /* coalesce notifications and repeated device invalidations */
+#define CHANGE_RETRY_WINDOW_MS 3000 /* a device switching Bluetooth profiles can refuse to reopen briefly */
+#define CAPTURE_FAILED_MS 3000 /* report capture_silent after this long with no capturable output */
+#define DRIFT_DEADBAND_MS 2 /* steer the resampler only past timestamp jitter */
+#define MIX_DELAY_MS (BUFFER_DURATION_HNS / 10000 + 2 * POLL_MS)
 
-static volatile LONG g_running = TRUE;
+static volatile LONG stopping;
+static volatile LONG devicesChanged;
+static volatile LONG defaultChanged;
+static DWORD captureThreadId;
+static volatile LONG writing;
 
-/* ========================================================================
- * JSON events on stderr (all message content is static or numeric, so no
- * string escaping is required)
- * ======================================================================== */
-
-static void emit_event(const char *type, const char *code, const char *format, ...)
+static void emit_probe_result(HRESULT hr, const char *error)
 {
-    fprintf(stderr, "{\"type\":\"%s\"", type);
-    if (code) {
-        fprintf(stderr, ",\"code\":\"%s\"", code);
-    }
-    if (format) {
-        va_list args;
-        va_start(args, format);
-        fputs(",\"message\":\"", stderr);
-        vfprintf(stderr, format, args);
-        fputs("\"", stderr);
-        va_end(args);
-    }
-    fputs("}\n", stderr);
-    fflush(stderr);
-}
-
-static void emit_probe_result(BOOL ok, const char *error, HRESULT hr)
-{
-    if (ok) {
-        printf("{\"ok\":true,\"supportsSystemAudio\":true,\"supportsNativeCapture\":true,"
-               "\"source\":\"wasapi-process-loopback\"}\n");
+    if (SUCCEEDED(hr)) {
+        puts("{\"ok\":true,\"supportsSystemAudio\":true,\"supportsNativeCapture\":true,"
+             "\"source\":\"wasapi-endpoint-loopback\"}");
     } else {
         printf("{\"ok\":false,\"supportsSystemAudio\":false,\"supportsNativeCapture\":false,"
-               "\"source\":\"wasapi-process-loopback\",\"error\":\"%s (hr=0x%08lx)\"}\n",
+               "\"source\":\"wasapi-endpoint-loopback\",\"error\":\"%s (hr=0x%08lx)\"}\n",
                error, (unsigned long)hr);
     }
-    fflush(stdout);
 }
 
-/* ========================================================================
- * IActivateAudioInterfaceCompletionHandler implementation
- * ======================================================================== */
+/* Registration borrows the callback. Its storage and owner reference live for
+ * the process lifetime. The audio thread owns all the actual device state. */
+static LONG notificationRefs = 1;
 
-/* Heap-allocated and refcounted: ActivateAudioInterfaceAsync holds its own
- * reference, so a completion that arrives after our wait timed out still
- * finds a live object and a valid event handle. */
-typedef struct {
-    IActivateAudioInterfaceCompletionHandlerVtbl *lpVtbl;
-    LONG refCount;
-    HANDLE completedEvent;
-} CompletionHandler;
-
-static HRESULT STDMETHODCALLTYPE CH_QueryInterface(
-    IActivateAudioInterfaceCompletionHandler *This, REFIID riid, void **ppvObject)
+static ULONG STDMETHODCALLTYPE notification_addref(IMMNotificationClient *self)
 {
-    if (IsEqualIID(riid, &IID_IUnknown) ||
-        IsEqualIID(riid, &HELPER_IID_IAgileObject) ||
-        IsEqualIID(riid, &IID_IActivateAudioInterfaceCompletionHandler)) {
-        *ppvObject = This;
-        This->lpVtbl->AddRef(This);
-        return S_OK;
-    }
-    *ppvObject = NULL;
-    return E_NOINTERFACE;
+    (void)self;
+    return (ULONG)InterlockedIncrement(&notificationRefs);
 }
 
-static ULONG STDMETHODCALLTYPE CH_AddRef(IActivateAudioInterfaceCompletionHandler *This)
+static ULONG STDMETHODCALLTYPE notification_release(IMMNotificationClient *self)
 {
-    CompletionHandler *self = (CompletionHandler *)This;
-    return InterlockedIncrement(&self->refCount);
+    (void)self;
+    return (ULONG)InterlockedDecrement(&notificationRefs);
 }
 
-static ULONG STDMETHODCALLTYPE CH_Release(IActivateAudioInterfaceCompletionHandler *This)
+static HRESULT STDMETHODCALLTYPE notification_query(IMMNotificationClient *self, REFIID iid, void **out)
 {
-    CompletionHandler *self = (CompletionHandler *)This;
-    LONG count = InterlockedDecrement(&self->refCount);
-    if (count == 0) {
-        CloseHandle(self->completedEvent);
-        free(self);
-    }
-    return count;
-}
-
-static HRESULT STDMETHODCALLTYPE CH_ActivateCompleted(
-    IActivateAudioInterfaceCompletionHandler *This,
-    IActivateAudioInterfaceAsyncOperation *activateOperation)
-{
-    CompletionHandler *self = (CompletionHandler *)This;
-    (void)activateOperation;
-    SetEvent(self->completedEvent);
+    if (!out) return E_POINTER;
+    *out = NULL;
+    if (!IsEqualIID(iid, &iidUnknown) && !IsEqualIID(iid, &iidNotification)) return E_NOINTERFACE;
+    *out = self;
+    notification_addref(self);
     return S_OK;
 }
 
-static IActivateAudioInterfaceCompletionHandlerVtbl g_completionHandlerVtbl = {
-    CH_QueryInterface,
-    CH_AddRef,
-    CH_Release,
-    CH_ActivateCompleted,
+static HRESULT STDMETHODCALLTYPE device_changed(IMMNotificationClient *self, LPCWSTR id)
+{
+    (void)self;
+    (void)id;
+    InterlockedExchange(&devicesChanged, TRUE);
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE state_changed(IMMNotificationClient *self, LPCWSTR id, DWORD state)
+{
+    (void)state;
+    return device_changed(self, id);
+}
+
+static HRESULT STDMETHODCALLTYPE default_changed(IMMNotificationClient *self, EDataFlow flow,
+                                                 ERole role, LPCWSTR id)
+{
+    (void)role;
+    if (flow == eRender) {
+        InterlockedExchange(&defaultChanged, TRUE);
+        return device_changed(self, id);
+    }
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE property_changed(IMMNotificationClient *self, LPCWSTR id,
+                                                  const PROPERTYKEY key)
+{
+    (void)self;
+    (void)id;
+    (void)key;
+    return S_OK;
+}
+
+static IMMNotificationClientVtbl notificationVtbl = {
+    notification_query, notification_addref, notification_release, state_changed,
+    device_changed, device_changed, default_changed, property_changed
 };
+static IMMNotificationClient notification = { &notificationVtbl };
 
-static CompletionHandler *create_completion_handler(void)
+typedef struct {
+    double b0, a1, a2;
+    double z1, z2;
+} Biquad;
+
+typedef struct Endpoint {
+    struct Endpoint *next;
+    WCHAR *id;
+    IAudioClient *audio;
+    IAudioCaptureClient *capture;
+    WAVEFORMATEX *format;
+    float *weights; /* per-channel downmix gain */
+    BOOL isFloat;
+    BOOL seen;
+    BOOL anchored;
+    LONGLONG nextFrame; /* shared output frame at which the next sample belongs */
+    LONGLONG writtenUntil; /* do not add a device twice if its timestamps overlap */
+    LONGLONG phase; /* fractional position between input samples, in units of 1/outputRate */
+    float previous;
+    Biquad lowpass[2];
+} Endpoint;
+
+static BOOL supported_format(const WAVEFORMATEX *format, BOOL *isFloat)
 {
-    CompletionHandler *handler = (CompletionHandler *)calloc(1, sizeof(CompletionHandler));
-    if (!handler) {
-        return NULL;
+    WORD tag = format->wFormatTag;
+    WORD bits = format->wBitsPerSample;
+    if (tag == WAVE_FORMAT_EXTENSIBLE) {
+        const WAVEFORMATEXTENSIBLE *ext = (const WAVEFORMATEXTENSIBLE *)format;
+        static const GUID pcm =
+            {WAVE_FORMAT_PCM, 0, 0x0010, {0x80, 0, 0, 0xaa, 0, 0x38, 0x9b, 0x71}};
+        static const GUID ieeeFloat =
+            {WAVE_FORMAT_IEEE_FLOAT, 0, 0x0010, {0x80, 0, 0, 0xaa, 0, 0x38, 0x9b, 0x71}};
+        if (format->cbSize < sizeof(*ext) - sizeof(*format) ||
+            ext->Samples.wValidBitsPerSample > bits) return FALSE;
+        if (IsEqualGUID(&ext->SubFormat, &pcm)) tag = WAVE_FORMAT_PCM;
+        else if (IsEqualGUID(&ext->SubFormat, &ieeeFloat)) tag = WAVE_FORMAT_IEEE_FLOAT;
+        else return FALSE;
     }
-
-    handler->lpVtbl = &g_completionHandlerVtbl;
-    handler->refCount = 1;
-    handler->completedEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
-    if (!handler->completedEvent) {
-        free(handler);
-        return NULL;
-    }
-    return handler;
+    *isFloat = tag == WAVE_FORMAT_IEEE_FLOAT;
+    if (*isFloat && bits != 32) return FALSE;
+    if (!*isFloat && tag != WAVE_FORMAT_PCM) return FALSE;
+    if (bits != 8 && bits != 16 && bits != 24 && bits != 32) return FALSE;
+    return format->nChannels && format->nSamplesPerSec &&
+           format->nBlockAlign == format->nChannels * (bits / 8);
 }
 
-/* ========================================================================
- * Process-loopback activation
- * ======================================================================== */
-
-static HRESULT activate_process_loopback(
-    DWORD excludePid, UINT32 sampleRate, IAudioClient **outClient, const char **outErrorCode)
+/* Fold surround to stereo the way Windows does, then average left and right:
+ * front left/right 0.5, center 0.707, other surrounds 0.354, LFE 0. Call audio
+ * fills only the front pair of a 5.1 or 7.1 device, so weighting every channel
+ * equally would cut it by 9 to 12 dB. */
+static BOOL set_channel_weights(Endpoint *ep)
 {
-    AUDIOCLIENT_ACTIVATION_PARAMS activationParams;
-    PROPVARIANT activateParams;
-    CompletionHandler *handler;
-    IActivateAudioInterfaceAsyncOperation *asyncOp = NULL;
-    IUnknown *audioClientUnknown = NULL;
-    IAudioClient *audioClient = NULL;
-    WAVEFORMATEX format;
-    HRESULT hr;
-    HRESULT activateResult = E_FAIL;
-
-    *outClient = NULL;
-    *outErrorCode = "activation_failed";
-
-    ZeroMemory(&activationParams, sizeof(activationParams));
-    activationParams.ActivationType = AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK;
-    activationParams.ProcessLoopbackParams.TargetProcessId = excludePid;
-    activationParams.ProcessLoopbackParams.ProcessLoopbackMode =
-        PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE;
-
-    PropVariantInit(&activateParams);
-    activateParams.vt = VT_BLOB;
-    activateParams.blob.cbSize = sizeof(activationParams);
-    activateParams.blob.pBlobData = (BYTE *)&activationParams;
-
-    handler = create_completion_handler();
-    if (!handler) {
-        return E_OUTOFMEMORY;
+    const WAVEFORMATEX *format = ep->format;
+    DWORD mask = 0, bit = 1;
+    UINT ch;
+    ep->weights = (float *)calloc(format->nChannels, sizeof(*ep->weights));
+    if (!ep->weights) return FALSE;
+    if (format->wFormatTag == WAVE_FORMAT_EXTENSIBLE)
+        mask = ((const WAVEFORMATEXTENSIBLE *)format)->dwChannelMask;
+    for (ch = 0; ch < format->nChannels; ++ch) {
+        DWORD speaker = 0;
+        while (mask && bit && !(mask & bit)) bit <<= 1;
+        if (mask && bit) {
+            speaker = bit;
+            bit <<= 1;
+        }
+        if (format->nChannels == 1 || !mask) ep->weights[ch] = 1.0f / format->nChannels;
+        else if (speaker == SPEAKER_FRONT_LEFT || speaker == SPEAKER_FRONT_RIGHT) ep->weights[ch] = 0.5f;
+        else if (speaker == SPEAKER_FRONT_CENTER) ep->weights[ch] = 0.7071f;
+        else if (speaker == SPEAKER_LOW_FREQUENCY) ep->weights[ch] = 0.0f;
+        else ep->weights[ch] = 0.3536f;
     }
+    return TRUE;
+}
 
-    hr = ActivateAudioInterfaceAsync(
-        VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
-        &IID_IAudioClient,
-        &activateParams,
-        (IActivateAudioInterfaceCompletionHandler *)handler,
-        &asyncOp);
-
-    if (SUCCEEDED(hr)) {
-        /* The completion callback can fail to arrive in the field (Chromium
-         * bounds this same wait), so never wait unbounded. */
-        if (WaitForSingleObject(handler->completedEvent, ACTIVATION_TIMEOUT_MS) != WAIT_OBJECT_0) {
-            hr = HRESULT_FROM_WIN32(WAIT_TIMEOUT);
-            *outErrorCode = "activation_timeout";
+static float mono_sample(const Endpoint *ep, const BYTE *frame)
+{
+    const WAVEFORMATEX *format = ep->format;
+    UINT bytes = format->wBitsPerSample / 8;
+    UINT ch;
+    double sum = 0.0;
+    for (ch = 0; ch < format->nChannels; ++ch, frame += bytes) {
+        if (ep->isFloat) {
+            float sample;
+            memcpy(&sample, frame, sizeof(sample));
+            if (isfinite(sample)) sum += ep->weights[ch] * sample;
+        } else if (bytes == 1) {
+            sum += ep->weights[ch] * (((int)frame[0] - 128) / 128.0);
         } else {
-            hr = IActivateAudioInterfaceAsyncOperation_GetActivateResult(
-                asyncOp, &activateResult, &audioClientUnknown);
-            if (SUCCEEDED(hr)) {
-                hr = activateResult;
-            }
+            /* PCM valid bits are left-aligned in the little-endian container
+             * (including 24 valid bits in 32). Sign-extend without signed shifts. */
+            LONGLONG value = (LONGLONG)frame[bytes - 1] - ((frame[bytes - 1] & 0x80) ? 256 : 0);
+            UINT i = bytes - 1;
+            while (i > 0) value = value * 256 + frame[--i];
+            sum += ep->weights[ch] * ((double)value / (double)((ULONGLONG)1 << (bytes * 8 - 1)));
         }
     }
-
-    if (asyncOp) {
-        IActivateAudioInterfaceAsyncOperation_Release(asyncOp);
-    }
-    CH_Release((IActivateAudioInterfaceCompletionHandler *)handler);
-
-    if (FAILED(hr)) {
-        if (audioClientUnknown) {
-            IUnknown_Release(audioClientUnknown);
-        }
-        return hr;
-    }
-
-    hr = IUnknown_QueryInterface(audioClientUnknown, &IID_IAudioClient, (void **)&audioClient);
-    IUnknown_Release(audioClientUnknown);
-    if (FAILED(hr)) {
-        return hr;
-    }
-
-    /* The process-loopback virtual device has no mix format; we pick the
-     * format and AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM makes the engine
-     * resample into it. Stereo is the field-proven choice; we downmix. */
-    ZeroMemory(&format, sizeof(format));
-    format.wFormatTag = WAVE_FORMAT_PCM;
-    format.nChannels = CAPTURE_CHANNELS;
-    format.nSamplesPerSec = sampleRate;
-    format.wBitsPerSample = BYTES_PER_SAMPLE * 8;
-    format.nBlockAlign = CAPTURE_CHANNELS * BYTES_PER_SAMPLE;
-    format.nAvgBytesPerSec = sampleRate * format.nBlockAlign;
-
-    hr = IAudioClient_Initialize(
-        audioClient,
-        AUDCLNT_SHAREMODE_SHARED,
-        AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK |
-            AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
-        BUFFER_DURATION_HNS,
-        0,
-        &format,
-        NULL);
-
-    if (FAILED(hr)) {
-        IAudioClient_Release(audioClient);
-        *outErrorCode = "initialize_failed";
-        return hr;
-    }
-
-    *outClient = audioClient;
-    return S_OK;
+    if (sum > 1.0) return 1.0f;
+    if (sum < -1.0) return -1.0f;
+    return (float)sum;
 }
 
-/* ========================================================================
- * Silent-capture detection
- *
- * Activation succeeding proves only that the OS exposes process loopback; on
- * some machines it then delivers nothing but digital silence. Silence alone
- * is ambiguous — an idle machine looks identical — so it only counts as a
- * failure while a render endpoint is metering real output. It stays armed
- * after audible samples: Windows hides some apps' streams from process
- * loopback (Teams call audio, openwhispr#1265) while passing others through.
- * ======================================================================== */
-
-static BOOL any_render_endpoint_audible(IMMDeviceEnumerator *enumerator)
+static void close_endpoint(Endpoint *ep)
 {
-    IMMDeviceCollection *devices = NULL;
-    UINT count = 0;
-    UINT i;
-    BOOL audible = FALSE;
-
-    if (FAILED(IMMDeviceEnumerator_EnumAudioEndpoints(enumerator, eRender, DEVICE_STATE_ACTIVE,
-                                                      &devices))) {
-        return FALSE;
-    }
-
-    if (SUCCEEDED(IMMDeviceCollection_GetCount(devices, &count))) {
-        for (i = 0; i < count && !audible; i++) {
-            IMMDevice *device = NULL;
-            IAudioMeterInformation *meter = NULL;
-            float peak = 0.0f;
-
-            if (FAILED(IMMDeviceCollection_Item(devices, i, &device))) {
-                continue;
-            }
-            if (SUCCEEDED(IMMDevice_Activate(device, &HELPER_IID_IAudioMeterInformation,
-                                             CLSCTX_ALL, NULL, (void **)&meter))) {
-                if (SUCCEEDED(IAudioMeterInformation_GetPeakValue(meter, &peak)) &&
-                    peak > ENDPOINT_AUDIBLE_PEAK) {
-                    audible = TRUE;
-                }
-                IAudioMeterInformation_Release(meter);
-            }
-            IMMDevice_Release(device);
-        }
-    }
-
-    IMMDeviceCollection_Release(devices);
-    return audible;
+    if (ep->id) IAudioClient_Stop(ep->audio); /* id is transferred after Start */
+    if (ep->capture) IAudioCaptureClient_Release(ep->capture);
+    if (ep->audio) IAudioClient_Release(ep->audio);
+    CoTaskMemFree(ep->format);
+    CoTaskMemFree(ep->id);
+    free(ep->weights);
+    free(ep);
 }
 
-static BOOL samples_are_audible(const short *samples, UINT32 count)
+static HRESULT open_endpoint(IMMDevice *device, WCHAR *id, Endpoint **head)
+{
+    Endpoint *ep = (Endpoint *)calloc(1, sizeof(*ep));
+    HRESULT hr;
+    if (!ep) return E_OUTOFMEMORY;
+    hr = IMMDevice_Activate(device, &iidAudioClient, CLSCTX_ALL, NULL, (void **)&ep->audio);
+    if (FAILED(hr)) goto fail;
+    hr = IAudioClient_GetMixFormat(ep->audio, &ep->format);
+    if (FAILED(hr)) goto fail;
+    if (!supported_format(ep->format, &ep->isFloat)) {
+        hr = AUDCLNT_E_UNSUPPORTED_FORMAT;
+        goto fail;
+    }
+    if (!set_channel_weights(ep)) {
+        hr = E_OUTOFMEMORY;
+        goto fail;
+    }
+    hr = IAudioClient_Initialize(ep->audio, AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK,
+                                 BUFFER_DURATION_HNS, 0, ep->format, NULL);
+    if (FAILED(hr)) goto fail;
+    hr = IAudioClient_GetService(ep->audio, &iidCaptureClient, (void **)&ep->capture);
+    if (FAILED(hr)) goto fail;
+    hr = IAudioClient_Start(ep->audio);
+    if (FAILED(hr)) goto fail;
+    ep->id = id;
+    ep->seen = TRUE;
+    ep->next = *head;
+    *head = ep;
+    return S_OK;
+fail:
+    close_endpoint(ep);
+    return hr;
+}
+
+static void remove_endpoint(Endpoint **link)
+{
+    Endpoint *ep = *link;
+    *link = ep->next;
+    close_endpoint(ep);
+}
+
+static HRESULT sync_device(IMMDevice *device, Endpoint **head, BOOL *identified)
+{
+    Endpoint *ep;
+    WCHAR *id = NULL;
+    HRESULT hr = IMMDevice_GetId(device, &id);
+    if (FAILED(hr)) {
+        *identified = FALSE;
+        return hr;
+    }
+    *identified = TRUE;
+    for (ep = *head; ep && wcscmp(ep->id, id) != 0; ep = ep->next) {}
+    if (ep) {
+        ep->seen = TRUE;
+        hr = S_OK;
+    } else {
+        hr = open_endpoint(device, id, head);
+        if (SUCCEEDED(hr)) id = NULL;
+    }
+    CoTaskMemFree(id);
+    return hr;
+}
+
+static HRESULT refresh_endpoints(IMMDeviceEnumerator *enumerator, Endpoint **head, BOOL probe)
+{
+    static const ERole priorityRoles[] = {eCommunications, eConsole, eMultimedia};
+    IMMDeviceCollection *collection = NULL;
+    Endpoint *ep;
+    Endpoint **link;
+    UINT count, i;
+    BOOL complete = TRUE;
+    BOOL reclaimDefault = !probe && InterlockedExchange(&defaultChanged, FALSE);
+    BOOL holdCollection = FALSE;
+    BOOL retryDefault = FALSE;
+    HRESULT lastError = S_OK;
+    HRESULT hr = IMMDeviceEnumerator_EnumAudioEndpoints(enumerator, eRender, DEVICE_STATE_ACTIVE,
+                                                         &collection);
+    if (FAILED(hr)) {
+        if (reclaimDefault) InterlockedExchange(&defaultChanged, TRUE);
+        return hr;
+    }
+    hr = IMMDeviceCollection_GetCount(collection, &count);
+    if (FAILED(hr)) {
+        if (reclaimDefault) InterlockedExchange(&defaultChanged, TRUE);
+        IMMDeviceCollection_Release(collection);
+        return hr;
+    }
+
+    for (ep = *head; ep; ep = ep->next) ep->seen = FALSE;
+    /* Open default roles first: multi-pin drivers return AUDCLNT_E_DEVICE_IN_USE
+     * on sibling pins once one pin is open, and collection order is GUID-sorted. */
+    for (i = 0; count > 0 && i < sizeof(priorityRoles) / sizeof(priorityRoles[0]); ++i) {
+        IMMDevice *device = NULL;
+        BOOL identified;
+        hr = IMMDeviceEnumerator_GetDefaultAudioEndpoint(enumerator, eRender,
+                                                         priorityRoles[i], &device);
+        if (FAILED(hr)) {
+            if (reclaimDefault && hr != HRESULT_FROM_WIN32(ERROR_NOT_FOUND)) retryDefault = TRUE;
+            continue;
+        }
+        hr = sync_device(device, head, &identified);
+        if (hr == AUDCLNT_E_DEVICE_IN_USE && reclaimDefault) {
+            BOOL evicted = FALSE;
+            link = head;
+            while (*link) {
+                if ((*link)->seen) {
+                    link = &(*link)->next;
+                } else {
+                    remove_endpoint(link);
+                    evicted = TRUE;
+                }
+            }
+            if (evicted) {
+                hr = sync_device(device, head, &identified);
+                if (FAILED(hr)) {
+                    holdCollection = TRUE;
+                    retryDefault = TRUE;
+                }
+            }
+        } else if (FAILED(hr) && reclaimDefault) {
+            retryDefault = TRUE;
+        }
+        IMMDevice_Release(device);
+        if (FAILED(hr)) lastError = hr;
+        if (probe && *head) {
+            IMMDeviceCollection_Release(collection);
+            return S_OK;
+        }
+    }
+    if (retryDefault) InterlockedExchange(&defaultChanged, TRUE);
+    for (i = 0; !holdCollection && i < count; ++i) {
+        IMMDevice *device = NULL;
+        BOOL identified = FALSE;
+        hr = IMMDeviceCollection_Item(collection, i, &device);
+        if (SUCCEEDED(hr)) hr = sync_device(device, head, &identified);
+        if (!identified) complete = FALSE;
+        if (device) IMMDevice_Release(device);
+        if (FAILED(hr)) lastError = hr;
+        if (probe && *head) {
+            lastError = S_OK;
+            break;
+        }
+    }
+    IMMDeviceCollection_Release(collection);
+
+    /* A partial snapshot cannot establish that an existing device disappeared. */
+    if (complete && !holdCollection) {
+        link = head;
+        while (*link) {
+            if ((*link)->seen) link = &(*link)->next;
+            else remove_endpoint(link);
+        }
+    }
+    return count == 0 ? S_FALSE : lastError;
+}
+
+typedef struct {
+    UINT32 rate;
+    LARGE_INTEGER frequency;
+    float *samples;
+    UINT32 capacity;
+    LONGLONG first; /* oldest uncommitted output frame in the circular mix buffer */
+} Mix;
+
+static LONGLONG wall_frame(const Mix *mix)
+{
+    LARGE_INTEGER now;
+    LONGLONG freq = mix->frequency.QuadPart;
+    QueryPerformanceCounter(&now);
+    return (now.QuadPart / freq) * mix->rate + (now.QuadPart % freq) * mix->rate / freq;
+}
+
+/* Two second-order Butterworth sections, with cutoff at 0.42 * output rate.
+ * Prime their delay elements at the first input level after a clock reset. */
+static void reset_lowpass(Endpoint *ep, UINT32 outputRate, float initial)
+{
+    static const double inverseQ[] = {1.8477590650225735, 0.7653668647301795};
+    double k = tan(3.141592653589793 * 0.42 * outputRate / ep->format->nSamplesPerSec);
+    int i;
+    for (i = 0; i < 2; ++i) {
+        Biquad *b = &ep->lowpass[i];
+        double norm = 1.0 / (1.0 + k * inverseQ[i] + k * k);
+        b->b0 = k * k * norm;
+        b->a1 = 2.0 * (k * k - 1.0) * norm;
+        b->a2 = (1.0 - k * inverseQ[i] + k * k) * norm;
+        b->z1 = (1.0 - b->b0) * initial;
+        b->z2 = (b->b0 - b->a2) * initial;
+    }
+}
+
+static float lowpass_sample(Endpoint *ep, double sample)
+{
+    int i;
+    for (i = 0; i < 2; ++i) {
+        Biquad *b = &ep->lowpass[i];
+        double output = b->b0 * sample + b->z1;
+        b->z1 = 2.0 * b->b0 * sample - b->a1 * output + b->z2;
+        b->z2 = b->b0 * sample - b->a2 * output;
+        sample = output;
+    }
+    return (float)sample;
+}
+
+static void mix_packet(Endpoint *ep, Mix *mix, const BYTE *data, UINT32 frames,
+                       DWORD flags, LONGLONG packetFrame, BOOL trusted)
 {
     UINT32 i;
-    for (i = 0; i < count; i++) {
-        if (samples[i] > CAPTURE_AUDIBLE_LEVEL || samples[i] < -CAPTURE_AUDIBLE_LEVEL) {
-            return TRUE;
+    UINT32 sourceRate = ep->format->nSamplesPerSec;
+    LONGLONG tolerance = mix->rate / 50; /* Bluetooth packet timestamps can jitter at startup */
+    LONGLONG driftStep = 0;
+    BOOL discontinuity = (flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY) != 0;
+    if (!frames) return;
+    if (!ep->anchored || discontinuity || packetFrame > ep->nextFrame + tolerance ||
+        packetFrame < ep->nextFrame - tolerance) {
+        ep->nextFrame = packetFrame;
+        ep->phase = mix->rate;
+        ep->previous = 0.0f;
+        ep->anchored = TRUE;
+        if (sourceRate > mix->rate) reset_lowpass(ep, mix->rate, data ? mono_sample(ep, data) : 0.0f);
+    } else if (trusted) {
+        /* The device clock and QPC drift apart by up to a few hundred ppm.
+         * Nudge the resampling phase by an eighth of an output frame per packet
+         * so drift is absorbed smoothly instead of by a 20 ms re-anchor. */
+        LONGLONG deadband = (LONGLONG)mix->rate * DRIFT_DEADBAND_MS / 1000;
+        LONGLONG step = (LONGLONG)(sourceRate / 8);
+        if (packetFrame > ep->nextFrame + deadband) driftStep = -step;
+        else if (packetFrame < ep->nextFrame - deadband) driftStep = step;
+    }
+
+    for (i = 0; i < frames; ++i) {
+        float sample = data ? mono_sample(ep, data + (size_t)i * ep->format->nBlockAlign) : 0.0f;
+        if (sourceRate > mix->rate) sample = lowpass_sample(ep, sample);
+        /* Carry both phase and the preceding input sample across packet boundaries. */
+        while (ep->phase <= (LONGLONG)mix->rate) {
+            LONGLONG frame = ep->nextFrame++;
+            if (frame >= mix->first && frame - mix->first < (LONGLONG)mix->capacity &&
+                frame >= ep->writtenUntil) {
+                float fraction = (float)ep->phase / (float)mix->rate;
+                mix->samples[frame % mix->capacity] +=
+                    ep->previous + fraction * (sample - ep->previous);
+            }
+            ep->phase += (LONGLONG)sourceRate + driftStep;
+            driftStep = 0;
         }
-    }
-    return FALSE;
-}
-
-/* ========================================================================
- * Capture loop
- * ======================================================================== */
-
-static BOOL write_pcm(const short *samples, size_t sampleCount)
-{
-    if (sampleCount == 0) {
-        return TRUE;
-    }
-    if (fwrite(samples, sizeof(short), sampleCount, stdout) != sampleCount) {
-        return FALSE;
-    }
-    return TRUE;
-}
-
-static BOOL write_silence(size_t frames)
-{
-    static const short zeros[SILENCE_FILL_CHUNK_FRAMES] = {0};
-
-    while (frames > 0) {
-        size_t batch = frames < SILENCE_FILL_CHUNK_FRAMES ? frames : SILENCE_FILL_CHUNK_FRAMES;
-        if (!write_pcm(zeros, batch)) {
-            return FALSE;
+        if (driftStep && ep->phase + driftStep >= (LONGLONG)mix->rate) {
+            ep->phase += driftStep;
+            driftStep = 0;
         }
-        frames -= batch;
+        ep->phase -= (LONGLONG)mix->rate;
+        ep->previous = sample;
     }
-    return TRUE;
+    if (ep->nextFrame > ep->writtenUntil) ep->writtenUntil = ep->nextFrame;
 }
 
-static int run_capture(DWORD excludePid, UINT32 sampleRate)
+/* WASAPI releases each packet before exposing the next. Keep only packets
+ * without timestamps until their common end frame is known. */
+typedef struct UnstampedPacket {
+    struct UnstampedPacket *next;
+    UINT32 frames;
+    DWORD flags;
+    /* Non-silent sample data follows this header. */
+} UnstampedPacket;
+
+static void mix_unstamped(Endpoint *ep, Mix *mix, UnstampedPacket *packet,
+                          UINT64 remaining, LONGLONG end, BOOL estimatedEnd)
 {
-    IAudioClient *audioClient = NULL;
-    IAudioCaptureClient *captureClient = NULL;
-    HANDLE samplesReadyEvent = NULL;
-    short *monoBuffer = NULL;
-    size_t monoBufferFrames = 0;
-    LARGE_INTEGER qpcFrequency;
-    LARGE_INTEGER captureStart;
-    LARGE_INTEGER lastSilenceCheck;
-    UINT64 emittedFrames = 0;
-    IMMDeviceEnumerator *deviceEnumerator = NULL;
-    /* Disarmed once the warning is emitted or when no meter is available. */
-    BOOL silenceDetectionArmed = TRUE;
-    BOOL capturedAudibleThisTick = FALSE;
-    int endpointAudibleTicks = 0;
-    const char *errorCode = NULL;
+    UINT32 sourceRate = ep->format->nSamplesPerSec;
+    BOOL first = TRUE;
+    while (packet) {
+        UnstampedPacket *next = packet->next;
+        LONGLONG frame = end - (LONGLONG)((remaining * mix->rate + sourceRate - 1) / sourceRate);
+        const BYTE *data = (packet->flags & AUDCLNT_BUFFERFLAGS_SILENT) ? NULL : (const BYTE *)(packet + 1);
+        /* When end comes from a following trusted packet, clamp negative jitter
+         * so estimated audio cannot spill past that packet. When end is only an
+         * estimated poll time, let mix_packet apply its normal jitter tolerance. */
+        DWORD flags = packet->flags;
+        if (!estimatedEnd && first && frame < ep->nextFrame) {
+            flags |= AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY;
+        }
+        mix_packet(ep, mix, data, packet->frames, flags, frame, !estimatedEnd);
+        first = FALSE;
+        remaining -= packet->frames;
+        free(packet);
+        packet = next;
+    }
+}
+
+static HRESULT drain_endpoint(Endpoint *ep, Mix *mix)
+{
+    UnstampedPacket *pending = NULL;
+    UnstampedPacket **tail = &pending;
+    UINT64 pendingFrames = 0;
+    LONGLONG pollNow = wall_frame(mix);
+    /* Shared-mode render loopback mixes slightly ahead of wall QPC; accept up to
+     * one endpoint buffer of lookahead while staying inside mix->samples. */
+    LONGLONG maxLookahead = (LONGLONG)mix->rate * BUFFER_DURATION_HNS / HNS_PER_SECOND;
+    LONGLONG minFrame = mix->first - (LONGLONG)mix->capacity;
+    LONGLONG maxFrame = min(pollNow + maxLookahead, mix->first + (LONGLONG)mix->capacity);
     HRESULT hr;
-    int exitCode = 0;
-
-    hr = activate_process_loopback(excludePid, sampleRate, &audioClient, &errorCode);
-    if (FAILED(hr)) {
-        emit_event("error", errorCode, "Process loopback activation failed (hr=0x%08lx)",
-                   (unsigned long)hr);
-        return 2;
-    }
-
-    samplesReadyEvent = CreateEventW(NULL, FALSE, FALSE, NULL);
-    if (!samplesReadyEvent ||
-        FAILED(hr = IAudioClient_SetEventHandle(audioClient, samplesReadyEvent))) {
-        emit_event("error", "initialize_failed", "Failed to attach capture event (hr=0x%08lx)",
-                   (unsigned long)hr);
-        IAudioClient_Release(audioClient);
-        if (samplesReadyEvent) CloseHandle(samplesReadyEvent);
-        return 2;
-    }
-
-    hr = IAudioClient_GetService(audioClient, &IID_IAudioCaptureClient, (void **)&captureClient);
-    if (FAILED(hr)) {
-        emit_event("error", "initialize_failed", "Failed to get capture client (hr=0x%08lx)",
-                   (unsigned long)hr);
-        IAudioClient_Release(audioClient);
-        CloseHandle(samplesReadyEvent);
-        return 2;
-    }
-
-    hr = IAudioClient_Start(audioClient);
-    if (FAILED(hr)) {
-        emit_event("error", "start_failed", "Failed to start capture (hr=0x%08lx)",
-                   (unsigned long)hr);
-        IAudioCaptureClient_Release(captureClient);
-        IAudioClient_Release(audioClient);
-        CloseHandle(samplesReadyEvent);
-        return 2;
-    }
-
-    QueryPerformanceFrequency(&qpcFrequency);
-    QueryPerformanceCounter(&captureStart);
-    lastSilenceCheck = captureStart;
-
-    /* Best-effort: without a meter we simply never report a silent capture. */
-    if (FAILED(CoCreateInstance(&HELPER_CLSID_MMDeviceEnumerator, NULL, CLSCTX_ALL,
-                                &HELPER_IID_IMMDeviceEnumerator, (void **)&deviceEnumerator))) {
-        deviceEnumerator = NULL;
-        silenceDetectionArmed = FALSE;
-    }
-
-    emit_event("start", NULL, NULL);
-
-    while (InterlockedCompareExchange(&g_running, TRUE, TRUE)) {
-        UINT32 packetFrames = 0;
-        LARGE_INTEGER now;
-        UINT64 targetFrames;
-        UINT64 drainedFrames = 0;
-
-        WaitForSingleObject(samplesReadyEvent, CAPTURE_WAIT_TIMEOUT_MS);
-
-        /* The virtual device does no buffering of its own, so drain every
-         * available packet per wakeup. */
-        for (;;) {
-            BYTE *data = NULL;
-            UINT32 frames = 0;
-            DWORD flags = 0;
-
-            hr = IAudioCaptureClient_GetNextPacketSize(captureClient, &packetFrames);
-            if (FAILED(hr) || packetFrames == 0) {
+    for (;;) {
+        BYTE *data;
+        UINT32 frames;
+        DWORD flags;
+        UINT64 stamp;
+        LONGLONG frame;
+        hr = IAudioCaptureClient_GetBuffer(ep->capture, &data, &frames, &flags, NULL, &stamp);
+        if (hr == AUDCLNT_S_BUFFER_EMPTY || FAILED(hr)) break;
+        frame = (LONGLONG)((stamp / HNS_PER_SECOND) * mix->rate +
+                          (stamp % HNS_PER_SECOND) * mix->rate / HNS_PER_SECOND);
+        if ((flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR) || !stamp ||
+            frame < minFrame || frame > maxFrame) {
+            size_t bytes = (flags & AUDCLNT_BUFFERFLAGS_SILENT) ? 0 : (size_t)frames * ep->format->nBlockAlign;
+            UnstampedPacket *packet = (UnstampedPacket *)malloc(sizeof(*packet) + bytes);
+            if (!packet) {
+                IAudioCaptureClient_ReleaseBuffer(ep->capture, frames);
+                hr = E_OUTOFMEMORY;
                 break;
             }
-
-            hr = IAudioCaptureClient_GetBuffer(captureClient, &data, &frames, &flags, NULL, NULL);
-            if (FAILED(hr)) {
-                break;
+            packet->frames = frames;
+            packet->flags = flags;
+            packet->next = NULL;
+            if (bytes) memcpy(packet + 1, data, bytes);
+            *tail = packet;
+            tail = &packet->next;
+            pendingFrames += frames;
+        } else {
+            if (pending) {
+                mix_unstamped(ep, mix, pending, pendingFrames, frame, FALSE);
+                pending = NULL;
+                tail = &pending;
+                pendingFrames = 0;
             }
-
-            if (frames > 0) {
-                if (frames > monoBufferFrames) {
-                    short *grown = (short *)realloc(monoBuffer, frames * sizeof(short));
-                    if (!grown) {
-                        IAudioCaptureClient_ReleaseBuffer(captureClient, frames);
-                        hr = E_OUTOFMEMORY;
-                        break;
-                    }
-                    monoBuffer = grown;
-                    monoBufferFrames = frames;
-                }
-
-                if (flags & AUDCLNT_BUFFERFLAGS_SILENT) {
-                    memset(monoBuffer, 0, frames * sizeof(short));
-                } else {
-                    const short *stereo = (const short *)data;
-                    UINT32 i;
-                    for (i = 0; i < frames; i++) {
-                        monoBuffer[i] = (short)(((int)stereo[i * 2] + (int)stereo[i * 2 + 1]) / 2);
-                    }
-                }
-
-                if (silenceDetectionArmed && !capturedAudibleThisTick &&
-                    samples_are_audible(monoBuffer, frames)) {
-                    capturedAudibleThisTick = TRUE;
-                }
-
-                if (!write_pcm(monoBuffer, frames)) {
-                    IAudioCaptureClient_ReleaseBuffer(captureClient, frames);
-                    emit_event("error", "stdout_write_failed",
-                               "Failed to write captured audio to stdout");
-                    exitCode = 2;
-                    goto done;
-                }
-                emittedFrames += frames;
-                drainedFrames += frames;
-            }
-
-            hr = IAudioCaptureClient_ReleaseBuffer(captureClient, frames);
-            if (FAILED(hr)) {
-                break;
-            }
+            mix_packet(ep, mix, (flags & AUDCLNT_BUFFERFLAGS_SILENT) ? NULL : data, frames, flags, frame,
+                       TRUE);
         }
-
-        if (FAILED(hr) && hr != AUDCLNT_S_BUFFER_EMPTY) {
-            emit_event("error", "wasapi_capture_failed", "Capture read failed (hr=0x%08lx)",
-                       (unsigned long)hr);
-            exitCode = 2;
-            goto done;
-        }
-
-        /* Process loopback delivers nothing while no excluded-mix audio is
-         * rendering; keep the timeline continuous against the wall clock. */
-        QueryPerformanceCounter(&now);
-        targetFrames =
-            (UINT64)((now.QuadPart - captureStart.QuadPart) * (LONGLONG)sampleRate /
-                     qpcFrequency.QuadPart);
-        if (targetFrames > emittedFrames) {
-            UINT64 gapFrames = targetFrames - emittedFrames;
-            if (gapFrames >= (UINT64)sampleRate * SILENCE_GAP_MAX_MS / 1000) {
-                /* QPC keeps counting through system sleep; rebase the clock
-                 * so resume does not flood the pipe with hours of silence. */
-                captureStart.QuadPart =
-                    now.QuadPart -
-                    (LONGLONG)(emittedFrames * (UINT64)qpcFrequency.QuadPart / sampleRate);
-                emit_event("warning", "timeline_rebased",
-                           "Capture clock jumped; audio timeline rebased");
-            } else if (gapFrames >= (UINT64)sampleRate * SILENCE_GAP_THRESHOLD_MS / 1000) {
-                if (drainedFrames > 0) {
-                    /* Audio is flowing, so the deficit is drift between the
-                     * audio engine clock and QPC, not real silence. Rebase
-                     * instead of splicing silence into continuous audio. */
-                    captureStart.QuadPart =
-                        now.QuadPart -
-                        (LONGLONG)(emittedFrames * (UINT64)qpcFrequency.QuadPart / sampleRate);
-                } else {
-                    if (!write_silence((size_t)gapFrames)) {
-                        emit_event("error", "stdout_write_failed",
-                                   "Failed to write silence to stdout");
-                        exitCode = 2;
-                        goto done;
-                    }
-                    emittedFrames = targetFrames;
-                }
-            }
-        }
-
-        if (silenceDetectionArmed &&
-            now.QuadPart - lastSilenceCheck.QuadPart >= qpcFrequency.QuadPart) {
-            lastSilenceCheck = now;
-            if (capturedAudibleThisTick || !any_render_endpoint_audible(deviceEnumerator)) {
-                endpointAudibleTicks = 0;
-            } else if (++endpointAudibleTicks >= CAPTURE_SILENT_CONFIRM_TICKS) {
-                silenceDetectionArmed = FALSE;
-                emit_event("warning", "capture_silent",
-                           "Process loopback captured silence while a render endpoint was playing");
-            }
-            capturedAudibleThisTick = FALSE;
-        }
-
-        fflush(stdout);
+        hr = IAudioCaptureClient_ReleaseBuffer(ep->capture, frames);
+        if (FAILED(hr)) break;
     }
-
-done:
-    IAudioClient_Stop(audioClient);
-    if (deviceEnumerator) {
-        IMMDeviceEnumerator_Release(deviceEnumerator);
-    }
-    IAudioCaptureClient_Release(captureClient);
-    IAudioClient_Release(audioClient);
-    CloseHandle(samplesReadyEvent);
-    free(monoBuffer);
-    return exitCode;
+    mix_unstamped(ep, mix, pending, pendingFrames,
+                  min(pollNow, mix->first + (LONGLONG)mix->capacity), TRUE);
+    return hr;
 }
 
-/* ========================================================================
- * Probe
- * ======================================================================== */
-
-static int run_probe(void)
+static DWORD write_until(Mix *mix, LONGLONG end)
 {
-    IAudioClient *audioClient = NULL;
-    const char *errorCode = NULL;
-    HRESULT hr;
-
-    hr = activate_process_loopback(GetCurrentProcessId(), DEFAULT_SAMPLE_RATE, &audioClient,
-                                   &errorCode);
-    if (FAILED(hr)) {
-        emit_probe_result(FALSE, errorCode, hr);
-        return 0;
+    HANDLE output = GetStdHandle(STD_OUTPUT_HANDLE);
+    short pcm[1024];
+    while (mix->first < end) {
+        DWORD bytes, written;
+        size_t i, count = (size_t)min(end - mix->first, (LONGLONG)(sizeof(pcm) / sizeof(pcm[0])));
+        for (i = 0; i < count; ++i, ++mix->first) {
+            float *slot = &mix->samples[mix->first % mix->capacity];
+            float scaled = *slot * 32768.0f;
+            pcm[i] = scaled >= 32767.0f ? 32767 : scaled <= -32768.0f ? -32768 : (short)scaled;
+            *slot = 0.0f;
+        }
+        bytes = (DWORD)(count * sizeof(pcm[0]));
+        InterlockedExchange(&writing, TRUE);
+        if (!WriteFile(output, pcm, bytes, &written, NULL)) {
+            DWORD error = GetLastError();
+            InterlockedExchange(&writing, FALSE);
+            return error;
+        }
+        InterlockedExchange(&writing, FALSE);
+        if (written != bytes) return ERROR_WRITE_FAULT;
     }
-
-    IAudioClient_Release(audioClient);
-    emit_probe_result(TRUE, NULL, S_OK);
-    return 0;
+    return ERROR_SUCCESS;
 }
 
-/* ========================================================================
- * Lifecycle
- * ======================================================================== */
+typedef enum { ENDPOINTS_READY, ENDPOINTS_EMPTY, ENDPOINTS_PARTIAL, ENDPOINTS_FAILED } EndpointStatus;
+
+static BOOL report_endpoint_status(EndpointStatus *previous, HRESULT hr, Endpoint *head, BOOL startup)
+{
+    EndpointStatus status = ENDPOINTS_READY;
+    BOOL fatal;
+    if (hr == S_FALSE) status = ENDPOINTS_EMPTY;
+    if (FAILED(hr)) status = head ? ENDPOINTS_PARTIAL : ENDPOINTS_FAILED;
+    fatal = startup && status == ENDPOINTS_FAILED;
+    if (*previous != status && status != ENDPOINTS_READY) {
+        const char *code, *message;
+        if (status == ENDPOINTS_EMPTY) {
+            code = "no_render_endpoints";
+            message = "Waiting for an active audio output device";
+            hr = HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+        } else if (status == ENDPOINTS_PARTIAL) {
+            code = "partial_render_endpoints";
+            message = "Some active audio outputs could not be captured";
+        } else {
+            code = "render_endpoints_failed";
+            message = "Could not capture any audio output";
+        }
+        fprintf(stderr, "{\"type\":\"%s\",\"code\":\"%s\",\"message\":\"%s (hr=0x%08lx)\"}\n",
+                fatal ? "error" : "warning", code, message, (unsigned long)hr);
+    }
+    *previous = status;
+    return !fatal;
+}
+
+static int run_capture(IMMDeviceEnumerator *enumerator, UINT32 rate)
+{
+    Mix mix = {0};
+    Endpoint *head = NULL;
+    ULONGLONG lastRefresh;
+    ULONGLONG retryUntil = 0;
+    ULONGLONG failedSince = 0;
+    BOOL silentReported = FALSE;
+    LONGLONG lastFrame;
+    DWORD error = ERROR_SUCCESS;
+    HRESULT endpointResult;
+    EndpointStatus status = ENDPOINTS_READY;
+    int result = 0;
+    BOOL registered;
+    mix.rate = rate;
+    mix.capacity = rate / 2 + 1; /* 500 ms, including the holdback for late packets */
+    mix.samples = (float *)calloc(mix.capacity, sizeof(*mix.samples));
+    if (!mix.samples) {
+        fputs("{\"type\":\"error\",\"code\":\"out_of_memory\",\"message\":\"Could not allocate mix buffer\"}\n", stderr);
+        return 2;
+    }
+    QueryPerformanceFrequency(&mix.frequency);
+    lastFrame = mix.first = wall_frame(&mix);
+    registered = SUCCEEDED(IMMDeviceEnumerator_RegisterEndpointNotificationCallback(enumerator,
+                                                                                     &notification));
+    endpointResult = refresh_endpoints(enumerator, &head, FALSE);
+    if (!report_endpoint_status(&status, endpointResult, head, TRUE)) {
+        result = 2;
+        goto cleanup;
+    }
+    lastRefresh = GetTickCount64();
+    if (FAILED(endpointResult)) retryUntil = lastRefresh + CHANGE_RETRY_WINDOW_MS;
+    fputs("{\"type\":\"start\"}\n", stderr);
+    for (;;) {
+        Endpoint **link;
+        ULONGLONG sinceRefresh = GetTickCount64() - lastRefresh;
+        LONGLONG now;
+        BOOL stop = InterlockedCompareExchange(&stopping, 0, 0) != 0;
+        if (!stop && sinceRefresh >= CHANGE_RETRY_MS) {
+            ULONGLONG tick = GetTickCount64();
+            BOOL changed = InterlockedExchange(&devicesChanged, FALSE);
+            if (changed) retryUntil = tick + CHANGE_RETRY_WINDOW_MS;
+            if (changed || sinceRefresh >= REFRESH_MS ||
+                (FAILED(endpointResult) && tick < retryUntil)) {
+                endpointResult = refresh_endpoints(enumerator, &head, FALSE);
+                lastRefresh = GetTickCount64();
+            }
+        }
+        now = wall_frame(&mix);
+        if (now < lastFrame || now - lastFrame >= (LONGLONG)rate * 5) {
+            Endpoint *ep;
+            /* Flush the holdback on the old timeline before jumping to the new one. */
+            error = write_until(&mix, lastFrame);
+            if (error) break;
+            memset(mix.samples, 0, mix.capacity * sizeof(*mix.samples));
+            mix.first = now;
+            for (ep = head; ep; ep = ep->next) {
+                ep->anchored = FALSE;
+                ep->writtenUntil = 0;
+            }
+            fputs("{\"type\":\"warning\",\"code\":\"timeline_rebased\","
+                  "\"message\":\"Capture clock jumped; audio timeline rebased\"}\n", stderr);
+        }
+        lastFrame = now;
+        /* Commit everything older than half the buffer (250 ms) so a scheduling
+         * stall leaves room for packets still queued in each endpoint before
+         * draining them. Idle devices simply contribute silence. */
+        error = write_until(&mix, now - mix.capacity / 2);
+        if (error) break;
+        link = &head;
+        while (*link) {
+            HRESULT hr = drain_endpoint(*link, &mix);
+            if (FAILED(hr)) {
+                remove_endpoint(link);
+                endpointResult = hr;
+                InterlockedExchange(&devicesChanged, TRUE);
+            } else {
+                link = &(*link)->next;
+            }
+        }
+        report_endpoint_status(&status, endpointResult, head, FALSE);
+        if (status != ENDPOINTS_FAILED) {
+            failedSince = 0;
+            silentReported = FALSE;
+        } else if (!failedSince) {
+            failedSince = GetTickCount64();
+        } else if (!silentReported && GetTickCount64() - failedSince >= CAPTURE_FAILED_MS) {
+            /* Output devices exist but none can be captured: only silence goes
+             * out, so let the caller start its own loopback beside this helper. */
+            fputs("{\"type\":\"warning\",\"code\":\"capture_silent\","
+                  "\"message\":\"No audio output could be captured\"}\n", stderr);
+            silentReported = TRUE;
+        }
+        error = write_until(&mix, stop ? now : now - (LONGLONG)rate * MIX_DELAY_MS / 1000);
+        if (error || stop) break;
+        Sleep(POLL_MS);
+    }
+cleanup:
+    if (registered)
+        IMMDeviceEnumerator_UnregisterEndpointNotificationCallback(enumerator, &notification);
+    while (head) remove_endpoint(&head);
+    free(mix.samples);
+    if (error && error != ERROR_BROKEN_PIPE && error != ERROR_NO_DATA &&
+        !(error == ERROR_OPERATION_ABORTED && InterlockedCompareExchange(&stopping, 0, 0))) {
+        fprintf(stderr, "{\"type\":\"error\",\"code\":\"stdout_write_failed\","
+                        "\"message\":\"Failed to write captured audio (error %lu)\"}\n", error);
+        return 2;
+    }
+    return result;
+}
+
+static void request_stop(void)
+{
+    HANDLE thread;
+    if (InterlockedExchange(&stopping, TRUE)) return;
+    /* Give the audio thread up to 2 s to flush its tail before forcing exit. */
+    thread = OpenThread(SYNCHRONIZE | THREAD_TERMINATE, FALSE, captureThreadId);
+    if (thread) {
+        int tries;
+        for (tries = 0; tries < 20 && WaitForSingleObject(thread, 100) == WAIT_TIMEOUT; ++tries) {
+            if (InterlockedCompareExchange(&writing, 0, 0)) CancelSynchronousIo(thread);
+        }
+        CloseHandle(thread);
+        if (tries == 20) TerminateProcess(GetCurrentProcess(), 0);
+    }
+}
 
 static DWORD WINAPI stdin_monitor_thread(LPVOID param)
 {
-    HANDLE stdinHandle = GetStdHandle(STD_INPUT_HANDLE);
+    HANDLE input = GetStdHandle(STD_INPUT_HANDLE);
     char buffer[64];
-    DWORD bytesRead;
-
+    DWORD bytes;
     (void)param;
-    while (ReadFile(stdinHandle, buffer, sizeof(buffer), &bytesRead, NULL) && bytesRead > 0) {
-    }
-
-    InterlockedExchange(&g_running, FALSE);
+    while (ReadFile(input, buffer, sizeof(buffer), &bytes, NULL) && bytes) {}
+    request_stop();
     return 0;
 }
 
-static BOOL WINAPI console_ctrl_handler(DWORD ctrlType)
+static BOOL WINAPI console_ctrl_handler(DWORD type)
 {
-    (void)ctrlType;
-    InterlockedExchange(&g_running, FALSE);
+    (void)type;
+    request_stop();
     return TRUE;
+}
+
+static int start(IMMDeviceEnumerator *enumerator, UINT32 rate)
+{
+    HANDLE monitor;
+    captureThreadId = GetCurrentThreadId();
+    SetConsoleCtrlHandler(console_ctrl_handler, TRUE);
+    monitor = CreateThread(NULL, 0, stdin_monitor_thread, NULL, 0, NULL);
+    if (!monitor) {
+        fputs("{\"type\":\"error\",\"code\":\"stdin_monitor_failed\","
+              "\"message\":\"Could not monitor parent process\"}\n", stderr);
+        return 2;
+    }
+    /* Ctrl+C can end capture while the reader is still blocked on stdin. */
+    CloseHandle(monitor);
+    return run_capture(enumerator, rate);
 }
 
 int main(int argc, char *argv[])
 {
-    const char *command = argc > 1 ? argv[1] : NULL;
-    DWORD excludePid = GetCurrentProcessId();
-    UINT32 sampleRate = DEFAULT_SAMPLE_RATE;
+    IMMDeviceEnumerator *enumerator = NULL;
+    UINT32 rate = DEFAULT_SAMPLE_RATE;
+    BOOL probe = argc > 1 && strcmp(argv[1], "probe") == 0;
+    const char *error;
     HRESULT hr;
-    int exitCode;
-    int i;
-
-    if (!command || (strcmp(command, "probe") != 0 && strcmp(command, "start") != 0)) {
-        fprintf(stderr, "Usage: windows-system-audio-helper <probe|start> "
-                        "[--exclude-pid N] [--sample-rate N]\n");
+    int i, result = 0;
+    /* msvcrt fully buffers stderr on a pipe; events must reach the caller at once. */
+    setvbuf(stderr, NULL, _IONBF, 0);
+    if (argc == 2 && strcmp(argv[1], "version") == 0) {
+        puts(HELPER_VERSION);
+        return 0;
+    }
+    if (!probe && (argc < 2 || strcmp(argv[1], "start") != 0)) {
+        fputs("Usage: windows-system-audio-helper <probe|start|version> [--exclude-pid N] [--sample-rate N]\n", stderr);
         return 1;
     }
-
-    for (i = 2; i < argc - 1; i++) {
-        if (strcmp(argv[i], "--exclude-pid") == 0) {
-            excludePid = (DWORD)strtoul(argv[++i], NULL, 10);
-        } else if (strcmp(argv[i], "--sample-rate") == 0) {
-            sampleRate = (UINT32)strtoul(argv[++i], NULL, 10);
-        }
+    for (i = 2; i < argc; i += 2) {
+        char *end;
+        unsigned long value;
+        BOOL isRate = strcmp(argv[i], "--sample-rate") == 0;
+        if ((!isRate && strcmp(argv[i], "--exclude-pid") != 0) || i + 1 >= argc) goto invalid;
+        errno = 0;
+        value = strtoul(argv[i + 1], &end, 10);
+        if (argv[i + 1][0] < '0' || argv[i + 1][0] > '9' || *end || errno || !value ||
+            (isRate && value > MAX_SAMPLE_RATE)) goto invalid;
+        if (isRate) rate = (UINT32)value;
     }
-    if (excludePid == 0 || sampleRate == 0) {
-        fprintf(stderr, "Invalid --exclude-pid or --sample-rate value\n");
-        return 1;
-    }
 
+    error = "com_init_failed";
     hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
-    if (FAILED(hr)) {
-        if (strcmp(command, "probe") == 0) {
-            emit_probe_result(FALSE, "com_init_failed", hr);
-            return 0;
+    if (SUCCEEDED(hr)) {
+        error = "enumerator_failed";
+        hr = CoCreateInstance(&clsidEnumerator, NULL, CLSCTX_ALL, &iidEnumerator, (void **)&enumerator);
+        if (SUCCEEDED(hr)) {
+            if (probe) {
+                /* S_FALSE means no output device is connected yet: start waits
+                 * for hotplug, so only fail probe when active devices all fail. */
+                Endpoint *head = NULL;
+                error = "no_loopback_endpoint";
+                hr = refresh_endpoints(enumerator, &head, TRUE);
+                if (head) remove_endpoint(&head);
+            } else {
+                result = start(enumerator, rate);
+            }
+            IMMDeviceEnumerator_Release(enumerator);
         }
-        emit_event("error", "com_init_failed", "COM initialization failed (hr=0x%08lx)",
-                   (unsigned long)hr);
-        return 2;
+        CoUninitialize();
     }
-
-    if (strcmp(command, "probe") == 0) {
-        exitCode = run_probe();
-    } else {
-        _setmode(_fileno(stdout), _O_BINARY);
-        SetConsoleCtrlHandler(console_ctrl_handler, TRUE);
-        HANDLE stdinThread = CreateThread(NULL, 0, stdin_monitor_thread, NULL, 0, NULL);
-        if (stdinThread) {
-            CloseHandle(stdinThread);
-        } else {
-            emit_event("warning", "stdin_monitor_failed", "Parent-death detection unavailable");
-        }
-        exitCode = run_capture(excludePid, sampleRate);
+    if (probe) emit_probe_result(hr, error);
+    else if (FAILED(hr)) {
+        fprintf(stderr, "{\"type\":\"error\",\"code\":\"%s\","
+                        "\"message\":\"Could not initialize Windows audio (hr=0x%08lx)\"}\n",
+                error, (unsigned long)hr);
+        result = 2;
     }
+    return result;
 
-    CoUninitialize();
-    return exitCode;
+invalid:
+    if (probe) {
+        emit_probe_result(E_INVALIDARG, "invalid_arguments");
+        return 0;
+    }
+    fputs("Expected --exclude-pid with a positive PID or --sample-rate from 1 to 384000\n", stderr);
+    return 1;
 }

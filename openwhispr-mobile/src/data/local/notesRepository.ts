@@ -1,4 +1,4 @@
-import { isManagedMeetingAudioUri } from '@/lib/transcriptAudio';
+import { clearPendingBackfill, isManagedMeetingAudioUri } from '@/lib/transcriptAudio';
 import {
   eq,
   ne,
@@ -34,6 +34,7 @@ import {
   spaces,
 } from '@/db/schema';
 import { isTranscriptionStatus } from '@/lib/diarization/diarizer';
+import { isTranscriptionInProgress } from '@/lib/diarization/transcriptionStatus';
 import {
   decodeEmbedding,
   encodeEmbedding,
@@ -50,6 +51,7 @@ import type {
   ActionUpdate,
   MeetingNoteUpdate,
   MeetingCalendarContextUpdate,
+  CalendarLinkedNote,
   ApplyRemoteOptions,
   ApplyRemoteNoteOptions,
   RemoteFolder,
@@ -670,6 +672,8 @@ export class LocalNotesRepository implements NotesRepository {
       .get();
     if (row?.sourceFile && isManagedMeetingAudioUri(id, row.sourceFile)) {
       FileSystem.deleteAsync(row.sourceFile, { idempotent: true }).catch(() => {});
+      // What the recording still owed the transcript goes with it.
+      clearPendingBackfill(id).catch(() => {});
     }
     this.database.delete(transcriptSegments).where(eq(transcriptSegments.noteId, id)).run();
     this.database.delete(speakers).where(eq(speakers.noteId, id)).run();
@@ -1188,6 +1192,19 @@ export class LocalNotesRepository implements NotesRepository {
       return;
     }
 
+    // Live segments are intentionally clean until the final replacement. A concurrent
+    // transcript must not overwrite them or become the base for that replacement.
+    // A late content-only push can also clear the parent flag while segments remain dirty.
+    if (
+      remote.transcript != null &&
+      remote.transcript !== local.transcript &&
+      (isTranscriptionInProgress(local.transcriptionStatus) ||
+        (local.pendingSync !== 1 && this.hasDirtyTranscript(local.id)))
+    ) {
+      this.parkNoteConflict(local.id, remote);
+      return;
+    }
+
     // Pending local change → skip apply. Preserves local delete vs remote edit.
     if (local.pendingSync === 1) return;
 
@@ -1508,7 +1525,7 @@ export class LocalNotesRepository implements NotesRepository {
 
   resolveConflictUseServer(noteId: number): void {
     const local = this.database.select().from(notes).where(eq(notes.id, noteId)).get();
-    if (!local?.conflictServerNote) return;
+    if (!local?.conflictServerNote || isTranscriptionInProgress(local.transcriptionStatus)) return;
     const remote = this.parseStoredConflictNote(local.conflictServerNote);
     // Corrupt stashed JSON: unlike keep-mine, there is no local-only fallback
     // here — "use server" has nothing to apply, so leave the row parked rather
@@ -1656,6 +1673,7 @@ export class LocalNotesRepository implements NotesRepository {
     for (const row of rows) {
       if (row.sourceFile && isManagedMeetingAudioUri(row.id, row.sourceFile)) {
         FileSystem.deleteAsync(row.sourceFile, { idempotent: true }).catch(() => {});
+        clearPendingBackfill(row.id).catch(() => {});
       }
     }
     this.database.delete(transcriptSegments).run();
@@ -1700,6 +1718,20 @@ export class LocalNotesRepository implements NotesRepository {
       });
     });
     this.markNoteTranscriptDirty(noteId);
+  }
+
+  // Live meeting transcription saves each utterance as it arrives. The rows stay
+  // clean (pendingSync 0) because getPendingNotes admits any note with a pending
+  // segment, and a half-recorded meeting must not be pushed; the final
+  // replaceSegments does that.
+  appendSegments(noteId: number, segments: NewSegment[]): void {
+    this.database.transaction((tx) => {
+      segments.forEach((seg, index) => {
+        tx.insert(transcriptSegments)
+          .values({ ...seg, noteId, sortOrder: seg.sortOrder ?? index, pendingSync: 0 })
+          .run();
+      });
+    });
   }
 
   // A transcript edit (segments/speakers) must dirty the parent note so the sync
@@ -2134,5 +2166,27 @@ export class LocalNotesRepository implements NotesRepository {
       })
       .where(eq(notes.id, noteId))
       .run();
+  }
+
+  getCalendarLinkedNotes(userId: string): CalendarLinkedNote[] {
+    return this.database
+      .select({ id: notes.id, calendarEventId: notes.calendarEventId })
+      .from(notes)
+      .leftJoin(spaces, eq(spaces.id, notes.spaceId))
+      .where(
+        and(
+          isNotNull(notes.calendarEventId),
+          isNull(notes.deletedAt),
+          eq(notes.leftTeam, 0),
+          or(
+            eq(notes.ownerUserId, userId),
+            and(
+              isNull(notes.ownerUserId),
+              or(isNull(notes.remoteId), isNull(notes.spaceId), eq(spaces.kind, 'private')),
+            ),
+          ),
+        ),
+      )
+      .all();
   }
 }

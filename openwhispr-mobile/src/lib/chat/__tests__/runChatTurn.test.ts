@@ -487,6 +487,18 @@ describe('runChatTurn', () => {
     expect(sentText(deps.chat)).toContain('No calendar connected.');
   });
 
+  it('reports calendar unavailable when all connected accounts need reconnecting', async () => {
+    const deps = makeDeps({
+      getConnectedCalendarAccounts: jest.fn(() => [
+        { id: 1, status: 'needs_reconnect' } as GoogleCalendarAccount,
+      ]),
+    });
+    await runChatTurn(makeInput(), deps);
+
+    expect(deps.getCalendarEvents).not.toHaveBeenCalled();
+    expect(sentText(deps.chat)).toContain('Calendar unavailable right now.');
+  });
+
   it('describes an all-day next event and an untitled one', async () => {
     const allDay = makeDeps({
       getCalendarEvents: jest.fn(() => [

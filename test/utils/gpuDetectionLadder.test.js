@@ -93,7 +93,18 @@ test("System32 miss falls back to the newest DriverStore copy", async () => {
   assert.deepEqual(resolved, { smiPath: newer, source: "driverstore" });
 });
 
-test("with no nvidia-smi anywhere, WMI still detects the NVIDIA GPU", async () => {
+test("with no nvidia-smi anywhere, WMI still detects the NVIDIA GPU", async (t) => {
+  const originalModulePath = process.env.PSModulePath;
+  const originalExecPolicy = process.env.PSExecutionPolicyPreference;
+  process.env.PSModulePath = "C:\\Program Files\\PowerShell\\7\\Modules";
+  process.env.PSExecutionPolicyPreference = "AllSigned";
+  t.after(() => {
+    if (originalModulePath === undefined) delete process.env.PSModulePath;
+    else process.env.PSModulePath = originalModulePath;
+    if (originalExecPolicy === undefined) delete process.env.PSExecutionPolicyPreference;
+    else process.env.PSExecutionPolicyPreference = originalExecPolicy;
+  });
+
   const execFileImpl = fakeExecFile((file) => {
     if (file === "nvidia-smi") return { error: enoent("nvidia-smi") };
     assert.equal(file, "powershell.exe");
@@ -107,6 +118,17 @@ test("with no nvidia-smi anywhere, WMI still detects the NVIDIA GPU", async () =
     cudaSupported: true,
     detectionSource: "wmi",
   });
+  const psCall = execFileImpl.calls.find((call) => call.file === "powershell.exe");
+  assert.equal(
+    Object.keys(psCall.options.env).some((key) => key.toLowerCase() === "psmodulepath"),
+    false
+  );
+  assert.equal(
+    Object.keys(psCall.options.env).some(
+      (key) => key.toLowerCase() === "psexecutionpolicypreference"
+    ),
+    false
+  );
 });
 
 test("when every rung misses there is no NVIDIA GPU", async () => {

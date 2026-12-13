@@ -465,6 +465,43 @@ test("effective managed provider selection falls back inside an allowed provider
   );
 });
 
+test("a personal Anthropic selection never becomes the managed Anthropic provider", async () => {
+  const { resolveEffectivePolicySelection } = await load();
+  const enterpriseOnly = {
+    ...policy,
+    llm: {
+      ...policy.llm,
+      allowedModes: ["enterprise"],
+      allowedEnterpriseProviders: ["bedrock", "anthropic"],
+    },
+  };
+  const state = { status: "managed", policy: enterpriseOnly, appVersion: "1.12.3" };
+  const catalog = {
+    modes: ["openwhispr", "providers", "local", "self-hosted", "enterprise"],
+    byokProviders: ["openai", "anthropic", "custom"],
+    enterpriseProviders: ["bedrock", "anthropic"],
+  };
+  assert.deepEqual(
+    resolveEffectivePolicySelection(
+      state,
+      "llm",
+      { mode: "providers", provider: "anthropic" },
+      catalog
+    ),
+    { mode: "enterprise", provider: "bedrock" }
+  );
+  assert.deepEqual(
+    resolveEffectivePolicySelection(
+      state,
+      "llm",
+      { mode: "enterprise", provider: "anthropic" },
+      catalog
+    ),
+    { mode: "enterprise", provider: "anthropic" },
+    "an enterprise selection keeps its provider"
+  );
+});
+
 test("effective selection skips policy providers unavailable to a narrower surface", async () => {
   const { resolveEffectivePolicySelection } = await load();
   const meetingPolicy = {

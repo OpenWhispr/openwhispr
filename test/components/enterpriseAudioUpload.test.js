@@ -47,11 +47,10 @@ async function setup(t) {
     cachePrefix: "openwhispr-enterprise-upload-ui-",
     noExternal: ["react-i18next"],
     mockModules: {
+      "/ui/useToast": "export const useToast = () => ({ toast: () => {} });",
       "react-i18next": `const t=(key, options)=>key+(options ? JSON.stringify(options) : ""); export const useTranslation=()=>({t}); export const initReactI18next={type:"3rdParty",init(){}};`,
       "/hooks/useAuth": "export const useAuth=()=>({isSignedIn:true});",
       "/hooks/useUsage": "export const useUsage=()=>globalThis.__enterpriseUpload.usage;",
-      "/hooks/useSettings":
-        "import {useSettingsStore} from '/stores/settingsStore.ts'; export const useSettings=()=>useSettingsStore();",
       "/ui/button": `import React from 'react'; export function Button(props){globalThis.__enterpriseUpload.buttons.push(props); const {children,variant,size,...rest}=props; return React.createElement('button',rest,children);}`,
       "/ui/dialog":
         "export const Dialog=()=>null; export const DialogContent=()=>null; export const DialogHeader=()=>null; export const DialogTitle=()=>null; export const DialogFooter=()=>null;",

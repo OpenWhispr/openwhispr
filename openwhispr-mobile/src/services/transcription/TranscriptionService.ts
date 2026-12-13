@@ -1,5 +1,10 @@
 import * as FileSystem from 'expo-file-system/legacy';
-import { AudioPurpose, TranscriptionRequest, TranscriptionResponse } from '../../types';
+import {
+  AudioPurpose,
+  TranscriptionRequest,
+  TranscriptionResponse,
+  WhisperSegment,
+} from '../../types';
 import {
   API_ENDPOINTS,
   CLOUD_CHUNK_CONCURRENCY,
@@ -17,10 +22,11 @@ import {
   isDictationContext,
 } from '../../lib/dictationHints';
 import {
-  GROQ_PROMPT_CHARS,
   MAX_SHARED_KEYTERMS,
   PROMPT_HEAD_TERMS,
   WHISPER_PROMPT_CHARS,
+  cloudDictationPrompt,
+  dictionaryPromptLength,
   dictionaryPromptLimit,
   formatDictionaryPrompt,
   promptLimitKeepingPersonal,
@@ -291,10 +297,60 @@ const uploadWithRetry = async (
   }
 };
 
+const parseCloudSegments = (rawSegments: unknown): WhisperSegment[] | undefined => {
+  if (!Array.isArray(rawSegments) || rawSegments.length === 0) return undefined;
+  const parsed: WhisperSegment[] = [];
+  for (const item of rawSegments) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as {
+      start?: unknown;
+      end?: unknown;
+      t0?: unknown;
+      t1?: unknown;
+      text?: unknown;
+    };
+    const text = typeof rec.text === 'string' ? rec.text.trim() : '';
+    if (!text) continue;
+    if (
+      typeof rec.start === 'number' &&
+      Number.isFinite(rec.start) &&
+      typeof rec.end === 'number' &&
+      Number.isFinite(rec.end)
+    ) {
+      const t0 = Math.max(0, Math.round(rec.start * 100));
+      const t1 = Math.max(t0, Math.round(rec.end * 100));
+      parsed.push({ text, t0, t1 });
+    } else if (
+      typeof rec.t0 === 'number' &&
+      Number.isFinite(rec.t0) &&
+      typeof rec.t1 === 'number' &&
+      Number.isFinite(rec.t1)
+    ) {
+      const t0 = Math.max(0, Math.round(rec.t0));
+      const t1 = Math.max(t0, Math.round(rec.t1));
+      parsed.push({ text, t0, t1 });
+    }
+  }
+  return parsed.length > 0 ? parsed : undefined;
+};
+
 // Minimal status/text extraction for chunk uploads, which hit the plain
-// transcribe endpoint and only need the raw text back (no fused cleanup or
-// server-timing parsing — those are single-shot concerns).
-const parseChunkTranscriptionText = (response: { status: number; body: string }): string => {
+// transcribe endpoint and only need the raw text (and optional timed segments)
+// back (no fused cleanup or server-timing parsing — those are single-shot concerns).
+// Null when the chunk heard no speech.
+const parseChunkTranscription = (response: {
+  status: number;
+  body: string;
+}): { text: string; segments?: WhisperSegment[] } | null => {
+  // One silent stretch of a long recording is no words, not a failed transcription;
+  // throwing here would discard every other chunk's text.
+  if (
+    response.status === 422 &&
+    typeof response.body === 'string' &&
+    /NO_SPEECH_DETECTED|no speech/i.test(response.body)
+  ) {
+    return null;
+  }
   if (response.status === 401) {
     throw new Error('Session expired. Please sign in again.');
   }
@@ -314,7 +370,9 @@ const parseChunkTranscriptionText = (response: { status: number; body: string })
     console.error('API transcription error:', response.body);
     throw new TranscriptionApiError('transcribe', response.status, response.body);
   }
-  return parseJsonBody(response.body).text ?? '';
+  const body = parseJsonBody(response.body);
+  const segments = parseCloudSegments(body.segments);
+  return { text: body.text ?? '', ...(segments ? { segments } : {}) };
 };
 
 const stitchChunkTexts = (texts: string[]): string => texts.join(' ').replace(/\s+/g, ' ').trim();
@@ -523,19 +581,8 @@ export class TranscriptionService {
       parameters.clientAudioMimeType = finalMimeType;
       parameters.clientAudioFileName = uploadFileName;
     }
-    // OpenWhispr Cloud's Groq provider keeps only the head 896 characters, its
-    // Whisper decoder reads only the decoder window, and its Gemini route keeps
-    // the first PROMPT_HEAD_TERMS terms, so shared words fill at most that;
-    // personal words are never cut.
-    const promptTiers = buildDictationHintTiers(isDictationContext(options.requestContext));
-    const prompt = formatDictionaryPrompt(
-      promptTiers,
-      promptLimitKeepingPersonal(promptTiers, GROQ_PROMPT_CHARS),
-      {
-        sharedChars: sharedDictionaryPromptChars(GROQ_PROMPT_CHARS),
-        sharedWords: MAX_SHARED_KEYTERMS,
-        totalTerms: PROMPT_HEAD_TERMS,
-      },
+    const prompt = cloudDictationPrompt(
+      buildDictationHintTiers(isDictationContext(options.requestContext)),
     );
     if (prompt) {
       parameters.prompt = prompt;
@@ -574,11 +621,18 @@ export class TranscriptionService {
       );
       if (plan === 'ogg') {
         const { chunks } = await AudioTools.splitOggOpus(audioUri, CLOUD_INLINE_LIMIT);
-        return this.transcribeChunked(chunks, 'audio/ogg', parameters, sessionCookie);
+        // Ogg chunks are cut by size, so their lengths in time are unknown.
+        return this.transcribeChunked(chunks, 'audio/ogg', parameters, sessionCookie, null);
       }
       if (plan === 'wav') {
         const { chunks } = await AudioTools.splitToChunks(audioUri, CLOUD_CHUNK_SECONDS);
-        return this.transcribeChunked(chunks, 'audio/wav', parameters, sessionCookie);
+        return this.transcribeChunked(
+          chunks,
+          'audio/wav',
+          parameters,
+          sessionCookie,
+          CLOUD_CHUNK_SECONDS,
+        );
       }
     }
 
@@ -720,11 +774,14 @@ export class TranscriptionService {
       );
     }
 
+    const segments = parseCloudSegments(data.segments);
+
     return {
       text,
       originalText: originalText || undefined,
       duration: 0,
       provider: 'cloud',
+      ...(segments ? { segments } : {}),
       endpoint: endpointPath,
       cleanupApplied,
       fusedCleanup: options.fusedCleanup || false,
@@ -781,11 +838,14 @@ export class TranscriptionService {
     chunkMimeType: string,
     parameters: Record<string, string>,
     sessionCookie: string,
+    chunkSeconds: number | null,
   ): Promise<TranscriptionResponse> {
     try {
       const texts: string[] = new Array(chunkUris.length);
+      const chunkSegments: Array<WhisperSegment[] | undefined> = new Array(chunkUris.length);
       let nextIndex = 0;
       let firstError: unknown = null;
+      let heardNoSpeech = false;
 
       const worker = async (): Promise<void> => {
         while (firstError === null) {
@@ -812,7 +872,10 @@ export class TranscriptionService {
                 ),
               'transcribe',
             );
-            texts[index] = parseChunkTranscriptionText(response);
+            const parsedChunk = parseChunkTranscription(response);
+            if (parsedChunk === null) heardNoSpeech = true;
+            texts[index] = parsedChunk?.text ?? '';
+            chunkSegments[index] = parsedChunk?.segments;
           } catch (error) {
             firstError ??= error;
             return;
@@ -823,7 +886,35 @@ export class TranscriptionService {
       const workerCount = Math.min(CLOUD_CHUNK_CONCURRENCY, chunkUris.length);
       await Promise.all(Array.from({ length: workerCount }, () => worker()));
       if (firstError !== null) throw firstError;
-      return { text: stitchChunkTexts(texts), duration: 0, provider: 'cloud' };
+      const text = stitchChunkTexts(texts);
+      // A wholly silent recording reports no speech as a single upload does, so callers
+      // show their no-speech state rather than saving an empty transcript.
+      if (!text && heardNoSpeech) throw new Error('No speech detected');
+      if (chunkSeconds === null) return { text, duration: 0, provider: 'cloud' };
+      // Per-chunk times let a meeting place this text on its recording's clock. When
+      // the server returned phrase-level segments, shift them by the chunk offset.
+      const segments: WhisperSegment[] = [];
+      texts.forEach((chunkText, index) => {
+        const offsetCs = index * chunkSeconds * 100;
+        const subSegments = chunkSegments[index];
+        if (subSegments && subSegments.length > 0) {
+          for (const seg of subSegments) {
+            segments.push({
+              text: seg.text,
+              t0: offsetCs + seg.t0,
+              t1: offsetCs + seg.t1,
+            });
+          }
+          return;
+        }
+        if (!chunkText.trim()) return;
+        segments.push({
+          text: chunkText,
+          t0: offsetCs,
+          t1: (index + 1) * chunkSeconds * 100,
+        });
+      });
+      return { text, duration: 0, provider: 'cloud', segments };
     } finally {
       await AudioTools.cleanup(chunkUris);
     }
@@ -931,9 +1022,10 @@ export class TranscriptionService {
       responseFormat: 'text+raw+timings',
     };
 
+    // Pass spoken language only; omit cleanupLocale (UI locale) so the API uses
+    // the default English base prompt.
     if (cleanupLanguage) {
       extraParameters.cleanupLanguage = cleanupLanguage;
-      extraParameters.cleanupLocale = cleanupLanguage;
     }
     // Teammates' words go in their own field, which the API quotes as data; a
     // personal-only request is what it always was.
@@ -1041,6 +1133,7 @@ export class TranscriptionService {
           {
             sharedChars: sharedDictionaryPromptChars(promptLimit),
             sharedWords: MAX_SHARED_KEYTERMS,
+            measure: dictionaryPromptLength(route),
           },
         );
         const result = await transcribeWithProvider({

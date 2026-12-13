@@ -16,6 +16,7 @@ const {
   isTeardownCollateral,
   summarizeChunkResults,
   assembleChunkTranscript,
+  assembleChunkSegments,
   chunkRetryDelayMs,
   abortableSleep,
   createTeardownGate,
@@ -365,4 +366,30 @@ test("double-release does not mint extra capacity", async () => {
   assert.equal(secondAdmitted, false, "double-release created a phantom slot");
   r1();
   (await second)();
+});
+
+test("assembleChunkSegments shifts per-chunk timings onto source timeline and skips silent/failed chunks", () => {
+  const results = [
+    {
+      text: "First chunk.",
+      segments: [
+        { start: 1.5, end: 4.0, text: "First" },
+        { start: 235, end: 250, text: "Clamped" },
+      ],
+    },
+    null,
+    SILENT_CHUNK,
+    { text: "Plain text chunk." },
+  ];
+  const spans = [
+    { start: 0, end: 240 },
+    { start: 240, end: 480 },
+    { start: 480, end: 720 },
+    { start: 720, end: 900 },
+  ];
+  assert.deepEqual(assembleChunkSegments(results, spans), [
+    { start: 1.5, end: 4.0, text: "First" },
+    { start: 235, end: 240, text: "Clamped" },
+    { start: 720, end: 900, text: "Plain text chunk." },
+  ]);
 });

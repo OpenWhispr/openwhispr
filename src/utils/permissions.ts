@@ -25,3 +25,8 @@ export function isPastePermissionNoticeDismissed(): boolean {
 export function dismissPastePermissionNotice(): void {
   window.localStorage.setItem(PASTE_PERMISSION_NOTICE_DISMISSED_KEY, "true");
 }
+
+/** Screen Context is offered in onboarding on macOS (TCC) and Windows (opt-in); Linux Wayland capture is unsupported. */
+export function supportsOnboardingScreenContext(platform: string): boolean {
+  return platform === "darwin" || platform === "win32";
+}

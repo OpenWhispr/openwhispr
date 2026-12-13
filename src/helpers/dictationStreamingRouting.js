@@ -4,62 +4,78 @@
 // call sites is what broke default dictation in 1.8.2 (#1624: the
 // openai-realtime entry never sent `provider`, and the hardened main-process
 // allowlist rejected undefined). Pure module, mirrors meetingTranscriptionRouting.
-import { isOrukeetStreaming, isSelfHostedTranscription } from "./selfHostedTranscription.js";
-import { isStreamingOnlySelection } from "./transcriptionRoute.ts";
+import { getEffectiveDictionaryWords } from "../utils/snippets.ts";
+import { resolveSarvamMode, sarvamKeyterms } from "../utils/sarvam.js";
+import { getProviderLanguageHint } from "../utils/languageSupport.ts";
+import { isHostedSttStreaming, isSelfHostedTranscription } from "./selfHostedTranscription.js";
+import { isStreamingOnlySelection, resolveByokModel } from "./transcriptionRoute.ts";
+import { isElevenLabsRealtimeSelection } from "../models/appTranscriptionProviders.js";
 import { registryData as modelRegistryData, subscribeRegistry } from "../models/registryData.js";
 import bundledRegistryData from "../models/modelRegistryData.json" with { type: "json" };
 
-export const ORUKEET_MODEL = "orukeet-v0.1.0";
-// The languages OpenWhispr Cloud's Orukeet serves, which this build pins. Read from the
+export const HOSTED_STT_PROVIDER = "hosted-stt";
+export const HOSTED_STT_MODEL = "orukeet-v0.1.0";
+// The languages OpenWhispr Cloud's Hosted STT serves, which this build pins. Read from the
 // bundle, not the live catalog: a publication retiring the local download must not change
 // the cloud route.
-const ORUKEET_LANGUAGES = new Set(
-  bundledRegistryData.parakeetModels[ORUKEET_MODEL]?.supportedLanguages ?? []
+const HOSTED_STT_LANGUAGES = new Set(
+  bundledRegistryData.parakeetModels[HOSTED_STT_MODEL]?.supportedLanguages ?? []
 );
 
 // Existing default retained during the opt-in group-score rollout. Scores are
-// not calibrated probabilities; see docs/orukeet-streaming-language.md for
+// not calibrated probabilities; see docs/hosted-stt-streaming-language.md for
 // the expanded evaluation and the separate three/six-second behavior.
-const ORUKEET_LANGUAGE_FALLBACK_MIN_CONFIDENCE = 0.9;
-const ORUKEET_LANGUAGE_FALLBACK_MIN_AUDIO_SECONDS = 3;
+const HOSTED_STT_LANGUAGE_FALLBACK_MIN_CONFIDENCE = 0.9;
+const HOSTED_STT_LANGUAGE_FALLBACK_MIN_AUDIO_SECONDS = 3;
 
-export function isOrukeetLanguage(code) {
+export function isHostedSttLanguage(code) {
   if (typeof code !== "string" || !code) return false;
-  return ORUKEET_LANGUAGES.has(code.split("-")[0].toLowerCase());
+  return HOSTED_STT_LANGUAGES.has(code.split("-")[0].toLowerCase());
 }
 
-// Auto mode only: an explicit language outside the 25 never reaches Orukeet
-// (resolveManagedOrukeetRoute), and an explicit supported one is the user's
+// Auto mode only: an explicit language outside the 25 never reaches Hosted STT
+// (resolveManagedHostedSttRoute), and an explicit supported one is the user's
 // statement of what they speak. Only the final estimate counts; early
 // `language` events are provisional.
-export function shouldRetranscribeOrukeetLanguage({ language, final }) {
+export function shouldRetranscribeHostedSttLanguage({ language, final }) {
   if (language && language !== "auto") return false;
-  if (!final || typeof final.language !== "string" || isOrukeetLanguage(final.language)) {
+  if (!final || typeof final.language !== "string" || isHostedSttLanguage(final.language)) {
     return false;
   }
   return (
     Number.isFinite(final.languageConfidence) &&
-    final.languageConfidence >= ORUKEET_LANGUAGE_FALLBACK_MIN_CONFIDENCE &&
+    final.languageConfidence >= HOSTED_STT_LANGUAGE_FALLBACK_MIN_CONFIDENCE &&
     Number.isFinite(final.languageAudioSeconds) &&
-    final.languageAudioSeconds >= ORUKEET_LANGUAGE_FALLBACK_MIN_AUDIO_SECONDS
+    final.languageAudioSeconds >= HOSTED_STT_LANGUAGE_FALLBACK_MIN_AUDIO_SECONDS
   );
 }
 
 // Opt-in, server-controlled rollout. Missing/unknown modes retain the existing
 // rule; shadow records the comparison without changing the user's result.
-const ORUKEET_LANGUAGE_ROUTING_MODES = new Set(["shadow", "supported-0.30", "supported-0.10"]);
-export const ORUKEET_EXPERIMENT_CONFIG_TTL_MS = 30000;
-export function hasOrukeetExperiment(config) {
+const HOSTED_STT_LANGUAGE_ROUTING_MODES = new Set(["shadow", "supported-0.30", "supported-0.10"]);
+export const STT_EXPERIMENT_CONFIG_TTL_MS = 30000;
+export function resolveHostedSttLanguageRoutingMode(config) {
+  return config?.hostedSttLanguageRouting ?? config?.orukeetLanguageRouting;
+}
+export function resolveHostedSttPipelineVariant(config) {
+  return config?.hostedSttPipeline ?? config?.orukeetPipeline;
+}
+export function isHostedSttProviderValue(provider) {
+  return provider === HOSTED_STT_PROVIDER || provider === "orukeet";
+}
+export function hasHostedSttExperiment(config) {
   return (
-    ORUKEET_LANGUAGE_ROUTING_MODES.has(config?.orukeetLanguageRouting) ||
-    config?.orukeetPipeline === "gemma12"
+    HOSTED_STT_LANGUAGE_ROUTING_MODES.has(resolveHostedSttLanguageRoutingMode(config)) ||
+    resolveHostedSttPipelineVariant(config) === "gemma12" ||
+    config?.geminiPipeline === "gemma12" ||
+    config?.geminiPipeline === "gemma31"
   );
 }
 const validScore = (value) => Number.isFinite(value) && value >= 0 && value <= 1;
 
-export function evaluateOrukeetLanguageRouting({ language, final, mode }) {
-  const legacyFallback = shouldRetranscribeOrukeetLanguage({ language, final });
-  if (!ORUKEET_LANGUAGE_ROUTING_MODES.has(mode)) {
+export function evaluateHostedSttLanguageRouting({ language, final, mode }) {
+  const legacyFallback = shouldRetranscribeHostedSttLanguage({ language, final });
+  if (!HOSTED_STT_LANGUAGE_ROUTING_MODES.has(mode)) {
     return { fallback: legacyFallback, comparison: null };
   }
   const auto = !language || language === "auto";
@@ -99,7 +115,7 @@ export function evaluateOrukeetLanguageRouting({ language, final, mode }) {
         final?.success !== false &&
         seconds >= 6 &&
         topLanguage !== null &&
-        !isOrukeetLanguage(topLanguage) &&
+        !isHostedSttLanguage(topLanguage) &&
         topScore !== null &&
         topScore >= 0.5,
       candidate030,
@@ -109,10 +125,10 @@ export function evaluateOrukeetLanguageRouting({ language, final, mode }) {
   };
 }
 
-// Reported for every Orukeet dictation so the backend's per-user gate sees
+// Reported for every Hosted STT dictation so the backend's per-user gate sees
 // what was spoken. No `language` key means an older gateway or no final:
 // nothing is reported, since "unknown" would misstate the detector.
-export function orukeetDetectedLanguageFields(final) {
+export function hostedSttDetectedLanguageFields(final) {
   if (!final || !("language" in final)) return {};
   if (typeof final.language !== "string") return { sttDetectedLanguageStatus: "unknown" };
   return {
@@ -135,6 +151,8 @@ export function isRegistryStreamingModel(providerId, modelId) {
 const MANAGED_REALTIME_MODELS = new Set(["gpt-4o-mini-transcribe", "gpt-4o-transcribe"]);
 export const REALTIME_MODELS = new Set();
 export function isOpenAiRealtimeSelection(settings) {
+  // Cloud onboarding keeps the previous model, but the server chooses its streaming provider.
+  if (settings.cloudTranscriptionProvider === "openwhispr") return false;
   return settings.cloudTranscriptionMode === "byok"
     ? (settings.cloudTranscriptionProvider || "openai") === "openai" &&
         REALTIME_MODELS.has(settings.cloudTranscriptionModel)
@@ -155,13 +173,27 @@ subscribeRegistry(refreshRealtimeModels);
 // Gemini's live model routes on its own. Keying on the model id and not the
 // provider is required: the batch model on the same provider is HTTP-only.
 export const GEMINI_LIVE_MODEL = "gemini-3.5-transcribe-live";
+export const GEMINI_LIVE_MODELS = new Set([GEMINI_LIVE_MODEL, "gemini-transcribe-live-1"]);
 
 export function isGeminiLiveSelection(settings) {
   return (
     settings.cloudTranscriptionProvider === "gemini" &&
     (settings.cloudTranscriptionMode === "byok"
-      ? isRegistryStreamingModel("gemini", settings.cloudTranscriptionModel)
-      : settings.cloudTranscriptionModel === GEMINI_LIVE_MODEL)
+      ? GEMINI_LIVE_MODELS.has(settings.cloudTranscriptionModel) ||
+        isRegistryStreamingModel("gemini", settings.cloudTranscriptionModel)
+      : GEMINI_LIVE_MODELS.has(settings.cloudTranscriptionModel))
+  );
+}
+
+export function isElevenLabsRealtimeDictationSelection(settings) {
+  return (
+    settings.cloudTranscriptionMode === "byok" &&
+    (isElevenLabsRealtimeSelection(
+      settings.cloudTranscriptionProvider,
+      settings.cloudTranscriptionModel
+    ) ||
+      (settings.cloudTranscriptionProvider === "elevenlabs" &&
+        isRegistryStreamingModel("elevenlabs", settings.cloudTranscriptionModel)))
   );
 }
 
@@ -169,32 +201,44 @@ export function defaultStreamingProviderName(context) {
   return context === "notes" ? "deepgram" : "openai-realtime";
 }
 
-// The managed Orukeet route carries no language on the wire and the model
+// The managed Hosted STT route carries no language on the wire and the model
 // covers a fixed list, so an explicitly selected language outside it stays on
 // the batch path, the one route that honors the user's language end to end.
 // "auto" (the default) uses the model's own detection, as every other
 // streaming provider does.
-export function resolveManagedOrukeetRoute({ settings, sttConfig, language }) {
+export function resolveManagedHostedSttRoute({ settings, sttConfig, language }) {
   if (
     settings.cloudTranscriptionMode !== "openwhispr" ||
     sttConfig?.dictation?.mode !== "streaming" ||
-    sttConfig?.streamingProvider !== "orukeet"
+    !isHostedSttProviderValue(sttConfig?.streamingProvider)
   ) {
     return null;
   }
-  if (!language || language === "auto") return "orukeet";
-  return isOrukeetLanguage(language) ? "orukeet" : "language_unsupported";
+  if (!language || language === "auto") return HOSTED_STT_PROVIDER;
+  return isHostedSttLanguage(language) ? HOSTED_STT_PROVIDER : "language_unsupported";
+}
+
+export function resolveManagedGeminiRoute({ settings, sttConfig }) {
+  if (
+    settings.cloudTranscriptionMode !== "openwhispr" ||
+    sttConfig?.dictation?.mode !== "streaming" ||
+    sttConfig?.streamingProvider !== "gemini"
+  ) {
+    return null;
+  }
+  return "gemini";
 }
 
 export function resolveStreamingProviderName({ settings, context, sttConfig, language }) {
   // The managed rollout must outrank a stale personal model selection. Notes
   // keep their separate provider contract; this endpoint is for dictation.
   if (context === "dictation") {
-    const managedOrukeet = resolveManagedOrukeetRoute({ settings, sttConfig, language });
-    if (managedOrukeet === "orukeet") return "orukeet";
-    if (managedOrukeet === "language_unsupported") return defaultStreamingProviderName(context);
+    const managedHostedStt = resolveManagedHostedSttRoute({ settings, sttConfig, language });
+    if (managedHostedStt === HOSTED_STT_PROVIDER) return HOSTED_STT_PROVIDER;
+    if (managedHostedStt === "language_unsupported") return defaultStreamingProviderName(context);
+    if (resolveManagedGeminiRoute({ settings, sttConfig }) === "gemini") return "gemini";
   }
-  if (isOrukeetStreaming(settings)) return "orukeet";
+  if (isHostedSttStreaming(settings)) return HOSTED_STT_PROVIDER;
   if (settings.cloudTranscriptionProvider === "tinfoil") {
     return "tinfoil-realtime";
   }
@@ -204,8 +248,17 @@ export function resolveStreamingProviderName({ settings, context, sttConfig, lan
   ) {
     return "corti";
   }
+  if (
+    context === "dictation" &&
+    settings.cloudTranscriptionMode === "byok" &&
+    settings.cloudTranscriptionProvider === "sarvam"
+  )
+    return "sarvam";
   if (isGeminiLiveSelection(settings)) {
     return "gemini";
+  }
+  if (context === "dictation" && isElevenLabsRealtimeDictationSelection(settings)) {
+    return "elevenlabs-realtime";
   }
   // Realtime-only providers have no batch endpoint (AssemblyAI's Dictation model
   // aside), so BYOK selection of a realtime model alone routes them, and their
@@ -218,9 +271,17 @@ export function resolveStreamingProviderName({ settings, context, sttConfig, lan
   ) {
     return settings.cloudTranscriptionProvider;
   }
+  // Zoom Scribe streams on its BYOK key (Live); its batch route is Fast.
+  if (
+    settings.cloudTranscriptionMode === "byok" &&
+    settings.cloudTranscriptionProvider === "zoom"
+  ) {
+    return "zoom-realtime";
+  }
   if (isOpenAiRealtimeSelection(settings)) {
     return "openai-realtime";
   }
+  if (isHostedSttProviderValue(sttConfig?.streamingProvider)) return HOSTED_STT_PROVIDER;
   return sttConfig?.streamingProvider || defaultStreamingProviderName(context);
 }
 
@@ -244,20 +305,33 @@ export function buildStreamingSessionOptions({
   const options = {
     provider: providerName,
     sampleRate: 16000,
-    language: language && language !== "auto" ? language : undefined,
+    language:
+      language && language !== "auto" ? getProviderLanguageHint(providerName, language) : undefined,
     keyterms,
     model: settings.cloudTranscriptionModel,
     mode: settings.cloudTranscriptionMode === "byok" ? "byok" : "openwhispr",
     environment: settings.cortiEnvironment,
     tenant: settings.cortiTenant,
   };
+  if (providerName === "sarvam") {
+    // A model left over from another provider resolves as the batch fallback's does.
+    options.model = resolveByokModel("sarvam", options.model);
+    options.sarvamMode = resolveSarvamMode(settings.sarvamMode);
+    options.keyterms =
+      options.model === "saaras:v4"
+        ? sarvamKeyterms(getEffectiveDictionaryWords(settings))
+        : undefined;
+  }
   // Tinfoil realtime shows the live preview for normal dictation (#1120), but
   // assistant voice skips it because the agent window owns that surface.
   if (providerName === "tinfoil-realtime" && !voiceAgentRequested) {
     options.preview = true;
   }
-  if (providerName === "orukeet") {
-    options.model = ORUKEET_MODEL;
+  if (providerName === "gemini" && options.mode !== "byok" && pipelineOptions) {
+    options.pipelineOptions = pipelineOptions;
+  }
+  if (providerName === HOSTED_STT_PROVIDER) {
+    options.model = HOSTED_STT_MODEL;
     if (options.mode !== "byok" && pipelineOptions) options.pipelineOptions = pipelineOptions;
     if (options.mode === "byok") {
       options.baseUrl = settings.remoteTranscriptionUrl || settings.cloudTranscriptionBaseUrl;

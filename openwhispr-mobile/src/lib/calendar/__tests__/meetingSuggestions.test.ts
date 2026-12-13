@@ -8,6 +8,8 @@ import { getMeetingCalendarEventSuggestions } from '../meetingSuggestions';
 const account = (overrides: Partial<GoogleCalendarAccount>): GoogleCalendarAccount =>
   ({
     id: 1,
+    ownerUserId: 'user-1',
+    credentialRef: null,
     googleSubject: `google-sub-${overrides.id ?? 1}`,
     email: null,
     displayName: null,
@@ -85,6 +87,14 @@ describe('getMeetingCalendarEventSuggestions', () => {
     expect(suggestions.map((item) => item.id)).toEqual([201, 102]);
   });
 
+  it('keeps cached suggestions after a temporary refresh failure', () => {
+    const cached = event({ id: 101 });
+    const repo = { getUpcomingEvents: () => [cached] };
+    expect(getMeetingCalendarEventSuggestions([account({ status: 'error' })], repo)).toEqual([
+      cached,
+    ]);
+  });
+
   it('ignores disconnected accounts', () => {
     const repo = {
       getUpcomingEvents: jest.fn(() => [event({ id: 101 })]),
@@ -94,5 +104,57 @@ describe('getMeetingCalendarEventSuggestions', () => {
       getMeetingCalendarEventSuggestions([account({ status: 'needs_reconnect' })], repo),
     ).toEqual([]);
     expect(repo.getUpcomingEvents).not.toHaveBeenCalled();
+  });
+
+  it('filters colleague-only shared calendar events and deduplicates cross-calendar copies', () => {
+    const sharedOnly = event({
+      id: 1,
+      googleCalendarId: 'colleague@example.com',
+      googleEventId: 'colleague-1on1',
+      summary: 'Colleague 1:1',
+      organizerEmail: 'colleague@example.com',
+      attendeesJson: JSON.stringify([
+        { email: 'colleague@example.com', responseStatus: 'accepted', self: false },
+        { email: 'other@example.com', responseStatus: 'accepted', self: false },
+      ]),
+    });
+    const ownCopy = event({
+      id: 2,
+      googleCalendarId: 'primary',
+      googleEventId: 'own-standup',
+      iCalUID: 'standup-uid',
+      summary: 'Standup',
+    });
+    const sharedCopy = event({
+      id: 3,
+      googleCalendarId: 'colleague@example.com',
+      googleEventId: 'shared-standup',
+      iCalUID: 'standup-uid',
+      summary: 'Standup',
+      attendeesJson: JSON.stringify([
+        { email: 'me@example.com', responseStatus: 'accepted', self: true },
+        { email: 'colleague@example.com', responseStatus: 'accepted', self: false },
+      ]),
+    });
+    const repo = {
+      getSelectedCalendars: () =>
+        [
+          { id: 1, accountId: 1, googleCalendarId: 'primary', isPrimary: 1, selected: 1 },
+          {
+            id: 2,
+            accountId: 1,
+            googleCalendarId: 'colleague@example.com',
+            isPrimary: 0,
+            selected: 1,
+          },
+        ] as ReturnType<CalendarRepository['getSelectedCalendars']>,
+      getUpcomingEvents: () => [sharedOnly, ownCopy, sharedCopy],
+    };
+
+    const result = getMeetingCalendarEventSuggestions(
+      [account({ id: 1, email: 'me@example.com' })],
+      repo,
+    );
+    expect(result.map((item) => item.id)).toEqual([2]);
   });
 });

@@ -46,15 +46,10 @@ test("clearing leaderboards keeps the usage summary", () => {
   cache.cacheInsightsSummary("account-1", summary(10));
   cache.cacheLeaderboardAccess("account-1", { state: "ready" });
   cache.cacheLeaderboard("account-1", "board", board("workspace:1"));
-  cache.cachedLeaderboardWeekStarts("account-1").set("workspace:1", {
-    values: ["2026-11-09"],
-    expiresAt: Number.MAX_SAFE_INTEGER,
-  });
 
   cache.clearCachedLeaderboards();
 
   assert.equal(cache.readCachedLeaderboardAccess("account-1"), null);
   assert.equal(cache.readCachedLeaderboard("account-1", "board"), undefined);
-  assert.equal(cache.cachedLeaderboardWeekStarts("account-1").size, 0);
   assert.deepEqual(cache.readCachedInsightsSummary("account-1").value, summary(10));
 });

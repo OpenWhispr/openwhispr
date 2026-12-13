@@ -134,3 +134,67 @@ test("buffers a possible close tag and flushes it when the stream ends", async (
   assert.equal(filter("text</thi"), "text");
   assert.equal(filter.finish(), "</thi");
 });
+
+test("channel filter strips a leaked Gemma thought channel", async () => {
+  const { createStreamingChannelFilter } = await load();
+  const filter = createStreamingChannelFilter();
+  assert.equal(
+    filter("<|channel>thought\n<channel|>The email draft was cancelled."),
+    "The email draft was cancelled."
+  );
+});
+
+test("channel filter strips multi-line thought content and sibling blocks", async () => {
+  const { createStreamingChannelFilter } = await load();
+  const filter = createStreamingChannelFilter();
+  assert.equal(
+    filter(
+      "<|channel>thought\nline 1\nline 2<channel|>First <|channel>thought\nmore<channel|>second"
+    ),
+    "First second"
+  );
+});
+
+test("channel filter handles markers split across chunks", async () => {
+  const { createStreamingChannelFilter } = await load();
+  const filter = createStreamingChannelFilter();
+  const out =
+    filterAll(filter, ["<|chan", "nel>thou", "ght\n<chan", "nel|", ">Hi"]) + filter.finish();
+  assert.equal(out, "Hi");
+});
+
+test("channel filter strips nested channels at every two-chunk boundary", async () => {
+  const { createStreamingChannelFilter } = await load();
+  const input = "<|channel>thought\n<|channel>inner<channel|>outer<channel|>Answer";
+
+  for (let split = 1; split < input.length; split += 1) {
+    const filter = createStreamingChannelFilter();
+    assert.equal(
+      filterAll(filter, [input.slice(0, split), input.slice(split)]) + filter.finish(),
+      "Answer",
+      `split at character ${split}`
+    );
+  }
+});
+
+test("channel filter drops an orphan closer (including split) and flushes trailing plain prefix", async () => {
+  const { createStreamingChannelFilter } = await load();
+  const filter = createStreamingChannelFilter();
+  assert.equal(filterAll(filter, ["a <chan", "nel|>b", " c <"]) + filter.finish(), "a b c <");
+});
+
+test("channel filter discards an unterminated channel and partial closer at finish", async () => {
+  const { createStreamingChannelFilter } = await load();
+  const filter = createStreamingChannelFilter();
+  assert.equal(filter("Hi<|channel>thinking<channel|") + filter.finish(), "Hi");
+  // Safe to reuse after finish().
+  assert.equal(filter("<|channel>thought\n<channel|>Next") + filter.finish(), "Next");
+});
+
+test("channel filter matches case-sensitively without buffering mixed-case prefixes", async () => {
+  const { createStreamingChannelFilter } = await load();
+  const filter = createStreamingChannelFilter();
+  assert.equal(filter("Use <Channel"), "Use <Channel");
+  assert.equal(filter("List /> <|CHANNEL>keep<CHANNEL|>"), "List /> <|CHANNEL>keep<CHANNEL|>");
+  assert.equal(filter.finish(), "");
+});

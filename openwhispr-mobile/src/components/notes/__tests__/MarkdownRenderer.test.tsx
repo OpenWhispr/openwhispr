@@ -9,7 +9,7 @@ type Node = ReturnType<RenderResult['getByText']>;
 // cell's own Text around it.
 function cellText(span: Node): Node {
   let node = span.parent;
-  while (node && node.type !== 'Text') node = node.parent;
+  while (node && (node.type as string) !== 'Text') node = node.parent;
   if (!node) throw new Error('span has no enclosing cell Text');
   return node;
 }
@@ -67,5 +67,20 @@ describe('MarkdownRenderer tables', () => {
   it('keeps cells selectable when the renderer is', () => {
     const { getByText } = render(<MarkdownRenderer content={TABLE} selectable />);
     expect(cellText(getByText('$25')).props.selectable).toBe(true);
+  });
+
+  it('unescapes escaped dollars outside inline code spans and in headings', () => {
+    const { getByText } = render(
+      <MarkdownRenderer
+        content={
+          '# Echo \\$HOME/\\$USER\n\nRun echo \\$HOME/\\$USER and **\\$a** and \\\\\\$b and C:\\$Recycle.Bin and `\\$raw`'
+        }
+      />,
+    );
+    expect(getByText('Echo $HOME/$USER')).toBeOnTheScreen();
+    expect(getByText(/Run echo \$HOME\/\$USER and/)).toBeOnTheScreen();
+    expect(getByText('$a')).toBeOnTheScreen();
+    expect(getByText(/\\\$b and C:\\\$Recycle\.Bin/)).toBeOnTheScreen();
+    expect(getByText(/\\\$raw/)).toBeOnTheScreen();
   });
 });

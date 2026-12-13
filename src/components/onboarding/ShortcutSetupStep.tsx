@@ -147,11 +147,13 @@ export default function ShortcutSetupStep({
 
   return (
     <div
-      className={`mx-auto mt-6 flex w-full flex-col items-center text-center ${dense ? "max-w-sm" : "max-w-lg"}`}
+      className={`mx-auto flex w-full max-w-lg flex-col items-center text-center ${
+        dense ? "mt-3" : "mt-6"
+      }`}
     >
       {candidate ? (
         <div
-          className={`relative flex w-full items-center justify-center ${dense ? "h-12" : "h-40"}`}
+          className={`relative flex w-full items-center justify-center ${dense ? "h-14" : "h-40"}`}
         >
           {captureInput}
           {errorMessage ||
@@ -162,20 +164,36 @@ export default function ShortcutSetupStep({
             ))}
         </div>
       ) : (
-        <div className="relative flex h-44 w-full items-center justify-center rounded-3xl border-2 border-dashed border-[var(--onboarding-control-border)] bg-[var(--onboarding-surface)] px-5">
+        <div
+          className={`relative flex w-full items-center justify-center border-2 border-dashed border-[var(--onboarding-control-border)] bg-[var(--onboarding-surface)] px-5 ${
+            dense ? "h-24 rounded-2xl" : "h-44 rounded-3xl"
+          }`}
+        >
           {captureInput}
           {errorMessage ||
             (heldModifiers ? (
-              <div className="pointer-events-none flex flex-col items-center gap-3">
+              <div
+                className={`pointer-events-none flex flex-col items-center ${
+                  dense ? "gap-1.5" : "gap-3"
+                }`}
+              >
                 <HotkeyChord value={heldModifiers} compact />
                 <p className="text-sm leading-[1.4] text-[var(--onboarding-text-tertiary)]">
                   {t("onboarding.rehaul.hotkey.holding")}
                 </p>
               </div>
             ) : (
-              <div className="pointer-events-none flex flex-col items-center gap-4">
-                <Loader2 className="size-5 animate-spin text-[var(--onboarding-accent)]" />
-                <p className="text-base leading-[1.4] text-[var(--onboarding-text-tertiary)]">
+              <div
+                className={`pointer-events-none flex flex-col items-center ${
+                  dense ? "gap-2" : "gap-4"
+                }`}
+              >
+                <Loader2
+                  className={`${dense ? "size-4" : "size-5"} animate-spin text-[var(--onboarding-accent)]`}
+                />
+                <p
+                  className={`${dense ? "text-sm" : "text-base"} leading-[1.4] text-[var(--onboarding-text-tertiary)]`}
+                >
                   {captureLabel}
                 </p>
               </div>
@@ -185,7 +203,7 @@ export default function ShortcutSetupStep({
 
       <div
         className={`flex flex-wrap items-center justify-center leading-[1.4] text-[var(--onboarding-text-tertiary)] ${
-          dense ? "mt-3 gap-2 text-sm" : "mt-6 gap-3 text-base"
+          dense ? "mt-2.5 gap-2 text-sm" : "mt-6 gap-3 text-base"
         }`}
         aria-live="polite"
       >

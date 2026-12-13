@@ -260,3 +260,24 @@ test("an empty list never hides Private behind a spinner", async (t) => {
   assert.equal(globalThis.__switcherState.defaultRetries, 1);
   assert.equal(globalThis.__switcherState.refreshes, 0);
 });
+
+test("the switcher shows Join a workspace with badge when discoverable workspaces exist", async (t) => {
+  const render = await loadSwitcher(t);
+  let opened = 0;
+
+  const hidden = render({ joinableCount: 0, onOpenJoinWorkspaces: () => (opened += 1) });
+  assert.doesNotMatch(hidden, /workspaces\.switcher\.join/);
+
+  const visible = render({
+    joinableCount: 2,
+    actionableJoinableCount: 1,
+    onOpenJoinWorkspaces: () => (opened += 1),
+  });
+  const rows = menuItems(visible);
+  const joinIndex = rows.findIndex((row) => row.includes("workspaces.switcher.join"));
+  assert.ok(joinIndex >= 0, "shows Join a workspace row");
+  assert.ok(rows[joinIndex].includes("1"), "shows actionable count badge");
+
+  globalThis.__menu.items[joinIndex].onSelect();
+  assert.equal(opened, 1);
+});

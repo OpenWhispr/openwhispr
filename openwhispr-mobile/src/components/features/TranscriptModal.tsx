@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { View, Modal, ScrollView, Pressable, Share, Alert } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { Text } from '@/components/ui/Text';
 import * as Clipboard from 'expo-clipboard';
 import { Transcript } from '@/types';
@@ -19,11 +20,11 @@ export function TranscriptModal({ transcript, visible, onClose }: TranscriptModa
 
   if (!transcript) return null;
 
-  const hasReasonedText = !!(
-    transcript.reasonedText && transcript.reasonedText !== transcript.text
+  const hasOriginalComparison = Boolean(
+    transcript.originalText && transcript.originalText !== transcript.text,
   );
   const displayText =
-    hasReasonedText && activeTab === 'original'
+    hasOriginalComparison && activeTab === 'original'
       ? (transcript.originalText ?? transcript.text)
       : transcript.text;
 
@@ -47,7 +48,11 @@ export function TranscriptModal({ transcript, visible, onClose }: TranscriptModa
       presentationStyle="pageSheet"
       onRequestClose={onClose}
     >
-      <View className="flex-1" style={{ backgroundColor: 'transparent' }}>
+      <SafeAreaView
+        edges={['left', 'right']}
+        className="flex-1"
+        style={{ backgroundColor: 'transparent' }}
+      >
         <View className="flex-row items-center justify-between px-6 pt-12 pb-3">
           <View className="flex-row items-center flex-1">
             <Text className="text-sm text-secondaryLabel">
@@ -70,7 +75,7 @@ export function TranscriptModal({ transcript, visible, onClose }: TranscriptModa
           <Text className="mx-6 mb-2 text-sm text-secondaryLabel">{transcript.cleanupWarning}</Text>
         ) : null}
 
-        {hasReasonedText && (
+        {hasOriginalComparison && (
           <View className="mx-6 mb-2 flex-row bg-tertiarySystemFill rounded-lg p-0.5">
             <Pressable
               onPress={() => setActiveTab('cleaned')}
@@ -129,7 +134,7 @@ export function TranscriptModal({ transcript, visible, onClose }: TranscriptModa
             <Text className="ml-2 text-sm font-semibold text-label">Share</Text>
           </Pressable>
         </View>
-      </View>
+      </SafeAreaView>
     </Modal>
   );
 }

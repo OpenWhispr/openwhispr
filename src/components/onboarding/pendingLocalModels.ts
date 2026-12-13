@@ -245,6 +245,7 @@ export function getPendingLocalModelAvailability(
   const models = usesParakeetManager(selection.provider) ? inventory.parakeet : inventory.whisper;
   if (!models) return "unknown";
   const model = models.find((candidate) => candidate.model === selection.modelId);
+  if (model?.success === false) return "unknown";
   if (model?.downloaded) return "downloaded";
   if (model?.isDownloading) return "downloading";
   return "missing";

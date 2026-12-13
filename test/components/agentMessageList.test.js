@@ -46,6 +46,32 @@ const MESSAGES = [
   message("m4", "assistant", "A shorter plan."),
 ];
 
+test("a regenerated reply still shows earlier private note and folder receipts", async (t) => {
+  const call = { name: "create_note", arguments: "{}", startedAt: 5 };
+  const toolCalls = [
+    { ...call, id: "1", status: "completed", result: "Created Weekly", metadata: { id: 1 } },
+    {
+      ...call,
+      id: "2",
+      status: "error",
+      failed: true,
+      result: "Monthly failed. Created Plans.",
+      metadata: { createdFolder: "Plans" },
+    },
+  ];
+  const markup = await renderList(t, {
+    messages: [
+      {
+        ...message("m2", "assistant", "New reply"),
+        toolCalls,
+        turn: { startedAt: 10, status: "complete" },
+      },
+    ],
+  });
+  assert.match(markup, /Created Weekly/);
+  assert.match(markup, /Monthly failed. Created Plans/);
+});
+
 test("a fork shows its chip above its own turns", async (t) => {
   const markup = await renderList(t, {
     messages: MESSAGES.slice(2),

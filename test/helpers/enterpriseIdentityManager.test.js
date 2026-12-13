@@ -758,3 +758,463 @@ test("eviction reports which audio operations a required record enforced", async
     assert.deepEqual(snapshots.at(-1).enforcedAudioOperations, operations);
   }
 });
+
+function anthropicConfig(version = 3, generation = 1) {
+  const config = managedConfig();
+  const { scopeDefaults } = config.providers[0].config;
+  config.generation = generation;
+  config.providers = [
+    {
+      provider: "anthropic",
+      mode: "managed_required",
+      allowManualSetup: false,
+      version,
+      config: { allowedModels: ["deployment-a", "deployment-b"], scopeDefaults },
+    },
+  ];
+  return config;
+}
+
+const relayBody = {
+  model: "deployment-b",
+  messages: [{ role: "user", content: "synthetic" }],
+  max_tokens: 16,
+};
+
+const chatRequest = (overrides) => request({ inferenceScope: "chatIntelligence", ...overrides });
+
+function createAnthropicHarness(t, respond) {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-anthropic-"));
+  t.after(() => fs.rmSync(tempDir, { recursive: true, force: true }));
+  const harness = {
+    cachePath: path.join(tempDir, "config.json"),
+    config: anthropicConfig(),
+    configCalls: 0,
+    sent: [],
+    snapshots: [],
+  };
+  harness.manager = createEnterpriseIdentityManager({
+    cachePath: harness.cachePath,
+    getApiUrl: () => "https://api.example.com",
+    getAppVersion: () => "1.12.3",
+    tokenStore: { getState: () => ({ token: "openwhispr-session", generation: 4 }) },
+    proxyFetch: async (_url, init) => {
+      if (init.method === "GET") {
+        harness.configCalls += 1;
+        return harness.configStatus
+          ? jsonResponse({ error: "refused" }, harness.configStatus)
+          : jsonResponse({ data: harness.config });
+      }
+      harness.sent.push(init);
+      return respond();
+    },
+    broadcast: (snapshot) => harness.snapshots.push(snapshot),
+  });
+  return harness;
+}
+
+test("Anthropic dispatch binds the session, scope, model and record version to the workspace relay", async (t) => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-anthropic-"));
+  t.after(() => fs.rmSync(tempDir, { recursive: true, force: true }));
+  let config = anthropicConfig();
+  const sent = [];
+  const snapshots = [];
+  let configCalls = 0;
+  let status = 200;
+  let refusalCode;
+  const manager = createEnterpriseIdentityManager({
+    cachePath: path.join(tempDir, "config.json"),
+    getApiUrl: () => "https://api.example.com",
+    getAppVersion: () => "1.12.3",
+    tokenStore: { getState: () => ({ token: "openwhispr-session", generation: 4 }) },
+    proxyFetch: async (url, init) => {
+      if (init.method === "GET") {
+        configCalls += 1;
+        return jsonResponse({ data: config });
+      }
+      sent.push({ url, ...init });
+      return jsonResponse(
+        status === 200 ? {} : { error: "secret upstream details", code: refusalCode },
+        status
+      );
+    },
+    broadcast: (snapshot) => snapshots.push(snapshot),
+  });
+  const getRuntime = () => manager.resolveProvider(chatRequest());
+  const { anthropicRelay, tokenProvider, credentialProvider } = await getRuntime();
+  assert.equal(tokenProvider, undefined);
+  assert.equal(credentialProvider, undefined);
+  const body = relayBody;
+  await assert.rejects(anthropicRelay.send({ ...body, model: "personal" }), /not allowed/);
+  assert.equal(sent.length, 0);
+  // The IPC caller already supplies a scope-specific deadline or a streaming idle signal.
+  const timeout = t.mock.method(AbortSignal, "timeout");
+  await anthropicRelay.send(body, new AbortController().signal);
+  assert.equal(timeout.mock.callCount(), 0, "the relay must not shorten the caller's deadline");
+  timeout.mock.restore();
+  assert.equal(
+    sent[0].url,
+    `https://api.example.com/api/workspaces/${workspaceId}/enterprise-providers/anthropic/messages`
+  );
+  assert.deepEqual(JSON.parse(sent[0].body), {
+    ...body,
+    configVersion: 3,
+    inferenceScope: "chatIntelligence",
+  });
+  assert.equal(sent[0].redirect, "error");
+  assert.deepEqual(sent[0].headers.Authorization, "Bearer openwhispr-session");
+  assert.ok(sent[0].headers["x-openwhispr-capabilities"].split(",").includes("managed-anthropic"));
+  assert.equal(sent[0].headers["x-api-key"], undefined);
+  assert.ok(!JSON.stringify(await manager.getConfig(request())).includes("openwhispr-session"));
+
+  const cancelled = new AbortController();
+  cancelled.abort();
+  await assert.rejects(anthropicRelay.send(body, cancelled.signal), { name: "AbortError" });
+  assert.equal(sent.length, 1);
+  status = 403;
+  refusalCode = "FEATURE_BLOCKED";
+  await assert.rejects(anthropicRelay.send(body), { status });
+  assert.equal(sent[0].signal.aborted, false);
+  refusalCode = "MANAGED_CONFIG_CHANGED";
+  status = 409;
+  config = anthropicConfig(4, 2);
+  await assert.rejects(anthropicRelay.send(body), { status, code: refusalCode });
+  assert.equal(sent[0].signal.aborted, false, "a version bump leaves accepted streams running");
+  await manager.getConfig(chatRequest());
+  await assert.rejects(anthropicRelay.send(body), { code: "MANAGED_CONFIG_CHANGED" });
+  assert.equal(sent.length, 3, "a stale tool follow-up never dispatches again");
+
+  status = 200;
+  const next = await getRuntime();
+  assert.equal(configCalls, 2, "the refusal refetches the envelope once");
+  assert.deepEqual(
+    snapshots.map((snapshot) => snapshot.config?.providers[0].version),
+    [3, 4],
+    "the refreshed envelope is broadcast, never an empty one"
+  );
+  await next.anthropicRelay.send(body);
+  assert.equal(JSON.parse(sent[3].body).configVersion, 4);
+  manager.clear();
+  assert.ok(sent[3].signal.aborted);
+  await assert.rejects(next.anthropicRelay.send(body), { name: "AbortError" });
+  assert.equal(sent.length, 4);
+});
+
+test("relay refusals other than a removed or changed record fail only that call", async (t) => {
+  let refusal = null;
+  const harness = createAnthropicHarness(t, () =>
+    refusal ? jsonResponse(refusal.body, refusal.status) : jsonResponse({})
+  );
+  const { anthropicRelay } = await harness.manager.resolveProvider(chatRequest());
+  await anthropicRelay.send(relayBody);
+  const cached = fs.readFileSync(harness.cachePath, "utf8");
+  for (const [status, code] of [
+    [403, "SSO_REQUIRED"],
+    [403, "POLICY_UNRESOLVABLE"],
+    [403, "PROVIDER_PILOT_DISABLED"],
+    [401],
+    [403],
+    [409],
+    [426],
+    [429],
+    [500],
+  ]) {
+    refusal = { status, body: { error: "secret upstream details", code } };
+    await assert.rejects(anthropicRelay.send(relayBody), { status, code });
+  }
+  assert.equal(harness.sent[0].signal.aborted, false, "the open stream keeps running");
+  // Only a broadcast can retire enterprise audio or stop a managed meeting.
+  assert.equal(harness.snapshots.length, 1);
+  assert.equal(fs.readFileSync(harness.cachePath, "utf8"), cached);
+  assert.equal((await harness.manager.getConfig(chatRequest())).status, "current");
+  assert.equal(harness.configCalls, 1);
+  refusal = null;
+  await anthropicRelay.send(relayBody);
+  assert.equal(harness.sent.length, 11);
+});
+
+for (const [status, code] of [
+  [404, "PROVIDER_NOT_CONFIGURED"],
+  [403, "PROVIDER_NOT_ALLOWED"],
+]) {
+  test(`a ${code} relay refusal refetches the workspace envelope instead of emptying it`, async (t) => {
+    let refused = false;
+    const harness = createAnthropicHarness(t, () =>
+      refused ? jsonResponse({ error: "secret upstream details", code }, status) : jsonResponse({})
+    );
+    const { anthropicRelay } = await harness.manager.resolveProvider(chatRequest());
+    await anthropicRelay.send(relayBody);
+    refused = true;
+    // The workspace removed Anthropic; its other providers stay as they were.
+    harness.config = { ...anthropicConfig(3, 2), providers: [] };
+    // The first refusal also stops the other request sent under the same record.
+    const settled = await Promise.allSettled([
+      anthropicRelay.send(relayBody),
+      anthropicRelay.send(relayBody),
+    ]);
+    assert.deepEqual(
+      settled.map((result) => result.status),
+      ["rejected", "rejected"]
+    );
+    assert.ok(settled.some((result) => result.reason?.code === code));
+    assert.ok(harness.sent[0].signal.aborted, "streams sent under the refused record stop");
+    await harness.manager.getConfig(chatRequest());
+    assert.equal(harness.configCalls, 2, "concurrent refusals share one refetch");
+    assert.equal(harness.snapshots.length, 2);
+    assert.ok(
+      harness.snapshots.every((snapshot) => snapshot.config !== null),
+      "no refusal broadcasts an empty envelope that would claim nothing is enforced"
+    );
+    assert.deepEqual(harness.snapshots[1].config.providers, []);
+    assert.equal(JSON.parse(fs.readFileSync(harness.cachePath, "utf8")).entries.length, 1);
+  });
+}
+
+test("a relay refusal whose refetch is refused evicts with the enforcement it last held", async (t) => {
+  let refused = false;
+  const harness = createAnthropicHarness(t, () =>
+    refused
+      ? jsonResponse({ error: "secret upstream details", code: "PROVIDER_NOT_ALLOWED" }, 403)
+      : jsonResponse({})
+  );
+  const { anthropicRelay } = await harness.manager.resolveProvider(chatRequest());
+  await anthropicRelay.send(relayBody);
+  refused = true;
+  const fetchConfig = harness.manager.getConfig;
+  // Membership was revoked: the config request is refused as well.
+  harness.configStatus = 403;
+  const settled = await Promise.allSettled([
+    anthropicRelay.send(relayBody),
+    anthropicRelay.send(relayBody),
+  ]);
+  assert.ok(settled.every((result) => result.status === "rejected"));
+  await fetchConfig(chatRequest()).catch(() => {});
+  const evictions = harness.snapshots.filter((snapshot) => snapshot.config === null);
+  assert.ok(evictions.length >= 1);
+  for (const eviction of evictions) {
+    assert.equal(eviction.enforcementRequired, true);
+    assert.ok(eviction.enforcedScopes.includes("chatIntelligence"));
+  }
+});
+
+test("only removing Anthropic cancels open relay streams; version bumps block stale dispatches", async (t) => {
+  const harness = createAnthropicHarness(t, () => jsonResponse({}));
+  const { anthropicRelay } = await harness.manager.resolveProvider(chatRequest());
+  await anthropicRelay.send(relayBody);
+  // An Azure, Bedrock or certificate edit moves only the workspace generation.
+  harness.config = anthropicConfig(3, 2);
+  await harness.manager.getConfig(chatRequest({ forceRefresh: true }));
+  assert.equal(harness.sent[0].signal.aborted, false);
+  await anthropicRelay.send(relayBody);
+  // Adding a model bumps Anthropic's record version: accepted streams keep running,
+  // while stale dispatches on the old relay are rejected without hitting the network.
+  harness.config = anthropicConfig(4, 3);
+  await harness.manager.getConfig(chatRequest({ forceRefresh: true }));
+  assert.equal(harness.sent[1].signal.aborted, false);
+  await assert.rejects(anthropicRelay.send(relayBody), { code: "MANAGED_CONFIG_CHANGED" });
+  // Removing Anthropic cancels open relay streams immediately.
+  const next = await harness.manager.resolveProvider(chatRequest());
+  await next.anthropicRelay.send(relayBody);
+  harness.config = { ...anthropicConfig(4, 4), providers: [] };
+  await harness.manager.getConfig(chatRequest({ forceRefresh: true }));
+  assert.ok(harness.sent[2].signal.aborted);
+  await assert.rejects(next.anthropicRelay.send(relayBody), { name: "AbortError" });
+});
+
+test("clearing one identity leaves another identity's relay requests running", async (t) => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-anthropic-"));
+  t.after(() => fs.rmSync(tempDir, { recursive: true, force: true }));
+  const cachePath = path.join(tempDir, "config.json");
+  const otherWorkspaceId = "44444444-4444-4444-8444-444444444444";
+  const manager = createEnterpriseIdentityManager({
+    cachePath,
+    getApiUrl: () => "https://api.example.com",
+    getAppVersion: () => "1.12.3",
+    tokenStore: { getState: () => ({ token: "openwhispr-session", generation: 4 }) },
+    proxyFetch: async (url, { method, signal }) => {
+      if (method === "GET") {
+        const config = anthropicConfig();
+        if (url.includes(otherWorkspaceId)) {
+          config.workspaceId = otherWorkspaceId;
+          config.identity.subject = `workspace:${otherWorkspaceId}`;
+        }
+        return jsonResponse({ data: config });
+      }
+      return new Promise((_resolve, reject) =>
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true })
+      );
+    },
+  });
+  const relayFor = async (overrides) =>
+    (await manager.resolveProvider(chatRequest(overrides))).anthropicRelay;
+  const leaving = (await relayFor()).send(relayBody);
+  const kept = (await relayFor({ workspaceId: otherWorkspaceId })).send(relayBody);
+  const keptState = settles(kept);
+
+  manager.clear({ keep: { accountId, workspaceId: otherWorkspaceId } });
+  await assert.rejects(leaving, { name: "AbortError" });
+  await flush();
+  assert.equal(keptState.settled, false, "the kept identity's request keeps running");
+  assert.deepEqual(
+    JSON.parse(fs.readFileSync(cachePath, "utf8")).entries.map((entry) => entry.workspaceId),
+    [otherWorkspaceId]
+  );
+
+  manager.clear();
+  await assert.rejects(kept, { name: "AbortError" });
+});
+
+test("token-rotation clear preserves active Anthropic relay streams while evicting cache", async (t) => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-anthropic-rot-"));
+  t.after(() => fs.rmSync(tempDir, { recursive: true, force: true }));
+  const cachePath = path.join(tempDir, "config.json");
+  let generation = 4;
+  let token = "token-1";
+  let resolveRelay;
+  const manager = createEnterpriseIdentityManager({
+    cachePath,
+    getApiUrl: () => "https://api.example.com",
+    getAppVersion: () => "1.12.3",
+    tokenStore: { getState: () => ({ token, generation }) },
+    proxyFetch: async (_url, { method, signal }) => {
+      if (method === "GET") return jsonResponse({ data: anthropicConfig() });
+      return new Promise((resolve, reject) => {
+        resolveRelay = () => resolve(jsonResponse({ ok: true }));
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      });
+    },
+  });
+  const { anthropicRelay } = await manager.resolveProvider(chatRequest());
+  const active = anthropicRelay.send(relayBody);
+  const state = settles(active);
+
+  generation = 5;
+  token = "token-2";
+  manager.clear({ preserveActiveStreams: true });
+  await flush();
+  assert.equal(state.settled, false, "routine token rotation keeps active relay streams alive");
+  resolveRelay();
+  const response = await active;
+  assert.equal(response.ok, true);
+
+  // Sign-out clear without preserveActiveStreams still aborts active streams.
+  const { anthropicRelay: nextRelay } = await manager.resolveProvider(
+    chatRequest({ expectedAuthGeneration: 5 })
+  );
+  const nextActive = nextRelay.send(relayBody);
+  manager.clear();
+  await assert.rejects(nextActive, { name: "AbortError" });
+});
+
+test("refreshing an Anthropic record with mode disabled aborts active relay streams", async (t) => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-anthropic-disabled-"));
+  t.after(() => fs.rmSync(tempDir, { recursive: true, force: true }));
+  let config = anthropicConfig();
+  const manager = createEnterpriseIdentityManager({
+    cachePath: path.join(tempDir, "config.json"),
+    getApiUrl: () => "https://api.example.com",
+    getAppVersion: () => "1.12.3",
+    tokenStore: { getState: () => ({ token: "openwhispr-session", generation: 4 }) },
+    proxyFetch: async (_url, { method, signal }) => {
+      if (method === "GET") return jsonResponse({ data: config });
+      return new Promise((_resolve, reject) =>
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true })
+      );
+    },
+  });
+  const { anthropicRelay } = await manager.resolveProvider(chatRequest());
+  const active = anthropicRelay.send(relayBody);
+
+  config = {
+    ...anthropicConfig(),
+    generation: 2,
+    providers: [{ ...anthropicConfig().providers[0], mode: "disabled" }],
+  };
+  await manager.getConfig({ ...request(), forceRefresh: true });
+  await assert.rejects(active, { name: "AbortError" });
+});
+
+test("stream preserved across routine token rotation still aborts when Anthropic is later disabled", async (t) => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-anthropic-rot-disable-"));
+  t.after(() => fs.rmSync(tempDir, { recursive: true, force: true }));
+  let generation = 4;
+  let token = "token-1";
+  let config = anthropicConfig();
+  const manager = createEnterpriseIdentityManager({
+    cachePath: path.join(tempDir, "config.json"),
+    getApiUrl: () => "https://api.example.com",
+    getAppVersion: () => "1.12.3",
+    tokenStore: { getState: () => ({ token, generation }) },
+    proxyFetch: async (_url, { method, signal }) => {
+      if (method === "GET") return jsonResponse({ data: config });
+      return new Promise((_resolve, reject) =>
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true })
+      );
+    },
+  });
+  const { anthropicRelay } = await manager.resolveProvider(chatRequest());
+  const active = anthropicRelay.send(relayBody);
+
+  // Routine token rotation preserves active stream.
+  generation = 5;
+  token = "token-2";
+  manager.clear({ preserveActiveStreams: true });
+  await flush();
+
+  // Admin subsequently disables Anthropic; next config refresh under token-2 aborts the preserved stream.
+  config = {
+    ...anthropicConfig(),
+    generation: 2,
+    providers: [{ ...anthropicConfig().providers[0], mode: "disabled" }],
+  };
+  await manager.getConfig({ ...request({ expectedAuthGeneration: 5 }), forceRefresh: true });
+  await assert.rejects(active, { name: "AbortError" });
+});
+
+test("mapEnterpriseError maps non-HTTP Anthropic errors and wrapped fetch timeouts accurately", () => {
+  const { mapEnterpriseError } = require("../../src/helpers/enterpriseProviderErrors");
+  const internal = mapEnterpriseError("anthropic", new Error("Managed Anthropic stream failed"));
+  assert.equal(internal.messageKey, "common.managedConfigUnavailable");
+  assert.notEqual(internal.code, "NETWORK_ERROR");
+
+  const wrappedTimeout = mapEnterpriseError(
+    "anthropic",
+    Object.assign(new Error("fetch failed"), {
+      name: "AI_APICallError",
+      cause: Object.assign(new Error("headers timeout"), { code: "UND_ERR_HEADERS_TIMEOUT" }),
+    })
+  );
+  assert.equal(wrappedTimeout.messageKey, "providerErrors.timeout");
+  assert.equal(wrappedTimeout.retryable, true);
+
+  const aborted = mapEnterpriseError("anthropic", new DOMException("Aborted", "AbortError"));
+  assert.equal(aborted.code, "TRANSCRIPTION_CANCELLED");
+  assert.notEqual(aborted.messageKey, "providerErrors.unreachable");
+});
+
+test("mapEnterpriseError maps Anthropic relay refusals without leaking upstream details", () => {
+  const { mapEnterpriseError } = require("../../src/helpers/enterpriseProviderErrors");
+  const cases = [
+    [{ status: 409, code: "MANAGED_CONFIG_CHANGED" }, "common.managedConfigLoading", true],
+    [{ status: 403, code: "SSO_REQUIRED" }, "enterprise.audio.errors.ssoRequired", undefined],
+    [{ status: 401, code: "AUTH_EXPIRED" }, "enterprise.audio.errors.signInRequired", undefined],
+    [{ status: 426, code: "UPDATE_REQUIRED" }, "models.policy.versionBlocked", undefined],
+    [{ status: 429, code: "rate_limit_error" }, "providerErrors.rateLimited", true],
+    [{ status: 529, code: "overloaded_error" }, "providerErrors.unavailable", true],
+    [{ status: 413, code: "PROMPT_TOO_LONG" }, "providerErrors.requestTooLarge", undefined],
+    [{ status: 400, code: "invalid_request_error" }, "providerErrors.badRequest", undefined],
+    [{ status: 403, code: "MODEL_NOT_ALLOWED" }, "common.policyAiProcessingRestricted", undefined],
+    [
+      { status: 404, code: "PROVIDER_NOT_CONFIGURED" },
+      "common.managedConfigUnavailable",
+      undefined,
+    ],
+  ];
+  for (const [errProps, expectedKey, expectedRetryable] of cases) {
+    const err = Object.assign(new Error("SECRET_UPSTREAM_BODY_DO_NOT_LEAK"), errProps);
+    const mapped = mapEnterpriseError("anthropic", err);
+    assert.equal(mapped.messageKey, expectedKey);
+    assert.equal(mapped.retryable, expectedRetryable);
+    assert.ok(!mapped.message.includes("SECRET_UPSTREAM_BODY"));
+  }
+});

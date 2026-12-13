@@ -8,7 +8,9 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text } from '@/components/ui/Text';
+import { readableColumn } from '@/components/ui/readableColumn';
 import { AppFont } from '@/lib/fonts';
 
 export interface SpeakerRenameSuggestion {
@@ -31,6 +33,7 @@ export function SpeakerRenameSheet({
   onCancel,
   onSave,
 }: SpeakerRenameSheetProps) {
+  const insets = useSafeAreaInsets();
   const [name, setName] = useState(initialName);
   const trimmed = name.trim();
 
@@ -42,10 +45,12 @@ export function SpeakerRenameSheet({
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onCancel}>
       <KeyboardAvoidingView
         className="flex-1 justify-end bg-black/30"
+        style={{ paddingLeft: insets.left, paddingRight: insets.right }}
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       >
         <View
           className="gap-4 rounded-t-[24px] bg-systemBackground px-5 pb-8 pt-5"
+          style={readableColumn}
           testID="speaker-rename-sheet"
         >
           <Text accessibilityRole="header" className="text-lg font-semibold text-label">

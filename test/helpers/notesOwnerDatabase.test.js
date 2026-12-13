@@ -247,6 +247,26 @@ test("getOwnNoteByCalendarEventId never resumes a teammate's note for the same e
   db.updateNote(own.id, { calendar_event_id: "event-1" });
   assert.equal(db.getOwnNoteByCalendarEventId("event-1").id, own.id);
 
+  const mobileLink = JSON.stringify({
+    provider: "google_calendar",
+    calendarId: "teammate",
+    eventId: "event-1",
+    iCalUID: "uid",
+  });
+  db.upsertNoteFromCloud(
+    cloudNote({
+      id: "mobile-teammate",
+      client_note_id: "mobile-client",
+      calendar_event_id: mobileLink,
+      user_id: "teammate",
+    }),
+    null,
+    space.id
+  );
+  assert.ok(db.db.prepare("SELECT id FROM notes WHERE calendar_event_id = ?").get(mobileLink));
+  assert.equal(db.getOwnNoteByCalendarEventId(mobileLink), null);
+  assert.equal(db.getOwnNoteByCalendarEventId("event-1").id, own.id);
+
   db.db.close();
 });
 

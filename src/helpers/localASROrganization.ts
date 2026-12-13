@@ -1,8 +1,9 @@
 import { registryData as modelData } from "../models/registryData.js";
 
 const catalog = (): typeof modelData.parakeetModels => modelData.parakeetModels;
-// Oruk leads: it is the recommended local route, so it is the first tab everywhere.
+// OpenWhispr leads: it is the recommended local route, so it is the first tab everywhere.
 export const LOCAL_ASR_ORGANIZATIONS = [
+  { id: "openwhispr", name: "OpenWhispr" },
   { id: "oruk", name: "Oruk" },
   { id: "whisper", name: "OpenAI" },
   { id: "nvidia", name: "NVIDIA" },
@@ -10,9 +11,12 @@ export const LOCAL_ASR_ORGANIZATIONS = [
 ];
 
 export function getASRModelOrganization(modelId: string): string {
+  const model = catalog()[modelId];
   return (
-    catalog()[modelId]?.organization?.id ||
-    (catalog()[modelId]?.modelType === "cohere-transcribe" ? "cohere" : "nvidia")
+    model?.organization?.id ||
+    (model?.modelType === "cohere-transcribe" || model?.modelType === "cohere-transcribe-v2"
+      ? "cohere"
+      : "nvidia")
   );
 }
 
@@ -22,5 +26,10 @@ export function getSelectedASROrganization(backend: string, modelId: string): st
 }
 
 export function usesParakeetManager(organizationId: string): boolean {
-  return organizationId === "oruk" || organizationId === "nvidia" || organizationId === "cohere";
+  return (
+    organizationId === "openwhispr" ||
+    organizationId === "oruk" ||
+    organizationId === "nvidia" ||
+    organizationId === "cohere"
+  );
 }

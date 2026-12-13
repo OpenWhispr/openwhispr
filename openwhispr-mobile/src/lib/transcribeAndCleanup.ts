@@ -14,14 +14,17 @@ import { cleanupRunsOnDevice } from './aiWorkflows';
 import { cleanupTranscript } from './cleanupTranscript';
 import { isDictationContext } from './dictationHints';
 import { isToneApplicable } from './keyboardTone';
-import { getLocalReasoningReadiness } from './localReasoning';
+import { shouldTranslate, withTranslationWarning } from './keyboardTranslation';
+import { isLocalCleanupOptionKey } from './localCleanupCatalog';
 import { isNoSpeechError } from './permissions';
+import { resolveLocalCleanupChoice } from '@/services/reasoning/LocalCleanupModelService';
 import { withRetry, type RetryOptions } from './retry';
 import { expandSnippets } from './snippets';
+import { translateTranscript } from './translateTranscript';
 import { isUsageLimitError } from './usageLimitError';
 import type { KeyboardTone, TranscriptionRequest, TranscriptionResponse } from '@/types';
 
-type ProcessingStage = 'transcribing' | 'cleaning';
+type ProcessingStage = 'transcribing' | 'cleaning' | 'translating';
 
 export interface DictationProcessingLifecycle {
   onStage?: (stage: ProcessingStage, details?: { fusedCleanup?: boolean }) => void;
@@ -42,6 +45,7 @@ export interface DictationProcessingResult {
   transcription: TranscriptionResponse;
   cleanupApplied: boolean;
   fusedCleanup: boolean;
+  translatedTo?: string;
 }
 
 // The transcript before any cleanup pass: returned for local/private transcripts
@@ -73,16 +77,23 @@ function cleansLocalTranscript(request: TranscriptionRequest): boolean {
 
 // Cleanup runs On-Device without the user having saved On-Device for it: unset or held on Cloud in
 // Local Mode, or held there automatically (pinnedInference), which a dictation change keeps in any
-// mode. When Apple Intelligence can't run, AI Models already says that cleanup is skipped, so it is
-// skipped quietly rather than warning on every transcript the user never asked to clean. The cached
-// readiness outlives a fix in iOS Settings, so it is checked again before skipping.
+// mode. When neither OpenWhispr Text Edit nor Apple Intelligence can run, AI Models already says
+// that cleanup is skipped, so it is skipped quietly rather than warning on every transcript the
+// user never asked to clean. The cached Apple Intelligence readiness outlives a fix in iOS
+// Settings, so it is checked again before skipping.
 async function skipsLocalModeCleanup(request: TranscriptionRequest): Promise<boolean> {
   if (request.cleanupRoute?.mode !== 'local') return false;
   const config = useConfigStore.getState().config;
   if (config?.inference?.cleanup?.mode === 'local' && !config.pinnedInference?.includes('cleanup'))
     return false;
-  if ((await getLocalReasoningReadiness()).status === 'ready') return false;
-  return (await getLocalReasoningReadiness({ refresh: true })).status !== 'ready';
+  const picked = isLocalCleanupOptionKey(request.cleanupRoute.modelId)
+    ? request.cleanupRoute.modelId
+    : undefined;
+  let { choice } = await resolveLocalCleanupChoice(picked);
+  if (choice.engine === 'none') {
+    ({ choice } = await resolveLocalCleanupChoice(picked, { refreshAppleReadiness: true }));
+  }
+  return choice.engine === 'none';
 }
 
 // Tones are a Cloud cleanup option: On-Device cleanup never takes one, and in Private mode the
@@ -368,12 +379,55 @@ async function processTranscriptionJob(
   };
 }
 
+// Keyboard dictation only: translates the final text (cleaned or raw, snippets expanded) with the
+// job's pinned cleanup route. originalText stays the raw transcript. A skipped or failed translation
+// keeps the untranslated text, and its reason joins any warning cleanup left.
+async function applyTranslation(
+  result: DictationProcessingResult,
+  request: TranscriptionRequest,
+  lifecycle: DictationProcessingLifecycle,
+): Promise<DictationProcessingResult> {
+  const target = request.translationTarget;
+  if (request.requestContext !== 'keyboard' || !target) return result;
+  if (!shouldTranslate(request.language, target)) return result;
+  if (lifecycle.shouldCancel?.() || !result.text.trim()) return result;
+
+  let skipReason: string | undefined;
+  lifecycle.onStage?.('translating');
+  const translation = await translateTranscript(result.text, {
+    target,
+    inferenceRoute: result.transcription.cleanupRoute,
+    cleanupUnavailable: result.transcription.cleanupUnavailable,
+    onSkipped: (reason): void => {
+      skipReason = reason;
+    },
+    shouldCancel: lifecycle.shouldCancel,
+  });
+  if (!translation.translated) {
+    if (!skipReason) return result;
+    return {
+      ...result,
+      transcription: {
+        ...result.transcription,
+        cleanupWarning: withTranslationWarning(result.transcription.cleanupWarning, skipReason),
+      },
+    };
+  }
+  return {
+    ...result,
+    text: translation.text,
+    translatedTo: target,
+    transcription: { ...result.transcription, text: translation.text, translatedTo: target },
+  };
+}
+
 export async function transcribeAndCleanup(
   request: TranscriptionRequest,
   lifecycle: DictationProcessingLifecycle = {},
 ): Promise<DictationProcessingResult> {
   return withActiveProviderJob(
     request.provider === 'byok' ? (request.jobId ?? request.clientTranscriptionId) : undefined,
-    () => processTranscriptionJob(request, lifecycle),
+    async () =>
+      applyTranslation(await processTranscriptionJob(request, lifecycle), request, lifecycle),
   );
 }

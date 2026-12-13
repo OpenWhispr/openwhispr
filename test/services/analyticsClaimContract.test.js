@@ -1,9 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const fs = require("node:fs");
-const path = require("node:path");
-
-const read = (relativePath) => fs.readFileSync(path.join(__dirname, "../..", relativePath), "utf8");
+const { readSource: read } = require("../helpers/harness/sourceText");
 
 test("syncing analytics never adopts unattributed counters", () => {
   assert.equal(
@@ -78,7 +75,8 @@ test("joining obtains explicit analytics consent first without rollback coupling
 test("the Privacy leaderboard toggle preserves the same consent ordering", () => {
   const settings = read("src/components/SettingsPage.tsx");
   const updateStart = settings.indexOf("const updateLeaderboardParticipation");
-  const update = settings.slice(updateStart, settings.indexOf("// Signed out", updateStart));
+  // Up to the end of its useCallback.
+  const update = settings.slice(updateStart, settings.indexOf("\n  );\n", updateStart));
 
   assert.ok(update.includes("enableInsightsSync({ confirmWhenEmpty: true })"));
   assert.ok(

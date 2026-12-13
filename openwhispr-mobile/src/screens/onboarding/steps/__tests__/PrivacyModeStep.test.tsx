@@ -3,6 +3,7 @@ import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 import { PrivacyModeStep } from '../PrivacyModeStep';
 import { chooseOnboardingMode } from '@/lib/onboardingMode';
 import { OnboardingError } from '@/lib/onboardingErrors';
+import { LocalCleanupModelService } from '@/services/reasoning/LocalCleanupModelService';
 let mockSelectedMode: string | null = null;
 jest.mock('@/lib/sentry', () => ({ Sentry: { captureException: jest.fn() } }));
 jest.mock('@/store/useOnboardingStore', () => ({
@@ -134,6 +135,26 @@ describe('cleanup line', () => {
     expect(screen.getByText(hint)).toBeTruthy();
     expect(screen.getAllByTestId('icon-Minus')).toHaveLength(1);
     expect(screen.queryByText(/Cleanup with Apple Intelligence/)).toBeNull();
+  });
+
+  // A cleanup model is a separate download, so the line isn't checked as included.
+  it.each([
+    [
+      'unsupportedDevice',
+      'Download OpenWhispr Text Edit in Settings → AI Models → Text Cleanup. Until then, you’ll get the raw transcription.',
+    ],
+    [
+      'unsupportedOS',
+      'Download OpenWhispr Text Edit in Settings → AI Models → Text Cleanup, or update to iOS 26 for Apple Intelligence.',
+    ],
+  ])('offers a cleanup model download when %s', async (status, hint) => {
+    const available = jest.spyOn(LocalCleanupModelService, 'isAvailable').mockReturnValue(true);
+    mockReadiness = { status };
+    const screen = await renderStep();
+    expect(screen.getByText('Optional on-device cleanup')).toBeTruthy();
+    expect(screen.getByText(hint)).toBeTruthy();
+    expect(screen.getAllByTestId('icon-Minus')).toHaveLength(1);
+    available.mockRestore();
   });
 
   it('names no Apple Intelligence on Android', async () => {

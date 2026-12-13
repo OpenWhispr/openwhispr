@@ -44,5 +44,9 @@ int main(void) {
         assert(!g_isKeyDown);
         assert(LowLevelMouseProc(HC_ACTION, WM_XBUTTONUP, (LPARAM)&event) == 1);
     }
+    // The hook only queues events; print them the way the output thread would.
+    for (LONG i = g_outputTail; i != g_outputHead; i = (i + 1) & (OUTPUT_QUEUE_CAPACITY - 1)) {
+        printf(g_outputQueue[i] == EVENT_KEY_DOWN ? "KEY_DOWN\n" : "KEY_UP\n");
+    }
     return 0;
 }

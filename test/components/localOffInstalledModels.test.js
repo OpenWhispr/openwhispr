@@ -53,7 +53,7 @@ test.after(async () => {
   await happyWindow.happyDOM.close();
 });
 
-async function renderList(t, { policy, scope = "transcription" }) {
+async function renderList(t, { policy, scope = "transcription", unreadable = false }) {
   const deleted = [];
   let cleared = false;
   const remove = async (id) => {
@@ -64,8 +64,13 @@ async function renderList(t, { policy, scope = "transcription" }) {
     listWhisperModels: async () => ({
       success: true,
       models: [
-        { model: "base", downloaded: !cleared && !deleted.includes("base") },
-        { model: "small", downloaded: false },
+        {
+          model: "base",
+          downloaded: !unreadable && !cleared && !deleted.includes("base"),
+          filesPresent: unreadable && !deleted.includes("base"),
+          success: !unreadable,
+        },
+        { model: "small", downloaded: false, success: false },
       ],
     }),
     listParakeetModels: async () => ({
@@ -156,6 +161,15 @@ test("with Local off, a member can still see and delete each installed speech mo
 
   await list.deleteFirst();
 
+  assert.deepEqual(list.deleted, ["base"]);
+  assert.doesNotMatch(list.html(), /Base/);
+});
+
+test("with Local off, confirmed unreadable speech files can still be removed", async (t) => {
+  const list = await renderList(t, { policy: managed(["openwhispr"]), unreadable: true });
+  assert.match(list.html(), /Base/);
+  assert.doesNotMatch(list.html(), /Small/);
+  await list.deleteFirst();
   assert.deepEqual(list.deleted, ["base"]);
   assert.doesNotMatch(list.html(), /Base/);
 });

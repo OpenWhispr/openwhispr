@@ -1,5 +1,5 @@
 // Main-process AI SDK factory for enterprise providers (Bedrock, Azure,
-// Vertex). These SDKs depend on Node-only APIs (fs, process, AWS/Azure/Google
+// Vertex, and Managed Anthropic). These SDKs depend on Node-only APIs (fs, process, AWS/Azure/Google
 // credential chains) and can't run in a Vite-bundled renderer, which is why
 // they live here and not in `src/services/ai/providers.ts`. The renderer's
 // counterpart handles cloud + local providers only.
@@ -9,9 +9,12 @@
 // who never select an enterprise provider.
 
 const { isAllowedAzureEndpoint } = require("./enterpriseManagedConfig.mjs");
+const { bedrockRegion, vertexLocation } = require("./cloudRegions");
 
-async function getEnterpriseAIModel(provider, model, apiKey, enterprise) {
+async function getEnterpriseAIModel(provider, model, apiKey, enterprise, options = {}) {
   switch (provider) {
+    case "anthropic":
+      return createManagedAnthropicModel(model, enterprise, options.thinking);
     case "bedrock":
       return createBedrockModel(model, enterprise);
     case "azure":
@@ -23,9 +26,71 @@ async function getEnterpriseAIModel(provider, model, apiKey, enterprise) {
   }
 }
 
+// The SDK can't express every catalog value that turns thinking off
+// (`between_tools`), so single replies pass it here.
+function createManagedAnthropicModel(model, enterprise, thinkingOverride) {
+  const relay = enterprise?.anthropicRelay;
+  if (!relay) throw new Error("Managed Anthropic requires an active workspace connection.");
+  const { createAnthropic } = require("@ai-sdk/anthropic");
+  return createAnthropic({
+    baseURL: relay.baseURL,
+    // The SDK requires an explicit credential to bypass its environment lookup.
+    // Only the main-process session headers are attached by relay.send.
+    authToken: "workspace-relay",
+    fetch: async (_url, init) => {
+      const { messages, system, max_tokens, temperature, stream, tools, thinking } = JSON.parse(
+        init.body
+      );
+      const localTools = tools?.map(({ type, name, description, input_schema }) => {
+        if (type || input_schema?.type !== "object")
+          throw new Error("Managed Anthropic supports local function tools only.");
+        const { properties, required, additionalProperties } = input_schema;
+        return {
+          name,
+          description,
+          input_schema: { type: "object", properties, required, additionalProperties },
+        };
+      });
+      const response = await relay.send(
+        {
+          model,
+          messages,
+          system,
+          ...(typeof max_tokens === "number" ? { max_tokens: Math.min(max_tokens, 32768) } : {}),
+          temperature,
+          stream,
+          tools: localTools,
+          thinking: thinkingOverride ?? thinking,
+        },
+        AbortSignal.any([init.signal, enterprise.workspaceSignal].filter(Boolean))
+      );
+      // Reset the streaming idle timer on raw SSE bytes (including Anthropic
+      // keep-alive pings that the SDK swallows without emitting stream parts).
+      if (stream && typeof enterprise.onStreamActivity === "function" && response?.body) {
+        const onActivity = enterprise.onStreamActivity;
+        onActivity();
+        const body = response.body.pipeThrough(
+          new TransformStream({
+            transform(chunk, controller) {
+              onActivity();
+              controller.enqueue(chunk);
+            },
+          })
+        );
+        return new Response(body, {
+          status: response.status,
+          statusText: response.statusText,
+          headers: response.headers,
+        });
+      }
+      return response;
+    },
+  })(model);
+}
+
 async function createBedrockModel(model, enterprise) {
   const { createAmazonBedrock } = require("@ai-sdk/amazon-bedrock");
-  const region = enterprise?.bedrockRegion || "us-east-1";
+  const region = bedrockRegion(enterprise?.bedrockRegion);
   const explicitCredentialSource = enterprise?.managedCredentialProvider
     ? "managed credential provider"
     : enterprise?.bedrockProfile
@@ -120,7 +185,7 @@ function createVertexModel(model, apiKey, enterprise) {
   }
   return createVertex({
     project: enterprise?.vertexProject,
-    location: enterprise?.vertexLocation || "us-central1",
+    location: vertexLocation(enterprise?.vertexLocation),
   })(model);
 }
 

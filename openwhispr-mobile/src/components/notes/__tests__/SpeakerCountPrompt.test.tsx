@@ -1,7 +1,7 @@
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
 import { SpeakerCountPrompt } from '../SpeakerCountPrompt';
 
-jest.mock('@react-navigation/elements', () => ({
+jest.mock('expo-router/react-navigation', () => ({
   useHeaderHeight: () => 0,
 }));
 jest.mock('react-native-safe-area-context', () => ({

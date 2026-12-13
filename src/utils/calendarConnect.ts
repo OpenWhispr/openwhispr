@@ -4,11 +4,14 @@ import { subscribeAuthBoundary } from "../lib/authRequestContext";
 export type CalendarProvider = "google" | "microsoft" | "apple";
 
 /** cancelled: the user backed out on the consent screen. denied: macOS refused Calendar access. */
-export type CalendarConnectResult = "connected" | "cancelled" | "denied" | "failed";
+export type CalendarConnectResult =
+  "connected" | "cancelled" | "denied" | "failed" | "microsoft_identity_conflict";
 
 // access_denied means the user cancelled on the consent screen.
-const oauthFailure = (error?: string): CalendarConnectResult =>
-  error?.includes("access_denied") || error === "oauth_cancelled" ? "cancelled" : "failed";
+function oauthFailure(error?: string): CalendarConnectResult {
+  if (error === "microsoft_identity_conflict") return error;
+  return error?.includes("access_denied") || error === "oauth_cancelled" ? "cancelled" : "failed";
+}
 
 /** Runs a provider's sign-in or permission flow and records the account in settings. */
 export async function connectCalendar(

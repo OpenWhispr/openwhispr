@@ -1,5 +1,5 @@
 import React from 'react';
-import { TextInput, TextInputProps, View } from 'react-native';
+import { TextInput, TextInputProps, View, type TextInputInstance } from 'react-native';
 import { Text } from '@/components/ui/Text';
 import { AppFont } from '@/lib/fonts';
 import { cn } from '../../lib/utils';
@@ -10,7 +10,7 @@ export interface InputProps extends TextInputProps {
   containerClassName?: string;
 }
 
-export const Input = React.forwardRef<TextInput, InputProps>(
+export const Input = React.forwardRef<TextInputInstance, InputProps>(
   ({ className, label, error, containerClassName, style, ...props }, ref) => {
     return (
       <View className={cn('flex flex-col space-y-2', containerClassName)}>

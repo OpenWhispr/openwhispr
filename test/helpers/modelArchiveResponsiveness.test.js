@@ -70,8 +70,9 @@ test("JavaScript bzip2 fallback extraction keeps the main event loop responsive"
   manager._runSystemTar = async () => {
     throw new Error("Native tar unavailable");
   };
-  await assertResponsive(() => manager._runTarExtract(archivePath, dir));
-  assert.equal(fs.statSync(path.join(dir, "root/weights.bin")).size, 64 * 1024 * 1024);
+  const extractDir = path.join(dir, "extract");
+  await assertResponsive(() => manager._runTarExtract(archivePath, extractDir));
+  assert.equal(fs.statSync(path.join(extractDir, "root/weights.bin")).size, 64 * 1024 * 1024);
 });
 
 test("missing and corrupt archives reject instead of reporting successful verification", async (t) => {
@@ -79,6 +80,17 @@ test("missing and corrupt archives reject instead of reporting successful verifi
   fs.unlinkSync(archivePath);
   await assert.rejects(validateModelArchive(archivePath, "root"), /ENOENT/);
   fs.writeFileSync(archivePath, "not a bzip2 archive");
+  await assert.rejects(validateModelArchive(archivePath, "root"));
+});
+
+test("a bzip2 error after the archive's data is decompressed still fails verification", async (t) => {
+  const { archivePath } = fixture(t);
+  const bytes = fs.readFileSync(archivePath);
+  // The stream checksum follows the last block, so it fails after tar has the archive's data.
+  bytes[bytes.length - 3] ^= 0xff;
+  fs.writeFileSync(archivePath, bytes);
+  await assert.rejects(validateModelArchive(archivePath, "root"), /crc/i);
+  fs.writeFileSync(archivePath, bytes.subarray(0, bytes.length - 8));
   await assert.rejects(validateModelArchive(archivePath, "root"));
 });
 

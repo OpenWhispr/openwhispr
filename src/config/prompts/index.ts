@@ -3,6 +3,7 @@ import { useSettingsStore } from "../../stores/settingsStore";
 import { en as enPrompts } from "../../locales/prompts";
 import { getLanguageInstruction } from "../../utils/languageSupport";
 import { splitSharedDictionaryWords } from "../../utils/snippets";
+import type { ChineseScriptTarget } from "../../utils/chineseScript";
 import {
   PROMPT_KINDS,
   PLAIN_TEXT_RESPONSE_SUFFIX,
@@ -16,12 +17,15 @@ export interface ResolvePromptOptions {
   agentName: string | null;
   uiLanguage?: string;
   language?: string;
+  cleanupScript?: ChineseScriptTarget;
   customDictionary?: string[];
   targetLanguageLabel?: string;
+  /** Request-local template; an empty string selects the shipped default. */
+  promptTemplate?: string;
 }
 
 export function resolvePrompt(kind: PromptKind, opts: ResolvePromptOptions): string {
-  const custom = useSettingsStore.getState().customPrompts[kind];
+  const custom = opts.promptTemplate ?? useSettingsStore.getState().customPrompts[kind];
   const template = custom || getDefaultPromptText(kind, opts.uiLanguage);
   return applySubstitutions(template, opts);
 }
@@ -59,6 +63,14 @@ export function appendPlainTextResponseSuffix(prompt: string, requireDisposition
     PLAIN_TEXT_RESPONSE_SUFFIX +
     (requireDisposition ? CARET_RESPONSE_DISPOSITION_SUFFIX : "")
   );
+}
+
+// Auto-detect with a Chinese script preference: the script for Chinese passages
+// only, never a single output language, so mixed speech isn't translated. English
+// in every locale. A verbatim copy of openwhispr-api's cleanupScriptInstruction
+// (lib/prompts.ts), which builds the Cloud prompt; change both together.
+function cleanupScriptInstruction(script: ChineseScriptTarget): string {
+  return `Use ${script === "simplified" ? "Simplified" : "Traditional"} characters for Chinese passages. Preserve the speaker's wording and regional vocabulary. Keep each passage in its original language, including English and Japanese.`;
 }
 
 // Teammates' words are data another person controls, so they never join the
@@ -101,8 +113,19 @@ function applySubstitutions(template: string, opts: ResolvePromptOptions): strin
     prompt = prompt.replace(/\{\{targetLanguage\}\}/g, opts.targetLanguageLabel);
   }
 
-  const langInstruction = getLanguageInstruction(opts.language);
-  if (langInstruction) prompt += "\n\n" + langInstruction;
+  return appendLanguageAndDictionary(prompt, opts);
+}
 
-  return appendDictionarySuffix(prompt, opts.customDictionary, opts.uiLanguage);
+// The language line, then the dictionary lines, as every resolved prompt gets
+// them. Tuned cleanup models get the same lines after their own base line.
+export function appendLanguageAndDictionary(
+  prompt: string,
+  opts: Pick<ResolvePromptOptions, "language" | "cleanupScript" | "customDictionary" | "uiLanguage">
+): string {
+  const langInstruction =
+    opts.language === "auto" && opts.cleanupScript
+      ? cleanupScriptInstruction(opts.cleanupScript)
+      : getLanguageInstruction(opts.language);
+  const withLanguage = langInstruction ? `${prompt}\n\n${langInstruction}` : prompt;
+  return appendDictionarySuffix(withLanguage, opts.customDictionary, opts.uiLanguage);
 }

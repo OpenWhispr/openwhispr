@@ -1,4 +1,5 @@
 const test = require("node:test");
+const { registerUiTranslationBundles } = require("../lib/uiTranslationFixtures");
 const assert = require("node:assert/strict");
 const { createRendererServer, installBrowserGlobals } = require("../lib/rendererTestHarness");
 
@@ -16,6 +17,7 @@ test("reasoning policy asserts throw messages localized to the active UI languag
   );
   const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
   const { default: i18n } = await vite.ssrLoadModule("/i18n.ts");
+  registerUiTranslationBundles(i18n, ["es"]);
 
   usePolicyStore.setState({
     status: "managed",

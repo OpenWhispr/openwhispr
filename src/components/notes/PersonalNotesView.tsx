@@ -12,6 +12,12 @@ import NotesStructureIntroDialog from "./NotesStructureIntroDialog";
 import ActionManagerDialog from "./ActionManagerDialog";
 import AddNotesToFolderDialog from "./AddNotesToFolderDialog";
 import { useActionProcessing } from "../../hooks/useActionProcessing";
+import {
+  runBackgroundAction,
+  selectNoteActionState,
+  useActionProcessingStore,
+} from "../../stores/actionProcessingStore";
+import { getActionName } from "../../stores/actionStore";
 import { useResizableWidth } from "../../hooks/useResizableWidth";
 import type { NoteMoveTarget } from "../../hooks/useNoteDragAndDrop";
 import type {
@@ -28,14 +34,14 @@ import {
   selectPolicyEffectiveSettings,
   selectResolvedNoteFormatting,
 } from "../../stores/settingsStore";
+import { useManagedScopeResolution } from "../../stores/enterpriseIdentityStore";
 import { cn } from "../lib/utils";
 import logger from "../../utils/logger";
 import {
-  parseSeedSegments,
   parseTranscriptSegments,
   speakerlessTranscriptText,
 } from "../../utils/parseTranscriptSegments";
-import { isExplicitSpeakerCount, resolveExpectedSpeakerCount } from "../../utils/participants";
+import { serializeTranscriptSegments } from "../../utils/transcriptSpeakerState";
 import {
   buildLlmTranscript,
   buildMeetingContext,
@@ -71,6 +77,8 @@ import {
   getNoteFromStore,
   getSpacesValue,
   markNoteEdited,
+  openNote,
+  wasNoteDeletedHere,
 } from "../../stores/noteStore";
 import { useDeviceNotesStore } from "../../stores/deviceNotesStore";
 import { useWorkspaceStore } from "../../stores/workspaceStore";
@@ -82,8 +90,11 @@ import {
   startRecording as storeStartRecording,
   stopRecording as storeStopRecording,
   lockSpeaker,
+  lockSegmentSpeaker,
   setSessionDiarizationEnabled,
   setSessionExpectedCount,
+  markRecordingNoteDeletedByUser,
+  rescueRecordingNote,
 } from "../../stores/meetingRecordingStore";
 import { useNotesOnboarding } from "../../hooks/useNotesOnboarding";
 import { startRecordingForNote, useCreateNote } from "../../hooks/useCreateNote";
@@ -91,9 +102,14 @@ import { useTeamSpacesCapability } from "../../hooks/useTeamSpacesCapability";
 import { useAuth } from "../../hooks/useAuth";
 import { usePolicySnapshot, useTranscriptionContextAllowed } from "../../hooks/usePolicy";
 import NotesOnboarding from "./NotesOnboarding";
-import { defaultFolderDisplayName, notesEmptyTitleKey } from "./shared";
+import {
+  folderMutationErrorDescription,
+  folderPathLabel,
+  notesEmptyTitleKey,
+  orderFoldersAsTree,
+} from "./shared";
 import { isRegenerableNoteTitle } from "../../helpers/regenerableNoteTitle";
-import { isMeetingAutoEndEligible } from "../../helpers/meetingRecordingSession";
+import { getMeetingNoteRecordingArgs } from "../../helpers/meetingRecordingNote";
 import { handleMeetingRecordingRequest } from "../../helpers/meetingRecordingRequest";
 import { markIntroSeen, NOTES_STRUCTURE_INTRO, shouldShowIntro } from "../../lib/versionedIntro";
 import { useModalGate } from "../../stores/modalGateStore";
@@ -144,6 +160,23 @@ interface PendingEnhancedSave extends PendingEnhancedSnapshot {
 
 type PendingSaveReason = "switch" | "overview" | "unmount";
 
+// Read about a vanished note when its save is sent. None of it goes into the copy, which holds
+// only what the save carried.
+interface LostNoteContext {
+  // Named in the notice.
+  readonly title: string;
+  // Where it lived: a Private note's copy stays in that Private.
+  readonly spaceId: number | null;
+  // undefined: whose note it is was never read, so no copy is made.
+  readonly ownerAccountId: string | null | undefined;
+}
+
+// Text the user typed in this session: a save carrying none (a title alone, a clear) has
+// nothing worth a copy of its own.
+function carriesTypedText(updates: PendingNoteWrite["updates"]): boolean {
+  return !!updates.content?.trim() || !!updates.enhanced_content?.trim();
+}
+
 interface PersonalNotesViewProps {
   onOpenSettings?: (section: string) => void;
   meetingRecordingRequest?: {
@@ -182,6 +215,7 @@ export default function PersonalNotesView({
   const isMeetingMode = useIsMeetingMode();
   const isNarrowWindow = useIsNarrowWindow();
   const { t } = useTranslation();
+  const { toast } = useToast();
   const notes = useNotes();
   const activeNoteId = useActiveNoteId();
   const isSidePanelLayout = isMeetingMode || (isNarrowWindow && activeNoteId != null);
@@ -199,13 +233,173 @@ export default function PersonalNotesView({
   const draftRef = useRef<NoteEditorDraft | null>(null);
   const [managerKind, setManagerKind] = useState<ActionKind | null>(null);
   const [showAddNotesDialog, setShowAddNotesDialog] = useState(false);
+  const [pendingSummariesByNote, setPendingSummariesByNote] = useState<Record<number, ActionItem>>(
+    {}
+  );
+  const pendingSummaryEpochRef = useRef(0);
+  const handleQueuePendingSummary = useCallback((noteId: number, action: ActionItem) => {
+    setPendingSummariesByNote((prev) => ({ ...prev, [noteId]: action }));
+  }, []);
+  const handleClearPendingSummary = useCallback((noteId: number) => {
+    setPendingSummariesByNote((prev) => {
+      if (!(noteId in prev)) return prev;
+      const next = { ...prev };
+      delete next[noteId];
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    const unsubScope = window.electronAPI?.onDatabaseAccountScopeChanged?.(() => {
+      pendingSummaryEpochRef.current += 1;
+      setPendingSummariesByNote({});
+    });
+    const unsubDelete = window.electronAPI?.onNoteDeleted?.(({ id }) => {
+      handleClearPendingSummary(id);
+    });
+    return () => {
+      unsubScope?.();
+      unsubDelete?.();
+    };
+  }, [handleClearPendingSummary]);
   const pendingDocumentRef = useRef<PendingDocumentSave | null>(null);
   const pendingEnhancedRef = useRef<PendingEnhancedSave | null>(null);
+  // The open note's last stored row and the account it was opened under: where a copy goes, and
+  // for whom, should the note vanish before a save lands (see rescueLostNoteWrite).
+  const openNoteRowRef = useRef<NoteItem | null>(null);
+  const draftOwnerRef = useRef<{ noteId: number; accountId: string | null } | null>(null);
+  // One copy per vanished note, so its later saves land in that copy.
+  const lostNoteCopiesRef = useRef(new Map<number, Promise<NoteItem | null>>());
 
-  const commitDraft = useCallback((next: NoteEditorDraft | null) => {
-    draftRef.current = next;
-    setDraftState(next);
+  const captureDraftOwner = useCallback(async (noteId: number): Promise<void> => {
+    draftOwnerRef.current = null;
+    try {
+      const guard = await window.electronAPI.getNoteWriteGuard?.();
+      if (guard && draftRef.current?.noteId === noteId) {
+        draftOwnerRef.current = { noteId, accountId: guard.accountId };
+      }
+    } catch {
+      // With no owner, a vanished note's refused save is only logged.
+    }
   }, []);
+
+  const commitDraft = useCallback(
+    (next: NoteEditorDraft | null) => {
+      const previousNoteId = draftRef.current?.noteId ?? null;
+      draftRef.current = next;
+      setDraftState(next);
+      if (next && next.noteId !== previousNoteId) void captureDraftOwner(next.noteId);
+    },
+    [captureDraftOwner]
+  );
+
+  // Read when a save is sent: by the time a refusal comes back, the editor may show another note.
+  const lostNoteContext = useCallback((noteId: number): LostNoteContext => {
+    const draft = draftRef.current?.noteId === noteId ? draftRef.current : null;
+    const row = openNoteRowRef.current?.id === noteId ? openNoteRowRef.current : null;
+    return {
+      title: draft?.title || row?.title || "",
+      spaceId: row?.space_id ?? null,
+      ownerAccountId:
+        draftOwnerRef.current?.noteId === noteId ? draftOwnerRef.current.accountId : undefined,
+    };
+  }, []);
+
+  // A new note in Private holding only the fields the refused save carried: what was typed here
+  // since the last save. As when main keeps unsent work from a note that lost its teamspace,
+  // nothing else of the note (its transcript, its summary unless that was being saved) leaves
+  // it. Made only for the account that opened the note (a refusal also follows an account
+  // switch), and refused by main if the account changes on the way.
+  const copyLostNote = useCallback(
+    async (write: PendingNoteWrite, context: LostNoteContext): Promise<NoteItem | null> => {
+      const api = window.electronAPI;
+      const guard = await api.getNoteWriteGuard?.();
+      if (!guard || context.ownerAccountId === undefined) return null;
+      if (guard.accountId !== context.ownerAccountId) return null;
+      const { title = "", content = "", enhanced_content: enhancedContent } = write.updates;
+      // Its own Private when it was in one; otherwise main's pick, the active workspace's.
+      const source = getSpacesValue().find((space) => space.id === context.spaceId);
+      const save = (spaceId: number | null) =>
+        api
+          .saveNote(title, content, "personal", null, null, null, spaceId, null, guard)
+          .catch(() => null);
+      let saved = source?.kind === "private" ? await save(source.id) : null;
+      if (!saved?.success) saved = await save(null);
+      if (!saved?.success || !saved.note) return null;
+      if (!enhancedContent?.trim()) return saved.note;
+      const updated = await api
+        .updateNote(saved.note.id, { enhanced_content: enhancedContent })
+        .catch(() => null);
+      return updated?.success && updated.note ? updated.note : saved.note;
+    },
+    []
+  );
+
+  // A save refused because its note is gone (deleted on another device, with its folder, or
+  // with a teamspace the user lost) would drop what was typed since the last save. Those edits
+  // go to a new note in Private instead, unless the note was deleted here.
+  const rescueLostNoteWrite = useCallback(
+    async (write: PendingNoteWrite, context: LostNoteContext, error?: string): Promise<void> => {
+      const api = window.electronAPI;
+      const row = await api.getNote(write.noteId).catch(() => undefined);
+      if (row === undefined || (row && !row.deleted_at) || wasNoteDeletedHere(write.noteId)) {
+        logger.warn("Note save refused", { noteId: write.noteId, error }, "notes");
+        return;
+      }
+      // The note being recorded: the edits join the copy the recording goes on in.
+      const recordingCopyId = await rescueRecordingNote(write.noteId);
+      if (recordingCopyId != null && recordingCopyId !== write.noteId) {
+        const result = await api.updateNote(recordingCopyId, write.updates).catch(() => null);
+        if (!result?.success) {
+          logger.warn("Failed to save edits to a recording's new note", { error }, "notes");
+        }
+        return;
+      }
+      const copies = lostNoteCopiesRef.current;
+      const earlier = copies.get(write.noteId);
+      const earlierCopy = earlier ? await earlier : null;
+      if (earlierCopy) {
+        const result = await api.updateNote(earlierCopy.id, write.updates).catch(() => null);
+        if (!result?.success) {
+          logger.warn("Failed to save edits to a vanished note's copy", { error }, "notes");
+        }
+        return;
+      }
+      if (!carriesTypedText(write.updates)) {
+        logger.warn("Note save refused", { noteId: write.noteId, error }, "notes");
+        return;
+      }
+      // The first refusal, or the earlier copy failed: this write makes the copy.
+      const attempt = copyLostNote(write, context);
+      copies.set(write.noteId, attempt);
+      const copy = await attempt;
+      if (!copy) {
+        if (copies.get(write.noteId) === attempt) copies.delete(write.noteId);
+        logger.warn("Could not save a vanished note's edits", { noteId: write.noteId }, "notes");
+        return;
+      }
+      toast({
+        title: t("notes.editor.lostNoteCopy.title"),
+        description: t("notes.editor.lostNoteCopy.description", {
+          title: context.title || t("notes.list.untitled"),
+        }),
+        duration: 10000,
+        actions: [{ label: t("notes.editor.lostNoteCopy.open"), onClick: () => openNote(copy) }],
+      });
+    },
+    [copyLostNote, t, toast]
+  );
+
+  // Sends a save; one refused because its note is gone has its edits rescued.
+  const writePendingSave = useCallback(
+    async (write: PendingNoteWrite): Promise<NoteMutationResult | null> => {
+      const context = lostNoteContext(write.noteId);
+      const result = await window.electronAPI.updateNote(write.noteId, write.updates);
+      if (result && !result.success) await rescueLostNoteWrite(write, context, result.error);
+      return result ?? null;
+    },
+    [lostNoteContext, rescueLostNoteWrite]
+  );
 
   // Conflict-banner Refresh applies an external cloud copy: a queued
   // debounced save would clobber it with the pre-refresh buffer, so the
@@ -264,7 +458,7 @@ export default function PersonalNotesView({
   const persistPendingWrites = useCallback(
     (writes: PendingNoteWrite[], reason: PendingSaveReason) => {
       for (const write of writes) {
-        void window.electronAPI.updateNote(write.noteId, write.updates).catch((err: unknown) => {
+        void writePendingSave(write).catch((err: unknown) => {
           logger.warn(
             `Failed to flush note before ${reason}`,
             { error: (err as Error).message },
@@ -273,7 +467,7 @@ export default function PersonalNotesView({
         });
       }
     },
-    []
+    [writePendingSave]
   );
 
   const flushPendingSaves = useCallback(
@@ -293,14 +487,20 @@ export default function PersonalNotesView({
     },
     [commitDraft, persistPendingWrites, takePendingSnapshots]
   );
-  const { toast } = useToast();
   const policyState = usePolicySnapshot();
+  const enterpriseSetupMode = useSettingsStore((s) => s.enterpriseSetupMode);
+  const managedNoteFormatting = useManagedScopeResolution("noteFormatting", enterpriseSetupMode);
   const noteFormatting = useSettingsStore(
     useShallow((settings) => {
       const effectiveSettings = selectPolicyEffectiveSettings(settings, policyState);
       return {
-        isCloudMode: selectIsCloudNoteFormattingMode(effectiveSettings),
-        modelId: selectResolvedNoteFormatting(effectiveSettings).model,
+        isCloudMode:
+          managedNoteFormatting.kind === "manual" &&
+          selectIsCloudNoteFormattingMode(effectiveSettings),
+        modelId:
+          managedNoteFormatting.kind === "managed"
+            ? managedNoteFormatting.model
+            : selectResolvedNoteFormatting(effectiveSettings).model,
       };
     })
   );
@@ -316,12 +516,35 @@ export default function PersonalNotesView({
   const [showStructureIntro, setShowStructureIntro] = useState(false);
 
   const isTranscribing = useMeetingRecordingStore((s) => s.isRecording);
-  const diarizationSessionId = useMeetingRecordingStore((s) => s.diarizationSessionId);
+  const isStoppingRecording = useMeetingRecordingStore((s) => Boolean(s.isStopping));
   const recordingNoteId = useMeetingRecordingStore((s) => s.recordingNoteId);
+  const diarizingNoteIds = useMeetingRecordingStore((s) => s.diarizingNoteIds);
+  const completedDiarization = useMeetingRecordingStore((s) => s.completedDiarization);
   const sessionDiarizationEnabled = useMeetingRecordingStore((s) => s.sessionDiarizationEnabled);
   const sessionExpectedCount = useMeetingRecordingStore((s) => s.sessionExpectedCount);
   const userTouchedStepper = useMeetingRecordingStore((s) => s.userTouchedStepper);
+  const liveSpeakerDetectionActive = useMeetingRecordingStore((s) => s.liveSpeakerDetectionActive);
   const meetingRecordingAllowed = useTranscriptionContextAllowed("meeting");
+  const recordingCopy = useMeetingRecordingStore((s) => s.recordingCopy);
+
+  // The recording's note vanished and the recording went on in a new note: said once, here.
+  useEffect(() => {
+    if (!recordingCopy) return;
+    useMeetingRecordingStore.setState({ recordingCopy: null });
+    const copy = {
+      id: recordingCopy.noteId,
+      space_id: recordingCopy.spaceId,
+      folder_id: recordingCopy.folderId,
+    };
+    toast({
+      title: t("notes.meeting.recordingCopy.title"),
+      description: t("notes.meeting.recordingCopy.description", {
+        title: recordingCopy.lostTitle || t("notes.list.untitled"),
+      }),
+      duration: 10000,
+      actions: [{ label: t("notes.meeting.recordingCopy.open"), onClick: () => openNote(copy) }],
+    });
+  }, [recordingCopy, t, toast]);
 
   const spaces = useSpaces();
   const viewNoteId = useDeviceNotesStore((s) => s.viewNoteId);
@@ -419,13 +642,16 @@ export default function PersonalNotesView({
   const activeFolderName = useMemo(() => {
     if (!activeNote?.folder_id) return null;
     const folder = folders.find((f) => f.id === activeNote.folder_id);
-    return folder ? defaultFolderDisplayName(folder, t) : null;
+    return folder ? folderPathLabel(folder, folders, t) : null;
   }, [activeNote?.folder_id, folders, t]);
 
   // The editor's move-to-folder chip only offers folders in the note's own
   // space; cross-space moves change the audience and need an explicit confirm.
   const editorFolders = useMemo(
-    () => (activeNote ? folders.filter((f) => f.space_id === activeNote.space_id) : folders),
+    () =>
+      orderFoldersAsTree(
+        activeNote ? folders.filter((f) => f.space_id === activeNote.space_id) : folders
+      ),
     [activeNote, folders]
   );
 
@@ -454,15 +680,14 @@ export default function PersonalNotesView({
       ? linkedEventLookup.event
       : undefined;
 
-  const startRecording = useCallback(
-    () =>
-      startRecordingForNote(
-        activeNote ?? null,
-        recordingRecorderName(activeNote ?? null, user, t),
-        "record-button"
-      ),
-    [activeNote, user, t]
-  );
+  const startRecording = useCallback(() => {
+    if (activeNote) handleClearPendingSummary(activeNote.id);
+    return startRecordingForNote(
+      activeNote ?? null,
+      recordingRecorderName(activeNote ?? null, user, t),
+      "record-button"
+    );
+  }, [activeNote, handleClearPendingSummary, user, t]);
 
   const stopRecording = useCallback(async () => {
     await storeStopRecording();
@@ -483,9 +708,12 @@ export default function PersonalNotesView({
       // Captured writes retain the old owner while the complete next draft is
       // installed atomically.
       transitionToNote(activeNote, "switch");
+      // After the transition, which reads the previous note's row for its saves.
+      openNoteRowRef.current = activeNote;
       return;
     }
 
+    openNoteRowRef.current = activeNote;
     const hasPendingLocalSave =
       pendingDocumentRef.current?.noteId === activeNote.id ||
       pendingEnhancedRef.current?.noteId === activeNote.id;
@@ -534,10 +762,10 @@ export default function PersonalNotesView({
           pendingDocumentRef.current = null;
           setIsSaving(true);
           try {
-            const result = await window.electronAPI.updateNote(
-              pending.noteId,
-              documentSaveUpdates(pending)
-            );
+            const result = await writePendingSave({
+              noteId: pending.noteId,
+              updates: documentSaveUpdates(pending),
+            });
             if (result?.success) resyncDraftAfterSave(pending.noteId, result.note);
           } catch (err) {
             logger.warn("Failed to save note", { error: (err as Error).message }, "notes");
@@ -548,7 +776,7 @@ export default function PersonalNotesView({
       };
       pendingDocumentRef.current = pending;
     },
-    [resyncDraftAfterSave]
+    [resyncDraftAfterSave, writePendingSave]
   );
 
   const scheduleEnhancedSave = useCallback(
@@ -566,10 +794,10 @@ export default function PersonalNotesView({
           pendingEnhancedRef.current = null;
           setIsSaving(true);
           try {
-            const result = await window.electronAPI.updateNote(
-              pending.noteId,
-              enhancedSaveUpdates(pending)
-            );
+            const result = await writePendingSave({
+              noteId: pending.noteId,
+              updates: enhancedSaveUpdates(pending),
+            });
             if (result?.success) resyncDraftAfterSave(pending.noteId, result.note);
           } catch (err) {
             logger.warn(
@@ -584,7 +812,7 @@ export default function PersonalNotesView({
       };
       pendingEnhancedRef.current = pending;
     },
-    [resyncDraftAfterSave]
+    [resyncDraftAfterSave, writePendingSave]
   );
 
   const handleTitleChange = useCallback(
@@ -651,12 +879,22 @@ export default function PersonalNotesView({
 
   const handleDelete = useCallback(
     async (id: number) => {
+      handleClearPendingSummary(id);
       if (shouldCancelPendingSavesForDelete(draftRef.current?.noteId ?? null, id)) {
         cancelPendingSaves(id);
       }
-      await window.electronAPI.deleteNote(id);
+      // Deleting the note being recorded deletes its transcript too, rather than saving it
+      // to a copy as a delete made elsewhere would.
+      const unmark = markRecordingNoteDeletedByUser(id);
+      try {
+        const result = await window.electronAPI.deleteNote(id);
+        if (!result?.success) unmark();
+      } catch (error) {
+        unmark();
+        throw error;
+      }
     },
-    [cancelPendingSaves]
+    [cancelPendingSaves, handleClearPendingSummary]
   );
 
   // Answers with main's result: the tree tells a refused move (success false) from a done one.
@@ -708,12 +946,15 @@ export default function PersonalNotesView({
       } else if (result.error) {
         toast({
           title: t("notes.folders.couldNotCreate"),
-          description: result.error,
+          description: folderMutationErrorDescription(result, folders, t, {
+            name: folderName,
+            nested: false,
+          }),
           variant: "destructive",
         });
       }
     },
-    [handleMoveToFolder, toast, t]
+    [handleMoveToFolder, toast, t, folders]
   );
 
   const {
@@ -726,16 +967,20 @@ export default function PersonalNotesView({
 
   const activeNoteRawTranscript = activeNote?.transcript || "";
   const activeDraft = draft?.noteId === activeNote?.id ? draft : null;
-  const editorNote = activeNote
-    ? {
-        ...activeNote,
-        title: activeDraft ? activeDraft.title : activeNote.title,
-        content: activeDraft ? activeDraft.content : activeNote.content,
-        enhanced_content: activeDraft
-          ? activeDraft.enhancedContent
-          : (activeNote.enhanced_content ?? null),
-      }
-    : null;
+  const editorNote = useMemo(
+    () =>
+      activeNote
+        ? {
+            ...activeNote,
+            title: activeDraft ? activeDraft.title : activeNote.title,
+            content: activeDraft ? activeDraft.content : activeNote.content,
+            enhanced_content: activeDraft
+              ? activeDraft.enhancedContent
+              : (activeNote.enhanced_content ?? null),
+          }
+        : null,
+    [activeDraft, activeNote]
+  );
   const editorEnhancedContent = editorNote?.enhanced_content ?? null;
 
   const isEnhancementStale = useMemo(() => {
@@ -776,19 +1021,11 @@ export default function PersonalNotesView({
       return;
     handledMeetingRequest.current = meetingRecordingRequest;
     const note = activeNote;
-    const seedSegments = parseSeedSegments(note.transcript);
     void handleMeetingRecordingRequest({
       args: {
-        noteId: meetingRecordingRequest.noteId,
-        noteTitle: note.title,
-        folderId: note.folder_id,
-        seedSegments,
+        ...getMeetingNoteRecordingArgs(note),
+        noteSessionId: meetingRecordingRequest.noteSessionId,
         recorderName: recordingRecorderName(note, user, t),
-        diarizationEnabled:
-          note.diarization_enabled == null ? null : note.diarization_enabled === 1,
-        expectedCount: resolveExpectedSpeakerCount(note),
-        expectedCountIsExplicit: isExplicitSpeakerCount(note.expected_speaker_count),
-        autoEndEligible: isMeetingAutoEndEligible(note),
         startSource: meetingRecordingRequest.startSource,
       },
       trigger: meetingRecordingRequest.trigger,
@@ -799,7 +1036,10 @@ export default function PersonalNotesView({
               meetingRecordingRequest.noteSessionId
             )
           : undefined,
-      startRecording: storeStartRecording,
+      startRecording: (args) => {
+        handleClearPendingSummary(note.id);
+        return storeStartRecording(args);
+      },
       restoreFromMeetingMode: async () => {
         await window.electronAPI?.restoreFromMeetingMode?.();
       },
@@ -816,6 +1056,7 @@ export default function PersonalNotesView({
     canAutoStartMeeting,
     activeNoteId,
     activeNote,
+    handleClearPendingSummary,
     onMeetingRecordingRequestHandled,
     user,
     t,
@@ -824,101 +1065,200 @@ export default function PersonalNotesView({
   // Final and periodic transcript persistence live in MeetingRecordingMount /
   // the store — this view can be unmounted when an auto-end stop fires.
   const isActiveNoteRecording = isTranscribing && recordingNoteId === activeNote?.id;
+  const isActiveNoteStopping = isStoppingRecording && recordingNoteId === activeNote?.id;
 
-  const runNoteAction = async (action: ActionItem) => {
-    if (!editorNote) return;
-    const {
-      recordingNoteId: liveNoteId,
-      transcript: liveTranscript,
-      isTranscribing: liveIsTranscribing,
-    } = useMeetingRecordingStore.getState();
-    const rawTranscript =
-      (liveIsTranscribing && liveNoteId === activeNote?.id ? liveTranscript : "") ||
-      activeNoteRawTranscript;
-    const noteContent = editorNote.content;
-    const hasNotes = !!noteContent.trim();
-    if (!hasNotes && !rawTranscript) return;
-    // Uploads made before their text moved into the transcript keep it as the
-    // note's text with no transcript; newer ones whose provider named no
-    // speakers store it as segments without any. Either way nothing shows who
-    // speaks, so it runs as a plain transcript (#2666).
-    const transcriptInContent = !rawTranscript && editorNote.note_type === "upload";
-    const segments = parseTranscriptSegments(rawTranscript);
-    const speakerlessText = speakerlessTranscriptText(segments);
-    const transcriptText = transcriptInContent ? noteContent : (speakerlessText ?? rawTranscript);
+  const runNoteActionForNote = useCallback(
+    async (
+      targetNote: NoteItem,
+      action: ActionItem,
+      options?: { transcriptOverride?: string | null; expectedEpoch?: number }
+    ) => {
+      const {
+        recordingNoteId: liveNoteId,
+        transcript: liveTranscript,
+        isTranscribing: liveIsTranscribing,
+      } = useMeetingRecordingStore.getState();
+      const latestStoredTranscript =
+        options?.transcriptOverride ||
+        getNoteFromStore(targetNote.id)?.transcript ||
+        targetNote.transcript ||
+        "";
+      const rawTranscript =
+        (liveIsTranscribing && liveNoteId === targetNote.id ? liveTranscript : "") ||
+        latestStoredTranscript;
+      const noteContent = targetNote.content;
+      const noteEnhancedContent = targetNote.enhanced_content ?? null;
+      const hasNotes = !!noteContent.trim();
+      if (!hasNotes && !rawTranscript) return;
+      // Uploads made before their text moved into the transcript keep it as the
+      // note's text with no transcript; newer ones whose provider named no
+      // speakers store it as segments without any. Either way nothing shows who
+      // speaks, so it runs as a plain transcript (#2666).
+      const transcriptInContent = !rawTranscript && targetNote.note_type === "upload";
+      const segments = parseTranscriptSegments(rawTranscript);
+      const speakerlessText = speakerlessTranscriptText(segments);
+      const transcriptText = transcriptInContent ? noteContent : (speakerlessText ?? rawTranscript);
 
-    let formattedTranscript = "";
-    let meetingContext = "";
-    let isMeetingNote = false;
-    let hasPlainTranscript = false;
-    let knownPeople: MentionPerson[] = [];
-    if (transcriptText) {
-      const recordedByUser = isNoteRecorder(editorNote, user?.id);
-      const noteSpace = spaces.find((s) => s.id === editorNote.space_id);
-      const recorderId = noteRecorderUserId(editorNote);
-      const recorder =
-        !recordedByUser && recorderId && noteSpace?.kind === "team" && noteSpace.cloud_space_id
-          ? ((await fetchSpaceRoster(noteSpace.cloud_space_id).catch(() => [])).find(
-              (member) => member.user_id === recorderId
-            ) ?? null)
-          : null;
-      const identity: MeetingIdentity = resolveNoteRecorder({
-        recordedByUser,
-        user,
-        recorder,
-        participants: parseNoteParticipants(editorNote.participants),
+      let formattedTranscript = "";
+      let meetingContext = "";
+      let isMeetingNote = false;
+      let hasPlainTranscript = false;
+      let knownPeople: MentionPerson[] = [];
+      if (transcriptText) {
+        const recordedByUser = isNoteRecorder(targetNote, user?.id);
+        const noteSpace = spaces.find((s) => s.id === targetNote.space_id);
+        const recorderId = noteRecorderUserId(targetNote);
+        const recorder =
+          !recordedByUser && recorderId && noteSpace?.kind === "team" && noteSpace.cloud_space_id
+            ? ((await fetchSpaceRoster(noteSpace.cloud_space_id).catch(() => [])).find(
+                (member) => member.user_id === recorderId
+              ) ?? null)
+            : null;
+        const identity: MeetingIdentity = resolveNoteRecorder({
+          recordedByUser,
+          user,
+          recorder,
+          participants: parseNoteParticipants(targetNote.participants),
+        });
+        if (segments.length > 0 && speakerlessText === null) {
+          isMeetingNote = true;
+          const mappingRows =
+            (await window.electronAPI?.getSpeakerMappings?.(targetNote.id).catch(() => [])) || [];
+          const speakerMappings: Record<string, string> = {};
+          for (const m of mappingRows) speakerMappings[m.speaker_id] = m.display_name;
+
+          const selfLabel = recorderLlmLabel(identity, recordedByUser, t);
+          const viewerLabel = user?.name?.trim() || user?.email?.trim() || t("notes.speaker.you");
+          meetingContext = buildMeetingContext(identity, selfLabel);
+          formattedTranscript = buildLlmTranscript(
+            segments,
+            speakerMappings,
+            selfLabel,
+            t,
+            viewerLabel,
+            { coalesceTurns: true }
+          );
+          knownPeople = collectKnownPeople(identity, speakerMappings, segments);
+        } else {
+          // Plain text shows no speakers, so the run gets no Meeting Context: the model
+          // can't tell who "I" is, and an invitee list invites guessed owners. The user
+          // and the invitees still turn an owner the transcript names into a mention (#2666).
+          hasPlainTranscript = true;
+          knownPeople = collectKnownPeople(identity, {}, []);
+        }
+        if (!formattedTranscript) {
+          formattedTranscript = transcriptText;
+        }
+      }
+
+      const { input, fromSummary, material } = buildNoteRunInput(action, {
+        summary: noteEnhancedContent,
+        notes: transcriptInContent ? "" : noteContent,
+        meetingContext,
+        transcript: formattedTranscript,
       });
-      if (segments.length > 0 && speakerlessText === null) {
-        isMeetingNote = true;
-        const mappingRows =
-          (await window.electronAPI?.getSpeakerMappings?.(editorNote.id).catch(() => [])) || [];
-        const speakerMappings: Record<string, string> = {};
-        for (const m of mappingRows) speakerMappings[m.speaker_id] = m.display_name;
+      if (
+        options?.expectedEpoch != null &&
+        pendingSummaryEpochRef.current !== options.expectedEpoch
+      ) {
+        return;
+      }
+      const contentHash = makeContentHash(`${noteContent}\n${rawTranscript}`);
+      const runOptions = {
+        isCloudMode,
+        modelId: effectiveModelId,
+        isMeetingNote,
+        hasPlainTranscript,
+        knownPeople,
+        fromSummary,
+        material,
+        allowTitleGeneration: isRegenerableNoteTitle(targetNote.title, [
+          t("notes.list.untitledNote"),
+          t("notes.list.newNote"),
+          t("notes.sidebar.newNote"),
+        ]),
+      };
+      if (targetNote.id === activeNoteId) {
+        runAction(action, input, contentHash, runOptions);
+        return;
+      }
+      const translated = { ...action, name: getActionName(action, t) };
+      runBackgroundAction(targetNote.id, input, contentHash, translated, runOptions, {
+        noModel: t("notes.actions.errors.noModel"),
+        noEndpoint: t("notes.actions.errors.noEndpoint"),
+        actionFailed: t("notes.actions.errors.actionFailed"),
+      });
+    },
+    [activeNoteId, effectiveModelId, isCloudMode, runAction, spaces, t, user]
+  );
 
-        const selfLabel = recorderLlmLabel(identity, recordedByUser, t);
-        const viewerLabel = user?.name?.trim() || user?.email?.trim() || t("notes.speaker.you");
-        meetingContext = buildMeetingContext(identity, selfLabel);
-        formattedTranscript = buildLlmTranscript(
-          segments,
-          speakerMappings,
-          selfLabel,
-          t,
-          viewerLabel
-        );
-        knownPeople = collectKnownPeople(identity, speakerMappings, segments);
-      } else {
-        // Plain text shows no speakers, so the run gets no Meeting Context: the model
-        // can't tell who "I" is, and an invitee list invites guessed owners. The user
-        // and the invitees still turn an owner the transcript names into a mention (#2666).
-        hasPlainTranscript = true;
-        knownPeople = collectKnownPeople(identity, {}, []);
+  const runNoteAction = useCallback(
+    (action: ActionItem) => {
+      if (!editorNote) return;
+      return runNoteActionForNote(editorNote, action);
+    },
+    [editorNote, runNoteActionForNote]
+  );
+
+  const pendingNoteActionBusyKey = useActionProcessingStore((s) =>
+    Object.keys(pendingSummariesByNote)
+      .filter((id) => selectNoteActionState(s, Number(id)).status === "processing")
+      .sort()
+      .join(",")
+  );
+
+  // Drain queued post-diarization summaries for notes whose NoteEditor is currently
+  // unmounted (e.g., user switched to another note while diarization was finishing).
+  useEffect(() => {
+    const entries = Object.entries(pendingSummariesByNote);
+    if (entries.length === 0) return;
+
+    for (const [noteIdKey, pendingAction] of entries) {
+      const noteId = Number(noteIdKey);
+      if (!Number.isFinite(noteId)) continue;
+      if (viewNoteId == null && editorNote?.id === noteId) continue;
+      if (diarizingNoteIds[noteIdKey]) continue;
+      if ((isTranscribing || isStoppingRecording) && recordingNoteId === noteId) continue;
+      if (
+        selectNoteActionState(useActionProcessingStore.getState(), noteId).status === "processing"
+      ) {
+        continue;
       }
-      if (!formattedTranscript) {
-        formattedTranscript = transcriptText;
-      }
+
+      const epoch = pendingSummaryEpochRef.current;
+      const transcriptOverride =
+        completedDiarization?.noteId === noteId && completedDiarization.segments.length > 0
+          ? serializeTranscriptSegments(completedDiarization.segments)
+          : null;
+      handleClearPendingSummary(noteId);
+
+      void (async () => {
+        const storedNote =
+          getNoteFromStore(noteId) ??
+          (await window.electronAPI?.getNote?.(noteId).catch(() => null)) ??
+          null;
+        if (pendingSummaryEpochRef.current !== epoch || !storedNote || storedNote.deleted_at) {
+          return;
+        }
+        await runNoteActionForNote(storedNote, pendingAction, {
+          transcriptOverride,
+          expectedEpoch: epoch,
+        });
+      })();
     }
-
-    const { input, fromSummary, material } = buildNoteRunInput(action, {
-      summary: editorEnhancedContent,
-      notes: transcriptInContent ? "" : noteContent,
-      meetingContext,
-      transcript: formattedTranscript,
-    });
-    runAction(action, input, makeContentHash(`${noteContent}\n${rawTranscript}`), {
-      isCloudMode,
-      modelId: effectiveModelId,
-      isMeetingNote,
-      hasPlainTranscript,
-      knownPeople,
-      fromSummary,
-      material,
-      allowTitleGeneration: isRegenerableNoteTitle(editorNote.title, [
-        t("notes.list.untitledNote"),
-        t("notes.list.newNote"),
-        t("notes.sidebar.newNote"),
-      ]),
-    });
-  };
+  }, [
+    completedDiarization,
+    diarizingNoteIds,
+    editorNote?.id,
+    handleClearPendingSummary,
+    isStoppingRecording,
+    isTranscribing,
+    pendingNoteActionBusyKey,
+    pendingSummariesByNote,
+    recordingNoteId,
+    runNoteActionForNote,
+    viewNoteId,
+  ]);
 
   if (!isOnboardingComplete) {
     return (
@@ -945,7 +1285,7 @@ export default function PersonalNotesView({
       >
         <div
           ref={notesListResize.panelRef}
-          className="relative max-w-full shrink-0 border-e border-border dark:border-white/10 flex flex-col h-full"
+          className="relative max-w-full shrink-0 border-e border-default flex flex-col h-full"
           style={{ width: notesListWidth }}
         >
           <PanelResizeHandle
@@ -958,9 +1298,9 @@ export default function PersonalNotesView({
               onClick={() => setManagerKind("template")}
               className={cn(
                 "flex items-center gap-2 w-full px-2 py-1.5 rounded-md text-xs",
-                "text-foreground/85 hover:text-foreground hover:bg-foreground/5",
+                "text-primary/85 hover:text-primary hover:bg-text-primary/5",
                 "transition-colors duration-150",
-                "focus:outline-none focus-visible:ring-1 focus-visible:ring-ring/30"
+                "focus:outline-none focus-visible:ring-1 focus-visible:ring-focus/30"
               )}
             >
               <Sparkles size={14} className="shrink-0" />
@@ -991,7 +1331,7 @@ export default function PersonalNotesView({
               onContentChange={handleContentChange}
               isSaving={isSaving}
               isRecording={isActiveNoteRecording}
-              isProcessing={false}
+              isProcessing={isActiveNoteStopping}
               recordingAllowed={meetingRecordingAllowed}
               onStartRecording={startRecording}
               onStopRecording={stopRecording}
@@ -1006,11 +1346,12 @@ export default function PersonalNotesView({
                     }
                   : undefined
               }
-              diarizationSessionId={diarizationSessionId}
               onLiveSpeakerLock={lockSpeaker}
+              onLiveSegmentLock={lockSegmentSpeaker}
               sessionDiarizationEnabled={sessionDiarizationEnabled}
               sessionExpectedCount={sessionExpectedCount}
               userTouchedStepper={userTouchedStepper}
+              liveSpeakerDetectionActive={liveSpeakerDetectionActive}
               onSetSessionDiarizationEnabled={setSessionDiarizationEnabled}
               onSetSessionExpectedCount={setSessionExpectedCount}
               folderName={activeFolderName}
@@ -1026,6 +1367,9 @@ export default function PersonalNotesView({
               onCancelAction={cancelAction}
               onRunNoteAction={runNoteAction}
               onManageActions={setManagerKind}
+              pendingSummaryAction={pendingSummariesByNote[editorNote.id] ?? null}
+              onQueuePendingSummary={handleQueuePendingSummary}
+              onClearPendingSummary={handleClearPendingSummary}
             />
             <ActionManagerDialog
               open={managerKind !== null}
@@ -1049,7 +1393,7 @@ export default function PersonalNotesView({
         ) : (
           <div className="flex-1 flex flex-col items-center justify-center -mt-6">
             <svg
-              className="text-foreground dark:text-white mb-5"
+              className="text-primary mb-5"
               width="72"
               height="64"
               viewBox="0 0 72 64"
@@ -1146,16 +1490,16 @@ export default function PersonalNotesView({
             </svg>
             {notes.length === 0 ? (
               <>
-                <h3 className="text-xs font-semibold text-foreground/60 mb-1">
+                <h3 className="text-xs font-semibold text-primary/60 mb-1">
                   {t(notesEmptyTitleKey(activeFolderId != null))}
                 </h3>
-                <p className="text-xs text-foreground/50 dark:text-foreground/45 text-center max-w-55 mb-4">
+                <p className="text-xs text-primary/50 dark:text-primary/45 text-center max-w-55 mb-4">
                   {t("notes.empty.description")}
                 </p>
                 <div className="flex items-center gap-2">
                   <button
                     onClick={createNote}
-                    className="flex items-center gap-1.5 px-4 h-7 rounded-md bg-primary/8 dark:bg-primary/10 border border-primary/12 dark:border-primary/15 text-xs font-medium text-primary/70 hover:bg-primary/12 hover:text-primary hover:border-primary/20 transition-colors"
+                    className="flex items-center gap-1.5 px-4 h-7 rounded-md bg-brand-solid/8 dark:bg-brand-solid/10 border border-brand-solid/12 dark:border-brand-solid/15 text-xs font-medium text-brand-solid/70 hover:bg-brand-solid/12 hover:text-brand-solid hover:border-brand-solid/20 transition-colors"
                   >
                     <Plus size={11} />
                     {t("notes.empty.createNote")}
@@ -1165,7 +1509,7 @@ export default function PersonalNotesView({
                   {activeFolderId != null && (
                     <button
                       onClick={() => setShowAddNotesDialog(true)}
-                      className="flex items-center gap-1.5 px-4 h-7 rounded-md border border-foreground/8 dark:border-white/10 text-xs text-foreground/45 hover:text-foreground/60 hover:border-foreground/15 hover:bg-foreground/3 dark:hover:bg-white/3 transition-colors"
+                      className="flex items-center gap-1.5 px-4 h-7 rounded-md border border-text-primary/8 text-xs text-primary/45 hover:text-primary/60 hover:border-text-primary/15 hover:bg-text-primary/3 transition-colors"
                     >
                       {t("notes.addToFolder.addExisting")}
                     </button>
@@ -1174,10 +1518,10 @@ export default function PersonalNotesView({
               </>
             ) : (
               <>
-                <h3 className="text-xs font-semibold text-foreground/60 mb-1">
+                <h3 className="text-xs font-semibold text-primary/60 mb-1">
                   {t("notes.empty.selectTitle")}
                 </h3>
-                <p className="text-xs text-foreground/50 dark:text-foreground/45 text-center max-w-50">
+                <p className="text-xs text-primary/50 dark:text-primary/45 text-center max-w-50">
                   {t("notes.empty.selectDescription")}
                 </p>
               </>

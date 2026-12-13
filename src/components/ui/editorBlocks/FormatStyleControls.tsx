@@ -43,7 +43,7 @@ import { formatHotkeyLabel } from "../../../utils/hotkeys";
 
 type Dropdown = ReturnType<typeof useMenuDropdown>;
 const TRIGGER =
-  "h-7 gap-0.5 rounded-md px-1.5 text-muted-foreground hover:bg-foreground/5 hover:text-foreground";
+  "h-7 gap-0.5 rounded-md px-1.5 text-secondary hover:bg-text-primary/5 hover:text-primary";
 
 const ALIGN_ICONS = {
   left: AlignLeft,
@@ -96,7 +96,7 @@ function StyleDropdown({
           variant="ghost"
           title={title}
           aria-label={title}
-          className={cn(TRIGGER, active && "bg-foreground/10 text-foreground")}
+          className={cn(TRIGGER, active && "bg-text-primary/10 text-primary")}
         >
           {icon}
           <ChevronDown size={11} />
@@ -174,7 +174,7 @@ export function FormatStyleControls({ editor, dropdown }: { editor: Editor; drop
         icon={<ColorIcon color={state.color ?? undefined} />}
       >
         <DropdownMenuItem className={ITEM} onSelect={() => run((ch) => c(ch).unsetColor())}>
-          <span className="h-3 w-3 rounded-full border border-border" />
+          <span className="h-3 w-3 rounded-full border border-default" />
           <span className="flex-1">{tb("colors.default")}</span>
           {!state.color && <Check size={12} />}
         </DropdownMenuItem>

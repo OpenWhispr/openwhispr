@@ -50,39 +50,51 @@ test("cancelling a start lookup prevents a stop press from being followed by a m
   assert.equal(applied, false);
 });
 
-test("a user drag cancels pending placement and blocks later automatic moves", async () => {
+test("a user drag cancels pending placement and saves bounds per display without blocking other displays", async () => {
   const coordinator = new MainWindowPlacementCoordinator();
   const display = deferred();
-  let applyCount = 0;
+  const applied = [];
 
   const pending = coordinator.request(
     () => display.promise,
-    async () => {
-      applyCount += 1;
+    async (target) => {
+      applied.push(target);
       return { applied: true };
     }
   );
-  coordinator.markManuallyPositioned();
-  display.resolve("display-a");
+  coordinator.markManuallyPositioned(1, { x: 1286, y: 733, width: 208, height: 120 });
+  display.resolve("display-1");
 
   assert.deepEqual(await pending, { applied: false, reason: "superseded" });
-  assert.deepEqual(
-    await coordinator.request(
-      async () => "display-b",
-      async () => {
-        applyCount += 1;
-        return { applied: true };
-      }
-    ),
-    { applied: false, reason: "manual-position" }
+  assert.equal(coordinator.hasManualPosition(1), true);
+  assert.equal(coordinator.hasManualPosition(3), false);
+  assert.deepEqual(coordinator.getManualPosition(1), {
+    x: 1286,
+    y: 733,
+    width: 208,
+    height: 120,
+  });
+
+  const crossDisplay = await coordinator.request(
+    async () => "display-3",
+    async (target) => {
+      applied.push(target);
+      return { applied: true, display: target };
+    }
   );
-  assert.equal(applyCount, 0);
+  assert.deepEqual(crossDisplay, { applied: true, display: "display-3" });
+  assert.deepEqual(applied, ["display-3"]);
 });
 
-test("changing the configured position restores automatic placement", async () => {
+test("changing the configured position clears saved manual positions across all displays", async () => {
   const coordinator = new MainWindowPlacementCoordinator();
-  coordinator.markManuallyPositioned();
+  coordinator.markManuallyPositioned(1, { x: 100, y: 200, width: 208, height: 120 });
+  coordinator.markManuallyPositioned(3, { x: -500, y: 400, width: 208, height: 120 });
   coordinator.resetManualPosition();
+
+  assert.equal(coordinator.hasManualPosition(), false);
+  assert.equal(coordinator.getManualPosition(1), null);
+  assert.equal(coordinator.getManualPosition(3), null);
 
   const result = await coordinator.request(
     async () => "display-a",
@@ -90,4 +102,30 @@ test("changing the configured position restores automatic placement", async () =
   );
 
   assert.deepEqual(result, { applied: true, display: "display-a" });
+});
+
+test("isPending tracks in-flight requests and clears on completion or cancellation", async () => {
+  const coordinator = new MainWindowPlacementCoordinator();
+  assert.equal(coordinator.isPending(), false);
+
+  const first = deferred();
+  const req1 = coordinator.request(
+    () => first.promise,
+    async (display) => ({ applied: true, display })
+  );
+  assert.equal(coordinator.isPending(), true);
+  first.resolve("display-a");
+  await req1;
+  assert.equal(coordinator.isPending(), false);
+
+  const second = deferred();
+  const req2 = coordinator.request(
+    () => second.promise,
+    async () => ({ applied: true })
+  );
+  assert.equal(coordinator.isPending(), true);
+  coordinator.cancelPending();
+  assert.equal(coordinator.isPending(), false);
+  second.resolve("display-b");
+  assert.deepEqual(await req2, { applied: false, reason: "superseded" });
 });

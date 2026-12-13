@@ -1,6 +1,7 @@
 {
   "appId": "com.gizmolabs.openwhispr",
   "afterPack": "scripts/afterPack.js",
+  "afterSign": "scripts/afterSign.js",
   "extraMetadata": {
     "windowsTrayIdentity": true
   },
@@ -18,6 +19,8 @@
     "main.js",
     "preload.js",
     "package.json",
+    "model-registry/lib/cohereOnnxManifest.cjs",
+    "model-registry/lib/qwen3AsrManifest.cjs",
     "node_modules/**/*",
     "src/dist/**/*",
     "src/helpers/**/*",
@@ -111,8 +114,9 @@
       "filter": [
         "whisper-cpp-*",
         "whisper-server-*",
-        "llama-server-*",
+        "llama/**",
         "sherpa-onnx-*",
+        "parakeet-coreml-*",
         "yt-dlp-*",
         "qdrant-*",
         "macos-audio-tap",
@@ -122,6 +126,7 @@
         "macos-managed-policy",
         "macos-calendar-listener",
         "macos-text-monitor",
+        "macos-meeting-chat",
         "macos-window-bounds",
         "macos-media-remote",
         "MediaRemoteAdapter.framework/**",
@@ -134,6 +139,7 @@
         "windows-mic-listener*",
         "windows-system-audio-helper*",
         "windows-text-monitor*",
+        "windows-meeting-chat*",
         "windows-fast-paste*",
         "all-MiniLM-L6-v2/**/*",
         "diarization-models/**/*",
@@ -150,6 +156,11 @@
     {
       "from": "resources/mediaremote-adapter/LICENSE",
       "to": "bin/mediaremote-adapter.LICENSE"
+    },
+    {
+      "from": "agent-skills",
+      "to": "agent-skills",
+      "filter": ["*/SKILL.md"]
     }
   ],
   "mac": {
@@ -187,13 +198,7 @@
       "certificateProfileName": "openwhispr-release",
       "codeSigningAccountName": "OpenWhispr",
       "publisherName": "CN=Gizmo Labs Inc., O=Gizmo Labs Inc., L=Wilmington, S=Delaware, C=US"
-    },
-    "extraResources": [
-      {
-        "from": "resources/bin/nircmd.exe",
-        "to": "bin/nircmd.exe"
-      }
-    ]
+    }
   },
   "linux": {
     "target": ["AppImage", "deb", "rpm", "tar.gz"],
@@ -217,7 +222,8 @@
       "--filesystem=xdg-documents",
       "--filesystem=xdg-download",
       "--talk-name=org.freedesktop.Notifications",
-      "--talk-name=org.freedesktop.portal.Desktop"
+      "--talk-name=org.freedesktop.portal.Desktop",
+      "--own-name=com.openwhispr.App"
     ]
   },
   "deb": {
@@ -247,6 +253,8 @@
       "_build_id_links none",
       "--rpm-tag",
       "Recommends: ydotool",
+      "--rpm-tag",
+      "Recommends: dbus-tools",
       "--rpm-tag",
       "Requires: libpipewire-0.3.so.0()(64bit)",
       "--rpm-tag",

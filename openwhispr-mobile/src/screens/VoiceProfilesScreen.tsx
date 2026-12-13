@@ -2,6 +2,7 @@ import { useCallback, useEffect } from 'react';
 import { ScrollView, View } from 'react-native';
 import { router } from 'expo-router';
 import { VoiceProfileList } from '@/components/notes/VoiceProfileList';
+import { readableColumn } from '@/components/ui/readableColumn';
 import type { RestoreRow } from '@/components/ui/SwipeableCard';
 import { useSuperwallGate } from '@/hooks/useSuperwallGate';
 import { useNotesStore } from '@/store/useNotesStore';
@@ -72,7 +73,7 @@ export default function VoiceProfilesScreen() {
     <View className="flex-1 bg-systemBackground">
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
-        contentContainerStyle={{ padding: 16, paddingBottom: 40 }}
+        contentContainerStyle={[readableColumn, { padding: 16, paddingBottom: 40 }]}
       >
         <VoiceProfileList
           profiles={profiles}

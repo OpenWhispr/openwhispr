@@ -40,14 +40,18 @@ const SUGGESTION_EVENT_POOL = 50;
 
 const loadSuggestions = (): ChatSuggestion[] => {
   const now = new Date();
-  const { accounts } = useGoogleCalendarStore.getState();
-  const events = getMeetingCalendarEventSuggestions(
-    accounts,
-    calendarRepository,
-    now,
-    SUGGESTION_EVENT_POOL,
-  );
-  return buildChatSuggestions({ events, now });
+  try {
+    const { accounts } = useGoogleCalendarStore.getState();
+    const events = getMeetingCalendarEventSuggestions(
+      accounts,
+      calendarRepository,
+      now,
+      SUGGESTION_EVENT_POOL,
+    );
+    return buildChatSuggestions({ events, now });
+  } catch {
+    return buildChatSuggestions({ events: [], now });
+  }
 };
 
 const pushConversation = (conversationId: string): void => {
@@ -55,6 +59,11 @@ const pushConversation = (conversationId: string): void => {
 };
 
 export function ChatHomeScreen(): React.JSX.Element {
+  const revision = useGoogleCalendarStore((s) => s.accountRevision);
+  return <ChatHome key={revision} revision={revision} />;
+}
+
+function ChatHome({ revision }: { revision: number }): React.JSX.Element {
   const [draft, setDraft] = useState('');
   // Read up front, so a meeting to prep for doesn't shift the row in after the first frame.
   const [suggestions, setSuggestions] = useState(loadSuggestions);
@@ -135,6 +144,7 @@ export function ChatHomeScreen(): React.JSX.Element {
   const ask = (question: string, clearDraft: boolean): void => {
     if (!question.trim() || busy) return;
     gate((allowCloudFallback) => {
+      if (useGoogleCalendarStore.getState().accountRevision !== revision) return;
       const result = useChatStore
         .getState()
         .send(question, { conversationId: null, allowCloudFallback });

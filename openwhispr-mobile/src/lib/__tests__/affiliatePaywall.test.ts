@@ -118,7 +118,7 @@ beforeEach(() => {
     .mockResolvedValue([
       { identifier: 'monthly', price: 9.99, currencyCode: 'USD', subscriptionPeriod: 'P1M' },
     ] as Awaited<ReturnType<typeof Purchases.getProducts>>);
-  jest.spyOn(Linking, 'openURL').mockResolvedValue(true);
+  jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined);
   jest.spyOn(AppState, 'addEventListener').mockReturnValue({ remove: jest.fn() });
 });
 afterEach(() => {

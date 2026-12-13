@@ -1,5 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const { registerUiTranslationBundles } = require("../lib/uiTranslationFixtures");
 const React = require("react");
 const { createRendererServer, installHappyDom } = require("../lib/rendererTestHarness");
 
@@ -492,6 +493,7 @@ test("a connect that didn't happen is worded as the service's Settings row words
 
 test("a card for any calendar has a translated title", async (t) => {
   const card = await mountCard(t, { kind: "connection", target: "calendar" });
+  registerUiTranslationBundles(card.i18n, ["de"]);
   await React.act(async () => card.i18n.changeLanguage("de"));
   assert.match(card.host.textContent, /Kalender verbinden/);
   assert.doesNotMatch(card.host.textContent, /a calendar/);

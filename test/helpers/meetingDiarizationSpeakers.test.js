@@ -42,9 +42,13 @@ let voices = new Map();
 let voicesUnreadable = false;
 let embeddingModelAvailable = false;
 let profiles = [];
+let extractCentroidCalls = 0;
+const { bufferToFloat32 } = require("../../src/helpers/speakerEmbeddings");
 const speakerEmbeddingsStub = {
+  bufferToFloat32,
   isAvailable: () => embeddingModelAvailable,
   extractClusterCentroids: async () => {
+    extractCentroidCalls += 1;
     if (voicesUnreadable) throw new Error("ONNX worker crashed");
     return voices;
   },
@@ -90,7 +94,13 @@ function turns(speakers, count, seconds) {
 // line per diarized turn of 2 s or more, and returns the labelled lines.
 function diarizeMeeting(
   diarizerOutput,
-  { sessionConfig = null, source = "system", liveSpeakerState = null, liveLabel = {} } = {}
+  {
+    sessionConfig = null,
+    source = "system",
+    liveSpeakerState = null,
+    liveLabel = {},
+    note = null,
+  } = {}
 ) {
   const diarizationManager = Object.assign(new DiarizationManager(), {
     isAvailable: () => true,
@@ -104,7 +114,12 @@ function diarizeMeeting(
   const handlers = Object.assign(Object.create(IPCHandlers.prototype), {
     diarizationManager,
     speakerDiarizationEnabled: true,
-    databaseManager: { getNote: () => null, getSpeakerProfiles: () => profiles },
+    databaseManager: {
+      getNote: () => note,
+      getGoogleAccounts: () => [],
+      getSpeakerProfiles: () => profiles,
+    },
+    _diarizationSpeakerReservations: new Map(),
   });
   const transcript = diarizerOutput
     .filter((turn) => turn.end - turn.start >= 2)
@@ -125,22 +140,25 @@ function diarizeMeeting(
       { isDestroyed: () => false, webContents: { send: (_channel, payload) => resolve(payload) } },
       liveSpeakerState,
       sessionConfig,
-      null,
+      note ? 42 : null,
       source
     );
   }).then((payload) => ({
     lines: payload.segments,
     splitLiveSpeakers: payload.splitLiveSpeakers,
+    reconciledLiveSpeakerIds: payload.reconciledLiveSpeakerIds,
   }));
 }
 
-const speakersOf = (lines) => [...new Set(lines.map((line) => line.speaker))].sort();
+const speakersOf = (lines) =>
+  [...new Set(lines.map((line) => line.speaker).filter(Boolean))].sort();
 
 test.beforeEach(() => {
   voices = new Map();
   voicesUnreadable = false;
   embeddingModelAvailable = false;
   profiles = [];
+  extractCentroidCalls = 0;
 });
 
 // #2641: with the count left at its default, every remote voice ended up as
@@ -302,6 +320,44 @@ test("a live speaker's name stays only on the voice it matches once the call is 
     ["speaker_0", ["Bob"]],
     ["speaker_1", [null]],
   ]);
+});
+
+// Automatic mode names several remote speakers live; after the call each name
+// must land on the cluster with that speaker's voice, whatever order the
+// diarizer numbered them in.
+test("names set on two live speakers carry to their matching after-call voices", async () => {
+  embeddingModelAvailable = true;
+  const voiceOf = { A: [1, 0, 0], B: [0, 1, 0], C: [0, 0, 1] };
+  const clusterVoices = { speaker_00: "B", speaker_01: "A", speaker_02: "C" };
+  voices = new Map(
+    Object.entries(clusterVoices).map(([cluster, voice]) => [cluster, voiceOf[voice]])
+  );
+  const output = turns(Object.keys(clusterVoices), 30, 8);
+
+  const result = await diarizeMeeting(output, {
+    liveSpeakerState: {
+      speaker_0: { displayName: "Ana", embedding: voiceOf.A },
+      speaker_1: { displayName: "Bea", embedding: voiceOf.B },
+    },
+  });
+
+  // Every line of a voice must carry the same name, so a voice with mixed names
+  // reads as a list and fails the comparison.
+  const namesByVoice = ({ lines }) => {
+    const names = {};
+    for (const turn of output) {
+      const line = lines.find((candidate) => candidate.timestamp === turn.start);
+      const voice = clusterVoices[turn.speaker];
+      names[voice] = [...new Set([...(names[voice] ?? []), line.speakerName ?? null])];
+    }
+    return Object.fromEntries(
+      Object.entries(names).map(([voice, voiceNames]) => [
+        voice,
+        voiceNames.length === 1 ? voiceNames[0] : voiceNames,
+      ])
+    );
+  };
+  assert.deepEqual(namesByVoice(result), { A: "Ana", B: "Bea", C: null });
 });
 
 test("live names stay when the voices can't be read to place them", async () => {
@@ -490,6 +546,29 @@ test("with a count, a cluster without a readable voice doesn't take a voice's pl
   assert.notEqual(speakerAt(lines, 600), speakerAt(lines, 0));
 });
 
+test("CAM++ cluster centroids are extracted only once per meeting (reused across merge/cap/renumber)", async () => {
+  embeddingModelAvailable = true;
+  voices = new Map([
+    ["speaker_00", [1, 0]],
+    ["speaker_01", [0.99, 0.14]],
+    ["speaker_02", [0, 1]],
+  ]);
+  const output = [
+    ...turns(["speaker_00"], 10, 6),
+    ...startingAt(200, turns(["speaker_01"], 5, 6)),
+    ...startingAt(320, turns(["speaker_02"], 10, 6)),
+  ];
+
+  const { lines } = await diarizeMeeting(output);
+
+  assert.equal(
+    extractCentroidCalls,
+    1,
+    "Pass 2 must reuse Pass 1 centroids without re-running CAM++"
+  );
+  assert.equal(speakersOf(lines).length, 2);
+});
+
 // With no count a one-on-one is the likeliest call. A sliver clustering splits
 // off the one remote voice can sound unlike the rest of it.
 test("a sliver split off a one-on-one's voice doesn't become a second speaker", async () => {
@@ -530,4 +609,411 @@ test("a split tells the renderer which voice each live speaker's name went to", 
     liveLabel,
   });
   assert.equal(oneVoice.splitLiveSpeakers, undefined);
+});
+
+test("a movable You name follows the matched voice when two offline speaker IDs swap", async () => {
+  const { mergeSessionDiarization } = await import("../../src/utils/diarizationCompletion.ts");
+  const { isSelfSideSegment } = await import("../../src/utils/transcriptSpeakerState.ts");
+  embeddingModelAvailable = true;
+  voices = new Map([
+    ["speaker_00", [0, 1]],
+    ["speaker_01", [1, 0]],
+  ]);
+  const result = await diarizeMeeting(turns(["speaker_00", "speaker_01"], 30, 8), {
+    liveSpeakerState: {
+      speaker_0: { displayName: "Recorder Profile", embedding: [1, 0] },
+      speaker_1: { displayName: "Bea", embedding: [0, 1] },
+    },
+  });
+  assert.equal(result.splitLiveSpeakers, undefined);
+  assert.deepEqual(result.reconciledLiveSpeakerIds, {
+    speaker_0: "speaker_1",
+    speaker_1: "speaker_0",
+  });
+  // Both rows provisionally displayed the mapped self voice before the stop.
+  const existing = result.lines.map((row) => ({
+    ...row,
+    speaker: "speaker_0",
+    speakerName: "You",
+    speakerNameFromUser: true,
+  }));
+  const { segments } = mergeSessionDiarization({
+    existing,
+    seedLength: 0,
+    segments: result.lines,
+    reconciledLiveSpeakerIds: result.reconciledLiveSpeakerIds,
+  });
+  for (const row of segments) {
+    const self = row.speaker === "speaker_1";
+    assert.equal(row.speakerName, self ? "You" : "Bea");
+    assert.equal(isSelfSideSegment(row, {}, "You"), self);
+  }
+});
+
+// Names the user gave without a lock (local-model lines, lines only carried onto
+// a speaker) must survive as a locked name would when their voice matches nothing.
+test("a user's name on unlocked lines stays when its live speaker matched no voice", async () => {
+  const { mergeSessionDiarization } = await import("../../src/utils/diarizationCompletion.ts");
+  embeddingModelAvailable = true;
+  voices = new Map([
+    ["speaker_00", [0, 1]],
+    ["speaker_01", [1, 0]],
+  ]);
+  const result = await diarizeMeeting(turns(["speaker_00", "speaker_01"], 30, 8), {
+    liveSpeakerState: {
+      speaker_0: { displayName: "Ann", embedding: [1, 0] },
+      speaker_2: { displayName: "Bob", embedding: [-1, 0] },
+    },
+  });
+  assert.deepEqual(result.reconciledLiveSpeakerIds, { speaker_0: "speaker_1" });
+
+  const heardAs = (row) =>
+    row.speaker === "speaker_1"
+      ? { speaker: "speaker_0", speakerName: "Ann" }
+      : { speaker: "speaker_2", speakerName: "Bob" };
+  const existing = result.lines.map((row) => ({
+    ...row,
+    ...heardAs(row),
+    speakerNameFromUser: true,
+  }));
+  const { segments } = mergeSessionDiarization({
+    existing,
+    seedLength: 0,
+    segments: result.lines,
+    reconciledLiveSpeakerIds: result.reconciledLiveSpeakerIds,
+  });
+  for (const row of segments) {
+    assert.equal(row.speakerName, row.speaker === "speaker_1" ? "Ann" : "Bob");
+  }
+});
+
+test("after a split, a user's unlocked name stays only where its voice is or none matched", async () => {
+  const { mergeSessionDiarization } = await import("../../src/utils/diarizationCompletion.ts");
+  const row = (id, speaker, speakerName) => ({
+    id,
+    text: id,
+    source: "system",
+    timestamp: START_MS,
+    speaker,
+    speakerName,
+    speakerNameFromUser: true,
+  });
+  const { segments } = mergeSessionDiarization({
+    existing: [
+      row("ann-voice", "speaker_0", "Ann"),
+      row("other-voice", "speaker_0", "Ann"),
+      row("bob", "speaker_2", "Bob"),
+    ],
+    seedLength: 0,
+    segments: [
+      { ...row("ann-voice", "speaker_1", null), speakerNameFromUser: undefined },
+      { ...row("other-voice", "speaker_3", null), speakerNameFromUser: undefined },
+      { ...row("bob", "speaker_4", null), speakerNameFromUser: undefined },
+    ],
+    splitLiveSpeakers: { speaker_0: { speaker: "speaker_1", name: "Ann" } },
+  });
+  assert.deepEqual(
+    segments.map((segment) => segment.speakerName ?? null),
+    ["Ann", null, "Bob"]
+  );
+});
+
+// Automatic mode confirmed four remote voices, then one attendee was added to
+// the note: its count of two must not fold the four into one (#2641).
+const oneAttendee = { participants: JSON.stringify([{ email: "guest@example.com" }]) };
+const liveSpeakers = (count) =>
+  Object.fromEntries(Array.from({ length: count }, (_, i) => [`speaker_${i}`, {}]));
+const fourVoices = () => {
+  voices = new Map([
+    ["speaker_00", [1, 0, 0, 0]],
+    ["speaker_01", [0, 1, 0, 0]],
+    ["speaker_02", [0, 0, 1, 0]],
+    ["speaker_03", [0, 0, 0, 1]],
+  ]);
+  return [
+    ...turns(["speaker_00"], 20, 12),
+    ...startingAt(13, turns(["speaker_01"], 20, 6)),
+    ...startingAt(400, turns(["speaker_02"], 10, 8)),
+    ...startingAt(600, turns(["speaker_03"], 6, 2.5)),
+  ];
+};
+
+test("attendees added mid-call don't fold the voices live identification confirmed", async () => {
+  const kept = await diarizeMeeting(fourVoices(), {
+    note: oneAttendee,
+    liveSpeakerState: liveSpeakers(4),
+  });
+  assert.equal(speakersOf(kept.lines).length, 4, "the quiet fourth voice included");
+
+  const listOnly = await diarizeMeeting(fourVoices(), { note: oneAttendee });
+  assert.equal(speakersOf(listOnly.lines).length, 1, "without live speakers the list decides");
+});
+
+test("a voice live identification split in two is still one speaker after the call", async () => {
+  voices = new Map([
+    ["speaker_00", [1, 0, 0]],
+    ["speaker_01", [0.8, 0.6, 0]],
+    ["speaker_02", [0, 0, 1]],
+  ]);
+  const output = [
+    ...turns(["speaker_00"], 20, 12),
+    ...startingAt(13, turns(["speaker_01"], 20, 6)),
+    ...startingAt(400, turns(["speaker_02"], 10, 8)),
+  ];
+
+  const { lines } = await diarizeMeeting(output, {
+    note: oneAttendee,
+    liveSpeakerState: liveSpeakers(4),
+  });
+
+  assert.equal(speakersOf(lines).length, 2);
+  assert.equal(speakerAt(lines, 13), speakerAt(lines, 0));
+});
+
+test("splitLiveSpeakers is populated when 2 live speakers map to 2 offline speakers with a moved turn", async () => {
+  embeddingModelAvailable = true;
+  voices = new Map([
+    ["speaker_00", [1, 0]],
+    ["speaker_01", [0, 1]],
+  ]);
+  const diarizationManager = Object.assign(new DiarizationManager(), {
+    isAvailable: () => true,
+    convertRawPcmToWav: async () => {
+      const wavPath = path.join(tmpDir, `meeting-moved-${Date.now()}.wav`);
+      fs.writeFileSync(wavPath, Buffer.alloc(32000 * 60));
+      return wavPath;
+    },
+    diarize: async () => [
+      { start: 0, end: 8, speaker: "speaker_00" },
+      { start: 10, end: 18, speaker: "speaker_01" },
+      { start: 20, end: 28, speaker: "speaker_01" },
+    ],
+  });
+  const handlers = Object.assign(Object.create(IPCHandlers.prototype), {
+    diarizationManager,
+    speakerDiarizationEnabled: true,
+    databaseManager: {
+      getNote: () => null,
+      getGoogleAccounts: () => [],
+      getSpeakerProfiles: () => [],
+    },
+    _diarizationSpeakerReservations: new Map(),
+  });
+
+  // 2 live speakers ("speaker_0" = Josh, "speaker_1" = Bea) and 2 offline speakers:
+  // turn 2 was mislabeled "speaker_0" live, and offline diarization moved it to speaker_1!
+  const transcript = [
+    {
+      id: "t1",
+      text: "Hey Chad, ready?",
+      source: "system",
+      timestamp: START_MS + 1000,
+      endTimestamp: START_MS + 7000,
+      speaker: "speaker_0",
+      speakerName: "Josh",
+    },
+    {
+      id: "t2",
+      text: "Yeah, push it.",
+      source: "system",
+      timestamp: START_MS + 11000,
+      endTimestamp: START_MS + 17000,
+      speaker: "speaker_0",
+      speakerName: "Josh",
+    },
+    {
+      id: "t3",
+      text: "Awesome, deploying now.",
+      source: "system",
+      timestamp: START_MS + 21000,
+      endTimestamp: START_MS + 27000,
+      speaker: "speaker_1",
+      speakerName: "Bea",
+    },
+  ];
+  const liveSpeakerState = {
+    speaker_0: { displayName: "Josh", embedding: [1, 0] },
+    speaker_1: { displayName: "Bea", embedding: [0, 1] },
+  };
+
+  const payload = await new Promise((resolve) => {
+    handlers._startOrSkipDiarization(
+      "session-2x2-split",
+      path.join(tmpDir, "meeting.pcm"),
+      START_MS,
+      transcript,
+      { isDestroyed: () => false, webContents: { send: (_channel, data) => resolve(data) } },
+      liveSpeakerState,
+      null,
+      null,
+      "system"
+    );
+  });
+
+  assert.ok(
+    payload.splitLiveSpeakers,
+    "splitLiveSpeakers must be populated even when 2 live -> 2 offline"
+  );
+  assert.deepEqual(payload.splitLiveSpeakers.speaker_0, { speaker: "speaker_0", name: "Josh" });
+  assert.equal(payload.segments[0].speaker, "speaker_0");
+  assert.equal(payload.segments[0].speakerName, "Josh");
+  assert.equal(payload.segments[1].speaker, "speaker_1");
+  assert.equal(payload.segments[1].speakerName, "Bea");
+});
+
+test("online gemini-gateway diarization finalizes in 0 ms without spawning sherpa-onnx-diarize and splits rapid handoff turns", async () => {
+  let diarizeSpawned = false;
+  const savedEmbeddings = [];
+  const diarizationManager = Object.assign(new DiarizationManager(), {
+    isAvailable: () => false, // Even without local sherpa-onnx binary/models, gateway online finalizes!
+    convertRawPcmToWav: async () => {
+      diarizeSpawned = true;
+      throw new Error("should not convert raw PCM when gateway online diarization succeeded");
+    },
+    diarize: async () => {
+      diarizeSpawned = true;
+      return [];
+    },
+  });
+  const handlers = Object.assign(Object.create(IPCHandlers.prototype), {
+    diarizationManager,
+    speakerDiarizationEnabled: true,
+    databaseManager: {
+      getNote: () => null,
+      getGoogleAccounts: () => [],
+      getSpeakerProfiles: () => [
+        {
+          id: 5,
+          display_name: "Chad",
+          email: "chad@acme.com",
+          embedding: Buffer.from(new Float32Array([0, 1]).buffer),
+        },
+      ],
+      getSpeakerMappings: () => [],
+      remapSpeakers: () => {},
+      saveNoteSpeakerEmbeddings: (noteId, buffers) => savedEmbeddings.push({ noteId, buffers }),
+    },
+    _diarizationSpeakerReservations: new Map(),
+  });
+
+  const transcript = [
+    {
+      id: "rapid-1",
+      text: "Ready to ship? Yeah, push it.",
+      source: "system",
+      timestamp: START_MS,
+      endTimestamp: START_MS + 4500,
+      sentenceTimings: [
+        { text: "Ready to ship?", startOffsetMs: 0, endOffsetMs: 2100 },
+        { text: "Yeah, push it.", startOffsetMs: 2200, endOffsetMs: 4500 },
+      ],
+    },
+  ];
+  const gatewayOnlineDiarization = {
+    turns: [
+      { speaker: "speaker_0", startMs: START_MS, endMs: START_MS + 2100, tentative: false },
+      { speaker: "speaker_1", startMs: START_MS + 2200, endMs: START_MS + 4500, tentative: false },
+    ],
+    speakerEmbeddings: {
+      speaker_0: [1, 0],
+      speaker_1: [0, 1],
+    },
+    speakerDurations: { speaker_0: 2.1, speaker_1: 2.3 },
+    liveSpeakerState: {
+      speaker_0: { displayName: "Josh", profileId: 1, noteId: 77, embedding: [1, 0] },
+      speaker_1: { displayName: null, profileId: null, noteId: 77, embedding: [0, 1] },
+    },
+  };
+
+  let sentSynchronously = null;
+  handlers._startOrSkipDiarization(
+    "session-gateway-0ms",
+    null,
+    START_MS,
+    transcript,
+    {
+      isDestroyed: () => false,
+      webContents: {
+        send: (_ch, data) => {
+          sentSynchronously = data;
+        },
+      },
+    },
+    gatewayOnlineDiarization.liveSpeakerState,
+    { enabled: true },
+    77,
+    "system",
+    0,
+    [],
+    null,
+    gatewayOnlineDiarization
+  );
+
+  assert.equal(diarizeSpawned, false, "must not spawn local sherpa-onnx-diarize");
+  assert.ok(sentSynchronously, "finalizes synchronously in 0 ms");
+  assert.equal(
+    sentSynchronously.segments.length,
+    2,
+    "rapid 4.5s two-speaker turn split into 2 parts"
+  );
+  assert.equal(sentSynchronously.segments[0].text, "Ready to ship?");
+  assert.equal(sentSynchronously.segments[0].speaker, "speaker_0");
+  assert.equal(sentSynchronously.segments[0].speakerName, "Josh");
+  assert.equal(sentSynchronously.segments[1].text, "Yeah, push it.");
+  assert.equal(sentSynchronously.segments[1].speaker, "speaker_1");
+  assert.equal(sentSynchronously.segments[1].speakerName, "Chad");
+  assert.equal(savedEmbeddings.length, 1);
+  assert.deepEqual(Object.keys(savedEmbeddings[0].buffers).sort(), ["speaker_0", "speaker_1"]);
+});
+
+test("dev-mode diarization model lookup requires all required files from speakerDetection.json so partial folders never shadow cache", () => {
+  const {
+    EMBEDDING_MODEL_FILE,
+    SEGMENTATION_MODEL_FILE,
+    SILERO_VAD_MODEL_FILE,
+  } = require("../../src/constants/speakerDetection.json");
+  const { SpeakerEmbeddings } = require("../../src/helpers/speakerEmbeddings");
+
+  const partialDevDir = fs.mkdtempSync(path.join(tmpDir, "dev-models-partial-"));
+  const completeDevDir = fs.mkdtempSync(path.join(tmpDir, "dev-models-complete-"));
+  const cacheDir = fs.mkdtempSync(path.join(tmpDir, "cache-models-"));
+
+  // Partial folder only has silero_vad.onnx + segmentation, missing EMBEDDING_MODEL_FILE.
+  fs.mkdirSync(path.join(partialDevDir, path.dirname(SEGMENTATION_MODEL_FILE)), {
+    recursive: true,
+  });
+  fs.writeFileSync(path.join(partialDevDir, SEGMENTATION_MODEL_FILE), "seg");
+  fs.writeFileSync(path.join(partialDevDir, SILERO_VAD_MODEL_FILE), "vad");
+
+  // Complete folder has all 3 required files.
+  for (const rel of [SEGMENTATION_MODEL_FILE, EMBEDDING_MODEL_FILE, SILERO_VAD_MODEL_FILE]) {
+    const full = path.join(completeDevDir, ...rel.split("/"));
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, "ok");
+  }
+
+  const manager = new DiarizationManager();
+  manager.getBundledModelsDir = () => null;
+
+  manager.getDevModelsDir = () => partialDevDir;
+  assert.equal(
+    manager.getVadModelPath(),
+    path.join(manager.getModelsDir(), SILERO_VAD_MODEL_FILE),
+    "partial dev folder must not shadow user cache directory"
+  );
+
+  manager.getDevModelsDir = () => completeDevDir;
+  assert.equal(
+    manager.getVadModelPath(),
+    path.join(completeDevDir, SILERO_VAD_MODEL_FILE),
+    "complete dev folder resolves diarization models in dev mode"
+  );
+  assert.equal(manager.isModelDownloaded(), true);
+
+  const embeddings = new SpeakerEmbeddings();
+  embeddings.getDevModelsDir = () => partialDevDir;
+  assert.notEqual(embeddings.getModelPath(), path.join(partialDevDir, EMBEDDING_MODEL_FILE));
+  embeddings.getDevModelsDir = () => completeDevDir;
+  assert.equal(embeddings.getModelPath(), path.join(completeDevDir, EMBEDDING_MODEL_FILE));
+  void cacheDir;
 });

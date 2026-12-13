@@ -403,6 +403,42 @@ const RECORDING_DIALOGS = {
   `,
 };
 
+for (const modelType of ["whisper", "parakeet"]) {
+  test(`a resolved ${modelType} delete failure keeps the inventory intact`, async (t) => {
+    const toasts = [];
+    globalThis.__modelDownloadToasts = toasts;
+    t.after(() => delete globalThis.__modelDownloadToasts);
+    const failure = async () => ({ success: false, error: "locked" });
+    const renderer = await createDownloadRenderer(t, {
+      onWhisperDownloadProgress: () => () => {},
+      onParakeetDownloadProgress: () => () => {},
+      deleteWhisperModel: failure,
+      deleteParakeetModel: failure,
+    });
+    const events = [];
+    globalThis.window.dispatchEvent = (event) => events.push(event.type);
+    const { useModelDownload } = await renderer.vite.ssrLoadModule("/hooks/useModelDownload.ts");
+    let hook;
+    function Harness() {
+      hook = useModelDownload({ modelType });
+      return null;
+    }
+    await renderer.render(Harness);
+    let completed = false;
+    await React.act(async () =>
+      hook.deleteModel("model", () => {
+        completed = true;
+      })
+    );
+    assert.equal(completed, false);
+    assert.deepEqual(events, []);
+    assert.deepEqual(
+      toasts.map((toast) => toast.title),
+      ["hooks.modelDownload.deleteFailed.title"]
+    );
+  });
+}
+
 async function renderParakeetDownload(t, electronAPI, options = {}) {
   const toasts = [];
   globalThis.__modelDownloadToasts = toasts;

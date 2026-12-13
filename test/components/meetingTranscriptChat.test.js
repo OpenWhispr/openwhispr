@@ -47,7 +47,7 @@ test("selection ring follows selectedSegmentIds", async () => {
     selectedSegmentIds: new Set(["s2"]),
     onToggleSelect: () => {},
   });
-  assert.equal(html.split("ring-2 ring-primary/60").length - 1, 1);
+  assert.equal(html.split("ring-2 ring-brand-solid/60").length - 1, 1);
 });
 
 test("a mapped profile without an email offers the add-contact affordance", async () => {
@@ -89,6 +89,14 @@ test("live partials render alongside the settled rows", async () => {
   assert.ok(html.includes("hello from mic"));
 });
 
+test("an empty live transcript keeps its placeholder and reports a muted microphone", async () => {
+  const empty = { segments: [], isRecording: true };
+  const muted = await renderChat({ ...empty, micMuted: true });
+  assert.match(muted, /Conversation will appear here/);
+  assert.match(muted, /role="status"[^>]*>.*?Microphone muted<\/span>/);
+  assert.doesNotMatch(await renderChat(empty), /Microphone muted/);
+});
+
 test("an in-person meeting draws numbered mic speakers on the other side", async () => {
   const html = await renderChat({
     segments: [
@@ -97,8 +105,9 @@ test("an in-person meeting draws numbered mic speakers on the other side", async
       { id: "p3", text: "not diarized", source: "mic", timestamp: 3 },
     ],
   });
-  const otherSide = html.split("bg-surface-2 border border-border/70 text-foreground").length - 1;
-  const selfSide = html.split("bg-primary/90 text-primary-foreground").length - 1;
+  const otherSide =
+    html.split("bg-surface-primary border border-default/70 text-primary").length - 1;
+  const selfSide = html.split("bg-brand-solid/90 text-on-solid").length - 1;
   assert.equal(otherSide, 2, "both numbered speakers sit on the other side");
   assert.equal(selfSide, 1, "a mic line without a speaker stays on the user's side");
   assert.ok(html.includes("Speaker 1") && html.includes("Speaker 2"));
@@ -272,4 +281,23 @@ test("original unnumbered mic rows show the resolved recorder and preserve named
   });
   assert.ok(corrected.includes("Corrected"));
   assert.ok(!corrected.includes("Alice Recorder"));
+});
+
+// Live speaker detection reads only the system stream, so an in-person recording
+// (no system audio) still relies on the stepper and keeps the "adjust" hint.
+test("the assumed-count hint says more are detected only while the session hears system audio", async () => {
+  const withSystemAudio = await renderChat({ isRecording: true, liveSpeakerDetectionActive: true });
+  assert.ok(withSystemAudio.includes("more are detected automatically"));
+  assert.ok(!withSystemAudio.includes("adjust if more"));
+
+  const micOnly = await renderChat({ isRecording: true, liveSpeakerDetectionActive: false });
+  assert.ok(micOnly.includes("adjust if more"));
+  assert.ok(!micOnly.includes("more are detected automatically"));
+
+  const touched = await renderChat({
+    isRecording: true,
+    liveSpeakerDetectionActive: true,
+    userTouchedStepper: true,
+  });
+  assert.ok(!touched.includes("assuming 2"));
 });

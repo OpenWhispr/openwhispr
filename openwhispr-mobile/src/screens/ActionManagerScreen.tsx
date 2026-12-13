@@ -1,6 +1,7 @@
 import { useEffect, useState, useCallback } from 'react';
 import { View, TextInput, ScrollView, Pressable } from 'react-native';
 import { Text } from '@/components/ui/Text';
+import { readableColumn } from '@/components/ui/readableColumn';
 import { useActionsStore } from '@/store/useActionsStore';
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { AppFont } from '@/lib/fonts';
@@ -46,7 +47,7 @@ export default function ActionManagerScreen() {
     <ScrollView
       className="flex-1 bg-systemBackground"
       contentInsetAdjustmentBehavior="automatic"
-      contentContainerStyle={{ padding: 20, paddingBottom: 60 }}
+      contentContainerStyle={[readableColumn, { padding: 20, paddingBottom: 60 }]}
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="interactive"
     >
@@ -62,7 +63,7 @@ export default function ActionManagerScreen() {
           onChangeText={setName}
           placeholder="Action name"
           placeholderTextColor={PLACEHOLDER_COLOR}
-          className="border-b border-separator/40 py-2 text-base text-label"
+          className="border-b border-separator py-2 text-base text-label"
           style={{ fontFamily: AppFont.regular }}
         />
         <TextInput
@@ -108,7 +109,7 @@ export default function ActionManagerScreen() {
                 key={action.id}
                 className={
                   'flex-row items-center px-4 py-3.5 ' +
-                  (index < actions.length - 1 ? 'border-b border-separator/30' : '')
+                  (index < actions.length - 1 ? 'border-b border-separator' : '')
                 }
               >
                 <View className="flex-1 gap-0.5">

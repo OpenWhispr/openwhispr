@@ -21,6 +21,7 @@ const {
   characterCount,
   clarify,
 } = require("./connectorText");
+const { singleLineOutgoingText, withoutHiddenCharacters } = require("./outgoingText");
 
 // Linear's own priority numbers; the card words each
 // name from connectors.linear.notes.priority.<name>.
@@ -360,9 +361,11 @@ function createLinearConnector({
 
   async function prepareCreate(args, binding) {
     // A title is one line: line breaks become spaces, as the card's field
-    // can't hold them.
-    const title = typeof args?.title === "string" ? args.title.replace(/[\r\n]+/g, " ").trim() : "";
-    const description = typeof args?.description === "string" ? args.description : "";
+    // can't hold them. What the card would show as nothing (tag characters,
+    // zero-width spaces) is dropped, so the card shows what goes.
+    const title = typeof args?.title === "string" ? singleLineOutgoingText(args.title).trim() : "";
+    const description =
+      typeof args?.description === "string" ? withoutHiddenCharacters(args.description) : "";
     const problem = titleProblem(title) ?? bodyProblem(description, { required: false });
     if (problem) return prepareFailed(problem);
     const priority = isAbsent(args?.priority) ? null : priorityFor(args.priority);
@@ -407,7 +410,6 @@ function createLinearConnector({
       const found = await withRefresh(binding, access, (token) =>
         teams.resolveProject(binding, token, team.id, projectInput)
       );
-      access = found.access;
       if (found.result.clarification) {
         const { message, candidates } = found.result.clarification;
         return clarify(message, candidates);
@@ -445,7 +447,7 @@ function createLinearConnector({
   }
 
   async function prepareComment(args, binding) {
-    const body = typeof args?.body === "string" ? args.body : "";
+    const body = typeof args?.body === "string" ? withoutHiddenCharacters(args.body) : "";
     const problem = bodyProblem(body, { required: true });
     if (problem) return prepareFailed(problem);
     // Checked on the stored login before any network call.
@@ -533,9 +535,14 @@ function createLinearConnector({
 
   async function commitCreate(payload, edits, binding) {
     // The card's title and description over what prepare stored. Nothing
-    // else from the model or the edits reaches Linear.
-    const title = typeof edits?.title === "string" ? edits.title : payload.title;
-    const description = typeof edits?.body === "string" ? edits.body : payload.description;
+    // else from the model or the edits reaches Linear, nor anything the card
+    // shows as nothing.
+    const title = withoutHiddenCharacters(
+      typeof edits?.title === "string" ? edits.title : payload.title
+    );
+    const description = withoutHiddenCharacters(
+      typeof edits?.body === "string" ? edits.body : payload.description
+    );
     const problem = titleProblem(title) ?? bodyProblem(description, { required: false });
     if (problem) return commitFailed(problem);
 
@@ -576,7 +583,9 @@ function createLinearConnector({
   }
 
   async function commitComment(payload, edits, binding) {
-    const body = typeof edits?.body === "string" ? edits.body : payload.body;
+    const body = withoutHiddenCharacters(
+      typeof edits?.body === "string" ? edits.body : payload.body
+    );
     const problem = bodyProblem(body, { required: true });
     if (problem) return commitFailed(problem);
     // No re-parse of Linear's own issue.url against the bound login's

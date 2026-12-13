@@ -1,7 +1,9 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
 
 const ParakeetServerManager = require("../../src/helpers/parakeetServer");
+const { getFFmpegPath } = require("../../src/helpers/ffmpegUtils");
 
 const SAMPLE_RATE = 16000;
 const SEGMENT_BYTES = 15 * SAMPLE_RATE * 4; // float32, mirrors MAX_SEGMENT_SECONDS
@@ -66,6 +68,20 @@ function managerWith(fake) {
   });
   return manager;
 }
+
+test(
+  "a failed conversion removes the incomplete recording",
+  { skip: !getFFmpegPath() },
+  async (t) => {
+    const manager = managerWith(fakeWsServer([]));
+    const input = Buffer.from("incomplete recording");
+    const write = t.mock.method(fs, "writeFileSync");
+    await assert.rejects(manager.transcribe(input), /ffmpeg/i);
+    const staged = write.mock.calls.find((call) => call.arguments[1] === input);
+    assert.ok(staged, "conversion staged the input");
+    assert.equal(fs.existsSync(staged.arguments[0]), false);
+  }
+);
 
 test("audio at or under the 15s cap decodes in one request", async () => {
   const fake = fakeWsServer([{ text: "hello" }]);
@@ -468,8 +484,43 @@ test("stopping during audio conversion cancels the pending transcription before 
   const transcription = manager.transcribe(Buffer.alloc(4));
   const cancelled = assert.rejects(transcription, isAbortError);
   await manager.stopServer();
-  finishConversion({ wavBuffer: wavFromSeconds([{ seconds: 1 }]), filesToCleanup: [] });
+  finishConversion(wavFromSeconds([{ seconds: 1 }]));
 
   await cancelled;
   assert.equal(starts, 0);
+});
+
+test("multi-segment transcription reports per-segment progress once per logical segment", async () => {
+  const fake = fakeWsServer([{ text: "" }, { text: "one" }, { text: "two" }, { text: "three" }]);
+  const manager = managerWith(fake);
+  const progress = [];
+
+  const result = await manager.transcribe(wavFromSeconds([{ seconds: 31 }]), {
+    onProgress: (p) => progress.push(p),
+  });
+
+  assert.equal(result.text, "one two three");
+  assert.deepEqual(progress, [
+    { chunksCompleted: 0, chunksTotal: 3 },
+    { chunksCompleted: 1, chunksTotal: 3 },
+    { chunksCompleted: 2, chunksTotal: 3 },
+    { chunksCompleted: 3, chunksTotal: 3 },
+  ]);
+});
+
+test("transcribe forwards its abort signal into _ensureWav", async () => {
+  const fake = fakeWsServer([{ text: "ok" }]);
+  const manager = managerWith(fake);
+  const controller = new AbortController();
+  let seenSignal = null;
+  manager._ensureWav = async (_buf, opts) => {
+    seenSignal = opts?.signal;
+    return wavFromSeconds([{ seconds: 2 }]);
+  };
+
+  await manager.transcribe(Buffer.from("mp3-bytes"), { signal: controller.signal });
+  assert.ok(seenSignal);
+  assert.equal(seenSignal.aborted, false);
+  controller.abort();
+  assert.equal(seenSignal.aborted, true);
 });

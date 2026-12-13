@@ -4,6 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Button } from '@/components/ui/Button';
 import { Text } from '@/components/ui/Text';
 import { SystemIcon } from '@/components/ui/SystemIcon';
+import { readableColumn } from '@/components/ui/readableColumn';
 
 type KeyboardHandoffReturnViewProps = {
   mode: 'returning' | 'back_to_host';
@@ -30,7 +31,7 @@ export function KeyboardHandoffReturnView({
 
   return (
     <View className="flex-1 bg-systemBackground" style={{ paddingTop: insets.top + 8 }}>
-      <View className="h-9 flex-row justify-end px-5">
+      <View className="h-9 flex-row justify-end px-5" style={readableColumn}>
         {showBackToHost ? (
           <Pressable
             onPress={onCancel}

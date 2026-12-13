@@ -399,6 +399,10 @@ function cloudBridge() {
       onAgentStreamError: (cb) => ((listeners.error = cb), () => {}),
       onAgentStreamEnd: (cb) => ((listeners.end = cb), () => {}),
     },
+    chunk(chunk) {
+      const [requestId] = startCalls.at(-1);
+      listeners.chunk({ requestId, chunk });
+    },
     step(
       chunks,
       finishReason = chunks.some((chunk) => chunk.type === "tool_call") ? "tool-calls" : "stop"
@@ -868,5 +872,173 @@ test("a BYOK answer that claims an unbacked action is asked once more after ever
       { type: "unbacked_claim", retry: true },
       { type: "done", finishReason: "stop" },
     ]
+  );
+});
+
+test("cloud streaming strips split Gemma channel markers before yielding and claim checking", async (t) => {
+  const bridge = cloudBridge();
+  const { reasoningService } = await loadReasoningService(t, { electronAPI: bridge.electronAPI });
+  const claimInputs = [];
+  const output = collect(
+    reasoningService.processTextStreamingCloud([{ role: "user", content: "Cancel the draft" }], {
+      systemPrompt: "Answer.",
+      isUnbackedClaim: (text) => {
+        claimInputs.push(text);
+        return false;
+      },
+    })
+  );
+  await settle();
+  bridge.step([
+    { type: "content", text: "<|chan" },
+    { type: "content" },
+    { type: "content", text: "nel>thought\nI've sent it.<chan" },
+    { type: "content", text: "nel|>The email draft was cancelled." },
+  ]);
+  const chunks = await output;
+  const text = chunks
+    .filter((chunk) => chunk.type === "content")
+    .map((chunk) => chunk.text)
+    .join("");
+
+  assert.equal(text, "The email draft was cancelled.");
+  assert.deepEqual(claimInputs, ["The email draft was cancelled."]);
+});
+
+test("cloud streaming flushes buffered pre-tool text before yielding tool_calls", async (t) => {
+  const bridge = cloudBridge();
+  const { reasoningService } = await loadReasoningService(t, { electronAPI: bridge.electronAPI });
+  const output = collect(
+    reasoningService.processTextStreamingCloud([{ role: "user", content: "Check price" }], {
+      systemPrompt: "Answer.",
+      tools: [{ name: "lookup", description: "Look up", parameters: {} }],
+      executeToolCall: async () => ({ data: "ok", displayText: "ok" }),
+    })
+  );
+  await settle();
+  bridge.step([
+    { type: "content", text: "Checking x <" },
+    { type: "tool_call", id: "c1", name: "lookup", arguments: "{}" },
+  ]);
+  await settle();
+  bridge.step([{ type: "content", text: "<|channel>thought\n<channel|>Done." }]);
+  const chunks = await output;
+
+  const toolCallIndex = chunks.findIndex((chunk) => chunk.type === "tool_calls");
+  assert.ok(toolCallIndex > 0);
+  const preToolText = chunks
+    .slice(0, toolCallIndex)
+    .filter((chunk) => chunk.type === "content")
+    .map((chunk) => chunk.text)
+    .join("");
+  const postToolText = chunks
+    .slice(toolCallIndex + 1)
+    .filter((chunk) => chunk.type === "content")
+    .map((chunk) => chunk.text)
+    .join("");
+  assert.equal(preToolText, "Checking x <");
+  assert.equal(postToolText, "Done.");
+  assert.equal(bridge.startCalls[1][1][1].content, "Checking x <");
+});
+
+test("cloud streaming does not flush partial marker prefixes on abort or EOF drop", async (t) => {
+  const bridge = cloudBridge();
+  const { reasoningService } = await loadReasoningService(t, { electronAPI: bridge.electronAPI });
+
+  // Unexpected EOF drop mid-marker (finishReason: null -> "unknown").
+  const eofOutput = collect(
+    reasoningService.processTextStreamingCloud([{ role: "user", content: "hi" }], {
+      systemPrompt: "Answer.",
+    })
+  );
+  await settle();
+  bridge.step([{ type: "content", text: "Hello<|ch" }], null);
+  assert.deepEqual(await eofOutput, [
+    { type: "content", text: "Hello" },
+    { type: "done", finishReason: "unknown" },
+  ]);
+
+  // Cancelled mid-marker via cancelAllRequests() before stream end.
+  const cancelOutput = collect(
+    reasoningService.processTextStreamingCloud([{ role: "user", content: "hi" }], {
+      systemPrompt: "Answer.",
+    })
+  );
+  await settle();
+  bridge.chunk({ type: "content", text: "Part<|chan" });
+  await settle();
+  reasoningService.cancelAllRequests();
+  assert.deepEqual(await cancelOutput, [
+    { type: "content", text: "Part" },
+    { type: "done", finishReason: "abort" },
+  ]);
+});
+
+test("cloud image-rejection retry still triggers after channel-only chunks and resets filter", async (t) => {
+  const bridge = cloudBridge();
+  const { reasoningService } = await loadReasoningService(t, { electronAPI: bridge.electronAPI });
+  const output = collect(
+    reasoningService.processTextStreamingCloud([{ role: "user", content: "hi" }], {
+      systemPrompt: "Vision prompt.",
+      textOnlySystemPrompt: "Text prompt.",
+      screenContext: { data: "aGVsbG8=", mediaType: "image/jpeg" },
+    })
+  );
+  await settle();
+  // Emit only an unterminated channel block before the vision request fails;
+  // emittedOutput must remain false and the filter must reset for attempt 2.
+  bridge.chunk({ type: "content", text: "<|channel>thought\nstill hidden" });
+  await settle();
+  bridge.fail("Image rejected");
+  await settle();
+  bridge.step([{ type: "content", text: "Retried answer." }]);
+  const chunks = await output;
+
+  assert.equal(bridge.startCalls.length, 2);
+  assert.equal(bridge.startCalls[1][2].systemPrompt, "Text prompt.");
+  assert.equal(
+    chunks
+      .filter((chunk) => chunk.type === "content")
+      .map((chunk) => chunk.text)
+      .join(""),
+    "Retried answer."
+  );
+});
+
+test("cloud answer at the step cap strips Gemma channel markers before yielding and claim checking", async (t) => {
+  const bridge = cloudBridge();
+  const { reasoningService } = await loadReasoningService(t, { electronAPI: bridge.electronAPI });
+  const claimInputs = [];
+  const output = collect(
+    reasoningService.processTextStreamingCloud([{ role: "user", content: "Email Gabe" }], {
+      systemPrompt: "Answer.",
+      tools: [{ name: "lookup", description: "Look up", parameters: {} }],
+      executeToolCall: async () => ({ data: "ok", displayText: "ok" }),
+      isUnbackedClaim: (text) => {
+        claimInputs.push(text);
+        return /I've sent/.test(text);
+      },
+    })
+  );
+  for (let step = 0; step < STEP_CAP; step++) {
+    await settle();
+    bridge.step([{ type: "tool_call", id: `c${step}`, name: "lookup", arguments: "{}" }]);
+  }
+  await settle();
+  bridge.step([
+    { type: "content", text: "<|channel>thought\nI've sent it.<channel|>Still checking" },
+    { type: "content", text: " x <" },
+  ]);
+  const chunks = await output;
+
+  const text = chunks
+    .filter((chunk) => chunk.type === "content")
+    .map((chunk) => chunk.text)
+    .join("");
+  assert.equal(text, "Still checking x <");
+  assert.deepEqual(claimInputs, ["Still checking x <"]);
+  assert.equal(
+    chunks.some((chunk) => chunk.type === "unbacked_claim"),
+    false
   );
 });

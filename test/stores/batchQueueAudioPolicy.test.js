@@ -64,7 +64,7 @@ async function setup(t) {
   const items = () =>
     store.useBatchQueueStore
       .getState()
-      .queue.map(({ status, error, stoppedByPolicy }) => ({ status, error, stoppedByPolicy }));
+      .queue.map(({ status, error, retryOnNextRun }) => ({ status, error, retryOnNextRun }));
   return { store, vite, calls, saved, cancelled, results, setPolicy, usePolicyStore, run, items };
 }
 
@@ -79,6 +79,53 @@ test("upload restrictions prevent a managed-provider batch from starting", async
   store.processBatchQueue({ transcription, folderId: null }, diarization);
   assert.equal(store.useBatchQueueStore.getState().isProcessing, false);
   assert.equal(calls.length, 0);
+});
+
+test("a managed batch with a saved Sarvam preference has no personal upload credential", async (t) => {
+  const { store, calls, results } = await setup(t);
+  store.processBatchQueue(
+    {
+      transcription: {
+        cloudTranscriptionProvider: "sarvam",
+        getApiKey: () => assert.fail("managed uploads do not use the saved personal key"),
+      },
+      folderId: null,
+    },
+    diarization
+  );
+  await flush();
+  assert.equal(calls[0][1].sarvamKeyGeneration, null);
+  globalThis.__audioPolicyBatch.localRoute = true;
+  results[0]({ success: true, text: "Managed transcript" });
+  await flush();
+  assert.equal(calls[1][1].sarvamKeyGeneration, null);
+  results[1]({ success: false, code: "PROVIDER_CREDENTIAL_CHANGED" });
+  await flush();
+});
+
+test("a personal Sarvam batch shows each finished piece as progress", async (t) => {
+  const { store, calls, usePolicyStore } = await setup(t);
+  usePolicyStore.setState({ status: "unmanaged", policy: null });
+  globalThis.__audioPolicyBatch.localRoute = true;
+  let report;
+  Object.assign(globalThis.window.electronAPI, {
+    getSarvamKeyGeneration: async () => 3,
+    onUploadTranscriptionProgress: (listener) => {
+      report = listener;
+      return () => (report = undefined);
+    },
+  });
+  store.processBatchQueue(
+    {
+      transcription: { cloudTranscriptionProvider: "sarvam", getApiKey: () => "" },
+      folderId: null,
+    },
+    diarization
+  );
+  await flush();
+  assert.equal(calls[0][1].sarvamKeyGeneration, 3);
+  report({ chunksCompleted: 1, chunksTotal: 2 });
+  assert.equal(store.useBatchQueueStore.getState().queue[0].progress, 45);
 });
 
 test("an upload restriction cancels an active batch and discards late results; meeting-only restrictions leave it running", async (t) => {
@@ -98,8 +145,8 @@ test("an upload restriction cancels an active batch and discards late results; m
   assert.deepEqual(
     items(),
     [
-      { status: "error", error: en.notes.upload.disabledByOrg, stoppedByPolicy: true },
-      { status: "queued", error: undefined, stoppedByPolicy: undefined },
+      { status: "error", error: en.notes.upload.disabledByOrg, retryOnNextRun: true },
+      { status: "queued", error: undefined, retryOnNextRun: undefined },
     ],
     "the item in flight names the org; the rest wait to be retried"
   );
@@ -144,8 +191,8 @@ test("a server's policy refusal ends the run and leaves the rest queued", async 
   assert.equal(calls.length, 1, "the next item isn't sent to be refused too");
   assert.equal(store.useBatchQueueStore.getState().isProcessing, false);
   assert.deepEqual(items(), [
-    { status: "error", error: "disabledByOrg", stoppedByPolicy: true },
-    { status: "queued", error: undefined, stoppedByPolicy: undefined },
+    { status: "error", error: "disabledByOrg", retryOnNextRun: true },
+    { status: "queued", error: undefined, retryOnNextRun: undefined },
   ]);
 });
 
@@ -155,7 +202,7 @@ test("Transcribe retries the item policy stopped along with the rest once upload
   setPolicy(true, false);
   await run();
   assert.equal(calls.length, 1, "Transcribe stays refused while uploads are off");
-  assert.equal(items()[0].stoppedByPolicy, true, "the reason stays shown until then");
+  assert.equal(items()[0].retryOnNextRun, true, "the reason stays shown until then");
 
   setPolicy(true, true);
   await run();
@@ -229,8 +276,8 @@ for (const [label, settings, approved, keeps] of [
     assert.equal(cancelled.length, keeps ? 0 : 1);
     if (!keeps) {
       assert.deepEqual(items(), [
-        { status: "error", error: en.models.policy.modelBlocked, stoppedByPolicy: true },
-        { status: "queued", error: undefined, stoppedByPolicy: undefined },
+        { status: "error", error: en.models.policy.modelBlocked, retryOnNextRun: true },
+        { status: "queued", error: undefined, retryOnNextRun: undefined },
       ]);
     }
   });
@@ -248,4 +295,140 @@ test("a local model refusal stops a batch, as every later item would meet it too
     assert.equal(isUploadPolicyRefusal({ code }), true, code);
   }
   assert.equal(isUploadPolicyRefusal({ code: "NETWORK_ERROR" }), false);
+});
+
+test("switching workspaces before a queued upload finishes skips title generation", async (t) => {
+  const { store, saved, results, vite } = await setup(t);
+  const { useEnterpriseIdentityStore, inferenceRoutingKey } = await vite.ssrLoadModule(
+    "/stores/enterpriseIdentityStore.ts"
+  );
+  useEnterpriseIdentityStore.setState({
+    accountId: "member",
+    workspaceId: "workspace-a",
+    authGeneration: 1,
+    status: "ready",
+    managedScopes: ["noteFormatting"],
+    enforcedScopes: ["noteFormatting"],
+    config: {
+      workspaceId: "workspace-a",
+      generation: 1,
+      providers: [
+        {
+          provider: "anthropic",
+          mode: "managed_required",
+          allowManualSetup: false,
+          config: {
+            allowedModels: ["claude-sonnet-4-6"],
+            scopeDefaults: { noteFormatting: "claude-sonnet-4-6" },
+          },
+        },
+      ],
+    },
+  });
+  assert.equal(inferenceRoutingKey("noteFormatting"), "managed:member:workspace-a");
+  store.clearBatchQueue();
+  store.addFiles([{ name: "meeting.wav", path: "/tmp/meeting.wav", sizeBytes: 1 }]);
+  let titleCalls = 0;
+  store.processBatchQueue(
+    {
+      transcription,
+      generateTitle: async () => {
+        titleCalls += 1;
+        return "AI title";
+      },
+      folderId: null,
+    },
+    diarization
+  );
+  await flush();
+  useEnterpriseIdentityStore.setState({ workspaceId: "workspace-b" });
+  results[0]({ success: true, text: "Confidential workspace A transcript" });
+  await flush();
+
+  assert.equal(titleCalls, 0, "workspace A transcript must not be sent to workspace B for a title");
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0][0].title, "Audio");
+
+  // A file queued earlier and then transcribed under workspace B still generates its title.
+  store.clearBatchQueue();
+  store.addFiles([{ name: "next.wav", path: "/tmp/next.wav", sizeBytes: 1 }]);
+  store.processBatchQueue(
+    {
+      transcription,
+      generateTitle: async () => {
+        titleCalls += 1;
+        return "Workspace B title";
+      },
+      folderId: null,
+    },
+    diarization
+  );
+  await flush();
+  results[1]({ success: true, text: "Workspace B transcript" });
+  await flush();
+
+  assert.equal(titleCalls, 1);
+  assert.equal(saved.length, 2);
+  assert.equal(saved[1][0].title, "Workspace B title");
+});
+
+test("waiting files in a batch skip AI titles after a workspace switch during an earlier file", async (t) => {
+  const { store, results, saved, vite } = await setup(t);
+  const { useEnterpriseIdentityStore } = await vite.ssrLoadModule(
+    "/stores/enterpriseIdentityStore.ts"
+  );
+  const managedProvider = (workspaceId) => ({
+    workspaceId,
+    version: 1,
+    generation: 1,
+    providers: [
+      {
+        provider: "anthropic",
+        mode: "managed_required",
+        allowManualSetup: false,
+        config: {
+          allowedModels: ["claude-sonnet-4-6"],
+          scopeDefaults: { noteFormatting: "claude-sonnet-4-6" },
+        },
+      },
+    ],
+  });
+  useEnterpriseIdentityStore.setState({
+    accountId: "member",
+    workspaceId: "workspace-a",
+    authGeneration: 1,
+    status: "ready",
+    managedScopes: ["noteFormatting"],
+    enforcedScopes: ["noteFormatting"],
+    config: managedProvider("workspace-a"),
+  });
+  let titleCalls = 0;
+  store.processBatchQueue(
+    {
+      transcription,
+      generateTitle: async () => {
+        titleCalls += 1;
+        return "Should not run";
+      },
+      folderId: null,
+    },
+    diarization
+  );
+  await flush();
+  // Switch to another managed workspace while the first queued file is transcribing.
+  useEnterpriseIdentityStore.setState({
+    workspaceId: "workspace-b",
+    config: managedProvider("workspace-b"),
+  });
+  results[0]({ success: true, text: "First A transcript" });
+  await flush();
+  results[1]({ success: true, text: "Second A transcript" });
+  await flush();
+
+  assert.equal(titleCalls, 0, "neither file in workspace A's batch may use workspace B's provider");
+  assert.equal(saved.length, 2);
+  assert.deepEqual(
+    saved.map(([note]) => note.title),
+    ["Audio", "Audio"]
+  );
 });

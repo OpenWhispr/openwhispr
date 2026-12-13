@@ -36,6 +36,16 @@ export function countSpokenWords(text) {
   }
 }
 
+// A commonly cited average typing speed: the baseline "time saved" measures against.
+export const TYPING_WORDS_PER_MINUTE = 40;
+
+// Minutes typing the words would have taken, less the minutes spent saying them
+// at the user's measured pace. Null without a measured pace to compare against.
+export function estimateMinutesSaved(totalWords, averageWpm) {
+  if (!averageWpm) return null;
+  return Math.max(0, totalWords / TYPING_WORDS_PER_MINUTE - totalWords / averageWpm);
+}
+
 export function localDateKey(date = new Date()) {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, "0");

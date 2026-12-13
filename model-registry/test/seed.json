@@ -44,9 +44,7 @@
       "size": "631MB",
       "sizeMb": 631,
       "language": "en",
-      "supportedLanguages": [
-        "en"
-      ],
+      "supportedLanguages": ["en"],
       "downloadUrl": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-unified-en-0.6b-int8-non-streaming.tar.bz2",
       "extractDir": "sherpa-onnx-nemo-parakeet-unified-en-0.6b-int8-non-streaming",
       "descriptionKey": "models.descriptions.parakeet.parakeet_unified_en_0_6b"
@@ -59,9 +57,7 @@
       "sizeMb": 136,
       "expectedSizeBytes": 108035095,
       "language": "en",
-      "supportedLanguages": [
-        "en"
-      ],
+      "supportedLanguages": ["en"],
       "downloadUrl": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet_tdt_transducer_110m-en-36000-int8.tar.bz2",
       "extractDir": "sherpa-onnx-nemo-parakeet_tdt_transducer_110m-en-36000-int8",
       "descriptionKey": "models.descriptions.parakeet.parakeet_tdt_110m_en"
@@ -72,9 +68,7 @@
       "size": "632MB",
       "sizeMb": 632,
       "language": "en",
-      "supportedLanguages": [
-        "en"
-      ],
+      "supportedLanguages": ["en"],
       "runtime": "online",
       "downloadUrl": "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemotron-speech-streaming-en-0.6b-560ms-int8-2026-04-25.tar.bz2",
       "extractDir": "sherpa-onnx-nemotron-speech-streaming-en-0.6b-560ms-int8-2026-04-25",
@@ -477,6 +471,70 @@
           "streaming": true
         }
       ]
+    },
+    {
+      "id": "openrouter",
+      "name": "OpenRouter",
+      "baseUrl": "https://openrouter.ai/api/v1",
+      "models": [
+        {
+          "id": "mistralai/voxtral-mini-transcribe-3-0",
+          "name": "Voxtral Mini Transcribe 3",
+          "description": "Mistral's fast, accurate multilingual transcription",
+          "descriptionKey": "models.descriptions.transcription.openrouter_mistralai_voxtral_mini_transcribe_3_0",
+          "minAppVersion": "1.12.0"
+        },
+        {
+          "id": "nvidia/nemotron-3.5-transcribe",
+          "name": "Nemotron 3.5 Transcribe",
+          "description": "NVIDIA's low-cost transcription in 40 languages",
+          "descriptionKey": "models.descriptions.transcription.openrouter_nvidia_nemotron_3_5_transcribe",
+          "minAppVersion": "1.12.0"
+        },
+        {
+          "id": "deepgram/nova-3",
+          "name": "Nova-3",
+          "description": "Deepgram's fast multilingual transcription",
+          "descriptionKey": "models.descriptions.transcription.openrouter_deepgram_nova_3",
+          "minAppVersion": "1.12.0"
+        },
+        {
+          "id": "assemblyai/universal-3-6-pro",
+          "name": "Universal-3.6 Pro",
+          "description": "AssemblyAI's most accurate transcription",
+          "descriptionKey": "models.descriptions.transcription.openrouter_assemblyai_universal_3_6_pro",
+          "minAppVersion": "1.12.0"
+        },
+        {
+          "id": "elevenlabs/scribe-v2",
+          "name": "Scribe v2",
+          "description": "ElevenLabs' accurate transcription in 90+ languages",
+          "descriptionKey": "models.descriptions.transcription.openrouter_elevenlabs_scribe_v2",
+          "minAppVersion": "1.12.0"
+        },
+        {
+          "id": "mistralai/voxtral-small-transcribe-3-0",
+          "name": "Voxtral Small Transcribe 3",
+          "description": "Mistral's larger multilingual transcription model",
+          "descriptionKey": "models.descriptions.transcription.openrouter_mistralai_voxtral_small_transcribe_3_0",
+          "minAppVersion": "1.12.0"
+        },
+        {
+          "id": "nvidia/parakeet-tdt-0.6b-v3",
+          "name": "Parakeet TDT 0.6B v3",
+          "description": "NVIDIA's low-cost transcription for European languages",
+          "descriptionKey": "models.descriptions.transcription.openrouter_nvidia_parakeet_tdt_0_6b_v3",
+          "minAppVersion": "1.12.0"
+        },
+        {
+          "id": "nvidia/nemotron-3.5-asr-streaming-multilingual-0.6b",
+          "name": "Nemotron 3.5 ASR 0.6B",
+          "description": "NVIDIA's lowest-cost multilingual transcription",
+          "descriptionKey": "models.descriptions.transcription.openrouter_nvidia_nemotron_3_5_asr_streaming_multilingual_0_6b",
+          "minAppVersion": "1.12.0"
+        }
+      ],
+      "defaultModel": "mistralai/voxtral-mini-transcribe-3-0"
     }
   ],
   "cloudProviders": [
@@ -493,13 +551,7 @@
           "supportsTemperature": false,
           "supportsVision": true,
           "reasoningEffort": {
-            "options": [
-              "low",
-              "medium",
-              "high",
-              "xhigh",
-              "max"
-            ]
+            "options": ["low", "medium", "high", "xhigh", "max"]
           }
         },
         {
@@ -511,13 +563,7 @@
           "supportsTemperature": false,
           "supportsVision": true,
           "reasoningEffort": {
-            "options": [
-              "low",
-              "medium",
-              "high",
-              "xhigh",
-              "max"
-            ],
+            "options": ["low", "medium", "high", "xhigh", "max"],
             "defaultValue": "medium"
           }
         },
@@ -530,14 +576,7 @@
           "supportsTemperature": false,
           "supportsVision": true,
           "reasoningEffort": {
-            "options": [
-              "none",
-              "low",
-              "medium",
-              "high",
-              "xhigh",
-              "max"
-            ],
+            "options": ["none", "low", "medium", "high", "xhigh", "max"],
             "defaultValue": "medium"
           }
         },
@@ -550,14 +589,7 @@
           "supportsTemperature": false,
           "supportsVision": true,
           "reasoningEffort": {
-            "options": [
-              "none",
-              "low",
-              "medium",
-              "high",
-              "xhigh",
-              "max"
-            ],
+            "options": ["none", "low", "medium", "high", "xhigh", "max"],
             "defaultValue": "medium"
           }
         },
@@ -570,14 +602,7 @@
           "supportsTemperature": false,
           "supportsVision": true,
           "reasoningEffort": {
-            "options": [
-              "none",
-              "low",
-              "medium",
-              "high",
-              "xhigh",
-              "max"
-            ],
+            "options": ["none", "low", "medium", "high", "xhigh", "max"],
             "defaultValue": "medium"
           }
         },
@@ -590,14 +615,7 @@
           "supportsTemperature": false,
           "supportsVision": true,
           "reasoningEffort": {
-            "options": [
-              "none",
-              "low",
-              "medium",
-              "high",
-              "xhigh",
-              "max"
-            ],
+            "options": ["none", "low", "medium", "high", "xhigh", "max"],
             "defaultValue": "medium"
           }
         },
@@ -610,13 +628,7 @@
           "supportsTemperature": false,
           "supportsVision": true,
           "reasoningEffort": {
-            "options": [
-              "none",
-              "low",
-              "medium",
-              "high",
-              "xhigh"
-            ],
+            "options": ["none", "low", "medium", "high", "xhigh"],
             "defaultValue": "medium"
           }
         },
@@ -629,13 +641,7 @@
           "supportsTemperature": false,
           "supportsVision": true,
           "reasoningEffort": {
-            "options": [
-              "none",
-              "low",
-              "medium",
-              "high",
-              "xhigh"
-            ],
+            "options": ["none", "low", "medium", "high", "xhigh"],
             "defaultValue": "none"
           }
         },
@@ -648,12 +654,7 @@
           "supportsTemperature": false,
           "supportsVision": true,
           "reasoningEffort": {
-            "options": [
-              "minimal",
-              "low",
-              "medium",
-              "high"
-            ],
+            "options": ["minimal", "low", "medium", "high"],
             "defaultValue": "medium"
           },
           "legacy": true
@@ -667,12 +668,7 @@
           "supportsTemperature": false,
           "supportsVision": true,
           "reasoningEffort": {
-            "options": [
-              "minimal",
-              "low",
-              "medium",
-              "high"
-            ],
+            "options": ["minimal", "low", "medium", "high"],
             "defaultValue": "medium"
           },
           "legacy": true
@@ -830,12 +826,7 @@
           "supportsThinking": true,
           "supportsVision": true,
           "reasoningEffort": {
-            "options": [
-              "minimal",
-              "low",
-              "medium",
-              "high"
-            ],
+            "options": ["minimal", "low", "medium", "high"],
             "defaultValue": "medium"
           }
         },
@@ -847,11 +838,7 @@
           "supportsThinking": true,
           "supportsVision": true,
           "reasoningEffort": {
-            "options": [
-              "low",
-              "medium",
-              "high"
-            ],
+            "options": ["low", "medium", "high"],
             "defaultValue": "medium"
           }
         },
@@ -863,11 +850,7 @@
           "supportsThinking": true,
           "supportsVision": true,
           "reasoningEffort": {
-            "options": [
-              "low",
-              "medium",
-              "high"
-            ],
+            "options": ["low", "medium", "high"],
             "defaultValue": "medium"
           }
         },
@@ -879,12 +862,7 @@
           "supportsThinking": true,
           "supportsVision": true,
           "reasoningEffort": {
-            "options": [
-              "minimal",
-              "low",
-              "medium",
-              "high"
-            ],
+            "options": ["minimal", "low", "medium", "high"],
             "defaultValue": "medium"
           },
           "legacy": true
@@ -897,12 +875,7 @@
           "supportsThinking": true,
           "supportsVision": true,
           "reasoningEffort": {
-            "options": [
-              "minimal",
-              "low",
-              "medium",
-              "high"
-            ],
+            "options": ["minimal", "low", "medium", "high"],
             "defaultValue": "minimal"
           }
         },
@@ -914,11 +887,7 @@
           "supportsThinking": true,
           "supportsVision": true,
           "reasoningEffort": {
-            "options": [
-              "low",
-              "medium",
-              "high"
-            ],
+            "options": ["low", "medium", "high"],
             "defaultValue": "high"
           }
         },
@@ -929,12 +898,7 @@
           "descriptionKey": "models.descriptions.cloud.gemini_gemini_3_1_flash_lite",
           "supportsVision": true,
           "reasoningEffort": {
-            "options": [
-              "minimal",
-              "low",
-              "medium",
-              "high"
-            ]
+            "options": ["minimal", "low", "medium", "high"]
           }
         },
         {
@@ -945,12 +909,7 @@
           "supportsThinking": true,
           "supportsVision": true,
           "reasoningEffort": {
-            "options": [
-              "minimal",
-              "low",
-              "medium",
-              "high"
-            ],
+            "options": ["minimal", "low", "medium", "high"],
             "defaultValue": "high"
           }
         },
@@ -986,11 +945,7 @@
           "supportsThinking": true,
           "descriptionKey": "models.descriptions.cloud.groq_openai_gpt_oss_120b",
           "reasoningEffort": {
-            "options": [
-              "low",
-              "medium",
-              "high"
-            ]
+            "options": ["low", "medium", "high"]
           }
         },
         {
@@ -1007,11 +962,7 @@
           "supportsThinking": true,
           "descriptionKey": "models.descriptions.cloud.groq_openai_gpt_oss_20b",
           "reasoningEffort": {
-            "options": [
-              "low",
-              "medium",
-              "high"
-            ]
+            "options": ["low", "medium", "high"]
           }
         }
       ]
@@ -1785,6 +1736,12 @@
           "descriptionKey": "models.descriptions.local.liquidai_lfm2_5_230m_q8_0"
         }
       ]
+    },
+    {
+      "id": "openwhispr-local",
+      "name": "OpenWhispr",
+      "baseUrl": "https://huggingface.co",
+      "models": []
     }
   ],
   "openwhisprCloudModels": {

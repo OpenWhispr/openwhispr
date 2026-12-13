@@ -128,7 +128,7 @@ async function transcribeAssemblyAiRecording(
     const input = filePath ?? path.join(directory, "recording");
     if (!filePath) {
       const bytes = ArrayBuffer.isView(audioBuffer) ? audioBuffer : new Uint8Array(audioBuffer);
-      await fs.writeFile(input, bytes, { signal });
+      await fs.writeFile(input, bytes, { signal, mode: 0o600 });
     }
     const splitAt = (seconds, output) =>
       split(input, output, { segmentDuration: seconds, audioOnly: true, signal });

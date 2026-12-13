@@ -225,10 +225,31 @@ test("a downloaded GPU binary requests an idle stop that preferences cannot canc
 });
 
 test("a settled cleanup route configures recording prewarm and a managed route clears it", async () => {
-  const models = [];
-  target.dictationCleanupPrewarm = { setModel: (modelId) => models.push(modelId) };
-  await sync({ signedIn: true, policySettled: false, cleanupMode: "local", cleanupModel: MODEL });
-  await sync({ signedIn: true, cleanupMode: "local", cleanupModel: MODEL });
-  await sync({ signedIn: true, cleanupMode: "enterprise", cleanupModel: "managed-model" });
-  assert.deepEqual(models, [MODEL, ""]);
+  const calls = [];
+  target.dictationCleanupPrewarm = {
+    setModel: (modelId, prompt) => calls.push({ modelId, prompt }),
+  };
+  await sync({
+    signedIn: true,
+    policySettled: false,
+    cleanupMode: "local",
+    cleanupModel: MODEL,
+    localCleanupPrompt: "Cleanup prompt",
+  });
+  await sync({
+    signedIn: true,
+    cleanupMode: "local",
+    cleanupModel: MODEL,
+    localCleanupPrompt: "Cleanup prompt",
+  });
+  await sync({
+    signedIn: true,
+    cleanupMode: "enterprise",
+    cleanupModel: "managed-model",
+    localCleanupPrompt: "Cleanup prompt",
+  });
+  assert.deepEqual(calls, [
+    { modelId: MODEL, prompt: "Cleanup prompt" },
+    { modelId: "", prompt: undefined },
+  ]);
 });

@@ -18,6 +18,7 @@ const {
   characterCount,
   clarify,
 } = require("./connectorText");
+const { singleLineOutgoingText, withoutHiddenCharacters } = require("./outgoingText");
 
 const MAX_LABELS = 10;
 // GitHub's 256-character search limit counts only the words, never the
@@ -282,7 +283,7 @@ function commitFailedWith(failure) {
   return commitFailed(failure.errorCode, failure.message);
 }
 
-// The distinct names, in the order given.
+// Repository label names are identifiers. Keep the original for lookup.
 function labelList(value) {
   const seen = new Set();
   const labels = [];
@@ -295,6 +296,35 @@ function labelList(value) {
     labels.push(label);
   }
   return labels;
+}
+
+const LABEL_LINE_BREAK = /[\r\n\u{2028}\u{2029}]/u;
+
+function codePointTag(char) {
+  return `[U+${char.codePointAt(0).toString(16).toUpperCase().padStart(4, "0")}]`;
+}
+
+// An exact repository match must keep its spelling on the wire. Spell out
+// invisible characters on the card so similar labels can be told apart.
+function displayLabel(label) {
+  if (singleLineOutgoingText(label) === label) return label;
+  const source = Array.from(label);
+  const kept = Array.from(withoutHiddenCharacters(label));
+  let keptIndex = 0;
+  let out = "";
+  for (let index = 0; index < source.length; index++) {
+    const char = source[index];
+    if (LABEL_LINE_BREAK.test(char)) {
+      out += codePointTag(char);
+      if (!(char === "\r" && source[index + 1] === "\n")) keptIndex++;
+    } else if (char === kept[keptIndex]) {
+      out += char;
+      keptIndex++;
+    } else {
+      out += codePointTag(char);
+    }
+  }
+  return out;
 }
 
 function repoPath(repo) {
@@ -660,13 +690,15 @@ function createGithubConnector({
   }
 
   async function prepareIssue(args, binding) {
-    // A title is one line: line breaks become spaces.
-    const title = typeof args?.title === "string" ? args.title.replace(/[\r\n]+/g, " ").trim() : "";
+    // A title is one line: line breaks become spaces. What the card would
+    // show as nothing (tag characters, zero-width spaces) is dropped, so the
+    // card shows what goes.
+    const title = typeof args?.title === "string" ? singleLineOutgoingText(args.title).trim() : "";
     if (!title) return clarify("Ask the user what the issue's title should be.");
     if (characterCount(title) > MAX_TITLE_LENGTH) {
       return failed("too_long", `Keep the title to ${MAX_TITLE_LENGTH} characters or fewer.`);
     }
-    const body = typeof args?.body === "string" ? args.body : "";
+    const body = typeof args?.body === "string" ? withoutHiddenCharacters(args.body) : "";
     if (characterCount(body) > MAX_BODY_LENGTH) {
       return failed("too_long", `Keep the description to ${MAX_BODY_LENGTH} characters or fewer.`);
     }
@@ -718,13 +750,19 @@ function createGithubConnector({
           .map((label) => [label.name.toLowerCase(), label.name])
       );
       for (const label of requested) {
-        const match = existing.get(label.toLowerCase());
-        if (match) labels.push(match);
-        // Only the first 1,000 labels were read, so this one may exist all
-        // the same: it goes as asked, and the card lists it with the others
-        // rather than saying the repo doesn't have it.
-        else if (listed.truncated) labels.push(label);
-        else dropped.push(label);
+        const exact = existing.get(label.toLowerCase());
+        const cleaned = singleLineOutgoingText(label).trim();
+        // Beyond the listing limit the original may still exist. Never
+        // substitute a different label when we can't check the original.
+        if (!exact && listed.truncated && cleaned !== label) {
+          return clarify(
+            `GitHub's label list is incomplete, so I couldn't verify "${displayLabel(label)}". Ask the user to pick another label or omit it.`
+          );
+        }
+        const match = exact ?? (listed.truncated ? label : existing.get(cleaned.toLowerCase()));
+        if (match) {
+          if (!labels.includes(match)) labels.push(match);
+        } else if (cleaned) dropped.push(label);
       }
     }
 
@@ -732,13 +770,13 @@ function createGithubConnector({
     if (labels.length > 0) {
       notes.push({
         key: "connectors.approval.issue.notes.labels",
-        values: { labels: labels.join(", ") },
+        values: { labels: labels.map(displayLabel).join(", ") },
       });
     }
     if (dropped.length > 0) {
       notes.push({
         key: "connectors.approval.issue.notes.droppedLabels",
-        values: { destination: repo.fullName, labels: dropped.join(", ") },
+        values: { destination: repo.fullName, labels: dropped.map(displayLabel).join(", ") },
       });
     }
     // GitHub silently drops labels when the user can't push to the repo.
@@ -782,7 +820,7 @@ function createGithubConnector({
     const full = parseGithubTarget(args?.target);
     const parsed = full.ok ? full : parseInstalledReference(args?.target);
     if (!parsed.ok) return failed("invalid_reference");
-    const body = typeof args?.body === "string" ? args.body : "";
+    const body = typeof args?.body === "string" ? withoutHiddenCharacters(args.body) : "";
     if (!body.trim()) return clarify("Ask the user what the comment should say.");
     if (characterCount(body) > MAX_BODY_LENGTH) {
       return failed("too_long", `Keep the comment to ${MAX_BODY_LENGTH} characters or fewer.`);
@@ -818,11 +856,16 @@ function createGithubConnector({
     };
   }
 
-  // The card's title and description, over what prepare stored.
+  // The card's title and description, over what prepare stored, without
+  // what the card shows as nothing.
   function issueEdits(payload, edits) {
     const changes = edits ?? {};
-    const rawTitle = typeof changes.title === "string" ? changes.title : payload.title;
-    const body = typeof changes.body === "string" ? changes.body : payload.body;
+    const rawTitle = withoutHiddenCharacters(
+      typeof changes.title === "string" ? changes.title : payload.title
+    );
+    const body = withoutHiddenCharacters(
+      typeof changes.body === "string" ? changes.body : payload.body
+    );
     // Every check from prepare again, before anything reaches GitHub.
     if (LINE_BREAK.test(rawTitle)) {
       return commitFailed("invalid", "The title must be a single line, so nothing was created.");
@@ -885,7 +928,9 @@ function createGithubConnector({
   }
 
   async function postComment(payload, edits, binding) {
-    const body = typeof edits?.body === "string" ? edits.body : payload.body;
+    const body = withoutHiddenCharacters(
+      typeof edits?.body === "string" ? edits.body : payload.body
+    );
     if (!body.trim())
       return commitFailed("invalid", "The comment is empty, so nothing was posted.");
     if (characterCount(body) > MAX_BODY_LENGTH) return commitFailed("too_long");

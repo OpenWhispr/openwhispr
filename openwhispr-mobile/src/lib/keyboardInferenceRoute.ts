@@ -3,6 +3,7 @@ import { AppGroupStorage } from '../../modules/app-group-storage/src';
 import { snapshotTranscriptionJob, type TranscriptionJobRoute } from './inferenceRouting';
 import type { InferenceSelection } from '@/lib/mobileProviders';
 import { resolveMobileInferenceRoute } from '@/lib/mobileProviders';
+import { isLocalCleanupOptionKey } from './localCleanupCatalog';
 
 const STORAGE_KEY = 'keyboard_inference_route';
 
@@ -70,7 +71,15 @@ function readRoute(jobId: string, storageKey: string): TranscriptionJobRoute | u
           saved.mode === 'providers'
             ? decodeProviderRoute(stage, scope)
             : saved.mode === 'local' || saved.mode === 'openwhispr'
-              ? { mode: saved.mode, scope }
+              ? {
+                  mode: saved.mode,
+                  scope,
+                  ...(scope === 'cleanup' &&
+                  saved.mode === 'local' &&
+                  isLocalCleanupOptionKey(saved.modelId)
+                    ? { modelId: saved.modelId }
+                    : {}),
+                }
               : undefined;
         if (!route[field]) throw new Error('Invalid text route.');
       } catch (error) {

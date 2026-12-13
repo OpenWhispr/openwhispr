@@ -31,10 +31,10 @@ test("formatDictionaryPrompt keeps the higher tier last and drops whole words on
 });
 
 test("a first personal entry longer than the budget is cut down, not dropped", async () => {
-  const { formatDictionaryPrompt, selectDictionaryPromptTiers, GROQ_PROMPT_CHARS } = await load();
+  const { formatDictionaryPrompt, selectDictionaryPromptTiers, GROQ_PROMPT_BYTES } = await load();
   const long = "x".repeat(1000);
-  const prompt = formatDictionaryPrompt([[long, "P2"], ["S1"], ["W1"]], GROQ_PROMPT_CHARS);
-  assert.equal(prompt, "x".repeat(GROQ_PROMPT_CHARS), "the head of the entry, to the budget");
+  const prompt = formatDictionaryPrompt([[long, "P2"], ["S1"], ["W1"]], GROQ_PROMPT_BYTES);
+  assert.equal(prompt, "x".repeat(GROQ_PROMPT_BYTES), "the head of the entry, to the budget");
   assert.deepEqual(selectDictionaryPromptTiers([[long, "P2"], ["S1"], []], 10), [
     ["x".repeat(10)],
     [],
@@ -119,12 +119,96 @@ test("selectDictionaryPromptTiers returns the kept words highest priority first"
 test("sharedDictionaryPromptChars caps Whisper-style budgets at the decoder window", async () => {
   const {
     sharedDictionaryPromptChars,
-    GROQ_PROMPT_CHARS,
+    GROQ_PROMPT_BYTES,
     WHISPER_PROMPT_CHARS,
     WHISPER_DECODER_PROMPT_CHARS,
     TRANSCRIBE_PROMPT_CHARS,
   } = await load();
-  assert.equal(sharedDictionaryPromptChars(GROQ_PROMPT_CHARS), WHISPER_DECODER_PROMPT_CHARS);
+  assert.equal(sharedDictionaryPromptChars(GROQ_PROMPT_BYTES), WHISPER_DECODER_PROMPT_CHARS);
   assert.equal(sharedDictionaryPromptChars(WHISPER_PROMPT_CHARS), WHISPER_DECODER_PROMPT_CHARS);
   assert.equal(sharedDictionaryPromptChars(TRANSCRIBE_PROMPT_CHARS), TRANSCRIBE_PROMPT_CHARS);
+});
+
+test("Groq prompt length measures UTF-8 bytes without splitting multi-byte characters", async () => {
+  const { formatDictionaryPrompt, dictionaryPromptLength, GROQ_PROMPT_BYTES } = await load();
+  const groqMeasure = dictionaryPromptLength({ provider: "groq" });
+  const openaiMeasure = dictionaryPromptLength({ provider: "openai" });
+
+  assert.equal(groqMeasure("Київ"), 8);
+  assert.equal(openaiMeasure("Київ"), 4);
+
+  const cyrillic = Array.from({ length: 60 }, (_, i) => `ТермінНомер${String(i).padStart(2, "0")}`);
+  const prompt = formatDictionaryPrompt([cyrillic, [], []], GROQ_PROMPT_BYTES, {
+    measure: groqMeasure,
+  });
+  assert.ok(Buffer.byteLength(prompt, "utf8") <= GROQ_PROMPT_BYTES);
+  assert.ok(Buffer.byteLength(prompt, "utf8") > 800);
+
+  assert.equal(
+    formatDictionaryPrompt([["Київ, Львів, Одеса"], [], []], 20, { measure: groqMeasure }),
+    "Київ"
+  );
+  assert.equal(formatDictionaryPrompt([["😀😀😀"], [], []], 6, { measure: groqMeasure }), "😀");
+  assert.equal(formatDictionaryPrompt([["Привіт"], [], []], 1, { measure: groqMeasure }), "");
+});
+
+test("Groq is recognised the same way for its limit and for how it counts", async () => {
+  const { dictionaryPromptLimit, dictionaryPromptLength, GROQ_PROMPT_BYTES, WHISPER_PROMPT_CHARS } =
+    await load();
+  const groqEndpoint = "https://api.groq.com/openai/v1/audio/transcriptions";
+  for (const route of [
+    { provider: "groq" },
+    { provider: "custom", endpoint: groqEndpoint },
+    { provider: "groq", endpoint: groqEndpoint },
+  ]) {
+    assert.equal(dictionaryPromptLimit({ ...route, model: "whisper-large-v3" }), GROQ_PROMPT_BYTES);
+    assert.equal(dictionaryPromptLength(route)("Київ"), 8, JSON.stringify(route));
+  }
+  // Only the host counts: api.groq.com elsewhere in the URL is another server.
+  for (const endpoint of [
+    "https://stt.example/v1/audio/transcriptions",
+    "https://api.groq.com.example.net/openai/v1",
+    "https://proxy.example/api.groq.com/openai/v1",
+  ]) {
+    const proxy = { provider: "custom", endpoint };
+    assert.equal(
+      dictionaryPromptLimit({ ...proxy, model: "whisper-large-v3" }),
+      WHISPER_PROMPT_CHARS,
+      endpoint
+    );
+    assert.equal(dictionaryPromptLength(proxy)("Київ"), 4, endpoint);
+  }
+});
+
+test("the shared window is counted the way the provider counts", async () => {
+  const { selectDictionaryPromptTiers, dictionaryPromptLength, utf8ByteLength } = await load();
+  const tiers = [["Київ"], ["Львів", "Одеса"], []];
+  // "Київ, Львів" is 20 bytes but 11 characters; another ", Одеса" makes 32 / 18.
+  assert.deepEqual(
+    selectDictionaryPromptTiers(tiers, Infinity, {
+      sharedChars: 20,
+      measure: dictionaryPromptLength({ provider: "groq" }),
+    }),
+    [["Київ"], ["Львів"], []]
+  );
+  assert.deepEqual(selectDictionaryPromptTiers(tiers, Infinity, { sharedChars: 20 }), [
+    ["Київ"],
+    ["Львів", "Одеса"],
+    [],
+  ]);
+  for (const word of ["abc", "Київ", "術語", "😀", "é"]) {
+    assert.ok(utf8ByteLength(word) >= word.length, word);
+  }
+});
+
+test("a cut never splits a surrogate pair, however the provider counts", async () => {
+  const { formatDictionaryPrompt, dictionaryPromptLength } = await load();
+  // Three UTF-16 units hold one emoji and half of the next: only the whole one is kept.
+  assert.equal(formatDictionaryPrompt([["😀😀😀"], [], []], 3), "😀");
+  assert.equal(
+    formatDictionaryPrompt([["😀😀😀"], [], []], 3, {
+      measure: dictionaryPromptLength({ provider: "openai" }),
+    }),
+    "😀"
+  );
 });

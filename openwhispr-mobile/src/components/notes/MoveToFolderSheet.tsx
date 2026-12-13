@@ -1,6 +1,6 @@
 import { Modal, View, ScrollView, Alert } from 'react-native';
 import { Text } from '@/components/ui/Text';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GroupedList } from './GroupedList';
 import { FolderRow } from './FolderRow';
 import { SpaceRow } from './SpaceRow';
@@ -80,7 +80,7 @@ export function MoveToFolderSheet({
       presentationStyle="pageSheet"
       onRequestClose={onClose}
     >
-      <View className="flex-1 bg-systemBackground">
+      <SafeAreaView edges={['left', 'right']} className="flex-1 bg-systemBackground">
         <View className="flex-row items-center justify-between px-6 pb-4 pt-8">
           <Text accessibilityRole="header" className="text-[22px] font-bold text-label">
             {title}
@@ -163,7 +163,7 @@ export function MoveToFolderSheet({
             </View>
           )}
         </ScrollView>
-      </View>
+      </SafeAreaView>
     </Modal>
   );
 }

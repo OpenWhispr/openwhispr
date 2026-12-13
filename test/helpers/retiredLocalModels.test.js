@@ -61,6 +61,18 @@ test("only retired files go, and never one an offered model still uses", async (
       .sort(),
     [gguf.id, "parakeet-tdt-110m-en", "tiny"].sort()
   );
+  // An active recording can pin a retired ID whose weights have a second retired name.
+  const aliasCatalog = structuredClone(data);
+  aliasCatalog.whisperModels["tiny-alias"] = { ...aliasCatalog.whisperModels.tiny };
+  store.replaceRegistryData({
+    data: aliasCatalog,
+    manifestVersion: store.getRegistryVersion() + 1,
+  });
+  assert.equal(
+    listRetiredLocalModels(dirs, ["tiny"]).some(({ id }) => id === "tiny-alias"),
+    false
+  );
+  store.replaceRegistryData({ data, manifestVersion: store.getRegistryVersion() + 1 });
   // A retired file still selected keeps running, so it isn't a leftover.
   const inUse = ["parakeet-tdt-110m-en"];
   assert.deepEqual(

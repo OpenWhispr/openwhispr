@@ -1,3 +1,5 @@
+import { blobToBase64 } from "../utils/blobToBase64";
+
 export const WORKSPACE_ICON_INPUT_TYPES = [
   "image/png",
   "image/jpeg",
@@ -43,17 +45,7 @@ export async function encodeWorkspaceIcon(file: Blob): Promise<string> {
     const { sx, sy, side } = coverCrop(bitmap.width, bitmap.height);
     context.drawImage(bitmap, sx, sy, side, side, 0, 0, WORKSPACE_ICON_SIZE, WORKSPACE_ICON_SIZE);
     const blob = await canvas.convertToBlob({ type: "image/webp", quality: 0.9 });
-    return await new Promise<string>((resolve, reject): void => {
-      const reader = new FileReader();
-      reader.onload = (): void => {
-        const dataUrl = reader.result as string;
-        resolve(dataUrl.slice(dataUrl.indexOf(",") + 1));
-      };
-      reader.onerror = (): void => {
-        reject(reader.error ?? new Error("Unable to read workspace icon"));
-      };
-      reader.readAsDataURL(blob);
-    });
+    return await blobToBase64(blob);
   } finally {
     bitmap.close();
   }

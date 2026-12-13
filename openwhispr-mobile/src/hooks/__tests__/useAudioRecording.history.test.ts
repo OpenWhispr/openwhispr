@@ -12,6 +12,14 @@ jest.mock('expo-file-system/legacy', () => ({
   deleteAsync: jest.fn(async () => undefined),
 }));
 
+// Meetings' capture lease reaches Sentry and the native module, neither of which loads under
+// Jest; dictation never touches it.
+jest.mock('@/lib/captureLease', () => ({
+  acquireCaptureLease: jest.fn(),
+  releaseCaptureLease: jest.fn(),
+  isCaptureLeaseHeld: jest.fn(() => false),
+}));
+
 // permissions.ts re-exports the alert helper, which reaches nativewind through
 // the UI layer — untransformable here and irrelevant to the branch under test.
 jest.mock('@/components/ui/PermissionAlert', () => ({ showPermissionAlert: jest.fn() }));
@@ -514,4 +522,60 @@ it('reports the retention error even when deleting its ephemeral capture fails',
   expect(stopError).toEqual(expect.objectContaining({ message: 'ENOSPC: copy failed' }));
   expect(onError).toHaveBeenCalledWith(stopError);
   expect(FileSystem.deleteAsync).toHaveBeenCalled();
+});
+
+it('saves spokenDurationMs from speech analysis on completed and failed recordings', async () => {
+  jest.mocked(analyzeSpeechActivity).mockResolvedValueOnce({
+    noSpeechLikely: false,
+    durationMs: 3420.4,
+  } as Awaited<ReturnType<typeof analyzeSpeechActivity>>);
+  mockTranscribe.mockResolvedValueOnce(transcribed('Hello world'));
+
+  await recordAndStop({});
+
+  expect(mockAddTranscript).toHaveBeenCalledWith(
+    expect.objectContaining({ spokenDurationMs: 3420 }),
+  );
+
+  jest.mocked(analyzeSpeechActivity).mockResolvedValueOnce({
+    noSpeechLikely: false,
+    durationMs: 5100,
+  } as Awaited<ReturnType<typeof analyzeSpeechActivity>>);
+  mockTranscribe.mockRejectedValueOnce(new Error('Network down'));
+
+  await recordAndStop({});
+
+  expect(mockAddFailedTranscript).toHaveBeenCalledWith(
+    expect.objectContaining({ spokenDurationMs: 5100 }),
+  );
+});
+
+it('falls back to elapsed recording time when speech analysis returns null or zero duration', async () => {
+  const nowSpy = jest.spyOn(Date, 'now');
+  try {
+    nowSpy.mockReturnValueOnce(10_000).mockReturnValueOnce(12_750);
+    jest.mocked(analyzeSpeechActivity).mockResolvedValueOnce(null);
+    mockTranscribe.mockResolvedValueOnce(transcribed('Elapsed null VAD'));
+
+    await recordAndStop({});
+
+    expect(mockAddTranscript).toHaveBeenLastCalledWith(
+      expect.objectContaining({ spokenDurationMs: 2750 }),
+    );
+
+    nowSpy.mockReturnValueOnce(20_000).mockReturnValueOnce(24_100);
+    jest.mocked(analyzeSpeechActivity).mockResolvedValueOnce({
+      noSpeechLikely: false,
+      durationMs: 0,
+    } as Awaited<ReturnType<typeof analyzeSpeechActivity>>);
+    mockTranscribe.mockResolvedValueOnce(transcribed('Elapsed zero VAD'));
+
+    await recordAndStop({});
+
+    expect(mockAddTranscript).toHaveBeenLastCalledWith(
+      expect.objectContaining({ spokenDurationMs: 4100 }),
+    );
+  } finally {
+    nowSpy.mockRestore();
+  }
 });

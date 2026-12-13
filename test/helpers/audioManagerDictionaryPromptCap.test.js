@@ -114,6 +114,89 @@ test("custom dictionary prompt caps follow the provider's real limit", async (t)
     );
   });
 
+  await t.test("groq caps multi-byte prompts by UTF-8 bytes", async () => {
+    const cyrillicTerms = Array.from(
+      { length: 50 },
+      (_, i) => `СловникТермін${String(i).padStart(2, "0")}`
+    );
+    const fullPrompt = cyrillicTerms.join(", ");
+    assert.ok(fullPrompt.length < 890 && Buffer.byteLength(fullPrompt, "utf8") > 896);
+
+    setSettings({
+      useLocalWhisper: false,
+      allowLocalFallback: false,
+      cloudTranscriptionProvider: "groq",
+      customDictionary: cyrillicTerms,
+    });
+    const prompts = capturePrompts(t);
+    const manager = createManager({
+      getTranscriptionModel: () => "whisper-large-v3-turbo",
+      getTranscriptionEndpoint: () => "https://api.groq.com/openai/v1/audio/transcriptions",
+    });
+
+    await manager.processWithOpenAIAPI(audioBlob, {});
+    assert.equal(prompts.length, 1);
+    assert.ok(Buffer.byteLength(prompts[0], "utf8") <= 890);
+    assert.ok(fullPrompt.startsWith(prompts[0]));
+    assert.equal(fullPrompt[prompts[0].length], ",");
+  });
+
+  await t.test("groq counts the script bias and the shared window in bytes", async () => {
+    const { getChineseScriptPromptBias } = await import("../../src/utils/chineseScript.js");
+    const bias = getChineseScriptPromptBias("simplified");
+    const biasOverhead = Buffer.byteLength(bias, "utf8") + 1;
+    const personal = Array.from({ length: 10 }, (_, i) => `个人术语${i}`);
+    const space = Array.from({ length: 40 }, (_, i) => `团队术语${String(i).padStart(2, "0")}`);
+    setSettings({
+      useLocalWhisper: false,
+      allowLocalFallback: false,
+      cloudTranscriptionProvider: "groq",
+      customDictionary: personal,
+      sharedDictionaryHints: { space, workspace: [] },
+    });
+    const prompts = capturePrompts(t);
+    const manager = createManager({
+      getEffectiveSttLanguage: () => "zh-CN",
+      getTranscriptionModel: () => "whisper-large-v3",
+      getTranscriptionEndpoint: () => "https://api.groq.com/openai/v1/audio/transcriptions",
+    });
+
+    await manager.processWithOpenAIAPI(audioBlob, {});
+    assert.equal(prompts.length, 1);
+    assert.ok(prompts[0].startsWith(`${bias} `), "the script bias leads the prompt");
+    const dictionary = prompts[0].slice(bias.length + 1);
+    assert.ok(dictionary.endsWith(personal.join(", ")), "every personal word is kept, last");
+    const sentShared = dictionary.split(", ").filter((word) => word.startsWith("团队"));
+    assert.ok(sentShared.length > 0 && sentShared.length < space.length);
+    assert.deepEqual(sentShared, space.slice(0, sentShared.length), "shared words in order");
+    // Counted in characters, the 550 window would fill to Groq's whole 890 bytes.
+    assert.ok(Buffer.byteLength(dictionary, "utf8") <= 550 - biasOverhead);
+  });
+
+  await t.test("a custom endpoint on api.groq.com is capped in bytes too", async () => {
+    const terms = Array.from(
+      { length: 50 },
+      (_, i) => `СловникТермін${String(i).padStart(2, "0")}`
+    );
+    setSettings({
+      useLocalWhisper: false,
+      allowLocalFallback: false,
+      cloudTranscriptionProvider: "custom",
+      cloudTranscriptionBaseUrl: "https://api.groq.com/openai/v1",
+      customDictionary: terms,
+    });
+    const prompts = capturePrompts(t);
+    const manager = createManager({
+      getTranscriptionModel: () => "whisper-large-v3",
+      getTranscriptionEndpoint: () => "https://api.groq.com/openai/v1/audio/transcriptions",
+    });
+
+    await manager.processWithOpenAIAPI(audioBlob, {});
+    assert.equal(prompts.length, 1);
+    assert.ok(Buffer.byteLength(prompts[0], "utf8") <= 890);
+    assert.ok(terms.join(", ").startsWith(prompts[0]), "whole terms from the head");
+  });
+
   await t.test("whisper-1 keeps the ~224-token (900-char) cap", async () => {
     setSettings({
       useLocalWhisper: false,

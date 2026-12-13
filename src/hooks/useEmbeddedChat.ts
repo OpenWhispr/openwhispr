@@ -116,12 +116,14 @@ export function useEmbeddedChat({
   );
 
   // A meeting note's chat drafts follow-ups to its attendees, so it offers
-  // the connector tools (still subject to plan, sign-in and policy).
+  // the connector tools (still subject to plan, sign-in and policy). Its cards also ask before
+  // the assistant writes a note other people read, such as a teamspace note this chat is on.
   const streaming = useChatStreaming({
     setMessages: persistence.setMessages,
     openNote,
     openNoteId: noteId,
     allowConnectors: true,
+    allowNoteApprovals: true,
     noteMeeting,
     onStreamComplete: persistence.saveAssistantMessage,
     claimConversation: persistence.claimConversation,
@@ -145,7 +147,7 @@ export function useEmbeddedChat({
   }
 
   useEffect(() => {
-    if (noteIdRef.current !== noteId) streaming.cancelStream();
+    if (noteIdRef.current !== noteId) streaming.cancelStream({ explicit: false });
     noteIdRef.current = noteId;
     if (!noteId) return;
 
