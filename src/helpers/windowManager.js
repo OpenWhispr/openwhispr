@@ -165,6 +165,7 @@ class WindowManager {
     this.mainWindow = new BrowserWindow({
       ...MAIN_WINDOW_CONFIG,
       ...position,
+      title: i18nMain.t("window.voiceRecorderTitle"),
     });
 
     this.setMainWindowInteractivity(false);
@@ -190,7 +191,12 @@ class WindowManager {
             }
           }, 2000);
         } else {
-          this.showLoadFailureDialog("Dictation panel", errorCode, errorDescription, validatedURL);
+          this.showLoadFailureDialog(
+            i18nMain.t("window.voiceRecorderTitle"),
+            errorCode,
+            errorDescription,
+            validatedURL
+          );
         }
       }
     );
@@ -1602,7 +1608,10 @@ class WindowManager {
       return;
     }
 
-    this.controlPanelWindow = new BrowserWindow(CONTROL_PANEL_CONFIG);
+    this.controlPanelWindow = new BrowserWindow({
+      ...CONTROL_PANEL_CONFIG,
+      title: i18nMain.t("window.controlPanelTitle"),
+    });
     this._onboardingRestoreBounds = null;
     this._onboardingWindowMode = null;
     this._onboardingWindowState = null;
@@ -1678,7 +1687,12 @@ class WindowManager {
         // An aborted navigation leaves the document in place; any other failure replaced it.
         if (errorCode !== ERR_ABORTED) this.meetingDetectionEngine?.closeCurrentMeetingNote?.();
         if (process.env.NODE_ENV !== "development") {
-          this.showLoadFailureDialog("Control panel", errorCode, errorDescription, validatedURL);
+          this.showLoadFailureDialog(
+            i18nMain.t("window.controlPanelTitle"),
+            errorCode,
+            errorDescription,
+            validatedURL
+          );
         }
         // Show it regardless: a failed load can't reach the renderer path that
         // normally does, and a hidden window leaves the failure invisible.
@@ -2858,6 +2872,7 @@ class WindowManager {
 
   refreshLocalizedUi() {
     MenuManager.setupMainMenu(() => this.openSettings());
+    this.agentWindow?.refreshLocalizedUi();
 
     if (this.controlPanelWindow && !this.controlPanelWindow.isDestroyed()) {
       MenuManager.setupControlPanelMenu(this.controlPanelWindow, (section) =>

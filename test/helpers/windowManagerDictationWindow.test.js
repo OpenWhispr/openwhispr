@@ -100,7 +100,9 @@ Module._load = function loadWindowManagerWithStubs(request, parent, isMain) {
         return { success: true };
       }
     };
-  if (request === "./menuManager") return {};
+  if (request === "./menuManager") {
+    return { setupMainMenu() {}, setupControlPanelMenu() {} };
+  }
   if (request === "./devServerManager")
     return {
       DEV_SERVER_PORT: 5173,
@@ -774,3 +776,11 @@ for (const { hotkey, down, up } of MAC_NATIVE_HOTKEYS) {
     assert.equal(monitor.lastTargetPid, BROWSER_PID);
   });
 }
+
+test("refreshing the UI language also refreshes the assistant window", () => {
+  const manager = new WindowManager();
+  let refreshes = 0;
+  manager.agentWindow = { refreshLocalizedUi: () => refreshes++ };
+  manager.refreshLocalizedUi();
+  assert.equal(refreshes, 1);
+});
