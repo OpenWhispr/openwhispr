@@ -212,4 +212,50 @@ describe('processMeeting', () => {
     expect(calls.segments).toBeUndefined(); // no partial persistence on failure
     expect(calls.seq).toEqual(['status:transcribing', 'status:failed']);
   });
+
+  it('skipDiarization requests timestamps, groups word-level tokens into timestamped chunks, and never calls diarizer', async () => {
+    const diarize = jest.fn();
+    let receivedOpts: { wordTimestamps: boolean } | undefined;
+    const { deps, calls } = makeDeps({
+      transcribe: async (_uri, opts) => {
+        receivedOpts = opts;
+        return {
+          text: 'Hello there. How are you?',
+          duration: 5,
+          provider: 'local',
+          segments: [
+            { text: 'Hello', t0: 0, t1: 40 },
+            { text: 'there.', t0: 45, t1: 90 },
+            { text: 'How', t0: 260, t1: 290 },
+            { text: 'are', t0: 295, t1: 320 },
+            { text: 'you?', t0: 325, t1: 370 },
+          ],
+        };
+      },
+      diarizer: {
+        isAvailable: () => true,
+        isModelDownloaded: async () => false,
+        downloadModel: async () => undefined,
+        deleteModel: async () => undefined,
+        diarize,
+      },
+    });
+
+    await processMeeting({ noteId: 1, wavUri: 'file://m.wav', skipDiarization: true }, deps);
+
+    expect(receivedOpts?.wordTimestamps).toBe(true);
+    expect(diarize).not.toHaveBeenCalled();
+    expect(calls.status).toEqual(['transcribing', 'done']);
+    expect(calls.segments).toEqual([
+      { noteId: 1, text: 'Hello there.', startMs: 0, endMs: 900, speakerLabel: null },
+      { noteId: 1, text: 'How are you?', startMs: 2600, endMs: 3700, speakerLabel: null },
+    ]);
+  });
+
+  it('shouldAbort skips persisting segments and status when the note was deleted mid-transcription', async () => {
+    const { deps, calls } = makeDeps();
+    await processMeeting({ noteId: 1, wavUri: 'file://m.wav', shouldAbort: () => true }, deps);
+    expect(calls.status).toEqual(['transcribing']);
+    expect(calls.segments).toBeUndefined();
+  });
 });

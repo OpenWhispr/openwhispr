@@ -1,13 +1,8 @@
 import { captureAffiliateArrival, isAffiliateDomainLink } from '@/lib/affiliateLink';
-import {
-  capturePendingSharedImportId,
-  isSharedImportUrl,
-  markSharedImportLink,
-} from '@/lib/sharedCallImportLink';
+import { capturePendingSharedImportId, isSharedImportUrl } from '@/lib/sharedCallImportLink';
 
 export function redirectSystemPath({ path }: { path: string; initial: boolean }) {
   if (isSharedImportUrl(path)) {
-    markSharedImportLink();
     capturePendingSharedImportId(path);
     return path;
   }

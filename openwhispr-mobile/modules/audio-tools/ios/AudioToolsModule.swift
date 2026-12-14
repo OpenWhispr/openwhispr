@@ -36,14 +36,22 @@ private enum AudioTranscoder {
 
   static func fileUrl(from uri: String) -> URL? {
     if uri.hasPrefix("file://") {
-      if let parsed = URL(string: uri), FileManager.default.fileExists(atPath: parsed.path) {
+      if let parsed = URL(string: uri), parsed.isFileURL,
+        FileManager.default.fileExists(atPath: parsed.path)
+      {
         return parsed
       }
       // Fallback for file:// URIs carrying unencoded spaces, '#', or Unicode characters.
-      let stripped = String(uri.dropFirst("file://".count))
-      let decoded = stripped.removingPercentEncoding ?? stripped
-      if !decoded.isEmpty {
-        return URL(fileURLWithPath: decoded)
+      var stripped = String(uri.dropFirst("file://".count))
+      if stripped.lowercased().hasPrefix("localhost/") {
+        stripped = String(stripped.dropFirst("localhost".count))
+      }
+      if !stripped.isEmpty {
+        let decoded = stripped.removingPercentEncoding ?? stripped
+        if FileManager.default.fileExists(atPath: decoded) {
+          return URL(fileURLWithPath: decoded)
+        }
+        return URL(fileURLWithPath: stripped)
       }
       return URL(string: uri)
     }
@@ -111,21 +119,31 @@ private enum AudioTranscoder {
     var framesInCurrent: AVAudioFramePosition = 0
     var totalFrames: AVAudioFramePosition = 0
 
-    try decodeToMonoFloat(inputUrl: inputUrl) { buffer in
-      if currentFile == nil || framesInCurrent >= segmentFrames {
-        let chunkUrl = makeTempUrl(
-          suffix: "\(batchId)_chunk-\(String(format: "%03d", chunkUris.count))",
-          fileExtension: "wav"
-        )
-        currentFile = try AVAudioFile(forWriting: chunkUrl, settings: wavSettings)
-        framesInCurrent = 0
-        chunkUris.append(chunkUrl.absoluteString)
+    do {
+      try decodeToMonoFloat(inputUrl: inputUrl) { buffer in
+        if currentFile == nil || framesInCurrent >= segmentFrames {
+          let chunkUrl = makeTempUrl(
+            suffix: "\(batchId)_chunk-\(String(format: "%03d", chunkUris.count))",
+            fileExtension: "wav"
+          )
+          currentFile = try AVAudioFile(forWriting: chunkUrl, settings: wavSettings)
+          framesInCurrent = 0
+          chunkUris.append(chunkUrl.absoluteString)
+        }
+        try currentFile?.write(from: buffer)
+        framesInCurrent += AVAudioFramePosition(buffer.frameLength)
+        totalFrames += AVAudioFramePosition(buffer.frameLength)
       }
-      try currentFile?.write(from: buffer)
-      framesInCurrent += AVAudioFramePosition(buffer.frameLength)
-      totalFrames += AVAudioFramePosition(buffer.frameLength)
+      currentFile = nil  // finalize the last chunk before it is uploaded
+    } catch {
+      currentFile = nil
+      for chunkUri in chunkUris {
+        if let url = fileUrl(from: chunkUri) {
+          try? FileManager.default.removeItem(at: url)
+        }
+      }
+      throw error
     }
-    currentFile = nil  // finalize the last chunk before it is uploaded
 
     let durationMs = Int(Double(totalFrames) / targetSampleRate * 1000)
     return ["chunks": chunkUris, "durationMs": durationMs]
@@ -139,6 +157,9 @@ private enum AudioTranscoder {
   ) throws {
     let inputFile = try AVAudioFile(forReading: inputUrl)
     let inputFormat = inputFile.processingFormat
+    guard inputFormat.sampleRate.isFinite, inputFormat.sampleRate > 0 else {
+      throw AudioToolsError.conversionFailed("invalid source sample rate")
+    }
 
     guard
       let outputFormat = AVAudioFormat(
@@ -157,36 +178,76 @@ private enum AudioTranscoder {
     converter.downmix = true
 
     let resampleRatio = outputFormat.sampleRate / inputFormat.sampleRate
-    let outputCapacity = AVAudioFrameCount(Double(inputFrameCapacity) * resampleRatio) + 1024
+    let estimatedCapacity = Double(inputFrameCapacity) * resampleRatio + 1024
+    let clampedCapacity = min(max(estimatedCapacity, 1024), 131_072)
+    let outputCapacity = AVAudioFrameCount(clampedCapacity)
     var inputExhausted = false
+    var reachedEof = false
 
     while !inputExhausted {
-      guard let outputBuffer = AVAudioPCMBuffer(pcmFormat: outputFormat, frameCapacity: outputCapacity) else {
-        throw AudioToolsError.conversionFailed("could not allocate output buffer")
-      }
-
-      var conversionError: NSError?
-      let status = converter.convert(to: outputBuffer, error: &conversionError) { _, inputStatus in
+      try autoreleasepool {
         guard
-          let inputBuffer = AVAudioPCMBuffer(pcmFormat: inputFormat, frameCapacity: inputFrameCapacity),
-          (try? inputFile.read(into: inputBuffer)) != nil,
-          inputBuffer.frameLength > 0
+          let outputBuffer = AVAudioPCMBuffer(
+            pcmFormat: outputFormat,
+            frameCapacity: outputCapacity
+          )
         else {
-          inputStatus.pointee = .endOfStream
-          return nil
+          throw AudioToolsError.conversionFailed("could not allocate output buffer")
         }
-        inputStatus.pointee = .haveData
-        return inputBuffer
-      }
 
-      if let conversionError {
-        throw conversionError
-      }
-      if outputBuffer.frameLength > 0 {
-        try onOutput(outputBuffer)
-      }
-      if status == .endOfStream || status == .error {
-        inputExhausted = true
+        var readError: Error?
+        var conversionError: NSError?
+        let status = converter.convert(to: outputBuffer, error: &conversionError) {
+          _, inputStatus in
+          if reachedEof || inputFile.framePosition >= inputFile.length {
+            reachedEof = true
+            inputStatus.pointee = .endOfStream
+            return nil
+          }
+          guard
+            let inputBuffer = AVAudioPCMBuffer(
+              pcmFormat: inputFormat,
+              frameCapacity: inputFrameCapacity
+            )
+          else {
+            readError = AudioToolsError.conversionFailed("could not allocate input buffer")
+            inputStatus.pointee = .endOfStream
+            return nil
+          }
+          do {
+            try inputFile.read(into: inputBuffer)
+          } catch {
+            readError = error
+            reachedEof = true
+            inputStatus.pointee = .endOfStream
+            return nil
+          }
+          guard inputBuffer.frameLength > 0 else {
+            reachedEof = true
+            inputStatus.pointee = .endOfStream
+            return nil
+          }
+          inputStatus.pointee = .haveData
+          return inputBuffer
+        }
+
+        if let readError {
+          throw readError
+        }
+        if let conversionError {
+          throw conversionError
+        }
+        if status == .error {
+          throw AudioToolsError.conversionFailed("audio converter failed")
+        }
+        if outputBuffer.frameLength > 0 {
+          try onOutput(outputBuffer)
+        }
+        if status == .endOfStream || (reachedEof && outputBuffer.frameLength == 0)
+          || (status == .inputRanDry && reachedEof)
+        {
+          inputExhausted = true
+        }
       }
     }
   }
@@ -225,7 +286,7 @@ private enum AudioTranscoder {
     let byteCount = frames * MemoryLayout<Int16>.size
     try scratch.withUnsafeBytes { rawBuffer in
       if let base = rawBuffer.baseAddress {
-        try handle.write(contentsOf: Data(bytesNoCopy: UnsafeMutableRawPointer(mutating: base), count: byteCount, deallocator: .none))
+        try handle.write(contentsOf: UnsafeRawBufferPointer(start: base, count: byteCount))
       }
     }
     return byteCount
@@ -453,7 +514,8 @@ public class AudioToolsModule: Module {
         do {
           promise.resolve(try AudioTranscoder.transcodeToWav(inputUri: inputUri))
         } catch {
-          promise.reject("AUDIO_TRANSCODE_ERROR", error.localizedDescription)
+          let code = Self.isOutOfSpaceError(error) ? "AUDIO_DISK_FULL_ERROR" : "AUDIO_TRANSCODE_ERROR"
+          promise.reject(code, error.localizedDescription)
         }
       }
     }
@@ -487,5 +549,19 @@ public class AudioToolsModule: Module {
         }
       }
     }
+  }
+
+  private static func isOutOfSpaceError(_ error: Error) -> Bool {
+    let nsError = error as NSError
+    if nsError.domain == NSCocoaErrorDomain && nsError.code == NSFileWriteOutOfSpaceError {
+      return true
+    }
+    if nsError.domain == NSPOSIXErrorDomain && nsError.code == Int(ENOSPC) {
+      return true
+    }
+    if let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? Error {
+      return isOutOfSpaceError(underlying)
+    }
+    return false
   }
 }

@@ -76,6 +76,85 @@ export interface ProcessMeetingResult {
   speakerEmbeddingsByLabel: Record<string, number[]>;
 }
 
+const UNDIARIZED_PAUSE_BREAK_MS = 1_500;
+const UNDIARIZED_SENTENCE_PAUSE_MS = 600;
+const UNDIARIZED_MAX_SEGMENT_MS = 20_000;
+const UNDIARIZED_MAX_WORDS = 35;
+
+/**
+ * Converts timed Whisper/Parakeet segments into timestamped speakerless note segments.
+ * When the engine emits per-word tokens (Parakeet tokenTimings or Whisper maxLen=1), merges
+ * adjacent words into natural sentence/pause-bounded chunks instead of one row per word.
+ */
+function buildUndiarizedSegments(
+  noteId: number,
+  rawSegments: TranscriptionResponse['segments'],
+): NewSegment[] {
+  const nonEmpty = (rawSegments ?? [])
+    .map((seg) => ({
+      text: seg.text.trim(),
+      startMs: Math.max(0, seg.t0 * 10),
+      endMs: Math.max(0, seg.t0, seg.t1) * 10,
+    }))
+    .filter((seg) => seg.text.length > 0);
+  if (nonEmpty.length === 0) return [];
+
+  const totalWords = nonEmpty.reduce(
+    (sum, seg) => sum + seg.text.split(/\s+/).filter(Boolean).length,
+    0,
+  );
+  const looksWordLevel = nonEmpty.length > 3 && totalWords / nonEmpty.length <= 2;
+  if (!looksWordLevel) {
+    return nonEmpty.map((seg) => ({
+      noteId,
+      text: seg.text,
+      startMs: seg.startMs,
+      endMs: seg.endMs,
+      speakerLabel: null,
+    }));
+  }
+
+  const grouped: NewSegment[] = [];
+  let parts: string[] = [];
+  let segStartMs = nonEmpty[0].startMs;
+  let segEndMs = nonEmpty[0].endMs;
+
+  const flush = (): void => {
+    if (parts.length === 0) return;
+    grouped.push({
+      noteId,
+      text: parts.join(' ').replace(/\s+([.,!?;:])/g, '$1'),
+      startMs: segStartMs,
+      endMs: segEndMs,
+      speakerLabel: null,
+    });
+    parts = [];
+  };
+
+  for (const token of nonEmpty) {
+    if (parts.length > 0) {
+      const gapMs = token.startMs - segEndMs;
+      const prevEndsSentence = /[.!?]["')\]]*$/.test(parts[parts.length - 1]);
+      const spanMs = token.endMs - segStartMs;
+      if (
+        gapMs >= UNDIARIZED_PAUSE_BREAK_MS ||
+        (prevEndsSentence && gapMs >= UNDIARIZED_SENTENCE_PAUSE_MS) ||
+        spanMs >= UNDIARIZED_MAX_SEGMENT_MS ||
+        parts.length >= UNDIARIZED_MAX_WORDS
+      ) {
+        flush();
+        segStartMs = token.startMs;
+      }
+    } else {
+      segStartMs = token.startMs;
+    }
+    parts.push(token.text);
+    segEndMs = Math.max(segEndMs, token.endMs);
+  }
+  flush();
+  return grouped;
+}
+
 export const processMeeting = async (
   input: ProcessMeetingInput,
   deps: DiarizationDeps,
@@ -98,7 +177,9 @@ export const processMeeting = async (
     advance('transcribing');
     entered = true;
     const transcription = await deps.transcribe(wavUri, {
-      wordTimestamps: !input.skipDiarization,
+      // Request word/segment timestamps even when skipping diarization so both Whisper and
+      // Parakeet return timed segments instead of collapsing the call into a single [0:00] block.
+      wordTimestamps: true,
       modelName: input.modelName,
       language: input.language,
     });
@@ -107,15 +188,7 @@ export const processMeeting = async (
     }
 
     if (input.skipDiarization) {
-      const timedSegments: NewSegment[] = (transcription.segments ?? [])
-        .map((seg) => ({
-          noteId,
-          text: seg.text.trim(),
-          startMs: Math.max(0, seg.t0 * 10),
-          endMs: Math.max(seg.t0, seg.t1) * 10,
-          speakerLabel: null,
-        }))
-        .filter((seg) => seg.text.length > 0);
+      const timedSegments = buildUndiarizedSegments(noteId, transcription.segments);
       const fallbackText = transcription.text?.trim();
       const segments: NewSegment[] =
         timedSegments.length > 0

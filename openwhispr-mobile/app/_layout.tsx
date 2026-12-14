@@ -101,10 +101,11 @@ function RootLayout() {
   // Home is already on top. Segments include group names, so Home reads as
   // ['(tabs)', '(record)'].
   const segments = useSegments() as string[];
-  const homeRouteRef = useRef({ inTabs: false, onHome: false });
+  const homeRouteRef = useRef({ inTabs: false, onHome: false, onImportCall: false });
   homeRouteRef.current = {
     inTabs: segments[0] === '(tabs)',
     onHome: segments[0] === '(tabs)' && segments[1] === '(record)',
+    onImportCall: segments[0] === 'import-call',
   };
 
   useEffect(() => startCalendarAccountObserver(), []);
@@ -201,22 +202,43 @@ function RootLayout() {
   // onboarding: the Stack isn't mounted there, and the brief signed-out window
   // before the anonymous session lands would otherwise look like a sign-in.
   const showedAuthRef = useRef(false);
+  const showedOnboardingRef = useRef(false);
   useEffect(() => {
-    if (!isInitialized || !onboardingFinished) return;
+    if (!isInitialized) return;
+    if (!onboardingFinished) {
+      showedOnboardingRef.current = true;
+      return;
+    }
     if (!user && !isGuest) {
       showedAuthRef.current = true;
-    } else if (showedAuthRef.current) {
+      return;
+    }
+    const returningFromAuth = showedAuthRef.current;
+    const returningFromOnboarding = showedOnboardingRef.current;
+    if (returningFromAuth || returningFromOnboarding) {
       showedAuthRef.current = false;
-      // A Full Access recovery deep link that arrived while AuthScreen was up had
-      // nowhere to land — AuthScreen renders *instead of* the navigator, so
-      // expo-router never saw it. Send them there now rather than to Home.
-      const pendingImportId = consumePendingSharedImportId();
-      if (consumeRecoveryDeepLink()) {
+      showedOnboardingRef.current = false;
+      // A Full Access recovery or call-import deep link that arrived while OnboardingFlow or
+      // AuthScreen was covering the navigator had nowhere to land — route there now.
+      if (returningFromAuth && consumeRecoveryDeepLink()) {
         router.replace('/keyboard-full-access');
-      } else if (pendingImportId !== null) {
-        router.replace(pendingImportId ? `/import-call?id=${pendingImportId}` : '/import-call');
-      } else if (!homeRouteRef.current.onHome) {
-        navigateHome(homeRouteRef.current.inTabs);
+      } else {
+        const pendingImportId = consumePendingSharedImportId();
+        if (pendingImportId !== null) {
+          if (!homeRouteRef.current.onImportCall) {
+            router.replace(
+              pendingImportId
+                ? (`/import-call?id=${encodeURIComponent(pendingImportId)}` as never)
+                : ('/import-call' as never),
+            );
+          }
+        } else if (
+          returningFromAuth &&
+          !homeRouteRef.current.onHome &&
+          !homeRouteRef.current.onImportCall
+        ) {
+          navigateHome(homeRouteRef.current.inTabs);
+        }
       }
     }
   }, [isInitialized, onboardingFinished, user, isGuest]);

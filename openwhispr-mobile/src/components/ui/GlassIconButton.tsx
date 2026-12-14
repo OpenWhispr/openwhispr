@@ -27,6 +27,7 @@ type GlassIconButtonProps = {
   onPress: () => void;
   accessibilityLabel: string;
   size?: number;
+  disabled?: boolean;
   children: React.ReactNode;
 };
 
@@ -39,15 +40,18 @@ export function GlassIconButton({
   onPress,
   accessibilityLabel,
   size = GLASS_CAPSULE_SIZE,
+  disabled = false,
   children,
 }: GlassIconButtonProps) {
   return (
     <Pressable
       onPress={onPress}
+      disabled={disabled}
       hitSlop={8}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
-      style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+      accessibilityState={{ disabled }}
+      style={({ pressed }) => ({ opacity: disabled ? 0.35 : pressed ? 0.6 : 1 })}
     >
       <GlassCapsule size={size}>{children}</GlassCapsule>
     </Pressable>

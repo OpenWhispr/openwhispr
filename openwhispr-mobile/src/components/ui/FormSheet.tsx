@@ -1,5 +1,12 @@
 import { type ReactNode } from 'react';
-import { Modal, Pressable, ScrollView, View, type ViewStyle } from 'react-native';
+import {
+  ActivityIndicator,
+  Modal,
+  Pressable,
+  ScrollView,
+  View,
+  type ViewStyle,
+} from 'react-native';
 import { GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -34,6 +41,10 @@ type FormSheetProps = {
   submitLabel: string;
   canSubmit: boolean;
   onSubmit: () => void;
+  /** Disables drag-to-dismiss, backdrop tap, hardware back, and Close button (e.g. while importing). */
+  dismissible?: boolean;
+  /** Renders an inline spinner next to `submitLabel`. */
+  isSubmitting?: boolean;
   // Optional recessed action shown beneath the primary button (e.g. Delete).
   destructiveAction?: { label: string; onPress: () => void };
   children: ReactNode;
@@ -55,6 +66,8 @@ export function FormSheet({
   submitLabel,
   canSubmit,
   onSubmit,
+  dismissible = true,
+  isSubmitting = false,
   destructiveAction,
   children,
 }: FormSheetProps) {
@@ -64,23 +77,27 @@ export function FormSheet({
   // outer display keeps its status cluster in a column down the right edge).
   const columnInset = useReadableInset();
   const keyboardHeight = useKeyboardHeight(visible);
-  const { dragGesture, sheetStyle } = useSheetDragToDismiss(visible, onClose);
+  const { dragGesture, sheetStyle } = useSheetDragToDismiss(visible, onClose, dismissible);
 
   const bottomPad =
     keyboardHeight > 0 ? keyboardHeight + BUTTON_KEYBOARD_GAP : Math.max(insets.bottom, 16);
+  const handleDismiss = () => {
+    if (dismissible) onClose();
+  };
 
   return (
     <Modal
       visible={visible}
       transparent
       animationType="slide"
-      onRequestClose={onClose}
+      onRequestClose={handleDismiss}
       statusBarTranslucent
     >
       <GestureHandlerRootView style={{ flex: 1 }}>
         <Pressable
           accessibilityLabel="Dismiss"
-          onPress={onClose}
+          disabled={!dismissible}
+          onPress={handleDismiss}
           className="absolute inset-0 bg-black/40"
         />
 
@@ -115,7 +132,12 @@ export function FormSheet({
                       </Text>
                     ) : null}
                   </View>
-                  <GlassIconButton onPress={onClose} accessibilityLabel="Close" size={30}>
+                  <GlassIconButton
+                    onPress={handleDismiss}
+                    disabled={!dismissible}
+                    accessibilityLabel="Close"
+                    size={30}
+                  >
                     <SystemIcon name="xmark" mdName="X" size={13} color="secondaryLabel" />
                   </GlassIconButton>
                 </View>
@@ -133,15 +155,18 @@ export function FormSheet({
             <Pressable
               onPress={onSubmit}
               disabled={!canSubmit}
+              accessibilityRole="button"
+              accessibilityState={{ disabled: !canSubmit, busy: isSubmitting }}
               style={({ pressed }) => [
                 canSubmit ? SUBMIT_SHADOW : null,
                 { borderCurve: 'continuous', opacity: pressed && canSubmit ? 0.9 : 1 },
               ]}
-              className={`relative h-[52px] items-center justify-center rounded-full ${
+              className={`relative h-[52px] flex-row items-center justify-center gap-2 rounded-full ${
                 canSubmit ? 'bg-link' : 'bg-quaternarySystemFill'
               }`}
             >
               {canSubmit ? <GradientGlassSurface /> : null}
+              {isSubmitting ? <ActivityIndicator size="small" /> : null}
               <Text
                 className={`text-[16px] font-semibold ${
                   canSubmit ? 'text-white' : 'text-tertiaryLabel'

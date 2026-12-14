@@ -8,12 +8,17 @@ const withShareExtension = require('../withShareExtension');
 
 const {
   EXTENSION_NAME,
+  quoteSetting,
   resolveShareEnvironment,
   writeExtensionSupportFiles,
   configureShareTargetInProject,
   ensureExtensionGroup,
   findTargetUuidByName,
 } = withShareExtension;
+const {
+  ensureEmbeddedExtension,
+  ensureTargetDependency,
+} = require('../../ios-extension/xcodeExtensionHelpers');
 
 const APP_TARGET = 'C40000000000000000000001';
 const APP_SOURCES_PHASE = 'C50000000000000000000001';
@@ -291,5 +296,61 @@ describe('withShareExtension', () => {
     ).filter((entry: any) => entry?.isa === 'PBXCopyFilesBuildPhase');
     expect(copyPhases).toHaveLength(1);
     expect((copyPhases[0] as any).files).toHaveLength(2);
+  });
+
+  it('escapes backslashes and quotes in quoteSetting and falls back to cfg.scheme', () => {
+    expect(quoteSetting('a\\b"c')).toBe('"a\\\\b\\"c"');
+    const env = resolveShareEnvironment({
+      name: 'OpenWhispr',
+      scheme: 'custom-scheme',
+      ios: { bundleIdentifier: 'com.example.app' },
+    });
+    expect(env.scheme).toBe('custom-scheme');
+    expect(env.shareBundleIdentifier).toBe('com.example.app.share');
+  });
+
+  it('consolidates Embed App Extensions into a single phase even under LIFO clean prebuild order', () => {
+    const { dir, project } = loadFixtureProject();
+    dirsToClean.push(dir);
+    // Start with ZERO Embed App Extensions phases (clean prebuild).
+    const appTarget = project.pbxNativeTargetSection()[APP_TARGET];
+    appTarget.buildPhases = appTarget.buildPhases.filter(
+      (ref: { value: string }) => ref.value !== EXISTING_EMBED_PHASE,
+    );
+    delete project.hash.project.objects.PBXCopyFilesBuildPhase[EXISTING_EMBED_PHASE];
+    delete project.hash.project.objects.PBXCopyFilesBuildPhase[`${EXISTING_EMBED_PHASE}_comment`];
+
+    const cfg = {
+      version: '1.4.1',
+      ios: { bundleIdentifier: 'com.gizmolabs.openwhispr', buildNumber: '1' },
+      extra: {
+        openWhispr: {
+          iosBundleIdentifier: 'com.gizmolabs.openwhispr',
+          shareBundleIdentifier: 'com.gizmolabs.openwhispr.share',
+          appGroupId: 'group.com.gizmolabs.openwhispr',
+          displayName: 'OpenWhispr',
+          scheme: 'openwhispr',
+        },
+      },
+    };
+
+    // LIFO order: Share runs first, then Activity, then Keyboard.
+    configureShareTargetInProject(project, cfg, dir);
+
+    for (const ext of [
+      { name: 'OpenWhisprActivity', bundleId: 'com.gizmolabs.openwhispr.activity' },
+      { name: 'OpenWhisprKeyboard', bundleId: 'com.gizmolabs.openwhispr.keyboard' },
+    ]) {
+      const target = project.addTarget(ext.name, 'app_extension', ext.name, ext.bundleId);
+      const productRef = project.pbxNativeTargetSection()[target.uuid]?.productReference;
+      ensureTargetDependency(project, APP_TARGET, target.uuid);
+      ensureEmbeddedExtension(project, APP_TARGET, ext.name, productRef);
+    }
+
+    const copyPhases = Object.values(
+      project.hash.project.objects.PBXCopyFilesBuildPhase || {},
+    ).filter((entry: any) => entry?.isa === 'PBXCopyFilesBuildPhase');
+    expect(copyPhases).toHaveLength(1);
+    expect((copyPhases[0] as any).files).toHaveLength(3);
   });
 });

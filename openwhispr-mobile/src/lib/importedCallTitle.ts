@@ -1,13 +1,17 @@
+const MAX_IMPORTED_CALL_TITLE_LENGTH = 120;
+
+const KNOWN_AUDIO_EXTENSION_PATTERN = /\.(m4a|mp3|wav|aac|caf|aiff|aif|flac|mp4|ogg|opus|webm)$/i;
+
 const GENERIC_TITLE_PATTERNS: readonly RegExp[] = [
-  /^(call|audio|voice|new)\s+recording(\s+\d+)?$/i,
-  /^recording(\s+\d+)?$/i,
-  /^voice\s+memo(\s+\d+)?$/i,
-  /^audio(\s+\d+)?$/i,
-  /^untitled(\s+\d+)?$/i,
+  /^(call|audio|voice|new)[\s_-]+recording([\s_-]+\d+|\s*\(\d+\))?$/i,
+  /^recording([\s_-]+\d+|\s*\(\d+\))?$/i,
+  /^voice[\s_-]+memo([\s_-]+\d+|\s*\(\d+\))?$/i,
+  /^audio([\s_-]+\d+|\s*\(\d+\))?$/i,
+  /^untitled([\s_-]+\d+|\s*\(\d+\))?$/i,
   /^(ptt|aud)[-_]\d{6,8}[-_]wa\d+$/i,
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
   /^\d{4}[-_]\d{2}[-_]\d{2}([ T_-]\d{2}[-_:]\d{2}([-_:]\d{2})?)?$/,
-  /^\d{8}[_-]\d{6}$/,
+  /^\d{8}[\s_-]\d{6}$/,
 ];
 
 function isGenericRecordingTitle(value: string): boolean {
@@ -16,11 +20,17 @@ function isGenericRecordingTitle(value: string): boolean {
   return GENERIC_TITLE_PATTERNS.some((pattern) => pattern.test(cleaned));
 }
 
-function stripFileExtension(fileName: string): string {
-  const trimmed = fileName.trim();
-  const dotIndex = trimmed.lastIndexOf('.');
-  if (dotIndex <= 0) return trimmed;
-  return trimmed.slice(0, dotIndex).trim();
+function stripKnownAudioExtension(value: string): string {
+  const trimmed = value.trim();
+  if (!trimmed) return '';
+  return trimmed.replace(KNOWN_AUDIO_EXTENSION_PATTERN, '').trim();
+}
+
+function normalizeCandidateTitle(raw: string | null | undefined): string | undefined {
+  if (!raw) return undefined;
+  const cleaned = stripKnownAudioExtension(raw).slice(0, MAX_IMPORTED_CALL_TITLE_LENGTH).trim();
+  if (!cleaned || isGenericRecordingTitle(cleaned)) return undefined;
+  return cleaned;
 }
 
 /**
@@ -31,13 +41,5 @@ export function deriveImportedCallTitle(
   fileName?: string | null,
   suggestedTitle?: string | null,
 ): string | undefined {
-  const trimmedSuggested = suggestedTitle?.trim();
-  if (trimmedSuggested && !isGenericRecordingTitle(trimmedSuggested)) {
-    return trimmedSuggested;
-  }
-  const stem = fileName ? stripFileExtension(fileName) : '';
-  if (stem && !isGenericRecordingTitle(stem)) {
-    return stem;
-  }
-  return undefined;
+  return normalizeCandidateTitle(suggestedTitle) ?? normalizeCandidateTitle(fileName);
 }

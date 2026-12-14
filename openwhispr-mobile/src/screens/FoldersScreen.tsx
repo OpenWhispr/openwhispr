@@ -26,21 +26,18 @@ import { ComingUpSection } from '@/components/notes/ComingUpSection';
 import { useTodaysMeetings } from '@/hooks/useTodaysMeetings';
 import { useOpenMeetingNote } from '@/hooks/useOpenMeetingNote';
 
-const FAB_ACTIONS: FabAction[] = [
+const BASE_FAB_ACTIONS: FabAction[] = [
   { id: 'note', label: 'New Note', icon: 'square.and.pencil', mdIcon: 'SquarePen' },
   { id: 'meeting', label: 'Record meeting', icon: 'mic', mdIcon: 'Mic' },
-  ...(Platform.OS === 'ios'
-    ? [
-        {
-          id: 'import-call',
-          label: 'Import call',
-          icon: 'phone.arrow.down.left',
-          mdIcon: 'PhoneIncoming',
-        } satisfies FabAction,
-      ]
-    : []),
   { id: 'folder', label: 'New Folder', icon: 'folder.badge.plus', mdIcon: 'FolderPlus' },
 ];
+
+const IMPORT_CALL_FAB_ACTION: FabAction = {
+  id: 'import-call',
+  label: 'Import call',
+  icon: 'phone.arrow.down.left',
+  mdIcon: 'PhoneIncoming',
+};
 
 function renderWorkspaceTitle(heading: ReactElement): ReactElement {
   return <PrivateWorkspaceSwitcher heading={heading} />;
@@ -162,13 +159,20 @@ export default function FoldersScreen(): ReactElement {
       } else if (id === 'meeting') {
         router.push('/(tabs)/(notes)/meeting-record');
       } else if (id === 'import-call') {
-        safeHaptics('light');
         setImportCallVisible(true);
       } else if (id === 'folder') {
         handleNewFolder();
       }
     },
     [handleCompose, handleNewFolder],
+  );
+
+  const fabActions = useMemo<FabAction[]>(
+    () =>
+      Platform.OS === 'ios'
+        ? [BASE_FAB_ACTIONS[0], BASE_FAB_ACTIONS[1], IMPORT_CALL_FAB_ACTION, BASE_FAB_ACTIONS[2]]
+        : BASE_FAB_ACTIONS,
+    [],
   );
 
   return (
@@ -229,7 +233,7 @@ export default function FoldersScreen(): ReactElement {
         icon="plus"
         mdIcon="Plus"
         accessibilityLabel="Create"
-        actions={FAB_ACTIONS}
+        actions={fabActions}
         onActionPress={handleFabAction}
       />
 

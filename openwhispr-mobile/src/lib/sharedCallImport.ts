@@ -1,12 +1,18 @@
 import * as FileSystem from 'expo-file-system/legacy';
-import * as Sentry from '@sentry/react-native';
-import { AppState, Platform } from 'react-native';
+import { Alert, AppState, Platform } from 'react-native';
+import { Sentry } from '@/lib/sentry';
+import {
+  getCallImportErrorCode,
+  isExpectedCallImportRefusal,
+  toFriendlyCallImportError,
+} from '@/lib/callImportError';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useConfigStore } from '@/store/useConfigStore';
 import { useNotesStore } from '@/store/useNotesStore';
 import { useOnboardingStore } from '@/store/useOnboardingStore';
 import { AppGroupStorage } from '../../modules/app-group-storage/src';
 export { deriveImportedCallTitle } from './importedCallTitle';
+export { toFriendlyCallImportError } from './callImportError';
 
 /** The Share Extension's staging folder inside the App Group container. */
 export const SHARED_IMPORT_FOLDER = 'shared-imports';
@@ -29,6 +35,7 @@ export interface SharedCallImportManifest {
 
 export interface SharedImportFiles {
   list(): Promise<string[]>;
+  /** Returns file text, `null` when invalid/missing, or throws on transient I/O errors. */
   read(name: string): Promise<string | null>;
   exists(name: string): Promise<boolean>;
   mtimeMs?(name: string): Promise<number | null>;
@@ -40,6 +47,7 @@ export interface SharedCallImportDeps {
   files: SharedImportFiles | null;
   now: () => number;
   canImport: () => boolean;
+  accountKey?: () => string;
   importCallAudio: (input: {
     audioUri: string;
     fileName: string;
@@ -55,12 +63,14 @@ export interface SharedCallDrainResult {
   dropped: number;
 }
 
-const isSafeFilename = (name: unknown): name is string =>
-  typeof name === 'string' &&
-  name.trim().length > 0 &&
-  !name.includes('/') &&
-  !name.includes('\\') &&
-  !name.includes('..');
+const SAFE_ENTRY_NAME_PATTERN = /^[A-Za-z0-9._-]+$/;
+
+const isSafeFilename = (name: unknown): name is string => {
+  if (typeof name !== 'string') return false;
+  const trimmed = name.trim();
+  if (!trimmed || trimmed === '.' || trimmed === '..' || trimmed.includes('..')) return false;
+  return SAFE_ENTRY_NAME_PATTERN.test(trimmed);
+};
 
 export function parseSharedCallImportManifest(
   json: string | null,
@@ -72,6 +82,7 @@ export function parseSharedCallImportManifest(
       value.version !== 1 ||
       !isSafeFilename(value.importId) ||
       !isSafeFilename(value.audioFile) ||
+      value.audioFile.trim().toLowerCase().endsWith('.json') ||
       typeof value.fileName !== 'string' ||
       !value.fileName.trim() ||
       typeof value.fileExtension !== 'string' ||
@@ -83,9 +94,9 @@ export function parseSharedCallImportManifest(
     }
     return {
       version: 1,
-      importId: value.importId,
+      importId: value.importId.trim(),
       fileName: value.fileName.trim(),
-      audioFile: value.audioFile,
+      audioFile: value.audioFile.trim(),
       fileExtension: value.fileExtension.trim().toLowerCase(),
       createdAtMs: value.createdAtMs,
       suggestedTitle: typeof value.suggestedTitle === 'string' ? value.suggestedTitle.trim() : null,
@@ -95,26 +106,20 @@ export function parseSharedCallImportManifest(
   }
 }
 
+const PERMANENT_ERROR_CODES = new Set([
+  'AUDIO_TRANSCODE_ERROR',
+  'AUDIO_CHUNK_ERROR',
+  'UNSUPPORTED_FORMAT',
+  'EMPTY_AUDIO',
+  'UNSUPPORTED_PLATFORM',
+]);
+
 function isPermanentImportError(error: unknown): boolean {
-  const code = (error as { code?: unknown } | null)?.code;
-  if (code === 'AUDIO_TRANSCODE_ERROR' || code === 'AUDIO_CHUNK_ERROR') return true;
-  if (error instanceof Error) {
-    return /opus audio|unsupported|empty|no audio|0 seconds|download an on-device speech model/i.test(
-      error.message,
-    );
+  const code = getCallImportErrorCode(error);
+  if (code) {
+    return PERMANENT_ERROR_CODES.has(code);
   }
   return false;
-}
-
-export function toFriendlyCallImportError(error: unknown): string {
-  const code = (error as { code?: unknown } | null)?.code;
-  if (code === 'AUDIO_TRANSCODE_ERROR' || code === 'AUDIO_CHUNK_ERROR') {
-    return "Couldn't read this audio file. Please choose an M4A, WAV, or MP3 recording.";
-  }
-  if (error instanceof Error && error.message.trim()) {
-    return error.message.trim();
-  }
-  return "Couldn't import this call recording. Please try again.";
 }
 
 function createAppGroupSharedImportFiles(): SharedImportFiles | null {
@@ -125,57 +130,78 @@ function createAppGroupSharedImportFiles(): SharedImportFiles | null {
   const dirUri = `${base.startsWith('file://') ? base : `file://${base}`}${SHARED_IMPORT_FOLDER}/`;
 
   return {
-    uri: (name) => `${dirUri}${name}`,
+    uri: (name) => `${dirUri}${encodeURIComponent(name)}`,
     async list() {
       const info = await FileSystem.getInfoAsync(dirUri).catch(() => null);
       if (!info?.exists) return [];
       return FileSystem.readDirectoryAsync(dirUri).catch(() => []);
     },
     async read(name) {
-      return FileSystem.readAsStringAsync(`${dirUri}${name}`).catch(() => null);
+      return FileSystem.readAsStringAsync(`${dirUri}${encodeURIComponent(name)}`);
     },
     async exists(name) {
-      const info = await FileSystem.getInfoAsync(`${dirUri}${name}`).catch(() => null);
+      const info = await FileSystem.getInfoAsync(`${dirUri}${encodeURIComponent(name)}`).catch(
+        () => null,
+      );
       return Boolean(info?.exists);
     },
     async mtimeMs(name) {
-      const info = await FileSystem.getInfoAsync(`${dirUri}${name}`).catch(() => null);
+      const info = await FileSystem.getInfoAsync(`${dirUri}${encodeURIComponent(name)}`).catch(
+        () => null,
+      );
       if (!info?.exists || !('modificationTime' in info)) return null;
       return typeof info.modificationTime === 'number' ? info.modificationTime * 1000 : null;
     },
     async remove(name) {
-      await FileSystem.deleteAsync(`${dirUri}${name}`, { idempotent: true }).catch(() => undefined);
+      await FileSystem.deleteAsync(`${dirUri}${encodeURIComponent(name)}`, {
+        idempotent: true,
+      }).catch(() => undefined);
     },
   };
 }
 
 export function isConfigHydrated(): boolean {
   const configState = useConfigStore.getState();
-  return configState.config !== null && !configState.isLoading;
+  return configState.config !== null && !configState.isLoading && !configState.error;
 }
 
 /** Waits until useConfigStore finishes hydrating so Private mode is never misread as Cloud on cold start. */
-export function waitForConfigHydrated(timeoutMs = 5_000): Promise<boolean> {
+export function waitForConfigHydrated(timeoutMs = 5_000, signal?: AbortSignal): Promise<boolean> {
   if (isConfigHydrated()) return Promise.resolve(true);
+  if (signal?.aborted) return Promise.resolve(false);
   return new Promise((resolve) => {
-    const timer = setTimeout(() => {
+    let settled = false;
+    const finish = (value: boolean): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
       unsubscribe();
-      resolve(isConfigHydrated());
-    }, timeoutMs);
+      signal?.removeEventListener('abort', onAbort);
+      resolve(value);
+    };
+    const onAbort = (): void => finish(false);
+    const timer = setTimeout(() => finish(isConfigHydrated()), timeoutMs);
     const unsubscribe = useConfigStore.subscribe(() => {
       if (isConfigHydrated()) {
-        clearTimeout(timer);
-        unsubscribe();
-        resolve(true);
+        finish(true);
       }
     });
+    signal?.addEventListener('abort', onAbort, { once: true });
   });
+}
+
+function currentAuthAccountKey(): string {
+  const auth = useAuthStore.getState();
+  if (auth.user?.id) return `user:${auth.user.id}`;
+  if (auth.isGuest) return 'guest';
+  return 'signed-out';
 }
 
 function defaultDeps(): SharedCallImportDeps {
   return {
     files: createAppGroupSharedImportFiles(),
     now: () => Date.now(),
+    accountKey: currentAuthAccountKey,
     // Wait for config hydration so Private mode is known before deciding Cloud vs. On-Device.
     canImport: () => {
       const auth = useAuthStore.getState();
@@ -193,8 +219,18 @@ function defaultDeps(): SharedCallImportDeps {
 
 // Tracks recent importId -> noteId (and error) across outbox and import-call.tsx so an
 // outbox drain that finishes milliseconds ahead of ImportCallScreen still opens the exact note.
+let recentCacheAccountKey = '';
 const recentNoteByImportId = new Map<string, number>();
 const recentErrorByImportId = new Map<string, string>();
+const alertedOutboxErrors = new Set<string>();
+
+function syncRecentCacheAccount(accountKey: string): void {
+  if (recentCacheAccountKey === accountKey) return;
+  recentCacheAccountKey = accountKey;
+  recentNoteByImportId.clear();
+  recentErrorByImportId.clear();
+  alertedOutboxErrors.clear();
+}
 
 function rememberMapEntry<V>(map: Map<string, V>, key: string, value: V): void {
   map.delete(key);
@@ -207,8 +243,11 @@ function rememberMapEntry<V>(map: Map<string, V>, key: string, value: V): void {
 }
 
 export function resetSharedCallImportCache(): void {
+  recentCacheAccountKey = '';
   recentNoteByImportId.clear();
   recentErrorByImportId.clear();
+  alertedOutboxErrors.clear();
+  drainInFlight = null;
 }
 
 let drainInFlight: Promise<SharedCallDrainResult> | null = null;
@@ -224,9 +263,12 @@ function resolveResultForPreferred(
     null;
   const mappedError =
     base.errorsByImportId[preferredImportId] ?? recentErrorByImportId.get(preferredImportId);
+  // When a specific preferredImportId failed, do not silently open a different note instead.
+  const primaryNoteId =
+    mappedNoteId !== null ? mappedNoteId : mappedError ? null : base.primaryNoteId;
   return {
     ...base,
-    primaryNoteId: mappedNoteId ?? base.primaryNoteId,
+    primaryNoteId,
     errorsByImportId:
       mappedError && !base.errorsByImportId[preferredImportId]
         ? { ...base.errorsByImportId, [preferredImportId]: mappedError }
@@ -234,10 +276,24 @@ function resolveResultForPreferred(
   };
 }
 
+function isPreferredSatisfied(
+  base: SharedCallDrainResult,
+  preferredImportId: string | undefined,
+): boolean {
+  if (!preferredImportId) return true;
+  return (
+    base.noteIdsByImportId[preferredImportId] !== undefined ||
+    base.errorsByImportId[preferredImportId] !== undefined ||
+    recentNoteByImportId.has(preferredImportId) ||
+    recentErrorByImportId.has(preferredImportId)
+  );
+}
+
 async function drainSharedCallImportsImpl(
   preferredImportId: string | undefined,
   deps: SharedCallImportDeps,
 ): Promise<SharedCallDrainResult> {
+  syncRecentCacheAccount(deps.accountKey ? deps.accountKey() : currentAuthAccountKey());
   const empty: SharedCallDrainResult = {
     importedNoteIds: [],
     primaryNoteId: null,
@@ -259,9 +315,15 @@ async function drainSharedCallImportsImpl(
   const nowMs = deps.now();
 
   for (const manifestName of manifestNames) {
-    const raw = await deps.files.read(manifestName);
+    let raw: string | null;
+    try {
+      raw = await deps.files.read(manifestName);
+    } catch {
+      // Transient filesystem read error — leave the manifest in place for the next pass.
+      continue;
+    }
     const manifest = parseSharedCallImportManifest(raw);
-    if (!manifest) {
+    if (!manifest || manifestName !== `${manifest.importId}.json`) {
       await deps.files.remove(manifestName);
       dropped += 1;
       continue;
@@ -298,6 +360,7 @@ async function drainSharedCallImportsImpl(
   let primaryNoteId: number | null = null;
 
   for (const { manifestName, manifest } of valid) {
+    if (!deps.canImport()) break;
     try {
       const note = await deps.importCallAudio({
         audioUri: deps.files.uri(manifest.audioFile),
@@ -316,9 +379,11 @@ async function drainSharedCallImportsImpl(
       await deps.files.remove(manifest.audioFile);
       await deps.files.remove(manifestName);
     } catch (error) {
-      Sentry.captureException(error, {
-        tags: { feature: 'shared-call-import', operation: 'drain' },
-      });
+      if (!isExpectedCallImportRefusal(error)) {
+        Sentry.captureException(error, {
+          tags: { feature: 'shared-call-import', operation: 'drain' },
+        });
+      }
       const friendly = toFriendlyCallImportError(error);
       errorsByImportId[manifest.importId] = friendly;
       rememberMapEntry(recentErrorByImportId, manifest.importId, friendly);
@@ -338,19 +403,22 @@ async function drainSharedCallImportsImpl(
 
 /**
  * Drains audio recordings staged by OpenWhisprShare into Meeting Notes.
- * Concurrent calls share one in-flight run and still resolve preferredImportId cleanly.
+ * Concurrent calls share one in-flight run and re-drain if a newly shared preferredImportId
+ * arrived after the in-flight pass already snapshotted the directory.
  */
 export async function drainSharedCallImports(
   options: { preferredImportId?: string; deps?: SharedCallImportDeps } = {},
 ): Promise<SharedCallDrainResult> {
-  if (options.deps) {
-    return drainSharedCallImportsImpl(options.preferredImportId, options.deps);
-  }
   if (drainInFlight) {
     const sharedResult = await drainInFlight;
-    return resolveResultForPreferred(sharedResult, options.preferredImportId);
+    if (isPreferredSatisfied(sharedResult, options.preferredImportId)) {
+      return resolveResultForPreferred(sharedResult, options.preferredImportId);
+    }
+    // A newer recording arrived while the first pass was running — run a follow-up pass.
+    return drainSharedCallImports(options);
   }
-  const run = drainSharedCallImportsImpl(options.preferredImportId, defaultDeps()).finally(() => {
+  const resolvedDeps = options.deps ?? defaultDeps();
+  const run = drainSharedCallImportsImpl(options.preferredImportId, resolvedDeps).finally(() => {
     if (drainInFlight === run) {
       drainInFlight = null;
     }
@@ -366,11 +434,33 @@ export async function drainSharedCallImports(
 export function startSharedCallImportOutbox(): () => void {
   if (Platform.OS !== 'ios') return () => undefined;
 
-  drainSharedCallImports().catch(() => undefined);
+  const drainAndSurfaceErrors = (): void => {
+    drainSharedCallImports()
+      .then((result) => {
+        if (AppState.currentState !== 'active') return;
+        for (const [importId, message] of Object.entries(result.errorsByImportId)) {
+          if (alertedOutboxErrors.has(importId)) continue;
+          alertedOutboxErrors.add(importId);
+          Alert.alert("Couldn't import call recording", message);
+          break;
+        }
+      })
+      .catch(() => undefined);
+  };
 
+  drainAndSurfaceErrors();
+
+  // Only re-drain after a real background trip so Control Center / Face ID / StoreKit sheets
+  // don't repeatedly retry transient errors.
+  let backgrounded = false;
   const subscription = AppState.addEventListener('change', (state) => {
-    if (state === 'active') {
-      drainSharedCallImports().catch(() => undefined);
+    if (state === 'background') {
+      backgrounded = true;
+      return;
+    }
+    if (state === 'active' && backgrounded) {
+      backgrounded = false;
+      drainAndSurfaceErrors();
     }
   });
 

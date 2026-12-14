@@ -1,4 +1,5 @@
 import Foundation
+import os
 import UIKit
 import UniformTypeIdentifiers
 
@@ -12,9 +13,15 @@ private struct SharedCallImportManifest: Encodable, Sendable {
   let suggestedTitle: String?
 }
 
+private struct StagedAudioImport: Sendable {
+  let importId: String
+  let audioFile: String
+}
+
 private enum ShareImportError: LocalizedError, Sendable {
   case missingAppGroup
   case invalidFileURL
+  case emptyAudio
   case unsupportedFormat(String)
   case copyFailed
 
@@ -24,8 +31,10 @@ private enum ShareImportError: LocalizedError, Sendable {
       return "Couldn't access OpenWhispr's shared container."
     case .invalidFileURL:
       return "Couldn't read the shared audio file."
+    case .emptyAudio:
+      return "This audio file doesn't contain any playable audio."
     case .unsupportedFormat(let ext):
-      if ext == "opus" || ext == "ogg" {
+      if ext == "opus" || ext == "ogg" || ext == "webm" {
         return "Opus audio isn't supported yet. Export as M4A, WAV, or MP3."
       }
       return "Unsupported audio format. Share an M4A, WAV, MP3, AAC, CAF, AIFF, or FLAC file."
@@ -53,13 +62,25 @@ private enum SharedAudioStager {
     "mp4",
   ]
 
+  static let unsupportedAudioTypeIdentifiers: Set<String> = [
+    "org.xiph.opus",
+    "org.xiph.ogg",
+    "org.xiph.ogg-audio",
+    "public.ogg-audio",
+    "org.webmproject.webm",
+  ]
+
   static func stageAudioFile(
     from sourceURL: URL,
     typeIdentifier: String,
     suggestedTitle: String?,
     appGroupId: String,
-    coordinateRead: Bool
-  ) throws -> String {
+    cancellationFlag: OSAllocatedUnfairLock<Bool>
+  ) throws -> StagedAudioImport {
+    if cancellationFlag.withLock({ $0 }) {
+      throw CancellationError()
+    }
+
     guard sourceURL.isFileURL else {
       throw ShareImportError.invalidFileURL
     }
@@ -71,13 +92,22 @@ private enum SharedAudioStager {
       }
     }
 
+    let resolvedURL = sourceURL.resolvingSymlinksInPath()
+    let resourceValues = try? resolvedURL.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+    guard resourceValues?.isRegularFile == true else {
+      throw ShareImportError.invalidFileURL
+    }
+    guard let fileSize = resourceValues?.fileSize, fileSize > 0 else {
+      throw ShareImportError.emptyAudio
+    }
+
     guard let containerURL = FileManager.default.containerURL(
       forSecurityApplicationGroupIdentifier: appGroupId
     ) else {
       throw ShareImportError.missingAppGroup
     }
 
-    let fileExtension = try resolveExtension(for: sourceURL, typeIdentifier: typeIdentifier)
+    let fileExtension = try resolveExtension(for: resolvedURL, typeIdentifier: typeIdentifier)
 
     let importsDir = containerURL.appendingPathComponent(importsFolderName, isDirectory: true)
     try FileManager.default.createDirectory(at: importsDir, withIntermediateDirectories: true)
@@ -92,28 +122,23 @@ private enum SharedAudioStager {
     }
 
     do {
-      if coordinateRead {
-        var coordinationError: NSError?
-        var copyError: Error?
-        NSFileCoordinator().coordinate(readingItemAt: sourceURL, options: [], error: &coordinationError) {
-          coordinatedURL in
-          do {
-            try FileManager.default.copyItem(at: coordinatedURL, to: destinationAudioURL)
-          } catch {
-            copyError = error
-          }
-        }
-        if let error = coordinationError ?? copyError {
-          throw error
-        }
-      } else {
-        try FileManager.default.copyItem(at: sourceURL, to: destinationAudioURL)
-      }
+      try FileManager.default.copyItem(at: resolvedURL, to: destinationAudioURL)
     } catch {
       try? FileManager.default.removeItem(at: destinationAudioURL)
       throw ShareImportError.copyFailed
     }
 
+    if cancellationFlag.withLock({ $0 }) {
+      try? FileManager.default.removeItem(at: destinationAudioURL)
+      throw CancellationError()
+    }
+
+    // Refresh mtime so the host app's orphan-audio grace window reflects staging time rather
+    // than the original recording date preserved by FileManager.copyItem.
+    try? FileManager.default.setAttributes(
+      [.modificationDate: Date()],
+      ofItemAtPath: destinationAudioURL.path
+    )
     excludeFromBackup(destinationAudioURL)
 
     let originalFileName = sourceURL.lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -127,27 +152,57 @@ private enum SharedAudioStager {
       suggestedTitle: suggestedTitle
     )
 
+    let manifestURL = importsDir.appendingPathComponent("\(importId).json")
     do {
       let manifestData = try JSONEncoder().encode(manifest)
-      let manifestURL = importsDir.appendingPathComponent("\(importId).json")
       // Write atomically AFTER copy succeeds so the host app never reads a partial file.
       try manifestData.write(to: manifestURL, options: .atomic)
       excludeFromBackup(manifestURL)
     } catch {
       try? FileManager.default.removeItem(at: destinationAudioURL)
+      try? FileManager.default.removeItem(at: manifestURL)
       throw ShareImportError.copyFailed
     }
 
-    return importId
+    if cancellationFlag.withLock({ $0 }) {
+      try? FileManager.default.removeItem(at: manifestURL)
+      try? FileManager.default.removeItem(at: destinationAudioURL)
+      throw CancellationError()
+    }
+
+    return StagedAudioImport(importId: importId, audioFile: audioFileName)
+  }
+
+  static func removeStagedImports(_ items: [StagedAudioImport], appGroupId: String) {
+    guard
+      !items.isEmpty,
+      let containerURL = FileManager.default.containerURL(
+        forSecurityApplicationGroupIdentifier: appGroupId
+      )
+    else {
+      return
+    }
+    let importsDir = containerURL.appendingPathComponent(importsFolderName, isDirectory: true)
+    for item in items {
+      try? FileManager.default.removeItem(at: importsDir.appendingPathComponent("\(item.importId).json"))
+      try? FileManager.default.removeItem(at: importsDir.appendingPathComponent(item.audioFile))
+    }
   }
 
   private static func resolveExtension(for url: URL, typeIdentifier: String) throws -> String {
     let pathExt = url.pathExtension.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    if allowedAudioExtensions.contains(pathExt) {
-      return pathExt
-    }
     if pathExt == "opus" || pathExt == "ogg" || pathExt == "webm" {
       throw ShareImportError.unsupportedFormat(pathExt)
+    }
+    let normalizedType = typeIdentifier.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    if unsupportedAudioTypeIdentifiers.contains(normalizedType)
+      || normalizedType.contains("opus")
+      || normalizedType.contains("ogg")
+    {
+      throw ShareImportError.unsupportedFormat("opus")
+    }
+    if allowedAudioExtensions.contains(pathExt) {
+      return pathExt
     }
     if let preferred = UTType(typeIdentifier)?.preferredFilenameExtension?.lowercased(),
        allowedAudioExtensions.contains(preferred) {
@@ -180,11 +235,19 @@ final class ShareViewController: UIViewController {
   private static let preferredAudioTypeIdentifiers: [String] = [
     "com.apple.m4a-audio",
     "public.mpeg-4-audio",
-    "com.apple.quicktime-audio",
     UTType.wav.identifier,
     UTType.mp3.identifier,
-    UTType.audio.identifier,
+    "public.aac-audio",
+    "com.apple.coreaudio-format",
+    UTType.aiff.identifier,
+    "org.xiph.flac",
   ]
+
+  private enum ActionMode {
+    case cancel
+    case complete
+    case dismiss
+  }
 
   private struct AttachmentCandidate {
     let provider: NSItemProvider
@@ -194,10 +257,12 @@ final class ShareViewController: UIViewController {
 
   private var hasStartedImport = false
   private var isCancelled = false
+  private var actionMode: ActionMode = .cancel
+  private let cancellationFlag = OSAllocatedUnfairLock(initialState: false)
   private var activeProgress: Progress?
   private var pendingCandidates: [AttachmentCandidate] = []
   private var currentCandidateIndex = 0
-  private var stagedImportIds: [String] = []
+  private var stagedImports: [StagedAudioImport] = []
   private var lastErrorMessage: String?
   private let statusLabel = UILabel()
   private let spinner = UIActivityIndicatorView(style: .medium)
@@ -247,13 +312,15 @@ final class ShareViewController: UIViewController {
     statusLabel.translatesAutoresizingMaskIntoConstraints = false
     statusLabel.text = "Importing to \(displayName)…"
     statusLabel.font = UIFont.preferredFont(forTextStyle: .subheadline)
+    statusLabel.adjustsFontForContentSizeCategory = true
     statusLabel.textColor = .label
-    statusLabel.numberOfLines = 3
+    statusLabel.numberOfLines = 0
     statusLabel.textAlignment = .center
 
     actionButton.translatesAutoresizingMaskIntoConstraints = false
     actionButton.setTitle("Cancel", for: .normal)
     actionButton.titleLabel?.font = UIFont.preferredFont(forTextStyle: .footnote)
+    actionButton.titleLabel?.adjustsFontForContentSizeCategory = true
     actionButton.addTarget(self, action: #selector(handleActionTap), for: .touchUpInside)
 
     let topRow = UIStackView(arrangedSubviews: [spinner, statusLabel])
@@ -283,17 +350,34 @@ final class ShareViewController: UIViewController {
   }
 
   @objc private func handleActionTap() {
-    isCancelled = true
-    activeProgress?.cancel()
-    activeProgress = nil
-    let error = NSError(domain: "OpenWhisprShare", code: NSUserCancelledError, userInfo: nil)
-    extensionContext?.cancelRequest(withError: error)
+    switch actionMode {
+    case .complete:
+      extensionContext?.completeRequest(returningItems: nil)
+    case .dismiss:
+      isCancelled = true
+      let message = lastErrorMessage ?? "Couldn't read the shared audio file."
+      let error = NSError(
+        domain: "OpenWhisprShare",
+        code: 0,
+        userInfo: [NSLocalizedDescriptionKey: message]
+      )
+      extensionContext?.cancelRequest(withError: error)
+    case .cancel:
+      isCancelled = true
+      cancellationFlag.withLock { $0 = true }
+      activeProgress?.cancel()
+      activeProgress = nil
+      SharedAudioStager.removeStagedImports(stagedImports, appGroupId: appGroupId)
+      stagedImports = []
+      let error = NSError(domain: "OpenWhisprShare", code: NSUserCancelledError, userInfo: nil)
+      extensionContext?.cancelRequest(withError: error)
+    }
   }
 
   private func importSharedAudio() {
     pendingCandidates = collectAudioCandidates()
     currentCandidateIndex = 0
-    stagedImportIds = []
+    stagedImports = []
     lastErrorMessage = nil
     guard !pendingCandidates.isEmpty else {
       finishWithError("No supported audio recording was found.")
@@ -306,8 +390,8 @@ final class ShareViewController: UIViewController {
     guard !isCancelled else { return }
 
     if currentCandidateIndex >= pendingCandidates.count {
-      if let firstImportId = stagedImportIds.first {
-        openHostApp(importId: firstImportId)
+      if let firstImport = stagedImports.first {
+        openHostApp(importId: firstImport.importId)
       } else {
         finishWithError(lastErrorMessage ?? "Couldn't read the shared audio file.")
       }
@@ -319,14 +403,21 @@ final class ShareViewController: UIViewController {
     let groupId = appGroupId
     let typeId = candidate.typeIdentifier
     let suggestedTitle = candidate.suggestedTitle
+    let cancelFlag = cancellationFlag
 
-    let onStageFinished: @Sendable (Result<String, Error>) -> Void = { [weak self] result in
+    let onStageFinished: @Sendable (Result<StagedAudioImport, Error>) -> Void = { [weak self] result in
       Task { @MainActor [weak self] in
-        guard let self, !self.isCancelled else { return }
+        guard let self else { return }
+        if self.isCancelled {
+          if case .success(let staged) = result {
+            SharedAudioStager.removeStagedImports([staged], appGroupId: groupId)
+          }
+          return
+        }
         self.activeProgress = nil
         switch result {
-        case .success(let importId):
-          self.stagedImportIds.append(importId)
+        case .success(let staged):
+          self.stagedImports.append(staged)
         case .failure(let error):
           if let message = (error as? LocalizedError)?.errorDescription {
             self.lastErrorMessage = message
@@ -334,28 +425,6 @@ final class ShareViewController: UIViewController {
         }
         self.processNextCandidate()
       }
-    }
-
-    if typeId == UTType.fileURL.identifier {
-      activeProgress = candidate.provider.loadObject(ofClass: URL.self) { url, error in
-        guard let sourceURL = url, error == nil else {
-          onStageFinished(.failure(ShareImportError.invalidFileURL))
-          return
-        }
-        do {
-          let importId = try SharedAudioStager.stageAudioFile(
-            from: sourceURL,
-            typeIdentifier: typeId,
-            suggestedTitle: suggestedTitle,
-            appGroupId: groupId,
-            coordinateRead: true
-          )
-          onStageFinished(.success(importId))
-        } catch {
-          onStageFinished(.failure(error))
-        }
-      }
-      return
     }
 
     activeProgress = candidate.provider.loadFileRepresentation(forTypeIdentifier: typeId) { url, error in
@@ -366,14 +435,14 @@ final class ShareViewController: UIViewController {
       // File representations are deleted as soon as this closure returns, so stage synchronously
       // on this background queue before hopping back to @MainActor.
       do {
-        let importId = try SharedAudioStager.stageAudioFile(
+        let staged = try SharedAudioStager.stageAudioFile(
           from: sourceURL,
           typeIdentifier: typeId,
           suggestedTitle: suggestedTitle,
           appGroupId: groupId,
-          coordinateRead: false
+          cancellationFlag: cancelFlag
         )
-        onStageFinished(.success(importId))
+        onStageFinished(.success(staged))
       } catch {
         onStageFinished(.failure(error))
       }
@@ -391,7 +460,6 @@ final class ShareViewController: UIViewController {
     }.first
 
     var audioCandidates: [AttachmentCandidate] = []
-    var fileURLCandidates: [AttachmentCandidate] = []
 
     for item in items {
       let itemTitle =
@@ -400,29 +468,43 @@ final class ShareViewController: UIViewController {
         ?? fallbackSharedTitle
 
       for provider in item.attachments ?? [] {
-        if let matchedType = Self.preferredAudioTypeIdentifiers.first(where: {
-          provider.hasItemConformingToTypeIdentifier($0)
-        }) {
-          audioCandidates.append(
-            AttachmentCandidate(
-              provider: provider,
-              typeIdentifier: matchedType,
-              suggestedTitle: itemTitle
-            )
-          )
-        } else if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
-          fileURLCandidates.append(
-            AttachmentCandidate(
-              provider: provider,
-              typeIdentifier: UTType.fileURL.identifier,
-              suggestedTitle: itemTitle
-            )
-          )
+        guard let matchedType = selectAudioTypeIdentifier(for: provider) else {
+          continue
         }
+        let suggestedTitle = itemTitle ?? sanitizeTitle(provider.suggestedName)
+        audioCandidates.append(
+          AttachmentCandidate(
+            provider: provider,
+            typeIdentifier: matchedType,
+            suggestedTitle: suggestedTitle
+          )
+        )
       }
     }
 
-    return audioCandidates.isEmpty ? fileURLCandidates : audioCandidates
+    return audioCandidates
+  }
+
+  private func selectAudioTypeIdentifier(for provider: NSItemProvider) -> String? {
+    if let preferred = Self.preferredAudioTypeIdentifiers.first(where: {
+      provider.hasItemConformingToTypeIdentifier($0)
+    }) {
+      return preferred
+    }
+    // Prefer a concrete registered audio UTI (e.g., vendor/custom format) over abstract public.audio
+    // so loadFileRepresentation preserves format metadata when temp filenames lack an extension.
+    if let concreteRegistered = provider.registeredTypeIdentifiers.first(where: { identifier in
+      guard identifier != UTType.audio.identifier, let utType = UTType(identifier) else {
+        return false
+      }
+      return utType.conforms(to: .audio)
+    }) {
+      return concreteRegistered
+    }
+    if provider.hasItemConformingToTypeIdentifier(UTType.audio.identifier) {
+      return UTType.audio.identifier
+    }
+    return nil
   }
 
   private func sanitizeTitle(_ raw: String?) -> String? {
@@ -446,6 +528,8 @@ final class ShareViewController: UIViewController {
       return
     }
 
+    actionButton.isEnabled = false
+
     // iOS 18+ blocks the deprecated UIApplication.openURL(_:) selector inside extensions.
     // Walk the responder chain to call UIApplication.open(_:options:completionHandler:).
     var responder: UIResponder? = self
@@ -453,7 +537,7 @@ final class ShareViewController: UIViewController {
       if let application = current as? UIApplication {
         application.open(deepLinkURL, options: [:]) { [weak self] success in
           Task { @MainActor [weak self] in
-            guard let self else { return }
+            guard let self, !self.isCancelled else { return }
             if success {
               self.extensionContext?.completeRequest(returningItems: nil)
             } else {
@@ -473,27 +557,23 @@ final class ShareViewController: UIViewController {
     spinner.stopAnimating()
     spinner.isHidden = true
     statusLabel.text = "Saved — open \(displayName) to finish importing."
+    actionMode = .complete
+    actionButton.isEnabled = true
     actionButton.setTitle("Done", for: .normal)
-    DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) { [weak self] in
-      guard let self, !self.isCancelled else { return }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) { [weak self] in
+      guard let self, !self.isCancelled, self.actionMode == .complete else { return }
       self.extensionContext?.completeRequest(returningItems: nil)
     }
   }
 
   private func finishWithError(_ message: String) {
+    lastErrorMessage = message
     spinner.stopAnimating()
     spinner.isHidden = true
     statusLabel.text = message
+    actionMode = .dismiss
+    actionButton.isEnabled = true
     actionButton.setTitle("Dismiss", for: .normal)
-    DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
-      guard let self, !self.isCancelled else { return }
-      let error = NSError(
-        domain: "OpenWhisprShare",
-        code: 0,
-        userInfo: [NSLocalizedDescriptionKey: message]
-      )
-      self.extensionContext?.cancelRequest(withError: error)
-    }
   }
 }
 

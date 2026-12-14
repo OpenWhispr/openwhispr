@@ -26,6 +26,7 @@ export function shouldDismissSheetDrag(translationY: number, velocityY: number):
 export function useSheetDragToDismiss(
   visible: boolean,
   onClose: () => void,
+  enabled = true,
 ): {
   dragGesture: ReturnType<typeof Gesture.Pan>;
   sheetStyle: ReturnType<typeof useAnimatedStyle>;
@@ -41,9 +42,11 @@ export function useSheetDragToDismiss(
   const dragGesture = Gesture.Pan()
     .activeOffsetY(10)
     .onUpdate((event) => {
+      if (!enabled) return;
       translateY.value = Math.max(0, event.translationY);
     })
     .onEnd((event) => {
+      if (!enabled) return;
       if (shouldDismissSheetDrag(event.translationY, event.velocityY)) {
         translateY.value = withTiming(windowHeight, { duration: 200 }, () => {
           runOnJS(onClose)();
@@ -52,6 +55,9 @@ export function useSheetDragToDismiss(
         translateY.value = withSpring(0, { damping: 20, stiffness: 220 });
       }
     });
+  if (typeof dragGesture.enabled === 'function') {
+    dragGesture.enabled(enabled);
+  }
 
   const sheetStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: translateY.value }],

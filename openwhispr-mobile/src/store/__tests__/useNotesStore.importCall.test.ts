@@ -261,7 +261,7 @@ describe('useNotesStore.importAudioIntoMeetingNote', () => {
     );
   });
 
-  it('skips diarization in Private mode when diarizer model is not downloaded (no surprise download)', async () => {
+  it('skips diarization in Private mode when diarizer model is not downloaded and persists diarizationEnabled = 0 for later retries', async () => {
     mockProcessingModeState.activeMode = 'private';
     mockIsDiarizerModelReady.mockResolvedValue(false);
 
@@ -271,6 +271,7 @@ describe('useNotesStore.importAudioIntoMeetingNote', () => {
     });
     await flushAsync();
 
+    expect(mockNotesById.get(40)?.diarizationEnabled).toBe(0);
     expect(useNotesStore.getState().runMeetingPipeline).toHaveBeenCalledWith(
       40,
       'file:///app/documents/meeting-40.wav',
@@ -279,7 +280,7 @@ describe('useNotesStore.importAudioIntoMeetingNote', () => {
     );
   });
 
-  it('fails fast in Private mode when no on-device speech model is downloaded', async () => {
+  it('fails fast with distinct error messages for Private mode vs signed-out Cloud mode when no local ASR model is downloaded', async () => {
     mockProcessingModeState.activeMode = 'private';
     mockIsLocalAsrModelReady.mockResolvedValue(false);
 
@@ -288,7 +289,27 @@ describe('useNotesStore.importAudioIntoMeetingNote', () => {
         audioUri: 'file:///tmp/call.m4a',
         fileName: 'Call.m4a',
       }),
-    ).rejects.toThrow(/on-device speech model/i);
+    ).rejects.toMatchObject({
+      code: 'LOCAL_MODEL_REQUIRED',
+      message: expect.stringMatching(/Settings → AI Models/i),
+    });
+
+    mockProcessingModeState.activeMode = 'cloud';
+    mockAuthState.user = {
+      id: 'anon-1',
+      email: '',
+      emailVerified: false,
+      isAnonymous: true,
+    };
+    await expect(
+      useNotesStore.getState().importAudioIntoMeetingNote({
+        audioUri: 'file:///tmp/call.m4a',
+        fileName: 'Call.m4a',
+      }),
+    ).rejects.toMatchObject({
+      code: 'ACCOUNT_REQUIRED',
+      message: expect.stringMatching(/Sign in to import call recordings in Cloud mode/i),
+    });
 
     expect(notesRepository.createNote).not.toHaveBeenCalled();
     expect(mockTranscodeToWav).not.toHaveBeenCalled();
@@ -342,6 +363,55 @@ describe('useNotesStore.importAudioIntoMeetingNote', () => {
     expect(mockAudioCleanup).toHaveBeenCalledWith(['file:///app/cache/switched.wav']);
   });
 
+  it('aborts without uploading to Cloud if processing mode flips to Private mid-transcode', async () => {
+    mockTranscodeToWav.mockImplementationOnce(async () => {
+      mockProcessingModeState.activeMode = 'private';
+      return { uri: 'file:///app/cache/privacy-flip.wav', durationMs: 12_000 };
+    });
+
+    await expect(
+      useNotesStore.getState().importAudioIntoMeetingNote({
+        audioUri: 'file:///tmp/call.m4a',
+        fileName: 'Call.m4a',
+      }),
+    ).rejects.toMatchObject({ code: 'MODE_CHANGED' });
+
+    expect(notesRepository.createNote).not.toHaveBeenCalled();
+    expect(useNotesStore.getState().transcribeMeetingRecording).not.toHaveBeenCalled();
+    expect(mockAudioCleanup).toHaveBeenCalledWith(['file:///app/cache/privacy-flip.wav']);
+  });
+
+  it('hard-deletes the created note and deletes managed WAV if post-move setup fails', async () => {
+    mockProcessingModeState.activeMode = 'private';
+    const updateMeta = notesRepository.updateNoteMeta as jest.Mock;
+    const origImpl = updateMeta.getMockImplementation();
+    let calls = 0;
+    updateMeta.mockImplementation((id: number, patch: Record<string, unknown>) => {
+      calls += 1;
+      // Call 1 is insertMeetingNote; call 2 is post-move sourceFile + audioDurationSeconds.
+      if (calls === 2) {
+        throw new Error('Metadata write failed');
+      }
+      return origImpl?.(id, patch);
+    });
+
+    try {
+      await expect(
+        useNotesStore.getState().importAudioIntoMeetingNote({
+          audioUri: 'file:///tmp/call.m4a',
+          fileName: 'Call.m4a',
+        }),
+      ).rejects.toThrow('Metadata write failed');
+    } finally {
+      if (origImpl) updateMeta.mockImplementation(origImpl);
+    }
+
+    expect(notesRepository.hardDeleteNote).toHaveBeenCalledWith(40);
+    expect(mockDeleteAsync).toHaveBeenCalledWith('file:///app/documents/meeting-40.wav', {
+      idempotent: true,
+    });
+  });
+
   it('hard-deletes the created note and cleans up temp WAV if moving audio fails', async () => {
     mockProcessingModeState.activeMode = 'private';
     mockMoveAsync.mockRejectedValueOnce(new Error('Disk full'));
@@ -355,5 +425,28 @@ describe('useNotesStore.importAudioIntoMeetingNote', () => {
 
     expect(notesRepository.hardDeleteNote).toHaveBeenCalledWith(40);
     expect(mockAudioCleanup).toHaveBeenCalledWith(['file:///app/cache/transcoded-call.wav']);
+  });
+
+  it('preserves keepNamedTitle and skipDiarization on retryMeetingTranscription for imported calls', async () => {
+    mockProcessingModeState.activeMode = 'private';
+    mockIsDiarizerModelReady.mockResolvedValue(false);
+    const note = await useNotesStore.getState().importAudioIntoMeetingNote({
+      audioUri: 'file:///tmp/call.m4a',
+      fileName: 'Call with Sarah.m4a',
+    });
+    await flushAsync();
+
+    (useNotesStore.getState().runMeetingPipeline as jest.Mock).mockClear();
+    const outcome = await useNotesStore.getState().retryMeetingTranscription(note.id);
+    expect(outcome).toBe('transcribed');
+    expect(useNotesStore.getState().runMeetingPipeline).toHaveBeenCalledWith(
+      note.id,
+      'file:///app/documents/meeting-40.wav',
+      2,
+      expect.objectContaining({
+        keepNamedTitle: true,
+        skipDiarization: true,
+      }),
+    );
   });
 });

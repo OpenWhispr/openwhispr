@@ -259,7 +259,6 @@ export default function NotesListScreen() {
         else if (params.spaceId) startedIn.spaceId = params.spaceId;
         router.push({ pathname: '/(tabs)/(notes)/meeting-record', params: startedIn });
       } else if (id === 'import-call') {
-        safeHaptics('light');
         setImportCallVisible(true);
       } else if (id === 'folder') {
         safeHaptics('light');
@@ -424,6 +423,7 @@ export default function NotesListScreen() {
           onClose={() => setImportCallVisible(false)}
           folderId={folderId ?? undefined}
           spaceId={spaceId ?? undefined}
+          isTeamContext={contentSpaceId != null}
         />
       ) : null}
 
