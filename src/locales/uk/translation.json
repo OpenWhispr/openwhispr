@@ -3812,6 +3812,374 @@
     },
     "waitingForAnswer": "Очікування відповіді"
   },
+  "integrations": {
+    "apiAccessDisabled": "Ваша організація вимкнула доступ до API та MCP.",
+    "title": "Інтеграції",
+    "googleCalendar": {
+      "title": "Google Calendar",
+      "description": "Автоматично заповнюйте назви зустрічей та учасників із календаря.",
+      "connect": "Підключити Google Calendar",
+      "connecting": "Підключення…",
+      "connected": "Підключено",
+      "addAnother": "Додати ще один календар",
+      "primaryOnly": "Синхронізувати лише основний календар",
+      "primaryOnlyDescription": "Ігнорувати події з календарів, якими з вами поділилися.",
+      "disconnect": "Відключити",
+      "disconnectConfirm": "Відключити {{email}}?",
+      "disconnectDescription": "Нотатки зустрічей із цього календаря більше не записуватимуться.",
+      "systemAudioRequired": "Потрібен дозвіл на запис системного звуку",
+      "systemAudioDescription": "Для розпізнавання зустрічей OpenWhispr потрібен дозвіл на запис системного звуку, щоб записувати голоси інших учасників. Ми ніколи не записуємо ваш екран. Ви перейдете до системних налаштувань, щоб надати дозвіл.",
+      "openSettings": "Відкрити системні налаштування",
+      "connectFailed": "Не вдалося підключитися",
+      "connectFailedDescription": "Сталася помилка під час підключення Google Calendar. Спробуйте ще раз."
+    },
+    "microsoftCalendar": {
+      "title": "Microsoft Calendar",
+      "description": "Отримуйте зустрічі з календаря Outlook або Microsoft 365.",
+      "connect": "Підключити Microsoft Calendar",
+      "connected": "Підключено",
+      "addAnother": "Додати ще один календар",
+      "primaryOnly": "Синхронізувати лише основний календар",
+      "primaryOnlyDescription": "Ігнорувати події з календарів, якими з вами поділилися.",
+      "disconnect": "Відключити",
+      "disconnectConfirm": "Відключити {{email}}?",
+      "disconnectDescription": "Нотатки зустрічей із цього календаря більше не записуватимуться.",
+      "connectFailed": "Не вдалося підключитися",
+      "identityConflict": "Цю адресу вже підключено на цьому пристрої. Виберіть початковий обліковий запис Microsoft або спочатку відключіть його календар у OpenWhispr.",
+      "connectFailedDescription": "Сталася помилка під час підключення Microsoft Calendar. Спробуйте ще раз."
+    },
+    "appleCalendar": {
+      "title": "Apple Calendar",
+      "description": "Отримуйте зустрічі з Calendar.app — iCloud, Google, Exchange та Outlook в одному місці.",
+      "connect": "Підключити Apple Calendar",
+      "connected": "Підключено",
+      "disconnect": "Відключити",
+      "disconnectConfirm": "Відключити Apple Calendar?",
+      "disconnectDescription": "Нотатки зустрічей із вашого Apple Calendar більше не записуватимуться.",
+      "permissionDenied": "Потрібен доступ до календаря",
+      "permissionDeniedDescription": "Для виявлення зустрічей OpenWhispr потрібен доступ до календаря. Увімкніть OpenWhispr у системних налаштуваннях у розділі Приватність і безпека → Календарі.",
+      "openSettings": "Відкрити системні налаштування",
+      "connectFailed": "Не вдалося підключитися",
+      "connectFailedDescription": "Сталася помилка під час підключення Calendar.app. Перезапустіть OpenWhispr і повторіть спробу."
+    },
+    "api": {
+      "description": "Керуйте ключами API для програмного доступу",
+      "proRequired": "Перейдіть на платний тариф для доступу до API",
+      "viewPlans": "Переглянути тарифи",
+      "useWith": "Використовувати ключ із"
+    },
+    "mcp": {
+      "description": "Спілкуйтеся, шукайте й працюйте зі своїми нотатками в Claude, ChatGPT та Cursor.",
+      "step1": "У своєму інструменті ШІ додайте OpenWhispr MCP за публічною URL-адресою",
+      "proRequired": "Перейдіть на платний тариф, щоб підключити OpenWhispr до Claude, ChatGPT та Cursor.",
+      "worksWith": "Працює з",
+      "copyUrl": "Копіювати URL MCP",
+      "copied": "Скопійовано",
+      "oauthTitle": "Увійти через OAuth",
+      "oauthDescription": "У клієнті з підтримкою OAuth додайте URL сервера, потім увійдіть до OpenWhispr і підтвердьте доступ. Ключ API не потрібен.",
+      "apiKeyTitle": "Використовувати ключ API",
+      "apiKeyDescription": "Для клієнтів, які підтримують заголовки запитів, створіть особистий ключ API з потрібними дозволами й використовуйте наведений нижче заголовок."
+    },
+    "cli": {
+      "description": "Надайте асистенту доступ до ваших нотаток із термінала.",
+      "installLabel": "Установити",
+      "viewPlans": "Переглянути тарифи",
+      "local": {
+        "label": "Локально",
+        "freeBadge": "Безплатно",
+        "description": "Читайте локальні нотатки безпосередньо. Вхід і ключ API не потрібні — працює, доки запущено OpenWhispr."
+      },
+      "cloud": {
+        "label": "Хмара",
+        "description": "Синхронізація між комп’ютерами за допомогою ключа API.",
+        "proRequired": "Перейдіть на платний тариф, щоб використовувати CLI в хмарному режимі."
+      },
+      "pathStatus": {
+        "found": "Є в PATH",
+        "notFound": "Немає в PATH",
+        "refresh": "Оновити стан CLI та навичок"
+      },
+      "nodeRequirement": "Потрібен Node.js 20 або новіший. Якщо після встановлення openwhispr не знайдено, додайте глобальну папку bin npm до PATH.",
+      "agentSkill": {
+        "label": "Навичка агента",
+        "skillToggleLabel": "Виберіть навичку для встановлення",
+        "skills": {
+          "cli": "Навичка CLI",
+          "api": "Навичка API"
+        },
+        "cliDescription": "Установіть навичку OpenWhispr CLI, щоб ваш агент програмування знав, як читати й керувати нотатками локально або в хмарі.",
+        "apiDescription": "Установіть навичку OpenWhispr API для агентів, які безпосередньо викликають HTTP REST API або віддалений MCP-сервер.",
+        "status": {
+          "installed": "Установлено",
+          "updateAvailable": "Доступне оновлення",
+          "notInstalled": "Не встановлено",
+          "symlink": "Керується через символічне посилання",
+          "invalid": "Непідтримуваний шлях"
+        },
+        "install": "Установити",
+        "update": "Оновити",
+        "remove": "Видалити",
+        "installAria": "Установити навичку для {{agent}}",
+        "updateAria": "Оновити навичку для {{agent}}",
+        "removeAria": "Видалити навичку з {{agent}}",
+        "loadError": "Не вдалося перевірити стан навички агента.",
+        "retry": "Повторити",
+        "installedToast": "Навичку для {{agent}} установлено",
+        "updatedToast": "Навичку для {{agent}} оновлено",
+        "removedToast": "Навичку з {{agent}} видалено",
+        "overwriteTitle": "Замінити наявну навичку для {{agent}}?",
+        "overwriteDescription": "У {{path}} знайдено наявний SKILL.md, який відрізняється від вбудованої версії. Замінити його?",
+        "overwriteConfirm": "Замінити",
+        "errors": {
+          "permission": "Не вдалося записати до папки навички агента (доступ заборонено).",
+          "noSpace": "Не вдалося встановити навичку, оскільки диск заповнено.",
+          "symlink": "Відмовлено в зміні файлу або папки навички, на які вказує символічне посилання.",
+          "invalidTarget": "Не вдалося змінити навичку, оскільки за цим шляхом існує об’єкт, що не є файлом.",
+          "unavailable": "Вбудований файл навички недоступний у цій збірці.",
+          "unknown": "Не вдалося завершити зміну навички агента. Спробуйте ще раз."
+        }
+      }
+    },
+    "plan": {
+      "title": "Ваш тариф",
+      "current": "Поточний",
+      "free": "Free",
+      "freeLimit": "5 зустрічей на місяць",
+      "essential": "Essential",
+      "essentialLimit": "20 зустрічей на місяць",
+      "pro": "Pro",
+      "proLimit": "Без обмежень",
+      "upgrade": "Оновити тариф"
+    },
+    "notABot": {
+      "description": "OpenWhispr записує аудіо безпосередньо з вашої системи — він ніколи не приєднується до зустрічей як учасник. Просто підключіть календар і ведіть нотатки як зазвичай."
+    },
+    "nav": {
+      "label": "Розділи інтеграцій",
+      "groups": {
+        "assistant": "Асистент",
+        "meetings": "Зустрічі",
+        "developer": "Розробник"
+      },
+      "sections": {
+        "connectors": "Конектори",
+        "skills": "Навички",
+        "calendars": "Календарі",
+        "api": "Ключі API",
+        "mcp": "MCP-сервер",
+        "cli": "Командний рядок"
+      },
+      "docs": "Документація інтеграцій"
+    },
+    "connectors": {
+      "description": "Дозвольте асистенту використовувати ваші інструменти. Ви підтверджуєте кожен лист, повідомлення й завдання перед надсиланням."
+    },
+    "readDocs": "Читати документацію"
+  },
+  "connectors": {
+    "policyOff": "Ваша організація вимкнула конектори.",
+    "email": {
+      "title": "Чернетки листів",
+      "description": "Асистент відкриває заповнену чернетку у вашому поштовому застосунку. Ви перевіряєте її та самостійно натискаєте «Надіслати».",
+      "descriptionSend": "Асистент показує картку листа в чаті. Лист надсилається з вашого Gmail лише після натискання кнопки «Надіслати».",
+      "unavailable": "Чернетки листів наразі недоступні.",
+      "targetLabel": "Створювати чернетки в",
+      "targets": {
+        "gmail": "Gmail",
+        "outlookWork": "Outlook (робочий або навчальний)",
+        "outlookPersonal": "Outlook.com",
+        "mailto": "Системний поштовий застосунок",
+        "gmailSend": "Надсилати з чату (Gmail)",
+        "gmailSendConnectFirst": "Надсилати з чату (Gmail) · підключіть Gmail нижче",
+        "auto": "Автоматично"
+      },
+      "automaticHint": "Зараз: {{target}}. Залежить від підключених облікових записів.",
+      "systemMailHint": "Використовує поштовий застосунок, налаштований на вашому комп’ютері."
+    },
+    "slack": {
+      "title": "Slack",
+      "description": "Надсилайте повідомлення до каналів і користувачам.",
+      "connect": "Підключити",
+      "reconnect": "Підключити повторно",
+      "disconnect": "Відключити",
+      "connecting": "Завершіть підключення в браузері…",
+      "connectedAs": "Підключено як {{account}} у {{workspace}}",
+      "needsReconnect": "Потрібно повторно підключити Slack.",
+      "errors": {
+        "connect_failed": "Не вдалося підключити Slack. Спробуйте ще раз.",
+        "disconnect_failed": "Не вдалося відключити Slack. Спробуйте ще раз.",
+        "oauth_denied": "Slack не підключено, оскільки доступ не дозволено.",
+        "oauth_timeout": "Підключення тривало надто довго. Спробуйте ще раз.",
+        "oauth_state_mismatch": "Термін дії посилання для входу минув. Спробуйте ще раз.",
+        "ports_busy": "Інший застосунок використовує порти, потрібні OpenWhispr для підключення. Закрийте його й повторіть спробу.",
+        "token_exchange_failed": "Slack не завершив підключення. Спробуйте ще раз.",
+        "not_configured": "Slack недоступний у цій збірці.",
+        "connection_changed": "Ваш обліковий запис або підключення до Slack змінилося під час підключення. Спробуйте ще раз.",
+        "signed_out": "Увійдіть до OpenWhispr, щоб підключити Slack.",
+        "policy_blocked": "Ваша організація вимкнула конектори.",
+        "policy_unavailable": "Не вдалося перевірити налаштування вашої організації. Спробуйте ще раз."
+      },
+      "browser": {
+        "connectedTitle": "Slack підключено",
+        "connectedBody": "Можете закрити цю вкладку й повернутися до OpenWhispr.",
+        "failedTitle": "Slack не підключено",
+        "failedBody": "Поверніться до OpenWhispr, щоб повторити спробу."
+      },
+      "pickDestination": "Яке саме місце призначення «{{destination}}» ви мали на увазі?"
+    },
+    "github": {
+      "title": "GitHub",
+      "description": "Завдання й коментарі у вибраних репозиторіях. Не може читати ваш код.",
+      "connect": "Підключити",
+      "reconnect": "Підключити повторно",
+      "disconnect": "Відключити",
+      "connecting": "Підключення до GitHub…",
+      "connectedAs": "Підключено як {{account}} · Репозиторії: {{repositories}}",
+      "connectedAs_empty": "Підключено як {{account}} · репозиторіїв ще немає",
+      "connectedAs_unknown": "Підключено як {{account}}",
+      "needsReconnect": "Потрібно повторно підключити GitHub.",
+      "reviewOnGithub": "Переглянути на GitHub",
+      "disconnectedHint": "Відключено від цього комп’ютера. GitHub зберігатиме дозвіл OpenWhispr, доки ви не відкличете його там.",
+      "errors": {
+        "connect_failed": "Не вдалося підключити GitHub. Спробуйте ще раз.",
+        "disconnect_failed": "Не вдалося відключити GitHub. Спробуйте ще раз.",
+        "oauth_denied": "Доступ до GitHub відхилено.",
+        "token_exchange_failed": "GitHub не завершив підключення. Спробуйте ще раз.",
+        "not_configured": "GitHub недоступний у цій збірці.",
+        "connection_changed": "Ваш обліковий запис або підключення до GitHub змінилося під час підключення. Спробуйте ще раз.",
+        "signed_out": "Увійдіть до OpenWhispr, щоб підключити GitHub.",
+        "policy_blocked": "Ваша організація вимкнула конектори.",
+        "policy_unavailable": "Не вдалося перевірити налаштування вашої організації. Спробуйте ще раз.",
+        "code_expired": "Термін дії коду минув. Спробуйте ще раз.",
+        "device_flow_disabled": "Вхід до GitHub за кодом не налаштовано для цієї збірки.",
+        "network": "Не вдалося підключитися до GitHub. Перевірте підключення й повторіть спробу.",
+        "rate_limited": "GitHub зараз перевантажений. Спробуйте через хвилину."
+      },
+      "deviceCode": {
+        "instructions": "Введіть цей код на GitHub:",
+        "copyAndOpen": "Копіювати й відкрити GitHub",
+        "copied": "Код скопійовано.",
+        "cancel": "Скасувати",
+        "expires": "Термін дії коду спливає о {{time}}."
+      },
+      "repositories": {
+        "choose": "Вибрати репозиторії",
+        "manage": "Керувати репозиторіями"
+      }
+    },
+    "gmail": {
+      "title": "Gmail",
+      "description": "Надсилайте листи зі свого облікового запису. Не може читати вашу пошту.",
+      "connect": "Підключити",
+      "reconnect": "Підключити повторно",
+      "disconnect": "Відключити",
+      "connecting": "Завершіть підключення в браузері… Якщо Google повідомляє про заблокований доступ, адміністратор Google вашої організації має дозволити OpenWhispr.",
+      "connectedAs": "Підключено як {{account}}",
+      "needsReconnect": "Потрібно повторно підключити Gmail.",
+      "grantKept": "Відключено. Google Calendar використовує той самий дозвіл Google, тому OpenWhispr залишатиметься в списку вашого облікового запису Google, доки ви також не відключите Google Calendar.",
+      "errors": {
+        "connect_failed": "Не вдалося підключити Gmail. Спробуйте ще раз.",
+        "disconnect_failed": "Не вдалося відключити Gmail. Спробуйте ще раз.",
+        "oauth_denied": "Gmail не підключено, оскільки доступ не дозволено.",
+        "oauth_timeout": "Підключення тривало надто довго. Якщо Google повідомив про заблокований доступ, попросіть адміністратора Google вашої організації дозволити OpenWhispr. Інакше повторіть спробу.",
+        "oauth_state_mismatch": "Термін дії посилання для входу минув. Спробуйте ще раз.",
+        "ports_busy": "Інший застосунок використовує порти, потрібні OpenWhispr для підключення. Закрийте його й повторіть спробу.",
+        "token_exchange_failed": "Google не завершив підключення. Спробуйте ще раз.",
+        "not_configured": "Gmail недоступний у цій збірці.",
+        "connection_changed": "Ваш обліковий запис або підключення до Gmail змінилося під час підключення. Спробуйте ще раз.",
+        "signed_out": "Увійдіть до OpenWhispr, щоб підключити Gmail.",
+        "policy_blocked": "Ваша організація вимкнула конектори.",
+        "policy_unavailable": "Не вдалося перевірити налаштування вашої організації. Спробуйте ще раз.",
+        "permission_not_granted": "Gmail не підключено, оскільки не надано дозволу на надсилання листів. Підключіться знову й залиште цей дозвіл позначеним.",
+        "email_not_verified": "Google не підтвердив адресу електронної пошти цього облікового запису, тому Gmail не підключено.",
+        "domain_policy": "Адміністратор Google вашої організації заблокував цей застосунок. Попросіть дозволити OpenWhispr."
+      },
+      "browser": {
+        "connectedTitle": "Gmail підключено",
+        "connectedBody": "Можете закрити цю вкладку й повернутися до OpenWhispr.",
+        "failedTitle": "Gmail не підключено",
+        "failedBody": "Поверніться до OpenWhispr, щоб повторити спробу."
+      }
+    },
+    "linear": {
+      "title": "Linear",
+      "description": "Шукайте й створюйте завдання та коментарі.",
+      "connect": "Підключити",
+      "reconnect": "Підключити повторно",
+      "disconnect": "Відключити",
+      "connecting": "Завершіть підключення в браузері…",
+      "connectedAs": "Підключено як {{account}} у {{workspace}}",
+      "needsReconnect": "Потрібно повторно підключити Linear.",
+      "errors": {
+        "connect_failed": "Не вдалося підключити Linear. Спробуйте ще раз.",
+        "disconnect_failed": "Не вдалося відключити Linear. Спробуйте ще раз.",
+        "oauth_denied": "Linear не підключено, оскільки доступ не дозволено.",
+        "oauth_timeout": "Підключення тривало надто довго. Спробуйте ще раз.",
+        "oauth_state_mismatch": "Термін дії посилання для входу минув. Спробуйте ще раз.",
+        "ports_busy": "Інший застосунок використовує порти, потрібні OpenWhispr для підключення. Закрийте його й повторіть спробу.",
+        "token_exchange_failed": "Linear не завершив підключення. Спробуйте ще раз.",
+        "not_configured": "Linear недоступний у цій збірці.",
+        "connection_changed": "Ваш обліковий запис або підключення до Linear змінилося під час підключення. Спробуйте ще раз.",
+        "signed_out": "Увійдіть до OpenWhispr, щоб підключити Linear.",
+        "policy_blocked": "Ваша організація вимкнула конектори.",
+        "policy_unavailable": "Не вдалося перевірити налаштування вашої організації. Спробуйте ще раз.",
+        "permission_not_granted": "Linear не підключено, оскільки надано не всі дозволи. Підключіться знову й надайте всі дозволи."
+      },
+      "browser": {
+        "connectedTitle": "Linear підключено",
+        "connectedBody": "Можете закрити цю вкладку й повернутися до OpenWhispr.",
+        "failedTitle": "Linear не підключено",
+        "failedBody": "Поверніться до OpenWhispr, щоб повторити спробу."
+      },
+      "notes": {
+        "priority": {
+          "urgent": "Пріоритет: терміновий",
+          "high": "Пріоритет: високий",
+          "medium": "Пріоритет: середній",
+          "low": "Пріоритет: низький",
+          "none": "Пріоритет: відсутній"
+        },
+        "assignedToYou": "Виконавець: ви"
+      }
+    },
+    "recent": {
+      "title": "Нещодавні дії",
+      "actions": {
+        "email_draft": "Чернетка для {{destination}}",
+        "github_create_issue": "Нове завдання в {{destination}}",
+        "github_comment": "Коментар у {{destination}}",
+        "slack_send_message": "Повідомлення для {{destination}}",
+        "gmail_send": "Лист для {{destination}}",
+        "linear_create_issue": "Нове завдання в {{destination}}",
+        "linear_comment": "Коментар у {{destination}}",
+        "salesforce_export_conversation": "Зберегти розмову до {{destination}}",
+        "salesforce_update_fields": "Перевірити поля потенційної угоди в {{destination}}"
+      },
+      "unlabeledActions": {
+        "email_draft": "Чернетка листа",
+        "github_create_issue": "Завдання GitHub",
+        "github_comment": "Коментар GitHub",
+        "slack_send_message": "Повідомлення Slack",
+        "gmail_send": "Лист Gmail",
+        "linear_create_issue": "Завдання Linear",
+        "linear_comment": "Коментар Linear",
+        "salesforce_export_conversation": "Активність Salesforce",
+        "salesforce_update_fields": "Оновлення полів Salesforce"
+      },
+      "states": {
+        "pending": "Очікування",
+        "committing": "Виконується",
+        "sent": "Готово",
+        "failed": "Помилка",
+        "unknown": "Не підтверджено",
+        "cancelled": "Скасовано",
+        "expired": "Термін дії минув"
+      }
+    },
+    "beta": "Бета",
+    "upsell": "Конектори входять до платних тарифів. Оновіть тариф, щоб асистент міг працювати з вашими інструментами.",
+    "locked": "Входить до платних тарифів"
+  },
   "notesView": {
     "searchPlaceholder": "Пошук нотаток…",
     "newNote": "Нова нотатка",
