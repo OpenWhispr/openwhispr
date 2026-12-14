@@ -109,6 +109,10 @@ jest.mock('@/services/providers/ProviderExecution.android', () => ({
   providerApiKey: jest.fn(async () => 'byok-live-key'),
 }));
 
+jest.mock('@/services/providers/ProviderCredentials', () => ({
+  subscribeProviderCredentialChanges: jest.fn(() => () => undefined),
+}));
+
 const makeLiveSession = (result: LiveDictationResult): jest.Mocked<ByokLiveSession> => ({
   send: jest.fn(),
   finish: jest.fn(async () => result),

@@ -62,38 +62,36 @@ interface ServerMessage {
 }
 
 /**
- * Strips any cumulative prefix in `partial` that restates already-completed turns (including when
- * Gemini runs turns together without whitespace, e.g. `"First.Second part"`).
+ * Strips any cumulative prefix in `partial` that restates already-completed turns from `completed[0]`
+ * (including when Gemini runs turns together without whitespace, e.g. `"First.Second part"`).
+ * Exact single-segment matches (e.g. a second `"Yeah."` turn) are preserved as a repeated utterance.
  */
 export function stripCumulativePrefix(partial: string, completed: readonly string[]): string {
   if (!partial) return '';
-  for (let start = 0; start < completed.length; start++) {
-    let rest = partial;
-    let matched = true;
-    for (let i = start; i < completed.length; i++) {
-      const segment = completed[i];
-      const trimmed = rest.trimStart();
-      if (!trimmed.startsWith(segment)) {
-        matched = false;
-        break;
-      }
-      const after = trimmed.slice(segment.length);
-      if (
-        after.length > 0 &&
-        /^[\p{L}\p{N}]/u.test(after) &&
-        /[\p{L}\p{N}]$/u.test(segment) &&
-        !ENDS_WITH_UNSPACED_CJK.test(segment)
-      ) {
-        matched = false;
-        break;
-      }
-      rest = after;
+  if (completed.length === 0) return partial.trim();
+  let rest = partial;
+  let matchedCount = 0;
+  for (const segment of completed) {
+    const trimmed = rest.trimStart();
+    if (!trimmed.startsWith(segment)) break;
+    const after = trimmed.slice(segment.length);
+    if (
+      after.length > 0 &&
+      /^[\p{L}\p{N}]/u.test(after) &&
+      /[\p{L}\p{N}]$/u.test(segment) &&
+      !ENDS_WITH_UNSPACED_CJK.test(segment)
+    ) {
+      break;
     }
-    if (matched) {
-      return rest.trim();
-    }
+    rest = after;
+    matchedCount += 1;
   }
-  return partial.trim();
+  if (matchedCount === 0) return partial.trim();
+  const remainder = rest.trim();
+  if (!remainder && completed.length === 1) {
+    return partial.trim();
+  }
+  return remainder;
 }
 
 function splitIntoWireChunks(audio: string, voiced: boolean): HeldChunk[] {
@@ -124,6 +122,7 @@ export function openGeminiLiveDictation(options: GeminiLiveOptions): ByokLiveSes
   let failure: LiveFailure | null = null;
   let finishing = false;
   let cancelled = false;
+  let closed = false;
   let ended = false;
 
   let hasCompletedTurn = false;
@@ -155,6 +154,8 @@ export function openGeminiLiveDictation(options: GeminiLiveOptions): ByokLiveSes
     stopFlushTimer();
     held.length = 0;
     heldMs = 0;
+    if (closed) return;
+    closed = true;
     socket.onopen = socket.onmessage = socket.onclose = socket.onerror = null;
     try {
       socket.close(1000);
@@ -166,7 +167,7 @@ export function openGeminiLiveDictation(options: GeminiLiveOptions): ByokLiveSes
   const fail = (why: LiveFailure) => {
     if (failure) return;
     failure = why;
-    stopFlushTimer();
+    close();
     notify();
   };
 
@@ -289,7 +290,6 @@ export function openGeminiLiveDictation(options: GeminiLiveOptions): ByokLiveSes
 
     if (message.error) {
       fail(ready ? 'lost' : 'refused');
-      close();
       return;
     }
 
@@ -400,7 +400,6 @@ export function openGeminiLiveDictation(options: GeminiLiveOptions): ByokLiveSes
       }
       if (!ready && heldMs > MAX_HELD_MS) {
         fail('not_ready');
-        close();
       }
     },
 
@@ -408,7 +407,7 @@ export function openGeminiLiveDictation(options: GeminiLiveOptions): ByokLiveSes
       finishing = true;
       try {
         await waitFor(() => ready, READY_WAIT_MS);
-        if (!failure && !ready) failure = 'not_ready';
+        if (!failure && !ready) fail('not_ready');
         if (failure) return { ok: false, why: failure };
 
         if (held.length > 0) {
@@ -465,8 +464,12 @@ export function openGeminiLiveDictation(options: GeminiLiveOptions): ByokLiveSes
     cancel() {
       cancelled = true;
       finishing = true;
-      fail('lost');
-      close();
+      if (!failure) {
+        fail('lost');
+      } else {
+        close();
+        notify();
+      }
     },
 
     stats: () => ({

@@ -13,6 +13,7 @@ import { openGeminiLiveDictation } from '../providers/geminiLive';
 import type { ByokLiveSession, LiveDictationResult } from '../providers/liveAudio';
 
 let mockPcmListener: ((event: { run: string; audio: string; voiced: boolean }) => void) | undefined;
+let mockCredentialListener: ((reference: string | null) => void) | undefined;
 
 jest.mock('../../../modules/android-dictation/src', () => ({
   AndroidDictation: { streamDictationPcm: jest.fn(() => true) },
@@ -22,6 +23,13 @@ jest.mock('../../../modules/android-dictation/src', () => ({
       return { remove: jest.fn() };
     }),
   },
+}));
+
+jest.mock('@/services/providers/ProviderCredentials', () => ({
+  subscribeProviderCredentialChanges: jest.fn((listener: (reference: string | null) => void) => {
+    mockCredentialListener = listener;
+    return () => undefined;
+  }),
 }));
 
 const geminiLiveRoute = {
@@ -247,4 +255,26 @@ it('cancels cleanly on cancelByokLiveDictation(jobId) and AbortSignal abort', as
   expect(mockGeminiSession.cancel).toHaveBeenCalledTimes(1);
   resolveFinish({ ok: false, why: 'lost' });
   await expect(pending).resolves.toBeNull();
+});
+
+it('cancels the active live session immediately when its credential changes or all credentials clear', async () => {
+  startByokLiveDictation(makeJob());
+  await flush();
+
+  // Unrelated provider key rotation leaves the active Gemini live take running.
+  mockCredentialListener?.('provider.openai');
+  expect(mockGeminiSession.cancel).not.toHaveBeenCalled();
+
+  // Rotating/removing the active Gemini credential cancels the live socket immediately.
+  mockCredentialListener?.('provider.gemini');
+  expect(mockGeminiSession.cancel).toHaveBeenCalledTimes(1);
+  await expect(takeByokLiveTranscript('job-1')).resolves.toBeNull();
+
+  // Full credential reset (`null`) also cancels any active live take.
+  mockGeminiSession = createMockSession('Second take.');
+  startByokLiveDictation(makeJob({ eventId: 'job-2', run: 'd-2' }));
+  await flush();
+  mockCredentialListener?.(null);
+  expect(mockGeminiSession.cancel).toHaveBeenCalledTimes(1);
+  await expect(takeByokLiveTranscript('job-2')).resolves.toBeNull();
 });

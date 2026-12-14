@@ -21,6 +21,7 @@ import {
   sharedDictionaryPromptChars,
 } from '@/android/shared/lib/transcriptionPromptCap';
 import { resolveMobileProviderRoute } from '@/lib/inferenceRouting';
+import { subscribeProviderCredentialChanges } from '@/services/providers/ProviderCredentials';
 import { providerApiKey } from '@/services/providers/ProviderExecution.android';
 
 /**
@@ -38,6 +39,7 @@ interface LiveTake {
   run: string;
   providerId: ByokLiveProviderId;
   modelId: string;
+  credentialRef?: string;
   abort: AbortController;
   session: ByokLiveSession | null;
   opening: Promise<ByokLiveSession | null>;
@@ -91,6 +93,7 @@ async function openTake(take: LiveTake, job: AndroidJob): Promise<ByokLiveSessio
     if (!isByokLiveModel(route.providerId, route.modelId)) {
       return null;
     }
+    take.credentialRef = route.credentialRef;
     const apiKey = await providerApiKey(route);
     if (current !== take || take.abort.signal.aborted) return null;
 
@@ -153,12 +156,18 @@ export function startByokLiveDictation(job: AndroidJob): void {
     dictationEvents.addListener('dictation-pcm', ({ run, audio, voiced }) => {
       if (current?.run === run) current.session?.send(audio, voiced);
     });
+    subscribeProviderCredentialChanges((changed) => {
+      if (current && (changed === null || changed === current.credentialRef)) {
+        cancelByokLiveDictation();
+      }
+    });
   }
   const take: LiveTake = {
     jobId: job.eventId,
     run: job.run,
     providerId: inferenceRoute.providerId,
     modelId: inferenceRoute.modelId!,
+    credentialRef: inferenceRoute.credentialRef,
     abort: new AbortController(),
     session: null,
     opening: Promise.resolve(null),

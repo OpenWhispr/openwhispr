@@ -162,12 +162,47 @@ describe('Gemini Live setup, binary frame decoding, and pre-setup audio hold', (
 });
 
 describe('Cumulative prefix stripping & CJK segment joining', () => {
-  it('strips cumulative multi-turn prefixes while preserving mid-word boundaries and CJK text', () => {
+  it('anchors prefix stripping at completed[0], preserves repeated single-turn utterances, and respects word boundaries', () => {
     expect(stripCumulativePrefix('First.Second part', ['First.'])).toBe('Second part');
     expect(stripCumulativePrefix('First. Second. Third', ['First.', 'Second.'])).toBe('Third');
-    expect(stripCumulativePrefix('Second. Third', ['First.', 'Second.'])).toBe('Third');
+    expect(stripCumulativePrefix('First. Second.', ['First.', 'Second.'])).toBe('');
+    // Repeated single-turn utterance ("Yeah." then "Yeah.") is preserved, not stripped to empty.
+    expect(stripCumulativePrefix('Yeah.', ['Yeah.'])).toBe('Yeah.');
+    // Unanchored suffix match (completed[1] === "yes") must NOT strip "yes" from "yes please".
+    expect(stripCumulativePrefix('yes please', ["Let's check", 'yes'])).toBe('yes please');
     expect(stripCumulativePrefix('catalog', ['cat'])).toBe('catalog');
     expect(stripCumulativePrefix('你好世界', ['你好'])).toBe('世界');
+  });
+
+  it('preserves a second "Yeah." turn and "yes please" after ["Let\'s check", "yes"] on finish timeout', async () => {
+    const repeated = open({ language: 'en' });
+    ready();
+    repeated.send(chunk(), true);
+    serverContent({ inputTranscription: { text: 'Yeah.' } });
+    serverContent({ generationComplete: true });
+    repeated.send(chunk(), true);
+    serverContent({ interimInputTranscription: { text: 'Yeah.' } });
+    const repeatedDone = repeated.finish();
+    await jest.advanceTimersByTimeAsync(FINAL_WAIT_MS);
+    await expect(repeatedDone).resolves.toEqual({
+      ok: true,
+      text: 'Yeah. Yeah.',
+      partialKept: true,
+    });
+
+    const unanchored = open({ language: 'en' });
+    ready();
+    unanchored.send(chunk(), true);
+    serverContent({ inputTranscription: { text: "Let's check" } });
+    serverContent({ inputTranscription: { text: 'yes' } });
+    serverContent({ interimInputTranscription: { text: 'yes please' } });
+    const unanchoredDone = unanchored.finish();
+    await jest.advanceTimersByTimeAsync(FINAL_WAIT_MS);
+    await expect(unanchoredDone).resolves.toEqual({
+      ok: true,
+      text: "Let's check yes yes please",
+      partialKept: true,
+    });
   });
 
   it('joins CJK turns without spaces and strips cumulative open-turn partials at finish timeout', async () => {
@@ -298,13 +333,18 @@ describe('0ms settle, #3608 450ms click-reopen probe, and VoiceMeter stall fallb
     quiet.cancel();
 
     const stalled = open();
+    const closeSpy = jest.spyOn(socket, 'close');
     ready();
     for (let i = 0; i < STALL_SPEECH_MS / 100; i++) {
       stalled.send(chunk(true), true);
     }
+    // Dead socket is closed immediately when the 6s mid-take stall fires, before Stop (`finish()`).
+    expect(socket.closed).toBe(true);
+    expect(closeSpy).toHaveBeenCalledTimes(1);
     // Subsequent late transcript cannot recover dropped mid-take speech.
     serverContent({ inputTranscription: { text: 'Too late.' } });
     await expect(stalled.finish()).resolves.toEqual({ ok: false, why: 'stalled' });
+    expect(closeSpy).toHaveBeenCalledTimes(1);
   });
 
   it('maps pre-setup 1007/1008 to refused, mid-take close to lost, empty result to empty, and settles immediately on cancel()', async () => {

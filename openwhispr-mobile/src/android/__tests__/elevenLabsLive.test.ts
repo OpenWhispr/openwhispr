@@ -354,12 +354,105 @@ describe('Stop finalization, [pause] stripping, error/drop rejection, and cancel
     await jest.advanceTimersByTimeAsync(SEND_INTERVAL_MS);
     socket!.reply({ message_type: 'committed_transcript', text: 'Already committed.' });
     settled.send(pcmChunk(false), false);
+    await jest.advanceTimersByTimeAsync(SEND_INTERVAL_MS);
     const settledDone = settled.finish();
     await flushMicrotasks();
     await jest.advanceTimersByTimeAsync(3_000);
     await expect(settledDone).resolves.toEqual({
       ok: true,
       text: 'Already committed.',
+      partialKept: false,
+    });
+  });
+
+  it('rejects when Sentence 1 VAD commit arrives after Sentence 2 speech was sent across a 0.85s pause and Sentence 2 stalls', async () => {
+    const session = openSession();
+    await flushMicrotasks();
+    socket!.reply({ message_type: 'session_started' });
+
+    // Sentence 1 (500ms voiced)
+    for (let i = 0; i < 5; i++) {
+      session.send(pcmChunk(true), true);
+      await jest.advanceTimersByTimeAsync(SEND_INTERVAL_MS);
+    }
+    // 0.9s (>= 0.8s VAD threshold) quiet pause
+    for (let i = 0; i < 9; i++) {
+      session.send(pcmChunk(false), false);
+      await jest.advanceTimersByTimeAsync(SEND_INTERVAL_MS);
+    }
+    // Sentence 2 (400ms voiced) transmitted BEFORE Sentence 1's delayed VAD commit arrives
+    for (let i = 0; i < 4; i++) {
+      session.send(pcmChunk(true), true);
+      await jest.advanceTimersByTimeAsync(SEND_INTERVAL_MS);
+    }
+
+    // Delayed server VAD commit for Sentence 1 arrives, plus an unsolicited [pause] commit
+    socket!.reply({ message_type: 'committed_transcript', text: 'Sentence one.' });
+    socket!.reply({ message_type: 'committed_transcript', text: '[pause]' });
+
+    // User stops, and Sentence 2 stalls at Stop (no commit for Sentence 2) -> must NOT return truncated Sentence 1!
+    const done = session.finish();
+    await flushMicrotasks();
+    await jest.advanceTimersByTimeAsync(3_000);
+    await expect(done).resolves.toEqual({ ok: false, why: 'stalled' });
+  });
+
+  it('preserves post-commit voiced speech queued behind a 20s pause commit ACK gate if Stop later stalls', async () => {
+    const session = openSession();
+    await flushMicrotasks();
+    socket!.reply({ message_type: 'session_started' });
+
+    for (let i = 0; i < 200; i++) {
+      session.send(pcmChunk(true), true);
+      await jest.advanceTimersByTimeAsync(SEND_INTERVAL_MS);
+    }
+    // Trigger 20s pause commit (200ms quiet) and transmit the commit chunk
+    session.send(pcmChunk(false), false);
+    session.send(pcmChunk(false), false);
+    await jest.advanceTimersByTimeAsync(SEND_INTERVAL_MS * 2);
+
+    // Queue post-commit speech while blocked behind `isAwaitingCommitAck`
+    session.send(pcmChunk(true), true);
+    session.send(pcmChunk(true), true);
+
+    // Server answers the 20s pause commit while post-commit speech is still unsent in `sendQueue`
+    socket!.reply({ message_type: 'committed_transcript', text: 'First twenty seconds.' });
+
+    // User stops immediately; `finish()` flushes the post-commit speech, then server stalls on it
+    const done = session.finish();
+    await flushMicrotasks();
+    await jest.advanceTimersByTimeAsync(3_000);
+    await expect(done).resolves.toEqual({ ok: false, why: 'stalled' });
+  });
+
+  it('rejects when flushed backlog exceeds 3000ms (endsOnEmptyCommits === false) and stop commits go unanswered', async () => {
+    const stalledBacklog = openSession();
+    await flushMicrotasks();
+    socket!.reply({ message_type: 'session_started' });
+
+    // Queue 3500ms (> 3000ms LIVE_QUEUE_MAX_MS) without ticking `sendQueued`, even with voiced=false
+    for (let i = 0; i < 35; i++) {
+      stalledBacklog.send(pcmChunk(false), false);
+    }
+    const stalledDone = stalledBacklog.finish();
+    await flushMicrotasks();
+    await jest.advanceTimersByTimeAsync(4_000);
+    await expect(stalledDone).resolves.toEqual({ ok: false, why: 'stalled' });
+
+    // When the server DOES answer the stop commit (`commitSentAt === null`) over a >3000ms backlog, it succeeds after deadline.
+    const answeredBacklog = openSession();
+    await flushMicrotasks();
+    socket!.reply({ message_type: 'session_started' });
+    for (let i = 0; i < 35; i++) {
+      answeredBacklog.send(pcmChunk(true), true);
+    }
+    const answeredDone = answeredBacklog.finish();
+    await flushMicrotasks();
+    socket!.reply({ message_type: 'committed_transcript', text: 'Backlog flushed.' });
+    await jest.advanceTimersByTimeAsync(4_000);
+    await expect(answeredDone).resolves.toEqual({
+      ok: true,
+      text: 'Backlog flushed.',
       partialKept: false,
     });
   });

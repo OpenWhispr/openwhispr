@@ -61,9 +61,16 @@ export interface ElevenLabsLiveOptions {
   createSocket?: (url: string) => LiveWebSocketLike;
 }
 
+interface QueuedSlice {
+  pcm: Buffer;
+  voiced: boolean;
+  quiet: boolean;
+}
+
 interface QueuedMessage {
-  chunks: Buffer[];
+  chunks: QueuedSlice[];
   bytes: number;
+  voicedMs: number;
   commit: boolean;
 }
 
@@ -130,7 +137,13 @@ export function openElevenLabsLiveDictation(options: ElevenLabsLiveOptions): Byo
   let streamMs = 0;
   let committedMs = 0;
   let quietBytes = 0;
-  let uncommittedVoicedMs = 0;
+  let sentQuietMs = 0;
+  let sawVadPause = false;
+  let voicedMsSinceVadPause = 0;
+  let uncommittedSentVoicedMs = 0;
+  let lastVoicedStreamMs = 0;
+  let lastClientCommitStreamMs = 0;
+  let voicedMsAfterClientCommit = 0;
   let commitSentAt: number | null = null;
   let emptyCommits = 0;
 
@@ -196,19 +209,22 @@ export function openElevenLabsLiveDictation(options: ElevenLabsLiveOptions): Byo
   };
 
   const queueEndMs = () => streamMs + sendQueueBytes / BYTES_PER_MS;
+  const queuedVoicedMs = () => sendQueue.reduce((sum, item) => sum + item.voicedMs, 0);
 
-  const queueAudio = (pcm: Buffer) => {
+  const queueAudio = (pcm: Buffer, voiced: boolean, quiet: boolean) => {
     const maxBytes = MAX_CHUNK_MS * BYTES_PER_MS;
     let offset = 0;
     while (offset < pcm.length) {
       let entry = sendQueue[sendQueue.length - 1];
       if (!entry || entry.commit || entry.bytes >= maxBytes) {
-        entry = { chunks: [], bytes: 0, commit: false };
+        entry = { chunks: [], bytes: 0, voicedMs: 0, commit: false };
         sendQueue.push(entry);
       }
       const slice = pcm.subarray(offset, offset + maxBytes - entry.bytes);
-      entry.chunks.push(slice);
+      const sliceMs = slice.length / BYTES_PER_MS;
+      entry.chunks.push({ pcm: slice, voiced, quiet });
       entry.bytes += slice.length;
+      if (voiced) entry.voicedMs += sliceMs;
       offset += slice.length;
     }
     sendQueueBytes += pcm.length;
@@ -216,7 +232,12 @@ export function openElevenLabsLiveDictation(options: ElevenLabsLiveOptions): Byo
 
   const queueCommit = () => {
     const silence = Buffer.alloc(COMMIT_SILENCE_MS * BYTES_PER_MS);
-    sendQueue.push({ chunks: [silence], bytes: silence.length, commit: true });
+    sendQueue.push({
+      chunks: [{ pcm: silence, voiced: false, quiet: true }],
+      bytes: silence.length,
+      voicedMs: 0,
+      commit: true,
+    });
     sendQueueBytes += silence.length;
     committedMs = queueEndMs();
   };
@@ -232,10 +253,10 @@ export function openElevenLabsLiveDictation(options: ElevenLabsLiveOptions): Byo
   const ingestPcm = (pcm: Buffer, voiced: boolean) => {
     const ms = pcm.length / BYTES_PER_MS;
     userAudioMs += ms;
-    if (voiced) uncommittedVoicedMs += ms;
     const rms = computePcm16Rms(pcm);
-    quietBytes = rms < PAUSE_RMS ? quietBytes + pcm.length : 0;
-    queueAudio(pcm);
+    const quiet = rms < PAUSE_RMS;
+    quietBytes = quiet ? quietBytes + pcm.length : 0;
+    queueAudio(pcm, voiced, quiet);
     commitInPause();
   };
 
@@ -248,7 +269,12 @@ export function openElevenLabsLiveDictation(options: ElevenLabsLiveOptions): Byo
     if (!entry) return;
     sendQueueBytes -= entry.bytes;
     const payload =
-      entry.chunks.length === 1 ? entry.chunks[0] : Buffer.concat(entry.chunks, entry.bytes);
+      entry.chunks.length === 1
+        ? entry.chunks[0].pcm
+        : Buffer.concat(
+            entry.chunks.map((part) => part.pcm),
+            entry.bytes,
+          );
     socket!.send(
       JSON.stringify({
         message_type: 'input_audio_chunk',
@@ -257,9 +283,39 @@ export function openElevenLabsLiveDictation(options: ElevenLabsLiveOptions): Byo
         sample_rate: LIVE_SAMPLE_RATE,
       }),
     );
-    streamMs += entry.bytes / BYTES_PER_MS;
     if (entry.commit) {
+      const commitMs = entry.bytes / BYTES_PER_MS;
+      streamMs += commitMs;
+      sentQuietMs += commitMs;
+      if (sentQuietMs >= VAD_SILENCE_SECS * 1000) {
+        sawVadPause = true;
+        voicedMsSinceVadPause = 0;
+      }
+      lastClientCommitStreamMs = streamMs;
+      voicedMsAfterClientCommit = 0;
       commitSentAt = Date.now();
+      return;
+    }
+    for (const part of entry.chunks) {
+      const partMs = part.pcm.length / BYTES_PER_MS;
+      streamMs += partMs;
+      if (part.quiet) {
+        sentQuietMs += partMs;
+        if (sentQuietMs >= VAD_SILENCE_SECS * 1000) {
+          sawVadPause = true;
+          voicedMsSinceVadPause = 0;
+        }
+      } else {
+        sentQuietMs = 0;
+      }
+      if (part.voiced) {
+        uncommittedSentVoicedMs += partMs;
+        voicedMsSinceVadPause += partMs;
+        lastVoicedStreamMs = streamMs;
+        if (lastClientCommitStreamMs > 0 && streamMs > lastClientCommitStreamMs) {
+          voicedMsAfterClientCommit += partMs;
+        }
+      }
     }
   };
 
@@ -310,9 +366,26 @@ export function openElevenLabsLiveDictation(options: ElevenLabsLiveOptions): Byo
       case 'committed_transcript': {
         const cleaned = stripScribeSilence(message.text);
         committedMs = Math.max(committedMs, streamMs);
+        const answeredClientCommit = commitSentAt !== null;
         commitSentAt = null;
         currentPartial = '';
-        uncommittedVoicedMs = 0;
+        if (answeredClientCommit) {
+          if (lastVoicedStreamMs <= lastClientCommitStreamMs) {
+            uncommittedSentVoicedMs = 0;
+            voicedMsSinceVadPause = 0;
+            sawVadPause = false;
+            voicedMsAfterClientCommit = 0;
+          } else {
+            uncommittedSentVoicedMs = voicedMsAfterClientCommit;
+            voicedMsSinceVadPause = Math.min(voicedMsSinceVadPause, voicedMsAfterClientCommit);
+          }
+        } else if (cleaned) {
+          uncommittedSentVoicedMs = sawVadPause
+            ? Math.min(uncommittedSentVoicedMs, voicedMsSinceVadPause)
+            : 0;
+          if (!sawVadPause) voicedMsSinceVadPause = 0;
+          sawVadPause = false;
+        }
         if (cleaned) {
           emptyCommits = 0;
           segments.push(cleaned);
@@ -507,7 +580,14 @@ export function openElevenLabsLiveDictation(options: ElevenLabsLiveOptions): Byo
 
         if (failure || !isSocketOpen()) return { ok: false, why: failure ?? 'lost' };
         if (currentPartial.trim()) return { ok: false, why: 'stalled' };
-        if (emptyCommits < STOP_COMMITS - 1 && uncommittedVoicedMs > 0) {
+        if (!endsOnEmptyCommits && commitSentAt !== null) {
+          return { ok: false, why: 'stalled' };
+        }
+        if (
+          emptyCommits < STOP_COMMITS - 1 &&
+          (queuedVoicedMs() + uncommittedSentVoicedMs > 0 ||
+            (commitSentAt !== null && flushedMs > 0))
+        ) {
           return { ok: false, why: 'stalled' };
         }
 
@@ -533,7 +613,7 @@ export function openElevenLabsLiveDictation(options: ElevenLabsLiveOptions): Byo
       turns: segments.length,
       ready,
       interims,
-      unheardMs: Math.round(uncommittedVoicedMs),
+      unheardMs: Math.round(queuedVoicedMs() + uncommittedSentVoicedMs),
       turnEnded: emptyCommits >= STOP_COMMITS - 1 || (segments.length > 0 && !currentPartial),
       messages,
       messagesAfterEnd,
