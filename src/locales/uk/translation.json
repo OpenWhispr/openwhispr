@@ -296,6 +296,163 @@
     },
     "backToNotes": "Назад до нотаток"
   },
+  "reasoning": {
+    "mode": {
+      "cloud": "Хмара",
+      "local": "Локально",
+      "enterprise": "Корпоративний",
+      "localDescription": "Працює на вашому пристрої. Повна приватність, без підключення до інтернету.",
+      "cloudDescription": "Потужні моделі через API. Швидко й ефективно, потрібен інтернет.",
+      "enterpriseDescription": "Використовуйте облікові дані хмарного провайдера вашої організації."
+    },
+    "custom": {
+      "endpointWithProtocol": "Введіть повну базову URL-адресу разом із протоколом (наприклад, https://server/v1).",
+      "httpsRequired": "Потрібен HTTPS (HTTP дозволено лише для локальної мережі).",
+      "endpointInvalid": "Власна кінцева точка недійсна або не налаштована. Перевірте URL у розділі Налаштування → Моделі ШІ.",
+      "endpointUnauthorized": "Кінцева точка відхилила запит (401/403). Додайте ключ API або змініть налаштування автентифікації сервера.",
+      "endpointTitle": "URL кінцевої точки",
+      "endpointExamples": "Приклади:",
+      "ollama": "(Ollama)",
+      "localAi": "(LocalAI)",
+      "apiKeyOptional": "Ключ API (необов’язково)",
+      "apiKeyHelp": "Необов’язково. Надсилається як токен Bearer для автентифікації. Це окремий ключ, не ваш ключ API OpenAI.",
+      "applyAndRefresh": "Застосувати й оновити",
+      "queryPrefix": "Надішлемо запит до",
+      "querySuffix": "для отримання доступних моделей.",
+      "modelsReloadHint": "Список моделей оновиться, коли ви вийдете з поля URL або натиснете «Застосувати й оновити».",
+      "enterEndpoint": "Введіть URL кінцевої точки вище, щоб завантажити моделі.",
+      "fetchingModels": "Отримання списку моделей із кінцевої точки…",
+      "noModels": "Не отримано жодної моделі. Перевірте URL кінцевої точки.",
+      "providerName": "Власний",
+      "ownerLabel": "Власник: {{owner}}",
+      "unableToLoadModels": "Не вдалося завантажити моделі з кінцевої точки.",
+      "searchPlaceholder": "Пошук моделей…",
+      "selectedGroup": "Вибрані",
+      "otherGroup": "Інші",
+      "noSearchResults": "Не знайдено моделей за запитом «{{query}}»",
+      "selectModelHint": "Модель ще не вибрано — виберіть її зі списку нижче.",
+      "keyRequiredHint": "Для роботи моделей потрібен ключ API — додайте його, щоб використовувати цього провайдера."
+    },
+    "effort": {
+      "title": "Рівень міркувань",
+      "description": "Скільки зусиль модель витрачає на обдумування відповіді.",
+      "descriptionWithDefault": "Скільки зусиль модель витрачає на обдумування відповіді. Автоматичний режим використовує параметр провайдера ({{value}}).",
+      "auto": "Автоматично",
+      "options": {
+        "none": "Без міркувань",
+        "minimal": "Мінімальний",
+        "low": "Низький",
+        "medium": "Середній",
+        "high": "Високий",
+        "xhigh": "Дуже високий",
+        "max": "Максимальний"
+      }
+    },
+    "getApiKey": "Отримати ключ API →",
+    "selectModel": "Вибрати модель",
+    "availableModels": "Доступні моделі",
+    "disableThinking": {
+      "label": "Не виводити міркування",
+      "help": "Пропускає токени міркувань для чистішого результату. Рекомендовано для редагування тексту. Деякі сервери ігнорують цей параметр."
+    },
+    "keepModelLoaded": {
+      "label": "Залишати модель завантаженою",
+      "help": "Модель залишається в пам’яті, а не вивантажується після 5 хвилин бездіяльності, тому наступний запит не потребує повторного запуску. Застосовується до всіх функцій із локальною моделлю."
+    },
+    "selfHosted": {
+      "endpointHelp": "Укажіть сервер із підтримкою API OpenAI у локальній мережі (наприклад, Ollama, LM Studio, vLLM або llama-server)."
+    },
+    "enterprise": {
+      "title": "Корпоративні провайдери",
+      "description": "Підключайтеся до хмарних провайдерів за допомогою облікових даних організації.",
+      "testConnection": "Перевірити підключення",
+      "testing": "Перевірка…",
+      "testSuccess": "Підключено",
+      "testFailed": "Не вдалося підключитися",
+      "authMode": "Автентифікація",
+      "ssoProfile": "Профіль SSO",
+      "accessKeys": "Ключі доступу",
+      "adc": "Облікові дані за замовчуванням (ADC)",
+      "apiKeyMode": "Ключ API",
+      "region": "Регіон",
+      "profile": "Назва профілю",
+      "accessKeyId": "Ідентифікатор ключа доступу",
+      "secretAccessKey": "Секретний ключ доступу",
+      "sessionToken": "Токен сеансу (необов’язково)",
+      "endpoint": "URL кінцевої точки",
+      "deploymentName": "Назва розгортання",
+      "apiVersion": "Версія API",
+      "projectId": "Ідентифікатор проєкту",
+      "location": "Розташування",
+      "customModelId": "Власний ідентифікатор моделі",
+      "customModelPlaceholder": "Введіть ідентифікатор моделі або назву розгортання",
+      "suggestedModels": "Рекомендовані моделі",
+      "browseModels": "Переглянути всі моделі",
+      "loadingModels": "Отримання моделей…",
+      "allModels": "Усі моделі в регіоні {{region}}",
+      "modelListError": "Не вдалося завантажити моделі.",
+      "bedrock": {
+        "ssoHelp": "Використовує вашу конфігурацію SSO в AWS CLI. Переконайтеся, що виконали команду 'aws sso login'.",
+        "keysHelp": "Введіть ключі доступу AWS IAM."
+      },
+      "errors": {
+        "bedrock": {
+          "temporaryAccessExpired": "Термін дії тимчасового доступу AWS минув.",
+          "ssoExpired": "Термін дії сеансу AWS SSO минув.",
+          "credentialsRejected": "Облікові дані AWS відхилено. Перевірте ідентифікатор ключа доступу, секретний ключ і токен сеансу.",
+          "accessDenied": "AWS Bedrock відхилив цей запит. Попросіть адміністратора AWS надати дозвіл на виклик вибраної моделі в регіоні {{region}}.",
+          "modelNotFound": "AWS Bedrock не знайшов вибрану модель у регіоні {{region}}. Перевірте ідентифікатор моделі та її доступність у цьому регіоні.",
+          "configurationRejected": "AWS Bedrock відхилив конфігурацію моделі для регіону {{region}}. Перевірте ідентифікатор моделі, профіль інференсу та регіон.",
+          "notConfigured": "AWS Bedrock налаштовано неправильно. Перевірте регіон та облікові дані AWS.",
+          "serviceUnavailable": "AWS Bedrock тимчасово недоступний через високе навантаження. Це проблема сервісу AWS, а не збій OpenWhispr. Спробуйте через кілька хвилин.",
+          "throttled": "AWS Bedrock тимчасово обмежує запити через їхню надмірну кількість. Спробуйте трохи згодом. Якщо проблема повторюється, попросіть адміністратора AWS перевірити використання Bedrock і квоти.",
+          "timeout": "AWS Bedrock не відповів вчасно. Спробуйте ще раз. Якщо проблема повторюється, перевірте підключення до інтернету та стан сервісу AWS Bedrock.",
+          "network": "Не вдалося підключитися до AWS Bedrock. Перевірте підключення до інтернету та спробуйте ще раз.",
+          "unknown": "Помилка AWS Bedrock: {{error}}",
+          "actions": {
+            "refreshManagedAccess": "Вийдіть і ввійдіть знову, щоб оновити корпоративний доступ, а потім повторіть спробу.",
+            "reauthenticate": "Для повторної автентифікації виконайте наведену нижче команду в терміналі:"
+          }
+        }
+      },
+      "technicalDetails": {
+        "title": "Технічні відомості",
+        "httpStatus": "Статус HTTP",
+        "awsException": "Виняток AWS",
+        "awsRequestId": "Ідентифікатор запиту AWS",
+        "underlyingError": "Початкова помилка",
+        "copy": "Копіювати технічні відомості",
+        "copyCommand": "Копіювати команду відновлення"
+      },
+      "azure": {
+        "endpointHelp": "Кінцева точка вашого ресурсу Azure OpenAI (наприклад, https://myresource.openai.azure.com).",
+        "deploymentHelp": "Назва розгортання вашої моделі в Azure OpenAI."
+      },
+      "vertex": {
+        "adcHelp": "Використовує облікові дані за замовчуванням (ADC). Виконайте: gcloud auth application-default login",
+        "apikeyHelp": "Ключ API Vertex AI Express Mode із Google AI Studio."
+      }
+    },
+    "modelRetiredTitle": "Модель більше недоступна",
+    "modelRetiredByProvider": "{{provider}} припинив підтримку {{from}}. Виконано перехід на {{to}}.",
+    "modelUnavailableSwitched": "Модель {{from}} більше недоступна у {{provider}}. Виконано перехід на {{to}}.",
+    "localModelRetired": "Модель {{from}} більше недоступна, тому виконано перехід на {{to}}. Якщо її ще не завантажено, завантажте в налаштуваннях.",
+    "localModelRetiredChooseAnother": "Модель {{from}} більше недоступна. Виберіть іншу локальну модель у налаштуваннях.",
+    "localModelRetiredKept": "Підтримку моделі {{from}} припинено. Вона продовжує працювати, оскільки вже завантажена, але повторне завантаження недоступне. Виберіть іншу локальну модель у налаштуваннях.",
+    "groq": {
+      "modelRetired": "Groq припинив підтримку {{from}}. Виконано перехід на {{to}}."
+    },
+    "tinfoil": {
+      "modelRetired": "Tinfoil припинив підтримку {{from}}. Виконано перехід на {{to}}.",
+      "refreshingModels": "Оновлення моделей…"
+    },
+    "openai": {
+      "modelRetired": "OpenAI припинив підтримку {{from}}. Виконано перехід на {{to}}."
+    },
+    "corti": {
+      "euOnly": "Моделі Corti доступні лише в регіоні ЄС."
+    }
+  },
   "transcription": {
     "modelCard": "Картка моделі",
     "deleteModel": {
@@ -313,12 +470,46 @@
     "apiKeyOptional": "Ключ API (необов’язково)",
     "getKey": "Отримати ключ →",
     "endpointUrl": "URL кінцевої точки",
+    "azureHint": "Azure AI Foundry: введіть кінцеву точку ресурсу (наприклад, https://your-resource.cognitiveservices.azure.com), а в полі моделі вкажіть точну назву розгортання.",
+    "browsedProviderHint": "Наразі використовується {{current}}. Виберіть модель, щоб перейти на {{provider}}.",
+    "browsedCustomHint": "Наразі використовується {{current}}. Введіть назву моделі, щоб перейти на власну кінцеву точку.",
+    "customInUseHint": "Наразі використовується ваша кінцева точка. Виберіть модель, щоб перейти на {{provider}}.",
     "customProvider": "Власний",
+    "providerUnavailable": "Тут не можна використовувати {{provider}}. Виберіть модель, щоб змінити провайдера.",
     "languageUnsupported": "Не підтримує {{languages}}",
     "providerLanguageUnsupported": "Моделі {{provider}} не підтримують {{languages}}.",
     "noLocalLanguageSupport": "Жодна локальна модель не підтримує {{languages}}.",
     "tryProvider": "Спробувати {{provider}}",
-    "whisperModels": "Моделі Whisper"
+    "fallback": {
+      "whisperModelDescription": "Модель",
+      "parakeetModelDescription": "Модель NVIDIA Parakeet"
+    },
+    "whisperModels": "Моделі Whisper",
+    "corti": {
+      "clientId": "Ідентифікатор клієнта",
+      "clientSecret": "Секрет клієнта",
+      "apiKey": "Ключ API",
+      "environment": "Регіон даних",
+      "tenant": "Тенант"
+    },
+    "tinfoil": {
+      "transportNote": "Tinfoil використовує Voxtral Mini 4B для потокового розпізнавання та Voxtral Small 24B для пакетної обробки.",
+      "docsLink": "Читати документацію"
+    },
+    "sarvam": {
+      "outputMode": "Режим виведення",
+      "codemix": "Змішане мовлення (англійські слова залишаються латиницею)",
+      "transcribe": "Розпізнавати мовою мовлення",
+      "verbatim": "Розпізнавати дослівно",
+      "translate": "Перекладати англійською",
+      "translit": "Транслітерувати латиницею"
+    },
+    "elevenlabs": {
+      "keytermsNote": "OpenWhispr надсилає відповідні слова з вашого словника до ElevenLabs. Якщо ці слова додаються, ElevenLabs стягує на 20% більше."
+    },
+    "zoom": {
+      "premiumNote": "Для English Pro потрібен доступ до преміальної моделі Zoom Scribe."
+    }
   },
   "auth": {
     "cloudNotConfigured": "Хмару не налаштовано",
@@ -401,6 +592,58 @@
     "welcomeTitle": "Вітаємо в OpenWhispr",
     "sessionExpired": "Сеанс завершився. Почніть реєстрацію заново.",
     "unconfirmedSession": "Не вдалося підтвердити вхід, тому нічого не змінено. Спробуйте знову, коли OpenWhispr зможе підключитися до серверів."
+  },
+  "apiKeysSection": {
+    "title": "Ключі API",
+    "description": "Створюйте ключі для програмного доступу до API OpenWhispr.",
+    "empty": "Ключів API ще немає",
+    "createButton": "Створити ключ API",
+    "create": {
+      "title": "Створити ключ API",
+      "nameLabel": "Назва ключа",
+      "namePlaceholder": "Наприклад, Моя інтеграція",
+      "scopesLabel": "Дозволи",
+      "expiryLabel": "Термін дії",
+      "expiryOptions": {
+        "never": "Безстроковий",
+        "30days": "30 днів",
+        "60days": "60 днів",
+        "90days": "90 днів",
+        "1year": "1 рік"
+      },
+      "submit": "Створити",
+      "cancel": "Скасувати"
+    },
+    "created": {
+      "title": "Ключ API створено",
+      "warning": "Скопіюйте ключ зараз. Його більше не буде показано.",
+      "copied": "Скопійовано!",
+      "copyButton": "Копіювати в буфер обміну",
+      "done": "Готово"
+    },
+    "scopes": {
+      "notesRead": "Читати нотатки",
+      "notesWrite": "Створювати й редагувати нотатки",
+      "transcriptionsRead": "Читати розшифровки",
+      "dictionaryRead": "Читати словник",
+      "dictionaryWrite": "Редагувати словник",
+      "snippetsRead": "Читати шаблони тексту",
+      "snippetsWrite": "Редагувати шаблони тексту",
+      "transcriptionsWrite": "Розпізнавати аудіо"
+    },
+    "revoke": {
+      "button": "Відкликати",
+      "confirm": "Відкликати цей ключ? Усі інтеграції, які його використовують, припинять працювати.",
+      "success": "Ключ API відкликано"
+    },
+    "neverUsed": "Ще не використовувався",
+    "lastUsed": "Останнє використання: {{time}}",
+    "maxKeysReached": "Максимальна кількість ключів: {{max}}",
+    "errors": {
+      "loadFailed": "Не вдалося завантажити ключі API",
+      "createFailed": "Не вдалося створити ключ API",
+      "revokeFailed": "Не вдалося відкликати ключ API"
+    }
   },
   "hotkeyInput": {
     "ariaLabel": "Натисніть комбінацію клавіш, щоб установити гарячу клавішу",
@@ -686,6 +929,16 @@
         "title": "Гаряча клавіша перекладу",
         "description": "Диктуйте будь-якою мовою — вставлений текст буде перекладено"
       }
+    },
+    "speechToText": {
+      "title": "Мовлення в текст",
+      "description": "Виберіть модель для диктування та запису нотаток",
+      "tabs": {
+        "dictation": "Диктування",
+        "noteRecording": "Запис нотаток",
+        "upload": "Завантаження аудіо"
+      },
+      "selfHostedStreamingNote": "Потрібен сервер із підтримкою потокового розпізнавання."
     }
   },
   "sidebar": {
@@ -719,6 +972,43 @@
     "chat": "Чат",
     "collapse": "Згорнути бічну панель",
     "expand": "Розгорнути бічну панель"
+  },
+  "apiKeyInput": {
+    "placeholder": "Вставте ключ API",
+    "label": "Ключ API",
+    "save": "Зберегти ключ API",
+    "cancelEdit": "Скасувати редагування",
+    "edit": "Редагувати ключ API",
+    "add": "Додати ключ API",
+    "editButton": "редагувати",
+    "addButton": "додати"
+  },
+  "gpu": {
+    "transcriptionBanner": "Прискорте розпізнавання мовлення за допомогою GPU",
+    "reasoningBanner": "Прискорте обробку ШІ за допомогою GPU",
+    "enableButton": "Увімкнути GPU",
+    "active": "Прискорення GPU активне",
+    "ready": "Прискорення GPU готове",
+    "activating": "Активація GPU…",
+    "activeBackend": "Прискорення {{backend}} активне",
+    "readyBackend": "Прискорення {{backend}} готове",
+    "activatingBackend": "Активація {{backend}}…",
+    "enableBackend": "Увімкнути {{backend}}",
+    "cudaDescription": "Прискорення CUDA для підтримуваних GPU NVIDIA. Потрібен актуальний сумісний драйвер NVIDIA.",
+    "vulkanDescription": "Прискорення Vulkan для сумісних GPU AMD, Intel і NVIDIA.",
+    "activationFailed": "Прискорення GPU недоступне",
+    "activationFailedDescription": "OpenWhispr перейшов на розпізнавання за допомогою CPU.",
+    "reasoningActivationFailedDescription": "OpenWhispr перейшов на обробку за допомогою CPU.",
+    "retryActivation": "Повторити активацію прискорення GPU",
+    "redownloadNeeded": "Потрібно повторно завантажити пакет GPU",
+    "redownloadNeededDescription": "Ця версія OpenWhispr не може використовувати встановлений пакет GPU. Завантажте його повторно, щоб відновити прискорення GPU.",
+    "redownloadButton": "Повторно завантажити пакет GPU",
+    "downloadFailed": "Не вдалося завантажити пакет GPU.",
+    "removeFailed": "Не вдалося видалити всі файли {{backend}}, тому прискорення {{backend}} вимкнено. Щоб звільнити місце, закрийте OpenWhispr і видаліть цю папку:",
+    "blockedByWindows": "Windows заблокувала цей файл. Smart App Control, політика керування застосунками або антивірус можуть блокувати завантажені пакети GPU.",
+    "remove": "Видалити",
+    "dismiss": "Не зараз",
+    "cancel": "Скасувати"
   },
   "app": {
     "toasts": {
