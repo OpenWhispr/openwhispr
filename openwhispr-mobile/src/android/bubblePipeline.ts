@@ -37,6 +37,7 @@ import { runHeadlessStartup } from './headlessStartup';
 import { dlog } from '@/android/lib/debugLog';
 import { failureFields } from './dictation/dictationLog';
 import { cancelLiveDictation, startLiveDictation } from './dictation/liveDictation';
+import { cancelByokLiveDictation, startByokLiveDictation } from './dictation/byokLiveDictation';
 
 const discard = (audio: Recording | null) => {
   if (audio) void FileSystem.deleteAsync(audio.uri, { idempotent: true }).catch(() => undefined);
@@ -155,6 +156,7 @@ export function startBubblePipeline(): void {
   ) => {
     controller?.abort();
     cancelLiveDictation();
+    cancelByokLiveDictation();
     controller = new AbortController();
     dlog.info('pipe', 'job.prepare', { run, mode, selection: !!selection, pkg: app || undefined });
     job = dictationJob(selection, mode, app, run);
@@ -231,7 +233,12 @@ export function startBubblePipeline(): void {
       void native.setStatus(keep ? 'retry-kept' : 'retry', { message: failure.message });
     } finally {
       // A take that never reached transcription (silence, a cancel, missing model) still has its session open.
-      void pending.then((prepared) => cancelLiveDictation(prepared.eventId)).catch(() => undefined);
+      void pending
+        .then((prepared) => {
+          cancelLiveDictation(prepared.eventId);
+          cancelByokLiveDictation(prepared.eventId);
+        })
+        .catch(() => undefined);
       if (keep) kept = audio;
       else discard(audio);
     }
@@ -251,6 +258,7 @@ export function startBubblePipeline(): void {
     controller?.abort();
     job = null;
     cancelLiveDictation();
+    cancelByokLiveDictation();
     dropKept();
     useBubbleResult.getState().dismiss();
   });
@@ -259,11 +267,14 @@ export function startBubblePipeline(): void {
     dropKept();
     lastMode = bubbleMode(mode, selection);
     prepare(selection, lastMode, app, run);
-    // A Cloud bubble take streams live over WebSocket while it records (a retry has no active mic).
+    // Cloud and streaming BYOK bubble takes stream live over WebSocket while recording (a retry has no active mic).
     const started = controller;
     job
       ?.then((prepared) => {
-        if (!started?.signal.aborted) startLiveDictation(prepared);
+        if (!started?.signal.aborted) {
+          startLiveDictation(prepared);
+          startByokLiveDictation(prepared);
+        }
       })
       .catch(() => undefined);
   });
@@ -294,6 +305,7 @@ export function startBubblePipeline(): void {
   dictationEvents.addListener('onCancel', () => {
     controller?.abort();
     cancelLiveDictation();
+    cancelByokLiveDictation();
     dropKept();
   });
   syncBubbleMenu();

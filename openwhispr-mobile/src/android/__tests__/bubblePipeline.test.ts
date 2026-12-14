@@ -7,6 +7,7 @@ import { useAccountData } from '../accountData';
 import { runHeadlessStartup } from '../headlessStartup';
 import { bubblePipelineTask, startBubblePipeline } from '../bubblePipeline';
 import { cancelLiveDictation, startLiveDictation } from '../dictation/liveDictation';
+import { cancelByokLiveDictation, startByokLiveDictation } from '../dictation/byokLiveDictation';
 import { isMobileProviderId } from '../providers/mobileProviders';
 
 type Listener = (event?: any) => unknown;
@@ -49,6 +50,10 @@ jest.mock('../accountData', () => ({
   useAccountData: { getState: jest.fn(() => ({ owner: 'user-1', error: null, blocked: false })) },
 }));
 jest.mock('../headlessStartup', () => ({ runHeadlessStartup: jest.fn() }));
+jest.mock('../dictation/byokLiveDictation', () => ({
+  startByokLiveDictation: jest.fn(),
+  cancelByokLiveDictation: jest.fn(),
+}));
 let mockRoute: Record<string, unknown> = { agentRoute: { mode: 'openwhispr' } };
 jest.mock('@/lib/inferenceRouting', () => ({ snapshotTranscriptionJob: () => mockRoute }));
 let mockGuest = false;
@@ -197,8 +202,60 @@ it('a retried take runs in the mode it was recorded in', async () => {
 });
 
 it("registers the key providers' own clients, which the headless task has no Root to load", () => {
-  for (const provider of ['gemini', 'deepgram', 'assemblyai'])
+  for (const provider of ['gemini', 'deepgram', 'assemblyai', 'elevenlabs'])
     expect(isMobileProviderId(provider)).toBe(true);
+});
+
+describe('BYOK live dictation lifecycle', () => {
+  it('starts a live BYOK session once the job is ready and cleans up in finally', async () => {
+    const job = { mode: 'dictate', eventId: 'job-live-1', run: 'd-live-1' };
+    jest.mocked(createAndroidJob).mockReturnValueOnce(job as never);
+    jest.mocked(processAndroidAudio).mockResolvedValueOnce('Live paste.');
+
+    mockListeners.onStart({ selection: '', mode: 'dictate', run: 'd-live-1' });
+    await flush();
+    expect(startByokLiveDictation).toHaveBeenCalledWith(job);
+
+    mockListeners.onRecording(audio);
+    await flush();
+    expect(cancelByokLiveDictation).toHaveBeenLastCalledWith('job-live-1');
+  });
+
+  it('cancels the live session when silence (noSpeech) skips transcription', async () => {
+    const job = { mode: 'dictate', eventId: 'job-silent-1', run: 'd-silent-1' };
+    jest.mocked(createAndroidJob).mockReturnValueOnce(job as never);
+    jest.mocked(processAndroidAudio).mockRejectedValueOnce(new Error('noSpeech'));
+
+    mockListeners.onStart({ selection: '', mode: 'dictate', run: 'd-silent-1' });
+    await flush();
+    mockListeners.onRecording({ ...audio, noSpeech: true });
+    await flush();
+    expect(cancelByokLiveDictation).toHaveBeenLastCalledWith('job-silent-1');
+  });
+
+  it('cancels on user cancel and account change, and never starts live on Retry', async () => {
+    mockListeners.onStart({ selection: '' });
+    mockListeners.onCancel();
+    await flush();
+    expect(cancelByokLiveDictation).toHaveBeenCalledWith();
+    expect(startByokLiveDictation).not.toHaveBeenCalled();
+
+    jest.clearAllMocks();
+    mockScopeChange();
+    expect(cancelByokLiveDictation).toHaveBeenCalledWith();
+
+    jest.clearAllMocks();
+    jest.mocked(processAndroidAudio).mockRejectedValueOnce(new Error('Network request failed'));
+    mockListeners.onStart({ selection: '' });
+    mockListeners.onRecording(audio);
+    await flush();
+    jest.mocked(startByokLiveDictation).mockClear();
+
+    jest.mocked(processAndroidAudio).mockResolvedValueOnce('Retried on batch.');
+    mockListeners.onRetry({ selection: '' });
+    await flush();
+    expect(startByokLiveDictation).not.toHaveBeenCalled();
+  });
 });
 
 it('with typing access off, the words go on the clipboard and the tab offers to turn it on', async () => {

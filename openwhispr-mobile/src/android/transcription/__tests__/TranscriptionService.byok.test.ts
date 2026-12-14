@@ -3,6 +3,13 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { BackgroundUploader } from '../../../../modules/background-uploader/src';
 import { resolveMobileProviderRoute } from '@/lib/inferenceRouting';
 import { transcribeWithProvider } from '@/services/providers/ProviderExecution';
+import {
+  cancelByokLiveDictation,
+  startByokLiveDictation,
+} from '@/android/dictation/byokLiveDictation';
+import { openElevenLabsLiveDictation } from '@/android/providers/elevenLabsLive';
+import { openGeminiLiveDictation } from '@/android/providers/geminiLive';
+import type { ByokLiveSession, LiveDictationResult } from '@/android/providers/liveAudio';
 import { isPromptEcho, TranscriptionService } from '@/android/transcription/TranscriptionService';
 import type { TranscriptionRequest } from '@/android/types';
 
@@ -93,14 +100,57 @@ jest.mock('@/android/lib/keyboardInferenceRoute', () =>
   jest.requireMock('@/lib/keyboardInferenceRoute'),
 );
 
+jest.mock('../../../../modules/android-dictation/src', () => ({
+  AndroidDictation: { streamDictationPcm: jest.fn(() => true) },
+  dictationEvents: { addListener: jest.fn(() => ({ remove: jest.fn() })) },
+}));
+
+jest.mock('@/services/providers/ProviderExecution.android', () => ({
+  providerApiKey: jest.fn(async () => 'byok-live-key'),
+}));
+
+const makeLiveSession = (result: LiveDictationResult): jest.Mocked<ByokLiveSession> => ({
+  send: jest.fn(),
+  finish: jest.fn(async () => result),
+  cancel: jest.fn(),
+  stats: jest.fn(() => ({
+    audioMs: 1000,
+    turns: 1,
+    ready: true,
+    interims: 1,
+    unheardMs: 0,
+    turnEnded: true,
+    messages: 3,
+    messagesAfterEnd: 1,
+  })),
+});
+
+let mockLiveSession = makeLiveSession({ ok: true, text: 'Live text.', partialKept: false });
+
+jest.mock('@/android/providers/geminiLive', () => {
+  const actual = jest.requireActual<typeof import('@/android/providers/geminiLive')>(
+    '@/android/providers/geminiLive',
+  );
+  return { ...actual, openGeminiLiveDictation: jest.fn(() => mockLiveSession) };
+});
+
+jest.mock('@/android/providers/elevenLabsLive', () => {
+  const actual = jest.requireActual<typeof import('@/android/providers/elevenLabsLive')>(
+    '@/android/providers/elevenLabsLive',
+  );
+  return { ...actual, openElevenLabsLiveDictation: jest.fn(() => mockLiveSession) };
+});
+
 const mockTranscribeWithProvider = transcribeWithProvider as jest.MockedFunction<
   typeof transcribeWithProvider
 >;
 
 beforeEach(() => {
+  cancelByokLiveDictation();
   jest.clearAllMocks();
   mockHints.mockReturnValue([]);
   mockResolvedProviderRoute = mockProviderRoute;
+  mockLiveSession = makeLiveSession({ ok: true, text: 'Live text.', partialKept: false });
 });
 
 const originalPlatform = Platform.OS;
@@ -414,4 +464,155 @@ test.each([
 
 test('never calls an answer an echo when no prompt was sent', () => {
   expect(isPromptEcho('Hello there', '')).toBe(false);
+});
+
+describe('BYOK live dictation end-to-end integration', () => {
+  const geminiLiveRoute = {
+    mode: 'providers' as const,
+    scope: 'dictation' as const,
+    providerId: 'gemini',
+    modelId: 'gemini-transcribe-live-1',
+    endpoint: 'https://generativelanguage.googleapis.com/v1beta',
+    credentialRef: 'provider.gemini',
+  };
+
+  const elevenLabsLiveRoute = {
+    mode: 'providers' as const,
+    scope: 'dictation' as const,
+    providerId: 'elevenlabs',
+    modelId: 'scribe_v3_live',
+    endpoint: 'https://api.elevenlabs.io/v1',
+    credentialRef: 'provider.elevenlabs',
+  };
+
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+  beforeEach(() => {
+    jest.mocked(FileSystem.getInfoAsync).mockResolvedValue({
+      exists: true,
+      isDirectory: false,
+      size: 64_000,
+      uri: 'file:///take.wav',
+    } as never);
+    mockTranscribeWithProvider.mockResolvedValue({
+      text: 'Direct provider transcript',
+      duration: 2,
+    });
+  });
+
+  test.each([
+    ['gemini', geminiLiveRoute, openGeminiLiveDictation],
+    ['elevenlabs', elevenLabsLiveRoute, openElevenLabsLiveDictation],
+  ] as const)(
+    'consumes %s live transcript on dictation once, then falls through to batch on retry',
+    async (providerId, route, openFn) => {
+      mockResolvedProviderRoute = route;
+      mockLiveSession = makeLiveSession({
+        ok: true,
+        text: `Live from ${providerId}.`,
+        partialKept: false,
+      });
+
+      startByokLiveDictation({
+        eventId: `job-${providerId}`,
+        run: `run-${providerId}`,
+        mode: 'dictate',
+        language: 'en',
+        route: { provider: 'byok', inferenceRoute: route },
+      } as never);
+      await flush();
+      expect(openFn).toHaveBeenCalledTimes(1);
+
+      const first = await TranscriptionService.transcribe({
+        audioUri: 'file:///take.wav',
+        provider: 'byok',
+        requestContext: 'keyboard',
+        jobId: `job-${providerId}`,
+        inferenceRoute: route,
+      });
+      expect(first).toEqual({
+        text: `Live from ${providerId}.`,
+        duration: 0,
+        provider: 'byok',
+        inferenceRoute: route,
+        endpoint: providerId,
+      });
+      expect(mockTranscribeWithProvider).not.toHaveBeenCalled();
+
+      // Retry with the same jobId consumes batch `transcribeWithProvider` since live is one-shot.
+      const retry = await TranscriptionService.transcribe({
+        audioUri: 'file:///take.wav',
+        provider: 'byok',
+        requestContext: 'keyboard',
+        jobId: `job-${providerId}`,
+        inferenceRoute: route,
+      });
+      expect(retry).toMatchObject({
+        text: 'Direct provider transcript',
+        provider: 'byok',
+        inferenceRoute: route,
+      });
+      expect(mockTranscribeWithProvider).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  test('falls straight through to batch transcribeWithProvider when the live session fails', async () => {
+    mockResolvedProviderRoute = elevenLabsLiveRoute;
+    mockLiveSession = makeLiveSession({ ok: false, why: 'stalled' });
+
+    startByokLiveDictation({
+      eventId: 'job-fallback',
+      run: 'run-fallback',
+      mode: 'dictate',
+      language: 'en',
+      route: { provider: 'byok', inferenceRoute: elevenLabsLiveRoute },
+    } as never);
+    await flush();
+
+    const response = await TranscriptionService.transcribe({
+      audioUri: 'file:///take.wav',
+      provider: 'byok',
+      requestContext: 'keyboard',
+      jobId: 'job-fallback',
+      inferenceRoute: elevenLabsLiveRoute,
+    });
+    expect(response).toMatchObject({
+      text: 'Direct provider transcript',
+      provider: 'byok',
+      inferenceRoute: elevenLabsLiveRoute,
+      endpoint: 'elevenlabs',
+    });
+    expect(mockTranscribeWithProvider).toHaveBeenCalledWith(
+      expect.objectContaining({ audioUri: 'file:///take.wav', route: elevenLabsLiveRoute }),
+    );
+  });
+
+  test('upload scope never consumes a live session', async () => {
+    mockResolvedProviderRoute = { ...geminiLiveRoute, scope: 'upload' };
+    mockLiveSession = makeLiveSession({
+      ok: true,
+      text: 'Should not be used.',
+      partialKept: false,
+    });
+
+    startByokLiveDictation({
+      eventId: 'job-upload',
+      run: 'run-upload',
+      mode: 'dictate',
+      language: 'en',
+      route: { provider: 'byok', inferenceRoute: geminiLiveRoute },
+    } as never);
+    await flush();
+
+    const response = await TranscriptionService.transcribe({
+      audioUri: 'file:///upload.m4a',
+      provider: 'byok',
+      requestContext: 'file',
+      jobId: 'job-upload',
+      inferenceRoute: mockResolvedProviderRoute,
+    });
+    expect(mockLiveSession.finish).not.toHaveBeenCalled();
+    expect(response).toMatchObject({ text: 'Direct provider transcript' });
+    expect(mockTranscribeWithProvider).toHaveBeenCalledTimes(1);
+  });
 });

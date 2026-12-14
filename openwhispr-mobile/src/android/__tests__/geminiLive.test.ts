@@ -1,0 +1,340 @@
+import { Buffer } from 'buffer';
+import {
+  FINAL_WAIT_MS,
+  GEMINI_LIVE_URL,
+  HELD_PACE_INTERVAL_MS,
+  MAX_HELD_MS,
+  READY_WAIT_MS,
+  REOPENED_CLICK_WAIT_MS,
+  STALL_SPEECH_MS,
+  openGeminiLiveDictation,
+  stripCumulativePrefix,
+} from '../providers/geminiLive';
+import type { LiveWebSocketLike } from '../providers/liveAudio';
+
+interface WireMessage {
+  setup?: {
+    model: string;
+    generationConfig: { responseModalities: string[] };
+    inputAudioTranscription: Record<string, unknown>;
+    realtimeInputConfig?: unknown;
+  };
+  realtimeInput?: {
+    audio?: { data: string; mimeType: string };
+    audioStreamEnd?: boolean;
+  };
+}
+
+class FakeGeminiSocket implements LiveWebSocketLike {
+  binaryType = '';
+  sent: WireMessage[] = [];
+  closed = false;
+  onopen: ((event?: unknown) => void) | null = null;
+  onmessage: ((event: { data: unknown }) => void) | null = null;
+  onclose: ((event?: { code?: number; reason?: string }) => void) | null = null;
+  onerror: ((event?: unknown) => void) | null = null;
+
+  constructor(readonly url: string) {}
+
+  send(data: string) {
+    this.sent.push(JSON.parse(data) as WireMessage);
+  }
+
+  close() {
+    this.closed = true;
+  }
+
+  /** Gemini sends BidiGenerateContent frames as binary ArrayBuffer JSON. */
+  replyBinary(message: unknown) {
+    const bytes = Buffer.from(JSON.stringify(message), 'utf8');
+    this.onmessage?.({
+      data: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length),
+    });
+  }
+
+  replyUint8(message: unknown) {
+    this.onmessage?.({ data: new Uint8Array(Buffer.from(JSON.stringify(message), 'utf8')) });
+  }
+
+  get audioFrames() {
+    return this.sent.filter((m) => m.realtimeInput?.audio).map((m) => m.realtimeInput!.audio!);
+  }
+}
+
+/** 100 ms of 16 kHz PCM16LE: loud speech (`rms > 0.012`) or silence (`rms === 0`). */
+const chunk = (speech = true, ms = 100) => {
+  const samples = (16_000 * ms) / 1000;
+  const pcm = Buffer.alloc(samples * 2);
+  if (speech) {
+    for (let i = 0; i < samples; i++) {
+      pcm.writeInt16LE(Math.round(8000 * Math.sin(i / 3)), i * 2);
+    }
+  }
+  return pcm.toString('base64');
+};
+
+let socket: FakeGeminiSocket;
+const open = (options: { language?: string; terms?: string[] } = {}) =>
+  openGeminiLiveDictation({
+    apiKey: 'AIza/key+1',
+    ...options,
+    createSocket: (url) => {
+      socket = new FakeGeminiSocket(url);
+      return socket;
+    },
+  });
+
+const ready = () => {
+  socket.onopen?.();
+  socket.replyBinary({ setupComplete: {} });
+};
+
+const serverContent = (content: Record<string, unknown>) =>
+  socket.replyBinary({ serverContent: content });
+
+beforeEach(() => jest.useFakeTimers());
+afterEach(() => jest.useRealTimers());
+
+describe('Gemini Live setup, binary frame decoding, and pre-setup audio hold', () => {
+  it('connects with encoded API key, sets binaryType=arraybuffer, and sends gemini-transcribe-live-1 + VERBATIM setup without realtimeInputConfig', () => {
+    const terms = Array.from({ length: 120 }, (_, i) => `term${i}`);
+    const live = open({ language: 'en', terms });
+    expect(socket.url).toBe(`${GEMINI_LIVE_URL}?key=AIza%2Fkey%2B1`);
+    expect(socket.binaryType).toBe('arraybuffer');
+
+    live.send(chunk(), true);
+    expect(socket.sent).toEqual([]);
+
+    socket.onopen?.();
+    expect(socket.sent).toHaveLength(1);
+    expect(socket.sent[0]).toEqual({
+      setup: {
+        model: 'models/gemini-transcribe-live-1',
+        generationConfig: { responseModalities: ['TEXT'] },
+        inputAudioTranscription: {
+          mode: 'VERBATIM',
+          languageCodes: ['en'],
+          customVocabulary: terms.slice(0, 100),
+        },
+      },
+    });
+    expect(socket.sent[0].setup?.realtimeInputConfig).toBeUndefined();
+
+    open({ language: 'auto' });
+    socket.onopen?.();
+    expect(socket.sent[0].setup?.inputAudioTranscription).toEqual({ mode: 'VERBATIM' });
+  });
+
+  it('holds up to 4000ms before setupComplete, slices >100ms chunks, paces >500ms flushes, and fails if held >4000ms', async () => {
+    const live = open();
+    // 800ms held (one 200ms chunk split into two 100ms frames + six 100ms chunks = 8 frames).
+    live.send(chunk(true, 200), true);
+    for (let i = 0; i < 6; i++) live.send(chunk(), true);
+
+    socket.onopen?.();
+    expect(socket.audioFrames).toHaveLength(0);
+
+    socket.replyUint8({ setupComplete: {} });
+    // First 500ms (5 frames) leave immediately; remaining 3 frames are paced.
+    expect(socket.audioFrames).toHaveLength(5);
+    expect(socket.audioFrames.every((f) => Buffer.byteLength(f.data, 'base64') <= 3200)).toBe(true);
+
+    await jest.advanceTimersByTimeAsync(HELD_PACE_INTERVAL_MS * 3);
+    expect(socket.audioFrames).toHaveLength(8);
+    live.cancel();
+
+    // Exceeding MAX_HELD_MS (4000ms) before setupComplete fails early as not_ready.
+    const stalledHandshake = open();
+    for (let i = 0; i < MAX_HELD_MS / 100 + 1; i++) {
+      stalledHandshake.send(chunk(), true);
+    }
+    await expect(stalledHandshake.finish()).resolves.toEqual({ ok: false, why: 'not_ready' });
+  });
+
+  it('returns not_ready after 1500ms if setupComplete never arrives after Stop', async () => {
+    const live = open();
+    socket.onopen?.();
+    live.send(chunk(), true);
+    const done = live.finish();
+    await jest.advanceTimersByTimeAsync(READY_WAIT_MS);
+    await expect(done).resolves.toEqual({ ok: false, why: 'not_ready' });
+  });
+});
+
+describe('Cumulative prefix stripping & CJK segment joining', () => {
+  it('strips cumulative multi-turn prefixes while preserving mid-word boundaries and CJK text', () => {
+    expect(stripCumulativePrefix('First.Second part', ['First.'])).toBe('Second part');
+    expect(stripCumulativePrefix('First. Second. Third', ['First.', 'Second.'])).toBe('Third');
+    expect(stripCumulativePrefix('Second. Third', ['First.', 'Second.'])).toBe('Third');
+    expect(stripCumulativePrefix('catalog', ['cat'])).toBe('catalog');
+    expect(stripCumulativePrefix('你好世界', ['你好'])).toBe('世界');
+  });
+
+  it('joins CJK turns without spaces and strips cumulative open-turn partials at finish timeout', async () => {
+    const cjk = open({ language: 'zh' });
+    ready();
+    cjk.send(chunk(), true);
+    serverContent({ inputTranscription: { text: '今天' } });
+    serverContent({ generationComplete: true });
+    cjk.send(chunk(), true);
+    serverContent({ interimInputTranscription: { text: '今天天氣很好' } });
+
+    const done = cjk.finish();
+    await jest.advanceTimersByTimeAsync(FINAL_WAIT_MS);
+    await expect(done).resolves.toEqual({
+      ok: true,
+      text: '今天天氣很好',
+      partialKept: true,
+    });
+  });
+});
+
+describe('0ms settle, #3608 450ms click-reopen probe, and VoiceMeter stall fallback', () => {
+  it('settles in 0ms when turnEnded && untranscribedSpeechMs < 200, sending audioStreamEnd without silence padding', async () => {
+    const live = open();
+    ready();
+    live.send(chunk(), true);
+    serverContent({ inputTranscription: { text: 'Already finished.' } });
+    serverContent({ generationComplete: true });
+    live.send(chunk(false), false);
+
+    // Resolves without advancing timers at all (0ms wait) and sends only the 2 real chunks + audioStreamEnd!
+    await expect(live.finish()).resolves.toEqual({
+      ok: true,
+      text: 'Already finished.',
+      partialKept: false,
+    });
+    expect(socket.audioFrames).toHaveLength(2);
+    expect(socket.sent[socket.sent.length - 1]).toEqual({
+      realtimeInput: { audioStreamEnd: true },
+    });
+  });
+
+  it('probes at most 450ms when 1-2 loud Stop-tap chunks reopen a completed turn without a partial (#3608)', async () => {
+    const live = open();
+    ready();
+    live.send(chunk(), true);
+    serverContent({ inputTranscription: { text: 'Send the report.' } });
+    serverContent({ generationComplete: true });
+
+    // Single loud Stop-tap chunk reopens turnEnded with no partial.
+    live.send(chunk(true), true);
+    const done = live.finish();
+    await Promise.resolve();
+
+    let settled = false;
+    void done.then(() => {
+      settled = true;
+    });
+
+    await jest.advanceTimersByTimeAsync(REOPENED_CLICK_WAIT_MS - 50);
+    expect(settled).toBe(false);
+
+    // Settles right at 450ms (well before 2000ms FINAL_WAIT_MS) and does NOT treat the single tap as missed speech!
+    await jest.advanceTimersByTimeAsync(50);
+    await expect(done).resolves.toEqual({
+      ok: true,
+      text: 'Send the report.',
+      partialKept: false,
+    });
+  });
+
+  it('extends to the full 2000ms wait if a real partial arrives during the 450ms click-reopen probe', async () => {
+    const live = open();
+    ready();
+    live.send(chunk(), true);
+    serverContent({ inputTranscription: { text: 'Bring the updated' } });
+    serverContent({ generationComplete: true });
+
+    live.send(chunk(true), true);
+    const done = live.finish();
+    await Promise.resolve();
+
+    await jest.advanceTimersByTimeAsync(200);
+    serverContent({ interimInputTranscription: { text: 'mock' } });
+
+    await jest.advanceTimersByTimeAsync(500);
+    serverContent({ inputTranscription: { text: 'mockups.' } });
+    serverContent({ generationComplete: true });
+
+    await expect(done).resolves.toEqual({
+      ok: true,
+      text: 'Bring the updated mockups.',
+      partialKept: false,
+    });
+  });
+
+  it('waits full 2000ms and rejects as stalled when >=3 sustained voiced chunks (>=300ms) go untranscribed after a closed turn', async () => {
+    const live = open();
+    ready();
+    live.send(chunk(), true);
+    serverContent({ inputTranscription: { text: 'Bring the updated' } });
+    serverContent({ generationComplete: true });
+
+    // 300ms (3 consecutive loud voiced chunks) -> sustained speech, not a tap click.
+    for (let i = 0; i < 3; i++) live.send(chunk(true), true);
+
+    const done = live.finish();
+    await Promise.resolve();
+
+    let settled = false;
+    void done.then(() => {
+      settled = true;
+    });
+    await jest.advanceTimersByTimeAsync(REOPENED_CLICK_WAIT_MS + 100);
+    expect(settled).toBe(false);
+
+    await jest.advanceTimersByTimeAsync(FINAL_WAIT_MS);
+    await expect(done).resolves.toEqual({ ok: false, why: 'stalled' });
+  });
+
+  it('aborts mid-take with stalled after 6000ms of voiced speech without any transcript, while ignoring long silence', async () => {
+    const quiet = open();
+    ready();
+    quiet.send(chunk(), true);
+    serverContent({ inputTranscription: { text: 'Okay.' } });
+    for (let i = 0; i < 80; i++) quiet.send(chunk(false), false);
+    expect(socket.audioFrames).toHaveLength(81);
+    quiet.cancel();
+
+    const stalled = open();
+    ready();
+    for (let i = 0; i < STALL_SPEECH_MS / 100; i++) {
+      stalled.send(chunk(true), true);
+    }
+    // Subsequent late transcript cannot recover dropped mid-take speech.
+    serverContent({ inputTranscription: { text: 'Too late.' } });
+    await expect(stalled.finish()).resolves.toEqual({ ok: false, why: 'stalled' });
+  });
+
+  it('maps pre-setup 1007/1008 to refused, mid-take close to lost, empty result to empty, and settles immediately on cancel()', async () => {
+    const refused = open();
+    socket.onclose?.({ code: 1008 });
+    await expect(refused.finish()).resolves.toEqual({ ok: false, why: 'refused' });
+
+    const dropped = open();
+    ready();
+    dropped.send(chunk(), true);
+    serverContent({ inputTranscription: { text: 'Partial take.' } });
+    socket.onclose?.({ code: 1006 });
+    await expect(dropped.finish()).resolves.toEqual({ ok: false, why: 'lost' });
+
+    const silent = open();
+    ready();
+    silent.send(chunk(false), false);
+    const silentDone = silent.finish();
+    await Promise.resolve();
+    serverContent({ generationComplete: true });
+    await expect(silentDone).resolves.toEqual({ ok: false, why: 'empty' });
+
+    const cancelled = open();
+    ready();
+    cancelled.send(chunk(), true);
+    const pending = cancelled.finish();
+    await Promise.resolve();
+    cancelled.cancel();
+    expect(socket.closed).toBe(true);
+    expect(socket.onmessage).toBeNull();
+    await expect(pending).resolves.toEqual({ ok: false, why: 'lost' });
+  });
+});

@@ -206,7 +206,7 @@ export function processingSummary(
 /** A provider model's display name ("GPT Transcribe"), else its id. */
 export function modelLabel(source: string, task: SheetTask, modelId: string | undefined): string {
   if (!modelId) return '';
-  const scope = task === 'meeting' ? 'dictation' : task;
+  const scope = task === 'meeting' || task === 'upload' ? 'dictation' : task;
   const models = getMobileProvidersForScope(scope).find((item) => item.id === source)?.models;
   const found = models?.find((model) => model.id === modelId);
   if (found) return found.name;

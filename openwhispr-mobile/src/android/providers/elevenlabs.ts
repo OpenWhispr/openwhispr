@@ -23,45 +23,63 @@ export const SCRIBE_SILENCE_MARKER = '[pause]';
 // ElevenLabs lists Filipino rather than Tagalog.
 const LANGUAGE_CODES: Record<string, string> = { tl: 'fil' };
 
+export function normalizeElevenLabsLanguage(language: string | undefined): string | undefined {
+  return language && language !== 'auto' ? (LANGUAGE_CODES[language] ?? language) : undefined;
+}
+
 const normalizeKeyterm = (raw: string): string => raw.replace(KEYTERM_WHITESPACE, ' ').trim();
 
 /** Whether ElevenLabs takes this dictionary term as a keyterm rather than refusing the request. */
-export function isElevenLabsKeyterm(raw: string): boolean {
+export function isElevenLabsKeyterm(
+  raw: string,
+  maxChars = ELEVENLABS_MAX_KEYTERM_CHARS,
+  maxWords = MAX_KEYTERM_WORDS,
+): boolean {
   const term = normalizeKeyterm(raw);
   return (
     !!term &&
-    [...term].length <= ELEVENLABS_MAX_KEYTERM_CHARS &&
-    term.split(' ').length <= MAX_KEYTERM_WORDS &&
+    [...term].length <= maxChars &&
+    term.split(' ').length <= maxWords &&
     !FORBIDDEN_KEYTERM_CHARS.test(term)
   );
 }
 
 /**
  * The dictionary tiers with the terms ElevenLabs would refuse taken out, so they don't use up
- * the 100-term budget before the keyterms are picked. Tier order (personal first) is kept.
+ * the keyterm budget before the keyterms are picked. Tier order (personal first) is kept.
  */
-export function elevenLabsKeytermTiers(tiers: string[][]): string[][] {
+export function elevenLabsKeytermTiers(
+  tiers: string[][],
+  maxChars = ELEVENLABS_MAX_KEYTERM_CHARS,
+): string[][] {
   return tiers.map((tier) =>
     tier
       .map((entry) =>
-        promptTerms(entry, Number.MAX_SAFE_INTEGER).filter(isElevenLabsKeyterm).join(', '),
+        promptTerms(entry, Number.MAX_SAFE_INTEGER)
+          .filter((raw) => isElevenLabsKeyterm(raw, maxChars))
+          .join(', '),
       )
       .filter(Boolean),
   );
 }
 
 /** Dictionary words ElevenLabs takes as keyterms: deduplicated, each within its limits. */
-export function elevenLabsKeyterms(terms: string[]): string[] {
+export function elevenLabsKeyterms(
+  terms: string[],
+  maxTerms = ELEVENLABS_MAX_KEYTERMS,
+  maxChars = ELEVENLABS_MAX_KEYTERM_CHARS,
+): string[] {
   const seen = new Set<string>();
   const kept: string[] = [];
+  if (maxTerms <= 0 || maxChars <= 0) return kept;
   for (const raw of terms) {
-    if (!isElevenLabsKeyterm(raw)) continue;
+    if (!isElevenLabsKeyterm(raw, maxChars)) continue;
     const term = normalizeKeyterm(raw);
     const key = term.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
     kept.push(term);
-    if (kept.length === ELEVENLABS_MAX_KEYTERMS) break;
+    if (kept.length >= maxTerms) break;
   }
   return kept;
 }
@@ -99,11 +117,14 @@ export const elevenLabsProvider: PlatformTranscriptionProvider = {
   endpoint: 'https://api.elevenlabs.io/v1',
   models: [
     { id: MODEL, name: 'Scribe v3' },
+    { id: 'scribe_v3_live', name: 'Scribe v3 Live', streaming: true },
     { id: 'scribe_v2', name: 'Scribe v2' },
   ],
   async transcribe({ apiKey, modelId, audioUri, mimeType, language, prompt, signal }) {
-    const languageCode =
-      language && language !== 'auto' ? (LANGUAGE_CODES[language] ?? language) : undefined;
+    const languageCode = normalizeElevenLabsLanguage(language);
+    const trimmedModel = modelId?.trim();
+    const batchModel =
+      !trimmedModel || /_(realtime|live)$/i.test(trimmedModel) ? MODEL : trimmedModel;
     const send = (terms: string[]) => {
       const form = new FormData();
       // React Native reads a file part from its uri.
@@ -112,7 +133,7 @@ export const elevenLabsProvider: PlatformTranscriptionProvider = {
         name: fileName(mimeType),
         type: mimeType || 'audio/mp4',
       } as unknown as Blob);
-      form.append('model_id', modelId || MODEL);
+      form.append('model_id', batchModel);
       // Scribe tags sounds like "(laughter)" unless told not to, and they would be pasted.
       form.append('tag_audio_events', 'false');
       form.append('timestamps_granularity', 'none');
