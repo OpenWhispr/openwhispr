@@ -340,7 +340,14 @@ test("Arabic defines every CLDR plural category for each counted message", () =>
 // and "many"; without them i18next returns the raw key. Checked for the
 // Dictionary page's strings, which all count words or members.
 test("the dictionary's counted strings define every plural form they need", () => {
-  const needed = { es: ["many"], fr: ["many"], it: ["many"], pt: ["many"], ru: ["few", "many"] };
+  const needed = {
+    es: ["many"],
+    fr: ["many"],
+    it: ["many"],
+    pt: ["many"],
+    ru: ["few", "many"],
+    uk: new Intl.PluralRules("uk").resolvedOptions().pluralCategories,
+  };
   const bases = [...flatten(load("en", "translation")).keys()]
     .filter((key) => key.startsWith("dictionary.") && key.endsWith("_other"))
     .map(stripPlural);
@@ -354,6 +361,35 @@ test("the dictionary's counted strings define every plural form they need", () =
     );
     assert.deepEqual(missing, [], `${lang}/translation is missing:\n${missing.join("\n")}`);
   }
+});
+
+test("Ukrainian dictionary counts resolve locally for each CLDR category", async () => {
+  const i18next = require("i18next");
+  const instance = i18next.createInstance();
+  await instance.init({
+    lng: "uk",
+    fallbackLng: "en",
+    resources: {
+      uk: { translation: load("uk", "translation") },
+      en: { translation: load("en", "translation") },
+    },
+    interpolation: { escapeValue: false },
+  });
+
+  const bases = [...flatten(load("en", "translation")).keys()]
+    .filter((key) => key.startsWith("dictionary.") && key.endsWith("_other"))
+    .map(stripPlural);
+  const rules = new Intl.PluralRules("uk");
+  for (const base of bases) {
+    for (const count of [0, 1, 2, 5, 11, 21, 24, 100, 1.5]) {
+      const details = instance.t(base, { count, returnDetails: true });
+      assert.equal(details.usedLng, "uk", `${base} count=${count}`);
+      assert.equal(details.exactUsedKey, `${base}_${rules.select(count)}`);
+    }
+  }
+  assert.equal(instance.t("dictionary.shared.locked.wordCount", { count: 21 }), "21 слово");
+  assert.equal(instance.t("dictionary.shared.locked.wordCount", { count: 24 }), "24 слова");
+  assert.equal(instance.t("dictionary.shared.locked.wordCount", { count: 11 }), "11 слів");
 });
 
 test("billing summaries and seat purchases have localized copy, variables and plural forms", () => {
