@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const React = require("react");
 const { createRoot } = require("react-dom/client");
 const {
+  addTeardown,
   createRendererServer,
   installBrowserGlobals,
   installHookDom,
@@ -10,7 +11,7 @@ const {
 
 async function mountSurface(t, initialProps) {
   let root = null;
-  t.after(async () => {
+  addTeardown(t, async () => {
     if (root) {
       await React.act(async () => root.unmount());
       root = null;
@@ -137,6 +138,21 @@ test("layout resize resolves early on resize event and reveals after one post-re
   assert.equal(h.resizeRemoves(), 1, "resize timer was cleared when the event arrived");
 });
 
+test("layout resize falls back to the 120ms timer when no resize event arrives", async (t) => {
+  const h = await mountSurface(t, { visible: true, layout: "modal", focus: true });
+  await h.frame(2);
+  assert.equal(h.resizeListeners.size, 1);
+  assert.equal(h.surface().shown, false);
+
+  await React.act(async () => t.mock.timers.tick(120));
+  assert.equal(h.resizeListeners.size, 0);
+  assert.equal(h.resizeRemoves(), 1);
+  assert.equal(h.surface().shown, false, "still waits one post-resize frame");
+
+  await h.frame(1);
+  assert.equal(h.surface().shown, true);
+});
+
 test("unmounting during a layout resize removes the resize listener and cancels its timer", async (t) => {
   const h = await mountSurface(t, { visible: true, layout: "modal", focus: true });
   await h.frame(2);
@@ -172,7 +188,7 @@ test("unmounting while agentWindowSetLayout is in flight cleans up and never set
   assert.equal(h.resizeRemoves(), 1);
 });
 
-test("agentWindowSetLayout rejection cleans up waitForResize and recovers shown", async (t) => {
+test("agentWindowSetLayout rejection or false return cleans up waitForResize, keeps appliedLayout, and recovers shown", async (t) => {
   const h = await mountSurface(t, { visible: true, layout: "modal", focus: true });
   h.setLayoutImpl(async () => {
     throw new Error("ipc failed");
@@ -183,6 +199,22 @@ test("agentWindowSetLayout rejection cleans up waitForResize and recovers shown"
   assert.equal(h.surface().shown, true, "window does not stay wedged invisible");
   t.mock.timers.tick(200);
   assert.equal(h.resizeRemoves(), 1);
+
+  // Returning false also cleans up and leaves appliedLayout at "pill" (next modal still resizes).
+  h.setLayoutImpl(async () => false);
+  await h.render({ visible: true, layout: "modal", focus: false });
+  await h.frame(2);
+  assert.equal(h.resizeListeners.size, 0);
+  assert.equal(h.resizeRemoves(), 2);
+  assert.equal(h.surface().shown, true);
+
+  h.setLayoutImpl(async () => true);
+  await h.render({ visible: true, layout: "modal", focus: true });
+  await h.frame(1);
+  assert.equal(h.layoutCalls.length, 2, "appliedLayout stayed pill, so modal still waits 2 frames");
+  await h.frame(1);
+  assert.equal(h.layoutCalls.length, 3);
+  assert.equal(h.resizeListeners.size, 1);
 });
 
 test("forgetBounds during in-flight setLayout keeps appliedLayout reset to pill", async (t) => {
@@ -277,6 +309,59 @@ test("hide aborts an in-flight layout resize so it cannot flash opaque before hi
   await hiding;
   assert.equal(h.hideCalls(), 1);
   assert.equal(h.surface().shown, false);
+});
+
+test("prop changes while visible stays true during close do not abort hide or flash opaque", async (t) => {
+  const h = await mountSurface(t, { visible: true, layout: "standalone", focus: true, wide: true });
+  await h.frame(2);
+  await h.fireResize();
+  await h.frame(1);
+  assert.equal(h.surface().shown, true);
+  const layoutsBeforeClose = h.layoutCalls.length;
+
+  let hiding;
+  await React.act(async () => {
+    hiding = h.surface().hide();
+  });
+  // Simulates AgentWindow close(): newChat() clears pendingCard/messages before dispatch("hide").
+  await h.render({ visible: true, layout: "pill", focus: false, wide: false });
+  await h.frame(1);
+  assert.equal(h.hideCalls(), 0);
+  assert.equal(h.layoutCalls.length, layoutsBeforeClose, "does not start a layout update while closing");
+  assert.equal(h.surface().shown, false);
+
+  await h.frame(1);
+  await hiding;
+  assert.equal(h.hideCalls(), 1, "agentWindowHide still fires despite prop updates during close");
+  assert.equal(h.layoutCalls.length, layoutsBeforeClose);
+  assert.equal(h.surface().shown, false);
+});
+
+test("agentWindowHide rejection resolves cleanly, clears hideRef, and preserves appliedLayout", async (t) => {
+  const h = await mountSurface(t, { visible: true, layout: "modal", focus: true });
+  await h.frame(2);
+  await h.fireResize();
+  await h.frame(1);
+
+  h.setHideImpl(async () => {
+    throw new Error("hide failed");
+  });
+  let hiding;
+  await React.act(async () => {
+    hiding = h.surface().hide();
+  });
+  await h.frame(2);
+  await hiding;
+  assert.equal(h.hideCalls(), 1);
+
+  // Subsequent hide runs fresh (hideRef was cleared) and succeeds.
+  h.setHideImpl(async () => true);
+  await React.act(async () => {
+    hiding = h.surface().hide();
+  });
+  await h.frame(2);
+  await hiding;
+  assert.equal(h.hideCalls(), 2);
 });
 
 test("unmounting or forgetBounds during hide cancels pending frames and skips agentWindowHide", async (t) => {

@@ -70,6 +70,7 @@ export function useAgentSurface({
   const [shown, setShown] = useState(false);
   // The layout main last sized the window for; a hide shrinks it to the pill.
   const appliedLayoutRef = useRef<AgentWindowLayout>("pill");
+  const wasVisibleRef = useRef(false);
   const layoutAbortRef = useRef<AbortController | null>(null);
   const hideRef = useRef<{ controller: AbortController; promise: Promise<void> } | null>(null);
 
@@ -84,16 +85,24 @@ export function useAgentSurface({
   );
 
   useEffect(() => {
+    const reopened = visible && !wasVisibleRef.current;
+    wasVisibleRef.current = visible;
     if (!visible) return undefined;
-    // Re-opening cancels any in-flight hide so it cannot hide the newly shown window.
-    hideRef.current?.controller.abort();
-    hideRef.current = null;
+    if (reopened) {
+      // Re-opening cancels any in-flight hide so it cannot hide the newly shown window.
+      hideRef.current?.controller.abort();
+      hideRef.current = null;
+    } else if (hideRef.current && !hideRef.current.controller.signal.aborted) {
+      // Prop changes while closing (e.g. newChat clearing a card before dispatch("hide"))
+      // must not cancel the in-flight hide or flash the window opaque.
+      return undefined;
+    }
     const controller = new AbortController();
     layoutAbortRef.current = controller;
     const { signal } = controller;
     const widePill = layout === "pill" && wide;
     void (async () => {
-      let resizes = appliedLayoutRef.current !== layout;
+      const resizes = appliedLayoutRef.current !== layout;
       if (resizes) {
         setShown(false);
         await nextFrame(signal);
@@ -104,7 +113,6 @@ export function useAgentSurface({
         await nextFrame(signal);
       }
       if (signal.aborted) return;
-      resizes = appliedLayoutRef.current !== layout;
       const resizeAbort = resizes ? new AbortController() : null;
       const onAbort = () => resizeAbort?.abort();
       if (resizeAbort) signal.addEventListener("abort", onAbort, { once: true });
@@ -153,8 +161,8 @@ export function useAgentSurface({
         await nextFrame(controller.signal);
         if (controller.signal.aborted) return;
         try {
-          await window.electronAPI?.agentWindowHide?.();
-          if (!controller.signal.aborted) appliedLayoutRef.current = "pill";
+          const ok = await window.electronAPI?.agentWindowHide?.();
+          if (!controller.signal.aborted && ok !== false) appliedLayoutRef.current = "pill";
         } catch {
           // Main window is unavailable or already closing; let callers finish hiding state.
         }
