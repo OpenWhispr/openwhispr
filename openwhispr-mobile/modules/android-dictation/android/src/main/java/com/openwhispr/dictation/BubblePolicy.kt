@@ -138,6 +138,47 @@ object BubblePolicy {
   /** Only a focused, editable field that isn't a password can take dictation. */
   fun canDictate(editable: Boolean, password: Boolean) = editable && !password
 
+  private const val INPUT_CLASS_MASK = 0x0000000f
+  private const val INPUT_VARIATION_MASK = 0x00000ff0
+  private const val INPUT_CLASS_TEXT = 0x00000001
+  private const val INPUT_CLASS_NUMBER = 0x00000002
+  private const val TEXT_PASSWORD = 0x00000080
+  private const val TEXT_VISIBLE_PASSWORD = 0x00000090
+  private const val TEXT_WEB_PASSWORD = 0x000000e0
+  private const val NUMBER_PASSWORD = 0x00000010
+  private const val IME_ACTION_MASK = 0x000000ff
+  private const val IME_ACTION_SEARCH = 0x00000003
+
+  /**
+   * Whether an editor connection's [inputType] (`EditorInfo.inputType`) can take dictation when the
+   * window hides its accessibility tree (Gmail's `mailto:` compose). `TYPE_NULL` (0) isn't a text box,
+   * and text or number password variations never take dictation.
+   */
+  fun canDictateInputType(inputType: Int): Boolean {
+    if (inputType == 0) return false
+    return when (inputType and (INPUT_CLASS_MASK or INPUT_VARIATION_MASK)) {
+      INPUT_CLASS_TEXT or TEXT_PASSWORD,
+      INPUT_CLASS_TEXT or TEXT_VISIBLE_PASSWORD,
+      INPUT_CLASS_TEXT or TEXT_WEB_PASSWORD,
+      INPUT_CLASS_NUMBER or NUMBER_PASSWORD -> false
+      else -> true
+    }
+  }
+
+  /** Whether an editor connection is a search box: its IME action is Search, or its labels say so. */
+  fun editorSearchField(imeOptions: Int, labels: List<CharSequence?>): Boolean =
+    (imeOptions and IME_ACTION_MASK) == IME_ACTION_SEARCH || searchField(labels, emptyList())
+
+  /** Stable identity for an editor connection's field, without reading its text. */
+  fun editorFieldKey(
+    pkg: String,
+    fieldId: Int,
+    fieldName: String?,
+    hint: CharSequence?,
+    inputType: Int,
+    imeOptions: Int,
+  ): Int = listOf(pkg, fieldId, fieldName.orEmpty(), hint?.toString().orEmpty(), inputType, imeOptions).hashCode()
+
   /** How far below a focused container that isn't a text box the service looks for one, and how many nodes it reads. */
   const val CONTAINED_FIELD_DEPTH = 3
   const val CONTAINED_FIELD_NODES = 64

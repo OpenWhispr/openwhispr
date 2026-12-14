@@ -1,8 +1,9 @@
 <!--
-  isAccessibilityTool is true: Android 14+ hides content marked accessibility-data-sensitive from services
-  that aren't accessibility tools, and Gmail marks its compose screen that way when another app opens it
-  with a mailto: link (Get help, any app's email link). Without it the service reads no text box there and
-  the bubble never shows (Rob Prouse, 4 Dec 2026). Keep it true unless Play asks otherwise.
+  isAccessibilityTool stays false: Google Play reserves true for apps whose main purpose is helping
+  people with disabilities, and lists voice assistants as ineligible. Screens marked
+  accessibility-data-sensitive (Gmail's compose opened from a mailto: link) hide their layout tree
+  from non-tools on Android 14+, so the service reaches their focused text box through
+  flagInputMethodEditor instead (ServiceTyping).
 -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
  android:description="@string/ow_insertion_description"
@@ -11,4 +12,4 @@
  android:accessibilityFlags="flagReportViewIds|flagRetrieveInteractiveWindows|flagInputMethodEditor"
  android:canRetrieveWindowContent="true"
  android:notificationTimeout="100"
- android:isAccessibilityTool="true" />
+ android:isAccessibilityTool="false" />

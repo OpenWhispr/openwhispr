@@ -3,6 +3,7 @@ import Constants from 'expo-constants';
 import { useTranslation } from 'react-i18next';
 import { Text } from '@/components/ui/Text';
 import { openExternal, openMail } from '@/android/shared/lib/openExternal';
+import { supportMailBody } from '@/android/lib/supportMail';
 import { Group, ListRow, SettingsPage, useSettings } from './settings/kit';
 
 export default function HelpScreen() {
@@ -14,7 +15,7 @@ export default function HelpScreen() {
         <ListRow
           title={t('support')}
           onPress={() => {
-            void openMail('support@openwhispr.com', 'Android support');
+            void openMail('support@openwhispr.com', 'Android support', supportMailBody());
           }}
         />
         <ListRow

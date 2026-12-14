@@ -244,4 +244,30 @@ class BubblePolicyTest {
     assertEquals(OverlayLayer.APP, layer(current = OverlayLayer.APP, systemField = true, touching = true))
     assertEquals(OverlayLayer.ABOVE_SHADE, layer(current = OverlayLayer.ABOVE_SHADE, touching = true))
   }
+
+  @Test fun editorInputTypesTakeDictationExceptNullAndPasswords() {
+    // Gmail's mailto: subject (EditText) and body (WebView) report text input types, with flags above bit 11.
+    assertTrue(BubblePolicy.canDictateInputType(0x00004031)) // TYPE_CLASS_TEXT | TYPE_TEXT_VARIATION_EMAIL_SUBJECT | CAP_SENTENCES
+    assertTrue(BubblePolicy.canDictateInputType(0x000200a1)) // TYPE_CLASS_TEXT | TYPE_TEXT_VARIATION_WEB_EDIT_TEXT | MULTI_LINE
+    assertTrue(BubblePolicy.canDictateInputType(0x00000002)) // TYPE_CLASS_NUMBER (plain number box)
+    // TYPE_NULL (0) isn't a text editor; every text or number password variation stays off-limits, flags included.
+    assertFalse(BubblePolicy.canDictateInputType(0))
+    assertFalse(BubblePolicy.canDictateInputType(0x00000081)) // TYPE_TEXT_VARIATION_PASSWORD
+    assertFalse(BubblePolicy.canDictateInputType(0x00080081)) // TYPE_TEXT_VARIATION_PASSWORD | FLAG_NO_SUGGESTIONS
+    assertFalse(BubblePolicy.canDictateInputType(0x00000091)) // TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+    assertFalse(BubblePolicy.canDictateInputType(0x000000e1)) // TYPE_TEXT_VARIATION_WEB_PASSWORD
+    assertFalse(BubblePolicy.canDictateInputType(0x00000012)) // TYPE_NUMBER_VARIATION_PASSWORD
+  }
+
+  @Test fun editorSearchAndFieldIdentityFollowEditorAttributes() {
+    // IME_ACTION_SEARCH (3) in the bottom byte of imeOptions marks a search box, even with IME flags set.
+    assertTrue(BubblePolicy.editorSearchField(0x02000003, listOf(null)))
+    assertTrue(BubblePolicy.editorSearchField(0x00000006, listOf("Search mail")))
+    assertFalse(BubblePolicy.editorSearchField(0x00000005, listOf("Subject", "Compose email")))
+    // Subject and body in the same compose screen get distinct keys, and re-reading the same field matches.
+    val subject = BubblePolicy.editorFieldKey("com.google.android.gm", 101, "subject", "Subject", 0x4031, 0x05)
+    val body = BubblePolicy.editorFieldKey("com.google.android.gm", 102, "body", "Compose email", 0x200a1, 0x01)
+    assertNotEquals(subject, body)
+    assertEquals(subject, BubblePolicy.editorFieldKey("com.google.android.gm", 101, "subject", "Subject", 0x4031, 0x05))
+  }
 }

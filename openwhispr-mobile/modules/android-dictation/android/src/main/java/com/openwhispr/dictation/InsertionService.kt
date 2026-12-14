@@ -20,7 +20,10 @@ class InsertionService : AccessibilityService() {
     /** Only a guard against a cycle: [isPartial] walks to the window's root, and a tree deeper counts as partial. */
     private const val PARTIAL_ANCESTOR_LIMIT = 500
   }
-  private data class Target(val node: AccessibilityNodeInfo, val text: String, val start: Int, val end: Int)
+  private sealed interface Target {
+    data class Node(val node: AccessibilityNodeInfo, val text: String, val start: Int, val end: Int) : Target
+    data class Editor(val pkg: String, val key: Int, val field: Field) : Target
+  }
   private var target: Target? = null
   /**
    * The package of the app the last captured field belongs to, "" when there was no field. Tone &
@@ -90,6 +93,15 @@ class InsertionService : AccessibilityService() {
   override fun onAccessibilityEvent(event: AccessibilityEvent?) {
     handler.removeCallbacks(typingCheck); handler.postDelayed(typingCheck, 120)
   }
+  @androidx.annotation.RequiresApi(33)
+  override fun onCreateInputMethod(): android.accessibilityservice.InputMethod =
+    ServiceTyping.createInputMethod(this) { onEditorChanged() }
+  private val lateTypingCheck = Runnable { refreshTyping() }
+  private fun onEditorChanged() {
+    handler.removeCallbacks(typingCheck); handler.postDelayed(typingCheck, 120)
+    // A hidden window drops its focus events while its keyboard opens, so look once more after it rises.
+    handler.removeCallbacks(lateTypingCheck); handler.postDelayed(lateTypingCheck, 350)
+  }
   /** One reading of the watched field; reschedules itself while the watch lasts. */
   private fun pollField() {
     val field = watched ?: return
@@ -116,11 +128,23 @@ class InsertionService : AccessibilityService() {
     watch.stop(); watched?.recycle(); watched = null
   }
   private val typingCheck = Runnable { refreshTyping() }
+  private var editorFallbackLogged: Int? = null
   fun refreshTyping() {
     val service = DictationService.instance ?: return
     val keyboard = runCatching { windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD } }.getOrNull()
     val top = keyboard?.let { Rect().also(it::getBoundsInScreen).top }
     val field = if (keyboard == null) null else runCatching { focusedField() }.getOrNull()
+    if (keyboard != null && field == null && Build.VERSION.SDK_INT >= 33) {
+      val editor = runCatching { ServiceTyping.focusedEditor(this, packageName) }.getOrNull()
+      if (editor != null) {
+        if (editor.key != editorFallbackLogged) {
+          editorFallbackLogged = editor.key
+          DebugLog.event('I', "ins", "editor_fallback", "pkg" to editor.pkg, "search" to editor.search)
+        }
+        service.onTyping(true, top, editor.key, editor.search, false)
+        return
+      }
+    }
     val typing = field != null && BubblePolicy.canDictate(field.isEditable, field.isPassword)
     // The focused node's identity (window and source id) tells a newly focused field from typing in the same one.
     val key = field?.hashCode()
@@ -154,7 +178,7 @@ class InsertionService : AccessibilityService() {
     return BubblePolicy.searchField(labels, classes)
   }
   override fun onInterrupt() { clearTarget(); stopWatch() }
-  override fun onDestroy() { handler.removeCallbacks(typingCheck); clearTarget(); stopWatch(); instance = null; DictationService.instance?.onTyping(false, null); DictationService.emit?.invoke("onStatusChange", emptyMap()); super.onDestroy() }
+  override fun onDestroy() { handler.removeCallbacks(typingCheck); handler.removeCallbacks(lateTypingCheck); clearTarget(); stopWatch(); instance = null; DictationService.instance?.onTyping(false, null); DictationService.emit?.invoke("onStatusChange", emptyMap()); super.onDestroy() }
   /** Moves the caret after edited words still highlighted from [insert], unless the user moved on. */
   private fun settleHighlight(start: Int, end: Int) {
     val node = focusedField() ?: return
@@ -163,7 +187,7 @@ class InsertionService : AccessibilityService() {
       if (field.start == start && field.end == end) select(node, end, end)
     } finally { node.recycle() }
   }
-  fun clearTarget() { target?.node?.recycle(); target = null }
+  fun clearTarget() { (target as? Target.Node)?.node?.recycle(); target = null }
   private var containedLogged: Int? = null
   /**
    * The node the keyboard types into. Usually the input-focused node itself; when that isn't a text box
@@ -252,14 +276,21 @@ class InsertionService : AccessibilityService() {
     stopWatch()
     clearTarget()
     targetApp = ""
-    val node = focusedField() ?: return ""
+    val node = focusedField()
+    if (node == null) {
+      if (Build.VERSION.SDK_INT < 33) return ""
+      val snapshot = runCatching { ServiceTyping.readEditor(this, packageName) }.getOrNull() ?: return ""
+      targetApp = snapshot.pkg
+      target = Target.Editor(snapshot.pkg, snapshot.key, snapshot.field)
+      return snapshot.field.text.substring(snapshot.field.start, snapshot.field.end)
+    }
     targetApp = node.packageName?.toString().orEmpty()
     if (!node.isEditable || node.isPassword) { node.recycle(); return "" }
     val (text, start, end) = resolvedField(node)
     if (start < 0 || end < start || end > text.length) {
       node.recycle(); return ""
     }
-    target = Target(node, text, start, end)
+    target = Target.Node(node, text, start, end)
     return text.substring(start, end)
   }
   /**
@@ -267,7 +298,8 @@ class InsertionService : AccessibilityService() {
    * selection bounds of the focused field, and only when the user holds the bubble.
    */
   fun hasSelection(): Boolean {
-    val node = focusedField() ?: return false
+    val node = focusedField()
+    if (node == null) return Build.VERSION.SDK_INT >= 33 && runCatching { ServiceTyping.hasSelection(this, packageName) }.getOrDefault(false)
     return try {
       if (!node.isEditable || node.isPassword) false
       else readField(node).let { it.end > it.start && it.start >= 0 }
@@ -334,6 +366,13 @@ class InsertionService : AccessibilityService() {
     }
     val complete: (Boolean) -> Unit = { ok -> outcome(ok, if (ok) "verified" else "not_verified") }
     val captured = target ?: return outcome(false, "no_target")
+    if (captured is Target.Editor) {
+      method = InsertMethod.TYPE
+      partial = true
+      insertIntoEditor(captured, text, highlight, run, ::outcome, complete)
+      return
+    }
+    captured as Target.Node
     val current = focusedField()
     if (current == null) { clearTarget(); return outcome(false, "no_focus") }
     if (!current.isEditable || current.isPassword) { current.recycle(); clearTarget(); return outcome(false, "not_editable") }
@@ -398,6 +437,58 @@ class InsertionService : AccessibilityService() {
       // Nor in a field that shows only part of its text: scrolling changes which lines it shows.
       if (verified && !ranOn && !partial && !current.isPassword) runCatching { startWatch(current, after!!) }
       current.recycle(); complete(verified)
+    }
+    handler.postDelayed({ verify(0) }, InsertionPlan.VERIFY_DELAYS_MS[0])
+  }
+
+  /**
+   * Writes [text] into an editor whose window hid its accessibility tree (Gmail's `mailto:` compose),
+   * typing through the service's input connection and reading back around the caret to verify it landed.
+   */
+  private fun insertIntoEditor(
+    captured: Target.Editor,
+    text: String,
+    highlight: Boolean,
+    run: String?,
+    outcome: (Boolean, String) -> Unit,
+    complete: (Boolean) -> Unit,
+  ) {
+    if (Build.VERSION.SDK_INT < 33) { clearTarget(); return outcome(false, "no_focus") }
+    val snapshot = runCatching { ServiceTyping.readEditor(this, packageName) }.getOrNull()
+    if (snapshot == null) { clearTarget(); return outcome(false, "no_focus") }
+    if (snapshot.pkg != captured.pkg || snapshot.key != captured.key) {
+      clearTarget(); return outcome(false, "field_changed")
+    }
+    val (currentText, start, end) = snapshot.field
+    val plan = InsertionPlan.plan(
+      captured.field.text, captured.field.start, captured.field.end, currentText, start, end, text,
+    ) ?: run { clearTarget(); return outcome(false, "no_plan") }
+    val words = InsertionPlan.pasted(plan, start)
+    val docStart = if (snapshot.offset >= 0) snapshot.offset + start else -1
+    val docEnd = if (docStart >= 0) docStart + words.length else -1
+    val highlightRange = if (highlight && docStart >= 0) docStart..docEnd else null
+    val pieces = runCatching {
+      ServiceTyping.typeEditor(this, captured.pkg, captured.key, snapshot.field, words, highlightRange)
+    }.getOrDefault(0)
+    clearTarget()
+    DebugLog.event('I', "ins", "type", "ok" to (pieces > 0), "pieces" to pieces, "editor_only" to true)
+    if (pieces <= 0 && words.isNotEmpty()) return outcome(false, "type_refused")
+    fun verify(attempt: Int) {
+      val after = runCatching { ServiceTyping.readEditor(this, packageName) }.getOrNull()
+        ?.takeIf { it.pkg == captured.pkg && it.key == captured.key }?.field?.text
+      val verified = after != null && InsertionPlan.landedInPart(currentText, after, text)
+      val last = attempt + 1 >= InsertionPlan.VERIFY_DELAYS_MS.size
+      if (!verified && after != null && !last) {
+        handler.postDelayed({ verify(attempt + 1) }, InsertionPlan.VERIFY_DELAYS_MS[attempt + 1]); return
+      }
+      if (after == null) DebugLog.event('W', "ins", "field_gone", "run" to run, "pkg" to captured.pkg)
+      if (verified && attempt > 0) DebugLog.event('I', "ins", "verified_late", "run" to run, "attempt" to attempt)
+      if (verified && highlightRange != null) {
+        handler.postDelayed({
+          runCatching { ServiceTyping.settleHighlight(this, captured.pkg, captured.key, docStart, docEnd) }
+        }, BubbleMenuPolicy.EDIT_HIGHLIGHT_MS)
+      }
+      complete(verified)
     }
     handler.postDelayed({ verify(0) }, InsertionPlan.VERIFY_DELAYS_MS[0])
   }
