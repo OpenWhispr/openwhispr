@@ -45,6 +45,7 @@ const ANDROID_ONLY = [
 // the same), not by content.
 const SHARED_BUILD = [
   /^package(?:-lock)?\.json$/,
+  /^audit-ci\.json$/,
   /^app\.base\.json$/,
   /^app\.config\.js$/,
   /^eas\.json$/,

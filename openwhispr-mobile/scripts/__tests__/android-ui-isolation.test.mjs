@@ -93,6 +93,7 @@ test('shared build files are left to the iOS fingerprint, not the content rule',
     fileViolations(
       [
         change('M', 'package.json', 'b', 'a'),
+        change('M', 'audit-ci.json', 'b', 'a'),
         change('M', 'app.base.json', 'b', 'a'),
         change('M', 'metro.config.js', 'b', 'a'),
         change('M', 'tailwind.config.js', 'b', 'a'),
