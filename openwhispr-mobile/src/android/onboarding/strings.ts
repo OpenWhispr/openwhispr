@@ -42,6 +42,7 @@ export const onboardingEnglish = {
   noSpeech: 'We didn’t hear anything. Tap the bubble and try again.',
   practiceFailedHold: 'That didn’t work. Hold the bubble to try again.',
   noSpeechHold: 'We didn’t hear anything. Hold the bubble and try again.',
+  practiceSignIn: 'Sign in after setup to keep using the assistant. Tap Skip to continue.',
   languagesTitle: 'Choose your [languages]',
   languagesBody: 'We picked these from your phone’s languages. Add or remove any.',
   addLanguage: 'Add a language',
@@ -136,7 +137,7 @@ export const onboardingEnglish = {
   hintSayFriendlier: 'Say [“make it friendlier”]',
   editDone: 'Well done. [Only what you selected] was rewritten.',
   editEmailSample:
-    'Hi Tim,\n\nCould we move our call to Friday at 4pm? Let me know if that works for you.\n\nThanks,\nJosh',
+    'Hi Tim,\n\nCould we move our call to Friday at 4pm? Let me know if that works for you.\n\nThanks',
   menuAssistant: 'Assistant',
   menuAssistantBody: 'Write or reply for you',
   menuTranslate: 'Translate',

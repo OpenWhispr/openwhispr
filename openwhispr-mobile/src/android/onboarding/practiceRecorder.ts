@@ -1,8 +1,6 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import { AndroidDictation } from '../../../modules/android-dictation/src';
-import { ReasoningService } from '@/android/reasoning/ReasoningService';
-import { getAccountFirstName } from '@/android/shared/lib/accountDisplay';
-import { useAuthStore } from '@/android/store/useAuthStore';
+import { isAccountRequiredError } from '@/android/shared/lib/accountRequiredError';
 import { createAndroidJob, processAndroidAudio, type AndroidJob } from '../pipeline';
 import { dlog, newRunId } from '@/android/lib/debugLog';
 import { failureFields } from '@/android/dictation/dictationLog';
@@ -11,64 +9,21 @@ import { failureFields } from '@/android/dictation/dictationLog';
 const PRACTICE_ROUTE: AndroidJob['route'] = {
   provider: 'cloud',
   cleanupRoute: { mode: 'openwhispr', scope: 'cleanup' },
+  agentRoute: { mode: 'openwhispr', scope: 'agent' },
 };
 
-export type PracticeFormat = 'email';
-
-// The request carries no hint about the field, so the Gmail practice asks the model for the shape
-// the practice shows.
-const FORMAT_PROMPTS: Record<PracticeFormat, string> = {
-  email:
-    'Format the dictated text as a short email. Put the greeting on its own line, then a blank line, then the body starting with a capital letter, then a blank line. End with the closing word (such as Thanks or Best) on its own line followed by a comma, and the sender’s name on the line after it. When the speaker corrects themselves, keep only the corrected version. Keep the speaker’s language and wording otherwise. Return only the email, with no subject line and no introduction.',
-};
-
-// Models fill unknown names with "[Name]" or "[Your Name]"; the Gmail card must read as a real email.
-function noPlaceholders(sender: string | null): string {
-  return ` Never leave placeholders in square brackets such as [Name] or [Your Name]: use the names the text gives${
-    sender ? `, sign it from ${sender}` : ''
-  }, and leave out a name nobody gave (a greeting becomes "Hi," and the closing word stands alone).`;
-}
-
-async function formatPractice(
-  text: string,
-  format: PracticeFormat,
-  job: AndroidJob,
-  signal: AbortSignal,
-): Promise<string> {
-  try {
-    const sender = getAccountFirstName(useAuthStore.getState().user);
-    const result = await ReasoningService.processText({
-      text,
-      systemPrompt: FORMAT_PROMPTS[format] + noPlaceholders(sender),
-      inferenceScope: 'cleanup',
-      inferenceRoute: job.route.cleanupRoute,
-      signal,
-      maxTokens: 384,
-    });
-    return result.text.trim() || text;
-  } catch (error) {
-    // The cleaned dictation is still a good result; formatting is the bonus.
-    dlog.warn('dict', 'practice.format_failed', {
-      run: job.run,
-      surface: 'practice',
-      ...failureFields(error),
-    });
-    console.warn(
-      '[onboarding] practice formatting failed',
-      job.route.provider,
-      (error as Error).message,
-    );
-    if (signal.aborted) throw new Error('Cancelled.');
-    return text;
-  }
-}
-
-type PracticeFailureKey = 'noSpeech' | 'practiceFailed' | 'noSpeechHold' | 'practiceFailedHold';
+type PracticeFailureKey =
+  | 'noSpeech'
+  | 'practiceFailed'
+  | 'noSpeechHold'
+  | 'practiceFailedHold'
+  | 'practiceSignIn';
 
 /**
- * The practice's own words for a failure: no speech, or try again. The raw error (a native exception,
- * an HTTP status) goes to the log, never to the card. [gesture] is how the step starts a take: the
- * menu practices only start on a hold (a tap there just nudges), so their copy says hold.
+ * The practice's own words for a failure: no speech, free tries used up, or try again. The raw
+ * error (a native exception, an HTTP status) goes to the log, never to the card. [gesture] is how
+ * the step starts a take: the menu practices only start on a hold (a tap there just nudges), so
+ * their copy says hold.
  */
 export function practiceFailure(
   t: (key: PracticeFailureKey) => string,
@@ -76,8 +31,20 @@ export function practiceFailure(
   gesture: 'tap' | 'hold' = 'tap',
 ): string {
   const message = failure instanceof Error ? failure.message : String(failure);
+  const status =
+    typeof failure === 'object' && failure !== null
+      ? (failure as { status?: number }).status
+      : undefined;
   const hold = gesture === 'hold';
   if (/hear|speech/i.test(message)) return t(hold ? 'noSpeechHold' : 'noSpeech');
+  if (
+    isAccountRequiredError(failure) ||
+    status === 401 ||
+    /session expired|sign in (again|to use)|create an account to use/i.test(message)
+  ) {
+    console.warn('[onboarding] practice needs sign-in', message);
+    return t('practiceSignIn');
+  }
   console.warn('[onboarding] practice failed', message);
   return t(hold ? 'practiceFailedHold' : 'practiceFailed');
 }
@@ -166,16 +133,16 @@ export class PracticeRecorder {
     await discard(await AndroidDictation.stopRecording(true).catch(() => null));
   }
 
-  async finish(format?: PracticeFormat): Promise<string> {
-    return this.run(createAndroidJob('dictate'), format);
+  async finish(): Promise<string> {
+    return this.run(createAndroidJob('dictate'));
   }
 
   /**
    * Practice 2: the spoken words are a request ("write Tim an email…"), run through the same
-   * Assistant pipeline the bubble's menu uses, then laid out as the email the Gmail card shows.
+   * Assistant pipeline the bubble's menu uses.
    */
   async finishWrite(): Promise<string> {
-    return this.run(createAndroidJob('write'), 'email');
+    return this.run(createAndroidJob('write'));
   }
 
   /**
@@ -186,7 +153,7 @@ export class PracticeRecorder {
     return this.run(createAndroidJob('edit', target, selection));
   }
 
-  private async run(base: AndroidJob, format?: PracticeFormat): Promise<string> {
+  private async run(base: AndroidJob): Promise<string> {
     if (!AndroidDictation) throw new Error('Dictation is not available on this device.');
     this.recording = false;
     const audio = await AndroidDictation.stopRecording(false);
@@ -201,8 +168,7 @@ export class PracticeRecorder {
     this.controller = controller;
     try {
       const job: AndroidJob = { ...base, route: PRACTICE_ROUTE, run };
-      const text = (await processAndroidAudio(audio, job, controller.signal, () => {})).trim();
-      return format ? await formatPractice(text, format, job, controller.signal) : text;
+      return (await processAndroidAudio(audio, job, controller.signal, () => {})).trim();
     } finally {
       if (this.controller === controller) this.controller = null;
       await FileSystem.deleteAsync(audio.uri, { idempotent: true }).catch(() => {});

@@ -37,6 +37,8 @@ export const onboardingTranslations: Record<string, Partial<Record<OnboardingKey
     noSpeech: 'No hemos oído nada. Toca la burbuja e inténtalo de nuevo.',
     practiceFailedHold: 'No ha funcionado. Mantén pulsada la burbuja para intentarlo de nuevo.',
     noSpeechHold: 'No hemos oído nada. Mantén pulsada la burbuja e inténtalo de nuevo.',
+    practiceSignIn:
+      'Inicia sesión después de la configuración para seguir usando el asistente. Toca Omitir para continuar.',
     languagesTitle: 'Elige tus [idiomas]',
     languagesBody:
       'Los hemos elegido a partir de los idiomas de tu teléfono. Añade o quita los que quieras.',
@@ -136,7 +138,7 @@ export const onboardingTranslations: Record<string, Partial<Record<OnboardingKey
     hintSayFriendlier: 'Di [“hazlo más amable”]',
     editDone: 'Bien hecho. [Solo lo que seleccionaste] se reescribió.',
     editEmailSample:
-      'Hola, Tim:\n\n¿Podemos mover nuestra llamada al viernes a las 16:00? Dime si te viene bien.\n\nGracias,\nJosh',
+      'Hola, Tim:\n\n¿Podemos mover nuestra llamada al viernes a las 16:00? Dime si te viene bien.\n\nGracias',
     menuAssistant: 'Asistente',
     menuAssistantBody: 'Escribe o responde por ti',
     menuTranslate: 'Traducir',
@@ -213,6 +215,8 @@ export const onboardingTranslations: Record<string, Partial<Record<OnboardingKey
     noSpeech: 'Nous n’avons rien entendu. Touchez la bulle et réessayez.',
     practiceFailedHold: 'Ça n’a pas marché. Maintenez la bulle pour réessayer.',
     noSpeechHold: 'Nous n’avons rien entendu. Maintenez la bulle et réessayez.',
+    practiceSignIn:
+      'Connectez-vous après la configuration pour continuer à utiliser l’assistant. Touchez Passer pour continuer.',
     languagesTitle: 'Choisissez vos [langues]',
     languagesBody:
       'Nous les avons choisies d’après les langues de votre téléphone. Ajoutez-en ou retirez-en.',
@@ -314,7 +318,7 @@ export const onboardingTranslations: Record<string, Partial<Record<OnboardingKey
     hintSayFriendlier: 'Dites [« rends-le plus chaleureux »]',
     editDone: 'Bravo. [Seule votre sélection] a été réécrite.',
     editEmailSample:
-      'Bonjour Tim,\n\nPourrions-nous déplacer notre appel à vendredi 16 h ? Dis-moi si cela te convient.\n\nMerci,\nJosh',
+      'Bonjour Tim,\n\nPourrions-nous déplacer notre appel à vendredi 16 h ? Dis-moi si cela te convient.\n\nMerci',
     menuAssistant: 'Assistant',
     menuAssistantBody: 'Écrit ou répond pour vous',
     menuTranslate: 'Traduire',
@@ -392,6 +396,8 @@ export const onboardingTranslations: Record<string, Partial<Record<OnboardingKey
     practiceFailedHold:
       'Das hat nicht geklappt. Halte die Blase gedrückt, um es erneut zu versuchen.',
     noSpeechHold: 'Wir haben nichts gehört. Halte die Blase gedrückt und versuche es erneut.',
+    practiceSignIn:
+      'Melde dich nach der Einrichtung an, um den Assistenten weiter zu nutzen. Tippe zum Fortfahren auf Überspringen.',
     languagesTitle: 'Wähle deine [Sprachen]',
     languagesBody:
       'Wir haben diese anhand der Sprachen deines Telefons ausgewählt. Füge welche hinzu oder entferne sie.',
@@ -493,7 +499,7 @@ export const onboardingTranslations: Record<string, Partial<Record<OnboardingKey
     hintSayFriendlier: 'Sag [„mach es freundlicher“]',
     editDone: 'Gut gemacht. [Nur deine Auswahl] wurde neu geschrieben.',
     editEmailSample:
-      'Hallo Tim,\n\nkönnen wir unseren Anruf auf Freitag um 16 Uhr verschieben? Sag mir, ob das passt.\n\nDanke,\nJosh',
+      'Hallo Tim,\n\nkönnen wir unseren Anruf auf Freitag um 16 Uhr verschieben? Sag mir, ob das passt.\n\nDanke',
     menuAssistant: 'Assistent',
     menuAssistantBody: 'Schreibt oder antwortet für dich',
     menuTranslate: 'Übersetzen',
@@ -570,6 +576,8 @@ export const onboardingTranslations: Record<string, Partial<Record<OnboardingKey
     noSpeech: 'Não ouvimos nada. Toque na bolha e tente de novo.',
     practiceFailedHold: 'Não funcionou. Segure a bolha para tentar de novo.',
     noSpeechHold: 'Não ouvimos nada. Segure a bolha e tente de novo.',
+    practiceSignIn:
+      'Entre após a configuração para continuar usando o assistente. Toque em Pular para continuar.',
     languagesTitle: 'Escolha seus [idiomas]',
     languagesBody:
       'Escolhemos estes com base nos idiomas do seu telefone. Adicione ou remova quantos quiser.',
@@ -671,7 +679,7 @@ export const onboardingTranslations: Record<string, Partial<Record<OnboardingKey
     hintSayFriendlier: 'Diga [“deixe mais simpático”]',
     editDone: 'Muito bem. [Só o que você selecionou] foi reescrito.',
     editEmailSample:
-      'Oi, Tim,\n\nPodemos mudar nossa ligação para sexta às 16h? Me avise se funciona para você.\n\nObrigado,\nJosh',
+      'Oi, Tim,\n\nPodemos mudar nossa ligação para sexta às 16h? Me avise se funciona para você.\n\nObrigado',
     menuAssistant: 'Assistente',
     menuAssistantBody: 'Escreve ou responde por você',
     menuTranslate: 'Traduzir',
@@ -748,6 +756,8 @@ export const onboardingTranslations: Record<string, Partial<Record<OnboardingKey
     noSpeech: 'Non abbiamo sentito nulla. Tocca la bolla e riprova.',
     practiceFailedHold: 'Non ha funzionato. Tieni premuta la bolla per riprovare.',
     noSpeechHold: 'Non abbiamo sentito nulla. Tieni premuta la bolla e riprova.',
+    practiceSignIn:
+      'Accedi dopo la configurazione per continuare a usare l’assistente. Tocca Salta per continuare.',
     languagesTitle: 'Scegli le tue [lingue]',
     languagesBody:
       'Le abbiamo scelte in base alle lingue del tuo telefono. Aggiungine o rimuovine a piacere.',
@@ -848,7 +858,7 @@ export const onboardingTranslations: Record<string, Partial<Record<OnboardingKey
     hintSayFriendlier: 'Di’ [“rendila più cordiale”]',
     editDone: 'Ben fatto. [Solo ciò che hai selezionato] è stato riscritto.',
     editEmailSample:
-      'Ciao Tim,\n\npossiamo spostare la nostra chiamata a venerdì alle 16? Fammi sapere se ti va bene.\n\nGrazie,\nJosh',
+      'Ciao Tim,\n\npossiamo spostare la nostra chiamata a venerdì alle 16? Fammi sapere se ti va bene.\n\nGrazie',
     menuAssistant: 'Assistente',
     menuAssistantBody: 'Scrive o risponde per te',
     menuTranslate: 'Traduci',
@@ -925,6 +935,8 @@ export const onboardingTranslations: Record<string, Partial<Record<OnboardingKey
     noSpeech: 'Мы ничего не услышали. Нажмите на пузырёк и попробуйте ещё раз.',
     practiceFailedHold: 'Не получилось. Удерживайте пузырёк, чтобы повторить.',
     noSpeechHold: 'Мы ничего не услышали. Удерживайте пузырёк и попробуйте ещё раз.',
+    practiceSignIn:
+      'Войдите после настройки, чтобы продолжить пользоваться ассистентом. Нажмите «Пропустить», чтобы продолжить.',
     languagesTitle: 'Выберите [языки]',
     languagesBody: 'Мы выбрали их по языкам вашего телефона. Добавьте или удалите любые.',
     addLanguage: 'Добавить язык',
@@ -1026,7 +1038,7 @@ export const onboardingTranslations: Record<string, Partial<Record<OnboardingKey
     hintSayFriendlier: 'Скажите [«сделай дружелюбнее»]',
     editDone: 'Отлично. [Только выделенное] было переписано.',
     editEmailSample:
-      'Привет, Тим!\n\nМожем перенести наш звонок на пятницу, на 16:00? Дай знать, подходит ли тебе.\n\nСпасибо,\nДжош',
+      'Привет, Тим!\n\nМожем перенести наш звонок на пятницу, на 16:00? Дай знать, подходит ли тебе.\n\nСпасибо',
     menuAssistant: 'Ассистент',
     menuAssistantBody: 'Пишет или отвечает за вас',
     menuTranslate: 'Перевести',
@@ -1102,6 +1114,7 @@ export const onboardingTranslations: Record<string, Partial<Record<OnboardingKey
     noSpeech: '我们没有听到声音。点按气泡再试一次。',
     practiceFailedHold: '没有成功。按住气泡重试。',
     noSpeechHold: '我们没有听到声音。按住气泡再试一次。',
+    practiceSignIn: '完成设置后登录即可继续使用助手。点按“跳过”继续。',
     languagesTitle: '选择你的[语言]',
     languagesBody: '我们根据你手机的语言做了选择。你可以随意添加或移除。',
     addLanguage: '添加语言',
@@ -1196,8 +1209,7 @@ export const onboardingTranslations: Record<string, Partial<Record<OnboardingKey
     hintHoldToEdit: '[按住]气泡',
     hintSayFriendlier: '说[“写得更友好一点”]',
     editDone: '做得好。[只有你选中的部分]被重写了。',
-    editEmailSample:
-      'Tim，你好：\n\n我们能把通话改到周五下午 4 点吗？看看你是否方便。\n\n谢谢，\nJosh',
+    editEmailSample: 'Tim，你好：\n\n我们能把通话改到周五下午 4 点吗？看看你是否方便。\n\n谢谢',
     menuAssistant: '助手',
     menuAssistantBody: '替你撰写或回复',
     menuTranslate: '翻译',
@@ -1270,6 +1282,7 @@ export const onboardingTranslations: Record<string, Partial<Record<OnboardingKey
     noSpeech: '我們沒有聽到聲音。輕點氣泡再試一次。',
     practiceFailedHold: '沒有成功。按住氣泡重試。',
     noSpeechHold: '我們沒有聽到聲音。按住氣泡再試一次。',
+    practiceSignIn: '完成設定後登入即可繼續使用助理。輕點「略過」繼續。',
     languagesTitle: '選擇你的[語言]',
     languagesBody: '我們根據你手機的語言做了選擇。你可以隨意新增或移除。',
     addLanguage: '新增語言',
@@ -1366,8 +1379,7 @@ export const onboardingTranslations: Record<string, Partial<Record<OnboardingKey
     hintHoldToEdit: '[按住]泡泡',
     hintSayFriendlier: '說[「寫得更親切一點」]',
     editDone: '做得好。[只有你選取的部分]被重寫了。',
-    editEmailSample:
-      'Tim 你好：\n\n我們能把通話改到週五下午 4 點嗎？看看你是否方便。\n\n謝謝，\nJosh',
+    editEmailSample: 'Tim 你好：\n\n我們能把通話改到週五下午 4 點嗎？看看你是否方便。\n\n謝謝',
     menuAssistant: '助理',
     menuAssistantBody: '幫你撰寫或回覆',
     menuTranslate: '翻譯',
@@ -1441,6 +1453,8 @@ export const onboardingTranslations: Record<string, Partial<Record<OnboardingKey
     noSpeech: '音声が聞き取れませんでした。バブルをタップして、もう一度お試しください。',
     practiceFailedHold: 'うまくいきませんでした。バブルを長押ししてもう一度お試しください。',
     noSpeechHold: '音声が聞き取れませんでした。バブルを長押しして、もう一度お試しください。',
+    practiceSignIn:
+      '設定後にサインインすると、アシスタントを引き続き使えます。「スキップ」をタップして次へ進めます。',
     languagesTitle: '[言語]を選択',
     languagesBody: 'お使いのスマートフォンの言語から選びました。自由に追加または削除できます。',
     addLanguage: '言語を追加',
@@ -1540,7 +1554,7 @@ export const onboardingTranslations: Record<string, Partial<Record<OnboardingKey
     hintSayFriendlier: '[「もっと親しみやすくして」]と話す',
     editDone: 'よくできました。[選択した部分だけ]が書き直されました。',
     editEmailSample:
-      'Tim さん\n\n通話を金曜の16時に変更できますか？ご都合を教えてください。\n\nよろしくお願いします。\nJosh',
+      'Tim さん\n\n通話を金曜の16時に変更できますか？ご都合を教えてください。\n\nよろしくお願いします。',
     menuAssistant: 'アシスタント',
     menuAssistantBody: '代わりに作成・返信',
     menuTranslate: '翻訳',
@@ -1615,6 +1629,7 @@ export const onboardingTranslations: Record<string, Partial<Record<OnboardingKey
     noSpeech: 'لم نسمع شيئًا. المس الفقاعة وحاول مرة أخرى.',
     practiceFailedHold: 'لم تنجح المحاولة. اضغط مطوّلًا على الفقاعة للمحاولة مرة أخرى.',
     noSpeechHold: 'لم نسمع شيئًا. اضغط مطوّلًا على الفقاعة وحاول مرة أخرى.',
+    practiceSignIn: 'سجّل الدخول بعد الإعداد لمواصلة استخدام المساعد. المس «تخطّي» للمتابعة.',
     languagesTitle: 'اختر [لغاتك]',
     languagesBody: 'اخترنا هذه اللغات من لغات هاتفك. أضف أو أزل ما تشاء.',
     addLanguage: 'إضافة لغة',
@@ -1712,7 +1727,7 @@ export const onboardingTranslations: Record<string, Partial<Record<OnboardingKey
     hintSayFriendlier: 'قل [«اجعلها أكثر ودًّا»]',
     editDone: 'أحسنت. [ما حدّدته فقط] أُعيدت كتابته.',
     editEmailSample:
-      'مرحبًا تيم،\n\nهل يمكننا نقل مكالمتنا إلى الجمعة الساعة 4 مساءً؟ أخبرني إن كان ذلك يناسبك.\n\nشكرًا،\nجوش',
+      'مرحبًا تيم،\n\nهل يمكننا نقل مكالمتنا إلى الجمعة الساعة 4 مساءً؟ أخبرني إن كان ذلك يناسبك.\n\nشكرًا',
     menuAssistant: 'المساعد',
     menuAssistantBody: 'يكتب أو يردّ عنك',
     menuTranslate: 'ترجمة',
