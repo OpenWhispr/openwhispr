@@ -1624,7 +1624,7 @@ export default function TranscriptionModelPicker({
   );
 
   const handleBaseUrlBlur = useCallback(() => {
-    if (!setCloudTranscriptionBaseUrl || selectedCloudProvider !== "custom") return;
+    if (!setCloudTranscriptionBaseUrl || displayedCloudProvider !== "custom") return;
 
     const trimmed = (cloudTranscriptionBaseUrl || "").trim();
     if (!trimmed) return;
@@ -1642,13 +1642,14 @@ export default function TranscriptionModelPicker({
         const providerNormalized = normalizeBaseUrl(provider.baseUrl);
         if (normalized === providerNormalized) {
           switchCloudTranscriptionProvider(transcriptionContext, provider.id);
+          setBrowsedCloudProvider(null);
           break;
         }
       }
     }
   }, [
     cloudTranscriptionBaseUrl,
-    selectedCloudProvider,
+    displayedCloudProvider,
     setCloudTranscriptionBaseUrl,
     switchCloudTranscriptionProvider,
     transcriptionContext,

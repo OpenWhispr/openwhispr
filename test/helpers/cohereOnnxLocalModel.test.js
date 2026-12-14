@@ -533,6 +533,8 @@ test("ParakeetServerManager routes cohere-transcribe-2.0-nano to CohereOnnxServe
   manager.wsServer.process = { fake: true };
   manager.wsServer.stop = async () => {
     wsStopped = true;
+    manager.wsServer.stopController.abort(new Error("wsServer stopped"));
+    manager.wsServer.stopController = new AbortController();
     manager.wsServer.process = null;
   };
   manager.wsServer.start = async () => {

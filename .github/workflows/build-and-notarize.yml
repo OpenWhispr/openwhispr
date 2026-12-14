@@ -316,7 +316,7 @@ jobs:
           path: resources/bin
           # Native helper sources are in the key so source changes cannot
           # restore stale helper binaries from the cache.
-          key: windows-x64-bin-${{ hashFiles('scripts/download-*.js', 'scripts/lib/download-utils.js', 'src/helpers/*CppRelease.js', 'resources/windows-system-audio-helper.c', 'resources/windows-mic-listener.c', 'resources/windows-meeting-chat.c') }}
+          key: windows-x64-bin-${{ hashFiles('scripts/download-*.js', 'scripts/lib/download-utils.js', 'src/helpers/*CppRelease.js', 'resources/windows-*.c') }}
           restore-keys: windows-x64-bin-
 
       - name: Download whisper.cpp binaries

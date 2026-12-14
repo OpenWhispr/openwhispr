@@ -6375,8 +6375,14 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
     // Invalidate a native start still waiting for local startup, so it cannot record after this timeout.
     let provider = KeyboardHandoffProvider.shared
+    let wasAgentSession = isAgentRecordingActive || isAgentActionInFlight
     provider.cancelProcessingJob()
     provider.clearBackgroundSessionReady()
+    if wasAgentSession {
+      provider.clearAgentRequest()
+      agentRecordingHeaderText = nil
+      agentRecordingHint = nil
+    }
     let selfHosted = hostIsOwnApp || provider.isContainingAppForeground()
     let meetingRecording = provider.isMeetingRecording()
 

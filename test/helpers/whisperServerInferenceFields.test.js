@@ -132,12 +132,15 @@ test("transcribeLocalWhisper plumbs skipDecoderThresholds to the server request 
   await manager.transcribeLocalWhisper(Buffer.from("audio"), {
     model: "base",
     skipDecoderThresholds: true,
+    disableContextCarryover: true,
   });
   assert.equal(captured[0].skipDecoderThresholds, true);
+  assert.equal(captured[0].disableContextCarryover, true);
 
   // Every caller that does not opt out (dictation, note uploads) keeps the raised fields.
   await manager.transcribeLocalWhisper(Buffer.from("audio"), { model: "base" });
   assert.equal(captured[1].skipDecoderThresholds, false);
+  assert.equal(captured[1].disableContextCarryover, false);
 });
 
 test("local Whisper auto-detects cloud-only preferences and keeps its own language hints", async () => {

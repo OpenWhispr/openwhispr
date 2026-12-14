@@ -966,6 +966,113 @@ test("online gemini-gateway diarization finalizes in 0 ms without spawning sherp
   assert.deepEqual(Object.keys(savedEmbeddings[0].buffers).sort(), ["speaker_0", "speaker_1"]);
 });
 
+test("gateway online diarization assigns single-speaker turns via pickSpeakerForWindow, keeps non-negative mic-first timestamps, and lets in-person mic sessions use local PCM diarization", async () => {
+  const START_MS = 1_770_000_100_000;
+  let localDiarizeCalled = false;
+  const fakePcm = path.join(tmpDir, "in-person-mic.pcm");
+  fs.writeFileSync(fakePcm, Buffer.alloc(16000 * 2 * 4));
+
+  const handlers = Object.assign(Object.create(IPCHandlers.prototype), {
+    diarizationManager: Object.assign(new DiarizationManager(), {
+      isAvailable: () => true,
+      convertRawPcmToWav: async () => fakePcm,
+      diarize: async () => {
+        localDiarizeCalled = true;
+        return [
+          { start: 0, end: 2.0, speaker: "speaker_00" },
+          { start: 2.2, end: 4.0, speaker: "speaker_01" },
+        ];
+      },
+      extractClusterEmbeddings: async () => new Map(),
+    }),
+    speakerEmbeddings: { isModelAvailable: () => false },
+    speakerDiarizationEnabled: true,
+    databaseManager: {
+      getNote: () => null,
+      getGoogleAccounts: () => [],
+      getSpeakerProfiles: () => [],
+      getSpeakerMappings: () => [],
+      remapSpeakers: () => {},
+      saveNoteSpeakerEmbeddings: () => {},
+    },
+    _diarizationSpeakerReservations: new Map(),
+  });
+
+  // 1) Remote call where "You" speaks 2s before the first remote turn, plus a short 1.8s unsplit remote turn.
+  let callResult = null;
+  handlers._startOrSkipDiarization(
+    "session-gateway-mic-first",
+    null,
+    null,
+    [
+      { id: "m1", text: "Hey everyone.", source: "mic", timestamp: START_MS - 2000 },
+      {
+        id: "s1",
+        text: "Hey!",
+        source: "system",
+        timestamp: START_MS,
+        endTimestamp: START_MS + 1800,
+      },
+    ],
+    {
+      isDestroyed: () => false,
+      webContents: { send: (_ch, data) => (callResult = data) },
+    },
+    {
+      speaker_0: { displayName: "Alex", profileId: 10, noteId: 88, embedding: [1, 0] },
+    },
+    { enabled: true },
+    88,
+    "system",
+    0,
+    [],
+    null,
+    {
+      turns: [{ speaker: "speaker_0", startMs: START_MS, endMs: START_MS + 1800, tentative: false }],
+      speakerEmbeddings: { speaker_0: [1, 0] },
+      speakerDurations: { speaker_0: 1.8 },
+    }
+  );
+  assert.ok(callResult);
+  assert.ok(callResult.segments[0].timestamp >= 0, "mic-first timestamp must never be negative");
+  assert.equal(callResult.segments[1].speaker, "speaker_0");
+  assert.equal(callResult.segments[1].speakerName, "Alex");
+
+  // 2) In-person session (`diarizedSource === "mic"` with mic speech) must NOT be hijacked by a stray system turn.
+  const inPersonResult = await new Promise((resolve) => {
+    handlers._startOrSkipDiarization(
+      "session-in-person-cloud",
+      fakePcm,
+      START_MS,
+      [
+        { id: "ip1", text: "First person in room.", source: "mic", timestamp: START_MS + 200 },
+        { id: "ip2", text: "Second person in room.", source: "mic", timestamp: START_MS + 2400 },
+      ],
+      {
+        isDestroyed: () => false,
+        webContents: { send: (_ch, data) => resolve(data) },
+      },
+      null,
+      { enabled: true, expectedCount: 2, explicit: true },
+      89,
+      "mic",
+      0,
+      [],
+      null,
+      {
+        turns: [{ speaker: "speaker_0", startMs: START_MS, endMs: START_MS + 500, tentative: false }],
+        speakerEmbeddings: { speaker_0: [1, 0] },
+        speakerDurations: { speaker_0: 0.5 },
+      }
+    );
+  });
+  assert.equal(localDiarizeCalled, true, "in-person Cloud session must diarize mic PCM locally");
+  assert.deepEqual(
+    inPersonResult.segments.map((s) => s.speaker),
+    ["speaker_0", "speaker_1"]
+  );
+});
+
 test("dev-mode diarization model lookup requires all required files from speakerDetection.json so partial folders never shadow cache", () => {
   const {
     EMBEDDING_MODEL_FILE,

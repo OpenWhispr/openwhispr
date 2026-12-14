@@ -4,6 +4,7 @@ const {
   computeChunkStats,
 } = require("./meetingMicGate");
 const { findQuietestEnergyWindow } = require("./parakeetSegmentation");
+const { joinTranscriptSegments } = require("../utils/transcriptJoiner");
 
 const BYTES_PER_SAMPLE = 2;
 const DEFAULT_SAMPLE_RATE = 24000;
@@ -350,30 +351,35 @@ function deduplicateChunkSeam(
   let workingText = trimmedNext;
   let workingTimings = Array.isArray(sentenceTimings) ? sentenceTimings : null;
 
-  // Drop sub-chunk timing spans that ended strictly inside the already-emitted overlap window.
-  if (workingTimings && workingTimings.length > 0) {
-    const cutoffMs = Math.max(0, overlapMs - 40);
-    const kept = workingTimings.filter(
-      (s) => !(Number.isFinite(s?.endOffsetMs) && s.endOffsetMs <= cutoffMs)
-    );
-    if (kept.length !== workingTimings.length) {
-      workingTimings = kept.length > 0 ? kept : null;
-      if (kept.length === 0) return { text: "", sentenceTimings: null };
-      if (kept.every((s) => typeof s?.text === "string" && s.text.trim())) {
-        workingText = kept
-          .map((s) => s.text.trim())
-          .join(" ")
-          .trim();
-      }
-    }
-  }
-
   const prevTrimmed = String(previousText || "").trim();
-  if (!prevTrimmed || !workingText) {
+  if (!prevTrimmed) {
     return { text: workingText, sentenceTimings: workingTimings };
   }
 
   const prevNorm = prevTrimmed.split(/\s+/).map(normalizeSeamWord).filter(Boolean);
+  const prevTailTokens = new Set(prevNorm.slice(-Math.max(maxOverlapWords, 12)));
+
+  // Drop sub-chunk timing spans that ended strictly inside the already-emitted overlap window.
+  if (workingTimings && workingTimings.length > 0) {
+    const cutoffMs = Math.max(0, overlapMs - 40);
+    const kept = workingTimings.filter((s) => {
+      if (!(Number.isFinite(s?.endOffsetMs) && s.endOffsetMs <= cutoffMs)) return true;
+      if (typeof s?.text !== "string" || !s.text.trim()) return false;
+      const spanTokens = s.text.split(/\s+/).map(normalizeSeamWord).filter(Boolean);
+      return spanTokens.length > 0 && !spanTokens.some((tok) => prevTailTokens.has(tok));
+    });
+    if (kept.length !== workingTimings.length) {
+      workingTimings = kept.length > 0 ? kept : null;
+      if (kept.length === 0) return { text: "", sentenceTimings: null };
+      if (kept.every((s) => typeof s?.text === "string" && s.text.trim())) {
+        workingText = joinTranscriptSegments(kept.map((s) => s.text.trim()));
+      }
+    }
+  }
+
+  if (!workingText) {
+    return { text: "", sentenceTimings: workingTimings };
+  }
   const nextWords = workingText.split(/\s+/).filter(Boolean);
   const nextNormWithIdx = [];
   for (let i = 0; i < nextWords.length; i += 1) {

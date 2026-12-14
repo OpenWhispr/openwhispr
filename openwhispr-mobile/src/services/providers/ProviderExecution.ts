@@ -1,6 +1,7 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import { createProviderCredentialScope } from './ProviderCredentialScope';
 import {
+  DEFAULT_AZURE_TRANSCRIPTION_API_VERSION,
   buildApiUrl,
   buildAzureTranscriptionUrl,
   getModelListBaseCandidates,
@@ -436,10 +437,22 @@ async function requestChat(
   const { route } = input;
   const modelConfig = catalogModelConfig(route.providerId, route.modelId);
   const conversation = [...(input.messages ?? []), { role: 'user' as const, content: input.text }];
+  const baseChatUrl = buildApiUrl(endpoint, '/chat/completions');
+  let chatUrl = baseChatUrl;
+  if (isAzureOpenAIEndpoint(endpoint) && !/[?&]api-version=/i.test(baseChatUrl)) {
+    try {
+      const parsed = new URL(endpoint);
+      if (/^\/openai\/deployments\/[^/]+\/?$/i.test(parsed.pathname)) {
+        chatUrl = `${baseChatUrl}${baseChatUrl.includes('?') ? '&' : '?'}api-version=${encodeURIComponent(DEFAULT_AZURE_TRANSCRIPTION_API_VERSION)}`;
+      }
+    } catch {
+      // Keep baseChatUrl on malformed URLs.
+    }
+  }
   const response = await safeRequest(
     dependencies,
     route,
-    buildApiUrl(endpoint, '/chat/completions'),
+    chatUrl,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...authHeaders(apiKey, endpoint) },
@@ -524,7 +537,18 @@ async function listModels(
   apiKey: string | null,
 ): Promise<Array<{ id: string; name: string }>> {
   const { route } = input;
-  const response = await safeRequest(dependencies, route, buildApiUrl(endpoint, '/models'), {
+  let modelsUrl = buildApiUrl(endpoint, '/models');
+  if (isAzureOpenAIEndpoint(endpoint)) {
+    try {
+      const parsed = new URL(endpoint);
+      if (/^\/openai\/deployments\/[^/]+\/?$/i.test(parsed.pathname)) {
+        modelsUrl = `${parsed.origin}/openai/v1/models`;
+      }
+    } catch {
+      // Keep default modelsUrl.
+    }
+  }
+  const response = await safeRequest(dependencies, route, modelsUrl, {
     method: 'GET',
     headers: authHeaders(apiKey, endpoint),
     signal: input.signal,

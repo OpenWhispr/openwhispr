@@ -2104,7 +2104,7 @@ test("online speakerDiarization extension: sent only on gateway, omitted on dire
               serverContent: {
                 speakerSummary: {
                   speakers: [
-                    { speakerId: "speaker_1", embedding: encodeVec(vec1), speechDurationSec: 4.2 },
+                    { speakerId: "speaker_1", embedding: encodeVec(vec1), durationSec: 4.2 },
                   ],
                 },
               },

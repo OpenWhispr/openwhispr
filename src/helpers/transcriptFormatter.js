@@ -135,7 +135,7 @@ function isUntimed(segments) {
 }
 
 function formatTimestamp(seconds) {
-  const s = Math.floor(seconds);
+  const s = Math.max(0, Math.floor(seconds));
   const h = Math.floor(s / 3600);
   const m = Math.floor((s % 3600) / 60);
   const sec = s % 60;
@@ -143,7 +143,7 @@ function formatTimestamp(seconds) {
 }
 
 function formatSrtTimestamp(seconds) {
-  const totalMs = Math.round(seconds * 1000);
+  const totalMs = Math.max(0, Math.round(seconds * 1000));
   const ms = totalMs % 1000;
   const s = Math.floor(totalMs / 1000);
   const h = Math.floor(s / 3600);

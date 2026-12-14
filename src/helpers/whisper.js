@@ -697,6 +697,7 @@ class WhisperManager extends EventEmitter {
       vadConfig,
       signal: options.signal,
       skipDecoderThresholds: options.skipDecoderThresholds === true,
+      disableContextCarryover: options.disableContextCarryover === true,
     });
   }
 
@@ -787,6 +788,7 @@ class WhisperManager extends EventEmitter {
       initialPrompt,
       signal: options.signal,
       skipDecoderThresholds: options.skipDecoderThresholds,
+      disableContextCarryover: options.disableContextCarryover === true,
     });
     const elapsed = Date.now() - startTime;
 
@@ -832,6 +834,7 @@ class WhisperManager extends EventEmitter {
     const result = await this.serverManager.transcribe(audioBuffer, {
       language: options.language || null,
       initialPrompt: options.initialPrompt || null,
+      disableContextCarryover: options.disableContextCarryover === true,
     });
     const elapsed = Date.now() - startTime;
 

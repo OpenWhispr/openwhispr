@@ -6,6 +6,13 @@
 // autostart entry's Exec line; macOS reports it through wasOpenedAtLogin.
 
 const HIDDEN_LAUNCH_FLAG = "--hidden";
+const BASE_WINDOWS_APP_ID = "com.gizmolabs.openwhispr";
+
+function isCanonicalWindowsLaunchItemName(name, canonicalName) {
+  if (!name) return false;
+  if (canonicalName) return name === canonicalName;
+  return name === BASE_WINDOWS_APP_ID || name.startsWith(`${BASE_WINDOWS_APP_ID}.`);
+}
 
 // getLoginItemSettings compares the registry value against `"exe" args` verbatim,
 // so reads have to pass exactly what writes did or openAtLogin is always false.
@@ -75,20 +82,35 @@ function getUserLaunchItemNames(loginItemSettings) {
   ];
 }
 
+function getNonCanonicalUserLaunchItemNames(loginItemSettings, canonicalName) {
+  return getUserLaunchItemNames(loginItemSettings).filter(
+    (name) => !isCanonicalWindowsLaunchItemName(name, canonicalName)
+  );
+}
+
 // User-scope Run entries left under a legacy value name (anything other than the
-// AppUserModelId entry writeLoginItem(true) just wrote). Before migration,
-// openAtLogin was false, so any user entry that already carried --hidden could not
-// have been the canonical key; after migration, any user entry still lacking
-// --hidden was not the key writeLoginItem(true) updated.
-function getDuplicateMigratedLaunchItemNames({ beforeSettings, afterSettings }) {
+// AppUserModelId entry writeLoginItem(true) just wrote).
+function getDuplicateMigratedLaunchItemNames({ beforeSettings, afterSettings, canonicalName }) {
   if (!afterSettings?.openAtLogin) return [];
+  const afterUserItems = (afterSettings?.launchItems || []).filter(
+    (item) => item?.scope === "user" && item.name
+  );
+  if (afterUserItems.length <= 1) return [];
   const hasHiddenFlag = (item) =>
     Array.isArray(item?.args) && item.args.includes(HIDDEN_LAUNCH_FLAG);
   const nonCanonicalFromBefore = (beforeSettings?.launchItems || [])
-    .filter((item) => item?.scope === "user" && item.name && hasHiddenFlag(item))
+    .filter(
+      (item) =>
+        item?.scope === "user" &&
+        item.name &&
+        !isCanonicalWindowsLaunchItemName(item.name, canonicalName) &&
+        hasHiddenFlag(item)
+    )
     .map((item) => item.name);
-  const nonCanonicalFromAfter = (afterSettings?.launchItems || [])
-    .filter((item) => item?.scope === "user" && item.name && !hasHiddenFlag(item))
+  const nonCanonicalFromAfter = afterUserItems
+    .filter(
+      (item) => !isCanonicalWindowsLaunchItemName(item.name, canonicalName) && !hasHiddenFlag(item)
+    )
     .map((item) => item.name);
   return [...new Set([...nonCanonicalFromBefore, ...nonCanonicalFromAfter])];
 }
@@ -133,6 +155,7 @@ module.exports = {
   resolveAutoStartState,
   needsHiddenFlagMigration,
   getUserLaunchItemNames,
+  getNonCanonicalUserLaunchItemNames,
   getDuplicateMigratedLaunchItemNames,
   wasLaunchedHidden,
   getRelaunchOptions,

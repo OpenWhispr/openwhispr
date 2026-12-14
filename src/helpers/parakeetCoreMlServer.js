@@ -108,9 +108,26 @@ class ParakeetCoreMlServer {
   }
 
   async _policyAllowedStart(modelName, coreMlDir, stopSignal) {
-    if (this.stoppingPromise) {
-      await this.stoppingPromise;
+    while (this.startupPromise || this.stoppingPromise) {
+      if (this.stoppingPromise) {
+        await this.stoppingPromise;
+      }
+      if (stopSignal.aborted) {
+        throw createAbortError("Parakeet CoreML server stopped");
+      }
+      if (
+        this.startupPromise &&
+        this.starting?.modelName === modelName &&
+        this.starting?.modelDir === coreMlDir &&
+        !this.starting?.stopSignal?.aborted
+      ) {
+        return this.startupPromise;
+      }
+      if (this.startupPromise) {
+        await this.startupPromise.catch(() => {});
+      }
     }
+
     if (stopSignal.aborted) {
       throw createAbortError("Parakeet CoreML server stopped");
     }
@@ -119,20 +136,13 @@ class ParakeetCoreMlServer {
       return true;
     }
 
-    if (this.startupPromise) {
-      if (this.starting?.modelName === modelName && this.starting?.modelDir === coreMlDir) {
-        return this.startupPromise;
-      }
-      await this.startupPromise.catch(() => {});
-    }
-
-    if (this.process) {
-      await this.stop();
-    }
-
-    this.starting = { modelName, modelDir: coreMlDir };
+    this.starting = { modelName, modelDir: coreMlDir, stopSignal };
     this.startupPromise = (async () => {
       try {
+        if (this.process) {
+          await this._stopProcess();
+          stopSignal.throwIfAborted();
+        }
         await this._doStart(modelName, coreMlDir, stopSignal);
         return true;
       } finally {
@@ -307,11 +317,13 @@ class ParakeetCoreMlServer {
         version: spec.version,
       });
     } catch (error) {
-      await this._killProcess(child);
       if (this.process === child) {
         this.process = null;
         this.ready = false;
         this.port = null;
+        await this._killProcess(child);
+      } else if (exitCode === null && !stopSignal.aborted) {
+        await this._killProcess(child);
       }
       if (!isLocalModelPolicyRefusal(error)) {
         debugLogger.warn("parakeet CoreML server failed to start", {
