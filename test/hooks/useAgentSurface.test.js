@@ -18,8 +18,13 @@ async function mountSurface(t, initialProps) {
   });
 
   const resizeListeners = new Set();
+  let resizeRemoves = 0;
+  const frames = new Map();
+  let nextFrameId = 1;
   const layoutCalls = [];
+  let setLayoutImpl = async () => true;
   let hideCalls = 0;
+  let hideImpl = async () => true;
 
   installBrowserGlobals(t, {
     window: {
@@ -27,26 +32,33 @@ async function mountSurface(t, initialProps) {
         if (type === "resize") resizeListeners.add(listener);
       },
       removeEventListener(type, listener) {
-        if (type === "resize") resizeListeners.delete(listener);
+        if (type === "resize") {
+          resizeRemoves += 1;
+          resizeListeners.delete(listener);
+        }
       },
       electronAPI: {
-        agentWindowSetLayout: async (req) => {
+        agentWindowSetLayout: (req) => {
           layoutCalls.push(req);
-          return true;
+          return setLayoutImpl(req);
         },
-        agentWindowHide: async () => {
+        agentWindowHide: () => {
           hideCalls += 1;
-          return true;
+          return hideImpl();
         },
       },
     },
   });
   const container = installHookDom(t);
-  globalThis.requestAnimationFrame = (cb) => setTimeout(() => cb(Date.now()), 0);
-  globalThis.cancelAnimationFrame = (id) => clearTimeout(id);
+  globalThis.requestAnimationFrame = (cb) => {
+    frames.set(nextFrameId, cb);
+    return nextFrameId++;
+  };
+  globalThis.cancelAnimationFrame = (id) => frames.delete(id);
 
   const vite = await createRendererServer(t, { cachePrefix: "openwhispr-agent-surface-" });
   const { useAgentSurface } = await vite.ssrLoadModule("/components/agent/useAgentSurface.ts");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
 
   let surface;
   function Harness(props) {
@@ -56,59 +68,237 @@ async function mountSurface(t, initialProps) {
 
   root = createRoot(container);
   const render = (props) => React.act(async () => root.render(React.createElement(Harness, props)));
+  const frame = async (count = 1) => {
+    for (let i = 0; i < count; i += 1) {
+      const pending = [...frames.values()];
+      frames.clear();
+      await React.act(async () => pending.forEach((cb) => cb()));
+    }
+  };
+  const fireResize = () =>
+    React.act(async () => {
+      for (const listener of [...resizeListeners]) listener();
+    });
+
   await render(initialProps);
 
   return {
     surface: () => surface,
     resizeListeners,
+    resizeRemoves: () => resizeRemoves,
+    pendingFrames: () => frames.size,
     layoutCalls,
+    setLayoutImpl: (fn) => {
+      setLayoutImpl = fn;
+    },
     hideCalls: () => hideCalls,
+    setHideImpl: (fn) => {
+      hideImpl = fn;
+    },
     render,
+    frame,
+    fireResize,
     unmount: async () => {
+      if (!root) return;
       await React.act(async () => root.unmount());
       root = null;
     },
   };
 }
 
-const tick = (ms) => React.act(async () => new Promise((resolve) => setTimeout(resolve, ms)));
-
 test("in-place pill show registers no resize listener or dangling timer", async (t) => {
   const h = await mountSurface(t, { visible: true, layout: "pill", focus: false });
-  await tick(20);
+  assert.equal(h.pendingFrames(), 1);
+  await h.frame(1);
   assert.equal(h.layoutCalls.length, 1);
   assert.equal(h.resizeListeners.size, 0, "in-place layout never listens for window resize");
+  assert.equal(h.resizeRemoves(), 0);
   assert.equal(h.surface().shown, true);
+  t.mock.timers.tick(200);
+  assert.equal(h.resizeRemoves(), 0);
+});
+
+test("layout resize resolves early on resize event and reveals after one post-resize frame", async (t) => {
+  const h = await mountSurface(t, { visible: true, layout: "modal", focus: true });
+  assert.equal(h.surface().shown, false);
+  await h.frame(2);
+  assert.equal(h.layoutCalls.length, 1);
+  assert.equal(h.resizeListeners.size, 1);
+  assert.equal(h.surface().shown, false);
+
+  await h.fireResize();
+  assert.equal(h.resizeListeners.size, 0);
+  assert.equal(h.resizeRemoves(), 1);
+  assert.equal(h.surface().shown, false, "waits one frame at the new size before revealing");
+
+  await h.frame(1);
+  assert.equal(h.surface().shown, true);
+  t.mock.timers.tick(200);
+  assert.equal(h.resizeRemoves(), 1, "resize timer was cleared when the event arrived");
 });
 
 test("unmounting during a layout resize removes the resize listener and cancels its timer", async (t) => {
   const h = await mountSurface(t, { visible: true, layout: "modal", focus: true });
-  // Wait for the two pre-resize frames and agentWindowSetLayout so waitForResize is active.
-  await tick(30);
+  await h.frame(2);
   assert.equal(h.layoutCalls.length, 1);
   assert.equal(h.resizeListeners.size, 1);
 
   await h.unmount();
   assert.equal(h.resizeListeners.size, 0, "cleanup removes the resize listener immediately");
-  // Wait past RESIZE_WAIT_MS (120ms) with window removed to verify no timer fires after teardown.
-  const savedWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
-  delete globalThis.window;
-  try {
-    await new Promise((resolve) => setTimeout(resolve, 160));
-  } finally {
-    if (savedWindow) Object.defineProperty(globalThis, "window", savedWindow);
-  }
+  assert.equal(h.resizeRemoves(), 1);
+  assert.equal(h.pendingFrames(), 0);
+
+  // Advancing past RESIZE_WAIT_MS must not invoke done() a second time.
+  t.mock.timers.tick(200);
+  assert.equal(h.resizeRemoves(), 1);
 });
 
-test("unmounting during hide cancels pending frames and does not call agentWindowHide", async (t) => {
+test("unmounting while agentWindowSetLayout is in flight cleans up and never sets shown", async (t) => {
+  const pendingLayout = Promise.withResolvers();
+  const h = await mountSurface(t, { visible: true, layout: "modal", focus: true });
+  h.setLayoutImpl(() => pendingLayout.promise);
+  await h.frame(2);
+  assert.equal(h.layoutCalls.length, 1);
+  assert.equal(h.resizeListeners.size, 1);
+
+  await h.unmount();
+  assert.equal(h.resizeListeners.size, 0);
+  assert.equal(h.resizeRemoves(), 1);
+
+  await React.act(async () => pendingLayout.resolve(true));
+  assert.equal(h.pendingFrames(), 0);
+  assert.equal(h.surface().shown, false);
+  t.mock.timers.tick(200);
+  assert.equal(h.resizeRemoves(), 1);
+});
+
+test("agentWindowSetLayout rejection cleans up waitForResize and recovers shown", async (t) => {
+  const h = await mountSurface(t, { visible: true, layout: "modal", focus: true });
+  h.setLayoutImpl(async () => {
+    throw new Error("ipc failed");
+  });
+  await h.frame(2);
+  assert.equal(h.resizeListeners.size, 0, "resize listener detached on IPC failure");
+  assert.equal(h.resizeRemoves(), 1);
+  assert.equal(h.surface().shown, true, "window does not stay wedged invisible");
+  t.mock.timers.tick(200);
+  assert.equal(h.resizeRemoves(), 1);
+});
+
+test("forgetBounds during in-flight setLayout keeps appliedLayout reset to pill", async (t) => {
+  const pendingLayout = Promise.withResolvers();
+  const h = await mountSurface(t, { visible: true, layout: "modal", focus: true });
+  h.setLayoutImpl(() => pendingLayout.promise);
+  await h.frame(2);
+
+  await React.act(async () => h.surface().forgetBounds());
+  await h.render({ visible: false, layout: "modal", focus: true });
+  await React.act(async () => pendingLayout.resolve(true));
+
+  // Re-opening to modal must still treat pill -> modal as a resize (2 pre-resize frames).
+  h.setLayoutImpl(async () => true);
+  await h.render({ visible: true, layout: "modal", focus: true });
+  await h.frame(1);
+  assert.equal(h.layoutCalls.length, 1, "still waiting on the 2nd pre-resize frame");
+  await h.frame(1);
+  assert.equal(h.layoutCalls.length, 2);
+  assert.equal(h.resizeListeners.size, 1);
+});
+
+test("concurrent hide calls share one in-flight hide without resolving early", async (t) => {
   const h = await mountSurface(t, { visible: true, layout: "pill", focus: false });
-  await tick(20);
+  await h.frame(1);
+
+  let firstDone = false;
+  let secondDone = false;
+  let p1;
+  let p2;
+  await React.act(async () => {
+    p1 = h
+      .surface()
+      .hide()
+      .then(() => {
+        firstDone = true;
+      });
+  });
+  await h.frame(1);
+  await React.act(async () => {
+    p2 = h
+      .surface()
+      .hide()
+      .then(() => {
+        secondDone = true;
+      });
+  });
+  assert.equal(firstDone, false, "second hide must not resolve the first hide early");
+  assert.equal(h.hideCalls(), 0);
+
+  // Only one remaining frame left (the 2-frame timer was not reset).
+  await h.frame(1);
+  await Promise.all([p1, p2]);
+  assert.equal(firstDone, true);
+  assert.equal(secondDone, true);
+  assert.equal(h.hideCalls(), 1);
+});
+
+test("re-opening cancels an in-flight hide so it cannot hide the newly shown window", async (t) => {
+  const h = await mountSurface(t, { visible: true, layout: "pill", focus: false });
+  await h.frame(1);
+
   let hiding;
   await React.act(async () => {
     hiding = h.surface().hide();
   });
+  await h.render({ visible: false, layout: "pill", focus: false });
+  await h.frame(1);
+  assert.equal(h.hideCalls(), 0);
+
+  // User re-opens before the 2nd hide frame lands.
+  await h.render({ visible: true, layout: "pill", focus: false });
+  await hiding;
+  await h.frame(2);
+  assert.equal(h.hideCalls(), 0, "aborted hide never invokes agentWindowHide");
+  assert.equal(h.surface().shown, true);
+});
+
+test("hide aborts an in-flight layout resize so it cannot flash opaque before hiding", async (t) => {
+  const h = await mountSurface(t, { visible: true, layout: "modal", focus: true });
+  await h.frame(2);
+  assert.equal(h.resizeListeners.size, 1);
+
+  let hiding;
+  await React.act(async () => {
+    hiding = h.surface().hide();
+  });
+  assert.equal(h.resizeListeners.size, 0, "hide cancels the active layout resize immediately");
+  assert.equal(h.resizeRemoves(), 1);
+
+  await h.frame(2);
+  await hiding;
+  assert.equal(h.hideCalls(), 1);
+  assert.equal(h.surface().shown, false);
+});
+
+test("unmounting or forgetBounds during hide cancels pending frames and skips agentWindowHide", async (t) => {
+  const h = await mountSurface(t, { visible: true, layout: "pill", focus: false });
+  await h.frame(1);
+
+  let hiding;
+  await React.act(async () => {
+    hiding = h.surface().hide();
+  });
+  assert.equal(h.pendingFrames(), 1);
+  await React.act(async () => h.surface().forgetBounds());
+  await hiding;
+  assert.equal(h.pendingFrames(), 0);
+  assert.equal(h.hideCalls(), 0);
+
+  await React.act(async () => {
+    hiding = h.surface().hide();
+  });
+  assert.equal(h.pendingFrames(), 1);
   await h.unmount();
   await hiding;
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(h.pendingFrames(), 0);
   assert.equal(h.hideCalls(), 0);
 });
