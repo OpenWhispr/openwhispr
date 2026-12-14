@@ -1,5 +1,6 @@
 import catalog from '@/config/providerCatalog.json';
 import { isSecureHttpEndpoint, normalizeBaseUrl } from '@/android/shared/lib/providerEndpoints';
+import { scopedReasoningEffort } from './reasoningLevels';
 
 export type InferenceScope =
   | 'dictation'
@@ -16,6 +17,7 @@ export interface InferenceSelection {
   modelId?: string;
   endpoint?: string;
   credentialRef?: string;
+  reasoningEffort?: string;
 }
 export interface ProviderModel {
   id: string;
@@ -46,6 +48,7 @@ export type InferenceRoute =
       modelId: string;
       endpoint: string;
       credentialRef?: string;
+      reasoningEffort?: string;
     };
 export type RouteErrorCode =
   | 'PRIVATE_CONTENT'
@@ -113,6 +116,7 @@ export interface PlatformTextInput {
   scope: InferenceScope;
   systemPrompt: string;
   messages: Array<{ role: 'user' | 'assistant'; content: string }>;
+  reasoningEffort?: string;
   signal?: AbortSignal;
 }
 
@@ -273,6 +277,12 @@ export function resolveMobileInferenceRoute(input: {
     return { ok: false, code: 'ENDPOINT_INVALID' };
   if (provider.id !== 'custom' && !selection.credentialRef)
     return { ok: false, code: 'CREDENTIAL_REQUIRED' };
+  const reasoningEffort = scopedReasoningEffort(
+    scope,
+    provider.id,
+    modelId,
+    selection.reasoningEffort,
+  );
   return {
     ok: true,
     route: {
@@ -282,6 +292,7 @@ export function resolveMobileInferenceRoute(input: {
       modelId,
       endpoint,
       ...(selection.credentialRef ? { credentialRef: selection.credentialRef } : {}),
+      ...(reasoningEffort ? { reasoningEffort } : {}),
     },
   };
 }

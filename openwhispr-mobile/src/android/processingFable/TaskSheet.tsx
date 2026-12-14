@@ -33,6 +33,7 @@ import {
   phoneModelOf,
   placementOf,
   runOnSource,
+  setTaskReasoningEffort,
   sourceCanRun,
   sourceModels,
   sourceName,
@@ -41,7 +42,12 @@ import {
   useSavedSources,
   type Source,
 } from './places';
-import { useFableT, type FableT } from './strings';
+import {
+  getReasoningCapability,
+  taskSupportsReasoningLevels,
+  type ReasoningEffortLevel,
+} from '../providers/reasoningLevels';
+import { useFableT, type FableKey, type FableT } from './strings';
 import { TASK_ICON, Tile } from './look';
 import { AddRow, RadioRow, SectionLabel, SheetCard, SlideIn } from './ui';
 import { isLiveProvider } from '../providers/liveMeeting';
@@ -51,6 +57,26 @@ const SIBLING: Partial<Record<SheetTask, SheetTask>> = {
   upload: 'dictation',
   cleanup: 'notes',
   notes: 'cleanup',
+};
+
+const EFFORT_LABEL: Record<ReasoningEffortLevel, FableKey> = {
+  none: 'reasoningNone',
+  minimal: 'reasoningMinimal',
+  low: 'reasoningLow',
+  medium: 'reasoningMedium',
+  high: 'reasoningHigh',
+  xhigh: 'reasoningXhigh',
+  max: 'reasoningMax',
+};
+
+const EFFORT_HINT: Record<ReasoningEffortLevel, FableKey> = {
+  none: 'reasoningHintNone',
+  minimal: 'reasoningHintMinimal',
+  low: 'reasoningHintLow',
+  medium: 'reasoningHintMedium',
+  high: 'reasoningHintHigh',
+  xhigh: 'reasoningHintXhigh',
+  max: 'reasoningHintMax',
 };
 
 /** The on-device models a task can use, inline (T1): download, choose or remove. */
@@ -169,7 +195,7 @@ export function TaskSheet({
   );
   // The sheet keeps showing its task while it slides away.
   const [task, setShownTask] = useState<SheetTask>(requested ?? 'dictation');
-  const [page, setPage] = useState<'main' | 'models' | 'phoneModels'>('main');
+  const [page, setPage] = useState<'main' | 'models' | 'phoneModels' | 'reasoning'>('main');
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     if (requested) {
@@ -234,6 +260,11 @@ export function TaskSheet({
     placement.place === 'key' && placement.source
       ? sourceModels(placement.source as Source, task)
       : [];
+  const reasoningTask = taskSupportsReasoningLevels(task) ? task : null;
+  const reasoningCapability =
+    reasoningTask && placement.place === 'key' && !waiting
+      ? getReasoningCapability(placement.source, placement.modelId)
+      : null;
   const cleanupOff = task === 'cleanup' && !(config?.cleanupEnabled ?? true);
   const sibling = SIBLING[task];
   const siblingOnDevice =
@@ -250,6 +281,78 @@ export function TaskSheet({
       >
         <SlideIn pageKey="phoneModels">
           <PhoneModels t={t} task={task} config={config} shared={siblingOnDevice} />
+        </SlideIn>
+      </BottomSheet>
+    );
+  }
+
+  if (
+    page === 'reasoning' &&
+    reasoningTask &&
+    reasoningCapability &&
+    placement.place === 'key' &&
+    placement.source &&
+    placement.modelId
+  ) {
+    const source = placement.source;
+    const modelId = placement.modelId;
+    const otherTask = reasoningTask === 'cleanup' ? 'agent' : 'cleanup';
+    const autoSubtitle =
+      reasoningTask === 'cleanup' && reasoningCapability.cleanupDefault
+        ? t('reasoningAutoCleanup', {
+            level: t(EFFORT_LABEL[reasoningCapability.cleanupDefault]),
+          })
+        : reasoningCapability.defaultLevel
+          ? t('reasoningAutoDefault', {
+              level: t(EFFORT_LABEL[reasoningCapability.defaultLevel]),
+            })
+          : t('reasoningAutoGeneric');
+    return (
+      <BottomSheet
+        visible={!!requested}
+        onClose={onClose}
+        title={t('reasoning')}
+        onBack={() => setPage('main')}
+      >
+        <SlideIn pageKey="reasoning">
+          <SectionLabel source={source}>
+            {`${sourceName(source)} · ${modelLabel(source, task, modelId)}`}
+          </SectionLabel>
+          <SheetCard>
+            <RadioRow
+              title={t('reasoningAuto')}
+              subtitle={autoSubtitle}
+              selected={!placement.reasoningEffort}
+              onPress={() =>
+                pick(async () => {
+                  await setTaskReasoningEffort(source, reasoningTask, modelId, null);
+                  setPage('main');
+                })
+              }
+            />
+            {reasoningCapability.options.map((level) => (
+              <RadioRow
+                key={level}
+                title={t(EFFORT_LABEL[level])}
+                subtitle={t(EFFORT_HINT[level])}
+                selected={placement.reasoningEffort === level}
+                onPress={() =>
+                  pick(async () => {
+                    await setTaskReasoningEffort(source, reasoningTask, modelId, level);
+                    setPage('main');
+                  })
+                }
+              />
+            ))}
+          </SheetCard>
+          <Text style={[settings.subtitle, { paddingHorizontal: 4 }]}>
+            {noOrphan(
+              t('onlyThisTaskReasoning', {
+                task: title,
+                other: t(TASK_TITLE[otherTask]),
+              }),
+            )}
+          </Text>
         </SlideIn>
       </BottomSheet>
     );
@@ -371,17 +474,33 @@ export function TaskSheet({
           </View>
         )}
 
-        {placement.place === 'key' && placement.source && keyModels.length > 1 && !waiting && (
-          <View style={{ gap: 8 }}>
-            <SectionLabel>{t('model')}</SectionLabel>
-            <SheetCard>
-              <ListRow
-                title={modelLabel(placement.source, task, placement.modelId)}
-                onPress={() => setPage('models')}
-              />
-            </SheetCard>
-          </View>
-        )}
+        {placement.place === 'key' &&
+          placement.source &&
+          (keyModels.length > 1 || !!reasoningCapability) &&
+          !waiting && (
+            <View style={{ gap: 8 }}>
+              <SectionLabel>{t('model')}</SectionLabel>
+              <SheetCard>
+                {keyModels.length > 1 && (
+                  <ListRow
+                    title={modelLabel(placement.source, task, placement.modelId)}
+                    onPress={() => setPage('models')}
+                  />
+                )}
+                {reasoningCapability && (
+                  <ListRow
+                    title={t('reasoning')}
+                    value={
+                      placement.reasoningEffort
+                        ? t(EFFORT_LABEL[placement.reasoningEffort])
+                        : t('reasoningAuto')
+                    }
+                    onPress={() => setPage('reasoning')}
+                  />
+                )}
+              </SheetCard>
+            </View>
+          )}
 
         {task === 'cleanup' && (
           <View style={{ gap: 8 }}>

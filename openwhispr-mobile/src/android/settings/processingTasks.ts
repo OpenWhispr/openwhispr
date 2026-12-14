@@ -3,7 +3,7 @@ import { Alert } from 'react-native';
 import { useConfigStore } from '@/android/store/useConfigStore';
 import { workflowSelection } from '@/lib/aiWorkflows';
 import type { CloudAccess } from '@/lib/inferenceModes';
-import { providerDisplayName } from '@/android/providers/mobileProviders';
+import { providerDisplayName, type InferenceSelection } from '@/android/providers/mobileProviders';
 import { getPreferredTranscriptionLanguages } from '@/android/shared/lib/transcriptionLanguage';
 import type { ProcessingMode, UserConfig } from '@/android/types';
 import { speechModelSupportsLanguages } from '../speechCapabilities';
@@ -33,14 +33,14 @@ export function effectiveSelection(
   task: KeyTask,
   activeMode: ProcessingMode,
   cloudAccess: CloudAccess,
-) {
+): InferenceSelection {
   if (
     task === 'agent' &&
     !config?.inference?.agent &&
     workflowSelection(config, 'dictation', activeMode, cloudAccess).mode === 'local'
   )
     return { mode: 'local' as const };
-  return workflowSelection(config, task, activeMode, cloudAccess);
+  return workflowSelection(config, task, activeMode, cloudAccess) as InferenceSelection;
 }
 
 /** A task's row on Processing: where it runs, and whether that differs from the Default. */

@@ -4,6 +4,7 @@ import type {
   PlatformTranscriptionProvider,
 } from '@/android/providers/mobileProviders';
 import { ProviderExecutionError } from '@/android/providers/ProviderExecutionError';
+import { scopedReasoningEffort } from '@/android/providers/reasoningLevels';
 import { noSpeech, promptTerms, requestJson, statusError } from './http';
 
 const NAME = 'Gemini';
@@ -44,18 +45,22 @@ export const geminiTextProvider: PlatformTextProvider = {
     { id: 'gemini-4-neon', name: 'Gemini 4 Neon' },
     { id: 'gemini-4-carbon', name: 'Gemini 4 Carbon' },
   ],
-  async complete({ apiKey, modelId, scope, systemPrompt, messages, signal }) {
+  async complete({ apiKey, modelId, scope, systemPrompt, messages, reasoningEffort, signal }) {
+    const chosenEffort = scopedReasoningEffort(scope, 'gemini', modelId, reasoningEffort);
+    const thinkingLevel =
+      chosenEffort ??
+      (scope === 'cleanup' ? (MINIMAL_THINKING.has(modelId) ? 'minimal' : 'low') : undefined);
     const body = {
       systemInstruction: { parts: [{ text: systemPrompt }] },
       contents: messages.map((message) => ({
         role: message.role === 'assistant' ? 'model' : 'user',
         parts: [{ text: message.content }],
       })),
-      ...(scope === 'cleanup'
+      ...(thinkingLevel
         ? {
             generationConfig: {
               thinkingConfig: {
-                thinkingLevel: MINIMAL_THINKING.has(modelId) ? 'minimal' : 'low',
+                thinkingLevel,
                 includeThoughts: false,
               },
             },

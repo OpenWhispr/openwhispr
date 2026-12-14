@@ -9,6 +9,11 @@ import {
   type InferenceSelection,
 } from '@/android/providers/mobileProviders';
 import {
+  scopedReasoningEffort,
+  type ReasoningEffortLevel,
+  type ReasoningTaskScope,
+} from '@/android/providers/reasoningLevels';
+import {
   getProviderCredential,
   getProviderCredentialReference,
   getProviderCredentialStatus,
@@ -69,7 +74,13 @@ export type Source = KeyProviderId | 'custom';
  * `skipped`: the task runs nowhere yet. Its chip stays in the Cloud card, which is what saving it
  * there would pick, tagged Skipped and left out of that card's count.
  */
-export type Placement = { place: Place; source?: Source; modelId?: string; skipped?: true };
+export type Placement = {
+  place: Place;
+  source?: Source;
+  modelId?: string;
+  reasoningEffort?: ReasoningEffortLevel;
+  skipped?: true;
+};
 
 export const TASK_TITLE = {
   dictation: 'dictation',
@@ -131,12 +142,20 @@ export function placementOf(
   if (cleanupSkipped(config, task, activeMode, cloudAccess))
     return { place: 'cloud', skipped: true };
   if (selection.mode === 'local') return { place: 'device' };
-  if (selection.mode === 'providers' && selection.providerId)
+  if (selection.mode === 'providers' && selection.providerId) {
+    const effort = scopedReasoningEffort(
+      task,
+      selection.providerId,
+      selection.modelId,
+      selection.reasoningEffort,
+    );
     return {
       place: 'key',
       source: selection.providerId as Source,
       modelId: selection.modelId,
+      ...(effort ? { reasoningEffort: effort } : {}),
     };
+  }
   return { place: 'cloud' };
 }
 
@@ -505,6 +524,17 @@ export async function runOnSource(source: Source, task: SheetTask, modelId?: str
     return;
   }
   await runTaskOnKey(source, task, modelId);
+}
+
+/** Saves a BYOK reasoning level (`null` = Auto) for Text cleanup or Assistant, leaving the other task alone. */
+export async function setTaskReasoningEffort(
+  source: Source,
+  task: ReasoningTaskScope,
+  modelId: string | undefined,
+  effort: ReasoningEffortLevel | null,
+): Promise<void> {
+  if (source === 'custom') return;
+  await runTaskOnKey(source, task, modelId, effort);
 }
 
 /** Every task a key's source can run moves onto it. */
