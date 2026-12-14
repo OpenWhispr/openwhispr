@@ -6,11 +6,16 @@ import { bootAppData } from '../appData';
 import { useAccountData } from '../accountData';
 import { runHeadlessStartup } from '../headlessStartup';
 import { bubblePipelineTask, startBubblePipeline } from '../bubblePipeline';
+import { cancelLiveDictation, startLiveDictation } from '../dictation/liveDictation';
 import { isMobileProviderId } from '../providers/mobileProviders';
 
 type Listener = (event?: any) => unknown;
 const mockListeners: Record<string, Listener> = {};
 jest.mock('../dictionary/fieldLearning', () => ({ observeFieldLearning: jest.fn() }));
+jest.mock('../dictation/liveDictation', () => ({
+  startLiveDictation: jest.fn(),
+  cancelLiveDictation: jest.fn(),
+}));
 jest.mock('../../../modules/android-dictation/src', () => ({
   AndroidDictation: {
     setStatus: jest.fn(async () => {}),
@@ -82,7 +87,7 @@ jest.mock('../pipeline', () => {
   }
   return {
     AndroidCleanupError: CleanupError,
-    createAndroidJob: jest.fn((mode: string) => ({ mode })),
+    createAndroidJob: jest.fn((mode: string) => ({ mode, eventId: `job-${mode}` })),
     assistantRoute: (route: { agentRoute?: unknown; agentUnavailable?: string }) => ({
       route: route.agentRoute,
       unavailable: route.agentUnavailable,
@@ -464,4 +469,24 @@ it('an account change after a cancel does not report Retry', async () => {
   finish('Cancelled.');
   await flush();
   expect(native.setStatus).not.toHaveBeenCalledWith('retry', expect.anything());
+});
+
+it('starts a live Cloud session on onStart, cancels on onCancel, and skips live start on onRetry', async () => {
+  jest.mocked(processAndroidAudio).mockRejectedValueOnce(new Error('Network connection lost'));
+  mockListeners.onStart({ selection: '', mode: 'dictate', run: 'd-live' });
+  await flush();
+  expect(startLiveDictation).toHaveBeenCalledWith({ mode: 'dictate', eventId: 'job-dictate' });
+
+  mockListeners.onRecording({ ...audio, run: 'd-live' });
+  await flush();
+  expect(cancelLiveDictation).toHaveBeenCalledWith('job-dictate');
+
+  jest.mocked(startLiveDictation).mockClear();
+  jest.mocked(processAndroidAudio).mockResolvedValueOnce('Recovered.');
+  mockListeners.onRetry({ selection: '' });
+  await flush();
+  expect(startLiveDictation).not.toHaveBeenCalled();
+
+  mockListeners.onCancel();
+  expect(cancelLiveDictation).toHaveBeenCalled();
 });

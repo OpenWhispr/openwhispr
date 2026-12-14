@@ -1107,6 +1107,33 @@ export class TranscriptionService {
     request: TranscriptionRequest,
   ): Promise<TranscriptionResponse> {
     transcriptionLifecycle.assertCurrent(request);
+    const liveJobId =
+      request.requestContext === 'keyboard'
+        ? (request.jobId ?? request.clientTranscriptionId)
+        : undefined;
+    if (liveJobId) {
+      const { takeLiveCloudDictation } =
+        require('@/android/dictation/liveDictation') as typeof import('@/android/dictation/liveDictation');
+      const live = await takeLiveCloudDictation(
+        liveJobId,
+        transcriptionLifecycle.signalOptions(request).signal,
+      );
+      transcriptionLifecycle.assertCurrent(request);
+      if (live) {
+        const cleaned = live.cleanedText !== undefined;
+        return {
+          text: cleaned ? live.cleanedText! : live.rawText,
+          originalText: live.rawText,
+          duration: live.durationSec,
+          provider: 'cloud',
+          endpoint: 'gemini-gateway',
+          cleanupApplied: cleaned,
+          fusedCleanup: cleaned,
+          processingMs: live.processingMs,
+          cleanupMs: live.cleanupMs,
+        };
+      }
+    }
     if (fusedCleanupEndpointUnavailable) {
       throw new FusedCleanupUnavailableError('Fused cleanup endpoint already marked unavailable');
     }
@@ -1123,9 +1150,10 @@ export class TranscriptionService {
       responseFormat: 'text+raw+timings',
     };
 
+    // Pass spoken language only; omit cleanupLocale (UI locale) so the API uses
+    // the default English base prompt.
     if (cleanupLanguage) {
       extraParameters.cleanupLanguage = cleanupLanguage;
-      extraParameters.cleanupLocale = cleanupLanguage;
     }
     // Teammates' words go in their own field, which the API quotes as data; a
     // personal-only request is what it always was.
@@ -1315,12 +1343,36 @@ export class TranscriptionService {
           runFor(request.clientTranscriptionId ?? request.jobId),
         );
 
-      case 'cloud':
+      case 'cloud': {
+        const liveJobId =
+          request.requestContext === 'keyboard'
+            ? (request.jobId ?? request.clientTranscriptionId)
+            : undefined;
+        if (liveJobId) {
+          const { takeLiveCloudDictation } =
+            require('@/android/dictation/liveDictation') as typeof import('@/android/dictation/liveDictation');
+          const live = await takeLiveCloudDictation(
+            liveJobId,
+            transcriptionLifecycle.signalOptions(request).signal,
+          );
+          transcriptionLifecycle.assertCurrent(request);
+          if (live) {
+            return {
+              text: live.rawText,
+              originalText: live.rawText,
+              duration: live.durationSec,
+              provider: 'cloud',
+              endpoint: 'gemini-gateway',
+              processingMs: live.processingMs,
+            };
+          }
+        }
         try {
           return await runCloud(request);
         } catch (error) {
           return this.retryKeyboardAudioAsWav(request, error, runCloud);
         }
+      }
 
       default:
         throw new Error(`Unsupported transcription provider: ${provider}`);
