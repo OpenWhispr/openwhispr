@@ -1,19 +1,47 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AgentWindowLayout } from "../../types/electron";
 
-const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+const nextFrame = (signal?: AbortSignal) =>
+  new Promise<void>((resolve) => {
+    if (signal?.aborted) {
+      resolve();
+      return;
+    }
+    let settled = false;
+    let frame = 0;
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      cancelAnimationFrame(frame);
+      resolve();
+    };
+    frame = requestAnimationFrame(() => {
+      if (settled) return;
+      settled = true;
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    });
+    if (!settled) signal?.addEventListener("abort", onAbort, { once: true });
+  });
 
 // A resize that changes nothing fires no event; don't wait on it for long.
 const RESIZE_WAIT_MS = 120;
-const waitForResize = () =>
+const waitForResize = (signal?: AbortSignal) =>
   new Promise<void>((resolve) => {
+    if (signal?.aborted) {
+      resolve();
+      return;
+    }
+    const target = window;
     const done = () => {
-      window.removeEventListener("resize", done);
+      target.removeEventListener("resize", done);
+      signal?.removeEventListener("abort", done);
       clearTimeout(timer);
       resolve();
     };
     const timer = setTimeout(done, RESIZE_WAIT_MS);
-    window.addEventListener("resize", done);
+    target.addEventListener("resize", done);
+    signal?.addEventListener("abort", done, { once: true });
   });
 
 /**
@@ -41,24 +69,33 @@ export function useAgentSurface({
   const [shown, setShown] = useState(false);
   // The layout main last sized the window for; a hide shrinks it to the pill.
   const appliedLayoutRef = useRef<AgentWindowLayout>("pill");
+  const hideAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(
+    () => () => {
+      hideAbortRef.current?.abort();
+    },
+    []
+  );
 
   useEffect(() => {
     if (!visible) return undefined;
-    let current = true;
+    const controller = new AbortController();
+    const { signal } = controller;
     const widePill = layout === "pill" && wide;
     void (async () => {
       const resizes = appliedLayoutRef.current !== layout;
       if (resizes) {
         setShown(false);
-        await nextFrame();
-        await nextFrame();
+        await nextFrame(signal);
+        await nextFrame(signal);
       } else {
         // An in-place change (the pill widening, a card's height) waits a frame,
         // so a layout change made in the same moment replaces it unseen.
-        await nextFrame();
+        await nextFrame(signal);
       }
-      if (!current) return;
-      const resized = waitForResize();
+      if (signal.aborted) return;
+      const resized = resizes ? waitForResize(signal) : null;
       await window.electronAPI?.agentWindowSetLayout?.({
         layout,
         focus,
@@ -66,28 +103,33 @@ export function useAgentSurface({
         ...(widePill ? { wide: true } : {}),
       });
       appliedLayoutRef.current = layout;
-      if (resizes) {
+      if (resized) {
         await resized;
-        await nextFrame();
+        await nextFrame(signal);
       }
-      if (current) setShown(true);
+      if (!signal.aborted) setShown(true);
     })();
     return () => {
-      current = false;
+      controller.abort();
     };
   }, [visible, layout, focus, contentHeight, wide]);
 
   // Close: transparent first, so the next show never paints this frame.
   const hide = useCallback(async () => {
+    hideAbortRef.current?.abort();
+    const controller = new AbortController();
+    hideAbortRef.current = controller;
     setShown(false);
-    await nextFrame();
-    await nextFrame();
+    await nextFrame(controller.signal);
+    await nextFrame(controller.signal);
+    if (controller.signal.aborted) return;
     await window.electronAPI?.agentWindowHide?.();
-    appliedLayoutRef.current = "pill";
+    if (!controller.signal.aborted) appliedLayoutRef.current = "pill";
   }, []);
 
   // Main already hid the window (onboarding took the screen).
   const forgetBounds = useCallback(() => {
+    hideAbortRef.current?.abort();
     setShown(false);
     appliedLayoutRef.current = "pill";
   }, []);
