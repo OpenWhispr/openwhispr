@@ -126,7 +126,7 @@ describe('ImportCallSheet', () => {
     });
 
     expect(mockGetDocumentAsync).toHaveBeenCalledWith({
-      type: ['audio/*', 'video/mp4'],
+      type: ['audio/*', 'audio/opus', 'audio/ogg', 'video/mp4'],
       copyToCacheDirectory: true,
     });
     expect(mockImportAudioIntoMeetingNote).toHaveBeenCalledWith({
@@ -141,10 +141,41 @@ describe('ImportCallSheet', () => {
     expect(mockDeleteAsync).toHaveBeenCalledWith('file:///cache/call.m4a', { idempotent: true });
   });
 
-  it('rejects Opus files with tailored message and cleans up cache copy', async () => {
+  it('imports WhatsApp .opus voice notes cleanly', async () => {
     mockGetDocumentAsync.mockResolvedValue({
       canceled: false,
-      assets: [{ uri: 'file:///cache/note.opus', name: 'note.opus', mimeType: 'audio/opus' }],
+      assets: [
+        {
+          uri: 'file:///cache/AUDIO-2026-12-14-14-30-00.opus',
+          name: 'AUDIO-2026-12-14-14-30-00.opus',
+          mimeType: 'audio/opus',
+        },
+      ],
+    });
+    mockImportAudioIntoMeetingNote.mockResolvedValue({ id: 78 });
+    const onClose = jest.fn();
+
+    const { getByTestId } = render(<ImportCallSheet visible onClose={onClose} />);
+    await act(async () => {
+      fireEvent.press(getByTestId('import-submit'));
+    });
+
+    expect(mockImportAudioIntoMeetingNote).toHaveBeenCalledWith({
+      audioUri: 'file:///cache/AUDIO-2026-12-14-14-30-00.opus',
+      fileName: 'AUDIO-2026-12-14-14-30-00.opus',
+      folderId: undefined,
+      spaceId: undefined,
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(mockDeleteAsync).toHaveBeenCalledWith('file:///cache/AUDIO-2026-12-14-14-30-00.opus', {
+      idempotent: true,
+    });
+  });
+
+  it('rejects WebM files with tailored message and cleans up cache copy', async () => {
+    mockGetDocumentAsync.mockResolvedValue({
+      canceled: false,
+      assets: [{ uri: 'file:///cache/note.webm', name: 'note.webm', mimeType: 'audio/webm' }],
     });
 
     const { getByTestId, findByText } = render(<ImportCallSheet visible onClose={jest.fn()} />);
@@ -153,9 +184,9 @@ describe('ImportCallSheet', () => {
       fireEvent.press(getByTestId('import-submit'));
     });
 
-    expect(await findByText(/export the recording as M4A, WAV, or MP3/i)).toBeTruthy();
+    expect(await findByText(/export the recording as M4A, WAV, MP3, or OPUS/i)).toBeTruthy();
     expect(mockImportAudioIntoMeetingNote).not.toHaveBeenCalled();
-    expect(mockDeleteAsync).toHaveBeenCalledWith('file:///cache/note.opus', { idempotent: true });
+    expect(mockDeleteAsync).toHaveBeenCalledWith('file:///cache/note.webm', { idempotent: true });
   });
 
   it('disables submit and shows inline notice while a live meeting is recording', () => {

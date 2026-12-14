@@ -34,10 +34,10 @@ private enum ShareImportError: LocalizedError, Sendable {
     case .emptyAudio:
       return "This audio file doesn't contain any playable audio."
     case .unsupportedFormat(let ext):
-      if ext == "opus" || ext == "ogg" || ext == "webm" {
-        return "Opus audio isn't supported yet. Export as M4A, WAV, or MP3."
+      if ext == "webm" {
+        return "WebM audio isn't supported yet. Export as M4A, WAV, MP3, or OPUS."
       }
-      return "Unsupported audio format. Share an M4A, WAV, MP3, AAC, CAF, AIFF, or FLAC file."
+      return "Unsupported audio format. Share an M4A, WAV, MP3, OPUS, OGG, AAC, CAF, AIFF, or FLAC file."
     case .copyFailed:
       return "Couldn't copy the audio recording into OpenWhispr."
     }
@@ -54,6 +54,9 @@ private enum SharedAudioStager {
     "m4a",
     "mp3",
     "wav",
+    "opus",
+    "ogg",
+    "oga",
     "aac",
     "caf",
     "aiff",
@@ -63,10 +66,6 @@ private enum SharedAudioStager {
   ]
 
   static let unsupportedAudioTypeIdentifiers: Set<String> = [
-    "org.xiph.opus",
-    "org.xiph.ogg",
-    "org.xiph.ogg-audio",
-    "public.ogg-audio",
     "org.webmproject.webm",
   ]
 
@@ -191,18 +190,21 @@ private enum SharedAudioStager {
 
   private static func resolveExtension(for url: URL, typeIdentifier: String) throws -> String {
     let pathExt = url.pathExtension.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    if pathExt == "opus" || pathExt == "ogg" || pathExt == "webm" {
+    if pathExt == "webm" {
       throw ShareImportError.unsupportedFormat(pathExt)
     }
     let normalizedType = typeIdentifier.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    if unsupportedAudioTypeIdentifiers.contains(normalizedType)
-      || normalizedType.contains("opus")
-      || normalizedType.contains("ogg")
-    {
-      throw ShareImportError.unsupportedFormat("opus")
+    if unsupportedAudioTypeIdentifiers.contains(normalizedType) || normalizedType.contains("webm") {
+      throw ShareImportError.unsupportedFormat("webm")
     }
     if allowedAudioExtensions.contains(pathExt) {
       return pathExt
+    }
+    if normalizedType == "org.xiph.opus" || normalizedType == "public.opus" {
+      return "opus"
+    }
+    if normalizedType == "org.xiph.ogg" || normalizedType == "public.ogg-audio" {
+      return "ogg"
     }
     if let preferred = UTType(typeIdentifier)?.preferredFilenameExtension?.lowercased(),
        allowedAudioExtensions.contains(preferred) {
@@ -235,6 +237,10 @@ final class ShareViewController: UIViewController {
   private static let preferredAudioTypeIdentifiers: [String] = [
     "com.apple.m4a-audio",
     "public.mpeg-4-audio",
+    "org.xiph.opus",
+    "public.opus",
+    "org.xiph.ogg",
+    "public.ogg-audio",
     UTType.wav.identifier,
     UTType.mp3.identifier,
     "public.aac-audio",

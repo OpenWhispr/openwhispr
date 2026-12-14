@@ -158,6 +158,7 @@ describe('deriveImportedCallTitle', () => {
     ['Call Recording 2.m4a', 'Audio Recording'],
     ['New Recording 14.m4a', null],
     ['PTT-20261210-WA0001.opus', null],
+    ['AUDIO-2026-12-14-14-30-00.opus', null],
     ['2026-12-10 09-30-00.m4a', null],
     ['20261210 093000.m4a', null],
     ['550e8400-e29b-41d4-a716-446655440000.m4a', null],
@@ -171,7 +172,7 @@ describe('toFriendlyCallImportError', () => {
     const err = Object.assign(new Error('AVAudioFile OSStatus -10875 /private/var/foo.m4a'), {
       code: 'AUDIO_TRANSCODE_ERROR',
     });
-    expect(toFriendlyCallImportError(err)).toMatch(/M4A, WAV, or MP3/i);
+    expect(toFriendlyCallImportError(err)).toMatch(/M4A, WAV, MP3, or OPUS/i);
 
     const diskErr = Object.assign(new Error('No space left on device'), {
       code: 'AUDIO_DISK_FULL_ERROR',
@@ -304,12 +305,12 @@ describe('drainSharedCallImports', () => {
       'bad.json': JSON.stringify({
         version: 1,
         importId: 'bad',
-        fileName: 'Bad.opus',
-        audioFile: 'bad.opus',
-        fileExtension: 'opus',
+        fileName: 'Bad.webm',
+        audioFile: 'bad.webm',
+        fileExtension: 'webm',
         createdAtMs: now - 1_000,
       }),
-      'bad.opus': 'bytes',
+      'bad.webm': 'bytes',
     });
 
     const importCallAudio = jest.fn(async (input: { fileName: string }) => {
@@ -486,7 +487,7 @@ describe('drainSharedCallImports', () => {
     expect(result.errorsByImportId['needs-model']).toMatch(/on-device speech model/i);
     expect(result.errorsByImportId['disk-full']).toMatch(/storage space/i);
     expect(result.errorsByImportId['empty-audio']).toMatch(/playable audio/i);
-    expect(result.errorsByImportId['corrupt-audio']).toMatch(/M4A, WAV, or MP3/i);
+    expect(result.errorsByImportId['corrupt-audio']).toMatch(/M4A, WAV, MP3, or OPUS/i);
     // Recoverable/transient failures stay queued; permanent failures are swept.
     expect(remaining()).toEqual([
       'disk-full.json',

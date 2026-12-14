@@ -1289,14 +1289,14 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
   },
 
   importAudioIntoMeetingNote: async (input) => {
-    const unsupportedFormatPattern = /\.(ogg|opus|webm)([?#].*)?$/i;
+    const unsupportedFormatPattern = /\.webm([?#].*)?$/i;
     if (
       (input.fileName && unsupportedFormatPattern.test(input.fileName)) ||
       unsupportedFormatPattern.test(input.audioUri)
     ) {
       throw new CallImportError(
         'UNSUPPORTED_FORMAT',
-        "This audio format can't be imported into call notes yet. Export the recording as M4A, WAV, or MP3 and try again.",
+        "This audio format can't be imported into call notes yet. Export the recording as M4A, WAV, MP3, or OPUS and try again.",
       );
     }
 

@@ -1,6 +1,7 @@
 const MAX_IMPORTED_CALL_TITLE_LENGTH = 120;
 
-const KNOWN_AUDIO_EXTENSION_PATTERN = /\.(m4a|mp3|wav|aac|caf|aiff|aif|flac|mp4|ogg|opus|webm)$/i;
+const KNOWN_AUDIO_EXTENSION_PATTERN =
+  /\.(m4a|mp3|wav|aac|caf|aiff|aif|flac|mp4|ogg|oga|opus|webm)$/i;
 
 const GENERIC_TITLE_PATTERNS: readonly RegExp[] = [
   /^(call|audio|voice|new)[\s_-]+recording([\s_-]+\d+|\s*\(\d+\))?$/i,
@@ -9,6 +10,7 @@ const GENERIC_TITLE_PATTERNS: readonly RegExp[] = [
   /^audio([\s_-]+\d+|\s*\(\d+\))?$/i,
   /^untitled([\s_-]+\d+|\s*\(\d+\))?$/i,
   /^(ptt|aud)[-_]\d{6,8}[-_]wa\d+$/i,
+  /^(audio|ptt|voice)[-_]\d{4}[-_]\d{2}[-_]\d{2}([-_ T]\d{2}[-_:]\d{2}([-_:]\d{2})?)?$/i,
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
   /^\d{4}[-_]\d{2}[-_]\d{2}([ T_-]\d{2}[-_:]\d{2}([-_:]\d{2})?)?$/,
   /^\d{8}[\s_-]\d{6}$/,

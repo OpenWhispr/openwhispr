@@ -37,6 +37,9 @@ const ALLOWED_AUDIO_EXTENSIONS = new Set([
   'm4a',
   'mp3',
   'wav',
+  'opus',
+  'ogg',
+  'oga',
   'aac',
   'caf',
   'aiff',
@@ -45,7 +48,7 @@ const ALLOWED_AUDIO_EXTENSIONS = new Set([
   'mp4',
 ]);
 
-const UNSUPPORTED_OPUS_EXTENSIONS = new Set(['opus', 'ogg', 'webm']);
+const UNSUPPORTED_CONTAINER_EXTENSIONS = new Set(['webm']);
 
 const ALLOWED_AUDIO_MIME_TYPES = new Set([
   'audio/m4a',
@@ -56,6 +59,8 @@ const ALLOWED_AUDIO_MIME_TYPES = new Set([
   'audio/wav',
   'audio/x-wav',
   'audio/wave',
+  'audio/opus',
+  'audio/ogg',
   'audio/aac',
   'audio/x-caf',
   'audio/aiff',
@@ -83,24 +88,19 @@ const IOS_CALL_STEPS: readonly GuideStep[] = [
     mdIcon: 'Share',
     title: '3. Share to OpenWhispr',
     description:
-      'Touch and hold the audio recording (or open it and tap •••), choose Share Audio, then OpenWhispr — or pick a saved audio file below.',
+      'In Apple Notes, touch and hold the recording → Share Audio → OpenWhispr. In WhatsApp, forward a voice note → Share → OpenWhispr.',
   },
 ];
 
 function validatePickedAudio(name?: string | null, mimeType?: string | null): string | null {
   const ext = name?.includes('.') ? name.split('.').pop()?.toLowerCase() : undefined;
   const baseMime = mimeType?.split(';')[0]?.trim().toLowerCase();
-  if (
-    (ext && UNSUPPORTED_OPUS_EXTENSIONS.has(ext)) ||
-    baseMime === 'audio/ogg' ||
-    baseMime === 'audio/opus' ||
-    baseMime === 'audio/webm'
-  ) {
-    return "This audio format can't be imported into call notes yet. Export the recording as M4A, WAV, or MP3 and try again.";
+  if ((ext && UNSUPPORTED_CONTAINER_EXTENSIONS.has(ext)) || baseMime === 'audio/webm') {
+    return "This audio format can't be imported into call notes yet. Export the recording as M4A, WAV, MP3, or OPUS and try again.";
   }
   if (ext && ALLOWED_AUDIO_EXTENSIONS.has(ext)) return null;
   if (baseMime && ALLOWED_AUDIO_MIME_TYPES.has(baseMime)) return null;
-  return 'Unsupported file type. Please choose an M4A, WAV, MP3, AAC, CAF, AIFF, or FLAC file.';
+  return 'Unsupported file type. Please choose an M4A, WAV, MP3, OPUS, OGG, AAC, CAF, AIFF, or FLAC file.';
 }
 
 export function ImportCallSheet({
@@ -184,7 +184,7 @@ export function ImportCallSheet({
     let pickedCacheUri: string | null = null;
     try {
       const result = await DocumentPicker.getDocumentAsync({
-        type: ['audio/*', 'video/mp4'],
+        type: ['audio/*', 'audio/opus', 'audio/ogg', 'video/mp4'],
         copyToCacheDirectory: true,
       });
       if (result.canceled || !result.assets[0]?.uri) {
@@ -235,8 +235,8 @@ export function ImportCallSheet({
       onClose={handleClose}
       dismissible={!isImporting}
       isSubmitting={isImporting}
-      title="Import Call Recording"
-      subtitle="Turn an iPhone call recording or voice memo into a transcript and post-call summary."
+      title="Import Call or Voice Note"
+      subtitle="Turn an iPhone call recording, WhatsApp voice note, or audio file into a transcript and summary."
       submitLabel={isImporting ? 'Importing…' : 'Choose Audio File'}
       canSubmit={!isImporting && !isMeetingOpen}
       onSubmit={handlePickAudio}

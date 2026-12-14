@@ -206,8 +206,14 @@ describe('withShareExtension', () => {
     expect(infoPlist.NSExtension.NSExtensionAttributes.NSExtensionActivationRule).toContain(
       'public.audio',
     );
-    expect(infoPlist.NSExtension.NSExtensionAttributes.NSExtensionActivationRule).not.toContain(
+    expect(infoPlist.NSExtension.NSExtensionAttributes.NSExtensionActivationRule).toContain(
       'org.xiph.opus',
+    );
+    expect(infoPlist.UTImportedTypeDeclarations).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ UTTypeIdentifier: 'org.xiph.opus' }),
+        expect.objectContaining({ UTTypeIdentifier: 'org.xiph.ogg' }),
+      ]),
     );
 
     const entitlements = plist.parse(

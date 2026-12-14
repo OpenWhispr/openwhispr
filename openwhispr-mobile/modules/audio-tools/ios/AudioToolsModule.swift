@@ -149,12 +149,20 @@ private enum AudioTranscoder {
     return ["chunks": chunkUris, "durationMs": durationMs]
   }
 
-  // Decodes any AVFoundation-readable file into 16kHz mono float32 buffers,
+  // Decodes any AVFoundation-readable file or Ogg-Opus stream into 16kHz mono float32 buffers,
   // resampling and downmixing as needed. Shared by transcodeToWav and splitToChunks.
   private static func decodeToMonoFloat(
     inputUrl: URL,
     onOutput: (AVAudioPCMBuffer) throws -> Void
   ) throws {
+    if OggOpusDecoder.isOggOpusFile(at: inputUrl) {
+      try OggOpusDecoder.decodeToMonoFloat(
+        inputUrl: inputUrl,
+        targetSampleRate: targetSampleRate,
+        onOutput: onOutput
+      )
+      return
+    }
     let inputFile = try AVAudioFile(forReading: inputUrl)
     let inputFormat = inputFile.processingFormat
     guard inputFormat.sampleRate.isFinite, inputFormat.sampleRate > 0 else {

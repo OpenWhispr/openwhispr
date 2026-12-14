@@ -144,9 +144,13 @@ export function useFileUpload(options: UseFileUploadOptions = {}) {
         await assertProviderAcceptsFile(file, extension);
       }
 
-      // On-device Opus decoding isn't supported yet; the cloud transcriber
-      // decodes Opus, so route private-mode Opus uploads there instead.
-      if (transcriptionProvider === 'local' && isOggOpus(file.name, file.mimeType, file.uri)) {
+      // On-device Opus decoding requires native AudioTools (iOS Ogg-Opus decoder);
+      // platforms without it route Opus uploads through OpenWhispr Cloud instead.
+      if (
+        transcriptionProvider === 'local' &&
+        !AudioTools.isAvailable() &&
+        isOggOpus(file.name, file.mimeType, file.uri)
+      ) {
         throw new Error(
           "Opus audio can't be transcribed on this iPhone yet. Set Uploads to OpenWhispr Cloud in Account → AI Models, then try again.",
         );
