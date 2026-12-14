@@ -337,37 +337,16 @@ private enum AudioTranscoder {
   }
 }
 
-// Splits an Ogg-Opus file (which AVFoundation cannot decode) into smaller, still
-// valid standalone Ogg-Opus files by re-paginating at the container level, with
-// no audio decoding. Each chunk replays the OpusHead/OpusTags header pages and
-// carries a run of audio pages, renumbered with recomputed CRCs, so the cloud
-// transcriber can decode each one independently.
+// Splits an Ogg-Opus file into smaller, standalone Ogg-Opus files by re-paginating
+// at the container level without re-encoding. Each chunk replays the OpusHead and
+// OpusTags header pages and carries a run of audio pages, renumbered with recomputed
+// CRCs, so the cloud transcriber can decode each chunk independently.
 private enum OggSplitter {
   private struct Page {
     let bytes: [UInt8]
     let headerType: UInt8
     let granule: UInt64
-  }
-
-  // Ogg CRC-32: poly 0x04c11db7, no input/output reflection, zero init/xor.
-  private static let crcTable: [UInt32] = {
-    var table = [UInt32](repeating: 0, count: 256)
-    for index in 0..<256 {
-      var remainder = UInt32(index) << 24
-      for _ in 0..<8 {
-        remainder = (remainder & 0x8000_0000) != 0 ? (remainder << 1) ^ 0x04c1_1db7 : (remainder << 1)
-      }
-      table[index] = remainder
-    }
-    return table
-  }()
-
-  private static func crc32(_ bytes: [UInt8]) -> UInt32 {
-    var crc: UInt32 = 0
-    for byte in bytes {
-      crc = (crc << 8) ^ crcTable[Int(((crc >> 24) & 0xff) ^ UInt32(byte))]
-    }
-    return crc
+    let completedPackets: Int
   }
 
   static func split(inputUri: String, maxBytes: Int) throws -> [String: Any] {
@@ -377,21 +356,26 @@ private enum OggSplitter {
     guard FileManager.default.fileExists(atPath: inputUrl.path) else {
       throw AudioToolsError.missingFile(inputUrl.path)
     }
+    guard OggOpusDecoder.isOggOpusFile(at: inputUrl) else {
+      throw AudioToolsError.conversionFailed("not an Ogg-Opus stream")
+    }
 
     let bytes = [UInt8](try Data(contentsOf: inputUrl))
     let pages = try parsePages(bytes)
 
-    // Leading pages with granule position 0 are the codec headers (OpusHead,
-    // OpusTags); audio pages follow with a non-zero granule position.
+    // Header pages carry the first two packets (OpusHead + OpusTags). Counting completed
+    // packets instead of checking granule == 0 handles multi-page OpusTags whose
+    // intermediate pages carry granule -1 (UInt64.max).
     var headerCount = 0
+    var completedHeaderPackets = 0
     for page in pages {
-      if page.granule == 0 {
-        headerCount += 1
-      } else {
+      headerCount += 1
+      completedHeaderPackets += page.completedPackets
+      if completedHeaderPackets >= 2 {
         break
       }
     }
-    guard headerCount > 0, headerCount < pages.count else {
+    guard completedHeaderPackets >= 2, headerCount < pages.count else {
       throw AudioToolsError.conversionFailed("not a splittable Ogg stream")
     }
 
@@ -458,8 +442,13 @@ private enum OggSplitter {
         throw AudioToolsError.conversionFailed("truncated Ogg segment table")
       }
       var bodyLength = 0
+      var completedPackets = 0
       for i in 0..<segmentCount {
-        bodyLength += Int(bytes[segmentTableStart + i])
+        let lace = Int(bytes[segmentTableStart + i])
+        bodyLength += lace
+        if lace < 255 {
+          completedPackets += 1
+        }
       }
       let pageLength = 27 + segmentCount + bodyLength
       guard offset + pageLength <= bytes.count else {
@@ -469,7 +458,8 @@ private enum OggSplitter {
         Page(
           bytes: Array(bytes[offset..<(offset + pageLength)]),
           headerType: bytes[offset + 5],
-          granule: readUInt64LE(bytes, offset + 6)
+          granule: readUInt64LE(bytes, offset + 6),
+          completedPackets: completedPackets
         )
       )
       offset += pageLength
@@ -496,7 +486,7 @@ private enum OggSplitter {
     out[23] = 0
     out[24] = 0
     out[25] = 0
-    let crc = crc32(out)
+    let crc = OggOpusDecoder.oggCrc32(out)
     out[22] = UInt8(crc & 0xff)
     out[23] = UInt8((crc >> 8) & 0xff)
     out[24] = UInt8((crc >> 16) & 0xff)

@@ -73,13 +73,28 @@ async function assertProviderAcceptsFile(
 }
 
 // The native module rejects unreadable/unsupported audio with these codes;
-// surface a clear instruction instead of the raw AVFoundation error.
+// surface a clear instruction instead of the raw native error.
 const toFriendlyUploadError = (error: unknown): Error => {
   const code = (error as { code?: string })?.code;
+  if (code === 'AUDIO_DISK_FULL_ERROR') {
+    return new Error(
+      'Not enough storage space to process this audio file. Free up space and try again.',
+    );
+  }
   if (code === 'AUDIO_TRANSCODE_ERROR' || code === 'AUDIO_CHUNK_ERROR') {
-    return new Error("Couldn't read this audio file. Please try a WAV, MP3, or M4A file.");
+    return new Error("Couldn't read this audio file. Please try a WAV, MP3, M4A, or OPUS file.");
   }
   return error instanceof Error ? error : new Error(String(error));
+};
+
+const isNonRetryableLocalAudioError = (error: unknown): boolean => {
+  const code = (error as { code?: string } | null | undefined)?.code;
+  return (
+    code === 'AUDIO_TRANSCODE_ERROR' ||
+    code === 'AUDIO_CHUNK_ERROR' ||
+    code === 'EMPTY_AUDIO' ||
+    code === 'NON_OPUS_OGG_LOCAL'
+  );
 };
 
 export function useFileUpload(options: UseFileUploadOptions = {}) {
@@ -100,10 +115,14 @@ export function useFileUpload(options: UseFileUploadOptions = {}) {
         'audio/m4a',
         'audio/aac',
         'audio/ogg',
+        'audio/x-ogg',
+        'audio/oga',
+        'application/ogg',
         'audio/opus',
+        'audio/x-opus',
         'audio/webm',
       ]);
-      const allowedExtensions = new Set(['wav', 'mp3', 'm4a', 'aac', 'ogg', 'opus', 'webm']);
+      const allowedExtensions = new Set(['wav', 'mp3', 'm4a', 'aac', 'ogg', 'oga', 'opus', 'webm']);
 
       const result = await DocumentPicker.getDocumentAsync({
         type: '*/*',
@@ -121,7 +140,8 @@ export function useFileUpload(options: UseFileUploadOptions = {}) {
       const extension = file.name?.includes('.')
         ? file.name.split('.').pop()?.toLowerCase()
         : undefined;
-      const isMimeAllowed = file.mimeType ? allowedMimeTypes.has(file.mimeType) : false;
+      const normalizedMime = file.mimeType?.split(';')[0]?.trim().toLowerCase();
+      const isMimeAllowed = normalizedMime ? allowedMimeTypes.has(normalizedMime) : false;
       const isExtensionAllowed = extension ? allowedExtensions.has(extension) : false;
 
       if (!isMimeAllowed && !isExtensionAllowed) {
@@ -152,7 +172,7 @@ export function useFileUpload(options: UseFileUploadOptions = {}) {
         isOggOpus(file.name, file.mimeType, file.uri)
       ) {
         throw new Error(
-          "Opus audio can't be transcribed on this iPhone yet. Set Uploads to OpenWhispr Cloud in Account → AI Models, then try again.",
+          "Opus audio can't be transcribed on this device yet. Set Uploads to OpenWhispr Cloud in Account → AI Models, then try again.",
         );
       }
 
@@ -166,7 +186,10 @@ export function useFileUpload(options: UseFileUploadOptions = {}) {
       });
 
       const addFailedUpload = async (provider: TranscriptionProvider, error: unknown) => {
-        if (isNoSpeechError(error)) {
+        if (
+          isNoSpeechError(error) ||
+          (provider === 'local' && isNonRetryableLocalAudioError(error))
+        ) {
           await deleteManagedTranscriptAudio(retainedAudioUrl);
           return;
         }
@@ -195,12 +218,62 @@ export function useFileUpload(options: UseFileUploadOptions = {}) {
       // transcoded before local transcription. Cloud sends the original file.
       const runTranscription = async (provider: TranscriptionProvider) => {
         let audioUri = retainedAudioUrl;
+        let uploadFileName = file.name;
+        let uploadMimeType = file.mimeType;
         const tempUris: string[] = [];
         try {
           if (provider === 'local' && AudioTools.isAvailable()) {
-            const transcoded = await AudioTools.transcodeToWav(retainedAudioUrl);
-            audioUri = transcoded.uri;
+            const { LocalTranscriptionService } =
+              require('../services/transcription/LocalTranscriptionService') as typeof import('../services/transcription/LocalTranscriptionService');
+            const routing =
+              require('../lib/inferenceRouting') as typeof import('../lib/inferenceRouting');
+            const pickedModel =
+              typeof routing.getPickedLocalModel === 'function'
+                ? routing.getPickedLocalModel('upload')
+                : undefined;
+            if (
+              LocalTranscriptionService.isAvailable() &&
+              !(await LocalTranscriptionService.isReadyForLanguage(pickedModel))
+            ) {
+              throw new Error(
+                'Local speech model is not available. Please download it first from Settings.',
+              );
+            }
+
+            let transcoded: { uri: string; durationMs: number };
+            try {
+              transcoded = await AudioTools.transcodeToWav(retainedAudioUrl);
+            } catch (transcodeError) {
+              const code = (transcodeError as { code?: string } | null | undefined)?.code;
+              if (
+                code === 'AUDIO_TRANSCODE_ERROR' &&
+                isOggOpus(file.name, file.mimeType, file.uri)
+              ) {
+                throw Object.assign(
+                  new Error(
+                    "This Ogg audio file isn't Opus-encoded and can't be transcribed on this device. Set Uploads to OpenWhispr Cloud in Account → AI Models, then try again.",
+                  ),
+                  { code: 'NON_OPUS_OGG_LOCAL' },
+                );
+              }
+              throw transcodeError;
+            }
             tempUris.push(transcoded.uri);
+            if (!Number.isFinite(transcoded.durationMs) || transcoded.durationMs <= 0) {
+              throw Object.assign(
+                new Error("This audio file doesn't contain any playable audio."),
+                {
+                  code: 'EMPTY_AUDIO',
+                },
+              );
+            }
+            audioUri = transcoded.uri;
+            uploadFileName = file.name
+              ? file.name.includes('.')
+                ? file.name.replace(/\.[^.]+$/, '.wav')
+                : `${file.name}.wav`
+              : 'upload.wav';
+            uploadMimeType = 'audio/wav';
           }
 
           const processedResult = await transcribeAndCleanup(
@@ -211,8 +284,8 @@ export function useFileUpload(options: UseFileUploadOptions = {}) {
               inferenceRoute: provider === 'byok' ? jobRoute.inferenceRoute : undefined,
               cleanupRoute: jobRoute.cleanupRoute,
               cleanupUnavailable: jobRoute.cleanupUnavailable,
-              fileName: file.name,
-              mimeType: file.mimeType,
+              fileName: uploadFileName,
+              mimeType: uploadMimeType,
               language: getPreferredTranscriptionLanguage(),
               requestContext: 'file',
               purpose: 'upload',

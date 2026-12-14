@@ -44,6 +44,7 @@
 				<key>public.mime-type</key>
 				<array>
 					<string>audio/opus</string>
+					<string>audio/x-opus</string>
 				</array>
 			</dict>
 		</dict>
@@ -66,6 +67,8 @@
 				<key>public.mime-type</key>
 				<array>
 					<string>audio/ogg</string>
+					<string>application/ogg</string>
+					<string>audio/x-ogg</string>
 				</array>
 			</dict>
 		</dict>
@@ -85,6 +88,7 @@
 					OR ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "org.xiph.opus"
 					OR ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.opus"
 					OR ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "org.xiph.ogg"
+					OR ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "org.xiph.ogg-audio"
 					OR ANY $attachment.registeredTypeIdentifiers UTI-CONFORMS-TO "public.ogg-audio"
 				).@count &gt;= 1
 			).@count &gt;= 1</string>

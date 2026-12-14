@@ -144,8 +144,8 @@ export class LocalTranscriptionService {
   }
 
   /** True when a model that can run the current selection is installed. */
-  static async isReadyForLanguage(): Promise<boolean> {
-    const { choice } = await this.resolveEngine();
+  static async isReadyForLanguage(model?: LocalModelKey): Promise<boolean> {
+    const { choice } = await this.resolveEngine(model);
     return choice.engine !== 'none';
   }
 

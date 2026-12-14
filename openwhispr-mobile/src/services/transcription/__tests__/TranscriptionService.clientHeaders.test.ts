@@ -1,7 +1,7 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import { BackgroundUploader } from '../../../../modules/background-uploader/src';
 import { AudioTools } from '../../../../modules/audio-tools/src';
-import { TranscriptionService } from '../TranscriptionService';
+import { isOggOpus, TranscriptionService } from '../TranscriptionService';
 import type { TranscriptionRequest } from '../../../types';
 
 jest.mock('expo-constants', () => ({
@@ -311,5 +311,44 @@ describe('chunked transcription timing', (): void => {
 
     expect(result.text).toBe('One. Two.');
     expect(result.segments).toBeUndefined();
+  });
+
+  it('recognizes .opus, .ogg, .oga, and parameterized/alternate Ogg MIME types in isOggOpus', (): void => {
+    expect(isOggOpus('voice.opus')).toBe(true);
+    expect(isOggOpus('voice.oga')).toBe(true);
+    expect(isOggOpus('voice.bin', 'audio/ogg; codecs=opus')).toBe(true);
+    expect(isOggOpus('voice.bin', 'application/ogg')).toBe(true);
+    expect(isOggOpus('voice.bin', 'audio/x-opus')).toBe(true);
+    expect(isOggOpus('voice.m4a', 'audio/mp4')).toBe(false);
+  });
+
+  it('normalizes inline .opus cloud upload filename and MIME to .ogg / audio/ogg', async (): Promise<void> => {
+    jest.mocked(FileSystem.getInfoAsync).mockResolvedValueOnce({
+      exists: true,
+      isDirectory: false,
+      uri: 'file:///AUDIO-2026-12-14-14-30-00.opus',
+      size: 120 * 1024,
+      modificationTime: 0,
+    });
+    jest.mocked(BackgroundUploader.upload).mockResolvedValueOnce({
+      status: 200,
+      body: JSON.stringify({ text: 'Voice note.' }),
+    });
+
+    const result = await TranscriptionService.transcribe({
+      audioUri: 'file:///AUDIO-2026-12-14-14-30-00.opus',
+      fileName: 'AUDIO-2026-12-14-14-30-00.opus',
+      mimeType: 'audio/opus',
+      provider: 'cloud',
+      requestContext: 'file',
+    });
+
+    expect(result.text).toBe('Voice note.');
+    expect(BackgroundUploader.upload).toHaveBeenCalledWith(
+      expect.objectContaining({
+        fileName: 'AUDIO-2026-12-14-14-30-00.ogg',
+        fileMimeType: 'audio/ogg',
+      }),
+    );
   });
 });

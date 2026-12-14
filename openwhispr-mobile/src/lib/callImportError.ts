@@ -19,6 +19,22 @@ export class CallImportError extends Error {
   }
 }
 
+export const UNSUPPORTED_CALL_IMPORT_FORMAT_MESSAGE =
+  "This audio format can't be imported into call notes yet. Export the recording as M4A, WAV, MP3, or OPUS and try again.";
+
+const UNSUPPORTED_CALL_IMPORT_EXTENSION_PATTERN = /\.webm([?#].*)?$/i;
+
+export function isUnsupportedCallImportFormat(
+  nameOrUri?: string | null,
+  mimeType?: string | null,
+): boolean {
+  if (nameOrUri && UNSUPPORTED_CALL_IMPORT_EXTENSION_PATTERN.test(nameOrUri.trim())) {
+    return true;
+  }
+  const baseMime = mimeType?.split(';')[0]?.trim().toLowerCase();
+  return baseMime === 'audio/webm';
+}
+
 export function getCallImportErrorCode(error: unknown): string | null {
   if (error instanceof CallImportError) return error.code;
   const code = (error as { code?: unknown } | null)?.code;

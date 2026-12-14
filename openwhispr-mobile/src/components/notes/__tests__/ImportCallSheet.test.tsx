@@ -172,6 +172,34 @@ describe('ImportCallSheet', () => {
     });
   });
 
+  it('accepts .ogg/.oga files and parameterized Ogg MIME types (audio/ogg; codecs=opus, application/ogg)', async () => {
+    mockGetDocumentAsync.mockResolvedValue({
+      canceled: false,
+      assets: [
+        {
+          uri: 'file:///cache/telegram-note.oga',
+          name: 'telegram-note.oga',
+          mimeType: 'audio/ogg; codecs=opus',
+        },
+      ],
+    });
+    mockImportAudioIntoMeetingNote.mockResolvedValue({ id: 79 });
+    const onClose = jest.fn();
+
+    const { getByTestId } = render(<ImportCallSheet visible onClose={onClose} />);
+    await act(async () => {
+      fireEvent.press(getByTestId('import-submit'));
+    });
+
+    expect(mockImportAudioIntoMeetingNote).toHaveBeenCalledWith({
+      audioUri: 'file:///cache/telegram-note.oga',
+      fileName: 'telegram-note.oga',
+      folderId: undefined,
+      spaceId: undefined,
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it('rejects WebM files with tailored message and cleans up cache copy', async () => {
     mockGetDocumentAsync.mockResolvedValue({
       canceled: false,

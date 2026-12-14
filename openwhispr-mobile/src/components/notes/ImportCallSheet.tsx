@@ -11,7 +11,11 @@ import { useMeetingOpen } from '@/components/notes/liveMeetingNote';
 import { canRunCloudMeeting } from '@/lib/accountAccess';
 import { LOCAL_MODEL_TITLES } from '@/lib/localModelCatalog';
 import { modelDownloadHref } from '@/lib/modelDownloadLink';
-import { toFriendlyCallImportError } from '@/lib/callImportError';
+import {
+  isUnsupportedCallImportFormat,
+  toFriendlyCallImportError,
+  UNSUPPORTED_CALL_IMPORT_FORMAT_MESSAGE,
+} from '@/lib/callImportError';
 import { safeHaptics } from '@/lib/utils';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useNotesStore } from '@/store/useNotesStore';
@@ -48,8 +52,6 @@ const ALLOWED_AUDIO_EXTENSIONS = new Set([
   'mp4',
 ]);
 
-const UNSUPPORTED_CONTAINER_EXTENSIONS = new Set(['webm']);
-
 const ALLOWED_AUDIO_MIME_TYPES = new Set([
   'audio/m4a',
   'audio/x-m4a',
@@ -60,7 +62,11 @@ const ALLOWED_AUDIO_MIME_TYPES = new Set([
   'audio/x-wav',
   'audio/wave',
   'audio/opus',
+  'audio/x-opus',
   'audio/ogg',
+  'audio/x-ogg',
+  'audio/oga',
+  'application/ogg',
   'audio/aac',
   'audio/x-caf',
   'audio/aiff',
@@ -93,14 +99,14 @@ const IOS_CALL_STEPS: readonly GuideStep[] = [
 ];
 
 function validatePickedAudio(name?: string | null, mimeType?: string | null): string | null {
+  if (isUnsupportedCallImportFormat(name, mimeType)) {
+    return UNSUPPORTED_CALL_IMPORT_FORMAT_MESSAGE;
+  }
   const ext = name?.includes('.') ? name.split('.').pop()?.toLowerCase() : undefined;
   const baseMime = mimeType?.split(';')[0]?.trim().toLowerCase();
-  if ((ext && UNSUPPORTED_CONTAINER_EXTENSIONS.has(ext)) || baseMime === 'audio/webm') {
-    return "This audio format can't be imported into call notes yet. Export the recording as M4A, WAV, MP3, or OPUS and try again.";
-  }
   if (ext && ALLOWED_AUDIO_EXTENSIONS.has(ext)) return null;
   if (baseMime && ALLOWED_AUDIO_MIME_TYPES.has(baseMime)) return null;
-  return 'Unsupported file type. Please choose an M4A, WAV, MP3, OPUS, OGG, AAC, CAF, AIFF, or FLAC file.';
+  return 'Unsupported file type. Please choose an M4A, WAV, MP3, OPUS, AAC, CAF, AIFF, or FLAC file.';
 }
 
 export function ImportCallSheet({

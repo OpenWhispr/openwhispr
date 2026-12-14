@@ -11,7 +11,11 @@ import {
   type PendingBackfillState,
 } from '@/lib/transcriptAudio';
 import { deriveImportedCallTitle } from '@/lib/importedCallTitle';
-import { CallImportError } from '@/lib/callImportError';
+import {
+  CallImportError,
+  isUnsupportedCallImportFormat,
+  UNSUPPORTED_CALL_IMPORT_FORMAT_MESSAGE,
+} from '@/lib/callImportError';
 import { create } from 'zustand';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sentry from '@sentry/react-native';
@@ -1289,15 +1293,11 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
   },
 
   importAudioIntoMeetingNote: async (input) => {
-    const unsupportedFormatPattern = /\.webm([?#].*)?$/i;
     if (
-      (input.fileName && unsupportedFormatPattern.test(input.fileName)) ||
-      unsupportedFormatPattern.test(input.audioUri)
+      isUnsupportedCallImportFormat(input.fileName) ||
+      isUnsupportedCallImportFormat(input.audioUri)
     ) {
-      throw new CallImportError(
-        'UNSUPPORTED_FORMAT',
-        "This audio format can't be imported into call notes yet. Export the recording as M4A, WAV, MP3, or OPUS and try again.",
-      );
+      throw new CallImportError('UNSUPPORTED_FORMAT', UNSUPPORTED_CALL_IMPORT_FORMAT_MESSAGE);
     }
 
     if (isMeetingActive()) {

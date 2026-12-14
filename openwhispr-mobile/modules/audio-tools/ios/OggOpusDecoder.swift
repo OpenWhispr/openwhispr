@@ -26,25 +26,67 @@ enum OggOpusDecoderError: LocalizedError {
 /// using Apple's built-in AudioToolbox `kAudioFormatOpus` decoder — zero third-party codecs.
 enum OggOpusDecoder {
   private static let opusSampleRate: Double = 48_000
+  private static let maxOpusPacketFrames = 5_760 // RFC 6716 §3.2.5: 120 ms at 48 kHz
   private static let oggMagic: [UInt8] = [0x4F, 0x67, 0x67, 0x53] // "OggS"
   private static let opusHeadMagic: [UInt8] = Array("OpusHead".utf8)
   private static let opusTagsMagic: [UInt8] = Array("OpusTags".utf8)
   private static let decodeChunkFrames: UInt32 = 4096
 
-  /// Fast O(1) magic-byte check: Ogg capture pattern + OpusHead identification packet on page 0.
+  // Ogg CRC-32: poly 0x04c11db7, no input/output reflection, zero init/xor (RFC 3533 §6).
+  private static let oggCrcTable: [UInt32] = {
+    var table = [UInt32](repeating: 0, count: 256)
+    for index in 0..<256 {
+      var remainder = UInt32(index) << 24
+      for _ in 0..<8 {
+        remainder = (remainder & 0x8000_0000) != 0 ? (remainder << 1) ^ 0x04c1_1db7 : (remainder << 1)
+      }
+      table[index] = remainder
+    }
+    return table
+  }()
+
+  /// Computes RFC 3533 Ogg CRC-32 over a full page byte buffer (with CRC field bytes 22..25 zeroed).
+  static func oggCrc32(_ bytes: [UInt8]) -> UInt32 {
+    var crc: UInt32 = 0
+    for byte in bytes {
+      crc = (crc << 8) ^ oggCrcTable[Int(((crc >> 24) & 0xff) ^ UInt32(byte))]
+    }
+    return crc
+  }
+
+  /// Verifies an Ogg page's CRC-32 in-place inside `buffer[start..<(start + length)]` without copying.
+  fileprivate static func verifyOggPageCrc(in buffer: [UInt8], start: Int, length: Int) -> Bool {
+    guard length >= 27 else { return false }
+    let expected =
+      UInt32(buffer[start + 22])
+      | (UInt32(buffer[start + 23]) << 8)
+      | (UInt32(buffer[start + 24]) << 16)
+      | (UInt32(buffer[start + 25]) << 24)
+    var crc: UInt32 = 0
+    for i in 0..<length {
+      let byte: UInt8 = (i >= 22 && i < 26) ? 0 : buffer[start + i]
+      crc = (crc << 8) ^ oggCrcTable[Int(((crc >> 24) & 0xff) ^ UInt32(byte))]
+    }
+    return crc == expected
+  }
+
+  /// Fast O(1) magic-byte check: Ogg v0 BOS page with OpusHead identification packet on page 0.
   static func isOggOpusFile(at url: URL) -> Bool {
     guard let handle = try? FileHandle(forReadingFrom: url) else {
       return false
     }
     defer { try? handle.close() }
-    guard let headerData = try? handle.read(upToCount: 512), headerData.count >= 35 else {
+    guard let headerData = try? handle.read(upToCount: 512), headerData.count >= 36 else {
       return false
     }
     let bytes = [UInt8](headerData)
-    guard bytes.starts(with: oggMagic) else {
+    guard bytes.starts(with: oggMagic), bytes[4] == 0, (bytes[5] & 0x02) != 0 else {
       return false
     }
     let segmentCount = Int(bytes[26])
+    guard segmentCount >= 1 else {
+      return false
+    }
     let payloadStart = 27 + segmentCount
     guard payloadStart + opusHeadMagic.count <= bytes.count else {
       return false
@@ -52,24 +94,16 @@ enum OggOpusDecoder {
     return bytes[payloadStart..<(payloadStart + opusHeadMagic.count)].elementsEqual(opusHeadMagic)
   }
 
-  /// Decodes an Ogg-Opus file into mono Float32 PCM buffers at `targetSampleRate` in constant memory.
+  /// Decodes an Ogg-Opus file (including chained logical streams) into mono Float32 PCM buffers
+  /// at `targetSampleRate` in constant memory.
   static func decodeToMonoFloat(
     inputUrl: URL,
     targetSampleRate: Double,
     onOutput: (AVAudioPCMBuffer) throws -> Void
   ) throws {
-    let stream = try OggPacketStream(url: inputUrl)
-    defer { stream.close() }
-
-    guard let headPacket = try stream.nextPacket() else {
-      throw OggOpusDecoderError.invalidStream("missing OpusHead packet")
+    guard targetSampleRate.isFinite, targetSampleRate > 0 else {
+      throw OggOpusDecoderError.invalidStream("invalid target sample rate")
     }
-    let header = try parseOpusHead(headPacket)
-
-    guard let tagsPacket = try stream.nextPacket(), tagsPacket.starts(with: opusTagsMagic) else {
-      throw OggOpusDecoderError.invalidStream("missing OpusTags packet")
-    }
-
     guard
       let monoOutputFormat = AVAudioFormat(
         commonFormat: .pcmFormatFloat32,
@@ -80,6 +114,33 @@ enum OggOpusDecoder {
     else {
       throw OggOpusDecoderError.invalidStream("could not create mono Float32 output format")
     }
+
+    let stream = try OggPacketStream(url: inputUrl)
+    defer { stream.close() }
+
+    repeat {
+      try decodeLogicalLink(
+        stream: stream,
+        targetSampleRate: targetSampleRate,
+        monoOutputFormat: monoOutputFormat,
+        onOutput: onOutput
+      )
+    } while try stream.advanceToNextChainedStream()
+  }
+
+  private static func decodeLogicalLink(
+    stream: OggPacketStream,
+    targetSampleRate: Double,
+    monoOutputFormat: AVAudioFormat,
+    onOutput: (AVAudioPCMBuffer) throws -> Void
+  ) throws {
+    guard let headPacket = try stream.nextPacket() else {
+      throw OggOpusDecoderError.invalidStream("missing OpusHead packet")
+    }
+    let header = try parseOpusHead(headPacket)
+
+    // Verify and stream-skip OpusTags so embedded cover art (>1 MB) stays O(1) in RAM.
+    try stream.skipOpusTagsPacket(expectedMagic: opusTagsMagic)
 
     var srcDesc = AudioStreamBasicDescription(
       mSampleRate: opusSampleRate,
@@ -147,9 +208,6 @@ enum OggOpusDecoder {
         if let readError = context.streamError {
           throw readError
         }
-        if status != noErr && status != kAudioConverterErr_InvalidInputSize && ioFrames == 0 {
-          throw OggOpusDecoderError.decodeFailed(status)
-        }
 
         let produced = Int(ioFrames)
         if produced > 0 {
@@ -157,15 +215,18 @@ enum OggOpusDecoder {
           preSkipRemaining -= skip
           var keepCount = produced - skip
 
-          // When the Ogg EOS granule position is known, trim trailing Opus end-padding.
-          if stream.reachedEos, let finalGranule = stream.lastValidGranule,
-            finalGranule >= UInt64(header.preSkip)
-          {
-            let expectedTotalFrames = Int64(
-              round(Double(finalGranule - UInt64(header.preSkip)) * resampleScale)
-            )
-            let remainingAllowed = max(0, expectedTotalFrames - emittedFrames)
-            keepCount = min(keepCount, Int(min(Int64(keepCount), remainingAllowed)))
+          // Trim trailing Opus end-padding only when an actual EOS page carried a valid granule.
+          if stream.reachedEos, let finalGranule = stream.eosGranule {
+            if finalGranule <= UInt64(header.preSkip) {
+              keepCount = 0
+            } else {
+              let scaledExpected = round(Double(finalGranule - UInt64(header.preSkip)) * resampleScale)
+              if scaledExpected.isFinite && scaledExpected < Double(Int64.max) {
+                let expectedTotalFrames = Int64(scaledExpected)
+                let remainingAllowed = max(0, expectedTotalFrames - emittedFrames)
+                keepCount = min(keepCount, Int(min(Int64(keepCount), remainingAllowed)))
+              }
+            }
           }
 
           if keepCount > 0 {
@@ -204,10 +265,13 @@ enum OggOpusDecoder {
           }
         }
 
-        if status != noErr && ioFrames == 0 {
-          throw OggOpusDecoderError.decodeFailed(status)
-        }
-        if produced == 0 {
+        if status != noErr {
+          if status == kAudioConverterErr_InvalidInputSize && stream.reachedEos {
+            shouldStop = true
+          } else {
+            throw OggOpusDecoderError.decodeFailed(status)
+          }
+        } else if produced == 0 {
           shouldStop = true
         }
       }
@@ -230,6 +294,11 @@ enum OggOpusDecoder {
     let channelCount = Int(packet[9])
     guard channelCount == 1 || channelCount == 2 else {
       throw OggOpusDecoderError.unsupportedChannels(channelCount)
+    }
+    // Apple's kAudioFormatOpus decoder handles single-stream RTP mapping (family 0) only.
+    let mappingFamily = packet[18]
+    guard mappingFamily == 0 else {
+      throw OggOpusDecoderError.invalidStream("unsupported Opus channel mapping family \(mappingFamily)")
     }
     let preSkip = UInt16(packet[10]) | (UInt16(packet[11]) << 8)
     let rawGain = Int16(bitPattern: UInt16(packet[16]) | (UInt16(packet[17]) << 8))
@@ -275,7 +344,11 @@ enum OggOpusDecoder {
       guard packet.count >= 2 else { return 0 }
       frameCount = Int(packet[1] & 0x3F)
     }
-    return UInt32(frameSamples * frameCount)
+    let totalFrames = frameSamples * frameCount
+    guard totalFrames > 0 && totalFrames <= maxOpusPacketFrames else {
+      return 0
+    }
+    return UInt32(totalFrames)
   }
 
   struct OpusHead {
@@ -284,16 +357,49 @@ enum OggOpusDecoder {
     let gainScale: Float
   }
 
+  /// Owns persistent heap buffers handed to CoreAudio's `AudioConverterComplexInputDataProc`
+  /// so pointers remain valid after the callback returns until the next invocation or deinit.
   private final class DecoderContext {
     let stream: OggPacketStream
     let channelCount: UInt32
-    var currentPacket: [UInt8] = []
-    var packetDesc = AudioStreamPacketDescription()
+    let packetDescPtr: UnsafeMutablePointer<AudioStreamPacketDescription>
+    private var packetDataPtr: UnsafeMutableRawPointer?
+    private var packetDataCapacity = 0
     var streamError: Error?
 
     init(stream: OggPacketStream, channelCount: UInt32) {
       self.stream = stream
       self.channelCount = channelCount
+      self.packetDescPtr = UnsafeMutablePointer<AudioStreamPacketDescription>.allocate(capacity: 1)
+      self.packetDescPtr.initialize(to: AudioStreamPacketDescription())
+    }
+
+    deinit {
+      packetDescPtr.deinitialize(count: 1)
+      packetDescPtr.deallocate()
+      packetDataPtr?.deallocate()
+    }
+
+    func stagePacket(_ packet: [UInt8], frames: UInt32) -> UnsafeMutableRawPointer {
+      let byteCount = packet.count
+      if byteCount > packetDataCapacity {
+        packetDataPtr?.deallocate()
+        let nextCapacity = max(byteCount, 4096)
+        packetDataPtr = UnsafeMutableRawPointer.allocate(byteCount: nextCapacity, alignment: 1)
+        packetDataCapacity = nextCapacity
+      }
+      let dst = packetDataPtr!
+      packet.withUnsafeBytes { src in
+        if let base = src.baseAddress {
+          dst.copyMemory(from: base, byteCount: byteCount)
+        }
+      }
+      packetDescPtr.pointee = AudioStreamPacketDescription(
+        mStartOffset: 0,
+        mVariableFramesInPacket: frames,
+        mDataByteSize: UInt32(byteCount)
+      )
+      return dst
     }
   }
 
@@ -310,22 +416,13 @@ enum OggOpusDecoder {
         if frames == 0 || packet.isEmpty {
           continue
         }
-        context.currentPacket = packet
-        context.packetDesc = AudioStreamPacketDescription(
-          mStartOffset: 0,
-          mVariableFramesInPacket: frames,
-          mDataByteSize: UInt32(packet.count)
-        )
+        let dataPtr = context.stagePacket(packet, frames: frames)
         if let outDataPacketDescription {
-          withUnsafeMutablePointer(to: &context.packetDesc) { ptr in
-            outDataPacketDescription.pointee = ptr
-          }
+          outDataPacketDescription.pointee = context.packetDescPtr
         }
-        context.currentPacket.withUnsafeMutableBytes { raw in
-          ioData.pointee.mBuffers.mData = raw.baseAddress
-          ioData.pointee.mBuffers.mDataByteSize = UInt32(raw.count)
-          ioData.pointee.mBuffers.mNumberChannels = context.channelCount
-        }
+        ioData.pointee.mBuffers.mData = dataPtr
+        ioData.pointee.mBuffers.mDataByteSize = UInt32(packet.count)
+        ioData.pointee.mBuffers.mNumberChannels = context.channelCount
         ioNumberDataPackets.pointee = 1
         return noErr
       }
@@ -343,7 +440,7 @@ enum OggOpusDecoder {
 private final class OggPacketStream {
   private static let readChunkSize = 65_536
   private static let compactThreshold = 32_768
-  private static let maxPacketSize = 1_048_576 // 1 MB safety cap against malformed lacing
+  private static let maxPacketSize = 1_048_576 // 1 MB safety cap for OpusHead / audio packets
 
   private let handle: FileHandle
   private var buffer: [UInt8] = []
@@ -351,11 +448,19 @@ private final class OggPacketStream {
   private var fileEof = false
 
   private var targetSerialNumber: UInt32?
+  private var seenNonBosPage = false
   private var pendingPackets: [[UInt8]] = []
   private var pendingIndex = 0
   private var partialPacket: [UInt8] = []
+  private var discardingOrphanedContinuation = false
 
-  private(set) var lastValidGranule: UInt64?
+  // Active while streaming through OpusTags so arbitrarily large cover-art tags stay O(1) in RAM.
+  private var skippingPacket = false
+  private var skippedPacketPrefix: [UInt8] = []
+  private var skippedPacketCompleted = false
+
+  private var hasNextChainedStream = false
+  private(set) var eosGranule: UInt64?
   private(set) var reachedEos = false
 
   init(url: URL) throws {
@@ -364,6 +469,75 @@ private final class OggPacketStream {
 
   func close() {
     try? handle.close()
+  }
+
+  /// Verifies the next packet starts with `expectedMagic` (e.g., `OpusTags`) and discards its body
+  /// incrementally without buffering large metadata blocks in memory.
+  func skipOpusTagsPacket(expectedMagic: [UInt8]) throws {
+    if pendingIndex < pendingPackets.count {
+      let packet = pendingPackets[pendingIndex]
+      pendingIndex += 1
+      if pendingIndex == pendingPackets.count {
+        pendingPackets.removeAll(keepingCapacity: true)
+        pendingIndex = 0
+      }
+      guard packet.starts(with: expectedMagic) else {
+        throw OggOpusDecoderError.invalidStream("missing OpusTags packet")
+      }
+      return
+    }
+
+    skippingPacket = true
+    skippedPacketPrefix = []
+    skippedPacketCompleted = false
+    defer {
+      skippingPacket = false
+      skippedPacketPrefix = []
+      skippedPacketCompleted = false
+    }
+
+    while !skippedPacketCompleted {
+      if reachedEos {
+        throw OggOpusDecoderError.invalidStream("missing OpusTags packet")
+      }
+      guard try readNextPage() else {
+        reachedEos = true
+        throw OggOpusDecoderError.invalidStream("missing OpusTags packet")
+      }
+    }
+    guard skippedPacketPrefix.starts(with: expectedMagic) else {
+      throw OggOpusDecoderError.invalidStream("missing OpusTags packet")
+    }
+  }
+
+  /// Advances to a subsequent chained logical Ogg stream if one begins immediately after EOS.
+  func advanceToNextChainedStream() throws -> Bool {
+    if !hasNextChainedStream {
+      guard try ensureBytes(6) else {
+        return false
+      }
+      let isNextBos =
+        buffer[bufferOffset] == 0x4F
+        && buffer[bufferOffset + 1] == 0x67
+        && buffer[bufferOffset + 2] == 0x67
+        && buffer[bufferOffset + 3] == 0x53
+        && buffer[bufferOffset + 4] == 0
+        && (buffer[bufferOffset + 5] & 0x02) != 0
+      guard isNextBos else {
+        return false
+      }
+    }
+
+    targetSerialNumber = nil
+    seenNonBosPage = false
+    pendingPackets.removeAll(keepingCapacity: true)
+    pendingIndex = 0
+    partialPacket.removeAll(keepingCapacity: true)
+    discardingOrphanedContinuation = false
+    hasNextChainedStream = false
+    eosGranule = nil
+    reachedEos = false
+    return true
   }
 
   func nextPacket() throws -> [UInt8]? {
@@ -419,6 +593,9 @@ private final class OggPacketStream {
     else {
       throw OggOpusDecoderError.invalidStream("invalid OggS page capture pattern")
     }
+    guard buffer[bufferOffset + 4] == 0 else {
+      throw OggOpusDecoderError.invalidStream("unsupported Ogg page version \(buffer[bufferOffset + 4])")
+    }
 
     let headerType = buffer[bufferOffset + 5]
     let granule = readUInt64LE(at: bufferOffset + 6)
@@ -440,30 +617,70 @@ private final class OggPacketStream {
       throw OggOpusDecoderError.invalidStream("truncated Ogg page body")
     }
 
+    guard OggOpusDecoder.verifyOggPageCrc(in: buffer, start: bufferOffset, length: pageLength) else {
+      throw OggOpusDecoderError.invalidStream("Ogg page CRC mismatch")
+    }
+
     let isContinuation = (headerType & 0x01) != 0
     let isBos = (headerType & 0x02) != 0
     let isEos = (headerType & 0x04) != 0
 
+    if !isBos {
+      seenNonBosPage = true
+    }
+
     if targetSerialNumber == nil {
       targetSerialNumber = serialNumber
     } else if isBos && serialNumber != targetSerialNumber {
-      // Stop at a chained logical stream boundary rather than mixing streams.
-      bufferOffset += pageLength
+      if !seenNonBosPage {
+        // Sibling logical stream BOS page in a multiplexed Ogg container; skip it.
+        bufferOffset += pageLength
+        return true
+      }
+      // Chained logical stream boundary — leave buffered for advanceToNextChainedStream().
+      hasNextChainedStream = true
       reachedEos = true
       return false
     }
 
     if serialNumber == targetSerialNumber {
-      if granule != UInt64.max && granule > 0 {
-        lastValidGranule = granule
-      }
-      if !isContinuation && !partialPacket.isEmpty {
-        partialPacket.removeAll(keepingCapacity: true)
+      if !isContinuation {
+        if !partialPacket.isEmpty {
+          partialPacket.removeAll(keepingCapacity: true)
+        }
+        discardingOrphanedContinuation = false
+      } else if partialPacket.isEmpty && !skippingPacket {
+        // Continuation flag without an in-progress packet: drop the orphaned tail per RFC 3533.
+        discardingOrphanedContinuation = true
       }
 
       var dataCursor = bufferOffset + headerLength
       for i in 0..<segmentCount {
         let lace = Int(buffer[bufferOffset + 27 + i])
+
+        if discardingOrphanedContinuation {
+          dataCursor += lace
+          if lace < 255 {
+            discardingOrphanedContinuation = false
+          }
+          continue
+        }
+
+        if skippingPacket && !skippedPacketCompleted {
+          if lace > 0 {
+            let need = max(0, 8 - skippedPacketPrefix.count)
+            if need > 0 {
+              let take = min(need, lace)
+              skippedPacketPrefix.append(contentsOf: buffer[dataCursor..<(dataCursor + take)])
+            }
+            dataCursor += lace
+          }
+          if lace < 255 {
+            skippedPacketCompleted = true
+          }
+          continue
+        }
+
         if lace > 0 {
           if partialPacket.count + lace > Self.maxPacketSize {
             throw OggOpusDecoderError.invalidStream("Ogg packet exceeds maximum allowed size")
@@ -478,6 +695,11 @@ private final class OggPacketStream {
       }
 
       if isEos {
+        if granule != UInt64.max && granule <= UInt64(Int64.max) {
+          eosGranule = granule
+        } else {
+          eosGranule = nil
+        }
         reachedEos = true
       }
     }

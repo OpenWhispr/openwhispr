@@ -3,7 +3,8 @@ import AudioToolbox
 import Foundation
 
 // Standalone native Swift test runner for OggOpusDecoder (compiled with OggOpusDecoder.swift).
-// Verifies real Opus encode -> Ogg mux -> OggOpusDecoder -> 16 kHz mono Float32 PCM round-trips.
+// Verifies real Opus encode -> Ogg mux -> OggOpusDecoder -> 16 kHz mono Float32 PCM round-trips
+// and RFC 3533 / 6716 / 7845 edge cases.
 
 private func assertEqual<T: Equatable>(_ actual: T, _ expected: T, _ message: String) {
   if actual != expected {
@@ -17,26 +18,6 @@ private func assertTrue(_ condition: Bool, _ message: String) {
     fputs("FAIL: \(message)\n", stderr)
     exit(1)
   }
-}
-
-private let oggCrcTable: [UInt32] = {
-  var table = [UInt32](repeating: 0, count: 256)
-  for index in 0..<256 {
-    var remainder = UInt32(index) << 24
-    for _ in 0..<8 {
-      remainder = (remainder & 0x8000_0000) != 0 ? (remainder << 1) ^ 0x04c1_1db7 : (remainder << 1)
-    }
-    table[index] = remainder
-  }
-  return table
-}()
-
-private func oggCrc32(_ bytes: [UInt8]) -> UInt32 {
-  var crc: UInt32 = 0
-  for byte in bytes {
-    crc = (crc << 8) ^ oggCrcTable[Int(((crc >> 24) & 0xff) ^ UInt32(byte))]
-  }
-  return crc
 }
 
 private func makeOggPage(
@@ -62,7 +43,26 @@ private func makeOggPage(
       body.append(contentsOf: pkt[offset..<(offset + remaining)])
     }
   }
-  var page: [UInt8] = [0x4F, 0x67, 0x67, 0x53, 0x00, headerType]
+  return buildOggPage(
+    segments: segments,
+    body: body,
+    headerType: headerType,
+    granule: granule,
+    serial: serial,
+    sequence: sequence
+  )
+}
+
+private func buildOggPage(
+  segments: [UInt8],
+  body: [UInt8],
+  headerType: UInt8,
+  granule: UInt64,
+  serial: UInt32,
+  sequence: UInt32,
+  version: UInt8 = 0
+) -> [UInt8] {
+  var page: [UInt8] = [0x4F, 0x67, 0x67, 0x53, version, headerType]
   for i in 0..<8 { page.append(UInt8((granule >> (i * 8)) & 0xFF)) }
   for i in 0..<4 { page.append(UInt8((serial >> (i * 8)) & 0xFF)) }
   for i in 0..<4 { page.append(UInt8((sequence >> (i * 8)) & 0xFF)) }
@@ -70,7 +70,7 @@ private func makeOggPage(
   page.append(UInt8(segments.count))
   page.append(contentsOf: segments)
   page.append(contentsOf: body)
-  let crc = oggCrc32(page)
+  let crc = OggOpusDecoder.oggCrc32(page)
   page[22] = UInt8(crc & 0xFF)
   page[23] = UInt8((crc >> 8) & 0xFF)
   page[24] = UInt8((crc >> 16) & 0xFF)
@@ -78,7 +78,63 @@ private func makeOggPage(
   return page
 }
 
-private func makeOpusHead(channels: UInt8, preSkip: UInt16 = 312, outputGain: Int16 = 0) -> [UInt8] {
+/// Splits a single large packet (e.g. >1 MB OpusTags or a >255-byte audio packet) across multiple
+/// continuation Ogg pages, each holding at most `maxSegmentsPerPage` lacing entries.
+private func makeMultiPagePacket(
+  _ packet: [UInt8],
+  serial: UInt32,
+  startSequence: UInt32,
+  finalGranule: UInt64,
+  isEos: Bool = false,
+  maxSegmentsPerPage: Int = 255
+) -> (bytes: [UInt8], nextSequence: UInt32) {
+  var allSegments: [UInt8] = []
+  var remaining = packet.count
+  while remaining >= 255 {
+    allSegments.append(255)
+    remaining -= 255
+  }
+  allSegments.append(UInt8(remaining))
+
+  var out: [UInt8] = []
+  var segIdx = 0
+  var bodyOffset = 0
+  var seq = startSequence
+  while segIdx < allSegments.count {
+    let endIdx = min(segIdx + maxSegmentsPerPage, allSegments.count)
+    let pageSegs = Array(allSegments[segIdx..<endIdx])
+    let pageBodyLen = pageSegs.reduce(0) { $0 + Int($1) }
+    let pageBody = Array(packet[bodyOffset..<(bodyOffset + pageBodyLen)])
+    let isFirst = segIdx == 0
+    let isLast = endIdx == allSegments.count
+    var headerType: UInt8 = isFirst ? 0x00 : 0x01
+    if isLast && isEos {
+      headerType |= 0x04
+    }
+    let granule: UInt64 = isLast ? finalGranule : UInt64.max
+    out.append(
+      contentsOf: buildOggPage(
+        segments: pageSegs,
+        body: pageBody,
+        headerType: headerType,
+        granule: granule,
+        serial: serial,
+        sequence: seq
+      )
+    )
+    segIdx = endIdx
+    bodyOffset += pageBodyLen
+    seq += 1
+  }
+  return (out, seq)
+}
+
+private func makeOpusHead(
+  channels: UInt8,
+  preSkip: UInt16 = 312,
+  outputGain: Int16 = 0,
+  mappingFamily: UInt8 = 0
+) -> [UInt8] {
   var head = Array("OpusHead".utf8)
   head.append(1) // version
   head.append(channels)
@@ -89,17 +145,24 @@ private func makeOpusHead(channels: UInt8, preSkip: UInt16 = 312, outputGain: In
   let rawGain = UInt16(bitPattern: outputGain)
   head.append(UInt8(rawGain & 0xFF))
   head.append(UInt8((rawGain >> 8) & 0xFF))
-  head.append(0) // channel mapping family 0
+  head.append(mappingFamily)
   return head
 }
 
-private func makeOpusTags() -> [UInt8] {
+private func makeOpusTags(extraPaddingBytes: Int = 0) -> [UInt8] {
   var tags = Array("OpusTags".utf8)
   let vendor = Array("OpenWhisprTest".utf8)
   let vLen = UInt32(vendor.count)
   for i in 0..<4 { tags.append(UInt8((vLen >> (i * 8)) & 0xFF)) }
   tags.append(contentsOf: vendor)
-  tags.append(contentsOf: [0, 0, 0, 0]) // 0 user comments
+  if extraPaddingBytes > 0 {
+    tags.append(contentsOf: [1, 0, 0, 0]) // 1 user comment
+    let commentLen = UInt32(extraPaddingBytes)
+    for i in 0..<4 { tags.append(UInt8((commentLen >> (i * 8)) & 0xFF)) }
+    tags.append(contentsOf: [UInt8](repeating: 0x41, count: extraPaddingBytes))
+  } else {
+    tags.append(contentsOf: [0, 0, 0, 0]) // 0 user comments
+  }
   return tags
 }
 
@@ -107,13 +170,14 @@ private func encodeTestOpusPackets(
   frequencyHz: Double,
   durationSeconds: Double,
   framesPerPacket: UInt32,
-  channels: UInt32
+  channels: UInt32,
+  amplitude: Double = 0.5
 ) -> [[UInt8]] {
   let sampleRate = 48_000.0
   let totalFrames = Int(sampleRate * durationSeconds)
   var pcm = [Float](repeating: 0, count: totalFrames * Int(channels))
   for i in 0..<totalFrames {
-    let sample = Float(sin(2.0 * .pi * frequencyHz * Double(i) / sampleRate) * 0.5)
+    let sample = Float(sin(2.0 * .pi * frequencyHz * Double(i) / sampleRate) * amplitude)
     for ch in 0..<Int(channels) {
       pcm[i * Int(channels) + ch] = sample
     }
@@ -148,80 +212,90 @@ private func encodeTestOpusPackets(
   defer { AudioConverterDispose(encoder!) }
 
   final class EncCtx {
-    let pcm: [Float]
+    let baseAddress: UnsafeRawPointer
+    let totalFrames: Int
     let channels: Int
     var frameOffset = 0
-    init(pcm: [Float], channels: Int) {
-      self.pcm = pcm
+    init(baseAddress: UnsafeRawPointer, totalFrames: Int, channels: Int) {
+      self.baseAddress = baseAddress
+      self.totalFrames = totalFrames
       self.channels = channels
     }
   }
-  let ctx = EncCtx(pcm: pcm, channels: Int(channels))
-  let ctxPtr = Unmanaged.passRetained(ctx).toOpaque()
-  defer { Unmanaged<EncCtx>.fromOpaque(ctxPtr).release() }
 
   var packets: [[UInt8]] = []
   var outBuf = [UInt8](repeating: 0, count: 4000)
-  while true {
-    var ioPackets: UInt32 = 1
-    var pktDesc = AudioStreamPacketDescription()
-    let status = outBuf.withUnsafeMutableBytes { raw -> OSStatus in
-      var abl = AudioBufferList(
-        mNumberBuffers: 1,
-        mBuffers: AudioBuffer(
-          mNumberChannels: channels,
-          mDataByteSize: UInt32(raw.count),
-          mData: raw.baseAddress
+
+  // Keep `pcm` pinned across the entire encode loop so the pointer handed to CoreAudio never escapes.
+  pcm.withUnsafeBytes { pcmBytes in
+    let ctx = EncCtx(
+      baseAddress: pcmBytes.baseAddress!,
+      totalFrames: totalFrames,
+      channels: Int(channels)
+    )
+    let ctxPtr = Unmanaged.passRetained(ctx).toOpaque()
+    defer { Unmanaged<EncCtx>.fromOpaque(ctxPtr).release() }
+
+    while true {
+      var ioPackets: UInt32 = 1
+      var pktDesc = AudioStreamPacketDescription()
+      let status = outBuf.withUnsafeMutableBytes { raw -> OSStatus in
+        var abl = AudioBufferList(
+          mNumberBuffers: 1,
+          mBuffers: AudioBuffer(
+            mNumberChannels: channels,
+            mDataByteSize: UInt32(raw.count),
+            mData: raw.baseAddress
+          )
         )
-      )
-      return AudioConverterFillComplexBuffer(
-        encoder!,
-        { _, ioNum, ioData, _, userData in
-          let c = Unmanaged<EncCtx>.fromOpaque(userData!).takeUnretainedValue()
-          let remaining = (c.pcm.count / c.channels) - c.frameOffset
-          if remaining <= 0 {
-            ioNum.pointee = 0
-            return noErr
-          }
-          let n = min(remaining, Int(ioNum.pointee))
-          c.pcm.withUnsafeBytes { bytes in
-            let base = bytes.baseAddress!.advanced(by: c.frameOffset * c.channels * 4)
+        return AudioConverterFillComplexBuffer(
+          encoder!,
+          { _, ioNum, ioData, _, userData in
+            let c = Unmanaged<EncCtx>.fromOpaque(userData!).takeUnretainedValue()
+            let remaining = c.totalFrames - c.frameOffset
+            if remaining <= 0 {
+              ioNum.pointee = 0
+              return noErr
+            }
+            let n = min(remaining, Int(ioNum.pointee))
+            let base = c.baseAddress.advanced(by: c.frameOffset * c.channels * 4)
             ioData.pointee.mBuffers.mData = UnsafeMutableRawPointer(mutating: base)
             ioData.pointee.mBuffers.mDataByteSize = UInt32(n * c.channels * 4)
             ioData.pointee.mBuffers.mNumberChannels = UInt32(c.channels)
-          }
-          c.frameOffset += n
-          ioNum.pointee = UInt32(n)
-          return noErr
-        },
-        ctxPtr,
-        &ioPackets,
-        &abl,
-        &pktDesc
-      )
-    }
-    if ioPackets == 1 && pktDesc.mDataByteSize > 0 {
-      packets.append(Array(outBuf[0..<Int(pktDesc.mDataByteSize)]))
-    }
-    if status != noErr || ioPackets == 0 {
-      break
+            c.frameOffset += n
+            ioNum.pointee = UInt32(n)
+            return noErr
+          },
+          ctxPtr,
+          &ioPackets,
+          &abl,
+          &pktDesc
+        )
+      }
+      if ioPackets == 1 && pktDesc.mDataByteSize > 0 {
+        packets.append(Array(outBuf[0..<Int(pktDesc.mDataByteSize)]))
+      }
+      if status != noErr || ioPackets == 0 {
+        break
+      }
     }
   }
   return packets
 }
 
-private func writeOggOpusFile(
-  to url: URL,
+private func buildOggOpusLink(
   channels: UInt8,
   packets: [[UInt8]],
   framesPerPacket: UInt64,
-  preSkip: UInt16 = 312
-) throws {
-  let serial: UInt32 = 0x1234_5678
+  serial: UInt32 = 0x1234_5678,
+  preSkip: UInt16 = 312,
+  outputGain: Int16 = 0,
+  eosGranuleOverride: UInt64? = nil
+) -> [UInt8] {
   var fileBytes: [UInt8] = []
   fileBytes.append(
     contentsOf: makeOggPage(
-      packets: [makeOpusHead(channels: channels, preSkip: preSkip)],
+      packets: [makeOpusHead(channels: channels, preSkip: preSkip, outputGain: outputGain)],
       headerType: 0x02, // BOS
       granule: 0,
       serial: serial,
@@ -237,7 +311,8 @@ private func writeOggOpusFile(
       sequence: 1
     )
   )
-  let totalGranule = UInt64(preSkip) + UInt64(packets.count) * framesPerPacket
+  // Per RFC 7845 §4, granule position counts total decoded samples including preSkip priming samples.
+  let totalGranule = eosGranuleOverride ?? (UInt64(packets.count) * framesPerPacket)
   fileBytes.append(
     contentsOf: makeOggPage(
       packets: packets,
@@ -247,7 +322,41 @@ private func writeOggOpusFile(
       sequence: 2
     )
   )
-  try Data(fileBytes).write(to: url)
+  return fileBytes
+}
+
+private func writeOggOpusFile(
+  to url: URL,
+  channels: UInt8,
+  packets: [[UInt8]],
+  framesPerPacket: UInt64,
+  preSkip: UInt16 = 312,
+  outputGain: Int16 = 0,
+  eosGranuleOverride: UInt64? = nil
+) throws {
+  let bytes = buildOggOpusLink(
+    channels: channels,
+    packets: packets,
+    framesPerPacket: framesPerPacket,
+    preSkip: preSkip,
+    outputGain: outputGain,
+    eosGranuleOverride: eosGranuleOverride
+  )
+  try Data(bytes).write(to: url)
+}
+
+private func decodeSamples(at url: URL, targetSampleRate: Double = 16_000) throws -> [Float] {
+  var monoSamples: [Float] = []
+  try OggOpusDecoder.decodeToMonoFloat(inputUrl: url, targetSampleRate: targetSampleRate) { buffer in
+    assertEqual(buffer.format.channelCount, 1, "output must be mono")
+    assertEqual(buffer.format.sampleRate, targetSampleRate, "output must match targetSampleRate")
+    if let ch0 = buffer.floatChannelData?[0] {
+      for i in 0..<Int(buffer.frameLength) {
+        monoSamples.append(ch0[i])
+      }
+    }
+  }
+  return monoSamples
 }
 
 private func estimateFrequencyHz(_ samples: [Float], sampleRate: Double) -> Double {
@@ -294,20 +403,10 @@ struct OggOpusDecoderTestRunner {
       )
 
       assertTrue(OggOpusDecoder.isOggOpusFile(at: url), "\(testCase.name) detected as Ogg-Opus")
-
-      var monoSamples: [Float] = []
-      try OggOpusDecoder.decodeToMonoFloat(inputUrl: url, targetSampleRate: 16_000) { buffer in
-        assertEqual(buffer.format.channelCount, 1, "\(testCase.name) output must be mono")
-        assertEqual(buffer.format.sampleRate, 16_000, "\(testCase.name) output must be 16 kHz")
-        if let ch0 = buffer.floatChannelData?[0] {
-          for i in 0..<Int(buffer.frameLength) {
-            monoSamples.append(ch0[i])
-          }
-        }
-      }
+      let monoSamples = try decodeSamples(at: url)
 
       assertTrue(
-        monoSamples.count >= 15_000 && monoSamples.count <= 17_000,
+        monoSamples.count >= 15_500 && monoSamples.count <= 16_500,
         "\(testCase.name) decoded ~1.0s at 16 kHz (got \(monoSamples.count) samples)"
       )
       let peak = monoSamples.map { abs($0) }.max() ?? 0
@@ -317,24 +416,189 @@ struct OggOpusDecoderTestRunner {
       print("PASS: \(testCase.name) (\(monoSamples.count) samples, \(String(format: "%.1f", freq)) Hz)")
     }
 
-    // 2. Magic-byte detection works even without .opus extension, and rejects non-Opus Ogg / WAV
+    // 2. EOS end-padding trimming + EOS granule < preSkip + EOS granule == -1 (no stale-granule truncation)
+    let packets1s = encodeTestOpusPackets(frequencyHz: 440.0, durationSeconds: 1.0, framesPerPacket: 960, channels: 1)
+    let trimmedUrl = tmpDir.appendingPathComponent("eos-trimmed.opus")
+    // Request exact 0.8s (12,800 samples @ 16 kHz -> 38,400 @ 48 kHz + 312 preSkip)
+    try writeOggOpusFile(
+      to: trimmedUrl,
+      channels: 1,
+      packets: packets1s,
+      framesPerPacket: 960,
+      preSkip: 312,
+      eosGranuleOverride: 312 + 38_400
+    )
+    let trimmedSamples = try decodeSamples(at: trimmedUrl)
+    assertEqual(trimmedSamples.count, 12_800, "EOS granule trims trailing Opus end-padding exactly")
+
+    let underPreSkipUrl = tmpDir.appendingPathComponent("eos-under-preskip.opus")
+    try writeOggOpusFile(
+      to: underPreSkipUrl,
+      channels: 1,
+      packets: Array(packets1s.prefix(10)),
+      framesPerPacket: 960,
+      preSkip: 312,
+      eosGranuleOverride: 200
+    )
+    let underPreSkipSamples = try decodeSamples(at: underPreSkipUrl)
+    assertEqual(underPreSkipSamples.count, 0, "EOS granule <= preSkip yields 0 playable samples")
+
+    let half = packets1s.count / 2
+    let firstHalf = Array(packets1s[0..<half])
+    let secondHalf = Array(packets1s[half...])
+    var unsetEosGranuleBytes: [UInt8] = []
+    unsetEosGranuleBytes.append(contentsOf: makeOggPage(packets: [makeOpusHead(channels: 1)], headerType: 0x02, granule: 0, serial: 42, sequence: 0))
+    unsetEosGranuleBytes.append(contentsOf: makeOggPage(packets: [makeOpusTags()], headerType: 0x00, granule: 0, serial: 42, sequence: 1))
+    unsetEosGranuleBytes.append(contentsOf: makeOggPage(packets: firstHalf, headerType: 0x00, granule: UInt64(firstHalf.count) * 960, serial: 42, sequence: 2))
+    unsetEosGranuleBytes.append(contentsOf: makeOggPage(packets: secondHalf, headerType: 0x04, granule: UInt64.max, serial: 42, sequence: 3))
+    let unsetEosUrl = tmpDir.appendingPathComponent("eos-granule-unset.opus")
+    try Data(unsetEosGranuleBytes).write(to: unsetEosUrl)
+    let unsetEosSamples = try decodeSamples(at: unsetEosUrl)
+    assertTrue(
+      unsetEosSamples.count >= 15_500,
+      "EOS page with granule=-1 must not truncate final page to prior page granule (got \(unsetEosSamples.count))"
+    )
+    print("PASS: EOS granule trim, granule <= preSkip, and granule=-1 non-truncation")
+
+    // 3. Large >1 MB multi-page OpusTags (embedded album art) stays O(1) and decodes cleanly
+    let bigTags = makeOpusTags(extraPaddingBytes: 1_150_000)
+    var bigTagsFile: [UInt8] = []
+    bigTagsFile.append(contentsOf: makeOggPage(packets: [makeOpusHead(channels: 1)], headerType: 0x02, granule: 0, serial: 77, sequence: 0))
+    let (tagsPages, nextSeq) = makeMultiPagePacket(bigTags, serial: 77, startSequence: 1, finalGranule: 0)
+    bigTagsFile.append(contentsOf: tagsPages)
+    let shortPackets = Array(packets1s.prefix(20))
+    bigTagsFile.append(
+      contentsOf: makeOggPage(
+        packets: shortPackets,
+        headerType: 0x04,
+        granule: UInt64(shortPackets.count) * 960,
+        serial: 77,
+        sequence: nextSeq
+      )
+    )
+    let bigTagsUrl = tmpDir.appendingPathComponent("big-tags.opus")
+    try Data(bigTagsFile).write(to: bigTagsUrl)
+    let bigTagsSamples = try decodeSamples(at: bigTagsUrl)
+    assertTrue(bigTagsSamples.count >= 6_000, "decodes Ogg-Opus with >1 MB multi-page OpusTags (got \(bigTagsSamples.count))")
+    print("PASS: >1 MB multi-page OpusTags streaming skip")
+
+    // 4. Multiplexed Ogg stream (sibling BOS page) + Chained Ogg-Opus stream (2 links)
+    var muxedBytes: [UInt8] = []
+    muxedBytes.append(contentsOf: makeOggPage(packets: [makeOpusHead(channels: 1)], headerType: 0x02, granule: 0, serial: 1, sequence: 0))
+    muxedBytes.append(contentsOf: makeOggPage(packets: [Array("fishead\0".utf8)], headerType: 0x02, granule: 0, serial: 2, sequence: 0))
+    muxedBytes.append(contentsOf: makeOggPage(packets: [makeOpusTags()], headerType: 0x00, granule: 0, serial: 1, sequence: 1))
+    muxedBytes.append(contentsOf: makeOggPage(packets: shortPackets, headerType: 0x04, granule: UInt64(shortPackets.count) * 960, serial: 1, sequence: 2))
+    let muxedUrl = tmpDir.appendingPathComponent("muxed.opus")
+    try Data(muxedBytes).write(to: muxedUrl)
+    let muxedSamples = try decodeSamples(at: muxedUrl)
+    assertTrue(muxedSamples.count >= 6_000, "multiplexed Ogg stream skips sibling BOS page (got \(muxedSamples.count))")
+
+    let link1 = buildOggOpusLink(channels: 1, packets: shortPackets, framesPerPacket: 960, serial: 101)
+    let link2 = buildOggOpusLink(channels: 1, packets: shortPackets, framesPerPacket: 960, serial: 102)
+    let chainedUrl = tmpDir.appendingPathComponent("chained.opus")
+    try Data(link1 + link2).write(to: chainedUrl)
+    let chainedSamples = try decodeSamples(at: chainedUrl)
+    assertTrue(
+      chainedSamples.count >= 12_000,
+      "chained Ogg-Opus stream decodes both links (got \(chainedSamples.count))"
+    )
+    print("PASS: multiplexed BOS & chained Ogg-Opus streams")
+
+    // 5. OutputGain scaling (+6 dB doubles amplitude)
+    let quietPackets = encodeTestOpusPackets(frequencyHz: 440.0, durationSeconds: 0.5, framesPerPacket: 960, channels: 1, amplitude: 0.25)
+    let unityUrl = tmpDir.appendingPathComponent("gain-0db.opus")
+    let boostedUrl = tmpDir.appendingPathComponent("gain-6db.opus")
+    try writeOggOpusFile(to: unityUrl, channels: 1, packets: quietPackets, framesPerPacket: 960, outputGain: 0)
+    try writeOggOpusFile(to: boostedUrl, channels: 1, packets: quietPackets, framesPerPacket: 960, outputGain: 1536) // +6.0 dB in Q7.8
+    let unityPeak = (try decodeSamples(at: unityUrl)).map { abs($0) }.max() ?? 0
+    let boostedPeak = (try decodeSamples(at: boostedUrl)).map { abs($0) }.max() ?? 0
+    assertTrue(boostedPeak > unityPeak * 1.8 && boostedPeak < unityPeak * 2.2, "outputGain +6 dB doubles amplitude (\(unityPeak) -> \(boostedPeak))")
+    print("PASS: Q7.8 outputGain scaling")
+
+    // 6. Multi-page streaming compaction (>65 KB)
+    let longPackets = encodeTestOpusPackets(frequencyHz: 440.0, durationSeconds: 4.0, framesPerPacket: 960, channels: 1)
+    var multiPageBytes: [UInt8] = []
+    multiPageBytes.append(contentsOf: makeOggPage(packets: [makeOpusHead(channels: 1)], headerType: 0x02, granule: 0, serial: 99, sequence: 0))
+    multiPageBytes.append(contentsOf: makeOggPage(packets: [makeOpusTags()], headerType: 0x00, granule: 0, serial: 99, sequence: 1))
+    var seq: UInt32 = 2
+    var pktIdx = 0
+    while pktIdx < longPackets.count {
+      let endIdx = min(pktIdx + 5, longPackets.count)
+      let batch = Array(longPackets[pktIdx..<endIdx])
+      let isLast = endIdx == longPackets.count
+      multiPageBytes.append(
+        contentsOf: makeOggPage(
+          packets: batch,
+          headerType: isLast ? 0x04 : 0x00,
+          granule: UInt64(endIdx) * 960,
+          serial: 99,
+          sequence: seq
+        )
+      )
+      pktIdx = endIdx
+      seq += 1
+    }
+    let multiPageUrl = tmpDir.appendingPathComponent("multi-page.opus")
+    try Data(multiPageBytes).write(to: multiPageUrl)
+    let multiPageSamples = try decodeSamples(at: multiPageUrl)
+    assertTrue(multiPageSamples.count >= 63_000 && multiPageSamples.count <= 65_000, "multi-page 4s stream decoded ~64k samples (got \(multiPageSamples.count))")
+    print("PASS: multi-page streaming & buffer compaction")
+
+    // 7. Magic-byte detection, CRC-32 verification, mappingFamily, orphaned continuation, and RFC 6716 cap
     let renamedUrl = tmpDir.appendingPathComponent("whatsapp-voice-note.tmp")
-    let samplePackets = encodeTestOpusPackets(frequencyHz: 440, durationSeconds: 0.2, framesPerPacket: 960, channels: 1)
-    try writeOggOpusFile(to: renamedUrl, channels: 1, packets: samplePackets, framesPerPacket: 960)
+    try writeOggOpusFile(to: renamedUrl, channels: 1, packets: shortPackets, framesPerPacket: 960)
     assertTrue(OggOpusDecoder.isOggOpusFile(at: renamedUrl), "detects Ogg-Opus by magic bytes even as .tmp")
 
     let vorbisUrl = tmpDir.appendingPathComponent("fake.ogg")
     try Data(makeOggPage(packets: [Array("\u{01}vorbis".utf8)], headerType: 0x02, granule: 0, serial: 1, sequence: 0)).write(to: vorbisUrl)
     assertTrue(!OggOpusDecoder.isOggOpusFile(at: vorbisUrl), "rejects non-Opus Ogg-Vorbis header")
 
-    // 3. Rejects unsupported surround channel count cleanly
-    var threwUnsupported = false
+    let nonBosUrl = tmpDir.appendingPathComponent("non-bos.opus")
+    try Data(makeOggPage(packets: [makeOpusHead(channels: 1)], headerType: 0x00, granule: 0, serial: 1, sequence: 0)).write(to: nonBosUrl)
+    assertTrue(!OggOpusDecoder.isOggOpusFile(at: nonBosUrl), "rejects page 0 without BOS flag")
+
+    var badCrcBytes = link1
+    badCrcBytes[22] ^= 0xFF
+    let badCrcUrl = tmpDir.appendingPathComponent("bad-crc.opus")
+    try Data(badCrcBytes).write(to: badCrcUrl)
+    var threwCrc = false
+    do {
+      _ = try decodeSamples(at: badCrcUrl)
+    } catch OggOpusDecoderError.invalidStream {
+      threwCrc = true
+    }
+    assertTrue(threwCrc, "rejects Ogg page with invalid CRC-32")
+
+    var threwUnsupportedChannels = false
     do {
       _ = try OggOpusDecoder.parseOpusHead(makeOpusHead(channels: 6))
     } catch OggOpusDecoderError.unsupportedChannels(6) {
-      threwUnsupported = true
+      threwUnsupportedChannels = true
     }
-    assertTrue(threwUnsupported, "rejects 6-channel OpusHead cleanly")
-    print("PASS: magic-byte detection & malformed/channel guards")
+    assertTrue(threwUnsupportedChannels, "rejects 6-channel OpusHead cleanly")
+
+    var threwMappingFamily = false
+    do {
+      _ = try OggOpusDecoder.parseOpusHead(makeOpusHead(channels: 2, mappingFamily: 1))
+    } catch OggOpusDecoderError.invalidStream {
+      threwMappingFamily = true
+    }
+    assertTrue(threwMappingFamily, "rejects non-zero channelMappingFamily cleanly")
+
+    // RFC 6716 §3.2.5: 60ms config (config=3 -> 2880 samples) * M=63 exceeds 120ms (5760) max -> must return 0
+    assertEqual(OggOpusDecoder.packetFramesAt48k([UInt8((3 << 3) | 0x03), 63]), 0, "rejects >120ms TOC code-3 packet")
+    // Valid 60ms * 2 = 120ms (5760 samples)
+    assertEqual(OggOpusDecoder.packetFramesAt48k([UInt8((3 << 3) | 0x01)]), 5760, "accepts 120ms TOC code-1 packet")
+
+    // Orphaned continuation page before valid audio packet is dropped rather than fed to CoreAudio
+    var orphanContBytes: [UInt8] = []
+    orphanContBytes.append(contentsOf: makeOggPage(packets: [makeOpusHead(channels: 1)], headerType: 0x02, granule: 0, serial: 55, sequence: 0))
+    orphanContBytes.append(contentsOf: makeOggPage(packets: [makeOpusTags()], headerType: 0x00, granule: 0, serial: 55, sequence: 1))
+    orphanContBytes.append(contentsOf: makeOggPage(packets: [[0xDE, 0xAD, 0xBE, 0xEF]] + shortPackets, headerType: 0x05, granule: UInt64(shortPackets.count) * 960, serial: 55, sequence: 2))
+    let orphanContUrl = tmpDir.appendingPathComponent("orphan-cont.opus")
+    try Data(orphanContBytes).write(to: orphanContUrl)
+    let orphanSamples = try decodeSamples(at: orphanContUrl)
+    assertTrue(orphanSamples.count >= 6_000, "drops orphaned continuation tail and decodes subsequent valid packets (got \(orphanSamples.count))")
+    print("PASS: magic-byte, CRC-32, channel/mappingFamily, RFC 6716 cap & orphaned continuation guards")
   }
 }
