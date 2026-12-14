@@ -135,3 +135,95 @@ enum AutocorrectBench {
     print(String(format: "autocorrect bench took %.1f s", Date().timeIntervalSince(started)))
   }
 }
+
+/// End-to-end noisy-tap sentence benchmark: every letter of every sentence is tapped with
+/// Gaussian spatial noise around its key centre, routed through HitTargetModel and
+/// TypingSession/Autocorrector, and compared word-by-word against the intended sentence.
+enum TapSentencesBench {
+  static let seeds: [String: UInt64] = ["dev": 0x7A95_D0E5_0001, "test": 0x7A95_7E57_0002]
+
+  static func run(_ environment: BenchEnvironment, verbose: Bool) {
+    let language = environment.language.rawValue
+    let layout = environment.layout.rawValue
+    let noiseLevels: [Double] = environment.overrides["noise"].map { [$0] } ?? [0.0, 0.25, 0.35]
+    let sentences = environment.lines("sentences.\(language).\(environment.split).txt")
+
+    for noiseRatio in noiseLevels {
+      let lexicon = environment.lexicon()
+      let geometry = environment.geometry()
+      let targets = HitTargetModel(lexicon: lexicon, geometry: geometry)
+      let corrector = Autocorrector(lexicon: lexicon, language: environment.language, geometry: geometry)
+      for (name, value) in environment.overrides where name != "noise" {
+        corrector.parameters.set(name, value)
+      }
+      let session = TypingSession(corrector: corrector)
+      session.policy = TypingFieldPolicy(autocorrects: true, suggests: false, learns: false)
+      guard let seed = seeds[environment.split] else { fatalError("Expected dev or test") }
+      var generator = SeededGenerator(seed: seed ^ UInt64((noiseRatio * 1000).rounded()))
+      let sigma = noiseRatio * Double(geometry.keySize.width)
+      let started = Date()
+
+      var totalWords = 0, fixedWrongWords = 0, dynamicWrongWords = 0, correctedWrongWords = 0
+      var correctedWrongIgnoreCase = 0
+
+      for sentence in sentences {
+        session.reset()
+        var document = BenchDocument()
+        var fixedDoc = ""
+        var dynamicDoc = ""
+        let chars = Array(sentence + " ")
+        for ch in chars {
+          let lower = String(ch).lowercased()
+          let isUpper = ch.isLetter && ch.isUppercase
+          let codes = lexicon.key(of: lower)
+          if ch.isLetter, codes.count == 1, let code = codes.first, let centre = geometry.centresByCode[code] {
+            let point = CGPoint(
+              x: Double(centre.x) + sigma * generator.gaussian(),
+              y: Double(centre.y) + sigma * generator.gaussian()
+            )
+            let fixedCode = targets.fixedLetter(at: point) ?? code
+            let fixedChar = UnicodeScalar(fixedCode).map { isUpper ? String(Character($0)).uppercased() : String(Character($0)) } ?? String(ch)
+            fixedDoc += fixedChar
+
+            let ctx = session.nextLetterContext()
+            let prevID = ctx.sentenceStart ? TypingLexicon.sentenceStart : ctx.previous.flatMap { lexicon.id(of: $0) }
+            let dynCode = targets.letter(at: point, prefix: lexicon.key(of: ctx.prefix), previousID: prevID) ?? fixedCode
+            let dynChar = UnicodeScalar(dynCode).map { isUpper ? String(Character($0)).uppercased() : String(Character($0)) } ?? String(ch)
+            dynamicDoc += dynChar
+            document.apply(session.insert(dynChar, at: point))
+          } else {
+            let s = String(ch)
+            fixedDoc += s
+            dynamicDoc += s
+            document.apply(session.insert(s))
+          }
+        }
+        let orig = sentence.split(separator: " ")
+        let fixed = fixedDoc.split(separator: " ")
+        let dyn = dynamicDoc.split(separator: " ")
+        let corr = document.text.split(separator: " ")
+        totalWords += orig.count
+        fixedWrongWords += orig.count - AutocorrectBench.commonWords(orig, fixed)
+        dynamicWrongWords += orig.count - AutocorrectBench.commonWords(orig, dyn)
+        let corrWrong = orig.count - AutocorrectBench.commonWords(orig, corr)
+        correctedWrongWords += corrWrong
+        let origLower = orig.map { Substring($0.lowercased()) }
+        let corrLower = corr.map { Substring($0.lowercased()) }
+        correctedWrongIgnoreCase += orig.count - AutocorrectBench.commonWords(origLower, corrLower)
+        if verbose, corrWrong > 0 {
+          print("  tap-err  want: \(sentence)\n           got:  \(document.text.trimmingCharacters(in: .whitespaces))")
+        }
+      }
+      let reduction = fixedWrongWords == 0 ? 0 : 100 * Double(fixedWrongWords - correctedWrongWords) / Double(fixedWrongWords)
+      print(String(
+        format: "tap-sentences %@-%@ %@ noise=%.2f: %d words | fixed WER %@ (%d) | dyn-only WER %@ (%d) | full WER %@ (%d, ignore-case %@) | reduction %.1f%% (%.1f s)",
+        language, layout, environment.split, noiseRatio, totalWords,
+        percent(fixedWrongWords, totalWords), fixedWrongWords,
+        percent(dynamicWrongWords, totalWords), dynamicWrongWords,
+        percent(correctedWrongWords, totalWords), correctedWrongWords,
+        percent(correctedWrongIgnoreCase, totalWords), reduction,
+        Date().timeIntervalSince(started)
+      ))
+    }
+  }
+}
