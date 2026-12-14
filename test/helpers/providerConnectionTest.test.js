@@ -1329,7 +1329,9 @@ test("Cohere key check POSTs model without audio using Bearer auth", async () =>
   }
 
   for (const [inputModel, expectedModel] of [
+    ["transcribe-2.0", "cohere-transcribe-2.0"],
     ["transcribe-2.0-nano", "cohere-transcribe-2.0-nano"],
+    [" transcribe-2.0-nano ", "cohere-transcribe-2.0-nano"],
     ["", "cohere-transcribe-2.0"],
     [undefined, "cohere-transcribe-2.0"],
   ]) {

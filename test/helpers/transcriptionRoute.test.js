@@ -170,10 +170,25 @@ test("proxied providers carry their quirks as route data", async () => {
   assert.equal(cohere.sizeCapBytes, 25 * 1024 * 1024);
   const cohereLegacy = await resolve({
     cloudTranscriptionProvider: "cohere",
-    cloudTranscriptionModel: "transcribe-2.0-nano",
+    cloudTranscriptionModel: " transcribe-2.0-nano ",
     preferredLanguage: "de",
   });
   assert.equal(cohereLegacy.model, "cohere-transcribe-2.0-nano");
+  const cohereLegacyFull = await resolve({
+    cloudTranscriptionProvider: "cohere",
+    cloudTranscriptionModel: "transcribe-2.0",
+    preferredLanguage: "de",
+  });
+  assert.equal(cohereLegacyFull.model, "cohere-transcribe-2.0");
+  const cohereRetryLegacy = await resolve(
+    {
+      cloudTranscriptionProvider: "cohere",
+      cloudTranscriptionModel: "cohere-transcribe-2.0",
+      preferredLanguage: "de",
+    },
+    { request: { model: "transcribe-2.0-nano" } }
+  );
+  assert.equal(cohereRetryLegacy.model, "cohere-transcribe-2.0-nano");
   const cohereUnsupportedLang = await resolve({
     cloudTranscriptionProvider: "cohere",
     preferredLanguage: "ru",

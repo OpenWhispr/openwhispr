@@ -74,6 +74,8 @@ test("normalizes legacy unprefixed and padded Cohere model IDs consistently", as
   assert.equal(migrateLegacyCohereModelId(" transcribe-2.0-nano "), "cohere-transcribe-2.0-nano");
   assert.equal(migrateLegacyCohereModelId("cohere-transcribe-2.0"), "cohere-transcribe-2.0");
   assert.equal(migrateLegacyCohereModelId("whisper-1"), "whisper-1");
+  assert.equal(migrateLegacyCohereModelId("toString"), "toString");
+  assert.equal(migrateLegacyCohereModelId("constructor"), "constructor");
   assert.equal(migrateLegacyCohereModelId(""), "");
   assert.equal(migrateLegacyCohereModelId(null), "");
 
@@ -84,6 +86,7 @@ test("normalizes legacy unprefixed and padded Cohere model IDs consistently", as
   assert.equal(resolveCohereApiModel(undefined), "cohere-transcribe-2.0");
   assert.equal(resolveCohereApiModel("cohere-transcribe-2.0-nano"), "cohere-transcribe-2.0-nano");
   assert.equal(resolveCohereApiModel("cohere-transcribe-03-2026"), "cohere-transcribe-03-2026");
+  assert.equal(resolveCohereApiModel("toString"), "toString");
 
   const legacy = makeFetch(200, { text: "legacy ok" });
   const legacyResult = await transcribeWithCohere(

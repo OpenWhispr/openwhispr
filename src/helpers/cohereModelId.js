@@ -19,7 +19,7 @@ const LEGACY_COHERE_MODELS = Object.freeze({
  */
 export function migrateLegacyCohereModelId(model) {
   const trimmed = typeof model === "string" ? model.trim() : "";
-  return LEGACY_COHERE_MODELS[trimmed] ?? trimmed;
+  return Object.hasOwn(LEGACY_COHERE_MODELS, trimmed) ? LEGACY_COHERE_MODELS[trimmed] : trimmed;
 }
 
 /**
@@ -29,7 +29,5 @@ export function migrateLegacyCohereModelId(model) {
  * @returns {string}
  */
 export function resolveCohereApiModel(model) {
-  const normalized = migrateLegacyCohereModelId(model);
-  if (!normalized) return COHERE_DEFAULT_MODEL;
-  return normalized.startsWith("transcribe-") ? `cohere-${normalized}` : normalized;
+  return migrateLegacyCohereModelId(model) || COHERE_DEFAULT_MODEL;
 }

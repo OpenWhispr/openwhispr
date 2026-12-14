@@ -1233,47 +1233,51 @@ migrateRetiredCloudModels();
 // memory to Cohere's API model names silently (same model, just fixed ID).
 function migrateCohereByokModelIds() {
   if (!isBrowser) return;
-  if (localStorage.getItem("_cohereByokModelIdsMigrated") === "1") return;
+  try {
+    if (localStorage.getItem("_cohereByokModelIdsMigrated") === "1") return;
 
-  const baseProvider = localStorage.getItem("cloudTranscriptionProvider");
-  const scopes: ReadonlyArray<[string, string, boolean]> = [
-    ["cloudTranscriptionProvider", "cloudTranscriptionModel", false],
-    ["uploadCloudTranscriptionProvider", "uploadCloudTranscriptionModel", true],
-    ["meetingCloudTranscriptionProvider", "meetingCloudTranscriptionModel", true],
-  ];
-  for (const [providerKey, modelKey, inheritsBase] of scopes) {
-    const provider = localStorage.getItem(providerKey) || (inheritsBase ? baseProvider : null);
-    if (provider !== "cohere") continue;
-    const stored = localStorage.getItem(modelKey);
-    if (!stored) continue;
-    const next = migrateLegacyCohereModelId(stored);
-    if (next !== stored) localStorage.setItem(modelKey, next);
-  }
+    const baseProvider = localStorage.getItem("cloudTranscriptionProvider");
+    const scopes: ReadonlyArray<[string, string, boolean]> = [
+      ["cloudTranscriptionProvider", "cloudTranscriptionModel", false],
+      ["uploadCloudTranscriptionProvider", "uploadCloudTranscriptionModel", true],
+      ["meetingCloudTranscriptionProvider", "meetingCloudTranscriptionModel", true],
+    ];
+    for (const [providerKey, modelKey, inheritsBase] of scopes) {
+      const provider = localStorage.getItem(providerKey) || (inheritsBase ? baseProvider : null);
+      if (provider !== "cohere") continue;
+      const stored = localStorage.getItem(modelKey);
+      if (!stored) continue;
+      const next = migrateLegacyCohereModelId(stored);
+      if (next !== stored) localStorage.setItem(modelKey, next);
+    }
 
-  const rawMemory = localStorage.getItem("transcriptionModelByProvider");
-  if (rawMemory) {
-    try {
-      const memory = JSON.parse(rawMemory);
-      if (memory && typeof memory === "object" && !Array.isArray(memory)) {
-        let changed = false;
-        for (const [key, value] of Object.entries(memory)) {
-          if (!key.endsWith(":cohere") || typeof value !== "string") continue;
-          const next = migrateLegacyCohereModelId(value);
-          if (next !== value) {
-            memory[key] = next;
-            changed = true;
+    const rawMemory = localStorage.getItem("transcriptionModelByProvider");
+    if (rawMemory) {
+      try {
+        const memory = JSON.parse(rawMemory);
+        if (memory && typeof memory === "object" && !Array.isArray(memory)) {
+          let changed = false;
+          for (const [key, value] of Object.entries(memory)) {
+            if (!key.endsWith(":cohere") || typeof value !== "string") continue;
+            const next = migrateLegacyCohereModelId(value);
+            if (next !== value) {
+              memory[key] = next;
+              changed = true;
+            }
+          }
+          if (changed) {
+            localStorage.setItem("transcriptionModelByProvider", JSON.stringify(memory));
           }
         }
-        if (changed) {
-          localStorage.setItem("transcriptionModelByProvider", JSON.stringify(memory));
-        }
+      } catch {
+        // Malformed JSON falls back to {} when readModelMemory runs.
       }
-    } catch {
-      // Malformed JSON falls back to {} when readModelMemory runs.
     }
-  }
 
-  localStorage.setItem("_cohereByokModelIdsMigrated", "1");
+    localStorage.setItem("_cohereByokModelIdsMigrated", "1");
+  } catch {
+    // A storage failure leaves the sentinel unset so the next launch retries.
+  }
 }
 
 migrateCohereByokModelIds();

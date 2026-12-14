@@ -200,6 +200,7 @@ test("a model belonging to another provider degrades to the provider default", a
   assert.equal(resolveByokModel("cohere", "transcribe-2.0"), "cohere-transcribe-2.0");
   assert.equal(resolveByokModel("cohere", "transcribe-2.0-nano"), "cohere-transcribe-2.0-nano");
   assert.equal(resolveByokModel("cohere", "cohere-transcribe-3.0"), "cohere-transcribe-3.0");
+  assert.equal(resolveByokModel("cohere", "toString"), "cohere-transcribe-2.0");
   assert.equal(
     resolveByokModel("elevenlabs", "scribe_v2"),
     "scribe_v2",
