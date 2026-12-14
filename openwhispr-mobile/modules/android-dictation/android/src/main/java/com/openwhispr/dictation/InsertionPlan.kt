@@ -203,11 +203,14 @@ object InsertionPlan {
     val first = dictated[0]
     if (first.isWhitespace() || first in TRAILING_PUNCTUATION) return false
     val before = text[caret - 1]
-    if (before.isWhitespace() || before in OPENERS) return false
+    // Web editors (Gmail's compose body) anchor an empty line's caret with a zero-width format character.
+    if (isBlankBeforeCaret(before) || before in OPENERS) return false
     // A straight quote opens only when nothing is right before it: `said "` vs `said "hi"`.
-    if (before in STRAIGHT_QUOTES) return caret >= 2 && !text[caret - 2].isWhitespace() && text[caret - 2] !in OPENERS
+    if (before in STRAIGHT_QUOTES) return caret >= 2 && !isBlankBeforeCaret(text[caret - 2]) && text[caret - 2] !in OPENERS
     return true
   }
+
+  private fun isBlankBeforeCaret(ch: Char) = ch.isWhitespace() || ch.category == CharCategory.FORMAT
 
   private const val TRAILING_PUNCTUATION = ".,;:!?)]}…%"
   private const val OPENERS = "([{“‘«¿¡"

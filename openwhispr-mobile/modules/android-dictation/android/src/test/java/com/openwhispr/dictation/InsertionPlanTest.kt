@@ -262,4 +262,11 @@ class InsertionPlanTest {
     // An empty field can't be told from another: counts as the same.
     assertTrue(InsertionPlan.sameCaret(Field("", 0, 0), "", ""))
   }
+
+  @Test fun noLeadingSpaceAfterAZeroWidthCaretAnchorOnAnEmptyWebEditorLine() {
+    // Gmail's WebView compose body anchors the caret on an empty line with U+200B (zero-width space).
+    val anchored = "OpenWhispr 1.2.6 · Android 16\n---\n\n\u200b"
+    val planned = InsertionPlan.plan(anchored, anchored.length, anchored.length, anchored, anchored.length, anchored.length, "Hello team.")!!
+    assertEquals("Hello team.", InsertionPlan.pasted(planned, anchored.length))
+  }
 }
