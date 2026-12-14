@@ -942,6 +942,17 @@ test("Windows 32 GB with AMD Radeon RX 9070 offers the assistant and cleanup on"
   assert.ok(s.container.textContent.includes("AMD Radeon RX 9070"));
 });
 
+test("ComputerCard falls back to profile.gpu.name when graphicsName is null", async (t) => {
+  const profile = pc({
+    formFactor: "desktop",
+    memoryGb: 32,
+    graphicsName: null,
+    gpu: { name: "AMD GPU", vramMb: 16384 },
+  });
+  const s = await mount(t, { profile });
+  assert.ok(s.container.textContent.includes("AMD GPU"));
+});
+
 test("the placeholder holds the card's frame and can say the policy didn't load", async (t) => {
   const s = await mount(t);
   const rowHeights = new Set(

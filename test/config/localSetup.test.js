@@ -726,10 +726,12 @@ test("required bytes apply each download's reserve factor", async () => {
   assert.ok(Math.abs(localSetupRequiredBytes(items, factors) - total) < 1);
   assert.ok(Math.abs(total / GB - 6.25) < 0.01);
 
-  const nv = await plan(pc({ gpu: rtx }));
-  const nvItems = enabledDownloads(nv, { cleanup: true, assistant: false }).flatMap((r) => r.items);
-  const nvNeed = DICTATION_NEED + CLEANUP_NEED + table.graphicsPackBytes["win32-x64"] * 1.5;
-  assert.ok(Math.abs(localSetupRequiredBytes(nvItems, factors) - nvNeed) < 1);
+  const gpuPlan = await plan(pc({ gpu: rtx }));
+  const gpuItems = enabledDownloads(gpuPlan, { cleanup: true, assistant: false }).flatMap(
+    (r) => r.items
+  );
+  const gpuNeed = DICTATION_NEED + CLEANUP_NEED + table.graphicsPackBytes["win32-x64"] * 1.5;
+  assert.ok(Math.abs(localSetupRequiredBytes(gpuItems, factors) - gpuNeed) < 1);
   assert.equal(localSetupRequiredBytes([], factors), 0);
 });
 
@@ -842,12 +844,16 @@ test("items already on disk cost nothing and their rows are never trimmed", asyn
   assert.deepEqual(noRoom.autoOff, ["assistant", "cleanup"]);
 
   // On a GPU PC a cleanup model on disk still needs its pack, so it can still be trimmed.
-  const nv = await plan(pc({ gpu: rtx }));
-  const modelOnly = has(row(nv, "dictation").modelId, row(nv, "cleanup").modelId);
-  const nvTight = fitLocalSetupToSpace(nv, {}, space(0.01), modelOnly);
-  assert.deepEqual(nvTight.autoOff, ["assistant", "cleanup"]);
-  const withPack = has(row(nv, "dictation").modelId, row(nv, "cleanup").modelId, "llama-vulkan");
-  assert.deepEqual(fitLocalSetupToSpace(nv, {}, space(0.01), withPack).autoOff, ["assistant"]);
+  const gpuPlan = await plan(pc({ gpu: rtx }));
+  const modelOnly = has(row(gpuPlan, "dictation").modelId, row(gpuPlan, "cleanup").modelId);
+  const gpuTight = fitLocalSetupToSpace(gpuPlan, {}, space(0.01), modelOnly);
+  assert.deepEqual(gpuTight.autoOff, ["assistant", "cleanup"]);
+  const withPack = has(
+    row(gpuPlan, "dictation").modelId,
+    row(gpuPlan, "cleanup").modelId,
+    "llama-vulkan"
+  );
+  assert.deepEqual(fitLocalSetupToSpace(gpuPlan, {}, space(0.01), withPack).autoOff, ["assistant"]);
 });
 
 async function updateCatalog(t, update) {

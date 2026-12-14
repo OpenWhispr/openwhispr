@@ -434,7 +434,7 @@ test("reads Windows Intel Arc VRAM and fills missing NVIDIA WMI VRAM from VideoC
   assert.deepEqual(nvidiaProfile.gpu, { name: "NVIDIA GeForce RTX 4070", vramMb: 12288 });
 });
 
-test("ignores disabled and non-Vulkan virtual display adapters on Windows", async () => {
+test("ignores disabled, basic display, and non-Vulkan virtual adapters on Windows", async () => {
   const { deps } = windowsDeps({
     Manufacturer: "HP",
     Model: "ProDesk",
@@ -444,6 +444,12 @@ test("ignores disabled and non-Vulkan virtual display adapters on Windows", asyn
       {
         Name: "Microsoft Basic Display Adapter",
         PnpDeviceId: "ROOT\\BASICDISPLAY\\0000",
+        ErrorCode: 0,
+        VramBytes: 16 * GIB,
+      },
+      {
+        Name: "Microsoft Basic Display Adapter",
+        PnpDeviceId: "PCI\\VEN_1002&DEV_7550&SUBSYS_2433148C&REV_C0\\6&9876",
         ErrorCode: 0,
         VramBytes: 16 * GIB,
       },
@@ -464,6 +470,141 @@ test("ignores disabled and non-Vulkan virtual display adapters on Windows", asyn
   const profile = await readComputerProfile(deps);
   assert.equal(profile.gpu, null);
   assert.equal(profile.graphicsName, null);
+});
+
+test("keeps nvidia-smi on near-equal VRAM and prevents a Windows iGPU from overriding WMI NVIDIA", async () => {
+  // nvidia-smi reports usable NVML MiB (8188) while registry/UMA reports nominal 8192 MiB.
+  const { deps: smiVsRegDeps } = windowsDeps(
+    {
+      Manufacturer: "ASUS",
+      Model: "TUF Gaming",
+      PCSystemType: 1,
+      Batteries: 0,
+      VideoControllers: [
+        {
+          Name: "AMD Radeon(TM) Graphics",
+          PnpDeviceId: "PCI\\VEN_1002&DEV_164E&SUBSYS_0000\\4&1234",
+          ErrorCode: 0,
+          VramBytes: 8 * GIB,
+        },
+      ],
+    },
+    {
+      extra: {
+        detectNvidiaGpu: async () => ({
+          hasNvidiaGpu: true,
+          gpuName: "NVIDIA GeForce RTX 4060",
+          vramMb: 8188,
+          cudaSupported: true,
+        }),
+      },
+    }
+  );
+  const smiVsReg = await readComputerProfile(smiVsRegDeps);
+  assert.deepEqual(smiVsReg.gpu, { name: "NVIDIA GeForce RTX 4060", vramMb: 8188 });
+
+  // A genuinely larger discrete GPU still wins over a smaller NVIDIA card.
+  clearCache();
+  const { deps: biggerAmdDeps } = windowsDeps(
+    {
+      Manufacturer: "ASUS",
+      Model: "TUF Gaming",
+      PCSystemType: 1,
+      Batteries: 0,
+      VideoControllers: [
+        {
+          Name: "AMD Radeon RX 9070",
+          PnpDeviceId: "PCI\\VEN_1002&DEV_7550&SUBSYS_0000\\4&1234",
+          ErrorCode: 0,
+          VramBytes: 16 * GIB,
+        },
+      ],
+    },
+    {
+      extra: {
+        detectNvidiaGpu: async () => ({
+          hasNvidiaGpu: true,
+          gpuName: "NVIDIA GeForce RTX 3050",
+          vramMb: 4096,
+          cudaSupported: true,
+        }),
+      },
+    }
+  );
+  const biggerAmd = await readComputerProfile(biggerAmdDeps);
+  assert.deepEqual(biggerAmd.gpu, { name: "AMD Radeon RX 9070", vramMb: 16384 });
+
+  // NVIDIA WMI fallback (vramMb: null) must not be clobbered by a low-VRAM Intel/AMD iGPU.
+  clearCache();
+  const { deps: wmiVsIgpuDeps } = windowsDeps(
+    {
+      Manufacturer: "Dell Inc.",
+      Model: "XPS 15",
+      PCSystemType: 2,
+      Batteries: 1,
+      VideoControllers: [
+        {
+          Name: "Intel(R) UHD Graphics 770",
+          PnpDeviceId: "PCI\\VEN_8086&DEV_4680&SUBSYS_0000\\3&1234",
+          ErrorCode: 0,
+          VramBytes: 128 * 2 ** 20,
+        },
+      ],
+    },
+    {
+      extra: {
+        detectNvidiaGpu: async () => ({
+          hasNvidiaGpu: true,
+          gpuName: "NVIDIA GeForce RTX 4070",
+          cudaSupported: true,
+          detectionSource: "wmi",
+        }),
+      },
+    }
+  );
+  const wmiVsIgpu = await readComputerProfile(wmiVsIgpuDeps);
+  assert.deepEqual(wmiVsIgpu.gpu, { name: "NVIDIA GeForce RTX 4070", vramMb: null });
+  assert.equal(wmiVsIgpu.graphicsName, "NVIDIA GeForce RTX 4070");
+});
+
+test("handles Windows iGPU-only VideoControllers, null ErrorCode, blank name, and invalid VramBytes", async () => {
+  const { deps: igpuDeps } = windowsDeps({
+    Manufacturer: "HP",
+    Model: "ProDesk",
+    PCSystemType: 1,
+    Batteries: 0,
+    VideoControllers: [
+      {
+        Name: "AMD Radeon(TM) Graphics",
+        PnpDeviceId: "PCI\\VEN_1002&DEV_164E&SUBSYS_0000\\4&1234",
+        ErrorCode: null,
+        VramBytes: 512 * 2 ** 20,
+      },
+    ],
+  });
+  const igpu = await readComputerProfile(igpuDeps);
+  assert.deepEqual(igpu.gpu, { name: "AMD Radeon Graphics", vramMb: 512 });
+  assert.equal(igpu.graphicsName, "AMD Radeon Graphics");
+
+  for (const badBytes of [0, -1024, 100, "not-a-number", "", true, null]) {
+    clearCache();
+    const { deps } = windowsDeps({
+      Manufacturer: "HP",
+      Model: "ProDesk",
+      PCSystemType: 1,
+      Batteries: 0,
+      VideoControllers: [
+        {
+          Name: "",
+          PnpDeviceId: "PCI\\VEN_1002&DEV_7550&SUBSYS_0000\\4&1234",
+          ErrorCode: 0,
+          VramBytes: badBytes,
+        },
+      ],
+    });
+    const profile = await readComputerProfile(deps);
+    assert.deepEqual(profile.gpu, { name: "AMD GPU", vramMb: null }, String(badBytes));
+  }
 });
 
 test("a GPU read that never answers leaves the graphics unnamed instead of hanging", async () => {
@@ -560,28 +701,101 @@ test("a Linux Mesa renderer drops Mesa and the codename bracket", async () => {
   assert.equal((await readComputerProfile(deps)).graphicsName, "Intel UHD Graphics 620");
 });
 
-test("reads Linux AMD discrete GPU VRAM from DRM sysfs and names it via active GPU", async () => {
+test("reads Linux AMD discrete GPU VRAM from DRM sysfs and strips Mesa driver metadata", async () => {
   const deps = baseDeps({
     fs: fakeFs(
       {
-        "/sys/class/drm/card0/device/vendor": "0x1002\n",
-        "/sys/class/drm/card0/device/mem_info_vram_total": String(512 * 2 ** 20) + "\n",
-        "/sys/class/drm/card1/device/vendor": "0x1002\n",
-        "/sys/class/drm/card1/device/mem_info_vram_total": String(16 * GIB) + "\n",
+        "/sys/class/drm/card0/device/vendor": "0x8086\n",
+        "/sys/class/drm/card1/device/vendor": "0x15ad\n",
+        "/sys/class/drm/card1/device/mem_info_vram_total": String(32 * GIB) + "\n",
+        "/sys/class/drm/card2/device/vendor": "0x1002\n",
+        "/sys/class/drm/card2/device/mem_info_vram_total": String(512 * 2 ** 20) + "\n",
+        "/sys/class/drm/card10/device/vendor": "0x1002\n",
+        "/sys/class/drm/card10/device/mem_info_vram_total": String(16 * GIB) + "\n",
       },
-      { "/sys/class/drm": ["card0", "card0-DP-1", "card1", "renderD128", "version"] }
+      {
+        "/sys/class/drm": ["card10", "card0", "card0-DP-1", "card1", "card2", "renderD128", "version"],
+      }
     ),
     getGPUInfo: async () => ({
       auxAttributes: {
         glRenderer:
-          "ANGLE (AMD, AMD Radeon RX 9070 (radeonsi, navi48), OpenGL 4.6 (Core Profile) Mesa 25.0)",
+          "ANGLE (AMD, AMD Radeon RX 9070 (radeonsi, navi48, LLVM 19.1.7, DRM 3.61), " +
+          "OpenGL 4.6 (Core Profile) Mesa 25.0)",
       },
       gpuDevice: [{ vendorId: 0x1002, active: true }],
     }),
   });
   const profile = await readComputerProfile(deps);
-  assert.deepEqual(profile.gpu, { name: "AMD Radeon RX 9070 (radeonsi, navi48)", vramMb: 16384 });
-  assert.equal(profile.graphicsName, "AMD Radeon RX 9070 (radeonsi, navi48)");
+  assert.deepEqual(profile.gpu, { name: "AMD Radeon RX 9070", vramMb: 16384 });
+  assert.equal(profile.graphicsName, "AMD Radeon RX 9070");
+});
+
+test("Linux hybrid GPU does not label an AMD dGPU with the active Intel iGPU or software renderer", async () => {
+  const drmFs = fakeFs(
+    {
+      "/sys/class/drm/card0/device/vendor": "0x8086\n",
+      "/sys/class/drm/card1/device/vendor": "0x1002\n",
+      "/sys/class/drm/card1/device/mem_info_vram_total": String(16 * GIB) + "\n",
+    },
+    { "/sys/class/drm": ["card0", "card1"] }
+  );
+
+  // Electron compositing on Intel iGPU while AMD dGPU is present in DRM sysfs.
+  const hybrid = await readComputerProfile(
+    baseDeps({
+      fs: drmFs,
+      getGPUInfo: async () => ({
+        auxAttributes: {
+          glRenderer:
+            "ANGLE (Intel, Mesa Intel(R) UHD Graphics 620 (KBL GT2), OpenGL 4.6 Mesa 23.2.1)",
+        },
+        gpuDevice: [{ vendorId: 0x8086, active: true }],
+      }),
+    })
+  );
+  assert.deepEqual(hybrid.gpu, { name: "AMD GPU", vramMb: 16384 });
+  assert.equal(hybrid.graphicsName, "AMD GPU");
+
+  // Chromium rendering on software llvmpipe or failing getGPUInfo.
+  clearCache();
+  const software = await readComputerProfile(
+    baseDeps({
+      fs: drmFs,
+      getGPUInfo: async () => ({
+        auxAttributes: { glRenderer: "ANGLE (Mesa, llvmpipe (LLVM 18.1.3), OpenGL 4.5)" },
+        gpuDevice: [{ vendorId: 0x1002, active: true }],
+      }),
+    })
+  );
+  assert.deepEqual(software.gpu, { name: "AMD GPU", vramMb: 16384 });
+  assert.equal(software.graphicsName, "AMD GPU");
+
+  clearCache();
+  const noGpuInfo = await readComputerProfile(baseDeps({ fs: drmFs }));
+  assert.deepEqual(noGpuInfo.gpu, { name: "AMD GPU", vramMb: 16384 });
+  assert.equal(noGpuInfo.graphicsName, "AMD GPU");
+
+  // Linux NVIDIA via nvidia-smi alongside an AMD 512 MB iGPU in DRM sysfs.
+  clearCache();
+  const linuxNvidia = await readComputerProfile(
+    baseDeps({
+      fs: fakeFs(
+        {
+          "/sys/class/drm/card0/device/vendor": "0x1002\n",
+          "/sys/class/drm/card0/device/mem_info_vram_total": String(512 * 2 ** 20) + "\n",
+        },
+        { "/sys/class/drm": ["card0"] }
+      ),
+      detectNvidiaGpu: async () => ({
+        hasNvidiaGpu: true,
+        gpuName: "NVIDIA GeForce RTX 4080",
+        vramMb: 16376,
+        cudaSupported: true,
+      }),
+    })
+  );
+  assert.deepEqual(linuxNvidia.gpu, { name: "NVIDIA GeForce RTX 4080", vramMb: 16376 });
 });
 
 test("usable memory snaps back up to the installed size it came from", async () => {
