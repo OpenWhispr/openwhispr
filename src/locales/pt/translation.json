@@ -89,7 +89,8 @@
   },
   "window": {
     "voiceRecorderTitle": "Gravador de voz",
-    "controlPanelTitle": "Painel de controle"
+    "controlPanelTitle": "Painel de controle",
+    "unavailable": "Janela indisponível"
   },
   "dialog": {
     "openLink": {
@@ -143,8 +144,11 @@
       "updateFailedCheckFormat": "Não foi possível atualizar o atalho para \"{{hotkey}}\". Verifique se o formato é válido.",
       "trySuggestions": "Tente: {{suggestions}}",
       "slotConflict": "Este atalho já está sendo usado para {{slot}}.",
-      "cosmicConfigReadOnly": "O OpenWhispr não conseguiu salvar seu atalho na configuração do COSMIC. Verifique se ~/.config/cosmic tem permissão de gravação."
-    }
+      "cosmicConfigReadOnly": "O OpenWhispr não conseguiu salvar seu atalho na configuração do COSMIC. Verifique se ~/.config/cosmic tem permissão de gravação.",
+      "updateFailed": "Não foi possível atualizar o atalho de teclado: {{error}}"
+    },
+    "updated": "Atalho de teclado atualizado para: {{hotkey}}",
+    "updatedVia": "Atalho de teclado atualizado para: {{hotkey}} (via {{backend}})"
   },
   "systemSettings": {
     "microphone": "Abra as configurações do sistema para configurar as permissões de microfone.",

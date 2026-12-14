@@ -89,7 +89,8 @@
   },
   "window": {
     "voiceRecorderTitle": "錄音器",
-    "controlPanelTitle": "控制面板"
+    "controlPanelTitle": "控制面板",
+    "unavailable": "視窗無法使用"
   },
   "dialog": {
     "openLink": {
@@ -143,8 +144,11 @@
       "updateFailedCheckFormat": "無法將快速鍵更新為「{{hotkey}}」。請檢查格式是否有效。",
       "trySuggestions": "試試看：{{suggestions}}",
       "slotConflict": "此快捷鍵已用於{{slot}}。",
-      "cosmicConfigReadOnly": "OpenWhispr 無法將快捷鍵儲存至 COSMIC 設定檔。請確認 ~/.config/cosmic 具有寫入權限。"
-    }
+      "cosmicConfigReadOnly": "OpenWhispr 無法將快捷鍵儲存至 COSMIC 設定檔。請確認 ~/.config/cosmic 具有寫入權限。",
+      "updateFailed": "無法更新快捷鍵：{{error}}"
+    },
+    "updated": "快捷鍵已更新為：{{hotkey}}",
+    "updatedVia": "快捷鍵已更新為：{{hotkey}}（透過 {{backend}}）"
   },
   "systemSettings": {
     "microphone": "請開啟系統設定來配置麥克風權限。",

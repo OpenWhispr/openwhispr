@@ -89,7 +89,8 @@
   },
   "window": {
     "voiceRecorderTitle": "Диктофон",
-    "controlPanelTitle": "Панель управления"
+    "controlPanelTitle": "Панель управления",
+    "unavailable": "Окно недоступно"
   },
   "dialog": {
     "openLink": {
@@ -143,8 +144,11 @@
       "updateFailedCheckFormat": "Не удалось обновить горячую клавишу на «{{hotkey}}». Проверьте правильность формата.",
       "trySuggestions": "Попробуйте: {{suggestions}}",
       "slotConflict": "Эта горячая клавиша уже используется для {{slot}}.",
-      "cosmicConfigReadOnly": "OpenWhispr не удалось сохранить сочетание клавиш в настройках COSMIC. Проверьте права на запись в ~/.config/cosmic."
-    }
+      "cosmicConfigReadOnly": "OpenWhispr не удалось сохранить сочетание клавиш в настройках COSMIC. Проверьте права на запись в ~/.config/cosmic.",
+      "updateFailed": "Не удалось изменить горячую клавишу: {{error}}"
+    },
+    "updated": "Горячая клавиша изменена на {{hotkey}}",
+    "updatedVia": "Горячая клавиша изменена на {{hotkey}} (через {{backend}})"
   },
   "systemSettings": {
     "microphone": "Откройте системные настройки для настройки разрешений микрофона.",

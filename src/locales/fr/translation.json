@@ -89,7 +89,8 @@
   },
   "window": {
     "voiceRecorderTitle": "Enregistreur vocal",
-    "controlPanelTitle": "Panneau de contrôle"
+    "controlPanelTitle": "Panneau de contrôle",
+    "unavailable": "Fenêtre indisponible"
   },
   "dialog": {
     "openLink": {
@@ -143,8 +144,11 @@
       "updateFailedCheckFormat": "Impossible de mettre à jour le raccourci vers \"{{hotkey}}\". Vérifiez que le format est valide.",
       "trySuggestions": "Essayez : {{suggestions}}",
       "slotConflict": "Ce raccourci est déjà utilisé pour {{slot}}.",
-      "cosmicConfigReadOnly": "OpenWhispr n'a pas pu enregistrer votre raccourci dans la configuration COSMIC. Vérifiez que ~/.config/cosmic est accessible en écriture."
-    }
+      "cosmicConfigReadOnly": "OpenWhispr n'a pas pu enregistrer votre raccourci dans la configuration COSMIC. Vérifiez que ~/.config/cosmic est accessible en écriture.",
+      "updateFailed": "Impossible de modifier le raccourci clavier : {{error}}"
+    },
+    "updated": "Raccourci clavier modifié : {{hotkey}}",
+    "updatedVia": "Raccourci clavier modifié : {{hotkey}} (via {{backend}})"
   },
   "systemSettings": {
     "microphone": "Veuillez ouvrir les paramètres système pour configurer les permissions du microphone.",

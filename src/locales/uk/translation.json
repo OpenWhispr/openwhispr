@@ -89,7 +89,8 @@
   },
   "window": {
     "voiceRecorderTitle": "Диктофон",
-    "controlPanelTitle": "Панель керування"
+    "controlPanelTitle": "Панель керування",
+    "unavailable": "Вікно недоступне"
   },
   "dialog": {
     "openLink": {
@@ -143,8 +144,11 @@
       "updateFailedCheckFormat": "Не вдалося змінити гарячу клавішу на «{{hotkey}}». Перевірте формат.",
       "trySuggestions": "Спробуйте: {{suggestions}}",
       "slotConflict": "Цю гарячу клавішу вже використано для {{slot}}.",
-      "cosmicConfigReadOnly": "OpenWhispr не вдалося зберегти комбінацію в конфігурації COSMIC. Перевірте, чи доступна папка ~/.config/cosmic для запису."
-    }
+      "cosmicConfigReadOnly": "OpenWhispr не вдалося зберегти комбінацію в конфігурації COSMIC. Перевірте, чи доступна папка ~/.config/cosmic для запису.",
+      "updateFailed": "Не вдалося змінити гарячу клавішу: {{error}}"
+    },
+    "updated": "Гарячу клавішу змінено на {{hotkey}}",
+    "updatedVia": "Гарячу клавішу змінено на {{hotkey}} (через {{backend}})"
   },
   "systemSettings": {
     "microphone": "Відкрийте системні налаштування, щоб надати доступ до мікрофона.",

@@ -784,3 +784,14 @@ test("refreshing the UI language also refreshes the assistant window", () => {
   manager.refreshLocalizedUi();
   assert.equal(refreshes, 1);
 });
+
+test("unavailable dictation and control panel windows return a localized message", async () => {
+  const manager = new WindowManager();
+  manager.mainWindow = null;
+  manager.controlPanelWindow = null;
+  const expected = { success: false, message: "window.unavailable" };
+  assert.deepEqual(manager.resizeMainWindow("BASE"), expected);
+  assert.deepEqual(manager.resizeAssistantWindowToContent(100), expected);
+  assert.deepEqual(manager.resizeDictationErrorWindowToContent(100), expected);
+  assert.deepEqual(await manager.startControlPanelDrag(), expected);
+});

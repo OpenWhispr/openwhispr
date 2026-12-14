@@ -458,14 +458,14 @@ class WindowManager {
 
   resizeMainWindow(sizeKey) {
     if (!this.mainWindow || this.mainWindow.isDestroyed()) {
-      return { success: false, message: "Window not available" };
+      return { success: false, message: i18nMain.t("window.unavailable") };
     }
     return this._enqueueMainWindowMutation(() => this._performMainWindowResize(sizeKey));
   }
 
   resizeAssistantWindowToContent(surfaceHeight) {
     if (!this.mainWindow || this.mainWindow.isDestroyed()) {
-      return { success: false, message: "Window not available" };
+      return { success: false, message: i18nMain.t("window.unavailable") };
     }
 
     return this._enqueueMainWindowMutation(() =>
@@ -475,7 +475,7 @@ class WindowManager {
 
   resizeDictationErrorWindowToContent(surfaceHeight) {
     if (!this.mainWindow || this.mainWindow.isDestroyed()) {
-      return { success: false, message: "Window not available" };
+      return { success: false, message: i18nMain.t("window.unavailable") };
     }
 
     return this._enqueueMainWindowMutation(() =>
@@ -634,7 +634,7 @@ class WindowManager {
       }
       await this._prepareRendererForMainWindowResize(restored, restoreAnchor);
       if (!this.mainWindow || this.mainWindow.isDestroyed()) {
-        return { success: false, message: "Window not available" };
+        return { success: false, message: i18nMain.t("window.unavailable") };
       }
       this._lastResizeBounds = restored;
       this._setResizedMainWindowBounds(restored);
@@ -708,7 +708,7 @@ class WindowManager {
 
     await this._prepareRendererForMainWindowResize(newBounds, position);
     if (!this.mainWindow || this.mainWindow.isDestroyed()) {
-      return { success: false, message: "Window not available" };
+      return { success: false, message: i18nMain.t("window.unavailable") };
     }
     this._setResizedMainWindowBounds(newBounds);
     this._lastResizeBounds = newBounds;
@@ -1507,7 +1507,7 @@ class WindowManager {
   // No pill bookkeeping: position ownership below is main-window-only.
   async startControlPanelDrag() {
     if (!this.controlPanelWindow || this.controlPanelWindow.isDestroyed()) {
-      return { success: false, message: "Window not available" };
+      return { success: false, message: i18nMain.t("window.unavailable") };
     }
     return await this.dragManager.startWindowDrag(this.controlPanelWindow);
   }
