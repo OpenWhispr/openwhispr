@@ -449,24 +449,19 @@ async function requestChat(
       // Keep baseChatUrl on malformed URLs.
     }
   }
-  const response = await safeRequest(
-    dependencies,
-    route,
-    chatUrl,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', ...authHeaders(apiKey, endpoint) },
-      body: JSON.stringify({
-        model: route.modelId,
-        messages: [{ role: 'system', content: input.systemPrompt }, ...conversation],
-        ...(input.temperature !== undefined && modelConfig.supportsTemperature
-          ? { temperature: input.temperature }
-          : {}),
-        ...(input.maxTokens !== undefined ? { [modelConfig.tokenParam]: input.maxTokens } : {}),
-      }),
-      signal: input.signal,
-    },
-  );
+  const response = await safeRequest(dependencies, route, chatUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...authHeaders(apiKey, endpoint) },
+    body: JSON.stringify({
+      model: route.modelId,
+      messages: [{ role: 'system', content: input.systemPrompt }, ...conversation],
+      ...(input.temperature !== undefined && modelConfig.supportsTemperature
+        ? { temperature: input.temperature }
+        : {}),
+      ...(input.maxTokens !== undefined ? { [modelConfig.tokenParam]: input.maxTokens } : {}),
+    }),
+    signal: input.signal,
+  });
   const payload = await parseJson(response, route.providerId);
   return requireText(responseTextFromChat(payload, route.providerId), route.providerId);
 }
