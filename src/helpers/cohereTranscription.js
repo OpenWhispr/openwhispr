@@ -8,11 +8,12 @@ const {
   providerError,
   redactProviderBody,
 } = require("./providerHttpErrors");
+const { COHERE_DEFAULT_MODEL, toCohereApiModel } = require("./cohereModelId");
 
 // Cohere Transcribe 2 uses /v2/audio/transcriptions on api.cohere.com and is
 // proxied through main so the renderer never holds the key or hits CORS.
 const COHERE_STT_URL = "https://api.cohere.com/v2/audio/transcriptions";
-const DEFAULT_MODEL = "transcribe-2.0";
+const DEFAULT_MODEL = COHERE_DEFAULT_MODEL;
 
 // Cohere validates the uploaded file extension and rejects containers like webm/m4a.
 const COHERE_SUPPORTED_EXTENSIONS = new Set(["flac", "mp3", "mpeg", "mpga", "ogg", "wav"]);
@@ -99,6 +100,7 @@ async function transcribeWithCohere(
   }
 
   const resolvedModel = model || DEFAULT_MODEL;
+  const apiModel = toCohereApiModel(resolvedModel);
   const resolvedLanguage = resolveCohereLanguage(language);
   const rawBuffer = Buffer.isBuffer(audioBuffer) ? audioBuffer : Buffer.from(audioBuffer);
   let uploadBuffer = rawBuffer;
@@ -119,7 +121,7 @@ async function transcribeWithCohere(
 
   debugLogger.debug(
     "Cohere batch transcription starting",
-    { model: resolvedModel, language: resolvedLanguage, audioBytes: uploadBuffer.byteLength },
+    { model: apiModel, language: resolvedLanguage, audioBytes: uploadBuffer.byteLength },
     "transcription"
   );
 
@@ -127,7 +129,7 @@ async function transcribeWithCohere(
 
   const formData = new FormData();
   // Cohere streams multipart requests and requires all form fields before the file part.
-  formData.append("model", resolvedModel);
+  formData.append("model", apiModel);
   formData.append("language", resolvedLanguage);
   if (timestamps) {
     formData.append("response_format", "verbose_json");

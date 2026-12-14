@@ -5,6 +5,7 @@ const {
   resolveCohereLanguage,
   groupWordsIntoSegments,
 } = require("../../src/helpers/cohereTranscription");
+const { toCohereApiModel } = require("../../src/helpers/cohereModelId");
 
 const AUDIO = Buffer.from("fake-audio-bytes");
 const WAV_AUDIO = Buffer.from("RIFF\x24\x00\x00\x00WAVEfmt ");
@@ -54,13 +55,23 @@ test("posts multipart audio with Bearer auth and puts all form fields before fil
   assert.equal(calls[0].init.redirect, "error");
   const form = calls[0].init.body;
   assert.deepEqual([...form.keys()], ["model", "language", "file"]);
-  assert.equal(form.get("model"), "transcribe-2.0-nano");
+  assert.equal(form.get("model"), "cohere-transcribe-2.0-nano");
   assert.equal(form.get("language"), "de");
   const file = form.get("file");
   assert.equal(file.name, "memo.wav");
   assert.equal(file.type, "audio/wav");
   assert.equal(Buffer.from(await file.arrayBuffer()).toString(), "fake-audio-bytes");
   assert.deepEqual(result, { text: "hello world", model: "transcribe-2.0-nano" });
+});
+
+test("sends Cohere's API model names for saved picker ids", () => {
+  assert.equal(toCohereApiModel("transcribe-2.0"), "cohere-transcribe-2.0");
+  assert.equal(toCohereApiModel(" transcribe-2.0-nano "), "cohere-transcribe-2.0-nano");
+  assert.equal(toCohereApiModel(""), "cohere-transcribe-2.0");
+  assert.equal(toCohereApiModel(undefined), "cohere-transcribe-2.0");
+  // Ids that already carry Cohere's name pass through unchanged.
+  assert.equal(toCohereApiModel("cohere-transcribe-2.0-nano"), "cohere-transcribe-2.0-nano");
+  assert.equal(toCohereApiModel("cohere-transcribe-03-2026"), "cohere-transcribe-03-2026");
 });
 
 test("converts webm dictation recordings to wav and defaults model and language", async () => {
@@ -77,7 +88,7 @@ test("converts webm dictation recordings to wav and defaults model and language"
   assert.equal(convertCalls.length, 1);
   const form = calls[0].init.body;
   assert.deepEqual([...form.keys()], ["model", "language", "file"]);
-  assert.equal(form.get("model"), "transcribe-2.0");
+  assert.equal(form.get("model"), "cohere-transcribe-2.0");
   assert.equal(form.get("language"), "auto");
   const file = form.get("file");
   assert.equal(file.name, "audio.wav");

@@ -1323,7 +1323,7 @@ test("Cohere key check POSTs model without audio using Bearer auth", async () =>
     assert.deepEqual(result, { success: true });
     assert.equal(seen.url, "https://api.cohere.com/v2/audio/transcriptions");
     assert.equal(seen.init.method, "POST");
-    assert.equal(seen.init.body.get("model"), "transcribe-2.0-nano");
+    assert.equal(seen.init.body.get("model"), "cohere-transcribe-2.0-nano");
     assert.equal(seen.init.body.get("language"), "auto");
     assert.equal(seen.init.body.has("file"), false);
   }
