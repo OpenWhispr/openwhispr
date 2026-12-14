@@ -99,7 +99,8 @@
     "**/node_modules/better-sqlite3/**/*",
     "**/node_modules/onnxruntime-node/**/*",
     "**/node_modules/@napi-rs/keyring/**/*",
-    "src/workers/**/*"
+    "src/workers/**/*",
+    "src/helpers/db/pgWorker.js"
   ],
   "extraResources": [
     ".env",

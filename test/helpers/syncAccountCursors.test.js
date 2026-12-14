@@ -6,7 +6,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-const { createDb } = require("./harness/db.js");
+const { createDb, postgresConfigured } = require("./harness/db.js");
 const {
   installBrowserGlobals,
   resetBrowserGlobals,
@@ -474,6 +474,12 @@ test("deleting an account takes legacy rows only when no other account has used 
 });
 
 test("the check for an account's own copy of a word uses the per-account key index", (t) => {
+  // EXPLAIN QUERY PLAN and its index names are SQLite's; the Postgres backend
+  // creates the same indexes but describes its plans in its own terms.
+  if (postgresConfigured()) {
+    t.skip("the plan format and index choice are the engine's own");
+    return;
+  }
   const db = setup(t);
   if (!db) return;
   db.setActiveAccountId("account-a");

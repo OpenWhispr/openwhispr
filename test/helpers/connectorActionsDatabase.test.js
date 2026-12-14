@@ -24,6 +24,7 @@ Module._load = function patchedLoad(request, parent, isMain) {
 process.env.NODE_ENV = "test";
 
 const DatabaseManager = require("../../src/helpers/database.js");
+const { claimPostgresSchema, postgresConfigured } = require("./harness/db.js");
 const { createActionLog } = require("../../src/helpers/connectors/actionLog.js");
 
 function isNativeBindingUnavailable(error) {
@@ -59,6 +60,9 @@ function withCalendarLogins(db) {
 
 function createDb(t) {
   userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-connector-actions-db-"));
+  // Each Postgres database needs a schema of its own;
+  // see test/helpers/harness/db.js.
+  if (postgresConfigured()) claimPostgresSchema();
   try {
     const db = new DatabaseManager();
     db.setActiveAccountId("account-a");

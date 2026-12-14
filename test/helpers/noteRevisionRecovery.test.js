@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { createDb } = require("./harness/db.js");
+const { createDb, reopenDb } = require("./harness/db.js");
 const {
   installBrowserGlobals,
   resetBrowserGlobals,
@@ -130,11 +130,7 @@ async function client(t, db, cloud) {
   return service;
 }
 
-function reopen(db) {
-  const filename = db.db.name;
-  db.db.close();
-  db.db = new (require("better-sqlite3"))(filename);
-}
+const reopen = (db) => reopenDb(db);
 
 function assertCleared(note, field) {
   assert.equal(note[field], field === "content" ? "" : null);

@@ -24,28 +24,36 @@ Module._load = function patchedLoad(request, parent, isMain) {
 process.env.NODE_ENV = "test";
 
 const DatabaseManager = require("../../src/helpers/database.js");
+const { claimPostgresSchema, postgresConfigured } = require("./harness/db.js");
 const loadStartup = () => import("../../src/helpers/dictionaryStartup.js");
 
 function isNativeBindingUnavailable(error) {
   const message = String(error?.message || error);
   return (
-    message.includes("NODE_MODULE_VERSION") || message.includes("Could not locate the bindings file")
+    message.includes("NODE_MODULE_VERSION") ||
+    message.includes("Could not locate the bindings file")
   );
 }
 
 function createDb(t) {
   userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-dict-db-"));
-  try {
-    const BetterSqlite = require("better-sqlite3");
-    const probe = new BetterSqlite(path.join(userDataDir, "probe.db"));
-    probe.close();
-    fs.rmSync(path.join(userDataDir, "probe.db"), { force: true });
-  } catch (error) {
-    if (isNativeBindingUnavailable(error)) {
-      t.skip("better-sqlite3 native binding is not available for this Node runtime");
-      return null;
+  // Postgres has no native binding to probe, and each database needs a
+  // schema of its own; see test/helpers/harness/db.js.
+  if (postgresConfigured()) {
+    claimPostgresSchema();
+  } else {
+    try {
+      const BetterSqlite = require("better-sqlite3");
+      const probe = new BetterSqlite(path.join(userDataDir, "probe.db"));
+      probe.close();
+      fs.rmSync(path.join(userDataDir, "probe.db"), { force: true });
+    } catch (error) {
+      if (isNativeBindingUnavailable(error)) {
+        t.skip("better-sqlite3 native binding is not available for this Node runtime");
+        return null;
+      }
+      throw error;
     }
-    throw error;
   }
 
   try {
@@ -98,9 +106,7 @@ test("rows inserted outside the app get a client_dict_id from the schema", (t) =
   db.setDictionary(["OpenWhispr"]);
   db.db.prepare("INSERT INTO custom_dictionary (word) VALUES (?)").run("Contact Name");
 
-  const row = db.db
-    .prepare("SELECT * FROM custom_dictionary WHERE word = 'Contact Name'")
-    .get();
+  const row = db.db.prepare("SELECT * FROM custom_dictionary WHERE word = 'Contact Name'").get();
   assert.match(row.client_dict_id, UUID_V4);
 
   const pending = db.getPendingDictionary().find((r) => r.word === "Contact Name");
@@ -268,7 +274,10 @@ test("removing words hard-deletes unsynced rows and tombstones synced ones", (t)
   assert.equal(result.removed, 2);
   assert.deepEqual(db.getDictionary(), ["OpenWhispr"]);
 
-  assert.equal(db.db.prepare("SELECT * FROM custom_dictionary WHERE word = 'Temp'").get(), undefined);
+  assert.equal(
+    db.db.prepare("SELECT * FROM custom_dictionary WHERE word = 'Temp'").get(),
+    undefined
+  );
   const tombstone = db.db.prepare("SELECT * FROM custom_dictionary WHERE word = 'Synced'").get();
   assert.ok(tombstone.deleted_at);
   assert.equal(tombstone.sync_status, "pending");

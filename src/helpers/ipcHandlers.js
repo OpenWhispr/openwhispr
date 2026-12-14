@@ -9947,10 +9947,12 @@ class IPCHandlers {
       return result;
     };
     try {
-      const ActivationDatabase = require("better-sqlite3");
-      const activationDb = new ActivationDatabase(
-        path.join(app.getPath("userData"), "meta-activation.db")
-      );
+      const { openDatabase } = require("./db");
+      const activationDb = openDatabase({
+        filePath: path.join(app.getPath("userData"), "meta-activation.db"),
+        role: "activation",
+        userDataPath: app.getPath("userData"),
+      });
       activationDb.pragma("foreign_keys = ON");
       this.metaActivation = new MetaActivation({
         db: activationDb,

@@ -25,6 +25,7 @@ Module._load = function patchedLoad(request, parent, isMain) {
 process.env.NODE_ENV = "test";
 
 const DatabaseManager = require("../../src/helpers/database.js");
+const { claimPostgresSchema, postgresConfigured } = require("./harness/db.js");
 const debugLogger = require("../../src/helpers/debugLogger");
 
 function isNativeBindingUnavailable(error) {
@@ -37,17 +38,23 @@ function isNativeBindingUnavailable(error) {
 
 function createDb(t) {
   userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-spaces-db-"));
-  try {
-    const BetterSqlite = require("better-sqlite3");
-    const probe = new BetterSqlite(path.join(userDataDir, "probe.db"));
-    probe.close();
-    fs.rmSync(path.join(userDataDir, "probe.db"), { force: true });
-  } catch (error) {
-    if (isNativeBindingUnavailable(error)) {
-      t.skip("better-sqlite3 native binding is not available for this Node runtime");
-      return null;
+  // Postgres has no native binding to probe, and each database needs a
+  // schema of its own; see test/helpers/harness/db.js.
+  if (postgresConfigured()) {
+    claimPostgresSchema();
+  } else {
+    try {
+      const BetterSqlite = require("better-sqlite3");
+      const probe = new BetterSqlite(path.join(userDataDir, "probe.db"));
+      probe.close();
+      fs.rmSync(path.join(userDataDir, "probe.db"), { force: true });
+    } catch (error) {
+      if (isNativeBindingUnavailable(error)) {
+        t.skip("better-sqlite3 native binding is not available for this Node runtime");
+        return null;
+      }
+      throw error;
     }
-    throw error;
   }
 
   try {

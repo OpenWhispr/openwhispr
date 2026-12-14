@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { createDb } = require("./harness/db.js");
+const { createDb, reopenDb } = require("./harness/db.js");
 const globals = require("./harness/browserGlobals.js");
 const { createElectronApi } = require("./harness/electronApiBridge.js");
 const { createFakeCloud } = require("./harness/fakeCloud.js");
@@ -51,11 +51,7 @@ function setup(t) {
   return { db, id, snapshot, cloud, acknowledge, team };
 }
 
-function reopen(db) {
-  const filename = db.db.name;
-  db.db.close();
-  db.db = new (require("better-sqlite3"))(filename);
-}
+const reopen = (db) => reopenDb(db);
 
 async function sync(t, db, cloud, { fail = false, missing = false } = {}) {
   globals.resetBrowserGlobals();

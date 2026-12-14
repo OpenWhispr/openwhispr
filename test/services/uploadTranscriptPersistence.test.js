@@ -2,7 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { createDb } = require("../helpers/harness/db");
+const { createDb, reopenDb } = require("../helpers/harness/db");
 const { createRendererServer, installBrowserGlobals } = require("../lib/rendererTestHarness");
 
 for (const source of ["file", "url"]) {
@@ -95,8 +95,7 @@ for (const source of ["file", "url"]) {
       assert.equal(note.source_file, source === "file" ? "fixture.wav" : "Public title");
       assert.deepEqual([db.getNote(handwritten.id), db.getNote(meeting.id)], originals);
       const filename = db.db.name;
-      db.db.close();
-      db.db = new (require("better-sqlite3"))(filename);
+      reopenDb(db);
       assert.equal(db.getNote(note.id).transcript, note.transcript);
       const mirror = require("../../src/helpers/markdownMirror");
       const mirrorPath = path.join(path.dirname(filename), "mirror");

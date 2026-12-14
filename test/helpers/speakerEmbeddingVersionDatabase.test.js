@@ -8,12 +8,10 @@ const { EMBEDDING_DIM, EMBEDDING_VERSION } = require("../../src/constants/speake
 // The embedding model before the zh-en CAM++ wrote 512 values.
 const LEGACY_DIM = 512;
 const voice = (dim, value) => Buffer.from(new Float32Array(dim).fill(value).buffer);
+// A driver may hand back a Buffer that is a view into a larger read, so decode
+// the same alignment-safe way the app does (see bufferToFloat32).
 const valuesOf = (profile) =>
-  new Float32Array(
-    profile.embedding.buffer,
-    profile.embedding.byteOffset,
-    profile.embedding.byteLength / 4
-  );
+  require("../../src/helpers/speakerEmbeddings.js").bufferToFloat32(profile.embedding);
 
 // A profile as an earlier build stored it, or one in the current version.
 function insertProfile(

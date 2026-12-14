@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { createDb } = require("./harness/db.js");
+const { createDb, postgresConfigured, reopenDb } = require("./harness/db.js");
 const {
   installBrowserGlobals,
   resetBrowserGlobals,
@@ -167,11 +167,7 @@ async function client(t, db, cloud) {
   return service;
 }
 
-function reopen(db) {
-  const filename = db.db.name;
-  db.db.close();
-  db.db = new (require("better-sqlite3"))(filename);
-}
+const reopen = (db) => reopenDb(db);
 
 for (const field of ["content", "enhanced_content"]) {
   test(`${field}: an offline deliberate clear reaches a second client and survives reopen; Undo is a newer edit`, async (t) => {
@@ -1436,6 +1432,12 @@ test("the upgrade marks unsynced text from a release as a set, once", (t) => {
 });
 
 test("a database from before sync status marks all its text as a set", (t) => {
+  // A bare two-column stand-in for an old schema, which only SQLite can be
+  // handed in memory; the migration itself is the same on either backend.
+  if (postgresConfigured()) {
+    t.skip("needs an in-memory SQLite database");
+    return;
+  }
   const db = createDb(t);
   if (!db) return;
   const Database = db.db.constructor;
