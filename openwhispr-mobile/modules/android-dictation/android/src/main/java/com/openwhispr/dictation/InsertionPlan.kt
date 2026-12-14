@@ -3,7 +3,7 @@ package com.openwhispr.dictation
 /** What a finished dictation writes into the field it was started in. */
 data class Insertion(val text: String, val cursor: Int)
 
-enum class InsertMethod(val wire: String) { SET_TEXT("set_text"), PASTE("paste") }
+enum class InsertMethod(val wire: String) { SET_TEXT("set_text"), PASTE("paste"), TYPE("type") }
 
 /** A field's own text and selection, with any placeholder it shows read as empty. */
 data class Field(val text: String, val start: Int, val end: Int)
@@ -74,6 +74,22 @@ object InsertionPlan {
   }
 
   /**
+   * [landed], for a field that shows accessibility only part of its text ([partialText]). A web editor keeps the
+   * caret in view, so after a long paste it shows the end of the words while their start has scrolled out of the
+   * lines it reports: the words count as in when the field changed and now shows their last [PARTIAL_TAIL] letters.
+   */
+  fun landedInPart(before: String, after: String, dictated: String): Boolean {
+    if (landed(before, after, dictated)) return true
+    // Letters and digits only: a live-preview editor (Obsidian) hides Markdown marks such as "-", "*" and "#" in what it reports.
+    val words = letters(dictated)
+    return words.isNotEmpty() && after != before && letters(after).contains(words.takeLast(PARTIAL_TAIL))
+  }
+
+  private fun letters(text: String) = text.filter { it.isLetterOrDigit() }
+
+  private const val PARTIAL_TAIL = 80
+
+  /**
    * Whether a paste into a paged note (Samsung Notes' note body) filled the page and carried on onto the next one.
    * Samsung Notes shows accessibility one text box, holding the first page only, so the words that ran onto the
    * next page can't be read back: the box ends with the start of the words, put in at [caret], and nothing else.
@@ -104,14 +120,69 @@ object InsertionPlan {
    * How the words go into the field: set its text, or paste them at the caret. Paste only for a field that
    * takes paste but not set-text (Samsung Notes' note body), so a field is never written twice by trying
    * one after the other; a field that lists neither is asked to set its text, as always.
+   *
+   * Setting a field's text replaces all of it with what the service read plus the words, so it is safe only
+   * when the read was the whole field. A [partial] field may show accessibility only part of its text: a web
+   * editor (Obsidian's CodeMirror note) reports just the lines it has laid out, with its blank lines left out,
+   * so setting its text deleted the rest of the note and every paragraph break. Such a field only ever gets a
+   * paste, which adds the words at its own caret and touches nothing else; one that takes no paste is not
+   * written at all (null), and the words stay in OpenWhispr.
    */
-  fun method(setText: Boolean, paste: Boolean) = if (paste && !setText) InsertMethod.PASTE else InsertMethod.SET_TEXT
+  fun method(setText: Boolean, paste: Boolean, partial: Boolean = false): InsertMethod? = when {
+    partial -> if (paste) InsertMethod.PASTE else null
+    paste && !setText -> InsertMethod.PASTE
+    else -> InsertMethod.SET_TEXT
+  }
+
+  /**
+   * Whether a field's text as accessibility reads it may be only part of what it holds: a multi-line field
+   * drawn by a WebView (an app built on web pages, like Obsidian, or a page in a browser), given the class names
+   * of the field and the nodes above it. A web page decides what it shows accessibility, and editors built on
+   * contenteditable report only what they have laid out. A single-line web box (a search box) reports its whole
+   * value, and keeps set-text, which leaves the clipboard alone.
+   */
+  fun partialText(multiLine: Boolean, classNames: List<String?>) = multiLine && classNames.any { it == WEB_VIEW_CLASS }
+
+  private const val WEB_VIEW_CLASS = "android.webkit.WebView"
 
   /**
    * When the service reads a field after writing to it, in ms after the write and then after each read: some
    * editors report the new text a moment late (Samsung Notes' note body after a paste).
    */
   val VERIFY_DELAYS_MS = longArrayOf(150L, 300L, 600L)
+
+  /**
+   * [words] in the pieces the service types them in: a word at a time with the space before it, as a keyboard
+   * sends them, never splitting a word. Samsung Notes takes one long piece as it takes a paste, and adds a line
+   * break after it.
+   */
+  fun typingChunks(words: String): List<String> {
+    if (words.isEmpty()) return emptyList()
+    val chunks = mutableListOf<String>()
+    var start = 0
+    for (i in 1 until words.length) {
+      if (words[i].isWhitespace() && !words[i - 1].isWhitespace()) { chunks += words.substring(start, i); start = i }
+    }
+    chunks += words.substring(start)
+    return chunks
+  }
+
+  /**
+   * Whether the text an input connection shows around its caret ([before] it, and [selected]) belongs to the
+   * same place in the same field as [field], the field as accessibility read it. Compared by letters and digits
+   * only, since a web editor's accessibility text can hide its Markdown marks (Obsidian's live preview), and by
+   * the last few before the caret, since a field may show accessibility only part of its text.
+   * A field with nothing before its caret can't be told apart, and counts as the same.
+   */
+  fun sameCaret(field: Field, before: String, selected: String): Boolean {
+    val start = field.start.coerceIn(0, field.text.length)
+    val end = field.end.coerceIn(start, field.text.length)
+    if (letters(selected) != letters(field.text.substring(start, end))) return false
+    val expected = letters(field.text.substring(0, start)).takeLast(CARET_CHECK_LETTERS)
+    return letters(before).endsWith(expected)
+  }
+
+  private const val CARET_CHECK_LETTERS = 12
 
   /** The words [insertion] adds where the field's selection started at [start]: what a paste must put in. */
   fun pasted(insertion: Insertion, start: Int) = insertion.text.substring(start, insertion.cursor)

@@ -8,7 +8,7 @@
  android:description="@string/ow_insertion_description"
  android:accessibilityEventTypes="typeViewFocused|typeWindowStateChanged|typeWindowsChanged"
  android:accessibilityFeedbackType="feedbackGeneric"
- android:accessibilityFlags="flagReportViewIds|flagRetrieveInteractiveWindows"
+ android:accessibilityFlags="flagReportViewIds|flagRetrieveInteractiveWindows|flagInputMethodEditor"
  android:canRetrieveWindowContent="true"
  android:notificationTimeout="100"
  android:isAccessibilityTool="true" />

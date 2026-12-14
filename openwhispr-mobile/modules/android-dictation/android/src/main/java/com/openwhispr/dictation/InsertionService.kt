@@ -17,6 +17,8 @@ class InsertionService : AccessibilityService() {
     private const val TAG = "OpenWhisprLearn"
     /** How long after a paste the clipboard gets its earlier content back: after the editor has read it. */
     private const val CLIPBOARD_RESTORE_MS = 600L
+    /** Only a guard against a cycle: [isPartial] walks to the window's root, and a tree deeper counts as partial. */
+    private const val PARTIAL_ANCESTOR_LIMIT = 500
   }
   private data class Target(val node: AccessibilityNodeInfo, val text: String, val start: Int, val end: Int)
   private var target: Target? = null
@@ -50,13 +52,34 @@ class InsertionService : AccessibilityService() {
    * text: a box whose text is real takes it, and the words then go after it; WhatsApp's empty message box,
    * whose "Message" is only a placeholder, has no such text to put a caret in, and still reads as empty.
    */
-  private fun resolvedField(node: AccessibilityNodeInfo): Field {
+  private fun resolvedField(node: AccessibilityNodeInfo, partial: Boolean = isPartial(node)): Field {
     val field = readField(node)
     val text = node.text?.toString().orEmpty()
+    // The end of a part of the text is not the end of the field: leave a web editor's caret where it is.
+    if (partial) return field
     if (!InsertionPlan.caretHidden(text, node.textSelectionStart, node.textSelectionEnd, node.isShowingHintText)) return field
     val placed = runCatching { select(node, text.length, text.length) }.getOrDefault(false)
     DebugLog.event('I', "ins", "caret_hidden", "pkg" to node.packageName, "chars" to text.length, "placed" to placed)
     return if (placed) Field(text, text.length, text.length) else field
+  }
+
+  /** [InsertionPlan.partialText] for [node]: it is multi-line, and it or a node above it is a WebView. */
+  private fun isPartial(node: AccessibilityNodeInfo): Boolean {
+    if (!node.isMultiLine) return false
+    val classes = mutableListOf<String?>(node.className?.toString())
+    // Up to the window's root: a field nested deeper than any fixed limit must still be found inside its WebView.
+    var parent = runCatching { node.parent }.getOrNull()
+    var depth = 0
+    while (parent != null && depth++ < PARTIAL_ANCESTOR_LIMIT) {
+      classes += parent.className?.toString()
+      if (InsertionPlan.partialText(true, classes)) { parent.recycle(); return true }
+      val up = runCatching { parent.parent }.getOrNull()
+      parent.recycle()
+      parent = up
+    }
+    // A tree deeper than the limit is treated as partial: never set text that may not be all there.
+    parent?.let { it.recycle(); return true }
+    return InsertionPlan.partialText(true, classes)
   }
 
   override fun onServiceConnected() { DebugLog.init(this); instance = this; DebugLog.event('I', "app", "accessibility.connected"); refreshTyping(); DictationService.emit?.invoke("onStatusChange", emptyMap()) }
@@ -277,6 +300,18 @@ class InsertionService : AccessibilityService() {
     return pasted
   }
 
+  /**
+   * Types [words] into the focused field instead of pasting them (Android 13+, [ServiceTyping]), so Android
+   * shows no "Copied to clipboard" notice and the clipboard is left alone. False only when nothing was typed,
+   * so the caller can paste instead; once a word has gone in, the verification judges the rest, since pasting
+   * then would repeat words.
+   */
+  private fun type(pkg: String, field: Field, words: String): Boolean {
+    if (Build.VERSION.SDK_INT < 33) return false
+    val pieces = ServiceTyping.type(this, pkg, field, words)
+    return (pieces > 0).also { DebugLog.event('I', "ins", "type", "ok" to it, "pieces" to pieces) }
+  }
+
   private fun select(node: AccessibilityNodeInfo, start: Int, end: Int) =
     node.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, Bundle().apply {
       putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, start)
@@ -289,9 +324,11 @@ class InsertionService : AccessibilityService() {
    */
   fun insert(text: String, highlight: Boolean = false, run: String? = null, done: (Boolean) -> Unit) {
     val pkg = targetApp
-    var method = InsertMethod.SET_TEXT
+    var method: InsertMethod? = InsertMethod.SET_TEXT
+    var partial = false
     fun outcome(ok: Boolean, reason: String) {
-      DebugLog.event(if (ok) 'I' else 'W', "ins", "result", "run" to run, "method" to method.wire, "ok" to ok,
+      DebugLog.event(if (ok) 'I' else 'W', "ins", "result", "run" to run, "method" to (method?.wire ?: "none"),
+        "partial" to partial, "ok" to ok,
         "reason" to reason, "pkg" to pkg, "chars" to text.length)
       done(ok)
     }
@@ -300,18 +337,29 @@ class InsertionService : AccessibilityService() {
     val current = focusedField()
     if (current == null) { clearTarget(); return outcome(false, "no_focus") }
     if (!current.isEditable || current.isPassword) { current.recycle(); clearTarget(); return outcome(false, "not_editable") }
-    val (currentText, start, end) = resolvedField(current)
+    partial = isPartial(current)
+    val (currentText, start, end) = resolvedField(current, partial)
     val plan = if (current != captured.node) null
       else InsertionPlan.plan(captured.text, captured.start, captured.end, currentText, start, end, text)
     if (plan == null) { current.recycle(); clearTarget(); return outcome(false, if (current != captured.node) "field_changed" else "no_plan") }
     val result = plan.text
     val actions = current.actionList.map { it.id }
-    method = InsertionPlan.method(AccessibilityNodeInfo.ACTION_SET_TEXT in actions, AccessibilityNodeInfo.ACTION_PASTE in actions)
+    method = InsertionPlan.method(
+      AccessibilityNodeInfo.ACTION_SET_TEXT in actions, AccessibilityNodeInfo.ACTION_PASTE in actions, partial,
+    )
+    // A field whose text may be partial and that takes no paste: writing it could delete what it doesn't show.
+    val pasteOrSet = method ?: run { current.recycle(); clearTarget(); return outcome(false, "partial_no_paste") }
+    // A field that takes the words through the clipboard gets them typed instead when the service can, so the
+    // user sees no clipboard notice; paste stays for when it can't.
+    val words = InsertionPlan.pasted(plan, start)
+    val typed = pasteOrSet == InsertMethod.PASTE && type(pkg, Field(currentText, start, end), words)
+    val write = if (typed) InsertMethod.TYPE else pasteOrSet
+    method = write
     val wordsStart = plan.cursor - (result.length - (currentText.length - (end - start)))
     // A paste into a paged note can fill the page and carry on onto a page accessibility doesn't show.
-    val paged = method == InsertMethod.PASTE && pkg in InsertionPlan.PAGED_NOTE_APPS &&
+    val paged = write != InsertMethod.SET_TEXT && pkg in InsertionPlan.PAGED_NOTE_APPS &&
       runCatching { focusIsContainer() }.getOrDefault(false)
-    val inserted = when (method) {
+    val inserted = when (write) {
       InsertMethod.SET_TEXT -> current.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
         putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, result)
       }).also { ok ->
@@ -320,16 +368,18 @@ class InsertionService : AccessibilityService() {
         }
       }
       // The paste replaces the selection, or goes in at the caret, as typing would; the caret ends after it.
-      InsertMethod.PASTE -> paste(current, InsertionPlan.pasted(plan, start))
+      InsertMethod.PASTE -> paste(current, words)
+      InsertMethod.TYPE -> true
     }
     clearTarget()
-    if (!inserted) { current.recycle(); return outcome(false, "${method.wire}_refused") }
+    if (!inserted) { current.recycle(); return outcome(false, "${write.wire}_refused") }
     // Some editors acknowledge an action without applying it. Verify the result, reading the field again a
     // few times, since some (Samsung Notes' note body) report the new text a moment late. Only the reads
     // repeat: never retry a write, because that can duplicate text in another application.
     fun verify(attempt: Int) {
       val after = runCatching { if (current.refresh()) readBack(current) else null }.getOrNull()
-      val landed = after != null && InsertionPlan.landed(currentText, after, text)
+      val landed = after != null &&
+        (if (partial) InsertionPlan.landedInPart(currentText, after, text) else InsertionPlan.landed(currentText, after, text))
       val last = attempt + 1 >= InsertionPlan.VERIFY_DELAYS_MS.size
       // Only once the field has had its time to report the paste, so text still arriving isn't taken for a page end.
       val ranOn = !landed && last && after != null && paged && InsertionPlan.ranOnPastPage(currentText, start, after, text)
@@ -345,7 +395,8 @@ class InsertionService : AccessibilityService() {
       // Dictionary's C11: watch the field for a word the user fixes after the paste.
       // Not after a page run-on: the box holds only part of the words, and text reflowing between pages
       // would read as an edit.
-      if (verified && !ranOn && !current.isPassword) runCatching { startWatch(current, after!!) }
+      // Nor in a field that shows only part of its text: scrolling changes which lines it shows.
+      if (verified && !ranOn && !partial && !current.isPassword) runCatching { startWatch(current, after!!) }
       current.recycle(); complete(verified)
     }
     handler.postDelayed({ verify(0) }, InsertionPlan.VERIFY_DELAYS_MS[0])
