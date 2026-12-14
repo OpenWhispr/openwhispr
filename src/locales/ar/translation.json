@@ -8340,5 +8340,128 @@
     "unavailable": "تعذر التحقق من الرابط. حاول مجددًا أو امسح الحقل للمتابعة.",
     "privacy": "روابط منشئي المحتوى غير متاحة مع إعدادات التتبع الحالية. امسح الحقل للمتابعة.",
     "review": "تم حفظ رابطك للمراجعة."
+  },
+  "wrapped": {
+    "dialogTitle": "ملخص OpenWhispr لعام 2026",
+    "dialogDescription": "ملخصك السنوي الخاص بدون تخزين أي بيانات.",
+    "headerLabel": "OpenWhispr Unwrapped",
+    "drumroll": "لحظة ترقّب...",
+    "banner": {
+      "badge": "ملخص 2026",
+      "title": "ملخص OpenWhispr لعام 2026 جاهز",
+      "cta": "افتح ملخص 2026"
+    },
+    "actions": {
+      "start": "افتح",
+      "next": "التالي",
+      "back": "رجوع",
+      "previous": "الشريحة السابقة",
+      "revealAnswer": "اكشف الإجابة",
+      "replay": "إعادة",
+      "copyImage": "نسخ الصورة",
+      "savePng": "حفظ PNG",
+      "goToSlide": "الانتقال إلى الشريحة {{number}}"
+    },
+    "shareStatus": {
+      "copied": "تم النسخ إلى الحافظة",
+      "saved": "تم حفظ PNG",
+      "failed": "تعذّرت مشاركة الصورة"
+    },
+    "guesses": {
+      "sourdough": "\"خبز العجين المخمّر\"",
+      "circleBack": "\"نعود لاحقاً\"",
+      "synergy": "\"تآزر\"",
+      "literally": "\"حرفياً\"",
+      "perMyLastEmail": "\"حسب رسالتي\"",
+      "touchBase": "\"مزامنة سريعة\""
+    },
+    "slides": {
+      "cover": {
+        "eyebrow": "ملخص عام 2026",
+        "question": "ملخصك لعام\n2026.",
+        "sub": "قمنا بتحليل كل ما أمليته هذا العام."
+      },
+      "topWord": {
+        "eyebrow": "السؤال 01",
+        "question": "ما هي أكثر كلمة أمليتها في عام 2026؟",
+        "serverResultLabel": "نتيجة الخادم",
+        "guessLabel": "تخمين عشوائي (خطأ أيضاً)",
+        "unknownValue": "?????",
+        "takeGuess": "خمّن عشوائياً",
+        "guessAgain": "خمّن مجدداً",
+        "answerHeadline": "بصراحة، لا نملك\nأي فكرة.",
+        "sub": "نحن لا نخزّن نصوصك. ربما قضيت عام 2026 تهمس بكلمة \"خبز العجين المخمّر\" في Slack."
+      },
+      "peakHour": {
+        "eyebrow": "السؤال 02",
+        "question": "ما هي أكثر ساعة إملاء فوضوية لديك؟",
+        "chartLabel": "سجل النشاط السحابي",
+        "answerHeadline": "3:14 فجراً؟ ظهراً؟\nليس من شأننا.",
+        "sub": "نحن لا نسجّل أوقات أفكارك الليلية العبقرية ولا رسائل Slack التي حذفتها قبل الإرسال."
+      },
+      "aura": {
+        "eyebrow": "السؤال 03",
+        "question": "ما كانت شخصيتك الصوتية في 2026؟",
+        "badgeStat": "أعلى 0.00%",
+        "answerHeadline": "الشبح.",
+        "sub": "لا ملف سحابي ولا تتبّع إعلاني. بالنسبة لخوادمنا، أنت مجرد شائعة."
+      },
+      "plotTwist": {
+        "eyebrow": "مفاجأة",
+        "question": "لحظة — هل هناك رقم واحد نعرفه حقاً؟",
+        "bigStat": "0 KB",
+        "architecturePill": "بنية عدم الاحتفاظ بالبيانات",
+        "answerHeadline": "صفر بايت.",
+        "sub": "من صوتك أو نصوصك أو اجتماعاتك تم بيعها أو مشاركتها أو استخدامها لتدريب الذكاء الاصطناعي في 2026."
+      },
+      "summary": {
+        "eyebrow": "ملخصي من OpenWhispr 2026",
+        "question": "لا شيء تراه\nهنا. حرفياً.",
+        "sub": "إملاء صوتي خاص وملاحظات اجتماعات تبقى على جهازك."
+      },
+      "meetingTopic": {
+        "eyebrow": "السؤال 04",
+        "question": "ما أغرب موضوع تحدّثت عنه في اجتماع؟",
+        "decryptCta": "جرّب فك التشفير سحابياً",
+        "accessDenied": "تم رفض الوصول · على جهازك فقط ({{count}}×)",
+        "answerHeadline": "سرّك في أمان...\nمعك وحدك.",
+        "sub": "تشعبات غير متوقعة، أحاديث جانبية أو آراء جريئة — لم يغادر أي منها جهازك أبداً."
+      },
+      "twin": {
+        "eyebrow": "السؤال 05",
+        "question": "من هو توأمك في OpenWhispr لعام 2026؟",
+        "answerHeadline": "حرفياً\nالجميع.",
+        "sub": "نحن لا نعرف شيئاً عن أي منكم — لذا تقنياً، أنت تتطابق بنسبة 100% مع كل مستخدم لـ OpenWhispr على كوكب الأرض.",
+        "youLabel": "أنت",
+        "matchBadge": "تطابق 100%",
+        "rerollCta": "اكتشف توأماً آخر"
+      }
+    },
+    "shareCard": {
+      "badge": "2026 Unwrapped",
+      "headlineLine1": "ملخصي من OpenWhispr",
+      "headlineLine2": "2026 فارغ تماماً.",
+      "statWordLabel": "أكثر كلمة إملاءً",
+      "statWordValue": "لا نعلم",
+      "statWordSub": "النصوص لا تُخزّن أبداً",
+      "statAuraLabel": "هالتك الصوتية 2026",
+      "statAuraValue": "الشبح",
+      "statAuraSub": "أعلى 0.00% خصوصية",
+      "statCloudLabel": "بيانات مُباعة أو مُدرَّبة",
+      "statCloudValue": "0 بايت",
+      "statCloudSub": "خصوصية في صميم البنية",
+      "footerLeft": "OpenWhispr · إملاء صوتي وملاحظات خاصة",
+      "footerRight": "0 بايت محفوظ",
+      "statTwinLabel": "توأم OpenWhispr",
+      "statTwinValue": "الجميع",
+      "statTwinSub": "تطابق 100%، بيانات 0%"
+    },
+    "twins": {
+      "everyone": "الجميع",
+      "someoneOnMute": "على الصامت",
+      "strangerInTokyo": "في طوكيو",
+      "yourNeighbor": "جارك",
+      "anotherGhost": "شبح آخر"
+    }
   }
 }

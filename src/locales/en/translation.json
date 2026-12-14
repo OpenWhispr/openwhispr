@@ -7754,5 +7754,128 @@
     "unavailable": "We couldn’t check your link. Try again, or clear the field to continue.",
     "privacy": "Creator links are unavailable with your current tracking settings. Clear the field to continue.",
     "review": "Your referral is saved for review."
+  },
+  "wrapped": {
+    "dialogTitle": "2026 OpenWhispr Unwrapped",
+    "dialogDescription": "Your private, zero-data year in review.",
+    "headerLabel": "OpenWhispr Unwrapped",
+    "drumroll": "Drumroll please...",
+    "banner": {
+      "badge": "2026 Unwrapped",
+      "title": "Your 2026 OpenWhispr Unwrapped is ready",
+      "cta": "Unwrap 2026"
+    },
+    "actions": {
+      "start": "Unwrap",
+      "next": "Next",
+      "back": "Back",
+      "previous": "Previous slide",
+      "revealAnswer": "Reveal Answer",
+      "replay": "Replay",
+      "copyImage": "Copy Image",
+      "savePng": "Save PNG",
+      "goToSlide": "Go to slide {{number}}"
+    },
+    "shareStatus": {
+      "copied": "Copied to clipboard",
+      "saved": "Saved PNG",
+      "failed": "Could not share image"
+    },
+    "guesses": {
+      "sourdough": "\"sourdough\"",
+      "circleBack": "\"circle back\"",
+      "synergy": "\"synergy\"",
+      "literally": "\"literally\"",
+      "perMyLastEmail": "\"per my last email\"",
+      "touchBase": "\"touch base\""
+    },
+    "slides": {
+      "cover": {
+        "eyebrow": "2026 Year in Review",
+        "question": "Your 2026\nUnwrapped.",
+        "sub": "We crunched the numbers on everything you dictated this year."
+      },
+      "topWord": {
+        "eyebrow": "Question 01",
+        "question": "What was your #1 most dictated word of 2026?",
+        "serverResultLabel": "Server result",
+        "guessLabel": "Wild guess (still wrong)",
+        "unknownValue": "?????",
+        "takeGuess": "Take a wild guess",
+        "guessAgain": "Guess again",
+        "answerHeadline": "We genuinely\nhave no idea.",
+        "sub": "We don't store your transcripts. For all we know, you spent 2026 whispering \"sourdough\" into Slack."
+      },
+      "peakHour": {
+        "eyebrow": "Question 02",
+        "question": "When was your most chaotic dictation hour?",
+        "chartLabel": "CLOUD ACTIVITY LOG",
+        "answerHeadline": "3:14 AM? Noon?\nNot our business.",
+        "sub": "We don't log timestamps of your late-night brilliant startup ideas—or the Slack message you deleted before sending."
+      },
+      "aura": {
+        "eyebrow": "Question 03",
+        "question": "What was your 2026 speaking personality?",
+        "badgeStat": "TOP 0.00%",
+        "answerHeadline": "The Ghost.",
+        "sub": "Zero cloud profile. Zero ad-targeting vibes. As far as our servers know, you are a rumor."
+      },
+      "plotTwist": {
+        "eyebrow": "Plot Twist",
+        "question": "Wait — is there one stat we actually know?",
+        "bigStat": "0 KB",
+        "architecturePill": "Zero-retention architecture",
+        "answerHeadline": "Zero bytes.",
+        "sub": "Of your voice, transcripts, or meetings sold, shared, or used to train AI models in 2026."
+      },
+      "summary": {
+        "eyebrow": "My 2026 OpenWhispr Unwrapped",
+        "question": "Nothing to see\nhere. Literally.",
+        "sub": "Private voice dictation & meeting notes that stay on your machine."
+      },
+      "meetingTopic": {
+        "eyebrow": "Question 04",
+        "question": "What's the weirdest thing you spoke about in a meeting?",
+        "decryptCta": "Attempt Cloud Decryption",
+        "accessDenied": "ACCESS DENIED · DEVICE ONLY ({{count}}x)",
+        "answerHeadline": "Your secret's\nsafe with you.",
+        "sub": "Wild tangents, off-the-record side quests, or bold takes—none of it ever left your device."
+      },
+      "twin": {
+        "eyebrow": "Question 05",
+        "question": "Who is your 2026 OpenWhispr Twin?",
+        "answerHeadline": "Literally\neveryone.",
+        "sub": "We know a whole lot of nothing about all of you—so technically, you're a 100% match with every OpenWhispr user on Earth.",
+        "youLabel": "You",
+        "matchBadge": "100% MATCH",
+        "rerollCta": "Meet another twin"
+      }
+    },
+    "shareCard": {
+      "badge": "2026 Unwrapped",
+      "headlineLine1": "My 2026 OpenWhispr",
+      "headlineLine2": "Wrapped is empty.",
+      "statWordLabel": "Most Dictated Word",
+      "statWordValue": "No idea",
+      "statWordSub": "Transcripts never stored",
+      "statAuraLabel": "2026 Voice Aura",
+      "statAuraValue": "The Ghost",
+      "statAuraSub": "Top 0.00% most private",
+      "statCloudLabel": "Data Sold or Trained On",
+      "statCloudValue": "0 bytes",
+      "statCloudSub": "Private by architecture",
+      "footerLeft": "OpenWhispr · Private Voice Dictation & Notes",
+      "footerRight": "0 bytes retained",
+      "statTwinLabel": "OpenWhispr Twin",
+      "statTwinValue": "Everyone",
+      "statTwinSub": "100% match, 0% data"
+    },
+    "twins": {
+      "everyone": "Everyone",
+      "someoneOnMute": "On mute",
+      "strangerInTokyo": "In Tokyo",
+      "yourNeighbor": "Neighbor",
+      "anotherGhost": "A ghost"
+    }
   }
 }

@@ -47,6 +47,7 @@ export interface UserConfig {
   // One-time Home nudge toward the hardware-keyboard dictation shortcut, shown
   // the first time a hardware keyboard is attached.
   hardwareKeyboardNudgeDismissedAt?: string;
+  wrapped2026BannerDismissedAt?: string;
   keyboardTone?: KeyboardTone;
   // Language code the keyboard translates dictation into; null or unset is Off.
   keyboardTranslationTarget?: string | null;

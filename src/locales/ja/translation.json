@@ -7754,5 +7754,128 @@
     "unavailable": "リンクを確認できませんでした。もう一度お試しいただくか、入力欄を空にして続行してください。",
     "privacy": "現在のトラッキング設定ではクリエイターのリンクを利用できません。入力欄を空にして続行してください。",
     "review": "リンクを審査用に保存しました。"
+  },
+  "wrapped": {
+    "dialogTitle": "2026 OpenWhispr Unwrapped",
+    "dialogDescription": "データ保存ゼロのプライベートな年間まとめ。",
+    "headerLabel": "OpenWhispr Unwrapped",
+    "drumroll": "ドラムロール…",
+    "banner": {
+      "badge": "2026 Unwrapped",
+      "title": "2026年の OpenWhispr Unwrapped が届きました",
+      "cta": "2026年を開く"
+    },
+    "actions": {
+      "start": "開く",
+      "next": "次へ",
+      "back": "戻る",
+      "previous": "前のスライド",
+      "revealAnswer": "答えを見る",
+      "replay": "もう一度",
+      "copyImage": "画像をコピー",
+      "savePng": "PNGを保存",
+      "goToSlide": "スライド {{number}} へ"
+    },
+    "shareStatus": {
+      "copied": "クリップボードにコピーしました",
+      "saved": "PNGを保存しました",
+      "failed": "画像を共有できませんでした"
+    },
+    "guesses": {
+      "sourdough": "「サワードウ」",
+      "circleBack": "「後ほど確認」",
+      "synergy": "「シナジー」",
+      "literally": "「文字通り」",
+      "perMyLastEmail": "「先ほどのメール」",
+      "touchBase": "「すり合わせ」"
+    },
+    "slides": {
+      "cover": {
+        "eyebrow": "2026年まとめ",
+        "question": "あなたの2026年\nUnwrapped。",
+        "sub": "今年あなたが音声入力した内容をすべて集計しました。"
+      },
+      "topWord": {
+        "eyebrow": "質問 01",
+        "question": "2026年、あなたが一番多く音声入力した言葉は？",
+        "serverResultLabel": "サーバー結果",
+        "guessLabel": "適当な予想（もちろんハズレ）",
+        "unknownValue": "?????",
+        "takeGuess": "適当に予想してみる",
+        "guessAgain": "もう一度予想",
+        "answerHeadline": "本当にまったく\n分かりません。",
+        "sub": "文字起こしは一切保存していません。Slackに「サワードウ」と囁き続けた一年だったとしても秘密のままです。"
+      },
+      "peakHour": {
+        "eyebrow": "質問 02",
+        "question": "一番カオスな音声入力の時間帯は？",
+        "chartLabel": "クラウド活動ログ",
+        "answerHeadline": "午前3時14分？正午？\n関知しません。",
+        "sub": "深夜のひらめきも、送信前に消したSlackメッセージの時刻も、一切ログに残していません。"
+      },
+      "aura": {
+        "eyebrow": "質問 03",
+        "question": "あなたの2026年の音声パーソナリティは？",
+        "badgeStat": "上位 0.00%",
+        "answerHeadline": "ゴースト。",
+        "sub": "クラウドプロフィールなし。広告ターゲティングなし。私たちのサーバーにとって、あなたは噂のような存在です。"
+      },
+      "plotTwist": {
+        "eyebrow": "どんでん返し",
+        "question": "待って — ひとつだけ確実に分かる数字があります",
+        "bigStat": "0 KB",
+        "architecturePill": "ゼロ保持アーキテクチャ",
+        "answerHeadline": "ゼロバイト。",
+        "sub": "2026年に販売・共有・AI学習に使われたあなたの音声、文字起こし、会議データの量です。"
+      },
+      "summary": {
+        "eyebrow": "2026 OpenWhispr Unwrapped",
+        "question": "見るものは何も\nありません。文字通り。",
+        "sub": "あなたのマシンにとどまる、プライベートな音声入力と会議メモ。"
+      },
+      "meetingTopic": {
+        "eyebrow": "質問 04",
+        "question": "会議で話した一番ヘンな話題は？",
+        "decryptCta": "クラウド復号を試す",
+        "accessDenied": "アクセス拒否・デバイス内限定（{{count}}回）",
+        "answerHeadline": "秘密はあなただけの\n手の中に。",
+        "sub": "思わぬ脱線も、オフレコの雑談も、大胆な意見も——何ひとつあなたのデバイスから外に出ていません。"
+      },
+      "twin": {
+        "eyebrow": "質問 05",
+        "question": "2026年のOpenWhisprツインは誰？",
+        "answerHeadline": "文字通り、\nみんな。",
+        "sub": "皆さんのことを何ひとつ知らないので、理論上は世界中の全OpenWhisprユーザーと100%一致します。",
+        "youLabel": "あなた",
+        "matchBadge": "100% 一致",
+        "rerollCta": "別のツインを見る"
+      }
+    },
+    "shareCard": {
+      "badge": "2026 Unwrapped",
+      "headlineLine1": "2026 OpenWhispr",
+      "headlineLine2": "Wrappedは空っぽ。",
+      "statWordLabel": "最多の音声入力ワード",
+      "statWordValue": "不明",
+      "statWordSub": "文字起こしは保存なし",
+      "statAuraLabel": "2026 音声オーラ",
+      "statAuraValue": "ゴースト",
+      "statAuraSub": "上位0.00%のプライバシー",
+      "statCloudLabel": "販売・学習されたデータ",
+      "statCloudValue": "0 バイト",
+      "statCloudSub": "設計からプライベート",
+      "footerLeft": "OpenWhispr · プライベート音声入力＆メモ",
+      "footerRight": "保持データ 0 バイト",
+      "statTwinLabel": "OpenWhisprツイン",
+      "statTwinValue": "みんな",
+      "statTwinSub": "100%一致・データ0%"
+    },
+    "twins": {
+      "everyone": "みんな",
+      "someoneOnMute": "ミュート中",
+      "strangerInTokyo": "東京の誰か",
+      "yourNeighbor": "お隣さん",
+      "anotherGhost": "ゴースト"
+    }
   }
 }
