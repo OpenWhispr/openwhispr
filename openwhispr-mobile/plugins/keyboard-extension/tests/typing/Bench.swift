@@ -83,7 +83,6 @@ extension AutocorrectParameters {
     case "spatialAdjacentCap": spatialAdjacentCap = value
     case "spatialAmbiguousThreshold": spatialAmbiguousThreshold = value
     case "retroactiveSpatialMargin": retroactiveSpatialMargin = value
-    case "retroactiveMargin": retroactiveMargin = value
     default: fatalError("Unknown parameter \(name)")
     }
   }

@@ -116,16 +116,15 @@ struct AutocorrectParameters {
   /// Two letters swapped around the one between them ("nessecary", "precedessor").
   var distantTransposition = 3.0
   /// Log10 penalty per unit of normalized squared pitch distance excess from the nearest key.
-  var spatialWeight = 1.8
+  var spatialWeight = 2.6
   /// Maximum motor cost for substituting an adjacent key when the tap landed dead-centre on
-  /// the typed key (higher than flat `adjacentSubstitution`, protecting clean taps).
-  var spatialAdjacentCap = 2.6
-  /// Spatial excess below this means the tap landed near a key border (genuinely ambiguous).
-  var spatialAmbiguousThreshold = 0.65
+  /// the typed key (matches `adjacentSubstitution` so dead-centre taps stay identical to nil points).
+  var spatialAdjacentCap = 1.5
+  /// Spatial excess below this means the tap landed near a key border (outside the drawn keycap).
+  var spatialAmbiguousThreshold = 0.35
   /// Margin (in log10 units) required for a retroactive 2-word revision on space when the
-  /// previous word's alternative was spatially ambiguous, or without spatial ambiguity.
+  /// previous word's alternative was spatially ambiguous.
   var retroactiveSpatialMargin = 0.55
-  var retroactiveMargin = 2.8
 
   init(language: TypingLanguage = .english) {
     switch language {
@@ -197,8 +196,6 @@ struct WordHypothesis {
   /// Log10 score given left context minus edit/spatial cost.
   var score: Double
   var cost: Double
-  var edits: Int
-  var isTyped: Bool
   var allSpatialAmbiguous: Bool
 }
 
@@ -292,6 +289,7 @@ final class Autocorrector {
     let points: [CGPoint?]
     let minD2: [Double]
     let typedExcess: [Double]
+    let isAmbiguous: [Bool]
     let totalTypedExcess: Double
     let ambiguousCount: Int
   }
@@ -313,6 +311,7 @@ final class Autocorrector {
     let weight = parameters.spatialWeight
     var minD2 = [Double](repeating: 0, count: key.count)
     var typedExcess = [Double](repeating: 0, count: key.count)
+    var isAmbiguous = [Bool](repeating: false, count: key.count)
     var totalTypedExcess = 0.0
     var ambiguousCount = 0
 
@@ -343,6 +342,7 @@ final class Autocorrector {
       let otherD2 = bestCode == typedCode ? second : best
       let oExcess = weight * max(0, otherD2 - best)
       if oExcess < parameters.spatialAmbiguousThreshold {
+        isAmbiguous[i] = true
         ambiguousCount += 1
       }
     }
@@ -350,6 +350,7 @@ final class Autocorrector {
       points: tapPoints,
       minD2: minD2,
       typedExcess: typedExcess,
+      isAmbiguous: isAmbiguous,
       totalTypedExcess: totalTypedExcess,
       ambiguousCount: ambiguousCount
     )
@@ -461,24 +462,21 @@ final class Autocorrector {
     }
 
     var found: [Int: Found] = [:]
-    var maxEdits = key.count <= 2 ? 0 : (key.count <= 4 ? 1 : 2)
-    var budget = key.count <= 4 ? 3.2 : 6.5
+    let normalMaxEdits = key.count <= 2 ? 0 : (key.count <= 4 ? 1 : 2)
+    let budget = key.count <= 4 ? 3.2 : 6.5
+    var maxSpatialEdits = 0
     var spatialOnlyEdits = false
     if let spatial, spatial.ambiguousCount > 0 {
       if key.count == 2 {
-        maxEdits = 1
-        budget = max(budget, 2.0)
+        maxSpatialEdits = 1
         spatialOnlyEdits = true
-      } else if key.count <= 4, spatial.ambiguousCount >= 2 {
-        maxEdits = min(3, spatial.ambiguousCount)
-        budget = 6.5
-      } else if key.count >= 5, spatial.ambiguousCount >= 3 {
-        maxEdits = min(3, spatial.ambiguousCount)
+      } else {
+        maxSpatialEdits = min(3, spatial.ambiguousCount)
       }
     }
-    if maxEdits > 0, typedScore < 0 || wantsAlternatives {
+    if max(normalMaxEdits, maxSpatialEdits) > 0, typedScore < 0 || wantsAlternatives {
       search(
-        key: key, maxEdits: maxEdits, budget: budget,
+        key: key, maxEdits: normalMaxEdits, maxSpatialEdits: maxSpatialEdits, budget: budget,
         spatial: spatial, spatialOnly: spatialOnlyEdits, into: &found
       )
     }
@@ -551,7 +549,7 @@ final class Autocorrector {
       // When actual tap coordinates landed right on the border (or closer to `top` than to
       // `typed`), the physical touch itself is evidence that `typed` may be a slip.
       let spatialEvidence = !protected && !typedAsName && top.allSpatialAmbiguous
-        && (top.cost - zeroEditCost) < 0.5
+        && (top.cost - zeroEditCost) < parameters.spatialAmbiguousThreshold
       if spatialEvidence && contextSupports {
         gateMargin = min(parameters.realWordMargin, 0.55)
       } else if typedAsName || !(contextSupports || rare) {
@@ -563,9 +561,14 @@ final class Autocorrector {
           ? scored.first { $0.edits == 0 }
           : nil
         if name.map({ top.score > $0.score + parameters.lowerCaseNameMargin }) != true {
-          let spatialAllowed: Double = (spatialEvidence && (top.cost - zeroEditCost) < 0.35)
-            ? min(parameters.unsupportedRealWordMargin, 1.0)
-            : parameters.unsupportedRealWordMargin
+          let spatialAllowed: Double
+          if parameters.unsupportedRealWordMargin.isFinite,
+            spatialEvidence, (top.cost - zeroEditCost) < 0.25
+          {
+            spatialAllowed = min(parameters.unsupportedRealWordMargin, 1.0)
+          } else {
+            spatialAllowed = parameters.unsupportedRealWordMargin
+          }
           let allowed = protected
             ? .infinity
             : (typedAsName
@@ -637,23 +640,23 @@ final class Autocorrector {
 
     // Collect top hypotheses for retroactive multi-word context correction on the next space.
     if !deliberate, apostrophes == 0, !keepsAccents {
-      var hyps: [WordHypothesis] = []
-      hyps.reserveCapacity(5)
+      var hypotheses: [WordHypothesis] = []
+      hypotheses.reserveCapacity(5)
       if let typedID {
-        hyps.append(WordHypothesis(
+        hypotheses.append(WordHypothesis(
           word: typed, id: typedID, score: typedScore, cost: zeroEditCost,
-          edits: 0, isTyped: true, allSpatialAmbiguous: false
+          allSpatialAmbiguous: false
         ))
       }
       for candidate in scored.prefix(4) {
         let word = shape.apply(to: lexicon.word(candidate.id), sentenceStart: sentenceStart)
-        if hyps.contains(where: { $0.id == candidate.id || $0.word == word }) { continue }
-        hyps.append(WordHypothesis(
+        if hypotheses.contains(where: { $0.id == candidate.id || $0.word == word }) { continue }
+        hypotheses.append(WordHypothesis(
           word: word, id: candidate.id, score: candidate.score, cost: candidate.cost,
-          edits: candidate.edits, isTyped: false, allSpatialAmbiguous: candidate.allSpatialAmbiguous
+          allSpatialAmbiguous: candidate.allSpatialAmbiguous
         ))
       }
-      result.hypotheses = hyps
+      result.hypotheses = hypotheses
     }
 
     if wantsAlternatives {
@@ -770,7 +773,16 @@ final class Autocorrector {
     let soundsAlike = soundAlikes.contains(UInt32(typed) << 16 | UInt32(intended))
     let isNeighbour = geometry.areNeighbours(typed, intended)
 
-    guard let spatial, let point = spatial.points[position],
+    // Letters sharing the same physical key (e.g. s and ß on German, e and é without an
+    // accent key) cannot be distinguished by touch coordinates; use the non-spatial cost.
+    let samePhysicalKey: Bool
+    if let typedCentre = geometry.centre(typed), let intendedCentre = geometry.centre(intended) {
+      samePhysicalKey = typedCentre.x == intendedCentre.x && typedCentre.y == intendedCentre.y
+    } else {
+      samePhysicalKey = false
+    }
+
+    guard !samePhysicalKey, let spatial, let point = spatial.points[position],
       let d2 = normalizedSquaredDistance(from: point, to: intended)
     else {
       if accent { return (parameters.accentSubstitution, false) }
@@ -830,11 +842,12 @@ final class Autocorrector {
   private enum LastEdit { case none, extra, missed }
 
   private func search(
-    key: [UInt16], maxEdits: Int, budget: Double,
+    key: [UInt16], maxEdits: Int, maxSpatialEdits: Int = 0, budget: Double,
     spatial: SpatialInfo? = nil, spatialOnly: Bool = false,
     into found: inout [Int: Found]
   ) {
     let count = key.count
+    let maxTotalEdits = max(maxEdits, maxSpatialEdits)
     let ambiguousThreshold = max(parameters.spatialAmbiguousThreshold, 0.01)
     func record(_ node: Int, _ cost: Double, _ edits: Int, _ chunked: Bool, _ allAmbiguous: Bool) {
       for id in lexicon.terminals(of: node) {
@@ -849,13 +862,13 @@ final class Autocorrector {
         + scale * (edits > 0 ? parameters.secondEditPenalty : 0)
     }
     func visit(
-      _ node: Int, _ position: Int, _ cost: Double, _ edits: Int,
+      _ node: Int, _ position: Int, _ cost: Double, _ edits: Int, _ nonSpatialEdits: Int,
       _ last: LastEdit, _ previous: UInt16, _ chunked: Bool, _ allAmbiguous: Bool
     ) {
       if position == count {
         if edits > 0 { record(node, cost, edits, chunked, allAmbiguous) }
         // A letter missed at the very end.
-        if !spatialOnly, edits < maxEdits, last != .extra {
+        if !spatialOnly, nonSpatialEdits < maxEdits, edits < maxTotalEdits, last != .extra {
           let first = lexicon.firstChild(of: node)
           for child in first..<(first + lexicon.childCount(of: node)) {
             let character = lexicon.character(of: child)
@@ -868,38 +881,53 @@ final class Autocorrector {
       }
       let typed = key[position]
       let stayCost = spatial?.typedExcess[position] ?? 0
+      let canNonSpatial = !spatialOnly && nonSpatialEdits < maxEdits && edits < maxTotalEdits
+      let canSpatialHere = edits < maxTotalEdits && (spatial?.isAmbiguous[position] ?? false)
       let first = lexicon.firstChild(of: node)
       let end = first + lexicon.childCount(of: node)
       for child in first..<end {
         let character = lexicon.character(of: child)
         if character == typed {
           let next = cost + stayCost
-          if next <= budget { visit(child, position + 1, next, edits, .none, character, chunked, allAmbiguous) }
+          if next <= budget {
+            visit(child, position + 1, next, edits, nonSpatialEdits, .none, character, chunked, allAmbiguous)
+          }
           continue
         }
-        guard edits < maxEdits else { continue }
+        guard canNonSpatial || canSpatialHere else { continue }
         // ss typed for ß.
-        if !spatialOnly, character == 0xDF, typed == 0x73, position + 1 < count, key[position + 1] == 0x73 {
+        if canNonSpatial, character == 0xDF, typed == 0x73, position + 1 < count, key[position + 1] == 0x73 {
           let next = cost + parameters.accentSubstitution
-          if next <= budget { visit(child, position + 2, next, edits + 1, .none, character, chunked, false) }
+          if next <= budget {
+            visit(child, position + 2, next, edits + 1, nonSpatialEdits + 1, .none, character, chunked, false)
+          }
         }
         // Another letter typed instead of this one.
-        let sub = substitutionCost(typed: typed, intended: character, at: position, spatial: spatial)
-        if !spatialOnly || sub.spatialAmbiguous {
-          let substituted = cost + editCost(sub.cost, at: position, edits: edits, spatialAmbiguous: sub.spatialAmbiguous)
+        let substitution = substitutionCost(typed: typed, intended: character, at: position, spatial: spatial)
+        if substitution.spatialAmbiguous {
+          if edits < maxTotalEdits {
+            let substituted = cost + editCost(substitution.cost, at: position, edits: edits, spatialAmbiguous: true)
+            if substituted <= budget {
+              visit(child, position + 1, substituted, edits + 1, nonSpatialEdits, .none, character, chunked, allAmbiguous)
+            }
+          }
+        } else if canNonSpatial {
+          let substituted = cost + editCost(substitution.cost, at: position, edits: edits, spatialAmbiguous: false)
           if substituted <= budget {
-            visit(child, position + 1, substituted, edits + 1, .none, character, chunked, allAmbiguous && sub.spatialAmbiguous)
+            visit(child, position + 1, substituted, edits + 1, nonSpatialEdits + 1, .none, character, chunked, false)
           }
         }
         // This letter missed.
-        if !spatialOnly, last != .extra {
+        if canNonSpatial, last != .extra {
           var base = character == previous ? parameters.missedDoubleLetter : parameters.missedLetter
           if character == 0x68, language == .spanish { base = min(base, parameters.missedSilentLetter) }
           let missed = cost + editCost(base, at: position, edits: edits)
-          if missed <= budget { visit(child, position, missed, edits + 1, .missed, character, chunked, false) }
+          if missed <= budget {
+            visit(child, position, missed, edits + 1, nonSpatialEdits + 1, .missed, character, chunked, false)
+          }
         }
       }
-      guard !spatialOnly, edits < maxEdits else { return }
+      guard canNonSpatial else { return }
       // An extra letter typed here.
       if last != .missed {
         let nextTyped = position + 1 < count ? key[position + 1] : 0
@@ -912,14 +940,18 @@ final class Autocorrector {
           base = parameters.extraLetter
         }
         let extra = cost + editCost(base, at: position, edits: edits)
-        if extra <= budget { visit(node, position + 1, extra, edits + 1, .extra, previous, chunked, false) }
+        if extra <= budget {
+          visit(node, position + 1, extra, edits + 1, nonSpatialEdits + 1, .extra, previous, chunked, false)
+        }
         // A run of two or three letters typed twice ("oppositition"). Require letters outside
         // the repeated run so whole-word reduplications ("dodo", "hehe", "bonbon") stay intact.
         if !chunked, parameters.repeatedChunk < .infinity {
           for length in 2...3 where count > 2 * length && position >= length && position + length <= count {
             if (0..<length).allSatisfy({ key[position + $0] == key[position - length + $0] }) {
               let chunk = cost + editCost(parameters.repeatedChunk, at: position, edits: edits)
-              if chunk <= budget { visit(node, position + length, chunk, edits + 1, .extra, previous, true, false) }
+              if chunk <= budget {
+                visit(node, position + length, chunk, edits + 1, nonSpatialEdits + 1, .extra, previous, true, false)
+              }
             }
           }
         }
@@ -931,7 +963,9 @@ final class Autocorrector {
       {
         let bothVowels = Autocorrector.vowels.contains(typed) && Autocorrector.vowels.contains(key[position + 1])
         let swapped = cost + editCost(bothVowels ? min(parameters.transposition, parameters.vowelTransposition) : parameters.transposition, at: position, edits: edits)
-        if swapped <= budget { visit(secondSwap, position + 2, swapped, edits + 1, .none, typed, chunked, false) }
+        if swapped <= budget {
+          visit(secondSwap, position + 2, swapped, edits + 1, nonSpatialEdits + 1, .none, typed, chunked, false)
+        }
       }
       // Two letters swapped around the one between them ("nessecary", "precedessor").
       if parameters.distantTransposition < .infinity, position + 2 < count, key[position + 2] != typed,
@@ -940,65 +974,75 @@ final class Autocorrector {
         let last = lexicon.child(of: middle, character: typed)
       {
         let swapped = cost + editCost(parameters.distantTransposition, at: position, edits: edits)
-        if swapped <= budget { visit(last, position + 3, swapped, edits + 1, .none, typed, chunked, false) }
+        if swapped <= budget {
+          visit(last, position + 3, swapped, edits + 1, nonSpatialEdits + 1, .none, typed, chunked, false)
+        }
       }
     }
-    visit(TypingLexicon.root, 0, 0, 0, .none, 0, false, true)
+    visit(TypingLexicon.root, 0, 0, 0, 0, .none, 0, false, true)
   }
 
   // MARK: Retroactive 2-word context
 
-  /// Jointly evaluates the previous word's hypotheses with the current word's hypotheses using
-  /// right-hand bigram context. Returns a revised `(previous, current)` pair only when the
-  /// previous word should change on strong bidirectional evidence.
+  /// Jointly evaluates the previous word's spatially ambiguous hypotheses with the current word's
+  /// hypotheses using right-hand bigram context. Returns a revised `(previous, current)` pair
+  /// only when the previous word should change on bidirectional evidence.
   func jointCorrection(
     previousCommitted: String,
     previousHypotheses: [WordHypothesis],
-    previousWasCapitalisedMidSentence: Bool,
     currentCommitted: String,
     currentTyped: String,
     currentHypotheses: [WordHypothesis],
     currentShape: CaseShape
   ) -> (previous: String, current: String)? {
     guard previousHypotheses.count >= 2, !currentHypotheses.isEmpty,
-      let committedPrev = previousHypotheses.first(where: { $0.word == previousCommitted })
+      !keptAsTyped.contains(previousCommitted.lowercased()),
+      let committedPrevious = previousHypotheses.first(where: { $0.word == previousCommitted })
     else { return nil }
 
-    let prevKey = lexicon.key(of: previousCommitted)
-    let committedCurr = currentHypotheses.first(where: { $0.word == currentCommitted })
+    let previousKey = lexicon.key(of: previousCommitted)
+    guard learned.word(forKey: previousKey) == nil else { return nil }
+    let committedCurrent = currentHypotheses.first(where: { $0.word == currentCommitted })
       ?? currentHypotheses.first(where: { $0.word == currentTyped })
-    guard let baseCurr = committedCurr else { return nil }
+    guard let baseCurrent = committedCurrent else { return nil }
+    let currentKept = keptAsTyped.contains(currentTyped.lowercased())
 
     // Baseline joint score: previous word's left-context score + current word given previous.
-    let baseJoint = committedPrev.score + lexicon.log10Probability(of: baseCurr.id, after: committedPrev.id) - baseCurr.cost
+    let baseJoint = committedPrevious.score
+      + lexicon.log10Probability(of: baseCurrent.id, after: committedPrevious.id)
+      - baseCurrent.cost
 
-    var bestPair: (prev: WordHypothesis, curr: WordHypothesis, score: Double, margin: Double)?
-    for altPrev in previousHypotheses where altPrev.id != committedPrev.id && altPrev.word != previousCommitted {
-      // Protect mid-sentence names unless the alternative is also capitalised or spatially ambiguous.
-      if previousWasCapitalisedMidSentence, !hasCapital(altPrev.id), !altPrev.allSpatialAmbiguous { continue }
-      // Don't retroactively swap regular inflections of the same stem unless spatially ambiguous.
-      if !altPrev.allSpatialAmbiguous, areFormsOfOneWord(prevKey, lexicon.key(of: altPrev.word)) { continue }
-      // Never retroactively drop/alter learned words.
-      if learned.word(forKey: prevKey) != nil { continue }
-
-      let needed = altPrev.allSpatialAmbiguous ? parameters.retroactiveSpatialMargin : parameters.retroactiveMargin
-      for candCurr in currentHypotheses.prefix(3) {
-        // The following word must explicitly vouch for `altPrev` via a known bigram.
-        guard lexicon.pairLog10(previous: altPrev.id, word: candCurr.id) != nil else { continue }
+    var bestPair: (previous: WordHypothesis, current: WordHypothesis, score: Double)?
+    let needed = parameters.retroactiveSpatialMargin
+    for alternativePrevious in previousHypotheses
+    where alternativePrevious.id != committedPrevious.id
+      && alternativePrevious.word != previousCommitted
+      && alternativePrevious.allSpatialAmbiguous
+    {
+      for candidateCurrent in currentHypotheses.prefix(3) {
+        // Respect a current word the user explicitly chose to keep.
+        if currentKept, candidateCurrent.word != currentTyped { continue }
+        // The following word must explicitly vouch for `alternativePrevious` via a known bigram.
+        guard lexicon.pairLog10(previous: alternativePrevious.id, word: candidateCurrent.id) != nil else { continue }
         // Only allow changing the current word too if it was already the committed replacement
         // or spatially ambiguous.
-        if candCurr.word != currentCommitted && candCurr.word != currentTyped && !candCurr.allSpatialAmbiguous { continue }
-        let joint = altPrev.score + lexicon.log10Probability(of: candCurr.id, after: altPrev.id) - candCurr.cost
+        if candidateCurrent.word != currentCommitted
+          && candidateCurrent.word != currentTyped
+          && !candidateCurrent.allSpatialAmbiguous
+        { continue }
+        let joint = alternativePrevious.score
+          + lexicon.log10Probability(of: candidateCurrent.id, after: alternativePrevious.id)
+          - candidateCurrent.cost
         if joint > baseJoint + needed, bestPair == nil || joint > bestPair!.score {
-          bestPair = (altPrev, candCurr, joint, needed)
+          bestPair = (alternativePrevious, candidateCurrent, joint)
         }
       }
     }
     guard let winner = bestPair else { return nil }
-    let currText = winner.curr.word == currentTyped || winner.curr.word == currentCommitted
-      ? winner.curr.word
-      : currentShape.apply(to: lexicon.word(winner.curr.id), sentenceStart: false)
-    return (winner.prev.word, currText)
+    let currentText = winner.current.word == currentTyped || winner.current.word == currentCommitted
+      ? winner.current.word
+      : currentShape.apply(to: lexicon.word(winner.current.id), sentenceStart: false)
+    return (winner.previous.word, currentText)
   }
 
   // MARK: Missed spaces

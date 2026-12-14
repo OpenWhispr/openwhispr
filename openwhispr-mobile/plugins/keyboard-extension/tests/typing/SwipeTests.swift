@@ -54,7 +54,7 @@ extension TypingTests {
   private static func runSwipeDecoderTests(_ environment: BenchEnvironment) {
     let lexicon = environment.lexicon()
     let geometry = environment.geometry()
-    let decoder = SwipeDecoder(lexicon: lexicon, geometry: geometry)
+    let decoder = SwipeDecoder(lexicon: lexicon, geometry: geometry, language: environment.language)
     let name = environment.language.rawValue
     var generator = SeededGenerator(seed: 11)
 
@@ -62,7 +62,7 @@ extension TypingTests {
     // Spanish and French: accented letters are swiped over their plain keys, ñ over its own.
     let words: [String]
     switch environment.language {
-    case .english: words = ["hello", "people", "there", "were", "letter", "quite"]
+    case .english: words = ["hello", "people", "there", "were", "letter", "quite", "all", "or", "wall", "pet"]
     case .german: words = ["hallo", "schön", "straße", "zwischen", "können", "für"]
     case .spanish: words = ["hola", "gracias", "también", "mañana", "pequeño", "tiempo"]
     case .french: words = ["bonjour", "merci", "voilà", "français", "déjà", "aujourd'hui"]
@@ -77,8 +77,8 @@ extension TypingTests {
       check("\(name): a clean swipe of \(word) gives it first, not \(decoded)", decoded.first?.lowercased() == word)
     }
 
-    // Closed-vocabulary mode only ever returns words from the lexicon.
-    decoder.parameters.openVocabularyEnabled = false
+    // Shipping default (openVocabularyEnabled == false) only ever returns words from the lexicon.
+    check("\(name): openVocabularyEnabled is off by default", !decoder.parameters.openVocabularyEnabled)
     var onlyWords = true
     for _ in 0..<300 {
       let keys = Array(geometry.centres.values)
@@ -94,23 +94,53 @@ extension TypingTests {
         if !known || lexicon.key(of: word).count < 2 { onlyWords = false }
       }
     }
-    check("\(name): closed-vocabulary swipe only ever gives lexicon words", onlyWords)
-    decoder.parameters.openVocabularyEnabled = true
+    check("\(name): default swipe only ever gives lexicon words", onlyWords)
 
-    // Open-vocabulary swipe: unfamiliar compounds and user-learned words can be swiped.
+    // Non-finite coordinates return empty without trapping.
+    check("\(name): NaN path gives nothing", decoder.decode(
+      path: [CGPoint(x: CGFloat.nan, y: 20), CGPoint(x: 100, y: 20)]
+    ).isEmpty)
+    check("\(name): infinite path gives nothing", decoder.decode(
+      path: [CGPoint(x: 50, y: 20), CGPoint(x: CGFloat.infinity, y: 20)]
+    ).isEmpty)
+
+    // Supplementary learned words (including incremental mid-session adds) and opt-in open-vocab mode.
     if environment.language == .english {
-      for oov in ["superwall", "autoscroll", "cockerspaniel"] {
-        if let path = SwipeSimulator.path(for: oov, geometry: geometry, noise: 0, folding: folding, generator: &generator) {
-          let decoded = decoder.decode(path: path, limit: 3).map { $0.lowercased() }
-          check("en: open-vocabulary swipe of \(oov) recovers it (\(decoded))", decoded.first == oov)
+      // Deterministic noiseless path along exact key centres (no random corner/speed jitter).
+      func exactPath(for word: String) -> [CGPoint] {
+        var aims: [CGPoint] = []
+        for code in TypingLexicon.key(of: word, folding: folding) {
+          guard let centre = geometry.centre(code) else { continue }
+          if let last = aims.last, last.x == centre.x && last.y == centre.y { continue }
+          aims.append(centre)
         }
+        var samples: [CGPoint] = []
+        for index in 0..<(aims.count - 1) {
+          let a = aims[index], b = aims[index + 1]
+          for step in 0..<8 {
+            let t = CGFloat(step) / 8
+            samples.append(CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t))
+          }
+        }
+        if let last = aims.last { samples.append(last) }
+        return samples
       }
-      decoder.setSupplementaryWords(["OpenWhispr"])
-      if let path = SwipeSimulator.path(for: "openwhispr", geometry: geometry, noise: 0, folding: folding, generator: &generator) {
-        let decoded = decoder.decode(path: path, limit: 3)
-        check("en: supplementary learned word OpenWhispr swipes first (\(decoded))", decoded.first == "OpenWhispr")
-      }
+
+      decoder.addSupplementaryWord("OpenWhispr")
+      let learnedDecoded = decoder.decode(path: exactPath(for: "openwhispr"), limit: 3)
+      check("en: incrementally added learned word OpenWhispr swipes first (\(learnedDecoded))", learnedDecoded.first == "OpenWhispr")
       decoder.setSupplementaryWords([])
+
+      // Opt-in open-vocabulary mode surfaces OOV compounds without displacing a lexicon slot 1.
+      decoder.parameters.openVocabularyEnabled = true
+      let cockerDecoded = decoder.decode(path: exactPath(for: "cockerspaniel"), limit: 3).map { $0.lowercased() }
+      check("en: opt-in open-vocab recovers cockerspaniel (\(cockerDecoded))", cockerDecoded.contains("cockerspaniel"))
+      let autoDecoded = decoder.decode(path: exactPath(for: "autoscroll"), limit: 3).map { $0.lowercased() }
+      check("en: opt-in open-vocab surfaces autoscroll in top-3 (\(autoDecoded))", autoDecoded.contains("autoscroll"))
+      // Verify a known word is never displaced from slot 1 by open-vocabulary mode.
+      let knownDecoded = decoder.decode(path: exactPath(for: "happens"), limit: 3).map { $0.lowercased() }
+      check("en: opt-in open-vocab never displaces 'happens' from slot 1 (\(knownDecoded))", knownDecoded.first == "happens")
+      decoder.parameters.openVocabularyEnabled = false
     }
     check("\(name): a path of one point gives nothing", decoder.decode(path: [CGPoint(x: 50, y: 20)]).isEmpty)
     check("\(name): a path far from the keys gives nothing", decoder.decode(

@@ -70,6 +70,8 @@ final class TypingSession {
   var learnedWords: LearnedWordStore?
   /// An emoji for a word ("pizza" → 🍕), when there is one.
   var emojiForWord: ((String) -> String?)?
+  /// Called whenever the session learns a new word so decoders (such as swipe) can index it immediately.
+  var onWordLearned: ((String) -> Void)?
 
   /// The text before the cursor, as far as the keyboard knows it.
   private(set) var tail = ""
@@ -78,15 +80,20 @@ final class TypingSession {
   private var tailPoints: [CGPoint?] = []
   private struct PreviousWordSnapshot {
     var committed: String
-    var original: String
     var hypotheses: [WordHypothesis]
-    var capitalisedMidSentence: Bool
   }
   private var previousWord: PreviousWordSnapshot?
   /// Maximum combined character span (previous word + space + current word) eligible for
   /// retroactive 2-word correction on space.
   private static let retroactiveSpanLimit = 24
-  private var lastCorrection: (original: String, replacement: String, delimiter: String)?
+  private struct LastCorrection {
+    var original: String
+    var replacement: String
+    var delimiter: String
+    /// Individual typed words whose spelling changed and should be kept as typed if undone.
+    var keptWords: [String]
+  }
+  private var lastCorrection: LastCorrection?
   private var lastSwipe: (inserted: String, alternatives: [String])?
   /// The space before the cursor was added with a suggestion or a swipe: punctuation takes
   /// its place.
@@ -206,6 +213,14 @@ final class TypingSession {
   private static let gluing: Set<Character> = ["@", "/", "_", "-", "+", "=", "#", "&", "*", "\\", "<", ">", "|", "~", "^", "%", "$"]
   private static let spaceEating: Set<Character> = [".", ",", "!", "?", ";", ":"]
 
+  /// Drops cached touch coordinates without altering the text buffer (e.g. after a rotation
+  /// or layout resize invalidates the coordinate space).
+  func clearTapPoints() {
+    tailPoints = [CGPoint?](repeating: nil, count: tail.count)
+    previousWord = nil
+    cachedCorrection = nil
+  }
+
   /// The edit for a key that types `text`, the text itself included. `point`, when provided,
   /// is where the finger actually landed in `corrector.geometry` coordinates.
   func insert(_ text: String, at point: CGPoint? = nil) -> TextEdit {
@@ -247,32 +262,41 @@ final class TypingSession {
     let word = composing
     if !word.isEmpty, !first.isNumber, !TypingSession.gluing.contains(first) {
       let typed = String(word)
-      let ctx = context(before: word.startIndex)
-      let boundary = boundaryResolution(for: typed, wordStart: word.startIndex, context: ctx)
+      let hadTapPoints = tapPoints(for: typed) != nil
+      let wordContext = context(before: word.startIndex)
+      let boundary = boundaryResolution(for: typed, wordStart: word.startIndex, context: wordContext)
       let committed = boundary.replacement ?? typed
 
       // Retroactive 2-word context correction within the last 24 characters on space/punctuation.
       if policy.autocorrects,
-        let prev = previousWord,
-        !ctx.glued, !ctx.sentenceStart,
-        prev.committed.count + 1 + typed.count <= TypingSession.retroactiveSpanLimit,
-        tail.hasSuffix(prev.committed + " " + typed),
-        let currResult = boundary.result,
+        let previous = previousWord,
+        !wordContext.glued, !wordContext.sentenceStart,
+        previous.committed.count + 1 + typed.count <= TypingSession.retroactiveSpanLimit,
+        tail.hasSuffix(previous.committed + " " + typed),
+        let currentResult = boundary.result,
         let revised = corrector.jointCorrection(
-          previousCommitted: prev.committed,
-          previousHypotheses: prev.hypotheses,
-          previousWasCapitalisedMidSentence: prev.capitalisedMidSentence,
+          previousCommitted: previous.committed,
+          previousHypotheses: previous.hypotheses,
           currentCommitted: committed,
           currentTyped: typed,
-          currentHypotheses: currResult.hypotheses,
+          currentHypotheses: currentResult.hypotheses,
           currentShape: CaseShape(of: typed)
         )
       {
-        let span = prev.committed.count + 1 + typed.count
-        let combinedOriginal = prev.committed + " " + typed
+        let span = previous.committed.count + 1 + typed.count
+        let combinedOriginal = previous.committed + " " + typed
         let combinedReplacement = revised.previous + " " + revised.current
+        var keptWords: [String] = []
+        if corrector.lexicon.key(of: previous.committed) != corrector.lexicon.key(of: revised.previous) {
+          keptWords.append(previous.committed)
+        }
+        if corrector.lexicon.key(of: typed) != corrector.lexicon.key(of: revised.current) {
+          keptWords.append(typed)
+        }
         edit = TextEdit(deleteCount: span, insert: combinedReplacement + text)
-        lastCorrection = (combinedOriginal, combinedReplacement, text)
+        lastCorrection = LastCorrection(
+          original: combinedOriginal, replacement: combinedReplacement, delimiter: text, keptWords: keptWords
+        )
         previousWord = nil
         apply(edit)
         return edit
@@ -280,7 +304,10 @@ final class TypingSession {
 
       if let replacement = boundary.replacement {
         edit = TextEdit(deleteCount: typed.count, insert: replacement + text)
-        lastCorrection = (typed, replacement, text)
+        let sameWord = corrector.lexicon.key(of: typed) == corrector.lexicon.key(of: replacement)
+        lastCorrection = LastCorrection(
+          original: typed, replacement: replacement, delimiter: text, keptWords: sameWord ? [] : [typed]
+        )
       } else {
         // Another word went by untouched: the last correction is no longer "just now".
         lastCorrectedWord = nil
@@ -288,16 +315,15 @@ final class TypingSession {
         noteKept(typed, wordStart: word.startIndex)
       }
 
-      if text == " ", policy.autocorrects, !ctx.glued, !committed.contains(" "),
+      if text == " ", hadTapPoints, policy.autocorrects, !wordContext.glued, !committed.contains(" "),
         typed.allSatisfy(\.isLetter),
-        let currResult = boundary.result, currResult.hypotheses.count >= 2,
-        !corrector.keptAsTyped.contains(typed.lowercased())
+        let currentResult = boundary.result, currentResult.hypotheses.count >= 2,
+        !corrector.keptAsTyped.contains(typed.lowercased()),
+        !corrector.keptAsTyped.contains(committed.lowercased())
       {
         previousWord = PreviousWordSnapshot(
           committed: committed,
-          original: typed,
-          hypotheses: currResult.hypotheses,
-          capitalisedMidSentence: CaseShape(of: typed) == .capitalised && !ctx.sentenceStart
+          hypotheses: currentResult.hypotheses
         )
       } else {
         previousWord = nil
@@ -333,6 +359,7 @@ final class TypingSession {
       if policy.learns, let learnedWords, typed.allSatisfy(\.isLetter), typed.count >= 2 {
         learnedWords.learn(typed)
         corrector.learned.insert(typed)
+        onWordLearned?(typed)
       }
       return (nil, corrResult)
     }
@@ -362,13 +389,13 @@ final class TypingSession {
   }
 
   private func correction(for typed: String, context: Context) -> CorrectionResult {
-    let pts = tapPoints(for: typed)
-    let ptCount = pts?.reduce(0) { $0 + ($1 != nil ? 1 : 0) } ?? 0
-    if let cached = cachedCorrection, cached.tail == tail, cached.pointCount == ptCount { return cached.result }
+    let points = tapPoints(for: typed)
+    let pointCount = points?.reduce(0) { $0 + ($1 != nil ? 1 : 0) } ?? 0
+    if let cached = cachedCorrection, cached.tail == tail, cached.pointCount == pointCount { return cached.result }
     let result = corrector.correct(
-      typed, previous: context.previous, sentenceStart: context.sentenceStart, tapPoints: pts
+      typed, previous: context.previous, sentenceStart: context.sentenceStart, tapPoints: points
     )
-    cachedCorrection = (tail, ptCount, result)
+    cachedCorrection = (tail, pointCount, result)
     return result
   }
 
@@ -382,7 +409,10 @@ final class TypingSession {
     guard !result.typedIsKnown else { return }
     // A capital at the start of a sentence is the keyboard's, not the word's.
     let word = context.sentenceStart ? typed.lowercased() : typed
-    if learnedWords.noteUse(of: word) { corrector.learned.insert(word) }
+    if learnedWords.noteUse(of: word) {
+      corrector.learned.insert(word)
+      onWordLearned?(word)
+    }
   }
 
   /// Backspace. An edit when it undoes a correction or removes a swiped word; nil for a
@@ -402,12 +432,12 @@ final class TypingSession {
         // Undoing a different word means "I meant what I typed": it is kept from now on.
         // Undoing a capital, an apostrophe or an accent ("I", "don't", "más") is a one-off;
         // the keyboard goes on making that correction.
-        let sameWord = corrector.lexicon.key(of: correction.original) == corrector.lexicon.key(of: correction.replacement)
-        if !sameWord {
-          corrector.keepAsTyped(correction.original)
-          if policy.learns, let learnedWords, correction.original.allSatisfy(\.isLetter), correction.original.count >= 2 {
-            learnedWords.learn(correction.original)
-            corrector.learned.insert(correction.original)
+        for word in correction.keptWords {
+          corrector.keepAsTyped(word)
+          if policy.learns, let learnedWords, word.allSatisfy(\.isLetter), word.count >= 2 {
+            learnedWords.learn(word)
+            corrector.learned.insert(word)
+            onWordLearned?(word)
           }
         }
         apply(edit)
@@ -596,6 +626,7 @@ final class TypingSession {
       if policy.learns, let learnedWords, typed.allSatisfy(\.isLetter), typed.count >= 2 {
         learnedWords.learn(typed)
         corrector.learned.insert(typed)
+        onWordLearned?(typed)
       }
       edit = TextEdit(deleteCount: 0, insert: " ")
     case .emoji:

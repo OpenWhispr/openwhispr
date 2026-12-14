@@ -17,13 +17,22 @@ enum AutocorrectBench {
   }
 
   /// Types `word` after `context` and returns what stands in its place after a space.
-  static func typed(_ word: String, after context: String, session: TypingSession) -> String {
+  static func typed(
+    _ word: String, after context: String, session: TypingSession, centerPoints: Bool = false
+  ) -> String {
     session.reset()
     var document = BenchDocument()
     session.noteInserted(context)
     document.text = context
+    let geometry = session.corrector.geometry
     for character in word + " " {
-      document.apply(session.insert(String(character)))
+      let point: CGPoint?
+      if centerPoints, character.isLetter, let code = String(character).lowercased().utf16.first {
+        point = geometry.centre(code)
+      } else {
+        point = nil
+      }
+      document.apply(session.insert(String(character), at: point))
     }
     return String(document.text.dropFirst(context.count).dropLast())
   }
@@ -43,7 +52,10 @@ enum AutocorrectBench {
   }
 
   static func run(_ environment: BenchEnvironment, verbose: Bool) {
-    let corrector = environment.corrector()
+    let centerPoints = (environment.overrides["centerPoints"] ?? 0) != 0
+    var correctorEnv = environment
+    correctorEnv.overrides.removeValue(forKey: "centerPoints")
+    let corrector = correctorEnv.corrector()
     let session = TypingSession(corrector: corrector)
     session.policy = TypingFieldPolicy(autocorrects: true, suggests: false, learns: false)
     let language = environment.language.rawValue
@@ -61,7 +73,7 @@ enum AutocorrectBench {
     for line in environment.lines("misspellings.\(language).\(environment.split).tsv") {
       let fields = line.components(separatedBy: "\t")
       guard fields.count == 2 else { continue }
-      let result = typed(fields[0], after: "1 ", session: session)
+      let result = typed(fields[0], after: "1 ", session: session, centerPoints: centerPoints)
       total += 1
       let inLexicon = known(fields[1])
       if !inLexicon { missing += 1 }
@@ -75,7 +87,7 @@ enum AutocorrectBench {
     for line in environment.lines("typos.\(language)-\(layout).\(environment.split).tsv") {
       let fields = line.components(separatedBy: "\t")
       guard fields.count == 3 else { continue }
-      let result = typed(fields[1], after: before(fields[0], language: environment.language), session: session)
+      let result = typed(fields[1], after: before(fields[0], language: environment.language), session: session, centerPoints: centerPoints)
       total += 1
       let inLexicon = known(fields[2])
       if !inLexicon { missing += 1 }
@@ -91,7 +103,7 @@ enum AutocorrectBench {
       for line in environment.lines("accents.\(language).\(environment.split).tsv") {
         let fields = line.components(separatedBy: "\t")
         guard fields.count == 3 else { continue }
-        let result = typed(fields[1], after: before(fields[0], language: environment.language), session: session)
+        let result = typed(fields[1], after: before(fields[0], language: environment.language), session: session, centerPoints: centerPoints)
         total += 1
         let inLexicon = known(fields[2])
         if !inLexicon { missing += 1 }
@@ -110,7 +122,13 @@ enum AutocorrectBench {
       session.reset()
       var document = BenchDocument()
       for character in sentence + " " {
-        document.apply(session.insert(String(character)))
+        let point: CGPoint?
+        if centerPoints, character.isLetter, let code = String(character).lowercased().utf16.first {
+          point = corrector.geometry.centre(code)
+        } else {
+          point = nil
+        }
+        document.apply(session.insert(String(character), at: point))
       }
       let original = sentence.split(separator: " ")
       let produced = document.text.split(separator: " ")
@@ -146,6 +164,7 @@ enum TapSentencesBench {
     let language = environment.language.rawValue
     let layout = environment.layout.rawValue
     let noiseLevels: [Double] = environment.overrides["noise"].map { [$0] } ?? [0.0, 0.25, 0.35]
+    let passSpatialPoints = (environment.overrides["spatial"] ?? 1) != 0
     let sentences = environment.lines("sentences.\(language).\(environment.split).txt")
 
     for noiseRatio in noiseLevels {
@@ -153,7 +172,7 @@ enum TapSentencesBench {
       let geometry = environment.geometry()
       let targets = HitTargetModel(lexicon: lexicon, geometry: geometry)
       let corrector = Autocorrector(lexicon: lexicon, language: environment.language, geometry: geometry)
-      for (name, value) in environment.overrides where name != "noise" {
+      for (name, value) in environment.overrides where name != "noise" && name != "spatial" {
         corrector.parameters.set(name, value)
       }
       let session = TypingSession(corrector: corrector)
@@ -190,7 +209,7 @@ enum TapSentencesBench {
             let dynCode = targets.letter(at: point, prefix: lexicon.key(of: ctx.prefix), previousID: prevID) ?? fixedCode
             let dynChar = UnicodeScalar(dynCode).map { isUpper ? String(Character($0)).uppercased() : String(Character($0)) } ?? String(ch)
             dynamicDoc += dynChar
-            document.apply(session.insert(dynChar, at: point))
+            document.apply(session.insert(dynChar, at: passSpatialPoints ? point : nil))
           } else {
             let s = String(ch)
             fixedDoc += s

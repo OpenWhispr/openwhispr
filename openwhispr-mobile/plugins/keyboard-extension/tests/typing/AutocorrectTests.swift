@@ -138,40 +138,87 @@ extension TypingTests {
       ("t", centre("t")), ("i", midpoint("i", "o", t: 0.48)), (" ", nil),
     ])
     check("spatial: ambiguous 2-letter border tap fixes 'go ti ' → 'go to ' (\(tiTo))", tiTo == "go to ")
-    // Dead-center taps keep a cleanly typed real word intact.
-    let cleanTi = typeWithPoints([
-      ("t", centre("t")), ("o", centre("o")), (" ", nil),
-      ("l", centre("l")), ("i", centre("i")), ("v", centre("v")), ("e", centre("e")), (" ", nil),
+    // Off-centre taps still inside the drawn keycap (t = 0.35..0.40) preserve valid short words.
+    let stateIf = typeWithPoints([
+      ("s", centre("s")), ("t", centre("t")), ("a", centre("a")), ("t", centre("t")), ("e", centre("e")), (" ", nil),
+      ("i", midpoint("i", "o", t: 0.40)), ("f", centre("f")), (" ", nil),
     ])
-    check("spatial: dead-center taps preserve 'to live ' (\(cleanTi))", cleanTi == "to live ")
+    check("spatial: in-key off-centre tap preserves 'state if ' (\(stateIf))", stateIf == "state if ")
+    let outOr = typeWithPoints([
+      ("o", centre("o")), ("u", centre("u")), ("t", centre("t")), (" ", nil),
+      ("o", centre("o")), ("r", midpoint("r", "f", t: 0.40)), (" ", nil),
+    ])
+    check("spatial: in-key off-centre tap preserves 'out or ' (\(outOr))", outOr == "out or ")
+    let iGave = typeWithPoints([
+      ("I", centre("i")), (" ", nil),
+      ("g", midpoint("g", "h", t: 0.40)), ("a", centre("a")), ("v", centre("v")), ("e", centre("e")), (" ", nil),
+    ])
+    check("spatial: in-key off-centre tap preserves 'I gave ' (\(iGave))", iGave == "I gave ")
+    // Mid-word rotation clears cached tap points so pre-rotation coordinates are ignored.
+    do {
+      session.reset()
+      var doc = BenchDocument()
+      for (ch, pt) in [("g", centre("g")), ("o", centre("o")), (" ", nil), ("t", centre("t")), ("i", midpoint("i", "o", t: 0.48))] as [(Character, CGPoint?)] {
+        doc.apply(session.insert(String(ch), at: pt))
+      }
+      session.clearTapPoints()
+      doc.apply(session.insert(" "))
+      check("spatial: clearTapPoints on rotation prevents stale coordinate correction (\(doc.text))", doc.text == "go ti ")
+    }
     // Multi-slip 3-letter word ("rge" with r/t and g/h border taps → "the").
     let rgeThe = typeWithPoints([
       ("i", centre("i")), ("n", centre("n")), (" ", nil),
       ("r", midpoint("r", "t", t: 0.48)), ("g", midpoint("g", "h", t: 0.48)), ("e", centre("e")), (" ", nil),
     ])
     check("spatial: multi-slip 3-letter border taps fix 'in rge ' → 'in the ' (\(rgeThe))", rgeThe == "in the ")
+    // VoiceOver / nil tap points never retroactively rewrite the previous word.
+    let noPointRetro = typeWithPoints([
+      ("t", nil), ("h", nil), ("e", nil), (" ", nil),
+      ("f", nil), ("o", nil), ("o", nil), ("d", nil), (" ", nil),
+      ("n", nil), ("e", nil), ("w", nil), ("s", nil), (" ", nil),
+    ])
+    check("retroactive: nil tap points never rewrite 'the food news ' (\(noPointRetro))", noPointRetro == "the food news ")
     // Retroactive 2-word context on space: "the food " stays on space 1 even with an f/g
     // border tap ("the food" is common), then "news " revises "food" → "good" via right-hand
-    // bigram ("good news"), and backspace cleanly undoes the 2-word revision.
+    // bigram ("good news"), backspace undoes the 2-word revision, and the undo is sticky so
+    // typing "the food news " again does not re-fire.
     do {
-      session.reset()
+      let retroSession = TypingSession(corrector: environment.corrector())
+      retroSession.policy = TypingFieldPolicy(autocorrects: true, suggests: false, learns: false)
       var doc = BenchDocument()
       let first: [(Character, CGPoint?)] = [
         ("t", centre("t")), ("h", centre("h")), ("e", centre("e")), (" ", nil),
         ("f", midpoint("f", "g", t: 0.48)), ("o", centre("o")), ("o", centre("o")), ("d", centre("d")), (" ", nil),
       ]
-      for (ch, pt) in first { doc.apply(session.insert(String(ch), at: pt)) }
+      for (ch, pt) in first { doc.apply(retroSession.insert(String(ch), at: pt)) }
       let afterFirst = doc.text
       let second: [(Character, CGPoint?)] = [
         ("n", centre("n")), ("e", centre("e")), ("w", centre("w")), ("s", centre("s")), (" ", nil),
       ]
-      for (ch, pt) in second { doc.apply(session.insert(String(ch), at: pt)) }
+      for (ch, pt) in second { doc.apply(retroSession.insert(String(ch), at: pt)) }
       let afterSecond = doc.text
-      if let undo = session.backspace() { doc.apply(undo) }
+      if let undo = retroSession.backspace() { doc.apply(undo) }
+      let afterUndo = doc.text
+      // Retyping the exact same sequence must NOT re-rewrite now that "food" is kept as typed.
+      retroSession.reset()
+      var repeatDoc = BenchDocument()
+      for (ch, pt) in first + second { repeatDoc.apply(retroSession.insert(String(ch), at: pt)) }
       check(
-        "retroactive: 'the food ' stays then 'news ' revises to 'the good news ' and backspace undoes (\(afterFirst) | \(afterSecond) → \(doc.text))",
-        afterFirst == "the food " && afterSecond == "the good news " && doc.text == "the food news "
+        "retroactive: 'the food ' stays then 'news ' revises to 'the good news ', backspace undoes and stays sticky (\(afterFirst) | \(afterSecond) → \(afterUndo) | repeat: \(repeatDoc.text))",
+        afterFirst == "the food " && afterSecond == "the good news " && afterUndo == "the food news " && repeatDoc.text == "the food news "
       )
+    }
+    // `onWordLearned` notifies listeners immediately when a word is learned mid-session.
+    do {
+      let learnSession = TypingSession(corrector: environment.corrector())
+      learnSession.policy = TypingFieldPolicy(autocorrects: true, suggests: false, learns: true)
+      learnSession.learnedWords = LearnedWordStore(url: nil)
+      var learnedMidSession: [String] = []
+      learnSession.onWordLearned = { learnedMidSession.append($0) }
+      var doc = BenchDocument()
+      for ch in "teh " { doc.apply(learnSession.insert(String(ch))) }
+      if let undo = learnSession.backspace() { doc.apply(undo) }
+      check("session: onWordLearned fires on undo learning (\(learnedMidSession))", learnedMidSession == ["teh"])
     }
   }
 
@@ -324,5 +371,24 @@ extension TypingTests {
     expect("daß", "daß", "sagte,")
     expect("schon", "schon", "ist")
     expect("Müller", "Müller", "Herr")
+    // Dead-centre taps match nil-point behaviour even when ß shares the s key, and border taps
+    // without prior context respect German's infinite unsupportedRealWordMargin.
+    let corrector = environment.corrector()
+    let geometry = corrector.geometry
+    for word in ["Fus", "sas"] {
+      let nilResult = corrector.correct(word, previous: nil, sentenceStart: false, tapPoints: nil, wantsAlternatives: false).replacement
+      let points: [CGPoint?] = word.lowercased().map { geometry.centres[$0] }
+      let centreResult = corrector.correct(word, previous: nil, sentenceStart: false, tapPoints: points, wantsAlternatives: false).replacement
+      check("de: dead-centre taps on '\(word)' match nil points (\(String(describing: centreResult)))", nilResult == centreResult)
+    }
+    if let r = geometry.centres["r"], let t = geometry.centres["t"] {
+      let border = CGPoint(x: r.x + (t.x - r.x) * 0.48, y: r.y + (t.y - r.y) * 0.48)
+      let points: [CGPoint?] = [
+        geometry.centres["h"], geometry.centres["a"], border,
+        geometry.centres["t"], geometry.centres["e"], geometry.centres["n"],
+      ]
+      let noContext = corrector.correct("harten", previous: "1", sentenceStart: false, tapPoints: points, wantsAlternatives: false).replacement
+      check("de: border tap without context keeps 'harten' (\(String(describing: noContext)))", noContext == nil)
+    }
   }
 }
