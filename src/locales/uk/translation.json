@@ -2004,6 +2004,54 @@
     "collapse": "Згорнути бічну панель",
     "expand": "Розгорнути бічну панель"
   },
+  "chat": {
+    "answering": "Формування відповіді…",
+    "conversationCreateFailed": "Не вдалося розпочати розмову. Ваше запитання повернуто до нового чату.",
+    "messageSaveFailed": "Не вдалося зберегти повідомлення. Спробуйте ще раз.",
+    "conversationLoadFailed": "Не вдалося завантажити розмову. Спробуйте ще раз.",
+    "newChat": "Новий чат",
+    "search": "Пошук розмов…",
+    "archived": "Архів",
+    "noConversations": "Чатів ще немає",
+    "allArchived": "Усі чати в архіві",
+    "noConversationsDescription": "Тут з’являтимуться ваші чати з асистентом.",
+    "loadFailed": "Не вдалося завантажити чати",
+    "noResults": "Розмов не знайдено",
+    "today": "Сьогодні",
+    "yesterday": "Вчора",
+    "previousWeek": "Попередні 7 днів",
+    "older": "Раніше",
+    "archive": "Архівувати",
+    "unarchive": "Повернути з архіву",
+    "delete": "Видалити",
+    "deleteConfirm": "Цю розмову буде видалено назавжди. Цю дію неможливо скасувати.",
+    "editTitle": "Двічі натисніть, щоб змінити назву",
+    "untitled": "Без назви",
+    "searchChats": "Пошук чатів",
+    "searchTitle": "Пошук розмов",
+    "searchDescription": "Шукайте в усіх своїх розмовах",
+    "inputPlaceholder": "Запитайте будь-що…",
+    "sourceNote": {
+      "from": "Джерело:",
+      "open": "Відкрити нотатку",
+      "deleted": "Цю нотатку видалено",
+      "deletedShort": "Видалено",
+      "askAbout": "Запитайте про {{title}}…"
+    },
+    "starters": {
+      "todos": "Перелічи мої нещодавні завдання",
+      "meeting": "Підготуй мене до наступної зустрічі",
+      "sharedNotes": "Виділи головне в моїх спільних нотатках"
+    },
+    "fork": "Створити відгалуження",
+    "forked": "Відгалужений чат",
+    "forkedFrom": "Відгалуження від «{{title}}»",
+    "forkFailed": "Не вдалося створити відгалуження чату",
+    "sendNotStarted": "Чат зайнятий. Ваше повідомлення не надіслано. Повторіть спробу після завершення поточного запиту.",
+    "openFailed": "Цей чат більше недоступний.",
+    "localModelDownloading": "Модель асистента ще завантажується. Чат стане доступним після завершення.",
+    "localModelMissing": "Виберіть модель для чату в налаштуваннях, щоб спілкуватися на цьому пристрої."
+  },
   "notes": {
     "mutationErrors": {
       "folderNameRequired": "Введіть назву папки.",
@@ -3329,6 +3377,71 @@
       "description": "Системний промпт для редагування тексту голосовим асистентом. Якщо не задано, використовується вбудований."
     }
   },
+  "agentWindow": {
+    "title": "Асистент",
+    "actions": {
+      "expand": "Розгорнути",
+      "collapse": "Згорнути",
+      "speak": "Говорити",
+      "type": "Ввести текст",
+      "stop": "Зупинити",
+      "close": "Закрити",
+      "regenerate": "Створити повторно",
+      "readAloud": "Прочитати вголос",
+      "stopReading": "Зупинити читання"
+    },
+    "notices": {
+      "nothingHeard": "Не вдалося розчути",
+      "transcriptionFailed": "Не вдалося розпізнати мовлення",
+      "micUnavailable": "Не вдалося отримати доступ до мікрофона",
+      "regenerateFailed": "Не вдалося створити відповідь повторно",
+      "dictationActive": "Мікрофон використовується для диктування",
+      "answerAgain": "Відповісти на це запитання ще раз"
+    },
+    "composer": {
+      "placeholder": "Продиктуйте або введіть запитання…",
+      "followUpPlaceholder": "Поставте уточнювальне запитання…",
+      "answerPlaceholder": "Відповідайте тут…",
+      "cardPlaceholder": "Відповідайте в картці вище…"
+    },
+    "empty": {
+      "title": "Чим я можу допомогти?",
+      "description": "Введіть свій запит нижче."
+    },
+    "selectedContext": {
+      "title": "Вибраний контекст",
+      "remove": "Видалити вибраний контекст",
+      "fromAnswer": "З відповіді: «{{text}}»",
+      "fromOtherApp": "З іншого застосунку: «{{text}}»"
+    },
+    "selectionHint": "Виділіть текст, щоб уточнити або створити відгалуження",
+    "selectionToolbar": "Виділений текст",
+    "followUp": "Уточнити",
+    "forkFromHere": "Створити відгалуження звідси",
+    "chats": {
+      "title": "Чати",
+      "switch": "Перемкнути чат",
+      "new": "Новий чат",
+      "empty": "Чатів ще немає",
+      "untitled": "Чат без назви",
+      "fork": "Створити відгалуження"
+    },
+    "progress": {
+      "callingTools_one": "Виклик {{count}} інструмента…",
+      "callingTools_few": "Виклик {{count}} інструментів…",
+      "callingTools_many": "Виклик {{count}} інструментів…",
+      "callingTools_other": "Виклик {{count}} інструмента…",
+      "checkingAnswers": "Перевірка відповідей…",
+      "reasoning": "Міркування…",
+      "reasonedFor": "Час міркувань: {{duration}}",
+      "workedFor": "Час роботи: {{duration}}",
+      "steps_one": "{{count}} крок",
+      "steps_few": "{{count}} кроки",
+      "steps_many": "{{count}} кроків",
+      "steps_other": "{{count}} кроку"
+    },
+    "waitingForAnswer": "Очікування відповіді"
+  },
   "notesView": {
     "searchPlaceholder": "Пошук нотаток…",
     "newNote": "Нова нотатка",
@@ -3405,6 +3518,53 @@
         }
       }
     }
+  },
+  "commandSearch": {
+    "allSpaces": "Усі простори",
+    "title": "Пошук",
+    "description": "Пошук у нотатках і розшифровках",
+    "placeholder": "Пошук нотаток і розшифровок…",
+    "sections": {
+      "notes": "Нотатки",
+      "transcripts": "Розшифровки",
+      "jumpTo": "Перейти до"
+    },
+    "noResults": "Немає результатів",
+    "emptyState": "Почніть вводити текст для пошуку",
+    "footer": {
+      "navigate": "Навігація",
+      "open": "Відкрити",
+      "dismiss": "Закрити"
+    }
+  },
+  "emojiPicker": {
+    "search": "Пошук емодзі…",
+    "recent": "Нещодавні",
+    "noResults": "Емодзі не знайдено",
+    "remove": "Видалити",
+    "groups": {
+      "smileys": "Смайли й емоції",
+      "people": "Люди й тіло",
+      "animals": "Тварини й природа",
+      "food": "Їжа й напої",
+      "travel": "Подорожі й місця",
+      "activities": "Заняття",
+      "objects": "Предмети",
+      "symbols": "Символи",
+      "flags": "Прапори"
+    }
+  },
+  "permissionsGate": {
+    "title": "Потрібні дозволи",
+    "description": "Для роботи OpenWhispr на цьому комп’ютері потрібні кілька дозволів.",
+    "continue": "Продовжити"
+  },
+  "embeddedChat": {
+    "askPlaceholder": "Запитайте будь-що про свою нотатку",
+    "close": "Закрити чат",
+    "newChat": "Новий чат",
+    "conversationSelector": "Перемкнути розмову",
+    "history": "Історія"
   },
   "transcriptionPreview": {
     "label": "Попередній перегляд",
