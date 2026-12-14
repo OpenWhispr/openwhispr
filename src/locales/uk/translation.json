@@ -2669,6 +2669,428 @@
       "upgradeCta": "Оновити тариф зараз",
       "upgradedTitle": "Тариф оновлено до Enterprise",
       "upgradedDescription": "{{workspace}} тепер використовує Enterprise."
+    },
+    "billing": {
+      "addSeats": {
+        "title": "Додати місця",
+        "invoiceDate": "Наступний рахунок · {{date}}",
+        "quantity": "Кількість додаткових місць",
+        "decrease": "Зменшити кількість місць",
+        "increase": "Збільшити кількість місць",
+        "now": "Зараз",
+        "after": "Після зміни",
+        "inUse": "Зайнято",
+        "pending": "Зарезервовані місця",
+        "available": "Доступно",
+        "total": "Усього місць",
+        "price": "Ціна",
+        "perMonth": "{{price}} / місце / міс.",
+        "proration": "Буде додано до наступного рахунку",
+        "confirm_one": "Додати {{count}} місце",
+        "confirm_few": "Додати {{count}} місця",
+        "confirm_many": "Додати {{count}} місць",
+        "confirm_other": "Додати {{count}} місця",
+        "adding": "Додавання…",
+        "failure": "Не вдалося підтвердити зміну кількості місць. Перевіряємо поточну кількість.",
+        "success": "У {{workspace}} тепер місць: {{count}}.",
+        "limitReached": "Робочий простір досяг ліміту місць.",
+        "occupancyMinimum": "Загальна кількість має бути не меншою за {{minimum}}, щоб охопити зайняті місця.",
+        "previewFailed": "Не вдалося завантажити вартість місць."
+      },
+      "free": {
+        "inviteTeammates": "Запросити колег",
+        "upgradeToBusiness": "Перейти на Business",
+        "proHint": "Працюєте самостійно? Pro коштує {{price}} на місяць.",
+        "viewPersonal": "Переглянути особистий тариф",
+        "countFailed": "Не вдалося перевірити учасників цього робочого простору."
+      },
+      "errors": {
+        "noTeammates": "Запросіть колегу перед підключенням Business."
+      },
+      "picker": {
+        "label": "Відображуваний тариф",
+        "personal": "Особистий",
+        "workspaces": "Робочі простори",
+        "loadFailed": "Не вдалося завантажити робочі простори"
+      },
+      "workspaceUnavailable": {
+        "title": "Тариф робочого простору недоступний",
+        "description": "Ваш доступ не змінився."
+      },
+      "tiles": {
+        "upgradeWorkspace": "Оновити тариф робочого простору",
+        "createWorkspace": "Створити робочий простір"
+      },
+      "plans": {
+        "pricePerMonth": "{{price}} / міс.",
+        "pricePerMonthYearly": "{{price}} / міс. з оплатою щороку",
+        "pricePerSeat": "{{price}} / місце / міс.",
+        "pricePerSeatYearly": "{{price}} / місце / міс. з оплатою щороку",
+        "yourPlan": "Ваш тариф",
+        "pro": {
+          "includes": "Усе з Free, а також",
+          "features": {
+            "unlimitedCloud": "Необмежене хмарне диктування",
+            "meetingHours": "20 годин хмарного розпізнавання зустрічей на місяць",
+            "connectors": "Конектори Gmail, Slack, Linear і GitHub",
+            "apiMcp": "Особистий API, MCP і віддалений CLI",
+            "emailSupport": "Підтримка електронною поштою"
+          },
+          "callout": "∞ Необмежене хмарне диктування"
+        },
+        "business": {
+          "includes": "Усе з Pro, а також",
+          "features": {
+            "unlimitedMeetings": "Необмежене хмарне розпізнавання зустрічей",
+            "salesforce": "Інтеграція Salesforce",
+            "workspaceApi": "Доступ до API робочого простору",
+            "sharedDictionary": "Спільний словник і текстові шаблони",
+            "groupsPolicies": "Групи й політики робочого простору",
+            "hipaaBaa": "Відповідність HIPAA за наявності підписаної угоди BAA",
+            "prioritySupport": "Пріоритетна підтримка"
+          },
+          "callout": "∞ Необмежені хмарні зустрічі"
+        },
+        "enterprise": {
+          "includes": "Усе з Business, а також",
+          "features": {
+            "ssoScim": "Єдиний вхід SSO й автоматичне керування обліковими записами SCIM",
+            "auditMdm": "Журнали аудиту та кероване розгортання (MDM)",
+            "orgHipaa": "SOC 2 Type II, HIPAA та ISO 27001",
+            "adminControls": "Адміністративне керування спільним доступом і доступом до API",
+            "modelControls": "Керування моделями, зокрема лише локальними",
+            "hostedModels": "Моделі на Azure, Bedrock або Vertex",
+            "retention": "Зберігання й автоматичне видалення даних на рівні організації",
+            "analyticsSupport": "Аналітика використання та виділена підтримка",
+            "freeAdminSeats": "Безплатні місця для ІТ-адміністраторів"
+          },
+          "subline": "Оплата щороку · ціни залежно від обсягу",
+          "callout": "Безпека й керування організацією"
+        },
+        "pricePerMember": "{{price}} / учасник / міс.",
+        "pricePerMemberYearly": "{{price}} / учасник / міс. з оплатою щороку",
+        "forWorkspace": "Для {{workspace}}: {{amount}} на місяць",
+        "currentPlanBadge": "Поточний тариф",
+        "perMonthUnit": "/ міс.",
+        "perSeatUnit": "/ місце / міс.",
+        "perMemberUnit": "/ учасник / міс.",
+        "savingWithAnnual": "Економія 17% за річної оплати",
+        "billedMonthly": "Оплата щомісяця",
+        "free": {
+          "subline": "Безплатно назавжди · без картки",
+          "includes": "Безплатно включено",
+          "features": {
+            "localDictation": "Необмежене локальне диктування на вашому комп’ютері",
+            "cloudWords": "2 000 слів хмарного диктування на тиждень",
+            "meetingHours": "5 годин хмарного розпізнавання зустрічей на місяць",
+            "syncAndAi": "Синхронізація між пристроями, чат ШІ та голосовий асистент",
+            "byokDictionary": "Власний словник і власні ключі API"
+          },
+          "callout": "Локальне диктування безплатно назавжди"
+        }
+      },
+      "personal": {
+        "blocks": {
+          "currentPlan": "Поточний тариф",
+          "usage": "Використання",
+          "billingDetails": "Платіжні відомості"
+        },
+        "signedOut": {
+          "title": "Вхід не виконано",
+          "body": "Увійдіть, щоб переглянути свій тариф."
+        },
+        "failed": {
+          "title": "Тариф недоступний",
+          "body": "Ваш доступ не змінився."
+        },
+        "actions": {
+          "cancelTrial": "Скасувати пробний період",
+          "cancelBusiness": "Скасувати Business",
+          "keepPlan": "Зберегти {{plan}}",
+          "subscribePro": "Оформити Pro",
+          "manageBilling": "Керувати оплатою",
+          "updatePayment": "Оновити спосіб оплати",
+          "cancelPro": "Скасувати Pro"
+        },
+        "usage": {
+          "cloudTranscription": "Хмарне розпізнавання",
+          "unlimited": "Необмежено",
+          "wordsValue": "{{used}} / {{limit}} слів",
+          "wordsLeft": "Залишок слів за останні 7 днів: {{remaining}}",
+          "rolling": "Враховуються останні 7 днів.",
+          "limitReached": "Ліміту досягнуто.",
+          "cloudDictation": "Хмарне диктування",
+          "cloudMeetings": "Хмарне розпізнавання зустрічей",
+          "meetingHoursValue": "{{used}} / {{limit}} год",
+          "meetingHoursMonthly": "Ліміт поновиться {{date}}.",
+          "meetingHoursAlmost": "Місячний ліміт майже вичерпано.",
+          "meetingHoursReached": "Ліміт вичерпано до {{date}}."
+        },
+        "stores": {
+          "appStore": "App Store",
+          "playStore": "Google Play",
+          "unknown": "Магазин застосунків вашого телефона"
+        },
+        "badges": {
+          "stripeTrial": "Пробний період",
+          "trial_one": "Пробний період · залишився {{count}} день",
+          "trial_few": "Пробний період · залишилося {{count}} дні",
+          "trial_many": "Пробний період · залишилося {{count}} днів",
+          "trial_other": "Пробний період · залишилося {{count}} дня",
+          "pastDue": "Прострочено",
+          "cancelled": "Скасовано",
+          "yearly": "Щороку",
+          "monthly": "Щомісяця"
+        },
+        "price": {
+          "trialStarts": "Оплата почнеться {{date}}",
+          "trialYearlyStarts": "Річна оплата з {{date}}",
+          "billedYearly": "Оплата щороку"
+        },
+        "banners": {
+          "endingDated": {
+            "title": "Тариф {{plan}} завершується {{date}}",
+            "body": "Ви можете зберегти свій тариф у платіжному кабінеті."
+          },
+          "ending": {
+            "title": "Тариф {{plan}} заплановано завершити",
+            "body": "Ви можете зберегти свій тариф у платіжному кабінеті."
+          },
+          "paymentFailedRetry": {
+            "title": "Не вдалося здійснити оплату",
+            "body": "До успішної оплати діють безплатні ліміти. Наступна спроба {{date}}."
+          },
+          "coveredPastDue": {
+            "title": "Ваш доступ уже оплачує {{workspace}}",
+            "body": "Перегляньте невдалий платіж у платіжному кабінеті."
+          },
+          "coveredPastDueUnnamed": {
+            "title": "Ваш доступ уже оплачує робочий простір",
+            "body": "Перегляньте невдалий платіж у платіжному кабінеті."
+          },
+          "coveredStripeTrial": {
+            "title": "Ваш доступ уже оплачує {{workspace}}",
+            "body": "Після завершення пробний період Pro стане платною підпискою."
+          },
+          "coveredStripeTrialUnnamed": {
+            "title": "Ваш доступ уже оплачує робочий простір",
+            "body": "Після завершення пробний період Pro стане платною підпискою."
+          },
+          "coveredPaying": {
+            "title": "Ваш доступ уже оплачує {{workspace}}",
+            "body": "Ви все ще оплачуєте {{plan}}."
+          },
+          "coveredPayingUnnamed": {
+            "title": "Ваш доступ уже оплачує робочий простір",
+            "body": "Ви все ще оплачуєте {{plan}}."
+          },
+          "coveredStore": {
+            "title": "Ваш доступ уже оплачує {{workspace}}",
+            "body": "Ви можете переглянути придбання {{plan}} в магазині застосунків свого телефона."
+          },
+          "coveredStoreUnnamed": {
+            "title": "Ваш доступ уже оплачує робочий простір",
+            "body": "Ви можете переглянути придбання {{plan}} в магазині застосунків свого телефона."
+          },
+          "covered": {
+            "title": "Ваш доступ оплачує {{workspace}}",
+            "body": "Ваше місце в робочому просторі також надає тут необмежене використання."
+          },
+          "coveredUnnamed": {
+            "title": "Ваш доступ оплачує робочий простір",
+            "body": "Ваше місце в робочому просторі також надає тут необмежене використання."
+          },
+          "paymentFailed": {
+            "title": "Не вдалося здійснити оплату",
+            "body": "До успішної оплати діють безплатні ліміти."
+          },
+          "storeRenewalFailed": {
+            "title": "Не вдалося поновити підписку",
+            "body": "Магазин застосунків вашого телефона повторює спробу. Оновіть спосіб оплати в ньому."
+          },
+          "weeklyLimit": {
+            "title": "Тижневий ліміт вичерпано",
+            "body": "Хмарне розпізнавання відновиться, коли слова, продиктовані понад 7 днів тому, перестануть враховуватися."
+          }
+        },
+        "details": {
+          "nextInvoice": "Наступний рахунок",
+          "finalInvoice": "Останній рахунок",
+          "firstInvoice": "Перший рахунок",
+          "nextRetry": "Наступна спроба",
+          "amountDue": "До сплати",
+          "ends": "Завершується",
+          "ended": "Завершено",
+          "billingContact": "Платіжний контакт",
+          "periodEnds": "Поточний період завершується",
+          "billedThrough": "Оплачено до",
+          "accessUntil": "Доступ до"
+        }
+      },
+      "workspace": {
+        "managedAccount": "Керований обліковий запис",
+        "billingDetails": "Платіжні відомості",
+        "workspaceDetails": "Відомості про робочий простір",
+        "badges": {
+          "trial_one": "Пробний період · залишився {{count}} день",
+          "trial_few": "Пробний період · залишилося {{count}} дні",
+          "trial_many": "Пробний період · залишилося {{count}} днів",
+          "trial_other": "Пробний період · залишилося {{count}} дня",
+          "trialUndated": "Пробний період",
+          "pastDue": "Прострочено",
+          "unpaid": "Не оплачено",
+          "incomplete": "Не завершено",
+          "cancelled": "Скасовано",
+          "paused": "Призупинено"
+        },
+        "interval": {
+          "monthly": "Щомісяця",
+          "annual": "Щороку"
+        },
+        "planLine": {
+          "seatPrice": "{{price}} за місце на місяць",
+          "customPricing": "Індивідуальні ціни",
+          "invoicedByOpenWhispr": "Рахунки від OpenWhispr",
+          "paidBy": "Оплачує {{workspace}}",
+          "personalApplies": "Діє ваш особистий тариф"
+        },
+        "actions": {
+          "manageBilling": "Керувати оплатою",
+          "updatePayment": "Оновити спосіб оплати",
+          "finishCheckout": "Завершити оформлення підписки",
+          "keepPlan": "Зберегти {{plan}}",
+          "resubscribe": "Оформити підписку повторно",
+          "openConsole": "Відкрити консоль",
+          "upgradeEnterprise": "Перейти на Enterprise",
+          "viewPersonal": "Переглянути особистий тариф",
+          "copyEmail": "Копіювати електронну адресу"
+        },
+        "banners": {
+          "ends": {
+            "title": "Тариф {{plan}} завершується {{date}}",
+            "body": "Ваші учасники збережуть {{plan}} до цієї дати."
+          },
+          "endsUndated": {
+            "title": "Тариф {{plan}} заплановано завершити",
+            "body": "Ваші учасники збережуть {{plan}} до завершення поточного періоду."
+          },
+          "paymentFailed": {
+            "title": "Не вдалося здійснити оплату",
+            "body": "Оновіть спосіб оплати, щоб відновити {{plan}} для учасників."
+          },
+          "paused": {
+            "title": "Тариф {{plan}} призупинено",
+            "body": "До успішної оплати ваші учасники користуються особистими тарифами."
+          },
+          "checkoutIncomplete": {
+            "title": "Оформлення підписки не завершено",
+            "body": "Завершіть оформлення, щоб активувати {{plan}} для учасників."
+          },
+          "ended": {
+            "title": "Тариф {{plan}} завершився {{date}}",
+            "body": "Ваші учасники повернулися до особистих тарифів."
+          },
+          "endedUndated": {
+            "title": "Тариф {{plan}} завершено",
+            "body": "Ваші учасники повернулися до особистих тарифів."
+          },
+          "memberPaymentProblem": {
+            "title": "У {{workspace}} проблема з оплатою",
+            "body": "До успішної оплати робочого простору діє ваш особистий тариф."
+          },
+          "memberPaused": {
+            "title": "Тариф {{workspace}} призупинено",
+            "body": "Ваш особистий тариф діятиме до відновлення підписки робочого простору."
+          }
+        },
+        "usage": {
+          "seats": "Місця",
+          "members": "Учасники",
+          "noSeatsLeft": "Вільних місць немає",
+          "noSeatsLeftWithInvites_one": "Вільних місць немає · {{count}} запрошення очікує відповіді",
+          "noSeatsLeftWithInvites_few": "Вільних місць немає · {{count}} запрошення очікують відповіді",
+          "noSeatsLeftWithInvites_many": "Вільних місць немає · {{count}} запрошень очікують відповіді",
+          "noSeatsLeftWithInvites_other": "Вільних місць немає · очікувані запрошення: {{count}}",
+          "pendingInvites_one": "{{count}} запрошення очікує відповіді",
+          "pendingInvites_few": "{{count}} запрошення очікують відповіді",
+          "pendingInvites_many": "{{count}} запрошень очікують відповіді",
+          "pendingInvites_other": "Очікувані запрошення: {{count}}"
+        },
+        "details": {
+          "nextInvoice": "Наступний рахунок",
+          "nextRetry": "Наступна спроба",
+          "amountDue": "До сплати",
+          "billingContact": "Платіжний контакт",
+          "finalInvoice": "Останній рахунок",
+          "firstInvoice": "Перший рахунок",
+          "ends": "Завершується",
+          "ended": "Завершено",
+          "billing": "Оплата",
+          "periodEnds": "Поточний період завершується",
+          "workspace": "Робочий простір",
+          "yourRole": "Ваша роль",
+          "yourSeat": "Ваше місце",
+          "managedBy": "Керує",
+          "invoicedByOpenWhispr": "Рахунки від OpenWhispr",
+          "paidSeat": "Оплачене місце",
+          "noPaidSeat": "Немає оплаченого місця"
+        }
+      },
+      "workspacePlan": {
+        "everyone": "Усі в {{workspace}} мають {{plan}}.",
+        "everyoneJustYou": "Усі в {{workspace}} мають {{plan}}. Зараз це лише ви.",
+        "yourPlan": {
+          "own": "Ви маєте {{plan}} за особистим тарифом.",
+          "workspace": "Ви маєте {{plan}} через {{workspace}}."
+        },
+        "billedToYou": "Оплачуєте ви",
+        "billedByAppStore": "Ви оплачуєте через App Store",
+        "billedByPlayStore": "Ви оплачуєте через Google Play",
+        "billedByStore": "Ви оплачуєте через магазин застосунків свого телефона",
+        "perMonth": "{{amount}} на місяць",
+        "perYear": "{{amount}} на рік",
+        "memberCount_one": "{{count}} учасник",
+        "memberCount_few": "{{count}} учасники",
+        "memberCount_many": "{{count}} учасників",
+        "memberCount_other": "{{count}} учасника",
+        "membersTimesPrice": "{{members}} × {{price}}",
+        "renews": "поновлення {{date}}",
+        "managedBy": "{{owner}} керує оплатою {{workspace}}.",
+        "actions": {
+          "upgrade": "Оновити тариф",
+          "askOwner": "Звернутися до {{owner}}",
+          "changePlan": "Змінити тариф"
+        },
+        "banners": {
+          "weeklyLimitBody": "Слова кожного дня перестають враховуватися через 7 днів. Оновіть тариф, щоб отримати необмежене хмарне диктування вже зараз.",
+          "weeklyLimitAskBody": "{{workspace}} використовує {{plan}}. Оновлення тарифу надасть усім необмежене хмарне диктування.",
+          "paymentFailedBody": "Оновіть спосіб оплати, щоб зберегти {{plan}} для всіх у {{workspace}}.",
+          "memberPaymentFailedTitle": "Не вдалося здійснити оплату {{workspace}}",
+          "memberPaymentFailedBody": "Усі зберігають {{plan}}, доки тривають повторні спроби оплати.",
+          "endingBody": "Тоді всі в {{workspace}} перейдуть на Free."
+        },
+        "ask": {
+          "subject": "Оновити тариф {{workspace}}?",
+          "body": "Вітаю, {{owner}}!\n\nЧи можна оновити тариф {{workspace}} в OpenWhispr? Усі учасники отримають необмежене хмарне диктування. Це можна зробити в налаштуваннях, у розділі «Тариф і оплата».",
+          "failed": "Не вдалося відкрити поштовий застосунок. Напишіть на {{email}} із відповідним запитом."
+        },
+        "errors": {
+          "subscriptionActive": "Цей робочий простір уже має тариф. Змініть його в розділі «Тариф і оплата»."
+        }
+      },
+      "changePlan": {
+        "title": "Змінити тариф для {{workspace}}",
+        "description": "Усі учасники робочого простору переходять разом.",
+        "current": "Ваш поточний тариф",
+        "newBill": "{{plan}}, {{members}}",
+        "prorated": "Пропорційна доплата за решту поточного періоду",
+        "credit": "Кредит за решту поточного періоду",
+        "note": "Буде враховано в наступному рахунку від {{date}}.",
+        "noteUndated": "Буде враховано в наступному рахунку.",
+        "confirm": "Перейти на {{plan}}",
+        "done": "{{workspace}} тепер використовує {{plan}}.",
+        "previewFailed": "Не вдалося завантажити нову ціну."
+      }
     }
   },
   "models": {
