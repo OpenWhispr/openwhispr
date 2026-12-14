@@ -65,7 +65,7 @@ export interface BubbleMenuContext {
   translateTarget?: string;
   /** Why the Assistant row is greyed: "sign-in", "unavailable", or "" when it can be used. */
   assistantBlock?: '' | 'sign-in' | 'unavailable';
-  /** Settings › Bubble › Assistant: "menu" when on, "talk" (hold to talk) when off. */
+  /** Settings › Bubble › Assistant: "menu" when on, "talk" (Settings only) when off. */
   holdAction?: 'menu' | 'talk';
 }
 interface NativeDictation {

@@ -801,6 +801,7 @@ class DictationService : Service() {
       MotionEvent.ACTION_CANCEL -> {
         handler.removeCallbacks(holdForMenu); touched = false
         checkLayer()
+        open?.highlighted = null
         bubble.holdRing(false); release(bubble)
         if (moved) { endDrag(); place() }
         menuThisTouch = false; menuTouch = false

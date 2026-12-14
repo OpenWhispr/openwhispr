@@ -248,6 +248,7 @@ export function PracticeMenu({
     placement = { ...placed, x: placed.x - offsetX };
   }
   const inside = placement?.mode === 'inside';
+  const visibleRows = ROWS.filter((item) => item.id !== 'edit' || target === 'edit');
 
   return (
     <>
@@ -258,7 +259,7 @@ export function PracticeMenu({
         onLayout={(event) => setMenu(event.nativeEvent.layout)}
       >
         <Pressable cssInterop={false} onPress={onClose} accessible={false} style={p.menu}>
-          {ROWS.map((item) => {
+          {visibleRows.map((item) => {
             const live = item.id === target;
             return (
               <Pressable
