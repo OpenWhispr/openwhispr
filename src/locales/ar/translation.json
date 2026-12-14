@@ -7109,7 +7109,10 @@
     "learnMore": "معرفة المزيد",
     "sendFeedback": "إرسال ملاحظات...",
     "file": "ملف",
-    "closeWindow": "إغلاق النافذة"
+    "closeWindow": "إغلاق النافذة",
+    "edit": "تحرير",
+    "view": "عرض",
+    "window": "نافذة"
   },
   "window": {
     "voiceRecorderTitle": "مسجل الصوت",

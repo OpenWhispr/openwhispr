@@ -82,7 +82,10 @@
     "learnMore": "Más información",
     "sendFeedback": "Enviar comentarios...",
     "file": "Archivo",
-    "closeWindow": "Cerrar ventana"
+    "closeWindow": "Cerrar ventana",
+    "edit": "Editar",
+    "view": "Ver",
+    "window": "Ventana"
   },
   "window": {
     "voiceRecorderTitle": "Grabadora de voz",

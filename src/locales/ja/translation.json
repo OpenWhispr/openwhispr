@@ -82,7 +82,10 @@
     "learnMore": "詳細を見る",
     "sendFeedback": "フィードバックを送信...",
     "file": "ファイル",
-    "closeWindow": "ウィンドウを閉じる"
+    "closeWindow": "ウィンドウを閉じる",
+    "edit": "編集",
+    "view": "表示",
+    "window": "ウインドウ"
   },
   "window": {
     "voiceRecorderTitle": "ボイスレコーダー",

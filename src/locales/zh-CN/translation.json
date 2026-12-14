@@ -82,7 +82,10 @@
     "learnMore": "了解更多",
     "sendFeedback": "发送反馈...",
     "file": "文件",
-    "closeWindow": "关闭窗口"
+    "closeWindow": "关闭窗口",
+    "edit": "编辑",
+    "view": "视图",
+    "window": "窗口"
   },
   "window": {
     "voiceRecorderTitle": "录音器",

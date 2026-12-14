@@ -82,7 +82,10 @@
     "learnMore": "Докладніше",
     "sendFeedback": "Надіслати відгук…",
     "file": "Файл",
-    "closeWindow": "Закрити вікно"
+    "closeWindow": "Закрити вікно",
+    "edit": "Редагування",
+    "view": "Вигляд",
+    "window": "Вікно"
   },
   "window": {
     "voiceRecorderTitle": "Диктофон",

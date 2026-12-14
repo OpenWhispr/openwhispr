@@ -82,7 +82,10 @@
     "learnMore": "瞭解更多",
     "sendFeedback": "傳送意見回饋...",
     "file": "檔案",
-    "closeWindow": "關閉視窗"
+    "closeWindow": "關閉視窗",
+    "edit": "編輯",
+    "view": "檢視",
+    "window": "視窗"
   },
   "window": {
     "voiceRecorderTitle": "錄音器",
