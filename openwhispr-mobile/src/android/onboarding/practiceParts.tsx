@@ -190,11 +190,18 @@ export function SayCard({ quote }: { quote: OnboardingKey }) {
 }
 
 export type MenuRow = 'assistant' | 'translate' | 'edit';
+type PracticeMenuItem = MenuRow | 'settings';
 
-const ROWS: { id: MenuRow; glyph: GlyphName; title: OnboardingKey; body: OnboardingKey }[] = [
+const ROWS: {
+  id: PracticeMenuItem;
+  glyph: GlyphName;
+  title: OnboardingKey;
+  body: OnboardingKey;
+}[] = [
   { id: 'assistant', glyph: 'sparkle', title: 'menuAssistant', body: 'menuAssistantBody' },
   { id: 'translate', glyph: 'globe', title: 'menuTranslate', body: 'menuTranslateBody' },
   { id: 'edit', glyph: 'pencil', title: 'menuEdit', body: 'menuEditBody' },
+  { id: 'settings', glyph: 'settings', title: 'menuSettings', body: 'menuSettingsBody' },
 ];
 
 // The menu grows for 220 ms; the tag fades in 120 ms after that (rule card 5276:7769).

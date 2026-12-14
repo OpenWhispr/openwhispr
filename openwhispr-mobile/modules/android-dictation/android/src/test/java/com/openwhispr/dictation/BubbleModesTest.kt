@@ -21,16 +21,29 @@ class BubbleModesTest {
     assertNull(StatusMessage.fromWire("unknown"))
   }
 
-  @Test fun `the menu offers Edit selection only with text selected`() {
-    assertEquals(listOf(BubbleMode.ASSISTANT, BubbleMode.TRANSLATE), BubbleMenuPolicy.rows(false, false).map { it.mode })
-    assertEquals(listOf(BubbleMode.ASSISTANT, BubbleMode.TRANSLATE, BubbleMode.EDIT), BubbleMenuPolicy.rows(true, false).map { it.mode })
+  @Test fun `the menu offers Edit selection only with text selected, and always ends with Settings`() {
+    assertEquals(
+      listOf(MenuItem.ASSISTANT, MenuItem.TRANSLATE, MenuItem.SETTINGS),
+      BubbleMenuPolicy.rows(assistantOn = true, hasSelection = false, assistantBlocked = false).map { it.item },
+    )
+    assertEquals(
+      listOf(MenuItem.ASSISTANT, MenuItem.TRANSLATE, MenuItem.EDIT, MenuItem.SETTINGS),
+      BubbleMenuPolicy.rows(assistantOn = true, hasSelection = true, assistantBlocked = false).map { it.item },
+    )
   }
 
-  @Test fun `without the assistant every row stays in the menu, greyed`() {
-    val rows = BubbleMenuPolicy.rows(true, assistantBlocked = true)
-    assertEquals(listOf(BubbleMode.ASSISTANT, BubbleMode.TRANSLATE, BubbleMode.EDIT), rows.map { it.mode })
-    assertTrue(rows.none { it.enabled })
-    assertTrue(BubbleMenuPolicy.rows(true, assistantBlocked = false).all { it.enabled })
+  @Test fun `with the Assistant off the hold menu offers only Settings`() {
+    val withoutSelection = BubbleMenuPolicy.rows(assistantOn = false, hasSelection = false, assistantBlocked = false)
+    val withBlockedSelection = BubbleMenuPolicy.rows(assistantOn = false, hasSelection = true, assistantBlocked = true)
+    assertEquals(listOf(MenuRow(MenuItem.SETTINGS, enabled = true)), withoutSelection)
+    assertEquals(listOf(MenuRow(MenuItem.SETTINGS, enabled = true)), withBlockedSelection)
+  }
+
+  @Test fun `without an available assistant its rows stay greyed while Settings stays enabled`() {
+    val rows = BubbleMenuPolicy.rows(assistantOn = true, hasSelection = true, assistantBlocked = true)
+    assertEquals(listOf(MenuItem.ASSISTANT, MenuItem.TRANSLATE, MenuItem.EDIT, MenuItem.SETTINGS), rows.map { it.item })
+    assertEquals(listOf(false, false, false, true), rows.map { it.enabled })
+    assertTrue(BubbleMenuPolicy.rows(assistantOn = true, hasSelection = true, assistantBlocked = false).all { it.enabled })
   }
 
   @Test fun `a failed take's tab stays 7 s, the others 4 s`() {
@@ -48,42 +61,34 @@ class BubbleModesTest {
       assertFalse(message.name, BubbleMenuPolicy.waitsForKey(message))
   }
 
-  @Test fun `the first-time hint shows three times, until the menu is used or turned off`() {
-    assertTrue(BubbleMenuPolicy.showsHint(null, menuUsed = false, timesShown = 0))
-    assertTrue(BubbleMenuPolicy.showsHint("menu", menuUsed = false, timesShown = 2))
-    assertFalse(BubbleMenuPolicy.showsHint("menu", menuUsed = false, timesShown = 3))
-    assertFalse(BubbleMenuPolicy.showsHint("menu", menuUsed = true, timesShown = 0))
-    assertFalse(BubbleMenuPolicy.showsHint("nothing", menuUsed = false, timesShown = 0))
-    assertFalse(BubbleMenuPolicy.showsHint("talk", menuUsed = false, timesShown = 0))
+  @Test fun `the first-time hint shows three times until the menu has been opened`() {
+    assertTrue(BubbleMenuPolicy.showsHint(menuUsed = false, timesShown = 0))
+    assertTrue(BubbleMenuPolicy.showsHint(menuUsed = false, timesShown = 2))
+    assertFalse(BubbleMenuPolicy.showsHint(menuUsed = false, timesShown = 3))
+    assertFalse(BubbleMenuPolicy.showsHint(menuUsed = true, timesShown = 0))
   }
 
   @Test fun `a finger finds the row under it, not the gaps or the edges`() {
-    val rows = BubbleMenuPolicy.rows(true, false)
-    // 6 padding, 44 rows, 2 gaps: rows at 6–50, 52–96, 98–142.
+    val rows = BubbleMenuPolicy.rows(assistantOn = true, hasSelection = true, assistantBlocked = false)
+    // 6 padding, 44 rows, 2 gaps: rows at 6–50, 52–96, 98–142, 144–188.
     assertNull(BubbleMenuPolicy.rowAt(3f, 50f, 208f, rows, 6f, 44f, 2f))
     assertEquals(0, BubbleMenuPolicy.rowAt(20f, 50f, 208f, rows, 6f, 44f, 2f))
     assertNull(BubbleMenuPolicy.rowAt(51f, 50f, 208f, rows, 6f, 44f, 2f))
     assertEquals(1, BubbleMenuPolicy.rowAt(60f, 50f, 208f, rows, 6f, 44f, 2f))
     assertEquals(2, BubbleMenuPolicy.rowAt(140f, 50f, 208f, rows, 6f, 44f, 2f))
-    assertNull(BubbleMenuPolicy.rowAt(150f, 50f, 208f, rows, 6f, 44f, 2f))
+    assertNull(BubbleMenuPolicy.rowAt(143f, 50f, 208f, rows, 6f, 44f, 2f))
+    assertEquals(3, BubbleMenuPolicy.rowAt(160f, 50f, 208f, rows, 6f, 44f, 2f))
+    assertNull(BubbleMenuPolicy.rowAt(192f, 50f, 208f, rows, 6f, 44f, 2f))
     assertNull(BubbleMenuPolicy.rowAt(20f, -1f, 208f, rows, 6f, 44f, 2f))
     assertNull(BubbleMenuPolicy.rowAt(20f, 209f, 208f, rows, 6f, 44f, 2f))
   }
 
-  @Test fun `holding shows the menu while the Assistant is on`() {
-    assertTrue(BubbleMenuPolicy.holdOpensMenu(null))
-    assertTrue(BubbleMenuPolicy.holdOpensMenu("menu"))
-    assertFalse(BubbleMenuPolicy.holdOpensMenu("talk"))
-    assertFalse(BubbleMenuPolicy.holdOpensMenu("nothing"))
-  }
-
-  @Test fun `with the Assistant off a hold is hold to talk`() {
-    assertTrue(BubbleMenuPolicy.holdToTalk("talk"))
-    // Builds before the Assistant switch saved "Nothing"; that now means off too.
-    assertTrue(BubbleMenuPolicy.holdToTalk("nothing"))
-    assertFalse(BubbleMenuPolicy.holdToTalk("menu"))
-    assertFalse(BubbleMenuPolicy.holdToTalk(null))
-    assertTrue(BubbleMenuPolicy.TALK_HOLD_MS < BubbleMenuPolicy.HOLD_MS)
+  @Test fun `the Assistant rows show unless the switch or workspace turned them off`() {
+    assertTrue(BubbleMenuPolicy.assistantOn(null))
+    assertTrue(BubbleMenuPolicy.assistantOn("menu"))
+    assertFalse(BubbleMenuPolicy.assistantOn("talk"))
+    // Builds before the Assistant switch saved "Nothing"; that means Assistant off too.
+    assertFalse(BubbleMenuPolicy.assistantOn("nothing"))
   }
 
   @Test fun `the tab stays while touched and leaves 4 s after it came out or was let go`() {

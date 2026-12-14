@@ -48,6 +48,8 @@
   <string name="ow_menu_translate_body">Into %1$s</string>
   <string name="ow_menu_edit">Edit selection</string>
   <string name="ow_menu_edit_body">Change what’s selected</string>
+  <string name="ow_menu_settings">Settings</string>
+  <string name="ow_menu_settings_body">Open app settings</string>
   <string name="ow_menu_sign_in_to_use">Sign in to use</string>
   <string name="ow_menu_unavailable">Not available</string>
   <string name="ow_menu_opened">Menu open</string>

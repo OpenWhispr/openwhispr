@@ -45,8 +45,16 @@ enum class AssistantBlock(val wire: String) {
   }
 }
 
+/** What can sit in the hold menu: the three assistant voice modes, and Settings. */
+enum class MenuItem(val mode: BubbleMode? = null) {
+  ASSISTANT(BubbleMode.ASSISTANT),
+  TRANSLATE(BubbleMode.TRANSLATE),
+  EDIT(BubbleMode.EDIT),
+  SETTINGS,
+}
+
 /** One row of the hold menu. */
-data class MenuRow(val mode: BubbleMode, val enabled: Boolean)
+data class MenuRow(val item: MenuItem, val enabled: Boolean)
 
 /** Decisions behind the hold menu and the status tab, kept free of Android views so they can be unit tested. */
 object BubbleMenuPolicy {
@@ -68,13 +76,17 @@ object BubbleMenuPolicy {
   const val EDIT_HIGHLIGHT_MS = 1200L
 
   /**
-   * Assistant and Translate always; Edit selection only when text is selected. All three run on the
-   * assistant, so when it isn't available (signed out, plan, policy) every row is greyed and says why.
+   * With the Assistant on: Assistant and Translate always, Edit selection when text is selected
+   * (all three greyed when the assistant isn't available), and Settings at the bottom.
+   * With the Assistant off: only Settings. Settings is always enabled.
    */
-  fun rows(hasSelection: Boolean, assistantBlocked: Boolean): List<MenuRow> = buildList {
-    add(MenuRow(BubbleMode.ASSISTANT, !assistantBlocked))
-    add(MenuRow(BubbleMode.TRANSLATE, !assistantBlocked))
-    if (hasSelection) add(MenuRow(BubbleMode.EDIT, !assistantBlocked))
+  fun rows(assistantOn: Boolean, hasSelection: Boolean, assistantBlocked: Boolean): List<MenuRow> = buildList {
+    if (assistantOn) {
+      add(MenuRow(MenuItem.ASSISTANT, !assistantBlocked))
+      add(MenuRow(MenuItem.TRANSLATE, !assistantBlocked))
+      if (hasSelection) add(MenuRow(MenuItem.EDIT, !assistantBlocked))
+    }
+    add(MenuRow(MenuItem.SETTINGS, true))
   }
 
   /**
@@ -125,14 +137,12 @@ object BubbleMenuPolicy {
     return !(settling(sinceThemeSwitchMs) && typing)
   }
 
-  /** How long a press on the bubble with the Assistant off waits before it starts hold-to-talk. */
-  const val TALK_HOLD_MS = 300L
-
   /**
-   * Whether the bubble's hold opens the menu (Settings › Bubble › Assistant on). With the Assistant
-   * off ("talk", or "nothing" from builds before the switch) a hold is hold-to-talk instead.
+   * Whether the Assistant rows show in the hold menu (Settings › Bubble › Assistant on, and not
+   * turned off by the workspace). "talk" and "nothing" (from earlier builds) both mean Assistant off,
+   * leaving only Settings in the hold menu.
    */
-  fun holdOpensMenu(setting: String?) = setting != "talk" && setting != "nothing"
+  fun assistantOn(setting: String?) = setting != "talk" && setting != "nothing"
 
   /**
    * The menu follows Size & look's size like the bubble, kept between 87.5 % and 125 % so its
@@ -145,9 +155,6 @@ object BubbleMenuPolicy {
 
   /** The open menu follows Size & look's see-through like the bubble, but never below [MENU_MIN_ALPHA]. */
   fun menuAlpha(bubbleAlpha: Float) = if (bubbleAlpha.isNaN()) 1f else bubbleAlpha.coerceIn(MENU_MIN_ALPHA, 1f)
-
-  /** Whether a hold records while the finger is down and pastes on release (the Assistant is off). */
-  fun holdToTalk(setting: String?) = !holdOpensMenu(setting)
 
   /** A tab touched by a finger stays; otherwise it leaves [holdMs] after it last came out or was let go. */
   fun tabLeavesAt(shownAt: Long, releasedAt: Long?, touching: Boolean, holdMs: Long = TAB_HOLD_MS): Long? =
@@ -165,9 +172,9 @@ object BubbleMenuPolicy {
    */
   fun waitsForKey(message: StatusMessage) = message == StatusMessage.KEY_PROBLEM || message == StatusMessage.OUT_OF_CREDIT
 
-  /** Whether the first-time hint shows now: the menu is on and hasn't been opened, and it has shown fewer than 3 times. */
-  fun showsHint(holdAction: String?, menuUsed: Boolean, timesShown: Int) =
-    holdOpensMenu(holdAction) && !menuUsed && timesShown < HINT_TIMES
+  /** Whether the first-time hint shows now: the menu hasn't been opened, and it has shown fewer than 3 times. */
+  fun showsHint(menuUsed: Boolean, timesShown: Int) =
+    !menuUsed && timesShown < HINT_TIMES
 
   /**
    * Translate offers its target in the second line ("Into Spanish"). The target is the label saved in

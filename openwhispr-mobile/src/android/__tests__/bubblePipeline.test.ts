@@ -243,7 +243,7 @@ describe('a workspace with the assistant turned off', () => {
     mockPolicyListeners.forEach((listener) => listener());
   });
 
-  it('hides the menu: a hold is hold to talk, and comes back when the policy allows it', () => {
+  it('hides the assistant rows in the hold menu when blocked by workspace policy, and restores them when allowed', () => {
     mockAssistantOff = true;
     mockPolicyListeners.forEach((listener) => listener());
     expect(native.setMenuContext).toHaveBeenLastCalledWith(

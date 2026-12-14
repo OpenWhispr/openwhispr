@@ -94,8 +94,8 @@ export function syncBubbleMenu(): void {
   const context = {
     translateTarget: translateTarget(),
     assistantBlock: assistantBlock(),
-    // A workspace that turned the assistant off hides the menu: a hold is hold to talk, as with
-    // Settings' Assistant switch off.
+    // A workspace that turned the assistant off hides the assistant rows from the hold menu,
+    // leaving only Settings, as with Settings' Assistant switch off.
     holdAction: bubbleHoldAction(),
   };
   const key = JSON.stringify(context);

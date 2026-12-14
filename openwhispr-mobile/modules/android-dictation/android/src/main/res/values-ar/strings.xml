@@ -48,6 +48,8 @@
   <string name="ow_menu_translate_body">إلى %1$s</string>
   <string name="ow_menu_edit">تعديل التحديد</string>
   <string name="ow_menu_edit_body">يغيّر النص المحدد</string>
+  <string name="ow_menu_settings">الإعدادات</string>
+  <string name="ow_menu_settings_body">يفتح إعدادات التطبيق</string>
   <string name="ow_menu_sign_in_to_use">سجّل الدخول للاستخدام</string>
   <string name="ow_menu_unavailable">غير متاح</string>
   <string name="ow_menu_opened">القائمة مفتوحة</string>

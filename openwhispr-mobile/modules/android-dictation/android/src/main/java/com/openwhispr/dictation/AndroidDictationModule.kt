@@ -75,7 +75,7 @@ class AndroidDictationModule : Module() {
   private val themeFade = ThemeFade()
   override fun definition() = ModuleDefinition {
     Name("AndroidDictation")
-    Events("onStart", "onRecording", "onRetry", "onDismiss", "onError", "onCancel", "onOpenResult", "onOpenPlans", "onOpenSignIn", "onOpenModels", "onOpenApp", "onErrorReport", "onStatusChange", "pcm-frame", "dictation-pcm", "pcm-error", "pcm-stopped", "local-meeting-stopped", "local-meeting-error", "onNavigationBarChange", "onFieldEdited", "onLearnedUndo", "onLearnedRedo", "onOpenDictionary", "onSpeechProgress")
+    Events("onStart", "onRecording", "onRetry", "onDismiss", "onError", "onCancel", "onOpenResult", "onOpenPlans", "onOpenSignIn", "onOpenModels", "onOpenSettings", "onOpenApp", "onErrorReport", "onStatusChange", "pcm-frame", "dictation-pcm", "pcm-error", "pcm-stopped", "local-meeting-stopped", "local-meeting-error", "onNavigationBarChange", "onFieldEdited", "onLearnedUndo", "onLearnedRedo", "onOpenDictionary", "onSpeechProgress")
     OnCreate {
       appContext.reactContext?.let { DebugLog.init(it) }
       DebugLog.event('I', "app", "module.created", "module" to "m$instanceNumber", "since_ms" to DebugLog.processAgeMs())
@@ -141,6 +141,12 @@ class AndroidDictationModule : Module() {
     /** Who holds the microphone: `meeting`, `bubble`, `in_app`, `practice`, or null when it's free. */
     /** Errors the native side saw while JS wasn't listening, for Sentry (sent only with Usage analytics on). */
     Function("takeErrorReports") { DebugLog.init(context); DebugLog.takeReports() }
+    /** Consumes a pending screen open requested from the bubble before Root mounted. */
+    Function("takePendingOpen") {
+      val event = DictationService.pendingOpen
+      DictationService.pendingOpen = null
+      event
+    }
     Function("getMicrophoneOwner") { WavRecorder.holder?.owner }
     Function("getDebugInfo") {
       DebugLog.init(context)

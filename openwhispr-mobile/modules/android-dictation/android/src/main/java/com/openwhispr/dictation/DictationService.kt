@@ -42,6 +42,8 @@ class DictationService : Service() {
     /** Whether one of OpenWhispr's own screens is in front. A process restarted without one has none. */
     var appVisible = false
     var practiceVisible = false
+    /** A screen requested from the bubble before Root mounted, consumed once it opens. */
+    @Volatile var pendingOpen: String? = null
     const val PREFERENCES = "bubble"
     /** How often the listening bubble hears the microphone's level. */
     const val LEVEL_WINDOW_MS = 20
@@ -279,7 +281,7 @@ class DictationService : Service() {
    */
   private fun showHint() {
     val shown = preferences.getInt("hintShown", 0)
-    if (!BubbleMenuPolicy.showsHint(preferences.getString("holdAction", null), preferences.getBoolean("menuUsed", false), shown)) return
+    if (!BubbleMenuPolicy.showsHint(preferences.getBoolean("menuUsed", false), shown)) return
     if (state != BubbleState.READY || root?.visibility != View.VISIBLE || tab.showing || dragging) return
     preferences.edit().putInt("hintShown", shown + 1).apply()
     val words = getString(R.string.ow_bubble_hint)
@@ -675,6 +677,7 @@ class DictationService : Service() {
     else if (state == BubbleState.RECOVER) setState(BubbleState.READY)
   }
   private fun openApp(event: String) {
+    if (event == "onOpenSettings") pendingOpen = event
     emit?.invoke(event, emptyMap())
     packageManager.getLaunchIntentForPackage(packageName)?.let { startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
   }
@@ -704,15 +707,6 @@ class DictationService : Service() {
     if (moved || stopping || !canStartGesture()) return@Runnable
     menuThisTouch = true
     openMenu()
-  }
-  /** With the Assistant off, a hold is hold-to-talk: it records while held and pastes on release. */
-  private var talking = false
-  private val holdToTalk = Runnable {
-    if (moved || stopping || !canStartGesture()) return@Runnable
-    face?.let { release(it) }
-    face?.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-    tapToDictate()
-    talking = state == BubbleState.LISTENING
   }
 
   private fun canStartGesture() =
@@ -762,20 +756,13 @@ class DictationService : Service() {
         // A touch brings a shrunk bubble straight back, so the drag and the tap work on the full bubble.
         touched = true; wake(animate = false); handler.removeCallbacks(idleShrink)
         bubble.animate().scaleX(0.94f).scaleY(0.94f).setDuration(80).setInterpolator(BubbleMotion.easeOut).start()
-        talking = false
-        val holdAction = preferences.getString("holdAction", null)
-        if (BubbleMenuPolicy.holdOpensMenu(holdAction)) {
-          bubble.holdRing(true)
-          handler.postDelayed(holdForMenu, BubbleMenuPolicy.HOLD_MS)
-        } else handler.postDelayed(holdToTalk, BubbleMenuPolicy.TALK_HOLD_MS)
+        bubble.holdRing(true)
+        handler.postDelayed(holdForMenu, BubbleMenuPolicy.HOLD_MS)
       }
       MotionEvent.ACTION_MOVE -> {
         if (open != null) { open.highlighted = open.rowAtScreen(event.rawX, event.rawY); return }
-        // A finger that drifts while talking keeps talking and the bubble stays where it is; on the ✕
-        // it grows, ready to cancel.
-        if (talking) { cancelButton?.underFinger = overCancel(event); return }
         if (!moved && abs(event.rawX - downX) + abs(event.rawY - downY) > dp(12f)) {
-          moved = true; handler.removeCallbacks(holdForMenu); handler.removeCallbacks(holdToTalk)
+          moved = true; handler.removeCallbacks(holdForMenu)
           bubble.holdRing(false); release(bubble); startDrag()
         }
         if (moved) {
@@ -788,11 +775,9 @@ class DictationService : Service() {
         }
       }
       MotionEvent.ACTION_UP -> {
-        handler.removeCallbacks(holdForMenu); handler.removeCallbacks(holdToTalk); touched = false
+        handler.removeCallbacks(holdForMenu); touched = false
         // A layer change waits for the finger to lift; this runs after the touch is handled.
         checkLayer()
-        // Released on the ✕: the take is thrown away. Anywhere else pastes.
-        if (talking) { talking = false; finish(overCancel(event)); return }
         if (open != null) {
           val row = open.rowAtScreen(event.rawX, event.rawY)
           when {
@@ -814,10 +799,8 @@ class DictationService : Service() {
         }
       }
       MotionEvent.ACTION_CANCEL -> {
-        handler.removeCallbacks(holdForMenu); handler.removeCallbacks(holdToTalk); touched = false
+        handler.removeCallbacks(holdForMenu); touched = false
         checkLayer()
-        // The system took the touch: a hold-to-talk take is discarded, as before the menu.
-        if (talking) { talking = false; finish(true) }
         bubble.holdRing(false); release(bubble)
         if (moved) { endDrag(); place() }
         menuThisTouch = false; menuTouch = false
@@ -852,23 +835,26 @@ class DictationService : Service() {
     hideHint()
     if (state == BubbleState.RETRY) dismiss() else if (state == BubbleState.RECOVER) setState(BubbleState.READY)
     tab.hide()
-    val selected = InsertionService.instance?.hasSelection() == true
+    val assistantOn = BubbleMenuPolicy.assistantOn(preferences.getString("holdAction", null))
+    val selected = assistantOn && InsertionService.instance?.hasSelection() == true
     val block = AssistantBlock.fromWire(preferences.getString("assistantBlock", null))
     val target = BubbleMenuPolicy.translateTarget(preferences.getString("translateTarget", null))
     val copy = MenuCopy(
       title = { getString(when (it) {
-        BubbleMode.ASSISTANT -> R.string.ow_menu_assistant
-        BubbleMode.TRANSLATE -> R.string.ow_menu_translate
-        else -> R.string.ow_menu_edit
+        MenuItem.ASSISTANT -> R.string.ow_menu_assistant
+        MenuItem.TRANSLATE -> R.string.ow_menu_translate
+        MenuItem.EDIT -> R.string.ow_menu_edit
+        MenuItem.SETTINGS -> R.string.ow_menu_settings
       }) },
       subtitle = { when (it) {
-        BubbleMode.ASSISTANT -> getString(R.string.ow_menu_assistant_body)
-        BubbleMode.TRANSLATE -> getString(R.string.ow_menu_translate_body, target)
-        else -> getString(R.string.ow_menu_edit_body)
+        MenuItem.ASSISTANT -> getString(R.string.ow_menu_assistant_body)
+        MenuItem.TRANSLATE -> getString(R.string.ow_menu_translate_body, target)
+        MenuItem.EDIT -> getString(R.string.ow_menu_edit_body)
+        MenuItem.SETTINGS -> getString(R.string.ow_menu_settings_body)
       } },
       blockedReason = getString(if (block == AssistantBlock.SIGN_IN) R.string.ow_menu_sign_in_to_use else R.string.ow_menu_unavailable),
     )
-    val view = HoldMenuView(this, regular, font, BubbleMenuPolicy.rows(selected, block != null), copy, BubbleMenuPolicy.menuScale(scale))
+    val view = HoldMenuView(this, regular, font, BubbleMenuPolicy.rows(assistantOn, selected, block != null), copy, BubbleMenuPolicy.menuScale(scale))
     view.onPick = { pick(it) }
     menu = view
     holder.addView(view, 0, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8f).toInt() })
@@ -899,7 +885,11 @@ class DictationService : Service() {
       return
     }
     face?.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-    begin(row.mode)
+    if (row.item == MenuItem.SETTINGS) {
+      openApp("onOpenSettings")
+      return
+    }
+    row.item.mode?.let { begin(it) }
   }
 
   // Dragging ---------------------------------------------------------------------------------

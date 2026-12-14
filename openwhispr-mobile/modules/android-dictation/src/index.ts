@@ -179,6 +179,8 @@ interface NativeDictation {
   getDebugInfo?(): DebugInfo;
   /** Errors the native side saw (refused microphone, pipeline timeout), for Sentry. */
   takeErrorReports?(): Record<string, string>[];
+  /** Consumes a pending screen open requested from the bubble before Root mounted. */
+  takePendingOpen?(): string | null;
 }
 export type MicrophoneOwner = 'meeting' | 'bubble' | 'in_app' | 'practice';
 export interface DebugInfo {
@@ -223,6 +225,7 @@ export const dictationEvents = AndroidDictation
       onOpenPlans: () => void;
       onOpenSignIn: () => void;
       onOpenModels: () => void;
+      onOpenSettings: () => void;
       onStatusChange: () => void;
       /** Parakeet: windows decoded so far of the recording's total (a meeting's "Part 3 of 8"). */
       onSpeechProgress: (event: { done: number; total: number }) => void;

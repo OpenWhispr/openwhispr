@@ -128,7 +128,7 @@ describe('the Assistant switch', () => {
     expect(load().useBubbleAssistant.getState().on).toBe(false);
   });
 
-  it('off makes a hold hold-to-talk on the bubble; on brings the menu back', () => {
+  it('off leaves only Settings in the hold menu; on brings the assistant rows back', () => {
     const { setBubbleAssistant, useBubbleAssistant } = load();
     setBubbleAssistant(false);
     expect(useBubbleAssistant.getState().on).toBe(false);
@@ -138,7 +138,7 @@ describe('the Assistant switch', () => {
     expect(mockSetMenuContext).toHaveBeenLastCalledWith({ holdAction: 'menu' });
   });
 
-  it("keeps hold to talk while the workspace has the assistant off, and keeps the user's choice", () => {
+  it("keeps the assistant rows off while the workspace disables them, and keeps the user's choice", () => {
     mockAssistantOff = true;
     const { setBubbleAssistant, bubbleHoldAction } = load();
     setBubbleAssistant(true);
