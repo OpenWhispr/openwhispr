@@ -28,7 +28,7 @@ export type LocalSetupLabel = "fast" | "slower" | "unavailable";
 export type MachineType =
   | "pc-under-16"
   | "pc-16-plus"
-  | "pc-nvidia"
+  | "pc-gpu"
   | "mac-under-16"
   | "mac-16-plus" // the cautious row for unread chips
   | `mac-m${number}` // base chip, e.g. "mac-m4"
@@ -102,8 +102,8 @@ interface LocalSetupTable {
     cleanup: string;
     assistant: string;
   };
-  /** Machine-type cut-offs: an NVIDIA card counts from this much video memory; "16" in the type names. */
-  classification: { nvidiaMinVramMb: number; memoryBandGb: number };
+  /** Machine-type cut-offs: a Vulkan GPU counts from this much video memory; "16" in the type names. */
+  classification: { gpuMinVramMb: number; memoryBandGb: number };
   memoryNeededGb: Record<"cleanup" | "assistant", { mac: number; pc: number }>;
   graphicsPackBytes: Record<string, number>;
   olderMacDictation: DictationEntry;
@@ -146,7 +146,7 @@ export function isAppleChipMac(profile: ComputerProfile): boolean {
 }
 
 export function classifyMachine(profile: ComputerProfile): MachineType {
-  const { memoryBandGb, nvidiaMinVramMb } = table.classification;
+  const { memoryBandGb, gpuMinVramMb } = table.classification;
   if (isAppleChipMac(profile)) {
     if (!(profile.memoryGb >= memoryBandGb)) return "mac-under-16";
     const chip = profile.appleChip;
@@ -168,8 +168,11 @@ export function classifyMachine(profile: ComputerProfile): MachineType {
     }
     return "mac-16-plus";
   }
-  const vramMb = profile.nvidia?.vramMb;
-  if (vramMb != null && vramMb >= nvidiaMinVramMb) return "pc-nvidia";
+  const hasVulkanPack = Boolean(table.graphicsPackBytes[`${profile.platform}-${profile.arch}`]);
+  const vramMb = profile.gpu?.vramMb;
+  if (profile.platform !== "darwin" && hasVulkanPack && vramMb != null && vramMb >= gpuMinVramMb) {
+    return "pc-gpu";
+  }
   return profile.memoryGb >= memoryBandGb ? "pc-16-plus" : "pc-under-16";
 }
 
@@ -432,7 +435,7 @@ export function buildLocalSetupPlan(input: {
 
   const packBytes = table.graphicsPackBytes[`${profile.platform}-${profile.arch}`];
   const graphicsPack: LocalSetupDownload | null =
-    machineType === "pc-nvidia" && packBytes
+    machineType === "pc-gpu" && packBytes
       ? { kind: "llamaVulkan", id: "llama-vulkan", bytes: packBytes }
       : null;
 

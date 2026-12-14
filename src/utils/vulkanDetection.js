@@ -6,11 +6,11 @@ const VULKAN_VENDOR_IDS = new Set([
   0x8086, // Intel
 ]);
 
-const VENDOR_NAMES = {
+const VENDOR_NAMES = Object.freeze({
   0x10de: "NVIDIA",
   0x1002: "AMD",
   0x8086: "Intel",
-};
+});
 
 function parseDeviceName(gpuInfo, activeGpu) {
   const renderer = gpuInfo.auxAttributes?.glRenderer;
@@ -61,4 +61,11 @@ function clearCache() {
   cachedResult = null;
 }
 
-module.exports = { detectVulkanGpu, readActiveGpu, parseDeviceName, clearCache };
+module.exports = {
+  detectVulkanGpu,
+  readActiveGpu,
+  parseDeviceName,
+  clearCache,
+  VULKAN_VENDOR_IDS,
+  VENDOR_NAMES,
+};
