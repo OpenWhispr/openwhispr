@@ -7,19 +7,21 @@ import { providerDisplayName, type InferenceSelection } from '@/android/provider
 import { getPreferredTranscriptionLanguages } from '@/android/shared/lib/transcriptionLanguage';
 import type { ProcessingMode, UserConfig } from '@/android/types';
 import { speechModelSupportsLanguages } from '../speechCapabilities';
-import type { AndroidSpeechModelId } from '../speechSelection';
-import { DEFAULT_TEXT_MODEL, type AndroidModelId } from '../models';
+import { DEFAULT_SPEECH_MODEL, type AndroidSpeechModelId } from '../speechSelection';
+import { selectedCleanupModel, selectedTextModelFor } from '../cleanupSelection';
+import { type AndroidModelId } from '../models';
 import { LIVE_MODEL, meetingKey } from '../providers/liveMeeting';
 import { MODEL_ROWS, modelName, useModelsReady } from './modelCatalog';
 import type { KeyTask } from './ownKey';
 import { differsFromDefault, type ProcessingDefault } from './processingDefault';
 import type { SettingsT } from './strings';
 
-/** The on-phone model a task uses: speech for audio, text for words. */
+/** The on-phone model a task uses: speech for audio, cleanup for cleanup, text for notes/agent. */
 export function phoneModelFor(config: UserConfig | null, task: KeyTask): AndroidModelId {
-  return task === 'dictation' || task === 'upload'
-    ? (config?.androidSpeechModel ?? 'parakeet-v3')
-    : (config?.androidTextModel ?? DEFAULT_TEXT_MODEL);
+  if (task === 'dictation' || task === 'upload')
+    return config?.androidSpeechModel ?? DEFAULT_SPEECH_MODEL;
+  if (task === 'cleanup') return selectedCleanupModel(config);
+  return selectedTextModelFor(config);
 }
 
 /**
@@ -118,7 +120,7 @@ export function useChoosePhone(t: SettingsT) {
     // Until the phone's models are checked, a missing model can't be told from an unchecked one.
     if (!checked) return;
     const languages = getPreferredTranscriptionLanguages();
-    const speechId = useConfigStore.getState().config?.androidSpeechModel ?? 'parakeet-v3';
+    const speechId = useConfigStore.getState().config?.androidSpeechModel ?? DEFAULT_SPEECH_MODEL;
     const usable = MODEL_ROWS.filter(
       (row) =>
         row.kind === 'speech' &&

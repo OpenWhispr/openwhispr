@@ -29,10 +29,14 @@ jest.mock('expo-file-system/legacy', () => ({
 }));
 jest.mock('../models', () => ({
   DEFAULT_TEXT_MODEL: 'qwen-small',
+  defaultCleanupModel: () => 'openwhispr-text-edit-0.8b-v1-q8_0',
+  modelSupported: () => true,
   ANDROID_MODELS: {
-    'parakeet-v3': { title: 'Parakeet' },
-    'qwen-balanced': { title: 'Qwen' },
-    'qwen-small': { title: 'Qwen 0.5B' },
+    'openwhispr-ribbon-1': { kind: 'speech', title: 'Ribbon 1' },
+    'parakeet-v3': { kind: 'speech', meetings: true, title: 'Parakeet' },
+    'openwhispr-text-edit-0.8b-v1-q8_0': { kind: 'cleanup', title: 'OpenWhispr Text Edit 0.8B' },
+    'qwen-balanced': { kind: 'text', title: 'Qwen' },
+    'qwen-small': { kind: 'text', title: 'Qwen 0.5B' },
   },
 }));
 jest.mock('../deviceCheck', () => ({

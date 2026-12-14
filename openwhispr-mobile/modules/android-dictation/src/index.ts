@@ -69,6 +69,7 @@ export interface BubbleMenuContext {
   holdAction?: 'menu' | 'talk';
 }
 interface NativeDictation {
+  getTotalMemoryBytes?(): number;
   getDeviceProfile(): DeviceProfile;
   getLocale(): string;
   /** Every language set on the phone, in its order. Missing on builds before the Assistant page. */
@@ -136,6 +137,8 @@ interface NativeDictation {
   cancelSampleDecode(id: string): void;
   decodeSampleAudio(uri: string, id: string): Promise<Recording>;
   sha256(uri: string): Promise<string>;
+  extractTarBz2(archivePath: string, destDir: string): Promise<void>;
+  cancelExtractTarBz2?(destDir: string): void;
   transcribeParakeet(uri: string, modelDirectory: string): Promise<LocalSpeechResult>;
   cancelParakeet(): void;
   releaseParakeet(): Promise<void>;

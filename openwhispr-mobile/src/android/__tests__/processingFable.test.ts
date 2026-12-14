@@ -27,23 +27,47 @@ jest.mock('@/android/strings', () => ({
 }));
 jest.mock('../settings/kit', () => ({ showToast: jest.fn() }));
 const mockReady = new Set<string>();
-jest.mock('../models', () => ({
-  DEFAULT_TEXT_MODEL: 'qwen-small',
-  ANDROID_MODELS: {
-    'parakeet-v3': { title: 'Parakeet v3', bytes: 670_000_000 },
-    'qwen-balanced': { title: 'Qwen3 1.7B', bytes: 1_100_000_000 },
-    'qwen-small': { title: 'Qwen 0.5B', bytes: 491_400_032 },
-    'meeting-speakers': { title: 'Meeting speakers', bytes: 42_000_000 },
-  },
-  modelReady: async (id: string) => mockReady.has(id),
-  downloadAndroidModel: jest.fn(async () => undefined),
-  cancelAndroidDownload: jest.fn(async () => undefined),
-  removeAndroidModel: jest.fn(async () => undefined),
-  useModelDownloads: Object.assign(() => ({}), {
-    getState: () => ({ progress: {} }),
-    subscribe: () => () => undefined,
-  }),
-}));
+jest.mock('../models', () => {
+  const models: Record<string, { kind: string; meetings?: boolean; title: string; bytes: number }> =
+    {
+      'openwhispr-ribbon-1': { kind: 'speech', title: 'Ribbon 1', bytes: 508_532_411 },
+      'parakeet-v3': { kind: 'speech', meetings: true, title: 'Parakeet v3', bytes: 670_000_000 },
+      'openwhispr-text-edit-0.8b-v1-q8_0': {
+        kind: 'cleanup',
+        title: 'OpenWhispr Text Edit 0.8B',
+        bytes: 811_843_616,
+      },
+      'openwhispr-text-edit-2b-v1-q4_k_m': {
+        kind: 'cleanup',
+        title: 'OpenWhispr Text Edit 2B',
+        bytes: 1_274_396_960,
+      },
+      'openwhispr-text-edit-4b-v1-q4_k_m': {
+        kind: 'cleanup',
+        title: 'OpenWhispr Text Edit 4B',
+        bytes: 2_708_804_800,
+      },
+      'qwen-balanced': { kind: 'text', title: 'Qwen3 1.7B', bytes: 1_100_000_000 },
+      'qwen-small': { kind: 'text', title: 'Qwen 0.5B', bytes: 491_400_032 },
+      'meeting-speakers': { kind: 'diarization', title: 'Meeting speakers', bytes: 42_000_000 },
+    };
+  return {
+    DEFAULT_TEXT_MODEL: 'qwen-small',
+    defaultCleanupModel: () => 'openwhispr-text-edit-0.8b-v1-q8_0',
+    recommendedCleanupModel: () => 'openwhispr-text-edit-0.8b-v1-q8_0',
+    modelSupported: () => true,
+    modelBytes: (id: string) => models[id]?.bytes ?? 0,
+    ANDROID_MODELS: models,
+    modelReady: async (id: string) => mockReady.has(id),
+    downloadAndroidModel: jest.fn(async () => undefined),
+    cancelAndroidDownload: jest.fn(async () => undefined),
+    removeAndroidModel: jest.fn(async () => undefined),
+    useModelDownloads: Object.assign(() => ({}), {
+      getState: () => ({ progress: {} }),
+      subscribe: () => () => undefined,
+    }),
+  };
+});
 
 // The app's localStorage is SQLite-backed; a plain in-memory one stands in here.
 const memory = new Map<string, string>();
@@ -282,13 +306,17 @@ describe('Processing · Fable’s take', () => {
   });
 
   it('on device moves the tasks whose model is here now and queues the rest', async () => {
+    mockReady.add('openwhispr-ribbon-1');
     mockReady.add('parakeet-v3');
     await places.moveTasksOnDevice(['dictation', 'cleanup']);
     expect(useConfigStore.getState().config?.inference?.dictation).toEqual({ mode: 'local' });
-    // Qwen isn't on the phone: cleanup waits for it.
+    // Text Edit isn't on the phone: cleanup waits for it.
     expect(useConfigStore.getState().config?.inference?.cleanup).toBeUndefined();
-    // Meetings record with Parakeet, already here; Meeting speakers downloads by itself.
-    await expect(places.missingForEverything()).resolves.toEqual(['qwen-small']);
+    // Dictation (Ribbon 1) and Meetings (Parakeet v3) are here; Text Edit and Qwen remain.
+    await expect(places.missingForEverything()).resolves.toEqual([
+      'openwhispr-text-edit-0.8b-v1-q8_0',
+      'qwen-small',
+    ]);
   });
 
   it('Cancel stops the queued downloads; tasks that moved stay, waiting tasks stay put', async () => {
@@ -304,17 +332,22 @@ describe('Processing · Fable’s take', () => {
     models.cancelAndroidDownload.mockImplementationOnce(async () =>
       fail(new Error('downloadCancelled')),
     );
+    mockReady.add('openwhispr-ribbon-1');
     mockReady.add('parakeet-v3');
-    await places.moveTasksOnDevice(['dictation', 'cleanup', 'meeting']);
-    // Meetings need only their Meeting recording model, Parakeet, which is here.
-    expect(places.usePhoneQueue.getState().jobs.map((job) => job.id)).toEqual(['qwen-small']);
+    await places.moveTasksOnDevice(['dictation', 'cleanup', 'notes', 'meeting']);
+    // Speech (Ribbon 1) and Meeting recording (Parakeet v3) are here; Text Edit and Qwen queue separately.
+    expect(places.usePhoneQueue.getState().jobs.map((job) => job.id)).toEqual([
+      'openwhispr-text-edit-0.8b-v1-q8_0',
+      'qwen-small',
+    ]);
     places.cancelPhoneDownloads();
-    expect(models.cancelAndroidDownload).toHaveBeenCalledWith('qwen-small');
+    expect(models.cancelAndroidDownload).toHaveBeenCalledWith('openwhispr-text-edit-0.8b-v1-q8_0');
     expect(places.usePhoneQueue.getState().jobs).toEqual([]);
     await new Promise((resolve) => setTimeout(resolve, 0));
     const inference = useConfigStore.getState().config?.inference;
     expect(inference?.dictation).toEqual({ mode: 'local' });
     expect(inference?.cleanup).toBeUndefined();
+    expect(inference?.notes).toBeUndefined();
     expect(inference?.meeting).toEqual({ mode: 'local' });
   });
 });

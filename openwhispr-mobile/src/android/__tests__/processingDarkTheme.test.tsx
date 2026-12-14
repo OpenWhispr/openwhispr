@@ -71,16 +71,25 @@ jest.mock('@/store/useProcessingModeStore', () => ({
 jest.mock('@/android/shared/store/useProcessingModeStore', () =>
   jest.requireMock('@/store/useProcessingModeStore'),
 );
-jest.mock('../models', () => ({
-  DEFAULT_TEXT_MODEL: 'qwen-small',
-  ANDROID_MODELS: {
+jest.mock('../models', () => {
+  const models: Record<string, { title: string; bytes: number }> = {
+    'openwhispr-ribbon-1': { title: 'Ribbon 1', bytes: 508532411 },
     'parakeet-v3': { title: 'Parakeet v3', bytes: 670478772 },
+    'openwhispr-text-edit-0.8b-v1-q8_0': { title: 'OpenWhispr Text Edit 0.8B', bytes: 811843616 },
     'qwen-balanced': { title: 'Qwen3 1.7B', bytes: 1100000000 },
     'qwen-small': { title: 'Qwen 0.5B', bytes: 491400032 },
-  },
-  modelReady: async () => true,
-  useModelDownloads: () => ({}),
-}));
+  };
+  return {
+    DEFAULT_TEXT_MODEL: 'qwen-small',
+    defaultCleanupModel: () => 'openwhispr-text-edit-0.8b-v1-q8_0',
+    recommendedCleanupModel: () => 'openwhispr-text-edit-0.8b-v1-q8_0',
+    modelSupported: () => true,
+    modelBytes: (id: string) => models[id]?.bytes ?? 0,
+    ANDROID_MODELS: models,
+    modelReady: async () => true,
+    useModelDownloads: () => ({}),
+  };
+});
 // The sheets are their own screens; this file checks the page and the shared pieces.
 jest.mock('../processingFable/TaskSheet', () => ({ TaskSheet: () => null }));
 jest.mock('../processingFable/AddKeySheet', () => ({ AddKeySheet: () => null }));

@@ -8,8 +8,9 @@ import { useProcessingModeStore } from '@/android/shared/store/useProcessingMode
 import { cloudAccessFor } from '@/lib/aiWorkflows';
 import { providerDisplayName } from '@/android/providers/mobileProviders';
 import { switchWorkflowMode } from '@/lib/workflowModeSwitch.android';
-import type { AndroidSpeechModelId } from '../speechSelection';
-import { ANDROID_MODELS, DEFAULT_TEXT_MODEL, type AndroidModelId } from '../models';
+import { DEFAULT_SPEECH_MODEL, type AndroidSpeechModelId } from '../speechSelection';
+import { selectedCleanupModel, selectedTextModelFor } from '../cleanupSelection';
+import { ANDROID_MODELS, modelBytes, type AndroidModelId } from '../models';
 import { Badge, Group, ListRow, SettingsPage, useReduceMotion, useSettings } from './kit';
 import { useKeyCheckColors } from './KeyCheckMark';
 import type { KeyProviderId } from './keyCheck';
@@ -110,13 +111,15 @@ function LiftValue({
 type PhoneKind = ModelKind | 'meeting';
 const KIND_ICON = {
   speech: 'AudioLines',
+  cleanup: 'Sparkles',
   text: 'Sparkles',
   meeting: 'AudioLines',
   diarization: 'UsersRound',
 } as const;
 const KIND_TITLE: Record<PhoneKind, SettingsKey> = {
   speech: 'speech',
-  text: 'textCleanup',
+  cleanup: 'textCleanup',
+  text: 'assistant',
   meeting: 'meetingRecording',
   diarization: 'meetingSpeakers',
 };
@@ -199,16 +202,18 @@ export default function ProcessingScreen() {
     ...(onPhone.some((task) => task === 'dictation' || task === 'upload')
       ? ['speech' as const]
       : []),
-    ...(onPhone.some((task) => task === 'cleanup' || task === 'notes' || task === 'agent')
-      ? ['text' as const]
-      : []),
+    ...(onPhone.includes('cleanup') ? ['cleanup' as const] : []),
+    ...(onPhone.some((task) => task === 'notes' || task === 'agent') ? ['text' as const] : []),
     ...(config?.inference?.meeting?.mode === 'local' ? (['meeting', 'diarization'] as const) : []),
   ];
   const meetingRows = meetingModelRows();
   const meetingId: AndroidModelId =
     meetingRows.find((row) => ready[row.id])?.id ?? meetingRows[0]?.id ?? 'parakeet-v3';
-  const speechId: AndroidSpeechModelId = config?.androidSpeechModel ?? 'parakeet-v3';
-  const textId: AndroidModelId = config?.androidTextModel ?? DEFAULT_TEXT_MODEL;
+  const speechId: AndroidSpeechModelId =
+    config?.androidSpeechModel ??
+    (DEFAULT_SPEECH_MODEL in ANDROID_MODELS ? DEFAULT_SPEECH_MODEL : 'parakeet-v3');
+  const cleanupId: AndroidModelId = selectedCleanupModel(config);
+  const textId: AndroidModelId = selectedTextModelFor(config);
   const modelValue = (id: AndroidModelId) =>
     progress[id] !== undefined
       ? `${Math.min(99, Math.round(progress[id]! * 100))}%`
@@ -276,12 +281,15 @@ export default function ProcessingScreen() {
             const id =
               kind === 'speech'
                 ? speechId
-                : kind === 'text'
-                  ? textId
-                  : kind === 'meeting'
-                    ? meetingId
-                    : 'meeting-speakers';
-            const row = MODEL_ROWS.find((item) => item.id === id)!;
+                : kind === 'cleanup'
+                  ? cleanupId
+                  : kind === 'text'
+                    ? textId
+                    : kind === 'meeting'
+                      ? meetingId
+                      : 'meeting-speakers';
+            const row = MODEL_ROWS.find((item) => item.id === id);
+            const sizeBytes = modelBytes(id);
             return (
               <ListRow
                 key={kind}
@@ -289,8 +297,8 @@ export default function ProcessingScreen() {
                 title={t(KIND_TITLE[kind])}
                 subtitle={
                   kind === 'diarization'
-                    ? `${t('meetingSpeakersBody')} · ${formatSize(ANDROID_MODELS[id].bytes)}`
-                    : `${modelName(id)} · ${ready[id] && row.line ? t(row.line) : formatSize(ANDROID_MODELS[id].bytes)}`
+                    ? `${t('meetingSpeakersBody')} · ${formatSize(sizeBytes)}`
+                    : `${modelName(id)} · ${ready[id] && row?.line ? t(row.line) : formatSize(sizeBytes)}`
                 }
                 trailing={
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>

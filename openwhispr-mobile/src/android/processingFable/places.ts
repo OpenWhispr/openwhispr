@@ -24,15 +24,15 @@ import {
 import type { ProcessingMode, UserConfig } from '@/android/types';
 import i18n from '../strings';
 import {
-  ANDROID_MODELS,
   cancelAndroidDownload,
   downloadAndroidModel,
+  modelBytes,
   modelReady,
   removeAndroidModel,
   useModelDownloads,
-  DEFAULT_TEXT_MODEL,
   type AndroidModelId,
 } from '../models';
+import { selectedCleanupModel, selectedTextModelFor } from '../cleanupSelection';
 import { LIVE_MODEL, isLiveProvider, meetingKey } from '../providers/liveMeeting';
 import { KEY_CHECK_DELAY_MS, type KeyCheckResult, type KeyProviderId } from '../settings/keyCheck';
 import {
@@ -57,7 +57,7 @@ import { showToast } from '../settings/kit';
 import { settingsT, type SettingsT } from '../settings/strings';
 import type { LucideIconName } from '@/components/ui/SystemIcon';
 import { fableT } from './strings';
-import { canTranscribeMeetings } from '../speechSelection';
+import { canTranscribeMeetings, DEFAULT_SPEECH_MODEL } from '../speechSelection';
 import { meetingModelRows } from '../settings/modelCatalog';
 
 /**
@@ -560,16 +560,18 @@ export async function everythingOnCloud(): Promise<() => Promise<void>> {
  * `meeting`: the Meeting recording model, a speech model that can transcribe meetings, apart
  * from dictation's. Meeting speakers downloads by itself (liveSpeakers/speakerModel.ts).
  */
-export type PhoneKind = 'speech' | 'text' | 'meeting';
+export type PhoneKind = 'speech' | 'cleanup' | 'text' | 'meeting';
 export function kindOf(task: SheetTask): PhoneKind {
   if (task === 'meeting') return 'meeting';
+  if (task === 'cleanup') return 'cleanup';
   return task === 'dictation' || task === 'upload' ? 'speech' : 'text';
 }
 export function phoneModelOf(config: UserConfig | null, kind: PhoneKind): AndroidModelId {
-  if (kind === 'speech') return config?.androidSpeechModel ?? 'parakeet-v3';
-  if (kind === 'text') return config?.androidTextModel ?? DEFAULT_TEXT_MODEL;
+  if (kind === 'speech') return config?.androidSpeechModel ?? DEFAULT_SPEECH_MODEL;
+  if (kind === 'cleanup') return selectedCleanupModel(config);
+  if (kind === 'text') return selectedTextModelFor(config);
   // The dictation model when it can do meetings, else the catalog's first meeting model.
-  const dictation = config?.androidSpeechModel ?? 'parakeet-v3';
+  const dictation = config?.androidSpeechModel ?? DEFAULT_SPEECH_MODEL;
   return canTranscribeMeetings(dictation)
     ? dictation
     : (meetingModelRows()[0]?.id ?? 'parakeet-v3');
@@ -634,7 +636,7 @@ async function runQueue() {
       if (landed) await moveOnDevice(current.tasks).catch(() => undefined);
       usePhoneQueue.setState((state) => ({
         jobs: state.jobs.slice(1),
-        doneBytes: state.doneBytes + ANDROID_MODELS[job.id].bytes,
+        doneBytes: state.doneBytes + modelBytes(job.id),
       }));
     }
   } finally {
@@ -676,7 +678,7 @@ export async function moveTasksOnDevice(tasks: SheetTask[]): Promise<void> {
       if (existing) existing.tasks = [...new Set([...existing.tasks, ...waiting])];
       else {
         jobs.push({ id, tasks: waiting });
-        added += ANDROID_MODELS[id].bytes;
+        added += modelBytes(id);
       }
     }
     return { jobs, totalBytes: state.totalBytes + added };
@@ -712,7 +714,9 @@ export function cancelPhoneDownloads() {
 export async function missingForEverything(): Promise<AndroidModelId[]> {
   const config = useConfigStore.getState().config;
   const ids = [
-    ...new Set((['speech', 'text', 'meeting'] as const).map((kind) => phoneModelOf(config, kind))),
+    ...new Set(
+      (['speech', 'cleanup', 'text', 'meeting'] as const).map((kind) => phoneModelOf(config, kind)),
+    ),
   ];
   const ready = await Promise.all(ids.map((id) => modelReady(id).catch(() => false)));
   return ids.filter((_, index) => !ready[index]);

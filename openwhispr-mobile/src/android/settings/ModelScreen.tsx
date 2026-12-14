@@ -3,26 +3,35 @@ import { useLocalSearchParams } from 'expo-router';
 import { create } from 'zustand';
 import { useConfigStore } from '@/android/store/useConfigStore';
 import { useHome } from '../home/kit';
-import { ANDROID_MODELS, removeAndroidModel, type AndroidModelId } from '../models';
-import { canTranscribeMeetings, type AndroidSpeechModelId } from '../speechSelection';
-import { DEFAULT_TEXT_MODEL, modelSupported } from '../models';
+import { selectedCleanupModel, selectedTextModelFor } from '../cleanupSelection';
+import { modelBytes, removeAndroidModel, type AndroidModelId } from '../models';
+import { DEFAULT_SPEECH_MODEL, type AndroidSpeechModelId } from '../speechSelection';
 import { Group, SettingsPage, showToast, useReduceMotion } from './kit';
 import { ModelListRow, type ModelState } from './ModelListRow';
 import { startModelDownload } from './ModelRow';
-import { MODEL_ROWS, formatSize, modelName, useModelsReady, type ModelKind } from './modelCatalog';
+import {
+  catalogRowsForKind,
+  formatSize,
+  meetingModelRows,
+  modelName,
+  useModelsReady,
+  type ModelKind,
+} from './modelCatalog';
 import { settingsT, useSettingsT, type SettingsKey } from './strings';
-import type { AndroidTextModelId, UserConfig } from '@/android/types';
+import type { AndroidCleanupModelId, AndroidTextModelId, UserConfig } from '@/android/types';
 
 /** `meeting`: the speech models that can transcribe meetings, apart from dictation's choice. */
 type ScreenKind = ModelKind | 'meeting';
 const TITLE: Record<ScreenKind, SettingsKey> = {
   speech: 'speechModel',
-  text: 'textModel',
+  cleanup: 'textModel',
+  text: 'assistant',
   diarization: 'meetingSpeakers',
   meeting: 'meetingRecording',
 };
 const NOTHING: Record<ScreenKind, SettingsKey> = {
   speech: 'nothingSpeech',
+  cleanup: 'nothingText',
   text: 'nothingText',
   diarization: 'nothingMeeting',
   meeting: 'nothingMeetingRecording',
@@ -60,28 +69,29 @@ export default function ModelScreen() {
   const { c } = useHome();
   const params = useLocalSearchParams<{ kind?: string }>();
   const kind: ScreenKind =
-    params.kind === 'text' || params.kind === 'diarization' || params.kind === 'meeting'
+    params.kind === 'cleanup' ||
+    params.kind === 'text' ||
+    params.kind === 'diarization' ||
+    params.kind === 'meeting'
       ? params.kind
       : 'speech';
   const config = useConfigStore((s) => s.config);
   const pending = useRemovals((s) => s.pending);
   const { ready, checked, progress, refresh } = useModelsReady();
-  const rows = MODEL_ROWS.filter((row) =>
-    kind === 'meeting'
-      ? row.kind === 'speech' && canTranscribeMeetings(row.id) && modelSupported(row.id)
-      : row.kind === kind,
-  );
+  const rows = kind === 'meeting' ? meetingModelRows() : catalogRowsForKind(kind);
   const onPhone = (id: AndroidModelId) => Boolean(ready[id]) && !pending.includes(id);
   // Meeting speakers has one model, used whenever it is on the phone. Meetings use the first
   // meeting model on the phone, so nothing is chosen there.
   const chosen: AndroidModelId =
     kind === 'speech'
-      ? (config?.androidSpeechModel ?? 'parakeet-v3')
-      : kind === 'text'
-        ? (config?.androidTextModel ?? DEFAULT_TEXT_MODEL)
-        : kind === 'meeting'
-          ? (rows.find((row) => ready[row.id])?.id ?? rows[0].id)
-          : rows[0].id;
+      ? (config?.androidSpeechModel ?? DEFAULT_SPEECH_MODEL)
+      : kind === 'cleanup'
+        ? selectedCleanupModel(config)
+        : kind === 'text'
+          ? selectedTextModelFor(config)
+          : kind === 'meeting'
+            ? (rows.find((row) => ready[row.id])?.id ?? rows[0].id)
+            : rows[0].id;
   const downloadingId = Object.keys(progress)[0];
 
   const use = (id: AndroidModelId) => {
@@ -89,14 +99,21 @@ export default function ModelScreen() {
     const change: Partial<UserConfig> =
       kind === 'speech'
         ? { androidSpeechModel: id as AndroidSpeechModelId }
-        : { androidTextModel: id as AndroidTextModelId };
+        : kind === 'cleanup'
+          ? { androidCleanupModel: id as AndroidCleanupModelId }
+          : { androidTextModel: id as AndroidTextModelId };
     void useConfigStore.getState().updateConfig(change);
   };
 
   const remove = (id: AndroidModelId) => {
-    // A meeting model that is also the dictation model warns as the speech list does.
+    // A meeting model that is also the dictation model warns as the speech list does; a shared
+    // Qwen model warns when selected by either Text cleanup or Assistant/Note formatting.
     const inUse =
-      kind === 'meeting' ? id === (config?.androidSpeechModel ?? 'parakeet-v3') : id === chosen;
+      kind === 'meeting'
+        ? id === (config?.androidSpeechModel ?? DEFAULT_SPEECH_MODEL)
+        : kind === 'cleanup' || kind === 'text'
+          ? id === selectedCleanupModel(config) || id === selectedTextModelFor(config)
+          : id === chosen;
     if (!inUse || kind === 'diarization') {
       removeWithUndo(id, refresh);
       return;
@@ -104,7 +121,9 @@ export default function ModelScreen() {
     // 8.6: removing the model in use stops on-device processing until another is chosen.
     Alert.alert(
       t('removeTitle', { model: modelName(id) }),
-      t('removeInUseBody', { kind: t(kind === 'text' ? 'textKind' : 'speechKind') }),
+      t('removeInUseBody', {
+        kind: t(kind === 'text' || kind === 'cleanup' ? 'textKind' : 'speechKind'),
+      }),
       [
         { text: t('cancel'), style: 'cancel' },
         { text: t('remove'), style: 'destructive', onPress: () => removeWithUndo(id, refresh) },
@@ -122,7 +141,7 @@ export default function ModelScreen() {
           : 'ready';
 
   const downloaded = rows.filter((row) => onPhone(row.id));
-  const bytes = downloaded.reduce((sum, row) => sum + ANDROID_MODELS[row.id].bytes, 0);
+  const bytes = downloaded.reduce((sum, row) => sum + modelBytes(row.id), 0);
 
   return (
     <SettingsPage title={t(TITLE[kind])}>

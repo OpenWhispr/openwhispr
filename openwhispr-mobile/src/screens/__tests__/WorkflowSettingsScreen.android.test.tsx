@@ -853,7 +853,7 @@ describe('a text workflow waiting on Apple Intelligence', () => {
     await act(async () => appStateListeners.forEach((listener) => listener('active')));
     await waitFor(() => expect(mockSwitchMode).toHaveBeenCalledTimes(2));
     expect(mockSwitchMode).toHaveBeenLastCalledWith('cleanup', 'local');
-    expect(mockLocalReadiness).toHaveBeenLastCalledWith({ refresh: true });
+    expect(mockLocalReadiness).toHaveBeenLastCalledWith({ refresh: true, scope: 'cleanup' });
     expect(await screen.findByTestId('toast-success')).toHaveTextContent('Switched to On-Device.');
     expect(selectedMode()).toBe('On-Device');
   });
@@ -1740,7 +1740,7 @@ describe('an iPhone that cannot run Apple Intelligence', () => {
     mockLocalReadiness.mockResolvedValue({ status: 'ready', tokenCounting: true });
     await act(async () => appStateListeners.forEach((listener) => listener('active')));
     expect(await screen.findByText('Text never leaves this phone.')).toBeTruthy();
-    expect(mockLocalReadiness).toHaveBeenLastCalledWith({ refresh: true });
+    expect(mockLocalReadiness).toHaveBeenLastCalledWith({ refresh: true, scope: 'cleanup' });
   });
 
   it('shows no Apple Intelligence status on Dictation, which runs its own speech model', async () => {
@@ -2056,6 +2056,36 @@ it('lists a legacy model only while it is the saved selection', async () => {
   expect(screen.queryByText('GPT-5 Mini')).toBeNull();
   expect(screen.getByText('GPT-6 Luna')).toBeTruthy();
   await waitFor(() => expect(mockCredentialStatus).toHaveBeenCalled());
+});
+
+it('passes scope to getLocalReasoningReadiness on mount, scope change, and focus return', async () => {
+  mockConfig = { defaultMode: 'cloud', inference: { cleanup: { mode: 'openwhispr' } } };
+  mockScope = 'cleanup';
+  mockLocalReadiness.mockResolvedValue({ status: 'unavailable' });
+  mockSwitchMode.mockResolvedValueOnce('needs-model');
+
+  const view = render(<WorkflowSettingsScreen />);
+  await waitFor(() =>
+    expect(mockLocalReadiness).toHaveBeenCalledWith({ refresh: true, scope: 'cleanup' }),
+  );
+
+  // Requesting On-Device sets onDeviceWanted; returning checks readiness with { refresh: true, scope: 'cleanup' }.
+  fireEvent.press(screen.getByText('On-Device'));
+  await waitFor(() => expect(mockSwitchMode).toHaveBeenCalledWith('cleanup', 'local'));
+  mockLocalReadiness.mockClear();
+  mockLocalReadiness.mockResolvedValue({ status: 'ready', tokenCounting: false });
+  await act(async () => mockFocusEffect?.());
+  await waitFor(() =>
+    expect(mockLocalReadiness).toHaveBeenCalledWith({ refresh: true, scope: 'cleanup' }),
+  );
+
+  // Switching route param scope from 'cleanup' to 'notes' re-queries readiness with scope: 'notes'.
+  mockLocalReadiness.mockClear();
+  mockScope = 'notes';
+  view.rerender(<WorkflowSettingsScreen />);
+  await waitFor(() =>
+    expect(mockLocalReadiness).toHaveBeenCalledWith({ refresh: true, scope: 'notes' }),
+  );
 });
 
 jest.mock('../workflowSettingsPlatform', () => ({

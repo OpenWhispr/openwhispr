@@ -34,6 +34,7 @@ import { modelReady } from '../models';
 import { meetingSpeechModel, selectedSpeechModel } from '../speechSelection';
 import { withAndroidInference } from '../inferenceQueue';
 import { getPreferredTranscriptionLanguages } from '@/lib/transcriptionLanguage';
+import { PARAKEET_LANGUAGES, speechModelSupportsLanguages } from '../speechCapabilities';
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -257,4 +258,32 @@ it('names the recording it decodes while the native engine runs, then clears it'
   await LocalSpeechModel.transcribe('file:///meeting-7.wav', { wordTimestamps: true });
   expect(during).toBe('file:///meeting-7.wav');
   expect(speechJobUri()).toBeNull();
+});
+
+it('transcribes dictation with Ribbon 1 via sherpa-onnx transducer and switches to Parakeet v3 for meetings', async () => {
+  jest.mocked(selectedSpeechModel).mockReturnValue('openwhispr-ribbon-1');
+  const dictation = await LocalSpeechModel.transcribe('file:///sample.wav', {
+    language: 'fr-FR',
+  });
+  expect(dictation).toMatchObject({ endpoint: 'openwhispr-ribbon-1', text: 'Hello.' });
+  expect(AndroidDictation!.transcribeParakeet).toHaveBeenCalledWith(
+    'file:///sample.wav',
+    'file:///models/openwhispr-ribbon-1',
+  );
+  expect(AndroidDictation!.transcribeMoonshine).not.toHaveBeenCalled();
+
+  jest.mocked(AndroidDictation!.transcribeParakeet).mockClear();
+  await LocalSpeechModel.transcribe('file:///meeting.wav', { wordTimestamps: true });
+  expect(AndroidDictation!.transcribeParakeet).toHaveBeenCalledWith(
+    'file:///meeting.wav',
+    'file:///models/parakeet-v3',
+  );
+});
+
+it('supports the exact same 25 European languages on Ribbon 1 as Parakeet v3', () => {
+  expect(PARAKEET_LANGUAGES.size).toBe(25);
+  expect(speechModelSupportsLanguages('openwhispr-ribbon-1', [...PARAKEET_LANGUAGES])).toBe(true);
+  expect(speechModelSupportsLanguages('parakeet-v3', [...PARAKEET_LANGUAGES])).toBe(true);
+  expect(speechModelSupportsLanguages('openwhispr-ribbon-1', ['ja'])).toBe(false);
+  expect(speechModelSupportsLanguages('openwhispr-ribbon-1', ['auto'])).toBe(true);
 });

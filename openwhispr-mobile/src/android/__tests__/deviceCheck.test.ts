@@ -12,7 +12,10 @@ jest.mock('expo-file-system/legacy', () => ({
 }));
 jest.mock('../LocalSpeechModel', () => ({ LocalSpeechModel: { transcribe: jest.fn() } }));
 jest.mock('../LocalTextModel', () => ({
-  LocalTextModel: { processText: jest.fn() },
+  LocalTextModel: { processText: jest.fn(), cleanText: jest.fn() },
+  isTextEditModel: (id: string) => id.startsWith('openwhispr-text-edit-'),
+  isCleanupModel: (id: string) => id.startsWith('openwhispr-text-edit-') || id.startsWith('qwen'),
+  selectedCleanupModel: () => 'openwhispr-text-edit-0.8b-v1-q8_0',
   selectedTextModel: () => 'qwen-balanced',
 }));
 jest.mock('../models', () => ({ modelReady: jest.fn(async () => true) }));

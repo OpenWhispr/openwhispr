@@ -1,3 +1,4 @@
+jest.mock('@react-navigation/native', () => ({ useIsFocused: () => true }));
 jest.mock('expo-file-system/legacy', () => ({
   documentDirectory: 'file:///documents/',
   getInfoAsync: jest.fn(),
@@ -8,29 +9,55 @@ jest.mock('expo-file-system/legacy', () => ({
   deleteAsync: jest.fn(async () => undefined),
 }));
 jest.mock('../../../modules/android-dictation/src', () => ({
-  AndroidDictation: { sha256: jest.fn() },
+  AndroidDictation: {
+    sha256: jest.fn(),
+    extractTarBz2: jest.fn(async () => undefined),
+    cancelExtractTarBz2: jest.fn(),
+    getTotalMemoryBytes: jest.fn((): number => 0),
+    releaseParakeet: jest.fn(async () => undefined),
+    releaseMoonshine: jest.fn(async () => undefined),
+  },
+}));
+const mockReleaseLocalText = jest.fn(async () => undefined);
+jest.mock('../LocalTextModel', () => ({
+  LocalTextModel: { release: () => mockReleaseLocalText() },
 }));
 const mockConfigState: {
-  config: { androidTextModel?: string } | null;
+  config: {
+    androidTextModel?: string;
+    androidSpeechModel?: string;
+    androidCleanupModel?: string;
+  } | null;
   updateConfig: jest.Mock;
 } = { config: {}, updateConfig: jest.fn(async () => undefined) };
 jest.mock('@/android/store/useConfigStore', () => ({
   useConfigStore: { getState: () => mockConfigState },
 }));
+import { Platform } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
 import { AndroidDictation } from '../../../modules/android-dictation/src';
 import {
   ANDROID_MODELS,
   androidModelDownload,
   cancelAndroidDownload,
+  DEFAULT_CLEANUP_MODEL,
+  defaultCleanupModel,
   DEFAULT_TEXT_MODEL,
   downloadAndroidModel,
+  EIGHT_GB_THRESHOLD_BYTES,
+  modelBytes,
   modelPath,
   modelReady,
+  modelSupported,
+  recommendedCleanupModel,
+  removeAndroidModel,
+  TWELVE_GB_THRESHOLD_BYTES,
   useModelDownloads,
 } from '../models';
 import i18n from '../strings';
-import { keepDownloadedTextModel } from '../settings/androidModels';
+import { keepDownloadedSpeechModel, keepDownloadedTextModel } from '../settings/androidModels';
+import { catalogRowsForKind, MODEL_ROWS } from '../settings/modelCatalog';
+import { DEFAULT_SPEECH_MODEL, meetingSpeechModels } from '../speechSelection';
 
 const id = 'qwen-small';
 const model = ANDROID_MODELS[id];
@@ -450,4 +477,402 @@ it('shares the download running so a second caller can wait for it, and a busy c
   finish();
   await first;
   expect(androidModelDownload(id)).toBeUndefined();
+});
+
+describe('Ribbon 1 (openwhispr-ribbon-1) archive download & migration', () => {
+  const ribbon = ANDROID_MODELS['openwhispr-ribbon-1'];
+  const dir = modelPath('openwhispr-ribbon-1');
+  const archivePart = `${dir}.tar.bz2.part`;
+  const originalFetch = global.fetch;
+
+  beforeEach(() => {
+    mockConfigState.config = {};
+    mockConfigState.updateConfig.mockClear();
+    global.fetch = jest.fn(async () => ({ ok: true }) as Response);
+  });
+
+  afterEach(() => {
+    global.fetch = originalFetch;
+  });
+
+  it('sets Ribbon 1 as default dictation speech model while keeping Parakeet v3 alone for meetings', () => {
+    expect(DEFAULT_SPEECH_MODEL).toBe('openwhispr-ribbon-1');
+    expect(meetingSpeechModels()).toEqual(['parakeet-v3']);
+    expect(modelBytes('openwhispr-ribbon-1')).toBe(508_532_411);
+    expect(ribbon).toMatchObject({
+      title: 'Ribbon 1',
+      kind: 'speech',
+      archive: {
+        url: 'https://huggingface.co/OpenWhispr/ribbon-1/resolve/ba14e13d579ab6c5966abcd178a82bf4487cad90/onnx/sherpa-onnx-ribbon-1-int8.tar.bz2',
+        bytes: 508_532_411,
+        sha256: '903f8f3e2c96fb60d6916c4d4c85bbc1ec3d9eef9d887f6fb766761bd3b58695',
+        manifestUrl:
+          'https://huggingface.co/OpenWhispr/ribbon-1/resolve/a3feadd1ca72ec8b2224ee3968f44c861aaef714/config.json',
+      },
+      files: [
+        {
+          name: 'encoder.int8.onnx',
+          bytes: 653_577_505,
+          sha256: '887279c181d26e29273a113e36b32219299b3c3a1ec22bfcb3c184689562b8ff',
+        },
+        {
+          name: 'decoder.int8.onnx',
+          bytes: 11_921_134,
+          sha256: '73b7d3408a3b8f45e133e2599e115f4b79d4595a9bef35528e421831ffe698aa',
+        },
+        {
+          name: 'joiner.int8.onnx',
+          bytes: 6_393_839,
+          sha256: '8771ec3acc704e98d563b67ac6a8c2808d431d62cd41fa41fb2c6de8636f161e',
+        },
+        {
+          name: 'tokens.txt',
+          bytes: 93_982,
+          sha256: '3fba64a109a97f2bbf093c69c7e8f2ba3ab768f37ce34bfadc53f6190ddcbf25',
+        },
+      ],
+    });
+    expect('meetings' in ribbon).toBe(false);
+  });
+
+  it('downloads .tar.bz2, verifies archive SHA-256, extracts, verifies extracted files, cleans up archive, and pings manifestUrl', async () => {
+    const disk = new Map<string, { size: number; sha256: string }>();
+    jest.mocked(FileSystem.getInfoAsync).mockImplementation(async (uri) => {
+      const entry = disk.get(uri);
+      return entry
+        ? { exists: true, isDirectory: false, size: entry.size, modificationTime: modified, uri }
+        : { exists: false, isDirectory: false, uri };
+    });
+    jest.mocked(FileSystem.deleteAsync).mockImplementation(async (uri) => {
+      disk.delete(uri);
+    });
+    jest.mocked(AndroidDictation!.sha256).mockImplementation(async (uri) => {
+      const entry = disk.get(uri);
+      if (!entry) throw new Error(`Missing file: ${uri}`);
+      return entry.sha256;
+    });
+    jest.mocked(FileSystem.createDownloadResumable).mockImplementation(
+      (url, uri) =>
+        ({
+          downloadAsync: jest.fn(async () => {
+            expect(url).toBe(ribbon.archive.url);
+            expect(uri).toBe(archivePart);
+            disk.set(uri, { size: ribbon.archive.bytes, sha256: ribbon.archive.sha256 });
+            return { status: 200 };
+          }),
+        }) as never,
+    );
+    jest
+      .mocked(AndroidDictation!.extractTarBz2)
+      .mockImplementationOnce(async (fromPath, destDir) => {
+        expect(fromPath).toBe(archivePart);
+        expect(destDir).toBe(dir);
+        for (const file of ribbon.files) {
+          disk.set(`${destDir}/${file.name}`, { size: file.bytes, sha256: file.sha256 });
+        }
+      });
+
+    await downloadAndroidModel('openwhispr-ribbon-1');
+
+    expect(AndroidDictation!.extractTarBz2).toHaveBeenCalledTimes(1);
+    expect(disk.has(archivePart)).toBe(false);
+    await expect(modelReady('openwhispr-ribbon-1')).resolves.toBe(true);
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+    expect(global.fetch).toHaveBeenCalledWith(
+      ribbon.archive.manifestUrl,
+      expect.objectContaining({
+        method: 'GET',
+        credentials: 'omit',
+        signal: expect.any(AbortSignal),
+      }),
+    );
+
+    // Re-running when already verified on disk does not re-download or re-ping manifestUrl.
+    jest.mocked(global.fetch).mockClear();
+    jest.mocked(FileSystem.createDownloadResumable).mockClear();
+    await downloadAndroidModel('openwhispr-ribbon-1');
+    expect(FileSystem.createDownloadResumable).not.toHaveBeenCalled();
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  it('requires free space for both archive and unpacked files (* 1.15) before downloading Ribbon 1', async () => {
+    jest.mocked(FileSystem.getInfoAsync).mockResolvedValue({
+      exists: false,
+      isDirectory: false,
+      uri: dir,
+    });
+    // 800 MB covers the 509 MB archive alone, but not archive + 672 MB unpacked * 1.15 (~1.36 GB).
+    jest.mocked(FileSystem.getFreeDiskStorageAsync).mockResolvedValueOnce(800_000_000);
+    await expect(downloadAndroidModel('openwhispr-ribbon-1')).rejects.toThrow(
+      i18n.t('downloadStorage'),
+    );
+    expect(FileSystem.createDownloadResumable).not.toHaveBeenCalled();
+    expect(AndroidDictation!.extractTarBz2).not.toHaveBeenCalled();
+  });
+
+  it('rejects a corrupt Ribbon 1 archive checksum without extracting and deletes .part in finally', async () => {
+    const disk = new Map<string, { size: number; sha256: string }>();
+    jest.mocked(FileSystem.getInfoAsync).mockImplementation(async (uri) => {
+      const entry = disk.get(uri);
+      return entry
+        ? { exists: true, isDirectory: false, size: entry.size, modificationTime: modified, uri }
+        : { exists: false, isDirectory: false, uri };
+    });
+    jest.mocked(FileSystem.deleteAsync).mockImplementation(async (uri) => {
+      disk.delete(uri);
+    });
+    jest.mocked(FileSystem.createDownloadResumable).mockImplementation(
+      (_url, uri) =>
+        ({
+          downloadAsync: jest.fn(async () => {
+            disk.set(uri, { size: ribbon.archive.bytes, sha256: 'bad-archive-sha' });
+            return { status: 200 };
+          }),
+        }) as never,
+    );
+    jest.mocked(AndroidDictation!.sha256).mockResolvedValueOnce('bad-archive-sha');
+
+    await expect(downloadAndroidModel('openwhispr-ribbon-1')).rejects.toThrow(
+      i18n.t('downloadVerification'),
+    );
+    expect(AndroidDictation!.extractTarBz2).not.toHaveBeenCalled();
+    expect(disk.has(archivePart)).toBe(false);
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  it('cooperatively cancels an in-flight .tar.bz2 extraction when cancelAndroidDownload is called', async () => {
+    const disk = new Map<string, { size: number; sha256: string }>();
+    jest.mocked(FileSystem.getInfoAsync).mockImplementation(async (uri) => {
+      const entry = disk.get(uri);
+      return entry
+        ? { exists: true, isDirectory: false, size: entry.size, modificationTime: modified, uri }
+        : { exists: false, isDirectory: false, uri };
+    });
+    jest.mocked(FileSystem.deleteAsync).mockImplementation(async (uri) => {
+      disk.delete(uri);
+    });
+    jest.mocked(AndroidDictation!.sha256).mockResolvedValueOnce(ribbon.archive.sha256);
+    jest.mocked(FileSystem.createDownloadResumable).mockImplementationOnce(
+      (_url, uri) =>
+        ({
+          downloadAsync: jest.fn(async () => {
+            disk.set(uri, { size: ribbon.archive.bytes, sha256: ribbon.archive.sha256 });
+            return { status: 200 };
+          }),
+          pauseAsync: jest.fn(async () => undefined),
+        }) as never,
+    );
+
+    let extractStarted!: () => void;
+    const extracting = new Promise<void>((resolve) => {
+      extractStarted = resolve;
+    });
+    let rejectExtract!: (error: Error) => void;
+    jest.mocked(AndroidDictation!.extractTarBz2).mockImplementationOnce(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          rejectExtract = reject;
+          extractStarted();
+        }),
+    );
+    jest.mocked(AndroidDictation!.cancelExtractTarBz2!).mockImplementationOnce(() => {
+      rejectExtract(new Error('ERR_EXTRACT: Download cancelled.'));
+    });
+
+    const outcome = downloadAndroidModel('openwhispr-ribbon-1').catch((error: Error) => error);
+    await extracting;
+    expect(useModelDownloads.getState().progress['openwhispr-ribbon-1']).toBe(0.98);
+
+    await cancelAndroidDownload('openwhispr-ribbon-1');
+    expect(AndroidDictation!.cancelExtractTarBz2).toHaveBeenCalledWith(dir);
+
+    expect(await outcome).toEqual(expect.objectContaining({ message: 'Download cancelled.' }));
+    expect(disk.has(archivePart)).toBe(false);
+    expect(FileSystem.deleteAsync).toHaveBeenCalledWith(dir, { idempotent: true });
+    expect(useModelDownloads.getState().progress['openwhispr-ribbon-1']).toBeUndefined();
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  it('keeps Parakeet v3 for existing users who downloaded it without picking a speech model, unless Ribbon 1 is also present', async () => {
+    const parakeetDir = modelPath('parakeet-v3');
+    const parakeetSizes = new Map(
+      ANDROID_MODELS['parakeet-v3'].files.map((file) => [
+        `${parakeetDir}/${file.name}`,
+        file.bytes,
+      ]),
+    );
+    jest.mocked(FileSystem.getInfoAsync).mockImplementation(async (uri) => {
+      const size = parakeetSizes.get(uri);
+      return size !== undefined
+        ? { exists: true, isDirectory: false, size, modificationTime: modified, uri }
+        : { exists: false, isDirectory: false, uri };
+    });
+
+    await keepDownloadedSpeechModel();
+    expect(mockConfigState.updateConfig).toHaveBeenCalledWith(
+      { androidSpeechModel: 'parakeet-v3' },
+      'migration',
+    );
+
+    // If Ribbon 1 is also on disk, do not pin back to Parakeet v3.
+    mockConfigState.updateConfig.mockClear();
+    const ribbonSizes = new Map(ribbon.files.map((file) => [`${dir}/${file.name}`, file.bytes]));
+    jest.mocked(FileSystem.getInfoAsync).mockImplementation(async (uri) => {
+      const size = parakeetSizes.get(uri) ?? ribbonSizes.get(uri);
+      return size !== undefined
+        ? { exists: true, isDirectory: false, size, modificationTime: modified, uri }
+        : { exists: false, isDirectory: false, uri };
+    });
+    await keepDownloadedSpeechModel();
+    expect(mockConfigState.updateConfig).not.toHaveBeenCalled();
+
+    // If user already picked a speech model, never override it.
+    mockConfigState.config = { androidSpeechModel: 'moonshine-small' };
+    await keepDownloadedSpeechModel();
+    expect(mockConfigState.updateConfig).not.toHaveBeenCalled();
+  });
+});
+
+describe('OpenWhispr Text Edit (0.8B / 2B / 4B) specs, RAM defaults, and catalog visibility', () => {
+  beforeEach(() => {
+    mockConfigState.config = {};
+    jest.mocked(AndroidDictation!.getTotalMemoryBytes!).mockReturnValue(0);
+    mockReleaseLocalText.mockClear();
+  });
+
+  it('pins all 3 OpenWhispr Text Edit cleanup GGUF models to exact revisions, sizes, and SHA-256s', () => {
+    expect(ANDROID_MODELS['openwhispr-text-edit-0.8b-v1-q8_0']).toEqual({
+      title: 'OpenWhispr Text Edit 0.8B',
+      kind: 'cleanup',
+      bytes: 811_843_616,
+      sha256: '679ae96080489d6f97fd50222d59f9b25a7401973325ae383e700e127ecf989b',
+      url: 'https://huggingface.co/OpenWhispr/openwhispr-text-edit-0.8b-GGUF/resolve/10d3c105d746f24f3ea7e18b151fef77ef62a39b/openwhispr-text-edit-0.8b-v1-Q8_0.gguf',
+    });
+    expect(ANDROID_MODELS['openwhispr-text-edit-2b-v1-q4_k_m']).toEqual({
+      title: 'OpenWhispr Text Edit 2B',
+      kind: 'cleanup',
+      bytes: 1_274_396_960,
+      sha256: '2e5df29a27a68d005b2fc32cc65c879f36b0f3cedf1d38f2e82bc838b6723f98',
+      url: 'https://huggingface.co/OpenWhispr/openwhispr-text-edit-2b-GGUF/resolve/c4bd05d030210d4da0389a15e17e991e0d932c1b/openwhispr-text-edit-2b-v1-Q4_K_M.gguf',
+    });
+    expect(ANDROID_MODELS['openwhispr-text-edit-4b-v1-q4_k_m']).toEqual({
+      title: 'OpenWhispr Text Edit 4B',
+      kind: 'cleanup',
+      bytes: 2_708_804_800,
+      sha256: 'a277a013b8861eca54726d38bb5bfa81e1f6aebeb8318e0e73cec3e9a66bdc86',
+      url: 'https://huggingface.co/OpenWhispr/openwhispr-text-edit-4b-GGUF/resolve/eb4ff9bb5187ff4f2b29f2fd26b8d2096a773d80/openwhispr-text-edit-4b-v1-Q4_K_M.gguf',
+    });
+    expect(modelPath('openwhispr-text-edit-0.8b-v1-q8_0')).toMatch(
+      /android-models\/openwhispr-text-edit-0\.8b-v1-q8_0\.gguf$/,
+    );
+  });
+
+  it('defaults cleanup to 0.8B on all phones, badges 2B at 8 GB+ RAM, gates 4B to 12 GB+ RAM, and lists Qwen models underneath Text Edit in cleanup only', () => {
+    const sixGb = 5.6 * 1024 ** 3;
+    const eightGb = 7.5 * 1024 ** 3;
+    const twelveGb = 11.2 * 1024 ** 3;
+
+    expect(DEFAULT_CLEANUP_MODEL).toBe('openwhispr-text-edit-0.8b-v1-q8_0');
+    expect(EIGHT_GB_THRESHOLD_BYTES).toBeCloseTo(7.2 * 1024 ** 3, 0);
+    expect(TWELVE_GB_THRESHOLD_BYTES).toBeCloseTo(10.8 * 1024 ** 3, 0);
+
+    // Default cleanup model is ALWAYS 0.8B regardless of RAM so onboarding & first-run download stay fast.
+    expect(defaultCleanupModel(null)).toBe('openwhispr-text-edit-0.8b-v1-q8_0');
+    expect(defaultCleanupModel(sixGb)).toBe('openwhispr-text-edit-0.8b-v1-q8_0');
+    expect(defaultCleanupModel(eightGb)).toBe('openwhispr-text-edit-0.8b-v1-q8_0');
+    expect(defaultCleanupModel(twelveGb)).toBe('openwhispr-text-edit-0.8b-v1-q8_0');
+
+    // Recommended badge shifts from 0.8B (< 8 GB) to 2B (>= 8 GB).
+    expect(recommendedCleanupModel(null)).toBe('openwhispr-text-edit-0.8b-v1-q8_0');
+    expect(recommendedCleanupModel(sixGb)).toBe('openwhispr-text-edit-0.8b-v1-q8_0');
+    expect(recommendedCleanupModel(eightGb)).toBe('openwhispr-text-edit-2b-v1-q4_k_m');
+    expect(recommendedCleanupModel(twelveGb)).toBe('openwhispr-text-edit-2b-v1-q4_k_m');
+
+    // Every physical model appears once in MODEL_ROWS (no duplicate Qwen rows).
+    const allRowIds = MODEL_ROWS.map((row) => row.id);
+    expect(new Set(allRowIds).size).toBe(allRowIds.length);
+
+    // Assistant & Note formatting (`kind: 'text'`) NEVER includes OpenWhispr Text Edit.
+    expect(catalogRowsForKind('text').map((row) => [row.id, Boolean(row.recommended)])).toEqual([
+      ['qwen35-2b', true],
+      ['qwen-balanced', false],
+      ['qwen-small', false],
+    ]);
+
+    jest.mocked(AndroidDictation!.getTotalMemoryBytes!).mockReturnValue(sixGb);
+    expect(defaultCleanupModel()).toBe('openwhispr-text-edit-0.8b-v1-q8_0');
+    expect(recommendedCleanupModel()).toBe('openwhispr-text-edit-0.8b-v1-q8_0');
+    expect(modelSupported('openwhispr-text-edit-0.8b-v1-q8_0')).toBe(true);
+    expect(modelSupported('openwhispr-text-edit-2b-v1-q4_k_m')).toBe(true);
+    expect(modelSupported('openwhispr-text-edit-4b-v1-q4_k_m')).toBe(false);
+    expect(catalogRowsForKind('cleanup').map((row) => [row.id, Boolean(row.recommended)])).toEqual([
+      ['openwhispr-text-edit-0.8b-v1-q8_0', true],
+      ['openwhispr-text-edit-2b-v1-q4_k_m', false],
+      ['qwen35-2b', false],
+      ['qwen-balanced', false],
+      ['qwen-small', false],
+    ]);
+
+    jest.mocked(AndroidDictation!.getTotalMemoryBytes!).mockReturnValue(eightGb);
+    expect(defaultCleanupModel()).toBe('openwhispr-text-edit-0.8b-v1-q8_0');
+    expect(recommendedCleanupModel()).toBe('openwhispr-text-edit-2b-v1-q4_k_m');
+    expect(modelSupported('openwhispr-text-edit-4b-v1-q4_k_m')).toBe(false);
+    expect(catalogRowsForKind('cleanup').map((row) => [row.id, Boolean(row.recommended)])).toEqual([
+      ['openwhispr-text-edit-0.8b-v1-q8_0', false],
+      ['openwhispr-text-edit-2b-v1-q4_k_m', true],
+      ['qwen35-2b', false],
+      ['qwen-balanced', false],
+      ['qwen-small', false],
+    ]);
+
+    // Restored backup with 4B selected NEVER bypasses the 12 GB RAM gate on < 12 GB phones.
+    mockConfigState.config = { androidCleanupModel: 'openwhispr-text-edit-4b-v1-q4_k_m' };
+    expect(modelSupported('openwhispr-text-edit-4b-v1-q4_k_m')).toBe(false);
+    expect(modelSupported('openwhispr-text-edit-4b-v1-q4_k_m', sixGb)).toBe(false);
+    mockConfigState.config = {};
+
+    jest.mocked(AndroidDictation!.getTotalMemoryBytes!).mockReturnValue(twelveGb);
+    expect(defaultCleanupModel()).toBe('openwhispr-text-edit-0.8b-v1-q8_0');
+    expect(modelSupported('openwhispr-text-edit-4b-v1-q4_k_m')).toBe(true);
+    expect(catalogRowsForKind('cleanup').map((row) => [row.id, Boolean(row.recommended)])).toEqual([
+      ['openwhispr-text-edit-0.8b-v1-q8_0', false],
+      ['openwhispr-text-edit-2b-v1-q4_k_m', true],
+      ['openwhispr-text-edit-4b-v1-q4_k_m', false],
+      ['qwen35-2b', false],
+      ['qwen-balanced', false],
+      ['qwen-small', false],
+    ]);
+
+    const originalVersion = Platform.Version;
+    Object.defineProperty(Platform, 'Version', { configurable: true, value: 34 });
+    try {
+      // Speech catalog puts Ribbon 1 first with Recommended, and Parakeet v3 second without Recommended.
+      expect(catalogRowsForKind('speech').map((row) => [row.id, Boolean(row.recommended)])).toEqual(
+        [
+          ['openwhispr-ribbon-1', true],
+          ['parakeet-v3', false],
+          ['moonshine-small', false],
+          ['moonshine-tiny', false],
+        ],
+      );
+    } finally {
+      Object.defineProperty(Platform, 'Version', { configurable: true, value: originalVersion });
+    }
+  });
+
+  it('releases LocalTextModel when removing a cleanup model and releases Parakeet transducer when removing Ribbon 1', async () => {
+    await removeAndroidModel('openwhispr-text-edit-0.8b-v1-q8_0');
+    expect(mockReleaseLocalText).toHaveBeenCalledTimes(1);
+    expect(FileSystem.deleteAsync).toHaveBeenCalledWith(
+      modelPath('openwhispr-text-edit-0.8b-v1-q8_0'),
+      { idempotent: true },
+    );
+
+    await removeAndroidModel('openwhispr-ribbon-1');
+    expect(AndroidDictation!.releaseParakeet).toHaveBeenCalledTimes(1);
+    expect(AndroidDictation!.releaseMoonshine).not.toHaveBeenCalled();
+    expect(FileSystem.deleteAsync).toHaveBeenCalledWith(modelPath('openwhispr-ribbon-1'), {
+      idempotent: true,
+    });
+  });
 });

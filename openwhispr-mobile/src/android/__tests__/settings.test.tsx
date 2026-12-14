@@ -17,6 +17,7 @@ import { useSettingsToast } from '../settings/kit';
 
 const mockPush = jest.fn();
 const mockBack = jest.fn();
+let mockKind = 'speech';
 jest.mock('@/android/navigationBar', () => ({
   useNavigationBar: () => ({ buttons: true, inset: 0 }),
   useNavigationBarCanvas: () => undefined,
@@ -27,7 +28,7 @@ jest.mock('expo-router', () => ({
     back: () => mockBack(),
     canGoBack: () => true,
   },
-  useLocalSearchParams: () => ({ kind: 'speech' }),
+  useLocalSearchParams: () => ({ kind: mockKind }),
 }));
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 jest.mock('@/android/strings', () => ({
@@ -48,18 +49,42 @@ jest.mock('expo-haptics', () => ({
 }));
 let mockReady = false;
 const mockRemoveModel = jest.fn(async (_id: string) => undefined);
-jest.mock('../models', () => ({
-  ANDROID_MODELS: {
+jest.mock('../models', () => {
+  const models: Record<string, { title: string; bytes: number }> = {
+    'openwhispr-ribbon-1': { title: 'Ribbon 1', bytes: 508532411 },
     'parakeet-v3': { title: 'Parakeet v3', bytes: 670478772 },
     'moonshine-small': { title: 'Moonshine Small', bytes: 142300974 },
     'moonshine-tiny': { title: 'Moonshine Tiny', bytes: 45233659 },
-  },
-  removeAndroidModel: (id: string) => mockRemoveModel(id),
-  modelReady: async () => mockReady,
-  downloadAndroidModel: jest.fn(async () => undefined),
-  cancelAndroidDownload: jest.fn(async () => undefined),
-  useModelDownloads: () => ({}),
-}));
+    'openwhispr-text-edit-0.8b-v1-q8_0': {
+      title: 'OpenWhispr Text Edit 0.8B',
+      bytes: 811843616,
+    },
+    'openwhispr-text-edit-2b-v1-q4_k_m': {
+      title: 'OpenWhispr Text Edit 2B',
+      bytes: 1274396960,
+    },
+    'openwhispr-text-edit-4b-v1-q4_k_m': {
+      title: 'OpenWhispr Text Edit 4B',
+      bytes: 2708804800,
+    },
+    'qwen35-2b': { title: 'Qwen3.5 2B', bytes: 1280835840 },
+    'qwen-balanced': { title: 'Qwen3 1.7B', bytes: 1107409472 },
+    'qwen-small': { title: 'Qwen 0.5B', bytes: 491400032 },
+  };
+  return {
+    ANDROID_MODELS: models,
+    DEFAULT_TEXT_MODEL: 'qwen-small',
+    defaultCleanupModel: () => 'openwhispr-text-edit-0.8b-v1-q8_0',
+    recommendedCleanupModel: () => 'openwhispr-text-edit-0.8b-v1-q8_0',
+    modelSupported: () => true,
+    modelBytes: (id: string) => models[id]?.bytes ?? 0,
+    removeAndroidModel: (id: string) => mockRemoveModel(id),
+    modelReady: async () => mockReady,
+    downloadAndroidModel: jest.fn(async () => undefined),
+    cancelAndroidDownload: jest.fn(async () => undefined),
+    useModelDownloads: () => ({}),
+  };
+});
 jest.mock('@/android/pipeline', () => ({ applyHistoryRetention: jest.fn(async () => {}) }));
 jest.mock('@/android/insights', () => ({
   setInsightsSyncConsent: jest.fn(async () => {}),
@@ -91,6 +116,7 @@ const mockSave = jest.fn();
 beforeEach(() => {
   jest.clearAllMocks();
   mockReady = false;
+  mockKind = 'speech';
   mockSignedIn = true;
   jest.spyOn(Alert, 'alert').mockImplementation(() => {});
   // Left pending: the screens run as with animations on, and no late state update lands.
@@ -213,10 +239,10 @@ describe('8.3 v2 model list', () => {
     mockReady = true;
     useConfigStore.setState({ config: { androidSpeechModel: 'parakeet-v3' } as never });
     render(<ModelScreen />);
-    await waitFor(() => expect(screen.getAllByLabelText('removeModel')).toHaveLength(3));
+    await waitFor(() => expect(screen.getAllByLabelText('removeModel')).toHaveLength(4));
     expect(screen.getByText('modelsOnPhone')).toBeTruthy();
     // Moonshine Small is on the phone but not in use: no dialog.
-    fireEvent.press(screen.getAllByLabelText('removeModel')[1]);
+    fireEvent.press(screen.getAllByLabelText('removeModel')[2]);
     expect(Alert.alert).not.toHaveBeenCalled();
     expect(useSettingsToast.getState().message).toBe('removedModel');
     expect(mockRemoveModel).not.toHaveBeenCalled();
@@ -228,7 +254,7 @@ describe('8.3 v2 model list', () => {
     });
     expect(screen.queryByLabelText('downloadModel')).toBeNull();
     // The model in use warns first; the files go once the snackbar closes.
-    fireEvent.press(screen.getAllByLabelText('removeModel')[0]);
+    fireEvent.press(screen.getAllByLabelText('removeModel')[1]);
     expect(Alert.alert).toHaveBeenCalledWith('removeTitle', 'removeInUseBody', expect.any(Array));
     const buttons = jest.mocked(Alert.alert).mock.calls.at(-1)![2]!;
     act(() => buttons.find((button) => button.style === 'destructive')!.onPress!());
@@ -236,6 +262,32 @@ describe('8.3 v2 model list', () => {
     expect(mockRemoveModel).not.toHaveBeenCalled();
     await act(async () => useSettingsToast.getState().action!.onClose());
     expect(mockRemoveModel).toHaveBeenCalledWith('parakeet-v3');
+  });
+
+  it('warns before removing a Qwen model from Text cleanup when Assistant still uses it', async () => {
+    mockKind = 'cleanup';
+    mockReady = true;
+    useConfigStore.setState({
+      config: {
+        androidCleanupModel: 'openwhispr-text-edit-0.8b-v1-q8_0',
+        androidTextModel: 'qwen-small',
+      } as never,
+    });
+    render(<ModelScreen />);
+    // 3 Text Edit models + 3 Qwen models = 6 rows, with Qwen 0.5B last.
+    await waitFor(() => expect(screen.getAllByLabelText('removeModel')).toHaveLength(6));
+
+    // Qwen3 1.7B (index 4) is chosen by neither cleanup nor assistant: removes without dialog.
+    fireEvent.press(screen.getAllByLabelText('removeModel')[4]);
+    expect(Alert.alert).not.toHaveBeenCalled();
+    act(() => {
+      useSettingsToast.getState().action!.onPress();
+      useSettingsToast.setState({ action: undefined });
+    });
+
+    // Qwen 0.5B (index 5) is chosen by Assistant (`androidTextModel`), so removing it from cleanup warns!
+    fireEvent.press(screen.getAllByLabelText('removeModel')[5]);
+    expect(Alert.alert).toHaveBeenCalledWith('removeTitle', 'removeInUseBody', expect.any(Array));
   });
 });
 

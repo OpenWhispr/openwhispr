@@ -20,7 +20,8 @@ import {
 import { Group, ListRow, PillAction, SettingsPage, useSettings } from '../settings/kit';
 import { ResultTimes } from '../settings/ResultTimes';
 import { modelName } from '../settings/modelCatalog';
-import { DEFAULT_TEXT_MODEL } from '../models';
+import { selectedCleanupModel } from '../cleanupSelection';
+import { DEFAULT_SPEECH_MODEL } from '../speechSelection';
 import { useFableT } from './strings';
 import { ProgressBar } from '../controls';
 
@@ -55,8 +56,8 @@ export default function CheckPhoneScreen() {
   const { c: home, type, card: cardStyle } = useHome();
   const { t: shared } = useTranslation();
   const config = useConfigStore((state) => state.config);
-  const speechModel = config?.androidSpeechModel ?? 'parakeet-v3';
-  const textModel = config?.androidTextModel ?? DEFAULT_TEXT_MODEL;
+  const speechModel = config?.androidSpeechModel ?? DEFAULT_SPEECH_MODEL;
+  const textModel = selectedCleanupModel(config);
   const [profile, setProfile] = useState(readDeviceProfile);
   const [result, setResult] = useState<LocalBenchmark | null>(null);
   const [busy, setBusy] = useState(false);

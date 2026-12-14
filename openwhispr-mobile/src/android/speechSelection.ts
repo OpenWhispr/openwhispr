@@ -23,11 +23,11 @@ export const meetingSpeechModels = (): AndroidSpeechModelId[] =>
   speechModels().filter(canTranscribeMeetings);
 
 /** What dictation uses when no speech model was picked; the Settings screens show the same. */
-export const DEFAULT_SPEECH_MODEL: AndroidSpeechModelId = 'parakeet-v3';
+export const DEFAULT_SPEECH_MODEL: AndroidSpeechModelId = 'openwhispr-ribbon-1';
 
 /**
  * The speech model chosen for dictation and uploads. Unset or no longer in the catalog means
- * Parakeet v3, as Settings shows it; the catalog's first only where this phone can't run Parakeet.
+ * Ribbon 1, as Settings shows it; the catalog's first only where this phone can't run the default.
  */
 export function selectedSpeechModel(): AndroidSpeechModelId {
   const selected = useConfigStore.getState().config?.androidSpeechModel;

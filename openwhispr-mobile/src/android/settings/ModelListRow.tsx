@@ -3,7 +3,7 @@ import { Animated, Easing, Pressable, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { Text } from '@/components/ui/Text';
 import { SystemIcon } from '@/components/ui/SystemIcon';
-import { ANDROID_MODELS, cancelAndroidDownload, modelReady } from '../models';
+import { cancelAndroidDownload, modelBytes, modelReady } from '../models';
 import { useTheme } from '../ThemeProvider';
 import { Badge, useSettings } from './kit';
 import { DownloadRing } from './DownloadRing';
@@ -146,7 +146,7 @@ export function ModelListRow({
   const settings = useSettings();
   const dark = useTheme().scheme === 'dark';
   const name = modelName(row.id);
-  const total = ANDROID_MODELS[row.id].bytes;
+  const total = modelBytes(row.id);
   const timeLeft = useTimeLeft(progress);
   // Between the last byte and the readiness check the ring keeps spinning.
   const [checking, setChecking] = useState(false);

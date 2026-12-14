@@ -87,13 +87,17 @@ jest.mock('@/android/shared/lib/permissions', () => jest.requireMock('@/lib/perm
 jest.mock('@/android/models', () => ({
   modelReady: async () => true,
   ANDROID_MODELS: {
+    'openwhispr-ribbon-1': { kind: 'speech' },
     'parakeet-v3': { kind: 'speech', meetings: true },
     'moonshine-small': { kind: 'speech' },
     'moonshine-tiny': { kind: 'speech' },
   },
   modelSupported: () => true,
 }));
-jest.mock('@/android/LocalTextModel', () => ({ selectedTextModel: () => 'qwen-balanced' }));
+jest.mock('@/android/LocalTextModel', () => ({
+  selectedTextModel: () => 'qwen-balanced',
+  selectedCleanupModel: () => 'openwhispr-text-edit-0.8b-v1-q8_0',
+}));
 jest.mock('@/store/useAuthStore', () => ({
   useAuthStore: { getState: () => ({ user: { id: 'test', isAnonymous: false } }) },
 }));

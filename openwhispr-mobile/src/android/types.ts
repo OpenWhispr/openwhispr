@@ -15,11 +15,22 @@ export type ToneAppCategory = 'personal' | 'work' | 'email' | 'other';
 export type AndroidStyleContext = 'personal' | 'work' | 'email' | 'notes';
 export type InferenceMode = 'openwhispr' | 'local' | 'providers';
 
+export type AndroidSpeechModelId =
+  | 'openwhispr-ribbon-1'
+  | 'parakeet-v3'
+  | 'moonshine-tiny'
+  | 'moonshine-small';
+export type AndroidTextEditModelId =
+  | 'openwhispr-text-edit-0.8b-v1-q8_0'
+  | 'openwhispr-text-edit-2b-v1-q4_k_m'
+  | 'openwhispr-text-edit-4b-v1-q4_k_m';
 export type AndroidTextModelId = 'qwen-small' | 'qwen-balanced' | 'qwen35-2b';
+export type AndroidCleanupModelId = AndroidTextEditModelId | AndroidTextModelId;
 
 export interface UserConfig {
   androidTextModel?: AndroidTextModelId;
-  androidSpeechModel?: 'parakeet-v3' | 'moonshine-tiny' | 'moonshine-small';
+  androidCleanupModel?: AndroidCleanupModelId;
+  androidSpeechModel?: AndroidSpeechModelId;
   androidHistoryDays?: number;
   insightsSyncEnabled?: boolean;
   androidBubbleSize?: number;

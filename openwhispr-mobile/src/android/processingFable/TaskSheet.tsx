@@ -8,15 +8,16 @@ import { useCustomPromptsStore } from '@/android/shared/store/useCustomPromptsSt
 import { useProcessingModeStore } from '@/android/shared/store/useProcessingModeStore';
 import { resolveCustomPrompt } from '@/android/shared/config/prompts/registry';
 import { cloudAccessFor } from '@/lib/aiWorkflows';
-import type { AndroidTextModelId, UserConfig } from '@/android/types';
-import { ANDROID_MODELS, type AndroidModelId } from '../models';
-import type { AndroidSpeechModelId } from '../speechSelection';
+import type { AndroidCleanupModelId, AndroidTextModelId, UserConfig } from '@/android/types';
+import { selectedCleanupModel, selectedTextModelFor } from '../cleanupSelection';
+import { modelBytes, type AndroidModelId } from '../models';
+import { DEFAULT_SPEECH_MODEL, type AndroidSpeechModelId } from '../speechSelection';
 import { BottomSheet, ListRow, useReduceMotion, useSettings } from '../settings/kit';
 import { ModelListRow, type ModelState } from '../settings/ModelListRow';
 import { startModelDownload } from '../settings/ModelRow';
 import { removeWithUndo, setPending, useRemovals } from '../settings/ModelScreen';
 import {
-  MODEL_ROWS,
+  catalogRowsForKind,
   formatSize,
   meetingModelRows,
   modelName,
@@ -55,8 +56,8 @@ import { isLiveProvider } from '../providers/liveMeeting';
 const SIBLING: Partial<Record<SheetTask, SheetTask>> = {
   dictation: 'upload',
   upload: 'dictation',
-  cleanup: 'notes',
-  notes: 'cleanup',
+  notes: 'agent',
+  agent: 'notes',
 };
 
 const EFFORT_LABEL: Record<ReasoningEffortLevel, FableKey> = {
@@ -97,10 +98,9 @@ function PhoneModels({
   const { ready, progress, refresh } = useModelsReady();
   const kind = kindOf(task);
   // Meetings list the models that can transcribe them; choosing one never changes dictation's.
-  const rows =
-    kind === 'meeting' ? meetingModelRows() : MODEL_ROWS.filter((row) => row.kind === kind);
+  const rows = kind === 'meeting' ? meetingModelRows() : catalogRowsForKind(kind);
   const chosen = phoneModelOf(config, kind);
-  const dictation = config?.androidSpeechModel ?? 'parakeet-v3';
+  const dictation = config?.androidSpeechModel ?? DEFAULT_SPEECH_MODEL;
   const onPhone = (id: AndroidModelId) => Boolean(ready[id]) && !pending.includes(id);
   const downloadingId = Object.keys(progress)[0];
   const use = (id: AndroidModelId) =>
@@ -110,14 +110,27 @@ function PhoneModels({
       .updateConfig(
         kind === 'speech'
           ? { androidSpeechModel: id as AndroidSpeechModelId }
-          : { androidTextModel: id as AndroidTextModelId },
+          : kind === 'cleanup'
+            ? { androidCleanupModel: id as AndroidCleanupModelId }
+            : { androidTextModel: id as AndroidTextModelId },
       );
   const remove = (id: AndroidModelId) => {
-    // A meeting model that dictation also uses warns as the speech list does.
-    if (id !== (kind === 'meeting' ? dictation : chosen)) return removeWithUndo(id, refresh);
+    // A meeting model that dictation also uses warns as the speech list does; a shared Qwen model
+    // warns when chosen by either Text cleanup or Assistant/Note formatting.
+    const inUse =
+      kind === 'meeting'
+        ? id === dictation
+        : kind === 'cleanup' || kind === 'text'
+          ? id === chosen ||
+            id === selectedCleanupModel(config) ||
+            id === selectedTextModelFor(config)
+          : id === chosen;
+    if (!inUse) return removeWithUndo(id, refresh);
     Alert.alert(
       t('removeTitle', { model: modelName(id) }),
-      t('removeInUseBody', { kind: t(kind === 'text' ? 'textKind' : 'speechKind') }),
+      t('removeInUseBody', {
+        kind: t(kind === 'text' || kind === 'cleanup' ? 'textKind' : 'speechKind'),
+      }),
       [
         { text: t('cancel'), style: 'cancel' },
         { text: t('remove'), style: 'destructive', onPress: () => removeWithUndo(id, refresh) },
@@ -235,7 +248,7 @@ export function TaskSheet({
         ? modelName(phoneModel)
         : t('modelDownloadLine', {
             model: modelName(phoneModel),
-            size: formatSize(ANDROID_MODELS[phoneModel].bytes),
+            size: formatSize(modelBytes(phoneModel)),
           });
 
   // Keys that can run this task; for meetings every saved key shows, the ones that can't greyed.

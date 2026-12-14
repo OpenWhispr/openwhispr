@@ -251,6 +251,8 @@ export const settingsEnglish = {
   englishOnly: 'English only',
   englishOnlyFastest: 'English only, fastest',
   greatQualityNeeds6gb: 'Great quality · Needs 6 GB+ RAM',
+  greatQualityNeeds8gb: 'Great quality · Needs 8 GB+ RAM',
+  greatQualityNeeds12gb: 'Great quality · Needs 12 GB+ RAM',
   goodQualityNeeds8gb: 'Good quality · Needs 8 GB+ RAM',
   fastestAnyPhone: 'Fastest · Works on any phone',
   // Processing v2

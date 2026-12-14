@@ -19,6 +19,23 @@ class ParakeetEngine(
   /** Windows decoded so far of a recording's total; a meeting's note shows "Part 3 of 8". */
   private val onProgress: (done: Int, total: Int) -> Unit = { _, _ -> },
 ) {
+  companion object {
+    internal val EXPECTED_MODEL_FILES: Map<String, Map<String, Long>> = mapOf(
+      "parakeet-v3" to mapOf(
+        "encoder.int8.onnx" to 652_184_281L,
+        "decoder.int8.onnx" to 11_845_275L,
+        "joiner.int8.onnx" to 6_355_277L,
+        "tokens.txt" to 93_939L,
+      ),
+      "openwhispr-ribbon-1" to mapOf(
+        "encoder.int8.onnx" to 653_577_505L,
+        "decoder.int8.onnx" to 11_921_134L,
+        "joiner.int8.onnx" to 6_393_839L,
+        "tokens.txt" to 93_982L,
+      ),
+    )
+  }
+
   private val worker = Executors.newSingleThreadExecutor()
   private val generation = AtomicLong()
   private var recognizer: OfflineRecognizer? = null
@@ -34,12 +51,13 @@ class ParakeetEngine(
         val decoded = AudioDecoder.decode(context, input) { job != generation.get() }
         converted = File(android.net.Uri.parse(decoded["uri"] as String).path!!)
         check(job == generation.get()) { "Dictation cancelled." }
+        val label = if (directory.name == "openwhispr-ribbon-1") "Ribbon 1" else "Parakeet"
         if (recognizer == null || loadedDirectory != directory.path) {
           releaseNow()
-          val expected = mapOf("encoder.int8.onnx" to 652184281L, "decoder.int8.onnx" to 11845275L,
-            "joiner.int8.onnx" to 6355277L, "tokens.txt" to 93939L)
+          val expected = EXPECTED_MODEL_FILES[directory.name]
+            ?: throw IllegalArgumentException("Unsupported speech model directory: ${directory.name}")
           expected.forEach { (name, size) -> require(File(directory, name).length() == size) {
-            "Parakeet model is not available. Please download it first from Models."
+            "$label model is not available. Please download it first from Models."
           } }
           recognizer = OfflineRecognizer(config = OfflineRecognizerConfig(modelConfig = OfflineModelConfig(
             transducer = OfflineTransducerModelConfig(
@@ -69,7 +87,7 @@ class ParakeetEngine(
               engine.decode(stream)
               check(job == generation.get()) { "Dictation cancelled." }
               val result = engine.getResult(stream)
-              check(result.timestamps.size == result.tokens.size) { "Parakeet returned incomplete word timing. Please try again." }
+              check(result.timestamps.size == result.tokens.size) { "$label returned incomplete word timing. Please try again." }
               val offset = (window.start + audio.offset).toDouble() / ParakeetChunks.RATE
               val chunkTokens = result.tokens.indices.map { i ->
                 val start = offset + result.timestamps[i]

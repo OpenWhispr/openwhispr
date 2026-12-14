@@ -37,13 +37,17 @@ jest.mock('@/android/transcription/LocalTranscriptionService', () => ({
 jest.mock('@/android/models', () => ({
   modelReady: jest.fn(async () => true),
   ANDROID_MODELS: {
+    'openwhispr-ribbon-1': { kind: 'speech' },
     'parakeet-v3': { kind: 'speech', meetings: true },
     'moonshine-small': { kind: 'speech' },
     'moonshine-tiny': { kind: 'speech' },
   },
   modelSupported: () => true,
 }));
-jest.mock('@/android/LocalTextModel', () => ({ selectedTextModel: () => 'qwen-small' }));
+jest.mock('@/android/LocalTextModel', () => ({
+  selectedTextModel: () => 'qwen-small',
+  selectedCleanupModel: () => 'openwhispr-text-edit-0.8b-v1-q8_0',
+}));
 jest.mock('@/store/useConfigStore', () => ({ useConfigStore: { getState: jest.fn() } }));
 jest.mock('@/android/store/useConfigStore', () => jest.requireMock('@/store/useConfigStore'));
 jest.mock('@/store/useTranscriptStore', () => ({ useTranscriptStore: { getState: jest.fn() } }));
@@ -219,14 +223,29 @@ it('leaves the speaker’s own tone while Tone & Style is off', () => {
 
 it('allows speech-only dictation when cleanup is disabled and text weights are missing', async () => {
   config.cleanupEnabled = false;
-  jest.mocked(modelReady).mockImplementation(async (id) => id === 'parakeet-v3');
+  jest.mocked(modelReady).mockImplementation(async (id) => id === 'openwhispr-ribbon-1');
   await expect(ensureAndroidModels(createAndroidJob())).resolves.toBeUndefined();
 });
 
 it('requires local text weights for translation even with cleanup switched off', async () => {
   config.cleanupEnabled = false;
-  jest.mocked(modelReady).mockImplementation(async (id) => id === 'parakeet-v3');
+  jest.mocked(modelReady).mockImplementation(async (id) => id === 'openwhispr-ribbon-1');
   await expect(ensureAndroidModels(createAndroidJob('translate'))).rejects.toThrow('text model');
+});
+
+it('checks OpenWhispr Text Edit for dictation cleanup and Qwen for assistant actions independently', async () => {
+  config.cleanupEnabled = true;
+  jest
+    .mocked(modelReady)
+    .mockImplementation(
+      async (id) => id === 'openwhispr-ribbon-1' || id === 'openwhispr-text-edit-0.8b-v1-q8_0',
+    );
+  // Dictation cleanup succeeds with Text Edit even when Qwen is missing.
+  await expect(ensureAndroidModels(createAndroidJob('dictate'))).resolves.toBeUndefined();
+  // Assistant actions (translate / write / edit) still require Qwen.
+  await expect(ensureAndroidModels(createAndroidJob('translate'))).rejects.toThrow('text model');
+  await expect(ensureAndroidModels(createAndroidJob('write'))).rejects.toThrow('text model');
+  await expect(ensureAndroidModels(createAndroidJob('edit'))).rejects.toThrow('text model');
 });
 
 it('checks local cleanup weights even when speech uses cloud', async () => {

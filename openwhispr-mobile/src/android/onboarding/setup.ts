@@ -1,12 +1,17 @@
 import { useConfigStore } from '@/android/store/useConfigStore';
-import { modelSupported } from '../models';
+import { DEFAULT_TEXT_MODEL, defaultCleanupModel, modelSupported } from '../models';
 import { setBubbleAssistant } from '../settings/bubbleAppearance';
+import type { AndroidCleanupModelId } from '@/android/types';
 
-export const SPEECH = 'parakeet-v3' as const;
-export const CLEANUP = 'qwen-small' as const;
+export const SPEECH = 'openwhispr-ribbon-1' as const;
+export const ASSISTANT = DEFAULT_TEXT_MODEL;
+
+export function cleanupModel(): AndroidCleanupModelId {
+  return defaultCleanupModel();
+}
 
 export function privateSupported(): boolean {
-  return modelSupported(SPEECH) && modelSupported(CLEANUP);
+  return modelSupported(SPEECH) && modelSupported(cleanupModel()) && modelSupported(ASSISTANT);
 }
 
 /**
@@ -18,14 +23,15 @@ export function privateSupported(): boolean {
 export async function applyPrivateConfig(
   choices: { cleanup: boolean; assistant: boolean } = { cleanup: true, assistant: true },
 ): Promise<void> {
-  // Without the Assistant, Settings › Bubble › Assistant is off: holding the bubble is hold to talk.
+  // Without the Assistant, Settings › Bubble › Assistant is off: holding opens just Settings.
   setBubbleAssistant(choices.assistant);
   await useConfigStore.getState().updateConfig({
     defaultMode: 'private',
     cleanupEnabled: choices.cleanup,
     cloudBackupEnabled: false,
     androidSpeechModel: SPEECH,
-    androidTextModel: CLEANUP,
+    androidCleanupModel: cleanupModel(),
+    androidTextModel: ASSISTANT,
     inference: {
       dictation: { mode: 'local' },
       cleanup: { mode: 'local' },

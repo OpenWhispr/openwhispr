@@ -17,7 +17,13 @@ import { getDictationAgentName } from '@/android/shared/lib/dictationAgent';
 import { buildDictationHintTiers } from '@/android/shared/lib/dictationHints';
 import { splitLlmDictionary, type LlmDictionary } from '@/android/dictation/snippets';
 import { fitDictionaryOnDevice } from '@/android/shared/lib/onDeviceDictionary';
-import { buildProviderPrompt } from '@/android/reasoning/buildProviderPrompt';
+import {
+  buildProviderPrompt,
+  buildTunedCleanupPrompt,
+} from '@/android/reasoning/buildProviderPrompt';
+import { capDictionaryForLocalGguf, hasSpokenContent } from '@/android/cleanupOutput';
+import { isTextEditModel, selectedCleanupModel } from '@/android/cleanupSelection';
+import { splitAtSentenceEnds } from '@/android/splitAtSentenceEnds';
 import {
   createTimeoutSignal,
   localCleanupInstructions,
@@ -247,18 +253,38 @@ export async function cleanupTranscript(
       timeoutMs = localCleanupTimeoutMs(localRun.tokens);
     }
     // Built as ReasoningService builds the on-device cleanup prompt.
+    const readiness =
+      localRun.readiness ??
+      (Platform.OS === 'android'
+        ? await getLocalReasoningReadiness({ scope: 'cleanup' })
+        : undefined);
+    const usesTextEdit = Platform.OS === 'android' && isTextEditModel(selectedCleanupModel(cfg));
     dictionary = await fitDictionaryOnDevice(
       hintTiers,
       (candidate) => {
-        const candidateRequest = withDictionary(candidate);
+        const capped = usesTextEdit ? capDictionaryForLocalGguf(candidate) : candidate;
+        const candidateRequest = withDictionary(capped);
+        if (usesTextEdit) {
+          const tuned = buildTunedCleanupPrompt(candidateRequest);
+          const sampleText = tuned.isDefaultProfile
+            ? (splitAtSentenceEnds(rawText, 600)[0] ?? rawText)
+            : rawText;
+          return {
+            instructions: tuned.systemPrompt,
+            prompt: tuned.buildUserContent(sampleText),
+          };
+        }
         const prompt = buildProviderPrompt(candidateRequest);
         return {
           instructions: localCleanupInstructions(candidateRequest, prompt),
           prompt: prompt.text,
         };
       },
-      localRun.readiness,
+      readiness,
     );
+    if (usesTextEdit) {
+      dictionary = capDictionaryForLocalGguf(dictionary);
+    }
   }
   const finalRequest = withDictionary(dictionary);
   const target = {
@@ -312,8 +338,20 @@ export async function cleanupTranscript(
       console.log(`[cleanup] elapsedMs=${Date.now() - startedAt} retries=${retryCount}`);
     }
     // A reasoning model can spend its whole reply thinking; an empty result
-    // would otherwise replace the transcript with nothing.
+    // would otherwise replace the transcript with nothing. Pure-filler speech
+    // ("uh um") legitimately cleans to empty so dictation treats it as noSpeech.
     if (!result.text.trim()) {
+      if (!hasSpokenContent(rawText)) {
+        dlog.info('clean', 'done', {
+          ...target,
+          model: result.model || target.model,
+          ms: Date.now() - startedAt,
+          retry: retryCount || undefined,
+          in_chars: rawText.length,
+          out_chars: 0,
+        });
+        return '';
+      }
       dlog.warn('clean', 'fallback', {
         ...target,
         why: 'rejected_empty',

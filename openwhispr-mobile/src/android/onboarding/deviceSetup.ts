@@ -5,22 +5,26 @@ import {
   modelReady,
   type AndroidModelId,
 } from '../models';
-import { CLEANUP, SPEECH } from './setup';
+import { ASSISTANT, cleanupModel, SPEECH } from './setup';
 
 /** The optional rows on "Set up your device". Speech is always on. */
 export type DeviceExtra = 'cleanup' | 'assistant' | 'speakers';
 export type DeviceChoices = Record<DeviceExtra, boolean>;
 export const SPEAKERS = 'meeting-speakers' as const;
 
-/** Cleanup and the Assistant share one text model, so either one downloads it once. */
+/** Speech, Cleanup, the Assistant and Meeting speakers each download their own model. */
 export function modelFor(item: 'speech' | DeviceExtra): AndroidModelId {
-  return item === 'speech' ? SPEECH : item === 'speakers' ? SPEAKERS : CLEANUP;
+  if (item === 'speech') return SPEECH;
+  if (item === 'cleanup') return cleanupModel();
+  if (item === 'speakers') return SPEAKERS;
+  return ASSISTANT;
 }
 
 /** What to download, in order: Speech first (Continue waits only for it), then what was added. */
 export function modelsToDownload(choices: DeviceChoices): AndroidModelId[] {
   const models: AndroidModelId[] = [SPEECH];
-  if (choices.cleanup || choices.assistant) models.push(CLEANUP);
+  if (choices.cleanup) models.push(cleanupModel());
+  if (choices.assistant) models.push(ASSISTANT);
   if (choices.speakers) models.push(SPEAKERS);
   return models;
 }

@@ -7,21 +7,22 @@ import { useConfigStore } from '@/android/store/useConfigStore';
 import { useProcessingModeStore } from '@/android/shared/store/useProcessingModeStore';
 import { Toggle } from './settings/kit';
 import { setPrivateMode } from '@/lib/workflowModeSwitch.android';
+import { selectedCleanupModel, selectedTextModelFor } from './cleanupSelection';
 import {
   ANDROID_MODELS,
+  modelBytes,
   modelReady,
   downloadAndroidModel,
   cancelAndroidDownload,
   removeAndroidModel,
   useModelDownloads,
   modelSupported,
-  DEFAULT_TEXT_MODEL,
   type AndroidModelId,
 } from './models';
 import { Button, Card, Row, useUiStyles } from './ui';
-import type { AndroidSpeechModelId } from './speechSelection';
-import type { AndroidTextModelId, UserConfig } from '@/android/types';
-import { speechModelSupportsLanguages } from './speechCapabilities';
+import { DEFAULT_SPEECH_MODEL, type AndroidSpeechModelId } from './speechSelection';
+import type { AndroidCleanupModelId, AndroidTextModelId, UserConfig } from '@/android/types';
+import { isSherpaSpeechModel, speechModelSupportsLanguages } from './speechCapabilities';
 import { getPreferredTranscriptionLanguages } from '@/android/shared/lib/transcriptionLanguage';
 export function ModelsContent({ onNavigate }: { onNavigate?: () => void } = {}) {
   const { t } = useTranslation();
@@ -134,127 +135,139 @@ export function ModelsContent({ onNavigate }: { onNavigate?: () => void } = {}) 
           router.push({ pathname: '/(account)/ai-workflow', params: { scope: 'dictation' } });
         }}
       />
-      {(['speech', 'text', 'diarization'] as const).map((kind) => (
-        <View key={kind} style={{ gap: 12 }}>
-          <Text style={styles.heading}>
-            {t(
-              kind === 'speech'
-                ? 'speechModels'
-                : kind === 'text'
-                  ? 'textModels'
-                  : 'meetingSpeakerModels',
-            )}
-          </Text>
-          {(
-            Object.entries(ANDROID_MODELS) as [
-              AndroidModelId,
-              (typeof ANDROID_MODELS)[AndroidModelId],
-            ][]
-          )
-            .filter(([, model]) => model.kind === kind)
-            .map(([id, model]) => {
-              const languageSupported =
-                kind !== 'speech' ||
-                speechModelSupportsLanguages(
-                  id as AndroidSpeechModelId,
-                  getPreferredTranscriptionLanguages(),
-                );
-              const chosen =
-                kind === 'diarization'
-                  ? false
-                  : kind === 'speech'
-                    ? (config?.androidSpeechModel ?? 'parakeet-v3') === id
-                    : (config?.androidTextModel ?? DEFAULT_TEXT_MODEL) === id;
-              return (
-                <Card key={id}>
-                  <Row
-                    title={model.title}
-                    detail={`${Math.round(model.bytes / 1000000)} MB${chosen ? ` · ${t('selected')}` : ''}${ready[id] ? ` · ${t('downloaded')}` : ''}`}
-                    onPress={() => setExpandedModel(expandedModel === id ? null : id)}
-                  />
-                  {(expandedModel === id || progress[id] !== undefined) && (
-                    <>
-                      <Text style={styles.caption}>
-                        {t(
-                          kind === 'diarization'
-                            ? 'meetingSpeakerModelBody'
-                            : id === 'qwen-small'
-                              ? 'modelLight'
-                              : id === 'parakeet-v3'
-                                ? 'modelParakeet'
-                                : id.startsWith('moonshine-')
-                                  ? 'modelMoonshine'
-                                  : 'modelBalanced',
-                        )}
-                      </Text>
-                      {!languageSupported && (
-                        <Text style={styles.body}>
-                          {t(id === 'parakeet-v3' ? 'unsupportedLanguage' : 'moonshineEnglishOnly')}
+      {(['speech', 'cleanup', 'text', 'diarization'] as const)
+        .filter((kind) => Object.values(ANDROID_MODELS).some((model) => model.kind === kind))
+        .map((kind) => (
+          <View key={kind} style={{ gap: 12 }}>
+            <Text style={styles.heading}>
+              {t(
+                kind === 'speech'
+                  ? 'speechModels'
+                  : kind === 'cleanup' || kind === 'text'
+                    ? 'textModels'
+                    : 'meetingSpeakerModels',
+              )}
+            </Text>
+            {(
+              Object.entries(ANDROID_MODELS) as [
+                AndroidModelId,
+                (typeof ANDROID_MODELS)[AndroidModelId],
+              ][]
+            )
+              .filter(
+                ([id, model]) => model.kind === kind && (kind !== 'cleanup' || modelSupported(id)),
+              )
+              .map(([id, model]) => {
+                const languageSupported =
+                  kind !== 'speech' ||
+                  speechModelSupportsLanguages(
+                    id as AndroidSpeechModelId,
+                    getPreferredTranscriptionLanguages(),
+                  );
+                const chosen =
+                  kind === 'diarization'
+                    ? false
+                    : kind === 'speech'
+                      ? (config?.androidSpeechModel ?? DEFAULT_SPEECH_MODEL) === id
+                      : kind === 'cleanup'
+                        ? selectedCleanupModel(config) === id
+                        : selectedTextModelFor(config) === id;
+                return (
+                  <Card key={id}>
+                    <Row
+                      title={model.title}
+                      detail={`${Math.round(modelBytes(id) / 1000000)} MB${chosen ? ` · ${t('selected')}` : ''}${ready[id] ? ` · ${t('downloaded')}` : ''}`}
+                      onPress={() => setExpandedModel(expandedModel === id ? null : id)}
+                    />
+                    {(expandedModel === id || progress[id] !== undefined) && (
+                      <>
+                        <Text style={styles.caption}>
+                          {t(
+                            kind === 'diarization'
+                              ? 'meetingSpeakerModelBody'
+                              : id === 'qwen-small' || id === 'openwhispr-text-edit-0.8b-v1-q8_0'
+                                ? 'modelLight'
+                                : id === 'parakeet-v3' || id === 'openwhispr-ribbon-1'
+                                  ? 'modelParakeet'
+                                  : id.startsWith('moonshine-')
+                                    ? 'modelMoonshine'
+                                    : 'modelBalanced',
+                          )}
                         </Text>
-                      )}
-                      {!modelSupported(id) ? (
-                        <Text style={styles.body}>{t('moonshineAndroidVersion')}</Text>
-                      ) : progress[id] !== undefined ? (
-                        <>
-                          <Text>{Math.round(progress[id]! * 100)}%</Text>
-                          <Button
-                            secondary
-                            label={t('cancel')}
-                            onPress={() => {
-                              cancelAndroidDownload(id).catch(() => undefined);
-                            }}
-                          />
-                        </>
-                      ) : ready[id] ? (
-                        <>
-                          {kind !== 'diarization' && (
+                        {!languageSupported && (
+                          <Text style={styles.body}>
+                            {t(
+                              isSherpaSpeechModel(id as AndroidSpeechModelId)
+                                ? 'unsupportedLanguage'
+                                : 'moonshineEnglishOnly',
+                            )}
+                          </Text>
+                        )}
+                        {!modelSupported(id) ? (
+                          <Text style={styles.body}>{t('moonshineAndroidVersion')}</Text>
+                        ) : progress[id] !== undefined ? (
+                          <>
+                            <Text>{Math.round(progress[id]! * 100)}%</Text>
                             <Button
                               secondary
-                              disabled={chosen || removing || saving || !languageSupported}
-                              label={t(chosen ? 'selected' : 'choose')}
+                              label={t('cancel')}
                               onPress={() => {
-                                void save(
-                                  kind === 'speech'
-                                    ? { androidSpeechModel: id as AndroidSpeechModelId }
-                                    : { androidTextModel: id as AndroidTextModelId },
-                                );
+                                cancelAndroidDownload(id).catch(() => undefined);
                               }}
                             />
-                          )}
-                          <Button
-                            secondary
-                            disabled={removing}
-                            label={t('removeModel')}
-                            onPress={() => {
-                              Alert.alert(model.title, t('removeModelConfirm'), [
-                                { text: t('cancel'), style: 'cancel' },
-                                {
-                                  text: t('removeModel'),
-                                  style: 'destructive',
-                                  onPress: () => {
-                                    void remove(id);
+                          </>
+                        ) : ready[id] ? (
+                          <>
+                            {kind !== 'diarization' && (
+                              <Button
+                                secondary
+                                disabled={chosen || removing || saving || !languageSupported}
+                                label={t(chosen ? 'selected' : 'choose')}
+                                onPress={() => {
+                                  void save(
+                                    kind === 'speech'
+                                      ? { androidSpeechModel: id as AndroidSpeechModelId }
+                                      : kind === 'cleanup'
+                                        ? { androidCleanupModel: id as AndroidCleanupModelId }
+                                        : { androidTextModel: id as AndroidTextModelId },
+                                  );
+                                }}
+                              />
+                            )}
+                            <Button
+                              secondary
+                              disabled={removing}
+                              label={t('removeModel')}
+                              onPress={() => {
+                                Alert.alert(model.title, t('removeModelConfirm'), [
+                                  { text: t('cancel'), style: 'cancel' },
+                                  {
+                                    text: t('removeModel'),
+                                    style: 'destructive',
+                                    onPress: () => {
+                                      void remove(id);
+                                    },
                                   },
-                                },
-                              ]);
+                                ]);
+                              }}
+                            />
+                          </>
+                        ) : (
+                          <Button
+                            disabled={removing}
+                            label={t('download')}
+                            onPress={() => {
+                              void download(id);
                             }}
                           />
-                        </>
-                      ) : (
-                        <Button
-                          disabled={removing}
-                          label={t('download')}
-                          onPress={() => {
-                            void download(id);
-                          }}
-                        />
-                      )}
-                    </>
-                  )}
-                </Card>
-              );
-            })}
-        </View>
-      ))}
+                        )}
+                      </>
+                    )}
+                  </Card>
+                );
+              })}
+          </View>
+        ))}
     </>
   );
 }
