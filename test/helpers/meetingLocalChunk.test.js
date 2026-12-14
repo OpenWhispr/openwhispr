@@ -145,4 +145,27 @@ test("deduplicateChunkSeam strips overlapped boundary words and sub-chunk timing
   assert.equal(timed.text, "Second sentence starts cleanly.");
   assert.equal(timed.sentenceTimings.length, 1);
   assert.equal(timed.sentenceTimings[0].text, "Second sentence starts cleanly.");
+
+  // Empty previousText (e.g. after a silent/skipped chunk) preserves short <440ms opening spans,
+  // and CJK spans join without inserting ASCII spaces.
+  const afterSkip = deduplicateChunkSeam("", "好的。我們開始吧。", {
+    overlapMs: 480,
+    sentenceTimings: [
+      { text: "好的。", startOffsetMs: 40, endOffsetMs: 360 },
+      { text: "我們開始吧。", startOffsetMs: 420, endOffsetMs: 1800 },
+    ],
+  });
+  assert.equal(afterSkip.text, "好的。我們開始吧。");
+  assert.equal(afterSkip.sentenceTimings.length, 2);
+
+  // A short remark clipped by the previous chunk's end (absent from previousText) is kept.
+  const recovered = deduplicateChunkSeam("Let's ship Monday.", "Yes. Sounds great.", {
+    overlapMs: 480,
+    sentenceTimings: [
+      { text: "Yes.", startOffsetMs: 80, endOffsetMs: 380 },
+      { text: "Sounds great.", startOffsetMs: 450, endOffsetMs: 1600 },
+    ],
+  });
+  assert.equal(recovered.text, "Yes. Sounds great.");
+  assert.equal(recovered.sentenceTimings.length, 2);
 });

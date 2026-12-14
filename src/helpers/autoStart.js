@@ -9,6 +9,7 @@ const {
   resolveAutoStartState,
   needsHiddenFlagMigration,
   getUserLaunchItemNames,
+  getNonCanonicalUserLaunchItemNames,
   getDuplicateMigratedLaunchItemNames,
   wasLaunchedHidden,
 } = require("./autoStartPolicy");
@@ -43,10 +44,17 @@ function setAutoStartEnabled(enabled) {
     linuxAutostart.setAutostartEnabled(enabled);
     return;
   }
-  if (!enabled && process.platform === "win32") {
-    const existing = readLoginItemSettings();
-    writeLoginItem(false);
-    for (const name of getUserLaunchItemNames(existing)) {
+  if (process.platform === "win32") {
+    if (!enabled) {
+      const existing = readLoginItemSettings();
+      writeLoginItem(false);
+      for (const name of getUserLaunchItemNames(existing)) {
+        writeLoginItem(false, name);
+      }
+      return;
+    }
+    writeLoginItem(true);
+    for (const name of getNonCanonicalUserLaunchItemNames(readLoginItemSettings())) {
       writeLoginItem(false, name);
     }
     return;

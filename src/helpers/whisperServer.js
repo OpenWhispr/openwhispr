@@ -746,31 +746,36 @@ class WhisperServerManager extends EventEmitter {
     this._lastProcessInfo = getProcessInfo;
 
     if (this.process) {
-      sidecarPidFile.write("whisper", this.process.pid);
+      const spawned = this.process;
+      sidecarPidFile.write("whisper", spawned.pid);
 
-      this.process.stdout.on("data", (data) => {
+      spawned.stdout.on("data", (data) => {
         debugLogger.debug("whisper-server stdout", { data: data.toString().trim() });
       });
 
-      this.process.stderr.on("data", (data) => {
+      spawned.stderr.on("data", (data) => {
         stderrBuffer += data.toString();
         debugLogger.debug("whisper-server stderr", { data: data.toString().trim() });
       });
 
-      this.process.on("error", (error) => {
+      spawned.on("error", (error) => {
         debugLogger.error("whisper-server process error", { error: error.message });
-        this.ready = false;
+        if (this.process === spawned) {
+          this.ready = false;
+        }
       });
 
-      this.process.on("close", (code, signal) => {
+      spawned.on("close", (code, signal) => {
         exitCode = code;
         exitSignal = signal;
         debugLogger.debug("whisper-server process exited", { code, signal });
-        this.ready = false;
-        this.process = null;
-        this.activeGpuBackend = null;
-        this.stopHealthCheck();
-        sidecarPidFile.clear("whisper");
+        if (this.process === spawned) {
+          this.ready = false;
+          this.process = null;
+          this.activeGpuBackend = null;
+          this.stopHealthCheck();
+          sidecarPidFile.clear("whisper");
+        }
       });
     }
 
@@ -1457,36 +1462,39 @@ class WhisperServerManager extends EventEmitter {
     }
 
     debugLogger.debug("Stopping whisper-server");
+    const proc = this.process;
 
-    try {
-      killProcess(this.process, "SIGTERM");
+    if (proc.exitCode == null && proc.signalCode == null) {
+      try {
+        killProcess(proc, "SIGTERM");
 
-      await new Promise((resolve) => {
-        const timeout = setTimeout(() => {
-          if (this.process) {
-            killProcess(this.process, "SIGKILL");
-          }
-          resolve();
-        }, 5000);
+        await new Promise((resolve) => {
+          const timeout = setTimeout(() => {
+            if (proc && proc.exitCode == null && proc.signalCode == null) {
+              killProcess(proc, "SIGKILL");
+            }
+            resolve();
+          }, 5000);
+          timeout.unref?.();
 
-        if (this.process) {
-          this.process.once("close", () => {
+          proc.once("close", () => {
             clearTimeout(timeout);
             resolve();
           });
-        } else {
-          clearTimeout(timeout);
-          resolve();
-        }
-      });
-    } catch (error) {
-      debugLogger.error("Error stopping whisper-server", { error: error.message });
+        });
+      } catch (error) {
+        debugLogger.error("Error stopping whisper-server", { error: error.message });
+      }
     }
 
-    this.process = null;
-    this.ready = false;
-    this.port = null;
-    this.modelPath = null;
+    if (this.process === proc) {
+      this.process = null;
+      this.ready = false;
+      this.port = null;
+      this.modelPath = null;
+      this.activeGpuBackend = null;
+      sidecarPidFile.clear("whisper");
+    }
   }
 
   getStatus() {

@@ -323,6 +323,17 @@ async function extractZip(zipPath, destDir) {
 }
 
 function extractTarGz(tarPath, destDir) {
+  if (process.platform === "win32") {
+    const { resolveSystemTarExecutable } = require("../../src/helpers/systemTar");
+    const cwd = path.win32.dirname(tarPath);
+    const archiveArg = path.win32.basename(tarPath);
+    const destArg = path.win32.relative(cwd, destDir) || ".";
+    execFileSync(resolveSystemTarExecutable(), ["-xzf", archiveArg, "-C", destArg], {
+      cwd,
+      stdio: "inherit",
+    });
+    return;
+  }
   execFileSync("tar", ["-xzf", tarPath, "-C", destDir], { stdio: "inherit" });
 }
 

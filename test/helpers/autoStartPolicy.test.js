@@ -194,6 +194,45 @@ test("#3763: user launch item helpers surface legacy HKCU names without touching
     }),
     ["LegacyFlagged", "LegacyUnflagged"]
   );
+
+  // If the canonical AppUserModelId key already carried --hidden in beforeSettings (e.g. unquoted
+  // path or different drive-letter case caused openAtLogin: false), migration must never delete it.
+  assert.deepEqual(
+    getDuplicateMigratedLaunchItemNames({
+      beforeSettings: {
+        openAtLogin: false,
+        launchItems: [
+          { name: "com.gizmolabs.openwhispr", scope: "user", args: [HIDDEN_LAUNCH_FLAG] },
+        ],
+      },
+      afterSettings: {
+        openAtLogin: true,
+        launchItems: [
+          { name: "com.gizmolabs.openwhispr", scope: "user", args: [HIDDEN_LAUNCH_FLAG] },
+        ],
+      },
+    }),
+    []
+  );
+  assert.deepEqual(
+    getDuplicateMigratedLaunchItemNames({
+      beforeSettings: {
+        openAtLogin: false,
+        launchItems: [
+          { name: "com.gizmolabs.openwhispr", scope: "user", args: [HIDDEN_LAUNCH_FLAG] },
+          { name: "OpenWhispr", scope: "user", args: [HIDDEN_LAUNCH_FLAG] },
+        ],
+      },
+      afterSettings: {
+        openAtLogin: true,
+        launchItems: [
+          { name: "com.gizmolabs.openwhispr", scope: "user", args: [HIDDEN_LAUNCH_FLAG] },
+          { name: "OpenWhispr", scope: "user", args: [HIDDEN_LAUNCH_FLAG] },
+        ],
+      },
+    }),
+    ["OpenWhispr"]
+  );
 });
 
 test("Windows and Linux detect a login launch from the flag on argv", () => {

@@ -452,6 +452,24 @@ class LiveSpeakerIdentifier {
         }
         this.transientNoteIds.delete(removeId);
 
+        const removedTaughtProfile = this.speakerProfiles.get(removeId);
+        if (removedTaughtProfile) {
+          const mergedNormalized = this.transientEmbeddings.get(keepId);
+          if (!this.speakerProfiles.has(keepId)) {
+            this.speakerProfiles.set(keepId, {
+              ...removedTaughtProfile,
+              speakerId: keepId,
+              embedding: mergedNormalized,
+            });
+          } else if (mergedNormalized) {
+            this.speakerProfiles.set(keepId, {
+              ...this.speakerProfiles.get(keepId),
+              embedding: mergedNormalized,
+            });
+          }
+          this.speakerProfiles.delete(removeId);
+        }
+
         if (this.currentSegmentSpeakerId === removeId) {
           this.currentSegmentSpeakerId = keepId;
         }
@@ -1214,10 +1232,22 @@ class LiveSpeakerIdentifier {
     }
     if (this.speakerProfiles.size > 0) {
       const seenIds = new Set(profiles.map((p) => p?.id).filter((id) => id != null));
+      const seenNames = new Set(
+        profiles.map((p) => (p?.display_name || "").trim().toLowerCase()).filter(Boolean)
+      );
       for (const taught of this.speakerProfiles.values()) {
-        if (taught?.embedding && (taught.profileId == null || !seenIds.has(taught.profileId))) {
-          profiles.push(taught);
+        if (!taught?.embedding) continue;
+        const taughtId = taught.profileId ?? taught.id;
+        const taughtName = (taught.display_name || "").trim().toLowerCase();
+        if (
+          (taughtId != null && seenIds.has(taughtId)) ||
+          (taughtName && seenNames.has(taughtName))
+        ) {
+          continue;
         }
+        if (taughtId != null) seenIds.add(taughtId);
+        if (taughtName) seenNames.add(taughtName);
+        profiles.push(taught);
       }
     }
 

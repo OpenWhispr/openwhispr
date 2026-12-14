@@ -139,9 +139,13 @@ export const MicrophoneSettings: React.FC<MicrophoneSettingsProps> = ({
   const builtInDevice = selectableDevices.find((d) => d.isBuiltIn);
   const hasValidSpecificId =
     Boolean(selectedMicDeviceId) && !CHROMIUM_ALIAS_DEVICE_IDS.has(selectedMicDeviceId);
-  const selectedDevice = hasValidSpecificId
-    ? selectableDevices.find((d) => d.deviceId === selectedMicDeviceId)
-    : undefined;
+
+  useEffect(() => {
+    if (microphoneSelectionMode === "specific" && !hasValidSpecificId) {
+      onSelectionModeChange("system");
+    }
+  }, [microphoneSelectionMode, hasValidSpecificId, onSelectionModeChange]);
+
   const builtInSuffix = t("microphoneSettings.builtIn");
   const hasBuiltInLabel = (label: string) =>
     /\s*\(built[ -]?in\)\s*$/i.test(label) ||
@@ -204,9 +208,7 @@ export const MicrophoneSettings: React.FC<MicrophoneSettingsProps> = ({
               hasValidSpecificId &&
               !selectableDevices.some((device) => device.deviceId === selectorValue) && (
                 <option value={selectorValue} disabled>
-                  {selectedMicDeviceLabel ||
-                    selectedDevice?.label ||
-                    t("microphoneSettings.unknownDevice")}
+                  {selectedMicDeviceLabel || t("microphoneSettings.unknownDevice")}
                 </option>
               )}
             {selectableDevices.map((device) => (

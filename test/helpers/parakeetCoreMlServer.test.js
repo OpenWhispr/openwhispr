@@ -515,3 +515,35 @@ test("ParakeetCoreMlServer forwards tokenTimings when returned by CoreML TDT sid
     stub.close();
   }
 });
+
+test("ParakeetCoreMlServer switches between running CoreML models without self-aborting stopSignal", async () => {
+  const ParakeetCoreMlServer = loadWithElectronStub("../../src/helpers/parakeetCoreMlServer.js");
+  const server = new ParakeetCoreMlServer();
+  const startedModels = [];
+  let stoppedCount = 0;
+
+  server.process = { exitCode: null, signalCode: null };
+  server.ready = true;
+  server.modelName = "parakeet-tdt-0.6b-v3";
+  server.modelDir = "/tmp/parakeet-coreml";
+  server._stopProcess = async () => {
+    stoppedCount += 1;
+    server.process = null;
+    server.ready = false;
+  };
+  server._doStart = async (modelName, coreMlDir, stopSignal) => {
+    stopSignal.throwIfAborted();
+    startedModels.push({ modelName, coreMlDir });
+    server.modelName = modelName;
+    server.modelDir = coreMlDir;
+    server.ready = true;
+    server.process = { exitCode: null, signalCode: null };
+  };
+
+  await server.start("openwhispr-ribbon-1", "/tmp/ribbon-coreml");
+  assert.equal(stoppedCount, 1);
+  assert.deepEqual(startedModels, [
+    { modelName: "openwhispr-ribbon-1", coreMlDir: "/tmp/ribbon-coreml" },
+  ]);
+  assert.equal(server.ready, true);
+});

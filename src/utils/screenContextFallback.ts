@@ -25,7 +25,7 @@ const NON_RETRIABLE_CODES = new Set<string>([
 ]);
 
 const SCREEN_CONTEXT_REJECTION_PATTERN =
-  /\b(?:images?|image_url|vision|multimodal|mmproj|screen[ _]?context|media[ _]?type|mime[ _]?type)\b|content[^\n]{0,60}\b(?:string|array)\b/i;
+  /\b(?:images?|image_url|input_image|vision|multimodal|mmproj|screen[ _]?context|media[ _]?type|mime[ _]?type)\b|content[^\n]{0,60}\b(?:string|array)\b/i;
 
 type ErrorLike = {
   name?: unknown;

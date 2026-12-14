@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { View, Modal, ScrollView, Pressable, Share, Alert } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Text } from '@/components/ui/Text';
@@ -17,6 +17,10 @@ interface TranscriptModalProps {
 
 export function TranscriptModal({ transcript, visible, onClose }: TranscriptModalProps) {
   const [activeTab, setActiveTab] = useState<'cleaned' | 'original'>('cleaned');
+
+  useEffect(() => {
+    setActiveTab('cleaned');
+  }, [transcript?.id]);
 
   if (!transcript) return null;
 
