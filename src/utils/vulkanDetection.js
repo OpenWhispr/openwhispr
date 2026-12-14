@@ -61,4 +61,11 @@ function clearCache() {
   cachedResult = null;
 }
 
-module.exports = { detectVulkanGpu, readActiveGpu, parseDeviceName, clearCache };
+module.exports = {
+  detectVulkanGpu,
+  readActiveGpu,
+  parseDeviceName,
+  clearCache,
+  VULKAN_VENDOR_IDS,
+  VENDOR_NAMES,
+};

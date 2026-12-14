@@ -1,7 +1,7 @@
 const { execFile } = require("child_process");
 const fs = require("fs");
 const os = require("os");
-const { readActiveGpu } = require("../utils/vulkanDetection");
+const { readActiveGpu, VULKAN_VENDOR_IDS, VENDOR_NAMES } = require("../utils/vulkanDetection");
 const { windowsPowerShellEnv } = require("./windowsPowerShell");
 
 // What the local-onboarding screen needs to know about this computer. Every read
@@ -24,18 +24,49 @@ const MAKER_NAMES = [
   [/Micro-Star/i, "MSI"],
 ];
 
-// One PowerShell call for everything the Windows name, form factor and memory need.
+// One PowerShell call for everything the Windows name, form factor, memory and graphics need.
+// Win32_VideoController.AdapterRAM is a 32-bit uint that caps at ~4 GB, so each live
+// adapter resolves its 64-bit HardwareInformation.qwMemorySize from the class registry key.
 const WINDOWS_HARDWARE_SCRIPT = [
   "$cs = Get-CimInstance Win32_ComputerSystem",
   "$csp = Get-CimInstance Win32_ComputerSystemProduct",
+  "$gpus = try {",
+  "  @(Get-CimInstance Win32_VideoController | ForEach-Object {",
+  "    $vram = $null",
+  "    if ($_.PNPDeviceID) {",
+  "      try {",
+  '        $drv = (Get-ItemProperty -LiteralPath "HKLM:\\SYSTEM\\CurrentControlSet\\Enum\\$($_.PNPDeviceID)" -Name Driver -ErrorAction Stop).Driver',
+  "        if ($drv) {",
+  '          $reg = Get-ItemProperty -LiteralPath "HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Class\\$drv" -ErrorAction Stop',
+  "          $raw = $null",
+  "          foreach ($propName in 'HardwareInformation.qwMemorySize', 'HardwareInformation.MemorySize') {",
+  "            $prop = $reg.PSObject.Properties[$propName]",
+  "            if ($prop -and $null -ne $prop.Value) { $raw = $prop.Value; break }",
+  "          }",
+  "          if ($raw -is [byte[]]) {",
+  "            if ($raw.Length -eq 8) { $vram = [BitConverter]::ToUInt64($raw, 0) }",
+  "            elseif ($raw.Length -eq 4) { $vram = [BitConverter]::ToUInt32($raw, 0) }",
+  "          } elseif ($raw -is [int] -and $raw -lt 0) {",
+  "            $vram = [BitConverter]::ToUInt32([BitConverter]::GetBytes($raw), 0)",
+  "          } elseif ($null -ne $raw -and $raw -gt 0) {",
+  "            $vram = [uint64]$raw",
+  "          }",
+  "        }",
+  "      } catch {}",
+  "    }",
+  "    if ($null -eq $vram -and $_.AdapterRAM -gt 0) { $vram = [uint64]$_.AdapterRAM }",
+  "    [pscustomobject]@{ Name = $_.Name; PnpDeviceId = $_.PNPDeviceID; ErrorCode = $_.ConfigManagerErrorCode; VramBytes = $vram }",
+  "  })",
+  "} catch { @() }",
   "[pscustomobject]@{",
   "Manufacturer = $cs.Manufacturer;",
   "Model = $cs.Model;",
   "PCSystemType = $cs.PCSystemType;",
   "Version = $csp.Version;",
   "Batteries = @(Get-CimInstance Win32_Battery).Count;",
-  "InstalledMemory = (Get-CimInstance Win32_PhysicalMemory | Measure-Object -Property Capacity -Sum).Sum",
-  "} | ConvertTo-Json -Compress",
+  "InstalledMemory = (Get-CimInstance Win32_PhysicalMemory | Measure-Object -Property Capacity -Sum).Sum;",
+  "VideoControllers = $gpus",
+  "} | ConvertTo-Json -Compress -Depth 4",
 ].join("\n");
 
 // Memory sizes computers ship with, in GB
@@ -172,7 +203,61 @@ const NO_HARDWARE = {
   formFactor: "desktop",
   chipName: null,
   installedMemoryBytes: null,
+  gpu: null,
 };
+
+function parsePciVendorId(pnpDeviceId) {
+  const match = String(pnpDeviceId ?? "").match(/^PCI\\VEN_([0-9a-f]{4})\b/i);
+  return match ? parseInt(match[1], 16) : null;
+}
+
+function bytesToVramMb(bytes) {
+  const num = Number(bytes);
+  return Number.isFinite(num) && num > 0 ? Math.round(num / 2 ** 20) : null;
+}
+
+function pickBestGpu(candidates) {
+  let best = null;
+  for (const candidate of candidates) {
+    if (!candidate) continue;
+    if (!best || (candidate.vramMb ?? -1) > (best.vramMb ?? -1)) best = candidate;
+  }
+  return best;
+}
+
+function pickWindowsGpu(controllers) {
+  const list = Array.isArray(controllers) ? controllers : controllers ? [controllers] : [];
+  const candidates = [];
+  for (const ctrl of list) {
+    if (!ctrl || typeof ctrl !== "object") continue;
+    if (ctrl.ErrorCode != null && Number(ctrl.ErrorCode) !== 0) continue;
+    const vendorId = parsePciVendorId(ctrl.PnpDeviceId);
+    if (vendorId == null || !VULKAN_VENDOR_IDS.has(vendorId)) continue;
+    const name = cleanGraphicsName(ctrl.Name) || `${VENDOR_NAMES[vendorId]} GPU`;
+    candidates.push({ name, vramMb: bytesToVramMb(ctrl.VramBytes) });
+  }
+  return pickBestGpu(candidates);
+}
+
+async function readLinuxGpu(d) {
+  const entries = await attempt(() => d.fs.readdir("/sys/class/drm"), []);
+  const cards = Array.from(entries).filter((entry) => /^card\d+$/.test(String(entry)));
+  const candidates = await Promise.all(
+    cards.map(async (card) => {
+      const base = `/sys/class/drm/${card}/device`;
+      const [rawVendor, rawVram] = await Promise.all([
+        attempt(async () => String(await d.fs.readFile(`${base}/vendor`, "utf8")), ""),
+        attempt(async () => String(await d.fs.readFile(`${base}/mem_info_vram_total`, "utf8")), ""),
+      ]);
+      const vendorId = parseInt(rawVendor.trim(), 16);
+      if (!VULKAN_VENDOR_IDS.has(vendorId)) return null;
+      const vramMb = bytesToVramMb(rawVram.trim());
+      if (vramMb == null) return null;
+      return { name: null, vendorId, vramMb };
+    })
+  );
+  return pickBestGpu(candidates);
+}
 
 // os.totalmem() is the memory the OS can use: Windows and Linux leave out what the
 // firmware and integrated graphics reserve, so a 16 GB laptop can report 13.9 GB.
@@ -199,6 +284,7 @@ async function readMacHardware(d) {
     formFactor: machineName && /^MacBook/i.test(machineName) ? "laptop" : "desktop",
     chipName: usable(hardware?.chip_type) || usable(hardware?.cpu_type),
     installedMemoryBytes: null,
+    gpu: null,
   };
 }
 
@@ -224,17 +310,19 @@ async function readWindowsHardware(d) {
     chipName: null,
     installedMemoryBytes:
       Number(hardware.InstalledMemory) > 0 ? Number(hardware.InstalledMemory) : null,
+    gpu: pickWindowsGpu(hardware.VideoControllers),
   };
 }
 
 async function readLinuxHardware(d) {
   const readDmi = (field) =>
     attempt(async () => String(await d.fs.readFile(`/sys/class/dmi/id/${field}`, "utf8")), "");
-  const [maker, model, version, supplies] = await Promise.all([
+  const [maker, model, version, supplies, gpu] = await Promise.all([
     readDmi("sys_vendor"),
     readDmi("product_name"),
     readDmi("product_version"),
     attempt(() => d.fs.readdir("/sys/class/power_supply"), []),
+    readLinuxGpu(d),
   ]);
   return {
     name: makerModelName({ maker, model, version }),
@@ -243,6 +331,7 @@ async function readLinuxHardware(d) {
       : "desktop",
     chipName: null,
     installedMemoryBytes: null,
+    gpu,
   };
 }
 
@@ -294,19 +383,31 @@ async function buildProfile(d) {
   // Apple silicon has no separate graphics to name; an unreadable chip on arm64 is still one
   const onAppleChip = Boolean(appleChip) || (d.platform === "darwin" && d.arch === "arm64");
 
+  const bestGpu = onAppleChip ? null : pickBestGpu([nvidia, hardware.gpu]);
+
   let graphicsName = null;
   if (!onAppleChip) {
-    graphicsName = nvidia
-      ? nvidia.name
+    graphicsName = bestGpu?.name
+      ? bestGpu.name
       : await attempt(async () => {
-          const gpu = await withinTime(
+          const active = await withinTime(
             readActiveGpu({ getGPUInfo: d.getGPUInfo }),
             d.gpuInfoTimeoutMs,
             null
           );
-          return cleanGraphicsName(gpu?.deviceName);
+          return cleanGraphicsName(active?.deviceName);
         }, null);
   }
+
+  const gpu = bestGpu
+    ? {
+        name:
+          bestGpu.name ||
+          graphicsName ||
+          (bestGpu.vendorId ? `${VENDOR_NAMES[bestGpu.vendorId]} GPU` : "GPU"),
+        vramMb: bestGpu.vramMb ?? null,
+      }
+    : null;
 
   return {
     platform: d.platform,
@@ -317,7 +418,7 @@ async function buildProfile(d) {
     appleChip,
     memoryGb,
     graphicsName,
-    nvidia,
+    gpu,
     parakeetSupported,
     systemLanguages,
   };
@@ -333,7 +434,7 @@ function fallbackProfile(deps) {
     appleChip: null,
     memoryGb: 0,
     graphicsName: null,
-    nvidia: null,
+    gpu: null,
     parakeetSupported: false,
     systemLanguages: ["en"],
   };

@@ -195,7 +195,7 @@ test("reads a Mac", async () => {
   assert.deepEqual(profile.appleChip, { generation: 5, tier: "Pro" });
   assert.equal(profile.memoryGb, 48);
   assert.equal(profile.graphicsName, null);
-  assert.equal(profile.nvidia, null);
+  assert.equal(profile.gpu, null);
   assert.equal(profile.parakeetSupported, true);
   assert.deepEqual(profile.systemLanguages, ["en-US"]);
   assert.equal(calls.length, 1);
@@ -255,7 +255,7 @@ test("an Intel Mac reads its graphics name through the active GPU", async () => 
   assert.equal(profile.appleChip, null);
   assert.equal(profile.processorName, "Intel Core i7-8750H");
   assert.equal(profile.graphicsName, "Intel UHD Graphics 630");
-  assert.equal(profile.nvidia, null);
+  assert.equal(profile.gpu, null);
 });
 
 test("reads a Windows laptop with an NVIDIA card", async (t) => {
@@ -302,7 +302,7 @@ test("reads a Windows laptop with an NVIDIA card", async (t) => {
   assert.equal(profile.processorName, "Intel Core i7-12700H");
   assert.equal(profile.appleChip, null);
   assert.equal(profile.memoryGb, 32);
-  assert.deepEqual(profile.nvidia, { name: "NVIDIA GeForce RTX 3050 Ti Laptop GPU", vramMb: 8188 });
+  assert.deepEqual(profile.gpu, { name: "NVIDIA GeForce RTX 3050 Ti Laptop GPU", vramMb: 8188 });
   assert.equal(profile.graphicsName, "NVIDIA GeForce RTX 3050 Ti Laptop GPU");
   assert.equal(gpuAsked, false);
   assert.equal(calls.length, 1);
@@ -341,8 +341,129 @@ test("an NVIDIA card Windows reports only by name has no memory figure", async (
     }
   );
   const profile = await readComputerProfile(deps);
-  assert.deepEqual(profile.nvidia, { name: "NVIDIA GeForce RTX 4070", vramMb: null });
+  assert.deepEqual(profile.gpu, { name: "NVIDIA GeForce RTX 4070", vramMb: null });
   assert.equal(profile.formFactor, "desktop");
+});
+
+test("reads a Windows desktop with an AMD Radeon RX 9070 alongside integrated graphics", async () => {
+  let gpuAsked = false;
+  const { deps } = windowsDeps(
+    {
+      Manufacturer: "Micro-Star International Co., Ltd.",
+      Model: "MS-7E26",
+      PCSystemType: 1,
+      Batteries: 0,
+      InstalledMemory: 32 * GIB,
+      VideoControllers: [
+        {
+          Name: "AMD Radeon(TM) Graphics",
+          PnpDeviceId: "PCI\\VEN_1002&DEV_164E&SUBSYS_7E261462&REV_C5\\4&1234567&0&0041",
+          ErrorCode: 0,
+          VramBytes: 512 * 2 ** 20,
+        },
+        {
+          Name: "AMD Radeon RX 9070",
+          PnpDeviceId: "PCI\\VEN_1002&DEV_7550&SUBSYS_2433148C&REV_C0\\6&9876543&0&00000008",
+          ErrorCode: 0,
+          VramBytes: 16 * GIB,
+        },
+      ],
+    },
+    {
+      cpuModel: "AMD Ryzen 7 9800X3D 8-Core Processor",
+      extra: {
+        getGPUInfo: async () => {
+          gpuAsked = true;
+          return { gpuDevice: [] };
+        },
+      },
+    }
+  );
+  const profile = await readComputerProfile(deps);
+  assert.equal(profile.memoryGb, 32);
+  assert.deepEqual(profile.gpu, { name: "AMD Radeon RX 9070", vramMb: 16384 });
+  assert.equal(profile.graphicsName, "AMD Radeon RX 9070");
+  assert.equal(gpuAsked, false);
+});
+
+test("reads Windows Intel Arc VRAM and fills missing NVIDIA WMI VRAM from VideoControllers", async () => {
+  const { deps: arcDeps } = windowsDeps({
+    Manufacturer: "ASUS",
+    Model: "ROG STRIX Z790",
+    PCSystemType: 1,
+    Batteries: 0,
+    VideoControllers: {
+      Name: "Intel(R) Arc(TM) B580 Graphics",
+      PnpDeviceId: "PCI\\VEN_8086&DEV_E20B&SUBSYS_12348086&REV_00\\6&1234",
+      ErrorCode: 0,
+      VramBytes: 12 * GIB,
+    },
+  });
+  const arcProfile = await readComputerProfile(arcDeps);
+  assert.deepEqual(arcProfile.gpu, { name: "Intel Arc B580 Graphics", vramMb: 12288 });
+  assert.equal(arcProfile.graphicsName, "Intel Arc B580 Graphics");
+
+  clearCache();
+  const { deps: nvidiaWmiDeps } = windowsDeps(
+    {
+      Manufacturer: "Micro-Star International Co., Ltd.",
+      Model: "MS-7D25",
+      PCSystemType: 1,
+      Batteries: 0,
+      VideoControllers: [
+        {
+          Name: "NVIDIA GeForce RTX 4070",
+          PnpDeviceId: "PCI\\VEN_10DE&DEV_2786&SUBSYS_12341462&REV_A1\\4&1234",
+          ErrorCode: 0,
+          VramBytes: 12 * GIB,
+        },
+      ],
+    },
+    {
+      extra: {
+        detectNvidiaGpu: async () => ({
+          hasNvidiaGpu: true,
+          gpuName: "NVIDIA GeForce RTX 4070",
+          cudaSupported: true,
+          detectionSource: "wmi",
+        }),
+      },
+    }
+  );
+  const nvidiaProfile = await readComputerProfile(nvidiaWmiDeps);
+  assert.deepEqual(nvidiaProfile.gpu, { name: "NVIDIA GeForce RTX 4070", vramMb: 12288 });
+});
+
+test("ignores disabled and non-Vulkan virtual display adapters on Windows", async () => {
+  const { deps } = windowsDeps({
+    Manufacturer: "HP",
+    Model: "ProDesk",
+    PCSystemType: 1,
+    Batteries: 0,
+    VideoControllers: [
+      {
+        Name: "Microsoft Basic Display Adapter",
+        PnpDeviceId: "ROOT\\BASICDISPLAY\\0000",
+        ErrorCode: 0,
+        VramBytes: 16 * GIB,
+      },
+      {
+        Name: "VMware SVGA 3D",
+        PnpDeviceId: "PCI\\VEN_15AD&DEV_0405&SUBSYS_040515AD&REV_00\\3&1234",
+        ErrorCode: 0,
+        VramBytes: 8 * GIB,
+      },
+      {
+        Name: "AMD Radeon RX 9070",
+        PnpDeviceId: "PCI\\VEN_1002&DEV_7550&SUBSYS_2433148C&REV_C0\\6&9876",
+        ErrorCode: 22,
+        VramBytes: 16 * GIB,
+      },
+    ],
+  });
+  const profile = await readComputerProfile(deps);
+  assert.equal(profile.gpu, null);
+  assert.equal(profile.graphicsName, null);
 });
 
 test("a GPU read that never answers leaves the graphics unnamed instead of hanging", async () => {
@@ -380,7 +501,7 @@ test("a Windows tower with integrated graphics reads the active GPU name", async
   );
   const profile = await readComputerProfile(deps);
   assert.equal(profile.processorName, "AMD Ryzen 7 7700");
-  assert.equal(profile.nvidia, null);
+  assert.equal(profile.gpu, null);
   assert.equal(profile.graphicsName, "AMD Radeon Graphics");
   assert.equal(profile.formFactor, "desktop");
 });
@@ -437,6 +558,30 @@ test("a Linux Mesa renderer drops Mesa and the codename bracket", async () => {
     }),
   });
   assert.equal((await readComputerProfile(deps)).graphicsName, "Intel UHD Graphics 620");
+});
+
+test("reads Linux AMD discrete GPU VRAM from DRM sysfs and names it via active GPU", async () => {
+  const deps = baseDeps({
+    fs: fakeFs(
+      {
+        "/sys/class/drm/card0/device/vendor": "0x1002\n",
+        "/sys/class/drm/card0/device/mem_info_vram_total": String(512 * 2 ** 20) + "\n",
+        "/sys/class/drm/card1/device/vendor": "0x1002\n",
+        "/sys/class/drm/card1/device/mem_info_vram_total": String(16 * GIB) + "\n",
+      },
+      { "/sys/class/drm": ["card0", "card0-DP-1", "card1", "renderD128", "version"] }
+    ),
+    getGPUInfo: async () => ({
+      auxAttributes: {
+        glRenderer:
+          "ANGLE (AMD, AMD Radeon RX 9070 (radeonsi, navi48), OpenGL 4.6 (Core Profile) Mesa 25.0)",
+      },
+      gpuDevice: [{ vendorId: 0x1002, active: true }],
+    }),
+  });
+  const profile = await readComputerProfile(deps);
+  assert.deepEqual(profile.gpu, { name: "AMD Radeon RX 9070 (radeonsi, navi48)", vramMb: 16384 });
+  assert.equal(profile.graphicsName, "AMD Radeon RX 9070 (radeonsi, navi48)");
 });
 
 test("usable memory snaps back up to the installed size it came from", async () => {
@@ -548,7 +693,7 @@ test("failed reads degrade to nulls", async () => {
   for (const profile of [mac, win, linux]) {
     assert.equal(profile.name, null);
     assert.equal(profile.graphicsName, null);
-    assert.equal(profile.nvidia, null);
+    assert.equal(profile.gpu, null);
     assert.equal(profile.appleChip, null);
     assert.equal(profile.formFactor, "desktop");
     assert.equal(profile.processorName, "");
