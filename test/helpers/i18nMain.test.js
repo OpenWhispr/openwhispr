@@ -9,6 +9,9 @@ describe("normalizeUiLanguage", () => {
     assert.equal(normalizeUiLanguage("zh_TW"), "zh-TW");
     assert.equal(normalizeUiLanguage("en-US"), "en");
     assert.equal(normalizeUiLanguage("pt-BR"), "pt");
+    assert.equal(normalizeUiLanguage("uk"), "uk");
+    assert.equal(normalizeUiLanguage("uk-UA"), "uk");
+    assert.equal(normalizeUiLanguage("uk_UA"), "uk");
   });
 
   it("maps Chinese script and region tags onto zh-CN / zh-TW", () => {
