@@ -1,6 +1,7 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import { AndroidDictation } from '../../../modules/android-dictation/src';
 import { isAccountRequiredError } from '@/android/shared/lib/accountRequiredError';
+import { useAuthStore } from '@/android/store/useAuthStore';
 import { createAndroidJob, processAndroidAudio, type AndroidJob } from '../pipeline';
 import { dlog, newRunId } from '@/android/lib/debugLog';
 import { failureFields } from '@/android/dictation/dictationLog';
@@ -31,17 +32,11 @@ export function practiceFailure(
   gesture: 'tap' | 'hold' = 'tap',
 ): string {
   const message = failure instanceof Error ? failure.message : String(failure);
-  const status =
-    typeof failure === 'object' && failure !== null
-      ? (failure as { status?: number }).status
-      : undefined;
   const hold = gesture === 'hold';
   if (/hear|speech/i.test(message)) return t(hold ? 'noSpeechHold' : 'noSpeech');
-  if (
-    isAccountRequiredError(failure) ||
-    status === 401 ||
-    /session expired|sign in (again|to use)|create an account to use/i.test(message)
-  ) {
+  // Only the hold-menu practices spend the server's 5-try anonymous onboarding
+  // allowance; Practice 1 (tap) and transient missing-session errors stay retryable.
+  if (hold && isAccountRequiredError(failure)) {
     console.warn('[onboarding] practice needs sign-in', message);
     return t('practiceSignIn');
   }
@@ -167,8 +162,11 @@ export class PracticeRecorder {
     const controller = new AbortController();
     this.controller = controller;
     try {
+      const auth = useAuthStore.getState();
+      if (!auth.sessionCookie) await auth.ensureAnonymousSession();
       const job: AndroidJob = { ...base, route: PRACTICE_ROUTE, run };
-      return (await processAndroidAudio(audio, job, controller.signal, () => {})).trim();
+      const output = await processAndroidAudio(audio, job, controller.signal, () => {});
+      return base.mode === 'edit' ? output : output.trim();
     } finally {
       if (this.controller === controller) this.controller = null;
       await FileSystem.deleteAsync(audio.uri, { idempotent: true }).catch(() => {});

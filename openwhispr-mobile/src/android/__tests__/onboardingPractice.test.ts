@@ -26,6 +26,16 @@ jest.mock('../../../modules/android-dictation/src', () => ({
 jest.mock('expo-file-system/legacy', () => ({
   deleteAsync: (...args: unknown[]) => mockDelete(...(args as [])),
 }));
+const mockEnsureAnonymous = jest.fn(async () => {});
+let mockSessionCookie: string | null = 'session=anon';
+jest.mock('@/android/store/useAuthStore', () => ({
+  useAuthStore: {
+    getState: () => ({
+      sessionCookie: mockSessionCookie,
+      ensureAnonymousSession: () => mockEnsureAnonymous(),
+    }),
+  },
+}));
 jest.mock('../pipeline', () => ({
   createAndroidJob: (mode: string, target?: string, selection?: string) => ({
     mode,
@@ -42,7 +52,10 @@ const EXPECTED_PRACTICE_ROUTE = {
   agentRoute: { mode: 'openwhispr', scope: 'agent' },
 };
 
-beforeEach(() => jest.clearAllMocks());
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockSessionCookie = 'session=anon';
+});
 
 describe('practice recorder', () => {
   it('records in the app and runs the dictation pipeline on the recording', async () => {
@@ -100,6 +113,22 @@ describe('practice recorder', () => {
       expect.any(Function),
     );
     expect(mockDelete).toHaveBeenCalled();
+  });
+
+  it('awaits ensureAnonymousSession before Cloud transcription when sessionCookie is still missing', async () => {
+    mockSessionCookie = null;
+    const recorder = new PracticeRecorder();
+    await recorder.start();
+    await recorder.finish();
+    expect(mockEnsureAnonymous).toHaveBeenCalledTimes(1);
+    expect(mockProcess).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves surrounding whitespace on Practice 3 Edit selection replacements', async () => {
+    mockProcess.mockResolvedValueOnce('more friendly ');
+    const recorder = new PracticeRecorder();
+    await recorder.start();
+    await expect(recorder.finishEdit('friendly ', 'Spanish')).resolves.toBe('more friendly ');
   });
 
   it('throws the recording away on cancel', async () => {
@@ -232,6 +261,20 @@ describe('practice failure copy', () => {
       ),
     ).toBe(onboardingEnglish.practiceSignIn);
     expect(onboardingEnglish.practiceSignIn).not.toMatch(/try again/i);
+    // Practice 1 (tap) and transient missing-session messages stay retryable rather than blaming the assistant.
+    expect(
+      practiceFailure(
+        t,
+        new Error('Not authenticated. Please sign in to use cloud transcription.'),
+      ),
+    ).toBe(onboardingEnglish.practiceFailed);
+    expect(
+      practiceFailure(
+        t,
+        new Error('Not authenticated. Please sign in to use cloud transcription.'),
+        'hold',
+      ),
+    ).toBe(onboardingEnglish.practiceFailedHold);
   });
 
   it('translates practiceSignIn and keeps neutral sample email sign-offs across all 10 locales', () => {
