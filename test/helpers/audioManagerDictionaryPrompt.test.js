@@ -492,3 +492,33 @@ test("cloud->local Whisper fallback sends tiered dictionary prompt and retries p
     return true;
   });
 });
+
+test("self-hosted Parakeet TDT omits the prompt and Whisper still gets it", async (t) => {
+  const { setSettings, openAIManager } = await setUp(t, "openwhispr-self-hosted-parakeet-");
+  const endpoint = "https://stt.example.com/v1/audio/transcriptions";
+  for (const [model, expectedPrompt] of [
+    ["nvidia/parakeet-tdt-0.6b-v3", null],
+    ["parakeet-tdt-0.6b-v3", null],
+    ["whisper-1", "Piha"],
+  ]) {
+    await t.test(model, async (st) => {
+      setSettings(
+        dictionarySettings({
+          personal: ["Piha"],
+          cloudTranscriptionProvider: "custom",
+          transcriptionMode: "self-hosted",
+          remoteTranscriptionUrl: endpoint,
+          remoteTranscriptionModel: model,
+        })
+      );
+      const requests = captureRequests(st);
+
+      const result = await openAIManager({ model, endpoint }).processWithOpenAIAPI(audioBlob());
+
+      assert.equal(result.success, true);
+      assert.equal(requests.length, 1);
+      assert.equal(requests[0].prompt, expectedPrompt);
+      assert.deepEqual(requests[0].keywords, []);
+    });
+  }
+});

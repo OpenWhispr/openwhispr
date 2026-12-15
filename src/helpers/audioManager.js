@@ -4837,9 +4837,12 @@ class AudioManager {
       }
 
       const endpoint = this.getTranscriptionEndpoint(route);
-      // OpenRouter drops `prompt` on this path (see dictionaryPromptCap), so the
-      // dictionary stays on the device there and nothing can echo it back.
-      const sendsDictionary = dictionaryReachesTranscriptionModel(endpoint);
+      // Self-hosted Parakeet TDT rejects text prompts, including with a namespaced model ID.
+      const isCustomParakeetTdt =
+        (selection.mode === "self-hosted" || route.provider === "custom") &&
+        /^parakeet-tdt(?:-|$)/i.test(model?.split("/").at(-1) ?? "");
+      // OpenRouter also drops the prompt, so neither reply can echo this dictionary.
+      const sendsDictionary = !isCustomParakeetTdt && dictionaryReachesTranscriptionModel(endpoint);
 
       // gpt-transcribe takes the dictionary on its own keywords[] channel (see
       // dictionaryKeywords), highest priority first so the keyword cap only ever
