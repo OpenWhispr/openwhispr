@@ -372,3 +372,32 @@ it('renders a collapsible "Which model do I need?" disclosure footer', async () 
   await fireEventAsync.press(toggle);
   expect(screen.queryByText(/0\.8B is the fastest and smallest/)).toBeNull();
 });
+
+it('hides OpenWhispr Text Edit options and help copy when cleanup is disabled, while allowing deletion of already-installed GGUFs', async () => {
+  mockCleanup.isAvailable.mockReturnValue(false);
+  mockParams = {};
+  await renderAsync(<ModelDownloadScreen />);
+
+  expect(screen.queryByText(/OpenWhispr Text Edit/)).toBeNull();
+  await fireEventAsync.press(screen.getByText('Which model do I need?'));
+  expect(screen.queryByText(/0\.8B is the fastest and smallest/)).toBeNull();
+  expect(mockCleanup.stagedDownloadBytes).not.toHaveBeenCalled();
+
+  // Direct link to ?kind=cleanup shows the unavailable card rather than a blank list.
+  mockParams = { kind: 'cleanup' };
+  await renderAsync(<ModelDownloadScreen />);
+  expect(screen.getByText('On-device models are not available')).toBeTruthy();
+
+  // Previously downloaded GGUF remains visible so users can reclaim disk space, while
+  // non-downloaded GGUF options remain hidden.
+  mockCleanup.getDownloadedMap.mockResolvedValueOnce({
+    'openwhispr-text-edit-0.8b-v1-q8_0': true,
+    'openwhispr-text-edit-2b-v1-q4_k_m': false,
+    'openwhispr-text-edit-4b-v1-q4_k_m': false,
+  });
+  mockParams = {};
+  await renderAsync(<ModelDownloadScreen />);
+  expect(screen.getByText('OpenWhispr Text Edit 0.8B')).toBeTruthy();
+  expect(screen.queryByText('OpenWhispr Text Edit 2B')).toBeNull();
+  expect(screen.queryByText('OpenWhispr Text Edit 4B')).toBeNull();
+});

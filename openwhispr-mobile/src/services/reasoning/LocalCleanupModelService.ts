@@ -2,6 +2,7 @@ import { AppState, NativeModules, Platform, TurboModuleRegistry } from 'react-na
 import * as FileSystem from 'expo-file-system/legacy';
 import {
   EIGHT_GB_DEVICE_THRESHOLD_BYTES,
+  LOCAL_CLEANUP_GGUF_ENABLED,
   LOCAL_CLEANUP_MODEL_KEYS,
   LOCAL_CLEANUP_MODEL_SPECS,
   selectLocalCleanupEngine,
@@ -257,6 +258,7 @@ export class LocalCleanupModelService {
   }
 
   static isAvailable(): boolean {
+    if (!LOCAL_CLEANUP_GGUF_ENABLED) return false;
     const nativeLinked =
       Boolean(TurboModuleRegistry?.get?.('RNLlama')) || Boolean(NativeModules?.RNLlama);
     return nativeLinked && getLlamaModule() !== null;
@@ -300,6 +302,11 @@ export class LocalCleanupModelService {
     key: LocalCleanupModelKey,
     onProgress?: (progress: number) => void,
   ): Promise<void> {
+    if (!this.isAvailable()) {
+      throw Object.assign(new Error('On-device cleanup models are currently unavailable.'), {
+        retryable: false,
+      });
+    }
     const current = activeDownloadRuns.get(key);
     if (current && !current.cancelled) {
       throw new Error('This model is already downloading.');

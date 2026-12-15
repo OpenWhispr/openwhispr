@@ -647,4 +647,12 @@ describe('LocalCleanupModelService', () => {
       LocalCleanupModelService.cleanText(modelId, { text: 'hello world' }),
     ).rejects.toMatchObject({ code: 'LOCAL_MODEL_MISSING', retryable: false });
   });
+
+  it('reports unavailable and refuses downloads while LOCAL_CLEANUP_GGUF_ENABLED is false', async () => {
+    jest.restoreAllMocks();
+    expect(LocalCleanupModelService.isAvailable()).toBe(false);
+    await expect(LocalCleanupModelService.downloadModel(modelId)).rejects.toMatchObject({
+      retryable: false,
+    });
+  });
 });

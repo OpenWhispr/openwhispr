@@ -714,19 +714,43 @@ export default function ModelDownloadScreen() {
       }
       const speechAvailable = LocalTranscriptionService.isAvailable();
       const cleanupAvailable = LocalCleanupModelService.isAvailable();
-      setIsAvailable(speechAvailable || cleanupAvailable);
 
       const [speechAvailability, cleanupDownloaded, totalMemoryBytes] = await Promise.all([
         speechAvailable ? LocalTranscriptionService.getAvailability() : Promise.resolve(null),
-        cleanupAvailable
-          ? LocalCleanupModelService.getDownloadedMap()
-          : Promise.resolve({
-              'openwhispr-text-edit-0.8b-v1-q8_0': false,
-              'openwhispr-text-edit-2b-v1-q4_k_m': false,
-              'openwhispr-text-edit-4b-v1-q4_k_m': false,
-            }),
+        // Still inspect disk when cleanup downloads are hidden so users who previously downloaded
+        // a GGUF (0.8–2.7 GB) can see and delete it to reclaim storage.
+        LocalCleanupModelService.getDownloadedMap().catch(() => ({
+          'openwhispr-text-edit-0.8b-v1-q8_0': false,
+          'openwhispr-text-edit-2b-v1-q4_k_m': false,
+          'openwhispr-text-edit-4b-v1-q4_k_m': false,
+        })),
         cleanupAvailable ? getDeviceTotalMemoryBytes() : Promise.resolve(null),
       ]);
+
+      const nextCleanupRows = cleanupAvailable
+        ? getLocalCleanupCatalog({
+            llamaSupported: true,
+            downloaded: cleanupDownloaded,
+            appleFmReady: false,
+            totalMemoryBytes,
+          }).map(cleanupRow)
+        : getLocalCleanupCatalog({
+            llamaSupported: true,
+            downloaded: cleanupDownloaded,
+            appleFmReady: false,
+            totalMemoryBytes: null,
+          })
+            .filter((entry) => entry.downloaded)
+            .map(cleanupRow);
+
+      const hasCleanupContent = cleanupAvailable || nextCleanupRows.length > 0;
+      setIsAvailable(
+        kind === 'cleanup'
+          ? hasCleanupContent
+          : kind === 'speech'
+            ? speechAvailable
+            : speechAvailable || hasCleanupContent,
+      );
 
       setSpeechRows(
         speechAvailability
@@ -735,21 +759,14 @@ export default function ModelDownloadScreen() {
             )
           : [],
       );
-      setCleanupRows(
-        getLocalCleanupCatalog({
-          llamaSupported: cleanupAvailable,
-          downloaded: cleanupDownloaded,
-          appleFmReady: false,
-          totalMemoryBytes,
-        }).map(cleanupRow),
-      );
+      setCleanupRows(nextCleanupRows);
     } catch {
       Alert.alert('Error', 'Failed to load models');
     } finally {
       hasLoadedRef.current = true;
       setIsLoading(false);
     }
-  }, []);
+  }, [kind]);
 
   useEffect(() => {
     loadCatalog();
@@ -758,11 +775,14 @@ export default function ModelDownloadScreen() {
   const refreshStagedBytes = useCallback(async () => {
     const readId = ++stagedReadIdRef.current;
     try {
+      const checkCleanupStaged = LocalCleanupModelService.isAvailable();
       const [ribbon1, v2, v3, ...cleanupStaged] = await Promise.all([
         LocalParakeetService.stagedDownloadBytes('ribbon-1'),
         LocalParakeetService.stagedDownloadBytes('v2'),
         LocalParakeetService.stagedDownloadBytes('v3'),
-        ...LOCAL_CLEANUP_MODEL_KEYS.map((key) => LocalCleanupModelService.stagedDownloadBytes(key)),
+        ...(checkCleanupStaged
+          ? LOCAL_CLEANUP_MODEL_KEYS.map((key) => LocalCleanupModelService.stagedDownloadBytes(key))
+          : []),
       ]);
       if (!mountedRef.current || stagedReadIdRef.current !== readId) return;
       const next: Partial<Record<DownloadableModelKey, number>> = {
@@ -770,9 +790,11 @@ export default function ModelDownloadScreen() {
         'parakeet-v2': v2,
         'parakeet-v3': v3,
       };
-      LOCAL_CLEANUP_MODEL_KEYS.forEach((key, index) => {
-        next[key] = cleanupStaged[index] ?? 0;
-      });
+      if (checkCleanupStaged) {
+        LOCAL_CLEANUP_MODEL_KEYS.forEach((key, index) => {
+          next[key] = cleanupStaged[index] ?? 0;
+        });
+      }
       setStagedBytes(next);
     } catch {
       // Ignore transient filesystem read errors; next transition will re-read.
@@ -981,7 +1003,11 @@ export default function ModelDownloadScreen() {
         </Pressable>
         {helpExpanded ? (
           <Text className="mt-1.5 text-xs leading-[18px] text-secondaryLabel">
-            {HELP[kind ?? 'all']}
+            {kind === 'cleanup'
+              ? HELP.cleanup
+              : kind === 'speech' || cleanupRows.length === 0
+                ? HELP.speech
+                : HELP.all}
           </Text>
         ) : null}
       </View>

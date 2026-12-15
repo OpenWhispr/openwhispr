@@ -1,3 +1,7 @@
+// Temporarily hides OpenWhispr Text Edit GGUF models from UI and runtime selection while keeping
+// Apple Intelligence and local speech models active. Flip to true when ready to ship GGUF cleanup.
+export const LOCAL_CLEANUP_GGUF_ENABLED = false;
+
 export type LocalCleanupModelKey =
   | 'openwhispr-text-edit-0.8b-v1-q8_0'
   | 'openwhispr-text-edit-2b-v1-q4_k_m'
