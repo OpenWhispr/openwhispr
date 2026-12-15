@@ -42,10 +42,16 @@ const mockTransition = jest.fn((_id: number, status: string) => {
 });
 jest.mock('@/android/strings', () => ({ observeAndroidLanguage: () => () => {} }));
 jest.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+const mockNavigate = jest.fn();
+const mockPush = jest.fn();
 // A cold deep link mounts its destination, without mounting Home/useAppInit.
 jest.mock('expo-router', () => ({
   Stack: () =>
     require('react').createElement(require('react-native').Text, null, 'Workspace ready'),
+  router: {
+    navigate: (href: unknown) => mockNavigate(href),
+    push: (href: unknown) => mockPush(href),
+  },
 }));
 jest.mock('../useKeepRouteAcrossAccounts', () => ({ useKeepRouteAcrossAccounts: () => undefined }));
 jest.mock('expo-status-bar', () => ({ StatusBar: () => null }));
@@ -54,9 +60,28 @@ jest.mock('@expo-google-fonts/space-grotesk', () => ({}));
 const mockHideSplash = jest.fn(async () => {});
 jest.mock('expo-splash-screen', () => ({ hideAsync: () => mockHideSplash() }));
 jest.mock('../authLifecycle', () => ({ observeEndedSessions: () => () => {} }));
+let mockOnboardingDone = false;
 jest.mock('../onboarding/onboardingMemory', () => ({
-  onboardingDone: () => false,
+  onboardingDone: () => mockOnboardingDone,
   rememberTourSeen: () => {},
+}));
+let mockPendingOpen: string | null = null;
+const mockListeners = new Map<string, () => void>();
+jest.mock('../../../modules/android-dictation/src', () => ({
+  AndroidDictation: {
+    restoreBubble: async () => undefined,
+    takePendingOpen: () => {
+      const next = mockPendingOpen;
+      mockPendingOpen = null;
+      return next;
+    },
+  },
+  dictationEvents: {
+    addListener: (event: string, cb: () => void) => {
+      mockListeners.set(event, cb);
+      return { remove: () => mockListeners.delete(event) };
+    },
+  },
 }));
 jest.mock('../launch/LaunchScreens', () => {
   const mockReact = require('react');
@@ -181,6 +206,9 @@ beforeEach(() => {
   // Each test is a fresh app launch.
   forgetAppData();
   jest.clearAllMocks();
+  mockOnboardingDone = false;
+  mockPendingOpen = null;
+  mockListeners.clear();
   mockInitializeAuth.mockReset().mockImplementation(() => mockAuth);
 });
 
@@ -247,4 +275,23 @@ it('hands a slow open to the same splash with one line after 1.5 s (D3)', async 
   } finally {
     jest.useRealTimers();
   }
+});
+
+it('opens Settings from the bubble on both cold and warm launches once onboarding is done', async () => {
+  mockOnboardingDone = true;
+  mockPendingOpen = 'onOpenSettings';
+  mockInitializeAuth.mockResolvedValueOnce(undefined);
+  const view = render(<AndroidRoot />);
+  await waitFor(() => expect(view.getByText('Workspace ready')).toBeTruthy());
+  await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/(account)'));
+  expect(mockNavigate).toHaveBeenCalledTimes(1);
+
+  // Warm launch: picking Settings from the hold menu again navigates directly without queuing twice.
+  mockPendingOpen = 'onOpenSettings';
+  act(() => {
+    mockListeners.get('onOpenSettings')?.();
+  });
+  expect(mockNavigate).toHaveBeenCalledTimes(2);
+  expect(mockPendingOpen).toBeNull();
+  view.unmount();
 });

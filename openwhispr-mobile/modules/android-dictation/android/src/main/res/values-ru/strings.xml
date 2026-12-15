@@ -48,6 +48,8 @@
   <string name="ow_menu_translate_body">На %1$s</string>
   <string name="ow_menu_edit">Изменить выделенное</string>
   <string name="ow_menu_edit_body">Меняет выделенный текст</string>
+  <string name="ow_menu_settings">Настройки</string>
+  <string name="ow_menu_settings_body">Открывает настройки приложения</string>
   <string name="ow_menu_sign_in_to_use">Войдите, чтобы использовать</string>
   <string name="ow_menu_unavailable">Недоступно</string>
   <string name="ow_menu_opened">Меню открыто</string>

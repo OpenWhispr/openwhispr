@@ -189,6 +189,24 @@ describe.each([
     // The bubble's own white badge stays white.
     expect(fills).toContain('#FFFFFF');
     expect(textColour('assistantSwitchBody')).toBe(tokens.secondary);
+    expect(screen.getAllByText('settings').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText('settingsMenuBody')).toHaveLength(2);
+  });
+
+  it('shows only Settings in the menu preview and list when Assistant is off', () => {
+    const { useBubbleAssistant } =
+      require('../settings/bubbleAppearance') as typeof import('../settings/bubbleAppearance');
+    useBubbleAssistant.setState({ on: false });
+    try {
+      inTheme(scheme, () => <BubbleAssistantScreen />);
+      expect(screen.getByLabelText('assistantOffPreview')).toBeTruthy();
+      expect(screen.getByText('inTheMenu')).toBeTruthy();
+      expect(screen.getAllByText('settingsMenuBody')).toHaveLength(2);
+      expect(screen.queryByText('assistantRowBody')).toBeNull();
+      expect(screen.queryByText('editSelectionBody')).toBeNull();
+    } finally {
+      useBubbleAssistant.setState({ on: true });
+    }
   });
 
   it('writes Help’s version line in the secondary grey', () => {

@@ -65,14 +65,16 @@ function savedAssistant(): boolean {
 }
 
 /**
- * Settings › Bubble › Assistant: on (default), holding the bubble opens the menu (Assistant,
- * Translate, Edit selection); off, a hold is hold to talk. A tap dictates either way. Per phone.
+ * Settings › Bubble › Assistant: on (default), holding the bubble opens the full menu (Assistant,
+ * Translate, Edit selection, Settings); off, holding opens just Settings. A tap dictates either way.
+ * Per phone.
  */
 export const useBubbleAssistant = create<{ on: boolean }>(() => ({ on: savedAssistant() }));
 
 /**
- * What a hold does on the bubble: the menu while the switch is on, hold to talk when it is off or a
- * managed workspace has turned the assistant off. The switch itself stays as the user left it.
+ * What the hold menu shows on the bubble: the assistant rows + Settings while the switch is on,
+ * or only Settings ('talk', kept as the wire value for upgrades) when it is off or a managed
+ * workspace has turned the assistant off. The switch itself stays as the user left it.
  */
 export function bubbleHoldAction(): 'menu' | 'talk' {
   return useBubbleAssistant.getState().on && !assistantOffByWorkspace() ? 'menu' : 'talk';

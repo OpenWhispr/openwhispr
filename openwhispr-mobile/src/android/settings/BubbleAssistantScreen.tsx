@@ -30,19 +30,29 @@ export function GlyphTile({ name }: { name: GlyphName }) {
   );
 }
 
-const MENU: { glyph: GlyphName; title: SettingsKey; body: SettingsKey }[] = [
+const ASSISTANT_MENU: { glyph: GlyphName; title: SettingsKey; body: SettingsKey }[] = [
   { glyph: 'sparkle', title: 'assistant', body: 'assistantRowBody' },
   { glyph: 'globe', title: 'translate', body: 'intoLanguage' },
   { glyph: 'pencil', title: 'editSelection', body: 'changeSelected' },
 ];
+const SETTINGS_MENU_ROW: { glyph: GlyphName; title: SettingsKey; body: SettingsKey } = {
+  glyph: 'settings',
+  title: 'settings',
+  body: 'settingsMenuBody',
+};
 
-/** The hold menu beside the assistant bubble (glass, voice bars, star badge), as the bubble draws them. */
-function MenuPreview({ language }: { language: string }) {
+/** The hold menu beside the bubble, showing all rows when Assistant is on and Settings alone when off. */
+function MenuPreview({ on, language }: { on: boolean; language: string }) {
   const t = useSettingsT();
   const styles = useStyles();
   const settings = useSettings();
+  const rows = on ? [...ASSISTANT_MENU, SETTINGS_MENU_ROW] : [SETTINGS_MENU_ROW];
   return (
-    <View accessible accessibilityLabel={t('assistantPreview')} style={styles.preview}>
+    <View
+      accessible
+      accessibilityLabel={t(on ? 'assistantPreview' : 'assistantOffPreview')}
+      style={styles.preview}
+    >
       <View style={styles.bubble}>
         <LinearGradient
           colors={GLASS_GRADIENT}
@@ -56,13 +66,15 @@ function MenuPreview({ language }: { language: string }) {
             ))}
           </View>
         </LinearGradient>
-        <View style={styles.badge}>
-          {/* The bubble's own badge colour (`BubbleColors.dot`), the same in both schemes. */}
-          <Glyph name="sparkle" size={9} color="#1555D4" />
-        </View>
+        {on && (
+          <View style={styles.badge}>
+            {/* The bubble's own badge colour (`BubbleColors.dot`), the same in both schemes. */}
+            <Glyph name="sparkle" size={9} color="#1555D4" />
+          </View>
+        )}
       </View>
       <View style={styles.menu}>
-        {MENU.map((row) => (
+        {rows.map((row) => (
           <View key={row.title} style={styles.menuRow}>
             <View style={styles.menuTile}>
               <Glyph name={row.glyph} size={12} color={settings.text} />
@@ -84,9 +96,9 @@ function MenuPreview({ language }: { language: string }) {
 
 /**
  * Settings › Bubble › Assistant. On, holding the bubble opens its menu (Assistant, Translate, Edit
- * selection); off, a hold is hold to talk and the page shows only the graphic and the switch. The
- * assistant's model is a task on Processing; its look follows Size & look. A managed workspace that
- * turned the assistant off shows the switch off and locked, and leaves the saved choice alone.
+ * selection, Settings); off, holding opens just Settings. The assistant's model is a task on
+ * Processing; its look follows Size & look. A managed workspace that turned the assistant off shows
+ * the switch off and locked, and leaves the saved choice alone.
  */
 export default function BubbleAssistantScreen() {
   const t = useSettingsT();
@@ -98,7 +110,7 @@ export default function BubbleAssistantScreen() {
   const target = currentTranslateTarget(useConfigStore((s) => s.config?.androidTranslationTarget));
   return (
     <SettingsPage title={t('assistant')}>
-      <MenuPreview language={target.label} />
+      <MenuPreview on={on} language={target.label} />
       <View style={cardStyle}>
         <View style={styles.switchRow}>
           <View style={{ flex: 1, gap: 2 }}>
@@ -115,26 +127,33 @@ export default function BubbleAssistantScreen() {
           />
         </View>
       </View>
-      {on && (
-        <Group title={t('inTheMenu')}>
-          <ListRow
-            leading={<GlyphTile name="sparkle" />}
-            title={t('assistant')}
-            subtitle={t('assistantRowBody')}
-          />
-          <ListRow
-            leading={<GlyphTile name="globe" />}
-            title={t('translate')}
-            subtitle={t('intoLanguage', { language: target.label })}
-            onPress={() => router.push('/android-translate-into')}
-          />
-          <ListRow
-            leading={<GlyphTile name="pencil" />}
-            title={t('editSelection')}
-            subtitle={t('editSelectionBody')}
-          />
-        </Group>
-      )}
+      <Group title={t('inTheMenu')}>
+        {on && (
+          <>
+            <ListRow
+              leading={<GlyphTile name="sparkle" />}
+              title={t('assistant')}
+              subtitle={t('assistantRowBody')}
+            />
+            <ListRow
+              leading={<GlyphTile name="globe" />}
+              title={t('translate')}
+              subtitle={t('intoLanguage', { language: target.label })}
+              onPress={() => router.push('/android-translate-into')}
+            />
+            <ListRow
+              leading={<GlyphTile name="pencil" />}
+              title={t('editSelection')}
+              subtitle={t('editSelectionBody')}
+            />
+          </>
+        )}
+        <ListRow
+          leading={<GlyphTile name="settings" />}
+          title={t('settings')}
+          subtitle={t('settingsMenuBody')}
+        />
+      </Group>
     </SettingsPage>
   );
 }
@@ -152,7 +171,8 @@ const useStyles = makeStyles((theme) => {
       justifyContent: 'center',
     },
     preview: {
-      height: 160,
+      minHeight: 160,
+      paddingVertical: 19,
       borderRadius: 20,
       backgroundColor: look.selFill,
       flexDirection: 'row',

@@ -143,6 +143,8 @@ export const onboardingEnglish = {
   menuTranslateBody: 'Into {{language}}',
   menuEdit: 'Edit selection',
   menuEditBody: 'Change what’s selected',
+  menuSettings: 'Settings',
+  menuSettingsBody: 'Open app settings',
   bubbleHoldLabel: 'OpenWhispr bubble. Tap to dictate, hold for more.',
   deviceSetupTitle: 'Set up [your device]',
   deviceSetupBody:

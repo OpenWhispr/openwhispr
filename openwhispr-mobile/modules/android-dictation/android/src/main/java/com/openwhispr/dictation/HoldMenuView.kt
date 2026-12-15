@@ -11,7 +11,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 
 /** A row's 28 dp tile with its filled 14 dp glyph. */
-private class MenuTile(context: Context, private val mode: BubbleMode) : View(context) {
+private class MenuTile(context: Context, private val item: MenuItem) : View(context) {
   private val tile = Paint(Paint.ANTI_ALIAS_FLAG)
   private val glyph = Paint(Paint.ANTI_ALIAS_FLAG)
   init {
@@ -21,22 +21,22 @@ private class MenuTile(context: Context, private val mode: BubbleMode) : View(co
   override fun onDraw(canvas: Canvas) {
     val radius = width * 9f / 28f
     canvas.drawRoundRect(0f, 0f, width.toFloat(), height.toFloat(), radius, radius, tile)
-    BubbleGlyphs.draw(canvas, mode, width / 2f, height / 2f, width / 2f, glyph)
+    BubbleGlyphs.draw(canvas, item, width / 2f, height / 2f, width / 2f, glyph)
   }
 }
 
 /** The text the menu needs, already in the phone's language. */
 data class MenuCopy(
-  val title: (BubbleMode) -> String,
-  val subtitle: (BubbleMode) -> String,
+  val title: (MenuItem) -> String,
+  val subtitle: (MenuItem) -> String,
   /** The second line of a greyed row ("Sign in to use"). */
   val blockedReason: String,
 )
 
 /**
- * V3/Menu: a white card with the glass edge, rows for Assistant, Translate and (with text selected)
- * Edit selection. Drawn inside the bubble's own window, which never takes focus, so the text box keeps
- * its caret and selection. A row lights up under a sliding finger.
+ * V3/Menu: a white card with the glass edge, rows for Assistant, Translate, Edit selection (with
+ * text selected) and Settings — or just Settings when the Assistant is off. Drawn inside the bubble's
+ * own window, which never takes focus, so the text box keeps its caret and selection.
  */
 class HoldMenuView(
   context: Context, regular: Typeface, medium: Typeface, val rows: List<MenuRow>, copy: MenuCopy,
@@ -83,13 +83,13 @@ class HoldMenuView(
         setPadding(dp(8f).toInt(), 0, dp(10f).toInt(), 0)
         alpha = if (row.enabled) 1f else 0.45f
         isClickable = true
-        contentDescription = "${copy.title(row.mode)}, ${if (row.enabled) copy.subtitle(row.mode) else copy.blockedReason}"
+        contentDescription = "${copy.title(row.item)}, ${if (row.enabled) copy.subtitle(row.item) else copy.blockedReason}"
         setOnClickListener { onPick?.invoke(index) }
       }
-      line.addView(MenuTile(context, row.mode), LayoutParams(dp(28f).toInt(), dp(28f).toInt()))
+      line.addView(MenuTile(context, row.item), LayoutParams(dp(28f).toInt(), dp(28f).toInt()))
       val words = LinearLayout(context).apply { orientation = VERTICAL; importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS }
-      words.addView(text(copy.title(row.mode), medium, 14f) { BubbleColors.ink })
-      words.addView(text(if (row.enabled) copy.subtitle(row.mode) else copy.blockedReason, regular, 12f) { BubbleColors.secondary })
+      words.addView(text(copy.title(row.item), medium, 14f) { BubbleColors.ink })
+      words.addView(text(if (row.enabled) copy.subtitle(row.item) else copy.blockedReason, regular, 12f) { BubbleColors.secondary })
       line.addView(words, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(10f).toInt() })
       addView(line, LayoutParams(dp(196f).toInt(), rowHeight.toInt()).apply { if (index > 0) topMargin = gap.toInt() })
       rowViews += line

@@ -143,6 +143,8 @@ export const onboardingTranslations: Record<string, Partial<Record<OnboardingKey
     menuTranslateBody: 'Al {{language}}',
     menuEdit: 'Editar selección',
     menuEditBody: 'Cambia lo seleccionado',
+    menuSettings: 'Ajustes',
+    menuSettingsBody: 'Abre los ajustes de la app',
     bubbleHoldLabel: 'Burbuja de OpenWhispr. Toca para dictar, mantén pulsado para más.',
     deviceSetupTitle: 'Configura [tu dispositivo]',
     deviceSetupBody:
@@ -321,6 +323,8 @@ export const onboardingTranslations: Record<string, Partial<Record<OnboardingKey
     menuTranslateBody: 'En {{language}}',
     menuEdit: 'Modifier la sélection',
     menuEditBody: 'Change ce qui est sélectionné',
+    menuSettings: 'Paramètres',
+    menuSettingsBody: 'Ouvre les paramètres de l’app',
     bubbleHoldLabel: 'Bulle OpenWhispr. Touchez pour dicter, maintenez pour plus.',
     deviceSetupTitle: 'Configurez [votre appareil]',
     deviceSetupBody:
@@ -500,6 +504,8 @@ export const onboardingTranslations: Record<string, Partial<Record<OnboardingKey
     menuTranslateBody: 'Auf {{language}}',
     menuEdit: 'Auswahl bearbeiten',
     menuEditBody: 'Ändert das Markierte',
+    menuSettings: 'Einstellungen',
+    menuSettingsBody: 'Öffnet die App-Einstellungen',
     bubbleHoldLabel: 'OpenWhispr-Bubble. Tippen zum Diktieren, halten für mehr.',
     deviceSetupTitle: 'Richte [dein Gerät] ein',
     deviceSetupBody:
@@ -678,6 +684,8 @@ export const onboardingTranslations: Record<string, Partial<Record<OnboardingKey
     menuTranslateBody: 'Para {{language}}',
     menuEdit: 'Editar seleção',
     menuEditBody: 'Muda o que está selecionado',
+    menuSettings: 'Configurações',
+    menuSettingsBody: 'Abre as configurações do app',
     bubbleHoldLabel: 'Bolha do OpenWhispr. Toque para ditar, segure para mais.',
     deviceSetupTitle: 'Configure [seu dispositivo]',
     deviceSetupBody:
@@ -855,6 +863,8 @@ export const onboardingTranslations: Record<string, Partial<Record<OnboardingKey
     menuTranslateBody: 'In {{language}}',
     menuEdit: 'Modifica selezione',
     menuEditBody: 'Cambia ciò che è selezionato',
+    menuSettings: 'Impostazioni',
+    menuSettingsBody: 'Apre le impostazioni dell’app',
     bubbleHoldLabel: 'Bolla di OpenWhispr. Tocca per dettare, tieni premuto per altro.',
     deviceSetupTitle: 'Configura [il tuo dispositivo]',
     deviceSetupBody:
@@ -1033,6 +1043,8 @@ export const onboardingTranslations: Record<string, Partial<Record<OnboardingKey
     menuTranslateBody: 'На {{language}}',
     menuEdit: 'Изменить выделенное',
     menuEditBody: 'Меняет выделенный текст',
+    menuSettings: 'Настройки',
+    menuSettingsBody: 'Открывает настройки приложения',
     bubbleHoldLabel:
       'Пузырь OpenWhispr. Коснитесь, чтобы диктовать, удерживайте для других действий.',
     deviceSetupTitle: 'Настройте [своё устройство]',
@@ -1204,6 +1216,8 @@ export const onboardingTranslations: Record<string, Partial<Record<OnboardingKey
     menuTranslateBody: '译成{{language}}',
     menuEdit: '编辑所选内容',
     menuEditBody: '修改选中的内容',
+    menuSettings: '设置',
+    menuSettingsBody: '打开应用设置',
     bubbleHoldLabel: 'OpenWhispr 气泡。点按开始听写，按住查看更多。',
     deviceSetupTitle: '设置[你的设备]',
     deviceSetupBody: '语音在你的手机上运行。现在或以后都可以添加清理、助手和会议发言人。',
@@ -1374,6 +1388,8 @@ export const onboardingTranslations: Record<string, Partial<Record<OnboardingKey
     menuTranslateBody: '翻成{{language}}',
     menuEdit: '編輯所選內容',
     menuEditBody: '修改選取的內容',
+    menuSettings: '設定',
+    menuSettingsBody: '開啟應用程式設定',
     bubbleHoldLabel: 'OpenWhispr 泡泡。輕觸開始聽寫，按住查看更多。',
     deviceSetupTitle: '設定[你的裝置]',
     deviceSetupBody: '語音在你的手機上執行。現在或之後都能加入清理、助理和會議發言人。',
@@ -1547,6 +1563,8 @@ export const onboardingTranslations: Record<string, Partial<Record<OnboardingKey
     menuTranslateBody: '{{language}}に',
     menuEdit: '選択範囲を編集',
     menuEditBody: '選択した部分を変更',
+    menuSettings: '設定',
+    menuSettingsBody: 'アプリの設定を開く',
     bubbleHoldLabel: 'OpenWhispr バブル。タップで音声入力、長押しでその他の操作。',
     deviceSetupTitle: '[デバイス]を設定',
     deviceSetupBody:
@@ -1719,6 +1737,8 @@ export const onboardingTranslations: Record<string, Partial<Record<OnboardingKey
     menuTranslateBody: 'إلى {{language}}',
     menuEdit: 'تعديل التحديد',
     menuEditBody: 'يغيّر النص المحدّد',
+    menuSettings: 'الإعدادات',
+    menuSettingsBody: 'يفتح إعدادات التطبيق',
     bubbleHoldLabel: 'فقاعة OpenWhispr. اضغط للإملاء، واضغط مطوّلًا للمزيد.',
     deviceSetupTitle: 'جهّز [جهازك]',
     deviceSetupBody:

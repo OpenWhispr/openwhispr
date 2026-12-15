@@ -38,6 +38,16 @@ object BubbleGlyphs {
   ).apply { fillType = Path.FillType.EVEN_ODD }
   private val pencil = PathParser.createPathFromPathData(
     "M9.2081 1.03356L12.9664 4.7919L4.3221 13.4362L0 14L0.56376 9.6779L9.2081 1.03356ZM10.2416 0L14 3.7584L13.3423 4.4161L9.5839 0.65772L10.2416 0Z")
+  private val settings = PathParser.createPathFromPathData(
+    "M5.929 1.963L6.047 0.217L7.953 0.217L8.071 1.963C8.688 2.094 9.276 2.337 9.805 2.681L11.122 1.529L12.471 2.878L11.319 4.195C11.663 4.724 11.906 5.312 12.037 5.929L13.783 6.047L13.783 7.953L12.037 8.071C11.906 8.688 11.663 9.276 11.319 9.805L12.471 11.122L11.122 12.471L9.805 11.319C9.276 11.663 8.688 11.906 8.071 12.037L7.953 13.783L6.047 13.783L5.929 12.037C5.312 11.906 4.724 11.663 4.195 11.319L2.878 12.471L1.529 11.122L2.681 9.805C2.337 9.276 2.094 8.688 1.963 8.071L0.217 7.953L0.217 6.047L1.963 5.929C2.094 5.312 2.337 4.724 2.681 4.195L1.529 2.878L2.878 1.529L4.195 2.681C4.724 2.337 5.312 2.094 5.929 1.963ZM7.000 4.650C8.298 4.650 9.350 5.702 9.350 7.000C9.350 8.298 8.298 9.350 7.000 9.350C5.702 9.350 4.650 8.298 4.650 7.000C4.650 5.702 5.702 4.650 7.000 4.650Z"
+  ).apply { fillType = Path.FillType.EVEN_ODD }
+
+  fun path(item: MenuItem): Path = when (item) {
+    MenuItem.ASSISTANT -> sparkle
+    MenuItem.TRANSLATE -> globe
+    MenuItem.EDIT -> pencil
+    MenuItem.SETTINGS -> settings
+  }
 
   fun path(mode: BubbleMode): Path? = when (mode) {
     BubbleMode.ASSISTANT -> sparkle
@@ -46,14 +56,24 @@ object BubbleGlyphs {
     BubbleMode.DICTATE -> null
   }
 
-  /** Draws [mode]'s glyph centred at ([cx], [cy]), [size] across. */
-  fun draw(canvas: Canvas, mode: BubbleMode, cx: Float, cy: Float, size: Float, paint: Paint) {
-    val glyph = path(mode) ?: return
+  /** Draws [glyph] centred at ([cx], [cy]), [size] across. */
+  private fun drawPath(canvas: Canvas, glyph: Path, cx: Float, cy: Float, size: Float, paint: Paint) {
     canvas.save()
     canvas.translate(cx - size / 2, cy - size / 2)
     canvas.scale(size / 14f, size / 14f)
     canvas.drawPath(glyph, paint)
     canvas.restore()
+  }
+
+  /** Draws [item]'s glyph centred at ([cx], [cy]), [size] across. */
+  fun draw(canvas: Canvas, item: MenuItem, cx: Float, cy: Float, size: Float, paint: Paint) {
+    drawPath(canvas, path(item), cx, cy, size, paint)
+  }
+
+  /** Draws [mode]'s glyph centred at ([cx], [cy]), [size] across. */
+  fun draw(canvas: Canvas, mode: BubbleMode, cx: Float, cy: Float, size: Float, paint: Paint) {
+    val glyph = path(mode) ?: return
+    drawPath(canvas, glyph, cx, cy, size, paint)
   }
 }
 
