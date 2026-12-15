@@ -18,11 +18,6 @@ extension SwipeParameters {
     case "alignWeight": alignWeight = value
     case "cornerWeight": cornerWeight = value
     case "sharkBlend": sharkBlend = value
-    case "supplementaryFrequency": supplementaryFrequency = value
-    case "maxSupplementaryWords": maxSupplementaryWords = Int(value)
-    case "oovTriggerMSE": oovTriggerMSE = value
-    case "oovTriggerEndSq": oovTriggerEndSq = value
-    case "openVocabularyEnabled": openVocabularyEnabled = value != 0
     default: fatalError("Unknown parameter \(name)")
     }
   }
@@ -129,7 +124,7 @@ enum SwipeBench {
   static func run(_ environment: BenchEnvironment, verbose: Bool) {
     let lexicon = environment.lexicon()
     let geometry = environment.geometry()
-    let decoder = SwipeDecoder(lexicon: lexicon, geometry: geometry, language: environment.language)
+    let decoder = SwipeDecoder(lexicon: lexicon, geometry: geometry)
     for (name, value) in environment.overrides { decoder.parameters.set(name, value) }
     var generator = SeededGenerator(seed: seed(for: environment.split))
     // Both lists are lower-case ("john", "sie"), and capitals are the caller's job, so
@@ -200,7 +195,7 @@ enum SwipeSentencesBench {
   static func run(_ environment: BenchEnvironment, verbose: Bool) {
     let lexicon = environment.lexicon()
     let geometry = environment.geometry()
-    let decoder = SwipeDecoder(lexicon: lexicon, geometry: geometry, language: environment.language)
+    let decoder = SwipeDecoder(lexicon: lexicon, geometry: geometry)
     for (name, value) in environment.overrides { decoder.parameters.set(name, value) }
     var generator = SeededGenerator(seed: SwipeBench.seed(for: environment.split) ^ 0x5E17)
     let elisions = environment.language.elisions
@@ -258,52 +253,6 @@ enum SwipeSentencesBench {
   }
 }
 
-/// Benchmarks swiping unfamiliar / out-of-vocabulary compounds and novel words that are not in
-/// the bundled lexicon. Runs at standard 0.20 key-width noise unless overridden with `noise=...`.
-enum SwipeOOVBench {
-  static let englishNovelWords = [
-    "superwall", "openwhispr", "substack", "autoscroll", "retyping", "cockerspaniel",
-    "kraxton", "velora", "zephyra", "nordex", "vibecoding", "voiceover",
-    "backchannel", "codebase", "screencast", "workstream", "deepfake", "microblog",
-    "playtest", "sidequest", "timeblock", "wireframe", "daydreaming", "brainfreeze",
-  ]
-
-  static func run(_ environment: BenchEnvironment, verbose: Bool) {
-    let lexicon = environment.lexicon()
-    let geometry = environment.geometry()
-    let decoder = SwipeDecoder(lexicon: lexicon, geometry: geometry, language: environment.language)
-    let noise = environment.overrides["noise"] ?? 0.2
-    for (name, value) in environment.overrides where name != "noise" {
-      decoder.parameters.set(name, value)
-    }
-    var generator = SeededGenerator(seed: SwipeBench.seed(for: environment.split) ^ 0x00F0_00F0)
-
-    let novel = environment.language == .english
-      ? englishNovelWords.filter { word in
-        !lexicon.ids(forKey: lexicon.key(of: word)).contains { lexicon.word($0).lowercased() == word }
-      }
-      : []
-
-    if !novel.isEmpty {
-      var top1 = 0, top3 = 0
-      for word in novel {
-        guard let path = SwipeSimulator.path(for: word, geometry: geometry, noise: noise, folding: lexicon.foldsAccents, generator: &generator) else { continue }
-        let decoded = decoder.decode(path: path, limit: 3).map { $0.lowercased() }
-        if decoded.first == word { top1 += 1 }
-        if decoded.contains(word) { top3 += 1 }
-        if verbose || decoded.first != word {
-          print("  \(decoded.first == word ? "ok  " : (decoded.contains(word) ? "2nd " : "MISS")) \(word) → \(decoded)")
-        }
-      }
-      print(String(format: "Swipe OOV novel (%@/%@, noise=%.2f, openVocab=%@): top-1 %@ (%d/%d)  top-3 %@ (%d/%d)",
-        environment.language.rawValue, environment.layout.rawValue, noise,
-        decoder.parameters.openVocabularyEnabled ? "on" : "off",
-        percent(top1, novel.count), top1, novel.count, percent(top3, novel.count), top3, novel.count
-      ))
-    }
-  }
-}
-
 /// Real swipes recorded on a phone (tests/benchmarks/swipe-traces.real.<lang>.jsonl): each
 /// line has the word that was meant, the key positions at the time and the finger's path.
 /// The simulated benchmark says whether the decoder works; this says whether it works on
@@ -327,7 +276,7 @@ enum SwipeRealBench {
         centres: centres, pitch: CGFloat(pitch), keySize: CGSize(width: pitch - 6, height: rowPitch - 11),
         rowPitch: CGFloat(rowPitch)
       )
-      let decoder = SwipeDecoder(lexicon: lexicon, geometry: geometry, language: environment.language)
+      let decoder = SwipeDecoder(lexicon: lexicon, geometry: geometry)
       for (name, value) in environment.overrides { decoder.parameters.set(name, value) }
       let path = points.map { CGPoint(x: $0[0], y: $0[1]) }
       let words = decoder.decode(path: path, previous: nil, sentenceStart: false, limit: 3).map { $0.lowercased() }

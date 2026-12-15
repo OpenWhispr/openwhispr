@@ -3,19 +3,21 @@ import Foundation
 /// The typing engines' benchmarks and unit tests, built with plain swiftc (no UIKit).
 ///
 ///     keyboard-typing <plugin dir> test
-///     keyboard-typing <plugin dir> autocorrect <en|de|es|fr> <dev|test> [-v] [name=value …]
-///     keyboard-typing <plugin dir> tap-sentences <en|de|es|fr> [layout] <dev|test> [-v] [noise=0.35]
-///     keyboard-typing <plugin dir> swipe <en|de|es|fr> <qwerty|qwertz|azerty> <dev|test> [-v]
-///     keyboard-typing <plugin dir> swipe-sentences <en|de|es|fr> <qwerty|qwertz|azerty> <dev|test> [-v]
-///     keyboard-typing <plugin dir> swipe-oov <en|de|es|fr> [layout] <dev|test> [-v]
+///     keyboard-typing <plugin dir> autocorrect <en|de|es|fr> <dev|test> [-v] [centerPoints=1] [name=value …]
+///     keyboard-typing <plugin dir> tap-sentences <en|de|es|fr> [layout] <dev|test> [-v] [noise=0.35] [spatial=0] [name=value …]
+///     keyboard-typing <plugin dir> swipe <en|de|es|fr> [layout] <dev|test> [-v] [name=value …]
+///     keyboard-typing <plugin dir> swipe-sentences <en|de|es|fr> [layout] <dev|test> [-v] [name=value …]
 ///     keyboard-typing <plugin dir> swipe-real <en|de> [-v] [name=value …]
-///     keyboard-typing <plugin dir> targets <en|de|es|fr> <qwerty|qwertz|azerty> <dev|test>
+///     keyboard-typing <plugin dir> targets <en|de|es|fr> [layout] <dev|test> [name=value …]
+///
+/// `layout` is qwerty, qwertz or azerty, the language's own when left out. `name=value` sets
+/// one of the benchmarked engine's parameters; `-v` prints every failure.
 @main
 enum TypingMain {
   static func main() {
     let arguments = Array(CommandLine.arguments.dropFirst())
     guard arguments.count >= 2 else {
-      print("usage: keyboard-typing <plugin dir> <test|autocorrect|swipe|targets> …")
+      print("usage: keyboard-typing <plugin dir> <test|autocorrect|tap-sentences|swipe|swipe-sentences|swipe-real|targets> …")
       exit(2)
     }
     let plugin = URL(fileURLWithPath: arguments[0])
@@ -54,8 +56,6 @@ enum TypingMain {
       SwipeBench.run(environment(layoutAt: 1), verbose: verbose)
     case "swipe-sentences":
       SwipeSentencesBench.run(environment(layoutAt: 1), verbose: verbose)
-    case "swipe-oov":
-      SwipeOOVBench.run(environment(layoutAt: 1), verbose: verbose)
     case "swipe-real":
       SwipeRealBench.run(environment(layoutAt: nil), verbose: verbose)
     case "targets":

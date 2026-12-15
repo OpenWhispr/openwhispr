@@ -54,7 +54,7 @@ extension TypingTests {
   private static func runSwipeDecoderTests(_ environment: BenchEnvironment) {
     let lexicon = environment.lexicon()
     let geometry = environment.geometry()
-    let decoder = SwipeDecoder(lexicon: lexicon, geometry: geometry, language: environment.language)
+    let decoder = SwipeDecoder(lexicon: lexicon, geometry: geometry)
     let name = environment.language.rawValue
     var generator = SeededGenerator(seed: 11)
 
@@ -77,8 +77,7 @@ extension TypingTests {
       check("\(name): a clean swipe of \(word) gives it first, not \(decoded)", decoded.first?.lowercased() == word)
     }
 
-    // Shipping default (openVocabularyEnabled == false) only ever returns words from the lexicon.
-    check("\(name): openVocabularyEnabled is off by default", !decoder.parameters.openVocabularyEnabled)
+    // Whatever the finger draws, the answer is whole words from the lexicon.
     var onlyWords = true
     for _ in 0..<300 {
       let keys = Array(geometry.centres.values)
@@ -94,53 +93,49 @@ extension TypingTests {
         if !known || lexicon.key(of: word).count < 2 { onlyWords = false }
       }
     }
-    check("\(name): default swipe only ever gives lexicon words", onlyWords)
+    check("\(name): a swipe only ever gives lexicon words", onlyWords)
 
-    // Non-finite coordinates return empty without trapping.
-    check("\(name): NaN path gives nothing", decoder.decode(
-      path: [CGPoint(x: CGFloat.nan, y: 20), CGPoint(x: 100, y: 20)]
-    ).isEmpty)
-    check("\(name): infinite path gives nothing", decoder.decode(
-      path: [CGPoint(x: 50, y: 20), CGPoint(x: CGFloat.infinity, y: 20)]
-    ).isEmpty)
+    func cleanPath(for word: String) -> [CGPoint] {
+      SwipeSimulator.path(for: word, geometry: geometry, noise: 0, folding: folding, generator: &generator) ?? []
+    }
 
-    // Supplementary learned words (including incremental mid-session adds) and opt-in open-vocab mode.
+    // A coordinate that isn't finite, or is too large to square, gives nothing wherever it
+    // is in the path.
+    let valid = cleanPath(for: words[0])
+    var rejectsBadPoints = true
+    for bad in [CGFloat.nan, .infinity, -.infinity, 1e300, -1e300, 1e20] {
+      for index in [0, valid.count / 2, valid.count - 1] {
+        var path = valid
+        path[index].x = bad
+        if !decoder.decode(path: path).isEmpty { rejectsBadPoints = false }
+        path = valid
+        path[index].y = bad
+        if !decoder.decode(path: path).isEmpty { rejectsBadPoints = false }
+      }
+    }
+    check("\(name): a path with a point that isn't finite or is far off gives nothing", rejectsBadPoints)
+
     if environment.language == .english {
-      // Deterministic noiseless path along exact key centres (no random corner/speed jitter).
-      func exactPath(for word: String) -> [CGPoint] {
-        var aims: [CGPoint] = []
-        for code in TypingLexicon.key(of: word, folding: folding) {
-          guard let centre = geometry.centre(code) else { continue }
-          if let last = aims.last, last.x == centre.x && last.y == centre.y { continue }
-          aims.append(centre)
-        }
-        var samples: [CGPoint] = []
-        for index in 0..<(aims.count - 1) {
-          let a = aims[index], b = aims[index + 1]
-          for step in 0..<8 {
-            let t = CGFloat(step) / 8
-            samples.append(CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t))
-          }
-        }
-        if let last = aims.last { samples.append(last) }
-        return samples
+      func swipesFirst(_ word: String) -> Bool { decoder.decode(path: cleanPath(for: word)).first == word }
+
+      // Contacts: the first few in sorted order, whatever order they come in.
+      let contacts = ["Thandiwe", "Oyelaran", "Zsofia", "Kowalczyk", "Bjornsson"]
+      decoder.parameters.maxContactWords = 3
+      for order in [contacts, contacts.reversed()] {
+        decoder.setContactWords(order)
+        check("en: the first contacts in sorted order can be swiped", ["Bjornsson", "Kowalczyk", "Oyelaran"].allSatisfy(swipesFirst))
+        check("en: contacts past the limit can't be swiped", !swipesFirst("Thandiwe") && !swipesFirst("Zsofia"))
       }
 
-      decoder.addSupplementaryWord("OpenWhispr")
-      let learnedDecoded = decoder.decode(path: exactPath(for: "openwhispr"), limit: 3)
-      check("en: incrementally added learned word OpenWhispr swipes first (\(learnedDecoded))", learnedDecoded.first == "OpenWhispr")
-      decoder.setSupplementaryWords([])
-
-      // Opt-in open-vocabulary mode surfaces OOV compounds without displacing a lexicon slot 1.
-      decoder.parameters.openVocabularyEnabled = true
-      let cockerDecoded = decoder.decode(path: exactPath(for: "cockerspaniel"), limit: 3).map { $0.lowercased() }
-      check("en: opt-in open-vocab recovers cockerspaniel (\(cockerDecoded))", cockerDecoded.contains("cockerspaniel"))
-      let autoDecoded = decoder.decode(path: exactPath(for: "autoscroll"), limit: 3).map { $0.lowercased() }
-      check("en: opt-in open-vocab surfaces autoscroll in top-3 (\(autoDecoded))", autoDecoded.contains("autoscroll"))
-      // Verify a known word is never displaced from slot 1 by open-vocabulary mode.
-      let knownDecoded = decoder.decode(path: exactPath(for: "happens"), limit: 3).map { $0.lowercased() }
-      check("en: opt-in open-vocab never displaces 'happens' from slot 1 (\(knownDecoded))", knownDecoded.first == "happens")
-      decoder.parameters.openVocabularyEnabled = false
+      // Learned words don't count as contacts: one learned with the contacts full is swiped at once.
+      check("en: a word not learned yet can't be swiped", !swipesFirst("OpenWhispr"))
+      decoder.addLearnedWord("OpenWhispr")
+      check("en: a word learned with the contacts full is swiped first", swipesFirst("OpenWhispr"))
+      decoder.releaseIndex()
+      check("en: learned words and contacts outlive releaseIndex()", swipesFirst("OpenWhispr") && swipesFirst("Kowalczyk"))
+      decoder.setLearnedWords([])
+      check("en: cleared learned words can't be swiped, contacts still can", !swipesFirst("OpenWhispr") && swipesFirst("Kowalczyk"))
+      decoder.setContactWords([])
     }
     check("\(name): a path of one point gives nothing", decoder.decode(path: [CGPoint(x: 50, y: 20)]).isEmpty)
     check("\(name): a path far from the keys gives nothing", decoder.decode(

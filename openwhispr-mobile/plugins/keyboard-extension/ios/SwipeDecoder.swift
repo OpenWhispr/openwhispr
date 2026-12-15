@@ -41,19 +41,17 @@ struct SwipeParameters {
   /// Blend factor applied to Stage 1 SHARK2 shape+offset fit when combining with Stage 2
   /// elastic alignment and corner coverage (1.0 keeps full SHARK2 weight).
   var sharkBlend = 0.90
-  /// Assumed log10 prior frequency for user-learned words and contacts outside the lexicon.
-  var supplementaryFrequency = -5.6
-  /// Maximum number of supplementary (learned/contact) words indexed for swipe decoding.
-  var maxSupplementaryWords = 250
-  /// Run open-vocabulary CTC + compound decoding when no lexicon word achieves a mean
-  /// squared template error below this threshold (or endpoint squared error below
-  /// `oovTriggerEndSq`).
-  var oovTriggerMSE = 0.26
-  var oovTriggerEndSq = 0.55
-  /// Whether open-vocabulary fallback decoding is enabled. Off by default so ordinary swipes
-  /// never pay OOV latency or surface non-words; when enabled, OOV candidates still never
-  /// displace a lexicon candidate from slot 1.
-  var openVocabularyEnabled = false
+  /// Assumed log10 frequency of a word the user taught the keyboard, and of a contact's
+  /// name. The user writes their own words; of hundreds of contacts they write few, and at
+  /// the learned words' frequency those names take swipes from lexicon words. Measured on
+  /// simulated swipes: below -5.2 a learned name loses to lexicon words of a similar shape
+  /// ("Müller" → "Miller"), and above -4.6 a thousand learned words cost lexicon words
+  /// twice as many swipes for no more names.
+  var learnedFrequency = -4.6
+  var contactFrequency = -5.6
+  /// Contacts indexed for swipe decoding at most. Learned words aren't counted: their
+  /// store has its own limit.
+  var maxContactWords = 250
 }
 
 /// Turns a swipe across the letter keys into words (after SHARK2: Kristensson & Zhai 2004).
@@ -64,17 +62,12 @@ final class SwipeDecoder {
   var parameters = SwipeParameters()
 
   private let lexicon: TypingLexicon
-  private let language: TypingLanguage
   private let pitch: Float
   private let keyX: [Float]
   private let keyY: [Float]
-  /// UTF-16 code for each key index `0..<keyX.count` (for reconstructing open-vocabulary words).
-  private let keyCode: [UInt16]
   /// Key index by UTF-16 code, `noKey` for letters the layout can't type.
   private var keyByCode: [UInt16: UInt8] = [:]
   private static let noKey = UInt8.max
-  /// Lazily built character 4-gram LM over the bundled lexicon for open-vocabulary CTC decoding.
-  private var charLM: CharacterLanguageModel?
 
   /// One trie node that ends a word: the keys it passes through and their path's length.
   private struct Entry {
@@ -91,42 +84,56 @@ final class SwipeDecoder {
   /// Every entry's keys, repeated letters collapsed ("hello" → h e l o).
   private var entryKeys: [UInt8] = []
 
-  /// User-learned words and contacts outside the bundled lexicon, indexed lazily by first/last key.
+  /// A word outside the bundled lexicon: one the user taught the keyboard, or a contact's name.
   private struct SupplementaryEntry {
     let word: String
     let folded: String
     let keys: [UInt8]
     let length: Float
   }
-  private var supplementaryBuckets: [Int: [SupplementaryEntry]] = [:]
-  private var supplementarySeen = Set<String>()
-  private var supplementaryCount = 0
+  /// By first and last key, as `buckets`, but kept by `releaseIndex()`: nothing could
+  /// rebuild them.
+  private var learnedBuckets: [Int: [SupplementaryEntry]] = [:]
+  private var learnedFolded = Set<String>()
+  private var contactBuckets: [Int: [SupplementaryEntry]] = [:]
 
-  /// Registers user-learned words and system contacts so they can be swiped even when absent
-  /// from the bundled lexicon, up to `parameters.maxSupplementaryWords`.
-  func setSupplementaryWords<S: Sequence>(_ words: S) where S.Element == String {
-    supplementaryBuckets.removeAll(keepingCapacity: true)
-    supplementarySeen.removeAll(keepingCapacity: true)
-    supplementaryCount = 0
-    for word in words {
-      if supplementaryCount >= parameters.maxSupplementaryWords { break }
-      addSupplementaryWord(word)
+  /// The words the user taught the keyboard: every one can be swiped.
+  func setLearnedWords<S: Sequence>(_ words: S) where S.Element == String {
+    learnedBuckets.removeAll(keepingCapacity: true)
+    learnedFolded.removeAll(keepingCapacity: true)
+    for word in words { addLearnedWord(word) }
+  }
+
+  /// A word learned since `setLearnedWords`, so it can be swiped at once.
+  func addLearnedWord(_ word: String) {
+    guard let (bucket, entry) = supplementaryEntry(for: word), learnedFolded.insert(entry.folded).inserted
+    else { return }
+    learnedBuckets[bucket, default: []].append(entry)
+  }
+
+  /// Names from the system's contacts. The first `parameters.maxContactWords` in sorted
+  /// order are kept, so the same names can be swiped whatever order they arrive in.
+  func setContactWords<S: Sequence>(_ words: S) where S.Element == String {
+    contactBuckets.removeAll(keepingCapacity: true)
+    var folded = Set<String>()
+    for word in words.sorted() {
+      guard folded.count < parameters.maxContactWords else { break }
+      guard let (bucket, entry) = supplementaryEntry(for: word), folded.insert(entry.folded).inserted
+      else { continue }
+      contactBuckets[bucket, default: []].append(entry)
     }
   }
 
-  /// Incrementally registers a single learned word so mid-session learning is swipeable at once.
-  func addSupplementaryWord(_ word: String) {
-    guard supplementaryCount < parameters.maxSupplementaryWords else { return }
+  /// The word's bucket and entry; nil for a word the lexicon has, one with a letter the
+  /// layout can't type, and one on a single key.
+  private func supplementaryEntry(for word: String) -> (bucket: Int, entry: SupplementaryEntry)? {
     let lower = word.lowercased()
-    guard !supplementarySeen.contains(lower) else { return }
     let codes = lexicon.key(of: word)
-    guard codes.count >= 2 else { return }
-    // Skip words already present in the bundled lexicon with the same spelling.
-    if lexicon.ids(forKey: codes).contains(where: { lexicon.word($0).lowercased() == lower }) { return }
+    if lexicon.ids(forKey: codes).contains(where: { lexicon.word($0).lowercased() == lower }) { return nil }
     var keys: [UInt8] = []
     var length: Float = 0
     for code in codes {
-      guard let key = keyByCode[code] else { return }
+      guard let key = keyByCode[code] else { return nil }
       if keys.last != key {
         if let last = keys.last {
           let dx = keyX[Int(key)] - keyX[Int(last)], dy = keyY[Int(key)] - keyY[Int(last)]
@@ -135,11 +142,9 @@ final class SwipeDecoder {
         keys.append(key)
       }
     }
-    guard keys.count >= 2, keys.count < SwipeDecoder.longestWord else { return }
-    supplementarySeen.insert(lower)
-    supplementaryCount += 1
-    let bucket = Int(keys[0]) << 8 | Int(keys[keys.count - 1])
-    supplementaryBuckets[bucket, default: []].append(
+    guard keys.count >= 2, keys.count < SwipeDecoder.longestWord else { return nil }
+    return (
+      Int(keys[0]) << 8 | Int(keys[keys.count - 1]),
       SupplementaryEntry(word: word, folded: lower, keys: keys, length: length)
     )
   }
@@ -150,7 +155,6 @@ final class SwipeDecoder {
     buckets.removeAll(keepingCapacity: false)
     builtFirstKeys.removeAll(keepingCapacity: false)
     entryKeys.removeAll(keepingCapacity: false)
-    charLM = nil
   }
 
   private static let sampleCount = 32
@@ -162,11 +166,10 @@ final class SwipeDecoder {
   private static let curveSteps = 4
   private static let cornerCapacity = longestWord * (curveSteps + 1) + 2
 
-  init(lexicon: TypingLexicon, geometry: KeyGeometry, language: TypingLanguage = .english) {
+  init(lexicon: TypingLexicon, geometry: KeyGeometry) {
     self.lexicon = lexicon
-    self.language = language
     pitch = Float(geometry.pitch)
-    var xs: [Float] = [], ys: [Float] = [], codes: [UInt16] = []
+    var xs: [Float] = [], ys: [Float] = []
     var indexByCentre: [String: UInt8] = [:]
     // Sorted so key indices don't depend on dictionary order.
     for (code, centre) in geometry.centresByCode.sorted(by: { $0.key < $1.key }) {
@@ -174,7 +177,6 @@ final class SwipeDecoder {
       keyByCode[code] = UInt8(xs.count)
       xs.append(Float(centre.x) / pitch)
       ys.append(Float(centre.y) / pitch)
-      codes.append(code)
     }
     // Letters typed on another letter's key (ß on s; ä on a where there's no ä key).
     for code: UInt16 in 0xC0...0x17F where keyByCode[code] == nil {
@@ -184,7 +186,6 @@ final class SwipeDecoder {
     }
     keyX = xs
     keyY = ys
-    keyCode = codes
     pathSamples = .allocate(capacity: 2 * SwipeDecoder.sampleCount)
     templateSamples = .allocate(capacity: 2 * SwipeDecoder.sampleCount)
     corners = .allocate(capacity: 2 * SwipeDecoder.cornerCapacity)
@@ -243,7 +244,6 @@ final class SwipeDecoder {
       var rankScore: Double
       var sharkFit: Double
       var endDistSq: Double
-      var meanSqErr: Double
       var node: Int
       var keysStart: Int
       var keyCount: Int
@@ -275,7 +275,7 @@ final class SwipeDecoder {
 
           if bestCombined.count < keepCombined || score > bestCombined[bestCombined.count - 1].rankScore {
             let candidate = Stage1Candidate(
-              rankScore: score, sharkFit: metrics.sharkFit, endDistSq: metrics.endsSq, meanSqErr: metrics.meanSqErr,
+              rankScore: score, sharkFit: metrics.sharkFit, endDistSq: metrics.endsSq,
               node: node, keysStart: Int(entry.keysStart), keyCount: Int(entry.keyCount)
             )
             let position = bestCombined.firstIndex { $0.rankScore < score } ?? bestCombined.count
@@ -284,7 +284,7 @@ final class SwipeDecoder {
           }
           if bestGeometry.count < keepGeometry || fullFit > bestGeometry[bestGeometry.count - 1].rankScore {
             let candidate = Stage1Candidate(
-              rankScore: fullFit, sharkFit: metrics.sharkFit, endDistSq: metrics.endsSq, meanSqErr: metrics.meanSqErr,
+              rankScore: fullFit, sharkFit: metrics.sharkFit, endDistSq: metrics.endsSq,
               node: node, keysStart: Int(entry.keysStart), keyCount: Int(entry.keyCount)
             )
             let position = bestGeometry.firstIndex { $0.rankScore < fullFit } ?? bestGeometry.count
@@ -308,9 +308,6 @@ final class SwipeDecoder {
     let sharkBlend = parameters.sharkBlend
 
     var words: [(score: Double, word: String, folded: String, node: Int)] = []
-    var bestGeometricFit = -Double.infinity
-    var bestLexiconMSE = Double.infinity
-    var bestLexiconEndSq = Double.infinity
     for candidate in merged {
       let elasticFit = elasticAlignmentFit(
         keysStart: candidate.keysStart, keyCount: candidate.keyCount,
@@ -318,13 +315,6 @@ final class SwipeDecoder {
         alignWeight: alignWeight, cornerWeight: cornerWeight
       )
       let fit = sharkBlend * candidate.sharkFit + elasticFit - endWeight * candidate.endDistSq
-      if fit > bestGeometricFit {
-        bestGeometricFit = fit
-        bestLexiconMSE = candidate.meanSqErr
-        bestLexiconEndSq = candidate.endDistSq
-      } else if candidate.meanSqErr < bestLexiconMSE {
-        bestLexiconMSE = candidate.meanSqErr
-      }
       for id in lexicon.terminals(of: candidate.node) where lexicon.utf8(id).last != 0x27 {
         let word = lexicon.word(id)
         let score = fit + languageWeight * lexicon.log10Probability(of: id, after: previousID)
@@ -332,48 +322,24 @@ final class SwipeDecoder {
       }
     }
 
-    // Also score user-learned words and system contacts in matching buckets.
-    if !supplementaryBuckets.isEmpty {
+    for (supplementary, frequency) in [
+      (learnedBuckets, parameters.learnedFrequency), (contactBuckets, parameters.contactFrequency),
+    ] where !supplementary.isEmpty {
       for first in starts {
         for last in ends {
-          guard let bucket = supplementaryBuckets[Int(first) << 8 | Int(last)] else { continue }
+          guard let bucket = supplementary[Int(first) << 8 | Int(last)] else { continue }
           for entry in bucket where entry.length >= shortest && entry.length <= longest {
-            if let scored = scoreCustomKeys(
-              entry.keys, evidence: evidence, cutoff: cutoff,
-              salientCorners: salientCorners
-            ) {
-              if scored.fit > bestGeometricFit {
-                bestGeometricFit = scored.fit
-                bestLexiconMSE = min(bestLexiconMSE, scored.meanSqErr)
-                bestLexiconEndSq = min(bestLexiconEndSq, scored.endsSq)
-              }
-              let score = scored.fit + languageWeight * parameters.supplementaryFrequency
-              words.append((score, entry.word, entry.folded, -1))
+            entry.keys.withUnsafeBufferPointer { keys in
+              template(forKeys: keys)
+              guard let metrics = sharkMetrics(cutoff: cutoff, evidence: evidence) else { return }
+              let elasticFit = elasticAlignmentFit(
+                keys: keys, salientCorners: salientCorners, alignWeight: alignWeight, cornerWeight: cornerWeight
+              )
+              let fit = sharkBlend * metrics.sharkFit + elasticFit - endWeight * metrics.endsSq
+              words.append((fit + languageWeight * frequency, entry.word, entry.folded, -1))
             }
           }
         }
-      }
-    }
-
-    // Optional open-vocabulary fallback when no lexicon word fits cleanly. Even when enabled,
-    // open-vocabulary candidates never displace a lexicon/supplementary word from slot 1.
-    if parameters.openVocabularyEnabled,
-      bestLexiconMSE > parameters.oovTriggerMSE || bestLexiconEndSq > parameters.oovTriggerEndSq,
-      pathLength >= 2.5, !starts.isEmpty, !ends.isEmpty
-    {
-      let bestKnownScore = words.map(\.score).max()
-      let openVocab = decodeOpenVocabulary(
-        points: points, count: count, pathLength: pathLength,
-        starts: starts, ends: ends,
-        evidence: evidence, cutoff: cutoff,
-        salientCorners: salientCorners,
-        bestLexiconFit: bestGeometricFit,
-        bestLexiconMSE: bestLexiconMSE,
-        bestLexiconEndSq: bestLexiconEndSq
-      )
-      for candidate in openVocab {
-        let cappedScore = bestKnownScore.map { min(candidate.score, $0 - 1e-4) } ?? candidate.score
-        words.append((cappedScore, candidate.word, candidate.folded, -1))
       }
     }
 
@@ -398,7 +364,7 @@ final class SwipeDecoder {
 
   /// Compares `pathSamples` against `templateSamples` using SHARK2 shape, offset, and endpoint terms.
   @inline(__always)
-  private func sharkMetrics(cutoff: Float, evidence: Float) -> (sharkFit: Double, meanSqErr: Double, endsSq: Double)? {
+  private func sharkMetrics(cutoff: Float, evidence: Float) -> (sharkFit: Double, endsSq: Double)? {
     let samples = SwipeDecoder.sampleCount
     var sumX: Float = 0, sumY: Float = 0, sumSquares: Float = 0
     var sample = 0
@@ -412,7 +378,6 @@ final class SwipeDecoder {
     }
     guard sumSquares <= cutoff else { return nil }
     let count = Float(samples)
-    let meanSqErr = Double(sumSquares / count)
     let offset = (sumX * sumX + sumY * sumY) / (count * count)
     let shape = max(0, sumSquares / count - offset)
     // Where the finger came down and where it lifted are aimed at; the middle is not.
@@ -422,7 +387,7 @@ final class SwipeDecoder {
     let endY = pathSamples[lastIndex + 1] - templateSamples[lastIndex + 1]
     let endsSq = Double(startX * startX + startY * startY + endX * endX + endY * endY)
     let sharkFit = Double(-(Float(parameters.shapeWeight) * shape + Float(parameters.offsetWeight) * offset) * evidence)
-    return (sharkFit, meanSqErr, endsSq)
+    return (sharkFit, endsSq)
   }
 
   private struct SalientCorner {
@@ -432,20 +397,18 @@ final class SwipeDecoder {
     let weight: Float
   }
 
-  /// Multi-scale turning sharpness in [0, 1] at every interior sample of a resampled trajectory.
-  private static func curvatureSharpness(
-    points: UnsafePointer<Float>, count: Int, maxWindow: Int
-  ) -> [Float] {
+  /// Turning sharpness in [0, 1] at every interior sample of `pathSamples`: the sharpest
+  /// turn between the samples one and two steps to either side.
+  private func pathSharpness() -> [Float] {
+    let count = SwipeDecoder.sampleCount
     var sharpness = [Float](repeating: 0, count: count)
-    guard count >= 3 else { return sharpness }
     for t in 1..<(count - 1) {
-      let x = points[2 * t], y = points[2 * t + 1]
+      let x = pathSamples[2 * t], y = pathSamples[2 * t + 1]
       var bestSharp: Float = 0
-      for window in 1...maxWindow {
+      for window in 1...2 {
         let t0 = max(0, t - window), t1 = min(count - 1, t + window)
-        guard t0 < t, t1 > t else { continue }
-        let ax = x - points[2 * t0], ay = y - points[2 * t0 + 1]
-        let bx = points[2 * t1] - x, by = points[2 * t1 + 1] - y
+        let ax = x - pathSamples[2 * t0], ay = y - pathSamples[2 * t0 + 1]
+        let bx = pathSamples[2 * t1] - x, by = pathSamples[2 * t1 + 1] - y
         let lengthA = (ax * ax + ay * ay).squareRoot()
         let lengthB = (bx * bx + by * by).squareRoot()
         guard lengthA > 0.05, lengthB > 0.05 else { continue }
@@ -461,7 +424,7 @@ final class SwipeDecoder {
   /// Finds interior turning points (local curvature peaks) in `pathSamples`.
   private func extractSalientCorners() -> [SalientCorner] {
     let sampleCount = SwipeDecoder.sampleCount
-    let sharpness = SwipeDecoder.curvatureSharpness(points: pathSamples, count: sampleCount, maxWindow: 2)
+    let sharpness = pathSharpness()
     var result: [SalientCorner] = []
     for t in 2..<(sampleCount - 2) {
       let value = sharpness[t]
@@ -475,38 +438,18 @@ final class SwipeDecoder {
     return result
   }
 
-  /// Exact Viterbi monotonic alignment of `keys` onto the 32 resampled path frames, plus
-  /// corner-coverage penalty for unexplained sharp turns in the path.
   private func elasticAlignmentFit(
     keysStart: Int, keyCount: Int,
     salientCorners: [SalientCorner],
     alignWeight: Double, cornerWeight: Double
   ) -> Double {
     entryKeys.withUnsafeBufferPointer { buffer in
-      elasticAlignmentMetrics(
+      elasticAlignmentFit(
         keys: UnsafeBufferPointer(start: buffer.baseAddress! + keysStart, count: keyCount),
         salientCorners: salientCorners,
         alignWeight: alignWeight, cornerWeight: cornerWeight
-      ).fit
-    }
-  }
-
-  /// Scores an arbitrary collapsed key sequence with the hybrid SHARK2 + elastic model,
-  /// returning raw geometric diagnostics used to gate open-vocabulary candidates.
-  private func scoreCustomKeys(
-    _ keys: [UInt8], evidence: Float, cutoff: Float, salientCorners: [SalientCorner]
-  ) -> (fit: Double, meanSqErr: Double, endsSq: Double, alignMean: Double)? {
-    guard keys.count >= 2, keys.count < SwipeDecoder.longestWord else { return nil }
-    template(forKeys: keys)
-    guard let metrics = sharkMetrics(cutoff: cutoff, evidence: evidence) else { return nil }
-    let elastic = keys.withUnsafeBufferPointer {
-      elasticAlignmentMetrics(
-        keys: $0, salientCorners: salientCorners,
-        alignWeight: parameters.alignWeight, cornerWeight: parameters.cornerWeight
       )
     }
-    let fit = parameters.sharkBlend * metrics.sharkFit + elastic.fit - parameters.endWeight * metrics.endsSq
-    return (fit, metrics.meanSqErr, metrics.endsSq, elastic.alignMean)
   }
 
   /// Minimum total squared distance of a monotonic alignment of `(targetX, targetY)` onto
@@ -542,13 +485,15 @@ final class SwipeDecoder {
     return Double(bestBeforeEnd + endDX * endDX + endDY * endDY)
   }
 
-  private func elasticAlignmentMetrics(
+  /// Exact Viterbi monotonic alignment of `keys` onto the 32 resampled path frames, plus
+  /// corner-coverage penalty for unexplained sharp turns in the path.
+  private func elasticAlignmentFit(
     keys: UnsafeBufferPointer<UInt8>,
     salientCorners: [SalientCorner],
     alignWeight: Double, cornerWeight: Double
-  ) -> (fit: Double, alignMean: Double) {
+  ) -> Double {
     let keyCount = keys.count
-    guard keyCount >= 2 else { return (0, 0) }
+    guard keyCount >= 2 else { return 0 }
     let cut = Float(parameters.cornerCut)
     var targetX = [Float](repeating: 0, count: keyCount)
     var targetY = [Float](repeating: 0, count: keyCount)
@@ -589,734 +534,7 @@ final class SwipeDecoder {
         cornerMiss += Double(corner.weight * excess)
       }
     }
-    return (-(alignWeight * alignTotal + cornerWeight * cornerMiss), alignTotal / Double(keyCount))
-  }
-
-  // MARK: Open-vocabulary CTC + compound decoding
-
-  /// Compact character 4-gram language model built lazily from the mapped lexicon for
-  /// open-vocabulary CTC beam search and double-letter restoration.
-  private final class CharacterLanguageModel {
-    let boundary: UInt8
-    private let alphabetSize: Int
-    private var unigram: [Double] = []
-    private var biCounts: [UInt32: Int] = [:]
-    private var biTotals: [UInt32: Int] = [:]
-    private var triCounts: [UInt32: Int] = [:]
-    private var triTotals: [UInt32: Int] = [:]
-    private var quadCounts: [UInt32: Int] = [:]
-    private var quadTotals: [UInt32: Int] = [:]
-
-    init(lexicon: TypingLexicon, keyByCode: [UInt16: UInt8], keyCount: Int) {
-      let b = UInt8(min(keyCount, 60))
-      boundary = b
-      alphabetSize = Int(b) + 1
-      var uni = [Int](repeating: 1, count: alphabetSize)
-      var uniTotal = alphabetSize
-
-      // Scan common words in the lexicon to learn language-specific character phonotactics.
-      let limit = lexicon.wordCount
-      var keys: [UInt8] = []
-      keys.reserveCapacity(32)
-      for id in 1..<limit {
-        let freq = lexicon.log10Frequency(id)
-        guard freq > -5.5 else { continue }
-        let word = lexicon.word(id)
-        let codes = lexicon.key(of: word)
-        guard codes.count >= 2, codes.count <= 24 else { continue }
-        keys.removeAll(keepingCapacity: true)
-        var valid = true
-        for code in codes {
-          guard let k = keyByCode[code], k < b else { valid = false; break }
-          keys.append(k)
-        }
-        guard valid else { continue }
-        let weight = max(1, Int(((freq + 6.0) * 3.0).rounded()))
-        var c1 = b, c2 = b, c3 = b
-        for k in keys {
-          uni[Int(k)] += weight
-          uniTotal += weight
-          add(c1: c1, c2: c2, c3: c3, next: k, weight: weight)
-          c1 = c2; c2 = c3; c3 = k
-        }
-        add(c1: c1, c2: c2, c3: c3, next: b, weight: weight)
-      }
-      unigram = uni.map { log10(Double($0) / Double(uniTotal)) }
-    }
-
-    private func add(c1: UInt8, c2: UInt8, c3: UInt8, next: UInt8, weight: Int) {
-      let k2 = UInt32(c3)
-      biTotals[k2, default: 0] += weight
-      biCounts[(k2 << 6) | UInt32(next), default: 0] += weight
-
-      let k3 = (UInt32(c2) << 6) | UInt32(c3)
-      triTotals[k3, default: 0] += weight
-      triCounts[(k3 << 6) | UInt32(next), default: 0] += weight
-
-      let k4 = (UInt32(c1) << 12) | k3
-      quadTotals[k4, default: 0] += weight
-      quadCounts[(k4 << 6) | UInt32(next), default: 0] += weight
-    }
-
-    /// Smoothed stupid-backoff log10 P(next | c1, c2, c3).
-    func log10P(next: UInt8, c1: UInt8, c2: UInt8, c3: UInt8) -> Double {
-      let k2 = UInt32(c3)
-      let k3 = (UInt32(c2) << 6) | k2
-      let k4 = (UInt32(c1) << 12) | k3
-      if let tot = quadTotals[k4], tot >= 4, let cnt = quadCounts[(k4 << 6) | UInt32(next)], cnt > 0 {
-        return log10(Double(cnt) / Double(tot))
-      }
-      if let tot = triTotals[k3], tot >= 3, let cnt = triCounts[(k3 << 6) | UInt32(next)], cnt > 0 {
-        return log10(0.45 * Double(cnt) / Double(tot))
-      }
-      if let tot = biTotals[k2], tot > 0, let cnt = biCounts[(k2 << 6) | UInt32(next)], cnt > 0 {
-        return log10(0.20 * Double(cnt) / Double(tot))
-      }
-      let idx = Int(next)
-      return (idx < unigram.count ? unigram[idx] : -2.0) - 1.1
-    }
-
-    /// Total and per-character log10 probability of `keys` (bounded by start/end sentinels).
-    func score(_ keys: [UInt8]) -> (total: Double, meanPerChar: Double) {
-      guard !keys.isEmpty else { return (-100, -100) }
-      var c1 = boundary, c2 = boundary, c3 = boundary
-      var total = 0.0
-      for k in keys {
-        total += log10P(next: k, c1: c1, c2: c2, c3: c3)
-        c1 = c2; c2 = c3; c3 = k
-      }
-      total += log10P(next: boundary, c1: c1, c2: c2, c3: c3)
-      return (total, total / Double(keys.count + 1))
-    }
-  }
-
-  private func ensureCharLM() -> CharacterLanguageModel {
-    if let existing = charLM { return existing }
-    let built = CharacterLanguageModel(lexicon: lexicon, keyByCode: keyByCode, keyCount: keyX.count)
-    charLM = built
-    return built
-  }
-
-  private func wordString(fromKeys keys: [UInt8]) -> String {
-    var units: [UInt16] = []
-    units.reserveCapacity(keys.count)
-    for k in keys {
-      let idx = Int(k)
-      guard idx < keyCode.count else { continue }
-      units.append(keyCode[idx])
-    }
-    return String(utf16CodeUnits: units, count: units.count)
-  }
-
-  private static let vowelCodes: Set<UInt16> = Set("aeiouyäöüáéíóúàèìòùâêîôû".utf16)
-
-  private static func hasVowel(_ word: String) -> Bool {
-    word.lowercased().utf16.contains { vowelCodes.contains($0) }
-  }
-
-  /// Looks up a lexicon word matching `keys` directly, with one doubled letter restored,
-  /// or with one key snapped to a close neighbour key.
-  private func matchLexiconPart(_ keys: [UInt8], minFreq: Double = -5.4) -> (word: String, freq: Double)? {
-    guard keys.count >= 3 else { return nil }
-    func lookup(_ seq: [UInt8]) -> (word: String, freq: Double)? {
-      var codes: [UInt16] = []
-      codes.reserveCapacity(seq.count)
-      for k in seq {
-        guard Int(k) < keyCode.count else { return nil }
-        codes.append(keyCode[Int(k)])
-      }
-      let ids = lexicon.ids(forKey: codes)
-      guard let first = ids.first else { return nil }
-      let freq = lexicon.log10Frequency(first)
-      guard freq >= minFreq else { return nil }
-      let w = lexicon.word(first)
-      guard !w.contains("'"), SwipeDecoder.hasVowel(w) else { return nil }
-      return (w.lowercased(), freq)
-    }
-    if let exact = lookup(keys) { return exact }
-    // Swipe paths collapse double letters.
-    var best: (word: String, freq: Double)?
-    for i in keys.indices {
-      var expanded = keys
-      expanded.insert(keys[i], at: i)
-      if let hit = lookup(expanded), best == nil || hit.freq > best!.freq {
-        best = hit
-      }
-    }
-    if let best { return best }
-    // Single close-neighbour snap for CTC near-misses.
-    for i in keys.indices {
-      let orig = Int(keys[i])
-      let ox = keyX[orig], oy = keyY[orig]
-      for k in 0..<keyX.count where k != orig && keyCode[k] != 0x27 {
-        let dx = keyX[k] - ox, dy = keyY[k] - oy
-        guard dx * dx + dy * dy <= 1.35 else { continue }
-        var swapped = keys
-        swapped[i] = UInt8(k)
-        if let hit = lookup(swapped), best == nil || hit.freq > best!.freq {
-          best = hit
-        }
-      }
-    }
-    return best
-  }
-
-  /// Language-specific regular suffixes for open-vocabulary inflection snapping and extension.
-  private func inflectionRules() -> (
-    beamSuffixes: [String],
-    tailConfigs: [(suffix: String, dropE: Bool, tailFracs: [Double])]
-  ) {
-    switch language {
-    case .english:
-      return (
-        ["s", "es", "ed", "d", "ing", "er", "ers", "ly"],
-        [
-          ("s", false, [0.07, 0.14]), ("d", false, [0.07, 0.14]), ("ed", true, [0.16, 0.24]),
-          ("es", false, [0.16, 0.24]), ("ing", true, [0.24, 0.34]), ("er", true, [0.16, 0.24]),
-          ("ly", false, [0.16, 0.24]),
-        ]
-      )
-    case .german:
-      return (
-        ["en", "er", "es", "em", "e", "s", "n", "ung"],
-        [
-          ("e", false, [0.07, 0.14]), ("n", false, [0.07, 0.14]), ("s", false, [0.07, 0.14]),
-          ("en", false, [0.14, 0.22]), ("er", false, [0.14, 0.22]), ("es", false, [0.14, 0.22]),
-          ("ung", false, [0.22, 0.32]),
-        ]
-      )
-    case .spanish:
-      return (
-        ["s", "es", "ado", "ido", "ando", "iendo", "mente"],
-        [
-          ("s", false, [0.07, 0.14]), ("es", false, [0.14, 0.22]),
-          ("ado", false, [0.22, 0.32]), ("ido", false, [0.22, 0.32]),
-        ]
-      )
-    case .french:
-      return (
-        ["s", "es", "er", "ez", "ant", "ment"],
-        [
-          ("s", false, [0.07, 0.14]), ("es", false, [0.14, 0.22]),
-          ("er", false, [0.14, 0.22]), ("ez", false, [0.14, 0.22]),
-        ]
-      )
-    }
-  }
-
-  /// Runs CTC-style multi-scale corner encoding + prefix beam search over the trajectory,
-  /// plus double-letter restoration, inflectional extension, and 2-word lexicon compound search.
-  private func decodeOpenVocabulary(
-    points: [Float], count: Int, pathLength: Float,
-    starts: [UInt8], ends: [UInt8],
-    evidence: Float, cutoff: Float,
-    salientCorners: [SalientCorner],
-    bestLexiconFit: Double,
-    bestLexiconMSE: Double,
-    bestLexiconEndSq: Double
-  ) -> [(score: Double, word: String, folded: String)] {
-    let lm = ensureCharLM()
-    let languageWeight = parameters.languageWeight
-
-    // Step 1: resample to T frames scaled to path length so long paths keep consistent resolution.
-    let frameCount = min(64, max(24, Int((pathLength * 2.5).rounded())))
-    var frames = [Float](repeating: 0, count: 2 * frameCount)
-    _ = points.withUnsafeBufferPointer { src in
-      frames.withUnsafeMutableBufferPointer { dst in
-        SwipeDecoder.resampleTo(src.baseAddress!, count: count, into: dst.baseAddress!, sampleCount: frameCount)
-      }
-    }
-
-    // Step 2: multi-scale curvature over the resampled frames.
-    let sharpness = frames.withUnsafeBufferPointer {
-      SwipeDecoder.curvatureSharpness(points: $0.baseAddress!, count: frameCount, maxWindow: 3)
-    }
-    var isPeak = [Bool](repeating: false, count: frameCount)
-    for t in 2..<(frameCount - 2) {
-      let s = sharpness[t]
-      if s > 0.14, s >= sharpness[t - 1], s >= sharpness[t + 1], s >= sharpness[t - 2], s > sharpness[t + 2] {
-        isPeak[t] = true
-      }
-    }
-
-    // Step 3: CTC prefix beam search with character 4-gram LM.
-    let lmWeight = 0.42
-    struct Beam {
-      var keys: [UInt8]
-      var pBlank: Double
-      var pNonBlank: Double
-      var lmScore: Double
-      func total(lmWeight: Double) -> Double { SwipeDecoder.logAdd(pBlank, pNonBlank) + lmWeight * lmScore }
-    }
-    let beamWidth = 32
-    let keyCount = keyX.count
-    let invTwoSigmaSq: Double = 1.0 / (2.0 * 0.34 * 0.34)
-
-    let emptyKeys: [UInt8] = []
-    var beams: [[UInt8]: Beam] = [emptyKeys: Beam(keys: emptyKeys, pBlank: 0, pNonBlank: -1e9, lmScore: 0)]
-    var nearby: [(key: UInt8, logit: Double)] = []
-    nearby.reserveCapacity(8)
-
-    for t in 0..<frameCount {
-      let fx = frames[2 * t], fy = frames[2 * t + 1]
-      nearby.removeAll(keepingCapacity: true)
-      for k in 0..<keyCount {
-        // Ignore apostrophe key for open-vocabulary sounding out.
-        if keyCode[k] == 0x27 { continue }
-        let dx = Double(fx - keyX[k]), dy = Double(fy - keyY[k])
-        let d2 = dx * dx + dy * dy
-        if d2 <= 1.44 {
-          nearby.append((UInt8(k), -d2 * invTwoSigmaSq))
-        }
-      }
-      if nearby.count > 5 {
-        nearby.sort { $0.logit > $1.logit }
-        nearby.removeLast(nearby.count - 5)
-      }
-      let isEndpoint = t == 0 || t == frameCount - 1
-      let blankLogit: Double
-      if isEndpoint {
-        blankLogit = -1e9
-      } else if isPeak[t] {
-        blankLogit = -0.7 - 2.4 * Double(sharpness[t])
-      } else {
-        blankLogit = 1.45 - 1.5 * Double(sharpness[t])
-      }
-
-      // Log-softmax normalization across blank + nearby keys.
-      var maxLogit = blankLogit
-      for item in nearby where item.logit > maxLogit { maxLogit = item.logit }
-      var sumExp = blankLogit > -1e8 ? exp(blankLogit - maxLogit) : 0
-      for item in nearby { sumExp += exp(item.logit - maxLogit) }
-      guard sumExp > 0 else { continue }
-      let logZ = maxLogit + log(sumExp)
-      let logBlank = blankLogit - logZ
-
-      var nextBeams: [[UInt8]: Beam] = [:]
-      nextBeams.reserveCapacity(beamWidth * 4)
-
-      for (_, beam) in beams {
-        let pAny = SwipeDecoder.logAdd(beam.pBlank, beam.pNonBlank)
-        // 1. Emit blank
-        if !isEndpoint {
-          let pb = pAny + logBlank
-          if var existing = nextBeams[beam.keys] {
-            existing.pBlank = SwipeDecoder.logAdd(existing.pBlank, pb)
-            nextBeams[beam.keys] = existing
-          } else {
-            nextBeams[beam.keys] = Beam(keys: beam.keys, pBlank: pb, pNonBlank: -1e9, lmScore: beam.lmScore)
-          }
-        }
-        // 2. Emit character key
-        for item in nearby {
-          let logEmit = item.logit - logZ
-          let k = item.key
-          if beam.keys.last == k {
-            // Stay on same character (repeat without blank; at endpoint also allow staying).
-            let pnb = (isEndpoint ? pAny : beam.pNonBlank) + logEmit
-            if var existing = nextBeams[beam.keys] {
-              existing.pNonBlank = SwipeDecoder.logAdd(existing.pNonBlank, pnb)
-              nextBeams[beam.keys] = existing
-            } else {
-              nextBeams[beam.keys] = Beam(keys: beam.keys, pBlank: -1e9, pNonBlank: pnb, lmScore: beam.lmScore)
-            }
-          } else {
-            guard beam.keys.count < 24 else { continue }
-            var extended = beam.keys
-            extended.append(k)
-            let pnb = pAny + logEmit
-            if var existing = nextBeams[extended] {
-              existing.pNonBlank = SwipeDecoder.logAdd(existing.pNonBlank, pnb)
-              nextBeams[extended] = existing
-            } else {
-              let n = beam.keys.count
-              let c3 = n >= 1 ? beam.keys[n - 1] : lm.boundary
-              let c2 = n >= 2 ? beam.keys[n - 2] : lm.boundary
-              let c1 = n >= 3 ? beam.keys[n - 3] : lm.boundary
-              let deltaLM = lm.log10P(next: k, c1: c1, c2: c2, c3: c3) * 2.302585
-              nextBeams[extended] = Beam(keys: extended, pBlank: -1e9, pNonBlank: pnb, lmScore: beam.lmScore + deltaLM)
-            }
-          }
-        }
-      }
-
-      if nextBeams.count > beamWidth {
-        let sorted = nextBeams.values.sorted { $0.total(lmWeight: lmWeight) > $1.total(lmWeight: lmWeight) }
-        var pruned: [[UInt8]: Beam] = [:]
-        pruned.reserveCapacity(beamWidth)
-        for b in sorted.prefix(beamWidth) { pruned[b.keys] = b }
-        beams = pruned
-      } else {
-        beams = nextBeams
-      }
-    }
-
-    // Add end-of-word LM score to beams.
-    var finished: [(keys: [UInt8], ctcScore: Double)] = []
-    for beam in beams.values where beam.keys.count >= 3 {
-      let n = beam.keys.count
-      let c3 = beam.keys[n - 1]
-      let c2 = n >= 2 ? beam.keys[n - 2] : lm.boundary
-      let c1 = n >= 3 ? beam.keys[n - 3] : lm.boundary
-      let endLM = lm.log10P(next: lm.boundary, c1: c1, c2: c2, c3: c3) * 2.302585
-      finished.append((beam.keys, beam.total(lmWeight: lmWeight) + lmWeight * endLM))
-    }
-    finished.sort { $0.ctcScore > $1.ctcScore }
-
-    // Step 4: collect candidate OOV spellings from CTC beams, double-letter expansions,
-    // compound snapping, inflectional suffixes, and direct trajectory compound splits.
-    enum OOVKind { case compound(Double), inflection(Double), novel(Double) }
-    var candidateMap: [String: (keys: [UInt8], kind: OOVKind)] = [:]
-
-    func offer(_ word: String, keys: [UInt8], kind: OOVKind) {
-      guard word.count >= 4 else { return }
-      // Skip words already present in the bundled lexicon.
-      let codes = lexicon.key(of: word)
-      if lexicon.ids(forKey: codes).contains(where: { lexicon.word($0).lowercased() == word }) { return }
-      if let existing = candidateMap[word] {
-        // Prefer compound/inflection prior over pure novel prior for the same word.
-        switch (existing.kind, kind) {
-        case (.novel, .compound), (.novel, .inflection):
-          candidateMap[word] = (keys, kind)
-        case (.compound(let oldP), .compound(let newP)) where newP > oldP:
-          candidateMap[word] = (keys, kind)
-        default: break
-        }
-        return
-      }
-      candidateMap[word] = (keys, kind)
-    }
-
-    let rules = inflectionRules()
-    let commonSuffixes = rules.beamSuffixes
-    for entry in finished.prefix(18) {
-      let rawKeys = entry.keys
-      let baseLM = lm.score(rawKeys)
-      let baseWord = wordString(fromKeys: rawKeys)
-      offer(baseWord, keys: rawKeys, kind: .novel(baseLM.meanPerChar))
-
-      // Double-letter restoration: try doubling any position where char LM improves.
-      var bestDouble: (word: String, keys: [UInt8], total: Double, mean: Double)?
-      for i in rawKeys.indices {
-        var expanded = rawKeys
-        expanded.insert(rawKeys[i], at: i)
-        let s = lm.score(expanded)
-        if s.total > baseLM.total + 0.15, bestDouble == nil || s.total > bestDouble!.total {
-          bestDouble = (wordString(fromKeys: expanded), rawKeys, s.total, s.meanPerChar)
-        }
-      }
-      if let dbl = bestDouble {
-        offer(dbl.word, keys: dbl.keys, kind: .novel(dbl.mean))
-      }
-
-      // Inflection snapping: check if CTC beam is known lexicon stem + regular suffix.
-      for suffix in commonSuffixes where baseWord.count > suffix.count + 2 && baseWord.hasSuffix(suffix) {
-        let stemStr = String(baseWord.dropLast(suffix.count))
-        let stemsToTry = language == .english ? [stemStr, stemStr + "e"] : [stemStr]
-        for candidateStem in stemsToTry {
-          let stemCodes = lexicon.key(of: candidateStem)
-          if let id = lexicon.ids(forKey: stemCodes).first, lexicon.log10Frequency(id) > -5.8 {
-            let prior = max(-6.8, lexicon.log10Frequency(id) - 1.6)
-            offer(baseWord, keys: rawKeys, kind: .inflection(prior))
-            break
-          }
-        }
-      }
-
-      // Compound snapping: split CTC beam into two known lexicon words (at least 3 letters each).
-      let partMinFreq = bestLexiconFit > -1e8 ? -5.6 : -7.2
-      if (language == .english || language == .german), rawKeys.count >= 6 {
-        for cut in 3...(rawKeys.count - 3) {
-          let leftKeys = Array(rawKeys[..<cut])
-          let rightKeys = Array(rawKeys[cut...])
-          if let left = matchLexiconPart(leftKeys, minFreq: partMinFreq),
-            let right = matchLexiconPart(rightKeys, minFreq: partMinFreq)
-          {
-            // Avoid accidental doubled boundary when left already ends with right's first letter.
-            if left.word.last == right.word.first,
-              left.word.dropLast().last != left.word.last,
-              lexicon.ids(forKey: lexicon.key(of: String(left.word.dropLast()))).first != nil
-            { continue }
-            let joined = left.word + right.word
-            var joinedKeys: [UInt8] = []
-            for code in lexicon.key(of: joined) {
-              if let k = keyByCode[code], joinedKeys.last != k { joinedKeys.append(k) }
-            }
-            let avgFreq = 0.5 * (left.freq + right.freq)
-            let prior = max(-6.5, -5.6 + 0.35 * (avgFreq + 4.5))
-            offer(joined, keys: joinedKeys, kind: .compound(prior))
-          }
-        }
-      }
-    }
-
-    // Inflectional extension: check if the path is a lexicon stem followed by a regular suffix.
-    if pathLength >= 3.0 {
-      let subSamples = 12
-      var stemSub = [Float](repeating: 0, count: 2 * subSamples)
-      let lastPeak = (4..<(frameCount - 2)).last(where: { isPeak[$0] })
-      for cfg in rules.tailConfigs {
-        guard let lastUnit = cfg.suffix.utf16.last, let suffixEndKey = keyByCode[lastUnit],
-          ends.contains(suffixEndKey)
-        else { continue }
-        var splits: [Int] = cfg.tailFracs.map { max(4, min(frameCount - 2, Int(Double(frameCount - 1) * (1.0 - $0)))) }
-        if cfg.suffix.count == 1, let lastPeak, !splits.contains(lastPeak) { splits.append(lastPeak) }
-        for split in splits {
-          let stemLen = frames.withUnsafeBufferPointer { src in
-            stemSub.withUnsafeMutableBufferPointer { dst in
-              SwipeDecoder.resampleTo(src.baseAddress!, count: split + 1, into: dst.baseAddress!, sampleCount: subSamples)
-            }
-          }
-          guard stemLen >= 1.2 else { continue }
-          let stemEnds = keys(near: frames[2 * split], frames[2 * split + 1], within: 1.2)
-          guard !stemEnds.isEmpty else { continue }
-          let stems = matchSubpath(
-            subSamples: stemSub, sampleCount: subSamples, subLength: stemLen,
-            starts: starts, ends: stemEnds, limit: 4
-          )
-          for st in stems where st.word.count >= 3 {
-            let forms: [String] = (cfg.dropE && st.word.hasSuffix("e"))
-              ? [String(st.word.dropLast()) + cfg.suffix, st.word + cfg.suffix]
-              : [st.word + cfg.suffix]
-            for form in forms {
-              var formKeys: [UInt8] = []
-              for code in lexicon.key(of: form) {
-                if let k = keyByCode[code], formKeys.last != k { formKeys.append(k) }
-              }
-              let prior = max(-6.4, st.freq - 0.8)
-              offer(form, keys: formKeys, kind: .inflection(prior))
-            }
-          }
-        }
-      }
-    }
-
-    // Direct 2-word trajectory compound search (English and German form closed compounds).
-    if (language == .english || language == .german), pathLength >= 4.0 {
-      var splitFrames: [Int] = []
-      for t in 5..<(frameCount - 6) where isPeak[t] { splitFrames.append(t) }
-      if splitFrames.count < 5 {
-        for frac in [0.30, 0.40, 0.50, 0.60, 0.70] {
-          let t = Int(Double(frameCount - 1) * frac)
-          if !splitFrames.contains(t) { splitFrames.append(t) }
-        }
-      }
-      if splitFrames.count > 14 {
-        splitFrames.sort { sharpness[$0] > sharpness[$1] }
-        splitFrames = Array(splitFrames.prefix(14))
-      }
-      let subSamples = 12
-      var leftSub = [Float](repeating: 0, count: 2 * subSamples)
-      var rightSub = [Float](repeating: 0, count: 2 * subSamples)
-      for split in splitFrames {
-        let leftCount = split + 1
-        guard leftCount >= 4 else { continue }
-        let leftLen = frames.withUnsafeBufferPointer { src in
-          leftSub.withUnsafeMutableBufferPointer { dst in
-            SwipeDecoder.resampleTo(src.baseAddress!, count: leftCount, into: dst.baseAddress!, sampleCount: subSamples)
-          }
-        }
-        guard leftLen >= 0.8 else { continue }
-        let leftEnds = keys(near: frames[2 * split], frames[2 * split + 1], within: 1.0)
-        guard !leftEnds.isEmpty else { continue }
-        let leftWords = matchSubpath(
-          subSamples: leftSub, sampleCount: subSamples, subLength: leftLen,
-          starts: starts, ends: leftEnds, limit: 4
-        )
-        guard !leftWords.isEmpty else { continue }
-
-        // Find the next salient corner (or small step forward) where the second word begins.
-        var nextCandidates: [Int] = []
-        if let nextPeak = (split + 2 ..< frameCount - 3).first(where: { isPeak[$0] }) {
-          nextCandidates.append(nextPeak)
-        }
-        let stepRight = min(frameCount - 4, split + 3)
-        if !nextCandidates.contains(stepRight) { nextCandidates.append(stepRight) }
-        if !nextCandidates.contains(split) { nextCandidates.append(split) }
-
-        for rightStart in nextCandidates {
-          let rightCount = frameCount - rightStart
-          guard rightCount >= 4 else { continue }
-          let rightLen = frames.withUnsafeBufferPointer { src in
-            rightSub.withUnsafeMutableBufferPointer { dst in
-              SwipeDecoder.resampleTo(src.baseAddress! + 2 * rightStart, count: rightCount, into: dst.baseAddress!, sampleCount: subSamples)
-            }
-          }
-          guard rightLen >= 0.8 else { continue }
-          let rightStarts = keys(near: frames[2 * rightStart], frames[2 * rightStart + 1], within: 1.0)
-          guard !rightStarts.isEmpty else { continue }
-          let rightWords = matchSubpath(
-            subSamples: rightSub, sampleCount: subSamples, subLength: rightLen,
-            starts: rightStarts, ends: ends, limit: 4
-          )
-          for lw in leftWords where lw.word.count >= 3 && SwipeDecoder.hasVowel(lw.word) {
-            for rw in rightWords where rw.word.count >= 3 && SwipeDecoder.hasVowel(rw.word) {
-              if bestLexiconFit > -1e8, (lw.freq < -5.6 || rw.freq < -5.6) { continue }
-              let joined = lw.word + rw.word
-              var joinedKeys = lw.keys
-              for k in rw.keys where joinedKeys.last != k { joinedKeys.append(k) }
-              let avgFreq = 0.5 * (lw.freq + rw.freq)
-              let prior = max(-6.5, -5.6 + 0.35 * (avgFreq + 4.5))
-              offer(joined, keys: joinedKeys, kind: .compound(prior))
-            }
-          }
-        }
-      }
-    }
-
-    // Step 5: score every OOV candidate with the exact same hybrid SHARK2 + elastic model,
-    // applying strict absolute & relative geometric gates so known words and random noise
-    // paths never emit OOV gibberish.
-    var results: [(score: Double, word: String, folded: String)] = []
-    let hasLexicon = bestLexiconFit > -1e8
-    let longPathSlack = pathLength >= 30.0 ? 0.55 : (pathLength >= 20.0 ? 0.28 : (pathLength >= 14.0 ? 0.14 : 0.0))
-    // For long paths, 32 uniform samples can skip short 1-pitch legs; verify key alignment
-    // against the higher-resolution frames using the shared monotonic DP.
-    func frameAlignMean(_ keys: [UInt8]) -> Double {
-      guard keys.count >= 2 else { return 0 }
-      let targetX = keys.map { keyX[Int($0)] }
-      let targetY = keys.map { keyY[Int($0)] }
-      let total = frames.withUnsafeBufferPointer {
-        SwipeDecoder.monotonicAlignmentTotal(
-          targetX: targetX, targetY: targetY, samples: $0.baseAddress!, sampleCount: frameCount
-        )
-      }
-      return total / Double(keys.count)
-    }
-
-    for (word, info) in candidateMap {
-      guard let scored = scoreCustomKeys(
-        info.keys, evidence: evidence, cutoff: cutoff, salientCorners: salientCorners
-      ) else { continue }
-      let effectiveAlign = pathLength >= 18.0 ? min(scored.alignMean, frameAlignMean(info.keys)) : scored.alignMean
-      let prior: Double
-      switch info.kind {
-      case .compound(let compoundPrior):
-        if hasLexicon {
-          guard scored.meanSqErr <= 0.17,
-            effectiveAlign <= 0.17,
-            scored.fit > bestLexiconFit + 4.0,
-            scored.meanSqErr < bestLexiconMSE * 0.50
-          else { continue }
-        }
-        guard scored.meanSqErr <= 0.26 + longPathSlack,
-          effectiveAlign <= 0.24 + longPathSlack,
-          scored.endsSq <= 0.45
-        else { continue }
-        prior = compoundPrior
-      case .inflection(let inflPrior):
-        if hasLexicon {
-          let fixesEndpoint = bestLexiconEndSq > 0.55 && scored.endsSq < 0.22
-          guard scored.meanSqErr <= 0.16,
-            effectiveAlign <= 0.16,
-            scored.fit > bestLexiconFit + (fixesEndpoint ? 2.5 : 3.8),
-            fixesEndpoint || scored.meanSqErr < bestLexiconMSE * 0.55
-          else { continue }
-        }
-        guard scored.meanSqErr <= 0.24 + longPathSlack,
-          effectiveAlign <= 0.20 + longPathSlack,
-          scored.endsSq <= 0.40
-        else { continue }
-        prior = inflPrior
-      case .novel(let meanPerChar):
-        // Pure novel words only compete when no lexicon word fits the path cleanly at all,
-        // so real dictionary words ("message", "this", "please") are never displaced.
-        if hasLexicon {
-          guard bestLexiconMSE > 0.65,
-            scored.fit > bestLexiconFit + 5.0,
-            scored.meanSqErr < bestLexiconMSE * 0.42
-          else { continue }
-        }
-        let maxMSE = hasLexicon ? 0.13 : (word.count <= 6 ? 0.15 : 0.24 + longPathSlack)
-        let maxAlign = hasLexicon ? 0.13 : (word.count <= 6 ? 0.15 : 0.22 + longPathSlack)
-        let lmFloor = hasLexicon ? -1.55 : (word.count <= 6 ? -1.45 : -2.25)
-        guard SwipeDecoder.hasVowel(word),
-          meanPerChar >= lmFloor,
-          scored.meanSqErr <= maxMSE,
-          effectiveAlign <= maxAlign,
-          scored.endsSq <= 0.35
-        else { continue }
-        prior = max(-8.5, -7.2 + 1.5 * (meanPerChar + 1.2))
-      }
-      let total = scored.fit + languageWeight * prior
-      results.append((total, word, word))
-    }
-    return results
-  }
-
-  /// Fast subpath matcher used by direct 2-word compound decoding against the existing buckets.
-  private func matchSubpath(
-    subSamples: [Float], sampleCount: Int, subLength: Float,
-    starts: [UInt8], ends: [UInt8], limit: Int
-  ) -> [(word: String, keys: [UInt8], freq: Double, score: Double)] {
-    let shortest = subLength * 0.60 - 0.9
-    let longest = subLength * 1.50 + 0.9
-    let cutoff = 0.95 * Float(sampleCount)
-    var tempSamples = [Float](repeating: 0, count: 2 * sampleCount)
-    var best: [(word: String, keys: [UInt8], freq: Double, score: Double)] = []
-
-    for first in starts {
-      buildIndex(firstKey: first)
-      for last in ends {
-        guard let bucket = buckets[Int(first) << 8 | Int(last)] else { continue }
-        var lo = 0, hi = bucket.count
-        while lo < hi {
-          let mid = (lo + hi) / 2
-          if bucket[mid].length < shortest { lo = mid + 1 } else { hi = mid }
-        }
-        var idx = lo
-        while idx < bucket.count, bucket[idx].length <= longest {
-          let entry = bucket[idx]
-          idx += 1
-          let node = Int(entry.node)
-          let firstID = lexicon.terminals(of: node).lowerBound
-          let freq = lexicon.log10Frequency(firstID)
-          guard freq >= -7.2 else { continue }
-          // Resample entry's polyline to `sampleCount` points.
-          let keyCount = Int(entry.keyCount)
-          let start = Int(entry.keysStart)
-          var poly = [Float](repeating: 0, count: 2 * keyCount)
-          for j in 0..<keyCount {
-            let k = Int(entryKeys[start + j])
-            poly[2 * j] = keyX[k]
-            poly[2 * j + 1] = keyY[k]
-          }
-          poly.withUnsafeBufferPointer { src in
-            tempSamples.withUnsafeMutableBufferPointer { dst in
-              _ = SwipeDecoder.resampleTo(src.baseAddress!, count: keyCount, into: dst.baseAddress!, sampleCount: sampleCount)
-            }
-          }
-          var sumSq: Float = 0
-          var s = 0
-          while s < sampleCount, sumSq <= cutoff {
-            let dx = subSamples[2 * s] - tempSamples[2 * s]
-            let dy = subSamples[2 * s + 1] - tempSamples[2 * s + 1]
-            sumSq += dx * dx + dy * dy
-            s += 1
-          }
-          guard sumSq <= cutoff else { continue }
-          let mse = Double(sumSq / Float(sampleCount))
-          let score = -8.0 * mse + 1.2 * freq
-          if best.count < limit || score > best[best.count - 1].score {
-            let word = lexicon.word(firstID).lowercased()
-            guard !word.contains("'"), word.count >= 2 else { continue }
-            let kSlice = Array(entryKeys[start..<(start + keyCount)])
-            let pos = best.firstIndex { $0.score < score } ?? best.count
-            best.insert((word, kSlice, freq, score), at: pos)
-            if best.count > limit { best.removeLast() }
-          }
-        }
-      }
-    }
-    return best
-  }
-
-  @inline(__always)
-  private static func logAdd(_ a: Double, _ b: Double) -> Double {
-    if a <= -1e8 { return b }
-    if b <= -1e8 { return a }
-    let m = max(a, b)
-    return m + log(exp(a - m) + exp(b - m))
+    return -(alignWeight * alignTotal + cornerWeight * cornerMiss)
   }
 
   // MARK: Index
@@ -1386,10 +604,6 @@ final class SwipeDecoder {
     }
   }
 
-  private func template(forKeys keys: [UInt8]) {
-    keys.withUnsafeBufferPointer { template(forKeys: $0) }
-  }
-
   private func template(forKeys keys: UnsafeBufferPointer<UInt8>) {
     let count = keys.count
     let cut = Float(parameters.cornerCut)
@@ -1429,13 +643,6 @@ final class SwipeDecoder {
   @discardableResult
   private static func resample(
     _ points: UnsafePointer<Float>, count: Int, into output: UnsafeMutablePointer<Float>
-  ) -> Float {
-    resampleTo(points, count: count, into: output, sampleCount: sampleCount)
-  }
-
-  @discardableResult
-  private static func resampleTo(
-    _ points: UnsafePointer<Float>, count: Int, into output: UnsafeMutablePointer<Float>, sampleCount: Int
   ) -> Float {
     var total: Float = 0
     for index in 1..<max(count, 1) {

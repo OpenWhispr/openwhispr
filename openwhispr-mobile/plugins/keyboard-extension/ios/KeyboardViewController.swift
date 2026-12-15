@@ -1469,14 +1469,6 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
   private var geometrySize: CGSize = .zero
 
-  /// User-learned words first, then system lexicon entries (contacts), so the supplementary
-  /// swipe cap always keeps the user's own words ahead of bulk system entries.
-  private func supplementarySwipeWords(for engine: TypingEngine) -> [String] {
-    var words = Array(engine.learnedWords.words)
-    words.append(contentsOf: engine.corrector.learned.words.values)
-    return words
-  }
-
   /// Read the key frames when input needs them. The host's layout callback can run
   /// before the nested stacks have applied a new height.
   private func engineForCurrentLayout() -> TypingEngine? {
@@ -1488,8 +1480,10 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     engine.session.clearTapPoints()
     for index in heldLetters.indices { heldLetters[index].point = nil }
     hitTargets = HitTargetModel(lexicon: engine.lexicon, geometry: geometry)
-    swipeDecoder = SwipeDecoder(lexicon: engine.lexicon, geometry: geometry, language: engine.corrector.language)
-    swipeDecoder?.setSupplementaryWords(supplementarySwipeWords(for: engine))
+    let decoder = SwipeDecoder(lexicon: engine.lexicon, geometry: geometry)
+    decoder.setLearnedWords(engine.learnedWords.words)
+    decoder.setContactWords(engine.systemWords.words.values)
+    swipeDecoder = decoder
     return engine
   }
 
@@ -2913,7 +2907,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       return self.emojiPreferences?.preferred(for: emoji) ?? emoji.string
     }
     engine.session.onWordLearned = { [weak self] word in
-      self?.swipeDecoder?.addSupplementaryWord(word)
+      self?.swipeDecoder?.addLearnedWord(word)
     }
     // iOS text replacements and contact names. Asked once per keyboard; the answer comes
     // later on the main queue. Not in the test harness, which has no system lexicon.
@@ -2922,9 +2916,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         let entries = lexicon.entries.map { (input: $0.userInput, replacement: $0.documentText) }
         DispatchQueue.main.async {
           engine?.setSystemEntries(entries)
-          if let self, let engine {
-            self.swipeDecoder?.setSupplementaryWords(self.supplementarySwipeWords(for: engine))
-          }
+          if let engine { self?.swipeDecoder?.setContactWords(engine.systemWords.words.values) }
         }
       }
     }
@@ -2941,14 +2933,12 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     else { return }
     if requested == defaults.string(forKey: "keyboard_learned_words_cleared_applied_ms") {
       typingEngine?.reloadLearnedWords()
-      if let engine = typingEngine {
-        swipeDecoder?.setSupplementaryWords(supplementarySwipeWords(for: engine))
-      }
+      if let engine = typingEngine { swipeDecoder?.setLearnedWords(engine.learnedWords.words) }
     } else {
       guard let storage = KeyboardHandoffProvider.shared.containerURL() else { return }
       if let engine = loadedTypingEngine() {
         guard engine.clearLearnedWords(storage: storage) else { return }
-        swipeDecoder?.setSupplementaryWords(supplementarySwipeWords(for: engine))
+        swipeDecoder?.setLearnedWords(engine.learnedWords.words)
       } else {
         for language in TypingLanguage.allCases {
           let store = LearnedWordStore(url: TypingEngine.learnedWordsURL(in: storage, language: language))
