@@ -11,6 +11,8 @@ import { useProcessingModeStore } from './useProcessingModeStore';
 
 interface ConfigState {
   config: UserConfig | null;
+  hydrated: boolean;
+  loadError: string | null;
   isLoading: boolean;
   error: string | null;
   loadConfig: () => Promise<void>;
@@ -55,11 +57,13 @@ async function prepareConfigChange(
 
 export const useConfigStore = create<ConfigState>((set, get) => ({
   config: null,
+  hydrated: false,
+  loadError: null,
   isLoading: false,
   error: null,
 
   loadConfig: serializeConfigOperation(async () => {
-    set({ isLoading: true, error: null });
+    set({ isLoading: true, error: null, loadError: null });
     try {
       const config = await StorageService.getConfig();
       // A config from before Local Mode's Cloud defaults is upgraded before anything reads it, so
@@ -86,11 +90,18 @@ export const useConfigStore = create<ConfigState>((set, get) => ({
         await StorageService.saveConfig(resolvedConfig).catch(() => undefined);
       }
       useProcessingModeStore.getState().resetToDefault(resolvedConfig.defaultMode);
-      set({ config: resolvedConfig, isLoading: false });
+      set({ config: resolvedConfig, hydrated: true, loadError: null, isLoading: false });
     } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (get().hydrated) {
+        set({ isLoading: false, error: message });
+        return;
+      }
       set({
-        error: (error as Error).message,
+        hydrated: false,
+        loadError: message || 'Failed to load settings',
         isLoading: false,
+        error: message,
         config: { ...defaultConfig, usageAnalyticsEnabled: false },
       });
       useProcessingModeStore.getState().resetToDefault(defaultConfig.defaultMode);
@@ -121,7 +132,7 @@ export const useConfigStore = create<ConfigState>((set, get) => ({
       await prepareConfigChange(get().config, defaultConfig);
       await StorageService.clearConfig();
       useProcessingModeStore.getState().resetToDefault(defaultConfig.defaultMode);
-      set({ config: defaultConfig, isLoading: false });
+      set({ config: defaultConfig, hydrated: true, loadError: null, isLoading: false });
     } catch (error) {
       set({ error: (error as Error).message, isLoading: false });
     }

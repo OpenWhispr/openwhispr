@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AppState, useColorScheme, type ColorSchemeName } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { Stack, router, useSegments } from 'expo-router';
+import { Stack, router, useSegments, type Href } from 'expo-router';
 import { ThemeProvider, DarkTheme, DefaultTheme } from 'expo-router/react-navigation';
 import * as SplashScreen from 'expo-splash-screen';
 import { useFonts } from 'expo-font';
@@ -50,7 +50,11 @@ import { startKeyboardCredentialSync } from '@/lib/keyboardCredentialSync';
 import { startKeyboardDirectSync } from '@/lib/keyboardDirectSync';
 import { startKeyboardTypingSync } from '@/lib/keyboardTypingSync';
 import { startKeyboardDirectOutbox } from '@/lib/keyboardDirectOutbox';
-import { isConfigHydrated, startSharedCallImportOutbox } from '@/lib/sharedCallImport';
+import {
+  isConfigHydrated,
+  startSharedCallImportOutbox,
+  startSharedCallImportOwnerSync,
+} from '@/lib/sharedCallImport';
 import { consumePendingSharedImportId } from '@/lib/sharedCallImportLink';
 import { startKeyboardFullAccessProbe } from '@/lib/keyboardFullAccessProbe';
 import { OpenWhisprSuperwallProvider } from '@/components/superwall/OpenWhisprSuperwallProvider';
@@ -178,6 +182,9 @@ function RootLayout() {
   // Brings dictations the keyboard finished on its own into History.
   useEffect(() => startKeyboardDirectOutbox(), []);
 
+  // Keeps the Share Extension's owner stamp aligned with the signed-in account or guest session.
+  useEffect(() => startSharedCallImportOwnerSync(), []);
+
   // Picks up call recordings staged by the iOS Share Extension once config (Private vs. Cloud) is hydrated.
   useEffect(() => {
     if (!isInitialized || !onboardingFinished || (!user && !isGuest)) return;
@@ -204,7 +211,7 @@ function RootLayout() {
   const showedAuthRef = useRef(false);
   const showedOnboardingRef = useRef(false);
   useEffect(() => {
-    if (!isInitialized) return;
+    if (!appReady) return;
     if (!onboardingFinished) {
       showedOnboardingRef.current = true;
       return;
@@ -221,17 +228,16 @@ function RootLayout() {
       // A Full Access recovery or call-import deep link that arrived while OnboardingFlow or
       // AuthScreen was covering the navigator had nowhere to land — route there now.
       if (returningFromAuth && consumeRecoveryDeepLink()) {
+        consumePendingSharedImportId();
         router.replace('/keyboard-full-access');
       } else {
         const pendingImportId = consumePendingSharedImportId();
         if (pendingImportId !== null) {
-          if (!homeRouteRef.current.onImportCall) {
-            router.replace(
-              pendingImportId
-                ? (`/import-call?id=${encodeURIComponent(pendingImportId)}` as never)
-                : ('/import-call' as never),
-            );
-          }
+          router.replace(
+            (pendingImportId
+              ? `/import-call?id=${encodeURIComponent(pendingImportId)}`
+              : '/import-call') as Href,
+          );
         } else if (
           returningFromAuth &&
           !homeRouteRef.current.onHome &&
@@ -241,7 +247,7 @@ function RootLayout() {
         }
       }
     }
-  }, [isInitialized, onboardingFinished, user, isGuest]);
+  }, [appReady, onboardingFinished, user, isGuest]);
 
   // Keep the current screen in place on warm resume (background→foreground),
   // refreshing ATT and any in-flight billing session. Tracking an actual

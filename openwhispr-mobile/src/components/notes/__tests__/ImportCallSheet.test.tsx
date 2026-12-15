@@ -1,5 +1,5 @@
 import React from 'react';
-import { Alert } from 'react-native';
+import { AccessibilityInfo, Alert } from 'react-native';
 import { act, fireEvent, render } from '@testing-library/react-native';
 
 const mockGetDocumentAsync = jest.fn();
@@ -32,15 +32,20 @@ jest.mock('@/components/notes/GroupedList', () => {
   return { GroupedList };
 });
 
-let lastFormSheetProps: Record<string, unknown> = {};
+type CapturedFormSheetProps = {
+  visible?: boolean;
+  onClose?: () => void;
+  onDismiss?: () => void;
+  dismissible?: boolean;
+  isSubmitting?: boolean;
+  submitLabel?: string;
+  canSubmit?: boolean;
+  onSubmit?: () => void;
+};
+
+let lastFormSheetProps: CapturedFormSheetProps = {};
 jest.mock('@/components/ui/FormSheet', () => ({
-  FormSheet: (props: {
-    visible: boolean;
-    submitLabel: string;
-    canSubmit: boolean;
-    onSubmit: () => void;
-    children: React.ReactNode;
-  }) => {
+  FormSheet: (props: CapturedFormSheetProps & { children: React.ReactNode }) => {
     lastFormSheetProps = props;
     if (!props.visible) return null;
     const { View, Pressable: RNPressable, Text: RNText } = require('react-native');
@@ -57,8 +62,10 @@ jest.mock('@/components/ui/FormSheet', () => ({
 
 const mockAuthState: {
   user: { id: string; isAnonymous?: boolean } | null;
+  isGuest: boolean;
 } = {
   user: { id: 'user-1' },
+  isGuest: false,
 };
 const mockProcessingModeState: { activeMode: 'cloud' | 'private' } = {
   activeMode: 'cloud',
@@ -92,18 +99,26 @@ jest.mock('@/store/useNotesStore', () => {
 });
 
 import { MeetingOpenContext } from '@/components/notes/liveMeetingNote';
+import { modelDownloadHref } from '@/lib/modelDownloadLink';
 import { ImportCallSheet } from '../ImportCallSheet';
 
 describe('ImportCallSheet', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockGetDocumentAsync.mockReset().mockResolvedValue({ canceled: true, assets: null });
+    mockImportAudioIntoMeetingNote.mockReset().mockResolvedValue({ id: 1 });
     lastFormSheetProps = {};
     mockAuthState.user = { id: 'user-1' };
+    mockAuthState.isGuest = false;
     mockProcessingModeState.activeMode = 'cloud';
     mockIsLocalAsrModelReady.mockResolvedValue(true);
   });
 
-  it('imports a valid picked audio file, cleans up cache copy, closes sheet, and navigates to note', async () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('imports a valid picked audio file, cleans up cache copy, closes sheet, and navigates after onDismiss on iOS', async () => {
     mockGetDocumentAsync.mockResolvedValue({
       canceled: false,
       assets: [
@@ -137,8 +152,14 @@ describe('ImportCallSheet', () => {
     });
     expect(mockSetActiveNoteId).toHaveBeenCalledWith(77);
     expect(onClose).toHaveBeenCalledTimes(1);
-    expect(mockRouterPush).toHaveBeenCalledWith('/(tabs)/(notes)/77');
+    expect(mockRouterPush).not.toHaveBeenCalled();
     expect(mockDeleteAsync).toHaveBeenCalledWith('file:///cache/call.m4a', { idempotent: true });
+
+    act(() => {
+      lastFormSheetProps.onDismiss?.();
+    });
+
+    expect(mockRouterPush).toHaveBeenCalledWith('/(tabs)/(notes)/77');
   });
 
   it('imports WhatsApp .opus voice notes cleanly', async () => {
@@ -217,6 +238,81 @@ describe('ImportCallSheet', () => {
     expect(mockDeleteAsync).toHaveBeenCalledWith('file:///cache/note.webm', { idempotent: true });
   });
 
+  it('rejects non-Opus unsupported files (e.g. .pdf) and cleans up cache copy', async () => {
+    mockGetDocumentAsync.mockResolvedValue({
+      canceled: false,
+      assets: [
+        {
+          uri: 'file:///cache/transcript.pdf',
+          name: 'transcript.pdf',
+          mimeType: 'application/pdf',
+        },
+      ],
+    });
+
+    const { getByTestId, findByText } = render(<ImportCallSheet visible onClose={jest.fn()} />);
+
+    await act(async () => {
+      fireEvent.press(getByTestId('import-submit'));
+    });
+
+    expect(await findByText(/Unsupported file type/i)).toBeTruthy();
+    expect(mockImportAudioIntoMeetingNote).not.toHaveBeenCalled();
+    expect(mockDeleteAsync).toHaveBeenCalledWith('file:///cache/transcript.pdf', {
+      idempotent: true,
+    });
+  });
+
+  it('resets cleanly without error when the document picker is canceled', async () => {
+    mockGetDocumentAsync.mockResolvedValue({ canceled: true, assets: null });
+
+    const { getByTestId, queryByText } = render(<ImportCallSheet visible onClose={jest.fn()} />);
+
+    await act(async () => {
+      fireEvent.press(getByTestId('import-submit'));
+    });
+
+    expect(lastFormSheetProps.dismissible).toBe(true);
+    expect(lastFormSheetProps.canSubmit).toBe(true);
+    expect(lastFormSheetProps.isSubmitting).toBe(false);
+    expect(mockImportAudioIntoMeetingNote).not.toHaveBeenCalled();
+    expect(mockDeleteAsync).not.toHaveBeenCalled();
+    expect(queryByText(/Unsupported|Couldn't/i)).toBeNull();
+  });
+
+  it('ignores double-taps while async isLocalAsrModelReady preflight is in flight', async () => {
+    mockProcessingModeState.activeMode = 'private';
+    let resolveReady!: (ready: boolean) => void;
+    mockIsLocalAsrModelReady.mockReturnValue(
+      new Promise((resolve) => {
+        resolveReady = resolve;
+      }),
+    );
+    mockGetDocumentAsync.mockResolvedValue({ canceled: true, assets: null });
+
+    render(<ImportCallSheet visible onClose={jest.fn()} />);
+
+    const submit = lastFormSheetProps.onSubmit;
+    await act(async () => {
+      submit?.();
+      submit?.();
+      await Promise.resolve();
+    });
+
+    expect(mockIsLocalAsrModelReady).toHaveBeenCalledTimes(1);
+    expect(lastFormSheetProps.dismissible).toBe(false);
+    expect(lastFormSheetProps.canSubmit).toBe(false);
+
+    await act(async () => {
+      resolveReady(true);
+      await Promise.resolve();
+    });
+
+    expect(mockGetDocumentAsync).toHaveBeenCalledTimes(1);
+    expect(lastFormSheetProps.dismissible).toBe(true);
+    expect(lastFormSheetProps.canSubmit).toBe(true);
+  });
+
   it('disables submit and shows inline notice while a live meeting is recording', () => {
     const { getByText } = render(
       <MeetingOpenContext.Provider value={true}>
@@ -238,31 +334,150 @@ describe('ImportCallSheet', () => {
     ).toBeTruthy();
   });
 
-  it('alerts with Download shortcut upfront in Private mode when local ASR model is missing', async () => {
+  it('alerts with Download shortcut upfront in Private mode and navigates via onDismiss on iOS', async () => {
     mockProcessingModeState.activeMode = 'private';
     mockIsLocalAsrModelReady.mockResolvedValue(false);
     const alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    const onClose = jest.fn();
 
-    const { getByTestId } = render(<ImportCallSheet visible onClose={jest.fn()} />);
+    const { getByTestId } = render(<ImportCallSheet visible onClose={onClose} />);
     await act(async () => {
       fireEvent.press(getByTestId('import-submit'));
     });
 
     expect(alertSpy).toHaveBeenCalledWith(
       'Speech model needed',
-      expect.stringMatching(/Settings → AI Models/i),
+      expect.stringMatching(/Account → AI Models/i),
       expect.any(Array),
     );
     expect(mockGetDocumentAsync).not.toHaveBeenCalled();
+
+    const buttons = alertSpy.mock.calls[0]?.[2] as { text?: string; onPress?: () => void }[];
+    const downloadButton = buttons.find((b) => b.text === 'Download');
+    expect(downloadButton?.onPress).toBeDefined();
+
+    act(() => {
+      downloadButton?.onPress?.();
+    });
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(mockRouterPush).not.toHaveBeenCalled();
+
+    act(() => {
+      lastFormSheetProps.onDismiss?.();
+    });
+
+    expect(mockRouterPush).toHaveBeenCalledWith(modelDownloadHref('speech'));
     alertSpy.mockRestore();
   });
 
-  it('disables FormSheet dismiss while transcoding is in progress', async () => {
-    let resolveImport!: (val: { id: number }) => void;
+  it('prompts signed-out Cloud-mode users to sign in and navigates to Account via onDismiss on iOS', async () => {
+    mockAuthState.user = null;
+    mockProcessingModeState.activeMode = 'cloud';
+    mockIsLocalAsrModelReady.mockResolvedValue(false);
+    const alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    const onClose = jest.fn();
+
+    const { getByTestId, findByText } = render(<ImportCallSheet visible onClose={onClose} />);
+    await act(async () => {
+      fireEvent.press(getByTestId('import-submit'));
+    });
+
+    expect(await findByText(/Sign in to import call recordings in Cloud mode/i)).toBeTruthy();
+    expect(alertSpy).toHaveBeenCalledWith(
+      'Sign in required',
+      expect.stringMatching(/Account → AI Models/i),
+      expect.any(Array),
+    );
+    expect(mockGetDocumentAsync).not.toHaveBeenCalled();
+
+    const buttons = alertSpy.mock.calls[0]?.[2] as { text?: string; onPress?: () => void }[];
+    const accountButton = buttons.find((b) => b.text === 'Account');
+    act(() => {
+      accountButton?.onPress?.();
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(mockRouterPush).not.toHaveBeenCalled();
+
+    act(() => {
+      lastFormSheetProps.onDismiss?.();
+    });
+    expect(mockRouterPush).toHaveBeenCalledWith('/(account)');
+    alertSpy.mockRestore();
+  });
+
+  it('prompts anonymous Cloud-mode users to create an account and navigates to /auth via onDismiss on iOS', async () => {
+    mockAuthState.user = { id: 'anon-1', isAnonymous: true };
+    mockProcessingModeState.activeMode = 'cloud';
+    mockIsLocalAsrModelReady.mockResolvedValue(false);
+    const alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    const onClose = jest.fn();
+
+    const { getByTestId, findByText } = render(<ImportCallSheet visible onClose={onClose} />);
+    await act(async () => {
+      fireEvent.press(getByTestId('import-submit'));
+    });
+
+    expect(
+      await findByText(/Create an account to import call recordings in Cloud mode/i),
+    ).toBeTruthy();
+    expect(alertSpy).toHaveBeenCalledWith(
+      'Create an account',
+      expect.stringMatching(/Account → AI Models/i),
+      expect.any(Array),
+    );
+
+    const buttons = alertSpy.mock.calls[0]?.[2] as { text?: string; onPress?: () => void }[];
+    const createButton = buttons.find((b) => b.text === 'Create Account');
+    act(() => {
+      createButton?.onPress?.();
+    });
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(mockRouterPush).not.toHaveBeenCalled();
+
+    act(() => {
+      lastFormSheetProps.onDismiss?.();
+    });
+    expect(mockRouterPush).toHaveBeenCalledWith('/auth');
+    alertSpy.mockRestore();
+  });
+
+  it('shows a friendly error and cleans up cached file when importAudioIntoMeetingNote rejects', async () => {
     mockGetDocumentAsync.mockResolvedValue({
       canceled: false,
-      assets: [{ uri: 'file:///cache/long.m4a', name: 'long.m4a', mimeType: 'audio/m4a' }],
+      assets: [{ uri: 'file:///cache/broken.m4a', name: 'broken.m4a', mimeType: 'audio/m4a' }],
     });
+    mockImportAudioIntoMeetingNote.mockRejectedValue(
+      Object.assign(new Error('transcode failed'), { code: 'AUDIO_TRANSCODE_ERROR' }),
+    );
+    const onClose = jest.fn();
+
+    const { getByTestId, findByText } = render(<ImportCallSheet visible onClose={onClose} />);
+
+    await act(async () => {
+      fireEvent.press(getByTestId('import-submit'));
+    });
+
+    expect(await findByText(/Couldn't read this audio file/i)).toBeTruthy();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(mockRouterPush).not.toHaveBeenCalled();
+    expect(mockDeleteAsync).toHaveBeenCalledWith('file:///cache/broken.m4a', { idempotent: true });
+    expect(lastFormSheetProps.dismissible).toBe(true);
+    expect(lastFormSheetProps.isSubmitting).toBe(false);
+  });
+
+  it('disables FormSheet dismiss while picking and while transcoding is in progress', async () => {
+    let resolvePicker!: (val: {
+      canceled: false;
+      assets: { uri: string; name: string; mimeType: string }[];
+    }) => void;
+    let resolveImport!: (val: { id: number }) => void;
+
+    mockGetDocumentAsync.mockReturnValue(
+      new Promise((resolve) => {
+        resolvePicker = resolve;
+      }),
+    );
     mockImportAudioIntoMeetingNote.mockReturnValue(
       new Promise((resolve) => {
         resolveImport = resolve;
@@ -270,12 +485,28 @@ describe('ImportCallSheet', () => {
     );
 
     const { getByTestId } = render(<ImportCallSheet visible onClose={jest.fn()} />);
+
     await act(async () => {
       fireEvent.press(getByTestId('import-submit'));
       await Promise.resolve();
     });
 
+    // Picking phase: dismissible=false, canSubmit=false, isSubmitting=false
     expect(lastFormSheetProps.dismissible).toBe(false);
+    expect(lastFormSheetProps.canSubmit).toBe(false);
+    expect(lastFormSheetProps.isSubmitting).toBe(false);
+
+    await act(async () => {
+      resolvePicker({
+        canceled: false,
+        assets: [{ uri: 'file:///cache/long.m4a', name: 'long.m4a', mimeType: 'audio/m4a' }],
+      });
+      await Promise.resolve();
+    });
+
+    // Importing phase: dismissible=false, canSubmit=false, isSubmitting=true
+    expect(lastFormSheetProps.dismissible).toBe(false);
+    expect(lastFormSheetProps.canSubmit).toBe(false);
     expect(lastFormSheetProps.isSubmitting).toBe(true);
 
     await act(async () => {
@@ -284,6 +515,61 @@ describe('ImportCallSheet', () => {
     });
 
     expect(lastFormSheetProps.dismissible).toBe(true);
+    expect(lastFormSheetProps.canSubmit).toBe(true);
     expect(lastFormSheetProps.isSubmitting).toBe(false);
+  });
+
+  it('aborts before importing and still deletes pickedCacheUri when unmounted while DocumentPicker is pending', async () => {
+    let resolvePicker!: (val: {
+      canceled: false;
+      assets: { uri: string; name: string; mimeType: string }[];
+    }) => void;
+    mockGetDocumentAsync.mockReturnValue(
+      new Promise((resolve) => {
+        resolvePicker = resolve;
+      }),
+    );
+
+    const { getByTestId, unmount } = render(<ImportCallSheet visible onClose={jest.fn()} />);
+
+    await act(async () => {
+      fireEvent.press(getByTestId('import-submit'));
+      await Promise.resolve();
+    });
+
+    unmount();
+
+    await act(async () => {
+      resolvePicker({
+        canceled: false,
+        assets: [{ uri: 'file:///cache/late.m4a', name: 'late.m4a', mimeType: 'audio/m4a' }],
+      });
+      await Promise.resolve();
+    });
+
+    expect(mockImportAudioIntoMeetingNote).not.toHaveBeenCalled();
+    expect(mockDeleteAsync).toHaveBeenCalledWith('file:///cache/late.m4a', { idempotent: true });
+  });
+
+  it('announces error messages for accessibility with alert role', async () => {
+    const announceSpy = jest
+      .spyOn(AccessibilityInfo, 'announceForAccessibility')
+      .mockImplementation(() => undefined);
+    mockGetDocumentAsync.mockResolvedValue({
+      canceled: false,
+      assets: [{ uri: 'file:///cache/note.webm', name: 'note.webm', mimeType: 'audio/webm' }],
+    });
+
+    const { getByTestId, findByRole } = render(<ImportCallSheet visible onClose={jest.fn()} />);
+
+    await act(async () => {
+      fireEvent.press(getByTestId('import-submit'));
+    });
+
+    const alertNode = await findByRole('alert');
+    expect(alertNode).toBeTruthy();
+    expect(announceSpy).toHaveBeenCalledWith(
+      expect.stringMatching(/export the recording as M4A, WAV, MP3, or OPUS/i),
+    );
   });
 });

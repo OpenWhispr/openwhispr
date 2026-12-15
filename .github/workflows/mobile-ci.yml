@@ -145,6 +145,8 @@ jobs:
         run: sh openwhispr-mobile/scripts/test-local-models-swift.sh
       - name: Run Ogg-Opus decoder Swift tests
         run: sh openwhispr-mobile/modules/audio-tools/tests/run-ogg-opus-decoder-tests.sh
+      - name: Typecheck Share Extension Swift source
+        run: xcrun --sdk iphoneos swiftc -typecheck -target arm64-apple-ios17.0 -application-extension -strict-concurrency=complete openwhispr-mobile/plugins/share-extension/ios/ShareViewController.swift
 
   mobile-status:
     name: Mobile CI

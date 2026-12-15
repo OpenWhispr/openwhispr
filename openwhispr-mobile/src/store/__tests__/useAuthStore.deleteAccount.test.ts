@@ -29,9 +29,17 @@ jest.mock('@/store/useUsageStore', () => ({
 jest.mock('@/services/agent/AgentComposerService', () => ({ clearAllSessions: jest.fn() }));
 const mockClearChatHistory = jest.fn();
 const mockStopChatTurn = jest.fn();
+const mockClearSharedCallImports = jest.fn();
+const mockConsumePendingSharedImportId = jest.fn();
 jest.mock('@/lib/chat/chatHistory', () => ({
   clearChatHistory: (...args: unknown[]) => mockClearChatHistory(...args),
   stopChatTurn: (...args: unknown[]) => mockStopChatTurn(...args),
+}));
+jest.mock('@/lib/sharedCallImport', () => ({
+  clearSharedCallImports: (...args: unknown[]) => mockClearSharedCallImports(...args),
+}));
+jest.mock('@/lib/sharedCallImportLink', () => ({
+  consumePendingSharedImportId: (...args: unknown[]) => mockConsumePendingSharedImportId(...args),
 }));
 jest.mock('@/services/providers/ProviderCredentials', () => ({
   clearProviderCredentials: (...args: unknown[]) => mockClearProviderCredentials(...args),
@@ -54,6 +62,8 @@ const member = {
 beforeEach(() => {
   jest.clearAllMocks();
   mockClearProviderCredentials.mockResolvedValue(undefined);
+  mockClearSharedCallImports.mockResolvedValue(undefined);
+  mockConsumePendingSharedImportId.mockReturnValue(null);
   mockDeleteAccountApi.mockResolvedValue(undefined);
   useAuthStore.setState({
     user: member,
@@ -134,4 +144,25 @@ it('finishes signing out when the chat history cannot be cleared', async () => {
   expect(useAuthStore.getState()).toMatchObject({ user: null, isLoading: false });
   expect(warn).toHaveBeenCalled();
   warn.mockRestore();
+});
+
+it('clears staged shared call imports and pending import id on sign-out and account deletion', async () => {
+  await useAuthStore.getState().signOut();
+  expect(mockConsumePendingSharedImportId).toHaveBeenCalledTimes(1);
+  expect(mockClearSharedCallImports).toHaveBeenCalledTimes(1);
+
+  useAuthStore.setState({ user: member, sessionCookie: 'fixture-session' });
+  await useAuthStore.getState().deleteAccount();
+  expect(mockConsumePendingSharedImportId).toHaveBeenCalledTimes(2);
+  expect(mockClearSharedCallImports).toHaveBeenCalledTimes(2);
+  expect(mockDeleteAccountApi.mock.invocationCallOrder[0]).toBeLessThan(
+    mockClearSharedCallImports.mock.invocationCallOrder[1],
+  );
+});
+
+it('keeps staged shared call imports when deleteAccount fails', async () => {
+  mockDeleteAccountApi.mockRejectedValue(new Error('Network request failed'));
+  await expect(useAuthStore.getState().deleteAccount()).rejects.toThrow('Network request failed');
+  expect(mockConsumePendingSharedImportId).not.toHaveBeenCalled();
+  expect(mockClearSharedCallImports).not.toHaveBeenCalled();
 });

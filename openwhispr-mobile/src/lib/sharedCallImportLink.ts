@@ -22,11 +22,23 @@ export function capturePendingSharedImportId(rawUrl: string): void {
   pendingImportId = extractSharedImportId(rawUrl) ?? '';
 }
 
+/** Returns true when a share deep-link arrived while onboarding or auth was covering the navigator. */
+export function hasPendingSharedImportId(): boolean {
+  return pendingImportId !== null;
+}
+
 /** Returns the pending import id (or '' when no id param was present), or null if none is queued. */
 export function consumePendingSharedImportId(): string | null {
   const id = pendingImportId;
   pendingImportId = null;
   return id;
+}
+
+/** Clears the pending import id only when it matches `expected`, returning true if cleared. */
+export function consumePendingSharedImportIdIfMatches(expected: string): boolean {
+  if (pendingImportId !== expected) return false;
+  pendingImportId = null;
+  return true;
 }
 
 export function isSharedImportUrl(rawUrl: string): boolean {

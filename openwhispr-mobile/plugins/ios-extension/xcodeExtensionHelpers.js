@@ -126,7 +126,7 @@ function addFileReferenceToGroup(xcodeProject, extensionGroupKey, fileName, last
   fileRefs[fileRefUuid] = {
     isa: 'PBXFileReference',
     lastKnownFileType,
-    path: fileName,
+    path: quoteSetting(fileName),
     sourceTree: '"<group>"',
   };
   fileRefs[`${fileRefUuid}_comment`] = fileName;
@@ -230,18 +230,38 @@ function ensureEmbeddedExtension(
     return;
   }
 
-  const existingEmbedPhases = findEmbedAppExtensionsPhases(xcodeProject, hostTargetUuid);
+  let existingEmbedPhases = findEmbedAppExtensionsPhases(xcodeProject, hostTargetUuid);
+  if (existingEmbedPhases.length === 0 && extensionProductRefUuid) {
+    // Create an empty Embed App Extensions phase first so node-xcode does not mint a duplicate
+    // PBXFileReference for `<extensionName>.appex`.
+    xcodeProject.addBuildPhase(
+      [],
+      'PBXCopyFilesBuildPhase',
+      'Embed App Extensions',
+      hostTargetUuid,
+      'app_extension',
+    );
+    consolidateEmbedAppExtensionsPhases(xcodeProject, hostTargetUuid);
+    existingEmbedPhases = findEmbedAppExtensionsPhases(xcodeProject, hostTargetUuid);
+  }
+
   if (existingEmbedPhases.length > 0 && extensionProductRefUuid) {
     const buildFiles = xcodeProject.hash.project.objects.PBXBuildFile || {};
-    const buildFileUuid = xcodeProject.generateUuid();
-    buildFiles[buildFileUuid] = {
-      isa: 'PBXBuildFile',
-      fileRef: extensionProductRefUuid,
-      fileRef_comment: `${extensionName}.appex`,
-      settings: { ATTRIBUTES: ['RemoveHeadersOnCopy'] },
-    };
-    buildFiles[`${buildFileUuid}_comment`] = `${extensionName}.appex in Embed App Extensions`;
-    xcodeProject.hash.project.objects.PBXBuildFile = buildFiles;
+    const existingBuildFileUuid = findBuildFileUuidForFileRef(
+      xcodeProject,
+      extensionProductRefUuid,
+    );
+    const buildFileUuid = existingBuildFileUuid || xcodeProject.generateUuid();
+    if (!existingBuildFileUuid) {
+      buildFiles[buildFileUuid] = {
+        isa: 'PBXBuildFile',
+        fileRef: extensionProductRefUuid,
+        fileRef_comment: `${extensionName}.appex`,
+        settings: { ATTRIBUTES: ['RemoveHeadersOnCopy'] },
+      };
+      buildFiles[`${buildFileUuid}_comment`] = `${extensionName}.appex in Embed App Extensions`;
+      xcodeProject.hash.project.objects.PBXBuildFile = buildFiles;
+    }
 
     const targetPhase = existingEmbedPhases[0].phase;
     targetPhase.files = targetPhase.files || [];
@@ -270,7 +290,11 @@ function ensureTargetDependency(xcodeProject, hostTargetUuid, extensionTargetUui
 
   const nativeTargets = xcodeProject.pbxNativeTargetSection();
   const hostTarget = nativeTargets?.[hostTargetUuid];
-  if (!hostTarget) {
+  if (
+    !hostTarget ||
+    !extensionTargetUuid ||
+    nativeTargets?.[extensionTargetUuid]?.isa !== 'PBXNativeTarget'
+  ) {
     return;
   }
   hostTarget.dependencies = hostTarget.dependencies || [];

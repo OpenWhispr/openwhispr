@@ -26,17 +26,32 @@ import { ComingUpSection } from '@/components/notes/ComingUpSection';
 import { useTodaysMeetings } from '@/hooks/useTodaysMeetings';
 import { useOpenMeetingNote } from '@/hooks/useOpenMeetingNote';
 
-const BASE_FAB_ACTIONS: FabAction[] = [
-  { id: 'note', label: 'New Note', icon: 'square.and.pencil', mdIcon: 'SquarePen' },
-  { id: 'meeting', label: 'Record meeting', icon: 'mic', mdIcon: 'Mic' },
-  { id: 'folder', label: 'New Folder', icon: 'folder.badge.plus', mdIcon: 'FolderPlus' },
-];
+const NEW_NOTE_FAB_ACTION: FabAction = {
+  id: 'note',
+  label: 'New Note',
+  icon: 'square.and.pencil',
+  mdIcon: 'SquarePen',
+};
+
+const RECORD_MEETING_FAB_ACTION: FabAction = {
+  id: 'meeting',
+  label: 'Record meeting',
+  icon: 'mic',
+  mdIcon: 'Mic',
+};
 
 const IMPORT_CALL_FAB_ACTION: FabAction = {
   id: 'import-call',
   label: 'Import call',
   icon: 'phone.arrow.down.left',
   mdIcon: 'PhoneIncoming',
+};
+
+const NEW_FOLDER_FAB_ACTION: FabAction = {
+  id: 'folder',
+  label: 'New Folder',
+  icon: 'folder.badge.plus',
+  mdIcon: 'FolderPlus',
 };
 
 function renderWorkspaceTitle(heading: ReactElement): ReactElement {
@@ -168,10 +183,12 @@ export default function FoldersScreen(): ReactElement {
   );
 
   const fabActions = useMemo<FabAction[]>(
-    () =>
-      Platform.OS === 'ios'
-        ? [BASE_FAB_ACTIONS[0], BASE_FAB_ACTIONS[1], IMPORT_CALL_FAB_ACTION, BASE_FAB_ACTIONS[2]]
-        : BASE_FAB_ACTIONS,
+    () => [
+      NEW_NOTE_FAB_ACTION,
+      RECORD_MEETING_FAB_ACTION,
+      ...(Platform.OS === 'ios' ? [IMPORT_CALL_FAB_ACTION] : []),
+      NEW_FOLDER_FAB_ACTION,
+    ],
     [],
   );
 

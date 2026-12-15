@@ -36,6 +36,7 @@ const SUBMIT_SHADOW: ViewStyle = {
 type FormSheetProps = {
   visible: boolean;
   onClose: () => void;
+  onDismiss?: () => void;
   title: string;
   subtitle?: string;
   submitLabel: string;
@@ -61,6 +62,7 @@ type FormSheetProps = {
 export function FormSheet({
   visible,
   onClose,
+  onDismiss,
   title,
   subtitle,
   submitLabel,
@@ -77,13 +79,13 @@ export function FormSheet({
   // outer display keeps its status cluster in a column down the right edge).
   const columnInset = useReadableInset();
   const keyboardHeight = useKeyboardHeight(visible);
-  const { dragGesture, sheetStyle } = useSheetDragToDismiss(visible, onClose, dismissible);
-
-  const bottomPad =
-    keyboardHeight > 0 ? keyboardHeight + BUTTON_KEYBOARD_GAP : Math.max(insets.bottom, 16);
   const handleDismiss = () => {
     if (dismissible) onClose();
   };
+  const { dragGesture, sheetStyle } = useSheetDragToDismiss(visible, handleDismiss, dismissible);
+
+  const bottomPad =
+    keyboardHeight > 0 ? keyboardHeight + BUTTON_KEYBOARD_GAP : Math.max(insets.bottom, 16);
 
   return (
     <Modal
@@ -91,11 +93,14 @@ export function FormSheet({
       transparent
       animationType="slide"
       onRequestClose={handleDismiss}
+      onDismiss={onDismiss}
       statusBarTranslucent
     >
       <GestureHandlerRootView style={{ flex: 1 }}>
         <Pressable
           accessibilityLabel="Dismiss"
+          accessibilityElementsHidden={!dismissible}
+          importantForAccessibility={dismissible ? 'auto' : 'no'}
           disabled={!dismissible}
           onPress={handleDismiss}
           className="absolute inset-0 bg-black/40"
@@ -166,7 +171,9 @@ export function FormSheet({
               }`}
             >
               {canSubmit ? <GradientGlassSurface /> : null}
-              {isSubmitting ? <ActivityIndicator size="small" /> : null}
+              {isSubmitting ? (
+                <ActivityIndicator size="small" color={canSubmit ? '#FFFFFF' : undefined} />
+              ) : null}
               <Text
                 className={`text-[16px] font-semibold ${
                   canSubmit ? 'text-white' : 'text-tertiaryLabel'
@@ -179,7 +186,12 @@ export function FormSheet({
             {destructiveAction ? (
               <Pressable
                 onPress={destructiveAction.onPress}
-                style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+                disabled={isSubmitting}
+                accessibilityRole="button"
+                accessibilityState={{ disabled: isSubmitting }}
+                style={({ pressed }) => ({
+                  opacity: isSubmitting ? 0.4 : pressed ? 0.6 : 1,
+                })}
                 className="mt-2.5 h-11 items-center justify-center"
               >
                 <Text className="text-[16px] font-semibold text-systemRed">

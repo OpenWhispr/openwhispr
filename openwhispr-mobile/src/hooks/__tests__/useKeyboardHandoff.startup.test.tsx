@@ -309,6 +309,7 @@ jest.mock('@/lib/keyboardFullAccessProbe', () => ({
 jest.mock('@/lib/sharedCallImport', () => ({
   isConfigHydrated: () => true,
   startSharedCallImportOutbox: () => () => undefined,
+  startSharedCallImportOwnerSync: () => () => undefined,
 }));
 jest.mock('@/lib/sharedCallImportLink', () => ({
   consumePendingSharedImportId: () => null,

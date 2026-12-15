@@ -6,8 +6,7 @@ export type CallImportErrorCode =
   | 'ACCOUNT_REQUIRED'
   | 'LOCAL_MODEL_REQUIRED'
   | 'ACCOUNT_CHANGED'
-  | 'MODE_CHANGED'
-  | 'DISK_FULL';
+  | 'MODE_CHANGED';
 
 export class CallImportError extends Error {
   readonly code: CallImportErrorCode;
@@ -17,22 +16,6 @@ export class CallImportError extends Error {
     this.name = 'CallImportError';
     this.code = code;
   }
-}
-
-export const UNSUPPORTED_CALL_IMPORT_FORMAT_MESSAGE =
-  "This audio format can't be imported into call notes yet. Export the recording as M4A, WAV, MP3, or OPUS and try again.";
-
-const UNSUPPORTED_CALL_IMPORT_EXTENSION_PATTERN = /\.webm([?#].*)?$/i;
-
-export function isUnsupportedCallImportFormat(
-  nameOrUri?: string | null,
-  mimeType?: string | null,
-): boolean {
-  if (nameOrUri && UNSUPPORTED_CALL_IMPORT_EXTENSION_PATTERN.test(nameOrUri.trim())) {
-    return true;
-  }
-  const baseMime = mimeType?.split(';')[0]?.trim().toLowerCase();
-  return baseMime === 'audio/webm';
 }
 
 export function getCallImportErrorCode(error: unknown): string | null {
@@ -58,7 +41,7 @@ export function isExpectedCallImportRefusal(error: unknown): boolean {
 
 export function toFriendlyCallImportError(error: unknown): string {
   const code = getCallImportErrorCode(error);
-  if (code === 'AUDIO_DISK_FULL_ERROR' || code === 'DISK_FULL') {
+  if (code === 'AUDIO_DISK_FULL_ERROR') {
     return 'Not enough storage space to import this call recording. Free up space and try again.';
   }
   if (code === 'AUDIO_UNSUPPORTED_OGG_CODEC') {
@@ -67,7 +50,7 @@ export function toFriendlyCallImportError(error: unknown): string {
   if (code === 'AUDIO_TRANSCODE_ERROR' || code === 'AUDIO_CHUNK_ERROR') {
     return "Couldn't read this audio file. Please choose an M4A, WAV, MP3, or OPUS recording.";
   }
-  if (error instanceof Error && error.message.trim()) {
+  if (error instanceof CallImportError && error.message.trim()) {
     return error.message.trim();
   }
   return "Couldn't import this call recording. Please try again.";

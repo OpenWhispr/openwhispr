@@ -27,7 +27,7 @@ private enum AudioToolsError: LocalizedError {
 // among them, but not the box-size-prefixed MPEG-4 'ftyp').
 private enum AudioTranscoder {
   static let targetSampleRate: Double = 16000
-  private static let inputFrameCapacity: AVAudioFrameCount = 16384
+  private static let inputFrameCapacity: AVAudioFrameCount = 4096
   private static let wavSettings: [String: Any] = [
     AVFormatIDKey: kAudioFormatLinearPCM,
     AVSampleRateKey: targetSampleRate,
@@ -74,13 +74,12 @@ private enum AudioTranscoder {
       channels: 1,
       bitsPerSample: 16
     )
-    FileManager.default.createFile(atPath: outputUrl.path, contents: placeholderHeader)
-
     var totalFrames = 0
     var totalPcmBytes: UInt64 = 0
     var sampleScratch: [Int16] = []
 
     do {
+      try placeholderHeader.write(to: outputUrl)
       let handle = try FileHandle(forWritingTo: outputUrl)
       defer { try? handle.close() }
       try handle.seekToEnd()
@@ -113,6 +112,9 @@ private enum AudioTranscoder {
   }
 
   static func splitToChunks(inputUri: String, segmentSeconds: Int) throws -> [String: Any] {
+    guard segmentSeconds > 0 else {
+      throw AudioToolsError.conversionFailed("segmentSeconds must be positive")
+    }
     let inputUrl = try resolveExistingFile(inputUri)
     let segmentFrames = AVAudioFramePosition(Double(segmentSeconds) * targetSampleRate)
 
@@ -129,9 +131,9 @@ private enum AudioTranscoder {
             suffix: "\(batchId)_chunk-\(String(format: "%03d", chunkUris.count))",
             fileExtension: "wav"
           )
+          chunkUris.append(chunkUrl.absoluteString)
           currentFile = try AVAudioFile(forWriting: chunkUrl, settings: wavSettings)
           framesInCurrent = 0
-          chunkUris.append(chunkUrl.absoluteString)
         }
         try currentFile?.write(from: buffer)
         framesInCurrent += AVAudioFramePosition(buffer.frameLength)
@@ -153,7 +155,8 @@ private enum AudioTranscoder {
   }
 
   // Decodes any AVFoundation-readable file or Ogg-Opus stream into 16kHz mono float32 buffers,
-  // resampling and downmixing as needed. Shared by transcodeToWav and splitToChunks.
+  // downmixing all channels (including discrete multichannel layouts) and
+  // resampling as needed. Shared by transcodeToWav and splitToChunks.
   private static func decodeToMonoFloat(
     inputUrl: URL,
     onOutput: (AVAudioPCMBuffer) throws -> Void
@@ -171,13 +174,24 @@ private enum AudioTranscoder {
     case .other:
       break
     }
-    let inputFile = try AVAudioFile(forReading: inputUrl)
+    let inputFile = try AVAudioFile(
+      forReading: inputUrl,
+      commonFormat: .pcmFormatFloat32,
+      interleaved: false
+    )
     let inputFormat = inputFile.processingFormat
-    guard inputFormat.sampleRate.isFinite, inputFormat.sampleRate > 0 else {
-      throw AudioToolsError.conversionFailed("invalid source sample rate")
+    guard inputFormat.sampleRate.isFinite, inputFormat.sampleRate > 0, inputFormat.channelCount > 0
+    else {
+      throw AudioToolsError.conversionFailed("invalid source audio format")
     }
 
     guard
+      let monoInputFormat = AVAudioFormat(
+        commonFormat: .pcmFormatFloat32,
+        sampleRate: inputFormat.sampleRate,
+        channels: 1,
+        interleaved: false
+      ),
       let outputFormat = AVAudioFormat(
         commonFormat: .pcmFormatFloat32,
         sampleRate: targetSampleRate,
@@ -185,15 +199,35 @@ private enum AudioTranscoder {
         interleaved: false
       )
     else {
-      throw AudioToolsError.conversionFailed("could not create 16kHz mono format")
+      throw AudioToolsError.conversionFailed("could not create mono audio format")
     }
-    guard let converter = AVAudioConverter(from: inputFormat, to: outputFormat) else {
+
+    if inputFormat.sampleRate == targetSampleRate {
+      while true {
+        var didEmit = false
+        try autoreleasepool {
+          if let monoBuffer = try readMonoChunk(
+            from: inputFile,
+            inputFormat: inputFormat,
+            monoFormat: monoInputFormat,
+            maxFrames: inputFrameCapacity
+          ) {
+            try onOutput(monoBuffer)
+            didEmit = true
+          }
+        }
+        if !didEmit {
+          break
+        }
+      }
+      return
+    }
+
+    guard let converter = AVAudioConverter(from: monoInputFormat, to: outputFormat) else {
       throw AudioToolsError.conversionFailed("unsupported source format")
     }
-    // Mix all input channels into mono rather than discarding channels 1..N on stereo call recordings.
-    converter.downmix = true
 
-    let resampleRatio = outputFormat.sampleRate / inputFormat.sampleRate
+    let resampleRatio = outputFormat.sampleRate / monoInputFormat.sampleRate
     let estimatedCapacity = Double(inputFrameCapacity) * resampleRatio + 1024
     let clampedCapacity = min(max(estimatedCapacity, 1024), 131_072)
     let outputCapacity = AVAudioFrameCount(clampedCapacity)
@@ -215,36 +249,31 @@ private enum AudioTranscoder {
         var conversionError: NSError?
         let status = converter.convert(to: outputBuffer, error: &conversionError) {
           _, inputStatus in
-          if reachedEof || inputFile.framePosition >= inputFile.length {
-            reachedEof = true
-            inputStatus.pointee = .endOfStream
-            return nil
-          }
-          guard
-            let inputBuffer = AVAudioPCMBuffer(
-              pcmFormat: inputFormat,
-              frameCapacity: inputFrameCapacity
-            )
-          else {
-            readError = AudioToolsError.conversionFailed("could not allocate input buffer")
+          if reachedEof {
             inputStatus.pointee = .endOfStream
             return nil
           }
           do {
-            try inputFile.read(into: inputBuffer)
+            guard
+              let monoBuffer = try readMonoChunk(
+                from: inputFile,
+                inputFormat: inputFormat,
+                monoFormat: monoInputFormat,
+                maxFrames: inputFrameCapacity
+              )
+            else {
+              reachedEof = true
+              inputStatus.pointee = .endOfStream
+              return nil
+            }
+            inputStatus.pointee = .haveData
+            return monoBuffer
           } catch {
             readError = error
             reachedEof = true
             inputStatus.pointee = .endOfStream
             return nil
           }
-          guard inputBuffer.frameLength > 0 else {
-            reachedEof = true
-            inputStatus.pointee = .endOfStream
-            return nil
-          }
-          inputStatus.pointee = .haveData
-          return inputBuffer
         }
 
         if let readError {
@@ -266,6 +295,78 @@ private enum AudioTranscoder {
         }
       }
     }
+  }
+
+  private static func readMonoChunk(
+    from inputFile: AVAudioFile,
+    inputFormat: AVAudioFormat,
+    monoFormat: AVAudioFormat,
+    maxFrames: AVAudioFrameCount
+  ) throws -> AVAudioPCMBuffer? {
+    if inputFile.framePosition >= inputFile.length {
+      return nil
+    }
+    guard
+      let inputBuffer = AVAudioPCMBuffer(
+        pcmFormat: inputFormat,
+        frameCapacity: maxFrames
+      )
+    else {
+      throw AudioToolsError.conversionFailed("could not allocate input buffer")
+    }
+    do {
+      try inputFile.read(into: inputBuffer)
+    } catch {
+      let nsError = error as NSError
+      // Compressed VBR streams (e.g. MP3/M4A) can signal EOF with CoreAudio eofErr (-39)
+      // slightly before AVAudioFile.length when header duration estimates exceed decoded frames.
+      if nsError.domain == NSOSStatusErrorDomain && nsError.code == -39 {
+        return nil
+      }
+      throw error
+    }
+    let frameCount = Int(inputBuffer.frameLength)
+    guard frameCount > 0 else {
+      return nil
+    }
+    if inputFormat.channelCount == 1 && inputFormat == monoFormat {
+      return inputBuffer
+    }
+    guard
+      let monoBuffer = AVAudioPCMBuffer(
+        pcmFormat: monoFormat,
+        frameCapacity: inputBuffer.frameLength
+      )
+    else {
+      throw AudioToolsError.conversionFailed("could not allocate mono buffer")
+    }
+    monoBuffer.frameLength = inputBuffer.frameLength
+    guard
+      let srcChannels = inputBuffer.floatChannelData,
+      let dstChannel = monoBuffer.floatChannelData?[0]
+    else {
+      throw AudioToolsError.conversionFailed("missing float channel data")
+    }
+    let channelCount = Int(inputFormat.channelCount)
+    let firstChannel = srcChannels[0]
+    for frame in 0..<frameCount {
+      dstChannel[frame] = firstChannel[frame]
+    }
+    if channelCount > 1 {
+      // Average every channel explicitly so discrete dual-mono and multichannel layouts
+      // never lose channels 1..N when AVAudioConverter skips downmixing.
+      for channel in 1..<channelCount {
+        let src = srcChannels[channel]
+        for frame in 0..<frameCount {
+          dstChannel[frame] += src[frame]
+        }
+      }
+      let scale = 1.0 / Float(channelCount)
+      for frame in 0..<frameCount {
+        dstChannel[frame] *= scale
+      }
+    }
+    return monoBuffer
   }
 
   private static func resolveExistingFile(_ uri: String) throws -> URL {
@@ -460,8 +561,8 @@ private enum OggSplitter {
         }
         let chunkUrl = URL(fileURLWithPath: NSTemporaryDirectory())
           .appendingPathComponent("audiotools_\(batchId)_opus-\(String(format: "%03d", groupIndex)).ogg")
-        try Data(out).write(to: chunkUrl)
         chunkUris.append(chunkUrl.absoluteString)
+        try Data(out).write(to: chunkUrl)
       }
     } catch {
       for chunkUri in chunkUris {
@@ -632,6 +733,10 @@ public class AudioToolsModule: Module {
       return true
     }
     if nsError.domain == NSPOSIXErrorDomain && nsError.code == Int(ENOSPC) {
+      return true
+    }
+    // CoreAudio / Carbon dskFulErr (-34) or ENOSPC can surface from AVAudioFile writes on full volumes.
+    if nsError.domain == NSOSStatusErrorDomain && (nsError.code == -34 || nsError.code == Int(ENOSPC)) {
       return true
     }
     if let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? Error {

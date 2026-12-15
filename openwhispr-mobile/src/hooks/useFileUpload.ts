@@ -83,7 +83,7 @@ const NATIVE_AUDIO_ERROR_CODES = new Set([
   'AUDIO_CHUNK_ERROR',
 ]);
 
-// The native module rejects unreadable/unsupported audio with these codes;
+// The native module rejects unreadable/unsupported audio or out-of-space writes with these codes;
 // reuse the canonical user-facing mapping instead of exposing raw native errors.
 const toFriendlyUploadError = (error: unknown): Error => {
   const code = (error as { code?: string })?.code;
