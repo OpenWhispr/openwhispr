@@ -265,8 +265,10 @@ export interface TranscriptionResponse extends CleanupInferenceSnapshot {
   fileSizeBytes?: number;
   mimeType?: string;
   serverTiming?: Record<string, string | number | boolean | null>;
-  /** Present only when word timestamps were requested (meeting path). t0/t1 in centiseconds. */
+  /** Present only when word or segment timestamps were requested (meeting path). t0/t1 in centiseconds. */
   segments?: WhisperSegment[];
+  /** Granularity of `segments` when present: per-word tokens vs utterance-level segments. */
+  segmentGranularity?: 'word' | 'utterance';
   /** Set only when `text` is a translation into this language. */
   translatedTo?: string;
 }

@@ -72,10 +72,15 @@ async function assertProviderAcceptsFile(
   }
 }
 
-// The native module rejects unreadable/unsupported audio with these codes;
-// surface a clear instruction instead of the raw AVFoundation error.
+// The native module rejects unreadable/unsupported audio or out-of-space writes with these codes;
+// surface a clear instruction instead of the raw AVFoundation/OS error.
 const toFriendlyUploadError = (error: unknown): Error => {
   const code = (error as { code?: string })?.code;
+  if (code === 'AUDIO_DISK_FULL_ERROR') {
+    return new Error(
+      'Not enough storage space to process this audio file. Free up space and try again.',
+    );
+  }
   if (code === 'AUDIO_TRANSCODE_ERROR' || code === 'AUDIO_CHUNK_ERROR') {
     return new Error("Couldn't read this audio file. Please try a WAV, MP3, or M4A file.");
   }

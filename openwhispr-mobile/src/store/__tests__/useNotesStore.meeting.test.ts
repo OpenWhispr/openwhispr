@@ -2609,7 +2609,11 @@ describe('runMeetingPipeline', () => {
     });
     expect(mockProcessMeeting).toHaveBeenCalledWith(
       { noteId: 7, wavUri: 'file://meeting.wav', expectedSpeakerCount: 2, language: undefined },
-      expect.objectContaining({ repo: notesRepository }),
+      expect.objectContaining({
+        repo: expect.objectContaining({
+          setTranscriptionStatus: expect.any(Function),
+        }),
+      }),
     );
     expect(notesRepository.updateSpeaker).toHaveBeenCalledWith(
       10,
@@ -2651,8 +2655,13 @@ describe('runMeetingPipeline', () => {
         wavUri: 'file:///app/documents/meeting-7.wav',
         expectedSpeakerCount: 3,
         language: undefined,
+        shouldAbort: expect.any(Function),
       },
-      expect.objectContaining({ repo: notesRepository }),
+      expect.objectContaining({
+        repo: expect.objectContaining({
+          setTranscriptionStatus: expect.any(Function),
+        }),
+      }),
     );
     expect(mockLogTranscriptionCompleted).toHaveBeenCalledWith({
       source: 'meeting',
