@@ -25,8 +25,8 @@ import {
 } from '@/lib/localModelCatalog';
 import {
   getLocalCleanupCatalog,
+  isLocalCleanupGgufEnabled,
   isLocalCleanupModelKey,
-  LOCAL_CLEANUP_GGUF_ENABLED,
   LOCAL_CLEANUP_MODEL_KEYS,
   LOCAL_CLEANUP_MODEL_TITLES,
   type LocalCleanupCatalogEntry,
@@ -736,9 +736,10 @@ export default function ModelDownloadScreen() {
       }
       const speechAvailable = LocalTranscriptionService.isAvailable();
       const nextCleanupAvailable = LocalCleanupModelService.isAvailable();
+      const ggufEnabled = isLocalCleanupGgufEnabled();
       setCleanupAvailable(nextCleanupAvailable);
 
-      if (showCleanup && !LOCAL_CLEANUP_GGUF_ENABLED) {
+      if (showCleanup && !ggufEnabled) {
         await LocalCleanupModelService.clearOrphanedStagedDownloads().catch(() => undefined);
       }
 
@@ -748,9 +749,9 @@ export default function ModelDownloadScreen() {
           showCleanup && nextCleanupAvailable
             ? LocalCleanupModelService.getDownloadedMap().catch(() => null)
             : Promise.resolve(null),
-          // Still inspect disk when GGUF cleanup is gated off (including truncated or older
+          // Still inspect disk when GGUF cleanup is gated off on iOS (including truncated or older
           // revisions) so users who previously downloaded a GGUF can delete it to reclaim space.
-          showCleanup && !LOCAL_CLEANUP_GGUF_ENABLED
+          showCleanup && !ggufEnabled
             ? LocalCleanupModelService.getLegacyCleanupFileSizes().catch(() => null)
             : Promise.resolve(null),
           showCleanup && nextCleanupAvailable ? getDeviceTotalMemoryBytes() : Promise.resolve(null),
@@ -765,7 +766,7 @@ export default function ModelDownloadScreen() {
           appleFmReady: false,
           totalMemoryBytes,
         }).map(cleanupRow);
-      } else if (!LOCAL_CLEANUP_GGUF_ENABLED && legacyCleanupSizes) {
+      } else if (!ggufEnabled && legacyCleanupSizes) {
         const legacyDownloaded = Object.fromEntries(
           LOCAL_CLEANUP_MODEL_KEYS.map((key) => [key, (legacyCleanupSizes[key] ?? 0) > 0]),
         ) as Record<LocalCleanupModelKey, boolean>;
@@ -966,12 +967,12 @@ export default function ModelDownloadScreen() {
             className="rounded-[14px] border border-separator bg-secondarySystemGroupedBackground p-5"
           >
             <Text className="mb-2 text-center text-base font-semibold text-label">
-              {kind === 'cleanup' && !LOCAL_CLEANUP_GGUF_ENABLED
+              {kind === 'cleanup' && !isLocalCleanupGgufEnabled()
                 ? 'No unused cleanup models'
                 : 'On-device models are not available'}
             </Text>
             <Text className="text-center text-sm text-secondaryLabel">
-              {kind === 'cleanup' && !LOCAL_CLEANUP_GGUF_ENABLED
+              {kind === 'cleanup' && !isLocalCleanupGgufEnabled()
                 ? 'On-device text cleanup models are currently unavailable.'
                 : 'Build the app with native modules enabled to use local models.'}
             </Text>

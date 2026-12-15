@@ -307,14 +307,20 @@ it('lists Chat and Voice Assistant as separate workflows', async () => {
   await screen.findByText(/Status: Ready/);
 });
 
-it('shows Android-specific status without an interactive Apple Intelligence switch on Android', async () => {
+it('does not scan legacy GGUF storage on Android', async () => {
   Platform.OS = 'android';
-  mockConfig = { appleLocalIntelligenceEnabled: false };
-  mockReadiness.mockResolvedValue({ status: 'unsupportedOS', tokenCounting: false });
-  render(<AIModelsScreen />);
-  expect(await screen.findByText(/Status: Not available on Android\s/)).toBeTruthy();
-  expect(screen.queryByText(/Needs iOS 26/)).toBeNull();
-  expect(screen.queryByRole('switch')).toBeNull();
+  const { LocalCleanupModelService } = require('@/services/reasoning/LocalCleanupModelService');
+  const storageSpy = jest
+    .spyOn(LocalCleanupModelService, 'getLegacyCleanupStorageBytes')
+    .mockResolvedValueOnce(1_274_396_960);
+  try {
+    render(<AIModelsScreen />);
+    await screen.findByText(/Status: Ready/);
+    expect(storageSpy).not.toHaveBeenCalled();
+    expect(screen.queryByText('Unused Cleanup Models')).toBeNull();
+  } finally {
+    storageSpy.mockRestore();
+  }
 });
 
 it('surfaces a recovery link to Model Downloads when legacy GGUF cleanup files exist on disk', async () => {

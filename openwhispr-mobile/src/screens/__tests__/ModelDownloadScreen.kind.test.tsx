@@ -494,4 +494,21 @@ describe('when GGUF cleanup is disabled', () => {
       alertSpy.mockRestore();
     }
   });
+
+  it('leaves Android cleanup model downloads unaffected', async () => {
+    const { Platform } = require('react-native');
+    const originalOS = Platform.OS;
+    Platform.OS = 'android';
+    mockCleanup.isAvailable.mockReturnValue(true);
+    try {
+      mockParams = { kind: 'cleanup' };
+      await renderAsync(<ModelDownloadScreen />);
+      expect(screen.getByText('OpenWhispr Text Edit 2B')).toBeTruthy();
+      expect(screen.queryByText('Unused Cleanup Models')).toBeNull();
+      expect(mockCleanup.clearOrphanedStagedDownloads).not.toHaveBeenCalled();
+      expect(mockCleanup.getLegacyCleanupFileSizes).not.toHaveBeenCalled();
+    } finally {
+      Platform.OS = originalOS;
+    }
+  });
 });

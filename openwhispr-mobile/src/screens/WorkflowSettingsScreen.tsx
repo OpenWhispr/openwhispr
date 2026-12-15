@@ -55,7 +55,7 @@ import {
   workflowSwitchedOff,
 } from '@/lib/aiWorkflows';
 import { isLocalModelKey } from '@/lib/localModelCatalog';
-import { isLocalCleanupOptionKey, LOCAL_CLEANUP_GGUF_ENABLED } from '@/lib/localCleanupCatalog';
+import { isLocalCleanupGgufEnabled, isLocalCleanupOptionKey } from '@/lib/localCleanupCatalog';
 import { formatBytes, modelDownloadHref } from '@/lib/modelDownloadLink';
 import { LocalCleanupModelService } from '@/services/reasoning/LocalCleanupModelService';
 import { getDictationAgentName } from '@/lib/dictationAgent';
@@ -358,7 +358,7 @@ function WorkflowSettings({ scope }: { scope: MobileInferenceScope }): React.JSX
   const cleanupHasLocalGguf = scope === 'cleanup' && LocalCleanupModelService.isAvailable();
   const [legacyCleanupBytes, setLegacyCleanupBytes] = useState(0);
   const refreshLegacyCleanupBytes = useCallback(() => {
-    if (scope !== 'cleanup' || LOCAL_CLEANUP_GGUF_ENABLED) {
+    if (scope !== 'cleanup' || isLocalCleanupGgufEnabled()) {
       setLegacyCleanupBytes(0);
       return undefined;
     }
@@ -392,9 +392,7 @@ function WorkflowSettings({ scope }: { scope: MobileInferenceScope }): React.JSX
       ? 'Switches to On-Device once Apple Intelligence is ready, while this page stays open.'
       : undefined) ??
     (scope === 'cleanup' && selection.mode === 'local' && onDeviceUnsupported
-      ? Platform.OS === 'ios'
-        ? ON_DEVICE_CLEANUP_UNSUPPORTED_NOTE
-        : "On-device cleanup isn't available on Android, so it's skipped. OpenWhispr Cloud can clean up your transcripts."
+      ? ON_DEVICE_CLEANUP_UNSUPPORTED_NOTE
       : undefined) ??
     (scope === 'cleanup' &&
     selection.mode === 'openwhispr' &&
@@ -869,8 +867,7 @@ function WorkflowSettings({ scope }: { scope: MobileInferenceScope }): React.JSX
                 }
               />
             ) : null}
-            {Platform.OS === 'ios' &&
-            selection.mode === 'local' &&
+            {selection.mode === 'local' &&
             !speechScope &&
             !cleanupHasLocalGguf &&
             !onDeviceUnsupported ? (
@@ -1062,7 +1059,7 @@ function WorkflowSettings({ scope }: { scope: MobileInferenceScope }): React.JSX
             {scope === 'notes' ? <NoteTitleSettings /> : null}
           </>
         )}
-        {scope === 'cleanup' && !LOCAL_CLEANUP_GGUF_ENABLED && legacyCleanupBytes > 0 ? (
+        {scope === 'cleanup' && !isLocalCleanupGgufEnabled() && legacyCleanupBytes > 0 ? (
           <SettingsSection title="Storage">
             <SettingsRow
               iconStyle="line"

@@ -4,8 +4,8 @@ import type { InferenceSelection } from '@/lib/mobileProviders';
 import { localModeDefault, MODE_LABELS, type CloudAccess } from '@/lib/inferenceModes';
 import { isLocalModelKey, LOCAL_MODEL_TITLES } from '@/lib/localModelCatalog';
 import {
+  isLocalCleanupGgufEnabled,
   isLocalCleanupOptionKey,
-  LOCAL_CLEANUP_GGUF_ENABLED,
   LOCAL_CLEANUP_MODEL_TITLES,
   type LocalCleanupChoice,
 } from '@/lib/localCleanupCatalog';
@@ -173,7 +173,7 @@ export function workflowSummary(
         }
         if (localCleanupChoice.engine === 'apple-fm') {
           return isLocalCleanupOptionKey(selection.modelId) &&
-            (LOCAL_CLEANUP_GGUF_ENABLED || selection.modelId === 'apple-fm')
+            (isLocalCleanupGgufEnabled() || selection.modelId === 'apple-fm')
             ? LOCAL_CLEANUP_MODEL_TITLES['apple-fm']
             : MODE_LABELS.local;
         }
@@ -195,7 +195,7 @@ export function workflowSummary(
     scope === 'cleanup' &&
     selection.mode === 'local' &&
     isLocalCleanupOptionKey(selection.modelId) &&
-    (LOCAL_CLEANUP_GGUF_ENABLED || selection.modelId === 'apple-fm')
+    (isLocalCleanupGgufEnabled() || selection.modelId === 'apple-fm')
   )
     return LOCAL_CLEANUP_MODEL_TITLES[selection.modelId];
   if (activeMode === 'private' && (scope === 'dictation' || scope === 'noteChat'))

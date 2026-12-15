@@ -2,7 +2,7 @@ import { AppState, NativeModules, Platform, TurboModuleRegistry } from 'react-na
 import * as FileSystem from 'expo-file-system/legacy';
 import {
   EIGHT_GB_DEVICE_THRESHOLD_BYTES,
-  LOCAL_CLEANUP_GGUF_ENABLED,
+  isLocalCleanupGgufEnabled,
   LOCAL_CLEANUP_MODEL_KEYS,
   LOCAL_CLEANUP_MODEL_SPECS,
   selectLocalCleanupEngine,
@@ -161,7 +161,7 @@ async function getExistingCleanupDirs(): Promise<string[]> {
 }
 
 function cleanupUnavailableMessage(): string {
-  return LOCAL_CLEANUP_GGUF_ENABLED
+  return isLocalCleanupGgufEnabled()
     ? 'On-device cleanup models require a native iOS or Android build.'
     : 'On-device cleanup models are currently unavailable.';
 }
@@ -298,7 +298,7 @@ export class LocalCleanupModelService {
   }
 
   static isAvailable(): boolean {
-    if (!LOCAL_CLEANUP_GGUF_ENABLED) return false;
+    if (!isLocalCleanupGgufEnabled()) return false;
     const nativeLinked =
       Boolean(TurboModuleRegistry?.get?.('RNLlama')) || Boolean(NativeModules?.RNLlama);
     return nativeLinked && getLlamaModule() !== null;
@@ -343,7 +343,7 @@ export class LocalCleanupModelService {
    * gated off (no GGUF download can resume while disabled, so leaving them strands up to ~2.7 GB).
    */
   static async clearOrphanedStagedDownloads(): Promise<void> {
-    if (LOCAL_CLEANUP_GGUF_ENABLED) return;
+    if (isLocalCleanupGgufEnabled()) return;
     const dirs = await getExistingCleanupDirs();
     await Promise.all(
       dirs.flatMap((folder) =>
@@ -360,7 +360,7 @@ export class LocalCleanupModelService {
   /**
    * Read-only inspection of actual on-disk bytes for any legacy `.gguf` files (including truncated
    * or older-revision files) across both storage directories, without creating directories or
-   * moving files. Returns all zeros when `LOCAL_CLEANUP_GGUF_ENABLED` is true.
+   * moving files. Returns all zeros when GGUF cleanup is enabled on this platform.
    */
   static async getLegacyCleanupFileSizes(): Promise<Record<LocalCleanupModelKey, number>> {
     const empty: Record<LocalCleanupModelKey, number> = {
@@ -368,7 +368,7 @@ export class LocalCleanupModelService {
       'openwhispr-text-edit-2b-v1-q4_k_m': 0,
       'openwhispr-text-edit-4b-v1-q4_k_m': 0,
     };
-    if (LOCAL_CLEANUP_GGUF_ENABLED) return empty;
+    if (isLocalCleanupGgufEnabled()) return empty;
     const dirs = await getExistingCleanupDirs();
     if (dirs.length === 0) return empty;
     const totals: Record<LocalCleanupModelKey, number> = { ...empty };
@@ -394,7 +394,7 @@ export class LocalCleanupModelService {
    * Also cleans up any interrupted `.gguf.downloading` staging files once per session.
    */
   static async getLegacyCleanupStorageBytes(): Promise<number> {
-    if (LOCAL_CLEANUP_GGUF_ENABLED) return 0;
+    if (isLocalCleanupGgufEnabled()) return 0;
     if (!orphanedStagedSwept) {
       await this.clearOrphanedStagedDownloads().catch(() => undefined);
     }
@@ -490,15 +490,9 @@ export class LocalCleanupModelService {
         await run.resumable.cancelAsync().catch(() => undefined);
       }
     }
-    const dir = await getCleanupModelsDir();
-    if (dir) {
+    const dirs = await getExistingCleanupDirs();
+    for (const dir of dirs) {
       await FileSystem.deleteAsync(stagingFileUri(dir, key), { idempotent: true }).catch(
-        () => undefined,
-      );
-    }
-    const legacyDir = legacyCleanupModelsDir();
-    if (legacyDir && legacyDir !== dir) {
-      await FileSystem.deleteAsync(stagingFileUri(legacyDir, key), { idempotent: true }).catch(
         () => undefined,
       );
     }
@@ -510,15 +504,10 @@ export class LocalCleanupModelService {
       if (this.loadedModelId === key) {
         await this.releaseContext();
       }
-      const dir = await getCleanupModelsDir();
-      if (dir) {
+      const dirs = await getExistingCleanupDirs();
+      for (const dir of dirs) {
         await FileSystem.deleteAsync(modelFileUri(dir, key), { idempotent: true });
         await FileSystem.deleteAsync(stagingFileUri(dir, key), { idempotent: true });
-      }
-      const legacyDir = legacyCleanupModelsDir();
-      if (legacyDir && legacyDir !== dir) {
-        await FileSystem.deleteAsync(modelFileUri(legacyDir, key), { idempotent: true });
-        await FileSystem.deleteAsync(stagingFileUri(legacyDir, key), { idempotent: true });
       }
     });
   }

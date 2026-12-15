@@ -328,7 +328,9 @@ describe('voiceAssistantCanRun', () => {
 });
 
 describe('workflowSummary GGUF gating', () => {
-  it('hides saved OpenWhispr Text Edit titles while LOCAL_CLEANUP_GGUF_ENABLED is false, while preserving explicit Apple Intelligence', () => {
+  it('hides saved OpenWhispr Text Edit titles on iOS while keeping Android unaffected and preserving explicit Apple Intelligence', () => {
+    const { Platform } = require('react-native');
+    const originalOS = Platform.OS;
     const savedGguf = config({
       inference: {
         cleanup: { mode: 'local', modelId: 'openwhispr-text-edit-2b-v1-q4_k_m' },
@@ -340,20 +342,29 @@ describe('workflowSummary GGUF gating', () => {
       },
     });
 
-    // Before async localCleanupChoice resolves: saved GGUF shows "On-Device", Apple Intelligence stays named.
-    expect(workflowSummary(savedGguf, 'cleanup', 'cloud')).toBe('On-Device');
-    expect(workflowSummary(savedAppleFm, 'cleanup', 'cloud')).toBe('Apple Intelligence');
+    try {
+      Platform.OS = 'ios';
+      // Before async localCleanupChoice resolves: saved GGUF shows "On-Device", Apple Intelligence stays named.
+      expect(workflowSummary(savedGguf, 'cleanup', 'cloud')).toBe('On-Device');
+      expect(workflowSummary(savedAppleFm, 'cleanup', 'cloud')).toBe('Apple Intelligence');
 
-    // After async resolution to apple-fm: saved GGUF still reads "On-Device", explicit apple-fm reads "Apple Intelligence".
-    expect(
-      workflowSummary(savedGguf, 'cleanup', 'cloud', {
-        localCleanupChoice: { engine: 'apple-fm' },
-      }),
-    ).toBe('On-Device');
-    expect(
-      workflowSummary(savedAppleFm, 'cleanup', 'cloud', {
-        localCleanupChoice: { engine: 'apple-fm' },
-      }),
-    ).toBe('Apple Intelligence');
+      // After async resolution to apple-fm: saved GGUF still reads "On-Device", explicit apple-fm reads "Apple Intelligence".
+      expect(
+        workflowSummary(savedGguf, 'cleanup', 'cloud', {
+          localCleanupChoice: { engine: 'apple-fm' },
+        }),
+      ).toBe('On-Device');
+      expect(
+        workflowSummary(savedAppleFm, 'cleanup', 'cloud', {
+          localCleanupChoice: { engine: 'apple-fm' },
+        }),
+      ).toBe('Apple Intelligence');
+
+      // On Android, GGUF cleanup remains enabled so saved OpenWhispr Text Edit titles stay visible.
+      Platform.OS = 'android';
+      expect(workflowSummary(savedGguf, 'cleanup', 'cloud')).toBe('OpenWhispr Text Edit 2B');
+    } finally {
+      Platform.OS = originalOS;
+    }
   });
 });

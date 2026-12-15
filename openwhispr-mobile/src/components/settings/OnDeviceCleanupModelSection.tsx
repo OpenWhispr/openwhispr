@@ -50,10 +50,7 @@ function automaticRowDescription(
   appleReadiness: LocalReasoningReadiness | null,
   hasExplicitPick: boolean,
 ): string {
-  if (!availability.llamaSupported) {
-    if (Platform.OS !== 'ios') {
-      return 'On-device cleanup is currently unavailable.';
-    }
+  if (Platform.OS === 'ios' && !availability.llamaSupported) {
     if (availability.appleFmReady) {
       return hasExplicitPick
         ? 'Uses Apple Intelligence on this iPhone.'

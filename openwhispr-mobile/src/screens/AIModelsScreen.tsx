@@ -18,8 +18,8 @@ import {
   workflowSummary,
 } from '@/lib/aiWorkflows';
 import {
+  isLocalCleanupGgufEnabled,
   isLocalCleanupOptionKey,
-  LOCAL_CLEANUP_GGUF_ENABLED,
   type LocalCleanupChoice,
 } from '@/lib/localCleanupCatalog';
 import { formatBytes, modelDownloadHref } from '@/lib/modelDownloadLink';
@@ -50,15 +50,6 @@ const WORKFLOW_ICONS: Record<MobileInferenceScope, { icon: string; mdIcon: Lucid
 };
 
 function localReasoningStatusLabel(readiness: LocalReasoningReadiness | null): string {
-  if (
-    Platform.OS !== 'ios' &&
-    (readiness?.status === 'unsupportedOS' ||
-      readiness?.status === 'unsupportedDevice' ||
-      readiness?.status === 'unavailable' ||
-      readiness?.status === 'disabled')
-  ) {
-    return 'Not available on Android';
-  }
   switch (readiness?.status) {
     case 'ready':
       return 'Ready';
@@ -143,17 +134,16 @@ export default function AIModelsScreen(): React.JSX.Element {
   useFocusEffect(
     useCallback(() => {
       let cancelled = false;
-      if (Platform.OS === 'ios' && !localIntelligenceEnabled) {
+      if (!localIntelligenceEnabled) {
         setLocalReadiness({ status: 'disabled', tokenCounting: false });
       }
       const check = (): void => {
-        const checkAppleReadiness = Platform.OS !== 'ios' || localIntelligenceEnabled;
         resolveLocalCleanupChoice(pickedCleanupModel, {
-          refreshAppleReadiness: checkAppleReadiness,
+          refreshAppleReadiness: localIntelligenceEnabled,
         })
           .then(({ choice, appleReadiness }) => {
             if (cancelled) return;
-            if (checkAppleReadiness) {
+            if (localIntelligenceEnabled) {
               setLocalReadiness(appleReadiness);
               setCleanupChoice(choice);
             } else {
@@ -161,7 +151,7 @@ export default function AIModelsScreen(): React.JSX.Element {
             }
           })
           .catch(() => undefined);
-        if (!LOCAL_CLEANUP_GGUF_ENABLED) {
+        if (!isLocalCleanupGgufEnabled()) {
           LocalCleanupModelService.getLegacyCleanupStorageBytes()
             .then((bytes) => {
               if (!cancelled) setLegacyCleanupBytes(bytes);
@@ -236,12 +226,10 @@ export default function AIModelsScreen(): React.JSX.Element {
             title="Local Apple Intelligence"
             description={`Status: ${localReasoningStatusLabel(localReadiness)}\nRuns On-Device text workflows, and private and signed-out note generation.`}
             rightElement={
-              Platform.OS === 'ios' ? (
-                <SettingsSwitch
-                  value={localIntelligenceEnabled}
-                  onValueChange={handleToggleLocalIntelligence}
-                />
-              ) : undefined
+              <SettingsSwitch
+                value={localIntelligenceEnabled}
+                onValueChange={handleToggleLocalIntelligence}
+              />
             }
             showChevron={false}
           />

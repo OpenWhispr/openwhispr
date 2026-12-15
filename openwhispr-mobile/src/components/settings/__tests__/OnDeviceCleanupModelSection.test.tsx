@@ -176,12 +176,4 @@ describe('when GGUF cleanup is unavailable (llamaSupported: false)', () => {
     expect(matches.length).toBeGreaterThanOrEqual(1);
     expect(screen.queryByText(/Enable Apple Intelligence/)).toBeNull();
   });
-
-  it('shows a single unavailable sentence on Android', async () => {
-    Platform.OS = 'android';
-    mockAvailability.appleFmReady = false;
-    mockAppleReadiness = { status: 'unsupportedOS', tokenCounting: false };
-    render(<OnDeviceCleanupModelSection picked={undefined} />);
-    expect(await screen.findByText('On-device cleanup is currently unavailable.')).toBeTruthy();
-  });
 });
