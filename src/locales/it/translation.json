@@ -4877,6 +4877,8 @@
     "openRouterIgnoredNotice": "OpenRouter non passa il tuo dizionario ai suoi modelli vocali, quindi queste parole non guideranno la trascrizione finché è selezionato per la dettatura.",
     "localModelIgnoredNotice": "{{model}} non può usare il tuo dizionario, quindi queste parole non guideranno la trascrizione finché è selezionato per la dettatura. La pulizia IA le applica comunque quando è attiva.",
     "localModelHotwordsLimitNotice": "{{model}} usa fino a {{limit}} voci del dizionario per guidare la trascrizione. Hanno la precedenza le voci personali, poi quelle dei tuoi teamspace e infine quelle del tuo spazio di lavoro.",
+    "correctWordsTitle": "Correggi le parole quasi uguali",
+    "correctWordsDescription": "Sostituisce le parole scritte quasi come una voce del dizionario o dal suono simile. A volte può cambiare una parola che volevi davvero.",
     "exportDictionary": "Esporta dizionario",
     "exportFailed": "Esportazione non riuscita",
     "editWord": "Modifica {{word}}",

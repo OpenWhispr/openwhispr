@@ -200,6 +200,7 @@ import {
   dictionaryKeywords,
   usesTranscriptionKeywords,
 } from "../utils/dictionaryKeywords.js";
+import { correctDictionaryWords } from "../utils/dictionaryCorrection.ts";
 import {
   getDictionaryHintTiers,
   getEffectiveDictionaryWords,
@@ -3072,6 +3073,18 @@ class AudioManager {
     }
   }
 
+  // sherpa-onnx models mostly decode without the dictionary (#3117), so with
+  // the setting on their near misses are corrected before cleanup and snippets.
+  correctLocalDictionaryWords(text) {
+    const settings = getSettings();
+    if (!settings.correctDictionaryWords) return text;
+    return correctDictionaryWords(
+      text,
+      getEffectiveDictionaryWords(settings),
+      getBaseLanguageCode(this.getEffectiveSttLanguage(settings))
+    );
+  }
+
   async processWithLocalParakeet(
     audioBlob,
     model = "parakeet-tdt-0.6b-v3",
@@ -3126,7 +3139,11 @@ class AudioManager {
       if (result.success && result.text) {
         const rawText = result.text;
         const reasoningStart = performance.now();
-        const text = await this.processTranscription(result.text, "local-parakeet", wasCancelled);
+        const text = await this.processTranscription(
+          this.correctLocalDictionaryWords(result.text),
+          "local-parakeet",
+          wasCancelled
+        );
         timings.reasoningProcessingDurationMs = Math.round(performance.now() - reasoningStart);
 
         if (text !== null && text !== undefined) {
