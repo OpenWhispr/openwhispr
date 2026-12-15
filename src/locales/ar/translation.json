@@ -8448,9 +8448,7 @@
       "statAuraSub": "أعلى 0.00% خصوصية",
       "statCloudLabel": "بيانات مُباعة أو مُدرَّبة",
       "statCloudValue": "0 بايت",
-      "statCloudSub": "خصوصية في صميم البنية",
       "footerLeft": "OpenWhispr · إملاء صوتي وملاحظات خاصة",
-      "footerRight": "0 بايت مُباع أو للتدريب",
       "statTwinLabel": "توأم OpenWhispr",
       "statTwinValue": "الجميع",
       "statTwinSub": "تطابق 100%، بيانات 0%"

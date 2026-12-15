@@ -7892,9 +7892,7 @@
       "statAuraSub": "Top 0,00% mais privado",
       "statCloudLabel": "Dados vendidos ou treinados",
       "statCloudValue": "0 bytes",
-      "statCloudSub": "Privado por arquitetura",
       "footerLeft": "OpenWhispr · Ditado privado e notas",
-      "footerRight": "0 bytes vendidos ou para IA",
       "statTwinLabel": "Gêmeo OpenWhispr",
       "statTwinValue": "Todos",
       "statTwinSub": "100% match, 0% dados"

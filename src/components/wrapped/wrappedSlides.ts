@@ -208,11 +208,10 @@ export interface WrappedShareCardCopy {
   stats: Array<{
     label: string;
     value: string;
-    sub: string;
+    sub?: string;
     mint?: boolean;
   }>;
   footerLeft: string;
-  footerRight: string;
 }
 
 export interface WrappedShareCardOptions {
@@ -416,8 +415,10 @@ export function createWrappedShareCardPng(
     ctx.fillStyle = stat.mint ? "#3BF5A4" : "#D8FF4E";
     drawFittedText(ctx, stat.value, textX, y + 84, innerMaxW, 700, 32, 20, MONO_FONT_STACK);
 
-    ctx.fillStyle = "rgba(255, 255, 255, 0.6)";
-    drawFittedText(ctx, stat.sub, textX, y + 116, innerMaxW, 500, 17, 13, DISPLAY_FONT_STACK);
+    if (stat.sub) {
+      ctx.fillStyle = "rgba(255, 255, 255, 0.6)";
+      drawFittedText(ctx, stat.sub, textX, y + 116, innerMaxW, 500, 17, 13, DISPLAY_FONT_STACK);
+    }
 
     ctx.restore();
   });
@@ -431,15 +432,20 @@ export function createWrappedShareCardPng(
   ctx.stroke();
 
   const footerStartX = isRtl ? width - 64 : 64;
-  const footerEndX = isRtl ? 64 : width - 64;
 
   ctx.fillStyle = "rgba(255, 255, 255, 0.9)";
   ctx.textAlign = isRtl ? "right" : "left";
-  drawFittedText(ctx, copy.footerLeft, footerStartX, 642, 620, 600, 19, 14, DISPLAY_FONT_STACK);
-
-  ctx.fillStyle = "rgba(255, 255, 255, 0.72)";
-  ctx.textAlign = isRtl ? "left" : "right";
-  drawFittedText(ctx, copy.footerRight, footerEndX, 642, 400, 600, 18, 13, MONO_FONT_STACK);
+  drawFittedText(
+    ctx,
+    copy.footerLeft,
+    footerStartX,
+    642,
+    width - 128,
+    600,
+    19,
+    14,
+    DISPLAY_FONT_STACK
+  );
 
   return canvas.toDataURL("image/png");
 }

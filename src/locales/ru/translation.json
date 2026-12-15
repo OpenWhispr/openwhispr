@@ -8140,9 +8140,7 @@
       "statAuraSub": "Топ 0,00% приватности",
       "statCloudLabel": "Продано / для ИИ",
       "statCloudValue": "0 байт",
-      "statCloudSub": "Приватность по архитектуре",
       "footerLeft": "OpenWhispr · Приватная диктовка и заметки",
-      "footerRight": "0 байт продано или для ИИ",
       "statTwinLabel": "Двойник OpenWhispr",
       "statTwinValue": "Все",
       "statTwinSub": "100% совпадение, 0% данных"

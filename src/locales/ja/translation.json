@@ -7862,9 +7862,7 @@
       "statAuraSub": "上位0.00%のプライバシー",
       "statCloudLabel": "販売・学習されたデータ",
       "statCloudValue": "0 バイト",
-      "statCloudSub": "設計からプライベート",
       "footerLeft": "OpenWhispr · プライベート音声入力＆メモ",
-      "footerRight": "販売・学習利用 0 バイト",
       "statTwinLabel": "OpenWhisprツイン",
       "statTwinValue": "みんな",
       "statTwinSub": "100%一致・データ0%"

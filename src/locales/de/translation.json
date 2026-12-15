@@ -7862,9 +7862,7 @@
       "statAuraSub": "Top 0,00 % am privatesten",
       "statCloudLabel": "Verkaufte / trainierte Daten",
       "statCloudValue": "0 Bytes",
-      "statCloudSub": "Privat durch Architektur",
       "footerLeft": "OpenWhispr · Privates Diktieren & Notizen",
-      "footerRight": "0 Bytes verkauft oder trainiert",
       "statTwinLabel": "OpenWhispr-Zwilling",
       "statTwinValue": "Alle",
       "statTwinSub": "100 % Match, 0 % Daten"

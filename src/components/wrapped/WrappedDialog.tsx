@@ -186,7 +186,7 @@ export default function WrappedDialog({ open, onOpenChange }: WrappedDialogProps
       return;
     }
     const steps = [0, 2, 1, 3, 4];
-    const delays = [0, 75, 160, 265, 390];
+    const delays = [0, 160, 340, 550, 800];
     const timers: Array<ReturnType<typeof setTimeout>> = [];
     steps.forEach((wordIdx, i) => {
       if (i === 0) return;
@@ -199,7 +199,7 @@ export default function WrappedDialog({ open, onOpenChange }: WrappedDialogProps
     timers.push(
       setTimeout(() => {
         setRouletteWord(null);
-      }, 540)
+      }, 1100)
     );
     return () => timers.forEach((id) => clearTimeout(id));
   }, [guessIndex, open, revealed, slide.id, t]);
@@ -318,12 +318,10 @@ export default function WrappedDialog({ open, onOpenChange }: WrappedDialogProps
         {
           label: t("wrapped.shareCard.statCloudLabel"),
           value: t("wrapped.shareCard.statCloudValue"),
-          sub: t("wrapped.shareCard.statCloudSub"),
           mint: true,
         },
       ],
       footerLeft: t("wrapped.shareCard.footerLeft"),
-      footerRight: t("wrapped.shareCard.footerRight"),
     }),
     [t]
   );
@@ -644,6 +642,29 @@ export default function WrappedDialog({ open, onOpenChange }: WrappedDialogProps
             )}
           </div>
 
+          {/* Reveal beat-drop shockwave & radial sparks (outside scroll container so scale transforms never trigger scrollbars) */}
+          {showRevealBurst && (
+            <div
+              key={`burst-${slide.id}-${revealBurstKey}`}
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 z-20 overflow-hidden"
+            >
+              <div className="wrapped-shockwave" style={{ borderColor: palette.accent }} />
+              {SPARK_ANGLES.map((angle) => (
+                <span
+                  key={angle}
+                  className="wrapped-spark"
+                  style={
+                    {
+                      background: palette.accent,
+                      "--spark-angle": `${angle}deg`,
+                    } as CSSProperties
+                  }
+                />
+              ))}
+            </div>
+          )}
+
           {/* CENTER STAGE: Drumroll Beat or Choreographed Answer Hero */}
           {isWaitingReveal ? (
             <div
@@ -709,28 +730,8 @@ export default function WrappedDialog({ open, onOpenChange }: WrappedDialogProps
           ) : (
             <div
               key={`${slide.id}-hero-${revealBurstKey}`}
-              className="pointer-events-none relative z-20 flex min-h-0 flex-1 flex-col justify-center overflow-y-auto py-3"
+              className="pointer-events-none relative z-20 flex min-h-0 flex-1 flex-col justify-center overflow-x-hidden overflow-y-auto py-3"
             >
-              {showRevealBurst && (
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-0 overflow-visible"
-                >
-                  <div className="wrapped-shockwave" style={{ borderColor: palette.accent }} />
-                  {SPARK_ANGLES.map((angle) => (
-                    <span
-                      key={angle}
-                      className="wrapped-spark"
-                      style={
-                        {
-                          background: palette.accent,
-                          "--spark-angle": `${angle}deg`,
-                        } as CSSProperties
-                      }
-                    />
-                  ))}
-                </div>
-              )}
               <WrappedSlideHero
                 slide={slide}
                 locale={locale}

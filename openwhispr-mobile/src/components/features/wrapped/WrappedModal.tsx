@@ -247,13 +247,13 @@ export function WrappedModal({ visible, onClose }: WrappedModalProps) {
       return;
     }
     const steps = [0, 2, 1, 3, 4];
-    const delays = [0, 75, 160, 265, 390];
+    const delays = [0, 160, 340, 550, 800];
     const timers: Array<ReturnType<typeof setTimeout>> = [];
     steps.forEach((wordIdx, i) => {
       if (i === 0) return;
       timers.push(setTimeout(() => setRouletteWord(WRAPPED_FAKE_WORDS[wordIdx]), delays[i]));
     });
-    timers.push(setTimeout(() => setRouletteWord(null), 540));
+    timers.push(setTimeout(() => setRouletteWord(null), 1100));
     return () => timers.forEach((id) => clearTimeout(id));
   }, [guessIndex, reducedMotion, revealed, slide.id, visible]);
 

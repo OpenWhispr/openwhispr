@@ -7862,9 +7862,7 @@
       "statAuraSub": "Top 0.00% most private",
       "statCloudLabel": "Data Sold or Trained On",
       "statCloudValue": "0 bytes",
-      "statCloudSub": "Private by architecture",
       "footerLeft": "OpenWhispr · Private Voice Dictation & Notes",
-      "footerRight": "0 bytes sold or trained on",
       "statTwinLabel": "OpenWhispr Twin",
       "statTwinValue": "Everyone",
       "statTwinSub": "100% match, 0% data"

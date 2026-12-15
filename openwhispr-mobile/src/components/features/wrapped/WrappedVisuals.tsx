@@ -123,8 +123,8 @@ export function DrumrollStage({
           Animated.delay(delay),
           Animated.timing(val, {
             toValue: 1,
-            duration: 1600,
-            easing: Easing.out(Easing.cubic),
+            duration: 2400,
+            easing: Easing.out(Easing.quad),
             useNativeDriver: true,
           }),
           Animated.timing(val, { toValue: 0, duration: 0, useNativeDriver: true }),
@@ -132,7 +132,7 @@ export function DrumrollStage({
       );
 
     const r1 = startRipple(rippleA, 0);
-    const r2 = startRipple(rippleB, 800);
+    const r2 = startRipple(rippleB, 1200);
     const wig = Animated.loop(
       Animated.sequence([
         Animated.timing(wiggle, { toValue: 1, duration: 240, useNativeDriver: true }),

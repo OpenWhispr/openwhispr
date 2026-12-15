@@ -44,7 +44,9 @@ export default function WrappedBanner({ onOpen, onDismiss }: WrappedBannerProps)
         !isWindowActive && "wrapped-paused"
       )}
       style={{
-        background: "linear-gradient(125deg, #121318 0%, #1B2142 52%, #2056DF 100%)",
+        backgroundImage: "linear-gradient(125deg, #121318 0%, #1B2142 52%, #2056DF 100%)",
+        backgroundOrigin: "border-box",
+        backgroundRepeat: "no-repeat",
       }}
     >
       <div

@@ -257,8 +257,8 @@
 /* Slide 2 (Top Word): Slot-machine tick & final crash slam */
 @keyframes wrapped-slot-tick {
   0% {
-    opacity: 0.45;
-    transform: translate3d(0, -14px, 0) scale(0.95);
+    opacity: 0.55;
+    transform: translate3d(0, -10px, 0) scale(0.96);
   }
   100% {
     opacity: 1;
@@ -638,11 +638,11 @@
 }
 
 .wrapped-ripple {
-  animation: wrapped-ripple 1.8s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  animation: wrapped-ripple 2.5s cubic-bezier(0.22, 0.85, 0.36, 1) infinite;
 }
 
 .wrapped-ripple-delayed {
-  animation: wrapped-ripple 1.8s cubic-bezier(0.22, 1, 0.36, 1) 0.9s infinite;
+  animation: wrapped-ripple 2.5s cubic-bezier(0.22, 0.85, 0.36, 1) 1.25s infinite;
 }
 
 .wrapped-wiggle {
@@ -683,7 +683,7 @@
 }
 
 .wrapped-slot-tick {
-  animation: wrapped-slot-tick 0.08s linear both;
+  animation: wrapped-slot-tick 0.14s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .wrapped-slot-land {
