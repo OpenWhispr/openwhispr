@@ -1,10 +1,12 @@
 import { PermissionsAndroid } from 'react-native';
+import { AccountRequiredError } from '@/android/shared/lib/accountRequiredError';
 import {
   PracticeRecorder,
   practiceFailure,
   requestMicrophone,
 } from '../onboarding/practiceRecorder';
 import { onboardingEnglish } from '../onboarding/strings';
+import { onboardingTranslations } from '../onboarding/translations';
 
 const mockStart = jest.fn(async () => {});
 const mockStop = jest.fn(async (_cancel: boolean) => ({
@@ -24,22 +26,16 @@ jest.mock('../../../modules/android-dictation/src', () => ({
 jest.mock('expo-file-system/legacy', () => ({
   deleteAsync: (...args: unknown[]) => mockDelete(...(args as [])),
 }));
-const mockFormat = jest.fn(async (_request: { systemPrompt: string }) => ({
-  text: 'Hey Tim,\n\nCan we move our call to Friday at 4pm?\n\nThanks,\nJosh',
-}));
-// Shared files reach Android's service through the shared path, as Metro's re-export does.
-jest.mock('@/services/reasoning/ReasoningService', () =>
-  jest.requireMock('@/android/reasoning/ReasoningService'),
-);
-jest.mock('@/android/reasoning/ReasoningService', () => ({
-  ReasoningService: {
-    processText: (request: { systemPrompt: string }) => mockFormat(request),
+const mockEnsureAnonymous = jest.fn(async () => {});
+let mockSessionCookie: string | null = 'session=anon';
+jest.mock('@/android/store/useAuthStore', () => ({
+  useAuthStore: {
+    getState: () => ({
+      sessionCookie: mockSessionCookie,
+      ensureAnonymousSession: () => mockEnsureAnonymous(),
+    }),
   },
 }));
-jest.mock('@/store/useAuthStore', () => ({
-  useAuthStore: { getState: () => ({ user: { name: 'Josh Padoa', email: 'josh@example.com' } }) },
-}));
-jest.mock('@/android/store/useAuthStore', () => jest.requireMock('@/store/useAuthStore'));
 jest.mock('../pipeline', () => ({
   createAndroidJob: (mode: string, target?: string, selection?: string) => ({
     mode,
@@ -50,7 +46,16 @@ jest.mock('../pipeline', () => ({
   processAndroidAudio: (...args: unknown[]) => mockProcess(...(args as [])),
 }));
 
-beforeEach(() => jest.clearAllMocks());
+const EXPECTED_PRACTICE_ROUTE = {
+  provider: 'cloud',
+  cleanupRoute: { mode: 'openwhispr', scope: 'cleanup' },
+  agentRoute: { mode: 'openwhispr', scope: 'agent' },
+};
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockSessionCookie = 'session=anon';
+});
 
 describe('practice recorder', () => {
   it('records in the app and runs the dictation pipeline on the recording', async () => {
@@ -63,7 +68,7 @@ describe('practice recorder', () => {
       expect.objectContaining({ uri: 'file:///cache/practice.wav' }),
       expect.objectContaining({
         mode: 'dictate',
-        route: { provider: 'cloud', cleanupRoute: { mode: 'openwhispr', scope: 'cleanup' } },
+        route: EXPECTED_PRACTICE_ROUTE,
       }),
       expect.any(Object),
       expect.any(Function),
@@ -72,67 +77,58 @@ describe('practice recorder', () => {
     expect(recorder.active).toBe(false);
   });
 
-  it('formats the email practice into lines', async () => {
-    const recorder = new PracticeRecorder();
-    await recorder.start();
-    await expect(recorder.finish('email')).resolves.toContain('Hey Tim,\n\n');
-    expect(mockFormat.mock.calls[0][0].systemPrompt).toMatch(/email/);
-  });
-
-  it('keeps the cleaned dictation when formatting fails', async () => {
-    mockFormat.mockRejectedValueOnce(new Error('rate limited'));
-    const recorder = new PracticeRecorder();
-    await recorder.start();
-    await expect(recorder.finish('email')).resolves.toBe(
-      'Hey, are we still on for dinner tonight?',
+  it('runs Practice 2 as a single Cloud Assistant request without a second formatting pass', async () => {
+    mockProcess.mockResolvedValueOnce(
+      'Hi Tim,\n\nCould we move our call to Friday at 4pm?\n\nThanks',
     );
-  });
-
-  it('does not format the message practice', async () => {
     const recorder = new PracticeRecorder();
     await recorder.start();
-    await recorder.finish();
-    expect(mockFormat).not.toHaveBeenCalled();
-  });
-
-  it('runs Practice 2 as an Assistant request on Cloud and lays it out as an email', async () => {
-    const recorder = new PracticeRecorder();
-    await recorder.start();
-    await expect(recorder.finishWrite()).resolves.toContain('Hey Tim,\n\n');
+    await expect(recorder.finishWrite()).resolves.toBe(
+      'Hi Tim,\n\nCould we move our call to Friday at 4pm?\n\nThanks',
+    );
+    expect(mockProcess).toHaveBeenCalledTimes(1);
     expect(mockProcess).toHaveBeenCalledWith(
       expect.any(Object),
       expect.objectContaining({
         mode: 'write',
-        route: expect.objectContaining({ provider: 'cloud' }),
+        route: EXPECTED_PRACTICE_ROUTE,
       }),
       expect.any(Object),
       expect.any(Function),
     );
   });
 
-  it('asks for a real email: no [Name] placeholders, signed with the account first name', async () => {
-    const recorder = new PracticeRecorder();
-    await recorder.start();
-    await recorder.finishWrite();
-    expect(mockFormat).toHaveBeenCalledWith(
-      expect.objectContaining({
-        systemPrompt: expect.stringMatching(/Never leave placeholders.*sign it from Josh/),
-      }),
-    );
-  });
-
-  it('runs Practice 3 as Edit selection on the selected text only', async () => {
+  it('runs Practice 3 as Edit selection on Cloud for the selected text only', async () => {
     const recorder = new PracticeRecorder();
     await recorder.start();
     await recorder.finishEdit('Could we move our call?', 'Spanish');
     expect(mockProcess).toHaveBeenCalledWith(
       expect.any(Object),
-      expect.objectContaining({ mode: 'edit', selection: 'Could we move our call?' }),
+      expect.objectContaining({
+        mode: 'edit',
+        selection: 'Could we move our call?',
+        route: EXPECTED_PRACTICE_ROUTE,
+      }),
       expect.any(Object),
       expect.any(Function),
     );
-    expect(mockFormat).not.toHaveBeenCalled();
     expect(mockDelete).toHaveBeenCalled();
+  });
+
+  it('awaits ensureAnonymousSession before Cloud transcription when sessionCookie is still missing', async () => {
+    mockSessionCookie = null;
+    const recorder = new PracticeRecorder();
+    await recorder.start();
+    await recorder.finish();
+    expect(mockEnsureAnonymous).toHaveBeenCalledTimes(1);
+    expect(mockProcess).toHaveBeenCalledTimes(1);
+  });
+
+  it('preserves surrounding whitespace on Practice 3 Edit selection replacements', async () => {
+    mockProcess.mockResolvedValueOnce('more friendly ');
+    const recorder = new PracticeRecorder();
+    await recorder.start();
+    await expect(recorder.finishEdit('friendly ', 'Spanish')).resolves.toBe('more friendly ');
   });
 
   it('throws the recording away on cancel', async () => {
@@ -216,8 +212,9 @@ describe('practice recorder, starting twice', () => {
 });
 
 describe('practice failure copy', () => {
-  const t = (key: 'noSpeech' | 'practiceFailed' | 'noSpeechHold' | 'practiceFailedHold') =>
-    onboardingEnglish[key];
+  const t = (
+    key: 'noSpeech' | 'practiceFailed' | 'noSpeechHold' | 'practiceFailedHold' | 'practiceSignIn',
+  ) => onboardingEnglish[key];
   const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
   afterAll(() => warn.mockRestore());
 
@@ -247,6 +244,46 @@ describe('practice failure copy', () => {
     );
     expect(onboardingEnglish.noSpeechHold).toMatch(/Hold the bubble/);
     expect(onboardingEnglish.practiceFailedHold).toMatch(/Hold the bubble/);
+  });
+
+  it('explains ACCOUNT_REQUIRED and points at Skip once the anonymous onboarding tries are spent', () => {
+    expect(practiceFailure(t, new AccountRequiredError(), 'hold')).toBe(
+      onboardingEnglish.practiceSignIn,
+    );
+    expect(
+      practiceFailure(
+        t,
+        Object.assign(new Error('Create an account to use this feature'), {
+          status: 403,
+          code: 'ACCOUNT_REQUIRED',
+        }),
+        'hold',
+      ),
+    ).toBe(onboardingEnglish.practiceSignIn);
+    expect(onboardingEnglish.practiceSignIn).not.toMatch(/try again/i);
+    // Practice 1 (tap) and transient missing-session messages stay retryable rather than blaming the assistant.
+    expect(
+      practiceFailure(
+        t,
+        new Error('Not authenticated. Please sign in to use cloud transcription.'),
+      ),
+    ).toBe(onboardingEnglish.practiceFailed);
+    expect(
+      practiceFailure(
+        t,
+        new Error('Not authenticated. Please sign in to use cloud transcription.'),
+        'hold',
+      ),
+    ).toBe(onboardingEnglish.practiceFailedHold);
+  });
+
+  it('translates practiceSignIn and keeps neutral sample email sign-offs across all 10 locales', () => {
+    expect(onboardingEnglish.editEmailSample).not.toMatch(/Josh/);
+    for (const [locale, bundle] of Object.entries(onboardingTranslations)) {
+      expect(bundle.practiceSignIn?.trim().length).toBeGreaterThan(0);
+      expect(bundle.editEmailSample).not.toMatch(/Josh|Джош|جوش/);
+      expect(locale.length).toBeGreaterThan(0);
+    }
   });
 });
 
