@@ -109,6 +109,9 @@ struct DirectDependencies {
   /// True when `holdOtherAudio()` still owns a paused-audio interruption that has not yet been
   /// deactivated by `resumeOtherAudio()`.
   var isHoldingOtherAudio: () -> Bool = { false }
+  /// True when an audio hold or queued/in-flight audio-session resume/deactivation is active,
+  /// so touch-down prewarm yields to `start()`'s serialized `cancelAudioResume()`.
+  var isAudioResumeInFlight: () -> Bool = { false }
   /// Releases a held audio session without notifying other apps to resume (used when a resume
   /// expired across suspension or a phone call became active).
   var dropHeldOtherAudio: () -> Void = {}
@@ -368,7 +371,7 @@ final class DirectDictation {
     }
     guard job == nil, generation == nil, !deps.isMeetingRecording(), readDocumentID?() != nil,
       !DirectAudioRoute.hasBluetoothPort(deps.readRoutePortTypes()),
-      !pausedOtherAudio, !deps.isOtherAudioPlaying(),
+      !pausedOtherAudio, !deps.isAudioResumeInFlight(), !deps.isOtherAudioPlaying(),
       let (config, _, _) = newTakeContext(), !audioRouteBlocks(config)
     else { return }
     deps.capture.prewarm()
@@ -816,6 +819,12 @@ final class DirectDictation {
         resumeOtherAudioSoon()
         return
       }
+      if let current = job, deps.isCallActive() || deps.isMeetingRecording() {
+        resumeOtherAudioSoon()
+        discardCaptureJob(current, resetCapture: true)
+        state = .idle
+        return
+      }
       if let current = job, shouldRetryCaptureStart(reason: reason, job: current) {
         retryCaptureStart(current)
         return
@@ -830,8 +839,13 @@ final class DirectDictation {
       let hasSpeech = capturedMs > 0 && (job?.hasLiveSignal ?? false) && !(job?.meter.result(gain: gain).noSpeechLikely ?? true)
       // Unexpected capture death without usable speech (0 ms, < 250 ms, or dead/silent buffers)
       // is a broken capture session, not user silence: trip the fallback rather than loop on "No speech".
+      // If a phone call or meeting interrupted capture before speech, yield cleanly without tripping
+      // the 5-minute captureUnavailable refusal cooldown.
       if hasSpeech {
         finishRecording(upload: true)
+      } else if let current = job, deps.isCallActive() || deps.isMeetingRecording() {
+        discardCaptureJob(current, resetCapture: true)
+        state = .idle
       } else {
         captureUnavailable()
       }
@@ -862,12 +876,15 @@ final class DirectDictation {
     startTimer?.cancel()
     startTimer = nil
     deps.capture.reset()
-    // Defensive against any DirectCapture whose reset() emits "stopped" or re-enters state.
+    guard state == .starting, job?.token == current.token else {
+      resumeOtherAudioSoon()
+      return
+    }
+    // Defensive against any DirectCapture whose reset() emits "stopped" while staying in .starting.
     resumeAudioTimer?.cancel()
     resumeAudioTimer = nil
     resumeAudioDeadlineMs = nil
     deps.cancelAudioResume()
-    guard state == .starting, job?.token == current.token else { return }
     let portTypes = deps.readRoutePortTypes()
     isStartingOverBluetooth = DirectAudioRoute.hasBluetoothPort(portTypes)
     let retryStartedAtMs = deps.store.now()
@@ -919,7 +936,7 @@ final class DirectDictation {
       deps.dropHeldOtherAudio()
       return
     }
-    guard !deps.isCallActive() else {
+    guard !deps.isCallActive(), !deps.isMeetingRecording() else {
       lastTakeStartedWithOtherAudio = false
       deps.dropHeldOtherAudio()
       return
