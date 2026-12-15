@@ -24,6 +24,8 @@ const RESOURCE_FILES = [
   'lexicon-fr.bin',
   'emoji.bin',
 ];
+// Header files in ios/, copied alongside sources so Objective-C++ and Swift bridging compile.
+const HEADER_FILES = ['KeyboardLlamaBridge.h', 'OpenWhisprKeyboard-Bridging-Header.h'];
 // Copied from ios/ into the generated project and wired into the keyboard target. `source`
 // is the path inside ios/ when it differs from the name the file gets in the project.
 const EXTENSION_FILES = [
@@ -43,8 +45,11 @@ const EXTENSION_FILES = [
   { name: 'DirectDictationAudio.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
   { name: 'DirectDictationConfig.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
   { name: 'DirectLocalTranscription.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
+  { name: 'DirectLocalCleanup.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
   { name: 'MeetingCaptureLease.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
   { name: 'KeyboardParakeetTranscriber.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
+  { name: 'KeyboardLocalCleanupRunner.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
+  { name: 'KeyboardLlamaBridge.mm', fileType: 'sourcecode.cpp.objcpp', phase: 'Sources' },
   { name: 'KeyGeometry.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
   { name: 'TypingLexicon.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
   { name: 'Autocorrector.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
@@ -85,6 +90,14 @@ const LEGACY_DERIVED_DATA_SETTING_KEYS = [
   'BUILD_ROOT_TO_DERIVED_DATA_SUFFIX_install',
 ];
 const LEGACY_FLUIDAUDIO_CHECKOUT_FRAGMENT = 'SourcePackages/checkouts/FluidAudio';
+// Local cleanup links the prebuilt dynamic rnllama.xcframework that llama.rn installs for the app.
+// CocoaPods already embeds rnllama.framework into the host app's Frameworks/, so the keyboard
+// links without embedding and resolves it via @executable_path/../../Frameworks.
+const RNLLAMA_XCFRAMEWORK = {
+  name: 'rnllama.xcframework',
+  relativePath: '../node_modules/llama.rn/ios/rnllama.xcframework',
+};
+
 const FLUIDAUDIO_SOURCES = `\${PROJECT_DIR}/${VENDOR_RELATIVE_PATH}/Sources`;
 // FluidAudio's module built for the app sits in the same products folder, but its two C
 // helper modules aren't on the keyboard's search path without these maps.
@@ -150,6 +163,9 @@ function writeExtensionSupportFiles(platformProjectRoot, environment) {
       path.join(pluginSourceDir, file.source ?? file.name),
       path.join(extensionDir, file.name),
     );
+  }
+  for (const header of HEADER_FILES) {
+    fs.copyFileSync(path.join(pluginSourceDir, header), path.join(extensionDir, header));
   }
 
   const infoPlist = readPlist(path.join(pluginSourceDir, 'Info.plist'));
@@ -615,6 +631,52 @@ function linkFluidAudio(xcodeProject, targetUuid) {
   );
 }
 
+// Links rnllama.xcframework into the keyboard's Frameworks phase (Link Only; CocoaPods embeds
+// rnllama.framework into the host app's Frameworks directory). Reused across prebuilds.
+function linkRnLlama(xcodeProject, targetUuid) {
+  const fileRefUuid =
+    findObjectUuid(
+      xcodeProject,
+      'PBXFileReference',
+      (entry) => unquote(entry?.path) === RNLLAMA_XCFRAMEWORK.relativePath,
+    ) ||
+    addObject(
+      xcodeProject,
+      'PBXFileReference',
+      {
+        lastKnownFileType: 'wrapper.xcframework',
+        name: RNLLAMA_XCFRAMEWORK.name,
+        path: `"${RNLLAMA_XCFRAMEWORK.relativePath}"`,
+        sourceTree: 'SOURCE_ROOT',
+      },
+      RNLLAMA_XCFRAMEWORK.name,
+    );
+
+  const mainGroup = xcodeProject.getPBXGroupByKey(
+    xcodeProject.getFirstProject().firstProject.mainGroup,
+  );
+  if (mainGroup?.children) {
+    addReference(mainGroup.children, fileRefUuid, RNLLAMA_XCFRAMEWORK.name);
+  }
+
+  const buildFileComment = `${RNLLAMA_XCFRAMEWORK.name} in Frameworks`;
+  const buildFileUuid =
+    findObjectUuid(xcodeProject, 'PBXBuildFile', (entry) => entry?.fileRef === fileRefUuid) ||
+    addObject(
+      xcodeProject,
+      'PBXBuildFile',
+      { fileRef: fileRefUuid, fileRef_comment: RNLLAMA_XCFRAMEWORK.name },
+      buildFileComment,
+    );
+  ensurePhaseMembershipForTarget(
+    xcodeProject,
+    targetUuid,
+    buildFileUuid,
+    RNLLAMA_XCFRAMEWORK.name,
+    'Frameworks',
+  );
+}
+
 function withKeyboardExtension(config) {
   const appVersion = config.version || '1.0';
 
@@ -668,6 +730,7 @@ function withKeyboardExtension(config) {
     const productRefUuid = xcodeProject.pbxNativeTargetSection()?.[targetKey]?.productReference;
     ensureExtensionFiles(xcodeProject, targetKey, extensionGroupKey);
     linkFluidAudio(xcodeProject, targetKey);
+    linkRnLlama(xcodeProject, targetKey);
 
     // Set build settings for the extension target.
     const buildSettings = {
@@ -676,11 +739,16 @@ function withKeyboardExtension(config) {
       PRODUCT_BUNDLE_IDENTIFIER: extensionBundleId,
       PRODUCT_NAME: EXTENSION_NAME,
       SWIFT_VERSION: '5.0',
+      SWIFT_OBJC_BRIDGING_HEADER: `"$(SRCROOT)/${EXTENSION_NAME}/OpenWhisprKeyboard-Bridging-Header.h"`,
       TARGETED_DEVICE_FAMILY: '"1,2"',
       // FluidAudio's minimum.
       IPHONEOS_DEPLOYMENT_TARGET: '17.0',
-      // FastClusterWrapper is C++.
-      OTHER_LDFLAGS: '"$(inherited) -lc++"',
+      // FastClusterWrapper and KeyboardLlamaBridge are C++20; Accelerate backs ggml CPU BLAS.
+      OTHER_CPLUSPLUSFLAGS: '"$(inherited) -std=c++20"',
+      OTHER_LDFLAGS: '"$(inherited) -lc++ -framework Accelerate"',
+      // Share rnllama.framework from the containing app's Frameworks directory without embedding a second copy.
+      LD_RUNPATH_SEARCH_PATHS:
+        '"$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"',
       OTHER_SWIFT_FLAGS: `"$(inherited) ${FLUIDAUDIO_SWIFT_FLAGS}"`,
       // Marks the real keyboard target, so KeyboardParakeetTranscriber.swift fails the build when
       // FluidAudio isn't linked; the swiftc test harnesses compile the same sources without it.
@@ -762,6 +830,7 @@ function withKeyboardExtension(config) {
 
 module.exports = withKeyboardExtension;
 module.exports.EXTENSION_FILES = EXTENSION_FILES;
+module.exports.HEADER_FILES = HEADER_FILES;
 module.exports.RESOURCE_FILES = RESOURCE_FILES;
 module.exports.ensureExtensionFiles = ensureExtensionFiles;
 module.exports.ensureExtensionGroup = ensureExtensionGroup;

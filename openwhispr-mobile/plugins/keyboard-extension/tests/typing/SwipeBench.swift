@@ -15,6 +15,9 @@ extension SwipeParameters {
     case "languageWeight": languageWeight = value
     case "cornerCut": cornerCut = value
     case "endWeight": endWeight = value
+    case "alignWeight": alignWeight = value
+    case "cornerWeight": cornerWeight = value
+    case "sharkBlend": sharkBlend = value
     default: fatalError("Unknown parameter \(name)")
     }
   }
@@ -198,6 +201,7 @@ enum SwipeSentencesBench {
     let elisions = environment.language.elisions
     let edges = CharacterSet.punctuationCharacters.union(.symbols)
     var words = 0, top1 = 0, top3 = 0, missing = 0
+    var inLexTop1 = 0, inLexTop3 = 0, oovTop1 = 0, oovTop3 = 0
 
     for sentence in environment.lines("sentences.\(environment.language.rawValue).\(environment.split).txt") {
       var previousID: Int? = TypingLexicon.sentenceStart
@@ -219,21 +223,67 @@ enum SwipeSentencesBench {
         else { continue }
         let lower = word.lowercased()
         words += 1
-        guard lexicon.ids(forKey: lexicon.key(of: word)).contains(where: { lexicon.word($0).lowercased() == lower }) else {
-          missing += 1
-          continue
-        }
+        let inLexicon = lexicon.ids(forKey: lexicon.key(of: word)).contains(where: { lexicon.word($0).lowercased() == lower })
+        if !inLexicon { missing += 1 }
         let candidates = decoder.decode(path: path, previousID: before, limit: 3).map { $0.lowercased() }
-        if candidates.first == lower { top1 += 1 }
-        if candidates.contains(lower) { top3 += 1 }
+        if candidates.first == lower {
+          top1 += 1
+          if inLexicon { inLexTop1 += 1 } else { oovTop1 += 1 }
+        }
+        if candidates.contains(lower) {
+          top3 += 1
+          if inLexicon { inLexTop3 += 1 } else { oovTop3 += 1 }
+        }
         if verbose, candidates.first != lower {
-          print("\(candidates.contains(lower) ? "SECOND" : "MISS") \(lower) → \(candidates.joined(separator: " "))")
+          print("\(inLexicon ? "" : "OOV-")\(candidates.contains(lower) ? "SECOND" : "MISS") \(lower) → \(candidates.joined(separator: " "))")
         }
       }
     }
-    print("Swipe in sentences \(environment.language.rawValue)/\(environment.layout.rawValue) \(environment.split): \(words) words, \(percent(missing, words)) not in the lexicon (counted as failures)")
-    print("  top-1 \(percent(top1, words))  top-3 \(percent(top3, words))")
-    print("  of the words in the lexicon: top-1 \(percent(top1, words - missing))  top-3 \(percent(top3, words - missing))")
+    print("Swipe in sentences \(environment.language.rawValue)/\(environment.layout.rawValue) \(environment.split): \(words) words, \(percent(missing, words)) not in the lexicon")
+    print("  overall  top-1 \(percent(top1, words))  top-3 \(percent(top3, words))")
+    print("  in-lex   top-1 \(percent(inLexTop1, words - missing))  top-3 \(percent(inLexTop3, words - missing))")
+    print("  oov      top-1 \(percent(oovTop1, missing)) (\(oovTop1)/\(missing))  top-3 \(percent(oovTop3, missing)) (\(oovTop3)/\(missing))")
+  }
+}
+
+/// Benchmarks swiping unfamiliar / out-of-vocabulary words (like "Superwall", "OpenWhispr",
+/// compounds, inflections, and novel brand words) that are NOT in the bundled lexicon.
+enum SwipeOOVBench {
+  static let englishNovelWords = [
+    "superwall", "openwhispr", "substack", "doordash", "airpods", "facetime", "paywall",
+    "keystroke", "autoscroll", "overthinking", "workweek", "voiceover", "headspace",
+    "bookshop", "podcasting", "unfollow", "retyping", "shuttles", "googled", "renames",
+    "cockerspaniel", "firewalls", "sidekick", "clickbait", "newsletter", "smartwatch",
+    "screenplay", "backstory", "sunscreen", "headphones", "mindfulness", "brainstorm",
+    "kraxton", "velora", "zephyra", "trivium", "solaris", "nordex", "quantify", "vibecoding",
+  ]
+
+  static func run(_ environment: BenchEnvironment, verbose: Bool) {
+    let lexicon = environment.lexicon()
+    let geometry = environment.geometry()
+    let decoder = SwipeDecoder(lexicon: lexicon, geometry: geometry)
+    for (name, value) in environment.overrides { decoder.parameters.set(name, value) }
+    var generator = SeededGenerator(seed: SwipeBench.seed(for: environment.split) ^ 0x00F0_00F0)
+
+    let novel = environment.language == .english
+      ? englishNovelWords.filter { word in
+        !lexicon.ids(forKey: lexicon.key(of: word)).contains { lexicon.word($0).lowercased() == word }
+      }
+      : []
+
+    if !novel.isEmpty {
+      var top1 = 0, top3 = 0
+      for word in novel {
+        guard let path = SwipeSimulator.path(for: word, geometry: geometry, noise: 0.12, folding: lexicon.foldsAccents, generator: &generator) else { continue }
+        let decoded = decoder.decode(path: path, limit: 3).map { $0.lowercased() }
+        if decoded.first == word { top1 += 1 }
+        if decoded.contains(word) { top3 += 1 }
+        if verbose || decoded.first != word {
+          print("  \(decoded.first == word ? "ok  " : (decoded.contains(word) ? "2nd " : "MISS")) \(word) → \(decoded)")
+        }
+      }
+      print("Swipe OOV novel (\(environment.language.rawValue)/\(environment.layout.rawValue)): top-1 \(percent(top1, novel.count)) (\(top1)/\(novel.count))  top-3 \(percent(top3, novel.count)) (\(top3)/\(novel.count))")
+    }
   }
 }
 

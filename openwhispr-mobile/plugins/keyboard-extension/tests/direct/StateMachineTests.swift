@@ -111,11 +111,32 @@ final class FakeLocalTranscriber: DirectLocalTranscriber {
   }
 
   var readyModel: DirectLocalModel?
+  var loadableModels: Set<DirectLocalModel> = []
   var prepared: [DirectLocalModel] = []
   var releases = 0
   var calls: [Call] = []
+  private var waiters: [(model: DirectLocalModel, completion: (Bool) -> Void, handle: FakeTranscription)] = []
+
+  func canLoad(_ model: DirectLocalModel) -> Bool {
+    readyModel == model || loadableModels.contains(model)
+  }
 
   func prepare(_ model: DirectLocalModel) { prepared.append(model) }
+
+  func waitUntilReady(_ model: DirectLocalModel, completion: @escaping (Bool) -> Void) -> DirectCancellable {
+    let handle = FakeTranscription()
+    waiters.append((model: model, completion: completion, handle: handle))
+    return handle
+  }
+
+  func finishLoading(_ model: DirectLocalModel, ready: Bool) {
+    if ready { readyModel = model }
+    let matching = waiters.filter { $0.model == model }
+    waiters.removeAll { $0.model == model }
+    for entry in matching where !entry.handle.cancelled {
+      entry.completion(ready)
+    }
+  }
 
   func release() {
     guard readyModel != nil else { return }
@@ -134,6 +155,42 @@ final class FakeLocalTranscriber: DirectLocalTranscriber {
 
   func succeed(_ text: String) { calls.last?.completion(.success(text)) }
   func fail() { calls.last?.completion(.failure(NSError(domain: "parakeet", code: 1))) }
+}
+
+final class FakeLocalCleaner: DirectLocalCleaner {
+  struct Call {
+    let rawText: String
+    let spec: DirectLocalCleanupSpec
+    let releaseSpeechModel: () -> Void
+    let handle: FakeTranscription
+    let completion: (Result<String, Error>) -> Void
+  }
+
+  var calls: [Call] = []
+  var releases = 0
+  var memoryReleases = 0
+
+  func clean(
+    rawText: String,
+    spec: DirectLocalCleanupSpec,
+    releaseSpeechModel: @escaping () -> Void,
+    completion: @escaping (Result<String, Error>) -> Void
+  ) -> DirectCancellable {
+    let handle = FakeTranscription()
+    calls.append(Call(
+      rawText: rawText,
+      spec: spec,
+      releaseSpeechModel: releaseSpeechModel,
+      handle: handle,
+      completion: completion
+    ))
+    return handle
+  }
+
+  func release() { releases += 1 }
+  func releaseWhenIdle() { memoryReleases += 1 }
+  func succeed(_ text: String) { calls.last?.completion(.success(text)) }
+  func fail() { calls.last?.completion(.failure(NSError(domain: "cleanup", code: 1))) }
 }
 
 final class FakeScheduler: DirectScheduler {
@@ -186,8 +243,10 @@ final class Harness {
   /// The text before the cursor, as `readContextBefore` reports it.
   var contextBefore: String?
   let transcriber = FakeLocalTranscriber()
+  let cleaner = FakeLocalCleaner()
   /// False for a keyboard where Parakeet can't run (takes effect on the next process).
   var transcriberAvailable = true
+  var cleanerAvailable = true
   /// The keyboard's effective translation target, as `readTranslation` reports it.
   var translation: (code: String, label: String)?
   var translationReads = 0
@@ -248,6 +307,7 @@ final class Harness {
       },
       makeBoundary: { "B" },
       localTranscriber: transcriberAvailable ? transcriber : nil,
+      localCleaner: cleanerAvailable ? cleaner : nil,
       isMeetingRecording: { [unowned self] in
         MeetingCaptureLease.isMeetingRecording(defaults: self.meetingDefaults, nowMs: self.clock.ms)
       },

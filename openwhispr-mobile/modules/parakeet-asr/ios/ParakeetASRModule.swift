@@ -48,9 +48,12 @@ public class ParakeetASRModule: Module {
   // Standalone sampler used to bracket the Whisper benchmark run (driven from JS) with the SAME
   // probe as Parakeet.
   private let externalSampler = PeakSampler()
+  private let fastDownloader = FastModelDownloader()
 
   public func definition() -> ModuleDefinition {
     Name("ParakeetASR")
+
+    Events("onDownloadProgress")
 
     // --- Model management (consent-gated in JS, mirroring the diarization module) ---
 
@@ -223,7 +226,63 @@ public class ParakeetASRModule: Module {
     }
 
     AsyncFunction("cleanupModelsDirectory") { () -> String in
-      return try SharedSpeechModels.cleanupModelsDirectory().path
+      return try SharedSpeechModels.cleanupModelsDirectory(appGroupId: Self.appGroupId).path
+    }
+
+    AsyncFunction("downloadFile") {
+      (id: String, url: String, destinationUri: String, expectedBytes: Double?, promise: Promise) in
+      let destinationURL = Self.fileURL(from: destinationUri)
+      let expectedInt64 = expectedBytes.map { Int64($0) }
+      Task.detached(priority: .userInitiated) { [weak self] in
+        guard let self else {
+          promise.reject("CANCELLED", "Download cancelled.")
+          return
+        }
+        let bgTaskId = await MainActor.run { () -> UIBackgroundTaskIdentifier in
+          var taskId: UIBackgroundTaskIdentifier = .invalid
+          taskId = UIApplication.shared.beginBackgroundTask(withName: "OpenWhisprModelDownload") {
+            self.fastDownloader.pauseForBackground(id: id)
+            if taskId != .invalid {
+              UIApplication.shared.endBackgroundTask(taskId)
+              taskId = .invalid
+            }
+          }
+          return taskId
+        }
+        defer {
+          if bgTaskId != .invalid {
+            Task { @MainActor in
+              UIApplication.shared.endBackgroundTask(bgTaskId)
+            }
+          }
+        }
+        do {
+          try await self.fastDownloader.download(
+            id: id,
+            urlString: url,
+            destination: destinationURL,
+            expectedBytes: expectedInt64
+          ) { [weak self] bytesWritten, totalBytes in
+            self?.sendEvent(
+              "onDownloadProgress",
+              [
+                "id": id,
+                "bytesWritten": Double(bytesWritten),
+                "totalBytes": Double(totalBytes),
+              ]
+            )
+          }
+          promise.resolve(nil)
+        } catch let error as FastModelDownloader.DownloadError {
+          promise.reject(error.code, error.localizedDescription)
+        } catch {
+          promise.reject("DOWNLOAD_ERROR", error.localizedDescription)
+        }
+      }
+    }
+
+    AsyncFunction("cancelDownload") { (id: String) in
+      self.fastDownloader.cancel(id: id)
     }
 
     AsyncFunction("deleteModel") { (version: String, promise: Promise) in

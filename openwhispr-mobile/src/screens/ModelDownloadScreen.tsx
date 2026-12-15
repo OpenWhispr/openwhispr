@@ -143,7 +143,7 @@ function getActivePhase(row: RenderableModelRow, download: ModelDownloadEntry): 
     const doneMb = Math.min(Math.round(totalMb * transferFraction), totalMb);
     return {
       title: `Downloading · ${percent}%`,
-      subtitle: `${doneMb} of ${totalMb} MB · Continues in background`,
+      subtitle: `${doneMb} of ${totalMb} MB · Keep app open while downloading`,
       percent,
       indeterminate: false,
     };

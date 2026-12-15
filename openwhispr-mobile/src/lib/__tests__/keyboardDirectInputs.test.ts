@@ -87,6 +87,12 @@ jest.mock('@/lib/keyboardLocalEngine', () => ({
   subscribeKeyboardLocalEngine: jest.fn(() => jest.fn()),
 }));
 
+jest.mock('@/lib/keyboardLocalCleanup', () => ({
+  readKeyboardLocalCleanup: jest.fn(() => null),
+  refreshKeyboardLocalCleanup: jest.fn(async () => undefined),
+  subscribeKeyboardLocalCleanup: jest.fn(() => jest.fn()),
+}));
+
 describe('gatherKeyboardDirectInputs — assistant gating', () => {
   const baseUser = {
     id: 'user-1',

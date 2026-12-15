@@ -77,7 +77,8 @@ extension TypingTests {
       check("\(name): a clean swipe of \(word) gives it first, not \(decoded)", decoded.first?.lowercased() == word)
     }
 
-    // Whatever the finger draws, the answer is whole words from the lexicon.
+    // Closed-vocabulary mode only ever returns words from the lexicon.
+    decoder.parameters.openVocabularyEnabled = false
     var onlyWords = true
     for _ in 0..<300 {
       let keys = Array(geometry.centres.values)
@@ -93,7 +94,24 @@ extension TypingTests {
         if !known || lexicon.key(of: word).count < 2 { onlyWords = false }
       }
     }
-    check("\(name): a swipe only ever gives lexicon words", onlyWords)
+    check("\(name): closed-vocabulary swipe only ever gives lexicon words", onlyWords)
+    decoder.parameters.openVocabularyEnabled = true
+
+    // Open-vocabulary swipe: unfamiliar compounds and user-learned words can be swiped.
+    if environment.language == .english {
+      for oov in ["superwall", "autoscroll", "cockerspaniel"] {
+        if let path = SwipeSimulator.path(for: oov, geometry: geometry, noise: 0, folding: folding, generator: &generator) {
+          let decoded = decoder.decode(path: path, limit: 3).map { $0.lowercased() }
+          check("en: open-vocabulary swipe of \(oov) recovers it (\(decoded))", decoded.first == oov)
+        }
+      }
+      decoder.setSupplementaryWords(["OpenWhispr"])
+      if let path = SwipeSimulator.path(for: "openwhispr", geometry: geometry, noise: 0, folding: folding, generator: &generator) {
+        let decoded = decoder.decode(path: path, limit: 3)
+        check("en: supplementary learned word OpenWhispr swipes first (\(decoded))", decoded.first == "OpenWhispr")
+      }
+      decoder.setSupplementaryWords([])
+    }
     check("\(name): a path of one point gives nothing", decoder.decode(path: [CGPoint(x: 50, y: 20)]).isEmpty)
     check("\(name): a path far from the keys gives nothing", decoder.decode(
       path: [CGPoint(x: -400, y: -400), CGPoint(x: -300, y: -400)]

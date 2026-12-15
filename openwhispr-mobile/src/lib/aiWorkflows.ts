@@ -5,6 +5,7 @@ import { localModeDefault, MODE_LABELS, type CloudAccess } from '@/lib/inference
 import { isLocalModelKey, LOCAL_MODEL_TITLES } from '@/lib/localModelCatalog';
 import {
   isLocalCleanupOptionKey,
+  LOCAL_CLEANUP_GGUF_ENABLED,
   LOCAL_CLEANUP_MODEL_TITLES,
   type LocalCleanupChoice,
 } from '@/lib/localCleanupCatalog';
@@ -192,7 +193,8 @@ export function workflowSummary(
   if (
     scope === 'cleanup' &&
     selection.mode === 'local' &&
-    isLocalCleanupOptionKey(selection.modelId)
+    isLocalCleanupOptionKey(selection.modelId) &&
+    (LOCAL_CLEANUP_GGUF_ENABLED || selection.modelId === 'apple-fm')
   )
     return LOCAL_CLEANUP_MODEL_TITLES[selection.modelId];
   if (activeMode === 'private' && (scope === 'dictation' || scope === 'noteChat'))

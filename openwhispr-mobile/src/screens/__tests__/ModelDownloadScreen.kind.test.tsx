@@ -232,7 +232,7 @@ it('does not restart a model that is already downloading and shows progress, bac
   await renderAsync(<ModelDownloadScreen />);
 
   expect(screen.getByText('Downloading · 35%')).toBeTruthy();
-  expect(screen.getByText(/of 530 MB · Continues in background/)).toBeTruthy();
+  expect(screen.getByText(/of 530 MB · Keep app open while downloading/)).toBeTruthy();
   expect(mockStartDownload).not.toHaveBeenCalled();
 
   await fireEventAsync.press(screen.getByLabelText('Cancel OpenWhispr Ribbon 1 download'));
@@ -312,7 +312,7 @@ it('shows active progress and cancel on a secondary model row', async () => {
   await renderAsync(<ModelDownloadScreen />);
 
   expect(screen.getByText('Downloading · 42%')).toBeTruthy();
-  expect(screen.getByText(/of 443 MB · Continues in background/)).toBeTruthy();
+  expect(screen.getByText(/of 443 MB · Keep app open while downloading/)).toBeTruthy();
 
   await fireEventAsync.press(screen.getByLabelText('Cancel Parakeet v2 download'));
   expect(mockCancelDownload).toHaveBeenCalledWith('parakeet-v2');

@@ -90,6 +90,8 @@ struct DirectDependencies {
   var makeBoundary: () -> String
   /// Parakeet in the keyboard; nil where it can't run, which leaves Local snapshots ineligible.
   var localTranscriber: DirectLocalTranscriber?
+  /// On-device OpenWhispr Text Edit GGUF runner; nil skips in-keyboard cleanup and keeps raw text.
+  var localCleaner: DirectLocalCleaner? = nil
   /// The app is recording a meeting (`MeetingCaptureLease`): a new take would take the
   /// microphone from it, so none starts. A take already running is left alone.
   var isMeetingRecording: () -> Bool = { false }
@@ -1035,7 +1037,13 @@ final class DirectDictation {
     let wav = store.wavURL(jobId: current.jobId)
     // The model loaded now must be the one the take started with: the language may have moved
     // the route from v2 to v3 since, and v2 must never transcribe German.
-    guard let transcriber = deps.localTranscriber, transcriber.readyModel == model else {
+    guard let transcriber = deps.localTranscriber else {
+      failJob(.tryAgain, turnOff: false)
+      return
+    }
+    let readyNow = transcriber.readyModel == model
+    let canWaitForLoad = transcriber.readyModel == nil && transcriber.canLoad(model)
+    guard readyNow || canWaitForLoad else {
       failJob(.tryAgain, turnOff: false)
       return
     }
@@ -1048,16 +1056,104 @@ final class DirectDictation {
     }
     state = .transcribing
     let token = current.token
+    if readyNow {
+      runLocalTranscription(
+        transcriber: transcriber, wav: wav, model: model, languageHint: languageHint, token: token
+      )
+      return
+    }
+    transcriber.prepare(model)
+    var settled = false
+    var timeout: DirectCancellable?
+    var waiter: DirectCancellable?
+    let settle: (Bool) -> Void = { [weak self] ready in
+      guard !settled else { return }
+      settled = true
+      timeout?.cancel()
+      timeout = nil
+      waiter?.cancel()
+      waiter = nil
+      guard let self, self.job?.token == token else { return }
+      self.inFlight = nil
+      guard ready, transcriber.readyModel == model else {
+        self.failJob(.tryAgain, turnOff: false)
+        return
+      }
+      self.runLocalTranscription(
+        transcriber: transcriber, wav: wav, model: model, languageHint: languageHint, token: token
+      )
+    }
+    timeout = deps.scheduler.after(12) { settle(false) }
+    waiter = transcriber.waitUntilReady(model) { ready in settle(ready) }
+    inFlight = CompositeCancellable {
+      settled = true
+      timeout?.cancel()
+      waiter?.cancel()
+    }
+  }
+
+  private func runLocalTranscription(
+    transcriber: DirectLocalTranscriber,
+    wav: URL,
+    model: DirectLocalModel,
+    languageHint: String?,
+    token: Int
+  ) {
     inFlight = transcriber.transcribe(wavURL: wav, languageHint: languageHint) { [weak self] result in
       guard let self, self.job?.token == token else { return }
       self.inFlight = nil
       switch result {
       // No words is a failed take (its PCM kept for a retry), never an empty insert.
       case let .success(text) where !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
-        // Raw Parakeet text: snippets expand and, with no target on a Local job, nothing else.
-        self.translateThenFinish(text: text, original: text, cleanupApplied: nil, token: token)
+        if let localCleanup = self.job?.config.localCleanup, let cleaner = self.deps.localCleaner {
+          self.cleanUpLocally(raw: text, model: model, spec: localCleanup, cleaner: cleaner, token: token)
+        } else {
+          // Raw Parakeet text: snippets expand and, with no target on a Local job, nothing else.
+          self.translateThenFinish(text: text, original: text, cleanupApplied: nil, token: token)
+        }
       case .success, .failure:
         self.failJob(.tryAgain, turnOff: false)
+      }
+    }
+  }
+
+  /// Runs OpenWhispr Text Edit on-device after local transcription. Never fails the take or hands
+  /// over to the app: if cleanup cannot run (memory, timeout, missing file, invalid output), the
+  /// raw transcript is typed as-is.
+  private func cleanUpLocally(
+    raw: String,
+    model: DirectLocalModel,
+    spec: DirectLocalCleanupSpec,
+    cleaner: DirectLocalCleaner,
+    token: Int
+  ) {
+    var releasedSpeech = false
+    inFlight = cleaner.clean(
+      rawText: raw,
+      spec: spec,
+      releaseSpeechModel: { [weak self] in
+        releasedSpeech = true
+        self?.deps.localTranscriber?.release()
+      }
+    ) { [weak self] result in
+      guard let self, self.job?.token == token else { return }
+      self.inFlight = nil
+      let cleaned: String?
+      if case let .success(text) = result,
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      {
+        cleaned = text
+      } else {
+        cleaned = nil
+      }
+      self.translateThenFinish(
+        text: cleaned ?? raw,
+        original: raw,
+        cleanupApplied: cleaned != nil,
+        token: token
+      )
+      if releasedSpeech {
+        self.deps.localTranscriber?.prepare(model)
       }
     }
   }
@@ -1566,12 +1662,20 @@ final class DirectDictation {
       guard let cookie = deps.readCookie(config.userId), !cookie.isEmpty else { return nil }
       return (config, .cloud(cookie: cookie))
     case let .local(model, languageHint):
+      if config.localCleanup == nil, job == nil {
+        deps.localCleaner?.release()
+      }
       guard let transcriber = deps.localTranscriber else { return nil }
-      guard transcriber.readyModel == model else {
-        // Not ready (or another model loaded): load this one for the next take, and hand off
-        // this time.
+      if transcriber.readyModel != model {
+        guard transcriber.canLoad(model) else {
+          // Cannot load locally right now (missing files, low room, cooldown): ask once for
+          // refusal logging and hand off this time.
+          transcriber.prepare(model)
+          return nil
+        }
+        // Start loading on the Neural Engine in parallel while capture begins immediately, so
+        // tapping Tap to speak on a cold keyboard never hands over to the app.
         transcriber.prepare(model)
-        return nil
       }
       return (config, .local(model: model, languageHint: languageHint))
     }
@@ -1583,6 +1687,7 @@ final class DirectDictation {
   private func releaseUnneededLocalModel() {
     guard job == nil else { return }
     deps.localTranscriber?.release()
+    deps.localCleaner?.release()
   }
 
   /// The account a finished take may still be typed for, or with `sending`, a Cloud take sent
@@ -1663,4 +1768,9 @@ final class DirectDictation {
     capTimer?.cancel()
     capTimer = nil
   }
+}
+
+private struct CompositeCancellable: DirectCancellable {
+  let onCancel: () -> Void
+  func cancel() { onCancel() }
 }

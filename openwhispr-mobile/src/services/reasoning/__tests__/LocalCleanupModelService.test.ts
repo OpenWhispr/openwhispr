@@ -179,7 +179,7 @@ describe('LocalCleanupModelService', () => {
     });
   });
 
-  it('uses valid CPU flags (n_gpu_layers: 0, flash_attn_type: off, f16 KV cache) and releases CPU context when backgrounded', async () => {
+  it('uses fast CPU flags (n_gpu_layers: 0, n_threads: 2, state cache, AMX/repack enabled) and releases when RAM is unknown/low', async () => {
     Object.defineProperty(Platform, 'OS', { value: 'ios', configurable: true });
     Object.defineProperty(AppState, 'currentState', { value: 'background', configurable: true });
 
@@ -190,6 +190,9 @@ describe('LocalCleanupModelService', () => {
     expect(mockInitLlama).toHaveBeenCalledWith(
       expect.objectContaining({
         n_gpu_layers: 0,
+        no_gpu_devices: true,
+        n_threads: 2,
+        state_cache_budget_mb: 64,
         n_parallel: 1,
         use_mmap: true,
         flash_attn_type: 'off',
@@ -197,8 +200,26 @@ describe('LocalCleanupModelService', () => {
         cache_type_v: 'f16',
       }),
     );
-    // CPU context is released immediately when backgrounded rather than held on an idle timer.
+    expect(mockInitLlama.mock.calls[0]?.[0]).not.toHaveProperty('no_extra_bufts', true);
+    // CPU context is released immediately when backgrounded on <8 GB / unknown RAM devices.
     expect(mockRelease).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps background CPU context warm on 8 GB+ devices so repeated dictations avoid cold reload', async () => {
+    Object.defineProperty(Platform, 'OS', { value: 'ios', configurable: true });
+    Object.defineProperty(AppState, 'currentState', { value: 'background', configurable: true });
+    mockParakeet.isAvailable.mockReturnValue(true);
+    mockParakeet.deviceInfo.mockResolvedValue({ totalMemoryBytes: 8 * 1024 * 1024 * 1024 });
+
+    await LocalCleanupModelService.cleanText(modelId, {
+      text: 'um send the quarterly report to sarah today',
+    });
+    await LocalCleanupModelService.cleanText(modelId, {
+      text: 'uh let us meet at three pm',
+    });
+
+    expect(mockInitLlama).toHaveBeenCalledTimes(1);
+    expect(mockRelease).not.toHaveBeenCalled();
   });
 
   it('aborts active GPU completion on inactive transition, retries on CPU, and releases CPU afterwards', async () => {
@@ -646,5 +667,10 @@ describe('LocalCleanupModelService', () => {
     await expect(
       LocalCleanupModelService.cleanText(modelId, { text: 'hello world' }),
     ).rejects.toMatchObject({ code: 'LOCAL_MODEL_MISSING', retryable: false });
+  });
+
+  it('reports unavailable while LOCAL_CLEANUP_GGUF_ENABLED is false', () => {
+    jest.restoreAllMocks();
+    expect(LocalCleanupModelService.isAvailable()).toBe(false);
   });
 });

@@ -1,4 +1,4 @@
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
 
 /**
@@ -14,6 +14,7 @@ export const STALL_WINDOW_MS = 120_000;
 /** Consecutive dead pause/resume kicks a stalled transfer gets before we give up with an error. */
 export const MAX_STALL_KICKS = 3;
 const WATCHDOG_TICK_MS = 10_000;
+const PROGRESS_THROTTLE_MS = 150;
 /** File in staging that records the revision its contents were fetched from. */
 export const REVISION_MARKER = '.revision';
 
@@ -29,6 +30,8 @@ export interface DownloadRun {
   cancelled: boolean;
   /** The transfer currently in flight, so a cancel can abort it. Null between files. */
   resumable: FileSystem.DownloadResumable | null;
+  /** Cancels an active native iOS FastModelDownloader transfer, when one is running. */
+  cancelNative?: (() => Promise<void>) | null;
 }
 
 interface OneFileDownload {
@@ -110,7 +113,139 @@ async function transfer(
   }
 }
 
+function throttleProgress(
+  onBytes: (bytesWritten: number, totalExpectedBytes?: number) => void,
+): (bytesWritten: number, totalExpectedBytes?: number) => void {
+  let lastEmitAt = 0;
+  return (bytesWritten: number, totalExpectedBytes?: number): void => {
+    const now = Date.now();
+    const isComplete = totalExpectedBytes !== undefined && bytesWritten >= totalExpectedBytes;
+    if (!isComplete && now - lastEmitAt < PROGRESS_THROTTLE_MS) return;
+    lastEmitAt = now;
+    onBytes(bytesWritten, totalExpectedBytes);
+  };
+}
+
+type NativeFastDownloader = {
+  isAvailable: () => boolean;
+  downloadFile?: (
+    id: string,
+    url: string,
+    destinationUri: string,
+    expectedBytes?: number,
+    onProgress?: (bytesWritten: number, totalBytes: number) => void,
+  ) => Promise<void>;
+  cancelDownload?: (id: string) => Promise<void>;
+};
+
+let nativeDownloadCounter = 0;
+
+function getNativeFastDownloader(): NativeFastDownloader | null {
+  if (Platform.OS !== 'ios') return null;
+  try {
+    const mod = require('../../../modules/parakeet-asr/src') as {
+      ParakeetASR?: NativeFastDownloader;
+    };
+    const parakeet = mod.ParakeetASR;
+    if (parakeet?.isAvailable() && typeof parakeet.downloadFile === 'function') {
+      return parakeet;
+    }
+  } catch {
+    // Fall back to expo-file-system.
+  }
+  return null;
+}
+
+function waitForForegroundOrCancel(run: DownloadRun): Promise<void> {
+  if (run.cancelled || AppState.currentState === 'active') {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (): void => {
+      if (settled) return;
+      settled = true;
+      sub.remove();
+      clearInterval(poll);
+      resolve();
+    };
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active' || run.cancelled) finish();
+    });
+    const poll = setInterval(() => {
+      if (run.cancelled || AppState.currentState === 'active') finish();
+    }, 500);
+  });
+}
+
+async function downloadWithNativeFastDownloader(
+  downloader: NativeFastDownloader,
+  download: OneFileDownload,
+): Promise<void> {
+  const emitBytes = throttleProgress(download.onBytes);
+
+  while (true) {
+    if (download.run.cancelled) {
+      throw new DownloadCancelledError();
+    }
+    const id = `dl-${Date.now()}-${++nativeDownloadCounter}`;
+    download.run.cancelNative = async () => {
+      await downloader.cancelDownload?.(id).catch(() => undefined);
+    };
+
+    try {
+      await downloader.downloadFile!(
+        id,
+        download.url,
+        download.destination,
+        download.expectedSize,
+        (written, total) => {
+          emitBytes(written, total > 0 ? total : download.expectedSize);
+        },
+      );
+      if (download.run.cancelled) {
+        throw new DownloadCancelledError();
+      }
+      const info = await FileSystem.getInfoAsync(download.destination);
+      if (
+        !info.exists ||
+        (download.expectedSize !== undefined && info.size !== download.expectedSize)
+      ) {
+        await FileSystem.deleteAsync(download.destination, { idempotent: true });
+        throw new Error('The downloaded model file was incomplete. Please try again.');
+      }
+      return;
+    } catch (error) {
+      if (error instanceof DownloadCancelledError || download.run.cancelled) {
+        throw new DownloadCancelledError();
+      }
+      const code = (error as { code?: string })?.code;
+      if (code === 'BACKGROUND_PAUSED') {
+        download.run.cancelNative = null;
+        await waitForForegroundOrCancel(download.run);
+        continue;
+      }
+      if (code === 'CANCELLED') throw new DownloadCancelledError();
+      if (code === 'RATE_LIMITED') throw new Error(RATE_LIMIT_MESSAGE);
+      if (code === 'STALLED') throw new DownloadStalledError();
+      if (code === 'INCOMPLETE') {
+        throw new Error('The downloaded model file was incomplete. Please try again.');
+      }
+      if (code === 'HTTP_ERROR' && error instanceof Error && error.message) {
+        throw error;
+      }
+      if (__DEV__) {
+        console.warn('[resumableModelDownloader] native transfer failed', error);
+      }
+      throw new Error(TRANSPORT_MESSAGE);
+    } finally {
+      download.run.cancelNative = null;
+    }
+  }
+}
+
 async function downloadOneFile(download: OneFileDownload): Promise<void> {
+  const emitBytes = throttleProgress(download.onBytes);
   let lastProgressAt = Date.now();
   let kicks = 0;
   let gaveUp = false;
@@ -132,7 +267,7 @@ async function downloadOneFile(download: OneFileDownload): Promise<void> {
       lastProgressAt = Date.now();
       // Bytes arrived, so the last kick worked. Only consecutive dead kicks count towards giving up.
       kicks = 0;
-      download.onBytes(event.totalBytesWritten, event.totalBytesExpectedToWrite);
+      emitBytes(event.totalBytesWritten, event.totalBytesExpectedToWrite);
     },
   );
   download.run.resumable = resumable;
@@ -240,6 +375,12 @@ async function downloadOneFile(download: OneFileDownload): Promise<void> {
  * fresh redirect.
  */
 export async function downloadResumableFile(download: OneFileDownload): Promise<void> {
+  const nativeDownloader = getNativeFastDownloader();
+  if (nativeDownloader) {
+    await downloadWithNativeFastDownloader(nativeDownloader, download);
+    return;
+  }
+
   try {
     await downloadOneFile(download);
   } catch (error) {

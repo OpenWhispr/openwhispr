@@ -51,6 +51,8 @@ struct DirectDictationConfig: Equatable {
   let appVersion: String?
   let language: String?
   let cleanup: Cleanup
+  /// Present only for Local snapshots when an OpenWhispr Text Edit GGUF model should clean the take.
+  var localCleanup: DirectLocalCleanupSpec? = nil
   let dictionary: Dictionary
   let snippets: [Snippet]
   let translation: Translation
@@ -83,6 +85,7 @@ struct DirectDictationConfig: Equatable {
         language: nonEmpty(raw.cleanup?.language),
         toneApplies: raw.cleanup?.toneApplies ?? false
       ),
+      localCleanup: decodeLocalCleanup(raw, engine: engine),
       dictionary: Dictionary(
         personal: raw.dictionary?.personal ?? [],
         shared: raw.dictionary?.shared ?? [],
@@ -95,6 +98,20 @@ struct DirectDictationConfig: Equatable {
       ),
       assistant: decodeAssistant(raw, engine: engine),
       pausesOtherAudio: raw.pauseOtherAudio ?? false
+    )
+  }
+
+  // Only a Local snapshot runs OpenWhispr Text Edit inside the keyboard.
+  private static func decodeLocalCleanup(_ raw: Raw, engine: Engine) -> DirectLocalCleanupSpec? {
+    guard case .local = engine,
+      let localCleanup = raw.localCleanup,
+      let model = localCleanup.model.flatMap(DirectLocalCleanupModel.init(rawValue:)),
+      let systemPrompt = nonEmpty(localCleanup.systemPrompt)
+    else { return nil }
+    return DirectLocalCleanupSpec(
+      model: model,
+      systemPrompt: systemPrompt,
+      isDefaultProfile: localCleanup.isDefaultProfile ?? true
     )
   }
 
@@ -154,6 +171,12 @@ struct DirectDictationConfig: Equatable {
       let languageHint: String?
     }
 
+    struct RawLocalCleanup: Decodable {
+      let model: String?
+      let systemPrompt: String?
+      let isDefaultProfile: Bool?
+    }
+
     struct RawSnippet: Decodable {
       let trigger: String
       let replacement: String
@@ -178,6 +201,7 @@ struct DirectDictationConfig: Equatable {
     let enabled: Bool?
     let engine: String?
     let local: RawLocal?
+    let localCleanup: RawLocalCleanup?
     let userId: String?
     let apiBaseUrl: String?
     let appVersion: String?

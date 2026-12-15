@@ -1,3 +1,4 @@
+import { AppState } from 'react-native';
 import { resolveMobileInferenceRoute } from '@/lib/mobileProviders';
 import { ReasoningService } from '@/services/reasoning/ReasoningService';
 import {
@@ -123,7 +124,10 @@ async function prepareLocalRun(
     const trimmed = text.trim();
     const words = trimmed.split(/\s+/u).filter(Boolean).length;
     const effectiveUnits = Math.max(words, Math.ceil(trimmed.length / 4));
-    const timeoutMs = Math.max(CLEANUP_TIMEOUT_MS, 10_000 + (effectiveUnits / 10) * 1000);
+    const isBackgroundCpu = AppState.currentState !== 'active';
+    const timeoutMs = isBackgroundCpu
+      ? Math.max(30_000, 15_000 + (effectiveUnits / 4) * 1000)
+      : Math.max(CLEANUP_TIMEOUT_MS, 10_000 + (effectiveUnits / 10) * 1000);
     return { engine: 'openwhispr-gguf', timeoutMs };
   }
 

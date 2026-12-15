@@ -34,13 +34,37 @@ enum DirectLocalLanguage {
 protocol DirectLocalTranscriber: AnyObject {
   /// The model loaded and ready to transcribe, if any.
   var readyModel: DirectLocalModel? { get }
+  /// True when `model` is ready or can be loaded on this device (files present, Neural Engine
+  /// available, headroom available, not cooling down), so recording can start while it loads.
+  func canLoad(_ model: DirectLocalModel) -> Bool
   /// Loads `model` in the background when it isn't ready (or loading) already.
   func prepare(_ model: DirectLocalModel)
+  /// Invokes `completion(true)` once `model` is ready, or `completion(false)` if loading fails
+  /// or is cancelled by release/swap.
+  func waitUntilReady(_ model: DirectLocalModel, completion: @escaping (Bool) -> Void) -> DirectCancellable
   /// Lets go of the loaded model, or of a load under way, unless a transcription holds it.
   func release()
   func transcribe(
     wavURL: URL, languageHint: String?, completion: @escaping (Result<String, Error>) -> Void
   ) -> DirectCancellable
+}
+
+extension DirectLocalTranscriber {
+  func canLoad(_ model: DirectLocalModel) -> Bool { readyModel == model }
+
+  func waitUntilReady(_ model: DirectLocalModel, completion: @escaping (Bool) -> Void) -> DirectCancellable {
+    let ready = readyModel == model
+    var cancelled = false
+    DispatchQueue.main.async {
+      if !cancelled { completion(ready) }
+    }
+    return ImmediateWaitCancellable { cancelled = true }
+  }
+}
+
+private struct ImmediateWaitCancellable: DirectCancellable {
+  let onCancel: () -> Void
+  func cancel() { onCancel() }
 }
 
 /// Wraps the keyboard's 16 kHz mono Int16 PCM in a WAV header, which is what the transcriber

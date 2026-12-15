@@ -11,3 +11,10 @@ swiftc -swift-version 5 -parse-as-library -lz \
   "$ROOT/modules/parakeet-asr/tests/ZipArchiveExtractorTests.swift" \
   -o "$OUT"
 "$OUT"
+
+DL_OUT="$TMP_DIR/fast-model-downloader-tests"
+swiftc -swift-version 5 -parse-as-library \
+  "$ROOT/modules/parakeet-asr/ios/FastModelDownloader.swift" \
+  "$ROOT/modules/parakeet-asr/tests/FastModelDownloaderTests.swift" \
+  -o "$DL_OUT"
+"$DL_OUT"

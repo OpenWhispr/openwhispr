@@ -70,7 +70,7 @@ export function SlowDownloadSheet({
             </Text>
             <Text className="mt-1.5 text-[15px] leading-[20px] text-secondaryLabel">
               No need to wait. Continue setup on Cloud now — we&apos;ll finish your Local Mode
-              download in the background.
+              download while you use the app.
             </Text>
 
             <View className="mt-4 rounded-2xl border border-separator bg-secondarySystemGroupedBackground p-4">

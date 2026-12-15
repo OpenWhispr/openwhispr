@@ -4,7 +4,9 @@ import {
   type LocalEngineChoice,
 } from '@/services/transcription/localEngine';
 import { DEFAULT_TRANSLATE_PROMPT } from '@/config/prompts/registry';
+import { capDictionaryForLocalGguf, type LocalCleanupModelKey } from '@/lib/localCleanupCatalog';
 import { composerPromptParts, type ComposerPromptParts } from '@/services/agent/composerPrompt';
+import { buildTunedCleanupPrompt } from '@/services/reasoning/buildProviderPrompt';
 import {
   gatherKeyboardDirectInputs,
   subscribeKeyboardDirectInputs,
@@ -36,6 +38,12 @@ export interface KeyboardDirectConfig {
   engine: 'cloud' | 'local';
   /** Set only when the keyboard transcribes on this iPhone, so null whenever the path is off. */
   local: { model: KeyboardLocalModel; languageHint: string | null } | null;
+  /** Set when the keyboard runs OpenWhispr Text Edit GGUF cleanup locally after transcription. */
+  localCleanup: {
+    model: LocalCleanupModelKey;
+    systemPrompt: string;
+    isDefaultProfile: boolean;
+  } | null;
   userId: string | null;
   apiBaseUrl: string;
   appVersion: string | null;
@@ -72,6 +80,10 @@ export interface KeyboardDirectInputs {
   } | null;
   cleanupEnabled: boolean;
   customCleanupPrompt: boolean;
+  /** The active custom cleanup prompt text, when one is configured. */
+  customCleanupPromptText?: string;
+  /** Assistant name for substituting `{{agentName}}` inside custom cleanup prompts. */
+  cleanupAgentName?: string;
   cloudTranscriptionAllowed: boolean;
   overWordLimit: boolean;
   apiBaseUrl: string;
@@ -84,6 +96,8 @@ export interface KeyboardDirectInputs {
   localEngine: LocalEngineChoice | null;
   /** The single selected language for Ribbon 1 / Parakeet's decoder hint; null for none or several. */
   localLanguageHint: string | null;
+  /** The downloaded OpenWhispr Text Edit GGUF model to run inside the keyboard; null if none. */
+  localCleanupModel?: LocalCleanupModelKey | null;
   /** `isTranslationApplicable` for the dictation route, as the keyboard's Translate menu sees it. */
   translationApplies: boolean;
   /**
@@ -110,15 +124,29 @@ function isLocal(inputs: KeyboardDirectInputs): boolean {
   return inputs.route?.provider === 'local';
 }
 
+function hasInKeyboardLocalCleanup(inputs: KeyboardDirectInputs): boolean {
+  return Boolean(
+    isLocal(inputs) &&
+      inputs.cleanupEnabled &&
+      inputs.route?.cleanupMode === 'local' &&
+      !inputs.route.cleanupUnavailable &&
+      inputs.localCleanupModel,
+  );
+}
+
 // A Local take never reaches the network, so neither the session cookie nor anything the server
 // enforces (policy, word limits) applies. The account is still required: a guest keeps the
-// handoff. The keyboard types the raw transcript, so a custom cleanup prompt, which the user
-// wrote to change that text, keeps the handoff too; the default cleanup is skipped.
+// handoff. When an OpenWhispr Text Edit GGUF model is installed, the keyboard runs cleanup (including
+// custom prompts) directly inside `.appex`; without one, a custom cleanup prompt keeps the handoff.
 function localDisabledReason(inputs: KeyboardDirectInputs): KeyboardDirectDisabledReason | null {
   if (!inputs.userId) return 'signed_out';
   switch (inputs.localEngine?.engine) {
     case 'parakeet':
-      return inputs.cleanupEnabled && inputs.customCleanupPrompt ? 'custom_prompt' : null;
+      return inputs.cleanupEnabled &&
+        inputs.customCleanupPrompt &&
+        !hasInKeyboardLocalCleanup(inputs)
+        ? 'custom_prompt'
+        : null;
     case 'whisper':
       return 'local_engine_unsupported';
     default:
@@ -154,6 +182,25 @@ export function buildKeyboardDirectConfig(inputs: KeyboardDirectInputs): Keyboar
   // The assistant rides on the Cloud path's session and audio upload: a Local take never reaches
   // the network, and a provider or on-device assistant route is the app's to run.
   const assists = enabled && !local && inputs.assistant.onCloud;
+  const localCleanup = (() => {
+    if (!enabled || !hasInKeyboardLocalCleanup(inputs) || !inputs.localCleanupModel) {
+      return null;
+    }
+    const capped = capDictionaryForLocalGguf(inputs.dictionary);
+    const tuned = buildTunedCleanupPrompt({
+      text: '',
+      language: inputs.language ?? undefined,
+      customDictionary: capped.personal,
+      sharedDictionary: capped.shared,
+      customPrompt: inputs.customCleanupPrompt ? inputs.customCleanupPromptText : undefined,
+      agentName: inputs.cleanupAgentName,
+    });
+    return {
+      model: inputs.localCleanupModel,
+      systemPrompt: tuned.systemPrompt,
+      isDefaultProfile: tuned.isDefaultProfile,
+    };
+  })();
   return {
     version: 2,
     enabled,
@@ -166,14 +213,16 @@ export function buildKeyboardDirectConfig(inputs: KeyboardDirectInputs): Keyboar
             languageHint: inputs.localLanguageHint,
           }
         : null,
+    localCleanup,
     // Nothing personal sits in the App Group for a path that is off.
     userId: enabled ? inputs.userId : null,
     apiBaseUrl: inputs.apiBaseUrl,
     appVersion: inputs.appVersion,
     language: inputs.language,
-    // The keyboard keeps a local take's raw on-device transcript: it never runs cleanup there.
+    // For Local takes, cleanup runs on-device via `localCleanup` when an OpenWhispr Text Edit
+    // model is installed; on-device cleanup never receives a tone.
     cleanup: {
-      enabled: local ? false : inputs.cleanupEnabled,
+      enabled: local ? localCleanup !== null : inputs.cleanupEnabled,
       language: inputs.language,
       toneApplies: local ? false : inputs.toneApplies,
     },

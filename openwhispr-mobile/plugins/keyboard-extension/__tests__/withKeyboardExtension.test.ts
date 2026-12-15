@@ -6,6 +6,7 @@ const xcode = require('xcode');
 const withKeyboardExtension = require('../withKeyboardExtension');
 const {
   EXTENSION_FILES,
+  HEADER_FILES,
   RESOURCE_FILES,
   ensureExtensionFiles,
   ensureExtensionGroup,
@@ -351,6 +352,7 @@ const KEYBOARD_SOURCES = [
   'DirectDictationRequests.swift',
   'DirectDictationRuntime.swift',
   'DirectDictationStore.swift',
+  'DirectLocalCleanup.swift',
   'DirectLocalTranscription.swift',
   'EmojiCatalog.swift',
   'EmojiPanelView.swift',
@@ -359,6 +361,8 @@ const KEYBOARD_SOURCES = [
   'KeyboardCapitalization.swift',
   'KeyboardCredentialStore.swift',
   'KeyboardInteractions.swift',
+  'KeyboardLlamaBridge.mm',
+  'KeyboardLocalCleanupRunner.swift',
   'KeyboardOptionsMenu.swift',
   'KeyboardParakeetTranscriber.swift',
   'KeyboardViewController.swift',
@@ -504,16 +508,21 @@ describe('withKeyboardExtension helpers', () => {
     }
   });
 
-  it('lists every Swift source the plugin ships', () => {
-    const swiftFiles = fs
+  it('lists every Swift and Objective-C++ source the plugin ships', () => {
+    const sourceFiles = fs
       .readdirSync(path.join(__dirname, '..', 'ios'))
-      .filter((name) => name.endsWith('.swift'));
+      .filter((name) => name.endsWith('.swift') || name.endsWith('.mm'));
 
     expect(
       EXTENSION_FILES.filter((file: { phase: string }) => file.phase === 'Sources')
         .map((file: { name: string }) => file.name)
         .sort(),
-    ).toEqual(swiftFiles.sort());
+    ).toEqual(sourceFiles.sort());
+
+    const headerFiles = fs
+      .readdirSync(path.join(__dirname, '..', 'ios'))
+      .filter((name) => name.endsWith('.h'));
+    expect([...HEADER_FILES].sort()).toEqual(headerFiles.sort());
   });
 
   it('lists every data file the plugin ships', () => {
@@ -666,7 +675,21 @@ describe('withKeyboardExtension mods', () => {
       .map((productRef: string) => unquote(products[productRef]?.productName));
   }
 
-  it('links local patched FluidAudio into the keyboard', async () => {
+  // The XCFramework file references the target's Frameworks phase links.
+  function keyboardLinkedFrameworks(project: Project, targetUuid: string): string[] {
+    const objects = project.hash.project.objects;
+    const frameworks = objects.PBXFrameworksBuildPhase || {};
+    const fileRefs = objects.PBXFileReference || {};
+    return project
+      .pbxNativeTargetSection()
+      [targetUuid].buildPhases.filter((ref: { value: string }) => frameworks[ref.value])
+      .flatMap((ref: { value: string }) => frameworks[ref.value].files)
+      .map((entry: { value: string }) => objects.PBXBuildFile[entry.value]?.fileRef)
+      .filter(Boolean)
+      .map((fileRef: string) => unquote(fileRefs[fileRef]?.name || fileRefs[fileRef]?.path));
+  }
+
+  it('links local patched FluidAudio and rnllama.xcframework into the keyboard', async () => {
     const project = await runXcodeprojModRoundTrip(
       tempDir('kb-plugin-fluid-'),
       parseProject(FIXTURE),
@@ -677,6 +700,8 @@ describe('withKeyboardExtension mods', () => {
     expect(unquote(packages[0].relativePath)).toBe('.vendor/FluidAudio');
     expect(keyboardLinkedProducts(project, KEYBOARD_TARGET)).toEqual(['FluidAudio']);
     expect(keyboardLinkedProducts(project, APP_TARGET)).toEqual([]);
+    expect(keyboardLinkedFrameworks(project, KEYBOARD_TARGET)).toEqual(['rnllama.xcframework']);
+    expect(keyboardLinkedFrameworks(project, APP_TARGET)).toEqual([]);
   });
 
   it('builds the keyboard for iOS 17', async () => {
@@ -689,6 +714,14 @@ describe('withKeyboardExtension mods', () => {
     for (const settings of buildSettingsOf(project, KEYBOARD_TARGET)) {
       expect(unquote(settings.IPHONEOS_DEPLOYMENT_TARGET)).toBe('17.0');
       expect(String(settings.OTHER_LDFLAGS)).toContain('-lc++');
+      expect(String(settings.OTHER_LDFLAGS)).toContain('-framework Accelerate');
+      expect(String(settings.OTHER_CPLUSPLUSFLAGS)).toContain('-std=c++20');
+      expect(unquote(settings.SWIFT_OBJC_BRIDGING_HEADER)).toBe(
+        '$(SRCROOT)/OpenWhisprKeyboard/OpenWhisprKeyboard-Bridging-Header.h',
+      );
+      expect(String(settings.LD_RUNPATH_SEARCH_PATHS)).toContain(
+        '@executable_path/../../Frameworks',
+      );
       expect(unquote(settings.SWIFT_ACTIVE_COMPILATION_CONDITIONS)).toBe(
         '$(inherited) OPENWHISPR_KEYBOARD_EXTENSION',
       );
@@ -701,7 +734,7 @@ describe('withKeyboardExtension mods', () => {
     }
   });
 
-  it('links FluidAudio once when run twice', async () => {
+  it('links FluidAudio and rnllama.xcframework once when run twice', async () => {
     const root = tempDir('kb-plugin-fluid-twice-');
     const once = await runXcodeprojModRoundTrip(root, appOnlyProject());
     const twice = await runXcodeprojModRoundTrip(root, once);
@@ -709,6 +742,9 @@ describe('withKeyboardExtension mods', () => {
     expect(entries(twice, 'XCLocalSwiftPackageReference')).toHaveLength(1);
     expect(entries(twice, 'XCSwiftPackageProductDependency')).toHaveLength(1);
     expect(keyboardLinkedProducts(twice, keyboardTargetUuid(twice)!)).toEqual(['FluidAudio']);
+    expect(keyboardLinkedFrameworks(twice, keyboardTargetUuid(twice)!)).toEqual([
+      'rnllama.xcframework',
+    ]);
   });
 
   it('replaces a legacy remote FluidAudio reference on incremental prebuild', async () => {

@@ -2,6 +2,7 @@ import { AppState, NativeModules, Platform, TurboModuleRegistry } from 'react-na
 import * as FileSystem from 'expo-file-system/legacy';
 import {
   EIGHT_GB_DEVICE_THRESHOLD_BYTES,
+  LOCAL_CLEANUP_GGUF_ENABLED,
   LOCAL_CLEANUP_MODEL_KEYS,
   LOCAL_CLEANUP_MODEL_SPECS,
   selectLocalCleanupEngine,
@@ -24,6 +25,7 @@ import {
   type DownloadRun,
 } from '@/services/transcription/resumableModelDownloader';
 import { buildTunedCleanupPrompt, stripThinkingTags } from './buildProviderPrompt';
+import { refreshKeyboardCleanup } from './keyboardCleanupRefresh';
 import type { LlamaContext, NativeCompletionResult } from 'llama.rn';
 import type { ReasoningRequest, ReasoningResponse } from '@/types';
 
@@ -67,6 +69,7 @@ function getParakeetModule(): ParakeetASRModuleLike | null {
 
 const MAX_CHUNK_WORDS = 600;
 const IDLE_UNLOAD_MS = 5 * 60 * 1000;
+const BACKGROUND_CPU_IDLE_UNLOAD_MS = 2 * 60 * 1000;
 const CONTEXT_SIZE = 4096;
 const BATCH_SIZE = 512;
 // Chat-template tokens around the system and user messages.
@@ -95,6 +98,13 @@ function maxChunkChars(text: string, systemPrompt: string): number {
   );
   const tokensPerChar = Math.max(1, estimateTokens(text)) / Math.max(1, text.length);
   return Math.min(MAX_CHUNK_WORDS * 6, Math.max(1, Math.floor(chunkTokens / tokensPerChar)));
+}
+
+function markNonRetryable(err: unknown): Error {
+  if (err instanceof Error) {
+    return Object.assign(err, { retryable: false });
+  }
+  return Object.assign(new Error(String(err)), { retryable: false });
 }
 
 function createAbortError(): Error {
@@ -183,22 +193,21 @@ async function verifyStagedFileIntegrity(
 let cachedDeviceMemoryBytes: number | null | undefined;
 
 export async function getDeviceTotalMemoryBytes(): Promise<number | null> {
-  if (cachedDeviceMemoryBytes !== undefined) return cachedDeviceMemoryBytes;
   try {
     const parakeet = getParakeetModule();
     if (!parakeet?.isAvailable()) {
-      cachedDeviceMemoryBytes = null;
       return null;
     }
+    if (cachedDeviceMemoryBytes !== undefined) return cachedDeviceMemoryBytes;
     const info = await parakeet.deviceInfo();
-    cachedDeviceMemoryBytes =
-      typeof info.totalMemoryBytes === 'number' && info.totalMemoryBytes > 0
-        ? info.totalMemoryBytes
-        : null;
+    if (typeof info.totalMemoryBytes === 'number' && info.totalMemoryBytes > 0) {
+      cachedDeviceMemoryBytes = info.totalMemoryBytes;
+      return cachedDeviceMemoryBytes;
+    }
+    return null;
   } catch {
-    cachedDeviceMemoryBytes = null;
+    return null;
   }
-  return cachedDeviceMemoryBytes;
 }
 
 export async function resolveLocalCleanupChoice(
@@ -257,6 +266,7 @@ export class LocalCleanupModelService {
   }
 
   static isAvailable(): boolean {
+    if (!LOCAL_CLEANUP_GGUF_ENABLED) return false;
     const nativeLinked =
       Boolean(TurboModuleRegistry?.get?.('RNLlama')) || Boolean(NativeModules?.RNLlama);
     return nativeLinked && getLlamaModule() !== null;
@@ -333,6 +343,7 @@ export class LocalCleanupModelService {
             await verifyStagedFileIntegrity(staged, spec);
             await FileSystem.deleteAsync(dest, { idempotent: true });
             await FileSystem.moveAsync({ from: staged, to: dest });
+            refreshKeyboardCleanup();
             onProgress?.(1);
             return;
           } catch {
@@ -362,6 +373,7 @@ export class LocalCleanupModelService {
       if (run.cancelled) throw new DownloadCancelledError();
       await FileSystem.deleteAsync(dest, { idempotent: true });
       await FileSystem.moveAsync({ from: staged, to: dest });
+      refreshKeyboardCleanup();
       onProgress?.(1);
     } finally {
       if (activeDownloadRuns.get(key) === run) {
@@ -374,19 +386,32 @@ export class LocalCleanupModelService {
     const run = activeDownloadRuns.get(key);
     if (run) {
       run.cancelled = true;
+      if (run.cancelNative) {
+        await run.cancelNative().catch(() => undefined);
+      }
       if (run.resumable) {
         await run.resumable.cancelAsync().catch(() => undefined);
       }
     }
     const dir = await getCleanupModelsDir();
     if (dir) {
-      await FileSystem.deleteAsync(stagingFileUri(dir, key), { idempotent: true }).catch(
+      const staged = stagingFileUri(dir, key);
+      await FileSystem.deleteAsync(staged, { idempotent: true }).catch(() => undefined);
+      await FileSystem.deleteAsync(`${staged}.partial`, { idempotent: true }).catch(
+        () => undefined,
+      );
+      await FileSystem.deleteAsync(`${staged}.partial.parts`, { idempotent: true }).catch(
         () => undefined,
       );
     }
     const legacyDir = legacyCleanupModelsDir();
     if (legacyDir && legacyDir !== dir) {
-      await FileSystem.deleteAsync(stagingFileUri(legacyDir, key), { idempotent: true }).catch(
+      const legacyStaged = stagingFileUri(legacyDir, key);
+      await FileSystem.deleteAsync(legacyStaged, { idempotent: true }).catch(() => undefined);
+      await FileSystem.deleteAsync(`${legacyStaged}.partial`, { idempotent: true }).catch(
+        () => undefined,
+      );
+      await FileSystem.deleteAsync(`${legacyStaged}.partial.parts`, { idempotent: true }).catch(
         () => undefined,
       );
     }
@@ -400,14 +425,21 @@ export class LocalCleanupModelService {
       }
       const dir = await getCleanupModelsDir();
       if (dir) {
+        const staged = stagingFileUri(dir, key);
         await FileSystem.deleteAsync(modelFileUri(dir, key), { idempotent: true });
-        await FileSystem.deleteAsync(stagingFileUri(dir, key), { idempotent: true });
+        await FileSystem.deleteAsync(staged, { idempotent: true });
+        await FileSystem.deleteAsync(`${staged}.partial`, { idempotent: true });
+        await FileSystem.deleteAsync(`${staged}.partial.parts`, { idempotent: true });
       }
       const legacyDir = legacyCleanupModelsDir();
       if (legacyDir && legacyDir !== dir) {
+        const legacyStaged = stagingFileUri(legacyDir, key);
         await FileSystem.deleteAsync(modelFileUri(legacyDir, key), { idempotent: true });
-        await FileSystem.deleteAsync(stagingFileUri(legacyDir, key), { idempotent: true });
+        await FileSystem.deleteAsync(legacyStaged, { idempotent: true });
+        await FileSystem.deleteAsync(`${legacyStaged}.partial`, { idempotent: true });
+        await FileSystem.deleteAsync(`${legacyStaged}.partial.parts`, { idempotent: true });
       }
+      refreshKeyboardCleanup();
     });
   }
 
@@ -619,11 +651,16 @@ export class LocalCleanupModelService {
                   this.gpuBackgroundAborted = false;
                   await this.releaseContext();
                   const cpuCtx = await this.ensureLoaded(modelId, { forceCpu: true });
-                  if (!cpuCtx) throw err;
+                  if (!cpuCtx) throw markNonRetryable(err);
                   ctx = cpuCtx;
                   continue;
                 }
-                throw err;
+                console.warn('[LocalCleanupModel] completion failed', {
+                  modelId,
+                  mode: runningOnGpu ? 'gpu' : 'cpu',
+                  error: err instanceof Error ? err.message : String(err),
+                });
+                throw markNonRetryable(err);
               } finally {
                 this.completionInFlight = false;
               }
@@ -689,7 +726,15 @@ export class LocalCleanupModelService {
         } finally {
           request.signal?.removeEventListener('abort', onAbort);
           if (!this.loadedWithGpu && AppState.currentState !== 'active') {
-            await this.releaseContext();
+            const totalMemoryBytes = await getDeviceTotalMemoryBytes();
+            const hasAmpleRam =
+              typeof totalMemoryBytes === 'number' &&
+              totalMemoryBytes >= EIGHT_GB_DEVICE_THRESHOLD_BYTES;
+            if (hasAmpleRam) {
+              this.scheduleIdleUnload(BACKGROUND_CPU_IDLE_UNLOAD_MS);
+            } else {
+              await this.releaseContext();
+            }
           } else {
             this.scheduleIdleUnload();
           }
@@ -746,12 +791,26 @@ export class LocalCleanupModelService {
         n_ubatch: BATCH_SIZE,
         n_parallel: 1,
         n_gpu_layers: wantGpu ? 99 : 0,
+        no_gpu_devices: !wantGpu,
+        // llama.rn defaults Apple CPU threads to common_cpu_get_num_math() / 2, which yields 1
+        // thread on 2-P-core iPhones. Use 2 threads on iOS CPU (both P-cores, avoiding E-core
+        // barrier stalls) and keep extra buffer types (AMX_INT8 / CPU_REPACK) enabled in the main
+        // app where RAM allows it.
+        ...(Platform.OS === 'ios' && !wantGpu ? { n_threads: 2 } : {}),
+        state_cache_budget_mb: wantGpu ? 160 : 64,
         use_mmap: true,
         use_mlock: false,
         flash_attn_type: wantGpu ? 'auto' : 'off',
         cache_type_k: wantGpu ? 'q8_0' : 'f16',
         cache_type_v: wantGpu ? 'q8_0' : 'f16',
+      } as Parameters<LlamaRnModule['initLlama']>[0]);
+    } catch (err) {
+      console.warn('[LocalCleanupModel] initLlama failed', {
+        modelId,
+        mode: wantGpu ? 'gpu' : 'cpu',
+        error: err instanceof Error ? err.message : String(err),
       });
+      throw markNonRetryable(err);
     } finally {
       if (wantGpu) {
         this.initializingGpu = false;
@@ -812,11 +871,11 @@ export class LocalCleanupModelService {
     }
   }
 
-  private static scheduleIdleUnload(): void {
+  private static scheduleIdleUnload(delayMs: number = IDLE_UNLOAD_MS): void {
     this.clearIdleTimer();
     this.idleTimer = setTimeout(() => {
       this.cleanup().catch(() => undefined);
-    }, IDLE_UNLOAD_MS);
+    }, delayMs);
   }
 
   private static async releaseContext(): Promise<void> {

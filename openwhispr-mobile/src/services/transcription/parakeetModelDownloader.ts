@@ -319,6 +319,9 @@ export async function cancelParakeetDownload(version: ParakeetVersion): Promise<
     // cancelAsync rather than pauseAsync: both settle the pending downloadAsync/resumeAsync, but
     // a pause keeps the partial body (up to 556 MB) in tmp as resume data nothing will ever use,
     // and iOS only reclaims it under storage pressure. A plain cancel discards it right away.
+    if (run.cancelNative) {
+      await run.cancelNative().catch(() => undefined);
+    }
     if (run.resumable) {
       await run.resumable.cancelAsync().catch(() => undefined);
     }

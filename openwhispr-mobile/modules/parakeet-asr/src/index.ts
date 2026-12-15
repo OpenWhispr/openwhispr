@@ -1,4 +1,4 @@
-import { requireNativeModule } from 'expo';
+import { EventEmitter, requireNativeModule } from 'expo';
 import { Platform } from 'react-native';
 
 /** Shipped CoreML/FluidAudio TDT speech variants (Parakeet v2/v3 and OpenWhispr Ribbon 1). */
@@ -100,6 +100,13 @@ interface NativeParakeetASR {
     expectedBytes: number | null,
   ): Promise<void>;
   cleanupModelsDirectory(): Promise<string>;
+  downloadFile(
+    id: string,
+    url: string,
+    destinationUri: string,
+    expectedBytes: number | null,
+  ): Promise<void>;
+  cancelDownload(id: string): Promise<void>;
   deleteModel(version: ParakeetVersion): Promise<void>;
   modelSizeBytes(version: ParakeetVersion): Promise<number>;
   deviceInfo(): Promise<DeviceInfo>;
@@ -114,6 +121,16 @@ interface NativeParakeetASR {
   stopMemorySampling(): Promise<MemorySample>;
 }
 
+type ParakeetDownloadProgressEvent = {
+  id: string;
+  bytesWritten: number;
+  totalBytes: number;
+};
+
+type ParakeetEvents = {
+  onDownloadProgress: (event: ParakeetDownloadProgressEvent) => void;
+};
+
 // iOS-only (FluidAudio runs on the Neural Engine). Returns null off-iOS or when the native module
 // is not linked (e.g. Expo Go), so callers degrade gracefully instead of crashing.
 const NativeModule: NativeParakeetASR | null = (() => {
@@ -124,6 +141,10 @@ const NativeModule: NativeParakeetASR | null = (() => {
     return null;
   }
 })();
+
+const NativeEvents = NativeModule
+  ? new EventEmitter<ParakeetEvents>(NativeModule as unknown as never)
+  : null;
 
 function requireNative(): NativeParakeetASR {
   if (!NativeModule) {
@@ -170,9 +191,42 @@ export const ParakeetASR = {
     await requireNative().verifyFileSha256(filePath, expectedSha256, expectedBytes ?? null);
   },
 
-  /** Application Support/CleanupModels directory (excluded from iCloud backup), or null off-iOS. */
+  /** App Group Application Support/CleanupModels directory (excluded from iCloud backup), or null off-iOS. */
   async cleanupModelsDirectory(): Promise<string | null> {
     return NativeModule ? NativeModule.cleanupModelsDirectory() : null;
+  },
+
+  /**
+   * High-throughput foreground multi-stream HTTP Range downloader on iOS (off main thread,
+   * 200 ms throttled progress, disk-backed `.partial.parts` resume).
+   */
+  async downloadFile(
+    id: string,
+    url: string,
+    destinationUri: string,
+    expectedBytes?: number,
+    onProgress?: (bytesWritten: number, totalBytes: number) => void,
+  ): Promise<void> {
+    const mod = requireNative();
+    const sub =
+      onProgress && NativeEvents
+        ? NativeEvents.addListener('onDownloadProgress', (event) => {
+            if (event.id === id) {
+              onProgress(event.bytesWritten, event.totalBytes);
+            }
+          })
+        : null;
+    try {
+      await mod.downloadFile(id, url, destinationUri, expectedBytes ?? null);
+    } finally {
+      sub?.remove();
+    }
+  },
+
+  async cancelDownload(id: string): Promise<void> {
+    if (NativeModule) {
+      await NativeModule.cancelDownload(id);
+    }
   },
 
   async deleteModel(version: ParakeetVersion): Promise<void> {

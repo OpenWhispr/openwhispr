@@ -118,6 +118,61 @@ extension TypingTests {
     // A letter straight after the full stop: an address or abbreviation, not a sentence end.
     check("a correction before a full stop is undone when a letter follows", typed("I asked i.e. him ") .hasPrefix("I asked i.e."))
     check("an address keeps its lower case", typed("Mail kent.shoemaker now ").contains("kent.shoemaker"))
+
+    // Spatial tap-coordinate autocorrect & retroactive 2-word context within 24 chars.
+    let geo = environment.geometry()
+    func centre(_ c: Character) -> CGPoint { geo.centres[c]! }
+    func midpoint(_ a: Character, _ b: Character, t: CGFloat = 0.5) -> CGPoint {
+      let p = centre(a), q = centre(b)
+      return CGPoint(x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t)
+    }
+    func typeWithPoints(_ steps: [(Character, CGPoint?)]) -> String {
+      session.reset()
+      var doc = BenchDocument()
+      for (ch, pt) in steps { doc.apply(session.insert(String(ch), at: pt)) }
+      return doc.text
+    }
+    // 2-letter spatial recovery when tap 2 landed on the i/o border ("ti" → "to").
+    let tiTo = typeWithPoints([
+      ("g", centre("g")), ("o", centre("o")), (" ", nil),
+      ("t", centre("t")), ("i", midpoint("i", "o", t: 0.48)), (" ", nil),
+    ])
+    check("spatial: ambiguous 2-letter border tap fixes 'go ti ' → 'go to ' (\(tiTo))", tiTo == "go to ")
+    // Dead-center taps keep a cleanly typed real word intact.
+    let cleanTi = typeWithPoints([
+      ("t", centre("t")), ("o", centre("o")), (" ", nil),
+      ("l", centre("l")), ("i", centre("i")), ("v", centre("v")), ("e", centre("e")), (" ", nil),
+    ])
+    check("spatial: dead-center taps preserve 'to live ' (\(cleanTi))", cleanTi == "to live ")
+    // Multi-slip 3-letter word ("rge" with r/t and g/h border taps → "the").
+    let rgeThe = typeWithPoints([
+      ("i", centre("i")), ("n", centre("n")), (" ", nil),
+      ("r", midpoint("r", "t", t: 0.48)), ("g", midpoint("g", "h", t: 0.48)), ("e", centre("e")), (" ", nil),
+    ])
+    check("spatial: multi-slip 3-letter border taps fix 'in rge ' → 'in the ' (\(rgeThe))", rgeThe == "in the ")
+    // Retroactive 2-word context on space: "the food " stays on space 1 even with an f/g
+    // border tap ("the food" is common), then "news " revises "food" → "good" via right-hand
+    // bigram ("good news"), and backspace cleanly undoes the 2-word revision.
+    do {
+      session.reset()
+      var doc = BenchDocument()
+      let first: [(Character, CGPoint?)] = [
+        ("t", centre("t")), ("h", centre("h")), ("e", centre("e")), (" ", nil),
+        ("f", midpoint("f", "g", t: 0.48)), ("o", centre("o")), ("o", centre("o")), ("d", centre("d")), (" ", nil),
+      ]
+      for (ch, pt) in first { doc.apply(session.insert(String(ch), at: pt)) }
+      let afterFirst = doc.text
+      let second: [(Character, CGPoint?)] = [
+        ("n", centre("n")), ("e", centre("e")), ("w", centre("w")), ("s", centre("s")), (" ", nil),
+      ]
+      for (ch, pt) in second { doc.apply(session.insert(String(ch), at: pt)) }
+      let afterSecond = doc.text
+      if let undo = session.backspace() { doc.apply(undo) }
+      check(
+        "retroactive: 'the food ' stays then 'news ' revises to 'the good news ' and backspace undoes (\(afterFirst) | \(afterSecond) → \(doc.text))",
+        afterFirst == "the food " && afterSecond == "the good news " && doc.text == "the food news "
+      )
+    }
   }
 
   /// `expect("teh", "the", after: "this is")` checks the correction; a word expected to stay

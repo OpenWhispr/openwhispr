@@ -50,6 +50,7 @@ final class KeyboardParakeetTranscriber: @preconcurrency DirectLocalTranscriber 
   private var residency = ParakeetResidency()
   private var lastRefusal: String?
   private var loadRetry = ParakeetLoadRetry()
+  private var readyWaiters: [UUID: (model: DirectLocalModel, completion: (Bool) -> Void)] = [:]
 
   /// `appGroupContainer` is nil without an App Group, and then nothing ever loads.
   init(appGroupContainer: URL?) {
@@ -60,6 +61,65 @@ final class KeyboardParakeetTranscriber: @preconcurrency DirectLocalTranscriber 
 
   // MARK: - DirectLocalTranscriber
 
+  func canLoad(_ model: DirectLocalModel) -> Bool {
+    if readyModel == model || loading == model { return true }
+    guard loading == nil, !residency.isTranscribing else { return false }
+    return loadPreflight(for: model, recordRefusal: false) != nil
+  }
+
+  func waitUntilReady(_ model: DirectLocalModel, completion: @escaping (Bool) -> Void) -> DirectCancellable {
+    if readyModel == model {
+      var cancelled = false
+      DispatchQueue.main.async {
+        if !cancelled { completion(true) }
+      }
+      return WaitCancellable { cancelled = true }
+    }
+    if loading != model {
+      prepare(model)
+    }
+    guard readyModel == model || loading == model else {
+      var cancelled = false
+      DispatchQueue.main.async {
+        if !cancelled { completion(false) }
+      }
+      return WaitCancellable { cancelled = true }
+    }
+    let id = UUID()
+    readyWaiters[id] = (model: model, completion: completion)
+    return WaitCancellable { [weak self] in
+      self?.readyWaiters.removeValue(forKey: id)
+    }
+  }
+
+  private func loadPreflight(
+    for model: DirectLocalModel,
+    recordRefusal: Bool
+  ) -> (directory: URL, before: (footprint: Int, available: Int, neural: Int))? {
+    func fail(_ reason: String) -> (directory: URL, before: (footprint: Int, available: Int, neural: Int))? {
+      if recordRefusal { refuse(model, reason) }
+      return nil
+    }
+    guard let directory = speechModels?.appendingPathComponent(model.folderName, isDirectory: true) else {
+      return fail("no App Group")
+    }
+    guard !offNeuralEngine.contains(model) else { return fail("not on the Neural Engine") }
+    guard Self.hasNeuralEngine else { return fail("no Neural Engine") }
+    guard Self.modelFilesPresent(in: directory, model: model) else { return fail("model not on the device") }
+    guard residency.mayLoad(now: Self.uptime) else { return fail("cooling down after a memory warning") }
+    guard loadRetry.mayLoad(model, now: Self.uptime) else { return fail("waiting to retry a failed load") }
+    let before = Self.memory()
+    // A model still loaded is checked again once it's gone (below): counting it here would
+    // refuse a swap the keyboard has room for.
+    if manager == nil {
+      guard KeyboardParakeetBudget.allowsLoad(footprint: before.footprint, available: before.available) else {
+        return fail(String(format: "no room (limit %.0f MB, available %.0f MB)",
+                           Self.mb(before.footprint + before.available), Self.mb(before.available)))
+      }
+    }
+    return (directory, before)
+  }
+
   /// Called on every eligibility read while the model isn't ready, so it does nothing while a
   /// load is under way, and a refusal costs a few `fileExists` and one memory read.
   func prepare(_ model: DirectLocalModel) {
@@ -67,23 +127,9 @@ final class KeyboardParakeetTranscriber: @preconcurrency DirectLocalTranscriber 
     // A running transcription holds the loaded model; swapping it now could leave the take
     // without one. The next eligibility read asks again.
     guard !residency.isTranscribing else { return }
-    guard let directory = speechModels?.appendingPathComponent(model.folderName, isDirectory: true) else {
-      return refuse(model, "no App Group")
-    }
-    guard !offNeuralEngine.contains(model) else { return refuse(model, "not on the Neural Engine") }
-    guard Self.hasNeuralEngine else { return refuse(model, "no Neural Engine") }
-    guard Self.modelFilesPresent(in: directory, model: model) else { return refuse(model, "model not on the device") }
-    guard residency.mayLoad(now: Self.uptime) else { return refuse(model, "cooling down after a memory warning") }
-    guard loadRetry.mayLoad(model, now: Self.uptime) else { return refuse(model, "waiting to retry a failed load") }
-    let before = Self.memory()
-    // A model still loaded is checked again once it's gone (below): counting it here would
-    // refuse a swap the keyboard has room for.
-    if manager == nil {
-      guard KeyboardParakeetBudget.allowsLoad(footprint: before.footprint, available: before.available) else {
-        return refuse(model, String(format: "no room (limit %.0f MB, available %.0f MB)",
-                                    Self.mb(before.footprint + before.available), Self.mb(before.available)))
-      }
-    }
+    guard let preflight = loadPreflight(for: model, recordRefusal: true) else { return }
+    let directory = preflight.directory
+    let before = preflight.before
 
     lastRefusal = nil
     let replaced = detachModel()
@@ -103,7 +149,7 @@ final class KeyboardParakeetTranscriber: @preconcurrency DirectLocalTranscriber 
             throw TranscriberError.noRoom
           }
         }
-        let models = try await Task.detached(priority: .utility) {
+        let models = try await Task.detached(priority: .userInitiated) {
           try Self.loadModels(from: directory, model: model)
         }.value
         // Ribbon 1 loads as v3 with a longer vocabulary, so its blank ID follows the vocabulary.
@@ -228,6 +274,7 @@ final class KeyboardParakeetTranscriber: @preconcurrency DirectLocalTranscriber 
       // Released while loading (a memory warning): dropping the result frees it.
       log?(String(format: "load %@ dropped after release (%.1f s)", model.rawValue, seconds))
       if case let .success((asr, _, _)) = outcome { Task { await asr.cleanup() } }
+      resolveWaiters(for: model, ready: false)
       return
     }
     loading = nil
@@ -237,15 +284,18 @@ final class KeyboardParakeetTranscriber: @preconcurrency DirectLocalTranscriber 
         offNeuralEngine.insert(model)
         Task { await asr.cleanup() }
         log?(String(format: "load %@ off the Neural Engine, released (%.1f s, %@)", model.rawValue, seconds, detail))
+        resolveWaiters(for: model, ready: false)
         return
       }
       manager = asr
       readyModel = model
       loadRetry.loaded()
       log?(String(format: "load %@ ready in %.1f s; footprint %.1f MB; %@", model.rawValue, seconds, footprint, detail))
+      resolveWaiters(for: model, ready: true)
     case let .failure(error):
       loadRetry.failed(model, now: Self.uptime)
       log?(String(format: "load %@ failed in %.1f s: %@", model.rawValue, seconds, String(describing: type(of: error))))
+      resolveWaiters(for: model, ready: false)
     }
   }
 
@@ -269,8 +319,25 @@ final class KeyboardParakeetTranscriber: @preconcurrency DirectLocalTranscriber 
     generation += 1
     loading = nil
     readyModel = nil
+    failAllWaiters()
     defer { manager = nil }
     return manager
+  }
+
+  private func resolveWaiters(for model: DirectLocalModel, ready: Bool) {
+    let matching = readyWaiters.filter { $0.value.model == model }
+    for (id, entry) in matching {
+      readyWaiters.removeValue(forKey: id)
+      entry.completion(ready)
+    }
+  }
+
+  private func failAllWaiters() {
+    let pending = readyWaiters
+    readyWaiters.removeAll()
+    for (_, entry) in pending {
+      entry.completion(false)
+    }
   }
 
   private func releaseModel() {
@@ -388,6 +455,11 @@ final class KeyboardParakeetTranscriber: @preconcurrency DirectLocalTranscriber 
 private struct TaskCancellable: DirectCancellable {
   let task: Task<Void, Never>?
   func cancel() { task?.cancel() }
+}
+
+private struct WaitCancellable: DirectCancellable {
+  let onCancel: () -> Void
+  func cancel() { onCancel() }
 }
 #elseif OPENWHISPR_KEYBOARD_EXTENSION
 // The keyboard target sets OPENWHISPR_KEYBOARD_EXTENSION (withKeyboardExtension.js), and the
