@@ -99,7 +99,12 @@ test("CliBridge exposes /v1/captures list, get, zoom, and delete routes", async 
     },
   };
 
-  const bridge = new CliBridge({ databaseManager: fakeDb });
+  const policyOf = (snapshot) => ({ getCurrent: () => snapshot });
+  const allowed = { managed: false, status: "unmanaged", policy: null };
+  const bridge = new CliBridge({
+    databaseManager: fakeDb,
+    effectivePolicyManager: policyOf(allowed),
+  });
   const dispatch = async (method, pathname, { query = new URLSearchParams(), body = {} } = {}) => {
     const route = bridge._matchRoute(method, pathname);
     assert.ok(route, `Expected route for ${method} ${pathname}`);
@@ -142,24 +147,55 @@ test("CliBridge exposes /v1/captures list, get, zoom, and delete routes", async 
     (err) => err.code === "NOT_FOUND"
   );
 
-  // Org policy blocks capture read/zoom endpoints with DEVICE_POLICY_BLOCKED (HTTP 403).
-  const policyBridge = new CliBridge({
-    databaseManager: fakeDb,
-    effectivePolicyManager: {
-      getCurrent: () => ({
-        managed: true,
-        status: "managed",
-        policy: { features: { screenContextEnabled: false } },
-      }),
-    },
-  });
-  const listRoute = policyBridge._matchRoute("GET", "/v1/captures/list");
-  assert.throws(
-    () => listRoute.handler({ params: {}, query: new URLSearchParams(), body: {} }),
-    (err) => err.code === "DEVICE_POLICY_BLOCKED"
-  );
+  for (const id of ["abc", "1.5", "0"]) {
+    await assert.rejects(
+      () => dispatch("GET", `/v1/captures/${id}`),
+      (err) => err.code === "NOT_FOUND" && err.message === "Invalid capture id"
+    );
+  }
 
-  await dispatch("DELETE", "/v1/captures/1");
+  // Reads answer DEVICE_POLICY_BLOCKED (HTTP 403) when policy turns screen
+  // context off or holds no verdict; delete stays available.
+  const refusing = {
+    blocked: policyOf({
+      managed: true,
+      status: "managed",
+      policy: { features: { screenContextEnabled: false } },
+    }),
+    loading: policyOf({ managed: false, status: "loading", policy: null }),
+    error: policyOf({ managed: false, status: "error", code: "POLICY_UNRESOLVABLE" }),
+    "no snapshot": policyOf(null),
+    "no manager": undefined,
+  };
+  const reads = [
+    ["GET", "/v1/captures/list"],
+    ["GET", "/v1/captures/1"],
+    ["POST", "/v1/captures/1/zoom"],
+  ];
+  for (const [label, effectivePolicyManager] of Object.entries(refusing)) {
+    const refusingBridge = new CliBridge({ databaseManager: fakeDb, effectivePolicyManager });
+    for (const [method, pathname] of reads) {
+      const route = refusingBridge._matchRoute(method, pathname);
+      assert.throws(
+        () =>
+          route.handler({
+            params: route.params,
+            query: new URLSearchParams(),
+            body: { x: 0, y: 0, w: 10, h: 10 },
+          }),
+        (err) => err.code === "DEVICE_POLICY_BLOCKED",
+        `${label}: ${method} ${pathname}`
+      );
+    }
+  }
+  assert.equal(rows.size, 1);
+
+  const blockedBridge = new CliBridge({
+    databaseManager: fakeDb,
+    effectivePolicyManager: refusing.blocked,
+  });
+  const deleteRoute = blockedBridge._matchRoute("DELETE", "/v1/captures/1");
+  await deleteRoute.handler({ params: deleteRoute.params, query: new URLSearchParams(), body: {} });
   assert.equal(rows.size, 0);
   assert.equal(fs.existsSync(imagePath), false);
   assert.equal(fs.existsSync(rawImagePath), false);

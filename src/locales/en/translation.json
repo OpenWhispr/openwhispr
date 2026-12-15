@@ -248,7 +248,8 @@
     "deviceLocalOnly": "This device uses local processing only. Cloud features are unavailable, including for previously signed-in accounts.",
     "deviceSignInRequired": "Your organization requires sign-in on this device.",
     "devicePolicyInvalid": "The device policy could not be read or is invalid. Contact your administrator. OpenWhispr can't be used until the policy is corrected.",
-    "deviceWorkspaceUnavailable": "This device requires local processing, but the saved account's workspace policy is unavailable. Log out to continue without that account, or contact your administrator."
+    "deviceWorkspaceUnavailable": "This device requires local processing, but the saved account's workspace policy is unavailable. Log out to continue without that account, or contact your administrator.",
+    "beta": "Beta"
   },
   "onboarding": {
     "rehaul": {
@@ -3090,15 +3091,14 @@
       },
       "annotateHotkey": {
         "title": "Screen Annotation Hotkey",
-        "description": "Circle anything on screen while speaking and send the annotated capture straight to your coding agent",
+        "description": "Circle anything on screen while speaking and send the annotated capture straight to your AI agent",
         "enableLabel": "Enable screen annotation",
         "enableDescription": "Freeze your screen on shortcut, circle UI elements while dictating, and route directly to Claude, ChatGPT, Gemini, Antigravity, Cursor, or Grok",
-        "unsupportedWayland": "Screen capture is not supported on Linux Wayland sessions",
         "permissionTitle": "Screen Recording permission required",
         "permissionDescription": "Grant Screen Recording access in System Settings so OpenWhispr can capture the display you annotate.",
         "permissionRelaunch": "Permission granted — relaunch OpenWhispr for macOS to apply Screen Recording access.",
         "permissionButton": "Grant Access",
-        "defaultTargetLabel": "Default coding agent:",
+        "defaultTargetLabel": "Default AI agent:",
         "targetLastUsed": "Last used agent",
         "targetPrevious": "Previous app",
         "targetClipboard": "Copy only",
@@ -3107,7 +3107,7 @@
         "cropModeRegion": "Crop around circles",
         "autoSubmitLabel": "Auto-send after pasting",
         "autoSubmitDescription": "Press Enter automatically after pasting the screenshot and transcript into your agent",
-        "saveCapturesLabel": "Save captures for coding agents",
+        "saveCapturesLabel": "Save captures for AI agents",
         "saveCapturesDescription": "Keep full-resolution annotated and raw screenshots locally so agents can inspect and zoom via the OpenWhispr CLI bridge",
         "retentionLabel": "Keep saved captures:",
         "retention7Days": "7 days",
@@ -3115,7 +3115,10 @@
         "retention90Days": "90 days",
         "retentionManual": "Until deleted",
         "savedCount": "{{count}} saved locally",
-        "deleteAllCaptures": "Delete all captures"
+        "deleteAllCaptures": "Delete all captures",
+        "deleteAllConfirmTitle": "Delete all saved captures?",
+        "deleteAllConfirmDescription": "Every saved screenshot is removed from this device. This can't be undone.",
+        "deleteAllFailed": "Couldn't delete the saved captures"
       }
     },
     "permissions": {
@@ -7794,13 +7797,61 @@
       "cropRegion": "Crop around circles (C)",
       "cropFull": "Full screen with circles (C)",
       "toggleNote": "Add typed note",
-      "undo": "Undo (⌘Z)",
+      "undo": "Undo ({{shortcut}})",
       "clear": "Clear drawings",
       "sending": "Sending…",
       "sendTo": "Send to {{target}}",
       "send": "Send",
       "lastUsedFor": "Last used for {{context}}: {{target}}",
-      "streamingUnsupported": "Voice capture unavailable with streaming-only provider — type a note instead"
+      "streamingUnsupported": "Voice capture unavailable with streaming-only provider — type a note instead",
+      "cropShort": "Crop",
+      "fullShort": "Full",
+      "cancel": "Cancel (Esc)",
+      "tools": {
+        "circle": "Circle (D)",
+        "box": "Box (R)",
+        "arrow": "Arrow (A)"
+      },
+      "colors": {
+        "red": "Red",
+        "blue": "Blue",
+        "amber": "Amber",
+        "green": "Green"
+      }
+    },
+    "targets": {
+      "previousApp": "Previous App",
+      "previousShort": "Previous",
+      "previousSublabel": "Previous app",
+      "previousTerminalSublabel": "Previous · Terminal",
+      "terminalSublabel": "Terminal · {{app}}",
+      "cliSublabel": "CLI · {{app}}",
+      "webSublabel": "Web · {{app}}",
+      "desktopIde": "Desktop IDE",
+      "desktopApp": "Desktop app",
+      "openUrl": "Open {{url}}",
+      "notRunning": "Not running · Copy bundle",
+      "copyOnly": "Copy Only",
+      "copyShort": "Copy",
+      "copySublabel": "Save PNG & copy to clipboard",
+      "fallbackCli": "CLI",
+      "fallbackTerminal": "Terminal",
+      "fallbackBrowser": "Browser"
+    },
+    "errors": {
+      "unsupportedPlatform": "Screen annotation isn't available on Wayland yet",
+      "sendFailed": "Couldn't send the capture. Try again."
+    },
+    "notifications": {
+      "copiedTitle": "Screenshot copied",
+      "copiedBody": "Press {{pasteKey}} to paste your annotated screenshot.",
+      "copiedSavedBody": "Press {{pasteKey}} to paste your screenshot (saved at {{fileName}}).",
+      "openedTitle": "Opened {{target}}",
+      "openedBody": "Annotated screenshot copied. Press {{pasteKey}} to paste.",
+      "copiedForTitle": "Copied for {{target}}",
+      "pasteUnavailableBody": "Automatic paste unavailable. Press {{pasteKey}} to paste manually.",
+      "pasteFailedBody": "Automatic paste failed. Press {{pasteKey}} to paste your screenshot.",
+      "activationFailedBody": "Couldn't switch to {{target}}. Press {{pasteKey}} to paste your screenshot there."
     }
   }
 }

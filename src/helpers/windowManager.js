@@ -2107,12 +2107,7 @@ class WindowManager {
     if (!this._floatingIconAutoHide) this.showDictationPanel({ reposition: true });
     this.requestCancelShortcutApproval();
     this.agentWindow?.prewarm();
-    if (
-      this.hotkeyManager.getSlotHotkeys("annotate").length > 0 &&
-      !this.annotateWindow?.isScreenContextBlocked?.()
-    ) {
-      this.annotateWindow?.prewarm();
-    }
+    if (this.hotkeyManager.getSlotHotkeys("annotate").length > 0) this.annotateWindow?.prewarm();
     return true;
   }
 

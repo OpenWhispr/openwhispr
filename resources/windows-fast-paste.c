@@ -300,19 +300,14 @@ static int SendMediaPlayPause(void) {
 }
 
 static int SendPressEnter(void) {
-    INPUT releasedInputs[NUM_MODIFIERS];
-    WORD  releasedVKs[NUM_MODIFIERS];
-    ZeroMemory(releasedInputs, sizeof(releasedInputs));
-    int releasedCount = ReleaseModifiers(releasedInputs, releasedVKs);
+    ReleaseModifiers();
 
     INPUT inputs[2];
     ZeroMemory(inputs, sizeof(inputs));
     SetKey(&inputs[0], VK_RETURN, 0);
     SetKey(&inputs[1], VK_RETURN, KEYEVENTF_KEYUP);
 
-    UINT sent = SendInput(2, inputs, sizeof(INPUT));
-    RestoreModifiers(releasedVKs, releasedCount);
-    return (sent == 2) ? 0 : 1;
+    return (SendInput(2, inputs, sizeof(INPUT)) == 2) ? 0 : 1;
 }
 
 static void PrintJsonString(const char* s) {

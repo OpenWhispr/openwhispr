@@ -337,6 +337,8 @@ const SelectionManager = require("./src/helpers/selectionManager");
 const { PermissionGuideManager } = require("./src/helpers/permissionGuideManager");
 const { AgentWindowManager } = require("./src/helpers/agentWindowManager");
 const { AnnotateWindowManager } = require("./src/helpers/annotateWindowManager");
+const { sweepStaleAnnotationTempFiles } = require("./src/helpers/annotateDelivery");
+const screenContextCapture = require("./src/helpers/screenContextCapture");
 const {
   isScreenContextBlocked: isOrgScreenContextBlocked,
 } = require("./src/helpers/workspacePolicyManager");
@@ -1839,9 +1841,10 @@ async function startApp() {
     windowManager.sendToggleAnnotate();
   };
   windowManager._annotateHotkeyCallback = annotateHotkeyCallback;
+  setImmediate(() => sweepStaleAnnotationTempFiles());
 
   const savedAnnotateKey = environmentManager.getAnnotateKey?.() || "";
-  if (savedAnnotateKey) {
+  if (savedAnnotateKey && screenContextCapture.getAccessResult().supported) {
     const result = await hotkeyManager.registerSlot(
       "annotate",
       savedAnnotateKey,
@@ -1849,11 +1852,8 @@ async function startApp() {
     );
     if (!result.success) {
       debugLogger.warn("Failed to restore annotate hotkey", { hotkey: savedAnnotateKey }, "hotkey");
-    } else if (
-      !windowManager._onboardingActive &&
-      !windowManager.annotateWindow?.isScreenContextBlocked?.()
-    ) {
-      windowManager.annotateWindow?.prewarm();
+    } else {
+      windowManager.annotateWindow.prewarm();
     }
     hotkeyManager.notifyRestoreFailures(savedAnnotateKey, result);
   }

@@ -4,7 +4,8 @@ import { strokeBoundsNormalized, type AnnotateStroke } from "./annotateGeometry"
 export interface AnnotateSourceContext {
   appName: string | null;
   bundleId: string | null;
-  urlHost: string | null;
+  /** Opaque key for the page when the app is a browser; never a host. */
+  contextKey: string | null;
 }
 
 const MAX_REMEMBERED_CONTEXTS = 50;
@@ -13,12 +14,12 @@ export function resolveSourceContextIdentity(
   sourceContext: AnnotateSourceContext | null | undefined
 ): { key: string; label: string } | null {
   if (!sourceContext) return null;
-  const host = sourceContext.urlHost?.trim().toLowerCase();
-  if (host) {
-    return { key: `host:${host}`, label: host };
-  }
   const bundle = sourceContext.bundleId?.trim().toLowerCase();
   const appName = sourceContext.appName?.trim();
+  const contextKey = sourceContext.contextKey?.trim();
+  if (contextKey) {
+    return { key: `context:${contextKey}`, label: appName || bundle || "" };
+  }
   if (bundle) {
     return { key: `bundle:${bundle}`, label: appName || bundle };
   }
@@ -58,7 +59,7 @@ export function resolveInitialAnnotateTarget({
   if (identity && targetByContext?.[identity.key]) {
     const remembered = byId(targetByContext[identity.key]);
     if (remembered && remembered.running) {
-      return { targetId: remembered.id, suggestedLabel: identity.label };
+      return { targetId: remembered.id, suggestedLabel: identity.label || null };
     }
   }
 

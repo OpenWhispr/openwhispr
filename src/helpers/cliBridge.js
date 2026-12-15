@@ -380,6 +380,22 @@ class CliBridge {
       return id;
     };
 
+    // Stored screenshots are screen context: no verdict yet reads as blocked.
+    // Deleting stays open so a user can always remove what is stored.
+    const requireCaptureReadAllowed = () => {
+      const held = ipc.effectivePolicyManager?.getCurrent?.();
+      if (
+        held &&
+        held.status !== "error" &&
+        held.status !== "loading" &&
+        !isScreenContextBlocked(held)
+      )
+        return;
+      const err = new Error("Screen captures are disabled by organization policy");
+      err.code = "DEVICE_POLICY_BLOCKED";
+      throw err;
+    };
+
     const requireWordList = (value, field) => {
       if (value === undefined || value === null) return [];
       if (!Array.isArray(value) || value.some((w) => typeof w !== "string")) {
@@ -788,15 +804,7 @@ class CliBridge {
         return NO_CONTENT;
       }),
       exact("GET", "/v1/captures/list", ({ query }) => {
-        const held = ipc.effectivePolicyManager?.getCurrent?.();
-        if (
-          held &&
-          (held.status === "error" || held.status === "loading" || isScreenContextBlocked(held))
-        ) {
-          const err = new Error("Screen captures are disabled by organization policy");
-          err.code = "DEVICE_POLICY_BLOCKED";
-          throw err;
-        }
+        requireCaptureReadAllowed();
         const limit = parsePositiveIntQuery(query, "limit", 50);
         const host = query.get("host") || null;
         return {
@@ -806,15 +814,7 @@ class CliBridge {
         };
       }),
       param("GET", "/v1/captures/", "", "id", ({ params }) => {
-        const held = ipc.effectivePolicyManager?.getCurrent?.();
-        if (
-          held &&
-          (held.status === "error" || held.status === "loading" || isScreenContextBlocked(held))
-        ) {
-          const err = new Error("Screen captures are disabled by organization policy");
-          err.code = "DEVICE_POLICY_BLOCKED";
-          throw err;
-        }
+        requireCaptureReadAllowed();
         const id = requireId(params, "capture");
         const capture = db.getCapture(id);
         if (!capture) {
@@ -825,15 +825,7 @@ class CliBridge {
         return { data: capture };
       }),
       param("POST", "/v1/captures/", "/zoom", "id", ({ params, body }) => {
-        const held = ipc.effectivePolicyManager?.getCurrent?.();
-        if (
-          held &&
-          (held.status === "error" || held.status === "loading" || isScreenContextBlocked(held))
-        ) {
-          const err = new Error("Screen captures are disabled by organization policy");
-          err.code = "DEVICE_POLICY_BLOCKED";
-          throw err;
-        }
+        requireCaptureReadAllowed();
         const id = requireId(params, "capture");
         const capture = db.getCapture(id);
         if (!capture) {

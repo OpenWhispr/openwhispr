@@ -24,14 +24,14 @@ export interface PixelRect {
 }
 
 export const ANNOTATE_COLORS = [
-  { id: "coral", label: "Red", value: "#FF3B30" },
-  { id: "blue", label: "Blue", value: "#0A84FF" },
-  { id: "amber", label: "Amber", value: "#FF9F0A" },
-  { id: "emerald", label: "Green", value: "#30D158" },
+  { id: "red", value: "#FF3B30" },
+  { id: "blue", value: "#0A84FF" },
+  { id: "amber", value: "#FF9F0A" },
+  { id: "green", value: "#30D158" },
 ] as const;
 
 export const DEFAULT_STROKE_WIDTH_PX = 4;
-const DEFAULT_CROP_PADDING_PX = 160;
+const DEFAULT_CROP_PADDING_PX = 24;
 const MIN_CROP_EDGE_PX = 240;
 
 export function clamp01(value: number): number {
@@ -135,26 +135,22 @@ export function computeCropRect(
   let bottom = Math.ceil(union.maxY * imageHeight) + effectivePadding;
 
   if (right - left < minEdge) {
-    const center = (left + right) / 2;
-    left = Math.floor(center - minEdge / 2);
-    right = Math.ceil(center + minEdge / 2);
+    left = Math.round((left + right - minEdge) / 2);
+    right = left + minEdge;
   }
   if (bottom - top < minEdge) {
-    const center = (top + bottom) / 2;
-    top = Math.floor(center - minEdge / 2);
-    bottom = Math.ceil(center + minEdge / 2);
+    top = Math.round((top + bottom - minEdge) / 2);
+    bottom = top + minEdge;
   }
 
-  left = Math.max(0, left);
-  top = Math.max(0, top);
-  right = Math.min(imageWidth, right);
-  bottom = Math.min(imageHeight, bottom);
-
+  // Shift, don't clamp: a rect hanging off an edge keeps its size inside the image.
+  const width = Math.min(imageWidth, right - left);
+  const height = Math.min(imageHeight, bottom - top);
   return {
-    x: left,
-    y: top,
-    width: Math.max(1, right - left),
-    height: Math.max(1, bottom - top),
+    x: Math.max(0, Math.min(left, imageWidth - width)),
+    y: Math.max(0, Math.min(top, imageHeight - height)),
+    width,
+    height,
   };
 }
 

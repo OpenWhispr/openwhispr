@@ -1055,8 +1055,8 @@ class DatabaseManager {
   }
 
   // Signed-out rows normally join an account when they sync. These never sync
-  // (failed or empty dictations, container chats), so they join at sign-in or
-  // they'd stay visible to every later account.
+  // (failed or empty dictations, container chats, captures), so they join at
+  // sign-in or they'd stay visible to every later account.
   claimSignedOutLocalRows() {
     if (!this.activeAccountId) return;
     this.db
@@ -1072,6 +1072,9 @@ class DatabaseManager {
          WHERE account_id IS NULL AND legacy_unattributed = 0
            AND (space_id IS NOT NULL OR folder_id IS NOT NULL)`
       )
+      .run(this.activeAccountId);
+    this.db
+      .prepare("UPDATE captures SET account_id = ? WHERE account_id IS NULL")
       .run(this.activeAccountId);
   }
 
@@ -6693,6 +6696,7 @@ class DatabaseManager {
     const notePlaceholders = deletedNoteIds.map(() => "?").join(", ");
     const folderPlaceholders = deletedFolderIds.map(() => "?").join(", ");
     let relocatedNotes = [];
+    let deletedCaptureFiles = [];
     const spacePlaceholders = deletedSpaceIds.map(() => "?").join(", ");
     const deleteRows = () => {
       const privateHomeOf = (ownerId) =>
@@ -6847,10 +6851,9 @@ class DatabaseManager {
         .prepare("DELETE FROM analytics_account_clear_state WHERE account_scope = ?")
         .run(accountId);
       this.db.prepare("DELETE FROM connector_actions WHERE account_id = ?").run(accountId);
-      const captureRows = this.db
+      deletedCaptureFiles = this.db
         .prepare("SELECT image_path, raw_image_path FROM captures WHERE account_id = ?")
-        .all(accountId);
-      const deletedCaptureFiles = captureRows
+        .all(accountId)
         .flatMap((r) => [r.image_path, r.raw_image_path])
         .filter(Boolean);
       this.db.prepare("DELETE FROM captures WHERE account_id = ?").run(accountId);
@@ -15324,12 +15327,6 @@ class DatabaseManager {
     }
   }
 
-  _captureAccountClause() {
-    return this.activeAccountId
-      ? { sql: "account_id = ?", params: [this.activeAccountId] }
-      : { sql: "account_id IS NULL", params: [] };
-  }
-
   _hydrateCaptureRow(row) {
     if (!row) return null;
     let annotations = [];
@@ -15395,7 +15392,7 @@ class DatabaseManager {
   getCaptures({ limit = 50, host = null } = {}) {
     if (!this.db) throw new Error("Database not initialized");
     const safeLimit = Math.max(1, Math.min(200, Math.round(Number(limit) || 50)));
-    const scope = this._captureAccountClause();
+    const scope = this._ownedRowScope("captures");
     const rows = host
       ? this.db
           .prepare(
@@ -15412,7 +15409,7 @@ class DatabaseManager {
 
   getCapturesCount() {
     if (!this.db) throw new Error("Database not initialized");
-    const scope = this._captureAccountClause();
+    const scope = this._ownedRowScope("captures");
     const row = this.db
       .prepare(`SELECT COUNT(*) AS count FROM captures WHERE ${scope.sql}`)
       .get(...scope.params);
@@ -15421,7 +15418,7 @@ class DatabaseManager {
 
   getCapture(id) {
     if (!this.db) throw new Error("Database not initialized");
-    const scope = this._captureAccountClause();
+    const scope = this._ownedRowScope("captures");
     const row = this.db
       .prepare(`SELECT * FROM captures WHERE id = ? AND ${scope.sql}`)
       .get(id, ...scope.params);
@@ -15432,7 +15429,7 @@ class DatabaseManager {
     if (!this.db) throw new Error("Database not initialized");
     const existing = this.getCapture(id);
     if (!existing) return { success: false, capture: null };
-    const scope = this._captureAccountClause();
+    const scope = this._ownedRowScope("captures");
     const result = this.db
       .prepare(`DELETE FROM captures WHERE id = ? AND ${scope.sql}`)
       .run(id, ...scope.params);
@@ -15441,7 +15438,7 @@ class DatabaseManager {
 
   deleteAllCaptures() {
     if (!this.db) throw new Error("Database not initialized");
-    const scope = this._captureAccountClause();
+    const scope = this._ownedRowScope("captures");
     const rows = this.db
       .prepare(`SELECT image_path, raw_image_path FROM captures WHERE ${scope.sql}`)
       .all(...scope.params);
@@ -15454,7 +15451,7 @@ class DatabaseManager {
     if (!this.db) throw new Error("Database not initialized");
     const days = Math.round(Number(retentionDays));
     if (!Number.isFinite(days) || days <= 0) return { deleted: 0, files: [] };
-    const scope = this._captureAccountClause();
+    const scope = this._ownedRowScope("captures");
     const rows = this.db
       .prepare(
         `SELECT id, image_path, raw_image_path FROM captures WHERE ${scope.sql} AND created_at < datetime('now', ?)`

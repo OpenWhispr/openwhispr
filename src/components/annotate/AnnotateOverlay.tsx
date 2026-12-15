@@ -43,6 +43,16 @@ import {
 import { useAnnotateVoice } from "./useAnnotateVoice";
 
 const WAVEFORM_BARS = 7;
+// The backdrop behind the frozen screenshot is true black in either theme; no
+// token is, and a themed surface would flash white before the image paints.
+const BACKDROP_CLASS = "fixed inset-0 bg-black";
+
+// The shortcut letter a key stands for: its own Latin letter, else (Cyrillic,
+// Arabic…) the letter at its position, so AZERTY keeps its printed letters.
+function shortcutLetter(event: KeyboardEvent): string {
+  if (/^[a-z]$/i.test(event.key)) return event.key.toLowerCase();
+  return /^Key[A-Z]$/.test(event.code) ? event.code.slice(3).toLowerCase() : "";
+}
 
 function formatElapsed(seconds: number): string {
   const m = Math.floor(seconds / 60);
@@ -96,7 +106,7 @@ function LiveWaveform({ active, readLevel }: { active: boolean; readLevel: () =>
           }}
           className={cn(
             "w-[2.5px] h-4 rounded-full origin-center transition-colors",
-            active ? "bg-red-400" : "bg-white/30"
+            active ? "bg-red-solid" : "bg-text-primary/30"
           )}
           style={{ transform: "scaleY(0.25)" }}
         />
@@ -108,12 +118,11 @@ function LiveWaveform({ active, readLevel }: { active: boolean; readLevel: () =>
 /**
  * Full-screen Clicky-style screen annotation + simultaneous voice dictation
  * overlay (`?annotate=true`). Circle anything on screen while speaking, pick
- * a coding agent target, and press Enter (or the hotkey again) to send.
+ * an agent target, and press Enter (or the hotkey again) to send.
  */
 export default function AnnotateOverlay() {
   const { t } = useTranslation();
   const voice = useAnnotateVoice();
-  const spotlight = useSettingsStore((s) => s.annotateSpotlight);
 
   const [session, setSession] = useState<AnnotateOpenPayload | null>(null);
   const [strokes, setStrokes] = useState<AnnotateStroke[]>([]);
@@ -128,7 +137,7 @@ export default function AnnotateOverlay() {
   const [noteOpen, setNoteOpen] = useState(false);
   const [typedNote, setTypedNote] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [submitFailed, setSubmitFailed] = useState(false);
   const [dockAtTop, setDockAtTop] = useState(false);
   const [viewportTick, setViewportTick] = useState(0);
 
@@ -173,7 +182,7 @@ export default function AnnotateOverlay() {
     setTypedNote("");
     setNoteOpen(false);
     setSubmitting(false);
-    setSubmitError(null);
+    setSubmitFailed(false);
     setDockAtTop(false);
     setSuggestedContextLabel(null);
     voiceRef.current.clearError();
@@ -195,7 +204,7 @@ export default function AnnotateOverlay() {
     submittingRef.current = true;
     const myGen = ++submitGenRef.current;
     setSubmitting(true);
-    setSubmitError(null);
+    setSubmitFailed(false);
 
     try {
       const pending = activeStrokeRef.current;
@@ -227,7 +236,6 @@ export default function AnnotateOverlay() {
       if (voiceResult.error && !extraNote) {
         submittingRef.current = false;
         setSubmitting(false);
-        setSubmitError(voiceResult.error);
         setNoteOpen(true);
         return;
       }
@@ -236,17 +244,7 @@ export default function AnnotateOverlay() {
       const targetId = targetIdRef.current;
       const settings = useSettingsStore.getState();
 
-      if (targetId && targetId !== "previous" && targetId !== "clipboard") {
-        settings.setAnnotateLastTargetId(targetId);
-      }
-      if (targetId && targetId !== "clipboard") {
-        const identity = resolveSourceContextIdentity(currentSession.sourceContext);
-        if (identity) {
-          settings.rememberAnnotateTargetForContext(identity.key, targetId);
-        }
-      }
-
-      await window.electronAPI?.annotateWindowSubmit?.({
+      const result = await window.electronAPI?.annotateWindowSubmit?.({
         sessionId: currentSession.sessionId,
         pngBase64: flattened.pngBase64,
         width: flattened.width,
@@ -260,13 +258,23 @@ export default function AnnotateOverlay() {
       });
 
       if (submitGenRef.current !== myGen) return;
+      if (!result?.success) throw new Error(result?.error);
+
+      // "previous" is whichever app was in front, not an agent to come back to.
+      if (targetId && targetId !== "previous" && targetId !== "clipboard") {
+        settings.setAnnotateLastTargetId(targetId);
+        const identity = resolveSourceContextIdentity(currentSession.sourceContext);
+        if (identity) settings.rememberAnnotateTargetForContext(identity.key, targetId);
+      }
       resetSessionState();
       setSession(null);
-    } catch (error) {
+    } catch {
+      // Strokes, note and transcript stay for a retry; the cause may be
+      // provider text, so the banner is a fixed message.
       if (submitGenRef.current !== myGen) return;
       submittingRef.current = false;
       setSubmitting(false);
-      setSubmitError(error instanceof Error ? error.message : "Failed to send capture");
+      setSubmitFailed(true);
     }
   }, [resetSessionState]);
 
@@ -337,8 +345,8 @@ export default function AnnotateOverlay() {
     ctx.clearRect(0, 0, cssWidth, cssHeight);
 
     const allStrokes = activeStroke ? [...strokes, activeStroke] : strokes;
-    drawStrokesOnContext(ctx, allStrokes, cssWidth, cssHeight, { spotlight });
-  }, [activeStroke, session, spotlight, strokes, viewportTick]);
+    drawStrokesOnContext(ctx, allStrokes, cssWidth, cssHeight, { spotlight: true });
+  }, [activeStroke, session, strokes, viewportTick]);
 
   // Global overlay keyboard shortcuts — Escape is ALWAYS active (even while
   // loading or transcribing) so the user can never be trapped behind the overlay.
@@ -364,7 +372,8 @@ export default function AnnotateOverlay() {
         return;
       }
 
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z" && !inTextInput) {
+      const letter = shortcutLetter(event);
+      if ((event.metaKey || event.ctrlKey) && letter === "z" && !inTextInput) {
         event.preventDefault();
         setStrokes((prev) => prev.slice(0, -1));
         return;
@@ -396,16 +405,12 @@ export default function AnnotateOverlay() {
         return;
       }
 
-      const lower = event.key.toLowerCase();
-      if (lower === "d") setTool("circle");
-      else if (lower === "r") setTool("box");
-      else if (lower === "a") setTool("arrow");
-      else if (lower === "c") setCropMode((prev) => (prev === "full" ? "region" : "full"));
-      else if (lower === "m" && !voiceRef.current.streamingOnlyProvider) {
-        voiceRef.current.toggleMute();
-      } else if (event.key === "Backspace" && event.shiftKey) {
-        setStrokes([]);
-      }
+      if (letter === "d") setTool("circle");
+      else if (letter === "r") setTool("box");
+      else if (letter === "a") setTool("arrow");
+      else if (letter === "c") setCropMode((prev) => (prev === "full" ? "region" : "full"));
+      else if (letter === "m") voiceRef.current.toggleMute();
+      else if (event.key === "Backspace" && event.shiftKey) setStrokes([]);
     };
 
     window.addEventListener("keydown", onKeyDown);
@@ -476,15 +481,33 @@ export default function AnnotateOverlay() {
   );
 
   if (!session) {
-    return <div className="fixed inset-0 bg-black" />;
+    return <div className={BACKDROP_CLASS} />;
   }
 
   const isListening = voice.status === "recording" || voice.opening;
-  const visibleError = submitError || voice.errorMessage;
+  const visibleError = submitFailed
+    ? t("annotate.errors.sendFailed")
+    : voice.errorKey && t(voice.errorKey);
   const preventFocus = (event: React.MouseEvent) => event.preventDefault();
+  const micLabel = voice.streamingOnlyProvider
+    ? t("annotate.overlay.streamingUnsupported")
+    : isListening
+      ? t("annotate.overlay.muteMic")
+      : t("annotate.overlay.unmuteMic");
+  const cropLabel =
+    cropMode === "region" ? t("annotate.overlay.cropRegion") : t("annotate.overlay.cropFull");
+  const undoLabel = t("annotate.overlay.undo", { shortcut: isMac ? "⌘Z" : "Ctrl+Z" });
+  const tools = [
+    { id: "circle", icon: Circle, label: t("annotate.overlay.tools.circle") },
+    { id: "box", icon: Square, label: t("annotate.overlay.tools.box") },
+    { id: "arrow", icon: ArrowRight, label: t("annotate.overlay.tools.arrow") },
+  ] as const;
+  const panel = "bg-surface-primary/90 shadow-2xl ring-1 ring-border-default backdrop-blur-xl";
+  const idleButton = "text-secondary hover:bg-state-hover hover:text-primary";
+  const iconButton = cn("rounded-lg p-1.5 transition-colors disabled:opacity-30", idleButton);
 
   return (
-    <div className="fixed inset-0 select-none overflow-hidden bg-black">
+    <div className={cn(BACKDROP_CLASS, "select-none overflow-hidden")}>
       {/* Frozen native-resolution screenshot */}
       <img
         src={session.screenshot.dataUrl}
@@ -494,7 +517,7 @@ export default function AnnotateOverlay() {
       />
 
       {/* Subtle frame glow so the user knows the screen is frozen and armed */}
-      <div className="pointer-events-none fixed inset-0 ring-2 ring-inset ring-red-500/60" />
+      <div className="pointer-events-none fixed inset-0 ring-2 ring-inset ring-red-solid/60" />
 
       {/* Interactive Clicky-style drawing layer */}
       <canvas
@@ -508,11 +531,13 @@ export default function AnnotateOverlay() {
 
       {/* First-stroke hint pill at top when canvas is empty and dock is at bottom */}
       {strokes.length === 0 && !activeStroke && !submitting && !dockAtTop && (
-        <div className="pointer-events-none fixed top-5 left-1/2 -translate-x-1/2 rounded-full bg-zinc-950/85 px-4 py-1.5 text-xs font-medium text-white/90 shadow-lg ring-1 ring-white/15 backdrop-blur-md">
-          {t("annotate.overlay.hint", {
-            defaultValue:
-              "Circle what you want to show while speaking · Enter to send · Esc to cancel",
-          })}
+        <div
+          className={cn(
+            "pointer-events-none fixed top-5 left-1/2 -translate-x-1/2 rounded-full px-4 py-1.5 text-xs font-medium text-primary",
+            panel
+          )}
+        >
+          {t("annotate.overlay.hint")}
         </div>
       )}
 
@@ -525,40 +550,47 @@ export default function AnnotateOverlay() {
       >
         {/* Visible voice/submit error banner */}
         {visibleError && (
-          <div className="max-w-[520px] rounded-xl bg-red-950/95 px-3.5 py-1.5 text-xs font-medium text-red-100 shadow-lg ring-1 ring-red-400/40 backdrop-blur-md">
+          <div
+            role="alert"
+            className="max-w-[520px] rounded-xl bg-red-surface px-3.5 py-1.5 text-xs font-medium text-red shadow-lg ring-1 ring-red-border"
+          >
             {visibleError}
           </div>
         )}
 
         {/* Optional quick typed note bar */}
         {noteOpen && (
-          <div className="w-[460px] max-w-[90vw] rounded-xl bg-zinc-950/92 p-2 shadow-2xl ring-1 ring-white/15 backdrop-blur-xl">
+          <div className={cn("w-[460px] max-w-[90vw] rounded-xl p-2", panel)}>
             <input
               type="text"
+              dir="auto"
               autoFocus
               value={typedNote}
               onChange={(e) => setTypedNote(e.target.value)}
-              placeholder={t("annotate.overlay.notePlaceholder", {
-                defaultValue: "Add or edit a note to send with your screenshot…",
-              })}
-              className="w-full bg-transparent px-2 py-1 text-xs text-white placeholder:text-white/40 focus:outline-none"
+              placeholder={t("annotate.overlay.notePlaceholder")}
+              aria-label={t("annotate.overlay.toggleNote")}
+              className="input-inline w-full bg-transparent px-2 py-1 text-xs text-primary placeholder:text-tertiary focus:outline-none"
             />
           </div>
         )}
 
         {/* Per-app / site remembered target badge (Phase 4) */}
         {suggestedContextLabel && selectedTarget && (
-          <div className="rounded-full bg-zinc-950/85 px-3 py-1 text-[11px] font-medium text-emerald-300 shadow-lg ring-1 ring-emerald-400/25 backdrop-blur-md">
+          <div className="rounded-full bg-green-surface px-3 py-1 text-[11px] font-medium text-green shadow-lg ring-1 ring-green-border">
             {t("annotate.overlay.lastUsedFor", {
               context: suggestedContextLabel,
               target: selectedTarget.shortLabel,
-              defaultValue: `Last used for ${suggestedContextLabel}: ${selectedTarget.shortLabel}`,
             })}
           </div>
         )}
 
         {/* Target agent selector strip */}
-        <div className="flex items-center gap-1 overflow-x-auto rounded-2xl bg-zinc-950/90 px-2 py-1.5 shadow-2xl ring-1 ring-white/15 backdrop-blur-xl max-w-[92vw]">
+        <div
+          className={cn(
+            "flex items-center gap-1 overflow-x-auto rounded-2xl px-2 py-1.5 max-w-[92vw]",
+            panel
+          )}
+        >
           {session.targets.map((target, index) => {
             const Icon = targetIcon(target);
             const active = target.id === selectedTargetId;
@@ -572,28 +604,19 @@ export default function AnnotateOverlay() {
                 title={`${target.label} — ${target.sublabel}`}
                 className={cn(
                   "flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition-all",
-                  active
-                    ? "bg-white text-zinc-950 shadow-sm"
-                    : "text-white/80 hover:bg-white/10 hover:text-white"
+                  active ? "bg-text-primary text-surface-primary shadow-sm" : idleButton
                 )}
               >
                 <span
                   className={cn(
                     "h-1.5 w-1.5 rounded-full shrink-0",
-                    target.running ? "bg-emerald-400" : "bg-white/25"
+                    target.running ? "bg-green-solid" : "bg-text-primary/25"
                   )}
                 />
                 <Icon className="h-3.5 w-3.5 shrink-0" />
                 <span>{target.shortLabel}</span>
                 {index < 9 && (
-                  <span
-                    className={cn(
-                      "ml-0.5 text-[10px] font-mono",
-                      active ? "text-zinc-500" : "text-white/35"
-                    )}
-                  >
-                    {index + 1}
-                  </span>
+                  <span className="ms-0.5 text-[10px] font-mono opacity-50">{index + 1}</span>
                 )}
               </button>
             );
@@ -601,54 +624,38 @@ export default function AnnotateOverlay() {
         </div>
 
         {/* Main voice + drawing tools + send bar */}
-        <div className="flex items-center gap-2 rounded-2xl bg-zinc-950/92 px-3 py-2 text-white shadow-2xl ring-1 ring-white/15 backdrop-blur-xl">
+        <div className={cn("flex items-center gap-2 rounded-2xl px-3 py-2 text-primary", panel)}>
           {/* Voice status & mic toggle */}
           <button
             type="button"
             disabled={submitting || voice.streamingOnlyProvider}
             onMouseDown={preventFocus}
             onClick={voice.toggleMute}
-            title={
-              voice.streamingOnlyProvider
-                ? t("annotate.overlay.streamingUnsupported", {
-                    defaultValue:
-                      "Voice capture unavailable with streaming-only provider — type a note instead",
-                  })
-                : isListening
-                  ? t("annotate.overlay.muteMic", { defaultValue: "Mute microphone (M)" })
-                  : t("annotate.overlay.unmuteMic", { defaultValue: "Start microphone (M)" })
-            }
+            title={micLabel}
+            aria-label={micLabel}
             className={cn(
               "flex items-center gap-2 rounded-xl px-2.5 py-1.5 text-xs font-medium transition-colors disabled:opacity-50",
               isListening
-                ? "bg-red-500/20 text-red-200 hover:bg-red-500/30"
-                : "bg-white/10 text-white/70 hover:bg-white/15"
+                ? "bg-red-surface text-red hover:bg-red-solid/20"
+                : "bg-state-hover text-secondary hover:bg-text-primary/15"
             )}
           >
             {isListening ? (
-              <Mic className="h-3.5 w-3.5 text-red-400" />
+              <Mic className="h-3.5 w-3.5 text-red-solid" />
             ) : (
               <MicOff className="h-3.5 w-3.5" />
             )}
             <LiveWaveform active={isListening} readLevel={voice.readLevel} />
             <span className="font-mono text-[11px] tabular-nums">
-              {isListening
-                ? formatElapsed(voice.elapsed)
-                : t("annotate.overlay.muted", { defaultValue: "Muted" })}
+              {isListening ? formatElapsed(voice.elapsed) : t("annotate.overlay.muted")}
             </span>
           </button>
 
-          <div className="h-5 w-px bg-white/15" />
+          <div className="h-5 w-px bg-border-default" />
 
           {/* Drawing tools */}
           <div className="flex items-center gap-1">
-            {(
-              [
-                { id: "circle", icon: Circle, label: "Circle (D)" },
-                { id: "box", icon: Square, label: "Box (R)" },
-                { id: "arrow", icon: ArrowRight, label: "Arrow (A)" },
-              ] as const
-            ).map((item) => {
+            {tools.map((item) => {
               const Icon = item.icon;
               return (
                 <button
@@ -658,11 +665,11 @@ export default function AnnotateOverlay() {
                   onMouseDown={preventFocus}
                   onClick={() => setTool(item.id)}
                   title={item.label}
+                  aria-label={item.label}
+                  aria-pressed={tool === item.id}
                   className={cn(
                     "rounded-lg p-1.5 transition-colors",
-                    tool === item.id
-                      ? "bg-white text-zinc-950"
-                      : "text-white/75 hover:bg-white/10 hover:text-white"
+                    tool === item.id ? "bg-text-primary text-surface-primary" : idleButton
                   )}
                 >
                   <Icon className="h-3.5 w-3.5" />
@@ -673,26 +680,31 @@ export default function AnnotateOverlay() {
 
           {/* Color swatches */}
           <div className="flex items-center gap-1 px-1">
-            {ANNOTATE_COLORS.map((swatch) => (
-              <button
-                key={swatch.id}
-                type="button"
-                disabled={submitting}
-                onMouseDown={preventFocus}
-                onClick={() => setColor(swatch.value)}
-                title={swatch.label}
-                className={cn(
-                  "h-4 w-4 rounded-full transition-transform",
-                  color === swatch.value
-                    ? "scale-115 ring-2 ring-white ring-offset-1 ring-offset-zinc-950"
-                    : "opacity-75 hover:opacity-100"
-                )}
-                style={{ backgroundColor: swatch.value }}
-              />
-            ))}
+            {ANNOTATE_COLORS.map((swatch) => {
+              const label = t(`annotate.overlay.colors.${swatch.id}`);
+              return (
+                <button
+                  key={swatch.id}
+                  type="button"
+                  disabled={submitting}
+                  onMouseDown={preventFocus}
+                  onClick={() => setColor(swatch.value)}
+                  title={label}
+                  aria-label={label}
+                  aria-pressed={color === swatch.value}
+                  className={cn(
+                    "h-4 w-4 rounded-full transition-transform",
+                    color === swatch.value
+                      ? "scale-115 ring-2 ring-text-primary ring-offset-1 ring-offset-surface-primary"
+                      : "opacity-75 hover:opacity-100"
+                  )}
+                  style={{ backgroundColor: swatch.value }}
+                />
+              );
+            })}
           </div>
 
-          <div className="h-5 w-px bg-white/15" />
+          <div className="h-5 w-px bg-border-default" />
 
           {/* Crop toggle, note, undo, clear */}
           <button
@@ -700,16 +712,11 @@ export default function AnnotateOverlay() {
             disabled={submitting}
             onMouseDown={preventFocus}
             onClick={() => setCropMode((prev) => (prev === "full" ? "region" : "full"))}
-            title={
-              cropMode === "region"
-                ? t("annotate.overlay.cropRegion", { defaultValue: "Crop around circles (C)" })
-                : t("annotate.overlay.cropFull", { defaultValue: "Full screen with circles (C)" })
-            }
+            title={cropLabel}
+            aria-label={cropLabel}
             className={cn(
               "flex items-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-medium transition-colors",
-              cropMode === "region"
-                ? "bg-white/20 text-white"
-                : "text-white/75 hover:bg-white/10 hover:text-white"
+              cropMode === "region" ? "bg-text-primary/20 text-primary" : idleButton
             )}
           >
             {cropMode === "region" ? (
@@ -717,7 +724,11 @@ export default function AnnotateOverlay() {
             ) : (
               <Maximize className="h-3.5 w-3.5" />
             )}
-            <span>{cropMode === "region" ? "Crop" : "Full"}</span>
+            <span>
+              {cropMode === "region"
+                ? t("annotate.overlay.cropShort")
+                : t("annotate.overlay.fullShort")}
+            </span>
           </button>
 
           <button
@@ -725,12 +736,12 @@ export default function AnnotateOverlay() {
             disabled={submitting}
             onMouseDown={preventFocus}
             onClick={() => setNoteOpen((prev) => !prev)}
-            title={t("annotate.overlay.toggleNote", { defaultValue: "Add typed note" })}
+            title={t("annotate.overlay.toggleNote")}
+            aria-label={t("annotate.overlay.toggleNote")}
+            aria-expanded={noteOpen}
             className={cn(
               "rounded-lg p-1.5 transition-colors",
-              noteOpen || typedNote
-                ? "bg-white/20 text-white"
-                : "text-white/75 hover:bg-white/10 hover:text-white"
+              noteOpen || typedNote ? "bg-text-primary/20 text-primary" : idleButton
             )}
           >
             <MessageSquareText className="h-3.5 w-3.5" />
@@ -741,8 +752,9 @@ export default function AnnotateOverlay() {
             disabled={submitting || strokes.length === 0}
             onMouseDown={preventFocus}
             onClick={() => setStrokes((prev) => prev.slice(0, -1))}
-            title={isMac ? "Undo (⌘Z)" : "Undo (Ctrl+Z)"}
-            className="rounded-lg p-1.5 text-white/75 hover:bg-white/10 hover:text-white disabled:opacity-30"
+            title={undoLabel}
+            aria-label={undoLabel}
+            className={iconButton}
           >
             <Undo2 className="h-3.5 w-3.5" />
           </button>
@@ -752,21 +764,23 @@ export default function AnnotateOverlay() {
             disabled={submitting || strokes.length === 0}
             onMouseDown={preventFocus}
             onClick={() => setStrokes([])}
-            title={t("annotate.overlay.clear", { defaultValue: "Clear drawings" })}
-            className="rounded-lg p-1.5 text-white/75 hover:bg-white/10 hover:text-white disabled:opacity-30"
+            title={t("annotate.overlay.clear")}
+            aria-label={t("annotate.overlay.clear")}
+            className={iconButton}
           >
             <Trash2 className="h-3.5 w-3.5" />
           </button>
 
-          <div className="h-5 w-px bg-white/15" />
+          <div className="h-5 w-px bg-border-default" />
 
           {/* Cancel (always enabled so user can abort mid-transcription) & Send */}
           <button
             type="button"
             onMouseDown={preventFocus}
             onClick={handleCancel}
-            title="Cancel (Esc)"
-            className="rounded-xl p-1.5 text-white/70 hover:bg-white/10 hover:text-white"
+            title={t("annotate.overlay.cancel")}
+            aria-label={t("annotate.overlay.cancel")}
+            className={cn("rounded-xl p-1.5", idleButton)}
           >
             <X className="h-4 w-4" />
           </button>
@@ -776,18 +790,15 @@ export default function AnnotateOverlay() {
             disabled={submitting}
             onMouseDown={preventFocus}
             onClick={() => void handleSubmit()}
-            className="flex items-center gap-1.5 rounded-xl bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-500 disabled:opacity-60"
+            className="flex items-center gap-1.5 rounded-xl bg-brand-solid px-3 py-1.5 text-xs font-semibold text-on-solid shadow-sm transition-colors hover:bg-brand-solid/90 disabled:opacity-60"
           >
             <Send className="h-3.5 w-3.5" />
             <span>
               {submitting
-                ? t("annotate.overlay.sending", { defaultValue: "Sending…" })
+                ? t("annotate.overlay.sending")
                 : selectedTarget
-                  ? t("annotate.overlay.sendTo", {
-                      target: selectedTarget.shortLabel,
-                      defaultValue: `Send to ${selectedTarget.shortLabel}`,
-                    })
-                  : t("annotate.overlay.send", { defaultValue: "Send" })}
+                  ? t("annotate.overlay.sendTo", { target: selectedTarget.shortLabel })
+                  : t("annotate.overlay.send")}
             </span>
           </button>
         </div>

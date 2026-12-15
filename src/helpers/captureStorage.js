@@ -83,6 +83,10 @@ function deleteCaptureFiles(paths, { allowedDir = getCapturesDir() } = {}) {
   return removed;
 }
 
+function removeCapturesDirectory() {
+  fs.rmSync(path.join(app.getPath("userData"), CAPTURES_SUBDIR), { recursive: true, force: true });
+}
+
 function sweepStaleZoomFiles(outputDir, maxAgeMs = ZOOM_TEMP_MAX_AGE_MS) {
   try {
     if (!fs.existsSync(outputDir)) return;
@@ -181,5 +185,6 @@ module.exports = {
   resolveContainedCapturePath,
   saveCaptureFiles,
   deleteCaptureFiles,
+  removeCapturesDirectory,
   cropCaptureRegion,
 };

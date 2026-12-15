@@ -2931,118 +2931,75 @@ Would you like to open System Settings now?`;
 
   resolveWindowsAnnotateBinary() {
     if (this.winAnnotateChecked) return this.winAnnotateBinary;
-    this.winAnnotateChecked = true;
     const binary = this.resolveWindowsFastPasteBinary();
     if (!binary) return null;
-    try {
-      const result = spawnSync(binary, ["--capabilities"], {
-        timeout: 700,
-        windowsHide: true,
-      });
-      if (result.status === 0 && /\bannotate-v1\b/.test(result.stdout?.toString?.() || "")) {
-        this.winAnnotateBinary = binary;
-      }
-    } catch {}
+    const result = spawnSync(binary, ["--capabilities"], { timeout: 700, windowsHide: true });
+    // A probe that timed out or couldn't start says nothing about the helper: ask again.
+    if (result.error || result.status !== 0) return null;
+    this.winAnnotateChecked = true;
+    if (/\bannotate-v1\b/.test(result.stdout?.toString() || "")) this.winAnnotateBinary = binary;
     return this.winAnnotateBinary;
   }
 
-  async pressEnter() {
+  _runKeystroke(command, args, { timeoutMs = 1500, ...spawnOptions } = {}) {
+    return new Promise((resolve) => {
+      const proc = spawn(command, args, { stdio: "ignore", ...spawnOptions });
+      const timer = setTimeout(() => {
+        killProcess(proc, "SIGKILL");
+        resolve(false);
+      }, timeoutMs);
+      proc.on("error", () => {
+        clearTimeout(timer);
+        resolve(false);
+      });
+      proc.on("close", (code) => {
+        clearTimeout(timer);
+        resolve(code === 0);
+      });
+    });
+  }
+
+  // Enter submits whatever has focus, so it is sent only once the caller has
+  // confirmed its target is still in front.
+  async pressEnter({ confirmTarget } = {}) {
+    if (!(await confirmTarget?.())) return false;
+
     const platform = process.platform;
     if (platform === "darwin") {
       const fastPasteBinary = this.resolveFastPasteBinary();
-      if (!fastPasteBinary && !this.canPasteWithOsascript()) return false;
-      const command = fastPasteBinary || "osascript";
-      const args = fastPasteBinary
-        ? ["--press-enter"]
-        : ["-e", 'tell application "System Events" to key code 36'];
-      return await new Promise((resolve) => {
-        const proc = spawn(command, args, { stdio: "ignore" });
-        const timer = setTimeout(() => {
-          killProcess(proc, "SIGKILL");
-          resolve(false);
-        }, 1500);
-        proc.on("error", () => {
-          clearTimeout(timer);
-          resolve(false);
-        });
-        proc.on("close", (code) => {
-          clearTimeout(timer);
-          resolve(code === 0);
-        });
-      });
+      if (fastPasteBinary) return this._runKeystroke(fastPasteBinary, ["--press-enter"]);
+      if (!this.canPasteWithOsascript()) return false;
+      return this._runKeystroke("osascript", [
+        "-e",
+        'tell application "System Events" to key code 36',
+      ]);
     }
 
     if (platform === "win32") {
       const nativeBin = this.resolveWindowsAnnotateBinary();
-      if (nativeBin) {
-        const ok = await new Promise((resolve) => {
-          const proc = spawn(nativeBin, ["--press-enter"], {
-            stdio: "ignore",
-            windowsHide: true,
-          });
-          const timer = setTimeout(() => {
-            killProcess(proc, "SIGKILL");
-            resolve(false);
-          }, 1500);
-          proc.on("error", () => {
-            clearTimeout(timer);
-            resolve(false);
-          });
-          proc.on("close", (code) => {
-            clearTimeout(timer);
-            resolve(code === 0);
-          });
-        });
-        if (ok) return true;
+      if (
+        nativeBin &&
+        (await this._runKeystroke(nativeBin, ["--press-enter"], { windowsHide: true }))
+      ) {
+        return true;
       }
-      return await new Promise((resolve) => {
-        const proc = spawn(
-          "powershell.exe",
-          [
-            "-NoProfile",
-            "-NonInteractive",
-            "-WindowStyle",
-            "Hidden",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-Command",
-            "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')",
-          ],
-          { stdio: "ignore", windowsHide: true }
-        );
-        const timer = setTimeout(() => {
-          killProcess(proc, "SIGKILL");
-          resolve(false);
-        }, 4000);
-        proc.on("error", () => {
-          clearTimeout(timer);
-          resolve(false);
-        });
-        proc.on("close", (code) => {
-          clearTimeout(timer);
-          resolve(code === 0);
-        });
-      });
+      return this._runKeystroke(
+        "powershell.exe",
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-WindowStyle",
+          "Hidden",
+          "-ExecutionPolicy",
+          "Bypass",
+          "-Command",
+          "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')",
+        ],
+        { timeoutMs: 4000, windowsHide: true, env: windowsPowerShellEnv() }
+      );
     }
 
-    if (this.commandExists("xdotool")) {
-      return await new Promise((resolve) => {
-        const proc = spawn("xdotool", ["key", "Return"], { stdio: "ignore" });
-        const timer = setTimeout(() => {
-          killProcess(proc, "SIGKILL");
-          resolve(false);
-        }, 1500);
-        proc.on("error", () => {
-          clearTimeout(timer);
-          resolve(false);
-        });
-        proc.on("close", (code) => {
-          clearTimeout(timer);
-          resolve(code === 0);
-        });
-      });
-    }
-    return false;
+    return this.commandExists("xdotool") && this._runKeystroke("xdotool", ["key", "Return"]);
   }
 
   /**
@@ -3062,6 +3019,7 @@ Would you like to open System Settings now?`;
     pngBuffer,
     transcript = "",
     autoSubmit = false,
+    confirmTarget,
     targetWindow,
     restoreClipboard = true,
     allowClipboardFallback = true,
@@ -3124,8 +3082,9 @@ Would you like to open System Settings now?`;
     }
 
     if (autoSubmit && textPasted) {
-      await new Promise((r) => setTimeout(r, 80));
-      await this.pressEnter();
+      // With no text paste after it, the image still needs its time to attach.
+      await new Promise((r) => setTimeout(r, cleanTranscript ? 80 : imageSettleMs));
+      await this.pressEnter({ confirmTarget });
     }
 
     const restoreDelay =
@@ -3141,7 +3100,8 @@ Would you like to open System Settings now?`;
         originalClipboard && textPasted
           ? this._restoreClipboardAfterDelay(originalClipboard, {
               delayMs: restoreDelay,
-              expectedText: cleanTranscript || undefined,
+              // Empty for an image alone: text there now is the user's own copy.
+              expectedText: cleanTranscript,
             })
           : Promise.resolve(),
     };

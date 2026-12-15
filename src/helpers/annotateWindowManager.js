@@ -11,11 +11,39 @@ const { saveCaptureFiles, deleteCaptureFiles } = require("./captureStorage");
 const VOICE_STATES = new Set(["idle", "recording", "transcribing"]);
 const MAX_SUBMIT_PNG_BYTES = 20 * 1024 * 1024;
 const MAX_SUBMIT_BASE64_CHARS = Math.ceil((MAX_SUBMIT_PNG_BYTES * 4) / 3) + 4;
+const READY_TIMEOUT_MS = 5000;
+const MAX_ANNOTATIONS = 200;
+const ANNOTATION_TOOLS = new Set(["circle", "box", "arrow"]);
+
+// Window titles and page hosts never leave the main process, so the renderer
+// keys its per-site target memory on a digest of the host instead.
+function hostContextKey(urlHost) {
+  const host = typeof urlHost === "string" ? urlHost.trim().toLowerCase() : "";
+  if (!host) return null;
+  return `host:${crypto.createHash("sha256").update(host).digest("hex").slice(0, 16)}`;
+}
+
+function toDimension(value, max) {
+  return Number.isInteger(value) && value > 0 && value <= max ? value : 0;
+}
+
+function sanitizeAnnotations(annotations) {
+  if (!Array.isArray(annotations)) return [];
+  const clean = [];
+  for (const annotation of annotations.slice(0, MAX_ANNOTATIONS)) {
+    const { tool, color, bounds } = annotation || {};
+    const box = [bounds?.x, bounds?.y, bounds?.width, bounds?.height];
+    if (!ANNOTATION_TOOLS.has(tool) || typeof color !== "string" || color.length > 32) continue;
+    if (!box.every(Number.isFinite)) continue;
+    clean.push({ tool, color, bounds: { x: box[0], y: box[1], width: box[2], height: box[3] } });
+  }
+  return clean;
+}
 
 /**
  * Full-screen annotation overlay (`?annotate=true`): freezes the active display
  * at native resolution so the user can circle UI elements while dictating, then
- * routes the flattened PNG + transcript directly to a coding agent or previous app.
+ * routes the flattened PNG + transcript directly to an AI agent or previous app.
  */
 class AnnotateWindowManager {
   constructor(
@@ -34,7 +62,8 @@ class AnnotateWindowManager {
     this.platform = platform;
     this.window = null;
     this.ready = false;
-    this.pending = null;
+    this.pendingOpen = null;
+    this.readyTimer = null;
     this.voiceState = "idle";
     this.voiceAttempt = null;
     this.activeSession = null;
@@ -45,22 +74,29 @@ class AnnotateWindowManager {
     return this.voiceState === "recording";
   }
 
+  // True from the press that starts a session, before the overlay is on screen.
   isOpen() {
-    return Boolean(this.window && !this.window.isDestroyed() && this.window.isVisible());
+    return Boolean(this.activeSession);
   }
 
   prewarm() {
+    if (this.windowManager._onboardingActive || this.isScreenContextBlocked()) return;
     this._ensureWindow();
+  }
+
+  // Clearing the hotkey: the prewarmed renderer would otherwise live until quit.
+  destroy() {
+    this._destroy(this.window);
   }
 
   async handleHotkey() {
     const wm = this.windowManager;
     if (wm._onboardingActive || wm.hotkeyManager?.isInListeningMode?.()) return false;
 
-    // Second hotkey press while open confirms & submits once the renderer is
-    // ready; ignore while still loading so it never clobbers pending open state.
+    // A second press confirms & submits; while the renderer is still loading
+    // it is ignored, so it never replaces the session waiting to be shown.
     if (this.isOpen()) {
-      if (this.ready) this._send("annotate-window-confirm");
+      this._send("annotate-window-confirm");
       return true;
     }
 
@@ -74,15 +110,19 @@ class AnnotateWindowManager {
     this.opening = true;
     try {
       const access = screenContextCapture.getAccessResult();
+      if (!access.supported) {
+        debugLogger.debug("Annotate unsupported on this platform", {}, "annotate");
+        return false;
+      }
       if (!access.granted || access.needsRelaunch) {
-        if (this.platform === "darwin" && access.supported && !access.granted) {
+        if (this.platform === "darwin" && !access.granted) {
           await screenContextCapture.requestAccess();
         }
         wm.openSettings?.("hotkeys");
         return false;
       }
 
-      // Capture the previously focused app and running coding agents BEFORE
+      // Capture the previously focused app and running agents BEFORE
       // showing the full-screen overlay so focus/context belong to the user's workspace.
       const targetPidPromise = wm.textEditMonitor?.captureTargetPid?.();
       const winCapturePromise = wm.selectionManager?.captureTarget?.({ force: true });
@@ -107,7 +147,11 @@ class AnnotateWindowManager {
 
       const capture = await screenContextCapture.captureDisplayForAnnotation(targetBounds);
       if (!capture?.success) {
-        debugLogger.warn("Annotate capture failed", { capture }, "annotate");
+        debugLogger.warn(
+          "Annotate capture failed",
+          { error: capture?.error, status: capture?.access?.status },
+          "annotate"
+        );
         return false;
       }
 
@@ -124,15 +168,15 @@ class AnnotateWindowManager {
       this.activeSession = {
         id: sessionId,
         targets,
-        previousTarget,
         rawDataUrl: capture.dataUrl,
+        width: capture.width,
+        height: capture.height,
         sourceContext: {
           appName: previousTarget?.appName || null,
           bundleId: previousTarget?.bundleId || null,
-          urlHost: previousTarget?.urlHost || null,
-          displayId: capture.displayId,
+          contextKey: hostContextKey(appContext?.urlHost),
         },
-        createdAt: Date.now(),
+        sourceUrlHost: appContext?.urlHost || null,
       };
 
       const win = this._ensureWindow();
@@ -149,12 +193,8 @@ class AnnotateWindowManager {
       win.setBounds(targetRect);
       if (this.platform === "win32") win.setBounds(targetRect);
       win.setResizable?.(false);
-      WindowPositionUtil.setupAlwaysOnTop(win, { level: "screen-saver" });
-      win.show();
-      win.focus();
-      win.moveTop?.();
 
-      this._send("annotate-window-open", {
+      this.pendingOpen = {
         sessionId,
         screenshot: {
           dataUrl: capture.dataUrl,
@@ -165,11 +205,21 @@ class AnnotateWindowManager {
         },
         targets,
         sourceContext: this.activeSession.sourceContext,
-      });
+      };
+      if (this.ready) {
+        this._showPendingOpen();
+      } else {
+        // A screen-saver-level window with no renderer behind it would trap the
+        // screen, so it is shown only once the renderer answers.
+        this.readyTimer = setTimeout(() => {
+          debugLogger.warn("Annotate renderer did not signal ready, closing", {}, "annotate");
+          this._destroy(win);
+        }, READY_TIMEOUT_MS);
+      }
       return true;
     } catch (error) {
       debugLogger.error("Annotate open failed", { error: error.message }, "annotate");
-      this._hide();
+      this._endSession();
       return false;
     } finally {
       this.opening = false;
@@ -179,11 +229,7 @@ class AnnotateWindowManager {
   markReady(event) {
     if (!isFromWindow(event, this.window)) return;
     this.ready = true;
-    const pending = this.pending;
-    this.pending = null;
-    if (pending && this.window && !this.window.isDestroyed()) {
-      this.window.webContents.send(pending.channel, pending.payload);
-    }
+    if (this.pendingOpen) this._showPendingOpen();
   }
 
   setVoiceState(event, state, attempt) {
@@ -209,9 +255,7 @@ class AnnotateWindowManager {
 
   cancel(event) {
     if (!isFromWindow(event, this.window)) return false;
-    this._applyVoiceState("idle");
-    this.activeSession = null;
-    this._hide();
+    this._endSession();
     return true;
   }
 
@@ -220,25 +264,23 @@ class AnnotateWindowManager {
 
     const session = this.activeSession;
     if (!session || payload?.sessionId !== session.id) {
-      this._hide();
+      this._endSession();
       return { success: false, error: "stale_session" };
     }
 
     if (this.isScreenContextBlocked()) {
-      this._applyVoiceState("idle");
-      this.activeSession = null;
-      this._hide();
+      this._endSession();
       return { success: false, error: "policy_blocked" };
     }
 
+    // A bad image leaves the session open: the renderer shows the error and
+    // the user can submit again.
     const rawBase64 = typeof payload?.pngBase64 === "string" ? payload.pngBase64 : "";
     if (!rawBase64 || rawBase64.length > MAX_SUBMIT_BASE64_CHARS) {
-      this._hide();
       return { success: false, error: rawBase64 ? "invalid_image_size" : "empty_image" };
     }
     const pngBuffer = Buffer.from(rawBase64, "base64");
     if (pngBuffer.length === 0 || pngBuffer.length > MAX_SUBMIT_PNG_BYTES) {
-      this._hide();
       return { success: false, error: "invalid_image_size" };
     }
 
@@ -251,13 +293,11 @@ class AnnotateWindowManager {
     const transcript = typeof payload?.transcript === "string" ? payload.transcript : "";
     const autoSubmit = payload?.autoSubmit === true;
     const shouldSaveCapture = payload?.saveCapture === true;
-    const retentionDays = Number(payload?.retentionDays) || 0;
+    const retentionDays = Number.isInteger(payload?.retentionDays) ? payload.retentionDays : 0;
 
     // Hide the full-screen overlay BEFORE activating the target app and pasting,
     // so focus returns cleanly and keystrokes never hit our own window.
-    this._applyVoiceState("idle");
-    this.activeSession = null;
-    this._hide();
+    this._endSession();
 
     let savedCapture = null;
     if (shouldSaveCapture && this.databaseManager) {
@@ -271,13 +311,13 @@ class AnnotateWindowManager {
         savedCapture = this.databaseManager.saveCapture({
           imagePath: writtenFiles.imagePath,
           rawImagePath: writtenFiles.rawImagePath,
-          width: payload?.width || 0,
-          height: payload?.height || 0,
-          annotations: Array.isArray(payload?.annotations) ? payload.annotations : [],
+          width: toDimension(payload?.width, session.width),
+          height: toDimension(payload?.height, session.height),
+          annotations: sanitizeAnnotations(payload?.annotations),
           transcript,
-          sourceAppName: session.sourceContext?.appName || null,
-          sourceBundleId: session.sourceContext?.bundleId || null,
-          sourceUrlHost: session.sourceContext?.urlHost || null,
+          sourceAppName: session.sourceContext.appName,
+          sourceBundleId: session.sourceContext.bundleId,
+          sourceUrlHost: session.sourceUrlHost,
           targetAgent: resolvedTarget?.id || null,
         });
         if (retentionDays > 0) {
@@ -313,9 +353,7 @@ class AnnotateWindowManager {
   dismiss() {
     if (!this.window) return;
     this._send("annotate-window-dismiss");
-    this._applyVoiceState("idle");
-    this.activeSession = null;
-    this._hide();
+    this._endSession();
   }
 
   _buildPreviousTarget({ targetPid, appContext, winTarget, linuxTarget, runningWindows }) {
@@ -323,7 +361,7 @@ class AnnotateWindowManager {
       Number.isInteger(targetPid) && targetPid > 0
         ? runningWindows.find((w) => w.pid === targetPid)
         : linuxTarget?.id
-          ? runningWindows.find((w) => String(w.windowId) === String(linuxTarget.id))
+          ? runningWindows.find((w) => Number(w.windowId) === Number(linuxTarget.id))
           : null;
     const rawSig = appContext?.appSignature?.trim() || "";
     const sigAppName = rawSig
@@ -359,7 +397,6 @@ class AnnotateWindowManager {
       windowClass:
         winTarget?.windowClass || linuxTarget?.windowClass || matchedRunning?.windowClass || null,
       isTerminal: Boolean(winTarget?.isTerminal || matchedRunning?.isTerminal),
-      urlHost: appContext?.urlHost || null,
       windowTitles: matchedRunning?.windowTitles || [],
       childCommands: matchedRunning?.childCommands || [],
     };
@@ -401,11 +438,15 @@ class AnnotateWindowManager {
     });
     win.webContents.on("did-navigate", () => {
       if (this.window !== win) return;
-      if (this.ready) {
-        this._applyVoiceState("idle");
-        this._hide();
-      }
+      if (this.ready) this._endSession();
       this.ready = false;
+    });
+    // Esc must close the overlay even when the renderer can't. The key still
+    // reaches the renderer, whose own cancel then finds the session ended.
+    win.webContents.on("before-input-event", (_event, input) => {
+      if (this.window !== win || input.type !== "keyDown" || input.key !== "Escape") return;
+      // Esc during IME composition only cancels the composition.
+      if (!input.isComposing) this._endSession();
     });
     win.webContents.on("render-process-gone", (_event, details) => {
       if (this.window !== win || details?.reason === "clean-exit") return;
@@ -414,34 +455,55 @@ class AnnotateWindowManager {
         { reason: details?.reason },
         "annotate"
       );
-      this._forget();
-      if (!win.isDestroyed()) win.destroy();
+      this._destroy(win);
     });
 
     this.windowManager.loadWindowContent(win, false, { annotate: "true" }).catch((error) => {
       debugLogger.warn("Failed to load annotate window", { error: error.message }, "annotate");
-      if (this.window !== win) return;
-      this._forget();
-      if (!win.isDestroyed()) win.destroy();
+      if (this.window === win) this._destroy(win);
     });
     return win;
   }
 
-  _forget() {
-    this.window = null;
-    this.ready = false;
-    this.pending = null;
+  _showPendingOpen() {
+    const win = this.window;
+    const payload = this.pendingOpen;
+    clearTimeout(this.readyTimer);
+    this.readyTimer = null;
+    this.pendingOpen = null;
+    WindowPositionUtil.setupAlwaysOnTop(win, { level: "screen-saver" });
+    win.show();
+    win.focus();
+    win.moveTop?.();
+    win.webContents.send("annotate-window-open", payload);
+  }
+
+  // Every way a session ends goes through here, so none can leave the voice
+  // state recording (which keeps dictation and the agent off the microphone).
+  _endSession() {
+    clearTimeout(this.readyTimer);
+    this.readyTimer = null;
+    this.pendingOpen = null;
     this.activeSession = null;
     this._applyVoiceState("idle");
+    this._hide();
+  }
+
+  _forget() {
+    this._endSession();
+    this.window = null;
+    this.ready = false;
+  }
+
+  _destroy(win) {
+    if (this.window === win) this._forget();
+    if (win && !win.isDestroyed()) win.destroy();
   }
 
   _send(channel, payload) {
-    if (!this.window || this.window.isDestroyed()) return;
-    if (this.ready) {
+    if (this.ready && this.window && !this.window.isDestroyed()) {
       this.window.webContents.send(channel, payload);
-      return;
     }
-    this.pending = { channel, payload };
   }
 
   _hide() {

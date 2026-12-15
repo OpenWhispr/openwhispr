@@ -12,10 +12,13 @@ class FakeBrowserWindow {
     this.destroyed = false;
     this.bounds = { x: 0, y: 0, width: 800, height: 600 };
     this.sent = [];
+    this.inputHandlers = [];
     this.webContents = {
       mainFrame: { id: "main-frame" },
       send: (channel, payload) => this.sent.push({ channel, payload }),
-      on: () => {},
+      on: (name, handler) => {
+        if (name === "before-input-event") this.inputHandlers.push(handler);
+      },
     };
     createdWindows.push(this);
   }
@@ -93,7 +96,24 @@ Module._load = function (request, _parent, _isMain) {
 };
 
 const { AnnotateWindowManager } = require("../../src/helpers/annotateWindowManager");
+const screenContextCapture = require("../../src/helpers/screenContextCapture");
 Module._load = origLoad;
+
+const eventFrom = (win) => ({ sender: win.webContents, senderFrame: win.webContents.mainFrame });
+const PNG_BASE64 = "iVBORw0KGgo=";
+
+// Opens a session with the renderer ready, recording, on a fresh manager.
+async function openSession(options = {}, wmOverrides = {}) {
+  createdWindows.length = 0;
+  const wm = makeWindowManager(wmOverrides);
+  const manager = new AnnotateWindowManager(wm, { platform: "darwin", ...options });
+  assert.equal(await manager.handleHotkey(), true);
+  const win = createdWindows[0];
+  const event = eventFrom(win);
+  manager.markReady(event);
+  assert.equal(manager.setVoiceState(event, "recording", "a1"), true);
+  return { manager, win, event, wm, sessionId: win.sent[0].payload.sessionId };
+}
 
 function makeWindowManager(overrides = {}) {
   let syncCalls = 0;
@@ -172,12 +192,13 @@ test("opens overlay, sends confirm on second hotkey press, and enforces sender c
   assert.equal(await manager.handleHotkey(), true);
   assert.equal(createdWindows.length, 1);
   const win = createdWindows[0];
-  assert.equal(win.isVisible(), true);
+  assert.equal(win.isVisible(), false);
 
-  // Ready flushes pending open payload.
+  // Ready shows the overlay and flushes the pending open payload.
   const validEvent = { sender: win.webContents, senderFrame: win.webContents.mainFrame };
   const bogusEvent = { sender: {}, senderFrame: {} };
   manager.markReady(validEvent);
+  assert.equal(win.isVisible(), true);
   assert.equal(win.sent.length, 1);
   assert.equal(win.sent[0].channel, "annotate-window-open");
 
@@ -197,4 +218,117 @@ test("opens overlay, sends confirm on second hotkey press, and enforces sender c
   assert.equal(manager.cancel(validEvent), true);
   assert.equal(manager.isRecording(), false);
   assert.equal(win.isVisible(), false);
+});
+
+test("a renderer that never reports ready is destroyed, never shown", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  createdWindows.length = 0;
+  const manager = new AnnotateWindowManager(makeWindowManager(), { platform: "darwin" });
+
+  assert.equal(await manager.handleHotkey(), true);
+  const win = createdWindows[0];
+  assert.equal(win.isVisible(), false);
+  assert.equal(manager.isOpen(), true);
+
+  t.mock.timers.tick(5000);
+  assert.equal(win.isVisible(), false);
+  assert.equal(win.destroyed, true);
+  assert.equal(manager.isOpen(), false);
+  assert.equal(manager.window, null);
+});
+
+test("Esc closes the overlay from main, and the renderer's own cancel stays harmless", async () => {
+  const { manager, win, event } = await openSession();
+
+  win.inputHandlers[0]({}, { type: "keyDown", key: "Escape" });
+  assert.equal(win.isVisible(), false);
+  assert.equal(manager.isRecording(), false);
+  assert.equal(manager.isOpen(), false);
+
+  assert.equal(manager.cancel(event), true);
+  assert.equal(manager.isOpen(), false);
+});
+
+test("a submit that ends the session resets the voice state", async () => {
+  const stale = await openSession();
+  assert.deepEqual(await stale.manager.submit(stale.event, { sessionId: "other" }), {
+    success: false,
+    error: "stale_session",
+  });
+  assert.equal(stale.manager.isRecording(), false);
+  assert.equal(stale.manager.isOpen(), false);
+  assert.equal(stale.win.isVisible(), false);
+
+  let blockedNow = false;
+  const blocked = await openSession({ isScreenContextBlocked: () => blockedNow });
+  blockedNow = true;
+  assert.deepEqual(
+    await blocked.manager.submit(blocked.event, {
+      sessionId: blocked.sessionId,
+      pngBase64: PNG_BASE64,
+    }),
+    { success: false, error: "policy_blocked" }
+  );
+  assert.equal(blocked.manager.isRecording(), false);
+  assert.equal(blocked.win.isVisible(), false);
+});
+
+test("a bad image keeps the overlay and its session open for another try", async () => {
+  const { manager, win, event, sessionId } = await openSession();
+
+  assert.deepEqual(await manager.submit(event, { sessionId, pngBase64: "" }), {
+    success: false,
+    error: "empty_image",
+  });
+  assert.deepEqual(
+    await manager.submit(event, { sessionId, pngBase64: "A".repeat(28 * 1024 * 1024) }),
+    { success: false, error: "invalid_image_size" }
+  );
+  assert.equal(win.isVisible(), true);
+  assert.equal(manager.isOpen(), true);
+  assert.equal(manager.isRecording(), true);
+});
+
+test("the open payload carries a context key and never the page host", async () => {
+  const { win } = await openSession(
+    {},
+    {
+      selectionManager: {
+        captureTarget: async () => {},
+        getTargetAppContext: async () => ({
+          appSignature: "Google Chrome com.google.Chrome",
+          urlHost: "Internal.Example.com",
+        }),
+        getWinTarget: async () => null,
+      },
+    }
+  );
+
+  const { payload } = win.sent[0];
+  assert.deepEqual(Object.keys(payload.sourceContext).sort(), [
+    "appName",
+    "bundleId",
+    "contextKey",
+  ]);
+  assert.match(payload.sourceContext.contextKey, /^host:[0-9a-f]{16}$/);
+  assert.doesNotMatch(JSON.stringify(payload), /example\.com/i);
+});
+
+test("a press where capture is unsupported does nothing", async (t) => {
+  t.mock.method(screenContextCapture, "getAccessResult", () => ({
+    granted: false,
+    status: "unsupported",
+    supported: false,
+    needsRelaunch: false,
+  }));
+  createdWindows.length = 0;
+  let settingsOpened = false;
+  const manager = new AnnotateWindowManager(
+    makeWindowManager({ openSettings: () => (settingsOpened = true) }),
+    { platform: "linux" }
+  );
+
+  assert.equal(await manager.handleHotkey(), false);
+  assert.equal(settingsOpened, false);
+  assert.equal(createdWindows.length, 0);
 });

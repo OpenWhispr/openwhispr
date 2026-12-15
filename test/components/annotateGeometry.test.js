@@ -72,10 +72,69 @@ test("computeCropRect frames multiple strokes with clamped context padding", () 
     900,
     40
   );
-  assert.equal(cornerCrop.x, 0);
-  assert.equal(cornerCrop.y, 0);
-  assert.ok(cornerCrop.width >= 120);
-  assert.ok(cornerCrop.height >= 120);
+  assert.deepEqual(cornerCrop, { x: 0, y: 0, width: 240, height: 240 });
+});
+
+const strokeAt = (...points) => ({
+  id: "s",
+  tool: "circle",
+  color: "#FF3B30",
+  widthPx: 4,
+  points: points.map(([x, y]) => ({ x, y })),
+});
+
+test("computeCropRect shifts a crop inside the image instead of shrinking it at an edge", () => {
+  // Each corner keeps the 240 px minimum, flush with that corner.
+  assert.deepEqual(computeCropRect([strokeAt([1, 1], [0.99, 0.99])], 1440, 900, 40), {
+    x: 1200,
+    y: 660,
+    width: 240,
+    height: 240,
+  });
+  assert.deepEqual(computeCropRect([strokeAt([1, 0])], 1440, 900, 0), {
+    x: 1200,
+    y: 0,
+    width: 240,
+    height: 240,
+  });
+  // An edge: only the axis that ran off the image is shifted.
+  assert.deepEqual(computeCropRect([strokeAt([0.5, 0])], 1440, 900, 0), {
+    x: 600,
+    y: 0,
+    width: 240,
+    height: 240,
+  });
+});
+
+test("computeCropRect gives a single-point stroke the minimum crop, centered on it", () => {
+  assert.deepEqual(computeCropRect([strokeAt([0.5, 0.5])], 1440, 900, 0), {
+    x: 600,
+    y: 330,
+    width: 240,
+    height: 240,
+  });
+});
+
+test("computeCropRect never exceeds an image smaller than the minimum, or a zero-size one", () => {
+  assert.deepEqual(computeCropRect([strokeAt([0.5, 0.5])], 100, 80, 0), {
+    x: 0,
+    y: 0,
+    width: 100,
+    height: 80,
+  });
+  assert.deepEqual(computeCropRect([strokeAt([0.5, 0.5])], 0, 0), {
+    x: 0,
+    y: 0,
+    width: 0,
+    height: 0,
+  });
+  assert.deepEqual(computeCropRect([], 1440, 900), { x: 0, y: 0, width: 1440, height: 900 });
+  assert.deepEqual(computeCropRect([strokeAt()], 1440, 900), {
+    x: 0,
+    y: 0,
+    width: 1440,
+    height: 900,
+  });
 });
 
 test("clamp01 bounds invalid and out-of-range coordinates", () => {

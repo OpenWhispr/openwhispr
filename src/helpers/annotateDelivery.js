@@ -4,7 +4,9 @@ const crypto = require("crypto");
 const { execFile } = require("child_process");
 const { Notification, shell } = require("electron");
 const debugLogger = require("./debugLogger");
-const { getUserTempDir } = require("./safeTempDir");
+const { i18nMain } = require("./i18nMain");
+const { getSafeTempDir, getUserTempDir } = require("./safeTempDir");
+const { parseWindowHandle } = require("./windowsPasteTarget");
 const { formatTerminalPrompt } = require("./annotateTargets");
 
 const ANNOTATE_TEMP_SUBDIR = "openwhispr-annotate";
@@ -14,10 +16,18 @@ const SPLIT_PASTE_SETTLE_MS = 180;
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function getAnnotateTempDir() {
-  const dir = path.join(getUserTempDir(), ANNOTATE_TEMP_SUBDIR);
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  return dir;
+// The user's own temp dir first. On Windows it sits under the profile, whose name may
+// hold a space, so the safe temp dir is the second choice for a path a CLI must read.
+function annotateTempDirs() {
+  return [...new Set([getUserTempDir(), getSafeTempDir()])].map((dir) =>
+    path.join(dir, ANNOTATE_TEMP_SUBDIR)
+  );
+}
+
+function getAnnotateTempDir({ spaceFree = false } = {}) {
+  const dir = annotateTempDirs().find((candidate) => !spaceFree || !/\s/.test(candidate));
+  if (dir) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  return dir ?? null;
 }
 
 function buildCaptureFilename(now = new Date()) {
@@ -43,26 +53,25 @@ function saveAnnotationPng(pngBuffer, { dir = getAnnotateTempDir(), now = new Da
 }
 
 function sweepStaleAnnotationTempFiles({ maxAgeMs = TEMP_SWEEP_MAX_AGE_MS } = {}) {
+  const cutoff = Date.now() - maxAgeMs;
+  let removed = 0;
   try {
-    const dir = path.join(getUserTempDir(), ANNOTATE_TEMP_SUBDIR);
-    if (!fs.existsSync(dir)) return 0;
-    const cutoff = Date.now() - maxAgeMs;
-    let removed = 0;
-    for (const entry of fs.readdirSync(dir)) {
-      if (!entry.endsWith(".png")) continue;
-      const fullPath = path.join(dir, entry);
-      try {
-        const stat = fs.lstatSync(fullPath);
-        if (stat.isFile() && stat.mtimeMs < cutoff) {
-          fs.unlinkSync(fullPath);
-          removed += 1;
-        }
-      } catch {}
+    for (const dir of annotateTempDirs()) {
+      if (!fs.existsSync(dir)) continue;
+      for (const entry of fs.readdirSync(dir)) {
+        if (!entry.endsWith(".png")) continue;
+        const fullPath = path.join(dir, entry);
+        try {
+          const stat = fs.lstatSync(fullPath);
+          if (stat.isFile() && stat.mtimeMs < cutoff) {
+            fs.unlinkSync(fullPath);
+            removed += 1;
+          }
+        } catch {}
+      }
     }
-    return removed;
-  } catch {
-    return 0;
-  }
+  } catch {}
+  return removed;
 }
 
 function runExec(command, args, timeoutMs = 1200) {
@@ -118,6 +127,26 @@ async function activateTargetWindow(
   return false;
 }
 
+// Read-only: whether the target still has the keyboard. Unknown reads as no, since
+// Enter submits whatever has focus.
+async function isTargetFrontmost(
+  target,
+  { textEditMonitor, selectionManager, platform = process.platform } = {}
+) {
+  if (platform === "darwin") {
+    return (
+      Number.isInteger(target.pid) && (await textEditMonitor?._readFrontmostPid?.()) === target.pid
+    );
+  }
+  const front = await selectionManager?._probeTarget?.();
+  if (platform === "win32") {
+    const wanted = parseWindowHandle(target.windowId);
+    return wanted !== null && front?.kind === "win-hwnd" && parseWindowHandle(front.id) === wanted;
+  }
+  // wmctrl lists window ids in hex, xdotool in decimal.
+  return front?.kind === "x11-window" && Number(front.id) === Number(target.windowId);
+}
+
 async function deliverAnnotation({
   pngBuffer,
   existingFilePath = null,
@@ -138,31 +167,50 @@ async function deliverAnnotation({
   const cleanTranscript = typeof transcript === "string" ? transcript.trim() : "";
   const resolvedTarget = target || {
     id: "clipboard",
-    label: "Copy Only",
+    label: i18nMain.t("annotate.targets.copyOnly"),
     deliveryMode: "clipboard-only",
   };
 
   // Terminal CLIs (Gemini @path, Claude Code path attachment) split on spaces;
-  // macOS userData ("Application Support") contains a space, so use a
-  // space-free temp copy whenever existingFilePath has whitespace.
+  // macOS userData ("Application Support") contains a space, so a terminal gets
+  // a space-free temp copy whenever existingFilePath has whitespace.
   const needsSpaceFreePath =
     resolvedTarget.deliveryMode === "path-and-text" &&
     typeof existingFilePath === "string" &&
     /\s/.test(existingFilePath);
-  const filePath =
-    existingFilePath && !needsSpaceFreePath ? existingFilePath : saveAnnotationPng(pngBuffer);
+  const tempDir =
+    existingFilePath && !needsSpaceFreePath
+      ? null
+      : getAnnotateTempDir({ spaceFree: needsSpaceFreePath });
+  const filePath = tempDir ? saveAnnotationPng(pngBuffer, { dir: tempDir }) : existingFilePath;
   setImmediate(() => sweepStaleAnnotationTempFiles());
 
-  const pasteKeyLabel = platform === "darwin" ? "⌘V" : "Ctrl+V";
+  const notifyParams = {
+    target: resolvedTarget.label,
+    pasteKey: platform === "darwin" ? "⌘V" : "Ctrl+V",
+    fileName: path.basename(filePath),
+  };
+  const t = (key) => i18nMain.t(`annotate.notifications.${key}`, notifyParams);
+
+  // Whatever stops the automatic paste, the screenshot stays on the clipboard for the
+  // user to paste where they meant it.
+  const copyInstead = (error, bodyKey) => {
+    clipboardManager.copyImageToClipboard(pngBuffer);
+    notify(t("copiedForTitle"), t(bodyKey));
+    return {
+      success: true,
+      delivered: false,
+      fallbackCopied: true,
+      mode: "clipboard-fallback",
+      targetLabel: resolvedTarget.label,
+      filePath,
+      error,
+    };
+  };
 
   if (resolvedTarget.deliveryMode === "clipboard-only") {
     clipboardManager.copyImageToClipboard(pngBuffer);
-    notify(
-      "Screenshot copied",
-      cleanTranscript
-        ? `Press ${pasteKeyLabel} to paste your screenshot (saved at ${path.basename(filePath)}).`
-        : `Press ${pasteKeyLabel} to paste your annotated screenshot.`
-    );
+    notify(t("copiedTitle"), t(cleanTranscript ? "copiedSavedBody" : "copiedBody"));
     return {
       success: true,
       delivered: true,
@@ -176,10 +224,7 @@ async function deliverAnnotation({
   if (resolvedTarget.deliveryMode === "open-url-clipboard" && resolvedTarget.launchUrl) {
     clipboardManager.copyImageToClipboard(pngBuffer);
     await openExternal(resolvedTarget.launchUrl);
-    notify(
-      `Opened ${resolvedTarget.label}`,
-      `Annotated screenshot copied — press ${pasteKeyLabel} to paste.`
-    );
+    notify(t("openedTitle"), t("openedBody"));
     return {
       success: true,
       delivered: true,
@@ -190,45 +235,44 @@ async function deliverAnnotation({
     };
   }
 
-  const activated = await activateTargetWindow(resolvedTarget, {
-    textEditMonitor,
-    selectionManager,
-    platform,
-  });
-  if (activated) {
-    await delay(FOCUS_SETTLE_MS);
+  if (needsSpaceFreePath && !tempDir) {
+    return copyInstead("no_space_free_path", "pasteUnavailableBody");
   }
+
+  const focus = { textEditMonitor, selectionManager, platform };
+  // A paste goes to whatever has focus, so without the target in front there is none.
+  if (!(await activateTargetWindow(resolvedTarget, focus))) {
+    return copyInstead("activation_failed", "activationFailedBody");
+  }
+  await delay(FOCUS_SETTLE_MS);
+
+  const targetWindow = resolvedTarget.windowId || undefined;
+  const confirmTarget = () => isTargetFrontmost(resolvedTarget, focus);
 
   try {
     if (resolvedTarget.deliveryMode === "path-and-text") {
-      const promptAgentId = resolvedTarget.cliAgentId || resolvedTarget.id;
+      const { cliAgentId } = resolvedTarget;
       const { primaryText, followUpText } = formatTerminalPrompt(
         filePath,
         cleanTranscript,
-        promptAgentId
+        cliAgentId
       );
+      const pasteOptions = { allowClipboardFallback: true, targetWindow };
 
-      const firstPaste = await clipboardManager.pasteText(primaryText, {
-        allowClipboardFallback: true,
-        targetWindow: resolvedTarget.windowId || undefined,
-        restoreClipboard: !followUpText,
-      });
-
-      let lastPaste = firstPaste;
-      if (followUpText) {
-        await firstPaste?.restoreComplete;
+      // Each paste restores the clipboard it found, and the second starts once the
+      // first has restored, so the pair ends on the user's own clipboard.
+      let lastPaste = await clipboardManager.pasteText(primaryText, pasteOptions);
+      if (followUpText && lastPaste?.pasted !== false) {
+        await lastPaste?.restoreComplete;
         await delay(SPLIT_PASTE_SETTLE_MS);
-        lastPaste = await clipboardManager.pasteText(followUpText, {
-          allowClipboardFallback: true,
-          targetWindow: resolvedTarget.windowId || undefined,
-          restoreClipboard: true,
-        });
+        lastPaste = await clipboardManager.pasteText(followUpText, pasteOptions);
       }
 
-      if (autoSubmit && lastPaste?.pasted !== false) {
+      // Enter in a terminal with no agent CLI would run the pasted line as a command.
+      if (autoSubmit && cliAgentId && lastPaste?.pasted !== false) {
         await lastPaste?.restoreComplete;
         await delay(80);
-        await clipboardManager.pressEnter();
+        await clipboardManager.pressEnter({ confirmTarget });
       }
 
       return {
@@ -245,15 +289,13 @@ async function deliverAnnotation({
       pngBuffer,
       transcript: cleanTranscript,
       autoSubmit,
-      targetWindow: resolvedTarget.windowId || undefined,
+      confirmTarget,
+      targetWindow,
       allowClipboardFallback: true,
     });
 
     if (result?.pasted === false) {
-      notify(
-        `Copied for ${resolvedTarget.label}`,
-        `Automatic paste unavailable — press ${pasteKeyLabel} to paste manually.`
-      );
+      notify(t("copiedForTitle"), t("pasteUnavailableBody"));
     }
 
     return {
@@ -271,29 +313,18 @@ async function deliverAnnotation({
       { error: error.message, targetId: resolvedTarget.id },
       "annotate"
     );
-    clipboardManager.copyImageToClipboard(pngBuffer);
-    notify(
-      `Copied for ${resolvedTarget.label}`,
-      `Automatic paste failed — press ${pasteKeyLabel} to paste your screenshot.`
-    );
-    return {
-      success: true,
-      delivered: false,
-      fallbackCopied: true,
-      mode: "clipboard-fallback",
-      targetLabel: resolvedTarget.label,
-      filePath,
-      error: error.message,
-    };
+    return copyInstead(error.message, "pasteFailedBody");
   }
 }
 
 module.exports = {
   ANNOTATE_TEMP_SUBDIR,
+  annotateTempDirs,
   getAnnotateTempDir,
   buildCaptureFilename,
   saveAnnotationPng,
   sweepStaleAnnotationTempFiles,
   activateTargetWindow,
+  isTargetFrontmost,
   deliverAnnotation,
 };

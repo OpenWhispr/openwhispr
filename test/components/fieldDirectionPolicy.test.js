@@ -110,6 +110,8 @@ const EXPECTED_NATIVE_FIELD_DIRECTIONS = {
   "src/components/SettingsPage.tsx": ["inherit"],
   // The agent's typed request: prose in any script.
   "src/components/agent/AgentComposer.tsx": ["auto"],
+  // The note typed over a frozen screen: prose in any script.
+  "src/components/annotate/AnnotateOverlay.tsx": ["auto"],
   // An answer card's title and message: prose in any script.
   "src/components/chat/ApprovalCard.tsx": ["auto", "auto"],
   "src/components/chat/ChatInput.tsx": ["auto"],

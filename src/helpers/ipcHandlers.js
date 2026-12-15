@@ -1155,6 +1155,7 @@ class IPCHandlers {
     this._retentionCleanupInterval = null;
     this._retentionSettings = { ...DEFAULT_RETENTION_SETTINGS }; // Synced from renderer
     this._retentionSettingsSynced = false;
+    this._captureRetentionDays = null;
     this._granolaImportPending = null;
     this._granolaImportRequest = 0;
     this._analyticsHistoryBackfillPromise = null;
@@ -2161,7 +2162,19 @@ class IPCHandlers {
     // sweep instead.
     this._retentionCleanupInterval = setInterval(() => {
       if (this._retentionSettingsSynced) this._runRetentionCleanup();
+      this._pruneExpiredCaptures();
     }, SIX_HOURS_MS);
+  }
+
+  // Null until the renderer syncs it, so nothing is pruned on a default (#1370).
+  _pruneExpiredCaptures() {
+    if (!(this._captureRetentionDays > 0)) return;
+    try {
+      const { files } = this.databaseManager.pruneExpiredCaptures(this._captureRetentionDays);
+      if (files.length > 0) require("./captureStorage").deleteCaptureFiles(files);
+    } catch (error) {
+      debugLogger.warn("Capture retention cleanup failed", { error: error.message }, "captures");
+    }
   }
 
   _runRetentionCleanup() {
@@ -3073,15 +3086,6 @@ class IPCHandlers {
           error: "unavailable",
         }
     );
-    ipcMain.handle("open-annotate-window", async (event) => {
-      if (
-        !isFromWindow(event, this.windowManager.mainWindow) &&
-        !isFromWindow(event, this.windowManager.controlPanelWindow)
-      ) {
-        return false;
-      }
-      return Boolean(await this.windowManager.annotateWindow?.handleHotkey());
-    });
     ipcMain.handle("get-saved-captures-count", (event) => {
       if (!isFromWindow(event, this.windowManager.controlPanelWindow)) return 0;
       try {
@@ -3583,6 +3587,16 @@ class IPCHandlers {
         },
       })
     );
+
+    // Saved captures expire on the audio schedule: at each sync that changes
+    // their retention, and with the six-hourly sweep.
+    ipcMain.on("retention-settings-changed", (event, incoming) => {
+      if (event.sender !== this.windowManager.mainWindow?.webContents) return;
+      const days = Math.trunc(Number(incoming?.annotateCaptureRetentionDays));
+      if (!Number.isFinite(days) || days < 0 || days === this._captureRetentionDays) return;
+      this._captureRetentionDays = days;
+      this._pruneExpiredCaptures();
+    });
 
     ipcMain.handle("delete-all-audio", async () => {
       // Another account's recordings stay, as with Clear history.
@@ -7202,9 +7216,14 @@ class IPCHandlers {
         }
       }
       try {
-        const { getAnnotateTempDir } = require("./annotateDelivery");
-        fs.rmSync(getAnnotateTempDir(), { recursive: true, force: true });
+        const { annotateTempDirs } = require("./annotateDelivery");
+        for (const dir of annotateTempDirs()) fs.rmSync(dir, { recursive: true, force: true });
       } catch {}
+      try {
+        require("./captureStorage").removeCapturesDirectory();
+      } catch (e) {
+        errors.push(`Saved captures: ${e.message}`);
+      }
       try {
         autoStart.setAutoStartEnabled(false);
       } catch (e) {
@@ -20746,9 +20765,14 @@ class IPCHandlers {
           const removed = await hotkeyManager.unregisterSlot("annotate");
           if (removed === false) return { success: false };
           this.environmentManager.saveAnnotateKey?.("");
+          this.windowManager.annotateWindow?.destroy();
           this.windowManager.reconcileNativeKeyListeners();
           this._notifyHotkeyChanged("");
           return { success: true, message: "Annotate hotkey cleared" };
+        }
+
+        if (!screenContextCapture.getAccessResult().supported) {
+          return { success: false, message: i18nMain.t("annotate.errors.unsupportedPlatform") };
         }
 
         const result = await hotkeyManager.registerSlot("annotate", hotkey, annotateCallback, {

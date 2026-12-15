@@ -23,6 +23,7 @@ Module._load = function (request, _parent, _isMain) {
 const {
   buildCaptureFilename,
   saveAnnotationPng,
+  isTargetFrontmost,
   deliverAnnotation,
 } = require("../../src/helpers/annotateDelivery");
 
@@ -87,41 +88,136 @@ test("deliverAnnotation routes image-then-text to rich desktop apps and IDEs", a
 });
 
 test("deliverAnnotation splits long Claude Code terminal pastes (#3602)", async () => {
-  const pasted = [];
-  const longText = "x".repeat(900);
+  // A stand-in clipboard: each paste saves what it finds and puts it back, as pasteText does.
+  let clipboardText = "the user's own copy";
+  const events = [];
   const result = await deliverAnnotation({
     pngBuffer: SAMPLE_PNG,
-    transcript: longText,
+    transcript: "x".repeat(900),
     target: {
       id: "claude-code",
       label: "Claude Code",
       deliveryMode: "path-and-text",
+      cliAgentId: "claude-code",
       pid: 555,
     },
     autoSubmit: true,
     platform: "darwin",
-    textEditMonitor: { activatePid: async () => true },
+    textEditMonitor: { activatePid: async () => true, _readFrontmostPid: async () => 555 },
     clipboardManager: {
       copyImageToClipboard: () => {},
       pasteText: async (text, opts) => {
-        pasted.push({ text, restore: opts.restoreClipboard });
+        assert.notEqual(opts.restoreClipboard, false);
+        const original = clipboardText;
+        clipboardText = text;
+        events.push({ text });
+        return {
+          restoreComplete: new Promise((resolve) =>
+            setTimeout(() => {
+              clipboardText = original;
+              resolve();
+            }, 20)
+          ),
+        };
       },
-      pressEnter: async () => {
-        pasted.push({ enter: true });
+      pressEnter: async ({ confirmTarget }) => {
+        events.push({ enter: await confirmTarget(), clipboardText });
         return true;
       },
     },
   });
 
-  assert.equal(result.success, true);
   assert.equal(result.mode, "path-and-text");
-  assert.equal(pasted.length, 3);
-  assert.equal(pasted[0].text, `${result.filePath} `);
-  assert.equal(pasted[0].restore, false);
-  assert.equal(pasted[1].text, longText);
-  assert.equal(pasted[1].restore, true);
-  assert.equal(pasted[2].enter, true);
+  assert.deepEqual(events, [
+    { text: `${result.filePath} ` },
+    { text: "x".repeat(900) },
+    { enter: true, clipboardText: "the user's own copy" },
+  ]);
   fs.rmSync(result.filePath, { force: true });
+});
+
+function recordingClipboard(calls) {
+  return {
+    copyImageToClipboard: () => calls.push("copyImage"),
+    pasteText: async (text) => {
+      calls.push(["pasteText", text]);
+      return { pasted: true, restoreComplete: Promise.resolve() };
+    },
+    pasteImageAndText: async () => {
+      calls.push("pasteImageAndText");
+      return { pasted: true };
+    },
+    pressEnter: async () => calls.push("enter"),
+  };
+}
+
+test("deliverAnnotation never pastes or submits when the target can't be activated", async () => {
+  for (const deliveryMode of ["image-then-text", "path-and-text"]) {
+    const calls = [];
+    const notices = [];
+    const result = await deliverAnnotation({
+      pngBuffer: SAMPLE_PNG,
+      transcript: "Fix the padding",
+      target: { id: "cursor", label: "Cursor", deliveryMode, cliAgentId: "claude-code", pid: 42 },
+      autoSubmit: true,
+      platform: "darwin",
+      textEditMonitor: { activatePid: async () => false },
+      clipboardManager: recordingClipboard(calls),
+      notify: (...args) => notices.push(args),
+    });
+
+    assert.deepEqual(calls, ["copyImage"]);
+    assert.equal(notices.length, 1);
+    assert.equal(result.delivered, false);
+    assert.equal(result.fallbackCopied, true);
+    assert.equal(result.mode, "clipboard-fallback");
+    assert.equal(result.error, "activation_failed");
+    fs.rmSync(result.filePath, { force: true });
+  }
+});
+
+test("deliverAnnotation never auto-submits to a terminal with no detected agent CLI", async () => {
+  const calls = [];
+  const result = await deliverAnnotation({
+    pngBuffer: SAMPLE_PNG,
+    transcript: "rm -rf build\nthen rebuild",
+    target: { id: "previous", label: "Terminal", deliveryMode: "path-and-text", pid: 9 },
+    autoSubmit: true,
+    platform: "darwin",
+    textEditMonitor: { activatePid: async () => true, _readFrontmostPid: async () => 9 },
+    clipboardManager: recordingClipboard(calls),
+  });
+
+  assert.deepEqual(calls, [["pasteText", `${result.filePath} rm -rf build then rebuild`]]);
+  fs.rmSync(result.filePath, { force: true });
+});
+
+test("isTargetFrontmost confirms the target per platform and fails closed", async () => {
+  const mac = (frontPid) => ({
+    platform: "darwin",
+    textEditMonitor: { _readFrontmostPid: async () => frontPid },
+  });
+  assert.equal(await isTargetFrontmost({ pid: 7 }, mac(7)), true);
+  assert.equal(await isTargetFrontmost({ pid: 7 }, mac(8)), false);
+  assert.equal(await isTargetFrontmost({ bundleId: "com.example" }, mac(null)), false);
+
+  const probing = (platform, front) => ({
+    platform,
+    selectionManager: { _probeTarget: async () => front },
+  });
+  const win = (id) => probing("win32", { kind: "win-hwnd", id });
+  assert.equal(await isTargetFrontmost({ windowId: "0x1A2B" }, win("0000000000001A2B")), true);
+  assert.equal(await isTargetFrontmost({ windowId: "0x1A2B" }, win("0000000000001A2C")), false);
+  assert.equal(await isTargetFrontmost({ windowId: "0x1A2B" }, probing("win32", null)), false);
+
+  const x11 = (id) => probing("linux", { kind: "x11-window", id });
+  assert.equal(await isTargetFrontmost({ windowId: "0x04000007" }, x11("67108871")), true);
+  assert.equal(await isTargetFrontmost({ windowId: "0x04000007" }, x11("67108872")), false);
+  assert.equal(
+    await isTargetFrontmost({ windowId: "5" }, probing("linux", { kind: "atspi-pid", id: "5" })),
+    false
+  );
+  assert.equal(await isTargetFrontmost({ windowId: "5" }, { platform: "linux" }), false);
 });
 
 test("deliverAnnotation opens URL and copies image for closed web agents like Grok", async () => {
@@ -160,6 +256,7 @@ test("deliverAnnotation creates a space-free temp path when saved capture path h
       id: "gemini",
       label: "Gemini",
       deliveryMode: "path-and-text",
+      cliAgentId: "gemini",
       pid: 777,
     },
     platform: "darwin",

@@ -1,6 +1,8 @@
 const fs = require("fs");
+const path = require("path");
 const { execFile } = require("child_process");
 const debugLogger = require("./debugLogger");
+const { i18nMain } = require("./i18nMain");
 
 // Terminal emulators where coding CLIs (Claude Code, Codex, Gemini CLI) run.
 // Matched as whole tokens (not arbitrary substrings) so "rio" never matches
@@ -53,6 +55,7 @@ const BROWSER_APP_TOKENS = new Set([
   "arc",
   "dia",
   "firefox",
+  "mozilla firefox",
   "vivaldi",
   "opera",
   "zen",
@@ -76,17 +79,15 @@ const BROWSER_BUNDLE_PREFIXES = [
   "com.kagi.kagimacos",
 ];
 
-// Supported coding agents & AI surfaces, ordered for the overlay target picker.
+// Supported agents & AI surfaces, ordered for the overlay target picker.
+// `cliCommand` is the CLI's process name; `webTitles` are the page titles its site uses.
 const AGENT_DEFINITIONS = [
   {
     id: "claude-code",
     label: "Claude Code",
     shortLabel: "Claude Code",
-    category: "cli",
-    cliPatterns: [/(?:^|[\s/\\])claude(?:-[\w.]+)?(?=$|\s)/i],
-    titlePatterns: [/\bclaude\s*code\b/i, /(?:^|[\s—–|-])claude(?:$|[\s—–|-])/i],
-    deliveryMode: "path-and-text",
-    onlyWhenRunning: true,
+    cliCommand: "claude",
+    cliTitlePattern: /\bclaude\s*code\b/i,
   },
   {
     id: "claude",
@@ -95,9 +96,7 @@ const AGENT_DEFINITIONS = [
     category: "agent",
     bundleIds: ["com.anthropic.claudefordesktop"],
     appNames: ["claude"],
-    webTitlePatterns: [/(?:^|[\s—–|-])claude(?:$|[\s—–|-])/i],
-    webHosts: ["claude.ai"],
-    cliPatterns: [/(?:^|[\s/\\])claude(?:-[\w.]+)?(?=$|\s)/i],
+    webTitles: ["claude"],
     launchUrl: "https://claude.ai",
   },
   {
@@ -107,12 +106,8 @@ const AGENT_DEFINITIONS = [
     category: "agent",
     bundleIds: ["com.openai.chat", "com.openai.codex"],
     appNames: ["chatgpt", "codex"],
-    webTitlePatterns: [
-      /(?:^|[\s—–|-])chatgpt(?:$|[\s—–|-])/i,
-      /(?:^|[\s—–|-])codex(?:$|[\s—–|-])/i,
-    ],
-    webHosts: ["chatgpt.com", "chat.openai.com"],
-    cliPatterns: [/(?:^|[\s/\\])codex(?=$|\s)/i],
+    webTitles: ["chatgpt", "codex"],
+    cliCommand: "codex",
     launchUrl: "https://chatgpt.com",
   },
   {
@@ -123,12 +118,8 @@ const AGENT_DEFINITIONS = [
     bundleIds: ["com.google.gemini"],
     appNames: ["gemini", "google gemini"],
     excludeBundlePrefixes: ["com.macpaw."],
-    webTitlePatterns: [
-      /(?:^|[\s—–|-])(?:google\s+)?gemini(?:$|[\s—–|-])/i,
-      /\bgoogle ai studio\b/i,
-    ],
-    webHosts: ["gemini.google.com", "aistudio.google.com"],
-    cliPatterns: [/(?:^|[\s/\\])gemini(?:-[\w.]+)?(?=$|\s)/i],
+    webTitles: ["gemini", "google gemini", "google ai studio"],
+    cliCommand: "gemini",
     launchUrl: "https://gemini.google.com",
   },
   {
@@ -138,7 +129,7 @@ const AGENT_DEFINITIONS = [
     category: "ide",
     bundleIds: ["com.google.antigravity", "dev.antigravity"],
     appNames: ["antigravity", "google antigravity"],
-    webTitlePatterns: [/(?:^|[\s—–|-])antigravity(?:$|[\s—–|-])/i],
+    webTitles: ["antigravity"],
   },
   {
     id: "cursor",
@@ -155,8 +146,7 @@ const AGENT_DEFINITIONS = [
     category: "agent",
     bundleIds: ["com.xai.grok", "ai.x.grok"],
     appNames: ["grok"],
-    webTitlePatterns: [/(?:^|[\s—–|-])grok(?:$|[\s—–|-])/i],
-    webHosts: ["grok.com"],
+    webTitles: ["grok"],
     launchUrl: "https://grok.com",
   },
 ];
@@ -222,15 +212,17 @@ function isBrowserWindow(win) {
   );
 }
 
-function hostMatches(urlHost, allowedHosts) {
-  if (!urlHost || !Array.isArray(allowedHosts) || allowedHosts.length === 0) return false;
-  const normalized = urlHost.trim().toLowerCase();
-  return allowedHosts.some((h) => normalized === h || normalized.endsWith("." + h));
-}
-
-function matchesAnyPattern(values, patterns) {
-  if (!Array.isArray(patterns) || patterns.length === 0) return false;
-  return values.some((value) => typeof value === "string" && patterns.some((re) => re.test(value)));
+// The app or site a window title belongs to is its last part, before the browser's
+// own name: "Chat - Claude - Google Chrome" is Claude's, "claude - Google Search" is not.
+function titleOwner(title) {
+  const parts = String(title || "")
+    .replace(/\u200b/g, "") // Edge writes "Microsoft\u200b Edge"
+    .toLowerCase()
+    .split(/\s+[-—–|]\s+/)
+    .map((part) => part.trim());
+  const browserAt = parts.findIndex((part) => BROWSER_APP_TOKENS.has(part));
+  const own = browserAt === -1 ? parts : parts.slice(0, browserAt);
+  return { name: own[own.length - 1] || "", inBrowser: browserAt !== -1 };
 }
 
 function findDesktopAppMatch(windows, def) {
@@ -261,84 +253,59 @@ function findDesktopAppMatch(windows, def) {
     // (e.g. Linux X11 xdotool fallback without /proc access).
     if (!bundle && !exeName && !winClass && win.titleOnly) {
       const titles = Array.isArray(win.windowTitles) ? win.windowTitles : [];
-      return titles.some((title) =>
-        [...nameSet].some((name) =>
-          new RegExp(`(?:^|[\\s—–|-])${name}(?:$|[\\s—–|-])`, "i").test(title)
-        )
-      );
+      return titles.some((title) => {
+        const owner = titleOwner(title);
+        return !owner.inBrowser && nameSet.has(owner.name);
+      });
     }
     return false;
   });
 }
 
-function resolveMatchingWindowEntry(win, patterns) {
-  if (Array.isArray(win.windowEntries) && win.windowEntries.length > 0) {
-    const matched = win.windowEntries.find(
-      (entry) => typeof entry.title === "string" && patterns.some((re) => re.test(entry.title))
-    );
-    if (matched) return { ...win, windowId: matched.windowId || win.windowId };
-  }
-  return win;
+function resolveMatchingWindowEntry(win, titleMatches) {
+  const matched = (win.windowEntries || []).find((entry) => titleMatches(entry.title));
+  return matched ? { ...win, windowId: matched.windowId || win.windowId } : win;
+}
+
+// A CLI is known by its process. A terminal title is whatever the shell or a remote
+// host wrote there, so only a title the CLI itself sets counts.
+function runsCli(win, def) {
+  if (!def.cliCommand || !isTerminalWindow(win)) return false;
+  const titles = Array.isArray(win.windowTitles) ? win.windowTitles : [];
+  const childCommands = Array.isArray(win.childCommands) ? win.childCommands : [];
+  return (
+    childCommands.includes(def.cliCommand) ||
+    titles.some((title) => def.cliTitlePattern?.test(title))
+  );
 }
 
 function findTerminalCliMatch(windows, def) {
-  const cliPatterns = def.cliPatterns || [];
-  const titlePatterns = def.titlePatterns || cliPatterns;
-  if (cliPatterns.length === 0) return null;
-
-  for (const win of windows) {
-    if (!isTerminalWindow(win)) continue;
-    const titles = Array.isArray(win.windowTitles) ? win.windowTitles : [];
-    const childCommands = Array.isArray(win.childCommands) ? win.childCommands : [];
-    if (matchesAnyPattern(titles, titlePatterns)) {
-      return resolveMatchingWindowEntry(win, titlePatterns);
-    }
-    if (matchesAnyPattern(childCommands, cliPatterns)) {
-      return win;
-    }
-  }
-  return null;
+  const win = windows.find((candidate) => runsCli(candidate, def));
+  return win
+    ? resolveMatchingWindowEntry(win, (title) => def.cliTitlePattern?.test(title) === true)
+    : null;
 }
 
 function findBrowserTabMatch(windows, def) {
-  const titlePatterns = def.webTitlePatterns || [];
-  const hosts = def.webHosts || [];
-  if (titlePatterns.length === 0 && hosts.length === 0) return null;
+  const webTitles = def.webTitles || [];
+  if (webTitles.length === 0) return null;
 
   for (const win of windows) {
-    // Allow title-only Linux xdotool fallback windows that look like browser tabs.
-    const looksLikeBrowser =
-      isBrowserWindow(win) ||
-      (win.titleOnly &&
-        Array.isArray(win.windowTitles) &&
-        win.windowTitles.some((t) =>
-          /\b(chrome|chromium|firefox|brave|edge|arc|safari|vivaldi)\b/i.test(t)
-        ));
-    if (!looksLikeBrowser) continue;
     const titles = Array.isArray(win.windowTitles) ? win.windowTitles : [];
-    if (hostMatches(win.urlHost, hosts)) return win;
-    if (matchesAnyPattern(titles, titlePatterns)) {
-      return resolveMatchingWindowEntry(win, titlePatterns);
-    }
+    const isBrowser = isBrowserWindow(win);
+    // A Linux xdotool fallback window has only its title to say it is a browser.
+    if (!isBrowser && !win.titleOnly) continue;
+    const titleMatches = (title) => {
+      const owner = titleOwner(title);
+      return (isBrowser || owner.inBrowser) && webTitles.includes(owner.name);
+    };
+    if (titles.some(titleMatches)) return resolveMatchingWindowEntry(win, titleMatches);
   }
   return null;
 }
 
 function detectCliAgentId(win) {
-  if (!isTerminalWindow(win)) return null;
-  for (const id of ["claude-code", "gemini", "chatgpt"]) {
-    const def = AGENT_DEFINITIONS.find((d) => d.id === id);
-    if (!def) continue;
-    const titles = Array.isArray(win.windowTitles) ? win.windowTitles : [];
-    const childCommands = Array.isArray(win.childCommands) ? win.childCommands : [];
-    if (
-      matchesAnyPattern(childCommands, def.cliPatterns) ||
-      matchesAnyPattern(titles, def.titlePatterns || def.cliPatterns)
-    ) {
-      return id;
-    }
-  }
-  return null;
+  return AGENT_DEFINITIONS.find((def) => runsCli(win, def))?.id ?? null;
 }
 
 function isOpenWhisprWindow(win) {
@@ -355,19 +322,20 @@ function matchAgentTargets(runningWindows = [], { previousTarget = null } = {}) 
     (win) => win && !isOpenWhisprWindow(win)
   );
   const targets = [];
+  const t = (key, params) => i18nMain.t(key, params);
 
   if (previousTarget && (previousTarget.pid || previousTarget.windowId || previousTarget.appName)) {
     const prevIsTerminal = isTerminalWindow(previousTarget);
     const cliAgentId = prevIsTerminal ? detectCliAgentId(previousTarget) : null;
     targets.push({
       id: "previous",
-      label: previousTarget.appName || "Previous App",
-      shortLabel: previousTarget.appName || "Previous",
-      sublabel: previousTarget.urlHost
-        ? `Previous · ${previousTarget.urlHost}`
-        : prevIsTerminal
-          ? "Previous · Terminal"
-          : "Previous app",
+      label: previousTarget.appName || t("annotate.targets.previousApp"),
+      shortLabel: previousTarget.appName || t("annotate.targets.previousShort"),
+      sublabel: t(
+        prevIsTerminal
+          ? "annotate.targets.previousTerminalSublabel"
+          : "annotate.targets.previousSublabel"
+      ),
       running: true,
       variant: prevIsTerminal ? "cli" : "app",
       deliveryMode: prevIsTerminal ? "path-and-text" : "image-then-text",
@@ -380,21 +348,21 @@ function matchAgentTargets(runningWindows = [], { previousTarget = null } = {}) 
     });
   }
 
-  let claudeCodeMatched = false;
-
   for (const def of AGENT_DEFINITIONS) {
     if (def.id === "claude-code") {
       const cliWin = findTerminalCliMatch(windows, def);
       if (cliWin) {
-        claudeCodeMatched = true;
         targets.push({
-          id: "claude-code",
-          label: "Claude Code",
-          shortLabel: "Claude Code",
-          sublabel: `Terminal · ${cliWin.appName || "CLI"}`,
+          id: def.id,
+          label: def.label,
+          shortLabel: def.shortLabel,
+          sublabel: t("annotate.targets.terminalSublabel", {
+            app: cliWin.appName || t("annotate.targets.fallbackCli"),
+          }),
           running: true,
           variant: "cli",
           deliveryMode: "path-and-text",
+          cliAgentId: def.id,
           pid: cliWin.pid || null,
           windowId: cliWin.windowId || null,
           bundleId: cliWin.bundleId || null,
@@ -406,8 +374,7 @@ function matchAgentTargets(runningWindows = [], { previousTarget = null } = {}) 
     }
 
     const desktopMatch = findDesktopAppMatch(windows, def);
-    const cliMatch =
-      def.id === "claude" && claudeCodeMatched ? null : findTerminalCliMatch(windows, def);
+    const cliMatch = findTerminalCliMatch(windows, def);
     const webMatch = findBrowserTabMatch(windows, def);
 
     if (desktopMatch) {
@@ -415,7 +382,9 @@ function matchAgentTargets(runningWindows = [], { previousTarget = null } = {}) 
         id: def.id,
         label: def.label,
         shortLabel: def.shortLabel,
-        sublabel: def.category === "ide" ? "Desktop IDE" : "Desktop app",
+        sublabel: t(
+          def.category === "ide" ? "annotate.targets.desktopIde" : "annotate.targets.desktopApp"
+        ),
         running: true,
         variant: def.category === "ide" ? "ide" : "desktop",
         deliveryMode: "image-then-text",
@@ -430,10 +399,13 @@ function matchAgentTargets(runningWindows = [], { previousTarget = null } = {}) 
         id: def.id,
         label: def.label,
         shortLabel: def.shortLabel,
-        sublabel: `CLI · ${cliMatch.appName || "Terminal"}`,
+        sublabel: t("annotate.targets.cliSublabel", {
+          app: cliMatch.appName || t("annotate.targets.fallbackTerminal"),
+        }),
         running: true,
         variant: "cli",
         deliveryMode: "path-and-text",
+        cliAgentId: def.id,
         pid: cliMatch.pid || null,
         windowId: cliMatch.windowId || null,
         bundleId: cliMatch.bundleId || null,
@@ -445,7 +417,9 @@ function matchAgentTargets(runningWindows = [], { previousTarget = null } = {}) 
         id: def.id,
         label: def.label,
         shortLabel: def.shortLabel,
-        sublabel: `Web · ${webMatch.appName || "Browser"}`,
+        sublabel: t("annotate.targets.webSublabel", {
+          app: webMatch.appName || t("annotate.targets.fallbackBrowser"),
+        }),
         running: true,
         variant: "web",
         deliveryMode: "image-then-text",
@@ -460,7 +434,9 @@ function matchAgentTargets(runningWindows = [], { previousTarget = null } = {}) 
         id: def.id,
         label: def.label,
         shortLabel: def.shortLabel,
-        sublabel: `Open ${def.launchUrl.replace(/^https?:\/\//, "")}`,
+        sublabel: t("annotate.targets.openUrl", {
+          url: def.launchUrl.replace(/^https?:\/\//, ""),
+        }),
         running: false,
         variant: "web",
         deliveryMode: "open-url-clipboard",
@@ -476,7 +452,7 @@ function matchAgentTargets(runningWindows = [], { previousTarget = null } = {}) 
         id: def.id,
         label: def.label,
         shortLabel: def.shortLabel,
-        sublabel: "Not running · Copy bundle",
+        sublabel: t("annotate.targets.notRunning"),
         running: false,
         variant: def.category === "ide" ? "ide" : "desktop",
         deliveryMode: "clipboard-only",
@@ -491,9 +467,9 @@ function matchAgentTargets(runningWindows = [], { previousTarget = null } = {}) 
 
   targets.push({
     id: "clipboard",
-    label: "Copy Only",
-    shortLabel: "Copy",
-    sublabel: "Save PNG & copy to clipboard",
+    label: t("annotate.targets.copyOnly"),
+    shortLabel: t("annotate.targets.copyShort"),
+    sublabel: t("annotate.targets.copySublabel"),
     running: true,
     variant: "clipboard",
     deliveryMode: "clipboard-only",
@@ -508,40 +484,22 @@ function matchAgentTargets(runningWindows = [], { previousTarget = null } = {}) 
 }
 
 /**
- * Format a saved image path + spoken transcript for terminal coding agents.
+ * Format a saved image path + spoken transcript for a terminal. Always one line:
+ * the terminal may be a plain shell, where each pasted line would run as a command.
  * Returns { primaryText, followUpText } where followUpText is non-null when
  * splitting avoids Claude Code's long-paste collapse (#3602).
  */
-function formatTerminalPrompt(filePath, transcript, targetId) {
-  const cleanTranscript = typeof transcript === "string" ? transcript.trim() : "";
-  if (!cleanTranscript) {
-    return {
-      primaryText: targetId === "gemini" ? `@${filePath}` : filePath,
-      followUpText: null,
-    };
+function formatTerminalPrompt(filePath, transcript, cliAgentId) {
+  const cleanTranscript =
+    typeof transcript === "string" ? transcript.replace(/\s*[\r\n]+\s*/g, " ").trim() : "";
+  const imageRef = cliAgentId === "gemini" ? `@${filePath}` : filePath;
+  if (!cleanTranscript) return { primaryText: imageRef, followUpText: null };
+
+  if (cliAgentId === "claude-code" && cleanTranscript.length > CLAUDE_CODE_SPLIT_THRESHOLD) {
+    return { primaryText: `${filePath} `, followUpText: cleanTranscript };
   }
 
-  if (targetId === "gemini") {
-    return {
-      primaryText: `@${filePath} ${cleanTranscript}`,
-      followUpText: null,
-    };
-  }
-
-  if (
-    (targetId === "claude-code" || targetId === "claude") &&
-    cleanTranscript.length > CLAUDE_CODE_SPLIT_THRESHOLD
-  ) {
-    return {
-      primaryText: `${filePath} `,
-      followUpText: cleanTranscript,
-    };
-  }
-
-  return {
-    primaryText: `${filePath}\n\n${cleanTranscript}`,
-    followUpText: null,
-  };
+  return { primaryText: `${imageRef} ${cleanTranscript}`, followUpText: null };
 }
 
 function runCommandAsync(command, args, timeoutMs = 1200) {
@@ -559,6 +517,20 @@ function readLinuxProcComm(pid) {
   } catch {
     return "";
   }
+}
+
+const CLI_COMMAND_RE = /^(claude|codex|gemini)(?:-[\w.]+)?$/i;
+const SCRIPT_RUNTIMES = new Set(["node", "bun", "deno"]);
+
+// The CLI a process is, from the command it runs: its own name, or the script a
+// JS runtime was started with. Never a later argument (`tail -f logs/claude`).
+function cliCommandName(cmdline) {
+  const argv = cmdline.trim().split(/\s+/);
+  const command = path.basename(argv[0]);
+  const name = SCRIPT_RUNTIMES.has(command)
+    ? path.basename(argv.slice(1).find((arg) => !arg.startsWith("-")) || "")
+    : command;
+  return name.match(CLI_COMMAND_RE)?.[1].toLowerCase() ?? null;
 }
 
 // Inspects child process command lines of running terminal apps on macOS/Linux
@@ -584,12 +556,10 @@ async function enrichTerminalCliProcesses(windows) {
     argsByPid.set(pid, match[3].trim());
   }
 
-  const cliTokenRe = /(?:^|[\s/\\])(claude|codex|gemini)(?:-[\w.]+)?(?=$|\s)/i;
   const commandsByTerminalPid = new Map();
   for (const [pid, cmdline] of argsByPid.entries()) {
-    const match = cmdline.match(cliTokenRe);
-    if (!match) continue;
-    const cliName = match[1].toLowerCase();
+    const cliName = cliCommandName(cmdline);
+    if (!cliName) continue;
     let current = parentByPid.get(pid);
     for (let depth = 0; depth < 8 && current && current > 1; depth++) {
       if (terminalPids.has(current)) {
@@ -756,6 +726,7 @@ module.exports = {
   CLAUDE_CODE_SPLIT_THRESHOLD,
   isTerminalWindow,
   isBrowserWindow,
+  cliCommandName,
   matchAgentTargets,
   formatTerminalPrompt,
   discoverRunningWindows,

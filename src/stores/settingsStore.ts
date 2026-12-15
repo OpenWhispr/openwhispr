@@ -340,6 +340,14 @@ function snapMicWarmHold(value: number): number {
   return (MIC_WARM_HOLD_CHOICES as readonly number[]).includes(value) ? value : 0;
 }
 
+// Retention periods offered for saved annotation captures (0 keeps them until
+// deleted); a stored value outside them reads as 30 days.
+const ANNOTATE_RETENTION_CHOICES: readonly number[] = [7, 30, 90, 0];
+
+function snapAnnotateRetention(value: number): number {
+  return ANNOTATE_RETENTION_CHOICES.includes(value) ? value : 30;
+}
+
 /** The microphone input Note Recording streams: 0 is Input 1, 1 is Input 2. */
 export type MeetingMicChannel = 0 | 1;
 
@@ -608,7 +616,6 @@ const BOOLEAN_SETTINGS = new Set([
   "voiceAgentScreenContext",
   "annotateEnabled",
   "annotateAutoSubmit",
-  "annotateSpotlight",
   "annotateSaveCaptures",
   "useDictationAgentVisionModel",
   "useDictationTranslation",
@@ -1431,7 +1438,6 @@ export interface SettingsState
   annotateLastTargetId: string;
   annotateAutoSubmit: boolean;
   annotateCropMode: "full" | "region";
-  annotateSpotlight: boolean;
   annotateSaveCaptures: boolean;
   annotateCaptureRetentionDays: number;
   annotateTargetByContext: Record<string, string>;
@@ -1664,7 +1670,6 @@ export interface SettingsState
   setAnnotateLastTargetId: (targetId: string) => void;
   setAnnotateAutoSubmit: (enabled: boolean) => void;
   setAnnotateCropMode: (mode: "full" | "region") => void;
-  setAnnotateSpotlight: (enabled: boolean) => void;
   setAnnotateSaveCaptures: (enabled: boolean) => void;
   setAnnotateCaptureRetentionDays: (days: number) => void;
   rememberAnnotateTargetForContext: (contextKey: string, targetId: string) => void;
@@ -2478,15 +2483,11 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   annotateLastTargetId: readString("annotateLastTargetId", ""),
   annotateAutoSubmit: readBoolean("annotateAutoSubmit", false),
   annotateCropMode: readString("annotateCropMode", "full") === "region" ? "region" : "full",
-  annotateSpotlight: readBoolean("annotateSpotlight", true),
   annotateSaveCaptures: readBoolean("annotateSaveCaptures", false),
-  annotateCaptureRetentionDays: (() => {
-    const raw = Number(readString("annotateCaptureRetentionDays", "30"));
-    return Number.isFinite(raw) && raw >= 0 ? Math.round(raw) : 30;
-  })(),
-  annotateTargetByContext: parseAnnotateTargetByContext(
-    readString("annotateTargetByContext", "")
+  annotateCaptureRetentionDays: snapAnnotateRetention(
+    Number(readString("annotateCaptureRetentionDays", "30"))
   ),
+  annotateTargetByContext: parseAnnotateTargetByContext(readString("annotateTargetByContext", "")),
   emailDraftTarget: normalizeEmailDraftTarget(readString("emailDraftTarget", "auto")),
   defaultSummaryTemplateId: readString("defaultSummaryTemplateId", GENERATE_NOTES_KEY),
   toneStyleEnabled: readBoolean("toneStyleEnabled", false),
@@ -2543,10 +2544,9 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     if (isBrowser) localStorage.setItem("annotateCropMode", normalized);
     set({ annotateCropMode: normalized });
   },
-  setAnnotateSpotlight: createBooleanSetter("annotateSpotlight"),
   setAnnotateSaveCaptures: createBooleanSetter("annotateSaveCaptures"),
   setAnnotateCaptureRetentionDays: (days: number) => {
-    const safe = Number.isFinite(days) && days >= 0 ? Math.round(days) : 30;
+    const safe = snapAnnotateRetention(days);
     if (isBrowser) localStorage.setItem("annotateCaptureRetentionDays", String(safe));
     set({ annotateCaptureRetentionDays: safe });
   },
@@ -4899,8 +4899,11 @@ export async function initializeSettings(): Promise<void> {
     // Sync annotate hotkey from main process
     try {
       const envKey = await window.electronAPI.getAnnotateKey?.();
-      if (envKey && envKey !== state.annotateKey) {
-        createStringSetter("annotateKey")(envKey);
+      if (envKey) {
+        if (envKey !== state.annotateKey) createStringSetter("annotateKey")(envKey);
+        // Main registers the hotkey from the saved key alone, so a saved key
+        // means the feature is on.
+        if (!state.annotateEnabled) createBooleanSetter("annotateEnabled")(true);
       }
     } catch (err) {
       logger.warn(
@@ -5157,7 +5160,7 @@ export async function initializeSettings(): Promise<void> {
       } else if (key === "audioRetentionDays") {
         value = Math.round(parsed);
       } else if (key === "annotateCaptureRetentionDays") {
-        value = parsed >= 0 ? Math.round(parsed) : 30;
+        value = snapAnnotateRetention(parsed);
       } else if (key === "micWarmHoldSeconds") {
         // Same whitelist as the setter — a hand-edited localStorage value
         // synced from another window must not exceed the offered durations.
@@ -5194,6 +5197,12 @@ export async function initializeSettings(): Promise<void> {
       );
     });
   window.electronAPI?.onDatabaseAccountScopeChanged?.((scope) => {
+    // Which agent a site or app last went to is the previous account's.
+    if (listsAccountId !== undefined && scope.accountId !== listsAccountId) {
+      localStorage.removeItem("annotateTargetByContext");
+      localStorage.removeItem("annotateLastTargetId");
+      useSettingsStore.setState({ annotateTargetByContext: {}, annotateLastTargetId: "" });
+    }
     listsAccountId = scope.accountId;
     noteListsVisibleAccount(scope.visibleAccountId);
   });

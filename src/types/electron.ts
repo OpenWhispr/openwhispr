@@ -1937,6 +1937,16 @@ export interface AnnotateTarget {
   isTerminal: boolean;
 }
 
+/**
+ * The app a capture was taken over. `contextKey` stands for the page host, which
+ * never leaves the main process: a stable digest, or null outside a browser page.
+ */
+export interface AnnotateSourceContext {
+  appName: string | null;
+  bundleId: string | null;
+  contextKey: string | null;
+}
+
 export interface AnnotateOpenPayload {
   sessionId: string;
   screenshot: {
@@ -1947,12 +1957,7 @@ export interface AnnotateOpenPayload {
     displayBounds: { x: number; y: number; width: number; height: number };
   };
   targets: AnnotateTarget[];
-  sourceContext: {
-    appName: string | null;
-    bundleId: string | null;
-    urlHost: string | null;
-    displayId: number;
-  };
+  sourceContext: AnnotateSourceContext;
 }
 
 export interface AnnotateStrokeSummary {
@@ -2056,7 +2061,6 @@ declare global {
       annotateWindowSetVoiceState?: (state: AgentVoiceState, attempt: string) => Promise<boolean>;
       annotateWindowCancel?: () => Promise<boolean>;
       annotateWindowSubmit?: (payload: AnnotateSubmitPayload) => Promise<AnnotateDeliveryResult>;
-      openAnnotateWindow?: () => Promise<boolean>;
       getSavedCapturesCount?: () => Promise<number>;
       deleteAllSavedCaptures?: () => Promise<{ success: boolean; deleted: number }>;
       onAnnotateWindowOpen?: (callback: (payload: AnnotateOpenPayload) => void) => () => void;
@@ -2292,6 +2296,7 @@ declare global {
         transcriptRetentionDays: number;
         dataRetentionEnabled: boolean;
         localHistoryPolicyResolved: boolean;
+        annotateCaptureRetentionDays?: number;
       }) => void;
       retryTranscription: (
         id: number,

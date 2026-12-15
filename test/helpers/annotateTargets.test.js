@@ -4,6 +4,7 @@ const {
   CLAUDE_CODE_SPLIT_THRESHOLD,
   isTerminalWindow,
   isBrowserWindow,
+  cliCommandName,
   matchAgentTargets,
   formatTerminalPrompt,
   discoverRunningWindows,
@@ -201,7 +202,7 @@ test("formats terminal prompts cleanly and splits long Claude Code pastes (#3602
   });
 
   assert.deepEqual(formatTerminalPrompt(img, "fix alignment", "claude-code"), {
-    primaryText: `${img}\n\nfix alignment`,
+    primaryText: `${img} fix alignment`,
     followUpText: null,
   });
 
@@ -274,4 +275,91 @@ test("discoverRunningWindows falls back to xdotool on Linux X11 when wmctrl is a
   assert.equal(byId.cursor.windowId, "111");
   assert.equal(byId.grok.running, true);
   assert.equal(byId.grok.windowId, "222");
+});
+
+test("terminal prompts are always a single line, whatever the terminal runs", () => {
+  const img = "/tmp/openwhispr-annotate/a.png";
+  const spoken = "fix the header\r\n\nrm -rf build\nthen rebuild";
+  const oneLine = "fix the header rm -rf build then rebuild";
+
+  for (const cliAgentId of [null, "claude-code", "chatgpt", "gemini"]) {
+    const { primaryText, followUpText } = formatTerminalPrompt(img, spoken, cliAgentId);
+    assert.equal(/[\r\n]/.test(primaryText), false);
+    assert.equal(primaryText.endsWith(` ${oneLine}`), true);
+    assert.equal(followUpText, null);
+  }
+
+  const long = `${"a".repeat(CLAUDE_CODE_SPLIT_THRESHOLD)}\nsecond line`;
+  const split = formatTerminalPrompt(img, long, "claude-code");
+  assert.equal(/[\r\n]/.test(split.primaryText + split.followUpText), false);
+});
+
+test("a title that only mentions an agent is not that agent", () => {
+  const chrome = (title) => ({
+    pid: 1,
+    appName: "Google Chrome",
+    bundleId: "com.google.Chrome",
+    windowTitles: [title],
+  });
+  const claudeFor = (windows) => matchAgentTargets(windows).find((t) => t.id === "claude");
+
+  assert.equal(claudeFor([chrome("claude - Google Search - Google Chrome")]).running, false);
+  assert.equal(claudeFor([chrome("claude - Google Search")]).running, false);
+  assert.equal(claudeFor([chrome("Refactor plan - Claude - Google Chrome")]).variant, "web");
+  assert.equal(claudeFor([chrome("Claude")]).variant, "web");
+  assert.equal(
+    claudeFor([
+      { pid: 2, appName: "msedge", windowTitles: ["Claude - Work - Microsoft\u200b Edge"] },
+    ]).variant,
+    "web"
+  );
+  // Linux xdotool fallback: the title is all there is.
+  assert.equal(
+    claudeFor([{ pid: 3, titleOnly: true, windowTitles: ["claude - Google Search - Chromium"] }])
+      .running,
+    false
+  );
+
+  const iterm = (extra) => ({
+    pid: 4,
+    appName: "iTerm2",
+    bundleId: "com.googlecode.iterm2",
+    windowTitles: ["ssh prod — claude"],
+    ...extra,
+  });
+  const ids = (windows) => matchAgentTargets(windows).map((t) => t.id);
+  assert.equal(ids([iterm()]).includes("claude-code"), false);
+  assert.equal(ids([iterm({ childCommands: ["claude"] })]).includes("claude-code"), true);
+  assert.equal(ids([iterm({ windowTitles: ["✳ Claude Code"] })]).includes("claude-code"), true);
+});
+
+test("a CLI is matched by the command a process runs, never by its arguments", () => {
+  assert.equal(cliCommandName("claude"), "claude");
+  assert.equal(cliCommandName("/Users/sam/.local/bin/claude --continue"), "claude");
+  assert.equal(cliCommandName("node /opt/homebrew/bin/gemini"), "gemini");
+  assert.equal(cliCommandName("/usr/bin/node --no-warnings /usr/local/bin/codex exec"), "codex");
+  assert.equal(cliCommandName("tail -f logs/claude"), null);
+  assert.equal(cliCommandName("vim gemini"), null);
+  assert.equal(cliCommandName("node server.js --name claude"), null);
+});
+
+test("the previous target carries its CLI, and no page host reaches a label", () => {
+  const previousTarget = {
+    pid: 5,
+    appName: "Ghostty",
+    bundleId: "com.mitchellh.ghostty",
+    urlHost: "secret.example.com",
+  };
+  const previous = (extra) =>
+    matchAgentTargets([], { previousTarget: { ...previousTarget, ...extra } })[0];
+
+  assert.equal(previous().deliveryMode, "path-and-text");
+  assert.equal(previous().cliAgentId, null);
+  assert.equal(previous({ childCommands: ["codex"] }).cliAgentId, "chatgpt");
+  assert.equal(JSON.stringify(previous()).includes("secret.example.com"), false);
+
+  const browser = matchAgentTargets([], {
+    previousTarget: { pid: 6, appName: "Google Chrome", urlHost: "secret.example.com" },
+  })[0];
+  assert.equal(JSON.stringify(browser).includes("secret.example.com"), false);
 });

@@ -15,25 +15,30 @@ const TARGETS = [
   { id: "clipboard", label: "Copy Only", shortLabel: "Copy", running: true },
 ];
 
-test("resolveSourceContextIdentity prefers urlHost, then bundleId, then appName", () => {
+test("resolveSourceContextIdentity prefers the page's contextKey, then bundleId, then appName", () => {
+  // The page key is opaque: the label is the browser, never a host.
   assert.deepEqual(
     resolveSourceContextIdentity({
       appName: "Google Chrome",
       bundleId: "com.google.Chrome",
-      urlHost: "LocalHost",
+      contextKey: "k3f9",
     }),
-    { key: "host:localhost", label: "localhost" }
+    { key: "context:k3f9", label: "Google Chrome" }
+  );
+  assert.deepEqual(
+    resolveSourceContextIdentity({ appName: null, bundleId: null, contextKey: "k3f9" }),
+    { key: "context:k3f9", label: "" }
   );
   assert.deepEqual(
     resolveSourceContextIdentity({
       appName: "Figma",
       bundleId: "com.figma.Desktop",
-      urlHost: null,
+      contextKey: null,
     }),
     { key: "bundle:com.figma.desktop", label: "Figma" }
   );
   assert.deepEqual(
-    resolveSourceContextIdentity({ appName: "Simulator", bundleId: null, urlHost: null }),
+    resolveSourceContextIdentity({ appName: "Simulator", bundleId: null, contextKey: null }),
     { key: "app:simulator", label: "Simulator" }
   );
   assert.equal(resolveSourceContextIdentity(null), null);
@@ -44,22 +49,45 @@ test("resolveInitialAnnotateTarget honors per-site memory, pinned defaults, and 
   assert.deepEqual(
     resolveInitialAnnotateTarget({
       targets: TARGETS,
-      sourceContext: { appName: "Chrome", bundleId: "com.google.Chrome", urlHost: "localhost" },
+      sourceContext: { appName: "Chrome", bundleId: "com.google.Chrome", contextKey: "k3f9" },
       defaultTarget: "lastUsed",
       lastTargetId: "claude-code",
-      targetByContext: { "host:localhost": "cursor" },
+      targetByContext: { "context:k3f9": "cursor" },
     }),
-    { targetId: "cursor", suggestedLabel: "localhost" }
+    { targetId: "cursor", suggestedLabel: "Chrome" }
+  );
+
+  // Another page in the same browser has its own memory, and a page with no
+  // app to name shows no badge.
+  assert.deepEqual(
+    resolveInitialAnnotateTarget({
+      targets: TARGETS,
+      sourceContext: { appName: "Chrome", bundleId: "com.google.Chrome", contextKey: "other" },
+      defaultTarget: "lastUsed",
+      lastTargetId: "claude-code",
+      targetByContext: { "context:k3f9": "cursor" },
+    }),
+    { targetId: "claude-code", suggestedLabel: null }
+  );
+  assert.deepEqual(
+    resolveInitialAnnotateTarget({
+      targets: TARGETS,
+      sourceContext: { appName: null, bundleId: null, contextKey: "k3f9" },
+      defaultTarget: "lastUsed",
+      lastTargetId: "",
+      targetByContext: { "context:k3f9": "cursor" },
+    }),
+    { targetId: "cursor", suggestedLabel: null }
   );
 
   // Explicit pinned default takes precedence over per-site memory.
   assert.deepEqual(
     resolveInitialAnnotateTarget({
       targets: TARGETS,
-      sourceContext: { appName: "Chrome", bundleId: "com.google.Chrome", urlHost: "localhost" },
+      sourceContext: { appName: "Chrome", bundleId: "com.google.Chrome", contextKey: "k3f9" },
       defaultTarget: "claude-code",
       lastTargetId: "cursor",
-      targetByContext: { "host:localhost": "cursor" },
+      targetByContext: { "context:k3f9": "cursor" },
     }),
     { targetId: "claude-code", suggestedLabel: null }
   );
@@ -68,7 +96,7 @@ test("resolveInitialAnnotateTarget honors per-site memory, pinned defaults, and 
   assert.deepEqual(
     resolveInitialAnnotateTarget({
       targets: TARGETS,
-      sourceContext: { appName: "Figma", bundleId: "com.figma.Desktop", urlHost: null },
+      sourceContext: { appName: "Figma", bundleId: "com.figma.Desktop", contextKey: null },
       defaultTarget: "lastUsed",
       lastTargetId: "cursor",
       targetByContext: { "bundle:com.figma.desktop": "antigravity" },
@@ -79,13 +107,13 @@ test("resolveInitialAnnotateTarget honors per-site memory, pinned defaults, and 
 
 test("recordContextTarget caps entries and moves updated key to most recent", () => {
   const updated = recordContextTarget(
-    { "host:a.com": "cursor", "host:b.com": "claude", "host:c.com": "gemini" },
-    "host:d.com",
+    { "context:a": "cursor", "context:b": "claude", "context:c": "gemini" },
+    "context:d",
     "grok",
     3
   );
-  assert.deepEqual(Object.keys(updated), ["host:b.com", "host:c.com", "host:d.com"]);
-  assert.equal(updated["host:d.com"], "grok");
+  assert.deepEqual(Object.keys(updated), ["context:b", "context:c", "context:d"]);
+  assert.equal(updated["context:d"], "grok");
 });
 
 test("summarizeStrokeAnnotations emits compact normalized bounding boxes", () => {

@@ -140,7 +140,7 @@ openwhispr captures zoom <id> --region <x>,<y>,<w>,<h> [--raw] [--format json]
 openwhispr captures delete <id> [--format json]
 ```
 
-Local-only (requires **Save captures for coding agents** to be enabled in Settings → Hotkeys → Screen Annotation). Captures stay on the local machine and expose full-resolution annotated PNGs, raw PNGs, normalized stroke bounding boxes, active app/host metadata, and linked spoken transcripts through the local bridge (`GET /v1/captures/list`, `GET /v1/captures/:id`, `POST /v1/captures/:id/zoom`, `DELETE /v1/captures/:id`). Use `zoom` to crop into a circled region at native Retina detail before reading the image.
+Local-only (requires **Save captures for AI agents** to be enabled in Settings → Hotkeys → Screen Annotation). Captures stay on the local machine. The local bridge (`GET /v1/captures/list`, `GET /v1/captures/:id`, `POST /v1/captures/:id/zoom`, `DELETE /v1/captures/:id`) returns metadata and local file paths, never image bytes: `image_path` (the full-resolution annotated PNG), `raw_image_path` (the PNG without annotations, when saved), normalized stroke bounding boxes, the active app and page host, and the linked spoken transcript. `zoom` writes the cropped region to a temporary PNG and returns its `path`; use it to read a circled region at native Retina detail, then open that file. Results are scoped to the account signed in to the desktop app, so another account's captures are never listed and their ids return 404. When the organization disables screen context, or its policy can't be resolved, `list`, `inspect` and `zoom` return 403; `delete` still works.
 
 ### Auth
 
