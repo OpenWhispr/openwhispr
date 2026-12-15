@@ -22,10 +22,10 @@ import { joinTextSegments, splitAtSentenceEnds } from '@/lib/splitAtSentenceEnds
 import {
   DownloadCancelledError,
   downloadResumableFile,
+  readStagedPartialBytes,
   type DownloadRun,
 } from '@/services/transcription/resumableModelDownloader';
 import { buildTunedCleanupPrompt, stripThinkingTags } from './buildProviderPrompt';
-import { refreshKeyboardCleanup } from './keyboardCleanupRefresh';
 import type { LlamaContext, NativeCompletionResult } from 'llama.rn';
 import type { ReasoningRequest, ReasoningResponse } from '@/types';
 
@@ -42,6 +42,7 @@ type ParakeetASRModuleLike = {
   ) => Promise<void>;
   cleanupModelsDirectory?: () => Promise<string | null>;
   existingCleanupModelsDirectory?: () => Promise<string | null>;
+  existingCleanupModelsDirectories?: () => Promise<string[]>;
 };
 
 let llamaModule: LlamaRnModule | null | undefined;
@@ -70,7 +71,7 @@ function getParakeetModule(): ParakeetASRModuleLike | null {
 
 const MAX_CHUNK_WORDS = 600;
 const IDLE_UNLOAD_MS = 5 * 60 * 1000;
-const BACKGROUND_CPU_IDLE_UNLOAD_MS = 2 * 60 * 1000;
+const BACKGROUND_CPU_IDLE_UNLOAD_MS = 60 * 1000;
 const CONTEXT_SIZE = 4096;
 const BATCH_SIZE = 512;
 // Chat-template tokens around the system and user messages.
@@ -140,32 +141,40 @@ async function getCleanupModelsDir(): Promise<string | null> {
 
 async function getExistingCleanupDirs(): Promise<string[]> {
   const dirs: string[] = [];
+  const pushNormalized = (raw: string | null | undefined): void => {
+    if (typeof raw !== 'string' || raw.length === 0) return;
+    const trimmed = raw.replace(/\/$/, '');
+    const uri = trimmed.startsWith('file://') ? trimmed : `file://${trimmed}`;
+    if (!dirs.includes(uri)) {
+      dirs.push(uri);
+    }
+  };
   if (Platform.OS === 'ios') {
     const parakeet = getParakeetModule();
     if (parakeet?.isAvailable()) {
-      const lookup =
-        typeof parakeet.existingCleanupModelsDirectory === 'function'
-          ? parakeet.existingCleanupModelsDirectory
-          : typeof parakeet.cleanupModelsDirectory === 'function'
-            ? parakeet.cleanupModelsDirectory
-            : null;
-      if (lookup) {
-        try {
-          const nativeDir = await lookup();
-          if (typeof nativeDir === 'string' && nativeDir.length > 0) {
-            const trimmed = nativeDir.replace(/\/$/, '');
-            dirs.push(trimmed.startsWith('file://') ? trimmed : `file://${trimmed}`);
+      try {
+        if (typeof parakeet.existingCleanupModelsDirectories === 'function') {
+          const nativeDirs = await parakeet.existingCleanupModelsDirectories();
+          for (const nativeDir of nativeDirs) {
+            pushNormalized(nativeDir);
           }
-        } catch {
-          // Ignore native lookup failure; still inspect legacy Documents directory below.
+        } else {
+          const lookup =
+            typeof parakeet.existingCleanupModelsDirectory === 'function'
+              ? parakeet.existingCleanupModelsDirectory
+              : typeof parakeet.cleanupModelsDirectory === 'function'
+                ? parakeet.cleanupModelsDirectory
+                : null;
+          if (lookup) {
+            pushNormalized(await lookup());
+          }
         }
+      } catch {
+        // Ignore native lookup failure; still inspect legacy Documents directory below.
       }
     }
   }
-  const legacyDir = legacyCleanupModelsDir();
-  if (legacyDir && !dirs.includes(legacyDir)) {
-    dirs.push(legacyDir);
-  }
+  pushNormalized(legacyCleanupModelsDir());
   return dirs;
 }
 
@@ -230,7 +239,7 @@ async function verifyStagedFileIntegrity(
   }
 }
 
-let cachedDeviceMemoryBytes: number | null | undefined;
+let cachedDeviceMemoryBytes: number | undefined;
 
 export async function getDeviceTotalMemoryBytes(): Promise<number | null> {
   try {
@@ -336,30 +345,31 @@ export class LocalCleanupModelService {
   }
 
   static async stagedDownloadBytes(key: LocalCleanupModelKey): Promise<number> {
-    const dir = await getCleanupModelsDir();
-    if (!dir) return 0;
-    try {
-      const info = await FileSystem.getInfoAsync(stagingFileUri(dir, key));
-      return info.exists ? info.size : 0;
-    } catch {
-      return 0;
+    const dirs = await getExistingCleanupDirs();
+    let best = 0;
+    for (const dir of dirs) {
+      const bytes = await readStagedPartialBytes(stagingFileUri(dir, key)).catch(() => 0);
+      if (bytes > best) best = bytes;
     }
+    return best;
   }
 
   /**
-   * Removes any interrupted `.gguf.downloading` staging files left on disk while GGUF cleanup is
-   * gated off (no GGUF download can resume while disabled, so leaving them strands up to ~2.7 GB).
+   * Removes any interrupted `.gguf.downloading` (and `.partial`/`.partial.parts`) staging files
+   * left on disk while GGUF cleanup is gated off (no GGUF download can resume while disabled, so
+   * leaving them strands up to ~2.7 GB).
    */
   static async clearOrphanedStagedDownloads(): Promise<void> {
     if (isLocalCleanupGgufEnabled()) return;
     const dirs = await getExistingCleanupDirs();
     await Promise.all(
       dirs.flatMap((folder) =>
-        LOCAL_CLEANUP_MODEL_KEYS.map((key) =>
-          FileSystem.deleteAsync(stagingFileUri(folder, key), { idempotent: true }).catch(
-            () => undefined,
-          ),
-        ),
+        LOCAL_CLEANUP_MODEL_KEYS.flatMap((key) => {
+          const staged = stagingFileUri(folder, key);
+          return [staged, `${staged}.partial`, `${staged}.partial.parts`].map((uri) =>
+            FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => undefined),
+          );
+        }),
       ),
     );
     orphanedStagedSwept = true;
@@ -453,7 +463,6 @@ export class LocalCleanupModelService {
             await verifyStagedFileIntegrity(staged, spec);
             await FileSystem.deleteAsync(dest, { idempotent: true });
             await FileSystem.moveAsync({ from: staged, to: dest });
-            refreshKeyboardCleanup();
             onProgress?.(1);
             return;
           } catch {
@@ -483,7 +492,6 @@ export class LocalCleanupModelService {
       if (run.cancelled) throw new DownloadCancelledError();
       await FileSystem.deleteAsync(dest, { idempotent: true });
       await FileSystem.moveAsync({ from: staged, to: dest });
-      refreshKeyboardCleanup();
       onProgress?.(1);
     } finally {
       if (activeDownloadRuns.get(key) === run) {
@@ -530,12 +538,13 @@ export class LocalCleanupModelService {
         await FileSystem.deleteAsync(`${staged}.partial`, { idempotent: true });
         await FileSystem.deleteAsync(`${staged}.partial.parts`, { idempotent: true });
       }
-      refreshKeyboardCleanup();
     });
   }
 
   static async cleanup(): Promise<void> {
     this.cancelPrewarm();
+    cachedDeviceMemoryBytes = undefined;
+    orphanedStagedSwept = false;
     await this.runExclusive(() => this.releaseContext());
   }
 
@@ -818,6 +827,7 @@ export class LocalCleanupModelService {
           if (!this.loadedWithGpu && AppState.currentState !== 'active') {
             const totalMemoryBytes = await getDeviceTotalMemoryBytes();
             const hasAmpleRam =
+              modelId !== 'openwhispr-text-edit-4b-v1-q4_k_m' &&
               typeof totalMemoryBytes === 'number' &&
               totalMemoryBytes >= EIGHT_GB_DEVICE_THRESHOLD_BYTES;
             if (hasAmpleRam) {
@@ -893,8 +903,11 @@ export class LocalCleanupModelService {
         flash_attn_type: wantGpu ? 'auto' : 'off',
         cache_type_k: wantGpu ? 'q8_0' : 'f16',
         cache_type_v: wantGpu ? 'q8_0' : 'f16',
-      } as Parameters<LlamaRnModule['initLlama']>[0]);
+      });
     } catch (err) {
+      if (!this.context) {
+        this.removeAppStateListeners();
+      }
       console.warn('[LocalCleanupModel] initLlama failed', {
         modelId,
         mode: wantGpu ? 'gpu' : 'cpu',
@@ -911,6 +924,9 @@ export class LocalCleanupModelService {
       await ctx.release().catch(() => undefined);
       this.gpuBackgroundAborted = false;
       if (options?.allowCpuFallback === false) {
+        if (!this.context) {
+          this.removeAppStateListeners();
+        }
         return null;
       }
       return this.ensureLoaded(modelId, { forceCpu: true });
@@ -932,7 +948,13 @@ export class LocalCleanupModelService {
           if (this.context && (this.prewarmInFlight || this.completionInFlight)) {
             this.context.stopCompletion().catch(() => undefined);
           }
-          this.cleanup().catch(() => undefined);
+          // Release only if a Metal GPU context is still loaded while off-foreground, so an active
+          // GPU->CPU fallback that keeps a warm CPU context on 8 GB+ devices is not torn down.
+          this.runExclusive(async () => {
+            if (this.loadedWithGpu && !this.shouldUseMetalGpu()) {
+              await this.releaseContext();
+            }
+          }).catch(() => undefined);
         }
       });
     }

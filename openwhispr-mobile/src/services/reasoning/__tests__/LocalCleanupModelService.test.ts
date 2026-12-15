@@ -26,9 +26,11 @@ jest.mock('llama.rn', () => ({
 }));
 
 const mockDownloadResumableFile = jest.fn();
+const mockReadStagedPartialBytes = jest.fn<Promise<number>, [string]>(async () => 0);
 jest.mock('@/services/transcription/resumableModelDownloader', () => ({
   DownloadCancelledError: class DownloadCancelledError extends Error {},
   downloadResumableFile: (...args: unknown[]) => mockDownloadResumableFile(...args),
+  readStagedPartialBytes: (uri: string) => mockReadStagedPartialBytes(uri),
 }));
 
 const mockParakeet = {
@@ -36,6 +38,7 @@ const mockParakeet = {
   deviceInfo: jest.fn(async () => ({ totalMemoryBytes: 8 * 1024 * 1024 * 1024 })),
   verifyFileSha256: jest.fn(async () => undefined),
   cleanupModelsDirectory: jest.fn<Promise<string | null>, []>(async () => null),
+  existingCleanupModelsDirectories: jest.fn<Promise<string[]>, []>(async () => []),
 };
 
 jest.mock('../../../../modules/parakeet-asr/src', () => ({
@@ -124,7 +127,9 @@ describe('LocalCleanupModelService', () => {
     jest.clearAllMocks();
     mockParakeet.isAvailable.mockReturnValue(false);
     mockParakeet.cleanupModelsDirectory.mockResolvedValue(null);
+    mockParakeet.existingCleanupModelsDirectories.mockResolvedValue([]);
     mockParakeet.verifyFileSha256.mockResolvedValue(undefined);
+    mockReadStagedPartialBytes.mockResolvedValue(0);
     await LocalCleanupModelService.cleanup();
     jest.spyOn(LocalCleanupModelService, 'isAvailable').mockReturnValue(true);
     jest.mocked(FileSystem.getInfoAsync).mockResolvedValue({
@@ -220,6 +225,132 @@ describe('LocalCleanupModelService', () => {
 
     expect(mockInitLlama).toHaveBeenCalledTimes(1);
     expect(mockRelease).not.toHaveBeenCalled();
+
+    // 4B model (2.71 GB) still releases immediately when backgrounded to avoid Jetsam pressure.
+    const model4b = 'openwhispr-text-edit-4b-v1-q4_k_m';
+    const spec4b = LOCAL_CLEANUP_MODEL_SPECS[model4b];
+    jest.mocked(FileSystem.getInfoAsync).mockResolvedValue({
+      exists: true,
+      isDirectory: false,
+      size: spec4b.sizeBytes,
+      uri: `file:///docs/cleanup-models/${spec4b.fileName}`,
+      modificationTime: 0,
+    });
+    await LocalCleanupModelService.cleanText(model4b, {
+      text: 'um send the quarterly report to sarah today',
+    });
+    // First release was swapping from 2B -> 4B; second release is immediate post-completion unload.
+    expect(mockRelease).toHaveBeenCalledTimes(2);
+  });
+
+  it('preserves warm background CPU context after GPU->CPU fallback on 8 GB+ devices', async () => {
+    Object.defineProperty(Platform, 'OS', { value: 'ios', configurable: true });
+    Object.defineProperty(AppState, 'currentState', { value: 'active', configurable: true });
+    mockParakeet.isAvailable.mockReturnValue(true);
+    mockParakeet.deviceInfo.mockResolvedValue({ totalMemoryBytes: 8 * 1024 * 1024 * 1024 });
+
+    let onAppStateChange: ((state: string) => void) | undefined;
+    jest.spyOn(AppState, 'addEventListener').mockImplementation((event, handler) => {
+      if (event === 'change') {
+        onAppStateChange = handler as (state: string) => void;
+      }
+      return { remove: jest.fn() };
+    });
+
+    const gpuRelease = jest.fn(async () => undefined);
+    const cpuRelease = jest.fn(async () => undefined);
+    let finishGpuCompletion!: () => void;
+    mockInitLlama
+      .mockResolvedValueOnce({
+        completion: jest.fn(
+          () =>
+            new Promise((resolve) => {
+              finishGpuCompletion = () => resolve({ text: 'partial', stopped_limit: false });
+            }),
+        ),
+        stopCompletion: mockStopCompletion,
+        release: gpuRelease,
+      })
+      .mockResolvedValueOnce({
+        completion: jest.fn(async () => ({
+          text: 'Send the quarterly report to Sarah today.',
+          stopped_limit: false,
+        })),
+        stopCompletion: mockStopCompletion,
+        release: cpuRelease,
+      });
+
+    const cleanPromise = LocalCleanupModelService.cleanText(modelId, {
+      text: 'um send the quarterly report to sarah today',
+    });
+    await new Promise((r) => setImmediate(r));
+
+    Object.defineProperty(AppState, 'currentState', { value: 'background', configurable: true });
+    onAppStateChange?.('background');
+    finishGpuCompletion();
+
+    const result = await cleanPromise;
+    // Drain any queued operationChain callbacks from the AppState listener.
+    await new Promise((r) => setImmediate(r));
+    expect(result.text).toBe('Send the quarterly report to Sarah today.');
+    expect(gpuRelease).toHaveBeenCalledTimes(1);
+    expect(cpuRelease).not.toHaveBeenCalled();
+  });
+
+  it('deletes and sweeps staged .partial/.partial.parts across App Group and private cleanup directories', async () => {
+    Object.defineProperty(Platform, 'OS', { value: 'ios', configurable: true });
+    mockParakeet.isAvailable.mockReturnValue(true);
+    const appGroupDir = '/var/mobile/Containers/Shared/AppGroup/Library/Application Support/CleanupModels';
+    const privateDir = '/var/mobile/Library/Application Support/CleanupModels';
+    mockParakeet.existingCleanupModelsDirectories.mockResolvedValue([appGroupDir, privateDir]);
+
+    mockReadStagedPartialBytes.mockImplementation(async (uri) =>
+      uri.startsWith(`file://${appGroupDir}`) ? 42_000_000 : 0,
+    );
+    await expect(LocalCleanupModelService.stagedDownloadBytes(modelId)).resolves.toBe(42_000_000);
+
+    await LocalCleanupModelService.deleteModel(modelId);
+    expect(FileSystem.deleteAsync).toHaveBeenCalledWith(
+      `file://${appGroupDir}/${spec.fileName}`,
+      { idempotent: true },
+    );
+    expect(FileSystem.deleteAsync).toHaveBeenCalledWith(
+      `file://${appGroupDir}/${spec.fileName}.downloading.partial`,
+      { idempotent: true },
+    );
+    expect(FileSystem.deleteAsync).toHaveBeenCalledWith(
+      `file://${appGroupDir}/${spec.fileName}.downloading.partial.parts`,
+      { idempotent: true },
+    );
+    expect(FileSystem.deleteAsync).toHaveBeenCalledWith(
+      `file://${privateDir}/${spec.fileName}`,
+      { idempotent: true },
+    );
+
+    jest.restoreAllMocks();
+    jest.mocked(FileSystem.deleteAsync).mockClear();
+    await LocalCleanupModelService.clearOrphanedStagedDownloads();
+    expect(FileSystem.deleteAsync).toHaveBeenCalledWith(
+      `file://${appGroupDir}/${spec.fileName}.downloading.partial`,
+      { idempotent: true },
+    );
+    expect(FileSystem.deleteAsync).toHaveBeenCalledWith(
+      `file://${appGroupDir}/${spec.fileName}.downloading.partial.parts`,
+      { idempotent: true },
+    );
+  });
+
+  it('removes AppState listeners when initLlama throws', async () => {
+    Object.defineProperty(Platform, 'OS', { value: 'ios', configurable: true });
+    Object.defineProperty(AppState, 'currentState', { value: 'active', configurable: true });
+    const remove = jest.fn();
+    jest.spyOn(AppState, 'addEventListener').mockReturnValue({ remove });
+    mockInitLlama.mockRejectedValueOnce(new Error('load failed'));
+
+    await expect(
+      LocalCleanupModelService.cleanText(modelId, { text: 'hello world' }),
+    ).rejects.toThrow('load failed');
+    expect(remove).toHaveBeenCalledTimes(2);
   });
 
   it('aborts active GPU completion on inactive transition, retries on CPU, and releases CPU afterwards', async () => {

@@ -60,6 +60,7 @@ enum SharedSpeechModels {
   static let ribbon1FolderName = "openwhispr-ribbon-1"
 
   private static let stagingSuffix = ".downloading"
+  private static let cleanupMigrationLock = NSLock()
 
   /// The App Group install directory for `slot`, or nil when the App Group container is
   /// unavailable (simulator without the entitlement, unsigned builds).
@@ -123,15 +124,19 @@ enum SharedSpeechModels {
   }
 
   /// Shared `<AppGroup>/Library/Application Support/CleanupModels` directory so both the app and
-  /// the iOS keyboard extension can mmap downloaded GGUF models without copying weights. Migrates
-  /// any GGUF files left in the app-private `Application Support/CleanupModels` directory.
+  /// extensions can access downloaded GGUF models without copying weights. Migrates any GGUF files
+  /// left in the app-private `Application Support/CleanupModels` directory without creating the
+  /// private directory when the App Group is available.
   static func cleanupModelsDirectory(appGroupId: String) throws -> URL {
     let fm = FileManager.default
-    let privateDir = try privateCleanupModelsDirectory()
     guard let sharedDir = appGroupSubdirectory(appGroupId: appGroupId, named: "CleanupModels") else {
-      return privateDir
+      return try privateCleanupModelsDirectory()
     }
-    migrateLegacyCleanupModels(from: privateDir, to: sharedDir, fileManager: fm)
+    if let privateDir = existingPrivateCleanupModelsDirectory() {
+      cleanupMigrationLock.lock()
+      defer { cleanupMigrationLock.unlock() }
+      migrateLegacyCleanupModels(from: privateDir, to: sharedDir, fileManager: fm)
+    }
     return sharedDir
   }
 
@@ -179,9 +184,27 @@ enum SharedSpeechModels {
     }
   }
 
-  /// Read-only lookup for `Application Support/CleanupModels`; returns nil without creating the
-  /// directory when no cleanup models have ever been stored there.
-  static func existingCleanupModelsDirectory() -> URL? {
+  /// Read-only lookup for every existing `CleanupModels` directory (App Group + app-private);
+  /// never creates or migrates directories.
+  static func existingCleanupModelsDirectories(appGroupId: String) -> [URL] {
+    var result: [URL] = []
+    var seen = Set<String>()
+    if let shared = existingAppGroupSubdirectory(appGroupId: appGroupId, named: "CleanupModels") {
+      let key = shared.standardizedFileURL.path
+      if seen.insert(key).inserted {
+        result.append(shared)
+      }
+    }
+    if let privateDir = existingPrivateCleanupModelsDirectory() {
+      let key = privateDir.standardizedFileURL.path
+      if seen.insert(key).inserted {
+        result.append(privateDir)
+      }
+    }
+    return result
+  }
+
+  private static func existingPrivateCleanupModelsDirectory() -> URL? {
     let fm = FileManager.default
     guard
       let appSupport = try? fm.url(
@@ -192,6 +215,18 @@ enum SharedSpeechModels {
       )
     else { return nil }
     let dir = appSupport.appendingPathComponent("CleanupModels", isDirectory: true)
+    return fm.fileExists(atPath: dir.path) ? dir : nil
+  }
+
+  private static func existingAppGroupSubdirectory(appGroupId: String, named folder: String) -> URL? {
+    let fm = FileManager.default
+    guard let container = fm.containerURL(forSecurityApplicationGroupIdentifier: appGroupId)
+    else { return nil }
+    let dir =
+      container
+      .appendingPathComponent("Library", isDirectory: true)
+      .appendingPathComponent("Application Support", isDirectory: true)
+      .appendingPathComponent(folder, isDirectory: true)
     return fm.fileExists(atPath: dir.path) ? dir : nil
   }
 
