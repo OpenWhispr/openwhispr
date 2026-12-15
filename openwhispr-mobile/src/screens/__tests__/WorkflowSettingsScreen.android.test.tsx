@@ -2074,10 +2074,17 @@ it('passes scope to getLocalReasoningReadiness on mount, scope change, and focus
   await waitFor(() => expect(mockSwitchMode).toHaveBeenCalledWith('cleanup', 'local'));
   mockLocalReadiness.mockClear();
   mockLocalReadiness.mockResolvedValue({ status: 'ready', tokenCounting: false });
-  await act(async () => mockFocusEffect?.());
-  await waitFor(() =>
-    expect(mockLocalReadiness).toHaveBeenCalledWith({ refresh: true, scope: 'cleanup' }),
-  );
+  let leave: (() => void) | undefined;
+  try {
+    await act(async () => {
+      leave = mockFocusEffect?.();
+    });
+    await waitFor(() =>
+      expect(mockLocalReadiness).toHaveBeenCalledWith({ refresh: true, scope: 'cleanup' }),
+    );
+  } finally {
+    leave?.();
+  }
 
   // Switching route param scope from 'cleanup' to 'notes' re-queries readiness with scope: 'notes'.
   mockLocalReadiness.mockClear();
@@ -2086,6 +2093,7 @@ it('passes scope to getLocalReasoningReadiness on mount, scope change, and focus
   await waitFor(() =>
     expect(mockLocalReadiness).toHaveBeenCalledWith({ refresh: true, scope: 'notes' }),
   );
+  view.unmount();
 });
 
 jest.mock('../workflowSettingsPlatform', () => ({
