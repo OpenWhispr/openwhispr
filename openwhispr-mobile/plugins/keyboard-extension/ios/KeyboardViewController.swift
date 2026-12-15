@@ -3424,6 +3424,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       return
     }
     let provider = KeyboardHandoffProvider.shared
+    let recordsInPlace = canRecordInPlace(logStale: false)
+    agentDrawnInPlace = recordsInPlace
     let enabled = provider.isAgentEnabled()
     agentButton.isHidden = !enabled
     // The SwiftUI Link handles the tap independently of our gesture recognizer.
@@ -3436,8 +3438,6 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     let applicable = provider.isAgentApplicable()
     agentButton.alpha = applicable ? 1.0 : 0.4
 
-    let recordsInPlace = canRecordInPlace()
-    agentDrawnInPlace = recordsInPlace
     // With the app gone, the keyboard can run the assistant itself for Cloud users, as it
     // dictates: the tap records here and nothing opens.
     let needsSetup = !recordsInPlace && (directDictation?.assistantNeedsSetup == true)
@@ -6303,7 +6303,6 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     directDictation?.cancelPreparedCapture()
   }
 
-  @discardableResult
   private func startDirectDictationIfEligible() -> Bool {
     guard let direct = directDictation, direct.canRecordHere else { return false }
     clearRecordButtonTargets()
@@ -6410,7 +6409,11 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       isAgentActionInFlight = false
       isAgentRecordingActive = false
       restoreAgentReviewCard()
-      flashAgentReviewNote(selfHosted ? "Try again" : "Tap to open app")
+      flashAgentReviewNote(
+        meetingRecording
+          ? MeetingCaptureLease.unavailableHint
+          : (selfHosted ? "Try again" : "Tap to open app")
+      )
       logRecordMarker("handleDarwinStartFallback.restoreCard")
       return
     }

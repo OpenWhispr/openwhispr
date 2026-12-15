@@ -202,6 +202,7 @@ final class Harness {
   var audioHolds = 0
   var audioHoldDrops = 0
   var holdingOtherAudio = false
+  var audioResumeInFlight = false
   var holdOtherAudioHook: (() -> Void)?
   var onStateChangeHook: ((DirectDictationState) -> Void)?
   var tone = "default"
@@ -266,6 +267,7 @@ final class Harness {
       },
       cancelAudioResume: { [unowned self] in self.audioResumeCancels += 1 },
       isHoldingOtherAudio: { [unowned self] in self.holdingOtherAudio },
+      isAudioResumeInFlight: { [unowned self] in self.holdingOtherAudio || self.audioResumeInFlight },
       dropHeldOtherAudio: { [unowned self] in
         self.audioHoldDrops += 1
         self.holdingOtherAudio = false
@@ -1888,6 +1890,15 @@ extension DirectDictationTests {
       h.dictation.keyboardDidAppear()
       expect(h.audioResumes, 1, "overdue appear resume: does not notify others")
       expect(h.audioHoldDrops, 3, "overdue appear resume: drops held audio session")
+
+      // Touch-down prepareCapture skips prewarming while an audio resume/deactivation is in flight.
+      h.audioResumeInFlight = true
+      let prewarmsBefore = h.capture.prewarmCount
+      h.dictation.prepareCapture()
+      expect(h.capture.prewarmCount, prewarmsBefore, "prepareCapture: yields while audio resume is in flight")
+      h.audioResumeInFlight = false
+      h.dictation.prepareCapture()
+      expect(h.capture.prewarmCount, prewarmsBefore + 1, "prepareCapture: prewarms once audio resume finishes")
     }
 
     // Re-entrant cancel during onStateChange(.starting), holdOtherAudio(), or retry reset() never

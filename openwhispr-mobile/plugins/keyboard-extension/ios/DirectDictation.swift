@@ -109,6 +109,9 @@ struct DirectDependencies {
   /// True when `holdOtherAudio()` still owns a paused-audio interruption that has not yet been
   /// deactivated by `resumeOtherAudio()`.
   var isHoldingOtherAudio: () -> Bool = { false }
+  /// True when an audio hold or queued/in-flight audio-session resume/deactivation is active,
+  /// so touch-down prewarm yields to `start()`'s serialized `cancelAudioResume()`.
+  var isAudioResumeInFlight: () -> Bool = { false }
   /// Releases a held audio session without notifying other apps to resume (used when a resume
   /// expired across suspension or a phone call became active).
   var dropHeldOtherAudio: () -> Void = {}
@@ -368,7 +371,7 @@ final class DirectDictation {
     }
     guard job == nil, generation == nil, !deps.isMeetingRecording(), readDocumentID?() != nil,
       !DirectAudioRoute.hasBluetoothPort(deps.readRoutePortTypes()),
-      !pausedOtherAudio, !deps.isOtherAudioPlaying(),
+      !pausedOtherAudio, !deps.isAudioResumeInFlight(), !deps.isOtherAudioPlaying(),
       let (config, _, _) = newTakeContext(), !audioRouteBlocks(config)
     else { return }
     deps.capture.prewarm()

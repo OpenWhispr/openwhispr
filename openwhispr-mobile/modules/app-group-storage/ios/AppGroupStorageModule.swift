@@ -1309,6 +1309,7 @@ public class AppGroupStorageModule: Module {
       if isCancelled?() == true { throw CancellationError() }
       do {
         try session.setActive(true, options: [])
+        if isCancelled?() == true { throw CancellationError() }
         if attempt > 0 {
           logMarker("audioSession.activatedAfterRetry", extra: "attempt=\(attempt)")
         }
@@ -1828,14 +1829,17 @@ public class AppGroupStorageModule: Module {
       recordingStartupGate.reset()
       return
     }
+    let currentJobId = sharedRecordingJobId()
+    let hadMatchingPending =
+      recordingStartupGate.pendingJobId != nil && recordingStartupGate.pendingJobId == currentJobId
     let cancelled = defaults.string(forKey: cancelRequestedKey) == "1"
     if recordingStartupGate.release(
-      currentJobId: sharedRecordingJobId(),
+      currentJobId: currentJobId,
       stopRequested: defaults.string(forKey: stopRequestedKey) == "1",
       cancelled: cancelled
     ) {
       startDarwinRecording()
-    } else if cancelled {
+    } else if cancelled && hadMatchingPending {
       releaseWarmMic(reason: "darwin_start_cancelled", notifyOthers: false)
     }
   }
@@ -2386,11 +2390,9 @@ public class AppGroupStorageModule: Module {
     if recording {
       stopRecording(reason: "captureLease")
     }
-    // The lease is already held, so this stops the engine but leaves the
-    // session active for the meeting.
+    // The lease is already held, so this stops the engine (and idle timer) while
+    // leaving the session active for the meeting.
     shutdownAudioPipelineLocked(reason: "captureLease")
-    // Stopping a clip re-arms the idle timer, so turn it off again.
-    stopWarmMicIdleTimer()
     setSharedRecordingState(active: false, ready: false, clearStopRequested: false, clearAudioLevel: true)
   }
 
@@ -2447,13 +2449,21 @@ public class AppGroupStorageModule: Module {
   }
 
   private func resetWarmMicIdleTimer() {
-    stopWarmMicIdleTimer()
-    let timer = Timer(timeInterval: warmMicIdleTimeoutSeconds, repeats: false) { [weak self] _ in
-      self?.onWarmMicIdleTimeout()
+    let reset = { [weak self] in
+      guard let self else { return }
+      self.warmMicIdleTimer?.invalidate()
+      let timer = Timer(timeInterval: self.warmMicIdleTimeoutSeconds, repeats: false) { [weak self] _ in
+        self?.onWarmMicIdleTimeout()
+      }
+      RunLoop.main.add(timer, forMode: .common)
+      self.warmMicIdleTimer = timer
+      self.logMarker("warmMicIdleTimer.reset", extra: "seconds=\(Int(self.warmMicIdleTimeoutSeconds))")
     }
-    RunLoop.main.add(timer, forMode: .common)
-    warmMicIdleTimer = timer
-    logMarker("warmMicIdleTimer.reset", extra: "seconds=\(Int(warmMicIdleTimeoutSeconds))")
+    if Thread.isMainThread {
+      reset()
+    } else {
+      DispatchQueue.main.async(execute: reset)
+    }
   }
 
   private func stopWarmMicIdleTimer() {

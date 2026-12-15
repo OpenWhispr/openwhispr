@@ -748,6 +748,8 @@ extension DirectDictationTests {
       expect(a.h.dictation.startAssistant(field: .empty, followUpOf: nil) == nil, true, "assistant retry: starts")
       a.h.capture.ended("failed: web content process terminated")
       expect(a.h.state, .starting, "assistant retry: retries once on fresh web view")
+      expect(a.h.capture.resetCount, 1, "assistant retry: resets stale web view")
+      expect(a.h.capture.startCount, 2, "assistant retry: starts fresh web view")
       a.h.capture.started()
       a.h.feed(a.h.loud(seconds: 1))
       a.h.dictation.confirm()

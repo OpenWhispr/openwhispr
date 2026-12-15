@@ -233,12 +233,8 @@ final class WebAudioCapture: NSObject {
   }
 
   private func teardownWebView(wasCapturingJS: Bool) {
-    guard let webView else {
-      hasDispatchedJSCapture = false
-      return
-    }
+    guard let webView else { return }
     let shouldHoldReleaseWindow = wasCapturingJS || isReleasingAudio
-    hasDispatchedJSCapture = false
     if shouldHoldReleaseWindow {
       // The script message handler is removed below, so `released` cannot arrive; hold a short
       // bounded window while WebKit's GPU process asynchronously releases its audio session.

@@ -138,6 +138,7 @@ final class DirectDictationRuntime {
       resumeOtherAudio: { audioResumer.resume() },
       cancelAudioResume: { audioResumer.invalidate() },
       isHoldingOtherAudio: { audioResumer.isHolding },
+      isAudioResumeInFlight: { audioResumer.hasPendingSessionWork },
       dropHeldOtherAudio: { audioResumer.releaseWithoutNotifying() }
     ))
     #if canImport(FluidAudio)
@@ -410,6 +411,12 @@ private final class AudioSessionResumer: @unchecked Sendable {
     lock.lock()
     defer { lock.unlock() }
     return holding
+  }
+
+  var hasPendingSessionWork: Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return holding || resumingOnQueue || pendingDeactivations > 0
   }
 
   init() {

@@ -1742,6 +1742,8 @@ private func checkDirectDictation(_ checks: inout TouchChecks) {
       "keyboard_pending_transcript_job_id",
       "keyboard_orphaned_raw_transcript",
       "keyboard_orphaned_raw_transcript_job_id",
+      "keyboard_agent_enabled",
+      "keyboard_agent_applicable",
       "keyboard_agent_request",
     ]
     let saved = keys.map { defaults.object(forKey: $0) }
@@ -1753,9 +1755,9 @@ private func checkDirectDictation(_ checks: inout TouchChecks) {
       defaults.synchronize()
     }
     for key in keys { defaults.removeObject(forKey: key) }
-    let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+    func nowMs() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
     defaults.set("1", forKey: "background_session_ready")
-    defaults.set(String(nowMs), forKey: "background_session_heartbeat")
+    defaults.set(String(nowMs()), forKey: "background_session_heartbeat")
     defaults.synchronize()
     direct.canRecordHere = true
     keyboard.touchTestRefreshPill()
@@ -1763,7 +1765,7 @@ private func checkDirectDictation(_ checks: inout TouchChecks) {
       keyboard.touchTestPillActions == ["handleDarwinRecordTapped"])
 
     // Stale heartbeat (>5s) with background_session_ready still "1": poll switches pill to direct.
-    defaults.set(String(nowMs - 10_000), forKey: "background_session_heartbeat")
+    defaults.set(String(nowMs() - 10_000), forKey: "background_session_heartbeat")
     defaults.synchronize()
     keyboard.touchTestPoll()
     checks.check("direct: poll switches pill from stale background heartbeat to direct",
@@ -1771,7 +1773,7 @@ private func checkDirectDictation(_ checks: inout TouchChecks) {
 
     // Background session expires right before tap (before poll runs): Darwin tap starts direct.
     defaults.set("1", forKey: "background_session_ready")
-    defaults.set(String(nowMs), forKey: "background_session_heartbeat")
+    defaults.set(String(nowMs()), forKey: "background_session_heartbeat")
     defaults.synchronize()
     keyboard.touchTestRefreshPill()
     defaults.set("0", forKey: "background_session_ready")
@@ -1787,7 +1789,7 @@ private func checkDirectDictation(_ checks: inout TouchChecks) {
     // Darwin fallback (app died inside the 5s heartbeat window) seamlessly starts direct dictation
     // instead of flashing "Tap to open app" when direct dictation is available.
     defaults.set("1", forKey: "background_session_ready")
-    defaults.set(String(nowMs), forKey: "background_session_heartbeat")
+    defaults.set(String(nowMs()), forKey: "background_session_heartbeat")
     defaults.synchronize()
     keyboard.touchTestRefreshPill()
     keyboard.touchTestTapDarwinPill()
@@ -1804,7 +1806,7 @@ private func checkDirectDictation(_ checks: inout TouchChecks) {
     // "transcribing" to shared status.
     defaults.set("1", forKey: "keyboard_recording_active")
     defaults.set("late-job-1", forKey: "keyboard_recording_job_id")
-    defaults.set(String(Int64(Date().timeIntervalSince1970 * 1000)), forKey: "background_session_heartbeat")
+    defaults.set(String(nowMs()), forKey: "background_session_heartbeat")
     defaults.removeObject(forKey: "keyboard_cancel_requested")
     defaults.removeObject(forKey: "keyboard_transcription_status")
     defaults.synchronize()
@@ -1818,7 +1820,7 @@ private func checkDirectDictation(_ checks: inout TouchChecks) {
 
     // Darwin fallback inside OpenWhispr (via containing_app_foreground_at_ms when hostIsOwnApp misses)
     // shows "Try again" without opening the app.
-    defaults.set(String(nowMs), forKey: "containing_app_foreground_at_ms")
+    defaults.set(String(nowMs()), forKey: "containing_app_foreground_at_ms")
     defaults.synchronize()
     keyboard.touchTestTriggerDarwinFallback()
     checks.check("direct: self-hosted Darwin fallback via foreground heartbeat reads Try again",
@@ -1826,7 +1828,7 @@ private func checkDirectDictation(_ checks: inout TouchChecks) {
     defaults.removeObject(forKey: "containing_app_foreground_at_ms")
 
     // Darwin fallback during a meeting shows the meeting hint rather than "Tap to open app".
-    defaults.set(String(nowMs), forKey: MeetingCaptureLease.heartbeatKey)
+    defaults.set(String(nowMs()), forKey: MeetingCaptureLease.heartbeatKey)
     defaults.synchronize()
     keyboard.touchTestTriggerDarwinFallback()
     checks.check("direct: Darwin fallback during a meeting shows meeting hint",
@@ -1834,9 +1836,8 @@ private func checkDirectDictation(_ checks: inout TouchChecks) {
     defaults.removeObject(forKey: MeetingCaptureLease.heartbeatKey)
 
     // When direct dictation is NOT available, Darwin fallback shows a tappable "Tap to open app".
-    let freshMs = Int64(Date().timeIntervalSince1970 * 1000)
     defaults.set("1", forKey: "background_session_ready")
-    defaults.set(String(freshMs), forKey: "background_session_heartbeat")
+    defaults.set(String(nowMs()), forKey: "background_session_heartbeat")
     defaults.synchronize()
     direct.canRecordHere = false
     keyboard.touchTestRefreshPill()
@@ -1849,7 +1850,16 @@ private func checkDirectDictation(_ checks: inout TouchChecks) {
         && keyboard.touchTestPillLinkLive
         && keyboard.touchTestPillActions.isEmpty)
 
-    // Stale Darwin tap when direct dictation is NOT available also shows tappable "Tap to open app".
+    // Stale Darwin tap when direct dictation is NOT available transitions a live Darwin pill
+    // straight into a tappable "Tap to open app".
+    defaults.set("1", forKey: "background_session_ready")
+    defaults.set(String(nowMs()), forKey: "background_session_heartbeat")
+    defaults.synchronize()
+    keyboard.touchTestRefreshPill()
+    checks.check("direct: stale Darwin precondition wires live Darwin pill",
+      keyboard.touchTestPillTitle == "Tap to speak"
+        && keyboard.touchTestPillActions == ["handleDarwinRecordTapped"]
+        && !keyboard.touchTestPillLinkLive)
     defaults.set("0", forKey: "background_session_ready")
     defaults.synchronize()
     keyboard.touchTestTapDarwinPill()
@@ -1860,29 +1870,64 @@ private func checkDirectDictation(_ checks: inout TouchChecks) {
         && keyboard.touchTestPillLinkLive
         && keyboard.touchTestPillActions.isEmpty)
 
-    // Failed Agent Darwin start clears keyboard_agent_request and keeps the dictation wake link off.
+    // Failed Agent Darwin start clears keyboard_agent_request, does not fall back to direct
+    // dictation even when direct dictation is eligible, and keeps the dictation wake link off.
+    direct.canRecordHere = true
     defaults.set("1", forKey: "background_session_ready")
-    defaults.set(String(Int64(Date().timeIntervalSince1970 * 1000)), forKey: "background_session_heartbeat")
+    defaults.set(String(nowMs()), forKey: "background_session_heartbeat")
     defaults.set(#"{"mode":"compose"}"#, forKey: "keyboard_agent_request")
     defaults.synchronize()
+    let startsBeforeAgentFallback = direct.starts
     keyboard.touchTestStartAgentInPlace()
     keyboard.touchTestTriggerDarwinFallback()
     checks.check("direct: agent Darwin fallback clears request and avoids dictation wake link",
       defaults.string(forKey: "keyboard_agent_request") == nil
+        && direct.starts == startsBeforeAgentFallback
         && keyboard.touchTestPillTitle == "Try again"
         && !keyboard.touchTestPillOpensApp
         && !keyboard.touchTestPillLinkLive)
 
+    // Stale Agent wand tap (warm mic expired before poll) recovers straight to direct assistant.
+    defaults.set("1", forKey: "keyboard_agent_enabled")
+    defaults.set("1", forKey: "keyboard_agent_applicable")
+    defaults.set("1", forKey: "background_session_ready")
+    defaults.set(String(nowMs()), forKey: "background_session_heartbeat")
+    defaults.synchronize()
+    direct.canAssistHere = true
+    keyboard.touchTestRefreshPill()
+    defaults.set("0", forKey: "background_session_ready")
+    defaults.synchronize()
+    keyboard.touchTestTapAgentButton()
+    checks.check("direct: stale agent wand tap recovers directly into assistant when eligible",
+      direct.isAssistantTurn && keyboard.touchTestCanvasShown && defaults.string(forKey: "keyboard_agent_request") == nil)
+    direct.push(.idle)
+
     // Restoring the review card after Darwin fallback arms the follow-up wake link immediately
     // even while background_session_heartbeat is still <5s old.
     defaults.set("1", forKey: "background_session_ready")
-    defaults.set(String(Int64(Date().timeIntervalSince1970 * 1000)), forKey: "background_session_heartbeat")
+    defaults.set(String(nowMs()), forKey: "background_session_heartbeat")
     defaults.synchronize()
     keyboard.touchTestShowAgentResult()
     keyboard.touchTestTapFollowUp()
     keyboard.touchTestTriggerDarwinFallback()
     checks.check("direct: follow-up fallback arms follow-up wake link while heartbeat is still fresh",
       keyboard.touchTestReviewShown && keyboard.touchTestFollowUpWakeLinkLive)
+    keyboard.touchTestDismissCard()
+
+    // Follow-up fallback during a meeting flashes the meeting hint rather than "Tap to open app".
+    defaults.set("1", forKey: "background_session_ready")
+    defaults.set(String(nowMs()), forKey: "background_session_heartbeat")
+    defaults.synchronize()
+    keyboard.touchTestShowAgentResult()
+    keyboard.touchTestTapFollowUp()
+    defaults.set(String(nowMs()), forKey: MeetingCaptureLease.heartbeatKey)
+    defaults.synchronize()
+    keyboard.touchTestTriggerDarwinFallback()
+    checks.check("direct: follow-up fallback during meeting flashes meeting hint",
+      keyboard.touchTestReviewShown
+        && keyboard.touchTestReviewNote == MeetingCaptureLease.unavailableHint
+        && !keyboard.touchTestFollowUpWakeLinkLive)
+    defaults.removeObject(forKey: MeetingCaptureLease.heartbeatKey)
     keyboard.touchTestDismissCard()
 
     direct.canRecordHere = true
