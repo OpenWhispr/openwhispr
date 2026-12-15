@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// Costs and thresholds of the correction model, in log10 units so they add to the language
@@ -117,10 +118,8 @@ struct AutocorrectParameters {
   var distantTransposition = 3.0
   /// Log10 penalty per unit of normalized squared pitch distance excess from the nearest key.
   var spatialWeight = 2.6
-  /// Maximum motor cost for substituting an adjacent key when the tap landed dead-centre on
-  /// the typed key (matches `adjacentSubstitution` so dead-centre taps stay identical to nil points).
-  var spatialAdjacentCap = 1.5
-  /// Spatial excess below this means the tap landed near a key border (outside the drawn keycap).
+  /// Spatial excess below this means the tap landed near a key border (outside the drawn
+  /// keycap): only then does where the finger landed make another letter cheaper to read.
   var spatialAmbiguousThreshold = 0.35
   /// Margin (in log10 units) required for a retroactive 2-word revision on space when the
   /// previous word's alternative was spatially ambiguous.
@@ -287,6 +286,8 @@ final class Autocorrector {
 
   private struct SpatialInfo {
     let points: [CGPoint?]
+    /// The centre of each typed letter's key.
+    let typedCentres: [CGPoint?]
     let minD2: [Double]
     let typedExcess: [Double]
     let isAmbiguous: [Bool]
@@ -294,8 +295,8 @@ final class Autocorrector {
     let ambiguousCount: Int
   }
 
-  private func normalizedSquaredDistance(from point: CGPoint, to code: UInt16) -> Double? {
-    guard let centre = geometry.centre(code), geometry.pitch > 0, geometry.rowPitch > 0 else { return nil }
+  /// Squared distance in key pitches; `spatialInfo` only exists when both pitches are positive.
+  private func normalizedSquaredDistance(from point: CGPoint, to centre: CGPoint) -> Double {
     let dx = Double(point.x - centre.x) / Double(geometry.pitch)
     let dy = Double(point.y - centre.y) / Double(geometry.rowPitch)
     return dx * dx + dy * dy
@@ -309,6 +310,7 @@ final class Autocorrector {
     let invPitch = 1.0 / Double(geometry.pitch)
     let invRowPitch = 1.0 / Double(geometry.rowPitch)
     let weight = parameters.spatialWeight
+    var typedCentres = [CGPoint?](repeating: nil, count: key.count)
     var minD2 = [Double](repeating: 0, count: key.count)
     var typedExcess = [Double](repeating: 0, count: key.count)
     var isAmbiguous = [Bool](repeating: false, count: key.count)
@@ -335,7 +337,8 @@ final class Autocorrector {
       }
       minD2[i] = best
       let typedCode = key[i]
-      let typedD2 = normalizedSquaredDistance(from: point, to: typedCode) ?? best
+      typedCentres[i] = geometry.centre(typedCode)
+      let typedD2 = typedCentres[i].map { normalizedSquaredDistance(from: point, to: $0) } ?? best
       let tExcess = weight * max(0, typedD2 - best)
       typedExcess[i] = tExcess
       totalTypedExcess += tExcess
@@ -348,6 +351,7 @@ final class Autocorrector {
     }
     return SpatialInfo(
       points: tapPoints,
+      typedCentres: typedCentres,
       minD2: minD2,
       typedExcess: typedExcess,
       isAmbiguous: isAmbiguous,
@@ -464,20 +468,13 @@ final class Autocorrector {
     var found: [Int: Found] = [:]
     let normalMaxEdits = key.count <= 2 ? 0 : (key.count <= 4 ? 1 : 2)
     let budget = key.count <= 4 ? 3.2 : 6.5
-    var maxSpatialEdits = 0
-    var spatialOnlyEdits = false
-    if let spatial, spatial.ambiguousCount > 0 {
-      if key.count == 2 {
-        maxSpatialEdits = 1
-        spatialOnlyEdits = true
-      } else {
-        maxSpatialEdits = min(3, spatial.ambiguousCount)
-      }
-    }
+    // Taps on a key border can each be read as the neighbouring letter, beyond the usual
+    // number of edits, as long as nothing else about the word changes.
+    let maxSpatialEdits = key.count < 2 ? 0 : min(key.count == 2 ? 1 : 3, spatial?.ambiguousCount ?? 0)
     if max(normalMaxEdits, maxSpatialEdits) > 0, typedScore < 0 || wantsAlternatives {
       search(
         key: key, maxEdits: normalMaxEdits, maxSpatialEdits: maxSpatialEdits, budget: budget,
-        spatial: spatial, spatialOnly: spatialOnlyEdits, into: &found
+        spatial: spatial, into: &found
       )
     }
     let zeroEditCost = spatial?.totalTypedExcess ?? 0
@@ -771,50 +768,27 @@ final class Autocorrector {
     // holds a key for ü and means u.
     let accent = KeyGeometry.unaccented(intended) == typed
     let soundsAlike = soundAlikes.contains(UInt32(typed) << 16 | UInt32(intended))
-    let isNeighbour = geometry.areNeighbours(typed, intended)
-
-    // Letters sharing the same physical key (e.g. s and ß on German, e and é without an
-    // accent key) cannot be distinguished by touch coordinates; use the non-spatial cost.
-    let samePhysicalKey: Bool
-    if let typedCentre = geometry.centre(typed), let intendedCentre = geometry.centre(intended) {
-      samePhysicalKey = typedCentre.x == intendedCentre.x && typedCentre.y == intendedCentre.y
-    } else {
-      samePhysicalKey = false
-    }
-
-    guard !samePhysicalKey, let spatial, let point = spatial.points[position],
-      let d2 = normalizedSquaredDistance(from: point, to: intended)
-    else {
-      if accent { return (parameters.accentSubstitution, false) }
-      if isNeighbour {
-        return (
-          soundsAlike ? min(parameters.adjacentSubstitution, parameters.soundAlikeSubstitution) : parameters.adjacentSubstitution,
-          false
-        )
-      }
-      if soundsAlike { return (parameters.soundAlikeSubstitution, false) }
-      if Autocorrector.vowels.contains(typed), Autocorrector.vowels.contains(intended) {
-        return (parameters.vowelSubstitution, false)
-      }
-      return (parameters.farSubstitution, false)
-    }
-
-    let excess = parameters.spatialWeight * max(0, d2 - spatial.minD2[position])
-    let ambiguous = excess < parameters.spatialAmbiguousThreshold
-    if accent { return (min(excess, parameters.accentSubstitution), ambiguous) }
-    if isNeighbour {
-      let cap = soundsAlike ? min(parameters.spatialAdjacentCap, parameters.soundAlikeSubstitution) : parameters.spatialAdjacentCap
-      return (min(excess, cap), ambiguous)
-    }
-    let cognitive: Double
-    if soundsAlike {
-      cognitive = parameters.soundAlikeSubstitution
+    let plain: Double
+    if accent {
+      plain = parameters.accentSubstitution
+    } else if geometry.areNeighbours(typed, intended) {
+      plain = soundsAlike ? min(parameters.adjacentSubstitution, parameters.soundAlikeSubstitution) : parameters.adjacentSubstitution
+    } else if soundsAlike {
+      plain = parameters.soundAlikeSubstitution
     } else if Autocorrector.vowels.contains(typed), Autocorrector.vowels.contains(intended) {
-      cognitive = parameters.vowelSubstitution
+      plain = parameters.vowelSubstitution
     } else {
-      cognitive = parameters.farSubstitution
+      plain = parameters.farSubstitution
     }
-    return (min(excess, cognitive), ambiguous)
+    // Letters on one physical key (s and ß, e and é without an accent key) cannot be told
+    // apart by where the finger landed.
+    guard let spatial, let point = spatial.points[position], let centre = geometry.centre(intended),
+      centre != spatial.typedCentres[position]
+    else { return (plain, false) }
+    let excess = parameters.spatialWeight
+      * max(0, normalizedSquaredDistance(from: point, to: centre) - spatial.minD2[position])
+    guard excess < parameters.spatialAmbiguousThreshold else { return (plain, false) }
+    return (min(excess, plain), true)
   }
 
   /// Letters written for each other because they sound alike: a spelling mistake, where a
@@ -843,11 +817,10 @@ final class Autocorrector {
 
   private func search(
     key: [UInt16], maxEdits: Int, maxSpatialEdits: Int = 0, budget: Double,
-    spatial: SpatialInfo? = nil, spatialOnly: Bool = false,
+    spatial: SpatialInfo? = nil,
     into found: inout [Int: Found]
   ) {
     let count = key.count
-    let maxTotalEdits = max(maxEdits, maxSpatialEdits)
     let ambiguousThreshold = max(parameters.spatialAmbiguousThreshold, 0.01)
     func record(_ node: Int, _ cost: Double, _ edits: Int, _ chunked: Bool, _ allAmbiguous: Bool) {
       for id in lexicon.terminals(of: node) {
@@ -862,13 +835,13 @@ final class Autocorrector {
         + scale * (edits > 0 ? parameters.secondEditPenalty : 0)
     }
     func visit(
-      _ node: Int, _ position: Int, _ cost: Double, _ edits: Int, _ nonSpatialEdits: Int,
+      _ node: Int, _ position: Int, _ cost: Double, _ edits: Int,
       _ last: LastEdit, _ previous: UInt16, _ chunked: Bool, _ allAmbiguous: Bool
     ) {
       if position == count {
         if edits > 0 { record(node, cost, edits, chunked, allAmbiguous) }
         // A letter missed at the very end.
-        if !spatialOnly, nonSpatialEdits < maxEdits, edits < maxTotalEdits, last != .extra {
+        if edits < maxEdits, last != .extra {
           let first = lexicon.firstChild(of: node)
           for child in first..<(first + lexicon.childCount(of: node)) {
             let character = lexicon.character(of: child)
@@ -881,8 +854,9 @@ final class Autocorrector {
       }
       let typed = key[position]
       let stayCost = spatial?.typedExcess[position] ?? 0
-      let canNonSpatial = !spatialOnly && nonSpatialEdits < maxEdits && edits < maxTotalEdits
-      let canSpatialHere = edits < maxTotalEdits && (spatial?.isAmbiguous[position] ?? false)
+      let canNonSpatial = edits < maxEdits
+      let canSpatialHere = (canNonSpatial || (allAmbiguous && edits < maxSpatialEdits))
+        && (spatial?.isAmbiguous[position] ?? false)
       let first = lexicon.firstChild(of: node)
       let end = first + lexicon.childCount(of: node)
       for child in first..<end {
@@ -890,7 +864,7 @@ final class Autocorrector {
         if character == typed {
           let next = cost + stayCost
           if next <= budget {
-            visit(child, position + 1, next, edits, nonSpatialEdits, .none, character, chunked, allAmbiguous)
+            visit(child, position + 1, next, edits, .none, character, chunked, allAmbiguous)
           }
           continue
         }
@@ -899,22 +873,22 @@ final class Autocorrector {
         if canNonSpatial, character == 0xDF, typed == 0x73, position + 1 < count, key[position + 1] == 0x73 {
           let next = cost + parameters.accentSubstitution
           if next <= budget {
-            visit(child, position + 2, next, edits + 1, nonSpatialEdits + 1, .none, character, chunked, false)
+            visit(child, position + 2, next, edits + 1, .none, character, chunked, false)
           }
         }
         // Another letter typed instead of this one.
         let substitution = substitutionCost(typed: typed, intended: character, at: position, spatial: spatial)
         if substitution.spatialAmbiguous {
-          if edits < maxTotalEdits {
+          if canSpatialHere {
             let substituted = cost + editCost(substitution.cost, at: position, edits: edits, spatialAmbiguous: true)
             if substituted <= budget {
-              visit(child, position + 1, substituted, edits + 1, nonSpatialEdits, .none, character, chunked, allAmbiguous)
+              visit(child, position + 1, substituted, edits + 1, .none, character, chunked, allAmbiguous)
             }
           }
         } else if canNonSpatial {
           let substituted = cost + editCost(substitution.cost, at: position, edits: edits, spatialAmbiguous: false)
           if substituted <= budget {
-            visit(child, position + 1, substituted, edits + 1, nonSpatialEdits + 1, .none, character, chunked, false)
+            visit(child, position + 1, substituted, edits + 1, .none, character, chunked, false)
           }
         }
         // This letter missed.
@@ -923,7 +897,7 @@ final class Autocorrector {
           if character == 0x68, language == .spanish { base = min(base, parameters.missedSilentLetter) }
           let missed = cost + editCost(base, at: position, edits: edits)
           if missed <= budget {
-            visit(child, position, missed, edits + 1, nonSpatialEdits + 1, .missed, character, chunked, false)
+            visit(child, position, missed, edits + 1, .missed, character, chunked, false)
           }
         }
       }
@@ -941,7 +915,7 @@ final class Autocorrector {
         }
         let extra = cost + editCost(base, at: position, edits: edits)
         if extra <= budget {
-          visit(node, position + 1, extra, edits + 1, nonSpatialEdits + 1, .extra, previous, chunked, false)
+          visit(node, position + 1, extra, edits + 1, .extra, previous, chunked, false)
         }
         // A run of two or three letters typed twice ("oppositition"). Require letters outside
         // the repeated run so whole-word reduplications ("dodo", "hehe", "bonbon") stay intact.
@@ -950,7 +924,7 @@ final class Autocorrector {
             if (0..<length).allSatisfy({ key[position + $0] == key[position - length + $0] }) {
               let chunk = cost + editCost(parameters.repeatedChunk, at: position, edits: edits)
               if chunk <= budget {
-                visit(node, position + length, chunk, edits + 1, nonSpatialEdits + 1, .extra, previous, true, false)
+                visit(node, position + length, chunk, edits + 1, .extra, previous, true, false)
               }
             }
           }
@@ -964,7 +938,7 @@ final class Autocorrector {
         let bothVowels = Autocorrector.vowels.contains(typed) && Autocorrector.vowels.contains(key[position + 1])
         let swapped = cost + editCost(bothVowels ? min(parameters.transposition, parameters.vowelTransposition) : parameters.transposition, at: position, edits: edits)
         if swapped <= budget {
-          visit(secondSwap, position + 2, swapped, edits + 1, nonSpatialEdits + 1, .none, typed, chunked, false)
+          visit(secondSwap, position + 2, swapped, edits + 1, .none, typed, chunked, false)
         }
       }
       // Two letters swapped around the one between them ("nessecary", "precedessor").
@@ -975,11 +949,11 @@ final class Autocorrector {
       {
         let swapped = cost + editCost(parameters.distantTransposition, at: position, edits: edits)
         if swapped <= budget {
-          visit(last, position + 3, swapped, edits + 1, nonSpatialEdits + 1, .none, typed, chunked, false)
+          visit(last, position + 3, swapped, edits + 1, .none, typed, chunked, false)
         }
       }
     }
-    visit(TypingLexicon.root, 0, 0, 0, 0, .none, 0, false, true)
+    visit(TypingLexicon.root, 0, 0, 0, .none, 0, false, true)
   }
 
   // MARK: Retroactive 2-word context

@@ -208,6 +208,69 @@ extension TypingTests {
         afterFirst == "the food " && afterSecond == "the good news " && afterUndo == "the food news " && repeatDoc.text == "the food news "
       )
     }
+    // Undoing a two-word revision rejects the pair only: the current word's own correction
+    // stays, its typo is not learned, and a second Backspace undoes that correction as usual.
+    do {
+      let pairSession = TypingSession(corrector: environment.corrector())
+      pairSession.policy = TypingFieldPolicy(autocorrects: true, suggests: false, learns: true)
+      pairSession.learnedWords = LearnedWordStore(url: nil)
+      var learned: [String] = []
+      pairSession.onWordLearned = { learned.append($0) }
+      var doc = BenchDocument()
+      let steps: [(Character, CGPoint?)] = [
+        ("T", centre("t")), ("h", centre("h")), ("e", centre("e")), (" ", nil),
+        ("g", midpoint("g", "f", t: 0.48)), ("o", centre("o")), ("o", centre("o")), ("d", centre("d")), (" ", nil),
+        ("t", centre("t")), ("a", centre("a")), ("s", centre("s")), ("r", centre("r")), ("e", centre("e")),
+        ("d", centre("d")), (" ", nil),
+      ]
+      for (ch, pt) in steps { doc.apply(pairSession.insert(String(ch), at: pt)) }
+      let revised = doc.text
+      if let undo = pairSession.backspace() { doc.apply(undo) }
+      let afterUndo = doc.text
+      let learnedByUndo = learned
+      if let undo = pairSession.backspace() { doc.apply(undo) }
+      check(
+        "retroactive: undoing 'The food tasted ' keeps the typo's own correction and learns only 'good' (\(revised) → \(afterUndo), learned \(learnedByUndo) → \(doc.text))",
+        revised == "The food tasted " && afterUndo == "The good tasted " && learnedByUndo == ["good"]
+          && doc.text == "The good tasred "
+      )
+    }
+    // A tap inside the drawn keycap reads as its own letter, however far off-centre.
+    let padGas = typeWithPoints([
+      ("p", centre("p")), ("a", centre("a")), ("d", centre("d")), (" ", nil),
+      ("g", midpoint("g", "h", t: 0.30)), ("a", centre("a")), ("s", centre("s")), (" ", nil),
+    ])
+    check("spatial: in-key off-centre tap preserves 'pad gas ' (\(padGas))", padGas == "pad gas ")
+    // A border tap is re-read on its own; it does not buy an extra edit elsewhere in the
+    // word, whether or not another tap also landed on a border.
+    func gvae(lastOnBorder: Bool) -> String {
+      typeWithPoints([
+        ("I", centre("i")), (" ", nil),
+        ("g", midpoint("g", "h", t: 0.48)), ("v", centre("v")), ("a", centre("a")),
+        ("e", lastOnBorder ? midpoint("e", "w", t: 0.48) : centre("e")), (" ", nil),
+      ])
+    }
+    check(
+      "spatial: an unrelated border tap does not change the correction of 'gvae' (\(gvae(lastOnBorder: false)) | \(gvae(lastOnBorder: true)))",
+      gvae(lastOnBorder: false) == "I gave " && gvae(lastOnBorder: true) == "I gave "
+    )
+    // A letter deleted and tapped again dead-centre is judged by the new tap.
+    do {
+      let barSession = TypingSession(corrector: environment.corrector())
+      barSession.policy = TypingFieldPolicy(autocorrects: true, suggests: true, learns: false)
+      var doc = BenchDocument()
+      for (ch, pt) in [
+        ("a", centre("a")), (" ", nil), ("l", centre("l")), ("o", centre("o")), ("t", centre("t")), (" ", nil),
+        ("o", centre("o")), ("r", midpoint("r", "f", t: 0.48)),
+      ] as [(Character, CGPoint?)] {
+        doc.apply(barSession.insert(String(ch), at: pt))
+      }
+      _ = barSession.suggestions()
+      if let edit = barSession.backspace() { doc.apply(edit) } else { doc.text.removeLast() }
+      doc.apply(barSession.insert("r", at: centre("r")))
+      doc.apply(barSession.insert(" "))
+      check("spatial: a letter retyped dead-centre is not judged by its earlier border tap (\(doc.text))", doc.text == "a lot or ")
+    }
     // `onWordLearned` notifies listeners immediately when a word is learned mid-session.
     do {
       let learnSession = TypingSession(corrector: environment.corrector())

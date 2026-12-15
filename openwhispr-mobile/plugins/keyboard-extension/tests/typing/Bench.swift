@@ -80,7 +80,6 @@ extension AutocorrectParameters {
     case "distantTransposition": distantTransposition = value
     case "unknownSentenceStart": unknownSentenceStart = value
     case "spatialWeight": spatialWeight = value
-    case "spatialAdjacentCap": spatialAdjacentCap = value
     case "spatialAmbiguousThreshold": spatialAmbiguousThreshold = value
     case "retroactiveSpatialMargin": retroactiveSpatialMargin = value
     default: fatalError("Unknown parameter \(name)")

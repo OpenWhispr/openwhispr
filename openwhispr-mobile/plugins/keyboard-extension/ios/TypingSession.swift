@@ -1,3 +1,4 @@
+import CoreGraphics
 import Darwin
 import Foundation
 
@@ -92,6 +93,16 @@ final class TypingSession {
     var delimiter: String
     /// Individual typed words whose spelling changed and should be kept as typed if undone.
     var keptWords: [String]
+    /// The current word's own correction, when a two-word correction was made over it:
+    /// undoing the two-word one leaves this one in place, to be undone next.
+    var beneath: (typed: String, replacement: String)?
+
+    init(original: String, replacement: String, delimiter: String, sameWord: Bool) {
+      self.original = original
+      self.replacement = replacement
+      self.delimiter = delimiter
+      keptWords = sameWord ? [] : [original]
+    }
   }
   private var lastCorrection: LastCorrection?
   private var lastSwipe: (inserted: String, alternatives: [String])?
@@ -104,7 +115,7 @@ final class TypingSession {
   /// a capital again.
   private var writesInLowerCase = false
   private var cachedBar: (tail: String, suggestions: [Suggestion])?
-  private var cachedCorrection: (tail: String, pointCount: Int, result: CorrectionResult)?
+  private var cachedCorrection: (tail: String, points: [CGPoint?]?, result: CorrectionResult)?
   private static let tailLimit = 240
 
   init(corrector: Autocorrector) {
@@ -241,7 +252,11 @@ final class TypingSession {
       if let correction = lastCorrection, correction.delimiter == ".",
         tail.hasSuffix(correction.replacement + ".")
       {
-        edit = TextEdit(deleteCount: correction.replacement.count + 1, insert: correction.original + "." + text)
+        var asTyped = correction.original
+        if let beneath = correction.beneath {
+          asTyped = asTyped.dropLast(beneath.replacement.count) + beneath.typed
+        }
+        edit = TextEdit(deleteCount: correction.replacement.count + 1, insert: asTyped + "." + text)
         previousWord = nil
       }
       lastCorrection = nil
@@ -283,20 +298,24 @@ final class TypingSession {
           currentShape: CaseShape(of: typed)
         )
       {
-        let span = previous.committed.count + 1 + typed.count
-        let combinedOriginal = previous.committed + " " + typed
-        let combinedReplacement = revised.previous + " " + revised.current
-        var keptWords: [String] = []
-        if corrector.lexicon.key(of: previous.committed) != corrector.lexicon.key(of: revised.previous) {
-          keptWords.append(previous.committed)
-        }
-        if corrector.lexicon.key(of: typed) != corrector.lexicon.key(of: revised.current) {
-          keptWords.append(typed)
-        }
-        edit = TextEdit(deleteCount: span, insert: combinedReplacement + text)
-        lastCorrection = LastCorrection(
-          original: combinedOriginal, replacement: combinedReplacement, delimiter: text, keptWords: keptWords
+        // Undoing this rejects the pair, not the current word's own correction: that one
+        // stays, and only a word the pair alone changed is kept as typed.
+        var correction = LastCorrection(
+          original: previous.committed + " " + committed,
+          replacement: revised.previous + " " + revised.current,
+          delimiter: text,
+          sameWord: true
         )
+        if !sameWord(previous.committed, revised.previous) { correction.keptWords.append(previous.committed) }
+        if let replacement = boundary.replacement {
+          correction.beneath = (typed, replacement)
+        } else {
+          if !sameWord(typed, revised.current) { correction.keptWords.append(typed) }
+          lastCorrectedWord = nil
+          retypedAfterCorrection = nil
+        }
+        edit = TextEdit(deleteCount: previous.committed.count + 1 + typed.count, insert: correction.replacement + text)
+        lastCorrection = correction
         previousWord = nil
         apply(edit)
         return edit
@@ -304,9 +323,8 @@ final class TypingSession {
 
       if let replacement = boundary.replacement {
         edit = TextEdit(deleteCount: typed.count, insert: replacement + text)
-        let sameWord = corrector.lexicon.key(of: typed) == corrector.lexicon.key(of: replacement)
         lastCorrection = LastCorrection(
-          original: typed, replacement: replacement, delimiter: text, keptWords: sameWord ? [] : [typed]
+          original: typed, replacement: replacement, delimiter: text, sameWord: sameWord(typed, replacement)
         )
       } else {
         // Another word went by untouched: the last correction is no longer "just now".
@@ -352,15 +370,10 @@ final class TypingSession {
     // Corrected a moment ago, deleted, and typed again the same way: the user means it. It
     // stays, from now on.
     if let insisted = retypedAfterCorrection, insisted == typed.lowercased(),
-      corrector.lexicon.key(of: typed) != corrector.lexicon.key(of: replacement)
+      !sameWord(typed, replacement)
     {
       retypedAfterCorrection = nil
-      corrector.keepAsTyped(typed)
-      if policy.learns, let learnedWords, typed.allSatisfy(\.isLetter), typed.count >= 2 {
-        learnedWords.learn(typed)
-        corrector.learned.insert(typed)
-        onWordLearned?(typed)
-      }
+      keepAsTyped(typed)
       return (nil, corrResult)
     }
     lastCorrectedWord = typed.lowercased()
@@ -368,13 +381,27 @@ final class TypingSession {
     return (replacement, corrResult)
   }
 
+  private func sameWord(_ first: String, _ second: String) -> Bool {
+    corrector.lexicon.key(of: first) == corrector.lexicon.key(of: second)
+  }
+
+  /// "I meant what I typed": the word is never corrected again, and joins the learned words.
+  private func keepAsTyped(_ word: String) {
+    corrector.keepAsTyped(word)
+    if policy.learns, let learnedWords, word.allSatisfy(\.isLetter), word.count >= 2 {
+      learnedWords.learn(word)
+      corrector.learned.insert(word)
+      onWordLearned?(word)
+    }
+  }
+
   /// The word the last correction replaced, and whether the user has started deleting since:
   /// together they tell a retyped word from the same slip made twice in different places.
   private var lastCorrectedWord: String?
   private var retypedAfterCorrection: String?
 
-  /// Tap points aligned with `lexicon.key(of: typed)` for the current composing word, or nil
-  /// if no tap coordinates were recorded or lengths don't align (e.g. ligature expansion).
+  /// Tap points of the composing word, apostrophes left out as `lexicon.key(of:)` leaves
+  /// them out; nil when none of its letters was tapped.
   private func tapPoints(for typed: String) -> [CGPoint?]? {
     let charCount = typed.count
     guard charCount > 0, tailPoints.count >= charCount else { return nil }
@@ -390,12 +417,11 @@ final class TypingSession {
 
   private func correction(for typed: String, context: Context) -> CorrectionResult {
     let points = tapPoints(for: typed)
-    let pointCount = points?.reduce(0) { $0 + ($1 != nil ? 1 : 0) } ?? 0
-    if let cached = cachedCorrection, cached.tail == tail, cached.pointCount == pointCount { return cached.result }
+    if let cached = cachedCorrection, cached.tail == tail, cached.points == points { return cached.result }
     let result = corrector.correct(
       typed, previous: context.previous, sentenceStart: context.sentenceStart, tapPoints: points
     )
-    cachedCorrection = (tail, pointCount, result)
+    cachedCorrection = (tail, points, result)
     return result
   }
 
@@ -432,13 +458,12 @@ final class TypingSession {
         // Undoing a different word means "I meant what I typed": it is kept from now on.
         // Undoing a capital, an apostrophe or an accent ("I", "don't", "más") is a one-off;
         // the keyboard goes on making that correction.
-        for word in correction.keptWords {
-          corrector.keepAsTyped(word)
-          if policy.learns, let learnedWords, word.allSatisfy(\.isLetter), word.count >= 2 {
-            learnedWords.learn(word)
-            corrector.learned.insert(word)
-            onWordLearned?(word)
-          }
+        correction.keptWords.forEach(keepAsTyped)
+        if let beneath = correction.beneath {
+          lastCorrection = LastCorrection(
+            original: beneath.typed, replacement: beneath.replacement, delimiter: correction.delimiter,
+            sameWord: sameWord(beneath.typed, beneath.replacement)
+          )
         }
         apply(edit)
         return edit
@@ -622,12 +647,7 @@ final class TypingSession {
     let typed = String(composing)
     switch suggestion.kind {
     case .typed:
-      corrector.keepAsTyped(typed)
-      if policy.learns, let learnedWords, typed.allSatisfy(\.isLetter), typed.count >= 2 {
-        learnedWords.learn(typed)
-        corrector.learned.insert(typed)
-        onWordLearned?(typed)
-      }
+      keepAsTyped(typed)
       edit = TextEdit(deleteCount: 0, insert: " ")
     case .emoji:
       edit = TextEdit(deleteCount: typed.count, insert: suggestion.text)
