@@ -5,13 +5,15 @@ import Darwin
 /// and CoreML archives on iOS.
 ///
 /// Why this exists instead of `expo-file-system`'s background download task:
-/// - Runs URLSession delegate callbacks on a dedicated background `OperationQueue` (never `.main`),
-///   preventing React Native bridge / main-thread backpressure from throttling TCP throughput.
+/// - Runs URLSession delegate callbacks on a dedicated serial background `OperationQueue` (never
+///   `.main`), preventing React Native bridge / main-thread backpressure from throttling TCP
+///   throughput while keeping per-task `pwrite` offsets strictly serialized.
 /// - Uses `URLSessionConfiguration.default` (full foreground line speed, no `nsurlsessiond` daemon
 ///   power-throttling) and up to 4 parallel HTTP `Range` streams into one pre-allocated file via
 ///   `pwrite`, saturating Wi-Fi even when individual CDN streams are capped.
-/// - Persists per-part progress in a tiny `<destination>.parts` sidecar so interrupted transfers
-///   resume cleanly across retries without redownloading completed ranges.
+/// - Persists per-part progress in a tiny `<destination>.partial.parts` sidecar (after flushing
+///   data pages) so interrupted transfers resume cleanly across retries without redownloading
+///   completed ranges.
 /// - Throttles progress callbacks to ~200 ms so JS / React only sees ~5 updates/second.
 final class FastModelDownloader {
   enum DownloadError: Error, LocalizedError, Equatable {
@@ -73,16 +75,33 @@ final class FastModelDownloader {
   struct Checkpoint: Codable, Equatable {
     let url: String
     let totalBytes: Int64
+    let etag: String?
     var parts: [PartRange]
+
+    init(url: String, totalBytes: Int64, etag: String? = nil, parts: [PartRange]) {
+      self.url = url
+      self.totalBytes = totalBytes
+      self.etag = etag
+      self.parts = parts
+    }
+  }
+
+  struct ParsedContentRange: Equatable {
+    let start: Int64
+    let end: Int64
+    let total: Int64?
   }
 
   static let parallelThresholdBytes: Int64 = 16 * 1024 * 1024
   static let defaultParallelStreams = 4
   static let progressThrottleSeconds: TimeInterval = 0.2
   static let partStallTimeoutSeconds: TimeInterval = 30
+  static let singleStreamStallTimeoutSeconds: TimeInterval = 60
+  static let probeTimeoutSeconds: TimeInterval = 30
   static let maxPartRetries = 3
   fileprivate static let checkpointFlushStepBytes: Int64 = 4 * 1024 * 1024
-  private static let userAgent = "OpenWhispr/1.0"
+  fileprivate static let userAgent = "OpenWhispr/1.0"
+  private static let maxCancelledBeforeStartCount = 128
 
   static func partialFileURL(for destination: URL) -> URL {
     URL(fileURLWithPath: destination.path + ".partial")
@@ -93,7 +112,11 @@ final class FastModelDownloader {
   }
 
   /// Splits `[0, totalBytes - 1]` into `streams` contiguous inclusive byte ranges.
-  static func makePartitions(totalBytes: Int64, streams: Int = defaultParallelStreams) -> [PartRange] {
+  static func makePartitions(
+    totalBytes: Int64,
+    streams: Int = defaultParallelStreams,
+    parallelThresholdBytes: Int64 = parallelThresholdBytes
+  ) -> [PartRange] {
     guard totalBytes > 0 else { return [] }
     let count = totalBytes >= parallelThresholdBytes ? max(1, streams) : 1
     let chunkSize = (totalBytes + Int64(count) - 1) / Int64(count)
@@ -107,12 +130,73 @@ final class FastModelDownloader {
     return result
   }
 
+  /// Parses an HTTP `Content-Range` header (e.g. `bytes 0-0/811843616` or `bytes 0-1023/*`).
+  static func parseContentRange(_ header: String?) -> ParsedContentRange? {
+    guard let header else { return nil }
+    let trimmed = header.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard trimmed.lowercased().hasPrefix("bytes ") else { return nil }
+    let remainder = trimmed.dropFirst(6).trimmingCharacters(in: .whitespaces)
+    let slashParts = remainder.split(separator: "/", maxSplits: 2, omittingEmptySubsequences: false)
+    guard slashParts.count == 2 else { return nil }
+
+    let rangeBounds = slashParts[0].split(separator: "-", maxSplits: 2, omittingEmptySubsequences: false)
+    guard rangeBounds.count == 2,
+      let start = Int64(rangeBounds[0].trimmingCharacters(in: .whitespaces)),
+      let end = Int64(rangeBounds[1].trimmingCharacters(in: .whitespaces)),
+      start >= 0,
+      end >= start
+    else { return nil }
+
+    let totalToken = slashParts[1].trimmingCharacters(in: .whitespaces)
+    let total: Int64?
+    if totalToken == "*" {
+      total = nil
+    } else if let parsedTotal = Int64(totalToken), parsedTotal > 0, end < parsedTotal {
+      total = parsedTotal
+    } else {
+      return nil
+    }
+    return ParsedContentRange(start: start, end: end, total: total)
+  }
+
   /// Parses the total byte size from an HTTP `Content-Range` header (e.g. `bytes 0-0/811843616`).
   static func parseContentRangeTotal(_ header: String?) -> Int64? {
-    guard let header, let slash = header.lastIndex(of: "/") else { return nil }
-    let tail = header[header.index(after: slash)...].trimmingCharacters(in: .whitespaces)
-    guard tail != "*", let value = Int64(tail), value > 0 else { return nil }
-    return value
+    parseContentRange(header)?.total
+  }
+
+  /// Validates that a loaded checkpoint matches the target URL, byte size, optional ETag, and
+  /// contiguously covers `[0, expectedTotalBytes - 1]` with valid cursors.
+  static func isValidCheckpoint(
+    _ checkpoint: Checkpoint,
+    expectedURL: String,
+    expectedTotalBytes: Int64,
+    expectedETag: String?
+  ) -> Bool {
+    guard checkpoint.url == expectedURL,
+      expectedTotalBytes > 0,
+      checkpoint.totalBytes == expectedTotalBytes,
+      !checkpoint.parts.isEmpty
+    else { return false }
+
+    if let savedETag = checkpoint.etag, !savedETag.isEmpty,
+      let currentETag = expectedETag, !currentETag.isEmpty,
+      savedETag != currentETag
+    {
+      return false
+    }
+
+    var expectedStart: Int64 = 0
+    for part in checkpoint.parts {
+      guard part.start == expectedStart,
+        part.start >= 0,
+        part.end >= part.start,
+        part.end < expectedTotalBytes,
+        part.cursor >= part.start,
+        part.cursor <= part.end + 1
+      else { return false }
+      expectedStart = part.end + 1
+    }
+    return expectedStart == expectedTotalBytes
   }
 
   /// Writes all bytes of `data` at `offset` on POSIX descriptor `fd`, handling short writes & EINTR.
@@ -144,15 +228,20 @@ final class FastModelDownloader {
 
   private let lock = NSLock()
   private var activeRuns: [String: ActiveDownload] = [:]
+  private var cancelledBeforeStartOrder: [String] = []
+  private var cancelledBeforeStartSet: Set<String> = []
 
   func download(
     id: String,
     urlString: String,
     destination: URL,
     expectedBytes: Int64?,
+    parallelThresholdBytes: Int64 = FastModelDownloader.parallelThresholdBytes,
     onProgress: @escaping @Sendable (_ bytesWritten: Int64, _ totalBytes: Int64) -> Void
   ) async throws {
-    guard let sourceURL = URL(string: urlString), sourceURL.scheme?.hasPrefix("http") == true else {
+    guard let sourceURL = URL(string: urlString),
+      ["http", "https"].contains(sourceURL.scheme?.lowercased() ?? "")
+    else {
       throw DownloadError.invalidURL
     }
 
@@ -160,34 +249,57 @@ final class FastModelDownloader {
       sourceURL: sourceURL,
       destination: destination,
       expectedBytes: expectedBytes,
+      parallelThresholdBytes: parallelThresholdBytes,
       onProgress: onProgress
     )
-    register(run, for: id)
+    let registration = register(run, for: id)
+    if registration.cancelledBeforeStart {
+      throw DownloadError.cancelled
+    }
+    if let previous = registration.previous {
+      previous.cancel()
+      await previous.waitForTeardown()
+    }
     defer { unregister(run, for: id) }
 
     try await run.execute()
   }
 
-  func cancel(id: String) {
-    lock.lock()
-    let run = activeRuns[id]
-    lock.unlock()
-    run?.cancel()
+  /// Cancels an active download and awaits full teardown (URLSession invalidation, delegate queue
+  /// drain, and file descriptor closure) before returning. If `download(id:)` has not registered
+  /// yet, records `id` so it aborts immediately upon start.
+  func cancel(id: String) async {
+    let run: ActiveDownload? = lock.withLock {
+      if let existing = activeRuns[id] {
+        return existing
+      }
+      recordCancelledBeforeStart(id)
+      return nil
+    }
+    if let run {
+      run.cancel()
+      await run.waitForTeardown()
+    }
   }
 
   func pauseForBackground(id: String) {
-    lock.lock()
-    let run = activeRuns[id]
-    lock.unlock()
+    let run: ActiveDownload? = lock.withLock { activeRuns[id] }
     run?.pauseForBackground()
   }
 
-  private func register(_ run: ActiveDownload, for id: String) {
+  private func register(
+    _ run: ActiveDownload,
+    for id: String
+  ) -> (cancelledBeforeStart: Bool, previous: ActiveDownload?) {
     lock.lock()
+    defer { lock.unlock() }
+    if cancelledBeforeStartSet.remove(id) != nil {
+      cancelledBeforeStartOrder.removeAll { $0 == id }
+      return (true, nil)
+    }
     let previous = activeRuns[id]
     activeRuns[id] = run
-    lock.unlock()
-    previous?.cancel()
+    return (false, previous)
   }
 
   private func unregister(_ run: ActiveDownload, for id: String) {
@@ -197,15 +309,232 @@ final class FastModelDownloader {
     }
     lock.unlock()
   }
+
+  private func recordCancelledBeforeStart(_ id: String) {
+    guard cancelledBeforeStartSet.insert(id).inserted else { return }
+    cancelledBeforeStartOrder.append(id)
+    if cancelledBeforeStartOrder.count > Self.maxCancelledBeforeStartCount {
+      let oldest = cancelledBeforeStartOrder.removeFirst()
+      cancelledBeforeStartSet.remove(oldest)
+    }
+  }
+}
+
+// MARK: - Header-only URL probe (cancels before any response body is buffered)
+
+private struct ProbeResult {
+  let resolvedURL: URL
+  let totalBytes: Int64
+  let supportsRanges: Bool
+  let etag: String?
+}
+
+private final class ProbeOperation: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+  private let sourceURL: URL
+  private let expectedBytes: Int64?
+  private let lock = NSLock()
+  private var finished = false
+  private var cancelError: Error?
+  private var continuation: CheckedContinuation<ProbeResult, Error>?
+  private var session: URLSession?
+  private var task: URLSessionDataTask?
+
+  init(sourceURL: URL, expectedBytes: Int64?) {
+    self.sourceURL = sourceURL
+    self.expectedBytes = expectedBytes
+  }
+
+  func run() async throws -> ProbeResult {
+    var request = URLRequest(url: sourceURL)
+    request.httpMethod = "GET"
+    request.setValue("bytes=0-0", forHTTPHeaderField: "Range")
+    request.setValue(FastModelDownloader.userAgent, forHTTPHeaderField: "User-Agent")
+    request.timeoutInterval = FastModelDownloader.probeTimeoutSeconds
+
+    let queue = OperationQueue()
+    queue.name = "com.openwhispr.fast-model-downloader.probe"
+    queue.qualityOfService = .userInitiated
+    queue.maxConcurrentOperationCount = 1
+
+    let config = URLSessionConfiguration.ephemeral
+    config.requestCachePolicy = .reloadIgnoringLocalCacheData
+    config.urlCache = nil
+    config.waitsForConnectivity = false
+    config.timeoutIntervalForRequest = FastModelDownloader.probeTimeoutSeconds
+    config.timeoutIntervalForResource = FastModelDownloader.probeTimeoutSeconds
+
+    let urlSession = URLSession(configuration: config, delegate: self, delegateQueue: queue)
+    let dataTask = urlSession.dataTask(with: request)
+
+    return try await withCheckedThrowingContinuation { continuation in
+      lock.lock()
+      if finished {
+        let earlyError = cancelError ?? FastModelDownloader.DownloadError.cancelled
+        lock.unlock()
+        urlSession.invalidateAndCancel()
+        continuation.resume(throwing: earlyError)
+        return
+      }
+      self.continuation = continuation
+      self.session = urlSession
+      self.task = dataTask
+      lock.unlock()
+      dataTask.resume()
+    }
+  }
+
+  func cancel(with error: Error) {
+    let currentTask: URLSessionDataTask?
+    let currentSession: URLSession?
+    let cont: CheckedContinuation<ProbeResult, Error>?
+    lock.lock()
+    currentTask = task
+    currentSession = session
+    task = nil
+    session = nil
+    if finished {
+      cont = nil
+    } else {
+      finished = true
+      cancelError = error
+      cont = continuation
+      continuation = nil
+    }
+    lock.unlock()
+
+    currentTask?.cancel()
+    currentSession?.invalidateAndCancel()
+    cont?.resume(throwing: error)
+  }
+
+  func urlSession(
+    _ session: URLSession,
+    dataTask: URLSessionDataTask,
+    didReceive response: URLResponse,
+    completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+  ) {
+    // Always cancel immediately after headers so zero body bytes are buffered even on a 200 OK.
+    completionHandler(.cancel)
+
+    guard let http = response as? HTTPURLResponse else {
+      finish(.failure(FastModelDownloader.DownloadError.httpStatus(0)))
+      return
+    }
+    if FastModelDownloader.isRateLimited(http.statusCode) {
+      finish(.failure(FastModelDownloader.DownloadError.rateLimited(http.statusCode)))
+      return
+    }
+    if http.statusCode < 200 || http.statusCode >= 300 {
+      finish(.failure(FastModelDownloader.DownloadError.httpStatus(http.statusCode)))
+      return
+    }
+    if let contentType = http.value(forHTTPHeaderField: "Content-Type")?.lowercased(),
+      contentType.contains("text/html")
+    {
+      finish(.failure(FastModelDownloader.DownloadError.rateLimited(http.statusCode)))
+      return
+    }
+
+    let resolvedURL = http.url ?? sourceURL
+    let etag = http.value(forHTTPHeaderField: "ETag")?.trimmingCharacters(in: .whitespacesAndNewlines)
+
+    if http.statusCode == 206 {
+      if let rangeTotal = FastModelDownloader.parseContentRangeTotal(
+        http.value(forHTTPHeaderField: "Content-Range")
+      ) {
+        finish(
+          .success(
+            ProbeResult(
+              resolvedURL: resolvedURL,
+              totalBytes: rangeTotal,
+              supportsRanges: true,
+              etag: etag
+            )
+          )
+        )
+        return
+      }
+      // 206 without a parseable Content-Range total must NOT read Content-Length (which is 1 for bytes=0-0).
+      finish(
+        .success(
+          ProbeResult(
+            resolvedURL: resolvedURL,
+            totalBytes: expectedBytes ?? 0,
+            supportsRanges: false,
+            etag: etag
+          )
+        )
+      )
+      return
+    }
+
+    if http.statusCode == 200 {
+      let lengthHeader = http.value(forHTTPHeaderField: "Content-Length")
+        .flatMap(Int64.init)
+        .flatMap { $0 > 0 ? $0 : nil }
+      let total = lengthHeader
+        ?? (http.expectedContentLength > 0 ? http.expectedContentLength : (expectedBytes ?? 0))
+      finish(
+        .success(
+          ProbeResult(
+            resolvedURL: resolvedURL,
+            totalBytes: total,
+            supportsRanges: false,
+            etag: etag
+          )
+        )
+      )
+      return
+    }
+
+    finish(
+      .success(
+        ProbeResult(
+          resolvedURL: resolvedURL,
+          totalBytes: expectedBytes ?? 0,
+          supportsRanges: false,
+          etag: etag
+        )
+      )
+    )
+  }
+
+  func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+    if let error {
+      finish(.failure(error))
+    } else {
+      finish(.failure(FastModelDownloader.DownloadError.httpStatus(0)))
+    }
+  }
+
+  private func finish(_ result: Result<ProbeResult, Error>) {
+    let currentSession: URLSession?
+    let cont: CheckedContinuation<ProbeResult, Error>?
+    lock.lock()
+    currentSession = session
+    session = nil
+    task = nil
+    if finished {
+      cont = nil
+    } else {
+      finished = true
+      cont = continuation
+      continuation = nil
+    }
+    lock.unlock()
+
+    currentSession?.invalidateAndCancel()
+    cont?.resume(with: result)
+  }
 }
 
 // MARK: - Single download execution
 
 private final class ActiveDownload: NSObject, URLSessionDataDelegate, @unchecked Sendable {
-  private struct ProbeResult {
-    let resolvedURL: URL
-    let totalBytes: Int64
-    let supportsRanges: Bool
+  private enum TerminationMode {
+    case cancel
+    case backgroundPause
+    case abort
   }
 
   private final class PartTaskState {
@@ -230,11 +559,15 @@ private final class ActiveDownload: NSObject, URLSessionDataDelegate, @unchecked
   private let partialURL: URL
   private let checkpointURL: URL
   private let expectedBytes: Int64?
+  private let parallelThresholdBytes: Int64
   private let onProgress: @Sendable (Int64, Int64) -> Void
 
+  // Lock ordering: always acquire `fileLock` before `stateLock` when both are needed.
+  private let fileLock = NSLock()
   private let stateLock = NSLock()
   private var cancelled = false
   private var pausedForBackground = false
+  private var aborted = false
   private var fd: Int32 = -1
   private var checkpoint: FastModelDownloader.Checkpoint?
   private var totalWritten: Int64 = 0
@@ -242,15 +575,22 @@ private final class ActiveDownload: NSObject, URLSessionDataDelegate, @unchecked
   private var lastProgressSentAt: TimeInterval = 0
   private var taskStates: [Int: PartTaskState] = [:]
   private var activeTasks: [Int: URLSessionDataTask] = [:]
+  private var stalledTaskIds: Set<Int> = []
+  private var activeProbes: [ObjectIdentifier: ProbeOperation] = [:]
   private var singleStreamCursor: Int64 = 0
   private var singleStreamExpected: Int64 = 0
   private var session: URLSession?
+  private var sessionInvalidated = false
+  private var invalidationWaiters: [CheckedContinuation<Void, Never>] = []
+  private var teardownComplete = false
+  private var teardownWaiters: [CheckedContinuation<Void, Never>] = []
   private var stallTimer: DispatchSourceTimer?
 
   init(
     sourceURL: URL,
     destination: URL,
     expectedBytes: Int64?,
+    parallelThresholdBytes: Int64,
     onProgress: @escaping @Sendable (Int64, Int64) -> Void
   ) {
     self.sourceURL = sourceURL
@@ -258,50 +598,98 @@ private final class ActiveDownload: NSObject, URLSessionDataDelegate, @unchecked
     self.partialURL = FastModelDownloader.partialFileURL(for: destination)
     self.checkpointURL = FastModelDownloader.partsCheckpointURL(for: destination)
     self.expectedBytes = expectedBytes
+    self.parallelThresholdBytes = parallelThresholdBytes
     self.onProgress = onProgress
   }
 
   func cancel() {
-    terminate(with: .cancelled, markPausedForBackground: false)
+    terminate(with: .cancelled, mode: .cancel)
   }
 
   func pauseForBackground() {
+    terminate(with: .backgroundPaused, mode: .backgroundPause)
     persistCheckpoint()
-    terminate(with: .backgroundPaused, markPausedForBackground: true)
+  }
+
+  func waitForTeardown() async {
+    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+      stateLock.lock()
+      if teardownComplete {
+        stateLock.unlock()
+        continuation.resume()
+        return
+      }
+      teardownWaiters.append(continuation)
+      stateLock.unlock()
+    }
+  }
+
+  private func markTeardownComplete() {
+    stateLock.lock()
+    if teardownComplete {
+      stateLock.unlock()
+      return
+    }
+    teardownComplete = true
+    let waiters = teardownWaiters
+    teardownWaiters.removeAll()
+    stateLock.unlock()
+    for waiter in waiters {
+      waiter.resume()
+    }
   }
 
   private func terminate(
     with error: FastModelDownloader.DownloadError,
-    markPausedForBackground: Bool
+    mode: TerminationMode
   ) {
     stateLock.lock()
-    if markPausedForBackground {
-      pausedForBackground = true
-    } else {
+    switch mode {
+    case .cancel:
       cancelled = true
+    case .backgroundPause:
+      pausedForBackground = true
+    case .abort:
+      aborted = true
     }
     let tasks = Array(activeTasks.values)
     let states = Array(taskStates.values)
+    let probes = Array(activeProbes.values)
+    let currentSession = session
     activeTasks.removeAll()
     taskStates.removeAll()
+    stalledTaskIds.removeAll()
+    activeProbes.removeAll()
     let timer = stallTimer
     stallTimer = nil
     stateLock.unlock()
 
     timer?.cancel()
+    for probe in probes {
+      probe.cancel(with: error)
+    }
     for task in tasks {
       task.cancel()
     }
     for state in states {
       finish(state: state, result: .failure(error))
     }
+    currentSession?.invalidateAndCancel()
   }
 
   func execute() async throws {
+    defer { markTeardownComplete() }
+
+    try checkNotCancelled()
+    try FileManager.default.createDirectory(
+      at: destination.deletingLastPathComponent(),
+      withIntermediateDirectories: true
+    )
+
     let queue = OperationQueue()
     queue.name = "com.openwhispr.fast-model-downloader"
     queue.qualityOfService = .userInitiated
-    queue.maxConcurrentOperationCount = FastModelDownloader.defaultParallelStreams
+    queue.maxConcurrentOperationCount = 1
 
     let config = URLSessionConfiguration.default
     config.requestCachePolicy = .reloadIgnoringLocalCacheData
@@ -316,95 +704,132 @@ private final class ActiveDownload: NSObject, URLSessionDataDelegate, @unchecked
       session = urlSession
     }
 
-    defer {
-      stopStallWatchdog()
-      closeFile()
-      urlSession.invalidateAndCancel()
-    }
+    do {
+      try checkNotCancelled()
+      let probe = try await probeURL()
+      try checkNotCancelled()
 
-    try checkNotCancelled()
-    try FileManager.default.createDirectory(
-      at: destination.deletingLastPathComponent(),
-      withIntermediateDirectories: true
-    )
+      if let expected = expectedBytes, probe.totalBytes > 0, probe.totalBytes != expected {
+        throw FastModelDownloader.DownloadError.incomplete(expected: expected, actual: probe.totalBytes)
+      }
 
-    let probe = try await probeURL(urlSession)
-    try checkNotCancelled()
+      if probe.supportsRanges && probe.totalBytes >= parallelThresholdBytes {
+        try await downloadParallel(probe: probe, session: urlSession)
+        let incompleteRemaining: Int64 = stateLock.withLock {
+          guard let cp = checkpoint else { return probe.totalBytes }
+          return cp.parts.reduce(0) { sum, part in
+            part.isComplete ? sum : sum + max(0, part.end - part.cursor + 1)
+          }
+        }
+        if incompleteRemaining > 0 {
+          throw FastModelDownloader.DownloadError.incomplete(
+            expected: probe.totalBytes,
+            actual: max(0, probe.totalBytes - incompleteRemaining)
+          )
+        }
+      } else {
+        try await downloadSingleStream(
+          initialURL: probe.resolvedURL,
+          expectedTotal: probe.totalBytes,
+          session: urlSession
+        )
+      }
 
-    if let expected = expectedBytes, probe.totalBytes > 0, probe.totalBytes != expected {
-      throw FastModelDownloader.DownloadError.incomplete(expected: expected, actual: probe.totalBytes)
-    }
+      try checkNotCancelled()
+      await teardown(session: urlSession, queue: queue, flushBeforeClose: true)
 
-    if probe.supportsRanges && probe.totalBytes >= FastModelDownloader.parallelThresholdBytes {
-      try await downloadParallel(probe: probe, session: urlSession)
-    } else {
-      try await downloadSingleStream(url: probe.resolvedURL, expectedTotal: probe.totalBytes, session: urlSession)
-    }
+      let fm = FileManager.default
+      let finalAttrs = try fm.attributesOfItem(atPath: partialURL.path)
+      let actualSize = (finalAttrs[.size] as? NSNumber)?.int64Value ?? 0
+      let targetSize = expectedBytes ?? (probe.totalBytes > 0 ? probe.totalBytes : actualSize)
+      if targetSize > 0 && actualSize != targetSize {
+        try? fm.removeItem(at: partialURL)
+        try? fm.removeItem(at: checkpointURL)
+        throw FastModelDownloader.DownloadError.incomplete(expected: targetSize, actual: actualSize)
+      }
 
-    try checkNotCancelled()
-    closeFile()
-
-    let fm = FileManager.default
-    let finalAttrs = try fm.attributesOfItem(atPath: partialURL.path)
-    let actualSize = (finalAttrs[.size] as? NSNumber)?.int64Value ?? 0
-    let targetSize = expectedBytes ?? (probe.totalBytes > 0 ? probe.totalBytes : actualSize)
-    if targetSize > 0 && actualSize != targetSize {
-      try? fm.removeItem(at: partialURL)
+      if fm.fileExists(atPath: destination.path) {
+        _ = try fm.replaceItemAt(destination, withItemAt: partialURL)
+      } else {
+        try fm.moveItem(at: partialURL, to: destination)
+      }
       try? fm.removeItem(at: checkpointURL)
-      throw FastModelDownloader.DownloadError.incomplete(expected: targetSize, actual: actualSize)
+      onProgress(actualSize, targetSize > 0 ? targetSize : actualSize)
+    } catch {
+      await teardown(session: urlSession, queue: queue, flushBeforeClose: false)
+      throw error
     }
-
-    if fm.fileExists(atPath: destination.path) {
-      try fm.removeItem(at: destination)
-    }
-    try fm.moveItem(at: partialURL, to: destination)
-    try? fm.removeItem(at: checkpointURL)
-    onProgress(actualSize, targetSize > 0 ? targetSize : actualSize)
   }
 
-  private func probeURL(_ session: URLSession) async throws -> ProbeResult {
-    var request = URLRequest(url: sourceURL)
-    request.httpMethod = "GET"
-    request.setValue("bytes=0-0", forHTTPHeaderField: "Range")
-    request.setValue("OpenWhispr/1.0", forHTTPHeaderField: "User-Agent")
+  private func teardown(
+    session urlSession: URLSession,
+    queue: OperationQueue,
+    flushBeforeClose: Bool
+  ) async {
+    stopStallWatchdog()
+    await invalidateSessionAndDrain(urlSession, queue: queue)
+    if isPausedForBackground() && !isCancelled() {
+      persistCheckpoint()
+    } else if flushBeforeClose {
+      flushOpenFile()
+    }
+    closeFile()
+  }
 
-    let (_, response) = try await session.data(for: request)
-    guard let http = response as? HTTPURLResponse else {
-      throw FastModelDownloader.DownloadError.httpStatus(0)
+  private func invalidateSessionAndDrain(
+    _ urlSession: URLSession,
+    queue: OperationQueue
+  ) async {
+    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+      stateLock.lock()
+      if sessionInvalidated {
+        stateLock.unlock()
+        continuation.resume()
+        return
+      }
+      invalidationWaiters.append(continuation)
+      stateLock.unlock()
+      urlSession.invalidateAndCancel()
     }
-    if FastModelDownloader.isRateLimited(http.statusCode) {
-      throw FastModelDownloader.DownloadError.rateLimited(http.statusCode)
+    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+      queue.addBarrierBlock {
+        continuation.resume()
+      }
     }
-    if http.statusCode < 200 || http.statusCode >= 300 {
-      throw FastModelDownloader.DownloadError.httpStatus(http.statusCode)
+  }
+
+  private func probeURL() async throws -> ProbeResult {
+    try checkNotCancelled()
+    let probe = ProbeOperation(sourceURL: sourceURL, expectedBytes: expectedBytes)
+    let key = ObjectIdentifier(probe)
+
+    try stateLock.withLock {
+      if cancelled { throw FastModelDownloader.DownloadError.cancelled }
+      if pausedForBackground { throw FastModelDownloader.DownloadError.backgroundPaused }
+      if aborted || Task.isCancelled { throw FastModelDownloader.DownloadError.cancelled }
+      activeProbes[key] = probe
     }
-    if let contentType = http.value(forHTTPHeaderField: "Content-Type")?.lowercased(),
-      contentType.contains("text/html")
-    {
-      throw FastModelDownloader.DownloadError.rateLimited(http.statusCode)
+    defer {
+      _ = stateLock.withLock {
+        activeProbes.removeValue(forKey: key)
+      }
     }
 
-    let resolvedURL = http.url ?? sourceURL
-    if http.statusCode == 206,
-      let rangeTotal = FastModelDownloader.parseContentRangeTotal(http.value(forHTTPHeaderField: "Content-Range"))
-    {
-      return ProbeResult(resolvedURL: resolvedURL, totalBytes: rangeTotal, supportsRanges: true)
-    }
-
-    let lengthHeader = http.value(forHTTPHeaderField: "Content-Length").flatMap(Int64.init)
-    let total = lengthHeader ?? (http.expectedContentLength > 0 ? http.expectedContentLength : (expectedBytes ?? 0))
-    return ProbeResult(resolvedURL: resolvedURL, totalBytes: total, supportsRanges: false)
+    return try await probe.run()
   }
 
   private func downloadParallel(probe: ProbeResult, session: URLSession) async throws {
     let totalBytes = probe.totalBytes
-    let initialCheckpoint = loadOrCreateCheckpoint(totalBytes: totalBytes)
+    let initialCheckpoint = loadOrCreateCheckpoint(totalBytes: totalBytes, etag: probe.etag)
     try openAndPreallocateFile(size: totalBytes, resuming: initialCheckpoint.resuming)
 
     stateLock.withLock {
       checkpoint = initialCheckpoint.value
       totalWritten = initialCheckpoint.value.parts.reduce(0) { $0 + $1.completedBytes }
       lastProgressSentAt = 0
+    }
+    if !initialCheckpoint.resuming {
+      persistCheckpoint()
     }
 
     emitProgressIfDue(totalBytes: totalBytes, force: true)
@@ -428,7 +853,7 @@ private final class ActiveDownload: NSObject, URLSessionDataDelegate, @unchecked
         try await group.waitForAll()
       } catch {
         group.cancelAll()
-        self.cancelActiveTasksOnly()
+        self.terminate(with: .cancelled, mode: .abort)
         throw error
       }
     }
@@ -460,22 +885,18 @@ private final class ActiveDownload: NSObject, URLSessionDataDelegate, @unchecked
         if case .backgroundPaused = error { throw error }
         if case .rateLimited = error { throw error }
         if case .ioFailure = error { throw error }
+        if case .httpStatus(404) = error { throw error }
+        try checkNotCancelled()
         attempt += 1
         if attempt > FastModelDownloader.maxPartRetries { throw error }
-        // Refresh signed CDN redirect URL on auth/expiry errors or after stalls.
-        if let refreshed = try? await probeURL(session) {
-          resolvedBox.url = refreshed.resolvedURL
-        }
-        try await Task.sleep(nanoseconds: UInt64(min(4, attempt)) * 500_000_000)
+        try await refreshResolvedURL(into: resolvedBox)
+        try await retryBackoff(attempt: attempt)
       } catch {
-        if isCancelled() { throw FastModelDownloader.DownloadError.cancelled }
-        if isPausedForBackground() { throw FastModelDownloader.DownloadError.backgroundPaused }
+        try checkNotCancelled()
         attempt += 1
         if attempt > FastModelDownloader.maxPartRetries { throw error }
-        if let refreshed = try? await probeURL(session) {
-          resolvedBox.url = refreshed.resolvedURL
-        }
-        try await Task.sleep(nanoseconds: UInt64(min(4, attempt)) * 500_000_000)
+        try await refreshResolvedURL(into: resolvedBox)
+        try await retryBackoff(attempt: attempt)
       }
     }
   }
@@ -490,7 +911,7 @@ private final class ActiveDownload: NSObject, URLSessionDataDelegate, @unchecked
     var request = URLRequest(url: url)
     request.httpMethod = "GET"
     request.setValue("bytes=\(start)-\(end)", forHTTPHeaderField: "Range")
-    request.setValue("OpenWhispr/1.0", forHTTPHeaderField: "User-Agent")
+    request.setValue(FastModelDownloader.userAgent, forHTTPHeaderField: "User-Agent")
 
     let task = session.dataTask(with: request)
     let state = PartTaskState(partIndex: partIndex, cursor: start, end: end, now: Self.uptime)
@@ -507,6 +928,11 @@ private final class ActiveDownload: NSObject, URLSessionDataDelegate, @unchecked
         continuation.resume(throwing: FastModelDownloader.DownloadError.backgroundPaused)
         return
       }
+      if aborted || Task.isCancelled {
+        stateLock.unlock()
+        continuation.resume(throwing: FastModelDownloader.DownloadError.cancelled)
+        return
+      }
       state.continuation = continuation
       taskStates[task.taskIdentifier] = state
       activeTasks[task.taskIdentifier] = task
@@ -515,26 +941,84 @@ private final class ActiveDownload: NSObject, URLSessionDataDelegate, @unchecked
     }
   }
 
-  private func downloadSingleStream(url: URL, expectedTotal: Int64, session: URLSession) async throws {
+  private func downloadSingleStream(
+    initialURL: URL,
+    expectedTotal: Int64,
+    session: URLSession
+  ) async throws {
     try? FileManager.default.removeItem(at: checkpointURL)
-    try openAndTruncateFile()
-
-    stateLock.withLock {
-      checkpoint = nil
-      totalWritten = 0
-      singleStreamCursor = 0
-      singleStreamExpected = expectedTotal
-      lastProgressSentAt = 0
-    }
-
     startStallWatchdog()
 
+    var currentURL = initialURL
+    var currentExpected = expectedTotal
+    var attempt = 0
+
+    while true {
+      try checkNotCancelled()
+      try openAndTruncateFile()
+
+      stateLock.withLock {
+        checkpoint = nil
+        totalWritten = 0
+        singleStreamCursor = 0
+        singleStreamExpected = currentExpected
+        lastProgressSentAt = 0
+      }
+
+      do {
+        try await runSingleStreamTask(
+          url: currentURL,
+          expectedTotal: currentExpected,
+          session: session
+        )
+        return
+      } catch let error as FastModelDownloader.DownloadError {
+        if case .cancelled = error { throw error }
+        if case .backgroundPaused = error { throw error }
+        if case .rateLimited = error { throw error }
+        if case .ioFailure = error { throw error }
+        if case .httpStatus(404) = error { throw error }
+        try checkNotCancelled()
+        attempt += 1
+        if attempt > FastModelDownloader.maxPartRetries { throw error }
+        if let refreshed = try await refreshProbeForRetry() {
+          currentURL = refreshed.resolvedURL
+          if refreshed.totalBytes > 0 {
+            currentExpected = refreshed.totalBytes
+          }
+        }
+        try await retryBackoff(attempt: attempt)
+      } catch {
+        try checkNotCancelled()
+        attempt += 1
+        if attempt > FastModelDownloader.maxPartRetries { throw error }
+        if let refreshed = try await refreshProbeForRetry() {
+          currentURL = refreshed.resolvedURL
+          if refreshed.totalBytes > 0 {
+            currentExpected = refreshed.totalBytes
+          }
+        }
+        try await retryBackoff(attempt: attempt)
+      }
+    }
+  }
+
+  private func runSingleStreamTask(
+    url: URL,
+    expectedTotal: Int64,
+    session: URLSession
+  ) async throws {
     var request = URLRequest(url: url)
     request.httpMethod = "GET"
-    request.setValue("OpenWhispr/1.0", forHTTPHeaderField: "User-Agent")
+    request.setValue(FastModelDownloader.userAgent, forHTTPHeaderField: "User-Agent")
 
     let task = session.dataTask(with: request)
-    let state = PartTaskState(partIndex: -1, cursor: 0, end: max(0, expectedTotal - 1), now: Self.uptime)
+    let state = PartTaskState(
+      partIndex: -1,
+      cursor: 0,
+      end: max(0, expectedTotal - 1),
+      now: Self.uptime
+    )
 
     try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
       stateLock.lock()
@@ -548,6 +1032,11 @@ private final class ActiveDownload: NSObject, URLSessionDataDelegate, @unchecked
         continuation.resume(throwing: FastModelDownloader.DownloadError.backgroundPaused)
         return
       }
+      if aborted || Task.isCancelled {
+        stateLock.unlock()
+        continuation.resume(throwing: FastModelDownloader.DownloadError.cancelled)
+        return
+      }
       state.continuation = continuation
       taskStates[task.taskIdentifier] = state
       activeTasks[task.taskIdentifier] = task
@@ -556,7 +1045,51 @@ private final class ActiveDownload: NSObject, URLSessionDataDelegate, @unchecked
     }
   }
 
+  private func refreshResolvedURL(into resolvedBox: URLBox) async throws {
+    if let refreshed = try await refreshProbeForRetry() {
+      resolvedBox.url = refreshed.resolvedURL
+    }
+  }
+
+  /// Refreshes the signed CDN redirect URL between retries while propagating terminal errors.
+  private func refreshProbeForRetry() async throws -> ProbeResult? {
+    do {
+      return try await probeURL()
+    } catch let error as FastModelDownloader.DownloadError {
+      switch error {
+      case .cancelled, .backgroundPaused, .rateLimited:
+        throw error
+      default:
+        return nil
+      }
+    } catch {
+      try checkNotCancelled()
+      return nil
+    }
+  }
+
+  private func retryBackoff(attempt: Int) async throws {
+    do {
+      try await Task.sleep(nanoseconds: UInt64(min(4, attempt)) * 500_000_000)
+    } catch {
+      try checkNotCancelled()
+      throw FastModelDownloader.DownloadError.cancelled
+    }
+    try checkNotCancelled()
+  }
+
   // MARK: - URLSessionDataDelegate
+
+  func urlSession(_ session: URLSession, didBecomeInvalidWithError error: Error?) {
+    stateLock.lock()
+    sessionInvalidated = true
+    let waiters = invalidationWaiters
+    invalidationWaiters.removeAll()
+    stateLock.unlock()
+    for waiter in waiters {
+      waiter.resume()
+    }
+  }
 
   func urlSession(
     _ session: URLSession,
@@ -566,15 +1099,21 @@ private final class ActiveDownload: NSObject, URLSessionDataDelegate, @unchecked
   ) {
     stateLock.lock()
     let state = taskStates[dataTask.taskIdentifier]
+    let stopNow = cancelled || pausedForBackground || aborted
+    let expectedPartTotal = checkpoint?.totalBytes
     stateLock.unlock()
-    guard let state else {
+    guard let state, !stopNow else {
       completionHandler(.cancel)
       return
     }
 
     guard let http = response as? HTTPURLResponse else {
       completionHandler(.cancel)
-      failTask(id: dataTask.taskIdentifier, state: state, error: FastModelDownloader.DownloadError.httpStatus(0))
+      failTask(
+        id: dataTask.taskIdentifier,
+        state: state,
+        error: FastModelDownloader.DownloadError.httpStatus(0)
+      )
       return
     }
 
@@ -588,7 +1127,10 @@ private final class ActiveDownload: NSObject, URLSessionDataDelegate, @unchecked
       return
     }
 
-    let expectedStatusOK = state.partIndex >= 0 ? (http.statusCode == 206) : (http.statusCode >= 200 && http.statusCode < 300)
+    let expectedStatusOK =
+      state.partIndex >= 0
+      ? (http.statusCode == 206)
+      : (http.statusCode >= 200 && http.statusCode < 300)
     if !expectedStatusOK {
       completionHandler(.cancel)
       failTask(
@@ -611,10 +1153,32 @@ private final class ActiveDownload: NSObject, URLSessionDataDelegate, @unchecked
       return
     }
 
+    if state.partIndex >= 0 {
+      guard let rangeHeader = http.value(forHTTPHeaderField: "Content-Range"),
+        let parsed = FastModelDownloader.parseContentRange(rangeHeader),
+        parsed.start == state.cursor,
+        parsed.end >= state.cursor,
+        expectedPartTotal == nil || parsed.total == nil || parsed.total == expectedPartTotal
+      else {
+        completionHandler(.cancel)
+        failTask(
+          id: dataTask.taskIdentifier,
+          state: state,
+          error: FastModelDownloader.DownloadError.incomplete(
+            expected: max(0, state.end - state.cursor + 1),
+            actual: 0
+          )
+        )
+        return
+      }
+    }
+
     stateLock.lock()
     state.headersValidated = true
     state.lastDataTime = Self.uptime
-    if state.partIndex < 0 && singleStreamExpected == 0 && http.expectedContentLength > 0 {
+    if state.partIndex < 0 && singleStreamExpected == 0 && http.statusCode == 200
+      && http.expectedContentLength > 0
+    {
       singleStreamExpected = http.expectedContentLength
     }
     stateLock.unlock()
@@ -625,7 +1189,7 @@ private final class ActiveDownload: NSObject, URLSessionDataDelegate, @unchecked
     guard !data.isEmpty else { return }
 
     stateLock.lock()
-    if cancelled {
+    if cancelled || pausedForBackground || aborted {
       stateLock.unlock()
       dataTask.cancel()
       return
@@ -636,28 +1200,49 @@ private final class ActiveDownload: NSObject, URLSessionDataDelegate, @unchecked
     }
     let descriptor = fd
     let writeOffset = state.partIndex >= 0 ? state.cursor : singleStreamCursor
-    let remainingInPart = state.partIndex >= 0 ? max(0, state.end - state.cursor + 1) : Int64(data.count)
+    let remainingInPart =
+      state.partIndex >= 0 ? max(0, state.end - state.cursor + 1) : Int64(data.count)
+    let expectedSingleTotal = singleStreamExpected
     stateLock.unlock()
 
     guard descriptor >= 0 else { return }
 
-    let slice: Data
     if state.partIndex >= 0 && Int64(data.count) > remainingInPart {
-      slice = data.prefix(Int(remainingInPart))
-    } else {
-      slice = data
+      dataTask.cancel()
+      failTask(
+        id: dataTask.taskIdentifier,
+        state: state,
+        error: FastModelDownloader.DownloadError.incomplete(
+          expected: remainingInPart,
+          actual: Int64(data.count)
+        )
+      )
+      return
     }
-    guard !slice.isEmpty else { return }
+    if state.partIndex < 0 && expectedSingleTotal > 0
+      && writeOffset + Int64(data.count) > expectedSingleTotal
+    {
+      dataTask.cancel()
+      failTask(
+        id: dataTask.taskIdentifier,
+        state: state,
+        error: FastModelDownloader.DownloadError.incomplete(
+          expected: expectedSingleTotal,
+          actual: writeOffset + Int64(data.count)
+        )
+      )
+      return
+    }
 
     do {
-      try FastModelDownloader.pwriteAll(fd: descriptor, data: slice, offset: writeOffset)
+      try FastModelDownloader.pwriteAll(fd: descriptor, data: data, offset: writeOffset)
     } catch {
       dataTask.cancel()
       failTask(id: dataTask.taskIdentifier, state: state, error: error)
       return
     }
 
-    let writtenCount = Int64(slice.count)
+    let writtenCount = Int64(data.count)
     var shouldFlushCheckpoint = false
     var progressTotal: Int64 = 0
 
@@ -665,10 +1250,9 @@ private final class ActiveDownload: NSObject, URLSessionDataDelegate, @unchecked
     state.lastDataTime = Self.uptime
     if state.partIndex >= 0 {
       state.cursor += writtenCount
-      if var cp = checkpoint, state.partIndex < cp.parts.count {
-        cp.parts[state.partIndex].cursor = state.cursor
-        checkpoint = cp
-        progressTotal = cp.totalBytes
+      if state.partIndex < (checkpoint?.parts.count ?? 0) {
+        checkpoint?.parts[state.partIndex].cursor = state.cursor
+        progressTotal = checkpoint?.totalBytes ?? 0
       }
       bytesSinceCheckpoint += writtenCount
       if bytesSinceCheckpoint >= FastModelDownloader.checkpointFlushStepBytes {
@@ -692,8 +1276,12 @@ private final class ActiveDownload: NSObject, URLSessionDataDelegate, @unchecked
     stateLock.lock()
     let state = taskStates.removeValue(forKey: task.taskIdentifier)
     activeTasks.removeValue(forKey: task.taskIdentifier)
+    let wasStalled = stalledTaskIds.remove(task.taskIdentifier) != nil
     let wasCancelled = cancelled
     let wasBackgroundPaused = pausedForBackground
+    let wasAborted = aborted
+    let currentSingleCursor = singleStreamCursor
+    let currentSingleExpected = singleStreamExpected
     stateLock.unlock()
 
     guard let state else { return }
@@ -706,13 +1294,21 @@ private final class ActiveDownload: NSObject, URLSessionDataDelegate, @unchecked
       finish(state: state, result: .failure(FastModelDownloader.DownloadError.backgroundPaused))
       return
     }
+    if wasAborted {
+      finish(state: state, result: .failure(FastModelDownloader.DownloadError.cancelled))
+      return
+    }
 
     if let error {
-      let nsErr = error as NSError
-      if nsErr.domain == NSURLErrorDomain && nsErr.code == NSURLErrorCancelled {
+      if wasStalled {
         finish(state: state, result: .failure(FastModelDownloader.DownloadError.stalled))
       } else {
-        finish(state: state, result: .failure(error))
+        let nsErr = error as NSError
+        if nsErr.domain == NSURLErrorDomain && nsErr.code == NSURLErrorCancelled {
+          finish(state: state, result: .failure(FastModelDownloader.DownloadError.cancelled))
+        } else {
+          finish(state: state, result: .failure(error))
+        }
       }
       return
     }
@@ -730,17 +1326,38 @@ private final class ActiveDownload: NSObject, URLSessionDataDelegate, @unchecked
       return
     }
 
+    if state.partIndex < 0 && currentSingleExpected > 0
+      && currentSingleCursor != currentSingleExpected
+    {
+      finish(
+        state: state,
+        result: .failure(
+          FastModelDownloader.DownloadError.incomplete(
+            expected: currentSingleExpected,
+            actual: currentSingleCursor
+          )
+        )
+      )
+      return
+    }
+
     finish(state: state, result: .success(()))
   }
 
   // MARK: - File, Checkpoint & Watchdog Helpers
 
-  private func loadOrCreateCheckpoint(totalBytes: Int64) -> (value: FastModelDownloader.Checkpoint, resuming: Bool) {
+  private func loadOrCreateCheckpoint(
+    totalBytes: Int64,
+    etag: String?
+  ) -> (value: FastModelDownloader.Checkpoint, resuming: Bool) {
     if let data = try? Data(contentsOf: checkpointURL),
       let saved = try? JSONDecoder().decode(FastModelDownloader.Checkpoint.self, from: data),
-      saved.url == sourceURL.absoluteString,
-      saved.totalBytes == totalBytes,
-      !saved.parts.isEmpty,
+      FastModelDownloader.isValidCheckpoint(
+        saved,
+        expectedURL: sourceURL.absoluteString,
+        expectedTotalBytes: totalBytes,
+        expectedETag: etag
+      ),
       let attrs = try? FileManager.default.attributesOfItem(atPath: partialURL.path),
       let fileSize = (attrs[.size] as? NSNumber)?.int64Value,
       fileSize == totalBytes
@@ -751,20 +1368,52 @@ private final class ActiveDownload: NSObject, URLSessionDataDelegate, @unchecked
     let fresh = FastModelDownloader.Checkpoint(
       url: sourceURL.absoluteString,
       totalBytes: totalBytes,
-      parts: FastModelDownloader.makePartitions(totalBytes: totalBytes)
+      etag: etag,
+      parts: FastModelDownloader.makePartitions(
+        totalBytes: totalBytes,
+        parallelThresholdBytes: parallelThresholdBytes
+      )
     )
     return (fresh, false)
   }
 
+  private static func flushDescriptor(_ descriptor: Int32) {
+    #if os(macOS) || os(iOS) || os(tvOS) || os(watchOS)
+    if Darwin.fcntl(descriptor, F_BARRIERFSYNC) == 0 {
+      return
+    }
+    #endif
+    _ = Darwin.fsync(descriptor)
+  }
+
+  private func flushOpenFile() {
+    fileLock.lock()
+    defer { fileLock.unlock() }
+    let descriptor = stateLock.withLock { fd }
+    if descriptor >= 0 {
+      Self.flushDescriptor(descriptor)
+    }
+  }
+
   private func persistCheckpoint() {
-    stateLock.lock()
-    let snapshot = checkpoint
-    stateLock.unlock()
-    guard let snapshot, let data = try? JSONEncoder().encode(snapshot) else { return }
+    fileLock.lock()
+    defer { fileLock.unlock() }
+
+    let (descriptor, snapshot, isAlreadyCancelled): (Int32, FastModelDownloader.Checkpoint?, Bool) =
+      stateLock.withLock {
+        (fd, checkpoint, cancelled)
+      }
+    guard !isAlreadyCancelled, descriptor >= 0, let snapshot else { return }
+
+    Self.flushDescriptor(descriptor)
+    guard let data = try? JSONEncoder().encode(snapshot) else { return }
     try? data.write(to: checkpointURL, options: .atomic)
   }
 
   private func openAndPreallocateFile(size: Int64, resuming: Bool) throws {
+    fileLock.lock()
+    defer { fileLock.unlock() }
+
     let flags: Int32 = resuming ? (O_RDWR | O_CREAT) : (O_RDWR | O_CREAT | O_TRUNC)
     let descriptor = Darwin.open(partialURL.path, flags, S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH)
     guard descriptor >= 0 else {
@@ -777,27 +1426,47 @@ private final class ActiveDownload: NSObject, URLSessionDataDelegate, @unchecked
         throw FastModelDownloader.DownloadError.ioFailure(err)
       }
     }
-    stateLock.lock()
-    fd = descriptor
-    stateLock.unlock()
-    persistCheckpoint()
+    let previous = stateLock.withLock { () -> Int32 in
+      let old = fd
+      fd = descriptor
+      return old
+    }
+    if previous >= 0 {
+      Darwin.close(previous)
+    }
   }
 
   private func openAndTruncateFile() throws {
-    let descriptor = Darwin.open(partialURL.path, O_RDWR | O_CREAT | O_TRUNC, S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH)
+    fileLock.lock()
+    defer { fileLock.unlock() }
+
+    let descriptor = Darwin.open(
+      partialURL.path,
+      O_RDWR | O_CREAT | O_TRUNC,
+      S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH
+    )
     guard descriptor >= 0 else {
       throw FastModelDownloader.DownloadError.ioFailure(String(cString: strerror(errno)))
     }
-    stateLock.lock()
-    fd = descriptor
-    stateLock.unlock()
+    let previous = stateLock.withLock { () -> Int32 in
+      let old = fd
+      fd = descriptor
+      return old
+    }
+    if previous >= 0 {
+      Darwin.close(previous)
+    }
   }
 
   private func closeFile() {
-    stateLock.lock()
-    let descriptor = fd
-    fd = -1
-    stateLock.unlock()
+    fileLock.lock()
+    defer { fileLock.unlock() }
+
+    let descriptor = stateLock.withLock { () -> Int32 in
+      let current = fd
+      fd = -1
+      return current
+    }
     if descriptor >= 0 {
       Darwin.close(descriptor)
     }
@@ -809,19 +1478,11 @@ private final class ActiveDownload: NSObject, URLSessionDataDelegate, @unchecked
     return checkpoint!.parts[index]
   }
 
-  private func cancelActiveTasksOnly() {
-    stateLock.lock()
-    let tasks = Array(activeTasks.values)
-    stateLock.unlock()
-    for task in tasks {
-      task.cancel()
-    }
-  }
-
   private func failTask(id: Int, state: PartTaskState, error: Error) {
     stateLock.lock()
     taskStates.removeValue(forKey: id)
     activeTasks.removeValue(forKey: id)
+    stalledTaskIds.remove(id)
     stateLock.unlock()
     finish(state: state, result: .failure(error))
   }
@@ -859,17 +1520,21 @@ private final class ActiveDownload: NSObject, URLSessionDataDelegate, @unchecked
     timer.setEventHandler { [weak self] in
       self?.checkStalledTasks()
     }
-    stateLock.lock()
-    stallTimer = timer
-    stateLock.unlock()
+    let previous: DispatchSourceTimer? = stateLock.withLock {
+      let old = stallTimer
+      stallTimer = timer
+      return old
+    }
+    previous?.cancel()
     timer.resume()
   }
 
   private func stopStallWatchdog() {
-    stateLock.lock()
-    let timer = stallTimer
-    stallTimer = nil
-    stateLock.unlock()
+    let timer: DispatchSourceTimer? = stateLock.withLock {
+      let old = stallTimer
+      stallTimer = nil
+      return old
+    }
     timer?.cancel()
   }
 
@@ -878,9 +1543,14 @@ private final class ActiveDownload: NSObject, URLSessionDataDelegate, @unchecked
     stateLock.lock()
     var stalledTasks: [URLSessionDataTask] = []
     for (taskId, state) in taskStates {
-      if now - state.lastDataTime >= FastModelDownloader.partStallTimeoutSeconds,
+      let timeout =
+        state.partIndex >= 0
+        ? FastModelDownloader.partStallTimeoutSeconds
+        : FastModelDownloader.singleStreamStallTimeoutSeconds
+      if now - state.lastDataTime >= timeout,
         let task = activeTasks[taskId]
       {
+        stalledTaskIds.insert(taskId)
         stalledTasks.append(task)
       }
     }
@@ -891,23 +1561,25 @@ private final class ActiveDownload: NSObject, URLSessionDataDelegate, @unchecked
   }
 
   private func isCancelled() -> Bool {
-    stateLock.lock()
-    defer { stateLock.unlock() }
-    return cancelled
+    stateLock.withLock { cancelled }
   }
 
   private func isPausedForBackground() -> Bool {
-    stateLock.lock()
-    defer { stateLock.unlock() }
-    return pausedForBackground
+    stateLock.withLock { pausedForBackground }
   }
 
   private func checkNotCancelled() throws {
-    if isCancelled() {
+    let (isCancelled, isPaused, isAborted) = stateLock.withLock {
+      (cancelled, pausedForBackground, aborted)
+    }
+    if isCancelled {
       throw FastModelDownloader.DownloadError.cancelled
     }
-    if isPausedForBackground() {
+    if isPaused {
       throw FastModelDownloader.DownloadError.backgroundPaused
+    }
+    if isAborted || Task.isCancelled {
+      throw FastModelDownloader.DownloadError.cancelled
     }
   }
 

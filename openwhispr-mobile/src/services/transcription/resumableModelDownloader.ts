@@ -15,6 +15,7 @@ export const STALL_WINDOW_MS = 120_000;
 export const MAX_STALL_KICKS = 3;
 const WATCHDOG_TICK_MS = 10_000;
 const PROGRESS_THROTTLE_MS = 150;
+const BACKGROUND_PAUSE_GRACE_MS = 1_000;
 /** File in staging that records the revision its contents were fetched from. */
 export const REVISION_MARKER = '.revision';
 
@@ -23,6 +24,8 @@ export const RATE_LIMIT_MESSAGE =
 export const ALREADY_RUNNING_MESSAGE = 'This model is already downloading.';
 const STALLED_MESSAGE = 'The download stalled. Check your connection and try again.';
 const TRANSPORT_MESSAGE = "Couldn't download the model. Check your connection and try again.";
+const STORAGE_ERROR_MESSAGE =
+  'Could not save the model to device storage. Free up space and try again.';
 
 /** One attempt at downloading a model. Cancellation is tracked here rather than per model. */
 export interface DownloadRun {
@@ -77,6 +80,101 @@ function httpError(remotePath: string, status: number): Error {
   return new Error(`Couldn't download ${remotePath} (HTTP ${status}).`);
 }
 
+interface FastDownloaderCheckpointPart {
+  start: number;
+  end: number;
+  cursor: number;
+}
+
+interface FastDownloaderCheckpoint {
+  totalBytes: number;
+  parts: FastDownloaderCheckpointPart[];
+}
+
+function parseCheckpointWrittenBytes(raw: string): number {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return 0;
+  }
+  if (!parsed || typeof parsed !== 'object') return 0;
+  const cp = parsed as Partial<FastDownloaderCheckpoint>;
+  if (
+    typeof cp.totalBytes !== 'number' ||
+    !Number.isFinite(cp.totalBytes) ||
+    cp.totalBytes <= 0 ||
+    !Array.isArray(cp.parts) ||
+    cp.parts.length === 0
+  ) {
+    return 0;
+  }
+
+  let expectedStart = 0;
+  let written = 0;
+  for (const part of cp.parts) {
+    if (
+      !part ||
+      typeof part !== 'object' ||
+      typeof part.start !== 'number' ||
+      typeof part.end !== 'number' ||
+      typeof part.cursor !== 'number' ||
+      !Number.isInteger(part.start) ||
+      !Number.isInteger(part.end) ||
+      !Number.isInteger(part.cursor)
+    ) {
+      return 0;
+    }
+    if (
+      part.start !== expectedStart ||
+      part.start < 0 ||
+      part.end < part.start ||
+      part.end >= cp.totalBytes ||
+      part.cursor < part.start ||
+      part.cursor > part.end + 1
+    ) {
+      return 0;
+    }
+    written += Math.max(0, Math.min(part.cursor, part.end + 1) - part.start);
+    expectedStart = part.end + 1;
+  }
+  return expectedStart === cp.totalBytes ? written : 0;
+}
+
+/**
+ * Reusable bytes staged for `fileUri`:
+ * - If the complete staged file exists at `fileUri`, returns its size.
+ * - Else if `${fileUri}.partial` and `${fileUri}.partial.parts` exist, sums the committed
+ *   per-part cursors from the checkpoint (never the sparse `ftruncate` file size).
+ * - Otherwise returns 0.
+ */
+export async function readStagedPartialBytes(fileUri: string): Promise<number> {
+  const complete = await FileSystem.getInfoAsync(fileUri);
+  if (complete.exists && !complete.isDirectory) {
+    return complete.size;
+  }
+  const partialUri = `${fileUri}.partial`;
+  const checkpointUri = `${fileUri}.partial.parts`;
+  const [partialInfo, checkpointInfo] = await Promise.all([
+    FileSystem.getInfoAsync(partialUri),
+    FileSystem.getInfoAsync(checkpointUri),
+  ]);
+  if (
+    !partialInfo.exists ||
+    partialInfo.isDirectory ||
+    !checkpointInfo.exists ||
+    checkpointInfo.isDirectory
+  ) {
+    return 0;
+  }
+  try {
+    const raw = await FileSystem.readAsStringAsync(checkpointUri);
+    return parseCheckpointWrittenBytes(raw);
+  } catch {
+    return 0;
+  }
+}
+
 /**
  * Keep staging only if it was fetched from this revision; otherwise start it over with the marker
  * written first, so a run interrupted at any later point still leaves an attributable directory.
@@ -119,7 +217,10 @@ function throttleProgress(
   let lastEmitAt = 0;
   return (bytesWritten: number, totalExpectedBytes?: number): void => {
     const now = Date.now();
-    const isComplete = totalExpectedBytes !== undefined && bytesWritten >= totalExpectedBytes;
+    const isComplete =
+      totalExpectedBytes !== undefined &&
+      totalExpectedBytes > 0 &&
+      bytesWritten >= totalExpectedBytes;
     if (!isComplete && now - lastEmitAt < PROGRESS_THROTTLE_MS) return;
     lastEmitAt = now;
     onBytes(bytesWritten, totalExpectedBytes);
@@ -156,24 +257,59 @@ function getNativeFastDownloader(): NativeFastDownloader | null {
   return null;
 }
 
+function errorMessageOf(error: unknown): string | null {
+  const message = (error as { message?: unknown } | null)?.message;
+  return typeof message === 'string' && message.trim().length > 0 ? message.trim() : null;
+}
+
 function waitForForegroundOrCancel(run: DownloadRun): Promise<void> {
-  if (run.cancelled || AppState.currentState === 'active') {
+  if (run.cancelled) {
     return Promise.resolve();
   }
   return new Promise((resolve) => {
     let settled = false;
+    // BACKGROUND_PAUSED can reach JS a tick before AppState flips from 'active' to
+    // 'background'/'inactive'. Wait briefly before assuming the app is already foregrounded so we
+    // don't spin in a tight restart loop while backgrounded.
+    let sawNonActive = AppState.currentState !== 'active';
+
     const finish = (): void => {
       if (settled) return;
       settled = true;
       sub.remove();
       clearInterval(poll);
+      if (graceTimer !== undefined) clearTimeout(graceTimer);
+      if (run.cancelNative === wakeOnCancel) {
+        run.cancelNative = null;
+      }
       resolve();
     };
+
+    const wakeOnCancel = async (): Promise<void> => {
+      finish();
+    };
+    run.cancelNative = wakeOnCancel;
+
     const sub = AppState.addEventListener('change', (state) => {
-      if (state === 'active' || run.cancelled) finish();
+      if (run.cancelled || state === 'active') {
+        finish();
+      } else {
+        sawNonActive = true;
+      }
     });
+
+    const graceTimer = sawNonActive
+      ? undefined
+      : setTimeout(() => {
+          if (run.cancelled || (!sawNonActive && AppState.currentState === 'active')) {
+            finish();
+          }
+        }, BACKGROUND_PAUSE_GRACE_MS);
+
     const poll = setInterval(() => {
-      if (run.cancelled || AppState.currentState === 'active') finish();
+      if (run.cancelled || (sawNonActive && AppState.currentState === 'active')) {
+        finish();
+      }
     }, 500);
   });
 }
@@ -183,6 +319,7 @@ async function downloadWithNativeFastDownloader(
   download: OneFileDownload,
 ): Promise<void> {
   const emitBytes = throttleProgress(download.onBytes);
+  let maxEmittedBytes = 0;
 
   while (true) {
     if (download.run.cancelled) {
@@ -200,7 +337,10 @@ async function downloadWithNativeFastDownloader(
         download.destination,
         download.expectedSize,
         (written, total) => {
-          emitBytes(written, total > 0 ? total : download.expectedSize);
+          if (written > maxEmittedBytes) {
+            maxEmittedBytes = written;
+          }
+          emitBytes(maxEmittedBytes, total > 0 ? total : download.expectedSize);
         },
       );
       if (download.run.cancelled) {
@@ -228,11 +368,17 @@ async function downloadWithNativeFastDownloader(
       if (code === 'CANCELLED') throw new DownloadCancelledError();
       if (code === 'RATE_LIMITED') throw new Error(RATE_LIMIT_MESSAGE);
       if (code === 'STALLED') throw new DownloadStalledError();
+      if (code === 'IO_ERROR') {
+        throw new Error(errorMessageOf(error) ?? STORAGE_ERROR_MESSAGE);
+      }
       if (code === 'INCOMPLETE') {
         throw new Error('The downloaded model file was incomplete. Please try again.');
       }
-      if (code === 'HTTP_ERROR' && error instanceof Error && error.message) {
-        throw error;
+      if (code === 'HTTP_ERROR') {
+        const message = errorMessageOf(error);
+        if (message) {
+          throw error instanceof Error ? error : new Error(message);
+        }
       }
       if (__DEV__) {
         console.warn('[resumableModelDownloader] native transfer failed', error);

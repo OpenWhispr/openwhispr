@@ -231,30 +231,27 @@ public class ParakeetASRModule: Module {
 
     AsyncFunction("downloadFile") {
       (id: String, url: String, destinationUri: String, expectedBytes: Double?, promise: Promise) in
+      let expectedInt64: Int64?
+      if let expectedBytes {
+        guard expectedBytes.isFinite, expectedBytes >= 0, expectedBytes < Double(Int64.max) else {
+          promise.reject("INVALID_ARGUMENT", "Invalid expected byte count: \(expectedBytes).")
+          return
+        }
+        expectedInt64 = Int64(expectedBytes)
+      } else {
+        expectedInt64 = nil
+      }
       let destinationURL = Self.fileURL(from: destinationUri)
-      let expectedInt64 = expectedBytes.map { Int64($0) }
       Task.detached(priority: .userInitiated) { [weak self] in
         guard let self else {
           promise.reject("CANCELLED", "Download cancelled.")
           return
         }
-        let bgTaskId = await MainActor.run { () -> UIBackgroundTaskIdentifier in
-          var taskId: UIBackgroundTaskIdentifier = .invalid
-          taskId = UIApplication.shared.beginBackgroundTask(withName: "OpenWhisprModelDownload") {
-            self.fastDownloader.pauseForBackground(id: id)
-            if taskId != .invalid {
-              UIApplication.shared.endBackgroundTask(taskId)
-              taskId = .invalid
-            }
-          }
-          return taskId
+        let bgTask = await BackgroundTaskGuard.begin(name: "OpenWhisprModelDownload") {
+          self.fastDownloader.pauseForBackground(id: id)
         }
         defer {
-          if bgTaskId != .invalid {
-            Task { @MainActor in
-              UIApplication.shared.endBackgroundTask(bgTaskId)
-            }
-          }
+          bgTask.endOnce()
         }
         do {
           try await self.fastDownloader.download(
@@ -281,12 +278,21 @@ public class ParakeetASRModule: Module {
       }
     }
 
-    AsyncFunction("cancelDownload") { (id: String) in
-      self.fastDownloader.cancel(id: id)
+    AsyncFunction("cancelDownload") { (id: String, promise: Promise) in
+      Task {
+        await self.fastDownloader.cancel(id: id)
+        promise.resolve(nil)
+      }
     }
 
     AsyncFunction("existingCleanupModelsDirectory") { () -> String? in
-      return SharedSpeechModels.existingCleanupModelsDirectory()?.path
+      return SharedSpeechModels.existingCleanupModelsDirectories(appGroupId: Self.appGroupId)
+        .first?.path
+    }
+
+    AsyncFunction("existingCleanupModelsDirectories") { () -> [String] in
+      return SharedSpeechModels.existingCleanupModelsDirectories(appGroupId: Self.appGroupId)
+        .map(\.path)
     }
 
     AsyncFunction("deleteModel") { (version: String, promise: Promise) in
@@ -587,15 +593,21 @@ public class ParakeetASRModule: Module {
     }
   }
 
-  /// Recursive sum of file sizes under `dir` (`.mlmodelc` are directories of weight files). 0 if absent.
+  /// Recursive sum of on-disk allocated file sizes under `dir` (`.mlmodelc` are directories of
+  /// weight files; `.totalFileAllocatedSizeKey` avoids counting sparse `ftruncate` holes).
   private static func directorySize(_ dir: URL) -> UInt64 {
     let fm = FileManager.default
-    guard let en = fm.enumerator(at: dir, includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey])
+    let keys: [URLResourceKey] = [.totalFileAllocatedSizeKey, .fileSizeKey, .isRegularFileKey]
+    guard let en = fm.enumerator(at: dir, includingPropertiesForKeys: keys)
     else { return 0 }
     var total: UInt64 = 0
     for case let url as URL in en {
-      let values = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
-      if values?.isRegularFile == true, let size = values?.fileSize { total += UInt64(size) }
+      let values = try? url.resourceValues(forKeys: Set(keys))
+      if values?.isRegularFile == true,
+        let size = values?.totalFileAllocatedSize ?? values?.fileSize
+      {
+        total += UInt64(max(0, size))
+      }
     }
     return total
   }
@@ -607,6 +619,45 @@ public class ParakeetASRModule: Module {
     return mirror.children.reduce(into: "") { result, element in
       guard let value = element.value as? Int8, value != 0 else { return }
       result.append(Character(UnicodeScalar(UInt8(value))))
+    }
+  }
+}
+
+/// Ensures `UIApplication.shared.endBackgroundTask(_:)` is invoked at most once even when both the
+/// iOS expiration handler and the download completion `defer` race.
+private final class BackgroundTaskGuard: @unchecked Sendable {
+  private let lock = NSLock()
+  private var taskId: UIBackgroundTaskIdentifier = .invalid
+
+  static func begin(
+    name: String,
+    onExpire: @escaping @Sendable () -> Void
+  ) async -> BackgroundTaskGuard {
+    let guardBox = BackgroundTaskGuard()
+    await MainActor.run {
+      let id = UIApplication.shared.beginBackgroundTask(withName: name) {
+        onExpire()
+        guardBox.endOnce()
+      }
+      guardBox.lock.lock()
+      guardBox.taskId = id
+      guardBox.lock.unlock()
+    }
+    return guardBox
+  }
+
+  func endOnce() {
+    lock.lock()
+    let id = taskId
+    taskId = .invalid
+    lock.unlock()
+    guard id != .invalid else { return }
+    if Thread.isMainThread {
+      UIApplication.shared.endBackgroundTask(id)
+    } else {
+      DispatchQueue.main.async {
+        UIApplication.shared.endBackgroundTask(id)
+      }
     }
   }
 }
