@@ -641,9 +641,11 @@ function initializeCoreManagers() {
     // deletes it, #2168) was no loss: drop its flag as a delete would, so no
     // notice names it, even after an upgrade clears the remembered failure.
     const failedBackends = WhisperManager.resolveFailedGpuBackends(process.env.WHISPER_GPU_FAILED);
+    const llamaGpuFailed = process.env.LLAMA_GPU_FAILED === "true";
     for (const { manager, enabledEnvVar, backend } of gpuPacks) {
+      const packFailed = backend ? failedBackends.includes(backend) : llamaGpuFailed;
       if (
-        failedBackends.includes(backend) &&
+        packFailed &&
         process.env[enabledEnvVar] === "true" &&
         !manager.isDownloaded() &&
         !manager.needsUpdate()
@@ -1634,8 +1636,11 @@ async function startApp() {
   if (managedDevicePolicy.getSnapshot().localOnly) await effectivePolicyReady;
   await environmentManager.init();
   // After any upgrade the GPU gets one fresh attempt: clear the remembered
-  // failure before the whisper pre-warm below resolves its GPU backend.
-  resetWhisperGpuFailureOnUpgrade(environmentManager);
+  // failure before pre-warm resolves GPU backends, including the already-
+  // constructed LlamaServerManager singleton.
+  if (resetWhisperGpuFailureOnUpgrade(environmentManager)) {
+    require("./src/helpers/modelManagerBridge").default.serverManager.clearGpuFailure();
+  }
   registerSidecars();
   startAuthBridgeServer();
 

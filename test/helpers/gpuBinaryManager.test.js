@@ -997,6 +997,14 @@ test("#3822: LlamaVulkanManager uses signed OpenWhispr release for Windows while
   assert.equal(winManager.isDownloaded(), true);
   assert.equal(winManager.needsUpdate(), false);
   assert.equal(winManager.getStatus().needsUpdate, false);
+  assert.equal(
+    LlamaVulkanManager.hasRequiredLlamaVulkanLibraries(winManager.binDir, {
+      platform: "win32",
+      tag: "b12110",
+      signedWindowsPacks: signedPacks,
+    }),
+    true
+  );
 
   // Removing a bundled MSVC DLL simulates an older pre-signed Windows install:
   // isDownloaded() turns false and needsUpdate() prompts re-download.
@@ -1004,6 +1012,22 @@ test("#3822: LlamaVulkanManager uses signed OpenWhispr release for Windows while
   assert.equal(winManager.isDownloaded(), false);
   assert.equal(winManager.needsUpdate(), true);
   assert.equal(winManager.getStatus().needsUpdate, true);
+  assert.equal(
+    LlamaVulkanManager.hasRequiredLlamaVulkanLibraries(winManager.binDir, {
+      platform: "win32",
+      tag: "b12110",
+      signedWindowsPacks: signedPacks,
+    }),
+    false
+  );
+  assert.equal(
+    LlamaVulkanManager.hasRequiredLlamaVulkanLibraries(winManager.binDir, {
+      platform: "linux",
+      tag: "b12110",
+      signedWindowsPacks: signedPacks,
+    }),
+    true
+  );
 
   // Linux still resolves directly from upstream ggml-org/llama.cpp
   const linuxManager = new LlamaVulkanManager({ tag: "b12110", signedWindowsPacks: signedPacks });

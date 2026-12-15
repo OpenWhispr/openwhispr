@@ -11,8 +11,8 @@
 #   sign-windows-binaries.ps1 -Mode verify -Dir <dir> [-ReleasePublisher <dn>]
 #       Fails unless every .exe/.dll in <dir> passes `signtool verify /pa /tw`
 #       (embedded signature + RFC 3161 timestamp) with an approved publisher DN
-#       (Microsoft for bundled MSVC runtime DLLs; ReleasePublisher for .exe
-#       and project DLLs).
+#       (Microsoft for bundled MSVC runtime DLLs; ReleasePublisher for .exe,
+#       and ReleasePublisher or Microsoft for other DLLs).
 
 param(
     [Parameter(Mandatory = $true)][ValidateSet('find-unsigned', 'verify')][string]$Mode,
@@ -59,7 +59,7 @@ function Test-PublisherMatch([string]$actualDn, [string]$expectedDn) {
 }
 
 function Get-Binaries([string]$path) {
-    $bins = @(Get-ChildItem -LiteralPath $path -File -Recurse | Where-Object { $_.Extension -in '.exe', '.dll' })
+    $bins = @(Get-ChildItem -LiteralPath $path -File -Recurse -Force | Where-Object { $_.Extension -in '.exe', '.dll' })
     if ($bins.Count -eq 0) { throw "No .exe or .dll files found in $path" }
     return $bins
 }
@@ -80,11 +80,15 @@ function Get-SignTool {
     return $tool
 }
 
-function Get-EmbeddedCertificate([string]$filePath) {
+function Get-EmbeddedCertificateSubject([string]$filePath) {
+    $cert = $null
     try {
-        return [Security.Cryptography.X509Certificates.X509Certificate]::CreateFromSignedFile($filePath)
+        $cert = [Security.Cryptography.X509Certificates.X509Certificate]::CreateFromSignedFile($filePath)
+        return $cert.Subject
     } catch {
         return $null
+    } finally {
+        if ($null -ne $cert) { $cert.Dispose() }
     }
 }
 
@@ -92,9 +96,9 @@ function Invoke-SignToolVerify([string]$signtool, [string]$filePath) {
     $prev = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-        $LASTEXITCODE = 1
+        $global:LASTEXITCODE = 1
         $diagnostic = & $signtool verify /pa /tw $filePath 2>&1 | Out-String
-        return @{ ExitCode = $LASTEXITCODE; Output = $diagnostic.Trim() }
+        return @{ ExitCode = $global:LASTEXITCODE; Output = $diagnostic.Trim() }
     } finally {
         $ErrorActionPreference = $prev
     }
@@ -118,8 +122,8 @@ $signtool = Get-SignTool
 if ($Mode -eq 'find-unsigned') {
     $unsigned = @()
     foreach ($f in $bins) {
-        $cert = Get-EmbeddedCertificate $f.FullName
-        if ($null -eq $cert) {
+        $subject = Get-EmbeddedCertificateSubject $f.FullName
+        if ($null -eq $subject) {
             Write-Host ("{0,-40} {1,-14} {2}" -f $f.Name, 'NotSigned', '-')
             if (Test-NameLike $f.Name $mustBeVendorSigned) {
                 throw "$($f.Name) must carry Microsoft's embedded signature but is unsigned. Refusing to sign it as ours."
@@ -128,12 +132,12 @@ if ($Mode -eq 'find-unsigned') {
             continue
         }
 
-        $subject = $cert.Subject
         $verify = Invoke-SignToolVerify $signtool $f.FullName
-        $status = if ($verify.ExitCode -eq 0) { 'Valid' } else { "Invalid($($verify.ExitCode))" }
+        $hasWarning = $verify.Output -match 'SignTool Warning'
+        $status = if ($verify.ExitCode -eq 0 -and -not $hasWarning) { 'Valid' } else { "Invalid($($verify.ExitCode))" }
         Write-Host ("{0,-40} {1,-14} {2}" -f $f.Name, $status, $subject)
 
-        if ($verify.ExitCode -ne 0) {
+        if ($verify.ExitCode -ne 0 -or $hasWarning) {
             throw "$($f.Name) has an embedded signature that failed verification ($($verify.Output)). Refusing to sign over it."
         }
         if (-not (Test-ApprovedPublisher $f $subject)) {
@@ -168,13 +172,12 @@ if ($Mode -eq 'find-unsigned') {
 $failed = @()
 foreach ($f in $bins) {
     $verify = Invoke-SignToolVerify $signtool $f.FullName
-    $cert = Get-EmbeddedCertificate $f.FullName
-    $signer = if ($cert) { $cert.Subject } else { '-' }
+    $signer = Get-EmbeddedCertificateSubject $f.FullName
 
     $problems = @()
     if ($verify.ExitCode -ne 0) { $problems += "signtool exit $($verify.ExitCode)" }
     if ($verify.Output -match 'SignTool Warning') { $problems += 'signtool warning (likely no timestamp)' }
-    if ($null -eq $cert) {
+    if ($null -eq $signer) {
         $problems += 'no embedded certificate'
     } elseif (-not (Test-ApprovedPublisher $f $signer)) {
         $problems += "unapproved publisher [$signer]"

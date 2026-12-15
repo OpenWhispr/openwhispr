@@ -1496,7 +1496,11 @@ test("#3822: real _startWithBinary classifies Windows Code Integrity exits (0xC0
               stdout: new EventEmitter(),
               stderr: new EventEmitter(),
               kill() {
-                this.killed = true;
+                if (!this.killed) {
+                  this.killed = true;
+                  this.exitCode = 0;
+                  setImmediate(() => this.emit("close", 0, null));
+                }
               },
             });
             if (isVulkan) {

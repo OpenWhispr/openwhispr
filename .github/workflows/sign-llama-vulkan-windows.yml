@@ -33,7 +33,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: sign-llama-vulkan-windows-${{ inputs.llama_cpp_tag || 'default' }}
+  group: sign-llama-vulkan-windows
   cancel-in-progress: false
 
 jobs:
@@ -123,7 +123,7 @@ jobs:
           $exists = $false
           if ($code -eq 0) {
             $exists = $true
-          } elseif ($output -match '\b404\b|HTTP 404') {
+          } elseif ($output -match '\(HTTP 404\)') {
             $exists = $false
           } else {
             throw "Failed to check whether release $env:RELEASE_TAG exists (exit $code): $output"
@@ -310,7 +310,7 @@ jobs:
 
           Push-Location $stageDir
           try {
-            $files = @(Get-ChildItem -File | ForEach-Object Name)
+            $files = @(Get-ChildItem -File -Force | ForEach-Object Name)
             Compress-Archive -Path $files -DestinationPath $outZip -Force
           } finally {
             Pop-Location

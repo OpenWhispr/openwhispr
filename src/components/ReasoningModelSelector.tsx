@@ -94,6 +94,7 @@ function GpuStatusBadge() {
   const [progress, setProgress] = useState<LlamaVulkanDownloadProgress | null>(null);
   const [downloading, setDownloading] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [removeFailurePath, setRemoveFailurePath] = useState<string | null>(null);
   const [activating, setActivating] = useState(false);
@@ -105,9 +106,11 @@ function GpuStatusBadge() {
   const visible = usePanelVisible();
   const requests = useRef({ status: 0, action: 0 });
   const deletingRef = useRef(false);
+  const downloadingRef = useRef(false);
+  const retryingRef = useRef(false);
 
   useEffect(() => {
-    if ((!visible && !activating) || downloading) return;
+    if ((!visible && !activating) || downloading || retrying) return;
     let cancelled = false;
     const poll = () => {
       const request = ++requests.current.status;
@@ -133,7 +136,7 @@ function GpuStatusBadge() {
       cancelled = true;
       clearInterval(id);
     };
-  }, [platform, visible, activating, downloading]);
+  }, [platform, visible, activating, downloading, retrying]);
 
   useEffect(() => {
     let cancelled = false;
@@ -177,13 +180,13 @@ function GpuStatusBadge() {
     }
     const timeout = setTimeout(() => {
       setActivating(false);
-      setActivationFailed(true);
     }, 150_000);
     return () => clearTimeout(timeout);
   }, [activating, serverStatus?.gpuAccelerated, serverStatus?.gpuFailed]);
 
   const handleDownload = async () => {
-    if (deletingRef.current) return;
+    if (deletingRef.current || downloadingRef.current || retryingRef.current) return;
+    downloadingRef.current = true;
     const action = ++requests.current.action;
     requests.current.status++;
     const isCurrent = () => action === requests.current.action;
@@ -199,7 +202,16 @@ function GpuStatusBadge() {
             prev ? { ...prev, downloaded: true, needsUpdate: false } : prev
           );
           setServerStatus((prev) =>
-            prev ? { ...prev, gpuFailed: false, gpuFailReason: null } : prev
+            prev
+              ? {
+                  ...prev,
+                  running: false,
+                  backend: null,
+                  gpuAccelerated: false,
+                  gpuFailed: false,
+                  gpuFailReason: null,
+                }
+              : prev
           );
         }
         // The pack is installed: finish the native reset even if Settings closed.
@@ -214,6 +226,7 @@ function GpuStatusBadge() {
     } catch (err) {
       if (isCurrent()) setError(err instanceof Error ? err.message : t("gpu.activationFailed"));
     } finally {
+      downloadingRef.current = false;
       if (isCurrent()) {
         setDownloading(false);
         setProgress(null);
@@ -222,11 +235,12 @@ function GpuStatusBadge() {
   };
 
   const handleDelete = async () => {
-    if (deletingRef.current) return;
+    if (deletingRef.current || retryingRef.current) return;
     deletingRef.current = true;
     const action = ++requests.current.action;
     requests.current.status++;
     setDeleting(true);
+    setError(null);
     setRemoveFailurePath(null);
     setActivating(false);
     try {
@@ -236,6 +250,9 @@ function GpuStatusBadge() {
       const lockedPath = result?.error && result?.path ? result.path : null;
       if (lockedPath) {
         setRemoveFailurePath(lockedPath);
+      } else if (result?.success === false) {
+        setError(result.error || t("gpu.activationFailed"));
+        return;
       }
       if (!result || result.success || lockedPath) {
         setActivationFailed(false);
@@ -243,8 +260,21 @@ function GpuStatusBadge() {
           prev ? { ...prev, downloaded: false, needsUpdate: false } : prev
         );
         setServerStatus((prev) =>
-          prev ? { ...prev, gpuFailed: false, gpuFailReason: null } : prev
+          prev
+            ? {
+                ...prev,
+                running: false,
+                backend: null,
+                gpuAccelerated: false,
+                gpuFailed: false,
+                gpuFailReason: null,
+              }
+            : prev
         );
+      }
+    } catch (err) {
+      if (action === requests.current.action) {
+        setError(err instanceof Error ? err.message : t("gpu.activationFailed"));
       }
     } finally {
       deletingRef.current = false;
@@ -253,16 +283,46 @@ function GpuStatusBadge() {
   };
 
   const handleRetry = async () => {
-    if (deletingRef.current) return;
+    if (deletingRef.current || retryingRef.current || downloadingRef.current) return;
+    retryingRef.current = true;
     const action = ++requests.current.action;
     requests.current.status++;
+    setRetrying(true);
+    setError(null);
     setActivationFailed(false);
     setRemoveFailurePath(null);
-    setServerStatus((prev) => (prev ? { ...prev, gpuFailed: false, gpuFailReason: null } : prev));
-    const result = await window.electronAPI?.llamaGpuReset?.();
-    if (action !== requests.current.action) return;
-    requests.current.status++;
-    setActivating(Boolean(result?.willRestart));
+    setActivating(true);
+    setServerStatus((prev) =>
+      prev
+        ? {
+            ...prev,
+            running: false,
+            backend: null,
+            gpuAccelerated: false,
+            gpuFailed: false,
+            gpuFailReason: null,
+          }
+        : prev
+    );
+    try {
+      const result = await window.electronAPI?.llamaGpuReset?.();
+      if (action !== requests.current.action) return;
+      requests.current.status++;
+      if (result?.success === false) {
+        setActivating(false);
+        setError(result.error || t("gpu.activationFailed"));
+        return;
+      }
+      setActivating(Boolean(result?.willRestart));
+    } catch (err) {
+      if (action === requests.current.action) {
+        setActivating(false);
+        setError(err instanceof Error ? err.message : t("gpu.activationFailed"));
+      }
+    } finally {
+      retryingRef.current = false;
+      if (action === requests.current.action) setRetrying(false);
+    }
   };
 
   const removeFailureBody = removeFailurePath && (
@@ -365,7 +425,7 @@ function GpuStatusBadge() {
               <Button
                 type="button"
                 onClick={handleRetry}
-                disabled={deleting}
+                disabled={deleting || retrying || downloading}
                 size="sm"
                 className="mt-2 h-7 px-3 text-xs"
               >
@@ -420,7 +480,7 @@ function GpuStatusBadge() {
             <Button
               type="button"
               onClick={handleDownload}
-              disabled={deleting}
+              disabled={deleting || downloading}
               size="sm"
               className="mt-2 h-7 px-3 text-xs"
             >
@@ -453,7 +513,7 @@ function GpuStatusBadge() {
             <div className="flex items-center gap-2 mt-1.5">
               <Button
                 onClick={handleDownload}
-                disabled={deleting}
+                disabled={deleting || downloading}
                 size="sm"
                 variant="default"
                 className="h-6 px-2.5 text-xs"

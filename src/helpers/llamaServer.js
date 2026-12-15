@@ -989,14 +989,16 @@ class LlamaServerManager {
     }).catch(async (error) => {
       // No idle timer is armed until startup succeeds. Reap every failed
       // attempt, including the last backend, unless stop already owns it.
-      if (
-        child &&
-        this.process === child &&
-        isLiveChild(child) &&
-        !this.stopPromise &&
-        !startupSignal?.aborted
-      ) {
-        await this._killCurrentProcess();
+      if (child && this.process === child && !this.stopPromise && !startupSignal?.aborted) {
+        if (isLiveChild(child)) {
+          await this._killCurrentProcess();
+        } else {
+          // Child already exited, but stdio "close" did not arrive before CHILD_CLOSE_WAIT_MS
+          this.ready = false;
+          this.process = null;
+          this.stopHealthCheck();
+          sidecarPidFile.clear("llama");
+        }
       }
       throw error;
     });

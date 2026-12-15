@@ -1074,7 +1074,7 @@ class IPCHandlers {
     this.parakeetManager = managers.parakeetManager;
     const localModelManager = require("./modelManagerBridge").default;
     this._initLocalModelPolicy(localModelManager);
-    this._pendingLlamaReloadModelId = null;
+    this._pendingLlamaReload = null;
     if (localModelManager?.serverManager) {
       localModelManager.serverManager.onGpuFallback = ({ reason }) => {
         this._recordLlamaGpuFailure(reason);
@@ -7696,6 +7696,9 @@ class IPCHandlers {
     ipcMain.handle("model-delete", async (event, modelId) => {
       try {
         const modelManager = require("./modelManagerBridge").default;
+        if (this._pendingLlamaReload?.modelId === modelId) {
+          this._pendingLlamaReload = null;
+        }
         await modelManager.deleteModel(modelId);
         return { success: true };
       } catch (error) {
@@ -9086,6 +9089,7 @@ class IPCHandlers {
           await modelManager.serverStartOptions(modelInfo, { signal: abortController.signal })
         );
         modelManager.currentServerModelId = modelId;
+        this._pendingLlamaReload = null;
 
         return { success: true, port: modelManager.serverManager.port };
       } catch (error) {
@@ -9111,20 +9115,23 @@ class IPCHandlers {
     ipcMain.handle("llama-gpu-reset", async () => {
       try {
         const modelManager = require("./modelManagerBridge").default;
-        const previousModelId =
-          modelManager.currentServerModelId || this._pendingLlamaReloadModelId;
-        this._pendingLlamaReloadModelId = null;
+        const pending = this._pendingLlamaReload;
+        this._pendingLlamaReload = null;
+        const pendingModelId = pending && pending.expiresAt > Date.now() ? pending.modelId : null;
+        const candidateModelId = modelManager.currentServerModelId || pendingModelId;
         this._clearLlamaGpuFailure(modelManager);
         modelManager.serverManager.resetGpuDetection();
         await modelManager.stopServer();
 
-        // Restart server with previous model so Vulkan binary is picked up
-        const willRestart = Boolean(previousModelId);
-        if (previousModelId) {
-          modelManager.prewarmServer(previousModelId).catch(() => {});
+        // Only report willRestart when the model is still installed and ready to pre-warm.
+        const canRestart = Boolean(
+          candidateModelId && (await modelManager.isModelDownloaded(candidateModelId))
+        );
+        if (canRestart) {
+          modelManager.prewarmServer(candidateModelId).catch(() => {});
         }
 
-        return { success: true, willRestart };
+        return { success: true, willRestart: canRestart };
       } catch (error) {
         return { success: false, error: error.message };
       }
@@ -9172,11 +9179,12 @@ class IPCHandlers {
 
         // Stop Vulkan server before downloading to release file locks on DLLs (Windows EBUSY)
         const modelManager = require("./modelManagerBridge").default;
-        const previousModelId = modelManager.currentServerModelId;
+        let stoppedModelId = null;
         if (
           modelManager.serverManager.activeBackend === "vulkan" ||
           modelManager.serverManager.startingRequest
         ) {
+          stoppedModelId = modelManager.currentServerModelId;
           await modelManager.stopServer().catch((err) => {
             debugLogger.warn("Failed to stop Vulkan server before download", {
               error: err.message,
@@ -9198,7 +9206,12 @@ class IPCHandlers {
           this._syncStartupEnv({ LLAMA_VULKAN_ENABLED: "true" }, ["LLAMA_GPU_BACKEND"]);
           modelManager.serverManager.cachedServerBinaryPaths = null;
           this._clearLlamaGpuFailure(modelManager);
-          this._pendingLlamaReloadModelId = previousModelId;
+          // Re-read currentServerModelId after the async download so a model switch
+          // during download isn't overwritten by a stale pre-download model ID.
+          const reloadModelId = modelManager.currentServerModelId || stoppedModelId;
+          this._pendingLlamaReload = reloadModelId
+            ? { modelId: reloadModelId, expiresAt: Date.now() + 15_000 }
+            : null;
           // The next inference picks up the new Vulkan binary. The pack can land in
           // the background after onboarding, so an answer in progress finishes first.
           modelManager.stopServerWhenIdle({ cancelOnReuse: false }).catch(() => {});
@@ -9229,7 +9242,7 @@ class IPCHandlers {
         }
 
         const modelManager = require("./modelManagerBridge").default;
-        this._pendingLlamaReloadModelId = null;
+        this._pendingLlamaReload = null;
         if (
           modelManager.serverManager.activeBackend === "vulkan" ||
           modelManager.serverManager.startingRequest
