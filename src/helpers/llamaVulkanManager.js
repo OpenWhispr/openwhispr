@@ -18,7 +18,14 @@ const EXPECTED_SIZES = LLAMA_VULKAN_EXPECTED_SIZES;
 // .github/workflows/sign-llama-vulkan-windows.yml on OpenWhispr/openwhispr so
 // Smart App Control allows llama-server-vulkan.exe and its DLLs to run (#3822).
 // Entries are pinned here once the signing workflow publishes each tag.
-const SIGNED_WINDOWS_PACKS = {};
+const SIGNED_WINDOWS_PACKS = {
+  b12110: {
+    tag: "llama-vulkan-b12110",
+    assetName: "llama-b12110-bin-win-vulkan-x64-signed.zip",
+    sha256: "1d0326d2a5fda816b4beb16b3327b80c61af8890e7a706112657698302354326",
+    size: 33_034_479,
+  },
+};
 
 function hasRequiredLlamaVulkanLibraries(
   binDir,

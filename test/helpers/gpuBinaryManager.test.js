@@ -1078,3 +1078,22 @@ test("#3822: LlamaVulkanManager degrades to upstream when unpinned, fails closed
   assert.equal(deleteResult.error, "EBUSY: resource busy or locked");
   assert.equal(deleteResult.path, lockedManager.binDir);
 });
+
+test("#3822: default LlamaVulkanManager pins the signed OpenWhispr Windows release for the current tag", async () => {
+  const defaultWin = useWindowsAsset(new LlamaVulkanManager());
+  const assetConfig = defaultWin._getAssetConfig();
+  assert.deepEqual(assetConfig.requiredLibraries, WINDOWS_MSVC_RUNTIME_LIBRARIES);
+
+  const resolved = await defaultWin._resolveAsset(assetConfig);
+  assert.deepEqual(state.fetchedUrls, [], "default pinned signed pack skips GitHub API");
+  assert.equal(
+    resolved.asset.browser_download_url,
+    "https://github.com/OpenWhispr/openwhispr/releases/download/llama-vulkan-b12110/llama-b12110-bin-win-vulkan-x64-signed.zip"
+  );
+  assert.equal(resolved.version, "llama-vulkan-b12110");
+  assert.equal(
+    defaultWin.config.expectedDigests[resolved.asset.name],
+    LlamaVulkanManager.SIGNED_WINDOWS_PACKS.b12110.sha256
+  );
+  assert.equal(resolved.asset.size, LlamaVulkanManager.SIGNED_WINDOWS_PACKS.b12110.size);
+});
