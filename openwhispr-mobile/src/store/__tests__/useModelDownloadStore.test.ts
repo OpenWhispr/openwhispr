@@ -33,6 +33,7 @@ jest.mock('@/store/useConfigStore', () => ({
 import { Platform } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
 import { LocalWhisperService } from '@/services/transcription/LocalWhisperService';
+import { LOCAL_CLEANUP_GGUF_ENABLED } from '@/lib/localCleanupCatalog';
 import { LocalParakeetService } from '@/services/transcription/LocalParakeetService';
 import { LocalCleanupModelService } from '@/services/reasoning/LocalCleanupModelService';
 import { useModelDownloadStore } from '../useModelDownloadStore';
@@ -340,15 +341,19 @@ describe('useModelDownloadStore', () => {
     expect(row()).toBe('completed');
   });
 
-  it('uses platform-specific rebuild instructions when cleanup native module is missing', async () => {
+  it('reports unavailable when GGUF cleanup is gated off, or rebuild instructions when native module is missing', async () => {
     const originalOS = Platform.OS;
     Platform.OS = 'android';
     mockCleanup.isAvailable.mockReturnValue(false);
     try {
       await useModelDownloadStore.getState().startDownload('openwhispr-text-edit-2b-v1-q4_k_m');
-      expect(
-        useModelDownloadStore.getState().downloads['openwhispr-text-edit-2b-v1-q4_k_m'].error,
-      ).toContain('npx expo run:android');
+      const error =
+        useModelDownloadStore.getState().downloads['openwhispr-text-edit-2b-v1-q4_k_m'].error;
+      if (LOCAL_CLEANUP_GGUF_ENABLED) {
+        expect(error).toContain('npx expo run:android');
+      } else {
+        expect(error).toBe('On-device cleanup models are currently unavailable.');
+      }
     } finally {
       Platform.OS = originalOS;
     }

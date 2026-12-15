@@ -13,6 +13,7 @@ function getLocalWhisperService(): typeof import('../services/transcription/Loca
 }
 import {
   isLocalCleanupModelKey,
+  LOCAL_CLEANUP_GGUF_ENABLED,
   LOCAL_CLEANUP_MODEL_SPECS,
   type LocalCleanupModelKey,
 } from '../lib/localCleanupCatalog';
@@ -226,7 +227,9 @@ export const useModelDownloadStore = create<ModelDownloadState>((set, get) => {
         key,
         {
           status: 'error',
-          error: `On-device cleanup models need a native build. Run the app with \`${nativeRebuildCommand()}\`.`,
+          error: LOCAL_CLEANUP_GGUF_ENABLED
+            ? `On-device cleanup models need a native build. Run the app with \`${nativeRebuildCommand()}\`.`
+            : 'On-device cleanup models are currently unavailable.',
         },
         requestId,
       );

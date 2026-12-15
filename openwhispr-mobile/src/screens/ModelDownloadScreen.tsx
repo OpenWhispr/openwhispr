@@ -26,6 +26,7 @@ import {
 import {
   getLocalCleanupCatalog,
   isLocalCleanupModelKey,
+  LOCAL_CLEANUP_GGUF_ENABLED,
   LOCAL_CLEANUP_MODEL_KEYS,
   LOCAL_CLEANUP_MODEL_TITLES,
   type LocalCleanupCatalogEntry,
@@ -677,6 +678,9 @@ export default function ModelDownloadScreen() {
   const showCleanup = kind !== 'speech';
   const [speechRows, setSpeechRows] = useState<RenderableModelRow[]>([]);
   const [cleanupRows, setCleanupRows] = useState<RenderableModelRow[]>([]);
+  const [cleanupAvailable, setCleanupAvailable] = useState(() =>
+    LocalCleanupModelService.isAvailable(),
+  );
   const [isLoading, setIsLoading] = useState(true);
   const [isAvailable, setIsAvailable] = useState(false);
   const [helpExpanded, setHelpExpanded] = useState(false);
@@ -713,37 +717,42 @@ export default function ModelDownloadScreen() {
         setIsLoading(true);
       }
       const speechAvailable = LocalTranscriptionService.isAvailable();
-      const cleanupAvailable = LocalCleanupModelService.isAvailable();
+      const nextCleanupAvailable = LocalCleanupModelService.isAvailable();
+      setCleanupAvailable(nextCleanupAvailable);
+
+      if (showCleanup && !nextCleanupAvailable) {
+        await LocalCleanupModelService.clearOrphanedStagedDownloads?.().catch(() => undefined);
+      }
 
       const [speechAvailability, cleanupDownloaded, totalMemoryBytes] = await Promise.all([
         speechAvailable ? LocalTranscriptionService.getAvailability() : Promise.resolve(null),
-        // Still inspect disk when cleanup downloads are hidden so users who previously downloaded
-        // a GGUF (0.8–2.7 GB) can see and delete it to reclaim storage.
-        LocalCleanupModelService.getDownloadedMap().catch(() => ({
-          'openwhispr-text-edit-0.8b-v1-q8_0': false,
-          'openwhispr-text-edit-2b-v1-q4_k_m': false,
-          'openwhispr-text-edit-4b-v1-q4_k_m': false,
-        })),
-        cleanupAvailable ? getDeviceTotalMemoryBytes() : Promise.resolve(null),
+        // Still inspect disk when cleanup downloads are hidden (and cleanup rows can be shown) so
+        // users who previously downloaded a GGUF (0.8–2.7 GB) can see and delete it to reclaim space.
+        showCleanup
+          ? LocalCleanupModelService.getDownloadedMap().catch(() => ({
+              'openwhispr-text-edit-0.8b-v1-q8_0': false,
+              'openwhispr-text-edit-2b-v1-q4_k_m': false,
+              'openwhispr-text-edit-4b-v1-q4_k_m': false,
+            }))
+          : Promise.resolve(null),
+        showCleanup && nextCleanupAvailable ? getDeviceTotalMemoryBytes() : Promise.resolve(null),
       ]);
 
-      const nextCleanupRows = cleanupAvailable
+      const rawCleanupEntries = cleanupDownloaded
         ? getLocalCleanupCatalog({
             llamaSupported: true,
             downloaded: cleanupDownloaded,
             appleFmReady: false,
             totalMemoryBytes,
-          }).map(cleanupRow)
-        : getLocalCleanupCatalog({
-            llamaSupported: true,
-            downloaded: cleanupDownloaded,
-            appleFmReady: false,
-            totalMemoryBytes: null,
           })
-            .filter((entry) => entry.downloaded)
-            .map(cleanupRow);
+        : [];
+      const nextCleanupRows = (
+        nextCleanupAvailable
+          ? rawCleanupEntries
+          : rawCleanupEntries.filter((entry) => entry.downloaded)
+      ).map(cleanupRow);
 
-      const hasCleanupContent = cleanupAvailable || nextCleanupRows.length > 0;
+      const hasCleanupContent = nextCleanupAvailable || nextCleanupRows.length > 0;
       setIsAvailable(
         kind === 'cleanup'
           ? hasCleanupContent
@@ -766,7 +775,7 @@ export default function ModelDownloadScreen() {
       hasLoadedRef.current = true;
       setIsLoading(false);
     }
-  }, [kind]);
+  }, [kind, showCleanup]);
 
   useEffect(() => {
     loadCatalog();
@@ -926,7 +935,9 @@ export default function ModelDownloadScreen() {
               On-device models are not available
             </Text>
             <Text className="text-center text-sm text-secondaryLabel">
-              Build the app with native modules enabled to use local models.
+              {kind === 'cleanup' && !LOCAL_CLEANUP_GGUF_ENABLED
+                ? 'On-device text cleanup models are currently unavailable.'
+                : 'Build the app with native modules enabled to use local models.'}
             </Text>
           </View>
         </View>
@@ -972,45 +983,80 @@ export default function ModelDownloadScreen() {
           ) : null}
 
           {showCleanup && cleanupRows.length > 0 ? (
-            <ModelGroup
-              rows={cleanupRows}
-              recommendedLabel={kind ? 'Recommended' : 'Text Cleanup · Recommended'}
-              otherLabel={kind ? 'Other Models' : 'Other Text Cleanup Models'}
-              downloads={downloads}
-              stagedBytes={stagedBytes}
-              callbacks={callbacks}
-            />
+            cleanupAvailable ? (
+              <ModelGroup
+                rows={cleanupRows}
+                recommendedLabel={kind ? 'Recommended' : 'Text Cleanup · Recommended'}
+                otherLabel={kind ? 'Other Models' : 'Other Text Cleanup Models'}
+                downloads={downloads}
+                stagedBytes={stagedBytes}
+                callbacks={callbacks}
+              />
+            ) : (
+              <View className="gap-1.5">
+                <Text className="px-2 text-xs font-semibold uppercase tracking-wider text-secondaryLabel">
+                  Unused Cleanup Models
+                </Text>
+                <View
+                  style={styles.insetCardShadow}
+                  className="bg-secondarySystemGroupedBackground"
+                >
+                  <View
+                    style={styles.continuous}
+                    className="overflow-hidden rounded-[14px] border border-separator"
+                  >
+                    {cleanupRows.map((model, index) => (
+                      <React.Fragment key={model.key}>
+                        {index > 0 ? <View className="ml-4 h-px bg-separator" /> : null}
+                        <OtherModelRow
+                          model={model}
+                          download={downloads[model.key]}
+                          staged={stagedBytes[model.key] ?? 0}
+                          callbacks={callbacks}
+                        />
+                      </React.Fragment>
+                    ))}
+                  </View>
+                </View>
+                <Text className="px-2 pt-0.5 text-xs leading-[18px] text-secondaryLabel">
+                  On-device text cleanup models are no longer in use. Delete them to free up
+                  storage.
+                </Text>
+              </View>
+            )
           ) : null}
         </View>
       )}
 
-      <View className="mt-5 px-2">
-        <Pressable
-          accessibilityRole="button"
-          accessibilityState={{ expanded: helpExpanded }}
-          onPress={() => setHelpExpanded((prev) => !prev)}
-          hitSlop={8}
-          style={({ pressed }) => ({ opacity: pressed ? 0.65 : 1 })}
-          className="flex-row items-center gap-1 self-start py-1"
-        >
-          <Text className="text-xs font-medium text-brand">Which model do I need?</Text>
-          <SystemIcon
-            name={helpExpanded ? 'chevron.down' : 'chevron.right'}
-            mdName={helpExpanded ? 'ChevronDown' : 'ChevronRight'}
-            size={12}
-            color="brand"
-          />
-        </Pressable>
-        {helpExpanded ? (
-          <Text className="mt-1.5 text-xs leading-[18px] text-secondaryLabel">
-            {kind === 'cleanup'
-              ? HELP.cleanup
-              : kind === 'speech' || cleanupRows.length === 0
-                ? HELP.speech
-                : HELP.all}
-          </Text>
-        ) : null}
-      </View>
+      {!(kind === 'cleanup' && !cleanupAvailable) ? (
+        <View className="mt-5 px-2">
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ expanded: helpExpanded }}
+            onPress={() => setHelpExpanded((prev) => !prev)}
+            hitSlop={8}
+            style={({ pressed }) => ({ opacity: pressed ? 0.65 : 1 })}
+            className="flex-row items-center gap-1 self-start py-1"
+          >
+            <Text className="text-xs font-medium text-brand">Which model do I need?</Text>
+            <SystemIcon
+              name={helpExpanded ? 'chevron.down' : 'chevron.right'}
+              mdName={helpExpanded ? 'ChevronDown' : 'ChevronRight'}
+              size={12}
+              color="brand"
+            />
+          </Pressable>
+          {helpExpanded ? (
+            <Text className="mt-1.5 text-xs leading-[18px] text-secondaryLabel">
+              {kind === 'cleanup'
+                ? HELP.cleanup
+                : kind === 'speech' || !cleanupAvailable || cleanupRows.length === 0
+                  ? HELP.speech
+                  : HELP.all}
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
     </ScrollView>
   );
 }

@@ -34,6 +34,7 @@ jest.mock('@/services/transcription/LocalParakeetService', () => ({
   LocalParakeetService: {
     isAvailable: jest.fn(() => true),
     stagedDownloadBytes: jest.fn(async () => 0),
+    clearOrphanedStagedDownloads: jest.fn(async () => undefined),
     deleteModel: jest.fn(async () => undefined),
   },
 }));
@@ -59,6 +60,7 @@ jest.mock('@/services/reasoning/LocalCleanupModelService', () => ({
       'openwhispr-text-edit-4b-v1-q4_k_m': false,
     })),
     stagedDownloadBytes: jest.fn(async () => 0),
+    clearOrphanedStagedDownloads: jest.fn(async () => undefined),
     deleteModel: jest.fn(async () => undefined),
   },
 }));
@@ -379,17 +381,51 @@ it('hides OpenWhispr Text Edit options and help copy when cleanup is disabled, w
   await renderAsync(<ModelDownloadScreen />);
 
   expect(screen.queryByText(/OpenWhispr Text Edit/)).toBeNull();
+  expect(mockCleanup.clearOrphanedStagedDownloads).toHaveBeenCalled();
   await fireEventAsync.press(screen.getByText('Which model do I need?'));
   expect(screen.queryByText(/0\.8B is the fastest and smallest/)).toBeNull();
   expect(mockCleanup.stagedDownloadBytes).not.toHaveBeenCalled();
 
-  // Direct link to ?kind=cleanup shows the unavailable card rather than a blank list.
+  // Speech-only screen skips cleanup disk inspection altogether.
+  mockCleanup.getDownloadedMap.mockClear();
+  mockParams = { kind: 'speech' };
+  await renderAsync(<ModelDownloadScreen />);
+  expect(mockCleanup.getDownloadedMap).not.toHaveBeenCalled();
+
+  // Direct link to ?kind=cleanup with no installed GGUFs shows user-facing unavailable copy.
   mockParams = { kind: 'cleanup' };
   await renderAsync(<ModelDownloadScreen />);
   expect(screen.getByText('On-device models are not available')).toBeTruthy();
+  expect(screen.getByText('On-device text cleanup models are currently unavailable.')).toBeTruthy();
+  expect(screen.queryByText(/Build the app with native modules/)).toBeNull();
 
-  // Previously downloaded GGUF remains visible so users can reclaim disk space, while
-  // non-downloaded GGUF options remain hidden.
+  // Previously downloaded GGUF on ?kind=cleanup renders under "Unused Cleanup Models" (not
+  // Recommended), hides the model picker help footer, and can be deleted to reclaim disk space.
+  mockCleanup.getDownloadedMap
+    .mockResolvedValueOnce({
+      'openwhispr-text-edit-0.8b-v1-q8_0': true,
+      'openwhispr-text-edit-2b-v1-q4_k_m': false,
+      'openwhispr-text-edit-4b-v1-q4_k_m': false,
+    })
+    .mockResolvedValueOnce({
+      'openwhispr-text-edit-0.8b-v1-q8_0': false,
+      'openwhispr-text-edit-2b-v1-q4_k_m': false,
+      'openwhispr-text-edit-4b-v1-q4_k_m': false,
+    });
+  mockParams = { kind: 'cleanup' };
+  await renderAsync(<ModelDownloadScreen />);
+  expect(screen.getByText('Unused Cleanup Models')).toBeTruthy();
+  expect(screen.queryByText(/Recommended/)).toBeNull();
+  expect(screen.queryByText('Which model do I need?')).toBeNull();
+  expect(screen.getByText('OpenWhispr Text Edit 0.8B')).toBeTruthy();
+  expect(screen.queryByText('OpenWhispr Text Edit 2B')).toBeNull();
+  expect(screen.queryByText('OpenWhispr Text Edit 4B')).toBeNull();
+
+  await fireEventAsync.press(screen.getByLabelText('Delete OpenWhispr Text Edit 0.8B'));
+  expect(mockCleanup.deleteModel).toHaveBeenCalledWith('openwhispr-text-edit-0.8b-v1-q8_0');
+  expect(screen.getByText('On-device text cleanup models are currently unavailable.')).toBeTruthy();
+
+  // Unfiltered view with an installed legacy GGUF keeps speech help copy (no GGUF comparison).
   mockCleanup.getDownloadedMap.mockResolvedValueOnce({
     'openwhispr-text-edit-0.8b-v1-q8_0': true,
     'openwhispr-text-edit-2b-v1-q4_k_m': false,
@@ -397,7 +433,15 @@ it('hides OpenWhispr Text Edit options and help copy when cleanup is disabled, w
   });
   mockParams = {};
   await renderAsync(<ModelDownloadScreen />);
-  expect(screen.getByText('OpenWhispr Text Edit 0.8B')).toBeTruthy();
-  expect(screen.queryByText('OpenWhispr Text Edit 2B')).toBeNull();
-  expect(screen.queryByText('OpenWhispr Text Edit 4B')).toBeNull();
+  expect(screen.getByText('Unused Cleanup Models')).toBeTruthy();
+  expect(screen.queryByText('Text Cleanup · Recommended')).toBeNull();
+  await fireEventAsync.press(screen.getByText('Which model do I need?'));
+  expect(screen.queryByText(/0\.8B is the fastest and smallest/)).toBeNull();
+
+  // Filesystem error reading cleanup models does not break speech models.
+  mockCleanup.getDownloadedMap.mockRejectedValueOnce(new Error('disk error'));
+  const alertSpy = jest.spyOn(Alert, 'alert');
+  await renderAsync(<ModelDownloadScreen />);
+  expect(screen.getByText('OpenWhispr Ribbon 1')).toBeTruthy();
+  expect(alertSpy).not.toHaveBeenCalled();
 });

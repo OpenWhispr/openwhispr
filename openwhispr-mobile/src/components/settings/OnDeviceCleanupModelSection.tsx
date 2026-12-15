@@ -20,7 +20,12 @@ type Props = {
   picked: LocalCleanupOptionKey | undefined;
 };
 
-function automaticDescription(): string {
+function automaticDescription(llamaSupported: boolean): string {
+  if (!llamaSupported) {
+    return Platform.OS === 'ios'
+      ? 'Uses Apple Intelligence on this iPhone.'
+      : 'On-device cleanup models are currently unavailable.';
+  }
   return Platform.OS === 'ios'
     ? 'Uses OpenWhispr Text Edit when downloaded, else Apple Intelligence.'
     : 'Uses the best downloaded OpenWhispr Text Edit model for this device.';
@@ -39,6 +44,11 @@ function cleanupModelInUse(availability: LocalCleanupAvailability): string {
   }
   if (Platform.OS === 'ios' && choice.engine === 'apple-fm') {
     return 'Using Apple Intelligence.';
+  }
+  if (!availability.llamaSupported) {
+    return Platform.OS === 'ios'
+      ? 'Enable Apple Intelligence to run on-device cleanup.'
+      : 'On-device cleanup is currently unavailable.';
   }
   return Platform.OS === 'ios'
     ? 'Download a model or enable Apple Intelligence.'
@@ -77,7 +87,7 @@ export function OnDeviceCleanupModelSection({ picked }: Props): React.JSX.Elemen
       ? isIOS && availability.appleFmReady
       : availability.llamaSupported && !!availability.downloaded[key];
   const effectivePick = picked && usable(picked) ? picked : undefined;
-  const autoDesc = automaticDescription();
+  const autoDesc = automaticDescription(availability.llamaSupported);
 
   return (
     <SettingsSection title="On-Device Cleanup Model">

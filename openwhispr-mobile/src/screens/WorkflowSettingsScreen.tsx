@@ -55,7 +55,8 @@ import {
   workflowSwitchedOff,
 } from '@/lib/aiWorkflows';
 import { isLocalModelKey } from '@/lib/localModelCatalog';
-import { isLocalCleanupOptionKey } from '@/lib/localCleanupCatalog';
+import { formatCleanupStorageBytes, isLocalCleanupOptionKey } from '@/lib/localCleanupCatalog';
+import { modelDownloadHref } from '@/lib/modelDownloadLink';
 import { LocalCleanupModelService } from '@/services/reasoning/LocalCleanupModelService';
 import { getDictationAgentName } from '@/lib/dictationAgent';
 import { safeHaptics } from '@/lib/utils';
@@ -355,6 +356,24 @@ function WorkflowSettings({ scope }: { scope: MobileInferenceScope }): React.JSX
     };
   }, [speechScope]);
   const cleanupHasLocalGguf = scope === 'cleanup' && LocalCleanupModelService.isAvailable();
+  const [legacyCleanupBytes, setLegacyCleanupBytes] = useState(0);
+  const refreshLegacyCleanupBytes = useCallback(() => {
+    if (scope !== 'cleanup' || cleanupHasLocalGguf) {
+      setLegacyCleanupBytes(0);
+      return undefined;
+    }
+    let cancelled = false;
+    LocalCleanupModelService.getLegacyCleanupStorageBytes?.()
+      .then((bytes) => {
+        if (!cancelled) setLegacyCleanupBytes(bytes);
+      })
+      .catch(() => undefined);
+    return (): void => {
+      cancelled = true;
+    };
+  }, [scope, cleanupHasLocalGguf]);
+  useEffect(() => refreshLegacyCleanupBytes(), [refreshLegacyCleanupBytes]);
+  useFocusEffect(refreshLegacyCleanupBytes);
   const appleIntelligenceEligible = canRunLocalReasoning(appleIntelligence);
   const pollAppleIntelligence = !speechScope && (!cleanupHasLocalGguf || appleIntelligenceEligible);
   const onDeviceUnsupported =
@@ -374,7 +393,9 @@ function WorkflowSettings({ scope }: { scope: MobileInferenceScope }): React.JSX
       ? 'Switches to On-Device once Apple Intelligence is ready, while this page stays open.'
       : undefined) ??
     (scope === 'cleanup' && selection.mode === 'local' && onDeviceUnsupported
-      ? ON_DEVICE_CLEANUP_UNSUPPORTED_NOTE
+      ? Platform.OS === 'ios'
+        ? ON_DEVICE_CLEANUP_UNSUPPORTED_NOTE
+        : "On-device cleanup isn't available on Android, so it's skipped. OpenWhispr Cloud can clean up your transcripts."
       : undefined) ??
     (scope === 'cleanup' &&
     selection.mode === 'openwhispr' &&
@@ -854,6 +875,18 @@ function WorkflowSettings({ scope }: { scope: MobileInferenceScope }): React.JSX
             !cleanupHasLocalGguf &&
             !onDeviceUnsupported ? (
               <SectionFooter>Runs on Apple Intelligence on this iPhone.</SectionFooter>
+            ) : null}
+            {scope === 'cleanup' && !cleanupHasLocalGguf && legacyCleanupBytes > 0 ? (
+              <SettingsSection title="Storage">
+                <SettingsRow
+                  iconStyle="line"
+                  icon="trash"
+                  mdIcon="Trash2"
+                  title="Unused Cleanup Models"
+                  description={`${formatCleanupStorageBytes(legacyCleanupBytes)} on device · Delete to free up storage.`}
+                  onPress={() => router.push(modelDownloadHref('cleanup'))}
+                />
+              </SettingsSection>
             ) : null}
             {selection.mode === 'providers' && provider ? (
               <>

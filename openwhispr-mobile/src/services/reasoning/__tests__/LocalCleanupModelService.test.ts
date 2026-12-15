@@ -1,4 +1,4 @@
-import { AppState, Platform } from 'react-native';
+import { AppState, NativeModules, Platform } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
 import {
   buildTunedCleanupPrompt,
@@ -648,11 +648,50 @@ describe('LocalCleanupModelService', () => {
     ).rejects.toMatchObject({ code: 'LOCAL_MODEL_MISSING', retryable: false });
   });
 
-  it('reports unavailable and refuses downloads while LOCAL_CLEANUP_GGUF_ENABLED is false', async () => {
+  it('reports unavailable and refuses downloads/cleanup while LOCAL_CLEANUP_GGUF_ENABLED is false even when RNLlama is linked', async () => {
     jest.restoreAllMocks();
-    expect(LocalCleanupModelService.isAvailable()).toBe(false);
-    await expect(LocalCleanupModelService.downloadModel(modelId)).rejects.toMatchObject({
-      retryable: false,
-    });
+    const originalRNLlama = NativeModules.RNLlama;
+    NativeModules.RNLlama = {};
+    try {
+      expect(LocalCleanupModelService.isAvailable()).toBe(false);
+      await expect(LocalCleanupModelService.downloadModel(modelId)).rejects.toMatchObject({
+        message: 'On-device cleanup models are currently unavailable.',
+        retryable: false,
+      });
+      await expect(
+        LocalCleanupModelService.cleanText(modelId, { text: 'hello world' }),
+      ).rejects.toMatchObject({
+        message: 'On-device cleanup models are currently unavailable.',
+        retryable: false,
+      });
+      await expect(LocalCleanupModelService.prewarm(modelId)).resolves.toBe(false);
+
+      // Legacy GGUF inspection, deletion, and orphaned partial cleanup still work while disabled.
+      jest.mocked(FileSystem.getInfoAsync).mockImplementation(async (uri: string) => ({
+        exists: uri.endsWith(spec.fileName),
+        isDirectory: false,
+        size: uri.endsWith(spec.fileName) ? spec.sizeBytes : 0,
+        uri,
+        modificationTime: 0,
+      }));
+      await expect(LocalCleanupModelService.getLegacyCleanupStorageBytes()).resolves.toBe(
+        spec.sizeBytes,
+      );
+      expect(FileSystem.deleteAsync).toHaveBeenCalledWith(
+        `file:///docs/cleanup-models/${spec.fileName}.downloading`,
+        { idempotent: true },
+      );
+      await LocalCleanupModelService.deleteModel(modelId);
+      expect(FileSystem.deleteAsync).toHaveBeenCalledWith(
+        `file:///docs/cleanup-models/${spec.fileName}`,
+        { idempotent: true },
+      );
+    } finally {
+      if (originalRNLlama === undefined) {
+        delete NativeModules.RNLlama;
+      } else {
+        NativeModules.RNLlama = originalRNLlama;
+      }
+    }
   });
 });

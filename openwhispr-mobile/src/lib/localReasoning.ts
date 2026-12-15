@@ -1,3 +1,4 @@
+import { Platform } from 'react-native';
 import { AppleLLM, type AppleLLMAvailability } from '@/lib/appleLLM';
 import type {
   LocalReasoningErrorCode,
@@ -238,6 +239,14 @@ export function getLocalReasoningLanguageNote(readiness: LocalReasoningReadiness
 }
 
 export function getLocalReasoningUnavailableMessage(readiness?: LocalReasoningReadiness): string {
+  if (
+    Platform.OS !== 'ios' &&
+    (readiness?.status === 'unsupportedOS' ||
+      readiness?.status === 'unsupportedDevice' ||
+      readiness?.status === 'unavailable')
+  ) {
+    return 'On-device AI is not available on Android.';
+  }
   switch (readiness?.status) {
     case 'unsupportedDevice':
       return 'On-Device AI needs an iPhone with Apple Intelligence (iPhone 15 Pro or later).';

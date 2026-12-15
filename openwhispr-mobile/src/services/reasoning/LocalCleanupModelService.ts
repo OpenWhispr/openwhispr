@@ -298,6 +298,43 @@ export class LocalCleanupModelService {
     }
   }
 
+  /**
+   * Removes any interrupted `.gguf.downloading` staging files left on disk when GGUF cleanup is
+   * disabled (no GGUF download can resume while unavailable, so leaving them strands up to ~2.7 GB).
+   */
+  static async clearOrphanedStagedDownloads(): Promise<void> {
+    if (this.isAvailable()) return;
+    const dir = await getCleanupModelsDir();
+    const legacyDir = legacyCleanupModelsDir();
+    const dirs = [dir, legacyDir && legacyDir !== dir ? legacyDir : null].filter(
+      (value): value is string => Boolean(value),
+    );
+    await Promise.all(
+      dirs.flatMap((folder) =>
+        LOCAL_CLEANUP_MODEL_KEYS.map((key) =>
+          FileSystem.deleteAsync(stagingFileUri(folder, key), { idempotent: true }).catch(
+            () => undefined,
+          ),
+        ),
+      ),
+    );
+  }
+
+  /**
+   * Total bytes occupied by previously downloaded GGUF files while GGUF cleanup is disabled.
+   * Also cleans up any interrupted `.gguf.downloading` staging files on the same pass.
+   */
+  static async getLegacyCleanupStorageBytes(): Promise<number> {
+    if (this.isAvailable()) return 0;
+    await this.clearOrphanedStagedDownloads().catch(() => undefined);
+    const downloaded = await this.getDownloadedMap().catch(() => null);
+    if (!downloaded) return 0;
+    return LOCAL_CLEANUP_MODEL_KEYS.reduce(
+      (sum, key) => sum + (downloaded[key] ? LOCAL_CLEANUP_MODEL_SPECS[key].sizeBytes : 0),
+      0,
+    );
+  }
+
   static async downloadModel(
     key: LocalCleanupModelKey,
     onProgress?: (progress: number) => void,
@@ -532,7 +569,11 @@ export class LocalCleanupModelService {
   ): Promise<ReasoningResponse> {
     if (!this.isAvailable()) {
       throw Object.assign(
-        new Error('On-device cleanup models require a native iOS or Android build.'),
+        new Error(
+          LOCAL_CLEANUP_GGUF_ENABLED
+            ? 'On-device cleanup models require a native iOS or Android build.'
+            : 'On-device cleanup models are currently unavailable.',
+        ),
         { retryable: false },
       );
     }
