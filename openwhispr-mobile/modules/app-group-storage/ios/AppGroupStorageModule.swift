@@ -99,6 +99,9 @@ public class AppGroupStorageModule: Module {
 
   private var meteringTimer: Timer?
   private var meteringTimerGeneration: UInt64 = 0
+  // Leaf lock serializing keepAliveHeartbeatActive and background_session_heartbeat UserDefaults
+  // writes/removals across JS and main threads without blocking the audio tap's audioStateLock.
+  private let keepAliveHeartbeatLock = NSLock()
   private var keepAliveHeartbeatTimer: Timer?
   private var keepAliveHeartbeatActive: Bool = false
   private var warmMicIdleTimer: Timer?
@@ -1056,7 +1059,6 @@ public class AppGroupStorageModule: Module {
     addDarwinStopObserver()
     startMeteringTimer()
     startKeepAliveHeartbeat()
-    updateKeepAliveHeartbeat()
     resetWarmMicIdleTimer()
 
     didStart = true
@@ -1217,7 +1219,6 @@ public class AppGroupStorageModule: Module {
     if engineRunning {
       setWarmMicState(isWarm: true)
       startKeepAliveHeartbeat()
-      updateKeepAliveHeartbeat()
       resetWarmMicIdleTimer()
     } else {
       setWarmMicState(isWarm: false)
@@ -1436,7 +1437,6 @@ public class AppGroupStorageModule: Module {
       engineStartedAtMs = Int64(Date().timeIntervalSince1970 * 1000)
       setWarmMicState(isWarm: true)
       startKeepAliveHeartbeat()
-      updateKeepAliveHeartbeat()
       logMarker(
         "audioEngine.started",
         extra: "reason=\(reason) sr=\(Int(inputFormat.sampleRate)) ch=\(inputFormat.channelCount)"
@@ -2607,20 +2607,20 @@ public class AppGroupStorageModule: Module {
   // MARK: - Keep Alive Heartbeat
 
   private func startKeepAliveHeartbeat() {
-    audioStateLock.lock()
-    keepAliveHeartbeatActive = true
-    audioStateLock.unlock()
-
     // Write an immediate fresh timestamp before returning to JS (startNativeRecording runs on the
     // JS thread), then schedule the repeating timer strictly on RunLoop.main: Timer.scheduledTimer
     // from a background thread never fires even after RunLoop.main.add, letting the heartbeat go
     // stale after 5s and forcing every subsequent dictation tap to reopen the app.
-    updateKeepAliveHeartbeat()
+    keepAliveHeartbeatLock.lock()
+    keepAliveHeartbeatActive = true
+    updateKeepAliveHeartbeatLocked()
+    keepAliveHeartbeatLock.unlock()
+
     let start = { [weak self] in
       guard let self else { return }
-      self.audioStateLock.lock()
+      self.keepAliveHeartbeatLock.lock()
       let active = self.keepAliveHeartbeatActive
-      self.audioStateLock.unlock()
+      self.keepAliveHeartbeatLock.unlock()
       guard active, self.keepAliveHeartbeatTimer == nil else { return }
       let timer = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
         self?.onKeepAliveHeartbeatTick()
@@ -2637,27 +2637,26 @@ public class AppGroupStorageModule: Module {
   }
 
   private func onKeepAliveHeartbeatTick() {
-    audioStateLock.lock()
-    let active = keepAliveHeartbeatActive
-    audioStateLock.unlock()
-    guard active else { return }
-    updateKeepAliveHeartbeat()
+    keepAliveHeartbeatLock.lock()
+    defer { keepAliveHeartbeatLock.unlock() }
+    guard keepAliveHeartbeatActive else { return }
+    updateKeepAliveHeartbeatLocked()
   }
 
   private func stopKeepAliveHeartbeat() {
-    audioStateLock.lock()
+    keepAliveHeartbeatLock.lock()
     keepAliveHeartbeatActive = false
-    audioStateLock.unlock()
-
     if let defaults = UserDefaults(suiteName: appGroupId) {
       defaults.removeObject(forKey: "background_session_heartbeat")
       defaults.synchronize()
     }
+    keepAliveHeartbeatLock.unlock()
+
     let stop = { [weak self] in
       guard let self else { return }
-      self.audioStateLock.lock()
+      self.keepAliveHeartbeatLock.lock()
       let active = self.keepAliveHeartbeatActive
-      self.audioStateLock.unlock()
+      self.keepAliveHeartbeatLock.unlock()
       guard !active else { return }
       self.keepAliveHeartbeatTimer?.invalidate()
       self.keepAliveHeartbeatTimer = nil
@@ -2670,7 +2669,8 @@ public class AppGroupStorageModule: Module {
     }
   }
 
-  private func updateKeepAliveHeartbeat() {
+  /// Caller must hold `keepAliveHeartbeatLock`.
+  private func updateKeepAliveHeartbeatLocked() {
     if let defaults = UserDefaults(suiteName: appGroupId) {
       defaults.set(String(Int(Date().timeIntervalSince1970 * 1000)), forKey: "background_session_heartbeat")
       defaults.synchronize()

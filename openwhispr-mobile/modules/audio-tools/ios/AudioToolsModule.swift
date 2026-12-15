@@ -380,7 +380,7 @@ private enum AudioTranscoder {
   }
 
   private static let staleTempSweepLock = NSLock()
-  private static var didSweepStaleTempFiles = false
+  private static var lastStaleTempSweepAt: Date?
   private static let staleTempMaxAge: TimeInterval = 24 * 60 * 60
 
   // Write temp files into Caches/audiotools rather than NSTemporaryDirectory(): expo-file-system's
@@ -406,15 +406,16 @@ private enum AudioTranscoder {
   }
 
   private static func sweepStaleTempFilesIfNeeded(in directory: URL) {
+    let now = Date()
     staleTempSweepLock.lock()
-    if didSweepStaleTempFiles {
+    if let last = lastStaleTempSweepAt, now.timeIntervalSince(last) < staleTempMaxAge {
       staleTempSweepLock.unlock()
       return
     }
-    didSweepStaleTempFiles = true
+    lastStaleTempSweepAt = now
     staleTempSweepLock.unlock()
 
-    let cutoff = Date().addingTimeInterval(-staleTempMaxAge)
+    let cutoff = now.addingTimeInterval(-staleTempMaxAge)
     guard
       let entries = try? FileManager.default.contentsOfDirectory(
         at: directory,

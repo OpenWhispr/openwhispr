@@ -2,6 +2,7 @@ const mockDeleteAsync = jest.fn(async (): Promise<void> => undefined);
 const mockMoveAsync = jest.fn(async (): Promise<void> => undefined);
 const mockCopyAsync = jest.fn(async (): Promise<void> => undefined);
 const mockGetInfoAsync = jest.fn(async () => ({ exists: true, size: 64_000 }));
+const mockGetFreeDiskStorageAsync = jest.fn(async () => 500_000_000);
 const mockWriteAsStringAsync = jest.fn(async (): Promise<void> => undefined);
 const mockReadAsStringAsync = jest.fn(async (): Promise<string> => '');
 const mockNetworkState = jest.fn(async () => ({ isConnected: true }));
@@ -22,6 +23,7 @@ jest.mock('expo-file-system/legacy', () => ({
   moveAsync: (...args: unknown[]) => mockMoveAsync(...(args as [])),
   copyAsync: (...args: unknown[]) => mockCopyAsync(...(args as [])),
   getInfoAsync: (...args: unknown[]) => mockGetInfoAsync(...(args as [])),
+  getFreeDiskStorageAsync: (...args: unknown[]) => mockGetFreeDiskStorageAsync(...(args as [])),
   writeAsStringAsync: (...args: unknown[]) => mockWriteAsStringAsync(...(args as [])),
   readAsStringAsync: (...args: unknown[]) => mockReadAsStringAsync(...(args as [])),
 }));
@@ -600,7 +602,7 @@ describe('useNotesStore.importAudioIntoMeetingNote', () => {
     expect(mockAudioCleanup).toHaveBeenCalledWith([tmpWavUri]);
   });
 
-  it('rolls back note, destUri, and source temp WAV if copyAsync fallback fails', async () => {
+  it('rolls back note, destUri, and source temp WAV if copyAsync fallback fails and maps low-disk E_FILE_NOT_COPIED to AUDIO_DISK_FULL_ERROR', async () => {
     const tmpWavUri =
       'file:///private/var/mobile/Containers/Data/Application/123/tmp/audiotools_transcode_3.wav';
     mockTranscodeToWav.mockResolvedValueOnce({ uri: tmpWavUri, durationMs: 12_500 });
@@ -610,18 +612,25 @@ describe('useNotesStore.importAudioIntoMeetingNote', () => {
       ),
     );
     mockCopyAsync.mockRejectedValueOnce(
-      Object.assign(new Error('NSFileWriteOutOfSpaceError'), { code: 'E_FILE_NOT_COPIED' }),
+      Object.assign(
+        new Error(
+          "File 'file:///private/var/mobile/Containers/Data/Application/123/tmp/audiotools_transcode_3.wav' could not be copied to 'file:///app/documents/meeting-40.wav'.",
+        ),
+        { code: 'E_FILE_NOT_COPIED' },
+      ),
     );
+    mockGetFreeDiskStorageAsync.mockResolvedValueOnce(16_000);
 
     await expect(
       useNotesStore.getState().importAudioIntoMeetingNote({
         audioUri: 'file:///app/group/shared-imports/voice-note.opus',
         fileName: 'PTT-20261215-WA0003.opus',
       }),
-    ).rejects.toThrow('NSFileWriteOutOfSpaceError');
+    ).rejects.toMatchObject({ code: 'AUDIO_DISK_FULL_ERROR' });
 
     expect(notesRepository.hardDeleteNote).toHaveBeenCalledWith(40);
-    expect(mockDeleteAsync).toHaveBeenCalledWith('file:///app/documents/meeting-40.wav', {
+    expect(mockDeleteAsync).toHaveBeenCalledTimes(2);
+    expect(mockDeleteAsync).toHaveBeenNthCalledWith(2, 'file:///app/documents/meeting-40.wav', {
       idempotent: true,
     });
     expect(mockAudioCleanup).toHaveBeenCalledWith([tmpWavUri]);
@@ -660,7 +669,8 @@ describe('useNotesStore.importAudioIntoMeetingNote', () => {
 
     expect(mockCopyAsync).toHaveBeenCalledTimes(1);
     expect(notesRepository.hardDeleteNote).toHaveBeenCalledWith(40);
-    expect(mockDeleteAsync).toHaveBeenCalledWith('file:///app/documents/meeting-40.wav', {
+    expect(mockDeleteAsync).toHaveBeenCalledTimes(2);
+    expect(mockDeleteAsync).toHaveBeenNthCalledWith(2, 'file:///app/documents/meeting-40.wav', {
       idempotent: true,
     });
     expect(mockAudioCleanup).toHaveBeenCalledWith([tmpWavUri]);

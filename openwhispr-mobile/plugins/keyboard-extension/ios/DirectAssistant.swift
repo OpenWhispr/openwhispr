@@ -70,8 +70,9 @@ enum DirectAssistantRequests {
     let isRewrite = !selectedText.isEmpty
     var parts = [isRewrite ? (assistant.rewritePromptPrefix ?? assistant.promptPrefix) : assistant.promptPrefix]
     if isRewrite {
+      let tag = selectedTextFenceTag(selectedText)
       parts.append(
-        "REWRITE TARGET:\nThe text inside <selected_text> is selected in the field — your output replaces it in full. Apply the instruction to the entire selected text from start to finish without summarizing or omitting any sentences or paragraphs unless explicitly asked, and preserve paragraph breaks unless the instruction asks to change them.\n\n<selected_text>\n\(selectedText)\n</selected_text>"
+        "REWRITE TARGET:\nThe text inside <\(tag)> is selected in the field — your output replaces it in full. Apply the instruction to the entire selected text from start to finish without summarizing or omitting any sentences or paragraphs unless explicitly asked, and preserve paragraph breaks unless the instruction asks to change them.\n\n<\(tag)>\n\(selectedText)\n</\(tag)>"
       )
     }
     if !contextBefore.isEmpty || !contextAfter.isEmpty {
@@ -173,6 +174,11 @@ enum DirectAssistantRequests {
       case "content":
         if let piece = object["text"] as? String { text += piece }
       case "done":
+        if let finishReason = (object["finishReason"] as? String)?.lowercased(),
+          finishReason == "length" || finishReason == "max_tokens"
+        {
+          return .rejected
+        }
         let answer = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return answer.isEmpty ? .rejected : .text(answer)
       case "error":
@@ -182,6 +188,17 @@ enum DirectAssistantRequests {
       }
       return nil
     }
+  }
+
+  private static func selectedTextFenceTag(_ selectedText: String) -> String {
+    let lower = selectedText.lowercased()
+    var tag = "selected_text"
+    var suffix = 2
+    while lower.contains("</\(tag)") {
+      tag = "selected_text_\(suffix)"
+      suffix += 1
+    }
+    return tag
   }
 
   private static func trimmed(_ text: String?) -> String {

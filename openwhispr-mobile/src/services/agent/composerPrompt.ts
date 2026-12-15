@@ -131,6 +131,17 @@ export interface ComposerPromptOptions {
   language?: string;
 }
 
+function selectedTextFenceTag(selectedText: string): string {
+  const lower = selectedText.toLowerCase();
+  let tag = 'selected_text';
+  let suffix = 2;
+  while (lower.includes(`</${tag}`)) {
+    tag = `selected_text_${suffix}`;
+    suffix += 1;
+  }
+  return tag;
+}
+
 /**
  * Builds the Willow-style system prompt for the composer agent.
  *
@@ -148,8 +159,9 @@ export function buildComposerSystemPrompt(options: ComposerPromptOptions): strin
   const parts: string[] = [selectedText ? REWRITE_BASE_PROMPT : BASE_PROMPT];
 
   if (selectedText) {
+    const tag = selectedTextFenceTag(selectedText);
     parts.push(
-      `REWRITE TARGET:\nThe text inside <selected_text> is selected in the field — your output replaces it in full. Apply the instruction to the entire selected text from start to finish without summarizing or omitting any sentences or paragraphs unless explicitly asked, and preserve paragraph breaks unless the instruction asks to change them.\n\n<selected_text>\n${selectedText}\n</selected_text>`,
+      `REWRITE TARGET:\nThe text inside <${tag}> is selected in the field — your output replaces it in full. Apply the instruction to the entire selected text from start to finish without summarizing or omitting any sentences or paragraphs unless explicitly asked, and preserve paragraph breaks unless the instruction asks to change them.\n\n<${tag}>\n${selectedText}\n</${tag}>`,
     );
   }
 

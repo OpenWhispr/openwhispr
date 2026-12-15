@@ -112,7 +112,7 @@ struct DirectDictationConfig: Equatable {
       rewritePromptPrefix: nonEmpty(prompt.rewritePrefix),
       promptSuffix: prompt.suffix ?? "",
       tones: prompt.tones ?? [:],
-      rewriteTones: prompt.rewriteTones ?? [:]
+      rewriteTones: (prompt.rewriteTones ?? [:]).filter { !$0.value.isEmpty }
     )
   }
 

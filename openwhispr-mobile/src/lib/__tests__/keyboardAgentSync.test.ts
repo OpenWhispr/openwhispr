@@ -496,8 +496,8 @@ describe('writeKeyboardAgentResult', () => {
     expect(stored.activeIndex).toBeLessThanOrEqual(stored.versions.length - 1);
   });
 
-  it('trims oversized version strings while preserving multi-paragraph rewrites up to 6,000 chars', () => {
-    const multiParagraph = 'Paragraph one.\n\n'.repeat(300); // 4,800 chars
+  it('trims oversized version strings without splitting surrogate pairs while preserving multi-paragraph rewrites up to 12,000 chars', () => {
+    const multiParagraph = 'Paragraph one.\n\n'.repeat(600); // 9,600 chars
     writeKeyboardAgentResult({
       sessionId: 's',
       jobId: 'j',
@@ -518,6 +518,17 @@ describe('writeKeyboardAgentResult', () => {
 
     const stored = JSON.parse(store.keyboard_agent_result) as KeyboardAgentResult;
     expect(stored.versions[0].length).toBe(12_000);
+
+    // Emoji spanning indices 11,999–12,000 must not be split into a lone high surrogate.
+    const emojiBoundary = `${'x'.repeat(11_999)}😀trailing`;
+    writeKeyboardAgentResult({
+      sessionId: 's',
+      jobId: 'j',
+      versions: [emojiBoundary],
+      activeIndex: 0,
+    });
+    const storedEmoji = JSON.parse(store.keyboard_agent_result) as KeyboardAgentResult;
+    expect(storedEmoji.versions[0]).toBe('x'.repeat(11_999));
   });
 
   it('round-trips through JSON correctly', () => {

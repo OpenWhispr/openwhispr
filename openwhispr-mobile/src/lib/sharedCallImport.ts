@@ -117,21 +117,25 @@ export function parseSharedCallImportManifest(
   }
 }
 
-// Only keep staged files queued across app launches for errors the user can resolve
-// (ending an active meeting, downloading a local model, signing in, freeing disk space, or
-// transient account/mode switches). Unknown/unexpected errors are surfaced once and dropped so
-// a broken import can never trap the user in a 24-hour repeated-alert loop on every app open.
+// Only keep staged files queued across app launches for errors the user or a retry can resolve
+// (ending an active meeting, downloading a local model, signing in, freeing disk space, transient
+// SQLite locks, or account/mode switches). Unknown/unexpected errors are surfaced once and dropped
+// so a broken import can never trap the user in a 24-hour repeated-alert loop on every app open.
 const RECOVERABLE_ERROR_CODES = new Set([
   'MEETING_ACTIVE',
   'LOCAL_MODEL_REQUIRED',
   'ACCOUNT_REQUIRED',
-  'AUDIO_DISK_FULL_ERROR',
   'ACCOUNT_CHANGED',
   'MODE_CHANGED',
 ]);
 
+function isTransientSqliteLockError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  return /\bSQLITE_(?:BUSY|LOCKED)\b|database is locked/i.test(message);
+}
+
 function isRecoverableImportError(error: unknown): boolean {
-  if (isDiskFullCallImportError(error)) return true;
+  if (isDiskFullCallImportError(error) || isTransientSqliteLockError(error)) return true;
   const code = getCallImportErrorCode(error);
   return code !== null && RECOVERABLE_ERROR_CODES.has(code);
 }

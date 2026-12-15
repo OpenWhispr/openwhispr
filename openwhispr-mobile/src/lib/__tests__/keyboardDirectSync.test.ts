@@ -141,31 +141,33 @@ describe('buildKeyboardDirectConfig', () => {
           buildComposerSystemPrompt({ ...options, tone }),
         );
       }
-      expect(
-        assemble(
-          assistant!.prompt,
-          'casual',
-          [
-            'REWRITE TARGET:\nThe text inside <selected_text> is selected in the field — your output replaces it in full. Apply the instruction to the entire selected text from start to finish without summarizing or omitting any sentences or paragraphs unless explicitly asked, and preserve paragraph breaks unless the instruction asks to change them.\n\n<selected_text>\nOld draft\n</selected_text>',
-            "FIELD CONTEXT:\nThe following is text near the cursor — match its tone and thread, don't repeat it.\nBefore cursor: Hi Sam\nAfter cursor: Thanks",
-          ],
-          true,
-        ),
-      ).toBe(
-        buildComposerSystemPrompt({
-          ...options,
-          tone: 'casual',
-          selectedText: ' Old draft ',
-          contextBefore: ' Hi Sam ',
-          contextAfter: ' Thanks ',
-        }),
-      );
+      for (const tone of ['default', 'formal', 'casual', 'very_casual', 'excited'] as const) {
+        expect(
+          assemble(
+            assistant!.prompt,
+            tone,
+            [
+              'REWRITE TARGET:\nThe text inside <selected_text> is selected in the field — your output replaces it in full. Apply the instruction to the entire selected text from start to finish without summarizing or omitting any sentences or paragraphs unless explicitly asked, and preserve paragraph breaks unless the instruction asks to change them.\n\n<selected_text>\nOld draft\n</selected_text>',
+              "FIELD CONTEXT:\nThe following is text near the cursor — match its tone and thread, don't repeat it.\nBefore cursor: Hi Sam\nAfter cursor: Thanks",
+            ],
+            true,
+          ),
+        ).toBe(
+          buildComposerSystemPrompt({
+            ...options,
+            tone,
+            selectedText: ' Old draft ',
+            contextBefore: ' Hi Sam ',
+            contextAfter: ' Thanks ',
+          }),
+        );
+      }
       const swift = fs.readFileSync(
         path.resolve(__dirname, '../../../plugins/keyboard-extension/ios/DirectAssistant.swift'),
         'utf8',
       );
       expect(swift).toContain(
-        'REWRITE TARGET:\\nThe text inside <selected_text> is selected in the field — your output replaces it in full. Apply the instruction to the entire selected text from start to finish without summarizing or omitting any sentences or paragraphs unless explicitly asked, and preserve paragraph breaks unless the instruction asks to change them.\\n\\n<selected_text>\\n\\(selectedText)\\n</selected_text>',
+        'REWRITE TARGET:\\nThe text inside <\\(tag)> is selected in the field — your output replaces it in full. Apply the instruction to the entire selected text from start to finish without summarizing or omitting any sentences or paragraphs unless explicitly asked, and preserve paragraph breaks unless the instruction asks to change them.\\n\\n<\\(tag)>\\n\\(selectedText)\\n</\\(tag)>',
       );
       expect(swift).toContain(
         "The following is text near the cursor — match its tone and thread, don't repeat it.",

@@ -277,13 +277,19 @@ export function readKeyboardAgentDraft(): string | null {
   }
 }
 
+function clampUtf16(value: string, maxChars: number): string {
+  if (value.length <= maxChars) return value;
+  const last = value.charCodeAt(maxChars - 1);
+  // Avoid splitting a UTF-16 surrogate pair (e.g. an emoji) at the boundary.
+  const end = last >= 0xd800 && last <= 0xdbff ? maxChars - 1 : maxChars;
+  return value.slice(0, end);
+}
+
 // Enforces the 5-version cap and trims oversized strings to stay within the
 // keyboard extension's jetsam budget. Adjusts activeIndex after each trim.
 export function writeKeyboardAgentResult(input: KeyboardAgentResultInput): void {
   const droppedByCap = Math.max(0, input.versions.length - MAX_VERSIONS);
-  const versions = input.versions
-    .slice(-MAX_VERSIONS)
-    .map((v) => (v.length > MAX_VERSION_CHARS ? v.slice(0, MAX_VERSION_CHARS) : v));
+  const versions = input.versions.slice(-MAX_VERSIONS).map((v) => clampUtf16(v, MAX_VERSION_CHARS));
 
   let activeIndex = Math.max(0, input.activeIndex - droppedByCap);
 
