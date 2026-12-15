@@ -345,17 +345,39 @@ private enum AudioTranscoder {
   }
 }
 
-// Splits an Ogg-Opus file into smaller, standalone Ogg-Opus files by re-paginating
-// at the container level without re-encoding. Each chunk replays the OpusHead and
-// OpusTags header pages and carries a run of audio pages, renumbered with recomputed
-// CRCs, so the cloud transcriber can decode each chunk independently.
+// Splits a single-link Ogg-Opus or Ogg-Vorbis file into smaller, standalone Ogg files
+// by re-paginating at the container level without re-encoding. Each chunk replays the
+// codec header pages and carries a run of audio pages, renumbered with recomputed CRCs,
+// so the cloud transcriber can decode each chunk independently.
 private enum OggSplitter {
+  private static let opusHeadMagic: [UInt8] = Array("OpusHead".utf8)
+  private static let vorbisHeadMagic: [UInt8] = Array("\u{01}vorbis".utf8)
+
   private struct Page {
     let bytes: [UInt8]
     let headerType: UInt8
     let granule: UInt64
     let serialNumber: UInt32
     let completedPackets: Int
+  }
+
+  private static func requiredHeaderPackets(for page0: Page) -> (count: Int, isOpus: Bool)? {
+    guard page0.bytes.count >= 28 else { return nil }
+    let segmentCount = Int(page0.bytes[26])
+    let payloadStart = 27 + segmentCount
+    guard payloadStart < page0.bytes.count else { return nil }
+    let payload = page0.bytes[payloadStart...]
+    if payload.count >= opusHeadMagic.count,
+      payload.prefix(opusHeadMagic.count).elementsEqual(opusHeadMagic)
+    {
+      return (2, true) // OpusHead + OpusTags
+    }
+    if payload.count >= vorbisHeadMagic.count,
+      payload.prefix(vorbisHeadMagic.count).elementsEqual(vorbisHeadMagic)
+    {
+      return (3, false) // Vorbis identification + comment + setup
+    }
+    return nil
   }
 
   static func split(inputUri: String, maxBytes: Int) throws -> [String: Any] {
@@ -365,41 +387,43 @@ private enum OggSplitter {
     guard FileManager.default.fileExists(atPath: inputUrl.path) else {
       throw AudioToolsError.missingFile(inputUrl.path)
     }
-    guard OggOpusDecoder.isOggOpusFile(at: inputUrl) else {
-      throw AudioToolsError.conversionFailed("not an Ogg-Opus stream")
-    }
 
     let bytes = [UInt8](try Data(contentsOf: inputUrl))
     let pages = try parsePages(bytes)
-    guard let primarySerial = pages.first?.serialNumber else {
+    guard let firstPage = pages.first, let headerSpec = requiredHeaderPackets(for: firstPage) else {
       throw AudioToolsError.conversionFailed("not a splittable Ogg stream")
     }
-    // Container-level splitting only supports single-link, non-multiplexed Ogg-Opus files.
+    let primarySerial = firstPage.serialNumber
+    // Container-level splitting only supports single-link, non-multiplexed Ogg files;
+    // chained/multiplexed Ogg-Opus files fall back to splitToChunks WAV decoding.
     for (index, page) in pages.enumerated() {
       if page.serialNumber != primarySerial || (index > 0 && (page.headerType & 0x02) != 0) {
         throw AudioToolsError.conversionFailed("not a splittable Ogg stream")
       }
     }
 
-    // Header pages carry the first two packets (OpusHead + OpusTags). Counting completed
-    // packets instead of checking granule == 0 handles multi-page OpusTags whose
+    // Counting completed packets handles multi-page comment/OpusTags headers whose
     // intermediate pages carry granule -1 (UInt64.max).
     var headerCount = 0
     var completedHeaderPackets = 0
     for page in pages {
       headerCount += 1
       completedHeaderPackets += page.completedPackets
-      if completedHeaderPackets >= 2 {
+      if completedHeaderPackets >= headerSpec.count {
         break
       }
     }
-    guard completedHeaderPackets >= 2, headerCount < pages.count else {
+    guard completedHeaderPackets >= headerSpec.count, headerCount < pages.count else {
       throw AudioToolsError.conversionFailed("not a splittable Ogg stream")
     }
 
     let headerPages = Array(pages[0..<headerCount])
     let audioPages = Array(pages[headerCount...])
     let headerSize = headerPages.reduce(0) { $0 + $1.bytes.count }
+    // Ensure oversized headers (e.g. >4 MB cover art) trigger WAV fallback instead of 413s.
+    guard headerSize < maxBytes else {
+      throw AudioToolsError.conversionFailed("Ogg headers exceed chunk size limit")
+    }
 
     var groups: [[Page]] = []
     var current: [Page] = []
@@ -420,27 +444,36 @@ private enum OggSplitter {
 
     let batchId = UUID().uuidString
     var chunkUris: [String] = []
-    for (groupIndex, group) in groups.enumerated() {
-      let allPages = headerPages + group
-      var out: [UInt8] = []
-      for (pageIndex, page) in allPages.enumerated() {
-        out.append(
-          contentsOf: reserialize(
-            page: page.bytes,
-            sequence: UInt32(pageIndex),
-            isFirst: pageIndex == 0,
-            isLast: pageIndex == allPages.count - 1
+    do {
+      for (groupIndex, group) in groups.enumerated() {
+        let allPages = headerPages + group
+        var out: [UInt8] = []
+        for (pageIndex, page) in allPages.enumerated() {
+          out.append(
+            contentsOf: reserialize(
+              page: page.bytes,
+              sequence: UInt32(pageIndex),
+              isFirst: pageIndex == 0,
+              isLast: pageIndex == allPages.count - 1
+            )
           )
-        )
+        }
+        let chunkUrl = URL(fileURLWithPath: NSTemporaryDirectory())
+          .appendingPathComponent("audiotools_\(batchId)_opus-\(String(format: "%03d", groupIndex)).ogg")
+        try Data(out).write(to: chunkUrl)
+        chunkUris.append(chunkUrl.absoluteString)
       }
-      let chunkUrl = URL(fileURLWithPath: NSTemporaryDirectory())
-        .appendingPathComponent("audiotools_\(batchId)_opus-\(String(format: "%03d", groupIndex)).ogg")
-      try Data(out).write(to: chunkUrl)
-      chunkUris.append(chunkUrl.absoluteString)
+    } catch {
+      for chunkUri in chunkUris {
+        if let url = AudioTranscoder.fileUrl(from: chunkUri) {
+          try? FileManager.default.removeItem(at: url)
+        }
+      }
+      throw error
     }
 
     let lastGranule = audioPages.last(where: { $0.granule != UInt64.max })?.granule ?? 0
-    let durationMs = Int(Double(lastGranule) / 48000.0 * 1000)
+    let durationMs = headerSpec.isOpus ? Int(Double(lastGranule) / 48000.0 * 1000) : 0
     return ["chunks": chunkUris, "durationMs": durationMs]
   }
 
@@ -538,15 +571,10 @@ public class AudioToolsModule: Module {
         do {
           promise.resolve(try AudioTranscoder.transcodeToWav(inputUri: inputUri))
         } catch {
-          let code: String
-          if Self.isOutOfSpaceError(error) {
-            code = "AUDIO_DISK_FULL_ERROR"
-          } else if case AudioToolsError.unsupportedOggCodec = error {
-            code = "AUDIO_UNSUPPORTED_OGG_CODEC"
-          } else {
-            code = "AUDIO_TRANSCODE_ERROR"
-          }
-          promise.reject(code, error.localizedDescription)
+          promise.reject(
+            Self.rejectCode(for: error, fallback: "AUDIO_TRANSCODE_ERROR"),
+            error.localizedDescription
+          )
         }
       }
     }
@@ -556,7 +584,10 @@ public class AudioToolsModule: Module {
         do {
           promise.resolve(try OggSplitter.split(inputUri: inputUri, maxBytes: maxBytes))
         } catch {
-          promise.reject("AUDIO_CHUNK_ERROR", error.localizedDescription)
+          promise.reject(
+            Self.rejectCode(for: error, fallback: "AUDIO_CHUNK_ERROR"),
+            error.localizedDescription
+          )
         }
       }
     }
@@ -568,7 +599,10 @@ public class AudioToolsModule: Module {
             try AudioTranscoder.splitToChunks(inputUri: inputUri, segmentSeconds: segmentSeconds)
           )
         } catch {
-          promise.reject("AUDIO_CHUNK_ERROR", error.localizedDescription)
+          promise.reject(
+            Self.rejectCode(for: error, fallback: "AUDIO_CHUNK_ERROR"),
+            error.localizedDescription
+          )
         }
       }
     }
@@ -580,6 +614,16 @@ public class AudioToolsModule: Module {
         }
       }
     }
+  }
+
+  private static func rejectCode(for error: Error, fallback: String) -> String {
+    if isOutOfSpaceError(error) {
+      return "AUDIO_DISK_FULL_ERROR"
+    }
+    if case AudioToolsError.unsupportedOggCodec = error {
+      return "AUDIO_UNSUPPORTED_OGG_CODEC"
+    }
+    return fallback
   }
 
   private static func isOutOfSpaceError(_ error: Error) -> Bool {

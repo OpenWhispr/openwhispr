@@ -23,7 +23,7 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
   AppGroupStorage: { getAppGroupContainerPath: () => null },
 }));
 
-import { CallImportError } from '@/lib/callImportError';
+import { CallImportError, isExpectedCallImportRefusal } from '@/lib/callImportError';
 import { Sentry } from '@/lib/sentry';
 import {
   deriveImportedCallTitle,
@@ -194,6 +194,7 @@ describe('toFriendlyCallImportError', () => {
       code: 'AUDIO_UNSUPPORTED_OGG_CODEC',
     });
     expect(toFriendlyCallImportError(vorbisErr)).toMatch(/Only Opus audio inside Ogg/i);
+    expect(isExpectedCallImportRefusal(vorbisErr)).toBe(true);
   });
 });
 

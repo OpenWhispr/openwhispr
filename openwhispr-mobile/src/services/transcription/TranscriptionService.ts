@@ -555,10 +555,12 @@ export class TranscriptionService {
     const rawUploadFileName =
       fileName || getFileNameFromUri(audioUri) || `recording.${normalizedExtension}`;
     // Match chunked Ogg uploads (`.ogg` + `audio/ogg`) so upstream cloud providers that
-    // infer codec from the filename extension never reject `.opus` or `.oga`.
+    // infer codec from the filename extension never reject `.opus`, `.oga`, or extensionless names.
     const uploadFileName =
       finalMimeType === 'audio/ogg'
-        ? rawUploadFileName.replace(/\.(opus|oga)$/i, '.ogg')
+        ? rawUploadFileName.includes('.')
+          ? rawUploadFileName.replace(/\.(opus|oga)$/i, '.ogg')
+          : `${rawUploadFileName}.ogg`
         : rawUploadFileName;
 
     const parameters: Record<string, string> = {
@@ -637,9 +639,26 @@ export class TranscriptionService {
           : INLINE_SAFE_EXTENSIONS,
       );
       if (plan === 'ogg') {
-        const { chunks } = await AudioTools.splitOggOpus(audioUri, CLOUD_INLINE_LIMIT);
-        // Ogg chunks are cut by size, so their lengths in time are unknown.
-        return this.transcribeChunked(chunks, 'audio/ogg', parameters, sessionCookie, null);
+        try {
+          const { chunks } = await AudioTools.splitOggOpus(audioUri, CLOUD_INLINE_LIMIT);
+          // Ogg chunks are cut by size, so their lengths in time are unknown.
+          return this.transcribeChunked(chunks, 'audio/ogg', parameters, sessionCookie, null);
+        } catch (oggSplitError) {
+          // Chained, multiplexed, or oversized-header Ogg-Opus files cannot be container-split;
+          // fall back to streaming WAV chunking via OggOpusDecoder unless disk is full.
+          const code = (oggSplitError as { code?: string } | null | undefined)?.code;
+          if (code === 'AUDIO_DISK_FULL_ERROR') {
+            throw oggSplitError;
+          }
+          const { chunks } = await AudioTools.splitToChunks(audioUri, CLOUD_CHUNK_SECONDS);
+          return this.transcribeChunked(
+            chunks,
+            'audio/wav',
+            parameters,
+            sessionCookie,
+            CLOUD_CHUNK_SECONDS,
+          );
+        }
       }
       if (plan === 'wav') {
         const { chunks } = await AudioTools.splitToChunks(audioUri, CLOUD_CHUNK_SECONDS);

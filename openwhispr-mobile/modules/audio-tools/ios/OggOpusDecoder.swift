@@ -278,7 +278,7 @@ enum OggOpusDecoder {
         }
 
         if status != noErr {
-          if status == kAudioConverterErr_InvalidInputSize && stream.reachedEos {
+          if status == kAudioConverterErr_InvalidInputSize && context.inputExhausted {
             shouldStop = true
           } else {
             throw OggOpusDecoderError.decodeFailed(status)
@@ -377,6 +377,7 @@ enum OggOpusDecoder {
     let packetDescPtr: UnsafeMutablePointer<AudioStreamPacketDescription>
     private var packetDataPtr: UnsafeMutableRawPointer?
     private var packetDataCapacity = 0
+    var inputExhausted = false
     var streamError: Error?
 
     init(stream: OggPacketStream, channelCount: UInt32) {
@@ -422,6 +423,10 @@ enum OggOpusDecoder {
       return noErr
     }
     let context = Unmanaged<DecoderContext>.fromOpaque(inUserData).takeUnretainedValue()
+    if context.streamError != nil {
+      ioNumberDataPackets.pointee = 0
+      return noErr
+    }
     do {
       while let packet = try context.stream.nextPacket() {
         let frames = OggOpusDecoder.packetFramesAt48k(packet)
@@ -438,6 +443,7 @@ enum OggOpusDecoder {
         ioNumberDataPackets.pointee = 1
         return noErr
       }
+      context.inputExhausted = true
       ioNumberDataPackets.pointee = 0
       return noErr
     } catch {

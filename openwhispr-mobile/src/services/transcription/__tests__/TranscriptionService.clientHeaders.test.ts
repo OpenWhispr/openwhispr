@@ -377,5 +377,66 @@ describe('chunked transcription timing', (): void => {
         fileMimeType: 'audio/wav',
       }),
     );
+
+    jest.mocked(FileSystem.getInfoAsync).mockResolvedValueOnce({
+      exists: true,
+      isDirectory: false,
+      uri: 'file:///cache/voice',
+      size: 64 * 1024,
+      modificationTime: 0,
+    });
+    jest.mocked(BackgroundUploader.upload).mockResolvedValueOnce({
+      status: 200,
+      body: JSON.stringify({ text: 'Extensionless.' }),
+    });
+
+    await TranscriptionService.transcribe({
+      audioUri: 'file:///cache/voice',
+      fileName: 'WhatsApp Voice Note',
+      mimeType: 'audio/ogg; codecs=opus',
+      provider: 'cloud',
+      requestContext: 'file',
+    });
+
+    expect(BackgroundUploader.upload).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        fileName: 'WhatsApp Voice Note.ogg',
+        fileMimeType: 'audio/ogg',
+      }),
+    );
+  });
+
+  it('falls back from splitOggOpus to WAV splitToChunks when container splitting fails on chained/multiplexed Ogg', async (): Promise<void> => {
+    jest.mocked(FileSystem.getInfoAsync).mockResolvedValueOnce({
+      exists: true,
+      isDirectory: false,
+      uri: 'file:///chained.opus',
+      size: 8 * 1024 * 1024,
+      modificationTime: 0,
+    });
+    jest
+      .mocked(AudioTools.splitOggOpus)
+      .mockRejectedValueOnce(
+        Object.assign(new Error('not a splittable Ogg stream'), { code: 'AUDIO_CHUNK_ERROR' }),
+      );
+    jest.mocked(AudioTools.splitToChunks).mockResolvedValueOnce({
+      chunks: ['file:///w0.wav'],
+      durationMs: 60_000,
+    });
+    jest.mocked(BackgroundUploader.upload).mockResolvedValueOnce({
+      status: 200,
+      body: JSON.stringify({ text: 'Recovered via WAV.' }),
+    });
+
+    const result = await TranscriptionService.transcribe({
+      audioUri: 'file:///chained.opus',
+      fileName: 'chained.opus',
+      mimeType: 'audio/opus',
+      provider: 'cloud',
+      requestContext: 'file',
+    });
+
+    expect(AudioTools.splitToChunks).toHaveBeenCalledWith('file:///chained.opus', 120);
+    expect(result.text).toBe('Recovered via WAV.');
   });
 });

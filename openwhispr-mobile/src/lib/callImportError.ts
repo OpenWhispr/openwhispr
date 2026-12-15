@@ -45,6 +45,7 @@ export function isExpectedCallImportRefusal(error: unknown): boolean {
   const code = getCallImportErrorCode(error);
   return (
     code === 'UNSUPPORTED_FORMAT' ||
+    code === 'AUDIO_UNSUPPORTED_OGG_CODEC' ||
     code === 'EMPTY_AUDIO' ||
     code === 'MEETING_ACTIVE' ||
     code === 'UNSUPPORTED_PLATFORM' ||

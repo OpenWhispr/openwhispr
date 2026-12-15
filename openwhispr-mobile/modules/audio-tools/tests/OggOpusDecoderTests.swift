@@ -572,7 +572,46 @@ struct OggOpusDecoderTestRunner {
     try Data(multiPageBytes).write(to: multiPageUrl)
     let multiPageSamples = try decodeSamples(at: multiPageUrl)
     assertTrue(multiPageSamples.count >= 63_000 && multiPageSamples.count <= 65_000, "multi-page 4s stream decoded ~64k samples (got \(multiPageSamples.count))")
-    print("PASS: multi-page streaming & buffer compaction")
+
+    // Mixed packet durations mid-stream (20ms + 60ms + 20ms) and multi-page >255-byte audio packet
+    let pkts20 = encodeTestOpusPackets(frequencyHz: 440.0, durationSeconds: 0.4, framesPerPacket: 960, channels: 1)
+    let pkts60 = encodeTestOpusPackets(frequencyHz: 440.0, durationSeconds: 0.6, framesPerPacket: 2880, channels: 1)
+    var mixedBytes: [UInt8] = []
+    mixedBytes.append(contentsOf: makeOggPage(packets: [makeOpusHead(channels: 1)], headerType: 0x02, granule: 0, serial: 120, sequence: 0))
+    mixedBytes.append(contentsOf: makeOggPage(packets: [makeOpusTags()], headerType: 0x00, granule: 0, serial: 120, sequence: 1))
+    let totalMixed48k = UInt64(pkts20.count * 2) * 960 + UInt64(pkts60.count) * 2880
+    mixedBytes.append(
+      contentsOf: makeOggPage(
+        packets: pkts20 + pkts60 + pkts20,
+        headerType: 0x04,
+        granule: totalMixed48k,
+        serial: 120,
+        sequence: 2
+      )
+    )
+    let mixedUrl = tmpDir.appendingPathComponent("mixed-durations.opus")
+    try Data(mixedBytes).write(to: mixedUrl)
+    let mixedSamples = try decodeSamples(at: mixedUrl)
+    let expectedMixed = Int(Double(totalMixed48k - 312) / 3.0)
+    assertTrue(
+      abs(mixedSamples.count - expectedMixed) <= 200,
+      "mixed 20ms/60ms stream decoded ~\(expectedMixed) samples (got \(mixedSamples.count))"
+    )
+
+    // Multi-page audio packet: RFC 6716 Code-3 padded packet >300 bytes split across 2 Ogg pages
+    let baseFrame = pkts20[0]
+    let tocBase = baseFrame[0] & 0xFC
+    let paddedPkt: [UInt8] = [tocBase | 0x03, 0x41, 255, 50] + Array(baseFrame.dropFirst()) + [UInt8](repeating: 0, count: 304)
+    var splitPktFile: [UInt8] = []
+    splitPktFile.append(contentsOf: makeOggPage(packets: [makeOpusHead(channels: 1, preSkip: 0)], headerType: 0x02, granule: 0, serial: 121, sequence: 0))
+    splitPktFile.append(contentsOf: makeOggPage(packets: [makeOpusTags()], headerType: 0x00, granule: 0, serial: 121, sequence: 1))
+    let (splitPktPages, _) = makeMultiPagePacket(paddedPkt, serial: 121, startSequence: 2, finalGranule: 960, isEos: true, maxSegmentsPerPage: 1)
+    splitPktFile.append(contentsOf: splitPktPages)
+    let splitPktUrl = tmpDir.appendingPathComponent("multi-page-audio-pkt.opus")
+    try Data(splitPktFile).write(to: splitPktUrl)
+    let splitPktSamples = try decodeSamples(at: splitPktUrl)
+    assertTrue(splitPktSamples.count >= 250 && splitPktSamples.count <= 320, "multi-page audio packet decoded ~320 samples (got \(splitPktSamples.count))")
+    print("PASS: multi-page streaming, mixed 20ms/60ms durations & multi-page audio packet")
 
     // 7. Magic-byte detection, CRC-32 verification, mappingFamily, orphaned continuation, and RFC 6716 cap
     let renamedUrl = tmpDir.appendingPathComponent("whatsapp-voice-note.tmp")
