@@ -216,6 +216,10 @@ export function useVoiceDraft({
   }, [allowStreaming, isSignedIn, useLocalWhisper, cloudTranscriptionMode]);
 
   useEffect(() => {
+    if (status === "idle") {
+      setElapsed(0);
+      return;
+    }
     if (status !== "recording") return;
     setElapsed(0);
     const id = setInterval(() => setElapsed((s) => s + 1), 1000);
@@ -415,8 +419,11 @@ export function useVoiceDraft({
   const stop = useCallback(() => {
     if (openingRef.current) openingRef.current.abandoned = true;
     if (recorderRef.current) {
-      recorderRef.current.stop();
+      if (recorderRef.current.state !== "inactive") {
+        recorderRef.current.stop();
+      }
     } else if (streamOnlyActiveRef.current) {
+      streamOnlyActiveRef.current = false;
       void finishRecording();
     }
   }, [finishRecording]);

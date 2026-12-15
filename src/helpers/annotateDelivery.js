@@ -13,6 +13,7 @@ const ANNOTATE_TEMP_SUBDIR = "openwhispr-annotate";
 const TEMP_SWEEP_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const FOCUS_SETTLE_MS = 140;
 const SPLIT_PASTE_SETTLE_MS = 180;
+const ACTIVATION_SETTLE_MS = 350;
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -92,8 +93,6 @@ function notifyUser(title, body) {
   } catch {}
 }
 
-const ACTIVATION_SETTLE_MS = 350;
-
 async function activateTargetWindow(
   target,
   { textEditMonitor, selectionManager, platform = process.platform } = {}
@@ -101,15 +100,34 @@ async function activateTargetWindow(
   if (!target) return false;
   if (platform === "darwin") {
     const hasPid = Number.isInteger(target.pid) && target.pid > 0;
+    const needsWindowRaise =
+      hasPid &&
+      Boolean(target.matchedTitle) &&
+      (target.windowCount || 0) > 1 &&
+      typeof textEditMonitor?.raiseWindowByTitle === "function";
+
     // An already-frontmost Chromium app loses its field's focus when activated
-    // again (#668), so it is left alone.
-    if (hasPid && (await textEditMonitor?._readFrontmostPid?.()) === target.pid) return true;
+    // again (#668), so it is left alone unless a specific background window must
+    // be raised first.
+    if (hasPid && (await textEditMonitor?._readFrontmostPid?.()) === target.pid) {
+      if (needsWindowRaise) {
+        const raised = await textEditMonitor.raiseWindowByTitle(target.pid, target.matchedTitle);
+        if (!raised) return false;
+        await delay(ACTIVATION_SETTLE_MS);
+      }
+      return true;
+    }
     // Activating a process leaves a minimized window in the Dock; reopening the app
     // restores it. The window then needs a moment before its input takes a paste.
     const reopened = target.bundleId ? await runExec("open", ["-b", target.bundleId]) : false;
     const activated = hasPid ? Boolean(await textEditMonitor?.activatePid?.(target.pid)) : reopened;
-    if (activated) await new Promise((resolve) => setTimeout(resolve, ACTIVATION_SETTLE_MS));
-    return activated;
+    if (!activated) return false;
+    if (needsWindowRaise) {
+      const raised = await textEditMonitor.raiseWindowByTitle(target.pid, target.matchedTitle);
+      if (!raised) return false;
+    }
+    await delay(ACTIVATION_SETTLE_MS);
+    return true;
   }
 
   if (platform === "win32") {
@@ -146,7 +164,14 @@ async function isTargetFrontmost(
     return wanted !== null && front?.kind === "win-hwnd" && parseWindowHandle(front.id) === wanted;
   }
   // wmctrl lists window ids in hex, xdotool in decimal.
-  return front?.kind === "x11-window" && Number(front.id) === Number(target.windowId);
+  const wantedX11 = target.windowId != null && target.windowId !== "" ? Number(target.windowId) : 0;
+  const frontX11 = front?.id != null && front.id !== "" ? Number(front.id) : 0;
+  return (
+    front?.kind === "x11-window" &&
+    Number.isFinite(wantedX11) &&
+    wantedX11 > 0 &&
+    frontX11 === wantedX11
+  );
 }
 
 async function deliverAnnotation({
@@ -174,23 +199,23 @@ async function deliverAnnotation({
   };
 
   // Terminal CLIs (Gemini @path, Claude Code path attachment) split on spaces;
-  // macOS userData ("Application Support") contains a space, so a terminal gets
-  // a space-free temp copy whenever existingFilePath has whitespace.
-  const needsSpaceFreePath =
-    resolvedTarget.deliveryMode === "path-and-text" &&
-    typeof existingFilePath === "string" &&
-    /\s/.test(existingFilePath);
-  const tempDir =
-    existingFilePath && !needsSpaceFreePath
-      ? null
-      : getAnnotateTempDir({ spaceFree: needsSpaceFreePath });
-  const filePath = tempDir ? saveAnnotationPng(pngBuffer, { dir: tempDir }) : existingFilePath;
+  // both macOS userData ("Application Support") and Windows profiles with spaces
+  // ("C:\Users\First Last\...") require a space-free temp path for terminal delivery.
+  const isTerminalDelivery = resolvedTarget.deliveryMode === "path-and-text";
+  const existingHasSpaces = typeof existingFilePath === "string" && /\s/.test(existingFilePath);
+  const canReuseExisting = Boolean(existingFilePath) && (!isTerminalDelivery || !existingHasSpaces);
+  const tempDir = canReuseExisting ? null : getAnnotateTempDir({ spaceFree: isTerminalDelivery });
+  const filePath = tempDir
+    ? saveAnnotationPng(pngBuffer, { dir: tempDir })
+    : canReuseExisting
+      ? existingFilePath
+      : null;
   setImmediate(() => sweepStaleAnnotationTempFiles());
 
   const notifyParams = {
     target: resolvedTarget.label,
     pasteKey: platform === "darwin" ? "⌘V" : "Ctrl+V",
-    fileName: path.basename(filePath),
+    fileName: filePath ? path.basename(filePath) : "",
   };
   const t = (key) => i18nMain.t(`annotate.notifications.${key}`, notifyParams);
 
@@ -237,7 +262,7 @@ async function deliverAnnotation({
     };
   }
 
-  if (needsSpaceFreePath && !tempDir) {
+  if (isTerminalDelivery && !filePath) {
     return copyInstead("no_space_free_path", "pasteUnavailableBody");
   }
 
@@ -250,7 +275,13 @@ async function deliverAnnotation({
 
   const targetWindow = resolvedTarget.windowId || undefined;
   const confirmTarget = () => isTargetFrontmost(resolvedTarget, focus);
+  const canVerifyFrontmost =
+    platform === "darwin"
+      ? typeof textEditMonitor?._readFrontmostPid === "function"
+      : typeof selectionManager?._probeTarget === "function";
+  const validateTarget = canVerifyFrontmost ? confirmTarget : undefined;
 
+  let imageAlreadyPasted = false;
   try {
     if (resolvedTarget.deliveryMode === "path-and-text") {
       const { cliAgentId } = resolvedTarget;
@@ -259,7 +290,11 @@ async function deliverAnnotation({
         cleanTranscript,
         cliAgentId
       );
-      const pasteOptions = { allowClipboardFallback: true, targetWindow };
+      const pasteOptions = {
+        allowClipboardFallback: true,
+        targetWindow,
+        ...(validateTarget ? { validateTarget } : {}),
+      };
 
       // Each paste restores the clipboard it found, and the second starts once the
       // first has restored, so the pair ends on the user's own clipboard.
@@ -268,10 +303,26 @@ async function deliverAnnotation({
         await lastPaste?.restoreComplete;
         await delay(SPLIT_PASTE_SETTLE_MS);
         lastPaste = await clipboardManager.pasteText(followUpText, pasteOptions);
+      } else if (followUpText && lastPaste?.pasted === false) {
+        // Primary paste fell back to clipboard: keep the full combined prompt so
+        // the spoken transcript isn't dropped behind the image path alone.
+        try {
+          const { clipboard } = require("electron");
+          clipboard?.writeText?.(`${primaryText}${followUpText}`);
+        } catch {}
       }
 
-      // Enter in a terminal with no agent CLI would run the pasted line as a command.
-      if (autoSubmit && cliAgentId && lastPaste?.pasted !== false) {
+      if (lastPaste?.pasted === false) {
+        notify(t("copiedForTitle"), t("pasteUnavailableBody"));
+      }
+
+      // Enter in a terminal with no confirmed agent CLI would run the pasted line as a command.
+      const allowAutoSubmit =
+        autoSubmit &&
+        Boolean(cliAgentId) &&
+        resolvedTarget.autoSubmitSafe !== false &&
+        lastPaste?.pasted !== false;
+      if (allowAutoSubmit) {
         await lastPaste?.restoreComplete;
         await delay(80);
         await clipboardManager.pressEnter({ confirmTarget });
@@ -292,8 +343,12 @@ async function deliverAnnotation({
       transcript: cleanTranscript,
       autoSubmit,
       confirmTarget,
+      validateTarget,
       targetWindow,
       allowClipboardFallback: true,
+      onImagePasted: () => {
+        imageAlreadyPasted = true;
+      },
     });
 
     if (result?.pasted === false) {
@@ -315,6 +370,24 @@ async function deliverAnnotation({
       { error: error.message, targetId: resolvedTarget.id },
       "annotate"
     );
+    // If the image already pasted and only the text paste threw, preserve the
+    // transcript on the clipboard instead of overwriting it with the image.
+    if (imageAlreadyPasted && cleanTranscript) {
+      try {
+        const { clipboard } = require("electron");
+        clipboard?.writeText?.(cleanTranscript);
+      } catch {}
+      notify(t("copiedForTitle"), t("pasteFailedBody"));
+      return {
+        success: true,
+        delivered: false,
+        fallbackCopied: true,
+        mode: "clipboard-fallback",
+        targetLabel: resolvedTarget.label,
+        filePath,
+        error: error.message,
+      };
+    }
     return copyInstead(error.message, "pasteFailedBody");
   }
 }

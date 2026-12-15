@@ -1141,7 +1141,9 @@ class ClipboardManager {
       // puts it on the pasteboard as a transient, this-Mac-only promise; a plain write
       // here would let clipboard managers and Universal Clipboard pick it up.
       const fastPasteHoldsTranscript =
-        platform === "darwin" && shouldRestore && !!this.resolveFastPasteBinary();
+        platform === "darwin" &&
+        (shouldRestore || options.transientTranscript === true) &&
+        !!this.resolveFastPasteBinary();
 
       // Apps paste the clipboard; terminals given Shift+Insert (niri always sends it)
       // paste the primary selection.
@@ -2889,7 +2891,7 @@ Would you like to open System Settings now?`;
           const proc = spawn(command, args, { stdio: "ignore" });
           const timer = setTimeout(() => {
             killProcess(proc, "SIGKILL");
-            reject(new Error("Image paste timed out"));
+            reject(Object.assign(new Error("Image paste timed out"), { timedOut: true }));
           }, FAST_PASTE_TIMEOUT_MS);
           proc.on("error", (err) => {
             clearTimeout(timer);
@@ -2898,7 +2900,7 @@ Would you like to open System Settings now?`;
           proc.on("close", (code) => {
             clearTimeout(timer);
             if (code === 0) resolve();
-            else reject(new Error(`Image paste failed (code ${code})`));
+            else reject(Object.assign(new Error(`Image paste failed (code ${code})`), { code }));
           });
         });
 
@@ -2907,7 +2909,10 @@ Would you like to open System Settings now?`;
           await runCmd(fastPasteBinary, ["--force-paste-shortcut"]);
           return { pasted: true };
         } catch (error) {
-          if (!this.canPasteWithOsascript()) throw error;
+          // Match pasteMacOS: exit code 3 (unresolvable keyboard layout, e.g. Dvorak
+          // where key code 9 is Cmd+K) and timeouts (risk of double paste) must never
+          // fall back to osascript key code 9.
+          if (error?.code === 3 || error?.timedOut || !this.canPasteWithOsascript()) throw error;
         }
       }
       if (!this.canPasteWithOsascript()) {
@@ -2999,7 +3004,9 @@ Would you like to open System Settings now?`;
       );
     }
 
-    return this.commandExists("xdotool") && this._runKeystroke("xdotool", ["key", "Return"]);
+    if (!this.commandExists("xdotool")) return false;
+    await this._awaitModifierRelease?.();
+    return this._runKeystroke("xdotool", ["key", "--clearmodifiers", "Return"]);
   }
 
   /**
@@ -3020,13 +3027,17 @@ Would you like to open System Settings now?`;
     transcript = "",
     autoSubmit = false,
     confirmTarget,
+    validateTarget,
     targetWindow,
     restoreClipboard = true,
     allowClipboardFallback = true,
     imageSettleMs = 320,
+    onImagePasted,
   } = {}) {
     const platform = process.platform;
     const originalClipboard = restoreClipboard ? this._saveClipboard() : null;
+    const originalPrimary =
+      platform === "linux" && restoreClipboard ? this._readPrimarySelection() : null;
     const image = nativeImage.createFromBuffer(pngBuffer);
     if (image.isEmpty()) {
       throw new Error("Cannot paste empty PNG image");
@@ -3055,6 +3066,14 @@ Would you like to open System Settings now?`;
           : PASTE_DELAYS.linux;
     await new Promise((r) => setTimeout(r, pasteDelay));
 
+    if (validateTarget && !(await validateTarget())) {
+      return {
+        pasted: false,
+        reason: "target-changed",
+        restoreComplete: Promise.resolve(),
+      };
+    }
+
     const imagePasteResult = await this._sendRawPasteShortcut({ targetWindow });
     if (imagePasteResult?.pasted === false) {
       return {
@@ -3063,6 +3082,7 @@ Would you like to open System Settings now?`;
         restoreComplete: Promise.resolve(),
       };
     }
+    onImagePasted?.();
 
     const cleanTranscript = typeof transcript === "string" ? transcript.trim() : "";
     let textPasted = true;
@@ -3070,9 +3090,11 @@ Would you like to open System Settings now?`;
       await new Promise((r) => setTimeout(r, imageSettleMs));
       const textResult = await this._pasteText(cleanTranscript, {
         restoreClipboard: false,
+        transientTranscript: true,
         allowClipboardFallback,
         silentAccessibilityCheck: true,
         targetWindow,
+        ...(validateTarget ? { validateTarget } : {}),
       });
       // Wait for macOS Chromium unicode typing / keyUp to finish before pressing Enter.
       await textResult?.restoreComplete;
@@ -3094,16 +3116,31 @@ Would you like to open System Settings now?`;
           ? RESTORE_DELAYS.win32_pwsh
           : RESTORE_DELAYS.linux;
 
+    const restoreComplete =
+      (originalClipboard || originalPrimary != null) && textPasted
+        ? (async () => {
+            if (originalClipboard) {
+              await this._restoreClipboardAfterDelay(originalClipboard, {
+                delayMs: restoreDelay,
+                // Empty for an image alone: text there now is the user's own copy.
+                expectedText: cleanTranscript,
+              });
+            } else {
+              await new Promise((r) => setTimeout(r, restoreDelay));
+            }
+            if (
+              platform === "linux" &&
+              originalPrimary != null &&
+              this._readPrimarySelection() === cleanTranscript
+            ) {
+              this._writePrimarySelection(originalPrimary);
+            }
+          })()
+        : Promise.resolve();
+
     return {
       pasted: textPasted,
-      restoreComplete:
-        originalClipboard && textPasted
-          ? this._restoreClipboardAfterDelay(originalClipboard, {
-              delayMs: restoreDelay,
-              // Empty for an image alone: text there now is the user's own copy.
-              expectedText: cleanTranscript,
-            })
-          : Promise.resolve(),
+      restoreComplete,
     };
   }
 }

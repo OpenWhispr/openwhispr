@@ -224,11 +224,18 @@ class WindowManager {
 
   _updateMainContentProtection() {
     if (!this.mainWindow || this.mainWindow.isDestroyed()) return;
-    this.mainWindow.setContentProtection(Boolean(this._screenContextProtection));
+    this.mainWindow.setContentProtection(
+      Boolean(this._screenContextProtection || this._annotateContentProtection)
+    );
   }
 
   setScreenContextProtection(enabled) {
     this._screenContextProtection = Boolean(enabled);
+    this._updateMainContentProtection();
+  }
+
+  setAnnotateContentProtection(enabled) {
+    this._annotateContentProtection = Boolean(enabled);
     this._updateMainContentProtection();
   }
 
@@ -804,6 +811,7 @@ class WindowManager {
 
   startMacCompoundPushToTalk(hotkey) {
     if (!this._isOnboardingInputAllowed("dictation")) return;
+    if (this._shouldBlockDictationInput()) return;
     if (this.macCompoundPushState?.active || this.isDictationProcessing()) {
       return;
     }
@@ -952,6 +960,7 @@ class WindowManager {
 
   startWindowsPushToTalk(key) {
     if (!this._isOnboardingInputAllowed("dictation")) return;
+    if (this._shouldBlockDictationInput()) return;
     if (this.winPushState?.active || this.isDictationProcessing()) {
       return;
     }
@@ -1047,10 +1056,15 @@ class WindowManager {
     }
   }
 
-  // The assistant or annotation overlay is listening: the microphone is theirs
-  // until the take ends.
+  // The assistant is recording or the annotation overlay is open/opening:
+  // hold dictation off so it can't capture the mic behind the overlay.
   _shouldBlockDictationInput() {
-    return Boolean(this.agentWindow?.isRecording() || this.annotateWindow?.isRecording());
+    return Boolean(
+      this.agentWindow?.isRecording() ||
+      this.annotateWindow?.isRecording() ||
+      this.annotateWindow?.isOpen?.() ||
+      this.annotateWindow?.opening
+    );
   }
 
   _sendDictationToggle(channel, inputKind) {
@@ -1104,7 +1118,7 @@ class WindowManager {
     const nextState = normalizeDictationLifecycle(state);
     if (attempt !== undefined) {
       if (nextState === DICTATION_LIFECYCLE.PREPARING && !this._dictationAttempt) {
-        if (this.agentWindow?.isRecording() || this.annotateWindow?.isRecording()) return false;
+        if (this._shouldBlockDictationInput()) return false;
         this._dictationAttempt = attempt;
       }
       if (this._dictationAttempt !== attempt) return false;

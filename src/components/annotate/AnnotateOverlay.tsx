@@ -145,6 +145,8 @@ export default function AnnotateOverlay() {
   const [viewportTick, setViewportTick] = useState(0);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const veilCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const paintedSessionIdRef = useRef<string | null>(null);
   const activeStrokeRef = useRef<AnnotateStroke | null>(null);
   const submittingRef = useRef(false);
   const submitGenRef = useRef(0);
@@ -223,12 +225,17 @@ export default function AnnotateOverlay() {
         setStrokes(finalStrokes);
       }
 
+      const settings = useSettingsStore.getState();
       const [voiceResult, flattened] = await Promise.all([
         voiceRef.current.stopAndCollect(),
         flattenAnnotatedImage({
           dataUrl: currentSession.screenshot.dataUrl,
           strokes: finalStrokes,
           cropMode: cropModeRef.current,
+          alsoExportFull:
+            settings.annotateSaveCaptures &&
+            cropModeRef.current === "region" &&
+            finalStrokes.length > 0,
         }),
       ]);
 
@@ -247,13 +254,16 @@ export default function AnnotateOverlay() {
 
       const combinedTranscript = [voiceResult.text, extraNote].filter(Boolean).join("\n\n");
       const targetId = targetIdRef.current;
-      const settings = useSettingsStore.getState();
 
       const result = await window.electronAPI?.annotateWindowSubmit?.({
         sessionId: currentSession.sessionId,
         pngBase64: flattened.pngBase64,
         width: flattened.width,
         height: flattened.height,
+        cropMode: cropModeRef.current,
+        fullPngBase64: flattened.fullPngBase64,
+        fullWidth: flattened.fullWidth,
+        fullHeight: flattened.fullHeight,
         annotations: summarizeStrokeAnnotations(finalStrokes),
         transcript: combinedTranscript,
         targetId,
@@ -263,7 +273,19 @@ export default function AnnotateOverlay() {
       });
 
       if (submitGenRef.current !== myGen) return;
-      if (!result?.success) throw new Error(result?.error);
+      if (!result?.success) {
+        const terminalError =
+          result?.sessionEnded ||
+          result?.error === "stale_session" ||
+          result?.error === "policy_blocked" ||
+          result?.error === "unauthorized";
+        if (terminalError) {
+          resetSessionState();
+          setSession(null);
+          return;
+        }
+        throw new Error(result?.error);
+      }
 
       // "previous" is whichever app was in front, not an agent to come back to.
       if (targetId && targetId !== "previous" && targetId !== "clipboard") {
@@ -306,10 +328,11 @@ export default function AnnotateOverlay() {
       });
       setSelectedTargetId(initial.targetId);
       setSuggestedContextLabel(initial.suggestedLabel);
+      paintedSessionIdRef.current = null;
       if (voiceRef.current.streamingOnlyProvider) {
         setNoteOpen(true);
       } else {
-        void voiceRef.current.start();
+        void voiceRef.current.start({ queueIfBusy: true });
       }
     });
 
@@ -350,7 +373,14 @@ export default function AnnotateOverlay() {
     ctx.clearRect(0, 0, cssWidth, cssHeight);
 
     const allStrokes = activeStroke ? [...strokes, activeStroke] : strokes;
-    drawStrokesOnContext(ctx, allStrokes, cssWidth, cssHeight, { spotlight: true });
+    if (!veilCanvasRef.current && typeof document !== "undefined") {
+      veilCanvasRef.current = document.createElement("canvas");
+    }
+    drawStrokesOnContext(ctx, allStrokes, cssWidth, cssHeight, {
+      spotlight: true,
+      dpr,
+      veilCanvas: veilCanvasRef.current,
+    });
   }, [activeStroke, session, strokes, viewportTick]);
 
   // Global overlay keyboard shortcuts — Escape is ALWAYS active (even while
@@ -372,13 +402,20 @@ export default function AnnotateOverlay() {
         event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement;
 
       if (event.key === "Enter" && !event.shiftKey) {
+        if (event.target instanceof HTMLButtonElement) return;
         event.preventDefault();
         void handleSubmitRef.current();
         return;
       }
 
       const letter = shortcutLetter(event);
-      if ((event.metaKey || event.ctrlKey) && letter === "z" && !inTextInput) {
+      if (
+        (event.metaKey || event.ctrlKey) &&
+        !event.shiftKey &&
+        !event.altKey &&
+        letter === "z" &&
+        !inTextInput
+      ) {
         event.preventDefault();
         setStrokes((prev) => prev.slice(0, -1));
         return;
@@ -388,12 +425,16 @@ export default function AnnotateOverlay() {
 
       if (event.key === "Tab") {
         event.preventDefault();
-        const targets = currentSession.targets;
-        if (targets.length === 0) return;
-        const idx = targets.findIndex((item) => item.id === targetIdRef.current);
+        const { visible, overflow } = splitAnnotateTargets(
+          currentSession.targets,
+          targetIdRef.current
+        );
+        const ordered = [...visible, ...overflow];
+        if (ordered.length === 0) return;
+        const idx = ordered.findIndex((item) => item.id === targetIdRef.current);
         const safeIdx = idx < 0 ? 0 : idx;
         const next =
-          targets[(safeIdx + (event.shiftKey ? targets.length - 1 : 1)) % targets.length];
+          ordered[(safeIdx + (event.shiftKey ? ordered.length - 1 : 1)) % ordered.length];
         if (next) selectTarget(next.id);
         return;
       }
@@ -401,7 +442,7 @@ export default function AnnotateOverlay() {
       // Never trigger bare single-key shortcuts when a modifier (Cmd/Ctrl/Alt) is held.
       if (event.metaKey || event.ctrlKey || event.altKey) return;
 
-      if (event.key >= "1" && event.key <= "9") {
+      if (event.key >= "1" && event.key <= "5") {
         const target = splitAnnotateTargets(currentSession.targets, targetIdRef.current).visible[
           Number(event.key) - 1
         ];
@@ -415,8 +456,9 @@ export default function AnnotateOverlay() {
       if (letter === "d") setTool("circle");
       else if (letter === "r") setTool("box");
       else if (letter === "a") setTool("arrow");
-      else if (letter === "c") setCropMode((prev) => (prev === "full" ? "region" : "full"));
-      else if (letter === "m") voiceRef.current.toggleMute();
+      else if (letter === "c" && !event.repeat)
+        setCropMode((prev) => (prev === "full" ? "region" : "full"));
+      else if (letter === "m" && !event.repeat) voiceRef.current.toggleMute();
       else if (event.key === "Backspace" && event.shiftKey) setStrokes([]);
     };
 
@@ -434,6 +476,7 @@ export default function AnnotateOverlay() {
 
   const handlePointerDown = (event: React.PointerEvent<HTMLCanvasElement>) => {
     if (event.button !== 0 || submittingRef.current) return;
+    setMoreOpen(false);
     event.currentTarget.setPointerCapture(event.pointerId);
     const point = toNormalized(event);
     if (point.y > 0.82 && !dockAtTop) setDockAtTop(true);
@@ -471,13 +514,23 @@ export default function AnnotateOverlay() {
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
+    const aspectRatio = window.innerWidth / Math.max(1, window.innerHeight);
     const finalized: AnnotateStroke = {
       ...current,
-      isClosedLoop: current.tool === "circle" ? isClosedCircleLoop(current.points) : false,
+      isClosedLoop:
+        current.tool === "circle" ? isClosedCircleLoop(current.points, aspectRatio) : false,
     };
     activeStrokeRef.current = null;
     setActiveStroke(null);
-    if (finalized.points.length >= 2) {
+    const hasUsableSpan =
+      finalized.tool === "circle"
+        ? finalized.points.length >= 2
+        : finalized.points.length >= 2 &&
+          Math.hypot(
+            finalized.points[finalized.points.length - 1].x - finalized.points[0].x,
+            finalized.points[finalized.points.length - 1].y - finalized.points[0].y
+          ) >= 0.004;
+    if (hasUsableSpan) {
       setStrokes((prev) => [...prev, finalized]);
     }
   };
@@ -524,6 +577,22 @@ export default function AnnotateOverlay() {
         src={session.screenshot.dataUrl}
         alt=""
         draggable={false}
+        onLoad={(event) => {
+          const sid = session.sessionId;
+          if (paintedSessionIdRef.current === sid) return;
+          paintedSessionIdRef.current = sid;
+          const notifyPainted = () => {
+            requestAnimationFrame(() => {
+              window.electronAPI?.annotateWindowFrameReady?.(sid);
+            });
+          };
+          const decodePromise = event.currentTarget.decode?.();
+          if (decodePromise) {
+            decodePromise.then(notifyPainted, notifyPainted);
+          } else {
+            notifyPainted();
+          }
+        }}
         className="pointer-events-none fixed inset-0 h-full w-full object-fill"
       />
 
@@ -555,8 +624,8 @@ export default function AnnotateOverlay() {
       {/* Floating compact HUD dock (auto-dodges strokes) */}
       <div
         className={cn(
-          "fixed left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-2 transition-all duration-200 max-w-[94vw]",
-          dockAtTop ? "top-5" : "bottom-5"
+          "fixed left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 transition-all duration-200 max-w-[94vw]",
+          dockAtTop ? "top-5 flex-col-reverse" : "bottom-5 flex-col"
         )}
       >
         {/* Visible voice/submit error banner */}
@@ -589,9 +658,23 @@ export default function AnnotateOverlay() {
         {suggestedContextLabel && selectedTarget && (
           <div className="rounded-full bg-green-surface px-3 py-1 text-[11px] font-medium text-green shadow-lg ring-1 ring-green-border">
             {t("annotate.overlay.lastUsedFor", {
-              context: suggestedContextLabel,
-              target: selectedTarget.shortLabel,
-            })}
+              context: "__CTX__",
+              target: "__TGT__",
+            })
+              .split(/(__CTX__|__TGT__)/)
+              .map((part, idx) =>
+                part === "__CTX__" ? (
+                  <bdi key={idx} dir="auto">
+                    {suggestedContextLabel}
+                  </bdi>
+                ) : part === "__TGT__" ? (
+                  <bdi key={idx} dir="auto">
+                    {selectedTarget.shortLabel}
+                  </bdi>
+                ) : (
+                  <React.Fragment key={idx}>{part}</React.Fragment>
+                )
+              )}
           </div>
         )}
 
@@ -674,13 +757,23 @@ export default function AnnotateOverlay() {
               )}
             >
               <span>{t("annotate.overlay.moreTargets")}</span>
-              <ChevronUp className={cn("h-3.5 w-3.5 shrink-0", moreOpen && "rotate-180")} />
+              <ChevronUp
+                className={cn(
+                  "h-3.5 w-3.5 shrink-0",
+                  (dockAtTop ? !moreOpen : moreOpen) && "rotate-180"
+                )}
+              />
             </button>
           )}
         </div>
 
         {/* Main voice + drawing tools + send bar */}
-        <div className={cn("flex items-center gap-2 rounded-2xl px-3 py-2 text-primary", panel)}>
+        <div
+          className={cn(
+            "flex max-w-[92vw] items-center gap-2 overflow-x-auto rounded-2xl px-3 py-2 text-primary",
+            panel
+          )}
+        >
           {/* Voice status & mic toggle */}
           <button
             type="button"

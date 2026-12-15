@@ -131,16 +131,27 @@ openwhispr audio delete <transcription-id> [--format json]
 
 Local-only. The cloud API does not store audio. Running this with `--remote` returns a clear "not supported" error (exit 1).
 
-### Captures
+### Captures (Local Bridge HTTP API)
+
+Saved screen annotations are exposed directly on the running desktop app's loopback HTTP bridge (read `{port, token}` from `~/.openwhispr/cli-bridge.json`; not yet exposed as `openwhispr captures` CLI subcommands):
 
 ```bash
-openwhispr captures list [--host <domain>] [--limit N] [--format json|table]
-openwhispr captures inspect <id> [--format json]
-openwhispr captures zoom <id> --region <x>,<y>,<w>,<h> [--raw] [--format json]
-openwhispr captures delete <id> [--format json]
+# List saved captures (optional ?host=<domain>&limit=N)
+curl -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:$PORT/v1/captures/list?limit=20"
+
+# Inspect a single capture's metadata and local file paths
+curl -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:$PORT/v1/captures/<id>"
+
+# Crop a high-resolution region to a temporary PNG and return its path
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"x":100,"y":100,"w":400,"h":300,"raw":false}' \
+  "http://127.0.0.1:$PORT/v1/captures/<id>/zoom"
+
+# Delete a saved capture and its PNG files
+curl -X DELETE -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:$PORT/v1/captures/<id>"
 ```
 
-Local-only (requires **Save captures for AI agents** to be enabled in Settings → Hotkeys → Screen Annotation). Captures stay on the local machine. The local bridge (`GET /v1/captures/list`, `GET /v1/captures/:id`, `POST /v1/captures/:id/zoom`, `DELETE /v1/captures/:id`) returns metadata and local file paths, never image bytes: `image_path` (the full-resolution annotated PNG), `raw_image_path` (the PNG without annotations, when saved), normalized stroke bounding boxes, the active app and page host, and the linked spoken transcript. `zoom` writes the cropped region to a temporary PNG and returns its `path`; use it to read a circled region at native Retina detail, then open that file. Results are scoped to the account signed in to the desktop app, so another account's captures are never listed and their ids return 404. When the organization disables screen context, or its policy can't be resolved, `list`, `inspect` and `zoom` return 403; `delete` still works.
+Local-only (requires **Save captures for AI agents** to be enabled in Settings → Hotkeys → Screen Annotation). Captures stay on the local machine. These endpoints return metadata and local file paths, never image bytes: `image_path` (the full-resolution annotated PNG), `raw_image_path` (the PNG without annotations, when saved), `width`/`height` matching those full-resolution PNGs, normalized stroke bounding boxes, the active app and page host, and the linked spoken transcript. `POST /v1/captures/:id/zoom` writes the cropped region to a temporary PNG and returns its `path`; use it to inspect an annotated region at native Retina detail, then open that file. Results are scoped to the account signed in to the desktop app, so another account's captures are never listed and their ids return 404. When the organization disables screen context, or its policy can't be resolved, `list`, `inspect` and `zoom` return 403; `DELETE` still works.
 
 ### Auth
 

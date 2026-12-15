@@ -23,8 +23,9 @@ const EMPTY_TAKE: AnnotateVoiceResult = { text: "", error: null };
 export function useAnnotateVoice() {
   const [opening, setOpening] = useState(false);
   const [errorKey, setErrorKey] = useState<AnnotateVoiceErrorKey | null>(null);
-  // Unmute was pressed while the muted take was still transcribing.
+  // Unmute (or reopen) was pressed while a previous take/teardown was still settling.
   const [resumeQueued, setResumeQueued] = useState(false);
+  const [teardownTick, setTeardownTick] = useState(0);
 
   const attemptRef = useRef<{ id: string; abandoned: boolean } | null>(null);
   const openingRef = useRef(false);
@@ -56,7 +57,10 @@ export function useAnnotateVoice() {
   const report = useCallback((state: "idle" | "recording" | "transcribing") => {
     const attempt = attemptRef.current;
     if (!attempt) return;
-    if (state === "idle") attemptRef.current = null;
+    if (state === "idle") {
+      attemptRef.current = null;
+      setTeardownTick((n) => n + 1);
+    }
     void window.electronAPI?.annotateWindowSetVoiceState?.(state, attempt.id).catch(() => {});
   }, []);
 
@@ -109,43 +113,49 @@ export function useAnnotateVoice() {
   cancelRef.current = cancel;
   useEffect(() => () => cancelRef.current(), []);
 
-  const start = useCallback(async (): Promise<boolean> => {
-    if (streamingOnlyProvider) return false;
-    if (attemptRef.current || openingRef.current || status !== "idle") return false;
-    setErrorKey(null);
-    const attempt = { id: crypto.randomUUID(), abandoned: false };
-    attemptRef.current = attempt;
-    openingRef.current = true;
-    setOpening(true);
-    let started = false;
-    try {
-      const admitted = await window.electronAPI?.annotateWindowSetVoiceState?.(
-        "recording",
-        attempt.id
-      );
-      if (admitted !== true || attempt.abandoned) return false;
-      captureEndedRef.current = false;
-      started = await startTake();
-      if (!started || attempt.abandoned) {
-        if (started) cancelTake();
+  const start = useCallback(
+    async (options?: { queueIfBusy?: boolean }): Promise<boolean> => {
+      if (streamingOnlyProvider) return false;
+      if (attemptRef.current || openingRef.current || status !== "idle") {
+        if (options?.queueIfBusy) setResumeQueued(true);
         return false;
       }
-      void playStartCue();
-      return true;
-    } catch {
-      return false;
-    } finally {
-      openingRef.current = false;
-      setOpening(false);
-      if (!started && attemptRef.current === attempt) report("idle");
-    }
-  }, [cancelTake, report, startTake, status, streamingOnlyProvider]);
+      setErrorKey(null);
+      const attempt = { id: crypto.randomUUID(), abandoned: false };
+      attemptRef.current = attempt;
+      openingRef.current = true;
+      setOpening(true);
+      let started = false;
+      try {
+        const admitted = await window.electronAPI?.annotateWindowSetVoiceState?.(
+          "recording",
+          attempt.id
+        );
+        if (admitted !== true || attempt.abandoned) return false;
+        captureEndedRef.current = false;
+        started = await startTake();
+        if (!started || attempt.abandoned) {
+          if (started) cancelTake();
+          return false;
+        }
+        void playStartCue();
+        return true;
+      } catch {
+        return false;
+      } finally {
+        openingRef.current = false;
+        setOpening(false);
+        if (!started && attemptRef.current === attempt) report("idle");
+      }
+    },
+    [cancelTake, report, startTake, status, streamingOnlyProvider]
+  );
 
   useEffect(() => {
-    if (!resumeQueued || status !== "idle") return;
+    if (!resumeQueued || status !== "idle" || opening || attemptRef.current) return;
     setResumeQueued(false);
     void start();
-  }, [resumeQueued, start, status]);
+  }, [opening, resumeQueued, start, status, teardownTick]);
 
   // Ends the microphone's turn, keeping what was said: a recording take is
   // sent to transcription, one still opening has heard nothing and is dropped.
@@ -153,7 +163,7 @@ export function useAnnotateVoice() {
     if (openingRef.current) {
       if (attemptRef.current) attemptRef.current.abandoned = true;
       cancelTake();
-    } else if (status === "recording") {
+    } else if (status === "recording" && !pendingResolveRef.current) {
       takesRef.current.push(
         new Promise((resolve) => {
           pendingResolveRef.current = resolve;
@@ -168,7 +178,7 @@ export function useAnnotateVoice() {
     if (streamingOnlyProvider) return;
     if (status === "transcribing") setResumeQueued((queued) => !queued);
     else if (status === "recording" || openingRef.current) endTake();
-    else void start();
+    else void start({ queueIfBusy: true });
   }, [endTake, start, status, streamingOnlyProvider]);
 
   // Text collected by an earlier call is kept, so a submit retried after a
@@ -178,9 +188,10 @@ export function useAnnotateVoice() {
     endTake();
     const results = await Promise.all(takesRef.current.splice(0));
     textsRef.current.push(...results.map((result) => result.text).filter(Boolean));
+    const lastResult = results[results.length - 1];
     return {
       text: textsRef.current.join(" "),
-      error: results.find((result) => result.error)?.error ?? null,
+      error: lastResult?.error ?? null,
     };
   }, [endTake]);
 
@@ -189,7 +200,8 @@ export function useAnnotateVoice() {
   return {
     status,
     elapsed,
-    opening: opening || resumeQueued,
+    opening,
+    resumeQueued,
     errorKey,
     clearError,
     readLevel: voice.readLevel,

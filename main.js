@@ -770,7 +770,7 @@ function initializeCoreManagers() {
     databaseManager,
     isScreenContextBlocked: () => {
       const held = ipcHandlers?.effectivePolicyManager?.getCurrent?.();
-      if (!held) return false;
+      if (!held) return true;
       return (
         held.status === "error" || held.status === "loading" || isOrgScreenContextBlocked(held)
       );
@@ -1853,6 +1853,7 @@ async function startApp() {
     if (!result.success) {
       debugLogger.warn("Failed to restore annotate hotkey", { hotkey: savedAnnotateKey }, "hotkey");
     } else {
+      windowManager.setAnnotateContentProtection?.(true);
       windowManager.annotateWindow.prewarm();
     }
     hotkeyManager.notifyRestoreFailures(savedAnnotateKey, result);
@@ -2035,8 +2036,11 @@ async function startApp() {
       // Handle dictation if Globe/Fn is one of the dictation hotkeys
       const dictationUsesGlobe = hotkeyManager.getSlotHotkeys("dictation").some(isGlobeLikeHotkey);
       if (dictationUsesGlobe) {
-        if (mainWindowLive && windowManager.isDictationProcessing()) {
-          debugLogger?.debug("[Globe] Ignored — dictation processing");
+        if (
+          mainWindowLive &&
+          (windowManager.isDictationProcessing() || windowManager._shouldBlockDictationInput())
+        ) {
+          debugLogger?.debug("[Globe] Ignored — dictation processing or aux overlay active");
         } else if (mainWindowLive) {
           const activationMode = windowManager.getActivationMode();
           if (activationMode === "push") {
@@ -2177,7 +2181,9 @@ async function startApp() {
 
       if (!hotkeyManager.slotHasHotkey("dictation", modifier)) return;
       if (!isLiveWindow(windowManager.mainWindow)) return;
-      if (windowManager.isDictationProcessing()) return;
+      if (windowManager.isDictationProcessing() || windowManager._shouldBlockDictationInput()) {
+        return;
+      }
 
       const activationMode = windowManager.getActivationMode();
       if (activationMode === "push") {
@@ -2270,7 +2276,9 @@ async function startApp() {
 
       if (!hotkeyManager.slotHasHotkey("dictation", button)) return;
       if (!isLiveWindow(windowManager.mainWindow)) return;
-      if (windowManager.isDictationProcessing()) return;
+      if (windowManager.isDictationProcessing() || windowManager._shouldBlockDictationInput()) {
+        return;
+      }
 
       const activationMode = windowManager.getActivationMode();
 

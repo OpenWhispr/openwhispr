@@ -3,6 +3,7 @@ const path = require("path");
 const { execFile } = require("child_process");
 const debugLogger = require("./debugLogger");
 const { i18nMain } = require("./i18nMain");
+const { windowsPowerShellEnv } = require("./windowsPowerShell");
 
 // Terminal emulators where coding CLIs (Claude Code, Codex, Gemini CLI) run.
 // Matched as whole tokens (not arbitrary substrings) so "rio" never matches
@@ -20,7 +21,21 @@ const TERMINAL_APP_TOKENS = new Set([
   "hyper",
   "tabby",
   "waveterm",
+  "wave",
   "termius",
+  "putty",
+  "virtualconsoleclass",
+  "tmobaxterm",
+  "terminator",
+  "terminology",
+  "st",
+  "stterm",
+  "yakuake",
+  "guake",
+  "tilda",
+  "sakura",
+  "cosmicterm",
+  "xst",
   "konsole",
   "gnome-terminal",
   "gnome-terminal-server",
@@ -46,9 +61,13 @@ const TERMINAL_APP_TOKENS = new Set([
 const BROWSER_APP_TOKENS = new Set([
   "chrome",
   "google chrome",
+  "google-chrome",
   "chromium",
+  "chromium-browser",
+  "chromium-browse",
   "brave",
   "brave browser",
+  "brave-browser",
   "msedge",
   "microsoft edge",
   "safari",
@@ -56,10 +75,16 @@ const BROWSER_APP_TOKENS = new Set([
   "dia",
   "firefox",
   "mozilla firefox",
+  "firefox-bin",
+  "firefox-esr",
+  "navigator",
   "vivaldi",
+  "vivaldi-bin",
+  "vivaldi-stable",
   "opera",
   "zen",
   "zen browser",
+  "zen-bin",
   "comet",
   "orion",
 ]);
@@ -199,30 +224,35 @@ function isBrowserWindow(win) {
   ) {
     return true;
   }
-  const appName = (win.appName || "").trim().toLowerCase();
-  const exeName = (win.exeName || "")
-    .trim()
-    .toLowerCase()
-    .replace(/\.exe$/, "");
-  const winClass = (win.windowClass || "").trim().toLowerCase();
-  return (
-    BROWSER_APP_TOKENS.has(appName) ||
-    BROWSER_APP_TOKENS.has(exeName) ||
-    BROWSER_APP_TOKENS.has(winClass)
-  );
+  const tokens = extractAppTokens(win);
+  for (const token of tokens) {
+    if (BROWSER_APP_TOKENS.has(token)) return true;
+  }
+  return false;
 }
+
+const EDGE_NON_PROFILE_SUFFIX_RE = /\b(search|bing|google|duckduckgo|yahoo)\b/i;
 
 // The app or site a window title belongs to is its last part, before the browser's
 // own name: "Chat - Claude - Google Chrome" is Claude's, "claude - Google Search" is not.
+// Edge inserts a profile segment ("Claude - Work - Microsoft Edge" / "Microsoft Edge and 3 more pages").
 function titleOwner(title) {
   const parts = String(title || "")
     .replace(/\u200b/g, "") // Edge writes "Microsoft\u200b Edge"
     .toLowerCase()
     .split(/\s+[-—–|]\s+/)
     .map((part) => part.trim());
-  const browserAt = parts.findIndex((part) => BROWSER_APP_TOKENS.has(part));
+  const browserAt = parts.findIndex(
+    (part) => BROWSER_APP_TOKENS.has(part) || part.startsWith("microsoft edge")
+  );
   const own = browserAt === -1 ? parts : parts.slice(0, browserAt);
-  return { name: own[own.length - 1] || "", inBrowser: browserAt !== -1 };
+  const isEdge = browserAt !== -1 && parts[browserAt].startsWith("microsoft edge");
+  const last = own[own.length - 1] || "";
+  const profileFallback =
+    isEdge && own.length >= 2 && !EDGE_NON_PROFILE_SUFFIX_RE.test(last)
+      ? own[own.length - 2] || ""
+      : "";
+  return { name: last, profileFallback, inBrowser: browserAt !== -1 };
 }
 
 function findDesktopAppMatch(windows, def) {
@@ -264,7 +294,16 @@ function findDesktopAppMatch(windows, def) {
 
 function resolveMatchingWindowEntry(win, titleMatches) {
   const matched = (win.windowEntries || []).find((entry) => titleMatches(entry.title));
-  return matched ? { ...win, windowId: matched.windowId || win.windowId } : win;
+  if (matched) {
+    return {
+      ...win,
+      windowId: matched.windowId || win.windowId,
+      matchedTitle: matched.title || null,
+    };
+  }
+  const titles = Array.isArray(win.windowTitles) ? win.windowTitles : [];
+  const matchedTitle = titles.find((title) => titleMatches(title)) || null;
+  return matchedTitle ? { ...win, matchedTitle } : win;
 }
 
 // A CLI is known by its process. A terminal title is whatever the shell or a remote
@@ -279,11 +318,37 @@ function runsCli(win, def) {
   );
 }
 
+// Auto-submit (Enter) in a terminal is only safe when the focused/matched
+// window title itself confirms an agent CLI, or when a single-window terminal
+// has no conflicting non-CLI title (never when a background tab owns the CLI
+// while another window/tab is a plain shell).
+function isTerminalAutoSubmitSafe(win, def) {
+  if (!def) return false;
+  const titles = Array.isArray(win?.windowTitles) ? win.windowTitles.filter(Boolean) : [];
+  const primaryTitle = win?.matchedTitle || win?.activeWindowTitle || titles[0] || "";
+  if (def.cliTitlePattern) {
+    if (primaryTitle && def.cliTitlePattern.test(primaryTitle)) return true;
+    // If another window has a title, or the active title doesn't match the CLI
+    // pattern while a title IS present, don't risk pressing Enter in a plain shell.
+    if (titles.length > 0) return false;
+    return true;
+  }
+  // CLIs without a distinct title pattern (codex/gemini): only auto-submit if
+  // the terminal has at most one window so we can't hit Enter in a sibling window.
+  return titles.length <= 1;
+}
+
 function findTerminalCliMatch(windows, def) {
   const win = windows.find((candidate) => runsCli(candidate, def));
-  return win
-    ? resolveMatchingWindowEntry(win, (title) => def.cliTitlePattern?.test(title) === true)
-    : null;
+  if (!win) return null;
+  const resolved = resolveMatchingWindowEntry(
+    win,
+    (title) => def.cliTitlePattern?.test(title) === true
+  );
+  return {
+    ...resolved,
+    autoSubmitSafe: isTerminalAutoSubmitSafe(resolved, def),
+  };
 }
 
 function findBrowserTabMatch(windows, def) {
@@ -297,15 +362,23 @@ function findBrowserTabMatch(windows, def) {
     if (!isBrowser && !win.titleOnly) continue;
     const titleMatches = (title) => {
       const owner = titleOwner(title);
-      return (isBrowser || owner.inBrowser) && webTitles.includes(owner.name);
+      return (
+        (isBrowser || owner.inBrowser) &&
+        (webTitles.includes(owner.name) ||
+          (Boolean(owner.profileFallback) && webTitles.includes(owner.profileFallback)))
+      );
     };
     if (titles.some(titleMatches)) return resolveMatchingWindowEntry(win, titleMatches);
   }
   return null;
 }
 
+function detectCliAgent(win) {
+  return AGENT_DEFINITIONS.find((def) => runsCli(win, def)) ?? null;
+}
+
 function detectCliAgentId(win) {
-  return AGENT_DEFINITIONS.find((def) => runsCli(win, def))?.id ?? null;
+  return detectCliAgent(win)?.id ?? null;
 }
 
 function isOpenWhisprWindow(win) {
@@ -324,9 +397,14 @@ function matchAgentTargets(runningWindows = [], { previousTarget = null } = {}) 
   const targets = [];
   const t = (key, params) => i18nMain.t(key, params);
 
-  if (previousTarget && (previousTarget.pid || previousTarget.windowId || previousTarget.appName)) {
+  if (
+    previousTarget &&
+    !isOpenWhisprWindow(previousTarget) &&
+    (previousTarget.pid || previousTarget.windowId || previousTarget.appName)
+  ) {
     const prevIsTerminal = isTerminalWindow(previousTarget);
-    const cliAgentId = prevIsTerminal ? detectCliAgentId(previousTarget) : null;
+    const cliDef = prevIsTerminal ? detectCliAgent(previousTarget) : null;
+    const cliAgentId = cliDef?.id ?? null;
     targets.push({
       id: "previous",
       label: previousTarget.appName || t("annotate.targets.previousApp"),
@@ -340,6 +418,11 @@ function matchAgentTargets(runningWindows = [], { previousTarget = null } = {}) 
       variant: prevIsTerminal ? "cli" : "app",
       deliveryMode: prevIsTerminal ? "path-and-text" : "image-then-text",
       cliAgentId,
+      autoSubmitSafe: prevIsTerminal ? isTerminalAutoSubmitSafe(previousTarget, cliDef) : true,
+      matchedTitle: previousTarget.activeWindowTitle || null,
+      windowCount: Array.isArray(previousTarget.windowTitles)
+        ? previousTarget.windowTitles.length
+        : 0,
       pid: previousTarget.pid || null,
       windowId: previousTarget.windowId || null,
       bundleId: previousTarget.bundleId || null,
@@ -363,6 +446,9 @@ function matchAgentTargets(runningWindows = [], { previousTarget = null } = {}) 
           variant: "cli",
           deliveryMode: "path-and-text",
           cliAgentId: def.id,
+          autoSubmitSafe: cliWin.autoSubmitSafe,
+          matchedTitle: cliWin.matchedTitle || null,
+          windowCount: Array.isArray(cliWin.windowTitles) ? cliWin.windowTitles.length : 0,
           pid: cliWin.pid || null,
           windowId: cliWin.windowId || null,
           bundleId: cliWin.bundleId || null,
@@ -406,6 +492,9 @@ function matchAgentTargets(runningWindows = [], { previousTarget = null } = {}) 
         variant: "cli",
         deliveryMode: "path-and-text",
         cliAgentId: def.id,
+        autoSubmitSafe: cliMatch.autoSubmitSafe,
+        matchedTitle: cliMatch.matchedTitle || null,
+        windowCount: Array.isArray(cliMatch.windowTitles) ? cliMatch.windowTitles.length : 0,
         pid: cliMatch.pid || null,
         windowId: cliMatch.windowId || null,
         bundleId: cliMatch.bundleId || null,
@@ -423,6 +512,8 @@ function matchAgentTargets(runningWindows = [], { previousTarget = null } = {}) 
         running: true,
         variant: "web",
         deliveryMode: "image-then-text",
+        matchedTitle: webMatch.matchedTitle || null,
+        windowCount: Array.isArray(webMatch.windowTitles) ? webMatch.windowTitles.length : 0,
         pid: webMatch.pid || null,
         windowId: webMatch.windowId || null,
         bundleId: webMatch.bundleId || null,
@@ -471,6 +562,7 @@ function matchAgentTargets(runningWindows = [], { previousTarget = null } = {}) 
     if (!isTerminalWindow(win) || !win.pid || offeredPids.has(win.pid)) continue;
     offeredPids.add(win.pid);
     const name = win.appName || t("annotate.targets.fallbackTerminal");
+    const cliDef = detectCliAgent(win);
     targets.push({
       id: `terminal:${win.bundleId || win.pid}`,
       label: name,
@@ -479,7 +571,9 @@ function matchAgentTargets(runningWindows = [], { previousTarget = null } = {}) 
       running: true,
       variant: "cli",
       deliveryMode: "path-and-text",
-      cliAgentId: detectCliAgentId(win),
+      cliAgentId: cliDef?.id ?? null,
+      autoSubmitSafe: isTerminalAutoSubmitSafe(win, cliDef),
+      windowCount: Array.isArray(win.windowTitles) ? win.windowTitles.length : 0,
       pid: win.pid,
       windowId: win.windowId || null,
       bundleId: win.bundleId || null,
@@ -514,7 +608,13 @@ function matchAgentTargets(runningWindows = [], { previousTarget = null } = {}) 
  */
 function formatTerminalPrompt(filePath, transcript, cliAgentId) {
   const cleanTranscript =
-    typeof transcript === "string" ? transcript.replace(/\s*[\r\n]+\s*/g, " ").trim() : "";
+    typeof transcript === "string"
+      ? transcript
+          .replace(/\s*[\r\n\u2028\u2029\u0085]+\s*/g, " ")
+          // eslint-disable-next-line no-control-regex
+          .replace(/[\x00-\x1f\x7f]/g, "")
+          .trim()
+      : "";
   const imageRef = cliAgentId === "gemini" ? `@${filePath}` : filePath;
   if (!cleanTranscript) return { primaryText: imageRef, followUpText: null };
 
@@ -525,11 +625,16 @@ function formatTerminalPrompt(filePath, transcript, cliAgentId) {
   return { primaryText: `${imageRef} ${cleanTranscript}`, followUpText: null };
 }
 
-function runCommandAsync(command, args, timeoutMs = 1200) {
+function runCommandAsync(command, args, timeoutMs = 1200, options = {}) {
   return new Promise((resolve) => {
-    execFile(command, args, { timeout: timeoutMs, maxBuffer: 512 * 1024 }, (error, stdout) => {
-      resolve(error ? "" : (stdout || "").toString());
-    });
+    execFile(
+      command,
+      args,
+      { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024, windowsHide: true, ...options },
+      (error, stdout) => {
+        resolve(error ? "" : (stdout || "").toString());
+      }
+    );
   });
 }
 
@@ -542,30 +647,93 @@ function readLinuxProcComm(pid) {
   }
 }
 
-const CLI_COMMAND_RE = /^(claude|codex|gemini)(?:-[\w.]+)?$/i;
+const CLI_COMMAND_RE = /^(claude|codex|gemini)(?:-[\w.]+)?(?:\.[cm]?js)?$/i;
 const SCRIPT_RUNTIMES = new Set(["node", "bun", "deno"]);
+const RUNTIME_VALUE_FLAGS = new Set([
+  "-r",
+  "--require",
+  "--import",
+  "--loader",
+  "--experimental-loader",
+  "-C",
+  "--conditions",
+  "--env-file",
+  "--config",
+  "-c",
+]);
+
+function matchCliToken(token) {
+  const base = path.basename(String(token || "").replace(/^["']|["']$/g, ""));
+  return base.match(CLI_COMMAND_RE)?.[1].toLowerCase() ?? null;
+}
 
 // The CLI a process is, from the command it runs: its own name, or the script a
 // JS runtime was started with. Never a later argument (`tail -f logs/claude`).
 function cliCommandName(cmdline) {
-  const argv = cmdline.trim().split(/\s+/);
-  const command = path.basename(argv[0]);
-  const name = SCRIPT_RUNTIMES.has(command)
-    ? path.basename(argv.slice(1).find((arg) => !arg.startsWith("-")) || "")
-    : command;
-  return name.match(CLI_COMMAND_RE)?.[1].toLowerCase() ?? null;
+  const trimmed = String(cmdline || "").trim();
+  if (!trimmed) return null;
+
+  // Handle unquoted paths containing spaces (e.g. "/Users/Jane Doe/.local/bin/claude --flag")
+  // by checking the first binary path before any CLI flag or whitespace-delimited arg.
+  const argv = trimmed.split(/\s+/);
+  let cmdIdx = 0;
+  let command = path.basename(argv[0].replace(/^["']|["']$/g, ""));
+
+  if (!SCRIPT_RUNTIMES.has(command)) {
+    const direct = matchCliToken(command);
+    if (direct) return direct;
+    // If argv[0] started an absolute path with spaces, scan forward for the path segment end.
+    if (argv[0].startsWith("/")) {
+      for (let i = 1; i < argv.length; i++) {
+        if (argv[i].startsWith("-")) break;
+        const seg = path.basename(argv[i].replace(/^["']|["']$/g, ""));
+        if (SCRIPT_RUNTIMES.has(seg)) {
+          command = seg;
+          cmdIdx = i;
+          break;
+        }
+        const matched = matchCliToken(seg);
+        if (matched && argv[i].includes("/")) return matched;
+      }
+    }
+  }
+
+  if (!SCRIPT_RUNTIMES.has(command)) return null;
+
+  for (let i = cmdIdx + 1; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--") break;
+    if (arg.startsWith("-")) {
+      if (RUNTIME_VALUE_FLAGS.has(arg)) i += 1;
+      continue;
+    }
+    const direct = matchCliToken(arg);
+    if (direct) return direct;
+    // Handle a space-containing script path (e.g. "/Users/Jane Doe/.nvm/.../bin/codex")
+    if (arg.startsWith("/")) {
+      for (let j = i + 1; j < argv.length; j++) {
+        if (argv[j].startsWith("-")) break;
+        if (argv[j].includes("/")) {
+          const matched = matchCliToken(argv[j]);
+          if (matched) return matched;
+        }
+      }
+    }
+    return null;
+  }
+  return null;
 }
 
 // Inspects child process command lines of running terminal apps on macOS/Linux
 // so we detect both native binaries and Node-wrapped CLIs (claude, codex, gemini).
-async function enrichTerminalCliProcesses(windows) {
-  if (process.platform === "win32") return windows;
+async function enrichTerminalCliProcesses(windows, platform = process.platform) {
+  if (platform === "win32") return windows;
   const terminalPids = new Set(
     windows.filter((w) => isTerminalWindow(w) && Number.isInteger(w.pid)).map((w) => w.pid)
   );
   if (terminalPids.size === 0) return windows;
 
-  const stdout = await runCommandAsync("ps", ["-eo", "pid=,ppid=,args="], 800);
+  const stdout = await runCommandAsync("ps", ["-ww", "-eo", "pid=,ppid=,args="], 800);
   if (!stdout) return windows;
 
   const parentByPid = new Map();
@@ -672,7 +840,7 @@ async function discoverRunningWindows({
   try {
     if (platform === "darwin") {
       const windows = (await textEditMonitor?.listRunningWindows?.()) || [];
-      return await enrichTerminalCliProcesses(windows);
+      return await enrichTerminalCliProcesses(windows, platform);
     }
 
     if (platform === "win32") {
@@ -688,6 +856,7 @@ async function discoverRunningWindows({
       }
 
       const script = [
+        "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8;",
         "Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle } |",
         "Select-Object Id, ProcessName, MainWindowTitle, @{N='Hwnd';E={'0x' + $_.MainWindowHandle.ToInt64().ToString('X')}} |",
         "ConvertTo-Json -Compress",
@@ -695,7 +864,8 @@ async function discoverRunningWindows({
       const stdout = await runCommand(
         "powershell.exe",
         ["-NoProfile", "-NonInteractive", "-Command", script],
-        1500
+        1500,
+        { env: windowsPowerShellEnv() }
       );
       if (!stdout.trim()) return [];
       const raw = JSON.parse(stdout);
@@ -721,22 +891,24 @@ async function discoverRunningWindows({
           if (!match) continue;
           const windowId = match[1];
           const pid = Number(match[2]);
-          const wmClass = match[3].split(".")[0] || "";
+          const fullWmClass = match[3] || "";
+          const wmClassParts = fullWmClass.split(".").filter(Boolean);
+          const resClass = wmClassParts[wmClassParts.length - 1] || wmClassParts[0] || "";
           const title = match[4].trim();
           const comm = readLinuxProcComm(pid);
           parsed.push({
             pid,
             windowId,
-            appName: comm || wmClass,
-            windowClass: wmClass,
+            appName: comm || resClass,
+            windowClass: fullWmClass,
             windowTitles: [title],
           });
         }
-        return await enrichTerminalCliProcesses(mergeWindowsByPid(parsed));
+        return await enrichTerminalCliProcesses(mergeWindowsByPid(parsed), platform);
       }
 
       const xdotoolWindows = await discoverLinuxXdotoolWindows(runCommand);
-      return await enrichTerminalCliProcesses(xdotoolWindows);
+      return await enrichTerminalCliProcesses(xdotoolWindows, platform);
     }
   } catch (error) {
     debugLogger.warn("Running window discovery failed", { error: error.message }, "annotate");

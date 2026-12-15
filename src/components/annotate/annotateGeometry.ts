@@ -33,6 +33,10 @@ export const ANNOTATE_COLORS = [
 export const DEFAULT_STROKE_WIDTH_PX = 4;
 const DEFAULT_CROP_PADDING_PX = 24;
 const MIN_CROP_EDGE_PX = 240;
+// Safely below main's 20 MB MAX_SUBMIT_PNG_BYTES cap so dense 4K/5K full-screen
+// lossless exports downscale gracefully instead of failing submit.
+const DEFAULT_MAX_EXPORT_PNG_BYTES = 19 * 1024 * 1024;
+const EXPORT_DOWNSCALE_STEPS = [1, 0.75, 0.5, 0.35];
 
 export function clamp01(value: number): number {
   if (!Number.isFinite(value)) return 0;
@@ -60,22 +64,24 @@ export function strokeBoundsNormalized(
  * Detect a Clicky-style circle / lasso loop: enough path length and bounding
  * area, ending reasonably close to where it started.
  */
-export function isClosedCircleLoop(points: NormalizedPoint[]): boolean {
+export function isClosedCircleLoop(points: NormalizedPoint[], aspectRatio = 1): boolean {
   if (points.length < 8) return false;
-  let minX = 1;
-  let minY = 1;
-  let maxX = 0;
-  let maxY = 0;
+  const xScale = Number.isFinite(aspectRatio) && aspectRatio > 0 ? aspectRatio : 1;
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
   let pathLength = 0;
 
   for (let i = 0; i < points.length; i++) {
-    const pt = points[i];
-    if (pt.x < minX) minX = pt.x;
-    if (pt.y < minY) minY = pt.y;
-    if (pt.x > maxX) maxX = pt.x;
-    if (pt.y > maxY) maxY = pt.y;
+    const px = points[i].x * xScale;
+    const py = points[i].y;
+    if (px < minX) minX = px;
+    if (py < minY) minY = py;
+    if (px > maxX) maxX = px;
+    if (py > maxY) maxY = py;
     if (i > 0) {
-      pathLength += Math.hypot(pt.x - points[i - 1].x, pt.y - points[i - 1].y);
+      pathLength += Math.hypot(px - points[i - 1].x * xScale, py - points[i - 1].y);
     }
   }
 
@@ -88,7 +94,7 @@ export function isClosedCircleLoop(points: NormalizedPoint[]): boolean {
 
   const first = points[0];
   const last = points[points.length - 1];
-  const gap = Math.hypot(last.x - first.x, last.y - first.y);
+  const gap = Math.hypot((last.x - first.x) * xScale, last.y - first.y);
   return gap <= diagonal * 0.48;
 }
 
@@ -233,7 +239,12 @@ export function drawStrokesOnContext(
   strokes: AnnotateStroke[],
   fullWidth: number,
   fullHeight: number,
-  options: { spotlight?: boolean; cropRect?: PixelRect } = {}
+  options: {
+    spotlight?: boolean;
+    cropRect?: PixelRect;
+    dpr?: number;
+    veilCanvas?: HTMLCanvasElement | null;
+  } = {}
 ) {
   if (strokes.length === 0) return;
 
@@ -250,13 +261,24 @@ export function drawStrokesOnContext(
       (s) => (s.tool === "box" && s.points.length >= 2) || (s.tool === "circle" && s.isClosedLoop)
     );
     if (spotlightRegions.length > 0) {
-      const veil = document.createElement("canvas");
-      veil.width = Math.max(1, Math.round(crop.width));
-      veil.height = Math.max(1, Math.round(crop.height));
+      const veilDpr =
+        typeof options.dpr === "number" && Number.isFinite(options.dpr) && options.dpr > 0
+          ? options.dpr
+          : 1;
+      const veilWidth = Math.max(1, Math.round(crop.width * veilDpr));
+      const veilHeight = Math.max(1, Math.round(crop.height * veilDpr));
+      const veil = options.veilCanvas ?? document.createElement("canvas");
+      if (veil.width !== veilWidth || veil.height !== veilHeight) {
+        veil.width = veilWidth;
+        veil.height = veilHeight;
+      }
       const vctx = veil.getContext("2d");
       if (vctx) {
+        vctx.setTransform(veilDpr, 0, 0, veilDpr, 0, 0);
+        vctx.globalCompositeOperation = "source-over";
+        vctx.clearRect(0, 0, crop.width, crop.height);
         vctx.fillStyle = "rgba(0, 0, 0, 0.28)";
-        vctx.fillRect(0, 0, veil.width, veil.height);
+        vctx.fillRect(0, 0, crop.width, crop.height);
         vctx.globalCompositeOperation = "destination-out";
         vctx.fillStyle = "#000";
         for (const stroke of spotlightRegions) {
@@ -303,15 +325,79 @@ export function drawStrokesOnContext(
   }
 }
 
+function renderExportPngWithinBudget(
+  img: HTMLImageElement,
+  strokes: AnnotateStroke[],
+  fullWidth: number,
+  fullHeight: number,
+  cropRect: PixelRect,
+  maxBytes: number
+): { pngBase64: string; width: number; height: number } {
+  let best = { pngBase64: "", width: cropRect.width, height: cropRect.height };
+  for (const scale of EXPORT_DOWNSCALE_STEPS) {
+    const outWidth = Math.max(1, Math.round(cropRect.width * scale));
+    const outHeight = Math.max(1, Math.round(cropRect.height * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = outWidth;
+    canvas.height = outHeight;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("Canvas 2D context unavailable");
+
+    ctx.drawImage(
+      img,
+      cropRect.x,
+      cropRect.y,
+      cropRect.width,
+      cropRect.height,
+      0,
+      0,
+      outWidth,
+      outHeight
+    );
+
+    // Never bake the dark spotlight veil into the exported PNG so vision models
+    // keep full legibility across surrounding UI labels.
+    const scaledCrop: PixelRect = {
+      x: cropRect.x * scale,
+      y: cropRect.y * scale,
+      width: outWidth,
+      height: outHeight,
+    };
+    drawStrokesOnContext(ctx, strokes, fullWidth * scale, fullHeight * scale, {
+      spotlight: false,
+      cropRect: scaledCrop,
+    });
+
+    const exported = canvas.toDataURL("image/png");
+    const commaIdx = exported.indexOf(",");
+    const pngBase64 = commaIdx >= 0 ? exported.slice(commaIdx + 1) : exported;
+    best = { pngBase64, width: outWidth, height: outHeight };
+    const approxBytes = Math.floor((pngBase64.length * 3) / 4);
+    if (approxBytes <= maxBytes) break;
+  }
+  return best;
+}
+
 export async function flattenAnnotatedImage({
   dataUrl,
   strokes,
   cropMode,
+  alsoExportFull = false,
+  maxBytes = DEFAULT_MAX_EXPORT_PNG_BYTES,
 }: {
   dataUrl: string;
   strokes: AnnotateStroke[];
   cropMode: AnnotateCropMode;
-}): Promise<{ pngBase64: string; width: number; height: number }> {
+  alsoExportFull?: boolean;
+  maxBytes?: number;
+}): Promise<{
+  pngBase64: string;
+  width: number;
+  height: number;
+  fullPngBase64?: string;
+  fullWidth?: number;
+  fullHeight?: number;
+}> {
   const img = await new Promise<HTMLImageElement>((resolve, reject) => {
     const el = new Image();
     el.onload = () => resolve(el);
@@ -321,41 +407,35 @@ export async function flattenAnnotatedImage({
 
   const fullWidth = img.naturalWidth || img.width;
   const fullHeight = img.naturalHeight || img.height;
-  const cropRect =
-    cropMode === "region" && strokes.length > 0
-      ? computeCropRect(strokes, fullWidth, fullHeight)
-      : { x: 0, y: 0, width: fullWidth, height: fullHeight };
+  const fullRect: PixelRect = { x: 0, y: 0, width: fullWidth, height: fullHeight };
+  const isRegionCrop = cropMode === "region" && strokes.length > 0;
+  const cropRect = isRegionCrop ? computeCropRect(strokes, fullWidth, fullHeight) : fullRect;
 
-  const canvas = document.createElement("canvas");
-  canvas.width = cropRect.width;
-  canvas.height = cropRect.height;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) throw new Error("Canvas 2D context unavailable");
-
-  ctx.drawImage(
+  const primary = renderExportPngWithinBudget(
     img,
-    cropRect.x,
-    cropRect.y,
-    cropRect.width,
-    cropRect.height,
-    0,
-    0,
-    cropRect.width,
-    cropRect.height
+    strokes,
+    fullWidth,
+    fullHeight,
+    cropRect,
+    maxBytes
   );
 
-  // Never bake the dark spotlight veil into the exported PNG so vision models
-  // keep full legibility across surrounding UI labels.
-  drawStrokesOnContext(ctx, strokes, fullWidth, fullHeight, {
-    spotlight: false,
-    cropRect,
-  });
+  if (alsoExportFull && isRegionCrop) {
+    const full = renderExportPngWithinBudget(
+      img,
+      strokes,
+      fullWidth,
+      fullHeight,
+      fullRect,
+      maxBytes
+    );
+    return {
+      ...primary,
+      fullPngBase64: full.pngBase64,
+      fullWidth: full.width,
+      fullHeight: full.height,
+    };
+  }
 
-  const exported = canvas.toDataURL("image/png");
-  const commaIdx = exported.indexOf(",");
-  return {
-    pngBase64: commaIdx >= 0 ? exported.slice(commaIdx + 1) : exported,
-    width: cropRect.width,
-    height: cropRect.height,
-  };
+  return primary;
 }

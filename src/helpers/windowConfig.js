@@ -204,8 +204,8 @@ const MAIN_WINDOW_CONFIG = {
 };
 
 // Full-screen annotation overlay (`?annotate=true`): covers the active display
-// edge-to-edge with a frozen high-res screenshot so the user can circle UI
-// elements while dictating. Always focusable so Esc/Enter/1-7 shortcuts work.
+// edge-to-edge with a frozen high-res screenshot so the user can annotate UI
+// elements while dictating. Always focusable so Esc/Enter/1-5 shortcuts work.
 const ANNOTATE_WINDOW_CONFIG = {
   title: "Annotate",
   webPreferences: {
@@ -228,7 +228,7 @@ const ANNOTATE_WINDOW_CONFIG = {
   fullscreenable: false,
   enableLargerThanScreen: true,
   hasShadow: false,
-  acceptsFirstMouse: true,
+  acceptFirstMouse: true,
   type: process.platform === "darwin" ? "panel" : "normal",
 };
 

@@ -105,7 +105,7 @@ Module._load = origLoad;
 const eventFrom = (win) => ({ sender: win.webContents, senderFrame: win.webContents.mainFrame });
 const PNG_BASE64 = "iVBORw0KGgo=";
 
-// Opens a session with the renderer ready, recording, on a fresh manager.
+// Opens a session with the renderer ready, frame painted, and recording.
 async function openSession(options = {}, wmOverrides = {}) {
   createdWindows.length = 0;
   const wm = makeWindowManager(wmOverrides);
@@ -114,8 +114,10 @@ async function openSession(options = {}, wmOverrides = {}) {
   const win = createdWindows[0];
   const event = eventFrom(win);
   manager.markReady(event);
+  const sessionId = win.sent[0].payload.sessionId;
+  manager.markFrameReady(event, sessionId);
   assert.equal(manager.setVoiceState(event, "recording", "a1"), true);
-  return { manager, win, event, wm, sessionId: win.sent[0].payload.sessionId };
+  return { manager, win, event, wm, sessionId };
 }
 
 function makeWindowManager(overrides = {}) {
@@ -197,13 +199,16 @@ test("opens overlay, sends confirm on second hotkey press, and enforces sender c
   const win = createdWindows[0];
   assert.equal(win.isVisible(), false);
 
-  // Ready shows the overlay and flushes the pending open payload.
+  // Ready flushes the open payload first while staying hidden until frame-ready
+  // (preventing black or stale-frame flashes).
   const validEvent = { sender: win.webContents, senderFrame: win.webContents.mainFrame };
   const bogusEvent = { sender: {}, senderFrame: {} };
   manager.markReady(validEvent);
-  assert.equal(win.isVisible(), true);
+  assert.equal(win.isVisible(), false);
   assert.equal(win.sent.length, 1);
   assert.equal(win.sent[0].channel, "annotate-window-open");
+  manager.markFrameReady(validEvent, win.sent[0].payload.sessionId);
+  assert.equal(win.isVisible(), true);
 
   // Second hotkey press while open confirms & submits instead of reopening.
   assert.equal(await manager.handleHotkey(), true);
@@ -240,13 +245,17 @@ test("a renderer that never reports ready is destroyed, never shown", async (t) 
   assert.equal(manager.window, null);
 });
 
-test("Esc closes the overlay from main, and the renderer's own cancel stays harmless", async () => {
+test("Esc closes the overlay from main, notifies renderer to stop mic, and keeps cancel harmless", async () => {
   const { manager, win, event } = await openSession();
 
   win.inputHandlers[0]({}, { type: "keyDown", key: "Escape" });
   assert.equal(win.isVisible(), false);
   assert.equal(manager.isRecording(), false);
   assert.equal(manager.isOpen(), false);
+  assert.equal(
+    win.sent.some((msg) => msg.channel === "annotate-window-dismiss"),
+    true
+  );
 
   assert.equal(manager.cancel(event), true);
   assert.equal(manager.isOpen(), false);
@@ -334,4 +343,56 @@ test("a press where capture is unsupported does nothing", async (t) => {
   assert.equal(await manager.handleHotkey(), false);
   assert.equal(settingsOpened, false);
   assert.equal(createdWindows.length, 0);
+});
+
+test("handleHotkey aborts if dictation starts or dismiss runs while capture is in flight", async () => {
+  createdWindows.length = 0;
+  let dictationNow = false;
+  let releaseCapture;
+  const captureWait = new Promise((resolve) => {
+    releaseCapture = resolve;
+  });
+  const wm = makeWindowManager({
+    isDictationActive: () => dictationNow,
+    textEditMonitor: {
+      captureTargetPid: async () => {
+        await captureWait;
+        return 123;
+      },
+      getTargetWindowBounds: async () => ({ x: 0, y: 0, width: 1440, height: 900 }),
+      listRunningWindows: async () => [],
+    },
+  });
+  const manager = new AnnotateWindowManager(wm, { platform: "darwin" });
+  const pending = manager.handleHotkey();
+  dictationNow = true;
+  releaseCapture();
+
+  assert.equal(await pending, false);
+  assert.equal(manager.isOpen(), false);
+  assert.equal(createdWindows.length, 0);
+});
+
+test("Windows _buildPreviousTarget matches winTarget against runningWindows to avoid duplicate terminals", () => {
+  const manager = new AnnotateWindowManager(makeWindowManager(), { platform: "win32" });
+  const prev = manager._buildPreviousTarget({
+    targetPid: null,
+    appContext: null,
+    winTarget: { id: "0x1A2B", exeName: "WindowsTerminal.exe", isTerminal: true },
+    linuxTarget: null,
+    runningWindows: [
+      {
+        pid: 4242,
+        windowId: "0x1a2b",
+        appName: "WindowsTerminal",
+        exeName: "WindowsTerminal.exe",
+        isTerminal: true,
+        windowTitles: ["✳ Claude Code"],
+        windowEntries: [{ windowId: "0x1a2b", title: "✳ Claude Code" }],
+      },
+    ],
+  });
+  assert.equal(prev.pid, 4242);
+  assert.deepEqual(prev.windowTitles, ["✳ Claude Code"]);
+  assert.equal(prev.activeWindowTitle, "✳ Claude Code");
 });

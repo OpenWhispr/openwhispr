@@ -67,7 +67,7 @@ static BOOL IsTerminalClass(const char* className) {
     return FALSE;
 }
 
-static BOOL GetExeName(HWND hwnd, char* exeName, DWORD exeNameSize) {
+static BOOL GetExeNameUtf8(HWND hwnd, char* exeName, int exeNameSize) {
     DWORD pid = 0;
     GetWindowThreadProcessId(hwnd, &pid);
     if (pid == 0) return FALSE;
@@ -75,19 +75,64 @@ static BOOL GetExeName(HWND hwnd, char* exeName, DWORD exeNameSize) {
     HANDLE hProcess = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
     if (!hProcess) return FALSE;
 
-    char exePath[MAX_PATH];
+    wchar_t widePath[MAX_PATH];
     DWORD pathLen = MAX_PATH;
-    BOOL ok = QueryFullProcessImageNameA(hProcess, 0, exePath, &pathLen);
+    BOOL ok = QueryFullProcessImageNameW(hProcess, 0, widePath, &pathLen);
     CloseHandle(hProcess);
 
     if (!ok || pathLen == 0) return FALSE;
 
-    const char* baseName = strrchr(exePath, '\\');
-    baseName = baseName ? baseName + 1 : exePath;
+    const wchar_t* baseName = wcsrchr(widePath, L'\\');
+    baseName = baseName ? baseName + 1 : widePath;
 
-    strncpy(exeName, baseName, exeNameSize - 1);
+    int len = WideCharToMultiByte(CP_UTF8, 0, baseName, -1, exeName, exeNameSize, NULL, NULL);
+    if (len <= 0) {
+        exeName[0] = '\0';
+        return FALSE;
+    }
     exeName[exeNameSize - 1] = '\0';
     return TRUE;
+}
+
+static BOOL GetClassNameUtf8(HWND hwnd, char* className, int classNameSize) {
+    wchar_t wideClass[256];
+    int wideLen = GetClassNameW(hwnd, wideClass, 256);
+    if (wideLen <= 0) {
+        className[0] = '\0';
+        return FALSE;
+    }
+    int len = WideCharToMultiByte(CP_UTF8, 0, wideClass, wideLen, className, classNameSize - 1, NULL, NULL);
+    if (len <= 0) {
+        className[0] = '\0';
+        return FALSE;
+    }
+    className[len] = '\0';
+    return TRUE;
+}
+
+typedef HRESULT (WINAPI *DwmGetWindowAttributeFn)(HWND, DWORD, PVOID, DWORD);
+
+static BOOL IsWindowCloaked(HWND hwnd) {
+    static BOOL initialized = FALSE;
+    static DwmGetWindowAttributeFn pDwmGetWindowAttribute = NULL;
+    if (!initialized) {
+        initialized = TRUE;
+        HMODULE dwm = LoadLibraryA("dwmapi.dll");
+        if (dwm) {
+            pDwmGetWindowAttribute = (DwmGetWindowAttributeFn)GetProcAddress(dwm, "DwmGetWindowAttribute");
+        }
+    }
+    if (!pDwmGetWindowAttribute) return FALSE;
+    DWORD cloaked = 0;
+    /* DWMWA_CLOAKED = 14: filters suspended UWP apps and other Virtual Desktops. */
+    if (SUCCEEDED(pDwmGetWindowAttribute(hwnd, 14, &cloaked, sizeof(cloaked)))) {
+        return cloaked != 0;
+    }
+    return FALSE;
+}
+
+static BOOL GetExeName(HWND hwnd, char* exeName, DWORD exeNameSize) {
+    return GetExeNameUtf8(hwnd, exeName, (int)exeNameSize);
 }
 
 /* The window title as one UTF-8 line, for the Tone & Style app classifier: a
@@ -336,7 +381,7 @@ typedef struct {
 static BOOL CALLBACK EnumVisibleWindowsProc(HWND hwnd, LPARAM lParam) {
     WindowListCtx* ctx = (WindowListCtx*)lParam;
     if (ctx->count >= 128) return FALSE;
-    if (!IsWindowVisible(hwnd)) return TRUE;
+    if (!IsWindowVisible(hwnd) || IsWindowCloaked(hwnd)) return TRUE;
 
     LONG_PTR exStyle = GetWindowLongPtrA(hwnd, GWL_EXSTYLE);
     if ((exStyle & WS_EX_TOOLWINDOW) && !(exStyle & WS_EX_APPWINDOW)) return TRUE;
@@ -348,13 +393,13 @@ static BOOL CALLBACK EnumVisibleWindowsProc(HWND hwnd, LPARAM lParam) {
     GetWindowThreadProcessId(hwnd, &pid);
     if (pid == 0) return TRUE;
 
-    char className[256] = {0};
-    GetClassNameA(hwnd, className, sizeof(className));
+    char className[768] = {0};
+    GetClassNameUtf8(hwnd, className, sizeof(className));
 
-    char exeName[MAX_PATH] = {0};
-    GetExeName(hwnd, exeName, sizeof(exeName));
+    char exeName[768] = {0};
+    GetExeNameUtf8(hwnd, exeName, sizeof(exeName));
 
-    char appName[MAX_PATH] = {0};
+    char appName[768] = {0};
     strncpy(appName, exeName, sizeof(appName) - 1);
     size_t appLen = strlen(appName);
     if (appLen > 4 && _stricmp(appName + appLen - 4, ".exe") == 0) {

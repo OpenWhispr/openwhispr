@@ -117,12 +117,18 @@ contextBridge.exposeInMainWorld("electronAPI", {
   ),
   // Full-screen screen annotation overlay (`?annotate=true`).
   annotateWindowReady: () => ipcRenderer.send("annotate-window-ready"),
+  annotateWindowFrameReady: (sessionId) =>
+    ipcRenderer.send("annotate-window-frame-ready", sessionId),
   annotateWindowSetVoiceState: (state, attempt) =>
     ipcRenderer.invoke("annotate-window-voice-state", state, attempt),
   annotateWindowCancel: () => ipcRenderer.invoke("annotate-window-cancel"),
   annotateWindowSubmit: (payload) => ipcRenderer.invoke("annotate-window-submit", payload),
   getSavedCapturesCount: () => ipcRenderer.invoke("get-saved-captures-count"),
   deleteAllSavedCaptures: () => ipcRenderer.invoke("delete-all-saved-captures"),
+  onSavedCapturesChanged: registerListener(
+    "saved-captures-changed",
+    (callback) => () => callback()
+  ),
   onAnnotateWindowOpen: registerListener(
     "annotate-window-open",
     (callback) => (_event, payload) => callback(payload)

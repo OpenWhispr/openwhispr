@@ -36,10 +36,15 @@ function resolveContainedCapturePath(filePath, allowedDir = getCapturesDir()) {
   try {
     const stat = fs.lstatSync(filePath);
     if (stat.isSymbolicLink() || !stat.isFile()) return null;
-    const realBase = fs.realpathSync(allowedDir);
-    const realFile = fs.realpathSync(filePath);
+    const realpath = fs.realpathSync.native || fs.realpathSync;
+    const realBase = realpath(allowedDir);
+    const realFile = realpath(filePath);
     const prefix = realBase.endsWith(path.sep) ? realBase : realBase + path.sep;
-    return realFile.startsWith(prefix) ? realFile : null;
+    const contained =
+      process.platform === "win32"
+        ? realFile.toLowerCase().startsWith(prefix.toLowerCase())
+        : realFile.startsWith(prefix);
+    return contained ? realFile : null;
   } catch {
     return null;
   }
@@ -59,14 +64,23 @@ function saveCaptureFiles({
   let rawImagePath = null;
   if (Buffer.isBuffer(rawPngBuffer) && rawPngBuffer.length > 0) {
     rawImagePath = path.join(dir, `${stem}-raw.png`);
-    fs.writeFileSync(rawImagePath, rawPngBuffer, { mode: 0o600 });
+    try {
+      fs.writeFileSync(rawImagePath, rawPngBuffer, { mode: 0o600 });
+    } catch (error) {
+      try {
+        fs.unlinkSync(imagePath);
+      } catch {}
+      throw error;
+    }
   }
   return { imagePath, rawImagePath };
 }
 
-function deleteCaptureFiles(paths, { allowedDir = getCapturesDir() } = {}) {
+function deleteCaptureFiles(paths, options = {}) {
+  if (!Array.isArray(paths) || paths.length === 0) return 0;
+  const allowedDir = options.allowedDir ?? getCapturesDir();
   let removed = 0;
-  for (const filePath of paths || []) {
+  for (const filePath of paths) {
     const safePath = resolveContainedCapturePath(filePath, allowedDir);
     if (!safePath) continue;
     try {

@@ -111,6 +111,7 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) 
     granted: annotateScreenGranted,
     supported: annotateScreenSupported,
     needsRelaunch: annotateScreenNeedsRelaunch,
+    loaded: annotateScreenLoaded,
     request: requestAnnotateScreenAccess,
   } = useScreenRecordingPermission();
   const [savedCapturesCount, setSavedCapturesCount] = useState<number>(0);
@@ -128,11 +129,15 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) 
     };
     refreshCount();
     window.addEventListener("focus", refreshCount);
+    const unsubCaptures = window.electronAPI?.onSavedCapturesChanged?.(refreshCount);
+    const unsubScope = window.electronAPI?.onDatabaseAccountScopeChanged?.(refreshCount);
     return () => {
       current = false;
       window.removeEventListener("focus", refreshCount);
+      unsubCaptures?.();
+      unsubScope?.();
     };
-  }, [active]);
+  }, [active, annotateCaptureRetentionDays]);
 
   // The hotkey row is disabled under an org block, so a key saved before the
   // block is cleared here; main registers the hotkey from the saved key alone.
@@ -547,22 +552,24 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) 
 
           {annotateActive && (
             <>
-              {isAnnotateMacOS && (!annotateScreenGranted || annotateScreenNeedsRelaunch) && (
-                <SettingsPanelRow className="border-t border-default/70">
-                  <PermissionCard
-                    icon={Monitor}
-                    title={t("settingsPage.general.annotateHotkey.permissionTitle")}
-                    description={
-                      annotateScreenNeedsRelaunch
-                        ? t("settingsPage.general.annotateHotkey.permissionRelaunch")
-                        : t("settingsPage.general.annotateHotkey.permissionDescription")
-                    }
-                    granted={annotateScreenGranted && !annotateScreenNeedsRelaunch}
-                    onRequest={() => void requestAnnotateScreenAccess()}
-                    buttonText={t("settingsPage.general.annotateHotkey.permissionButton")}
-                  />
-                </SettingsPanelRow>
-              )}
+              {annotateScreenLoaded &&
+                isAnnotateMacOS &&
+                (!annotateScreenGranted || annotateScreenNeedsRelaunch) && (
+                  <SettingsPanelRow className="border-t border-default/70">
+                    <PermissionCard
+                      icon={Monitor}
+                      title={t("settingsPage.general.annotateHotkey.permissionTitle")}
+                      description={
+                        annotateScreenNeedsRelaunch
+                          ? t("settingsPage.general.annotateHotkey.permissionRelaunch")
+                          : t("settingsPage.general.annotateHotkey.permissionDescription")
+                      }
+                      granted={annotateScreenGranted && !annotateScreenNeedsRelaunch}
+                      onRequest={() => void requestAnnotateScreenAccess()}
+                      buttonText={t("settingsPage.general.annotateHotkey.permissionButton")}
+                    />
+                  </SettingsPanelRow>
+                )}
 
               <SettingsPanelRow className="border-t border-default/70">
                 <HotkeyListInput
@@ -658,7 +665,11 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) 
                   label={t("settingsPage.general.annotateHotkey.autoSubmitLabel")}
                   description={t("settingsPage.general.annotateHotkey.autoSubmitDescription")}
                 >
-                  <Toggle checked={annotateAutoSubmit} onChange={setAnnotateAutoSubmit} />
+                  <Toggle
+                    ariaLabel={t("settingsPage.general.annotateHotkey.autoSubmitLabel")}
+                    checked={annotateAutoSubmit}
+                    onChange={setAnnotateAutoSubmit}
+                  />
                 </SettingsRow>
               </SettingsPanelRow>
 
@@ -667,7 +678,11 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) 
                   label={t("settingsPage.general.annotateHotkey.saveCapturesLabel")}
                   description={t("settingsPage.general.annotateHotkey.saveCapturesDescription")}
                 >
-                  <Toggle checked={annotateSaveCaptures} onChange={setAnnotateSaveCaptures} />
+                  <Toggle
+                    ariaLabel={t("settingsPage.general.annotateHotkey.saveCapturesLabel")}
+                    checked={annotateSaveCaptures}
+                    onChange={setAnnotateSaveCaptures}
+                  />
                 </SettingsRow>
               </SettingsPanelRow>
 

@@ -468,6 +468,26 @@ class TextEditMonitor extends EventEmitter {
   }
 
   /**
+   * macOS: raise a specific window by exact title within an application PID
+   * so multi-window browsers and terminals focus the intended window.
+   */
+  async raiseWindowByTitle(pid, title, timeoutMs = 1000) {
+    if (process.platform !== "darwin") return false;
+    if (!Number.isInteger(pid) || pid <= 0 || typeof title !== "string" || !title) return false;
+    const resolved = this.resolveBinary();
+    if (!resolved) return false;
+
+    return new Promise((resolve) => {
+      execFile(
+        resolved.command,
+        [...resolved.args, "--raise-window", String(pid), title],
+        { timeout: timeoutMs },
+        (error) => resolve(!error)
+      );
+    });
+  }
+
+  /**
    * Start monitoring the focused text field for edits after a paste.
    * Kills any existing monitor before starting a new one.
    * @param {string} originalText - The transcribed text that was pasted

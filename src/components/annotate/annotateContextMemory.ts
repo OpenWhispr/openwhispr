@@ -1,12 +1,11 @@
-import type { AnnotateStrokeSummary, AnnotateTarget } from "../../types/electron";
+import type {
+  AnnotateSourceContext,
+  AnnotateStrokeSummary,
+  AnnotateTarget,
+} from "../../types/electron";
 import { strokeBoundsNormalized, type AnnotateStroke } from "./annotateGeometry";
 
-export interface AnnotateSourceContext {
-  appName: string | null;
-  bundleId: string | null;
-  /** Opaque key for the page when the app is a browser; never a host. */
-  contextKey: string | null;
-}
+export type { AnnotateSourceContext };
 
 const MAX_REMEMBERED_CONTEXTS = 50;
 

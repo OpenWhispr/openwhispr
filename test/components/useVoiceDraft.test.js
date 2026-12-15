@@ -107,11 +107,12 @@ async function mountVoiceDraft(
       "/services/fileTranscription": `
         export const transcribeFile = async (_path, config, _diarize, options) => {
           globalThis.__voiceDraftTranscribed.push({ ...config, requestId: options.requestId });
-          const text =
+          const next =
             globalThis.__voiceDraftTexts.shift() ??
             (await globalThis.__voiceDraftGate) ??
             "hello there";
-          return { success: true, text };
+          if (next && typeof next === "object") return next;
+          return { success: true, text: next };
         };
         export const getTranscriptionApiKey = () => "";
         export const resolveFileTranscriptionRoute = () => ({ transport: "http" });`,
@@ -328,6 +329,79 @@ test("an annotation take that captured no audio settles submit with nothing", as
     await harness.voice().start();
   });
   assert.deepEqual(await collectAnnotation(harness), { text: "", error: null });
+});
+
+test("rapid mute + submit before MediaRecorder onstop settles without deadlocking", async (t) => {
+  const harness = await mountVoiceDraft(t, {
+    settings: SIGNED_IN_CLOUD,
+    getUserMedia: (_constraints, stream) => stream,
+    annotate: true,
+    texts: ["align this card"],
+  });
+  await React.act(async () => {
+    await harness.voice().start();
+  });
+  assert.equal(harness.voice().status, "recording");
+
+  // Trigger mute and submit in the same tick (before MediaRecorder.onstop
+  // transitions React status from "recording" to "transcribing").
+  let pending;
+  await React.act(async () => {
+    harness.voice().toggleMute();
+    pending = harness.voice().stopAndCollect();
+    await settle();
+  });
+  assert.deepEqual(await pending, { text: "align this card", error: null });
+});
+
+test("retrying after a failed muted annotation take succeeds on submit", async (t) => {
+  const harness = await mountVoiceDraft(t, {
+    settings: SIGNED_IN_CLOUD,
+    getUserMedia: (_constraints, stream) => stream,
+    annotate: true,
+    texts: [{ success: false, error: "network" }, "make it larger"],
+  });
+  const act = (step) =>
+    React.act(async () => {
+      await step();
+      await settle();
+    });
+
+  await act(() => harness.voice().start());
+  await act(() => harness.voice().toggleMute());
+  assert.equal(harness.voice().errorKey, "agentWindow.notices.transcriptionFailed");
+
+  await act(() => harness.voice().toggleMute());
+  assert.equal(harness.voice().errorKey, null);
+  assert.deepEqual(await collectAnnotation(harness), { text: "make it larger", error: null });
+});
+
+test("fast cancel + queued reopen starts recording once prior mic open finishes", async (t) => {
+  const micGate = deferred();
+  let calls = 0;
+  const harness = await mountVoiceDraft(t, {
+    settings: SIGNED_IN_CLOUD,
+    getUserMedia: async (_constraints, stream) => {
+      calls += 1;
+      if (calls === 1) await micGate.promise;
+      return stream;
+    },
+    annotate: true,
+    texts: ["after reopen"],
+  });
+
+  await React.act(async () => {
+    void harness.voice().start();
+  });
+  await React.act(async () => {
+    harness.voice().cancel();
+    void harness.voice().start({ queueIfBusy: true });
+    micGate.resolve();
+    await settle();
+  });
+
+  assert.equal(harness.voice().status, "recording");
+  assert.deepEqual(await collectAnnotation(harness), { text: "after reopen", error: null });
 });
 
 test("the take records from the chosen microphone with dictation's constraints", async (t) => {

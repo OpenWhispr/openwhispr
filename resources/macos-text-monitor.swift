@@ -121,6 +121,30 @@ func observerCallback(
 //        macos-text-monitor --window-bounds <pid>
 //        macos-text-monitor --app-context <pid>
 //        macos-text-monitor --list-windows
+//        macos-text-monitor --raise-window <pid> <title>
+if CommandLine.arguments.count >= 4 && CommandLine.arguments[1] == "--raise-window" {
+    guard let pid = Int32(CommandLine.arguments[2]), pid > 0 else {
+        exit(1)
+    }
+    let targetTitle = CommandLine.arguments[3]
+    let appElement = AXUIElementCreateApplication(pid)
+    var windowsValue: CFTypeRef?
+    let err = AXUIElementCopyAttributeValue(appElement, kAXWindowsAttribute as CFString, &windowsValue)
+    if err == .success, let axWindows = windowsValue as? [AXUIElement] {
+        for axWin in axWindows {
+            var titleValue: CFTypeRef?
+            if AXUIElementCopyAttributeValue(axWin, kAXTitleAttribute as CFString, &titleValue) == .success,
+               let title = titleValue as? String,
+               title == targetTitle {
+                AXUIElementSetAttributeValue(axWin, kAXMainAttribute as CFString, kCFBooleanTrue)
+                let raised = AXUIElementPerformAction(axWin, kAXRaiseAction as CFString)
+                exit(raised == .success ? 0 : 1)
+            }
+        }
+    }
+    exit(1)
+}
+
 if CommandLine.arguments.count >= 2 && CommandLine.arguments[1] == "--list-windows" {
     let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
     let windows = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] ?? []
@@ -144,20 +168,23 @@ if CommandLine.arguments.count >= 2 && CommandLine.arguments[1] == "--list-windo
         }
     }
 
-    var results: [[String: Any]] = []
+    var ranked: [(order: Int, payload: [String: Any])] = []
     for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular {
         let pid = app.processIdentifier
         let orderIndex = orderedPids.firstIndex(of: pid) ?? Int.max
-        results.append([
-            "pid": Int(pid),
-            "appName": app.localizedName ?? "",
-            "bundleId": app.bundleIdentifier ?? "",
-            "isActive": app.isActive,
-            "windowTitles": titlesByPid[pid] ?? [],
-            "zOrder": orderIndex,
-        ])
+        ranked.append((
+            order: orderIndex,
+            payload: [
+                "pid": Int(pid),
+                "appName": app.localizedName ?? "",
+                "bundleId": app.bundleIdentifier ?? "",
+                "isActive": app.isActive,
+                "windowTitles": titlesByPid[pid] ?? [],
+            ]
+        ))
     }
-    results.sort { ($0["zOrder"] as? Int ?? Int.max) < ($1["zOrder"] as? Int ?? Int.max) }
+    ranked.sort { $0.order < $1.order }
+    let results = ranked.map { $0.payload }
     if let data = try? JSONSerialization.data(withJSONObject: results),
        let json = String(data: data, encoding: .utf8) {
         writeOutput(json)
@@ -182,7 +209,7 @@ guard CommandLine.arguments.count > pidArgumentIndex,
       let targetPid = Int32(CommandLine.arguments[pidArgumentIndex]),
       targetPid > 0 else {
     writeError(
-        "Usage: macos-text-monitor [--selected-text|--editable-target|--window-bounds|--app-context] <pid>"
+        "Usage: macos-text-monitor [--selected-text|--editable-target|--window-bounds|--app-context] <pid> | --list-windows | --raise-window <pid> <title>"
     )
     writeOutput("NO_ELEMENT")
     exit(1)

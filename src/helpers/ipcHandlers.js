@@ -1466,6 +1466,7 @@ class IPCHandlers {
     // different account or workspace retires it once it is learned.
     if (!token) {
       if (!provenGuest) this._retireAccountProductStreams?.(this.databaseManager.activeAccountId);
+      if (!provenGuest) this.windowManager.annotateWindow?.dismiss();
       this._retireEnterpriseAudio?.(false, "accountChanged");
       this._enterpriseAudioOwner = null;
     }
@@ -2170,10 +2171,26 @@ class IPCHandlers {
   _pruneExpiredCaptures() {
     if (!(this._captureRetentionDays > 0)) return;
     try {
-      const { files } = this.databaseManager.pruneExpiredCaptures(this._captureRetentionDays);
+      const { deleted, files } = this.databaseManager.pruneExpiredCaptures(
+        this._captureRetentionDays
+      );
       if (files.length > 0) require("./captureStorage").deleteCaptureFiles(files);
+      if (deleted > 0) broadcastToWindows("saved-captures-changed");
     } catch (error) {
       debugLogger.warn("Capture retention cleanup failed", { error: error.message }, "captures");
+    }
+  }
+
+  _retireAnnotateForPolicy() {
+    this.windowManager.annotateWindow?.dismiss();
+    this.windowManager.annotateWindow?.destroy();
+    this.windowManager.setAnnotateContentProtection?.(false);
+    const hotkeyManager = this.windowManager.hotkeyManager;
+    if (hotkeyManager?.getSlotHotkeys?.("annotate")?.length > 0) {
+      void runHotkeyExclusive(hotkeyManager, async () => {
+        await hotkeyManager.unregisterSlot("annotate");
+        this.windowManager.reconcileNativeKeyListeners?.();
+      }).catch(() => {});
     }
   }
 
@@ -3070,6 +3087,9 @@ class IPCHandlers {
     ipcMain.on("annotate-window-ready", (event) =>
       this.windowManager.annotateWindow?.markReady(event)
     );
+    ipcMain.on("annotate-window-frame-ready", (event, sessionId) =>
+      this.windowManager.annotateWindow?.markFrameReady(event, sessionId)
+    );
     ipcMain.handle(
       "annotate-window-voice-state",
       (event, state, attempt) =>
@@ -3102,6 +3122,7 @@ class IPCHandlers {
         const { deleteCaptureFiles } = require("./captureStorage");
         const { deleted, files } = this.databaseManager.deleteAllCaptures();
         deleteCaptureFiles(files);
+        if (deleted > 0) broadcastToWindows("saved-captures-changed");
         return { success: true, deleted };
       } catch (error) {
         debugLogger.warn("Failed to delete saved captures", { error: error.message }, "captures");
@@ -3570,30 +3591,27 @@ class IPCHandlers {
       });
     });
 
-    ipcMain.on(
-      "retention-settings-changed",
-      createRetentionSettingsHandler({
-        getCurrentSettings: () => this._retentionSettings,
-        getOwner: () => this.windowManager.mainWindow?.webContents,
-        hasSynced: () => this._retentionSettingsSynced,
-        onSettingsChanged: (settings) => {
-          this._retentionSettings = settings;
-          this._retentionSettingsSynced = true;
-          this._runRetentionCleanup();
-          // First point at which the local-history switch is known to be real.
-          // After the sweep, so expired transcripts are gone before they can be
-          // reconstructed into counters the sweep would only have to purge.
-          void this._ensureAnalyticsHistoryBackfilled();
-        },
-      })
-    );
-
-    // Saved captures expire on the audio schedule: at each sync that changes
-    // their retention, and with the six-hourly sweep.
+    const handleRetentionSettings = createRetentionSettingsHandler({
+      getCurrentSettings: () => this._retentionSettings,
+      getOwner: () => this.windowManager.mainWindow?.webContents,
+      hasSynced: () => this._retentionSettingsSynced,
+      onSettingsChanged: (settings) => {
+        this._retentionSettings = settings;
+        this._retentionSettingsSynced = true;
+        this._runRetentionCleanup();
+        // First point at which the local-history switch is known to be real.
+        // After the sweep, so expired transcripts are gone before they can be
+        // reconstructed into counters the sweep would only have to purge.
+        void this._ensureAnalyticsHistoryBackfilled();
+      },
+    });
     ipcMain.on("retention-settings-changed", (event, incoming) => {
+      handleRetentionSettings(event, incoming);
       if (event.sender !== this.windowManager.mainWindow?.webContents) return;
-      const days = Math.trunc(Number(incoming?.annotateCaptureRetentionDays));
-      if (!Number.isFinite(days) || days < 0 || days === this._captureRetentionDays) return;
+      const rawCaptureDays = incoming?.annotateCaptureRetentionDays;
+      if (typeof rawCaptureDays !== "number" || !Number.isFinite(rawCaptureDays)) return;
+      const days = Math.trunc(rawCaptureDays);
+      if (days < 0 || days === this._captureRetentionDays) return;
       this._captureRetentionDays = days;
       this._pruneExpiredCaptures();
     });
@@ -4622,6 +4640,7 @@ class IPCHandlers {
           this._enterpriseAudioOwner = null;
         }
         this.windowManager.retireMeetingNotificationScope();
+        this.windowManager.annotateWindow?.dismiss();
         this._cancelCalendarAuthorizations();
       }
       if (accountChanged) {
@@ -7216,6 +7235,7 @@ class IPCHandlers {
         }
       }
       try {
+        this.windowManager.annotateWindow?.destroy();
         const { annotateTempDirs } = require("./annotateDelivery");
         for (const dir of annotateTempDirs()) fs.rmSync(dir, { recursive: true, force: true });
       } catch {}
@@ -10189,6 +10209,14 @@ class IPCHandlers {
         else if (snapshot.success || snapshot.policy) {
           this._retireDisallowedProductWork(snapshot);
           if (snapshot.success) this._startRemoteProductWork();
+        }
+        if (snapshot.status === "error" || isScreenContextBlocked(snapshot)) {
+          this._retireAnnotateForPolicy();
+        } else if (
+          snapshot.status !== "loading" &&
+          this.windowManager.hotkeyManager?.getSlotHotkeys?.("annotate")?.length > 0
+        ) {
+          this.windowManager.annotateWindow?.prewarm();
         }
         broadcastToWindows("effective-policy-changed", snapshot);
       },
@@ -20753,8 +20781,14 @@ class IPCHandlers {
       return this.environmentManager.getTranslationKey?.() || "";
     });
 
-    ipcMain.handle("update-annotate-hotkey", async (_event, hotkey) =>
-      runHotkeyExclusive(this.windowManager.hotkeyManager, async () => {
+    ipcMain.handle("update-annotate-hotkey", async (event, hotkey) => {
+      if (
+        !isFromWindow(event, this.windowManager.controlPanelWindow) &&
+        !isFromWindow(event, this.windowManager.mainWindow)
+      ) {
+        return { success: false };
+      }
+      return runHotkeyExclusive(this.windowManager.hotkeyManager, async () => {
         const hotkeyManager = this.windowManager.hotkeyManager;
         const annotateCallback = this.windowManager._annotateHotkeyCallback;
         if (!annotateCallback) {
@@ -20766,6 +20800,7 @@ class IPCHandlers {
           if (removed === false) return { success: false };
           this.environmentManager.saveAnnotateKey?.("");
           this.windowManager.annotateWindow?.destroy();
+          this.windowManager.setAnnotateContentProtection?.(false);
           this.windowManager.reconcileNativeKeyListeners();
           this._notifyHotkeyChanged("");
           return { success: true, message: "Annotate hotkey cleared" };
@@ -20775,20 +20810,34 @@ class IPCHandlers {
           return { success: false, message: i18nMain.t("annotate.errors.unsupportedPlatform") };
         }
 
+        const heldPolicy = this.effectivePolicyManager?.getCurrent?.();
+        if (
+          !heldPolicy ||
+          heldPolicy.status === "error" ||
+          heldPolicy.status === "loading" ||
+          isScreenContextBlocked(heldPolicy)
+        ) {
+          return {
+            success: false,
+            message: i18nMain.t("settingsPage.general.annotateHotkey.policyBlocked"),
+          };
+        }
+
         const result = await hotkeyManager.registerSlot("annotate", hotkey, annotateCallback, {
           atomic: true,
         });
         this.windowManager.reconcileNativeKeyListeners();
         if (result.success) {
           this.environmentManager.saveAnnotateKey?.(hotkey);
+          this.windowManager.setAnnotateContentProtection?.(true);
           this.windowManager.annotateWindow?.prewarm();
           this._notifyHotkeyChanged(hotkey);
           return { success: true, message: `Annotate hotkey updated to: ${hotkey}` };
         }
 
         return { success: false, message: result.error };
-      })
-    );
+      });
+    });
 
     ipcMain.handle("get-annotate-key", async () => {
       return this.environmentManager.getAnnotateKey?.() || "";

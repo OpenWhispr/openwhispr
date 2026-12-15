@@ -78,6 +78,7 @@ const ACCOUNT_OWNED_TABLES = [
   "notes",
   "folders",
   ...PERSONAL_ROW_TABLES,
+  "captures",
   "analytics_events",
   "space_accounts",
 ];
@@ -15383,7 +15384,7 @@ class DatabaseManager {
         typeof transcript === "string" ? transcript : "",
         sourceAppName,
         sourceBundleId,
-        sourceUrlHost,
+        typeof sourceUrlHost === "string" ? sourceUrlHost.trim().toLowerCase() || null : null,
         targetAgent
       );
     return this.getCapture(Number(info.lastInsertRowid));
@@ -15393,12 +15394,13 @@ class DatabaseManager {
     if (!this.db) throw new Error("Database not initialized");
     const safeLimit = Math.max(1, Math.min(200, Math.round(Number(limit) || 50)));
     const scope = this._ownedRowScope("captures");
-    const rows = host
+    const normalizedHost = typeof host === "string" ? host.trim().toLowerCase() : "";
+    const rows = normalizedHost
       ? this.db
           .prepare(
-            `SELECT * FROM captures WHERE ${scope.sql} AND source_url_host = ? ORDER BY created_at DESC, id DESC LIMIT ?`
+            `SELECT * FROM captures WHERE ${scope.sql} AND LOWER(source_url_host) = ? ORDER BY created_at DESC, id DESC LIMIT ?`
           )
-          .all(...scope.params, String(host), safeLimit)
+          .all(...scope.params, normalizedHost, safeLimit)
       : this.db
           .prepare(
             `SELECT * FROM captures WHERE ${scope.sql} ORDER BY created_at DESC, id DESC LIMIT ?`

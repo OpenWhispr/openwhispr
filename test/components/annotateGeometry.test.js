@@ -143,3 +143,10 @@ test("clamp01 bounds invalid and out-of-range coordinates", () => {
   assert.equal(clamp01(NaN), 0);
   assert.equal(clamp01(0.42), 0.42);
 });
+
+test("isClosedCircleLoop recognizes visually round loops on ultrawide 32:9 monitors", () => {
+  const aspect = 32 / 9;
+  const points = makeCirclePoints(0.5, 0.5, 0.1 / aspect, 0.1);
+  assert.equal(isClosedCircleLoop(points, 1), false);
+  assert.equal(isClosedCircleLoop(points, aspect), true);
+});

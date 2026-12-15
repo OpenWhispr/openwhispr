@@ -186,7 +186,7 @@ async function captureActiveDisplay(targetBounds = null) {
 // resolution as a lossless PNG for the full-screen Annotate overlay.
 async function captureDisplayForAnnotation(targetBounds = null) {
   const access = getAccessResult();
-  if (!access.granted) {
+  if (!access.granted || access.needsRelaunch) {
     debugLogger.warn("Annotation capture skipped", { access }, "screenContext");
     return { success: false, access };
   }
@@ -205,20 +205,61 @@ async function captureDisplayForAnnotation(targetBounds = null) {
     };
 
     const sources = await desktopCapturer.getSources({ types: ["screen"], thumbnailSize });
-    const source = sources.find((s) => s.display_id === String(display.id)) || sources[0];
+    const matchedSource = sources.find((s) => s.display_id === String(display.id));
+    const source = matchedSource || sources[0];
     if (!source || source.thumbnail.isEmpty()) {
       debugLogger.warn("Annotation capture found no screen source", {}, "screenContext");
       return { success: false, error: "no_screen_source", access };
     }
 
-    const size = source.thumbnail.getSize();
+    // On Linux X11, desktopCapturer may return empty display_id strings or a
+    // single combined virtual-desktop source; crop to the target display when a
+    // multi-display combined source is returned, or align bounds to primary when
+    // falling back to sources[0] without a match.
+    let thumbnail = source.thumbnail;
+    let displayBounds = { ...display.bounds };
+    if (!matchedSource && typeof screen.getAllDisplays === "function") {
+      const allDisplays = screen.getAllDisplays();
+      if (allDisplays.length > 1 && sources.length === 1 && typeof thumbnail.crop === "function") {
+        let minX = Infinity;
+        let minY = Infinity;
+        let maxX = -Infinity;
+        let maxY = -Infinity;
+        for (const d of allDisplays) {
+          minX = Math.min(minX, d.bounds.x);
+          minY = Math.min(minY, d.bounds.y);
+          maxX = Math.max(maxX, d.bounds.x + d.bounds.width);
+          maxY = Math.max(maxY, d.bounds.y + d.bounds.height);
+        }
+        const totalW = Math.max(1, maxX - minX);
+        const totalH = Math.max(1, maxY - minY);
+        const thumbSize = thumbnail.getSize();
+        const scaleX = thumbSize.width / totalW;
+        const scaleY = thumbSize.height / totalH;
+        const cropRect = {
+          x: Math.max(0, Math.round((display.bounds.x - minX) * scaleX)),
+          y: Math.max(0, Math.round((display.bounds.y - minY) * scaleY)),
+          width: Math.max(1, Math.round(display.bounds.width * scaleX)),
+          height: Math.max(1, Math.round(display.bounds.height * scaleY)),
+        };
+        cropRect.width = Math.min(cropRect.width, Math.max(1, thumbSize.width - cropRect.x));
+        cropRect.height = Math.min(cropRect.height, Math.max(1, thumbSize.height - cropRect.y));
+        const cropped = thumbnail.crop(cropRect);
+        if (cropped && !cropped.isEmpty()) thumbnail = cropped;
+      } else if (allDisplays.length > 1 && typeof screen.getPrimaryDisplay === "function") {
+        const primary = screen.getPrimaryDisplay();
+        if (primary?.bounds) displayBounds = { ...primary.bounds };
+      }
+    }
+
+    const size = thumbnail.getSize();
     return {
       success: true,
-      dataUrl: source.thumbnail.toDataURL(),
+      dataUrl: thumbnail.toDataURL(),
       width: size.width,
       height: size.height,
       displayId: display.id,
-      displayBounds: { ...display.bounds },
+      displayBounds,
       scaleFactor: display.scaleFactor || 1,
     };
   } catch (error) {

@@ -275,3 +275,103 @@ test("deliverAnnotation creates a space-free temp path when saved capture path h
   assert.equal(pasted[0], `@${result.filePath} Fix spacing`);
   fs.rmSync(result.filePath, { force: true });
 });
+
+test("deliverAnnotation skips pressEnter when terminal target marks autoSubmitSafe: false", async () => {
+  const calls = [];
+  const result = await deliverAnnotation({
+    pngBuffer: SAMPLE_PNG,
+    transcript: "Fix the bug",
+    target: {
+      id: "previous",
+      label: "Ghostty",
+      deliveryMode: "path-and-text",
+      cliAgentId: "claude-code",
+      autoSubmitSafe: false,
+      pid: 778,
+    },
+    autoSubmit: true,
+    platform: "darwin",
+    textEditMonitor: { activatePid: async () => true, _readFrontmostPid: async () => 778 },
+    clipboardManager: recordingClipboard(calls),
+  });
+
+  assert.equal(result.success, true);
+  assert.equal(
+    calls.some((entry) => entry === "enter"),
+    false
+  );
+  fs.rmSync(result.filePath, { force: true });
+});
+
+test("deliverAnnotation raises the matched macOS window on multi-window targets before pasting", async () => {
+  const calls = [];
+  const result = await deliverAnnotation({
+    pngBuffer: SAMPLE_PNG,
+    transcript: "Check this layout",
+    target: {
+      id: "claude",
+      label: "Claude",
+      deliveryMode: "image-then-text",
+      pid: 888,
+      matchedTitle: "Chat - Claude - Google Chrome",
+      windowCount: 2,
+    },
+    autoSubmit: false,
+    platform: "darwin",
+    textEditMonitor: {
+      _readFrontmostPid: async () => 888,
+      raiseWindowByTitle: async (pid, title) => {
+        calls.push(["raise", pid, title]);
+        return true;
+      },
+    },
+    clipboardManager: recordingClipboard(calls),
+  });
+
+  assert.equal(result.delivered, true);
+  assert.deepEqual(calls[0], ["raise", 888, "Chat - Claude - Google Chrome"]);
+  assert.equal(calls[1], "pasteImageAndText");
+  fs.rmSync(result.filePath, { force: true });
+});
+
+test("deliverAnnotation notifies when path-and-text falls back to clipboard", async () => {
+  const notices = [];
+  const result = await deliverAnnotation({
+    pngBuffer: SAMPLE_PNG,
+    transcript: "Inspect this",
+    target: {
+      id: "claude-code",
+      label: "Claude Code",
+      deliveryMode: "path-and-text",
+      cliAgentId: "claude-code",
+      pid: 889,
+    },
+    platform: "darwin",
+    textEditMonitor: { activatePid: async () => true, _readFrontmostPid: async () => 889 },
+    clipboardManager: {
+      copyImageToClipboard: () => {},
+      pasteText: async () => ({ pasted: false, reason: "accessibility-missing" }),
+    },
+    notify: (...args) => notices.push(args),
+  });
+
+  assert.equal(result.delivered, false);
+  assert.equal(result.fallbackCopied, true);
+  assert.equal(notices.length, 1);
+  fs.rmSync(result.filePath, { force: true });
+});
+
+test("isTargetFrontmost rejects empty Linux X11 window ids instead of matching 0 === 0", async () => {
+  const probing = (front) => ({
+    platform: "linux",
+    selectionManager: { _probeTarget: async () => front },
+  });
+  assert.equal(
+    await isTargetFrontmost({ windowId: null }, probing({ kind: "x11-window", id: "" })),
+    false
+  );
+  assert.equal(
+    await isTargetFrontmost({ windowId: "" }, probing({ kind: "x11-window", id: "0" })),
+    false
+  );
+});

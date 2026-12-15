@@ -307,11 +307,35 @@ test("a title that only mentions an agent is not that agent", () => {
   assert.equal(claudeFor([chrome("claude - Google Search")]).running, false);
   assert.equal(claudeFor([chrome("Refactor plan - Claude - Google Chrome")]).variant, "web");
   assert.equal(claudeFor([chrome("Claude")]).variant, "web");
+  const edgeWork = claudeFor([
+    { pid: 2, appName: "msedge", windowTitles: ["Claude - Work - Microsoft\u200b Edge"] },
+  ]);
+  assert.equal(edgeWork.running, true);
+  assert.equal(edgeWork.variant, "web");
+  const edgeManyTabs = claudeFor([
+    {
+      pid: 2,
+      appName: "msedge",
+      windowTitles: ["Refactor plan - Claude - Personal - Microsoft Edge and 4 more pages"],
+    },
+  ]);
+  assert.equal(edgeManyTabs.running, true);
+  assert.equal(edgeManyTabs.variant, "web");
   assert.equal(
     claudeFor([
-      { pid: 2, appName: "msedge", windowTitles: ["Claude - Work - Microsoft\u200b Edge"] },
-    ]).variant,
-    "web"
+      {
+        pid: 2,
+        appName: "msedge",
+        windowTitles: ["claude - Google Search - Work - Microsoft Edge"],
+      },
+    ]).running,
+    false
+  );
+  assert.equal(
+    claudeFor([
+      { pid: 2, appName: "msedge", windowTitles: ["claude - Google Search - Microsoft Edge"] },
+    ]).running,
+    false
   );
   // Linux xdotool fallback: the title is all there is.
   assert.equal(
@@ -338,6 +362,9 @@ test("a CLI is matched by the command a process runs, never by its arguments", (
   assert.equal(cliCommandName("/Users/sam/.local/bin/claude --continue"), "claude");
   assert.equal(cliCommandName("node /opt/homebrew/bin/gemini"), "gemini");
   assert.equal(cliCommandName("/usr/bin/node --no-warnings /usr/local/bin/codex exec"), "codex");
+  assert.equal(cliCommandName("node -r preload.js /usr/local/bin/codex"), "codex");
+  assert.equal(cliCommandName("/Users/Jane Doe/.local/bin/claude --continue"), "claude");
+  assert.equal(cliCommandName("node /Users/Jane Doe/.nvm/versions/node/v22/bin/gemini"), "gemini");
   assert.equal(cliCommandName("tail -f logs/claude"), null);
   assert.equal(cliCommandName("vim gemini"), null);
   assert.equal(cliCommandName("node server.js --name claude"), null);
@@ -356,12 +383,14 @@ test("the previous target carries its CLI, and no page host reaches a label", ()
   assert.equal(previous().deliveryMode, "path-and-text");
   assert.equal(previous().cliAgentId, null);
   assert.equal(previous({ childCommands: ["codex"] }).cliAgentId, "chatgpt");
-  assert.equal(JSON.stringify(previous()).includes("secret.example.com"), false);
+  assert.equal(previous().urlHost, undefined);
+  assert.doesNotMatch(JSON.stringify(previous()), /secret\.example\.com/i);
 
   const browser = matchAgentTargets([], {
     previousTarget: { pid: 6, appName: "Google Chrome", urlHost: "secret.example.com" },
   })[0];
-  assert.equal(JSON.stringify(browser).includes("secret.example.com"), false);
+  assert.equal(browser.urlHost, undefined);
+  assert.doesNotMatch(JSON.stringify(browser), /secret\.example\.com/i);
 });
 
 test("an open terminal with no agent CLI is offered once, without auto-submit rights", () => {
@@ -383,4 +412,66 @@ test("a terminal already offered as the previous app is not listed twice", () =>
   const targets = matchAgentTargets([iterm], { previousTarget: iterm });
 
   assert.equal(targets.filter((target) => target.pid === 501).length, 1);
+});
+
+test("OpenWhispr is excluded from previousTarget so annotation never pastes into itself", () => {
+  const targets = matchAgentTargets([], {
+    previousTarget: { pid: 99, appName: "OpenWhispr", bundleId: "com.gizmolabs.openwhispr" },
+  });
+  assert.equal(
+    targets.some((t) => t.id === "previous"),
+    false
+  );
+});
+
+test("multi-tab terminal disables auto-submit when active window title does not confirm the CLI", () => {
+  const mixed = {
+    pid: 400,
+    appName: "Ghostty",
+    bundleId: "com.mitchellh.ghostty",
+    windowTitles: ["ssh prod", "✳ Claude Code"],
+    activeWindowTitle: "ssh prod",
+    childCommands: ["claude"],
+  };
+  const targets = matchAgentTargets([mixed], { previousTarget: mixed });
+  const prev = targets.find((t) => t.id === "previous");
+  assert.equal(prev.cliAgentId, "claude-code");
+  assert.equal(prev.autoSubmitSafe, false);
+
+  const confirmed = {
+    ...mixed,
+    windowTitles: ["✳ Claude Code"],
+    activeWindowTitle: "✳ Claude Code",
+  };
+  const prevConfirmed = matchAgentTargets([confirmed], { previousTarget: confirmed }).find(
+    (t) => t.id === "previous"
+  );
+  assert.equal(prevConfirmed.autoSubmitSafe, true);
+});
+
+test("Linux X11 wmctrl res_class preserves browser identity for Firefox and Chrome", async () => {
+  const windows = await discoverRunningWindows({
+    platform: "linux",
+    runCommand: async (cmd) => {
+      if (cmd === "wmctrl") {
+        return [
+          "0x02a00001  0 1001 Navigator.firefox host Claude - Mozilla Firefox",
+          "0x02a00002  0 1002 google-chrome.Google-chrome host ChatGPT - Google Chrome",
+        ].join("\n");
+      }
+      return "";
+    },
+  });
+  const targets = matchAgentTargets(windows);
+  assert.equal(targets.find((t) => t.id === "claude")?.running, true);
+  assert.equal(targets.find((t) => t.id === "chatgpt")?.running, true);
+});
+
+test("formatTerminalPrompt strips Unicode line separators and C0 control characters", () => {
+  const { primaryText } = formatTerminalPrompt(
+    "/tmp/a.png",
+    "fix\u2028this\u2029now\x03\x1b[31m",
+    "claude-code"
+  );
+  assert.equal(primaryText, "/tmp/a.png fix this now[31m");
 });

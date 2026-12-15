@@ -1935,6 +1935,7 @@ export interface AnnotateTarget {
   bundleId: string | null;
   appName: string | null;
   isTerminal: boolean;
+  cliAgentId?: string | null;
 }
 
 /**
@@ -1971,6 +1972,10 @@ export interface AnnotateSubmitPayload {
   pngBase64: string;
   width?: number;
   height?: number;
+  cropMode?: "full" | "region";
+  fullPngBase64?: string;
+  fullWidth?: number;
+  fullHeight?: number;
   annotations?: AnnotateStrokeSummary[];
   transcript: string;
   targetId: string;
@@ -1981,6 +1986,7 @@ export interface AnnotateSubmitPayload {
 
 export interface AnnotateDeliveryResult {
   success: boolean;
+  sessionEnded?: boolean;
   delivered?: boolean;
   fallbackCopied?: boolean;
   mode?: string;
@@ -2058,11 +2064,13 @@ declare global {
         callback: (payload: { layout: AgentWindowLayout }) => void
       ) => () => void;
       annotateWindowReady?: () => void;
+      annotateWindowFrameReady?: (sessionId: string) => void;
       annotateWindowSetVoiceState?: (state: AgentVoiceState, attempt: string) => Promise<boolean>;
       annotateWindowCancel?: () => Promise<boolean>;
       annotateWindowSubmit?: (payload: AnnotateSubmitPayload) => Promise<AnnotateDeliveryResult>;
       getSavedCapturesCount?: () => Promise<number>;
       deleteAllSavedCaptures?: () => Promise<{ success: boolean; deleted: number }>;
+      onSavedCapturesChanged?: (callback: () => void) => () => void;
       onAnnotateWindowOpen?: (callback: (payload: AnnotateOpenPayload) => void) => () => void;
       onAnnotateWindowConfirm?: (callback: () => void) => () => void;
       onAnnotateWindowDismiss?: (callback: () => void) => () => void;

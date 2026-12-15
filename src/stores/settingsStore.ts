@@ -5109,6 +5109,18 @@ export async function initializeSettings(): Promise<void> {
       return;
     }
     if (
+      event.storageArea === localStorage &&
+      event.newValue === null &&
+      (event.key === "annotateTargetByContext" || event.key === "annotateLastTargetId")
+    ) {
+      useSettingsStore.setState(
+        event.key === "annotateTargetByContext"
+          ? { annotateTargetByContext: {} }
+          : { annotateLastTargetId: "" }
+      );
+      return;
+    }
+    if (
       !event.key ||
       event.key === "agentName" ||
       event.storageArea !== localStorage ||

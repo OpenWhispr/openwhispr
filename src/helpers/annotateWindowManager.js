@@ -12,6 +12,7 @@ const VOICE_STATES = new Set(["idle", "recording", "transcribing"]);
 const MAX_SUBMIT_PNG_BYTES = 20 * 1024 * 1024;
 const MAX_SUBMIT_BASE64_CHARS = Math.ceil((MAX_SUBMIT_PNG_BYTES * 4) / 3) + 4;
 const READY_TIMEOUT_MS = 5000;
+const FRAME_READY_TIMEOUT_MS = 180;
 const MAX_ANNOTATIONS = 200;
 const ANNOTATION_TOOLS = new Set(["circle", "box", "arrow"]);
 
@@ -64,10 +65,14 @@ class AnnotateWindowManager {
     this.ready = false;
     this.pendingOpen = null;
     this.readyTimer = null;
+    this.frameReadyTimer = null;
+    this.pendingShowSessionId = null;
     this.voiceState = "idle";
     this.voiceAttempt = null;
     this.activeSession = null;
     this.opening = false;
+    this.delivering = false;
+    this.openGeneration = 0;
   }
 
   isRecording() {
@@ -100,7 +105,7 @@ class AnnotateWindowManager {
       return true;
     }
 
-    if (this.opening) return false;
+    if (this.opening || this.delivering) return false;
     if (wm.isDictationActive?.() || wm.agentWindow?.isRecording?.()) return false;
     if (this.isScreenContextBlocked()) {
       debugLogger.warn("Annotate blocked by organization screen-context policy", {}, "annotate");
@@ -108,6 +113,7 @@ class AnnotateWindowManager {
     }
 
     this.opening = true;
+    const myGen = ++this.openGeneration;
     try {
       const access = screenContextCapture.getAccessResult();
       if (!access.supported) {
@@ -152,6 +158,20 @@ class AnnotateWindowManager {
           { error: capture?.error, status: capture?.access?.status },
           "annotate"
         );
+        return false;
+      }
+
+      // Re-check all entry guards and generation after async capture/discovery
+      // so a state change mid-capture cannot raise the screen-saver overlay.
+      if (
+        myGen !== this.openGeneration ||
+        wm.isQuitting ||
+        wm._onboardingActive ||
+        wm.hotkeyManager?.isInListeningMode?.() ||
+        wm.isDictationActive?.() ||
+        wm.agentWindow?.isRecording?.() ||
+        this.isScreenContextBlocked()
+      ) {
         return false;
       }
 
@@ -232,6 +252,12 @@ class AnnotateWindowManager {
     if (this.pendingOpen) this._showPendingOpen();
   }
 
+  markFrameReady(event, sessionId) {
+    if (!isFromWindow(event, this.window)) return;
+    if (!sessionId || sessionId !== this.pendingShowSessionId) return;
+    this._revealWindow(sessionId);
+  }
+
   setVoiceState(event, state, attempt) {
     if (
       !isFromWindow(event, this.window) ||
@@ -294,6 +320,20 @@ class AnnotateWindowManager {
     const autoSubmit = payload?.autoSubmit === true;
     const shouldSaveCapture = payload?.saveCapture === true;
     const retentionDays = Number.isInteger(payload?.retentionDays) ? payload.retentionDays : 0;
+    const isRegionCrop = payload?.cropMode === "region";
+
+    // Optional full-resolution annotated PNG for Saved Captures when delivery is
+    // region-cropped, so image_path, raw_image_path, width/height, and normalized
+    // annotations all share the same full-screen coordinate space.
+    let capturePngBuffer = pngBuffer;
+    if (shouldSaveCapture && typeof payload?.fullPngBase64 === "string" && payload.fullPngBase64) {
+      if (payload.fullPngBase64.length <= MAX_SUBMIT_BASE64_CHARS) {
+        const decodedFull = Buffer.from(payload.fullPngBase64, "base64");
+        if (decodedFull.length > 0 && decodedFull.length <= MAX_SUBMIT_PNG_BYTES) {
+          capturePngBuffer = decodedFull;
+        }
+      }
+    }
 
     // Hide the full-screen overlay BEFORE activating the target app and pasting,
     // so focus returns cleanly and keystrokes never hit our own window.
@@ -307,12 +347,22 @@ class AnnotateWindowManager {
           typeof session.rawDataUrl === "string" ? session.rawDataUrl.indexOf(",") : -1;
         const rawPngBuffer =
           rawComma >= 0 ? Buffer.from(session.rawDataUrl.slice(rawComma + 1), "base64") : null;
-        writtenFiles = saveCaptureFiles({ pngBuffer, rawPngBuffer });
+        writtenFiles = saveCaptureFiles({ pngBuffer: capturePngBuffer, rawPngBuffer });
+        const savedWidth =
+          toDimension(
+            isRegionCrop ? (payload?.fullWidth ?? session.width) : payload?.width,
+            session.width
+          ) || session.width;
+        const savedHeight =
+          toDimension(
+            isRegionCrop ? (payload?.fullHeight ?? session.height) : payload?.height,
+            session.height
+          ) || session.height;
         savedCapture = this.databaseManager.saveCapture({
           imagePath: writtenFiles.imagePath,
           rawImagePath: writtenFiles.rawImagePath,
-          width: toDimension(payload?.width, session.width),
-          height: toDimension(payload?.height, session.height),
+          width: savedWidth,
+          height: savedHeight,
           annotations: sanitizeAnnotations(payload?.annotations),
           transcript,
           sourceAppName: session.sourceContext.appName,
@@ -320,6 +370,10 @@ class AnnotateWindowManager {
           sourceUrlHost: session.sourceUrlHost,
           targetAgent: resolvedTarget?.id || null,
         });
+        const cpWin = this.windowManager.controlPanelWindow;
+        if (cpWin && !cpWin.isDestroyed()) {
+          cpWin.webContents?.send?.("saved-captures-changed");
+        }
         if (retentionDays > 0) {
           setImmediate(() => {
             try {
@@ -336,33 +390,68 @@ class AnnotateWindowManager {
       }
     }
 
-    const result = await deliverAnnotation({
-      pngBuffer,
-      existingFilePath: savedCapture?.image_path || null,
-      transcript,
-      target: resolvedTarget,
-      autoSubmit,
-      clipboardManager: this.clipboardManager,
-      textEditMonitor: this.windowManager.textEditMonitor,
-      selectionManager: this.windowManager.selectionManager,
-      platform: this.platform,
-    });
-    return savedCapture ? { ...result, captureId: savedCapture.id } : result;
+    this.delivering = true;
+    try {
+      const result = await deliverAnnotation({
+        pngBuffer,
+        existingFilePath: isRegionCrop ? null : savedCapture?.image_path || null,
+        transcript,
+        target: resolvedTarget,
+        autoSubmit,
+        clipboardManager: this.clipboardManager,
+        textEditMonitor: this.windowManager.textEditMonitor,
+        selectionManager: this.windowManager.selectionManager,
+        platform: this.platform,
+      });
+      const withSessionFlag = result?.success ? result : { ...result, sessionEnded: true };
+      return savedCapture ? { ...withSessionFlag, captureId: savedCapture.id } : withSessionFlag;
+    } finally {
+      this.delivering = false;
+    }
   }
 
   dismiss() {
-    if (!this.window) return;
+    if (!this.window) {
+      this._endSession();
+      return;
+    }
     this._send("annotate-window-dismiss");
     this._endSession();
   }
 
   _buildPreviousTarget({ targetPid, appContext, winTarget, linuxTarget, runningWindows }) {
-    const matchedRunning =
-      Number.isInteger(targetPid) && targetPid > 0
-        ? runningWindows.find((w) => w.pid === targetPid)
-        : linuxTarget?.id
-          ? runningWindows.find((w) => Number(w.windowId) === Number(linuxTarget.id))
-          : null;
+    const matchByWindowId = (list, targetId, numeric = false) => {
+      if (targetId == null || targetId === "") return null;
+      const matches = (candidate) =>
+        candidate != null &&
+        candidate !== "" &&
+        (numeric
+          ? Number(candidate) === Number(targetId)
+          : String(candidate).toLowerCase() === String(targetId).toLowerCase());
+      for (const win of list) {
+        if (matches(win.windowId)) return { win, matchedTitle: win.windowTitles?.[0] || null };
+        if (Array.isArray(win.windowEntries)) {
+          const entry = win.windowEntries.find((e) => matches(e.windowId));
+          if (entry) return { win, matchedTitle: entry.title || null };
+        }
+      }
+      return null;
+    };
+
+    let matchedRunning = null;
+    let matchedWindowTitle = null;
+    if (Number.isInteger(targetPid) && targetPid > 0) {
+      matchedRunning = runningWindows.find((w) => w.pid === targetPid) || null;
+      matchedWindowTitle = matchedRunning?.windowTitles?.[0] || null;
+    } else if (winTarget?.id) {
+      const found = matchByWindowId(runningWindows, winTarget.id, false);
+      matchedRunning = found?.win || null;
+      matchedWindowTitle = found?.matchedTitle || null;
+    } else if (linuxTarget?.id) {
+      const found = matchByWindowId(runningWindows, linuxTarget.id, true);
+      matchedRunning = found?.win || null;
+      matchedWindowTitle = found?.matchedTitle || null;
+    }
     const rawSig = appContext?.appSignature?.trim() || "";
     const sigAppName = rawSig
       ? rawSig.replace(/\s+[a-z0-9-]+(?:\.[a-z0-9-]+){2,}$/i, "").trim()
@@ -388,6 +477,12 @@ class AnnotateWindowManager {
       null;
 
     if (!pid && !windowId && !appName) return null;
+    const titles = matchedWindowTitle
+      ? [
+          matchedWindowTitle,
+          ...(matchedRunning?.windowTitles || []).filter((t) => t !== matchedWindowTitle),
+        ]
+      : matchedRunning?.windowTitles || [];
     return {
       pid,
       windowId,
@@ -397,7 +492,8 @@ class AnnotateWindowManager {
       windowClass:
         winTarget?.windowClass || linuxTarget?.windowClass || matchedRunning?.windowClass || null,
       isTerminal: Boolean(winTarget?.isTerminal || matchedRunning?.isTerminal),
-      windowTitles: matchedRunning?.windowTitles || [],
+      windowTitles: titles,
+      activeWindowTitle: matchedWindowTitle,
       childCommands: matchedRunning?.childCommands || [],
     };
   }
@@ -449,12 +545,12 @@ class AnnotateWindowManager {
       if (this.ready) this._endSession();
       this.ready = false;
     });
-    // Esc must close the overlay even when the renderer can't. The key still
-    // reaches the renderer, whose own cancel then finds the session ended.
+    // Esc must close the overlay even when the renderer can't, and dismiss()
+    // notifies the renderer so voice capture always tears down cleanly.
     win.webContents.on("before-input-event", (_event, input) => {
       if (this.window !== win || input.type !== "keyDown" || input.key !== "Escape") return;
       // Esc during IME composition only cancels the composition.
-      if (!input.isComposing) this._endSession();
+      if (!input.isComposing) this.dismiss();
     });
     win.webContents.on("render-process-gone", (_event, details) => {
       if (this.window !== win || details?.reason === "clean-exit") return;
@@ -478,19 +574,41 @@ class AnnotateWindowManager {
     const payload = this.pendingOpen;
     clearTimeout(this.readyTimer);
     this.readyTimer = null;
+    clearTimeout(this.frameReadyTimer);
+    this.frameReadyTimer = null;
     this.pendingOpen = null;
+    if (!win || win.isDestroyed() || !payload) return;
+    // Send the screenshot payload BEFORE showing so the renderer decodes and
+    // paints the current frame instead of flashing black or a stale session.
+    this.pendingShowSessionId = payload.sessionId;
+    win.webContents.send("annotate-window-open", payload);
+    this.frameReadyTimer = setTimeout(() => {
+      this._revealWindow(payload.sessionId);
+    }, FRAME_READY_TIMEOUT_MS);
+  }
+
+  _revealWindow(sessionId) {
+    clearTimeout(this.frameReadyTimer);
+    this.frameReadyTimer = null;
+    if (this.pendingShowSessionId !== sessionId) return;
+    this.pendingShowSessionId = null;
+    const win = this.window;
+    if (!win || win.isDestroyed() || this.activeSession?.id !== sessionId) return;
     WindowPositionUtil.setupAlwaysOnTop(win, { level: "screen-saver" });
     win.show();
     win.focus();
     win.moveTop?.();
-    win.webContents.send("annotate-window-open", payload);
   }
 
   // Every way a session ends goes through here, so none can leave the voice
   // state recording (which keeps dictation and the agent off the microphone).
   _endSession() {
+    this.openGeneration += 1;
     clearTimeout(this.readyTimer);
     this.readyTimer = null;
+    clearTimeout(this.frameReadyTimer);
+    this.frameReadyTimer = null;
+    this.pendingShowSessionId = null;
     this.pendingOpen = null;
     this.activeSession = null;
     this._applyVoiceState("idle");
