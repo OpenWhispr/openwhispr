@@ -9093,9 +9093,9 @@ class IPCHandlers {
         if (!stopped) return { success: true };
         modelManager.serverManager.resetGpuDetection();
 
-        // Restart server with previous model so Vulkan binary is picked up
+        // Keep Retry pending until Settings can read the actual backend or block reason.
         if (previousModelId) {
-          modelManager.prewarmServer(previousModelId).catch(() => {});
+          return { success: await modelManager.prewarmServer(previousModelId) };
         }
 
         return { success: true };

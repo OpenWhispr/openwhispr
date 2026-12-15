@@ -219,7 +219,11 @@ function GpuStatusBadge() {
     setRetrying(true);
     try {
       const result = await window.electronAPI?.llamaGpuReset?.();
-      if (action === requests.current.action) setActivationFailed(!result?.success);
+      if (action !== requests.current.action) return;
+      const status = await window.electronAPI?.llamaServerStatus?.();
+      if (action !== requests.current.action) return;
+      if (status) setServerStatus(status);
+      setActivationFailed(!result?.success);
     } catch {
       if (action === requests.current.action) setActivationFailed(true);
     } finally {

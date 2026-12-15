@@ -291,13 +291,12 @@ test("Windows blocking Vulkan replaces ready with a warning until GPU recovery",
   });
   assert.match(h.container.textContent, /gpu.activating/);
   assert.doesNotMatch(h.container.textContent, /gpu.retryActivation/);
-  h.api.llamaServerStatus = async () => ({
-    running: true,
-    backend: "vulkan",
-    gpuAccelerated: true,
-  });
+  const refreshed = deferred();
+  h.api.llamaServerStatus = () => refreshed.promise;
+  await React.act(async () => reset.resolve({ success: true }));
+  assert.match(h.container.textContent, /gpu.activating/, "wait for the new backend status");
   await React.act(async () => {
-    reset.resolve({ success: true });
+    refreshed.resolve({ running: true, backend: "vulkan", gpuAccelerated: true });
     await retry;
   });
   assert.match(h.container.textContent, /gpu.active/);

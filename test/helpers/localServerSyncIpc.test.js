@@ -206,7 +206,8 @@ test("GPU retry waits for active inference before resetting and warming the mode
   const idle = Promise.withResolvers();
   const stop = t.mock.method(modelManager, "stopServerWhenIdle", () => idle.promise);
   const reset = t.mock.method(modelManager.serverManager, "resetGpuDetection");
-  const warm = t.mock.fn(async () => true);
+  const startup = Promise.withResolvers();
+  const warm = t.mock.fn(() => startup.promise);
   modelManager.prewarmServer = warm;
   modelManager.currentServerModelId = MODEL;
   t.after(() => {
@@ -214,15 +215,23 @@ test("GPU retry waits for active inference before resetting and warming the mode
     modelManager.currentServerModelId = null;
   });
 
-  const retry = handlers.get("llama-gpu-reset")();
+  let finished = false;
+  const retry = handlers
+    .get("llama-gpu-reset")()
+    .finally(() => {
+      finished = true;
+    });
   assert.equal(reset.mock.callCount(), 0);
   assert.equal(warm.mock.callCount(), 0);
   assert.deepEqual(stop.mock.calls[0].arguments, [{ cancelOnReuse: false }]);
   modelManager.currentServerModelId = null;
   idle.resolve(true);
-  assert.deepEqual(await retry, { success: true });
+  await new Promise((resolve) => setImmediate(resolve));
   assert.equal(reset.mock.callCount(), 1);
   assert.deepEqual(warm.mock.calls[0].arguments, [MODEL]);
+  assert.equal(finished, false, "Settings must not show ready while the server is starting");
+  startup.resolve(true);
+  assert.deepEqual(await retry, { success: true });
 });
 
 test("GPU retry leaves a replacement server alone", async (t) => {
