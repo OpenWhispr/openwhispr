@@ -954,6 +954,15 @@ public class AppGroupStorageModule: Module {
       return false
     }
 
+    // Check cancellation before touching AVAudioSession/AVAudioEngine: if the keyboard's startup
+    // timeout already fired and fell back to direct dictation, relinquish the warm mic cleanly
+    // instead of fighting WebKit over the microphone or re-advertising ready=1.
+    if isDarwinStartCancelled(trigger: trigger) {
+      shutdownAudioPipelineLocked(reason: "darwin_start_cancelled")
+      logMarker("startRecording.abortedCancelled", extra: "trigger=\(trigger) jobId=\(jobId)")
+      return false
+    }
+
     removeDarwinStartObserver()
 
     // isInputFlowing guards against a zombie engine (suspended-and-resumed
@@ -984,12 +993,10 @@ public class AppGroupStorageModule: Module {
       return false
     }
 
-    // Re-check cancellation right before committing a Darwin clip: if the keyboard's startup
-    // timeout already fired and fell back to direct dictation while the engine was starting,
-    // abort here so the two recorders never fight over the microphone.
-    if trigger == "darwin.startNotification",
-       let defaults = UserDefaults(suiteName: appGroupId),
-       defaults.string(forKey: "keyboard_cancel_requested") == "1" {
+    // Re-check cancellation right before committing a Darwin clip in case the timeout fired while
+    // the engine was spinning up; tear down the engine so defer publishes ready=0 and releases mic.
+    if isDarwinStartCancelled(trigger: trigger) {
+      shutdownAudioPipelineLocked(reason: "darwin_start_cancelled")
       logMarker("startRecording.abortedCancelled", extra: "trigger=\(trigger) jobId=\(jobId)")
       return false
     }
@@ -1361,9 +1368,22 @@ public class AppGroupStorageModule: Module {
     }
   }
 
+  private func isDarwinStartCancelled(trigger: String) -> Bool {
+    guard trigger == "darwin.startNotification",
+      let defaults = UserDefaults(suiteName: appGroupId)
+    else { return false }
+    defaults.synchronize()
+    return defaults.string(forKey: "keyboard_cancel_requested") == "1"
+  }
+
   private func shutdownAudioPipeline(reason: String) {
     audioPipelineLock.lock()
     defer { audioPipelineLock.unlock() }
+    shutdownAudioPipelineLocked(reason: reason)
+  }
+
+  /// Caller must hold `audioPipelineLock`.
+  private func shutdownAudioPipelineLocked(reason: String) {
     stopMeteringTimer()
 
     audioStateLock.lock()

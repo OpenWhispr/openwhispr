@@ -483,9 +483,15 @@ private final class AudioSessionResumer: @unchecked Sendable {
         self.lock.unlock()
         return
       }
+      self.resumingOnQueue = true
       self.holding = false
       self.interruptedWhileHolding = false
       self.lock.unlock()
+      defer {
+        self.lock.lock()
+        self.resumingOnQueue = false
+        self.lock.unlock()
+      }
       try? AVAudioSession.sharedInstance().setActive(false)
     }
   }
