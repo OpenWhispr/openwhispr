@@ -23,6 +23,9 @@ class FakeBrowserWindow {
     createdWindows.push(this);
   }
   setContentProtection() {}
+  setVisibleOnAllWorkspaces(visible, options) {
+    this.workspaceOptions = options;
+  }
   setAlwaysOnTop() {}
   isVisibleOnAllWorkspaces() {
     return true;

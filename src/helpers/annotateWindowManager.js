@@ -425,6 +425,14 @@ class AnnotateWindowManager {
     });
     this.window = win;
     this.ready = false;
+    // The constructor option joins every Space but not another app's full-screen
+    // one, and setupAlwaysOnTop skips a window already on all workspaces.
+    if (this.platform === "darwin") {
+      win.setVisibleOnAllWorkspaces(true, {
+        visibleOnFullScreen: true,
+        skipTransformProcessType: true,
+      });
+    }
     win.setContentProtection(true);
     this.windowManager.registerExternalLinkHandlers?.(win, false);
 
