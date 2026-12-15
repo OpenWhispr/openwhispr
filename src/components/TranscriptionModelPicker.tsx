@@ -1,4 +1,5 @@
 import { useState, useEffect, useId, useCallback, useMemo, useRef, type ReactNode } from "react";
+import { migrateLegacyCohereModelId } from "../helpers/cohereModelId.js";
 import { SARVAM_MODES } from "../utils/sarvam.js";
 import { useRegistryVersion } from "../hooks/useRegistryVersion";
 import { isAwaitingCatalog } from "../models/modelLifecycle.js";
@@ -1058,6 +1059,10 @@ export default function TranscriptionModelPicker({
       normalizedBaseUrl !== normalizeBaseUrl(API_ENDPOINTS.TRANSCRIPTION_BASE) &&
       !knownProviderUrls.has(normalizedBaseUrl)
     );
+    const normalizedCommittedModel =
+      committedCloudProvider === "cohere"
+        ? migrateLegacyCohereModelId(committedCloudModel)
+        : committedCloudModel;
     // Reconcile null means the input needs no correction — echo the browsed
     // input, not the committed pair, or browsing to the Custom tab (always
     // reconciled as valid) would never display it.
@@ -1066,20 +1071,20 @@ export default function TranscriptionModelPicker({
     if (
       !browsedCloudProvider &&
       cloudProviders.some((provider) => provider.id === committedCloudProvider) &&
-      isAwaitingCatalog("transcriptionProviders", committedCloudModel)
+      isAwaitingCatalog("transcriptionProviders", normalizedCommittedModel)
     ) {
-      return { provider: committedCloudProvider, model: committedCloudModel };
+      return { provider: committedCloudProvider, model: normalizedCommittedModel };
     }
     return (
       reconcileCloudProviderSelection({
         selectedProvider: browsedCloudProvider ?? committedCloudProvider,
-        selectedModel: committedCloudModel,
+        selectedModel: normalizedCommittedModel,
         allowedProviders: cloudProviders,
         customAllowed: !streamingOnly && providerAllowed("custom"),
         hasCustomUrl,
       }) ?? {
         provider: browsedCloudProvider ?? committedCloudProvider,
-        model: committedCloudModel,
+        model: normalizedCommittedModel,
       }
     );
   }, [
