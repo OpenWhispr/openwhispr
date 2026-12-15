@@ -20,12 +20,7 @@ type Props = {
   picked: LocalCleanupOptionKey | undefined;
 };
 
-function automaticDescription(llamaSupported: boolean): string {
-  if (!llamaSupported) {
-    return Platform.OS === 'ios'
-      ? 'Uses Apple Intelligence on this iPhone.'
-      : 'On-device cleanup models are currently unavailable.';
-  }
+function automaticDescription(): string {
   return Platform.OS === 'ios'
     ? 'Uses OpenWhispr Text Edit when downloaded, else Apple Intelligence.'
     : 'Uses the best downloaded OpenWhispr Text Edit model for this device.';
@@ -45,14 +40,31 @@ function cleanupModelInUse(availability: LocalCleanupAvailability): string {
   if (Platform.OS === 'ios' && choice.engine === 'apple-fm') {
     return 'Using Apple Intelligence.';
   }
-  if (!availability.llamaSupported) {
-    return Platform.OS === 'ios'
-      ? 'Enable Apple Intelligence to run on-device cleanup.'
-      : 'On-device cleanup is currently unavailable.';
-  }
   return Platform.OS === 'ios'
     ? 'Download a model or enable Apple Intelligence.'
     : 'Download a model to enable on-device cleanup.';
+}
+
+function automaticRowDescription(
+  availability: LocalCleanupAvailability,
+  appleReadiness: LocalReasoningReadiness | null,
+  hasExplicitPick: boolean,
+): string {
+  if (!availability.llamaSupported) {
+    if (Platform.OS !== 'ios') {
+      return 'On-device cleanup is currently unavailable.';
+    }
+    if (availability.appleFmReady) {
+      return hasExplicitPick
+        ? 'Uses Apple Intelligence on this iPhone.'
+        : 'Using Apple Intelligence on this iPhone.';
+    }
+    return appleReadiness
+      ? getLocalReasoningUnavailableMessage(appleReadiness)
+      : 'Enable Apple Intelligence to run on-device cleanup.';
+  }
+  const base = automaticDescription();
+  return hasExplicitPick ? base : `${base} ${cleanupModelInUse(availability)}`;
 }
 
 export function OnDeviceCleanupModelSection({ picked }: Props): React.JSX.Element | null {
@@ -87,7 +99,6 @@ export function OnDeviceCleanupModelSection({ picked }: Props): React.JSX.Elemen
       ? isIOS && availability.appleFmReady
       : availability.llamaSupported && !!availability.downloaded[key];
   const effectivePick = picked && usable(picked) ? picked : undefined;
-  const autoDesc = automaticDescription(availability.llamaSupported);
 
   return (
     <SettingsSection title="On-Device Cleanup Model">
@@ -95,7 +106,7 @@ export function OnDeviceCleanupModelSection({ picked }: Props): React.JSX.Elemen
         {...radio(!effectivePick)}
         iconStyle="line"
         title="Automatic"
-        description={effectivePick ? autoDesc : `${autoDesc} ${cleanupModelInUse(availability)}`}
+        description={automaticRowDescription(availability, appleReadiness, Boolean(effectivePick))}
         selected={!effectivePick}
         showChevron={false}
         onPress={() => pickLocalModel('cleanup', undefined)}

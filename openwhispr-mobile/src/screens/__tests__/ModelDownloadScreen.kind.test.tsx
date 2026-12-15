@@ -468,6 +468,20 @@ describe('when GGUF cleanup is disabled', () => {
     expect(screen.queryByText(/0\.8B is the fastest and smallest/)).toBeNull();
   });
 
+  it('hides the model picker help footer when unfiltered view only has unused legacy GGUFs', async () => {
+    mockTranscription.isAvailable.mockReturnValueOnce(false);
+    mockCleanup.getLegacyCleanupFileSizes.mockResolvedValueOnce({
+      'openwhispr-text-edit-0.8b-v1-q8_0': 500 * 1024 * 1024,
+      'openwhispr-text-edit-2b-v1-q4_k_m': 0,
+      'openwhispr-text-edit-4b-v1-q4_k_m': 0,
+    });
+    mockParams = {};
+    await renderAsync(<ModelDownloadScreen />);
+
+    expect(screen.getByText('Unused Cleanup Models')).toBeTruthy();
+    expect(screen.queryByText('Which model do I need?')).toBeNull();
+  });
+
   it('still renders speech models if reading legacy cleanup files fails', async () => {
     mockCleanup.getLegacyCleanupFileSizes.mockRejectedValueOnce(new Error('disk error'));
     const alertSpy = jest.spyOn(Alert, 'alert');

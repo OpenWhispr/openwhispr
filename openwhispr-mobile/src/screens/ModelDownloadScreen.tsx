@@ -1049,7 +1049,9 @@ export default function ModelDownloadScreen() {
         </View>
       )}
 
-      {!(kind === 'cleanup' && !cleanupAvailable) ? (
+      {!isLoading &&
+      ((showSpeech && speechRows.length > 0) ||
+        (showCleanup && cleanupAvailable && cleanupRows.length > 0)) ? (
         <View className="mt-5 px-2">
           <Pressable
             accessibilityRole="button"

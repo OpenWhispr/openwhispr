@@ -307,12 +307,14 @@ it('lists Chat and Voice Assistant as separate workflows', async () => {
   await screen.findByText(/Status: Ready/);
 });
 
-it('shows Android-specific status instead of iOS 26 copy on Android', async () => {
+it('shows Android-specific status without an interactive Apple Intelligence switch on Android', async () => {
   Platform.OS = 'android';
+  mockConfig = { appleLocalIntelligenceEnabled: false };
   mockReadiness.mockResolvedValue({ status: 'unsupportedOS', tokenCounting: false });
   render(<AIModelsScreen />);
   expect(await screen.findByText(/Status: Not available on Android\s/)).toBeTruthy();
   expect(screen.queryByText(/Needs iOS 26/)).toBeNull();
+  expect(screen.queryByRole('switch')).toBeNull();
 });
 
 it('surfaces a recovery link to Model Downloads when legacy GGUF cleanup files exist on disk', async () => {

@@ -143,16 +143,17 @@ export default function AIModelsScreen(): React.JSX.Element {
   useFocusEffect(
     useCallback(() => {
       let cancelled = false;
-      if (!localIntelligenceEnabled) {
+      if (Platform.OS === 'ios' && !localIntelligenceEnabled) {
         setLocalReadiness({ status: 'disabled', tokenCounting: false });
       }
       const check = (): void => {
+        const checkAppleReadiness = Platform.OS !== 'ios' || localIntelligenceEnabled;
         resolveLocalCleanupChoice(pickedCleanupModel, {
-          refreshAppleReadiness: localIntelligenceEnabled,
+          refreshAppleReadiness: checkAppleReadiness,
         })
           .then(({ choice, appleReadiness }) => {
             if (cancelled) return;
-            if (localIntelligenceEnabled) {
+            if (checkAppleReadiness) {
               setLocalReadiness(appleReadiness);
               setCleanupChoice(choice);
             } else {
@@ -235,10 +236,12 @@ export default function AIModelsScreen(): React.JSX.Element {
             title="Local Apple Intelligence"
             description={`Status: ${localReasoningStatusLabel(localReadiness)}\nRuns On-Device text workflows, and private and signed-out note generation.`}
             rightElement={
-              <SettingsSwitch
-                value={localIntelligenceEnabled}
-                onValueChange={handleToggleLocalIntelligence}
-              />
+              Platform.OS === 'ios' ? (
+                <SettingsSwitch
+                  value={localIntelligenceEnabled}
+                  onValueChange={handleToggleLocalIntelligence}
+                />
+              ) : undefined
             }
             showChevron={false}
           />
