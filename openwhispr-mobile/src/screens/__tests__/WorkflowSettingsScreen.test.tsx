@@ -1646,11 +1646,7 @@ describe('Text Cleanup when local GGUF models are available', () => {
     leavePage?.();
   });
 
-  it('shows Unused Cleanup Models storage recovery when GGUF cleanup is gated off even if Text Cleanup is turned off', async () => {
-    const localCleanupCatalog = require('@/lib/localCleanupCatalog');
-    const gateSpy = jest
-      .spyOn(localCleanupCatalog, 'isLocalCleanupGgufEnabled')
-      .mockReturnValue(false);
+  it('shows Unused Cleanup Models storage recovery even when Text Cleanup is turned off', async () => {
     mockScope = 'cleanup';
     mockConfig = { cleanupEnabled: false };
     mockFocusEffects.clear();
@@ -1670,7 +1666,6 @@ describe('Text Cleanup when local GGUF models are available', () => {
         params: { kind: 'cleanup' },
       });
     } finally {
-      gateSpy.mockRestore();
       storageSpy.mockRestore();
     }
   });

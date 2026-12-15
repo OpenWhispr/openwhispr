@@ -328,9 +328,8 @@ describe('voiceAssistantCanRun', () => {
 });
 
 describe('workflowSummary GGUF gating', () => {
-  it('shows saved OpenWhispr Text Edit titles on iOS and Android when enabled, and hides them when gated off', () => {
+  it('hides saved OpenWhispr Text Edit titles on iOS while keeping Android unaffected and preserving explicit Apple Intelligence', () => {
     const { Platform } = require('react-native');
-    const localCleanupCatalog = require('@/lib/localCleanupCatalog');
     const originalOS = Platform.OS;
     const savedGguf = config({
       inference: {
@@ -345,34 +344,25 @@ describe('workflowSummary GGUF gating', () => {
 
     try {
       Platform.OS = 'ios';
-      expect(workflowSummary(savedGguf, 'cleanup', 'cloud')).toBe('OpenWhispr Text Edit 2B');
+      // Before async localCleanupChoice resolves: saved GGUF shows "On-Device", Apple Intelligence stays named.
+      expect(workflowSummary(savedGguf, 'cleanup', 'cloud')).toBe('On-Device');
       expect(workflowSummary(savedAppleFm, 'cleanup', 'cloud')).toBe('Apple Intelligence');
 
+      // After async resolution to apple-fm: saved GGUF still reads "On-Device", explicit apple-fm reads "Apple Intelligence".
+      expect(
+        workflowSummary(savedGguf, 'cleanup', 'cloud', {
+          localCleanupChoice: { engine: 'apple-fm' },
+        }),
+      ).toBe('On-Device');
+      expect(
+        workflowSummary(savedAppleFm, 'cleanup', 'cloud', {
+          localCleanupChoice: { engine: 'apple-fm' },
+        }),
+      ).toBe('Apple Intelligence');
+
+      // On Android, GGUF cleanup remains enabled so saved OpenWhispr Text Edit titles stay visible.
       Platform.OS = 'android';
       expect(workflowSummary(savedGguf, 'cleanup', 'cloud')).toBe('OpenWhispr Text Edit 2B');
-
-      // When the GGUF flag is gated off on iOS, saved GGUF falls back to "On-Device" while explicit
-      // Apple Intelligence stays named.
-      Platform.OS = 'ios';
-      const gateSpy = jest
-        .spyOn(localCleanupCatalog, 'isLocalCleanupGgufEnabled')
-        .mockReturnValue(false);
-      try {
-        expect(workflowSummary(savedGguf, 'cleanup', 'cloud')).toBe('On-Device');
-        expect(workflowSummary(savedAppleFm, 'cleanup', 'cloud')).toBe('Apple Intelligence');
-        expect(
-          workflowSummary(savedGguf, 'cleanup', 'cloud', {
-            localCleanupChoice: { engine: 'apple-fm' },
-          }),
-        ).toBe('On-Device');
-        expect(
-          workflowSummary(savedAppleFm, 'cleanup', 'cloud', {
-            localCleanupChoice: { engine: 'apple-fm' },
-          }),
-        ).toBe('Apple Intelligence');
-      } finally {
-        gateSpy.mockRestore();
-      }
     } finally {
       Platform.OS = originalOS;
     }

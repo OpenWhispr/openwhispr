@@ -11,6 +11,7 @@ extension DirectDictationTests {
     testLocalModelLog()
     testLanguageCode()
     testColdStartLocalSpeech()
+    testAppleCleanup()
   }
 
   static func testLoadRetry() {
@@ -322,5 +323,242 @@ extension DirectDictationTests {
     expect(syncWait.transcriber.calls.first?.handle.cancelled, true, "cold local sync wait: cancel still cancels transcription")
     expect(syncWait.state, .idle, "cold local sync wait: returns to idle")
     expect(syncWait.files(), [], "cold local sync wait: files removed")
+  }
+
+  static func testAppleCleanup() {
+    // 1. Pure DirectAppleCleanup helpers: prompts, tones, budget, timeouts, and output validation.
+    expect(
+      DirectAppleCleanup.buildUserPrompt("um hello world"),
+      "<transcript>\num hello world\n</transcript>\n\nOutput only the cleaned transcript.",
+      "apple cleanup: user prompt wraps transcript"
+    )
+    expect(
+      DirectAppleCleanup.buildInstructions(base: "Base prompt.", tone: "default", tones: ["formal": "Be formal."]),
+      "Base prompt.",
+      "apple cleanup: default tone keeps base instructions"
+    )
+    expect(
+      DirectAppleCleanup.buildInstructions(base: "Base prompt.", tone: "formal", tones: ["formal": "Be formal."]),
+      "Base prompt.\n\nBe formal.",
+      "apple cleanup: named tone appends tone sentence"
+    )
+    expect(DirectAppleCleanup.timeoutSeconds(estimatedTranscriptTokens: 50), 12, "apple cleanup: minimum timeout 12s")
+    expect(DirectAppleCleanup.timeoutSeconds(estimatedTranscriptTokens: 500), 25, "apple cleanup: scales timeout for long input")
+    expect(DirectAppleCleanup.fitsBudget(instructions: "Clean.", rawText: "hello world"), true, "apple cleanup: short input fits")
+    let tooLong = String(repeating: "word ", count: 800)
+    expect(DirectAppleCleanup.fitsBudget(instructions: "Clean.", rawText: tooLong), false, "apple cleanup: >720-token transcript exceeds budget")
+    expect(
+      DirectAppleCleanup.validatedOutput(rawText: "um hello world", candidate: "Hello world."),
+      "Hello world.",
+      "apple cleanup: normal output accepted"
+    )
+    expect(
+      DirectAppleCleanup.validatedOutput(rawText: "um hello", candidate: "<think>plan</think>\n<transcript>Hello.</transcript>"),
+      "Hello.",
+      "apple cleanup: strips thinking and echoed transcript tags"
+    )
+    expect(
+      DirectAppleCleanup.validatedOutput(rawText: "hello", candidate: "<think>unclosed"),
+      nil,
+      "apple cleanup: unclosed thinking tag leaving empty output rejected"
+    )
+    expect(
+      DirectAppleCleanup.validatedOutput(
+        rawText: "schedule meeting tomorrow",
+        candidate: "Sure! I would be happy to help you schedule a meeting for tomorrow afternoon at your earliest convenience."
+      ),
+      nil,
+      "apple cleanup: runaway expansion rejected for default prompt"
+    )
+    expect(
+      DirectAppleCleanup.validatedOutput(
+        rawText: "schedule meeting tomorrow",
+        candidate: "Hi team, let's schedule a meeting tomorrow afternoon. Best regards, Alex.",
+        isCustomPrompt: true
+      ),
+      "Hi team, let's schedule a meeting tomorrow afternoon. Best regards, Alex.",
+      "apple cleanup: custom prompt expansion accepted"
+    )
+    expect(
+      DirectAppleCleanup.validatedOutput(rawText: "question mark", candidate: "?"),
+      "?",
+      "apple cleanup: short spoken punctuation accepted"
+    )
+    expect(
+      DirectAppleCleanup.validatedOutput(
+        rawText: "please send the quarterly report to alex before friday",
+        candidate: "Please send the quarterly report to Alex before Friday. Please send the quarterly report to Alex before Friday."
+      ),
+      nil,
+      "apple cleanup: duplicated output rejected"
+    )
+
+    let localOptionalApple = DirectDictationTests.localConfig(model: .ribbon1).replacingOccurrences(
+      of: #""snippets":[{"trigger":"my email","replacement":"a@b.co"}]}"#,
+      with: #""appleCleanup":{"instructions":"Clean up dictation.","required":false},"snippets":[{"trigger":"my email","replacement":"a@b.co"}]}"#
+    )
+    let localRequiredApple = localOptionalApple.replacingOccurrences(
+      of: #""required":false"#,
+      with: #""required":true"#
+    )
+    let cloudRequiredApple = """
+      {"version":2,"enabled":true,"disabledReason":null,"engine":"cloud","local":null,"userId":"u1",
+       "apiBaseUrl":"https://api.openwhispr.com","appVersion":"1.4.2","language":"en",
+       "cleanup":{"enabled":false,"language":"en","toneApplies":false},
+       "appleCleanup":{"instructions":"Clean up cloud speech.","required":true,"tones":{"formal":"Apply formal tone."}},
+       "dictionary":{"personal":["Kubernetes"],"shared":["Gizmo"],"prompt":"Kubernetes, Gizmo"},
+       "snippets":[{"trigger":"my email","replacement":"a@b.co"}]}
+      """
+
+    // 2. Local Mode + optional Apple Intelligence cleanup cleans Ribbon 1 text and expands snippets.
+    let localClean = Harness()
+    defer { localClean.cleanup() }
+    localClean.configJSON = localOptionalApple
+    localClean.transcriber.readyModel = .ribbon1
+    localClean.record(seconds: 1)
+    localClean.dictation.confirm()
+    localClean.transcriber.succeed("um send it to my email")
+    expect(localClean.state, .transcribing, "local apple: stays transcribing during cleanup")
+    expect(localClean.appleCleaner.calls.count, 1, "local apple: invokes cleaner")
+    expect(localClean.appleCleaner.calls.first?.instructions, "Clean up dictation.", "local apple: passes instructions")
+    localClean.appleCleaner.succeed("Send it to my email.")
+    expect(localClean.texts, ["Send it to a@b.co."], "local apple: expands snippets after cleanup")
+    expect(localClean.state, .idle, "local apple: returns to idle")
+    let localRecord = localClean.store.record(jobId: "job-1")
+    expect(localRecord?.cleanupApplied, true, "local apple: marks cleanupApplied true")
+    expect(localRecord?.originalText, "um send it to my email", "local apple: preserves raw originalText")
+    expect(localClean.networkCalls, 0, "local apple: zero network calls")
+
+    // 3. Local Mode + optional Apple Intelligence when unavailable still works and inserts raw text.
+    let localUnavailable = Harness()
+    defer { localUnavailable.cleanup() }
+    localUnavailable.configJSON = localOptionalApple
+    localUnavailable.transcriber.readyModel = .ribbon1
+    localUnavailable.appleCleaner.isAvailable = false
+    expect(localUnavailable.dictation.isEligible, true, "local apple optional: stays eligible when unavailable")
+    localUnavailable.record(seconds: 1)
+    localUnavailable.dictation.confirm()
+    localUnavailable.transcriber.succeed("raw ribbon text")
+    expect(localUnavailable.appleCleaner.calls.count, 0, "local apple optional: skips cleaner when unavailable")
+    expect(localUnavailable.texts, ["raw ribbon text"], "local apple optional: falls back to raw text")
+    expect(localUnavailable.store.record(jobId: "job-1")?.cleanupApplied, false, "local apple optional: cleanupApplied false")
+
+    // 4. Local Mode + required Apple Intelligence (custom prompt) stands down when unavailable.
+    let localRequiredOff = Harness()
+    defer { localRequiredOff.cleanup() }
+    localRequiredOff.configJSON = localRequiredApple
+    localRequiredOff.transcriber.readyModel = .ribbon1
+    localRequiredOff.appleCleaner.isAvailable = false
+    expect(localRequiredOff.dictation.isEligible, false, "local apple required: ineligible when unavailable")
+    expect(localRequiredOff.transcriber.releases, 1, "local apple required: releases unneeded local model")
+    localRequiredOff.appleCleaner.isAvailable = true
+    localRequiredOff.transcriber.readyModel = .ribbon1
+    expect(localRequiredOff.dictation.isEligible, true, "local apple required: eligible when available")
+
+    // 5. Cloud Mode + required Apple Intelligence cleanup: raw /api/transcribe -> Apple cleanup with tone, zero /api/reason.
+    let cloudClean = Harness()
+    defer { cloudClean.cleanup() }
+    cloudClean.configJSON = cloudRequiredApple
+    cloudClean.tone = "formal"
+    expect(cloudClean.dictation.isEligible, true, "cloud apple: eligible when available")
+    cloudClean.record(seconds: 1)
+    cloudClean.dictation.confirm()
+    expect(cloudClean.transport.uploads.count, 1, "cloud apple: uploads audio")
+    let bodyFile = cloudClean.transport.uploads.first?.file
+    let bodyText = bodyFile.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
+    expect(bodyText.contains("name=\"cleanup\""), false, "cloud apple: does not ask server for cleanup")
+    cloudClean.transport.uploads.first?.complete(200, #"{"text":"um can u send the report"}"#)
+    expect(cloudClean.transport.sends.count, 0, "cloud apple: never calls /api/reason")
+    expect(cloudClean.appleCleaner.calls.count, 1, "cloud apple: runs Apple cleanup")
+    expect(
+      cloudClean.appleCleaner.calls.first?.instructions,
+      "Clean up cloud speech.\n\nApply formal tone.",
+      "cloud apple: appends active tone instruction"
+    )
+    cloudClean.appleCleaner.succeed("Could you please send the report?")
+    expect(cloudClean.texts, ["Could you please send the report?"], "cloud apple: types cleaned text")
+    expect(cloudClean.store.record(jobId: "job-1")?.cleanupApplied, true, "cloud apple: marks cleanupApplied true")
+
+    // Cloud + required Apple Intelligence stands down when unavailable.
+    let cloudOff = Harness()
+    defer { cloudOff.cleanup() }
+    cloudOff.configJSON = cloudRequiredApple
+    cloudOff.appleCleaner.isAvailable = false
+    expect(cloudOff.dictation.isEligible, false, "cloud apple: ineligible when unavailable")
+
+    // 6. Failure or invalid output from Apple Intelligence falls back to raw text (never loses speech).
+    let failedCleanup = Harness()
+    defer { failedCleanup.cleanup() }
+    failedCleanup.configJSON = localOptionalApple
+    failedCleanup.transcriber.readyModel = .ribbon1
+    failedCleanup.record(seconds: 1)
+    failedCleanup.dictation.confirm()
+    failedCleanup.transcriber.succeed("keep my words")
+    failedCleanup.appleCleaner.fail()
+    expect(failedCleanup.texts, ["keep my words"], "apple cleanup failure: inserts raw text")
+    expect(failedCleanup.store.record(jobId: "job-1")?.cleanupApplied, false, "apple cleanup failure: marks cleanupApplied false")
+    expect(failedCleanup.state, .idle, "apple cleanup failure: returns to idle")
+
+    let runawayCleanup = Harness()
+    defer { runawayCleanup.cleanup() }
+    runawayCleanup.configJSON = localOptionalApple
+    runawayCleanup.transcriber.readyModel = .ribbon1
+    runawayCleanup.record(seconds: 1)
+    runawayCleanup.dictation.confirm()
+    runawayCleanup.transcriber.succeed("check weather")
+    runawayCleanup.appleCleaner.succeed("Here is the complete five day weather forecast for your current location with hourly updates.")
+    expect(runawayCleanup.texts, ["check weather"], "apple cleanup runaway: inserts raw text")
+    expect(runawayCleanup.store.record(jobId: "job-1")?.cleanupApplied, false, "apple cleanup runaway: marks cleanupApplied false")
+
+    // 6b. Custom prompt allows intentional expansion without tripping default runaway rejection.
+    let customPromptConfig = localRequiredApple.replacingOccurrences(
+      of: #""required":true"#,
+      with: #""required":true,"customPrompt":true"#
+    )
+    let customExpand = Harness()
+    defer { customExpand.cleanup() }
+    customExpand.configJSON = customPromptConfig
+    customExpand.transcriber.readyModel = .ribbon1
+    customExpand.record(seconds: 1)
+    customExpand.dictation.confirm()
+    customExpand.transcriber.succeed("tell alex thanks")
+    customExpand.appleCleaner.succeed("Hi Alex, thank you so much for your help today. Best regards!")
+    expect(
+      customExpand.texts,
+      ["Hi Alex, thank you so much for your help today. Best regards!"],
+      "apple cleanup custom prompt: expanded output kept"
+    )
+    expect(customExpand.store.record(jobId: "job-1")?.cleanupApplied, true, "apple cleanup custom prompt: marks cleanupApplied true")
+
+    // 7. Cancel mid-Apple-cleanup cancels inFlight handle and ignores late completion.
+    let cancelledCleanup = Harness()
+    defer { cancelledCleanup.cleanup() }
+    cancelledCleanup.configJSON = localOptionalApple
+    cancelledCleanup.transcriber.readyModel = .ribbon1
+    cancelledCleanup.record(seconds: 1)
+    cancelledCleanup.dictation.confirm()
+    cancelledCleanup.transcriber.succeed("cancel me")
+    expect(cancelledCleanup.appleCleaner.calls.count, 1, "apple cleanup cancel: started")
+    cancelledCleanup.dictation.cancel()
+    expect(cancelledCleanup.appleCleaner.calls.first?.handle.cancelled, true, "apple cleanup cancel: handle cancelled")
+    expect(cancelledCleanup.state, .idle, "apple cleanup cancel: returns to idle")
+    cancelledCleanup.appleCleaner.calls.first?.completion(.success("Should be ignored"))
+    expect(cancelledCleanup.texts, [], "apple cleanup cancel: late completion ignored")
+
+    // 8. Keyboard disappears mid-Apple-cleanup -> holds cleaned text and delivers on return.
+    let hiddenCleanup = Harness()
+    defer { hiddenCleanup.cleanup() }
+    hiddenCleanup.configJSON = localOptionalApple
+    hiddenCleanup.transcriber.readyModel = .ribbon1
+    hiddenCleanup.record(seconds: 1)
+    hiddenCleanup.dictation.confirm()
+    hiddenCleanup.transcriber.succeed("um finish in background")
+    hiddenCleanup.dictation.keyboardWillDisappear()
+    expect(hiddenCleanup.state, .transcribing, "apple cleanup hidden: stays transcribing")
+    hiddenCleanup.appleCleaner.succeed("Finish in background.")
+    expect(hiddenCleanup.texts, [], "apple cleanup hidden: nothing typed while hidden")
+    expect(hiddenCleanup.dictation.hasHeldDictation, true, "apple cleanup hidden: holds cleaned text")
+    hiddenCleanup.dictation.keyboardDidAppear()
+    expect(hiddenCleanup.texts, ["Finish in background."], "apple cleanup hidden: delivers on return")
   }
 }

@@ -1,8 +1,9 @@
 import { Platform } from 'react-native';
 
-// Enables OpenWhispr Text Edit GGUF models on iOS alongside Android GGUF cleanup, iOS Apple
-// Intelligence, and all local speech models.
-export const LOCAL_CLEANUP_GGUF_IOS_ENABLED = true;
+// Temporarily hides OpenWhispr Text Edit GGUF models on iOS while keeping Android GGUF cleanup,
+// iOS Apple Intelligence, and all local speech models active. Flip to true when ready to ship
+// GGUF cleanup on iOS.
+export const LOCAL_CLEANUP_GGUF_IOS_ENABLED = false;
 
 export function isLocalCleanupGgufEnabled(): boolean {
   return Platform.OS !== 'ios' || LOCAL_CLEANUP_GGUF_IOS_ENABLED;

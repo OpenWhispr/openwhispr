@@ -108,7 +108,6 @@ interface NativeParakeetASR {
   ) => Promise<void>;
   cancelDownload?: (id: string) => Promise<void>;
   existingCleanupModelsDirectory?: () => Promise<string | null>;
-  existingCleanupModelsDirectories?: () => Promise<string[]>;
   deleteModel(version: ParakeetVersion): Promise<void>;
   modelSizeBytes(version: ParakeetVersion): Promise<number>;
   deviceInfo(): Promise<DeviceInfo>;
@@ -193,7 +192,7 @@ export const ParakeetASR = {
     await requireNative().verifyFileSha256(filePath, expectedSha256, expectedBytes ?? null);
   },
 
-  /** App Group Application Support/CleanupModels directory (excluded from iCloud backup), or null off-iOS. */
+  /** Application Support/CleanupModels directory (excluded from iCloud backup), or null off-iOS. */
   async cleanupModelsDirectory(): Promise<string | null> {
     return NativeModule ? NativeModule.cleanupModelsDirectory() : null;
   },
@@ -253,16 +252,6 @@ export const ParakeetASR = {
     return typeof NativeModule.existingCleanupModelsDirectory === 'function'
       ? NativeModule.existingCleanupModelsDirectory()
       : NativeModule.cleanupModelsDirectory();
-  },
-
-  /** All existing CleanupModels directories (App Group + app-private) without creating or migrating. */
-  async existingCleanupModelsDirectories(): Promise<string[]> {
-    if (!NativeModule) return [];
-    if (typeof NativeModule.existingCleanupModelsDirectories === 'function') {
-      return NativeModule.existingCleanupModelsDirectories();
-    }
-    const single = await this.existingCleanupModelsDirectory();
-    return single ? [single] : [];
   },
 
   async deleteModel(version: ParakeetVersion): Promise<void> {

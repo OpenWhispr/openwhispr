@@ -137,9 +137,11 @@ function getActivePhase(row: RenderableModelRow, download: ModelDownloadEntry): 
         ? Math.min(progress / RIBBON_1_DOWNLOAD_PROGRESS_CAP, 1)
         : progress;
     const doneMb = Math.min(Math.round(totalMb * transferFraction), totalMb);
+    const transferNote =
+      Platform.OS === 'ios' ? 'Keep app open while downloading' : 'Continues in background';
     return {
       title: `Downloading · ${percent}%`,
-      subtitle: `${doneMb} of ${totalMb} MB · Keep app open while downloading`,
+      subtitle: `${doneMb} of ${totalMb} MB · ${transferNote}`,
       percent,
       indeterminate: false,
     };

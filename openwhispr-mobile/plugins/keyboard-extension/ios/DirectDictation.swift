@@ -95,6 +95,8 @@ struct DirectDependencies {
   var makeBoundary: () -> String
   /// Parakeet in the keyboard; nil where it can't run, which leaves Local snapshots ineligible.
   var localTranscriber: DirectLocalTranscriber?
+  /// Apple Intelligence cleanup in the keyboard; nil when unavailable on this runtime.
+  var appleCleaner: DirectAppleCleaner? = nil
   /// The app is recording a meeting (`MeetingCaptureLease`): a new take would take the
   /// microphone from it, so none starts. A take already running is left alone.
   var isMeetingRecording: () -> Bool = { false }
@@ -227,6 +229,8 @@ final class DirectDictation {
     let jobId: String
     let config: DirectDictationConfig
     let engine: JobEngine
+    /// Tone captured when the take started ("default" | "formal" | ...).
+    var tone: String = "default"
     /// Follows the field when iOS renames it while the take is transcribed.
     var documentID: UUID
     var contextBefore: String?
@@ -447,7 +451,7 @@ final class DirectDictation {
       nextToken += 1
       token = nextToken
       job = Job(
-        token: token, jobId: jobId, config: config, engine: engine, documentID: documentID,
+        token: token, jobId: jobId, config: config, engine: engine, tone: tone, documentID: documentID,
         contextBefore: readContextBefore?(), writer: writer, startedAtMs: deps.store.now(), assistant: assistant
       )
     } catch {
@@ -756,6 +760,7 @@ final class DirectDictation {
         config: config, jobId: record.jobId, tone: record.tone, cookie: cookie,
         translationTarget: record.translationTarget, translationLabel: record.translationLabel
       )),
+      tone: record.tone,
       documentID: documentID,
       contextBefore: readContextBefore?(),
       writer: nil,
@@ -1134,8 +1139,12 @@ final class DirectDictation {
       switch result {
       // No words is a failed take (its PCM kept for a retry), never an empty insert.
       case let .success(text) where !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty:
-        // Raw Parakeet text: snippets expand and, with no target on a Local job, nothing else.
-        self.translateThenFinish(text: text, original: text, cleanupApplied: nil, token: token)
+        if let appleCleanup = self.job?.config.appleCleanup {
+          self.cleanUpWithAppleIntelligence(raw: text, original: text, spec: appleCleanup, token: token)
+        } else {
+          // Raw Parakeet text: snippets expand and, with no target on a Local job, nothing else.
+          self.translateThenFinish(text: text, original: text, cleanupApplied: nil, token: token)
+        }
       case .success, .failure:
         self.failJob(.tryAgain, turnOff: false)
       }
@@ -1183,6 +1192,10 @@ final class DirectDictation {
       // As the app: a fused request that came back without cleanup gets one cleanup pass.
       if current.config.cleanup.enabled && applied != true {
         cleanUp(raw: text, original: original ?? text, token: token)
+      } else if let appleCleanup = current.config.appleCleanup, applied != true {
+        cleanUpWithAppleIntelligence(
+          raw: text, original: original ?? text, spec: appleCleanup, token: token
+        )
       } else {
         translateThenFinish(text: text, original: original ?? text, cleanupApplied: applied, token: token)
       }
@@ -1204,6 +1217,52 @@ final class DirectDictation {
       upload()
     case .retryable, .rejected:
       failJob(.tryAgain, turnOff: false)
+    }
+  }
+
+  private func cleanUpWithAppleIntelligence(
+    raw: String, original: String, spec: DirectDictationConfig.AppleCleanup, token: Int
+  ) {
+    guard let current = job, current.token == token else { return }
+    guard let cleaner = deps.appleCleaner, cleaner.isAvailable else {
+      translateThenFinish(text: raw, original: original, cleanupApplied: false, token: token)
+      return
+    }
+    let instructions = DirectAppleCleanup.buildInstructions(
+      base: spec.instructions,
+      tone: current.tone,
+      tones: spec.tones
+    )
+    guard !instructions.isEmpty else {
+      translateThenFinish(text: raw, original: original, cleanupApplied: false, token: token)
+      return
+    }
+    let timeout = DirectAppleCleanup.timeoutSeconds(
+      estimatedTranscriptTokens: DirectAppleCleanup.estimateTokens(raw)
+    )
+    inFlight = cleaner.clean(
+      text: raw,
+      instructions: instructions,
+      maxResponseTokens: DirectAppleCleanup.maxOutputTokens,
+      timeoutSeconds: timeout
+    ) { [weak self] result in
+      guard let self, self.job?.token == token else { return }
+      self.inFlight = nil
+      let cleaned: String?
+      switch result {
+      case let .success(candidate):
+        cleaned = DirectAppleCleanup.validatedOutput(
+          rawText: raw, candidate: candidate, isCustomPrompt: spec.customPrompt
+        )
+      case .failure:
+        cleaned = nil
+      }
+      self.translateThenFinish(
+        text: cleaned ?? raw,
+        original: original,
+        cleanupApplied: cleaned != nil,
+        token: token
+      )
     }
   }
 
@@ -1647,6 +1706,12 @@ final class DirectDictation {
         releaseUnneededLocalModel()
       }
       return nil
+    }
+    if let appleCleanup = config.appleCleanup, appleCleanup.required {
+      guard deps.appleCleaner?.isAvailable == true else {
+        releaseUnneededLocalModel()
+        return nil
+      }
     }
     switch config.engine {
     case .cloud:

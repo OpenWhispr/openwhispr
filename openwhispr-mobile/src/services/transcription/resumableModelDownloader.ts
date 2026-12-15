@@ -397,7 +397,7 @@ async function downloadWithNativeFastDownloader(
 }
 
 async function downloadOneFile(download: OneFileDownload): Promise<void> {
-  const emitBytes = throttleProgress(download.onBytes);
+  const emitBytes = Platform.OS === 'ios' ? throttleProgress(download.onBytes) : download.onBytes;
   let lastProgressAt = Date.now();
   let kicks = 0;
   let gaveUp = false;

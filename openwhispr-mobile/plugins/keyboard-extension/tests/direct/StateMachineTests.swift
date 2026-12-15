@@ -173,6 +173,49 @@ final class FakeLocalTranscriber: DirectLocalTranscriber {
   func fail() { calls.last?.completion(.failure(NSError(domain: "parakeet", code: 1))) }
 }
 
+final class FakeAppleCleaner: DirectAppleCleaner {
+  struct Call {
+    let text: String
+    let instructions: String
+    let maxResponseTokens: Int
+    let timeoutSeconds: TimeInterval
+    let handle: FakeTranscription
+    let completion: (Result<String, Error>) -> Void
+  }
+
+  var isAvailable = true
+  var calls: [Call] = []
+
+  func clean(
+    text: String,
+    instructions: String,
+    maxResponseTokens: Int,
+    timeoutSeconds: TimeInterval,
+    completion: @escaping (Result<String, Error>) -> Void
+  ) -> DirectCancellable {
+    let handle = FakeTranscription()
+    calls.append(Call(
+      text: text,
+      instructions: instructions,
+      maxResponseTokens: maxResponseTokens,
+      timeoutSeconds: timeoutSeconds,
+      handle: handle,
+      completion: completion
+    ))
+    return handle
+  }
+
+  func succeed(_ text: String) {
+    guard let last = calls.last, !last.handle.cancelled else { return }
+    last.completion(.success(text))
+  }
+
+  func fail() {
+    guard let last = calls.last, !last.handle.cancelled else { return }
+    last.completion(.failure(NSError(domain: "apple-cleanup", code: 1)))
+  }
+}
+
 final class FakeScheduler: DirectScheduler {
   final class Item: DirectCancellable {
     let due: Int64
@@ -225,6 +268,8 @@ final class Harness {
   let transcriber = FakeLocalTranscriber()
   /// False for a keyboard where Parakeet can't run (takes effect on the next process).
   var transcriberAvailable = true
+  let appleCleaner = FakeAppleCleaner()
+  var appleCleanerAvailable = true
   /// The keyboard's effective translation target, as `readTranslation` reports it.
   var translation: (code: String, label: String)?
   var translationReads = 0
@@ -286,6 +331,7 @@ final class Harness {
       },
       makeBoundary: { "B" },
       localTranscriber: transcriberAvailable ? transcriber : nil,
+      appleCleaner: appleCleanerAvailable ? appleCleaner : nil,
       isMeetingRecording: { [unowned self] in
         MeetingCaptureLease.isMeetingRecording(defaults: self.meetingDefaults, nowMs: self.clock.ms)
       },

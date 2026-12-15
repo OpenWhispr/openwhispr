@@ -307,19 +307,13 @@ it('lists Chat and Voice Assistant as separate workflows', async () => {
   await screen.findByText(/Status: Ready/);
 });
 
-it('does not scan legacy GGUF storage when GGUF cleanup is enabled on iOS and Android', async () => {
+it('does not scan legacy GGUF storage on Android', async () => {
+  Platform.OS = 'android';
   const { LocalCleanupModelService } = require('@/services/reasoning/LocalCleanupModelService');
   const storageSpy = jest
     .spyOn(LocalCleanupModelService, 'getLegacyCleanupStorageBytes')
-    .mockResolvedValue(1_274_396_960);
+    .mockResolvedValueOnce(1_274_396_960);
   try {
-    Platform.OS = 'ios';
-    render(<AIModelsScreen />);
-    await screen.findByText(/Status: Ready/);
-    expect(storageSpy).not.toHaveBeenCalled();
-    expect(screen.queryByText('Unused Cleanup Models')).toBeNull();
-
-    Platform.OS = 'android';
     render(<AIModelsScreen />);
     await screen.findByText(/Status: Ready/);
     expect(storageSpy).not.toHaveBeenCalled();
@@ -329,12 +323,8 @@ it('does not scan legacy GGUF storage when GGUF cleanup is enabled on iOS and An
   }
 });
 
-it('surfaces a recovery link to Model Downloads when GGUF cleanup is gated off and legacy files exist', async () => {
-  const localCleanupCatalog = require('@/lib/localCleanupCatalog');
+it('surfaces a recovery link to Model Downloads when legacy GGUF cleanup files exist on disk', async () => {
   const { LocalCleanupModelService } = require('@/services/reasoning/LocalCleanupModelService');
-  const gateSpy = jest
-    .spyOn(localCleanupCatalog, 'isLocalCleanupGgufEnabled')
-    .mockReturnValue(false);
   const storageSpy = jest
     .spyOn(LocalCleanupModelService, 'getLegacyCleanupStorageBytes')
     .mockResolvedValueOnce(1_274_396_960);
@@ -348,7 +338,6 @@ it('surfaces a recovery link to Model Downloads when GGUF cleanup is gated off a
       params: { kind: 'cleanup' },
     });
   } finally {
-    gateSpy.mockRestore();
     storageSpy.mockRestore();
   }
 });

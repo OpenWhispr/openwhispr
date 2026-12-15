@@ -227,7 +227,7 @@ it('auto-starts a non-downloaded model even if its store status is stale complet
   expect(mockStartDownload).toHaveBeenCalledWith('parakeet-v2');
 });
 
-it('does not restart a model that is already downloading and shows progress, background note, and cancel', async () => {
+it('does not restart a model that is already downloading and shows progress, download note, and cancel', async () => {
   useModelDownloadStore.setState((state) => ({
     downloads: {
       ...state.downloads,
@@ -380,19 +380,8 @@ it('renders a collapsible "Which model do I need?" disclosure footer', async () 
 });
 
 describe('when GGUF cleanup is disabled', () => {
-  let gateSpy: jest.SpyInstance;
-
   beforeEach(() => {
-    const { Platform } = require('react-native');
-    const localCleanupCatalog = require('@/lib/localCleanupCatalog');
-    gateSpy = jest
-      .spyOn(localCleanupCatalog, 'isLocalCleanupGgufEnabled')
-      .mockImplementation(() => Platform.OS !== 'ios');
     mockCleanup.isAvailable.mockReturnValue(false);
-  });
-
-  afterEach(() => {
-    gateSpy.mockRestore();
   });
 
   it('hides OpenWhispr Text Edit options and GGUF help copy in unfiltered view', async () => {

@@ -60,6 +60,22 @@ extension DirectDictationTests {
     expect(DirectDictationConfig.decode(sparse)?.translation, .init(enabled: false, prompt: ""), "sparse translation off")
     expect(DirectDictationConfig.decode(translatedConfig)?.translation,
            .init(enabled: true, prompt: "Translate the text into {{targetLanguage}}."), "translation decoded")
+    // Apple Intelligence cleanup decodes optional/required specs and tone maps.
+    expect(config?.appleCleanup, nil, "appleCleanup missing decodes as nil")
+    let withApple = localConfig.replacingOccurrences(
+      of: #""snippets":[{"trigger":"my email","replacement":"a@b.co"}]}"#,
+      with: #""appleCleanup":{"instructions":"Clean up.","required":true,"customPrompt":true,"tones":{"formal":"Be formal.","empty":""}},"snippets":[{"trigger":"my email","replacement":"a@b.co"}]}"#
+    )
+    expect(
+      DirectDictationConfig.decode(withApple)?.appleCleanup,
+      .init(instructions: "Clean up.", required: true, customPrompt: true, tones: ["formal": "Be formal."]),
+      "appleCleanup decodes instructions, required, customPrompt, and non-empty tones"
+    )
+    let emptyApple = localConfig.replacingOccurrences(
+      of: #""snippets":[{"trigger":"my email","replacement":"a@b.co"}]}"#,
+      with: #""appleCleanup":{"instructions":"","required":false},"snippets":[{"trigger":"my email","replacement":"a@b.co"}]}"#
+    )
+    expect(DirectDictationConfig.decode(emptyApple)?.appleCleanup, nil, "appleCleanup with empty instructions decodes as nil")
 
     testDecodesLocalConfig()
     testLocalNeedsNoApiBase()

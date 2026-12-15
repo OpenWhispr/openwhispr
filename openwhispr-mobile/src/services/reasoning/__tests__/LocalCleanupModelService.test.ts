@@ -26,11 +26,9 @@ jest.mock('llama.rn', () => ({
 }));
 
 const mockDownloadResumableFile = jest.fn();
-const mockReadStagedPartialBytes = jest.fn<Promise<number>, [string]>(async () => 0);
 jest.mock('@/services/transcription/resumableModelDownloader', () => ({
   DownloadCancelledError: class DownloadCancelledError extends Error {},
   downloadResumableFile: (...args: unknown[]) => mockDownloadResumableFile(...args),
-  readStagedPartialBytes: (uri: string) => mockReadStagedPartialBytes(uri),
 }));
 
 const mockParakeet = {
@@ -38,7 +36,6 @@ const mockParakeet = {
   deviceInfo: jest.fn(async () => ({ totalMemoryBytes: 8 * 1024 * 1024 * 1024 })),
   verifyFileSha256: jest.fn(async () => undefined),
   cleanupModelsDirectory: jest.fn<Promise<string | null>, []>(async () => null),
-  existingCleanupModelsDirectories: jest.fn<Promise<string[]>, []>(async () => []),
 };
 
 jest.mock('../../../../modules/parakeet-asr/src', () => ({
@@ -127,9 +124,7 @@ describe('LocalCleanupModelService', () => {
     jest.clearAllMocks();
     mockParakeet.isAvailable.mockReturnValue(false);
     mockParakeet.cleanupModelsDirectory.mockResolvedValue(null);
-    mockParakeet.existingCleanupModelsDirectories.mockResolvedValue([]);
     mockParakeet.verifyFileSha256.mockResolvedValue(undefined);
-    mockReadStagedPartialBytes.mockResolvedValue(0);
     await LocalCleanupModelService.cleanup();
     jest.spyOn(LocalCleanupModelService, 'isAvailable').mockReturnValue(true);
     jest.mocked(FileSystem.getInfoAsync).mockResolvedValue({
@@ -184,7 +179,7 @@ describe('LocalCleanupModelService', () => {
     });
   });
 
-  it('uses fast CPU flags (n_gpu_layers: 0, n_threads: 2, state cache, AMX/repack enabled) and releases when RAM is unknown/low', async () => {
+  it('uses valid CPU flags (n_gpu_layers: 0, flash_attn_type: off, f16 KV cache) and releases CPU context when backgrounded', async () => {
     Object.defineProperty(Platform, 'OS', { value: 'ios', configurable: true });
     Object.defineProperty(AppState, 'currentState', { value: 'background', configurable: true });
 
@@ -195,9 +190,6 @@ describe('LocalCleanupModelService', () => {
     expect(mockInitLlama).toHaveBeenCalledWith(
       expect.objectContaining({
         n_gpu_layers: 0,
-        no_gpu_devices: true,
-        n_threads: 2,
-        state_cache_budget_mb: 64,
         n_parallel: 1,
         use_mmap: true,
         flash_attn_type: 'off',
@@ -205,159 +197,8 @@ describe('LocalCleanupModelService', () => {
         cache_type_v: 'f16',
       }),
     );
-    expect(mockInitLlama.mock.calls[0]?.[0]).not.toHaveProperty('no_extra_bufts', true);
-    // CPU context is released immediately when backgrounded on <8 GB / unknown RAM devices.
+    // CPU context is released immediately when backgrounded rather than held on an idle timer.
     expect(mockRelease).toHaveBeenCalledTimes(1);
-  });
-
-  it('keeps background CPU context warm on 8 GB+ devices so repeated dictations avoid cold reload', async () => {
-    Object.defineProperty(Platform, 'OS', { value: 'ios', configurable: true });
-    Object.defineProperty(AppState, 'currentState', { value: 'background', configurable: true });
-    mockParakeet.isAvailable.mockReturnValue(true);
-    mockParakeet.deviceInfo.mockResolvedValue({ totalMemoryBytes: 8 * 1024 * 1024 * 1024 });
-
-    await LocalCleanupModelService.cleanText(modelId, {
-      text: 'um send the quarterly report to sarah today',
-    });
-    await LocalCleanupModelService.cleanText(modelId, {
-      text: 'uh let us meet at three pm',
-    });
-
-    expect(mockInitLlama).toHaveBeenCalledTimes(1);
-    expect(mockRelease).not.toHaveBeenCalled();
-
-    // 4B model (2.71 GB) still releases immediately when backgrounded to avoid Jetsam pressure.
-    const model4b = 'openwhispr-text-edit-4b-v1-q4_k_m';
-    const spec4b = LOCAL_CLEANUP_MODEL_SPECS[model4b];
-    jest.mocked(FileSystem.getInfoAsync).mockResolvedValue({
-      exists: true,
-      isDirectory: false,
-      size: spec4b.sizeBytes,
-      uri: `file:///docs/cleanup-models/${spec4b.fileName}`,
-      modificationTime: 0,
-    });
-    await LocalCleanupModelService.cleanText(model4b, {
-      text: 'um send the quarterly report to sarah today',
-    });
-    // First release was swapping from 2B -> 4B; second release is immediate post-completion unload.
-    expect(mockRelease).toHaveBeenCalledTimes(2);
-  });
-
-  it('preserves warm background CPU context after GPU->CPU fallback on 8 GB+ devices', async () => {
-    Object.defineProperty(Platform, 'OS', { value: 'ios', configurable: true });
-    Object.defineProperty(AppState, 'currentState', { value: 'active', configurable: true });
-    mockParakeet.isAvailable.mockReturnValue(true);
-    mockParakeet.deviceInfo.mockResolvedValue({ totalMemoryBytes: 8 * 1024 * 1024 * 1024 });
-
-    let onAppStateChange: ((state: string) => void) | undefined;
-    jest.spyOn(AppState, 'addEventListener').mockImplementation((event, handler) => {
-      if (event === 'change') {
-        onAppStateChange = handler as (state: string) => void;
-      }
-      return { remove: jest.fn() };
-    });
-
-    const gpuRelease = jest.fn(async () => undefined);
-    const cpuRelease = jest.fn(async () => undefined);
-    let finishGpuCompletion!: () => void;
-    mockInitLlama
-      .mockResolvedValueOnce({
-        completion: jest.fn(
-          () =>
-            new Promise((resolve) => {
-              finishGpuCompletion = () => resolve({ text: 'partial', stopped_limit: false });
-            }),
-        ),
-        stopCompletion: mockStopCompletion,
-        release: gpuRelease,
-      })
-      .mockResolvedValueOnce({
-        completion: jest.fn(async () => ({
-          text: 'Send the quarterly report to Sarah today.',
-          stopped_limit: false,
-        })),
-        stopCompletion: mockStopCompletion,
-        release: cpuRelease,
-      });
-
-    const cleanPromise = LocalCleanupModelService.cleanText(modelId, {
-      text: 'um send the quarterly report to sarah today',
-    });
-    await new Promise((r) => setImmediate(r));
-
-    Object.defineProperty(AppState, 'currentState', { value: 'background', configurable: true });
-    onAppStateChange?.('background');
-    finishGpuCompletion();
-
-    const result = await cleanPromise;
-    // Drain any queued operationChain callbacks from the AppState listener.
-    await new Promise((r) => setImmediate(r));
-    expect(result.text).toBe('Send the quarterly report to Sarah today.');
-    expect(gpuRelease).toHaveBeenCalledTimes(1);
-    expect(cpuRelease).not.toHaveBeenCalled();
-  });
-
-  it('deletes and sweeps staged .partial/.partial.parts across App Group and private cleanup directories', async () => {
-    Object.defineProperty(Platform, 'OS', { value: 'ios', configurable: true });
-    mockParakeet.isAvailable.mockReturnValue(true);
-    const appGroupDir =
-      '/var/mobile/Containers/Shared/AppGroup/Library/Application Support/CleanupModels';
-    const privateDir = '/var/mobile/Library/Application Support/CleanupModels';
-    mockParakeet.cleanupModelsDirectory.mockResolvedValue(appGroupDir);
-    mockParakeet.existingCleanupModelsDirectories.mockResolvedValue([appGroupDir, privateDir]);
-
-    mockReadStagedPartialBytes.mockImplementation(async (uri) =>
-      uri.startsWith(`file://${appGroupDir}`) ? 42_000_000 : 0,
-    );
-    await expect(LocalCleanupModelService.stagedDownloadBytes(modelId)).resolves.toBe(42_000_000);
-
-    await LocalCleanupModelService.deleteModel(modelId);
-    expect(FileSystem.deleteAsync).toHaveBeenCalledWith(`file://${appGroupDir}/${spec.fileName}`, {
-      idempotent: true,
-    });
-    expect(FileSystem.deleteAsync).toHaveBeenCalledWith(
-      `file://${appGroupDir}/${spec.fileName}.downloading.partial`,
-      { idempotent: true },
-    );
-    expect(FileSystem.deleteAsync).toHaveBeenCalledWith(
-      `file://${appGroupDir}/${spec.fileName}.downloading.partial.parts`,
-      { idempotent: true },
-    );
-    expect(FileSystem.deleteAsync).toHaveBeenCalledWith(`file://${privateDir}/${spec.fileName}`, {
-      idempotent: true,
-    });
-
-    const localCleanupCatalog = require('@/lib/localCleanupCatalog');
-    const gateSpy = jest
-      .spyOn(localCleanupCatalog, 'isLocalCleanupGgufEnabled')
-      .mockReturnValue(false);
-    try {
-      jest.mocked(FileSystem.deleteAsync).mockClear();
-      await LocalCleanupModelService.clearOrphanedStagedDownloads();
-      expect(FileSystem.deleteAsync).toHaveBeenCalledWith(
-        `file://${appGroupDir}/${spec.fileName}.downloading.partial`,
-        { idempotent: true },
-      );
-      expect(FileSystem.deleteAsync).toHaveBeenCalledWith(
-        `file://${appGroupDir}/${spec.fileName}.downloading.partial.parts`,
-        { idempotent: true },
-      );
-    } finally {
-      gateSpy.mockRestore();
-    }
-  });
-
-  it('removes AppState listeners when initLlama throws', async () => {
-    Object.defineProperty(Platform, 'OS', { value: 'ios', configurable: true });
-    Object.defineProperty(AppState, 'currentState', { value: 'active', configurable: true });
-    const remove = jest.fn();
-    jest.spyOn(AppState, 'addEventListener').mockReturnValue({ remove });
-    mockInitLlama.mockRejectedValueOnce(new Error('load failed'));
-
-    await expect(
-      LocalCleanupModelService.cleanText(modelId, { text: 'hello world' }),
-    ).rejects.toThrow('load failed');
-    expect(remove).toHaveBeenCalledTimes(2);
   });
 
   it('aborts active GPU completion on inactive transition, retries on CPU, and releases CPU afterwards', async () => {
@@ -807,72 +648,57 @@ describe('LocalCleanupModelService', () => {
     ).rejects.toMatchObject({ code: 'LOCAL_MODEL_MISSING', retryable: false });
   });
 
-  it('enables GGUF cleanup on both iOS and Android by default and supports legacy sweep when gated off', async () => {
+  it('gates GGUF cleanup off on iOS while leaving Android unaffected', async () => {
     jest.restoreAllMocks();
-    const localCleanupCatalog = require('@/lib/localCleanupCatalog');
     const originalOS = Platform.OS;
     const originalRNLlama = NativeModules.RNLlama;
     NativeModules.RNLlama = {};
     try {
       Platform.OS = 'ios';
-      expect(LocalCleanupModelService.isAvailable()).toBe(true);
-      await expect(LocalCleanupModelService.getLegacyCleanupStorageBytes()).resolves.toBe(0);
+      expect(LocalCleanupModelService.isAvailable()).toBe(false);
+      await expect(LocalCleanupModelService.downloadModel(modelId)).rejects.toMatchObject({
+        message: 'On-device cleanup models are currently unavailable.',
+        retryable: false,
+      });
+      await expect(
+        LocalCleanupModelService.cleanText(modelId, { text: 'hello world' }),
+      ).rejects.toMatchObject({
+        message: 'On-device cleanup models are currently unavailable.',
+        retryable: false,
+      });
+      await expect(LocalCleanupModelService.prewarm(modelId)).resolves.toBe(false);
 
+      // Legacy GGUF inspection (including truncated/corrupted files), deletion, and orphaned
+      // partial cleanup still work on iOS without migrating files while disabled.
+      const truncatedBytes = 123_456_789;
+      jest.mocked(FileSystem.getInfoAsync).mockImplementation(async (uri: string) => ({
+        exists: uri.endsWith(spec.fileName),
+        isDirectory: false,
+        size: uri.endsWith(spec.fileName) ? truncatedBytes : 0,
+        uri,
+        modificationTime: 0,
+      }));
+      await expect(LocalCleanupModelService.getLegacyCleanupStorageBytes()).resolves.toBe(
+        truncatedBytes,
+      );
+      expect(FileSystem.moveAsync).not.toHaveBeenCalled();
+      expect(FileSystem.deleteAsync).toHaveBeenCalledWith(
+        `file:///docs/cleanup-models/${spec.fileName}.downloading`,
+        { idempotent: true },
+      );
+      await LocalCleanupModelService.deleteModel(modelId);
+      expect(FileSystem.deleteAsync).toHaveBeenCalledWith(
+        `file:///docs/cleanup-models/${spec.fileName}`,
+        { idempotent: true },
+      );
+
+      // Android stays completely unaffected by the iOS gate.
       Platform.OS = 'android';
+      jest.mocked(FileSystem.deleteAsync).mockClear();
       expect(LocalCleanupModelService.isAvailable()).toBe(true);
       await expect(LocalCleanupModelService.getLegacyCleanupStorageBytes()).resolves.toBe(0);
-
-      // When gated off on iOS, downloads/inference refuse cleanly while legacy inspection/deletion
-      // still work without migrating files, and Android stays unaffected.
-      const gateSpy = jest
-        .spyOn(localCleanupCatalog, 'isLocalCleanupGgufEnabled')
-        .mockImplementation(() => Platform.OS !== 'ios');
-      try {
-        Platform.OS = 'ios';
-        expect(LocalCleanupModelService.isAvailable()).toBe(false);
-        await expect(LocalCleanupModelService.downloadModel(modelId)).rejects.toMatchObject({
-          message: 'On-device cleanup models are currently unavailable.',
-          retryable: false,
-        });
-        await expect(
-          LocalCleanupModelService.cleanText(modelId, { text: 'hello world' }),
-        ).rejects.toMatchObject({
-          message: 'On-device cleanup models are currently unavailable.',
-          retryable: false,
-        });
-        await expect(LocalCleanupModelService.prewarm(modelId)).resolves.toBe(false);
-
-        const truncatedBytes = 123_456_789;
-        jest.mocked(FileSystem.getInfoAsync).mockImplementation(async (uri: string) => ({
-          exists: uri.endsWith(spec.fileName),
-          isDirectory: false,
-          size: uri.endsWith(spec.fileName) ? truncatedBytes : 0,
-          uri,
-          modificationTime: 0,
-        }));
-        await expect(LocalCleanupModelService.getLegacyCleanupStorageBytes()).resolves.toBe(
-          truncatedBytes,
-        );
-        expect(FileSystem.moveAsync).not.toHaveBeenCalled();
-        expect(FileSystem.deleteAsync).toHaveBeenCalledWith(
-          `file:///docs/cleanup-models/${spec.fileName}.downloading`,
-          { idempotent: true },
-        );
-        await LocalCleanupModelService.deleteModel(modelId);
-        expect(FileSystem.deleteAsync).toHaveBeenCalledWith(
-          `file:///docs/cleanup-models/${spec.fileName}`,
-          { idempotent: true },
-        );
-
-        Platform.OS = 'android';
-        jest.mocked(FileSystem.deleteAsync).mockClear();
-        expect(LocalCleanupModelService.isAvailable()).toBe(true);
-        await expect(LocalCleanupModelService.getLegacyCleanupStorageBytes()).resolves.toBe(0);
-        await LocalCleanupModelService.clearOrphanedStagedDownloads();
-        expect(FileSystem.deleteAsync).not.toHaveBeenCalled();
-      } finally {
-        gateSpy.mockRestore();
-      }
+      await LocalCleanupModelService.clearOrphanedStagedDownloads();
+      expect(FileSystem.deleteAsync).not.toHaveBeenCalled();
     } finally {
       Platform.OS = originalOS;
       if (originalRNLlama === undefined) {

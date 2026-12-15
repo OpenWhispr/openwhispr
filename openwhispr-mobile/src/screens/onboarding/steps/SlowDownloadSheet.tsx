@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactElement } from 'react';
-import { Modal, Pressable, View } from 'react-native';
+import { Modal, Platform, Pressable, View } from 'react-native';
 import { GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -70,7 +70,7 @@ export function SlowDownloadSheet({
             </Text>
             <Text className="mt-1.5 text-[15px] leading-[20px] text-secondaryLabel">
               No need to wait. Continue setup on Cloud now — we&apos;ll finish your Local Mode
-              download while you use the app.
+              download {Platform.OS === 'ios' ? 'while you use the app.' : 'in the background.'}
             </Text>
 
             <View className="mt-4 rounded-2xl border border-separator bg-secondarySystemGroupedBackground p-4">

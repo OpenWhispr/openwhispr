@@ -2,6 +2,7 @@ import { Platform } from 'react-native';
 import { gatherKeyboardDirectInputs } from '@/lib/keyboardDirectInputs';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useConfigStore } from '@/store/useConfigStore';
+import { useCustomPromptsStore, getActiveCustomCleanupPrompt } from '@/store/useCustomPromptsStore';
 import { useDictionaryStore } from '@/store/useDictionaryStore';
 import { useProcessingModeStore } from '@/store/useProcessingModeStore';
 import { useSharedDictionaryStore } from '@/store/useSharedDictionaryStore';
@@ -13,6 +14,7 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
     setItem: jest.fn(() => true),
     supportsKeyboardDirectDictation: true,
     supportsKeyboardDirectPauseAudio: true,
+    supportsKeyboardAppleCleanup: true,
   },
   APP_GROUP_KEYS: {},
 }));
@@ -210,6 +212,57 @@ describe('gatherKeyboardDirectInputs — assistant gating', () => {
       });
       AppGroupStorage.supportsKeyboardDirectPauseAudio = false;
       expect(gatherKeyboardDirectInputs().pauseOtherAudio).toBe(false);
+    });
+  });
+
+  describe('Apple Intelligence cleanup gating', () => {
+    const originalOS = Platform.OS;
+
+    beforeEach(() => {
+      Platform.OS = 'ios';
+      AppGroupStorage.supportsKeyboardAppleCleanup = true;
+      (getActiveCustomCleanupPrompt as jest.Mock).mockReturnValue(undefined);
+    });
+
+    afterEach(() => {
+      Platform.OS = originalOS;
+      AppGroupStorage.supportsKeyboardAppleCleanup = true;
+      (getActiveCustomCleanupPrompt as jest.Mock).mockReturnValue(undefined);
+    });
+
+    it('populates iOS Apple cleanup inputs from AppGroupStorage and UserConfig', () => {
+      (getActiveCustomCleanupPrompt as jest.Mock).mockReturnValue('Keep it brief.');
+      useConfigStore.setState({
+        config: { ...baseConfig, appleLocalIntelligenceEnabled: true, dictationAgentName: 'Nova' },
+      });
+
+      const gathered = gatherKeyboardDirectInputs();
+      expect(gathered.supportsAppleCleanup).toBe(true);
+      expect(gathered.appleIntelligenceEnabled).toBe(true);
+      expect(gathered.customCleanupPrompt).toBe(true);
+      expect(gathered.customCleanupPromptText).toBe('Keep it brief.');
+      expect(gathered.cleanupAgentName).toBe('Nova');
+    });
+
+    it('disables Apple cleanup when Apple Intelligence is off or native build lacks support', () => {
+      useConfigStore.setState({
+        config: { ...baseConfig, appleLocalIntelligenceEnabled: false },
+      });
+      expect(gatherKeyboardDirectInputs().appleIntelligenceEnabled).toBe(false);
+
+      useConfigStore.setState({ config: baseConfig });
+      AppGroupStorage.supportsKeyboardAppleCleanup = false;
+      expect(gatherKeyboardDirectInputs().supportsAppleCleanup).toBe(false);
+    });
+
+    it('leaves Apple cleanup inputs off on Android', () => {
+      Platform.OS = 'android';
+      (getActiveCustomCleanupPrompt as jest.Mock).mockReturnValue('Keep it brief.');
+      const gathered = gatherKeyboardDirectInputs();
+      expect(gathered.supportsAppleCleanup).toBe(false);
+      expect(gathered.appleIntelligenceEnabled).toBe(false);
+      expect(gathered.customCleanupPromptText).toBeUndefined();
+      expect(gathered.cleanupAgentName).toBeUndefined();
     });
   });
 });

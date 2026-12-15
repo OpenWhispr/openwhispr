@@ -226,7 +226,7 @@ public class ParakeetASRModule: Module {
     }
 
     AsyncFunction("cleanupModelsDirectory") { () -> String in
-      return try SharedSpeechModels.cleanupModelsDirectory(appGroupId: Self.appGroupId).path
+      return try SharedSpeechModels.cleanupModelsDirectory().path
     }
 
     AsyncFunction("downloadFile") {
@@ -286,13 +286,7 @@ public class ParakeetASRModule: Module {
     }
 
     AsyncFunction("existingCleanupModelsDirectory") { () -> String? in
-      return SharedSpeechModels.existingCleanupModelsDirectories(appGroupId: Self.appGroupId)
-        .first?.path
-    }
-
-    AsyncFunction("existingCleanupModelsDirectories") { () -> [String] in
-      return SharedSpeechModels.existingCleanupModelsDirectories(appGroupId: Self.appGroupId)
-        .map(\.path)
+      return SharedSpeechModels.existingCleanupModelsDirectory()?.path
     }
 
     AsyncFunction("deleteModel") { (version: String, promise: Promise) in
