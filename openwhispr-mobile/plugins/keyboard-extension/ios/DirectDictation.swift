@@ -862,12 +862,15 @@ final class DirectDictation {
     startTimer?.cancel()
     startTimer = nil
     deps.capture.reset()
-    // Defensive against any DirectCapture whose reset() emits "stopped" or re-enters state.
+    guard state == .starting, job?.token == current.token else {
+      resumeOtherAudioSoon()
+      return
+    }
+    // Defensive against any DirectCapture whose reset() emits "stopped" while staying in .starting.
     resumeAudioTimer?.cancel()
     resumeAudioTimer = nil
     resumeAudioDeadlineMs = nil
     deps.cancelAudioResume()
-    guard state == .starting, job?.token == current.token else { return }
     let portTypes = deps.readRoutePortTypes()
     isStartingOverBluetooth = DirectAudioRoute.hasBluetoothPort(portTypes)
     let retryStartedAtMs = deps.store.now()

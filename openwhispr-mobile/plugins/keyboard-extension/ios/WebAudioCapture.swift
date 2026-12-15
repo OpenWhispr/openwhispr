@@ -232,8 +232,12 @@ final class WebAudioCapture: NSObject {
     onEnded?(reason)
   }
 
-  private func teardownWebView(wasCapturingJS: Bool = false) {
-    let shouldHoldReleaseWindow = (wasCapturingJS || hasDispatchedJSCapture || isReleasingAudio) && webView != nil
+  private func teardownWebView(wasCapturingJS: Bool) {
+    guard let webView else {
+      hasDispatchedJSCapture = false
+      return
+    }
+    let shouldHoldReleaseWindow = wasCapturingJS || isReleasingAudio
     hasDispatchedJSCapture = false
     if shouldHoldReleaseWindow {
       // The script message handler is removed below, so `released` cannot arrive; hold a short
@@ -242,7 +246,6 @@ final class WebAudioCapture: NSObject {
     } else {
       clearReleasingAudio()
     }
-    guard let webView else { return }
     webView.evaluateJavaScript("if (window.stopCapture) stopCapture(); 0", completionHandler: nil)
     webView.stopLoading()
     webView.configuration.userContentController.removeScriptMessageHandler(forName: "capture")

@@ -401,6 +401,8 @@ private final class AudioSessionResumer: @unchecked Sendable {
   private var interruptedWhileHolding = false
   /// True while `resume()` is executing AVAudioSession work on `queue`.
   private var resumingOnQueue = false
+  /// Number of `releaseWithoutNotifying()` deactivations queued or executing on `queue`.
+  private var pendingDeactivations = 0
   private let queue = DispatchQueue(label: "com.gizmolabs.openwhispr.keyboard.audioResume", qos: .userInitiated)
   private var interruptionObserver: NSObjectProtocol?
 
@@ -431,11 +433,12 @@ private final class AudioSessionResumer: @unchecked Sendable {
   func invalidate() {
     lock.lock()
     generation += 1
-    let inFlight = resumingOnQueue
+    let inFlight = resumingOnQueue || pendingDeactivations > 0
     lock.unlock()
     if inFlight {
-      // Wait only when `resume()` is mid-flight on `queue`, so it finishes before the new take
-      // inspects `isHolding` / `isOtherAudioPlaying` or starts WebKit capture.
+      // Wait when `resume()` is mid-flight or a `releaseWithoutNotifying()` deactivation is
+      // queued/running on `queue`, so it finishes before the new take inspects `isHolding` /
+      // `isOtherAudioPlaying` or starts WebKit capture.
       queue.sync {}
     }
   }
@@ -469,27 +472,21 @@ private final class AudioSessionResumer: @unchecked Sendable {
   /// Drops a held session without telling other apps to play again (used when a resume expired
   /// across suspension or a phone call started before the resume fired).
   func releaseWithoutNotifying() {
-    let token: Int
     lock.lock()
     generation += 1
-    token = generation
     let wasHolding = holding
+    if wasHolding {
+      holding = false
+      interruptedWhileHolding = false
+      pendingDeactivations += 1
+    }
     lock.unlock()
     guard wasHolding else { return }
     queue.async { [weak self] in
       guard let self else { return }
-      self.lock.lock()
-      guard self.generation == token, self.holding else {
-        self.lock.unlock()
-        return
-      }
-      self.resumingOnQueue = true
-      self.holding = false
-      self.interruptedWhileHolding = false
-      self.lock.unlock()
       defer {
         self.lock.lock()
-        self.resumingOnQueue = false
+        self.pendingDeactivations -= 1
         self.lock.unlock()
       }
       try? AVAudioSession.sharedInstance().setActive(false)

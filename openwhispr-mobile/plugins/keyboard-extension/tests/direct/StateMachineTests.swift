@@ -13,6 +13,7 @@ final class FakeCapture: DirectCapture {
   var stopCount = 0
   var resetCount = 0
   var startHook: (() -> Void)?
+  var resetHook: (() -> Void)?
   private var capturing = false
 
   func prewarm() { prewarmCount += 1 }
@@ -34,6 +35,7 @@ final class FakeCapture: DirectCapture {
 
   func reset() {
     resetCount += 1
+    resetHook?()
     stop()
   }
 
@@ -1864,9 +1866,32 @@ extension DirectDictationTests {
       h.scheduler.advance(seconds: delay + 0.01)
       expect(h.audioResumes, 1, "call-blocked resume: does not notify others")
       expect(h.audioHoldDrops, 1, "call-blocked resume: drops held audio session")
+
+      // Overdue resume deadline on timer fire drops held audio without notifying other apps.
+      let overdueMs = Int64(delay * 1000) + DirectAudioRoute.resumeOtherAudioMaxStalenessMs + 100
+      h.callActive = false
+      h.otherAudioPlaying = true
+      h.dictation.start()
+      h.otherAudioPlaying = false
+      h.dictation.cancel()
+      h.clock.ms += overdueMs
+      h.scheduler.advance(seconds: delay + 0.01)
+      expect(h.audioResumes, 1, "overdue timer resume: does not notify others")
+      expect(h.audioHoldDrops, 2, "overdue timer resume: drops held audio session")
+
+      // Overdue resume deadline observed on keyboardDidAppear drops held audio immediately.
+      h.otherAudioPlaying = true
+      h.dictation.start()
+      h.otherAudioPlaying = false
+      h.dictation.cancel()
+      h.clock.ms += overdueMs
+      h.dictation.keyboardDidAppear()
+      expect(h.audioResumes, 1, "overdue appear resume: does not notify others")
+      expect(h.audioHoldDrops, 3, "overdue appear resume: drops held audio session")
     }
 
-    // Re-entrant cancel during onStateChange(.starting) or holdOtherAudio() never orphans capture.
+    // Re-entrant cancel during onStateChange(.starting), holdOtherAudio(), or retry reset() never
+    // orphans capture or drops paused-audio resumption.
     do {
       let cancelOnState = Harness()
       defer { cancelOnState.cleanup() }
@@ -1887,6 +1912,37 @@ extension DirectDictationTests {
       expect(cancelInHold.capture.startCount, 0, "re-entrant cancel in holdOtherAudio: never starts capture")
       cancelInHold.scheduler.advance(seconds: delay + 0.01)
       expect(cancelInHold.audioResumes, 1, "re-entrant cancel in holdOtherAudio: resumes held audio")
+
+      let cancelInRetryReset = Harness()
+      defer { cancelInRetryReset.cleanup() }
+      cancelInRetryReset.configJSON = pausingConfig
+      cancelInRetryReset.otherAudioPlaying = true
+      cancelInRetryReset.dictation.start()
+      cancelInRetryReset.otherAudioPlaying = false
+      cancelInRetryReset.capture.resetHook = { cancelInRetryReset.dictation.cancel() }
+      cancelInRetryReset.capture.ended("failed: track-muted")
+      expect(cancelInRetryReset.state, .idle, "re-entrant cancel in retry reset: returns to idle")
+      expect(cancelInRetryReset.capture.startCount, 1, "re-entrant cancel in retry reset: does not start retry")
+      cancelInRetryReset.scheduler.advance(seconds: delay + 0.01)
+      expect(cancelInRetryReset.audioResumes, 1, "re-entrant cancel in retry reset: preserves audio resume")
+    }
+
+    // Retry over Bluetooth gets the full 8 s Bluetooth start timeout and resets startedAtMs so
+    // confirming right after retry stays a quick double-tap (< 700 ms) rather than stuck.
+    do {
+      let bt = Harness()
+      defer { bt.cleanup() }
+      bt.routePortTypes = ["BluetoothHFP"]
+      bt.dictation.start()
+      bt.clock.ms += 1_000
+      bt.capture.ended("failed: track-muted")
+      expect(bt.state, .starting, "bluetooth retry: retries on fresh web view")
+      bt.scheduler.advance(seconds: DirectAudioRoute.defaultStartTimeout + 1.0)
+      expect(bt.state, .starting, "bluetooth retry: uses full 8s Bluetooth start timeout")
+      bt.clock.ms += 200
+      bt.dictation.confirm()
+      expect(bt.state, .failed(.noSpeech), "bluetooth retry quick confirm: no speech")
+      expect(bt.capture.resetCount, 1, "bluetooth retry quick confirm: does not treat as stuck")
     }
   }
 

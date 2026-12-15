@@ -13,6 +13,7 @@ public class AppGroupStorageModule: Module {
   }
   private let stopRequestedKey = "keyboard_stop_requested"
   private let stopRequestedAtMsKey = "keyboard_stop_requested_at_ms"
+  private let cancelRequestedKey = "keyboard_cancel_requested"
   // Stamped by the keyboard (requestStart) and the hotkey (startWarm) before
   // they post startRecording; the start observer consumes it (DarwinStartRequest).
   private let startRequestedAtMsKey = "keyboard_start_requested_at_ms"
@@ -958,8 +959,7 @@ public class AppGroupStorageModule: Module {
     // timeout already fired and fell back to direct dictation, relinquish the warm mic cleanly
     // instead of fighting WebKit over the microphone or re-advertising ready=1.
     if isDarwinStartCancelled(trigger: trigger) {
-      shutdownAudioPipelineLocked(reason: "darwin_start_cancelled")
-      logMarker("startRecording.abortedCancelled", extra: "trigger=\(trigger) jobId=\(jobId)")
+      abortCancelledDarwinStart(trigger: trigger, jobId: jobId)
       return false
     }
 
@@ -971,8 +971,14 @@ public class AppGroupStorageModule: Module {
     let engineAlreadyRunning = isAudioEngineRunning() && isInputFlowing()
     if !engineAlreadyRunning {
       do {
-        try configureAudioSessionForCapture()
+        try configureAudioSessionForCapture(isCancelled: {
+          self.isDarwinStartCancelled(trigger: trigger)
+        })
       } catch {
+        if error is CancellationError || isDarwinStartCancelled(trigger: trigger) {
+          abortCancelledDarwinStart(trigger: trigger, jobId: jobId)
+          return false
+        }
         setKeyboardStatus("error", detail: "audio_session_failed")
         sendEvent("onRecordingError", [
           "message": "Failed to configure audio session: \(error.localizedDescription)"
@@ -985,6 +991,10 @@ public class AppGroupStorageModule: Module {
     }
 
     guard ensureAudioEngineRunning(reason: "startRecording.\(trigger)") else {
+      if isDarwinStartCancelled(trigger: trigger) {
+        abortCancelledDarwinStart(trigger: trigger, jobId: jobId)
+        return false
+      }
       setKeyboardStatus("error", detail: "audio_engine_start_failed")
       sendEvent("onRecordingError", [
         "message": "Failed to start audio engine"
@@ -996,8 +1006,7 @@ public class AppGroupStorageModule: Module {
     // Re-check cancellation right before committing a Darwin clip in case the timeout fired while
     // the engine was spinning up; tear down the engine so defer publishes ready=0 and releases mic.
     if isDarwinStartCancelled(trigger: trigger) {
-      shutdownAudioPipelineLocked(reason: "darwin_start_cancelled")
-      logMarker("startRecording.abortedCancelled", extra: "trigger=\(trigger) jobId=\(jobId)")
+      abortCancelledDarwinStart(trigger: trigger, jobId: jobId)
       return false
     }
 
@@ -1029,7 +1038,7 @@ public class AppGroupStorageModule: Module {
     setSharedRecordingState(active: true, ready: true, clearStopRequested: true, clearAudioLevel: true)
     setKeyboardStatus("recording")
     if let defaults = UserDefaults(suiteName: appGroupId) {
-      defaults.removeObject(forKey: "keyboard_cancel_requested")
+      defaults.removeObject(forKey: cancelRequestedKey)
       // Clear any start stamp superseded by this clip (e.g. JS-triggered handoff).
       defaults.removeObject(forKey: startRequestedAtMsKey)
       defaults.synchronize()
@@ -1090,7 +1099,7 @@ public class AppGroupStorageModule: Module {
     let durationMs = max(0, Int64((ProcessInfo.processInfo.systemUptime - startedUptime) * 1000))
     let capturedAudioMs = targetSampleRate > 0 ? Double(writtenFrames) / targetSampleRate * 1000 : 0
     let defaults = UserDefaults(suiteName: appGroupId)
-    let cancelRequested = defaults?.string(forKey: "keyboard_cancel_requested") == "1"
+    let cancelRequested = defaults?.string(forKey: cancelRequestedKey) == "1"
     let stopOutcome = RecordingStopPolicy.evaluate(
       isAudioInterruption: isAudioInterruption,
       cancelRequested: cancelRequested,
@@ -1117,7 +1126,7 @@ public class AppGroupStorageModule: Module {
       switch stopOutcome {
       case let .cancelledBeforeSpeech(releaseWarmMic):
         try? FileManager.default.removeItem(at: fileUrl)
-        defaults?.removeObject(forKey: "keyboard_cancel_requested")
+        defaults?.removeObject(forKey: cancelRequestedKey)
         defaults?.synchronize()
         endBackgroundTask()
         setKeyboardStatus("idle")
@@ -1276,7 +1285,7 @@ public class AppGroupStorageModule: Module {
     logMarker("audioSession.route", extra: extra)
   }
 
-  private func configureAudioSessionForCapture() throws {
+  private func configureAudioSessionForCapture(isCancelled: (() -> Bool)? = nil) throws {
     let session = AVAudioSession.sharedInstance()
     // .default (not .measurement) so iOS applies its normal input gain/AGC to
     // the mic. .measurement disables that conditioning for "raw" audio, which
@@ -1297,6 +1306,7 @@ public class AppGroupStorageModule: Module {
     // first attempt and never sleeps.
     var lastError: Error?
     for attempt in 0..<5 {
+      if isCancelled?() == true { throw CancellationError() }
       do {
         try session.setActive(true, options: [])
         if attempt > 0 {
@@ -1306,6 +1316,7 @@ public class AppGroupStorageModule: Module {
         return
       } catch {
         lastError = error
+        if isCancelled?() == true { throw CancellationError() }
         logMarker(
           "audioSession.activateRetry",
           extra: "attempt=\(attempt) error=\(error.localizedDescription)"
@@ -1373,18 +1384,25 @@ public class AppGroupStorageModule: Module {
       let defaults = UserDefaults(suiteName: appGroupId)
     else { return false }
     defaults.synchronize()
-    return defaults.string(forKey: "keyboard_cancel_requested") == "1"
-  }
-
-  private func shutdownAudioPipeline(reason: String) {
-    audioPipelineLock.lock()
-    defer { audioPipelineLock.unlock() }
-    shutdownAudioPipelineLocked(reason: reason)
+    return defaults.string(forKey: cancelRequestedKey) == "1"
   }
 
   /// Caller must hold `audioPipelineLock`.
-  private func shutdownAudioPipelineLocked(reason: String) {
+  private func abortCancelledDarwinStart(trigger: String, jobId: String) {
+    shutdownAudioPipelineLocked(reason: "darwin_start_cancelled", notifyOthers: false)
+    logMarker("startRecording.abortedCancelled", extra: "trigger=\(trigger) jobId=\(jobId)")
+  }
+
+  private func shutdownAudioPipeline(reason: String, notifyOthers: Bool = true) {
+    audioPipelineLock.lock()
+    defer { audioPipelineLock.unlock() }
+    shutdownAudioPipelineLocked(reason: reason, notifyOthers: notifyOthers)
+  }
+
+  /// Caller must hold `audioPipelineLock`.
+  private func shutdownAudioPipelineLocked(reason: String, notifyOthers: Bool = true) {
     stopMeteringTimer()
+    stopWarmMicIdleTimer()
 
     audioStateLock.lock()
     isClipRecording = false
@@ -1417,7 +1435,11 @@ public class AppGroupStorageModule: Module {
       logMarker("audioEngine.keptSessionForCaptureLease", extra: "reason=\(reason)")
     } else {
       do {
-        try AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        if notifyOthers {
+          try AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        } else {
+          try AVAudioSession.sharedInstance().setActive(false)
+        }
       } catch {
         logMarker("audioEngine.deactivateSessionFailed", extra: "reason=\(reason) error=\(error.localizedDescription)")
       }
@@ -1806,12 +1828,15 @@ public class AppGroupStorageModule: Module {
       recordingStartupGate.reset()
       return
     }
+    let cancelled = defaults.string(forKey: cancelRequestedKey) == "1"
     if recordingStartupGate.release(
       currentJobId: sharedRecordingJobId(),
       stopRequested: defaults.string(forKey: stopRequestedKey) == "1",
-      cancelled: defaults.string(forKey: "keyboard_cancel_requested") == "1"
+      cancelled: cancelled
     ) {
       startDarwinRecording()
+    } else if cancelled {
+      releaseWarmMic(reason: "darwin_start_cancelled", notifyOthers: false)
     }
   }
 
@@ -1868,12 +1893,15 @@ public class AppGroupStorageModule: Module {
       return
     }
     let ready = defaults.string(forKey: hotkeyJsReadyAtMsKey)?.hasPrefix("\(getpid()):") == true
+    let cancelled = defaults.string(forKey: cancelRequestedKey) == "1"
     if recordingStartupGate.requestStart(
       jobId: jobId, isReady: ready,
       stopRequested: defaults.string(forKey: stopRequestedKey) == "1",
-      cancelled: defaults.string(forKey: "keyboard_cancel_requested") == "1"
+      cancelled: cancelled
     ) {
       startDarwinRecording()
+    } else if cancelled {
+      releaseWarmMic(reason: "darwin_start_cancelled", notifyOthers: false)
     }
   }
 
@@ -2168,7 +2196,7 @@ public class AppGroupStorageModule: Module {
     if recording {
       stopRecording(reason: "audioSession.mediaServicesReset", isAudioInterruption: true)
     }
-    shutdownAudioPipeline(reason: "audioSession.mediaServicesReset")
+    shutdownAudioPipelineLocked(reason: "audioSession.mediaServicesReset")
     armWarmMic(reason: "mediaServicesReset")
   }
 
@@ -2315,7 +2343,7 @@ public class AppGroupStorageModule: Module {
 
   /// Release the warm mic: stop engine, deactivate session, drop the amber indicator,
   /// let the app suspend. No-op if a clip is actively recording.
-  private func releaseWarmMic(reason: String) {
+  private func releaseWarmMic(reason: String, notifyOthers: Bool = true) {
     audioPipelineLock.lock()
     defer { audioPipelineLock.unlock() }
     stopWarmMicIdleTimer()
@@ -2326,7 +2354,7 @@ public class AppGroupStorageModule: Module {
       logMarker("releaseWarmMic.skippedRecording", extra: "reason=\(reason)")
       return
     }
-    shutdownAudioPipeline(reason: "releaseWarmMic.\(reason)")
+    shutdownAudioPipelineLocked(reason: "releaseWarmMic.\(reason)", notifyOthers: notifyOthers)
     logMarker("releaseWarmMic.released", extra: "reason=\(reason)")
   }
 
@@ -2360,7 +2388,7 @@ public class AppGroupStorageModule: Module {
     }
     // The lease is already held, so this stops the engine but leaves the
     // session active for the meeting.
-    shutdownAudioPipeline(reason: "captureLease")
+    shutdownAudioPipelineLocked(reason: "captureLease")
     // Stopping a clip re-arms the idle timer, so turn it off again.
     stopWarmMicIdleTimer()
     setSharedRecordingState(active: false, ready: false, clearStopRequested: false, clearAudioLevel: true)
@@ -2429,8 +2457,15 @@ public class AppGroupStorageModule: Module {
   }
 
   private func stopWarmMicIdleTimer() {
-    warmMicIdleTimer?.invalidate()
-    warmMicIdleTimer = nil
+    if Thread.isMainThread {
+      warmMicIdleTimer?.invalidate()
+      warmMicIdleTimer = nil
+    } else {
+      DispatchQueue.main.async { [weak self] in
+        self?.warmMicIdleTimer?.invalidate()
+        self?.warmMicIdleTimer = nil
+      }
+    }
   }
 
   private func onWarmMicIdleTimeout() {
