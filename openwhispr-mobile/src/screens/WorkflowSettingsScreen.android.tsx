@@ -378,7 +378,7 @@ function WorkflowSettings({ scope }: { scope: MobileInferenceScope }): React.JSX
     if (speechScope) return undefined;
     let cancelled = false;
     const check = (): void => {
-      getLocalReasoningReadiness({ refresh: true })
+      getLocalReasoningReadiness({ refresh: true, scope })
         .then((readiness) => {
           if (!cancelled) setAppleIntelligence(readiness);
         })
@@ -392,7 +392,7 @@ function WorkflowSettings({ scope }: { scope: MobileInferenceScope }): React.JSX
       cancelled = true;
       appStateSubscription.remove();
     };
-  }, [speechScope]);
+  }, [speechScope, scope]);
   const onDeviceUnsupported = isLocalReasoningUnsupported(appleIntelligence)
     ? copy(
         'workflowSettings.localModelNeeded',
@@ -546,7 +546,7 @@ function WorkflowSettings({ scope }: { scope: MobileInferenceScope }): React.JSX
         if (speechScope) {
           ready = (await getPrivateModeReadiness()).status === 'ready';
         } else {
-          const readiness = await getLocalReasoningReadiness({ refresh: true });
+          const readiness = await getLocalReasoningReadiness({ refresh: true, scope });
           if (!cancelled) setAppleIntelligence(readiness);
           ready = readiness.status === 'ready';
         }

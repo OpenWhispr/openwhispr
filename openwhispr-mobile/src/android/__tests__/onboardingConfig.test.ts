@@ -6,7 +6,12 @@ let mockLocale = 'pt_BR';
 jest.mock('../../../modules/android-dictation/src', () => ({
   AndroidDictation: { getLocale: () => mockLocale },
 }));
-jest.mock('../models', () => ({ modelSupported: () => true }));
+let mockDefaultCleanup = 'openwhispr-text-edit-0.8b-v1-q8_0';
+jest.mock('../models', () => ({
+  DEFAULT_TEXT_MODEL: 'qwen-small',
+  modelSupported: () => true,
+  defaultCleanupModel: () => mockDefaultCleanup,
+}));
 const mockHold = jest.fn();
 jest.mock('../settings/bubbleAppearance', () => ({
   setBubbleAssistant: (on: boolean) => mockHold(on),
@@ -27,6 +32,7 @@ jest.mock('@/android/store/useConfigStore', () => jest.requireMock('@/store/useC
 
 const updateConfig = jest.fn(async () => {});
 beforeEach(() => {
+  mockDefaultCleanup = 'openwhispr-text-edit-0.8b-v1-q8_0';
   updateConfig.mockClear();
   useConfigStore.setState({ config: undefined, updateConfig } as never);
 });
@@ -54,7 +60,8 @@ describe('Cloud or On device', () => {
       expect.objectContaining({
         defaultMode: 'private',
         cloudBackupEnabled: false,
-        androidSpeechModel: 'parakeet-v3',
+        androidSpeechModel: 'openwhispr-ribbon-1',
+        androidCleanupModel: 'openwhispr-text-edit-0.8b-v1-q8_0',
         androidTextModel: 'qwen-small',
         inference: {
           dictation: { mode: 'local' },
@@ -62,6 +69,17 @@ describe('Cloud or On device', () => {
           notes: { mode: 'local' },
           agent: { mode: 'local' },
         },
+      }),
+    );
+  });
+
+  it('Private always defaults cleanup to OpenWhispr Text Edit 0.8B while keeping Qwen 0.5B for assistant/notes', async () => {
+    await applyPrivateConfig();
+    expect(updateConfig).toHaveBeenCalledWith(
+      expect.objectContaining({
+        androidSpeechModel: 'openwhispr-ribbon-1',
+        androidCleanupModel: 'openwhispr-text-edit-0.8b-v1-q8_0',
+        androidTextModel: 'qwen-small',
       }),
     );
   });

@@ -65,6 +65,12 @@ function logConfigChanges(
         to: next.androidSpeechModel,
         source,
       });
+    if (previous?.androidCleanupModel !== next.androidCleanupModel)
+      dlog.info('set', 'cleanup_model', {
+        from: previous?.androidCleanupModel,
+        to: next.androidCleanupModel,
+        source,
+      });
     if (previous?.androidTextModel !== next.androidTextModel)
       dlog.info('set', 'text_model', {
         from: previous?.androidTextModel,

@@ -3,7 +3,7 @@ import { Alert, Animated, Pressable, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { Text } from '@/components/ui/Text';
 import { SystemIcon } from '@/components/ui/SystemIcon';
-import { ANDROID_MODELS, cancelAndroidDownload, downloadAndroidModel, modelReady } from '../models';
+import { cancelAndroidDownload, downloadAndroidModel, modelBytes, modelReady } from '../models';
 import i18n from '../strings';
 import { Badge, ListRow, showToast, useSettings } from './kit';
 import { DownloadRing, type RingPhase } from './DownloadRing';
@@ -77,7 +77,7 @@ export function ModelRow({
   const downloading = progress !== undefined;
   const wasDownloading = useRef(downloading);
   const timeLeft = useTimeLeft(progress);
-  const total = ANDROID_MODELS[row.id].bytes;
+  const total = modelBytes(row.id);
 
   useEffect(() => {
     if (wasDownloading.current && !downloading) {
@@ -188,7 +188,11 @@ export function ModelRow({
   return (
     <ListRow
       icon={
-        row.kind === 'diarization' ? 'UsersRound' : row.kind === 'text' ? 'Sparkles' : 'AudioLines'
+        row.kind === 'diarization'
+          ? 'UsersRound'
+          : row.kind === 'text' || row.kind === 'cleanup'
+            ? 'Sparkles'
+            : 'AudioLines'
       }
       title={name}
       accessibilityLabel={!ready && !phase ? t('downloadModel', { model: name }) : undefined}

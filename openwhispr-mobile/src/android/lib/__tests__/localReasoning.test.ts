@@ -45,6 +45,7 @@ import { AppleLLM } from '@/lib/appleLLM';
 import * as AndroidReasoning from '@/lib/localReasoning.android';
 
 jest.mock('@/android/LocalTextModel', () => ({
+  androidCleanupReadiness: jest.fn(async () => ({ status: 'ready', tokenCounting: false })),
   androidTextReadiness: jest.fn(async () => ({ status: 'ready', tokenCounting: false })),
 }));
 

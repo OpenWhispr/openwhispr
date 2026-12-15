@@ -27,6 +27,10 @@ export const PARAKEET_LANGUAGES = new Set([
   'ru',
   'uk',
 ]);
+export function isSherpaSpeechModel(model: AndroidSpeechModelId): boolean {
+  return !model.startsWith('moonshine-');
+}
+
 export function speechModelSupportsLanguages(
   model: AndroidSpeechModelId,
   languages: readonly string[],
@@ -34,7 +38,7 @@ export function speechModelSupportsLanguages(
   return languages.every((language) => {
     const base = language.toLowerCase().split(/[-_]/)[0];
     return (
-      base === 'auto' || (model === 'parakeet-v3' ? PARAKEET_LANGUAGES.has(base) : base === 'en')
+      base === 'auto' || (isSherpaSpeechModel(model) ? PARAKEET_LANGUAGES.has(base) : base === 'en')
     );
   });
 }

@@ -1,10 +1,16 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import { AndroidDictation, type DeviceProfile } from '../../modules/android-dictation/src';
 import { LocalSpeechModel } from './LocalSpeechModel';
-import { LocalTextModel, selectedTextModel, type AndroidTextModelId } from './LocalTextModel';
+import {
+  isTextEditModel,
+  LocalTextModel,
+  selectedCleanupModel,
+  type AndroidCleanupModelId,
+  type AndroidTextModelId,
+} from './LocalTextModel';
 import { selectedSpeechModel, type AndroidSpeechModelId } from './speechSelection';
 import { modelReady } from './models';
-import { speechModelSupportsLanguages } from './speechCapabilities';
+import { isSherpaSpeechModel, speechModelSupportsLanguages } from './speechCapabilities';
 import { getPreferredTranscriptionLanguages } from '@/android/shared/lib/transcriptionLanguage';
 import { buildProviderPrompt } from '@/android/reasoning/buildProviderPrompt';
 import { buildDictationHints } from '@/android/shared/lib/dictationHints';
@@ -16,7 +22,7 @@ import i18n from './strings';
 
 export interface BenchmarkSelection {
   speech: AndroidSpeechModelId;
-  text: AndroidTextModelId;
+  text: AndroidCleanupModelId | AndroidTextModelId;
   languages: string[];
   language?: string;
   customPrompt?: string;
@@ -47,7 +53,7 @@ export function snapshotBenchmark(): BenchmarkSelection {
   const languages = getPreferredTranscriptionLanguages();
   return {
     speech: selectedSpeechModel(),
-    text: selectedTextModel(),
+    text: selectedCleanupModel(),
     languages,
     language: languages.length === 1 && languages[0] !== 'auto' ? languages[0] : undefined,
     customPrompt: getActiveCustomCleanupPrompt(),
@@ -79,7 +85,9 @@ export async function validateBenchmark(
   assertActive(signal);
   if (!speechModelSupportsLanguages(selection.speech, selection.languages))
     throw new Error(
-      i18n.t(selection.speech === 'parakeet-v3' ? 'unsupportedLanguage' : 'moonshineEnglishOnly'),
+      i18n.t(
+        isSherpaSpeechModel(selection.speech) ? 'unsupportedLanguage' : 'moonshineEnglishOnly',
+      ),
     );
   const ready = await Promise.all([modelReady(selection.speech), modelReady(selection.text)]);
   assertActive(signal);
@@ -132,10 +140,12 @@ export async function runLocalBenchmark(
       signal,
       maxTokens: 900,
     };
-    const cleaned = await LocalTextModel.processText(
-      { ...request, ...buildProviderPrompt(request) },
-      selection.text,
-    );
+    const cleaned = isTextEditModel(selection.text)
+      ? await LocalTextModel.cleanText(request, selection.text)
+      : await LocalTextModel.processText(
+          { ...request, ...buildProviderPrompt(request) },
+          selection.text,
+        );
     assertActive(signal);
     return {
       selection,

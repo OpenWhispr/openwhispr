@@ -66,19 +66,27 @@ jest.mock('expo-haptics', () => ({
   performAndroidHapticsAsync: jest.fn(async () => undefined),
   AndroidHaptics: { Confirm: 'confirm', Reject: 'reject', Clock_Tick: 'clock-tick' },
 }));
-jest.mock('../models', () => ({
-  ANDROID_MODELS: {
+jest.mock('../models', () => {
+  const models: Record<string, { title: string; bytes: number }> = {
+    'openwhispr-ribbon-1': { title: 'Ribbon 1', bytes: 508532411 },
     'parakeet-v3': { title: 'Parakeet v3', bytes: 670478772 },
     'moonshine-small': { title: 'Moonshine Small', bytes: 142300974 },
     'moonshine-tiny': { title: 'Moonshine Tiny', bytes: 45233659 },
-  },
-  modelReady: async () => false,
-  modelSupported: () => true,
-  removeAndroidModel: jest.fn(async () => undefined),
-  downloadAndroidModel: jest.fn(async () => undefined),
-  cancelAndroidDownload: jest.fn(async () => undefined),
-  useModelDownloads: require('zustand').create(() => ({ progress: {} })),
-}));
+  };
+  return {
+    ANDROID_MODELS: models,
+    DEFAULT_TEXT_MODEL: 'qwen-small',
+    defaultCleanupModel: () => 'openwhispr-text-edit-0.8b-v1-q8_0',
+    recommendedCleanupModel: () => 'openwhispr-text-edit-0.8b-v1-q8_0',
+    modelBytes: (id: string) => models[id]?.bytes ?? 0,
+    modelReady: async () => false,
+    modelSupported: () => true,
+    removeAndroidModel: jest.fn(async () => undefined),
+    downloadAndroidModel: jest.fn(async () => undefined),
+    cancelAndroidDownload: jest.fn(async () => undefined),
+    useModelDownloads: require('zustand').create(() => ({ progress: {} })),
+  };
+});
 jest.mock('@/store/useAuthStore', () => ({ useAuthStore: () => null }));
 jest.mock('@/android/store/useAuthStore', () => jest.requireMock('@/store/useAuthStore'));
 jest.mock('../speechSelection', () => ({ canTranscribeMeetings: () => true }));
@@ -150,7 +158,7 @@ describe.each([
       />
     ));
     expect(flat(screen.getByText('download').props.style).color).toBe(tokens.accent);
-    expect(flat(screen.getByText('Parakeet v3').props.style).color).toBe(tokens.ink);
+    expect(flat(screen.getByText('Ribbon 1').props.style).color).toBe(tokens.ink);
   });
 
   it('marks a refused key in the scheme’s error red', () => {

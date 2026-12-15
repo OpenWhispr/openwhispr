@@ -6,7 +6,7 @@ import { useConfigStore } from '@/android/store/useConfigStore';
 import { useProcessingModeStore } from '@/android/shared/store/useProcessingModeStore';
 import { safeHaptics } from '@/android/shared/lib/utils';
 import { speechModelSupportsLanguages } from '@/android/speechCapabilities';
-import type { AndroidSpeechModelId } from '@/android/speechSelection';
+import { DEFAULT_SPEECH_MODEL, type AndroidSpeechModelId } from '@/android/speechSelection';
 import {
   Badge,
   Group,
@@ -66,7 +66,7 @@ export default function LanguageScreen() {
 
   const choose = (code: string, label: string) => {
     safeHaptics('light');
-    const speech: AndroidSpeechModelId = config?.androidSpeechModel ?? 'parakeet-v3';
+    const speech: AndroidSpeechModelId = config?.androidSpeechModel ?? DEFAULT_SPEECH_MODEL;
     // Dictation on this phone: warn when its speech model can't hear the language.
     if (!local || code === 'auto' || speechModelSupportsLanguages(speech, [code])) {
       save(code, label);

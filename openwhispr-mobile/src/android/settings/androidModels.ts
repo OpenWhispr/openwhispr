@@ -1,6 +1,6 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import { useConfigStore } from '@/android/store/useConfigStore';
-import { modelPath } from '../models';
+import { ANDROID_MODELS, modelPath } from '../models';
 import type { InferenceSelection } from '@/android/providers/mobileProviders';
 import type { UserConfig } from '@/android/types';
 
@@ -115,4 +115,31 @@ export async function keepDownloadedTextModel(): Promise<void> {
   // The config may have changed while the file was checked.
   if (useConfigStore.getState().config?.androidTextModel) return;
   await updateConfig({ androidTextModel: 'qwen-balanced' }, 'migration');
+}
+
+async function speechFilesExist(id: 'parakeet-v3' | 'openwhispr-ribbon-1'): Promise<boolean> {
+  const dir = modelPath(id);
+  const files = ANDROID_MODELS[id].files;
+  const infos = await Promise.all(
+    files.map((file) => FileSystem.getInfoAsync(`${dir}/${file.name}`)),
+  );
+  return infos.every(
+    (info, index) => info.exists && !info.isDirectory && info.size === files[index].bytes,
+  );
+}
+
+/**
+ * Ribbon 1 became the default speech model, but existing beta users who already downloaded
+ * Parakeet v3 without picking a model keep Parakeet v3 until they choose Ribbon 1.
+ */
+export async function keepDownloadedSpeechModel(): Promise<void> {
+  const { config, updateConfig } = useConfigStore.getState();
+  if (!config || config.androidSpeechModel) return;
+  const [parakeetPresent, ribbonPresent] = await Promise.all([
+    speechFilesExist('parakeet-v3'),
+    speechFilesExist('openwhispr-ribbon-1'),
+  ]);
+  if (!parakeetPresent || ribbonPresent) return;
+  if (useConfigStore.getState().config?.androidSpeechModel) return;
+  await updateConfig({ androidSpeechModel: 'parakeet-v3' }, 'migration');
 }

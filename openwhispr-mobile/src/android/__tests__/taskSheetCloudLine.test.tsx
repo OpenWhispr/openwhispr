@@ -29,7 +29,13 @@ jest.mock('@/android/shared/store/useCustomPromptsStore', () => ({
 jest.mock('@/android/shared/config/prompts/registry', () => ({
   resolveCustomPrompt: () => undefined,
 }));
-jest.mock('../models', () => ({ ANDROID_MODELS: { qwen: { bytes: 1 } } }));
+jest.mock('../models', () => ({
+  ANDROID_MODELS: { qwen: { bytes: 1 } },
+  DEFAULT_TEXT_MODEL: 'qwen-small',
+  defaultCleanupModel: () => 'openwhispr-text-edit-0.8b-v1-q8_0',
+  modelSupported: () => true,
+  modelBytes: () => 1,
+}));
 jest.mock('../settings/kit', () => {
   const { View } = require('react-native');
   return {

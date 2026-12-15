@@ -36,18 +36,24 @@ const mockRemove = jest.fn(async (_id: string) => {
   mockReady = false;
 });
 const mockCancel = jest.fn(async (_id: string) => undefined);
-jest.mock('../models', () => ({
-  ANDROID_MODELS: {
+jest.mock('../models', () => {
+  const models: Record<string, { kind: string; title: string; bytes: number }> = {
     'meeting-speakers': { kind: 'diarization', title: 'Meeting speakers', bytes: 41797789 },
-  },
-  useModelDownloads: (selector: (state: unknown) => unknown) =>
-    selector({ progress: mockProgress }),
-  modelReady: async () => mockReady,
-  modelSupported: () => true,
-  downloadAndroidModel: (id: string) => mockDownload(id),
-  removeAndroidModel: (id: string) => mockRemove(id),
-  cancelAndroidDownload: (id: string) => mockCancel(id),
-}));
+  };
+  return {
+    ANDROID_MODELS: models,
+    DEFAULT_TEXT_MODEL: 'qwen-small',
+    defaultCleanupModel: () => 'openwhispr-text-edit-0.8b-v1-q8_0',
+    modelBytes: (id: string) => models[id]?.bytes ?? 0,
+    useModelDownloads: (selector: (state: unknown) => unknown) =>
+      selector({ progress: mockProgress }),
+    modelReady: async () => mockReady,
+    modelSupported: () => true,
+    downloadAndroidModel: (id: string) => mockDownload(id),
+    removeAndroidModel: (id: string) => mockRemove(id),
+    cancelAndroidDownload: (id: string) => mockCancel(id),
+  };
+});
 jest.mock('../ui', () => {
   const { View, Pressable, Text } = require('react-native');
   return {

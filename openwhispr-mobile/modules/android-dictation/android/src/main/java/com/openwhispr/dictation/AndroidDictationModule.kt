@@ -28,6 +28,7 @@ class AndroidDictationModule : Module() {
   private var recorder: WavRecorder? = null
   private val sampleDecodes = ConcurrentHashMap<String, AtomicBoolean>()
   private val cloudAudioJobs = ConcurrentHashMap<String, AtomicBoolean>()
+  private val tarExtractions = ConcurrentHashMap<String, AtomicBoolean>()
   private val providerRuntime = lazy { ProviderTransport(context) }
   private val speechRuntime = lazy {
     ParakeetEngine(context) { done, total -> sendEvent("onSpeechProgress", mapOf("done" to done, "total" to total)) }
@@ -203,6 +204,12 @@ class AndroidDictationModule : Module() {
       // The system list, not the app's: a per-app language would hide the rest.
       val locales = android.content.res.Resources.getSystem().configuration.locales
       List(locales.size()) { locales[it].toLanguageTag() }
+    }
+    Function("getTotalMemoryBytes") {
+      val manager = context.getSystemService(ActivityManager::class.java)
+      val memory = ActivityManager.MemoryInfo()
+      manager.getMemoryInfo(memory)
+      memory.totalMem.toDouble()
     }
     Function("getDeviceProfile") {
       val manager = context.getSystemService(ActivityManager::class.java)
@@ -432,6 +439,26 @@ class AndroidDictationModule : Module() {
         while (true) { val count = input.read(buffer); if (count < 0) break; digest.update(buffer, 0, count) }
       }
       digest.digest().joinToString("") { "%02x".format(it) }
+    }
+    Function("cancelExtractTarBz2") { destDir: String ->
+      runCatching { localFile(destDir).path }.getOrNull()?.let { tarExtractions[it]?.set(true) }
+    }
+    AsyncFunction("extractTarBz2") { archivePath: String, destDir: String, promise: Promise ->
+      val archive = localFile(archivePath)
+      val destination = localFile(destDir)
+      val key = destination.path
+      val cancelled = AtomicBoolean(false)
+      tarExtractions[key] = cancelled
+      Thread {
+        try {
+          TarBz2Extractor.extract(archive, destination) { cancelled.get() }
+          promise.resolve(null)
+        } catch (error: Exception) {
+          promise.reject("ERR_EXTRACT", error.message, error)
+        } finally {
+          tarExtractions.remove(key, cancelled)
+        }
+      }.start()
     }
   }
 }

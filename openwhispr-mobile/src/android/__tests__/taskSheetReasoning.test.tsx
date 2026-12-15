@@ -28,9 +28,16 @@ jest.mock('@/android/shared/store/useCustomPromptsStore', () => ({
 jest.mock('@/android/shared/config/prompts/registry', () => ({
   resolveCustomPrompt: () => undefined,
 }));
-jest.mock('../models', () => ({
-  ANDROID_MODELS: { 'qwen35-2b': { bytes: 1_280_000_000 } },
-}));
+jest.mock('../models', () => {
+  const models: Record<string, { bytes: number }> = {
+    'openwhispr-text-edit-2b-v1-q4_k_m': { bytes: 1_274_396_960 },
+    'qwen35-2b': { bytes: 1_280_000_000 },
+  };
+  return {
+    ANDROID_MODELS: models,
+    modelBytes: (id: string) => models[id]?.bytes ?? 0,
+  };
+});
 jest.mock('../settings/kit', () => {
   const { Pressable, Text, View } = require('react-native');
   return {
@@ -69,8 +76,13 @@ jest.mock('../settings/modelCatalog', () => ({
   MODEL_ROWS: [],
   formatSize: () => '1.3 GB',
   meetingModelRows: () => [],
-  modelName: () => 'Qwen3.5 2B',
-  useModelsReady: () => ({ ready: { 'qwen35-2b': true }, progress: {}, refresh: jest.fn() }),
+  modelName: (id: string) =>
+    id === 'openwhispr-text-edit-2b-v1-q4_k_m' ? 'OpenWhispr Text Edit 2B' : 'Qwen3.5 2B',
+  useModelsReady: () => ({
+    ready: { 'openwhispr-text-edit-2b-v1-q4_k_m': true, 'qwen35-2b': true },
+    progress: {},
+    refresh: jest.fn(),
+  }),
 }));
 jest.mock('../settings/processingDefault', () => ({ setTask: jest.fn() }));
 jest.mock('../processingFable/places', () => ({
@@ -82,7 +94,7 @@ jest.mock('../processingFable/places', () => ({
     agent: 'Assistant',
     meeting: 'Meetings',
   },
-  kindOf: () => 'text',
+  kindOf: (task: string) => (task === 'cleanup' ? 'cleanup' : 'text'),
   modelLabel: (_s: string, _t: string, modelId?: string) =>
     modelId === 'gpt-6-luna'
       ? 'GPT-6 Luna'
@@ -90,7 +102,8 @@ jest.mock('../processingFable/places', () => ({
         ? 'Gemini 3.5 Flash-Lite'
         : (modelId ?? ''),
   moveTasksOnDevice: jest.fn(),
-  phoneModelOf: () => 'qwen35-2b',
+  phoneModelOf: (_c: unknown, kind: string) =>
+    kind === 'cleanup' ? 'openwhispr-text-edit-2b-v1-q4_k_m' : 'qwen35-2b',
   placementOf: () => mockPlacement,
   runOnSource: jest.fn(),
   setTaskReasoningEffort: (...args: unknown[]) => mockSetReasoning(...(args as [])),
@@ -150,21 +163,23 @@ describe('TaskSheet · Variant A BYOK reasoning picker', () => {
     mockPlacement = { place: 'cloud' };
   });
 
-  it('hides Reasoning on OpenWhispr Cloud, On device (even Qwen3.5 2B), custom server, non-reasoning models, and Note formatting', () => {
+  it('hides Reasoning on OpenWhispr Cloud, On device (OpenWhispr Text Edit & Qwen3.5 2B), custom server, non-reasoning models, and Note formatting', () => {
     // Cloud
     mockPlacement = { place: 'cloud' };
     const { unmount: u1 } = renderSheet('cleanup');
     expect(screen.queryByText('Reasoning')).toBeNull();
     u1();
 
-    // On device (Qwen3.5 2B)
+    // On device cleanup (OpenWhispr Text Edit 2B)
     mockPlacement = { place: 'device' };
     const { unmount: u2 } = renderSheet('cleanup');
+    expect(screen.getByText('OpenWhispr Text Edit 2B')).toBeTruthy();
     expect(screen.queryByText('Reasoning')).toBeNull();
     u2();
 
-    // On device Assistant
+    // On device Assistant (Qwen3.5 2B)
     const { unmount: u3 } = renderSheet('agent');
+    expect(screen.getByText('Qwen3.5 2B')).toBeTruthy();
     expect(screen.queryByText('Reasoning')).toBeNull();
     u3();
 

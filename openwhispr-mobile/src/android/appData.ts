@@ -3,15 +3,16 @@ import { useConfigStore } from '@/android/store/useConfigStore';
 import { useTranscriptStore } from '@/android/store/useTranscriptStore';
 import { useDictionaryStore } from '@/android/store/useDictionaryStore';
 import { useSnippetsStore } from '@/android/store/useSnippetsStore';
-import { keepDownloadedTextModel } from './settings/androidModels';
+import { keepDownloadedSpeechModel, keepDownloadedTextModel } from './settings/androidModels';
 
 let booting: Promise<void> | null = null;
 
 async function load(): Promise<void> {
   await useConfigStore.getState().loadConfig();
-  // Before any screen or bubble job reads the text model, so a kept Qwen3 1.7B never shows or
-  // runs as the new default first, and nobody can pick a model while it is being kept.
+  // Before any screen or bubble job reads the models, so kept downloads never show or run as the
+  // new default first, and nobody can pick a model while they are being kept.
   await keepDownloadedTextModel().catch(() => undefined);
+  await keepDownloadedSpeechModel().catch(() => undefined);
   await useAuthStore.getState().initialize();
   await Promise.all([
     useTranscriptStore.getState().loadTranscripts(),

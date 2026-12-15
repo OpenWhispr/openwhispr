@@ -6,7 +6,7 @@ import Svg, { Circle } from 'react-native-svg';
 import { Text } from '@/components/ui/Text';
 import { AppFont } from '@/android/shared/lib/fonts';
 import { SystemIcon, type LucideIconName } from '@/components/ui/SystemIcon';
-import { ANDROID_MODELS, useModelDownloads, type AndroidModelId } from '../models';
+import { modelBytes, useModelDownloads, type AndroidModelId } from '../models';
 import { DownloadRing } from '../settings/DownloadRing';
 import { useSettingsLook } from '../settings/look';
 import { useReduceMotion } from '../settings/kit';
@@ -47,10 +47,13 @@ const ROWS: Record<
 // Meeting speakers isn't offered: it downloads by itself at launch (liveSpeakers/speakerModel.ts).
 const EXTRAS: DeviceExtra[] = ['cleanup', 'assistant'];
 
-// Big models read in tens of megabytes, as the board does (490 MB, 670 MB); small ones exactly (42 MB).
+// Big models read in gigabytes or tens of megabytes (1.3 GB, 810 MB, 510 MB); small ones exactly (42 MB).
 const megabytes = (bytes: number) =>
   bytes >= 1e8 ? Math.round(bytes / 1e7) * 10 : Math.round(bytes / 1e6);
-const size = (id: AndroidModelId) => `${megabytes(ANDROID_MODELS[id].bytes)} MB`;
+const size = (id: AndroidModelId) => {
+  const bytes = modelBytes(id);
+  return bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${megabytes(bytes)} MB`;
+};
 
 function useModelState(id: AndroidModelId) {
   const state = useDeviceSetup((current) => current.states[id]);
@@ -59,9 +62,10 @@ function useModelState(id: AndroidModelId) {
 }
 
 /**
- * 14p "Set up your device" (onboarding v4, Settings language with the V1 ring). Speech is required
- * and starts at once; Cleanup, the Assistant (the same 490 MB model as Cleanup) and Meeting
- * speakers are optional "Add" rows that queue behind it. Continue waits only for Speech.
+ * 14p "Set up your device" (onboarding v4, Settings language with the V1 ring). Speech (Ribbon 1)
+ * is required and starts at once; Cleanup (OpenWhispr Text Edit) and the Assistant (Qwen) are
+ * independent optional "Add" rows that queue behind it. Meeting speakers downloads by itself at
+ * launch. Continue waits only for Speech.
  */
 export function DeviceSetupScreen({
   onBack,
@@ -166,20 +170,20 @@ function SetupRow({ item, divider, added }: { item: Item; divider?: boolean; add
   const d = useStyles();
   const colors = useOnboardingColors();
   const reduceMotion = useReduceMotion();
-  const choices = useDeviceSetup((current) => current.choices);
   const id = modelFor(item);
   const { state, progress } = useModelState(id);
   const row = ROWS[item];
   const on = item === 'speech' || added;
-  // The shared text model: the row that didn't add it says it costs nothing more.
-  const shares =
-    (item === 'assistant' && choices.cleanup && !choices.assistant) ||
-    (item === 'cleanup' && choices.assistant && !choices.cleanup);
+  const totalBytes = modelBytes(id);
   const downloading = state === 'downloading';
+  const doneAmount =
+    totalBytes >= 1e9
+      ? ((progress * totalBytes) / 1e9).toFixed(1)
+      : Math.round((progress * totalBytes) / 1e6);
   const megabytesLine =
     on && downloading && progress < 0.98
       ? t('progressOf', {
-          done: Math.round((progress * ANDROID_MODELS[id].bytes) / 1e6),
+          done: doneAmount,
           total: size(id),
         })
       : size(id);
@@ -191,7 +195,7 @@ function SetupRow({ item, divider, added }: { item: Item; divider?: boolean; add
     .join(' · ');
   const name = t(row.name);
   return (
-    <View style={[d.row, divider && d.divider, item === 'assistant' && { minHeight: 90 }]}>
+    <View style={[d.row, divider && d.divider]}>
       <Tile item={item} />
       <View style={{ flex: 1, gap: 2 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -202,25 +206,7 @@ function SetupRow({ item, divider, added }: { item: Item; divider?: boolean; add
             </View>
           ) : null}
         </View>
-        {item === 'assistant' ? (
-          <>
-            <Text style={d.body}>{t(row.body)}</Text>
-            {shares ? (
-              <Text style={[d.body, { color: colors.accent }]}>{t('noExtraDownload')}</Text>
-            ) : on && !choices.cleanup ? (
-              <Text style={d.body}>{sizeLine}</Text>
-            ) : (
-              <Text style={d.body}>{t('sameModel')}</Text>
-            )}
-          </>
-        ) : (
-          <>
-            <Text style={d.body}>{shares ? t(row.body) : `${t(row.body)} · ${sizeLine}`}</Text>
-            {shares ? (
-              <Text style={[d.body, { color: colors.accent }]}>{t('noExtraDownload')}</Text>
-            ) : null}
-          </>
-        )}
+        <Text style={d.body}>{`${t(row.body)} · ${sizeLine}`}</Text>
       </View>
       {on ? (
         <Pressable

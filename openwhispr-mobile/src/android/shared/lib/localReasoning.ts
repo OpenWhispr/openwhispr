@@ -23,10 +23,16 @@ export const {
   isLocalOutputLimitError,
 } = upstream;
 
-export const getLocalReasoningReadiness: typeof upstream.getLocalReasoningReadiness = async () => {
+export const getLocalReasoningReadiness = async (options?: {
+  refresh?: boolean;
+  scope?: string;
+}): Promise<LocalReasoningReadiness> => {
   // Resolve lazily to keep LocalTextModel's error-helper import cycle safe.
-  const { androidTextReadiness } =
+  const { androidCleanupReadiness, androidTextReadiness } =
     require('@/android/LocalTextModel') as typeof import('@/android/LocalTextModel');
+  if (options?.scope === 'cleanup') {
+    return androidCleanupReadiness();
+  }
   return androidTextReadiness();
 };
 

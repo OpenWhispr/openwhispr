@@ -277,49 +277,56 @@ export class ReasoningService {
         : request;
 
     if (localRequired) {
-      if (!localRequest.systemPrompt && !allowCloudFallback) {
-        throw new LocalReasoningError(
-          'LOCAL_REASONING_UNAVAILABLE',
-          'This content cannot be sent to cloud AI without explicit confirmation.',
-        );
-      }
-
-      if (localRequest.systemPrompt) {
-        const readiness = await getLocalReasoningReadiness();
+      if (
+        Platform.OS === 'android' &&
+        scope === 'cleanup' &&
+        !systemPrompt &&
+        (localSelected || usesProviders || !!routing)
+      ) {
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        const { isTextEditModel, LocalTextModel, selectedCleanupModel } =
+          require('@/android/LocalTextModel') as typeof import('@/android/LocalTextModel');
+        const readiness = await getLocalReasoningReadiness({ scope: 'cleanup' });
         if (readiness.status === 'ready') {
-          const instructions = buildLocalReasoningInstructions(localRequest);
-          const fits =
-            (await fitsLocalReasoningBudget({
-              instructions,
-              prompt: localRequest.text,
-              readiness,
-            })) &&
-            // The input fitting the context isn't enough for cleanup: its reply is as long as the
-            // transcript, and Apple Intelligence cuts it off at LOCAL_OUTPUT_TOKEN_RESERVE without an
-            // error.
-            (Platform.OS !== 'ios' || scope !== 'cleanup' || (await fitsLocalCleanupOutput(text)));
-
-          if (!fits) {
-            dlog.warn(logArea(scope), 'local.too_long', { scope, cloud: allowCloudFallback });
-            if (!allowCloudFallback) {
-              throw new LocalReasoningError(
-                'LOCAL_CONTEXT_LIMIT',
-                Platform.OS === 'android'
-                  ? 'This request is too large for the selected local model.'
-                  : 'This request is too large for local Apple Intelligence.',
-              );
-            }
-          } else {
+          const cleanupModel = selectedCleanupModel();
+          if (isTextEditModel(cleanupModel)) {
             try {
-              return await LocalReasoningService.processText(localRequest);
+              return await LocalTextModel.cleanText(request, cleanupModel);
             } catch (error) {
-              // A cancelled or timed-out request is over; it must not start again in the cloud.
               if (!allowCloudFallback || signal?.aborted) throw error;
               dlog.warn(logArea(scope), 'local.fallback', {
                 scope,
                 why: 'local_failed',
                 ...failureFields(error),
               });
+            }
+          } else {
+            const qwenCleanupRequest = { ...request, ...buildProviderPrompt(request) };
+            const instructions = buildLocalReasoningInstructions(qwenCleanupRequest);
+            const fits = await fitsLocalReasoningBudget({
+              instructions,
+              prompt: qwenCleanupRequest.text,
+              readiness,
+            });
+            if (!fits) {
+              dlog.warn(logArea(scope), 'local.too_long', { scope, cloud: allowCloudFallback });
+              if (!allowCloudFallback) {
+                throw new LocalReasoningError(
+                  'LOCAL_CONTEXT_LIMIT',
+                  'This request is too large for the selected local model.',
+                );
+              }
+            } else {
+              try {
+                return await LocalTextModel.processText(qwenCleanupRequest, cleanupModel);
+              } catch (error) {
+                if (!allowCloudFallback || signal?.aborted) throw error;
+                dlog.warn(logArea(scope), 'local.fallback', {
+                  scope,
+                  why: 'local_failed',
+                  ...failureFields(error),
+                });
+              }
             }
           }
         } else if (!allowCloudFallback) {
@@ -328,6 +335,62 @@ export class ReasoningService {
             getLocalReasoningUnavailableMessage(readiness),
             { readiness },
           );
+        }
+      } else {
+        if (!localRequest.systemPrompt && !allowCloudFallback) {
+          throw new LocalReasoningError(
+            'LOCAL_REASONING_UNAVAILABLE',
+            'This content cannot be sent to cloud AI without explicit confirmation.',
+          );
+        }
+
+        if (localRequest.systemPrompt) {
+          const readiness = await getLocalReasoningReadiness();
+          if (readiness.status === 'ready') {
+            const instructions = buildLocalReasoningInstructions(localRequest);
+            const fits =
+              (await fitsLocalReasoningBudget({
+                instructions,
+                prompt: localRequest.text,
+                readiness,
+              })) &&
+              // The input fitting the context isn't enough for cleanup: its reply is as long as the
+              // transcript, and Apple Intelligence cuts it off at LOCAL_OUTPUT_TOKEN_RESERVE without an
+              // error.
+              (Platform.OS !== 'ios' ||
+                scope !== 'cleanup' ||
+                (await fitsLocalCleanupOutput(text)));
+
+            if (!fits) {
+              dlog.warn(logArea(scope), 'local.too_long', { scope, cloud: allowCloudFallback });
+              if (!allowCloudFallback) {
+                throw new LocalReasoningError(
+                  'LOCAL_CONTEXT_LIMIT',
+                  Platform.OS === 'android'
+                    ? 'This request is too large for the selected local model.'
+                    : 'This request is too large for local Apple Intelligence.',
+                );
+              }
+            } else {
+              try {
+                return await LocalReasoningService.processText(localRequest);
+              } catch (error) {
+                // A cancelled or timed-out request is over; it must not start again in the cloud.
+                if (!allowCloudFallback || signal?.aborted) throw error;
+                dlog.warn(logArea(scope), 'local.fallback', {
+                  scope,
+                  why: 'local_failed',
+                  ...failureFields(error),
+                });
+              }
+            }
+          } else if (!allowCloudFallback) {
+            throw new LocalReasoningError(
+              'LOCAL_REASONING_UNAVAILABLE',
+              getLocalReasoningUnavailableMessage(readiness),
+              { readiness },
+            );
+          }
         }
       }
     }

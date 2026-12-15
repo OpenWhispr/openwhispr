@@ -74,7 +74,8 @@ export class LocalTranscriptionService {
       return {
         parakeetSupported: true,
         parakeetV2Downloaded: false,
-        parakeetV3Downloaded: await modelReady('parakeet-v3'),
+        parakeetV3Downloaded:
+          (await modelReady('openwhispr-ribbon-1')) || (await modelReady('parakeet-v3')),
         whisperDownloaded: false,
       };
     }
@@ -204,14 +205,20 @@ export class LocalTranscriptionService {
     if (Platform.OS === 'android') {
       const { selectedSpeechModel } =
         require('@/android/speechSelection') as typeof import('@/android/speechSelection');
+      const { isSherpaSpeechModel } =
+        require('@/android/speechCapabilities') as typeof import('@/android/speechCapabilities');
       const model = selectedSpeechModel();
-      if (model !== 'parakeet-v3')
+      if (!isSherpaSpeechModel(model))
         return {
           engine: 'moonshine',
           label:
             model === 'moonshine-tiny' ? 'Moonshine Tiny Streaming' : 'Moonshine Small Streaming',
         };
-      return { engine: 'parakeet', version: 'v3', label: 'Parakeet v3' };
+      return {
+        engine: 'parakeet',
+        version: 'v3',
+        label: model === 'openwhispr-ribbon-1' ? 'Ribbon 1' : 'Parakeet v3',
+      };
     }
     return descriptorFor(preferredEngineForLanguages(getPreferredTranscriptionLanguages()));
   }

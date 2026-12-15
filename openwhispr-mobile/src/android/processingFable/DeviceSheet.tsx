@@ -8,7 +8,12 @@ import { useFableT } from './strings';
 import { GlassButton, Tile } from './look';
 import { SheetCard } from './ui';
 
-const ICON = { speech: 'AudioLines', text: 'CaseSensitive', diarization: 'Users' } as const;
+const ICON = {
+  speech: 'AudioLines',
+  cleanup: 'Sparkles',
+  text: 'CaseSensitive',
+  diarization: 'Users',
+} as const;
 
 /**
  * D1: "Use for everything" on device with models still to download. Not a picker: the model
@@ -51,7 +56,7 @@ export function DeviceSheet({
               ? row.line
                 ? t('speechLineLanguages', { languages: t(row.line), size: bytes })
                 : t('speechLine', { size: bytes })
-              : row.kind === 'text'
+              : row.kind === 'text' || row.kind === 'cleanup'
                 ? t('textLine', { size: bytes })
                 : t('speakersLine', { size: bytes });
           return (

@@ -1,4 +1,4 @@
-import { Alert } from 'react-native';
+import { Alert, Platform } from 'react-native';
 import { router } from 'expo-router';
 import { useAuthStore } from '@/android/store/useAuthStore';
 import { useConfigStore } from '@/android/store/useConfigStore';
@@ -70,8 +70,12 @@ export function createWorkflowModeSwitch(policy?: WorkflowModeSwitchPolicy) {
     return null;
   }
 
-  async function appleIntelligenceReady(): Promise<ModeSwitchResult | null> {
-    const readiness = await getLocalReasoningReadiness({ refresh: true });
+  async function appleIntelligenceReady(
+    scope: MobileInferenceScope,
+  ): Promise<ModeSwitchResult | null> {
+    const readiness = await getLocalReasoningReadiness(
+      Platform.OS === 'android' ? { refresh: true, scope } : { refresh: true },
+    );
     if (readiness.status === 'ready') return null;
     const message = getLocalReasoningUnavailableMessage(readiness);
     if (policy?.refuseUnavailableText) {
@@ -141,7 +145,7 @@ export function createWorkflowModeSwitch(policy?: WorkflowModeSwitchPolicy) {
     if (mode === 'local') {
       const blocked = isSpeechScope(scope)
         ? await transcriptionModelReady()
-        : await appleIntelligenceReady();
+        : await appleIntelligenceReady(scope);
       if (blocked) return blocked;
     }
 

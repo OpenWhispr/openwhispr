@@ -15,9 +15,9 @@ import { LocalTranscriptionService } from '@/android/transcription/LocalTranscri
 import { useConfigStore } from '@/android/store/useConfigStore';
 import { useTranscriptStore } from '@/android/store/useTranscriptStore';
 import { modelReady } from './models';
-import { selectedTextModel } from './LocalTextModel';
+import { selectedCleanupModel, selectedTextModel } from './LocalTextModel';
 import { selectedSpeechModel } from './speechSelection';
-import { speechModelSupportsLanguages } from './speechCapabilities';
+import { isSherpaSpeechModel, speechModelSupportsLanguages } from './speechCapabilities';
 import type { Recording } from '../../modules/android-dictation/src';
 import type { KeyboardTone } from '@/android/types';
 import { dictationToneStyle, type ToneKind } from './style/toneStyle';
@@ -155,7 +155,7 @@ export async function ensureAndroidModels(job: AndroidJob): Promise<void> {
     )
   )
     throw new Error(
-      i18n.t(speech === 'parakeet-v3' ? 'unsupportedLanguage' : 'moonshineEnglishOnly'),
+      i18n.t(isSherpaSpeechModel(speech) ? 'unsupportedLanguage' : 'moonshineEnglishOnly'),
     );
   if (job.route.provider === 'local' && !(await modelReady(speech)))
     throw new Error(i18n.t('speechDownloadNeeded'));
@@ -165,10 +165,11 @@ export async function ensureAndroidModels(job: AndroidJob): Promise<void> {
     (job.route.provider !== 'local' || cleanupSavedOnDevice(config));
   const textRoute =
     job.mode === 'dictate' ? job.route.cleanupRoute : assistantRoute(job.route).route;
+  const localModel = job.mode === 'dictate' ? selectedCleanupModel() : selectedTextModel();
   if (
     textRoute?.mode === 'local' &&
     (job.mode !== 'dictate' || cleanupRuns) &&
-    !(await modelReady(selectedTextModel()))
+    !(await modelReady(localModel))
   )
     throw new Error(i18n.t('textDownloadNeeded'));
 }

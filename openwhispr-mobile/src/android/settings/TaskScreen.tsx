@@ -314,7 +314,14 @@ function Task({ task }: { task: KeyTask }) {
             onPress={() =>
               router.push({
                 pathname: '/android-model',
-                params: { kind: task === 'dictation' || task === 'upload' ? 'speech' : 'text' },
+                params: {
+                  kind:
+                    task === 'dictation' || task === 'upload'
+                      ? 'speech'
+                      : task === 'cleanup'
+                        ? 'cleanup'
+                        : 'text',
+                },
               })
             }
           />
