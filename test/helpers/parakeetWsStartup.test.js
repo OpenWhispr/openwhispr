@@ -313,6 +313,44 @@ function sayReady(spawn) {
   spawn.child.stderr.emit("data", Buffer.from("Listening on:"));
 }
 
+test("a child closing during ownership verification can restart on the next dictation", async (t) => {
+  const { server, start, spawns } = hotwordsServer({
+    testContext: t,
+    onSpawn: (spawn) => setImmediate(sayReady, spawn),
+  });
+  // Exercise the real readiness gate with the fixture's fake child.
+  delete server._waitForReady;
+  server._checkPortOwner = async () => {
+    await nextTurn();
+    server.process.emit("close", 1);
+    return "child";
+  };
+
+  await assert.rejects(start(), /process died during startup/);
+  assert.equal(server.ready, false);
+
+  server._checkPortOwner = async () => "child";
+  await start();
+  assert.equal(spawns.length, 2);
+  assert.equal(server.ready, true);
+  assert.equal(server.process, spawns[1].child);
+  await server.stop();
+});
+
+test("a final startup timeout stops a parakeet child that never announced readiness", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { server, start, spawns } = hotwordsServer({ testContext: t });
+  delete server._waitForReady;
+  const rejected = assert.rejects(start(), /parakeet-ws failed to start within/);
+  await nextTurn();
+  assert.equal(spawns.length, 1);
+  t.mock.timers.tick(60000);
+  await rejected;
+  assert.equal(spawns[0].child.stopping, true);
+  assert.equal(server.process, null);
+  assert.equal(server.ready, false);
+});
+
 function managerFor({ server, modelDir }) {
   const manager = new ParakeetServerManager();
   manager.wsServer = server;
@@ -488,6 +526,21 @@ test("an explicit stop clears a refresh scheduled for the previous server", asyn
 });
 
 test("Windows passes UTF-8 hotwords to the private writer before spawning sherpa", async (t) => {
+  const originalModulePath = process.env.PSModulePath;
+  const originalExecPolicy = process.env.PSExecutionPolicyPreference;
+  const originalLowerHotwords = process.env.ow_hotwords_file;
+  process.env.PSModulePath = "C:\\Program Files\\PowerShell\\7\\Modules";
+  process.env.PSExecutionPolicyPreference = "AllSigned";
+  process.env.ow_hotwords_file = "C:\\stale\\hotwords.txt";
+  t.after(() => {
+    if (originalModulePath === undefined) delete process.env.PSModulePath;
+    else process.env.PSModulePath = originalModulePath;
+    if (originalExecPolicy === undefined) delete process.env.PSExecutionPolicyPreference;
+    else process.env.PSExecutionPolicyPreference = originalExecPolicy;
+    if (originalLowerHotwords === undefined) delete process.env.ow_hotwords_file;
+    else process.env.ow_hotwords_file = originalLowerHotwords;
+  });
+
   const contents = "Ämber Königs\n";
   const { spawns, start, tempDir } = hotwordsServer({
     platform: "win32",
@@ -497,6 +550,18 @@ test("Windows passes UTF-8 hotwords to the private writer before spawning sherpa
       assert.equal(path.dirname(path.dirname(file)), tempDir);
       assert.equal(fs.existsSync(file), false);
       assert.ok(!JSON.stringify({ args, options }).includes("Königs"));
+      assert.deepEqual(
+        Object.keys(options.env).filter((key) => key.toLowerCase() === "ow_hotwords_file"),
+        ["OW_HOTWORDS_FILE"]
+      );
+      assert.equal(
+        Object.keys(options.env).some((key) => key.toLowerCase() === "psmodulepath"),
+        false
+      );
+      assert.equal(
+        Object.keys(options.env).some((key) => key.toLowerCase() === "psexecutionpolicypreference"),
+        false
+      );
       const stdin = new PassThrough();
       const chunks = [];
       stdin.on("data", (chunk) => chunks.push(chunk));
@@ -571,3 +636,40 @@ foreach ($entry in @($file, $file.Directory)) {
     assert.deepEqual(fs.readdirSync(tempDir), []);
   }
 );
+
+test("Fourier loads the Qwen3 decoder, external weights and tokenizer on the offline server", async () => {
+  const { args, binary } = await startupArgs("oruk-fourier-2b");
+  assert.equal(binary, "sherpa-offline");
+  for (const flag of ["conv-frontend", "encoder", "decoder", "tokenizer"])
+    assert.ok(args.some((arg) => arg.startsWith(`--qwen3-asr-${flag}=`)));
+  for (const flag of ["--joiner=", "--encoder=", "--tokens="])
+    assert.ok(!args.some((arg) => arg.startsWith(flag)));
+  assert.ok(args.includes("--feat-dim=128"));
+  assert.ok(args.includes("--max-batch-size=1"));
+  assert.ok(args.includes("--num-work-threads=1"));
+  assert.ok(args.includes("--qwen3-asr-max-new-tokens=256"));
+});
+
+test("the 2B Qwen3 decoder gets longer to load than the other sherpa models", async (t) => {
+  const ParakeetWsServer = require("../../src/helpers/parakeetWsServer");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const outcome = async (modelName) => {
+    const server = new ParakeetWsServer();
+    server.modelName = modelName;
+    let error = null;
+    const waiting = server
+      ._waitForReady(new Promise(() => {}), null, new AbortController().signal)
+      .catch((caught) => (error = caught));
+    t.mock.timers.tick(60_000);
+    await nextTurn();
+    const afterMinute = error?.message ?? null;
+    t.mock.timers.tick(120_000);
+    await waiting;
+    return { afterMinute, final: error.message };
+  };
+  const qwen = await outcome("oruk-fourier-2b");
+  assert.equal(qwen.afterMinute, null);
+  assert.match(qwen.final, /within 180000ms/);
+  const transducer = await outcome("parakeet-tdt-0.6b-v3");
+  assert.match(transducer.afterMinute, /within 60000ms/);
+});

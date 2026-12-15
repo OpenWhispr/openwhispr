@@ -4,6 +4,7 @@ const { act, createElement } = require("react");
 const { createRoot } = require("react-dom/client");
 const { createRendererServer, installBrowserGlobals } = require("../lib/rendererTestHarness");
 const { installInteractiveDom, findElement } = require("../lib/interactiveDom");
+const { localDateKey } = require("../../src/helpers/analytics.js");
 
 const cases = [
   { name: "a roster change", invalidate: "clearCachedLeaderboards" },
@@ -94,9 +95,7 @@ for (const scenario of cases) {
       scope,
       viewerUserId: "user-a",
       metric: "total_words",
-      range: "week",
-      weekStart: "2026-11-09",
-      availableWeekStarts: ["2026-11-09"],
+      range: "last_7_days",
       leaders: [member],
       members: [member],
       totalMembers: 2,
@@ -168,7 +167,7 @@ for (const scenario of cases) {
     if (!scenario.firstAccess) cache.cacheLeaderboardAccess("user-a", access);
     const keptAccess = cache.readCachedLeaderboardAccess("user-a");
     if (keptAccess) keptAccess.fetchedAt -= 61_000;
-    const requestKey = JSON.stringify([scope.key, "total_words", "week", null, 0]);
+    const requestKey = JSON.stringify([scope.key, "total_words", "last_7_days", localDateKey(), 0]);
     if (scenario.staleBoard) {
       cache.cacheLeaderboard("user-a", requestKey, board);
       cache.readCachedLeaderboard("user-a", requestKey).fetchedAt -= 61_000;
@@ -334,7 +333,6 @@ for (const scenario of cases) {
       );
       assert.equal(nextBoard, undefined, "retired rows must not repopulate the cache");
     }
-    assert.equal(cache.cachedLeaderboardWeekStarts("user-a").size, 0);
     if (root) await act(() => root.unmount());
     root = createRoot(container);
     await act(async () => root.render(createElement(Section, props)));

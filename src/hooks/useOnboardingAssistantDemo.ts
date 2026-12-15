@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useChatStreaming } from "../components/chat/useChatStreaming";
+import { resolveAssistantDemoEmailKey } from "../components/onboarding/assistantDemoScenario";
+import { resolveChatStreamingInference } from "../helpers/dictationAgentInference.js";
+import { providerSupportsImages } from "../services/ai/inferenceProviders";
+import { isScreenContextAllowed } from "../stores/policyRules";
+import { usePolicyStore } from "../stores/policyStore";
+import { getSettings, selectCalendarConnected } from "../stores/settingsStore";
 import { buildAssistantDemoRequest } from "../utils/onboardingDemo";
 import type { ChatImageAttachment, Message } from "../components/chat/types";
 import type { OnboardingDemoEvent } from "../types/electron";
@@ -22,6 +28,7 @@ export function useOnboardingAssistantDemo(publish: (event: DemoEventInput) => v
   const { t } = useTranslation();
   const [messages, setMessages] = useState<Message[]>([]);
   const repliedRef = useRef(false);
+  const usedScreenContextRef = useRef(false);
   const { agentState, activeToolName, sendToAI } = useChatStreaming({
     setMessages,
     inferenceScope: "dictationAgent",
@@ -35,7 +42,10 @@ export function useOnboardingAssistantDemo(publish: (event: DemoEventInput) => v
   useEffect(() => {
     if (!reply) return;
     if (!settled) {
-      publish({ status: "replying", text: reply.content, tool: activeToolName || undefined });
+      const tool =
+        activeToolName ||
+        (usedScreenContextRef.current && !reply.content ? "look_at_screen" : undefined);
+      publish({ status: "replying", text: reply.content, tool });
     } else if (!repliedRef.current) {
       publish({ status: "error", message: reply.content });
     }
@@ -44,11 +54,27 @@ export function useOnboardingAssistantDemo(publish: (event: DemoEventInput) => v
   return useCallback(
     (command: OnboardingAssistantCommand) => {
       repliedRef.current = false;
-      const request = buildAssistantDemoRequest(command.text, {
-        senderName: t("onboarding.rehaul.assistantDemo.email.senderName"),
-        subject: t("onboarding.rehaul.assistantDemo.email.subject"),
-        body: t("onboarding.rehaul.assistantDemo.email.body"),
-      });
+      const settings = getSettings();
+      const calendarConnected = selectCalendarConnected(settings);
+      const hasScreenContext =
+        Boolean(command.attachment) &&
+        isScreenContextAllowed(usePolicyStore.getState()) &&
+        resolveChatStreamingInference(settings, {
+          inferenceScope: "dictationAgent",
+          hasScreenContext: true,
+          isProviderImageWired: providerSupportsImages,
+        }).attachScreenContext;
+      usedScreenContextRef.current = hasScreenContext;
+      const emailKey = resolveAssistantDemoEmailKey(calendarConnected);
+      const request = buildAssistantDemoRequest(
+        command.text,
+        {
+          senderName: t(`onboarding.rehaul.assistantDemo.${emailKey}.senderName`),
+          subject: t(`onboarding.rehaul.assistantDemo.${emailKey}.subject`),
+          body: t(`onboarding.rehaul.assistantDemo.${emailKey}.body`),
+        },
+        { calendarConnected, hasScreenContext }
+      );
       const userMessage: Message = {
         id: crypto.randomUUID(),
         role: "user",

@@ -16,6 +16,7 @@ const {
 } = require("./libraryFixture");
 // Loaded after the fixture, which stubs Electron first.
 const { SkillLibrary } = require("../../../src/helpers/skills/skillLibrary");
+const { needsSymlinks } = require("../harness/symlinks");
 
 async function upload(library, items, replace = []) {
   const previews = await library.previewUploads(items);
@@ -106,7 +107,10 @@ test("created, uploaded and added skills start on, newest first", async (t) => {
   const { library } = setup(t);
   await upload(library, [markdownUpload("a.md", skillText("uploaded-one"))]);
   library.create({ title: "Made here", description: "Does it.", instructions: "Go", files: [] });
-  library.addRecommended("meeting-decisions", { title: "Meeting decisions", description: "Keeps them." });
+  library.addRecommended("meeting-decisions", {
+    title: "Meeting decisions",
+    description: "Keeps them.",
+  });
 
   assert.deepEqual(
     library.scan().map((skill) => [skill.name, skill.enabled, skill.valid]),
@@ -118,27 +122,24 @@ test("created, uploaded and added skills start on, newest first", async (t) => {
   );
 });
 
-test(
-  "a skill broken outside the app is listed with its problem and can't be turned on",
-  async (t) => {
-    const { library, skillsDir } = setup(t);
-    await upload(library, [markdownUpload("prep.md", skillText("meeting-prep"))]);
-    fs.writeFileSync(
-      path.join(skillsDir, "meeting-prep", "SKILL.md"),
-      '---\nname: meeting-prep\ndescription: ""\n---\n\nSteps\n'
-    );
+test("a skill broken outside the app is listed with its problem and can't be turned on", async (t) => {
+  const { library, skillsDir } = setup(t);
+  await upload(library, [markdownUpload("prep.md", skillText("meeting-prep"))]);
+  fs.writeFileSync(
+    path.join(skillsDir, "meeting-prep", "SKILL.md"),
+    '---\nname: meeting-prep\ndescription: ""\n---\n\nSteps\n'
+  );
 
-    const [skill] = library.scan();
+  const [skill] = library.scan();
 
-    assert.deepEqual(
-      [skill.valid, skill.problem, skill.enabled],
-      [false, { code: "missingDescription" }, true]
-    );
-    assert.equal(library.setEnabled("meeting-prep", false), true);
-    assert.equal(library.setEnabled("meeting-prep", true), false);
-    assert.equal(library.scan()[0].enabled, false);
-  }
-);
+  assert.deepEqual(
+    [skill.valid, skill.problem, skill.enabled],
+    [false, { code: "missingDescription" }, true]
+  );
+  assert.equal(library.setEnabled("meeting-prep", false), true);
+  assert.equal(library.setEnabled("meeting-prep", true), false);
+  assert.equal(library.scan()[0].enabled, false);
+});
 
 test("a renamed name field shows a mismatch", async (t) => {
   const { library, skillsDir } = setup(t);
@@ -181,30 +182,27 @@ test("a skill folder removed outside the app drops its record", async (t) => {
   assert.equal(database.rows.has("gone"), false);
 });
 
-test(
-  "a duplicate upload offers replace; replace swaps the folder, and without it the folder stays",
-  async (t) => {
-    const { library, skillsDir } = setup(t);
-    await upload(library, [markdownUpload("a.md", skillText("dup", "First."))]);
-    const second = markdownUpload("b.md", skillText("dup", "Second."));
+test("a duplicate upload offers replace; replace swaps the folder, and without it the folder stays", async (t) => {
+  const { library, skillsDir } = setup(t);
+  await upload(library, [markdownUpload("a.md", skillText("dup", "First."))]);
+  const second = markdownUpload("b.md", skillText("dup", "Second."));
 
-    const [kept] = await library.previewUploads([second]);
-    assert.equal(kept.status, "duplicate");
-    assert.deepEqual(library.commitUploads({ tokens: [kept.token], replace: [] }), {
-      installed: [],
-      failed: [{ fileName: "b.md", error: "exists" }],
-    });
-    assert.match(readSkill(skillsDir, "dup"), /First\./);
+  const [kept] = await library.previewUploads([second]);
+  assert.equal(kept.status, "duplicate");
+  assert.deepEqual(library.commitUploads({ tokens: [kept.token], replace: [] }), {
+    installed: [],
+    failed: [{ fileName: "b.md", error: "exists" }],
+  });
+  assert.match(readSkill(skillsDir, "dup"), /First\./);
 
-    const [replaced] = await library.previewUploads([second]);
-    assert.deepEqual(library.commitUploads({ tokens: [replaced.token], replace: ["dup"] }), {
-      installed: ["dup"],
-      failed: [],
-    });
-    assert.match(readSkill(skillsDir, "dup"), /Second\./);
-    assert.deepEqual(listDir(skillsDir), ["dup"]);
-  }
-);
+  const [replaced] = await library.previewUploads([second]);
+  assert.deepEqual(library.commitUploads({ tokens: [replaced.token], replace: ["dup"] }), {
+    installed: ["dup"],
+    failed: [],
+  });
+  assert.match(readSkill(skillsDir, "dup"), /Second\./);
+  assert.deepEqual(listDir(skillsDir), ["dup"]);
+});
 
 test("the same skill twice in one upload is a duplicate the second time", async (t) => {
   const { library } = setup(t);
@@ -305,34 +303,31 @@ test("an upload stays ready until it is installed or discarded", async (t) => {
   assert.deepEqual(listDir(skillsDir), ["kept"]);
 });
 
-test(
-  "uploads that aren't skills are refused with a reason, and the rest still preview",
-  async (t) => {
-    const { library } = setup(t);
+test("uploads that aren't skills are refused with a reason, and the rest still preview", async (t) => {
+  const { library } = setup(t);
 
-    const previews = await library.previewUploads([
-      markdownUpload("notes.txt", "plain text"),
-      { fileName: "huge.zip", data: Buffer.alloc(SKILL_LIMITS.maxBytes + 1) },
-      markdownUpload("no-header.md", "# Title\n"),
-      markdownUpload("FINE.MD", skillText("fine")),
-    ]);
+  const previews = await library.previewUploads([
+    markdownUpload("notes.txt", "plain text"),
+    { fileName: "huge.zip", data: Buffer.alloc(SKILL_LIMITS.maxBytes + 1) },
+    markdownUpload("no-header.md", "# Title\n"),
+    markdownUpload("FINE.MD", skillText("fine")),
+  ]);
 
-    assert.deepEqual(
-      previews.map((preview) => [
-        preview.fileName,
-        preview.status,
-        preview.problems.map((problem) => problem.code),
-      ]),
-      [
-        ["notes.txt", "invalid", ["unsupportedFile"]],
-        ["huge.zip", "invalid", ["tooLarge"]],
-        ["no-header.md", "invalid", ["frontmatterMissing"]],
-        ["FINE.MD", "ready", []],
-      ]
-    );
-    assert.equal(previews[0].token, undefined);
-  }
-);
+  assert.deepEqual(
+    previews.map((preview) => [
+      preview.fileName,
+      preview.status,
+      preview.problems.map((problem) => problem.code),
+    ]),
+    [
+      ["notes.txt", "invalid", ["unsupportedFile"]],
+      ["huge.zip", "invalid", ["tooLarge"]],
+      ["no-header.md", "invalid", ["frontmatterMissing"]],
+      ["FINE.MD", "ready", []],
+    ]
+  );
+  assert.equal(previews[0].token, undefined);
+});
 
 test("a file whose preview throws is refused alone, and the rest still preview", async (t) => {
   const { library } = setup(t);
@@ -675,7 +670,9 @@ test("folders starting with a dot, like an interrupted write's, are never listed
 test("a folder whose name the app can't address is left out, not listed unmanageable", (t) => {
   const { library, database, skillsDir } = setup(t);
   writeFolder(skillsDir, "con", { "SKILL.md": skillText("con") });
-  writeFolder(skillsDir, "what?", { "SKILL.md": skillText("what") });
+  // Windows refuses to create a folder with "?" in its name at all.
+  if (process.platform !== "win32")
+    writeFolder(skillsDir, "what?", { "SKILL.md": skillText("what") });
   writeFolder(skillsDir, "real", { "SKILL.md": skillText("real") });
 
   assert.deepEqual(
@@ -688,7 +685,7 @@ test("a folder whose name the app can't address is left out, not listed unmanage
   );
 });
 
-test("a symlinked skill folder or file is never followed", (t) => {
+test("a symlinked skill folder or file is never followed", needsSymlinks, (t) => {
   const { library, skillsDir } = setup(t);
   const outside = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-skill-outside-"));
   t.after(() => fs.rmSync(outside, { recursive: true, force: true }));
@@ -700,10 +697,7 @@ test("a symlinked skill folder or file is never followed", (t) => {
 
   const byName = Object.fromEntries(library.scan().map((skill) => [skill.name, skill]));
 
-  assert.deepEqual(
-    [byName.linked.valid, byName.linked.problem],
-    [false, { code: "unreadable" }]
-  );
+  assert.deepEqual([byName.linked.valid, byName.linked.problem], [false, { code: "unreadable" }]);
   assert.deepEqual(
     [byName["has-link"].valid, byName["has-link"].problem],
     [false, { code: "unreadable" }]
@@ -742,18 +736,14 @@ test("a skill whose files can't be read opens as one that can't be read, not as 
   const racy = library.get("racy");
   t.mock.restoreAll();
 
-  assert.deepEqual([locked.valid, locked.problem, locked.markdown, locked.files], [
-    false,
-    { code: "unreadable" },
-    "",
-    [],
-  ]);
-  assert.deepEqual([racy.valid, racy.problem, racy.markdown, racy.files], [
-    false,
-    { code: "unreadable" },
-    "",
-    [],
-  ]);
+  assert.deepEqual(
+    [locked.valid, locked.problem, locked.markdown, locked.files],
+    [false, { code: "unreadable" }, "", []]
+  );
+  assert.deepEqual(
+    [racy.valid, racy.problem, racy.markdown, racy.files],
+    [false, { code: "unreadable" }, "", []]
+  );
 });
 
 test("readFile refuses paths outside the skill and binary files", (t) => {
@@ -825,10 +815,10 @@ test("create names the folder from the title and keeps it unique", (t) => {
     files: [],
   });
 
-  assert.deepEqual([first, second], [
-    { name: "weekly-status-report" },
-    { name: "weekly-status-report-2" },
-  ]);
+  assert.deepEqual(
+    [first, second],
+    [{ name: "weekly-status-report" }, { name: "weekly-status-report-2" }]
+  );
   assert.equal(
     readSkill(skillsDir, "weekly-status-report"),
     '---\nname: weekly-status-report\ndescription: "Writes my weekly update."\n' +
@@ -870,7 +860,9 @@ test("a hand-made skill never takes a starter skill's folder", (t) => {
     problems: [{ code: "nameTaken", values: { name: "meeting   DECISIONS" } }],
   });
   const translated = { ...copy, title: "Décisions de réunion" };
-  assert.deepEqual(library.addRecommended("meeting-decisions", translated), { name: "meeting-decisions" });
+  assert.deepEqual(library.addRecommended("meeting-decisions", translated), {
+    name: "meeting-decisions",
+  });
 });
 
 test("create returns the problems instead of writing a skill that can't be used", (t) => {
@@ -919,34 +911,31 @@ test("create refuses two files that would land on one path instead of keeping on
   assert.deepEqual(listDir(skillsDir), []);
 });
 
-test(
-  "adding a recommended skill writes the given title and description and keeps its body",
-  (t) => {
-    const { library, skillsDir } = setup(t);
+test("adding a recommended skill writes the given title and description and keeps its body", (t) => {
+  const { library, skillsDir } = setup(t);
 
-    const result = library.addRecommended("meeting-decisions", {
-      title: "Decisiones de reuniones",
-      description: "Encuentra las decisiones en las notas de mis reuniones.",
-    });
+  const result = library.addRecommended("meeting-decisions", {
+    title: "Decisiones de reuniones",
+    description: "Encuentra las decisiones en las notas de mis reuniones.",
+  });
 
-    assert.deepEqual(result, { name: "meeting-decisions" });
-    const added = parseSkillMarkdown(readSkill(skillsDir, "meeting-decisions"));
-    const shipped = parseSkillMarkdown(
-      fs.readFileSync(path.join(RECOMMENDED_DIR, "meeting-decisions", "SKILL.md"), "utf8")
-    );
-    assert.deepEqual(
-      [added.data.name, added.data.description, added.data.metadata.display_name, added.problems],
-      [
-        "meeting-decisions",
-        "Encuentra las decisiones en las notas de mis reuniones.",
-        "Decisiones de reuniones",
-        [],
-      ]
-    );
-    assert.equal(added.body, shipped.body);
-    assert.equal(library.addRecommended("not-shipped", { title: "x", description: "y" }), null);
-  }
-);
+  assert.deepEqual(result, { name: "meeting-decisions" });
+  const added = parseSkillMarkdown(readSkill(skillsDir, "meeting-decisions"));
+  const shipped = parseSkillMarkdown(
+    fs.readFileSync(path.join(RECOMMENDED_DIR, "meeting-decisions", "SKILL.md"), "utf8")
+  );
+  assert.deepEqual(
+    [added.data.name, added.data.description, added.data.metadata.display_name, added.problems],
+    [
+      "meeting-decisions",
+      "Encuentra las decisiones en las notas de mis reuniones.",
+      "Decisiones de reuniones",
+      [],
+    ]
+  );
+  assert.equal(added.body, shipped.body);
+  assert.equal(library.addRecommended("not-shipped", { title: "x", description: "y" }), null);
+});
 
 // The shipped file names each starter as the app's English copy does, so the two stay in step.
 test("every shipped recommended skill is valid and named as the app names it", () => {

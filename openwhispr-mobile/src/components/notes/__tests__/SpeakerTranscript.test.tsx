@@ -5,6 +5,9 @@ import { SpeakerTranscript } from '../SpeakerTranscript';
 import { SpeakerRenameSheet } from '../SpeakerRenameSheet';
 import { SpeakerMergeSheet } from '../SpeakerMergeSheet';
 
+jest.mock('react-native-safe-area-context', () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+}));
 jest.mock('@/components/ui/Text', () => ({ Text: require('react-native').Text }));
 
 const speaker = (overrides: Partial<Speaker>): Speaker =>

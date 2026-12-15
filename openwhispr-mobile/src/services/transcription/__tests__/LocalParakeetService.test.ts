@@ -70,6 +70,7 @@ describe('LocalParakeetService.transcribe', () => {
     expect(response.duration).toBe(12.5);
     expect(typeof response.processingMs).toBe('number');
     expect(response.segments).toBeUndefined();
+    expect(response.segmentGranularity).toBeUndefined();
   });
 
   it('prepares the requested version before transcribing, once per version', async () => {
@@ -102,6 +103,35 @@ describe('LocalParakeetService.transcribe', () => {
       tokenTimings: true,
     });
     expect(response.segments).toEqual([{ text: 'hallo', t0: 50, t1: 90 }]);
+    expect(response.segmentGranularity).toBe('word');
+  });
+
+  it('requests token timings and returns word-granularity segments when segmentTimestamps:true', async () => {
+    mockNative.transcribe.mockResolvedValue({
+      text: 'hello world',
+      confidence: 0.94,
+      rtfx: 95,
+      inferMs: 120,
+      audioSeconds: 4,
+      tokenTimings: [
+        { token: '▁hello', startTime: 0.1, endTime: 0.4, confidence: 0.9 },
+        { token: '▁world', startTime: 0.5, endTime: 0.9, confidence: 0.9 },
+      ],
+    });
+    const response = await LocalParakeetService.transcribe('file://a.wav', {
+      version: 'v3',
+      wordTimestamps: false,
+      segmentTimestamps: true,
+    });
+    expect(mockNative.transcribe).toHaveBeenCalledWith('file://a.wav', 'v3', {
+      language: undefined,
+      tokenTimings: true,
+    });
+    expect(response.segments).toEqual([
+      { text: 'hello', t0: 10, t1: 40 },
+      { text: 'world', t0: 50, t1: 90 },
+    ]);
+    expect(response.segmentGranularity).toBe('word');
   });
 
   it('throws a missing-model error that isLocalModelMissingError recognizes', async () => {
@@ -120,6 +150,17 @@ describe('LocalParakeetService.transcribe', () => {
 
     await LocalParakeetService.transcribe('file://b.wav', { version: 'v2' });
     expect(mockNative.prepare).toHaveBeenCalledTimes(2);
+  });
+
+  it('re-prepares the previous version after a failed switch to another one', async () => {
+    await LocalParakeetService.transcribe('file://a.wav', { version: 'v3' });
+    mockNative.prepare.mockRejectedValueOnce(new Error('load failed'));
+    await expect(
+      LocalParakeetService.transcribe('file://b.wav', { version: 'ribbon-1' }),
+    ).rejects.toThrow('load failed');
+
+    await LocalParakeetService.transcribe('file://c.wav', { version: 'v3' });
+    expect(mockNative.prepare.mock.calls).toEqual([['v3'], ['ribbon-1'], ['v3']]);
   });
 
   it('releases before deleting the currently-loaded version', async () => {

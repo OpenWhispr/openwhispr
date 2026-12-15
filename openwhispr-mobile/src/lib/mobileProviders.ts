@@ -38,7 +38,7 @@ export type InferencePolicy =
   | { status: 'pending' }
   | { status: 'managed'; transcription: ScopePolicy; llm: ScopePolicy; agentEnabled?: boolean };
 export type InferenceRoute =
-  | { mode: 'openwhispr' | 'local'; scope: InferenceScope }
+  | { mode: 'openwhispr' | 'local'; scope: InferenceScope; modelId?: string }
   | {
       mode: 'providers';
       scope: InferenceScope;
@@ -157,7 +157,16 @@ export function resolveMobileInferenceRoute(input: {
     )
       return { ok: false, code: 'POLICY_BLOCKED' };
   }
-  if (selection.mode !== 'providers') return { ok: true, route: { mode: selection.mode, scope } };
+  if (selection.mode !== 'providers') {
+    return {
+      ok: true,
+      route: {
+        mode: selection.mode,
+        scope,
+        ...(selection.mode === 'local' && selection.modelId ? { modelId: selection.modelId } : {}),
+      },
+    };
+  }
   const provider = getMobileProvidersForScope(scope).find(
     (candidate) => candidate.id === selection.providerId,
   );

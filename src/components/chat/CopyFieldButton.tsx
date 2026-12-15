@@ -35,7 +35,7 @@ export function CopyFieldButton({
         copied && "opacity-100"
       )}
     >
-      {copied ? <Check size={13} className="text-success" /> : <CopyRounded size={13} />}
+      {copied ? <Check size={13} className="text-green-solid" /> : <CopyRounded size={13} />}
     </button>
   );
 }

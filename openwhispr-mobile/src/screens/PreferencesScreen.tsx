@@ -6,6 +6,7 @@ import { SettingsSwitch } from '@/components/ui/SettingsSwitch';
 import { SoonBadge } from '@/components/ui/SoonBadge';
 import { useConfigStore } from '@/store/useConfigStore';
 import { useConfigToggle } from '@/hooks/useConfigToggle';
+import { hasOpenWhisprKeyboard } from '@/lib/keyboardPlatform';
 import { DEFAULT_LANGUAGE, getLanguage } from '@/lib/languages';
 
 export default function PreferencesScreen() {
@@ -43,16 +44,18 @@ export default function PreferencesScreen() {
           showChevron={false}
         />
       </SettingsSection>
-      <SettingsSection>
-        <SettingsRow
-          iconStyle="line"
-          icon="keyboard"
-          mdIcon="Keyboard"
-          title="Keyboard"
-          description="Setup, dictation and typing"
-          onPress={() => router.push('/(account)/keyboard')}
-        />
-      </SettingsSection>
+      {hasOpenWhisprKeyboard() ? (
+        <SettingsSection>
+          <SettingsRow
+            iconStyle="line"
+            icon="keyboard"
+            mdIcon="Keyboard"
+            title="Keyboard"
+            description="Setup, dictation and typing"
+            onPress={() => router.push('/(account)/keyboard')}
+          />
+        </SettingsSection>
+      ) : null}
     </SettingsScreen>
   );
 }

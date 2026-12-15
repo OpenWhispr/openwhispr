@@ -1,34 +1,58 @@
 import { useState, useCallback, useMemo, type ReactElement } from 'react';
-import { View, ScrollView, Alert, ActionSheetIOS, RefreshControl } from 'react-native';
-import { Text } from '@/components/ui/Text';
+import { View, ScrollView, Alert, ActionSheetIOS, Platform, RefreshControl } from 'react-native';
 
 const SCROLL_PADDING = 16;
 import { router } from 'expo-router';
 import { useNotesStore } from '@/store/useNotesStore';
-import { notesRepository } from '@/data';
 import { NotesTopBar } from '@/components/notes/NotesTopBar';
 import { GroupedList } from '@/components/notes/GroupedList';
 import { FolderRow } from '@/components/notes/FolderRow';
-import { NoteRow } from '@/components/notes/NoteRow';
-import type { RestoreRow } from '@/components/ui/SwipeableCard';
 import { SectionHeader } from '@/components/notes/SectionHeader';
 import { NewFolderSheet } from '@/components/notes/NewFolderSheet';
+import { ImportCallSheet } from '@/components/notes/ImportCallSheet';
 import { SpacesSection } from '@/components/notes/SpacesSection';
 import { PrivateWorkspaceSwitcher } from '@/components/notes/PrivateWorkspaceSwitcher';
-import { SystemIcon } from '@/components/ui/SystemIcon';
-import { groupNotesByDate } from '@/lib/groupNotesByDate';
 import { safeHaptics } from '@/lib/utils';
-import { alertMeetingNoteNotDeletable, confirmDestructive } from '@/lib/alerts';
-import { useLiveMeetingNoteId } from '@/components/notes/liveMeetingNote';
+import { confirmDestructive } from '@/lib/alerts';
 import { SyncStatusLabel } from '@/components/notes/SyncStatusLabel';
 import { useManualSyncRefresh } from '@/hooks/useManualSyncRefresh';
 import { Fab, FAB_BOTTOM_PADDING, type FabAction } from '@/components/ui/Fab';
+import { readableColumn } from '@/components/ui/readableColumn';
+import { CalendarConnectCard } from '@/components/notes/CalendarConnectCard';
+import { CalendarSyncNotice } from '@/components/notes/CalendarSyncNotice';
+import { GoogleCalendarConnectSheet } from '@/components/notes/GoogleCalendarConnectSheet';
+import { useCalendarConnectCard } from '@/hooks/useCalendarConnectCard';
+import { ComingUpSection } from '@/components/notes/ComingUpSection';
+import { useTodaysMeetings } from '@/hooks/useTodaysMeetings';
+import { useOpenMeetingNote } from '@/hooks/useOpenMeetingNote';
 
-const FAB_ACTIONS: FabAction[] = [
-  { id: 'note', label: 'New Note', icon: 'square.and.pencil', mdIcon: 'SquarePen' },
-  { id: 'meeting', label: 'Record meeting', icon: 'mic', mdIcon: 'Mic' },
-  { id: 'folder', label: 'New Folder', icon: 'folder.badge.plus', mdIcon: 'FolderPlus' },
-];
+const NEW_NOTE_FAB_ACTION: FabAction = {
+  id: 'note',
+  label: 'New Note',
+  icon: 'square.and.pencil',
+  mdIcon: 'SquarePen',
+};
+
+const RECORD_MEETING_FAB_ACTION: FabAction = {
+  id: 'meeting',
+  label: 'Record meeting',
+  icon: 'mic',
+  mdIcon: 'Mic',
+};
+
+const IMPORT_CALL_FAB_ACTION: FabAction = {
+  id: 'import-call',
+  label: 'Import call',
+  icon: 'phone.arrow.down.left',
+  mdIcon: 'PhoneIncoming',
+};
+
+const NEW_FOLDER_FAB_ACTION: FabAction = {
+  id: 'folder',
+  label: 'New Folder',
+  icon: 'folder.badge.plus',
+  mdIcon: 'FolderPlus',
+};
 
 function renderWorkspaceTitle(heading: ReactElement): ReactElement {
   return <PrivateWorkspaceSwitcher heading={heading} />;
@@ -44,28 +68,17 @@ export default function FoldersScreen(): ReactElement {
     getPrivateNoteFolderId,
     setActiveFolderId,
     setActiveSpaceId,
-    setActiveNoteId,
     createNote,
     createFolder,
     renameFolder,
     deleteFolderSafe,
-    deleteNote,
   } = useNotesStore();
-  const [searchValue, setSearchValue] = useState('');
   const [newFolderVisible, setNewFolderVisible] = useState(false);
-
-  const trimmedQuery = searchValue.trim();
-  const isSearching = trimmedQuery.length > 0;
-
-  // folderCounts is included so results refresh when notes are added/removed
-  // anywhere in the app while a search is open.
-  const searchResults = useMemo(() => {
-    if (!isSearching) return [];
-    return notesRepository.searchNotes(trimmedQuery);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [trimmedQuery, isSearching, folderCounts]);
-
-  const buckets = useMemo(() => groupNotesByDate(searchResults), [searchResults]);
+  const [importCallVisible, setImportCallVisible] = useState(false);
+  const [connectSheetVisible, setConnectSheetVisible] = useState(false);
+  const calendarCard = useCalendarConnectCard();
+  const today = useTodaysMeetings();
+  const openMeeting = useOpenMeetingNote();
 
   // With a Private per workspace the screen shows one workspace at a time, as desktop does:
   // its Private above and its team spaces below. The unassigned Personal list belongs to no
@@ -106,37 +119,6 @@ export default function FoldersScreen(): ReactElement {
     const note = createNote(undefined, undefined, getPrivateNoteFolderId());
     router.push(`/(tabs)/(notes)/${note.id}`);
   }, [createNote, getPrivateNoteFolderId]);
-
-  const handleNotePress = useCallback(
-    (id: number) => {
-      safeHaptics('selection');
-      setActiveNoteId(id);
-      router.push(`/(tabs)/(notes)/${id}`);
-    },
-    [setActiveNoteId],
-  );
-
-  const liveMeetingNoteId = useLiveMeetingNoteId();
-  const handleDeleteNote = useCallback(
-    (id: number, restoreRow: RestoreRow) => {
-      // The store refuses it too; answering here keeps the swiped row from staying hidden.
-      if (id === liveMeetingNoteId) {
-        restoreRow();
-        alertMeetingNoteNotDeletable();
-        return;
-      }
-      confirmDestructive(
-        'Delete Note',
-        'This note will be deleted permanently.',
-        () => {
-          safeHaptics('warning');
-          deleteNote(id);
-        },
-        { onCancel: restoreRow },
-      );
-    },
-    [deleteNote, liveMeetingNoteId],
-  );
 
   const handleNewFolder = useCallback(() => {
     safeHaptics('light');
@@ -191,6 +173,8 @@ export default function FoldersScreen(): ReactElement {
         handleCompose();
       } else if (id === 'meeting') {
         router.push('/(tabs)/(notes)/meeting-record');
+      } else if (id === 'import-call') {
+        setImportCallVisible(true);
       } else if (id === 'folder') {
         handleNewFolder();
       }
@@ -198,91 +182,81 @@ export default function FoldersScreen(): ReactElement {
     [handleCompose, handleNewFolder],
   );
 
+  const fabActions = useMemo<FabAction[]>(
+    () => [
+      NEW_NOTE_FAB_ACTION,
+      RECORD_MEETING_FAB_ACTION,
+      ...(Platform.OS === 'ios' ? [IMPORT_CALL_FAB_ACTION] : []),
+      NEW_FOLDER_FAB_ACTION,
+    ],
+    [],
+  );
+
   return (
     <View className="flex-1 bg-systemBackground">
       <NotesTopBar
-        title={isSearching ? 'Search' : 'Folders'}
-        wrapTitle={isSearching ? undefined : renderWorkspaceTitle}
-        searchValue={searchValue}
-        onSearchChange={setSearchValue}
+        title="Folders"
+        wrapTitle={renderWorkspaceTitle}
+        onSearchPress={() => router.push('/(tabs)/(notes)/search')}
       />
       <ScrollView
-        contentContainerStyle={{
-          padding: SCROLL_PADDING,
-          paddingBottom: FAB_BOTTOM_PADDING,
-        }}
+        contentContainerStyle={[
+          readableColumn,
+          { padding: SCROLL_PADDING, paddingBottom: FAB_BOTTOM_PADDING },
+        ]}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
       >
         <SyncStatusLabel />
 
-        {isSearching ? (
-          buckets.length === 0 ? (
-            <GroupedList>
-              <GroupedList.Row contentInsetLeft={16}>
-                <View className="items-center gap-2 py-8">
-                  <SystemIcon
-                    name="magnifyingglass"
-                    mdName="Search"
-                    size={32}
-                    color="quaternaryLabel"
-                  />
-                  <Text className="text-[15px] text-tertiaryLabel">
-                    {`No results for "${trimmedQuery}"`}
-                  </Text>
-                </View>
-              </GroupedList.Row>
-            </GroupedList>
-          ) : (
-            buckets.map((bucket) => (
-              <View key={bucket.key}>
-                <SectionHeader label={bucket.label} />
-                <GroupedList dividerInset={16} tinted>
-                  {bucket.notes.map((note) => (
-                    <NoteRow
-                      key={note.id}
-                      note={note}
-                      bucket={bucket.key}
-                      tinted
-                      onPress={() => handleNotePress(note.id)}
-                      onDelete={(restoreRow) => handleDeleteNote(note.id, restoreRow)}
-                    />
-                  ))}
-                </GroupedList>
-              </View>
-            ))
-          )
-        ) : (
-          <>
-            <SectionHeader label="Private Space" />
-            <GroupedList>
-              {folders.map((folder) => (
-                <FolderRow
-                  key={folder.id}
-                  sfName="folder"
-                  mdName="Folder"
-                  label={folder.name}
-                  count={folderCounts[folder.id] ?? 0}
-                  onPress={() => goToFolder(folder.id)}
-                  onLongPress={() =>
-                    handleFolderLongPress(folder.id, folder.name, folder.isDefault)
-                  }
-                />
-              ))}
-            </GroupedList>
+        {calendarCard.visible ? (
+          <View className="mb-2">
+            <CalendarConnectCard now={today.now} onConnect={() => setConnectSheetVisible(true)} />
+          </View>
+        ) : null}
 
-            <SpacesSection spaces={teamSpaces} onSelect={goToSpace} />
-          </>
-        )}
+        <CalendarSyncNotice issue={today.issue} />
+        {today.connected && (today.meetings.length > 0 || !today.issue) ? (
+          <ComingUpSection
+            meetings={today.meetings}
+            now={today.now}
+            onOpenMeeting={openMeeting}
+            onShowMore={() => router.push('/(tabs)/(notes)/upcoming')}
+          />
+        ) : null}
+
+        <>
+          <SectionHeader label="Private Space" />
+          <GroupedList>
+            {folders.map((folder) => (
+              <FolderRow
+                key={folder.id}
+                sfName="folder"
+                mdName="Folder"
+                label={folder.name}
+                count={folderCounts[folder.id] ?? 0}
+                onPress={() => goToFolder(folder.id)}
+                onLongPress={() => handleFolderLongPress(folder.id, folder.name, folder.isDefault)}
+              />
+            ))}
+          </GroupedList>
+
+          <SpacesSection spaces={teamSpaces} onSelect={goToSpace} />
+        </>
       </ScrollView>
 
       <Fab
         icon="plus"
         mdIcon="Plus"
         accessibilityLabel="Create"
-        actions={FAB_ACTIONS}
+        actions={fabActions}
         onActionPress={handleFabAction}
+      />
+
+      <GoogleCalendarConnectSheet
+        visible={connectSheetVisible}
+        onClose={() => setConnectSheetVisible(false)}
       />
 
       <NewFolderSheet
@@ -290,6 +264,10 @@ export default function FoldersScreen(): ReactElement {
         onClose={() => setNewFolderVisible(false)}
         onCreate={handleCreateFolder}
       />
+
+      {Platform.OS === 'ios' ? (
+        <ImportCallSheet visible={importCallVisible} onClose={() => setImportCallVisible(false)} />
+      ) : null}
     </View>
   );
 }

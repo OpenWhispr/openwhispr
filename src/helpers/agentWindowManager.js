@@ -97,7 +97,7 @@ class AgentWindowManager {
     const win = this._ensureWindow();
     const external = !(win.isVisible() && win.isFocused());
     let targetPidPromise;
-    if (external) {
+    if (external && !this.isRecording()) {
       targetPidPromise = windowManager.textEditMonitor?.captureTargetPid?.();
       void windowManager.selectionManager?.captureTarget?.({ force: true });
       this._readSlackTitle(targetPidPromise);
@@ -136,16 +136,19 @@ class AgentWindowManager {
     // Spoken over the app the dictation captured.
     this._readSlackTitle();
     void this._show(() => this.windowManager._resolveActiveDisplay());
-    this._send(
+    return this._send(
       "agent-window-command",
       {
         text,
+        ...(typeof command.inferenceRoute === "string"
+          ? { inferenceRoute: command.inferenceRoute }
+          : {}),
+        ...(command.workspaceId !== undefined ? { workspaceId: command.workspaceId } : {}),
         attachment,
         selectedContext: selectedText.trim() ? { text: selectedText, source: "external" } : null,
       },
       isCurrent
     );
-    return true;
   }
 
   // The window goes away without the renderer asking (onboarding took the
@@ -161,8 +164,13 @@ class AgentWindowManager {
     this.ready = true;
     const pending = this.pending;
     this.pending = null;
-    if (pending && (!pending.isCurrent || pending.isCurrent())) {
+    if (!pending) return;
+    if (!pending.isCurrent || pending.isCurrent()) {
       this.window.webContents.send(pending.channel, pending.payload);
+      pending.resolve?.(true);
+    } else {
+      pending.resolve?.(false);
+      if (pending.channel === "agent-window-command") this._hide();
     }
   }
 
@@ -327,6 +335,7 @@ class AgentWindowManager {
     this.passingClicks = false;
     this.window = null;
     this.ready = false;
+    this.pending?.resolve?.(false);
     this.pending = null;
     this.layout = "pill";
     this.wide = false;
@@ -340,9 +349,15 @@ class AgentWindowManager {
   }
 
   _send(channel, payload, isCurrent) {
-    if (!this.window) return;
-    if (this.ready) this.window.webContents.send(channel, payload);
-    else this.pending = { channel, payload, isCurrent };
+    if (!this.window) return false;
+    if (this.ready) {
+      this.window.webContents.send(channel, payload);
+      return true;
+    }
+    this.pending?.resolve?.(false);
+    return new Promise((resolve) => {
+      this.pending = { channel, payload, isCurrent, resolve };
+    });
   }
 
   async _show(resolveDisplay) {
@@ -360,7 +375,21 @@ class AgentWindowManager {
     this._place(display);
     WindowPositionUtil.setupAlwaysOnTop(win);
     win.showInactive();
+    if (this.platform === "win32") this._restoreWin32Clicks();
     win.moveTop?.();
+  }
+
+  // hide() also hides Chromium's child input window, and showInactive() does
+  // not bring it back, so this unfocusable window eats every button press
+  // until something resizes it (see windowManager's
+  // _restoreWin32MainWindowClicks). A take that stays in the pill, such as a
+  // selection edit, never resizes it, which left its × dead: nudge the width
+  // and put it back. The requested bounds, not getBounds(), so fractional DPI
+  // rounding never grows the window.
+  _restoreWin32Clicks() {
+    const bounds = this._bounds(this._windowDisplay());
+    this.window.setBounds({ ...bounds, width: bounds.width + 1 });
+    this.window.setBounds(bounds);
   }
 
   // The title of the Slack window the latest press was over (or a wake word

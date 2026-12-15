@@ -40,8 +40,13 @@ function accessPath(cloudId: string, suffix: string = ""): string {
   return `/api/notes/${encodeURIComponent(cloudId)}/access${suffix}`;
 }
 
-async function getShareSettings(cloudNoteId: string): Promise<ShareStateResponse> {
-  const state = await cloudGet<ShareStateResponse>(sharePath(cloudNoteId));
+// `keepShare`: an access list that fails after the share read still returns the share, marked
+// `accessUnavailable`, so the assistant can tell "the server answered, but not all of it".
+async function readShareState(
+  cloudNoteId: string,
+  keepShare: boolean
+): Promise<ShareStateResponse & { accessUnavailable?: true }> {
+  const state = await cloudGet<ShareStateResponse>(sharePath(cloudNoteId), "no-store");
   if (state.access) return state;
 
   // The ACL API is deployed independently from legacy link sharing. A 404 is
@@ -52,9 +57,13 @@ async function getShareSettings(cloudNoteId: string): Promise<ShareStateResponse
     if (error instanceof CloudApiError && (error.status === 404 || error.code === "not_found")) {
       return state;
     }
+    if (keepShare) return { ...state, accessUnavailable: true };
     throw error;
   }
 }
+
+const getShareSettings = (cloudNoteId: string) => readShareState(cloudNoteId, false);
+const getShareAudienceState = (cloudNoteId: string) => readShareState(cloudNoteId, true);
 
 async function updateShareSettings(
   cloudNoteId: string,
@@ -102,7 +111,7 @@ export interface AccessPrincipalSuggestion extends NoteAccessPrincipal {
 }
 
 async function getAccessSettings(cloudNoteId: string): Promise<NoteAccessState> {
-  return cloudGet<NoteAccessState>(accessPath(cloudNoteId));
+  return cloudGet<NoteAccessState>(accessPath(cloudNoteId), "no-store");
 }
 
 async function searchAccessPrincipals(
@@ -142,6 +151,7 @@ async function removeAccessGrant(cloudNoteId: string, grantId: string): Promise<
 
 export const NoteSharingService = {
   getShareSettings,
+  getShareAudienceState,
   updateShareSettings,
   clearShare,
   rotateToken,

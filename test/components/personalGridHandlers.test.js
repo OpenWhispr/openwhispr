@@ -30,7 +30,7 @@ const ready = (actions = []) => ({
   kind: "ready",
   tier: "free",
   badge: null,
-  price: { key: "price.free" },
+  price: null,
   actions,
   banners: [],
   usage: [],

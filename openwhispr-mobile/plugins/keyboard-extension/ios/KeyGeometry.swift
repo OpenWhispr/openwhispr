@@ -4,37 +4,102 @@ import Foundation
 enum TypingLanguage: String, CaseIterable {
   case english = "en"
   case german = "de"
+  case spanish = "es"
+  case french = "fr"
 
-  /// From the user's preferred languages: German when it comes before English, else English.
+  /// The primary BCP-47 language subtag ("fr-CA" → "fr", "frr-DE" → "frr").
+  static func from(identifier: String) -> TypingLanguage? {
+    guard let subtag = identifier.lowercased().split(whereSeparator: { $0 == "-" || $0 == "_" }).first else {
+      return nil
+    }
+    return TypingLanguage(rawValue: String(subtag))
+  }
+
+  /// The first of the user's preferred languages the keyboard has a word list for, else
+  /// English.
   static func preferred(from identifiers: [String] = Locale.preferredLanguages) -> TypingLanguage {
     for identifier in identifiers {
-      let code = identifier.lowercased().prefix(2)
-      if code == "de" { return .german }
-      if code == "en" { return .english }
+      if let language = TypingLanguage.from(identifier: identifier) { return language }
     }
     return .english
   }
 
-  var defaultLayout: KeyLayoutKind { self == .german ? .qwertz : .qwerty }
+  var defaultLayout: KeyLayoutKind {
+    switch self {
+    case .english, .spanish: return .qwerty
+    case .german: return .qwertz
+    case .french: return .azerty
+    }
+  }
+
+  /// The layout this language usually has where `identifiers` says the user is: French is
+  /// typed on QWERTY in Canada and on QWERTZ in Switzerland.
+  func defaultLayout(from identifiers: [String]) -> KeyLayoutKind {
+    guard self == .french,
+      let identifier = identifiers.first(where: { TypingLanguage.from(identifier: $0) == .french })
+    else { return defaultLayout }
+    let region = Locale(identifier: identifier).region?.identifier.uppercased()
+    switch region {
+    case "CA": return .qwerty
+    case "CH": return .qwertz
+    default: return .azerty
+    }
+  }
+
+  /// Whether the word list files a word under its letters without their accents (ñ aside):
+  /// the Spanish and French keyboards have no accent keys, so "ete" is how "été" is typed.
+  var foldsAccents: Bool { self == .spanish || self == .french }
+
+  /// French words written before a vowel with an apostrophe in place of their last letter,
+  /// without the apostrophe. Each is a word of its own in the French word list ("l'"), and
+  /// what follows it is the next word. Kept in step with tools/build-lexicon.py.
+  static let frenchElisions: Set<String> = [
+    "l", "d", "j", "n", "s", "c", "m", "t", "qu", "jusqu", "lorsqu", "puisqu", "quoiqu", "quelqu", "presqu",
+  ]
+
+  var elisions: Set<String> { self == .french ? TypingLanguage.frenchElisions : [] }
+
+  /// The quotation marks the suggestion bar offers around a quoted word.
+  var quotes: (open: String, close: String) {
+    switch self {
+    case .english: return ("\u{201C}", "\u{201D}")
+    case .german: return ("\u{201E}", "\u{201C}")
+    case .spanish, .french: return ("\u{00AB}", "\u{00BB}")
+    }
+  }
 }
 
 enum KeyLayoutKind: String, CaseIterable {
   case qwerty
   case qwertz
+  case azerty
 }
 
-/// The letter rows a language and layout draw. German has umlaut keys on either layout, as
-/// Apple's German keyboards do; ß is typed by holding s.
+/// The letter rows a language and layout draw, as Apple's keyboards for that language do.
+/// German has umlaut keys on any layout (ß is typed by holding s) and Spanish an ñ key after
+/// the home row. French has no accent keys; its AZERTY has an apostrophe key after n, for the
+/// elisions ("l'", "qu'") French is full of.
 enum KeyRows {
   static func letters(language: TypingLanguage, layout: KeyLayoutKind) -> [[Character]] {
-    let top: [Character] = layout == .qwertz ? Array("qwertzuiop") : Array("qwertyuiop")
-    let home: [Character] = Array("asdfghjkl")
-    let bottom: [Character] = layout == .qwertz ? Array("yxcvbnm") : Array("zxcvbnm")
+    let top: [Character], home: [Character]
+    var bottom: [Character]
+    switch layout {
+    case .qwerty: (top, home, bottom) = (Array("qwertyuiop"), Array("asdfghjkl"), Array("zxcvbnm"))
+    case .qwertz: (top, home, bottom) = (Array("qwertzuiop"), Array("asdfghjkl"), Array("yxcvbnm"))
+    case .azerty: (top, home, bottom) = (Array("azertyuiop"), Array("qsdfghjklm"), Array("wxcvbn"))
+    }
     switch language {
     case .english: return [top, home, bottom]
     case .german: return [top + ["ü"], home + ["ö", "ä"], bottom]
+    case .spanish: return [top, home + ["ñ"], bottom]
+    case .french:
+      if layout == .azerty { bottom.append(KeyRows.apostrophe) }
+      return [top, home, bottom]
     }
   }
+
+  /// The one key on the letter rows that is no letter (French AZERTY).
+  static let apostrophe: Character = "'"
 
   /// Swiss French rows: è, é and à where a German keyboard has ü, ö and ä, as on the Swiss
   /// physical keyboard. Swiss German users pick German, whose keys are the same.
@@ -45,10 +110,26 @@ enum KeyRows {
 
   /// What holding a key offers, the key's own letter left out. The first entry is what a
   /// plain hold-and-release picks on Apple's keyboard when it differs from the key.
-  static func accents(for letter: Character, hasDedicatedUmlauts: Bool) -> [Character] {
+  static func accents(
+    for letter: Character, hasDedicatedUmlauts: Bool, language: TypingLanguage? = nil
+  ) -> [Character] {
+    // The accents the language writes come first, in the order Apple's keyboard for it has
+    // them, so the commonest is the nearest; the rest follow as everywhere.
+    let first: [Character: String]
+    switch language {
+    case .spanish: first = ["a": "á", "e": "é", "i": "í", "o": "ó", "u": "úü", "n": "ñ"]
+    case .french: first = ["a": "àâæ", "c": "ç", "e": "éèêë", "i": "îï", "o": "ôœ", "u": "ùûü", "y": "ÿ"]
+    default: first = [:]
+    }
+    let leading = Array(first[letter] ?? "")
+    if !leading.isEmpty {
+      let rest = accents(for: letter, hasDedicatedUmlauts: hasDedicatedUmlauts).filter { !leading.contains($0) }
+      // ñ has a key of its own on the Spanish rows.
+      return (letter == "n" && language == .spanish ? [] : leading) + rest
+    }
     let table: [Character: String] = [
       "a": "àáâäæãåā", "c": "çćč", "e": "èéêëēėę", "i": "îïíīįì", "l": "ł", "n": "ñń",
-      "o": "ôöòóœøōõ", "s": "ßśš", "u": "ûüùúū", "y": "ÿ", "z": "žźż",
+      "o": "ôöòóœøōõ", "s": "ßśš", "u": "ûüùúū", "y": "ÿ", "z": "žźż", "'": "\u{2019}\u{2018}`",
     ]
     let accents = Array(table[letter] ?? "")
     // German already has these on its letter rows.
@@ -131,6 +212,7 @@ struct KeyGeometry {
     case 0xF6: return 0x6F
     case 0xFC: return 0x75
     case 0xDF: return 0x73
+    case 0xF1: return 0x6E  // ñ → n
     default: return code
     }
   }

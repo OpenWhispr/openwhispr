@@ -33,6 +33,9 @@ function toPolicyFailure(error) {
     // A DOMException's legacy numeric code (a fetch timeout's is 23) is not an
     // error code; renderers match codes as strings.
     ...(typeof error?.code === "string" && error.code ? { code: error.code } : {}),
+    ...(typeof error?.networkCode === "string" && error.networkCode
+      ? { networkCode: error.networkCode }
+      : {}),
     ...(Number.isInteger(error?.status) ? { status: error.status } : {}),
     ...(error?.minAppVersion ? { minAppVersion: error.minAppVersion } : {}),
     ...(error?.details !== undefined ? { details: error.details } : {}),

@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect } from 'react';
 import { ActivityIndicator, Alert, Platform, Pressable, StyleSheet, View } from 'react-native';
-import * as WebBrowser from 'expo-web-browser';
 import { router } from 'expo-router';
 import { Text } from '@/components/ui/Text';
 import { SettingsScreen } from '@/components/ui/SettingsScreen';
@@ -10,17 +9,14 @@ import { useAuthStore } from '@/store/useAuthStore';
 import { useGoogleCalendarStore } from '@/store/useGoogleCalendarStore';
 import type { GoogleCalendar, GoogleCalendarAccount } from '@/data/calendarTypes';
 import { confirmDestructive } from '@/lib/alerts';
+import { calendarOwnerUserId } from '@/lib/calendar/calendarAccountStatus';
 import { cn, getErrorMessage, safeHaptics } from '@/lib/utils';
 import { BRAND, iosColor } from '@/config/colors';
 import {
-  GOOGLE_AUTH_DISCOVERY,
   getGoogleCalendarClientId,
   getGoogleCalendarRedirectUri,
 } from '@/services/calendar/googleCalendarConfig';
-import { buildGoogleCalendarAuthRequest } from '@/services/calendar/googleCalendarAuth';
-import { captureGoogleCalendarException } from '@/services/calendar/googleCalendarTelemetry';
-
-WebBrowser.maybeCompleteAuthSession();
+import { useGoogleCalendarConnect } from '@/hooks/useGoogleCalendarConnect';
 
 const IS_IOS = Platform.OS === 'ios';
 
@@ -165,9 +161,10 @@ function Notice({ title, message, tone = 'neutral' }: NoticeProps) {
 type ConnectPanelProps = {
   onConnect: () => void;
   connecting: boolean;
+  disabled?: boolean;
 };
 
-function ConnectPanel({ onConnect, connecting }: ConnectPanelProps) {
+function ConnectPanel({ onConnect, connecting, disabled }: ConnectPanelProps) {
   return (
     <View
       style={styles.continuous}
@@ -192,6 +189,7 @@ function ConnectPanel({ onConnect, connecting }: ConnectPanelProps) {
           mdIcon="Link"
           onPress={onConnect}
           loading={connecting}
+          disabled={disabled}
           fullWidth
         />
       </View>
@@ -218,6 +216,7 @@ function OAuthDiagnosticsPanel() {
 type AccountBlockProps = {
   account: GoogleCalendarAccount;
   calendars: GoogleCalendar[];
+  connecting: boolean;
   refreshing: boolean;
   disconnecting: boolean;
   togglingCalendarIds: Record<number, boolean>;
@@ -231,9 +230,17 @@ type AccountBlockProps = {
   ) => void;
 };
 
+function accountErrorCopy(account: GoogleCalendarAccount): string | null {
+  if (account.status === 'needs_reconnect') {
+    return 'Google Calendar access expired or was revoked. Reconnect to resume syncing.';
+  }
+  return account.lastError || null;
+}
+
 function AccountBlock({
   account,
   calendars,
+  connecting,
   refreshing,
   disconnecting,
   togglingCalendarIds,
@@ -244,6 +251,9 @@ function AccountBlock({
 }: AccountBlockProps) {
   const visibleCalendars = calendars.filter((calendar) => !calendar.deletedAt);
   const selectedCount = visibleCalendars.filter((calendar) => calendar.selected === 1).length;
+  const errorMessage = accountErrorCopy(account);
+  const needsReconnect = account.status === 'needs_reconnect';
+  const hasSyncError = account.status === 'error';
 
   return (
     <View
@@ -280,39 +290,81 @@ function AccountBlock({
           </View>
         </View>
 
-        {account.lastError ? (
+        {errorMessage ? (
           <View style={styles.continuous} className="mt-3 rounded-lg bg-systemRed/10 px-3 py-2.5">
-            <Text className="text-xs leading-4 text-systemRed">{account.lastError}</Text>
+            <Text className="text-xs leading-4 text-systemRed">{errorMessage}</Text>
           </View>
         ) : null}
 
-        <View className="mt-4 flex-row gap-2">
-          <ActionButton
-            label="Refresh"
-            icon="arrow.clockwise"
-            mdIcon="RefreshCw"
-            onPress={() => onRefresh(account)}
-            loading={refreshing}
-            disabled={disconnecting}
-          />
-          {account.status === 'needs_reconnect' || account.status === 'error' ? (
-            <ActionButton
-              label="Reconnect"
-              icon="link"
-              mdIcon="Link"
-              onPress={onReconnect}
-              disabled={refreshing || disconnecting}
-            />
-          ) : null}
-          <ActionButton
-            label="Disconnect"
-            icon="trash"
-            mdIcon="Trash2"
-            onPress={() => onDisconnect(account)}
-            loading={disconnecting}
-            disabled={refreshing}
-            destructive
-          />
+        <View className="mt-4 gap-2">
+          {needsReconnect ? (
+            <>
+              <ActionButton
+                label="Reconnect"
+                icon="link"
+                mdIcon="Link"
+                onPress={onReconnect}
+                loading={connecting}
+                disabled={refreshing || disconnecting}
+                fullWidth
+              />
+              <ActionButton
+                label="Disconnect"
+                icon="trash"
+                mdIcon="Trash2"
+                onPress={() => onDisconnect(account)}
+                loading={disconnecting}
+                disabled={connecting || refreshing}
+                destructive
+                fullWidth
+              />
+            </>
+          ) : (
+            <>
+              <View className="flex-row gap-2">
+                <ActionButton
+                  label="Refresh"
+                  icon="arrow.clockwise"
+                  mdIcon="RefreshCw"
+                  onPress={() => onRefresh(account)}
+                  loading={refreshing}
+                  disabled={connecting || disconnecting}
+                />
+                {hasSyncError ? (
+                  <ActionButton
+                    label="Reconnect"
+                    icon="link"
+                    mdIcon="Link"
+                    onPress={onReconnect}
+                    loading={connecting}
+                    disabled={refreshing || disconnecting}
+                  />
+                ) : (
+                  <ActionButton
+                    label="Disconnect"
+                    icon="trash"
+                    mdIcon="Trash2"
+                    onPress={() => onDisconnect(account)}
+                    loading={disconnecting}
+                    disabled={connecting || refreshing}
+                    destructive
+                  />
+                )}
+              </View>
+              {hasSyncError ? (
+                <ActionButton
+                  label="Disconnect"
+                  icon="trash"
+                  mdIcon="Trash2"
+                  onPress={() => onDisconnect(account)}
+                  loading={disconnecting}
+                  disabled={connecting || refreshing}
+                  destructive
+                  fullWidth
+                />
+              ) : null}
+            </>
+          )}
         </View>
       </View>
 
@@ -376,17 +428,19 @@ export default function GoogleCalendarIntegrationScreen() {
   const accounts = useGoogleCalendarStore((state) => state.accounts);
   const calendarsByAccountId = useGoogleCalendarStore((state) => state.calendarsByAccountId);
   const isLoading = useGoogleCalendarStore((state) => state.isLoading);
-  const isConnecting = useGoogleCalendarStore((state) => state.isConnecting);
+  const revision = useGoogleCalendarStore((state) => state.accountRevision);
+  const current = useCallback(
+    () => useGoogleCalendarStore.getState().accountRevision === revision,
+    [revision],
+  );
   const refreshingAccountIds = useGoogleCalendarStore((state) => state.refreshingAccountIds);
   const disconnectingAccountIds = useGoogleCalendarStore((state) => state.disconnectingAccountIds);
   const togglingCalendarIds = useGoogleCalendarStore((state) => state.togglingCalendarIds);
   const error = useGoogleCalendarStore((state) => state.error);
   const load = useGoogleCalendarStore((state) => state.load);
-  const connect = useGoogleCalendarStore((state) => state.connect);
   const refresh = useGoogleCalendarStore((state) => state.refresh);
   const disconnect = useGoogleCalendarStore((state) => state.disconnect);
   const setCalendarSelected = useGoogleCalendarStore((state) => state.setCalendarSelected);
-  const setAuthSessionActive = useGoogleCalendarStore((state) => state.setAuthSessionActive);
 
   useEffect(() => {
     if (user) {
@@ -394,98 +448,41 @@ export default function GoogleCalendarIntegrationScreen() {
     }
   }, [load, user]);
 
-  const handleConnect = useCallback(async () => {
-    if (!user) {
-      Alert.alert('Sign in required', 'Sign in to connect Google Calendar.');
-      return;
-    }
-    if (!IS_IOS) {
-      Alert.alert('Not available', 'Google Calendar integration is available on iOS.');
-      return;
-    }
-
-    const clientId = getGoogleCalendarClientId();
-    if (!clientId) {
-      Alert.alert(
-        'Google Calendar unavailable',
-        'Google Calendar OAuth is not configured for this build.',
-      );
-      return;
-    }
-
-    const request = buildGoogleCalendarAuthRequest(clientId);
-    try {
-      setAuthSessionActive(true);
-      const result = await request.promptAsync(GOOGLE_AUTH_DISCOVERY);
-      if (result.type === 'cancel' || result.type === 'dismiss') return;
-      if (result.type === 'locked') {
-        Alert.alert('Google Calendar', 'Another sign-in flow is already in progress.');
-        return;
-      }
-      if (result.type === 'error') {
-        captureGoogleCalendarException(
-          result.error ?? new Error('Google Calendar authorization failed'),
-          'oauth_prompt',
-        );
-        Alert.alert(
-          'Google Calendar',
-          result.error?.message || 'Google Calendar authorization failed.',
-        );
-        return;
-      }
-      if (result.type !== 'success') {
-        Alert.alert('Google Calendar', 'Google Calendar authorization did not complete.');
-        return;
-      }
-      const code = result.params.code;
-      if (!code || !request.codeVerifier) {
-        Alert.alert('Google Calendar', 'Google did not return an authorization code.');
-        return;
-      }
-
-      await connect({
-        clientId,
-        code,
-        codeVerifier: request.codeVerifier,
-        redirectUri: request.redirectUri,
-      });
-      safeHaptics('success');
-    } catch (connectError) {
-      captureGoogleCalendarException(connectError, 'oauth_connect_ui');
-      Alert.alert(
-        'Google Calendar',
-        getErrorMessage(connectError, 'Unable to connect Google Calendar.'),
-      );
-    } finally {
-      setAuthSessionActive(false);
-    }
-  }, [connect, setAuthSessionActive, user]);
+  const { connect: connectGoogle, isConnecting } = useGoogleCalendarConnect();
+  const handleConnect = useCallback(() => {
+    connectGoogle().catch(() => undefined);
+  }, [connectGoogle]);
 
   const handleRefresh = useCallback(
     async (account: GoogleCalendarAccount) => {
+      if (!current()) return;
       try {
         safeHaptics('light');
         await refresh(account.id);
       } catch (refreshError) {
+        if (!current()) return;
         Alert.alert(
           'Refresh failed',
           getErrorMessage(refreshError, 'Unable to refresh Google Calendar.'),
         );
       }
     },
-    [refresh],
+    [current, refresh],
   );
 
   const handleDisconnect = useCallback(
     (account: GoogleCalendarAccount) => {
+      if (!current()) return;
       confirmDestructive(
         'Disconnect Google Calendar?',
         `Remove ${accountLabel(account)} and its cached calendar events from this device?`,
         async () => {
+          if (!current()) return;
           try {
             await disconnect(account.id);
-            safeHaptics('warning');
+            if (current()) safeHaptics('warning');
           } catch (disconnectError) {
+            if (!current()) return;
             Alert.alert(
               'Disconnect failed',
               getErrorMessage(disconnectError, 'Unable to disconnect Google Calendar.'),
@@ -495,22 +492,24 @@ export default function GoogleCalendarIntegrationScreen() {
         { destructiveLabel: 'Disconnect' },
       );
     },
-    [disconnect],
+    [current, disconnect],
   );
 
   const handleToggleCalendar = useCallback(
     async (account: GoogleCalendarAccount, calendar: GoogleCalendar, selected: boolean) => {
+      if (!current()) return;
       try {
         safeHaptics('selection');
         await setCalendarSelected(account.id, calendar.id, selected);
       } catch (toggleError) {
+        if (!current()) return;
         Alert.alert(
           'Calendar selection failed',
           getErrorMessage(toggleError, 'Unable to update calendar selection.'),
         );
       }
     },
-    [setCalendarSelected],
+    [current, setCalendarSelected],
   );
 
   if (!IS_IOS) {
@@ -524,7 +523,7 @@ export default function GoogleCalendarIntegrationScreen() {
     );
   }
 
-  if (!user) {
+  if (!calendarOwnerUserId(user)) {
     return (
       <SettingsScreen>
         <Notice
@@ -543,11 +542,18 @@ export default function GoogleCalendarIntegrationScreen() {
     );
   }
 
+  const anyDisconnecting = Object.values(disconnectingAccountIds).some(Boolean);
+  const showTopError = !!error && !accounts.some((account) => account.lastError === error);
+
   return (
     <SettingsScreen>
-      {error ? <Notice title="Google Calendar error" message={error} tone="error" /> : null}
+      {showTopError ? <Notice title="Google Calendar error" message={error} tone="error" /> : null}
 
-      <ConnectPanel onConnect={handleConnect} connecting={isConnecting} />
+      <ConnectPanel
+        onConnect={handleConnect}
+        connecting={isConnecting}
+        disabled={anyDisconnecting}
+      />
       <OAuthDiagnosticsPanel />
 
       {isLoading ? (
@@ -566,6 +572,7 @@ export default function GoogleCalendarIntegrationScreen() {
             key={account.id}
             account={account}
             calendars={calendarsByAccountId[account.id] ?? []}
+            connecting={isConnecting}
             refreshing={!!refreshingAccountIds[account.id]}
             disconnecting={!!disconnectingAccountIds[account.id]}
             togglingCalendarIds={togglingCalendarIds}

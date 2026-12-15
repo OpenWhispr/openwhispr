@@ -1,6 +1,8 @@
 const { net } = require("electron");
 const { createHash } = require("crypto");
 
+const { connectTimeoutError } = require("./streamingCloseError");
+
 const CORTI_ENVIRONMENTS = new Set(["eu", "us"]);
 const TENANT_PATTERN = /^[a-zA-Z0-9_-]+$/;
 // Corti access tokens live 5 minutes; refresh early so in-flight requests never race expiry.
@@ -20,7 +22,7 @@ function assertValidTarget(environment, tenant) {
   }
 }
 
-async function getCortiToken({ environment, tenant, clientId, clientSecret }, fetchImpl) {
+async function getCortiToken({ environment, tenant, clientId, clientSecret }, fetchImpl, signal) {
   assertValidTarget(environment, tenant);
 
   // The secret is part of the key (digested, never stored raw) so edited
@@ -38,7 +40,9 @@ async function getCortiToken({ environment, tenant, clientId, clientSecret }, fe
 
   const doFetch = fetchImpl || ((url, init) => net.fetch(url, init));
   const controller = new AbortController();
-  const timeoutHandle = setTimeout(() => controller.abort(), TOKEN_FETCH_TIMEOUT_MS);
+  const timeoutReason = connectTimeoutError("Corti authentication timed out");
+  const timeoutHandle = setTimeout(() => controller.abort(timeoutReason), TOKEN_FETCH_TIMEOUT_MS);
+  const requestSignal = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal;
   try {
     const response = await doFetch(
       `https://auth.${environment}.corti.app/realms/${tenant}/protocol/openid-connect/token`,
@@ -51,7 +55,7 @@ async function getCortiToken({ environment, tenant, clientId, clientSecret }, fe
           client_secret: clientSecret,
           scope: "openid",
         }).toString(),
-        signal: controller.signal,
+        signal: requestSignal,
       }
     );
 
@@ -73,6 +77,9 @@ async function getCortiToken({ environment, tenant, clientId, clientSecret }, fe
       expiresAt: Date.now() + (data.expires_in || 300) * 1000 - TOKEN_REFRESH_MARGIN_MS,
     });
     return data.access_token;
+  } catch (error) {
+    if (controller.signal.aborted && !signal?.aborted) throw timeoutReason;
+    throw error;
   } finally {
     clearTimeout(timeoutHandle);
   }

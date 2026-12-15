@@ -15,7 +15,11 @@ const MIME_EXTENSION: Record<string, string> = {
   'audio/mpeg': 'mp3',
   'audio/mp3': 'mp3',
   'audio/ogg': 'ogg',
-  'audio/opus': 'opus',
+  'audio/x-ogg': 'ogg',
+  'audio/oga': 'ogg',
+  'application/ogg': 'ogg',
+  'audio/opus': 'ogg',
+  'audio/x-opus': 'ogg',
   'audio/wav': 'wav',
   'audio/wave': 'wav',
   'audio/webm': 'webm',
@@ -82,6 +86,8 @@ export interface PendingBackfillState extends BackfillRetry {
    * a signed-out session).
    */
   awaitingConnection?: { accountId: string | null };
+  /** Stretches a resume transcribed but was stopped before giving speakers; the next one does. */
+  unlabelled?: AudioWindow[];
 }
 
 /** The wait after the first resume that got nothing through; it doubles per failed attempt. */
@@ -108,7 +114,7 @@ const writePendingBackfill = async (
   noteId: number,
   windows: AudioWindow[],
   retry: BackfillRetry | undefined,
-  extra: { awaitingConnection?: { accountId: string | null } },
+  extra: { awaitingConnection?: { accountId: string | null }; unlabelled?: AudioWindow[] },
 ): Promise<void> => {
   const uri = meetingBackfillUri(noteId);
   await FileSystem.writeAsStringAsync(
@@ -130,8 +136,16 @@ export async function savePendingBackfill(
   windows: AudioWindow[],
   /** Absent for audio no resume has tried yet. */
   retry?: BackfillRetry,
+  unlabelled: AudioWindow[] = [],
 ): Promise<void> {
-  await writePendingBackfill(noteId, windows, retry, {});
+  await writePendingBackfill(
+    noteId,
+    windows,
+    retry,
+    unlabelled.length > 0
+      ? { unlabelled: unlabelled.map(({ startMs, endMs }) => ({ startMs, endMs })) }
+      : {},
+  );
 }
 
 /**
@@ -176,6 +190,7 @@ export async function readPendingBackfillState(
       attempts?: unknown;
       lastAttemptAt?: unknown;
       awaitingConnection?: unknown;
+      unlabelled?: unknown;
     } | null;
     if (parsed?.version !== PENDING_BACKFILL_VERSION || !Array.isArray(parsed.windows)) return null;
     if (!parsed.windows.every(isWindow)) return null;
@@ -183,6 +198,9 @@ export async function readPendingBackfillState(
       windows: parsed.windows.map(({ startMs, endMs }) => ({ startMs, endMs })),
       attempts: Math.floor(nonNegativeNumber(parsed.attempts)),
       lastAttemptAt: nonNegativeNumber(parsed.lastAttemptAt),
+      ...(Array.isArray(parsed.unlabelled) && parsed.unlabelled.every(isWindow)
+        ? { unlabelled: parsed.unlabelled.map(({ startMs, endMs }) => ({ startMs, endMs })) }
+        : {}),
     };
     if (parsed.awaitingConnection === undefined) return state;
     // An owner that can't be read must never be taken for the account signed in now.
@@ -228,7 +246,7 @@ export function isWavAudioFile(input: {
   audioFileName?: string | null;
   audioMimeType?: string | null;
 }): boolean {
-  const mime = input.audioMimeType?.trim().toLowerCase();
+  const mime = input.audioMimeType?.split(';')[0]?.trim().toLowerCase();
   if (mime === 'audio/wav' || mime === 'audio/x-wav' || mime === 'audio/wave') return true;
 
   const fileName = input.audioFileName ?? input.audioUrl ?? '';
@@ -241,11 +259,12 @@ export function extensionForAudio(input: {
   audioFileName?: string | null;
   audioMimeType?: string | null;
 }): string {
-  const mime = input.audioMimeType?.trim().toLowerCase();
+  const mime = input.audioMimeType?.split(';')[0]?.trim().toLowerCase();
   if (mime && MIME_EXTENSION[mime]) return MIME_EXTENSION[mime];
 
   const fileName = input.audioFileName ?? input.audioUrl ?? '';
   const extension = fileName.split('?')[0]?.split('#')[0]?.split('.').pop()?.toLowerCase();
+  if (extension === 'opus' || extension === 'oga') return 'ogg';
   return extension && /^[a-z0-9]{1,8}$/.test(extension) ? extension : 'm4a';
 }
 

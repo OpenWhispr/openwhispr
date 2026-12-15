@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useRef } from "react";
+import { useState, useReducer, useCallback, useEffect, useRef } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { useToast } from "../components/ui/useToast";
@@ -18,7 +18,13 @@ import {
   type PolicyDecisionSnapshot,
 } from "../stores/policyRules";
 import type { PolicyScope } from "../types/policy";
-import { clearMissingLocalModelSelections } from "../stores/settingsStore";
+import {
+  clearMissingLocalModelSelections,
+  meetingUsesLocalModel,
+  recordMeetingLocalModelDeletion,
+} from "../stores/settingsStore";
+import { getRunnableSpeechModel } from "../models/registryData.js";
+import type { ConfirmDialogState } from "./useDialogs";
 import { forgetPendingLocalModelById } from "../components/onboarding/pendingLocalModels";
 import "../types/electron";
 
@@ -31,8 +37,17 @@ const PROGRESS_THROTTLE_MS = 100;
  */
 export const LOCAL_MODELS_CHANGED_EVENT = "openwhispr-local-models-changed";
 
-function notifyLocalModelsChanged(): void {
-  window.dispatchEvent(new Event(LOCAL_MODELS_CHANGED_EVENT));
+export interface LocalModelsChange {
+  modelType: ModelType;
+  action: "download" | "delete";
+}
+
+function notifyLocalModelsChanged(modelType: ModelType, action: LocalModelsChange["action"]): void {
+  window.dispatchEvent(
+    new CustomEvent<LocalModelsChange>(LOCAL_MODELS_CHANGED_EVENT, {
+      detail: { modelType, action },
+    })
+  );
 }
 
 export interface DownloadProgress {
@@ -44,6 +59,30 @@ export interface DownloadProgress {
 }
 
 export type ModelType = "whisper" | "llm" | "parakeet";
+
+function getModelDeleteConfirmation(
+  t: TFunction,
+  modelType: ModelType,
+  modelId: string
+): Omit<ConfirmDialogState, "open" | "onConfirm"> {
+  let description = t("transcription.deleteModel.description");
+  if (modelType !== "llm" && meetingUsesLocalModel(modelType, modelId)) {
+    const model =
+      modelType === "whisper"
+        ? getRunnableSpeechModel("whisperModels", modelId)
+        : getRunnableSpeechModel("parakeetModels", modelId);
+    description = t("transcription.deleteModel.usedByNoteRecording", {
+      model: model?.name ?? modelId,
+    });
+  }
+  return {
+    title: t("transcription.deleteModel.title"),
+    description,
+    confirmText: t("common.delete"),
+    cancelText: t("common.cancel"),
+    variant: "destructive",
+  };
+}
 
 interface UseModelDownloadOptions {
   modelType: ModelType;
@@ -64,6 +103,49 @@ interface ModelDownloadTerminalEvent {
 }
 
 type LLMDownloadProgressData = LocalLLMDownloadProgressEvent & { sequence?: number };
+
+type DownloadState = {
+  downloads: Record<string, LocalModelDownloadStatus>;
+  terminals: Record<string, number>;
+};
+type DownloadAction =
+  | { type: "progress" | "start"; status: LocalModelDownloadStatus }
+  | { type: "terminal" | "remove"; modelId: string; sequence?: number };
+
+export function modelDownloadTransition(
+  state: DownloadState,
+  action: DownloadAction
+): DownloadState {
+  if ("status" in action) {
+    const status = action.status;
+    const terminal = state.terminals[status.modelId];
+    if (action.type !== "start" && terminal !== undefined && status.sequence <= terminal)
+      return state;
+    const existing = state.downloads[status.modelId];
+    if (action.type !== "start" && existing && existing.sequence > status.sequence) return state;
+    return { ...state, downloads: { ...state.downloads, [status.modelId]: status } };
+  }
+  const { modelId, sequence } = action;
+  if (action.type === "terminal") {
+    return {
+      ...state,
+      terminals: {
+        ...state.terminals,
+        [modelId]: Math.max(
+          state.terminals[modelId] ?? 0,
+          sequence ?? state.downloads[modelId]?.sequence ?? 0
+        ),
+      },
+    };
+  }
+  const existing = state.downloads[modelId];
+  if (!existing) return state;
+  // A second terminal can arrive while the first reconciliation is still pending.
+  const terminal = Math.max(state.terminals[modelId] ?? 0, sequence ?? existing.sequence);
+  if (existing.sequence > terminal) return state;
+  const { [modelId]: _removed, ...downloads } = state.downloads;
+  return { ...state, downloads, terminals: { ...state.terminals, [modelId]: terminal } };
+}
 
 export function formatETA(seconds: number): string {
   if (seconds < 60) return `${Math.round(seconds)}s`;
@@ -144,7 +226,10 @@ export function useModelDownload({
 }: UseModelDownloadOptions) {
   const { t } = useTranslation();
   const { toast } = useToast();
-  const [downloads, setDownloads] = useState<Record<string, LocalModelDownloadStatus>>({});
+  const [{ downloads }, dispatchDownload] = useReducer(modelDownloadTransition, {
+    downloads: {},
+    terminals: {},
+  });
   const [cancellingModels, setCancellingModels] = useState<Set<string>>(new Set());
   const [downloadErrors, setDownloadErrors] = useState<Record<string, string>>({});
   const [downloadErrorCodes, setDownloadErrorCodes] = useState<Record<string, string | undefined>>(
@@ -154,7 +239,6 @@ export function useModelDownload({
   const localModelVerdict = usePolicyStore((state) => localModelVerdictKey(state, policyScope));
   const ownedRequestsRef = useRef(new Map<string, ModelDownloadTerminalEvent | null>());
   const settlingDownloadsRef = useRef(new Set<string>());
-  const terminalSequencesRef = useRef<Record<string, number>>({});
   const lastProgressUpdateRef = useRef<Record<string, number>>({});
   const onDownloadCompleteRef = useRef(onDownloadComplete);
   const onModelsClearedRef = useRef(onModelsCleared);
@@ -192,24 +276,13 @@ export function useModelDownload({
   const updateDownload = useCallback(
     (status: LocalModelDownloadStatus) => {
       if (status.modelType !== modelType) return;
-      setDownloads((current) => {
-        const terminalSequence = terminalSequencesRef.current[status.modelId] || 0;
-        if (status.sequence !== 0 && status.sequence <= terminalSequence) return current;
-        const existing = current[status.modelId];
-        if (existing && existing.sequence > status.sequence) return current;
-        return { ...current, [status.modelId]: status };
-      });
+      dispatchDownload({ type: "progress", status });
     },
     [modelType]
   );
 
   const removeDownload = useCallback((modelId: string, sequence?: number) => {
-    setDownloads((current) => {
-      const existing = current[modelId];
-      if (!existing || (sequence !== undefined && existing.sequence > sequence)) return current;
-      const { [modelId]: _removed, ...remaining } = current;
-      return remaining;
-    });
+    dispatchDownload({ type: "remove", modelId, sequence });
   }, []);
 
   const clearCancelling = useCallback((modelId: string) => {
@@ -272,17 +345,12 @@ export function useModelDownload({
       code?: string,
       sequence?: number
     ): Promise<void> => {
-      if (sequence !== undefined) {
-        terminalSequencesRef.current[modelId] = Math.max(
-          terminalSequencesRef.current[modelId] || 0,
-          sequence
-        );
-      }
+      dispatchDownload({ type: "terminal", modelId, sequence });
       if (ownedRequestsRef.current.has(modelId)) {
         ownedRequestsRef.current.set(modelId, { type, error, code, sequence });
         return;
       }
-      if (type === "complete") notifyLocalModelsChanged();
+      if (type === "complete") notifyLocalModelsChanged(modelType, "download");
       if (type === "error" && !isCancellation(error, code)) {
         const message = getDownloadErrorMessage(
           t,
@@ -293,7 +361,7 @@ export function useModelDownload({
       }
       await settleDownload(modelId, sequence);
     },
-    [reportError, settleDownload, t]
+    [modelType, reportError, settleDownload, t]
   );
 
   const handleNativeProgress = useCallback(
@@ -404,14 +472,17 @@ export function useModelDownload({
         const { [modelId]: _removed, ...remaining } = current;
         return remaining;
       });
-      updateDownload({
-        modelType,
-        modelId,
-        phase: "downloading",
-        progress: 0,
-        downloadedBytes: 0,
-        totalBytes: 0,
-        sequence: 0,
+      dispatchDownload({
+        type: "start",
+        status: {
+          modelType,
+          modelId,
+          phase: "downloading",
+          progress: 0,
+          downloadedBytes: 0,
+          totalBytes: 0,
+          sequence: 0,
+        },
       });
       lastProgressUpdateRef.current[modelId] = 0;
 
@@ -429,7 +500,7 @@ export function useModelDownload({
 
         if (result?.success) {
           succeeded = true;
-          notifyLocalModelsChanged();
+          notifyLocalModelsChanged(modelType, "download");
           const currentPolicy = usePolicyStore.getState();
           // Only the account matters: a rotated token is the same member.
           if (
@@ -479,7 +550,7 @@ export function useModelDownload({
             terminalEvent.sequence
           );
         } else if (!keepActiveDownloadState) {
-          await settleDownload(modelId);
+          await settleDownload(modelId, terminalEvent?.sequence);
         }
       }
       return succeeded;
@@ -500,26 +571,21 @@ export function useModelDownload({
   const deleteModel = useCallback(
     async (modelId: string, onComplete?: () => void) => {
       try {
-        if (modelType === "whisper") {
-          const result = await window.electronAPI?.deleteWhisperModel(modelId);
-          if (result?.success) {
-            toast({
-              title: t("hooks.modelDownload.modelDeleted.title"),
-              description: t("hooks.modelDownload.modelDeleted.descriptionWithSpace", {
-                sizeMb: result.freed_mb,
-              }),
-            });
-          }
-        } else if (modelType === "parakeet") {
-          const result = await window.electronAPI?.deleteParakeetModel(modelId);
-          if (result?.success) {
-            toast({
-              title: t("hooks.modelDownload.modelDeleted.title"),
-              description: t("hooks.modelDownload.modelDeleted.descriptionWithSpace", {
-                sizeMb: result.freed_mb,
-              }),
-            });
-          }
+        if (modelType !== "llm") {
+          const result =
+            modelType === "whisper"
+              ? await window.electronAPI?.deleteWhisperModel(modelId)
+              : await window.electronAPI?.deleteParakeetModel(modelId);
+          if (!result?.success) throw new Error(result?.error ?? "");
+          recordMeetingLocalModelDeletion(modelType, modelId);
+          toast({
+            title: t("hooks.modelDownload.modelDeleted.title"),
+            description: result.deleted
+              ? t("hooks.modelDownload.modelDeleted.descriptionWithSpace", {
+                  sizeMb: result.freed_mb,
+                })
+              : t("hooks.modelDownload.modelDeleted.description"),
+          });
         } else {
           // model-delete reports failure by resolving, not throwing — leaving the
           // model on disk, so the scopes pointing at it must stay untouched.
@@ -531,7 +597,7 @@ export function useModelDownload({
             description: t("hooks.modelDownload.modelDeleted.description"),
           });
         }
-        notifyLocalModelsChanged();
+        notifyLocalModelsChanged(modelType, "delete");
         onComplete?.();
       } catch (error: unknown) {
         const errorMessage = error instanceof Error ? error.message : String(error);
@@ -543,6 +609,32 @@ export function useModelDownload({
       }
     },
     [modelType, t, toast]
+  );
+
+  const confirmDeleteModel = useCallback(
+    async (
+      modelId: string,
+      showConfirm: (dialog: Omit<ConfirmDialogState, "open">) => void,
+      onComplete?: () => void
+    ): Promise<void> => {
+      if (
+        modelType !== "llm" &&
+        (await window.electronAPI
+          ?.isMeetingSpeechModelInUse?.(modelType, modelId)
+          .catch(() => false))
+      ) {
+        toast({
+          title: t("transcription.deleteModel.title"),
+          description: t("transcription.deleteModel.recordingInProgress"),
+        });
+        return;
+      }
+      showConfirm({
+        ...getModelDeleteConfirmation(t, modelType, modelId),
+        onConfirm: () => deleteModel(modelId, onComplete),
+      });
+    },
+    [deleteModel, modelType, t, toast]
   );
 
   const cancelDownload = useCallback(
@@ -600,6 +692,7 @@ export function useModelDownload({
     isCancellingModel: (modelId: string) => cancellingModels.has(modelId),
     downloadModel,
     deleteModel,
+    confirmDeleteModel,
     cancelDownload,
     formatETA,
   };

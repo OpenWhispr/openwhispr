@@ -1,4 +1,5 @@
 import React from 'react';
+import { Platform } from 'react-native';
 import { fireEvent, render, screen } from '@testing-library/react-native';
 
 const mockRouterPush = jest.fn();
@@ -35,4 +36,15 @@ describe('PreferencesScreen — keyboard entry', () => {
     fireEvent.press(screen.getByText('Keyboard'));
     expect(mockRouterPush).toHaveBeenCalledWith('/(account)/keyboard');
   });
+});
+
+it('skips keyboard-only options on Android', () => {
+  jest.replaceProperty(Platform, 'OS', 'android');
+  try {
+    render(<PreferencesScreen />);
+    expect(screen.getByText('Transcription Language')).toBeTruthy();
+    expect(screen.queryByText('Keyboard')).toBeNull();
+  } finally {
+    jest.restoreAllMocks();
+  }
 });

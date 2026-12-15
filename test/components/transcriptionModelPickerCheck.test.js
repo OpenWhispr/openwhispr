@@ -1,5 +1,6 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
+const { act } = require("react");
 const { mountSettingsPanel } = require("../lib/settingsPanelHarness");
 const {
   managedPolicy,
@@ -565,6 +566,158 @@ const managedSpeech = (allowedLocalModels) =>
 const localTabs = (panel) => panel.find((node) => node.props?.selectedId !== undefined)[0];
 const tabIds = (panel) => localTabs(panel).props.providers.map((tab) => tab.id);
 
+test("an unreadable Whisper row preserves the saved selection and leaves healthy rows usable", async (t) => {
+  const selections = [];
+  const panel = await mount(t, {
+    overrides: {
+      mode: "local",
+      selectedLocalProvider: "whisper",
+      selectedLocalModel: "base",
+      onLocalModelSelect: (model) => selections.push(model),
+    },
+    electronAPI: {
+      ...DOWNLOADS,
+      listWhisperModels: async () => ({
+        success: true,
+        models: [
+          { model: "base", downloaded: false, success: false, code: "EACCES" },
+          { model: "tiny", downloaded: true, success: true },
+        ],
+      }),
+    },
+  });
+  assert.deepEqual(selections, []);
+  assert.equal(panel.find((node) => node.props?.modelId === "base")[0].props.unavailable, true);
+  await act(async () => panel.find((node) => node.props?.modelId === "tiny")[0].props.onSelect());
+  assert.deepEqual(selections, ["tiny"]);
+});
+
+for (const [provider, model, unknown] of [
+  ["whisper", "base", "tiny"],
+  ["nvidia", "parakeet-tdt-0.6b-v3", "nemotron-speech-streaming-en-0.6b"],
+]) {
+  test(`Settings can delete unreadable ${provider} files without selecting or overwriting them`, async (t) => {
+    const deleted = [];
+    const selected = [];
+    const list = async () => ({
+      success: true,
+      models: [
+        deleted.length
+          ? { model, downloaded: false, success: true }
+          : { model, downloaded: false, success: false, filesPresent: true },
+        { model: unknown, downloaded: false, success: false },
+      ],
+    });
+    const remove = async (id) => {
+      deleted.push(id);
+      return { success: true };
+    };
+    const panel = await mount(t, {
+      overrides: {
+        mode: "local",
+        selectedLocalProvider: provider,
+        onLocalModelSelect: (id) => selected.push(id),
+      },
+      electronAPI: {
+        ...DOWNLOADS,
+        checkParakeetInstallation: async () => ({ supported: true }),
+        [provider === "whisper" ? "listWhisperModels" : "listParakeetModels"]: list,
+        [provider === "whisper" ? "deleteWhisperModel" : "deleteParakeetModel"]: remove,
+      },
+    });
+    const card = (id) => panel.find((node) => node.props?.modelId === id)[0];
+    const markup = (id) => require("react-dom/server").renderToStaticMarkup(card(id));
+    assert.match(markup(model), /aria-label="common.delete"/);
+    assert.doesNotMatch(markup(model), /common.download|common.active/);
+    assert.doesNotMatch(markup(unknown), /common.delete|common.download|common.active/);
+    await act(async () => card(model).props.onDelete());
+    const dialog = panel.find(
+      (node) => node.props?.open && typeof node.props.onConfirm === "function"
+    )[0];
+    await act(async () => dialog.props.onConfirm());
+    assert.deepEqual(deleted, [model]);
+    assert.deepEqual(selected, []);
+    await panel.setProps({ mode: "cloud" });
+    await panel.setProps({ mode: "local" });
+    assert.match(markup(model), /common.download/);
+  });
+}
+
+test("a failed inventory does not offer to download over unknown files", async (t) => {
+  const panel = await mount(t, {
+    overrides: { mode: "local", selectedLocalProvider: "whisper" },
+    electronAPI: {
+      ...DOWNLOADS,
+      listWhisperModels: async () => ({ success: false, models: [] }),
+      listParakeetModels: async () => {
+        throw new Error("inventory offline");
+      },
+    },
+  });
+  for (const [provider, model] of [
+    ["whisper", "base"],
+    ["nvidia", "parakeet-tdt-0.6b-v3"],
+  ]) {
+    await panel.selectTab(provider);
+    const card = panel.find((node) => node.props?.modelId === model)[0];
+    assert.doesNotMatch(
+      require("react-dom/server").renderToStaticMarkup(card),
+      /common.download|common.delete/
+    );
+  }
+});
+
+test("an unsupported, unapproved family remains browsable to delete its known files", async (t) => {
+  const model = "parakeet-tdt-0.6b-v3";
+  const panel = await mount(t, {
+    policy: managedSpeech(["base"]),
+    overrides: { mode: "local", selectedLocalProvider: "whisper" },
+    electronAPI: {
+      ...DOWNLOADS,
+      checkParakeetInstallation: async () => ({ supported: false }),
+      listWhisperModels: async () => ({ success: true, models: [] }),
+      listParakeetModels: async () => ({
+        success: true,
+        models: [{ model, downloaded: false, success: false, filesPresent: true }],
+      }),
+    },
+  });
+  assert.deepEqual(tabIds(panel), ["whisper", "nvidia"]);
+  await panel.selectTab("nvidia");
+  const card = panel.find((node) => node.props?.modelId === model)[0];
+  assert.match(
+    require("react-dom/server").renderToStaticMarkup(card),
+    /aria-label="common.delete"/
+  );
+});
+
+test("opening Note Recording leaves a missing Whisper selection for the user to replace", async (t) => {
+  const selections = [];
+  const panel = await mount(t, {
+    overrides: {
+      transcriptionContext: "meeting",
+      mode: "local",
+      selectedLocalProvider: "whisper",
+      selectedLocalModel: "base",
+      onLocalModelSelect: (model) => selections.push(model),
+    },
+    electronAPI: {
+      ...DOWNLOADS,
+      listWhisperModels: async () => ({
+        success: true,
+        models: [
+          { model: "base", downloaded: false },
+          { model: "tiny", downloaded: true },
+        ],
+      }),
+    },
+  });
+  assert.deepEqual(selections, []);
+  const replacement = panel.find((node) => node.props?.modelId === "tiny")[0];
+  await act(async () => replacement.props.onSelect());
+  assert.deepEqual(selections, ["tiny"]);
+});
+
 test("a restricted member sees only families with an approved or installed model", async (t) => {
   const panel = await localPicker(t, {
     policy: managedSpeech(["base"]),
@@ -609,7 +762,7 @@ test("a guest keeps every tab", async (t) => {
   const panel = await localPicker(t, {
     overrides: { selectedLocalProvider: "whisper", selectedLocalModel: "" },
   });
-  assert.deepEqual(tabIds(panel), ["oruk", "whisper", "nvidia", "cohere"]);
+  assert.deepEqual(tabIds(panel), ["openwhispr", "oruk", "whisper", "nvidia", "cohere"]);
 });
 
 test("an unsupported Mac reroutes a blank sherpa selection to Whisper", async (t) => {
@@ -910,7 +1063,7 @@ test("a blank Note Recording provider names the dictation provider it runs on", 
   assert.equal(hint(panel), undefined, "Deepgram is already in use");
 });
 
-test("Dictation Settings keeps a working inherited Note Recording route when selecting Scribe", async (t) => {
+test("Dictation Settings keeps a working inherited Note Recording route when selecting a batch-only provider", async (t) => {
   // Legacy BYOK users could keep the default OpenAI provider without writing a provider key.
   const panel = await mount(t, {
     settings: { _providerSettingsMigrated: "", cloudTranscriptionMode: "byok" },
@@ -945,10 +1098,10 @@ test("Dictation Settings keeps a working inherited Note Recording route when sel
   assert.equal(deepgramRecording.model, "nova-3");
 
   await panel.setProps({ selectedCloudProvider: "deepgram", selectedCloudModel: "nova-3" });
-  await panel.selectTab("elevenlabs");
-  await panel.selectModel("scribe_v2");
-  assert.equal(panel.state().cloudTranscriptionProvider, "elevenlabs");
-  assert.equal(panel.state().cloudTranscriptionModel, "scribe_v2");
+  await panel.selectTab("groq");
+  await panel.selectModel("whisper-large-v3-turbo");
+  assert.equal(panel.state().cloudTranscriptionProvider, "groq");
+  assert.equal(panel.state().cloudTranscriptionModel, "whisper-large-v3-turbo");
   assert.deepEqual(recording(), deepgramRecording);
   assert.equal(localStorage.getItem("meetingCloudTranscriptionProvider"), "deepgram");
   assert.equal(localStorage.getItem("meetingCloudTranscriptionModel"), "nova-3");
@@ -999,6 +1152,82 @@ test("ElevenLabs shows the dictionary surcharge on dictation and Note Recording"
     selectedCloudModel: "scribe_v3",
   });
   assert.equal(notices().length, 0);
+});
+
+test("GPT-Live-Transcribe leads the OpenAI Dictation and Note Recording pickers", async (t) => {
+  const selected = [];
+  const panel = await mount(t, {
+    overrides: {
+      selectedCloudProvider: "openai",
+      selectedCloudModel: "gpt-transcribe",
+      onCloudModelSelect: (id) => selected.push(id),
+    },
+  });
+  const model = "gpt-live-transcribe";
+  const options = () =>
+    panel.find((node) => typeof node.props?.onModelSelect === "function")[0].props.models;
+  const modelIds = () => options().map((option) => option.value);
+  const recordedAudioLabel = () => options().find(({ value }) => value === "gpt-transcribe").label;
+  assert.equal(recordedAudioLabel(), "GPT-Transcribe");
+
+  const registry = await panel.vite.ssrLoadModule("/models/registryData.js");
+  const { data, manifestVersion } = registry.getRegistrySnapshot();
+  const openai = data.transcriptionProviders.find(({ id }) => id === "openai");
+  openai.models.find(({ id }) => id === "gpt-transcribe").name = "GPT Transcribe";
+  await act(() => registry.replaceRegistryData({ data, manifestVersion: manifestVersion + 1 }));
+  assert.equal(recordedAudioLabel(), "GPT-Transcribe");
+
+  assert.deepEqual(modelIds(), [
+    model,
+    "gpt-transcribe",
+    "gpt-4o-mini-transcribe",
+    "gpt-4o-transcribe",
+    "whisper-1",
+  ]);
+  await panel.selectModel(model);
+  assert.deepEqual(selected, [model]);
+
+  await panel.setProps({ transcriptionContext: "meeting", streamingOnly: true });
+  assert.deepEqual(modelIds(), [model, "gpt-4o-mini-transcribe", "gpt-4o-transcribe"]);
+  await panel.selectModel(model);
+  assert.deepEqual(selected, [model, model]);
+  await panel.setProps({ transcriptionContext: "upload", streamingOnly: false });
+  assert.equal(modelIds()[0], "gpt-transcribe");
+  assert.ok(!modelIds().includes(model));
+});
+
+test("Scribe v3 Live appears in the ElevenLabs dictation and Note Recording pickers, not upload", async (t) => {
+  const selected = [];
+  const panel = await mount(t, {
+    overrides: {
+      selectedCloudProvider: "elevenlabs",
+      selectedCloudModel: "scribe_v3",
+      onCloudModelSelect: (id) => selected.push(id),
+    },
+  });
+  const model = "scribe_v3_live";
+  const modelIds = () =>
+    panel
+      .find((node) => typeof node.props?.onModelSelect === "function")[0]
+      .props.models.map((option) => option.value);
+
+  assert.ok(modelIds().includes(model));
+  await panel.selectModel(model);
+  assert.deepEqual(selected, [model]);
+
+  await panel.setProps({
+    transcriptionContext: "meeting",
+    streamingOnly: true,
+    selectedCloudModel: model,
+  });
+  assert.ok(modelIds().includes(model));
+
+  await panel.setProps({
+    transcriptionContext: "upload",
+    streamingOnly: false,
+    selectedCloudModel: "scribe_v3",
+  });
+  assert.ok(!modelIds().includes(model));
 });
 
 test("AssemblyAI Dictation needs LLM approval to appear or save, while realtime stays selectable", async (t) => {
@@ -1059,4 +1288,102 @@ test("the dictation picker explains the current cleanup setting only for selecte
   await panel.selectTab("assemblyai");
   await panel.setProps({ transcriptionContext: "upload" });
   assert.equal(hint(), undefined);
+});
+
+test("Zoom keeps three model rows and preserves the selected language when the saved model is restored", async (t) => {
+  const selected = [];
+  const panel = await mount(t, {
+    overrides: {
+      selectedCloudProvider: "zoom",
+      selectedCloudModel: "zoom-scribe-en",
+      onCloudModelSelect: (model) => selected.push(model),
+    },
+  });
+  const modelList = () =>
+    panel.find((node) => typeof node.props?.renderModelAccessory === "function")[0];
+  const list = modelList();
+  assert.equal(list.props.models.length, 3);
+  const standard = list.props.models.find((model) => model.value === "zoom-scribe-en");
+  const selector = list.props.renderModelAccessory(standard);
+  assert.equal(selector.props.value, "zoom-scribe-en");
+  selector.props.onValueChange("zoom-scribe-zh");
+  assert.equal(selected.at(-1), "zoom-scribe-zh");
+  await panel.setProps({ selectedCloudModel: "zoom-scribe-zh" });
+  assert.equal(modelList().props.selectedModel, "zoom-scribe-zh");
+  assert.equal(modelList().props.models.length, 3);
+  assert.ok(modelList().props.models.some((model) => model.value === "zoom-scribe-zh"));
+  assert.equal(selected.filter((model) => model === "zoom-scribe-multilingual").length, 0);
+  const staleLanguageSelect = modelList().props.renderModelAccessory(
+    modelList().props.models.find((model) => model.value === "zoom-scribe-zh")
+  ).props.onValueChange;
+  const beforeRevocation = [...selected];
+  await panel.setPolicy(
+    managedTranscription({
+      allowedModes: ["providers"],
+      allowedByokProviders: ["openai"],
+    })
+  );
+  staleLanguageSelect("zoom-scribe-fr");
+  assert.deepEqual(
+    selected,
+    beforeRevocation,
+    "a stale language selector cannot save a revoked provider"
+  );
+});
+
+test("Sarvam defaults to code-mixed output and saves the selected mode", async (t) => {
+  const panel = await mount(t, {
+    overrides: { selectedCloudProvider: "sarvam", selectedCloudModel: "saaras:v4" },
+  });
+  assert.equal(panel.state().sarvamMode, "codemix");
+  for (const mode of ["transcribe", "translate", "verbatim", "translit", "codemix"]) {
+    await panel.choose(mode);
+    assert.equal(panel.state().sarvamMode, mode);
+  }
+});
+
+test("a user who never chose a Sarvam mode stores none, so a new default reaches them", async (t) => {
+  const panel = await mount(t, {
+    overrides: { selectedCloudProvider: "sarvam", selectedCloudModel: "saaras:v4" },
+  });
+  await panel.setProps({ transcriptionContext: "upload" });
+  assert.equal(panel.state().uploadSarvamMode, "codemix");
+  assert.equal(localStorage.getItem("meetingSarvamMode"), null);
+  assert.equal(localStorage.getItem("uploadSarvamMode"), null);
+});
+
+test("each Sarvam picker preserves its own output mode after upgrading a shared preference", async (t) => {
+  const panel = await mount(t, {
+    overrides: { selectedCloudProvider: "sarvam", selectedCloudModel: "saaras:v4" },
+    settings: { sarvamMode: "translate", meetingSarvamMode: "translit" },
+  });
+  const selectedMode = () =>
+    panel.find((node) => typeof node.props?.onValueChange === "function")[0].props.value;
+  await panel.setProps({ transcriptionContext: "upload" });
+  assert.equal(selectedMode(), "translate");
+  await panel.choose("verbatim");
+  await panel.setProps({ transcriptionContext: "meeting" });
+  assert.equal(selectedMode(), "translit");
+  await panel.choose("codemix");
+  await panel.setProps({ transcriptionContext: "dictation" });
+  assert.equal(selectedMode(), "translate");
+  assert.equal(localStorage.getItem("meetingSarvamMode"), "codemix");
+  assert.equal(localStorage.getItem("uploadSarvamMode"), "verbatim");
+});
+
+test("a new dictation mode stays in dictation when Settings reopens", async (t) => {
+  const panel = await mount(t, {
+    overrides: { selectedCloudProvider: "sarvam", selectedCloudModel: "saaras:v4" },
+  });
+  await panel.choose("translate");
+  await panel.unmount();
+
+  panel.vite.moduleGraph.invalidateAll();
+  const { useSettingsStore } = await panel.vite.ssrLoadModule("/stores/settingsStore.ts");
+  const settings = useSettingsStore.getState();
+  assert.equal(settings.sarvamMode, "translate");
+  assert.equal(settings.meetingSarvamMode, "codemix");
+  assert.equal(settings.uploadSarvamMode, "codemix");
+  assert.equal(localStorage.getItem("meetingSarvamMode"), null);
+  assert.equal(localStorage.getItem("uploadSarvamMode"), null);
 });

@@ -127,8 +127,12 @@ export function VoicePill({
   // heard (--voice-level) while the call listens or speaks.
   useSoundMeter(pillRef, live, readLevel);
 
-  const surface = inModal ? "bg-surface-1 dark:bg-surface-2" : "agent-panel bg-surface-0";
-  const capFill = inModal ? "fill-surface-1 dark:fill-surface-2" : "fill-[var(--color-surface-0)]";
+  const surface = inModal
+    ? "bg-surface-secondary dark:bg-surface-tertiary"
+    : "agent-panel bg-surface-primary";
+  const capFill = inModal
+    ? "fill-surface-secondary dark:fill-surface-tertiary"
+    : "fill-[var(--color-surface-primary)]";
 
   return (
     <div
@@ -154,7 +158,7 @@ export function VoicePill({
           width={CAP_WIDTH}
           height={CAP_HEIGHT}
           viewBox={`0 0 ${CAP_WIDTH} ${CAP_HEIGHT}`}
-          className={cn("absolute inset-0 overflow-visible stroke-border", capFill)}
+          className={cn("absolute inset-0 overflow-visible stroke-border-default", capFill)}
           aria-hidden="true"
         >
           <path d={CAP_PATH} />
@@ -170,7 +174,7 @@ export function VoicePill({
           aria-live="polite"
           title={glow ? undefined : label}
           className={cn(
-            "relative max-w-[150px] truncate text-[13px] text-foreground/90",
+            "relative max-w-[150px] truncate text-[13px] text-primary/90",
             starting && "agent-shimmer-text",
             glow && "sr-only"
           )}
@@ -204,14 +208,14 @@ export function VoicePill({
             onClick={onShowCard}
             aria-label={t("agentWindow.call.actions.showCard")}
             title={t("agentWindow.call.actions.showCard")}
-            className="absolute inset-x-6 inset-y-0 rounded-t-xl focus:outline-none focus-visible:ring-1 focus-visible:ring-ring/40"
+            className="absolute inset-x-6 inset-y-0 rounded-t-xl focus:outline-none focus-visible:ring-1 focus-visible:ring-focus/40"
           />
         )}
       </div>
       <div
         data-voice-pill-body
         className={cn(
-          "relative flex h-[38px] w-full cursor-grab items-center rounded-full border border-border ps-3.5 pe-1.5 text-muted-foreground shadow-[var(--shadow-card)] active:cursor-grabbing",
+          "relative flex h-[38px] w-full cursor-grab items-center rounded-full border border-default ps-3.5 pe-1.5 text-secondary shadow-[var(--shadow-card)] active:cursor-grabbing",
           surface
         )}
         {...dragHandlers}
@@ -221,7 +225,7 @@ export function VoicePill({
           <button
             type="button"
             onClick={onLeave}
-            className="ms-auto flex h-7 min-w-0 items-center gap-1.5 rounded-full px-2.5 text-[13px] text-foreground transition-colors hover:bg-foreground/10 focus:outline-none focus-visible:ring-1 focus-visible:ring-ring/40"
+            className="ms-auto flex h-7 min-w-0 items-center gap-1.5 rounded-full px-2.5 text-[13px] text-primary transition-colors hover:bg-text-primary/10 focus:outline-none focus-visible:ring-1 focus-visible:ring-focus/40"
           >
             <Keyboard size={15} className="shrink-0" />
             <span className="truncate">{t("agentWindow.call.actions.backToText")}</span>
@@ -236,7 +240,7 @@ export function VoicePill({
               aria-label={t("agentWindow.call.actions.settings")}
               aria-pressed={settingsOpen}
               title={t("agentWindow.call.actions.settings")}
-              className={cn(ICON_BUTTON, settingsOpen && "bg-foreground/10 text-foreground")}
+              className={cn(ICON_BUTTON, settingsOpen && "bg-text-primary/10 text-primary")}
             >
               <Settings size={15} />
             </button>
@@ -274,7 +278,7 @@ export function VoicePill({
                 onClick={onStopReply}
                 aria-label={t("agentWindow.call.actions.stopReply")}
                 title={t("agentWindow.call.actions.stopReply")}
-                className="voice-pill-swap voice-pill-swap-slow ms-1 flex size-6 shrink-0 items-center justify-center rounded-full bg-foreground text-background transition-[filter] hover:brightness-90 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                className="voice-pill-swap voice-pill-swap-slow ms-1 flex size-6 shrink-0 items-center justify-center rounded-full bg-text-primary text-surface-primary transition-[filter] hover:brightness-90 focus:outline-none focus-visible:ring-2 focus-visible:ring-focus/40"
               >
                 <span className="size-2.5 rounded-[2px] bg-current" aria-hidden="true" />
               </button>
@@ -285,7 +289,7 @@ export function VoicePill({
                 onClick={onEnd}
                 aria-label={t("agentWindow.call.actions.end")}
                 title={t("agentWindow.call.actions.end")}
-                className="voice-pill-swap ms-1 flex size-6 shrink-0 items-center justify-center rounded-full bg-destructive text-white transition-[filter] hover:brightness-110 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                className="voice-pill-swap ms-1 flex size-6 shrink-0 items-center justify-center rounded-full bg-red-solid text-white transition-[filter] hover:brightness-110 focus:outline-none focus-visible:ring-2 focus-visible:ring-focus/40"
               >
                 <X size={14} strokeWidth={2.5} />
               </button>

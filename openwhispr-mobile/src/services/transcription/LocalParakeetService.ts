@@ -5,6 +5,7 @@ import {
   downloadParakeetModel,
   stagedParakeetBytes,
 } from './parakeetModelDownloader';
+import { LOCAL_MODEL_TITLES } from '../../lib/localModelCatalog';
 import { refreshKeyboardEngine } from './keyboardEngineRefresh';
 import { tokenTimingsToWhisperSegments } from './parakeetSegments';
 
@@ -13,6 +14,7 @@ export interface ParakeetTranscribeServiceOptions {
   /** Base ISO code hint for v3's language filter; omit for auto language ID. Ignored by v2. */
   language?: string;
   wordTimestamps?: boolean;
+  segmentTimestamps?: boolean;
 }
 
 /**
@@ -94,6 +96,9 @@ export class LocalParakeetService {
     if (this.currentVersion === version) {
       return;
     }
+    // Native prepare releases the loaded engine before loading the new one, so a failed load
+    // leaves nothing warm.
+    this.currentVersion = null;
     await ParakeetASR.prepare(version);
     this.currentVersion = version;
   }
@@ -110,18 +115,21 @@ export class LocalParakeetService {
     if (!(await ParakeetASR.isModelDownloaded(options.version))) {
       // Message must satisfy isLocalModelMissingError so the Home screen's
       // download-or-cloud-once fallback prompt keeps working.
-      throw new Error(
-        `Model "Parakeet ${options.version}" is not available. Please download it first from Settings.`,
-      );
+      const label =
+        options.version === 'ribbon-1'
+          ? LOCAL_MODEL_TITLES['openwhispr-ribbon-1']
+          : `Parakeet ${options.version}`;
+      throw new Error(`Model "${label}" is not available. Please download it first from Settings.`);
     }
 
     return this.runExclusive(async () => {
       await this.ensurePrepared(options.version);
 
+      const wantTimings = Boolean(options.wordTimestamps || options.segmentTimestamps);
       const startTime = Date.now();
       const result = await ParakeetASR.transcribe(audioUri, options.version, {
         language: options.language,
-        tokenTimings: options.wordTimestamps ?? false,
+        tokenTimings: wantTimings,
       });
 
       return {
@@ -129,8 +137,11 @@ export class LocalParakeetService {
         duration: result.audioSeconds,
         provider: 'local' as const,
         processingMs: Date.now() - startTime,
-        ...(options.wordTimestamps
-          ? { segments: tokenTimingsToWhisperSegments(result.tokenTimings ?? []) }
+        ...(wantTimings
+          ? {
+              segments: tokenTimingsToWhisperSegments(result.tokenTimings ?? []),
+              segmentGranularity: 'word' as const,
+            }
           : {}),
       };
     });

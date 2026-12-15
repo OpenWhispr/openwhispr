@@ -3,6 +3,7 @@ import { StyleSheet, View } from 'react-native';
 import { Text } from '@/components/ui/Text';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GLASS_CAPSULE_SIZE } from '@/components/ui/GlassIconButton';
+import { readableColumn } from '@/components/ui/readableColumn';
 
 type Props = {
   title: string;
@@ -19,7 +20,7 @@ const TITLE_GUTTER = GLASS_CAPSULE_SIZE + 12;
 export function TabScreenHeader({ title, left, right }: Props) {
   const insets = useSafeAreaInsets();
   return (
-    <View className="px-4" style={{ paddingTop: insets.top + 8 }}>
+    <View className="px-4" style={[readableColumn, { paddingTop: insets.top + 8 }]}>
       <View className="min-h-[44px] flex-row items-center justify-between">
         <View>{left}</View>
         <View pointerEvents="none" testID="screen-header-title" style={styles.titleWrap}>

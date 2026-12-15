@@ -2,8 +2,42 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
+const vm = require("node:vm");
 
 const read = (relativePath) => fs.readFileSync(path.join(__dirname, "../..", relativePath), "utf8");
+
+test("legacy sign-in keeps its cookie until the bearer is successfully stored", async () => {
+  const source = read("main.js").match(
+    /async function migrateCookieToBearerToken\(\) \{[\s\S]*?\n\}/
+  );
+  assert.ok(source);
+  let writable = false;
+  const calls = [];
+  const store = {
+    get: () => null,
+    set: (token) => {
+      calls.push(token);
+      return { success: writable };
+    },
+  };
+  const cookies = {
+    get: async () => [{ value: "legacy" }],
+    remove: async () => calls.push("removed"),
+  };
+  const migrate = vm.runInNewContext(`(${source[0]})`, {
+    require: () => store,
+    getOauthCookieName: () => "session",
+    resolveAuthUrl: () => "https://auth.example.test",
+    exchangeSignedTokenForRawBearer: async () => "bearer",
+    session: { defaultSession: { cookies } },
+    debugLogger: null,
+  });
+  await migrate();
+  assert.deepEqual(calls, ["bearer"]);
+  writable = true;
+  await migrate();
+  assert.deepEqual(calls, ["bearer", "bearer", "removed"]);
+});
 
 // The offline scope-restore behavior hangs off wiring points that unit
 // tests cannot reach; pin them at the source level.

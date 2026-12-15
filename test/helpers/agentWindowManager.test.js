@@ -549,6 +549,30 @@ test("on Windows the window sits above the whole dictation window, which takes e
   assert.equal(win.bounds.y + win.bounds.height, 768);
 });
 
+test("Windows nudges the pill's size on every show so button presses reach it again", async () => {
+  for (const [platform, expected] of [
+    ["win32", 2],
+    ["darwin", 0],
+    ["linux", 0],
+  ]) {
+    cursor = { x: 100, y: 100 };
+    const { manager, win } = await openedManager({ platform });
+    const shown = { ...win.bounds };
+    assert.equal(manager.hide(fromAgent(win)), true);
+    win.calls.length = 0;
+
+    // Shown again at the same bounds: nothing else resizes it (#3723).
+    manager.handleHotkey();
+    await new Promise((resolve) => setImmediate(resolve));
+    const setBounds = win.calls.filter(([name]) => name === "setBounds").map(([, b]) => b);
+    assert.equal(setBounds.length, expected, platform);
+    if (expected) {
+      assert.deepEqual(setBounds, [{ ...shown, width: shown.width + 1 }, shown]);
+    }
+    assert.deepEqual(win.bounds, shown, platform);
+  }
+});
+
 test("Ask assistant opens on the cursor's display, not the last dictation target's", async () => {
   cursor = { x: 100, y: 100 };
   created.length = 0;
@@ -897,21 +921,50 @@ test("a wake-word command carries its selection as context from another app", as
   ]);
 });
 
+test("a wake-word command carries the route and workspace it was spoken on", async () => {
+  const { manager, win } = await openedManager();
+  win.sent.length = 0;
+
+  manager.deliverCommand({
+    text: "what's next",
+    inferenceRoute: "managed:member:workspace-a",
+    workspaceId: "workspace-a",
+  });
+  assert.deepEqual(win.sent, [
+    {
+      channel: "agent-window-command",
+      payload: {
+        text: "what's next",
+        inferenceRoute: "managed:member:workspace-a",
+        workspaceId: "workspace-a",
+        attachment: null,
+        selectedContext: null,
+      },
+    },
+  ]);
+});
+
 test("a command waiting for the renderer is dropped if its account was replaced meanwhile", async () => {
   const { manager, win } = await openedManager();
   win.contentsListeners.get("did-navigate")({}, "http://app/?agent=true", 200, "OK");
   win.sent.length = 0;
 
   let current = true;
-  assert.equal(manager.deliverCommand({ text: "what's next" }, { isCurrent: () => current }), true);
+  const droppedDelivery = manager.deliverCommand(
+    { text: "what's next" },
+    { isCurrent: () => current }
+  );
   assert.deepEqual(win.sent, [], "the new renderer is not ready yet");
   current = false;
   manager.markReady(fromAgent(win));
+  assert.equal(await droppedDelivery, false);
+  assert.equal(win.visible, false, "the window hides instead of staying open empty");
   assert.deepEqual(win.sent, []);
 
   win.contentsListeners.get("did-navigate")({}, "http://app/?agent=true", 200, "OK");
-  manager.deliverCommand({ text: "what's next" }, { isCurrent: () => true });
+  const delivered = manager.deliverCommand({ text: "what's next" }, { isCurrent: () => true });
   manager.markReady(fromAgent(win));
+  assert.equal(await delivered, true);
   assert.equal(win.sent.at(-1).channel, "agent-window-command");
 });
 

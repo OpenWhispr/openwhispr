@@ -6,6 +6,10 @@
 // table is unit-testable without Electron.
 
 const { readPolicyResponseError } = require("./policyResponseError");
+const {
+  DEFAULT_OPENAI_REALTIME_MODEL,
+  getHostedTranscriptionLanguageHint,
+} = require("../utils/languageSupport.ts");
 
 const dual = (streams, factory) =>
   streams === 2 ? Promise.all([factory(), factory()]) : factory();
@@ -21,11 +25,23 @@ function requirePurpose({ purpose }) {
   });
 }
 
+// The API meters OpenWhispr Cloud meeting time per recording, so a managed
+// meeting mint names its recording; renewals and reconnects send the same id.
+function managedMintBody(options, fields = {}) {
+  const purpose = requirePurpose(options);
+  return {
+    ...fields,
+    purpose,
+    ...(purpose === "meeting" && options.sessionId ? { meetingSessionId: options.sessionId } : {}),
+  };
+}
+
 const REALTIME_TOKEN_PROVIDERS = {
   "assemblyai-realtime": async (
     { environmentManager, proxyFetch, postServerToken },
     options,
-    streams
+    streams,
+    signal
   ) => {
     if (options.mode === "byok") {
       const apiKey = environmentManager.getAssemblyAIKey();
@@ -35,11 +51,14 @@ const REALTIME_TOKEN_PROVIDERS = {
       return dual(streams, async () => {
         const response = await proxyFetch(
           "https://streaming.assemblyai.com/v3/token?expires_in_seconds=60",
-          { headers: { Authorization: apiKey } }
+          { headers: { Authorization: apiKey }, ...(signal ? { signal } : {}) }
         );
         if (!response.ok) {
           const err = await response.json().catch(() => ({}));
-          throw new Error(err.error || `AssemblyAI token request failed: ${response.status}`);
+          throw Object.assign(
+            new Error(err.error || `AssemblyAI token request failed: ${response.status}`),
+            { status: response.status }
+          );
         }
         const data = await response.json();
         if (!data.token) throw new Error("No AssemblyAI token received");
@@ -47,15 +66,20 @@ const REALTIME_TOKEN_PROVIDERS = {
       });
     }
     return dual(streams, async () => {
-      const data = await postServerToken("/api/streaming-token", {
-        purpose: requirePurpose(options),
+      const data = await postServerToken("/api/streaming-token", managedMintBody(options), {
+        signal,
       });
       if (!data.token) throw new Error("No AssemblyAI token received");
       return data.token;
     });
   },
 
-  "deepgram-realtime": async ({ environmentManager, postServerToken }, options, streams) => {
+  "deepgram-realtime": async (
+    { environmentManager, postServerToken },
+    options,
+    streams,
+    signal
+  ) => {
     if (options.mode === "byok") {
       const apiKey = environmentManager.getDeepgramKey();
       if (!apiKey) {
@@ -64,15 +88,19 @@ const REALTIME_TOKEN_PROVIDERS = {
       return duplicate(streams, apiKey);
     }
     return dual(streams, async () => {
-      const data = await postServerToken("/api/deepgram-streaming-token", {
-        purpose: requirePurpose(options),
-      });
+      const data = await postServerToken(
+        "/api/deepgram-streaming-token",
+        managedMintBody(options),
+        {
+          signal,
+        }
+      );
       if (!data.token) throw new Error("No Deepgram token received");
       return data.token;
     });
   },
 
-  "gemini-realtime": async ({ environmentManager, postServerToken }, options, streams) => {
+  "gemini-realtime": async ({ environmentManager, postServerToken }, options, streams, signal) => {
     if (options.mode === "byok") {
       const apiKey = environmentManager.getGeminiKey();
       if (!apiKey) {
@@ -82,28 +110,122 @@ const REALTIME_TOKEN_PROVIDERS = {
       // and is not consumed by a handshake, so both streams can share it.
       return duplicate(streams, apiKey);
     }
-    // Managed tokens are minted with uses:1, so N sockets need N mints.
+
+    if (options.purpose === "meeting") {
+      const fields = {
+        gatewayVersion: options.gatewayVersion ?? 1,
+        streams: streams || 1,
+        ...(options.channel ? { channel: options.channel } : {}),
+        ...(options.language && options.language !== "auto" ? { language: options.language } : {}),
+      };
+      const buildMeetingSession = (data, streamToken) => {
+        const gatewayUrl = data.gatewayUrl || data.websocketUrl;
+        if (!gatewayUrl) return streamToken;
+        return {
+          token: streamToken,
+          gatewayUrl,
+          websocketUrl: gatewayUrl,
+          ...(typeof data.model === "string" ? { model: data.model } : {}),
+          ...(typeof data.targetLanguage === "string"
+            ? { targetLanguage: data.targetLanguage }
+            : {}),
+          ...(typeof data.omitLanguage === "boolean" ? { omitLanguage: data.omitLanguage } : {}),
+        };
+      };
+
+      const data = await postServerToken(
+        "/api/gemini-live-token",
+        managedMintBody(options, fields),
+        { signal }
+      );
+      if (streams === 2) {
+        if (Array.isArray(data.clientSecrets) && data.clientSecrets.length >= 2) {
+          return [
+            buildMeetingSession(data, data.clientSecrets[0]),
+            buildMeetingSession(data, data.clientSecrets[1]),
+          ];
+        }
+        const firstToken = data.token || data.clientSecret;
+        if (!firstToken) throw new Error("No Gemini token received");
+        const secondData = await postServerToken(
+          "/api/gemini-live-token",
+          managedMintBody(options, {
+            ...fields,
+            streams: 1,
+            ...(!options.channel ? { channel: "system" } : {}),
+          }),
+          { signal }
+        );
+        const secondToken = secondData.token || secondData.clientSecret;
+        if (!secondToken) throw new Error("No Gemini token received");
+        return [
+          buildMeetingSession(data, firstToken),
+          buildMeetingSession(secondData, secondToken),
+        ];
+      }
+      const singleToken = data.clientSecrets?.[0] || data.token || data.clientSecret;
+      if (!singleToken) throw new Error("No Gemini token received");
+      return buildMeetingSession(data, singleToken);
+    }
+
+    // Managed dictation tokens are minted with uses:1, so N sockets need N mints.
     return dual(streams, async () => {
-      const data = await postServerToken("/api/gemini-live-token", {
-        purpose: requirePurpose(options),
-      });
+      const fields = {
+        ...(options.gatewayVersion === 1 ? { gatewayVersion: 1 } : {}),
+        ...(options.gatewayVersion === 1 && options.language && options.language !== "auto"
+          ? { language: options.language }
+          : {}),
+        ...(options.gatewayVersion === 1 && options.cleanupOptions
+          ? { cleanup: true, cleanupOptions: options.cleanupOptions }
+          : {}),
+      };
+      const data = await postServerToken(
+        "/api/gemini-live-token",
+        managedMintBody(options, fields),
+        { signal }
+      );
       if (!data.token) throw new Error("No Gemini token received");
+      const gatewayUrl = data.websocketUrl || data.gatewayUrl;
+      if (options.gatewayVersion === 1 && gatewayUrl) {
+        return {
+          token: data.token,
+          websocketUrl: gatewayUrl,
+          ...(typeof data.model === "string" ? { model: data.model } : {}),
+          ...(typeof data.routedBackend === "string" ? { routedBackend: data.routedBackend } : {}),
+          ...(typeof data.supportsLivePartials === "boolean"
+            ? { supportsLivePartials: data.supportsLivePartials }
+            : {}),
+          cleanup: data.cleanup === true,
+          cleanupModel: data.cleanupModel,
+        };
+      }
       return data.token;
     });
   },
 
-  "corti-realtime": async ({ mintCortiToken }, options, streams) => {
+  "corti-realtime": async ({ mintCortiToken }, options, streams, signal) => {
     // One token covers both meeting streams; it's only used at the WSS handshake.
-    const { token } = await mintCortiToken(options);
+    const { token } = await mintCortiToken(options, signal);
     return duplicate(streams, token);
   },
 
+  // Zoom Scribe has no handshake token: the saved key opens the Live socket.
+  "zoom-realtime": async ({ environmentManager }, options, streams) => {
+    const apiKey = environmentManager.getZoomScribeKey();
+    if (!apiKey) {
+      throw new Error("No Zoom Scribe API key configured. Add your key in Settings.");
+    }
+    return duplicate(streams, apiKey);
+  },
+
   // OpenWhispr Cloud has no ElevenLabs session to mint, so the saved key is the
-  // credential in either mode. The server-side socket sends it as a header.
+  // credential for BYOK dictation and meeting transcription. The server-side socket sends it as a header.
   "elevenlabs-realtime": async ({ environmentManager }, options, streams) => {
-    if (options.purpose !== "meeting") {
+    const allowed =
+      options.purpose === "meeting" || (options.purpose === "dictation" && options.mode === "byok");
+    if (!allowed) {
       throw new Error(
-        "ElevenLabs realtime credentials are only available for meeting transcription."
+        "ElevenLabs realtime credentials are only available for BYOK dictation or meeting transcription."
       );
     }
     const apiKey = environmentManager.getElevenlabsKey();
@@ -123,18 +245,40 @@ const REALTIME_TOKEN_PROVIDERS = {
     return duplicate(streams, apiKey);
   },
 
-  "openai-realtime": async ({ environmentManager, postServerToken }, options, streams) => {
+  "sarvam-realtime": async ({ environmentManager }, options, streams) => {
+    if (options.mode !== "byok") throw new Error("Sarvam AI requires a personal API key");
+    const apiKey = environmentManager.getSarvamKey();
+    if (!apiKey) {
+      throw Object.assign(new Error("No Sarvam AI API key configured. Add your key in Settings."), {
+        code: "NO_API",
+      });
+    }
+    return duplicate(streams, apiKey);
+  },
+
+  "openai-realtime": async ({ environmentManager, postServerToken }, options, streams, signal) => {
     if (options.mode === "byok") {
       const apiKey = environmentManager.getOpenAIKey();
       if (!apiKey) throw new Error("No OpenAI API key configured. Add your key in Settings.");
       return duplicate(streams, apiKey);
     }
-    const data = await postServerToken("/api/openai-realtime-token", {
-      purpose: requirePurpose(options),
-      model: options.model,
-      language: options.language,
-      streams: streams || 1,
-    });
+    const data = await postServerToken(
+      "/api/openai-realtime-token",
+      managedMintBody(options, {
+        model: options.model,
+        language: getHostedTranscriptionLanguageHint(
+          options.model || DEFAULT_OPENAI_REALTIME_MODEL,
+          options.language
+        ),
+        streams: streams || 1,
+        ...(options.channel ? { channel: options.channel } : {}),
+        ...(options.purpose === "meeting" ? { includeLogprobs: true } : {}),
+        ...(Array.isArray(options.keyterms) && options.keyterms.length > 0
+          ? { keyterms: options.keyterms.slice(0, 100) }
+          : {}),
+      }),
+      { signal }
+    );
     if (streams === 2) {
       if (!data.clientSecrets || data.clientSecrets.length < 2) {
         throw new Error("Expected two client secrets for dual-stream");
@@ -146,12 +290,12 @@ const REALTIME_TOKEN_PROVIDERS = {
   },
 };
 
-async function fetchRealtimeTokenForProvider(provider, deps, options, { streams } = {}) {
+async function fetchRealtimeTokenForProvider(provider, deps, options, { streams, signal } = {}) {
   const acquire = REALTIME_TOKEN_PROVIDERS[provider];
   if (!acquire) {
     throw new Error(`Unsupported realtime token provider: ${provider}`);
   }
-  return acquire(deps, options, streams);
+  return acquire(deps, options, streams, signal);
 }
 
 // Managed tokens are minted by the OpenWhispr API. The API answers a stale session
@@ -164,7 +308,7 @@ function createServerTokenPoster({
   withPolicyHeaders,
   classifyAndLog,
 }) {
-  return async (path, body = {}) => {
+  return async (path, body = {}, { signal } = {}) => {
     const apiUrl = getApiUrl();
     if (!apiUrl) {
       const err = new Error("OpenWhispr API URL not configured");
@@ -182,8 +326,10 @@ function createServerTokenPoster({
         method: "POST",
         headers: withPolicyHeaders({ "Content-Type": "application/json", ...authHeader }),
         body: JSON.stringify(body),
+        ...(signal ? { signal } : {}),
       });
     } catch (err) {
+      if (signal?.aborted) throw err;
       const classified = classifyAndLog(err, url);
       if (classified.isNetworkError) {
         throw Object.assign(new Error(err.message || "Network request failed"), {

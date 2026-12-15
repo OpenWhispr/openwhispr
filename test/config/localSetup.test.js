@@ -16,7 +16,7 @@ const mac = (o) => ({
   appleChip: { generation: 5, tier: "Pro" },
   memoryGb: 48,
   graphicsName: null,
-  nvidia: null,
+  gpu: null,
   parakeetSupported: true,
   systemLanguages: ["en"],
   ...o,
@@ -30,12 +30,14 @@ const pc = (o) => ({
   appleChip: null,
   memoryGb: 16,
   graphicsName: "Intel Iris Xe",
-  nvidia: null,
+  gpu: null,
   parakeetSupported: true,
   systemLanguages: ["en"],
   ...o,
 });
 const rtx = { name: "NVIDIA GeForce RTX 4060", vramMb: 8188 };
+const rx9070 = { name: "AMD Radeon RX 9070", vramMb: 16384 };
+const arc = { name: "Intel Arc B580 Graphics", vramMb: 12288 };
 
 const UNMANAGED = { status: "unmanaged", policy: null, appVersion: null };
 const managed = ({
@@ -99,32 +101,48 @@ test("classifies the §8 machine types", async () => {
   // a tier the table doesn't know
   assert.equal(c(mac({ appleChip: { generation: 4, tier: "Nano" } })), "mac-16-plus");
   assert.equal(c(mac({ appleChip: { generation: 1, tier: "" }, memoryGb: 8 })), "mac-under-16");
-  // Intel Mac
+  // Intel Mac (never classified as pc-gpu even with discrete VRAM)
   assert.equal(c(mac({ arch: "x64", appleChip: null, memoryGb: 16 })), "pc-16-plus");
+  assert.equal(c(mac({ arch: "x64", appleChip: null, memoryGb: 16, gpu: rx9070 })), "pc-16-plus");
   assert.equal(c(pc({ memoryGb: 8 })), "pc-under-16");
-  assert.equal(c(pc({ nvidia: rtx })), "pc-nvidia");
-  assert.equal(c(pc({ nvidia: { name: "NVIDIA GeForce MX450", vramMb: 2048 } })), "pc-16-plus");
+  assert.equal(c(pc({ gpu: rtx })), "pc-gpu");
+  assert.equal(c(pc({ memoryGb: 32, gpu: rx9070 })), "pc-gpu");
+  assert.equal(c(pc({ gpu: arc })), "pc-gpu");
+  // An arch with no Vulkan graphics pack stays CPU-classified
+  assert.equal(c(pc({ arch: "arm64", gpu: rx9070 })), "pc-16-plus");
+  assert.equal(c(pc({ gpu: { name: "NVIDIA GeForce MX450", vramMb: 2048 } })), "pc-16-plus");
+  assert.equal(c(pc({ gpu: { name: "AMD Radeon Graphics", vramMb: 512 } })), "pc-16-plus");
   const gtx = { name: "NVIDIA GeForce GTX 1650", vramMb: null };
-  assert.equal(c(pc({ memoryGb: 8, nvidia: gtx })), "pc-under-16");
-  const linux = pc({ platform: "linux", nvidia: { name: "RTX 3080", vramMb: 10240 } });
-  assert.equal(c(linux), "pc-nvidia");
+  assert.equal(c(pc({ memoryGb: 8, gpu: gtx })), "pc-under-16");
+  const linux = pc({ platform: "linux", gpu: { name: "RTX 3080", vramMb: 10240 } });
+  assert.equal(c(linux), "pc-gpu");
+  assert.equal(c(pc({ platform: "linux", gpu: rx9070 })), "pc-gpu");
 });
 
 test("language pick follows design §6.2 and call 4", async () => {
   const { pickDictationModel } = await load();
   const m = (langs, p = mac({})) => pickDictationModel(langs, p).modelId;
-  assert.equal(m(["en-US"]), "parakeet-unified-en-0.6b");
-  assert.equal(m(["en-GB", "de"]), "orukeet-v0.1.0");
-  assert.equal(m(["pt-BR"]), "orukeet-v0.1.0");
+  assert.equal(m(["en-US"]), "openwhispr-ribbon-1");
+  assert.equal(m(["en-GB", "de"]), "openwhispr-ribbon-1");
+  assert.equal(m(["pt-BR"]), "openwhispr-ribbon-1");
   assert.equal(m(["hi"]), "nemotron-3.5-asr-streaming-0.6b");
   assert.equal(m(["hi", "en-US"]), "nemotron-3.5-asr-streaming-0.6b");
   assert.equal(m(["hi", "fr"]), "small");
-  assert.equal(m(["es", "ja"]), "small");
-  assert.equal(m(["zh-TW"]), "small");
-  assert.equal(m(["nb"]), "small"); // Norwegian: whisper yes, Orukeet no
-  assert.equal(m([]), "parakeet-unified-en-0.6b");
-  assert.equal(m(["auto"]), "parakeet-unified-en-0.6b");
-  // a language no local model knows goes to Whisper, never the English-only model
+  assert.equal(m(["es", "ja"]), "cohere-transcribe-2.0-nano");
+  assert.equal(m(["zh-TW"]), "cohere-transcribe-2.0-nano");
+  assert.equal(m(["en-US", "zh-CN"]), "cohere-transcribe-2.0-nano");
+  assert.equal(m(["ar"]), "cohere-transcribe-2.0-nano");
+  assert.equal(m(["ko", "vi"]), "cohere-transcribe-2.0-nano");
+  // European languages shared with Cohere still stay on Ribbon 1
+  assert.equal(m(["el", "pl"]), "openwhispr-ribbon-1");
+  // Mixed Russian + Japanese: neither Ribbon 1 nor Cohere covers both, so Whisper detects
+  assert.equal(m(["ru", "ja"]), "small");
+  // Intel Mac has no onnxruntime-node darwin/x64 binding, so Cohere 2 Nano falls back to Whisper
+  assert.equal(m(["ja"], mac({ arch: "x64", appleChip: null })), "small");
+  assert.equal(m(["nb"]), "small"); // Norwegian: whisper yes, Parakeet v3 / Ribbon / Cohere no
+  assert.equal(m([]), "openwhispr-ribbon-1");
+  assert.equal(m(["auto"]), "openwhispr-ribbon-1");
+  // a language no local model knows goes to Whisper, never the English/European model
   assert.equal(m(["xx-unsupported"]), "small");
   assert.equal(m(["yue"]), "small");
   assert.equal(m(["fil-PH"]), "small"); // Filipino is Whisper's Tagalog
@@ -132,27 +150,29 @@ test("language pick follows design §6.2 and call 4", async () => {
   assert.equal(m(["en-US"], mac({ parakeetSupported: false })), "small");
   assert.equal(pickDictationModel(["en-US"], mac({ parakeetSupported: false })).group, "olderMac");
   assert.equal(pickDictationModel(["en-GB", "de"], mac({})).group, "european");
+  assert.equal(pickDictationModel(["zh-TW"], mac({})).group, "cohere");
 });
 
-test("never offers a model for a language it lacks", async () => {
+test("selects a supported local model, falling back to Whisper auto-detection for cloud-only languages", async () => {
   const { pickDictationModel } = await load();
-  const englishFallback = table.models.dictation.english;
   for (const { code, whisper } of languageRegistry.languages) {
     if (code === "auto") continue;
     const base = code.split("-")[0].toLowerCase();
     const { modelId } = pickDictationModel([code], mac({}));
+    const hasLocalModel =
+      whisper ||
+      Object.values(registry.parakeetModels).some((model) =>
+        model.supportedLanguages?.includes(base)
+      );
+    if (!hasLocalModel) {
+      assert.equal(modelId, table.models.dictation.other, code);
+      continue;
+    }
     const parakeet = registry.parakeetModels[modelId];
     const ok =
       (parakeet && (parakeet.supportedLanguages || []).includes(base)) ||
-      (registry.whisperModels[modelId] && whisper === true) ||
-      modelId === englishFallback;
+      (registry.whisperModels[modelId] && whisper === true);
     assert.ok(ok, `${code} → ${modelId}`);
-    // The English fallback is only used for English or a language nothing local supports.
-    if (modelId === englishFallback && base !== "en") {
-      assert.equal(whisper, false, `${code} fell back to English but Whisper supports it`);
-      const european = registry.parakeetModels[table.models.dictation.european];
-      assert.ok(!european.supportedLanguages.includes(base), `${code} is in Orukeet's list`);
-    }
   }
 });
 
@@ -161,7 +181,8 @@ test("each table machine gets its table labels", async () => {
     // Too slow as well, but too little memory is the reason the user can act on.
     [pc({ memoryGb: 8 }), "pc-under-16", ["fast", "slower", "unavailable"], "memory"],
     [pc({}), "pc-16-plus", ["fast", "slower", "unavailable"], "tooSlow"],
-    [pc({ nvidia: rtx }), "pc-nvidia", ["fast", "fast", "slower"], undefined],
+    [pc({ gpu: rtx }), "pc-gpu", ["fast", "fast", "slower"], undefined],
+    [pc({ memoryGb: 32, gpu: rx9070 }), "pc-gpu", ["fast", "fast", "slower"], undefined],
     [mac({ memoryGb: 8 }), "mac-under-16", ["fast", "unavailable", "unavailable"], "memory"],
     [mac({ appleChip: null }), "mac-16-plus", ["fast", "slower", "unavailable"], "tooSlow"],
     [mac({}), "mac-m5-pro", ["fast", "fast", "slower"], undefined],
@@ -179,15 +200,30 @@ test("each table machine gets its table labels", async () => {
     assert.equal(p.machineType, machineType);
     assert.deepEqual(labels(p), expected, machineType);
     if (assistantReason) assert.equal(row(p, "assistant").reason, assistantReason, machineType);
-    if (machineType !== "pc-nvidia") assert.equal(p.graphicsPack, null, machineType);
+    if (machineType !== "pc-gpu") assert.equal(p.graphicsPack, null, machineType);
   }
-  assert.deepEqual((await plan(pc({ nvidia: rtx }))).graphicsPack, {
+  assert.deepEqual((await plan(pc({ gpu: rtx }))).graphicsPack, {
     kind: "llamaVulkan",
     id: "llama-vulkan",
     bytes: table.graphicsPackBytes["win32-x64"],
   });
-  const linux = await plan(pc({ platform: "linux", nvidia: rtx }));
+  assert.deepEqual((await plan(pc({ memoryGb: 32, gpu: rx9070 }))).graphicsPack, {
+    kind: "llamaVulkan",
+    id: "llama-vulkan",
+    bytes: table.graphicsPackBytes["win32-x64"],
+  });
+  const linux = await plan(pc({ platform: "linux", gpu: rtx }));
   assert.equal(linux.graphicsPack.bytes, table.graphicsPackBytes["linux-x64"]);
+});
+
+test("dictation names the spoken languages no local model transcribes", async () => {
+  const bodo = await plan(mac({}), { spokenLanguages: ["en-IN", "brx", "or"] });
+  assert.equal(row(bodo, "dictation").modelId, table.models.dictation.other);
+  assert.deepEqual(row(bodo, "dictation").line, {
+    key: "languageNotLocal",
+    languages: ["brx", "or"],
+  });
+  assert.equal(row(await plan(mac({})), "dictation").line, null);
 });
 
 test("rows follow memory needs on top of the table, per platform", async () => {
@@ -196,7 +232,7 @@ test("rows follow memory needs on top of the table, per platform", async () => {
   assert.equal(row(mac8, "assistant").reason, "memory");
   assert.deepEqual(row(mac8, "cleanup").line, {
     key: "notEnoughMemory",
-    model: "Qwen3.5 2B",
+    model: "OpenWhispr Text Edit 2B",
     neededGb: 16,
     haveGb: 8,
   });
@@ -210,11 +246,11 @@ test("rows follow memory needs on top of the table, per platform", async () => {
   const pc8 = await plan(pc({ memoryGb: 8 }));
   assert.equal(row(pc8, "cleanup").label, "slower");
 
-  const nvidia8 = await plan(pc({ memoryGb: 8, nvidia: rtx }));
-  assert.equal(nvidia8.machineType, "pc-nvidia");
-  assert.equal(row(nvidia8, "assistant").label, "unavailable");
-  assert.equal(row(nvidia8, "assistant").reason, "memory");
-  assert.equal(row(nvidia8, "assistant").line.neededGb, 16);
+  const gpu8 = await plan(pc({ memoryGb: 8, gpu: rtx }));
+  assert.equal(gpu8.machineType, "pc-gpu");
+  assert.equal(row(gpu8, "assistant").label, "unavailable");
+  assert.equal(row(gpu8, "assistant").reason, "memory");
+  assert.equal(row(gpu8, "assistant").line.neededGb, 16);
 
   const pc6 = await plan(pc({ memoryGb: 6 }));
   assert.equal(row(pc6, "cleanup").reason, "memory");
@@ -228,13 +264,16 @@ test("rows follow memory needs on top of the table, per platform", async () => {
 });
 
 test("Whisper Small on a PC reads slower, other languages on a Mac don't", async () => {
-  const ja = { spokenLanguages: ["ja"] };
-  const pcJa = row(await plan(pc({}), ja), "dictation");
-  assert.equal(pcJa.modelId, "small");
-  assert.equal(pcJa.label, "slower");
+  const nb = { spokenLanguages: ["nb"] };
+  const pcNb = row(await plan(pc({}), nb), "dictation");
+  assert.equal(pcNb.modelId, "small");
+  assert.equal(pcNb.label, "slower");
+  const pcJa = row(await plan(pc({}), { spokenLanguages: ["ja"] }), "dictation");
+  assert.equal(pcJa.modelId, "cohere-transcribe-2.0-nano");
+  assert.equal(pcJa.label, "fast");
   assert.equal(row(await plan(pc({})), "dictation").label, "fast");
-  const macJa = row(await plan(mac({ appleChip: null }), ja), "dictation");
-  assert.equal(macJa.label, "fast");
+  const macNb = row(await plan(mac({ appleChip: null }), nb), "dictation");
+  assert.equal(macNb.label, "fast");
 });
 
 test("rows quote no seconds: only an organisation or memory reason gets a line", async () => {
@@ -244,7 +283,8 @@ test("rows quote no seconds: only an organisation or memory reason gets a line",
     mac({ appleChip: { generation: 1, tier: "" } }),
     mac({ parakeetSupported: false }),
     pc({}),
-    pc({ nvidia: rtx }),
+    pc({ gpu: rtx }),
+    pc({ memoryGb: 32, gpu: rx9070 }),
   ];
   for (const profile of machines) {
     for (const r of (await plan(profile)).rows) {
@@ -260,7 +300,11 @@ test("cleanup starts off on processor-only PCs and on everywhere else", async ()
   const starts = async (profile) => (await plan(profile)).startingSwitches;
   assert.deepEqual(await starts(pc({})), { cleanup: false, assistant: true });
   assert.deepEqual(await starts(pc({ memoryGb: 8 })), { cleanup: false, assistant: true });
-  assert.deepEqual(await starts(pc({ nvidia: rtx })), { cleanup: true, assistant: true });
+  assert.deepEqual(await starts(pc({ gpu: rtx })), { cleanup: true, assistant: true });
+  assert.deepEqual(await starts(pc({ memoryGb: 32, gpu: rx9070 })), {
+    cleanup: true,
+    assistant: true,
+  });
   assert.deepEqual(await starts(mac({})), { cleanup: true, assistant: true });
   assert.deepEqual(await starts(mac({ appleChip: { generation: 2, tier: "" } })), {
     cleanup: true,
@@ -284,27 +328,27 @@ test("cleanup starts off on processor-only PCs and on everywhere else", async ()
 test("rows carry the registry name, icon and download", async () => {
   const p = await plan(mac({}), { spokenLanguages: ["de"] });
   const dictation = row(p, "dictation");
-  assert.equal(dictation.modelId, "orukeet-v0.1.0");
-  assert.equal(dictation.modelName, "Orukeet");
-  assert.equal(dictation.providerIcon, "oruk");
+  assert.equal(dictation.modelId, "openwhispr-ribbon-1");
+  assert.equal(dictation.modelName, "Ribbon 1");
+  assert.equal(dictation.providerIcon, "openwhispr");
   assert.deepEqual(dictation.download, {
     kind: "parakeet",
-    id: "orukeet-v0.1.0",
-    bytes: registry.parakeetModels["orukeet-v0.1.0"].expectedSizeBytes,
+    id: "openwhispr-ribbon-1",
+    bytes: registry.parakeetModels["openwhispr-ribbon-1"].expectedSizeBytes,
   });
   const en = row(await plan(mac({})), "dictation");
-  assert.equal(en.providerIcon, "nvidia");
-  assert.equal(en.download.bytes, registry.parakeetModels["parakeet-unified-en-0.6b"].sizeMb * 1e6);
+  assert.equal(en.providerIcon, "openwhispr");
+  assert.equal(en.download.bytes, registry.parakeetModels["openwhispr-ribbon-1"].expectedSizeBytes);
   const whisper = row(await plan(mac({ parakeetSupported: false })), "dictation");
   assert.equal(whisper.providerIcon, "openai");
   assert.equal(whisper.download.kind, "whisper");
   assert.equal(whisper.download.bytes, registry.whisperModels.small.expectedSizeBytes);
   const cleanup = row(p, "cleanup");
-  assert.equal(cleanup.providerIcon, "qwen");
+  assert.equal(cleanup.providerIcon, "openwhispr-local");
   assert.deepEqual(cleanup.download, {
     kind: "llm",
-    id: "qwen3.5-2b-q4_k_m",
-    bytes: 1329766560,
+    id: "openwhispr-text-edit-2b-v1-q4_k_m",
+    bytes: 1274396960,
   });
   assert.deepEqual(
     p.rows.map((r) => r.id),
@@ -318,10 +362,10 @@ test("a guest's second system language counts: an English-only model can't dicta
   });
   assert.deepEqual(bilingual.languages, ["en", "de"]);
   assert.deepEqual(bilingual.languageTags, ["en", "de"]);
-  assert.equal(row(bilingual, "dictation").modelId, "orukeet-v0.1.0");
+  assert.equal(row(bilingual, "dictation").modelId, "openwhispr-ribbon-1");
 
   const regions = await plan(mac({ systemLanguages: ["en-US", "en-GB"] }), { spokenLanguages: [] });
-  assert.equal(row(regions, "dictation").modelId, "parakeet-unified-en-0.6b");
+  assert.equal(row(regions, "dictation").modelId, "openwhispr-ribbon-1");
 
   // A language no local model lists still counts: Whisper detects it, a narrower model can't.
   for (const systemLanguages of [
@@ -346,7 +390,7 @@ test("languages fall back to the system language", async () => {
     spokenLanguages: ["pt-BR", "auto"],
   });
   assert.deepEqual(spoken.languages, ["pt"]);
-  assert.equal(row(spoken, "dictation").modelId, "orukeet-v0.1.0");
+  assert.equal(row(spoken, "dictation").modelId, "openwhispr-ribbon-1");
 });
 
 test("the plan names Chinese by its script and every other language by its base", async () => {
@@ -420,6 +464,11 @@ test("an allow-list with nothing this computer can run leaves dictation unavaila
       mac({ parakeetSupported: false }),
       ["parakeet-tdt-0.6b-v3"],
     ],
+    [
+      "Cohere 2 Nano only, on an Intel Mac without onnxruntime-node",
+      mac({ arch: "x64", appleChip: null }),
+      ["cohere-transcribe-2.0-nano"],
+    ],
     ["an empty list", mac({}), []],
     ["ids this build doesn't know", mac({}), ["not-a-model"]],
   ]) {
@@ -439,18 +488,18 @@ test("an allow-list with nothing this computer can run leaves dictation unavaila
 });
 
 test("the Local card's minimum is dictation alone, since the rest trims to fit", async () => {
-  const { localSetupMinimumSpaceGb, localSetupRequiredBytes, enabledDownloads } = await load();
-  const factors = { parakeet: 2.5, whisper: 1, llm: 1, llamaVulkan: 2 };
+  const { localSetupMinimumSpaceGb, enabledDownloads } = await load();
   const p = await plan(mac({}));
   const dictation = enabledDownloads(p, { cleanup: false, assistant: false })[0].items;
-  const gb = localSetupMinimumSpaceGb(p, factors);
-  assert.equal(gb, Math.ceil(localSetupRequiredBytes(dictation, factors) / 1e9));
-  assert.equal(gb, 2, "about 1.6 GB for Parakeet Unified EN, not the 7 GB of every row");
+  const installedBytes = dictation.reduce((sum, item) => sum + item.bytes, 0);
+  const gb = localSetupMinimumSpaceGb(p);
+  assert.equal(gb, Math.max(1, Math.ceil(installedBytes / 1e9)));
+  assert.equal(gb, 1, "about 0.5–0.6 GB on disk for English dictation, rounded up to 1 GB");
   // A PC's pack rides on a text row, so it doesn't count either.
-  assert.equal(localSetupMinimumSpaceGb(await plan(pc({ nvidia: rtx })), factors), 2);
+  assert.equal(localSetupMinimumSpaceGb(await plan(pc({ gpu: rtx }))), 1);
   // No dictation to download (the organization's models can't run here): no figure, not 0 GB.
   const blocked = await plan(mac({}), { policy: managed({ speechModels: [] }) });
-  assert.equal(localSetupMinimumSpaceGb(blocked, factors), undefined);
+  assert.equal(localSetupMinimumSpaceGb(blocked), undefined);
 });
 
 test("Cloud is only recommendable where the policy allows an off-device service", async () => {
@@ -486,7 +535,7 @@ test("an organisation-required speech model replaces the pick", async () => {
   assert.deepEqual(dictation.line, { key: "requiredByOrganization" });
   assert.equal(dictation.download.kind, "parakeet");
   const unknown = row(await plan(mac({}), { requiredSpeechModelId: "not-a-model" }), "dictation");
-  assert.equal(unknown.modelId, "parakeet-unified-en-0.6b");
+  assert.equal(unknown.modelId, "openwhispr-ribbon-1");
   const whisper = row(await plan(pc({}), { requiredSpeechModelId: "base" }), "dictation");
   assert.equal(whisper.download.kind, "whisper");
   assert.equal(whisper.providerIcon, "openai");
@@ -517,18 +566,19 @@ test("sizes match what Settings shows", async () => {
   const { rowSizeLabel } = await load();
   const size = async (profile, langs) =>
     rowSizeLabel(row(await plan(profile, { spokenLanguages: langs }), "dictation"), null);
-  assert.equal(await size(mac({}), ["en-US"]), "631 MB");
+  assert.equal(await size(mac({}), ["en-US"]), "509 MB");
   // Display metadata is pinned to the signed publication; reservations use archive bytes below.
   assert.equal(
     await size(mac({}), ["de"]),
     registry.parakeetModels[table.models.dictation.european].size.replace("MB", " MB")
   );
-  assert.equal(await size(mac({}), ["ja"]), "466 MB");
+  assert.equal(await size(mac({}), ["ja"]), "482 MB");
+  assert.equal(await size(mac({}), ["nb"]), "466 MB");
   assert.equal(await size(mac({}), ["hi"]), "650 MB");
-  const p = await plan(pc({ nvidia: rtx }));
+  const p = await plan(pc({ gpu: rtx }));
   assert.equal(rowSizeLabel(row(p, "cleanup"), null), "1.3 GB");
   assert.equal(rowSizeLabel(row(p, "assistant"), null), "2.7 GB");
-  assert.equal(rowSizeLabel(row(p, "cleanup"), p.graphicsPack), "1.3 GB");
+  assert.equal(rowSizeLabel(row(p, "cleanup"), p.graphicsPack), "1.2 GB");
   // The real pack hides in the rounding; a larger one shows it is folded in.
   const bigPack = { ...p.graphicsPack, bytes: 0.5 * 2 ** 30 };
   assert.equal(rowSizeLabel(row(p, "cleanup"), bigPack), "1.7 GB");
@@ -547,12 +597,12 @@ test("speech download reservations use the expected archive bytes", async () => 
 
 test("enabledDownloads folds the graphics pack into the first switched-on text row", async () => {
   const { enabledDownloads } = await load();
-  const p = await plan(pc({ nvidia: rtx }));
+  const p = await plan(pc({ gpu: rtx }));
   const ids = (d) => d.map(({ rowId, items }) => [rowId, items.map((i) => i.id)]);
-  const parakeet = ["dictation", ["parakeet-unified-en-0.6b"]];
+  const parakeet = ["dictation", ["openwhispr-ribbon-1"]];
   assert.deepEqual(ids(enabledDownloads(p, { cleanup: true, assistant: true })), [
     parakeet,
-    ["cleanup", ["qwen3.5-2b-q4_k_m", "llama-vulkan"]],
+    ["cleanup", ["openwhispr-text-edit-2b-v1-q4_k_m", "llama-vulkan"]],
     ["assistant", ["qwen3.5-4b-q4_k_m"]],
   ]);
   assert.deepEqual(ids(enabledDownloads(p, { cleanup: false, assistant: true })), [
@@ -565,7 +615,7 @@ test("enabledDownloads folds the graphics pack into the first switched-on text r
   const slow = await plan(pc({}));
   assert.deepEqual(ids(enabledDownloads(slow, { cleanup: true, assistant: true })), [
     parakeet,
-    ["cleanup", ["qwen3.5-2b-q4_k_m"]],
+    ["cleanup", ["openwhispr-text-edit-2b-v1-q4_k_m"]],
   ]);
 });
 
@@ -578,7 +628,7 @@ test("the table is complete and reachable", async () => {
   assert.ok(llmIds.has(table.models.assistant));
 
   const LABELS = ["fast", "slower", "unavailable"];
-  const GROUPS = ["english", "european", "hindi", "other"];
+  const GROUPS = ["english", "european", "hindi", "cohere", "other"];
   const isRange = (r) =>
     Array.isArray(r) && r.length === 2 && typeof r[0] === "number" && r[0] >= 0;
   const checkEntry = (where, entry, rangeKey) => {
@@ -598,7 +648,7 @@ test("the table is complete and reachable", async () => {
 
   for (const [key, machine] of Object.entries(table.machines)) {
     assert.ok(
-      /^(pc-under-16|pc-16-plus|pc-nvidia|mac-under-16|mac-16-plus|mac-m\d+(-(pro|max))?)$/.test(
+      /^(pc-under-16|pc-16-plus|pc-gpu|mac-under-16|mac-16-plus|mac-m\d+(-(pro|max))?)$/.test(
         key
       ),
       `${key} is reachable`
@@ -616,7 +666,7 @@ test("the table is complete and reachable", async () => {
       assert.ok(table.classification.memoryBandGb <= neededGb, `${key} ${rowId} memory need`);
     }
   }
-  for (const key of ["pc-under-16", "pc-16-plus", "pc-nvidia", "mac-under-16", "mac-16-plus"]) {
+  for (const key of ["pc-under-16", "pc-16-plus", "pc-gpu", "mac-under-16", "mac-16-plus"]) {
     assert.ok(table.machines[key], key);
   }
   for (const rowId of ["cleanup", "assistant"]) {
@@ -630,18 +680,18 @@ test("the table is complete and reachable", async () => {
   assert.notEqual(table.olderMacDictation.label, "unavailable", "older Mac dictation");
   assert.deepEqual(Object.keys(table.graphicsPackBytes).sort(), ["linux-x64", "win32-x64"]);
   // The machine-type cut-offs live here too, never in code.
-  assert.ok(Number.isInteger(table.classification.nvidiaMinVramMb), "nvidiaMinVramMb");
-  assert.ok(table.classification.nvidiaMinVramMb > 0, "nvidiaMinVramMb");
+  assert.ok(Number.isInteger(table.classification.gpuMinVramMb), "gpuMinVramMb");
+  assert.ok(table.classification.gpuMinVramMb > 0, "gpuMinVramMb");
   assert.ok(Number.isInteger(table.classification.memoryBandGb), "memoryBandGb");
   assert.ok(table.classification.memoryBandGb > 0, "memoryBandGb");
 });
 
 test("the machine-type cut-offs come from the table", async () => {
   const { classifyMachine } = await load();
-  const { memoryBandGb, nvidiaMinVramMb } = table.classification;
-  const card = (vramMb) => ({ name: "NVIDIA GeForce RTX", vramMb });
-  assert.equal(classifyMachine(pc({ nvidia: card(nvidiaMinVramMb) })), "pc-nvidia");
-  assert.equal(classifyMachine(pc({ nvidia: card(nvidiaMinVramMb - 1) })), "pc-16-plus");
+  const { memoryBandGb, gpuMinVramMb } = table.classification;
+  const card = (vramMb) => ({ name: "AMD Radeon RX", vramMb });
+  assert.equal(classifyMachine(pc({ gpu: card(gpuMinVramMb) })), "pc-gpu");
+  assert.equal(classifyMachine(pc({ gpu: card(gpuMinVramMb - 1) })), "pc-16-plus");
   assert.equal(classifyMachine(pc({ memoryGb: memoryBandGb })), "pc-16-plus");
   assert.equal(classifyMachine(pc({ memoryGb: memoryBandGb - 1 })), "pc-under-16");
 });
@@ -651,10 +701,22 @@ const factors = { whisper: 1.2, parakeet: 2.5, llm: 1.2, llamaVulkan: 1.5 };
 const space = (gb) => ({ availableBytes: gb * GB, factors });
 const llmBytes = (id) =>
   registry.localProviders.flatMap((p) => p.models).find((m) => m.id === id).sizeBytes;
-// mac-m5-pro English: Parakeet EN 631 MB ×2.5, Qwen 2B ×1.2, Qwen 4B ×1.2 ≈ 6.62 GB in all.
-const DICTATION_NEED = 631e6 * 2.5;
-const CLEANUP_NEED = llmBytes("qwen3.5-2b-q4_k_m") * 1.2;
+// mac-m5-pro English: Ribbon 1 508.5 MB ×2.5, Text Edit 2B ×1.2, Qwen 4B ×1.2 ≈ 6.25 GB in all.
+const DICTATION_NEED = registry.parakeetModels["openwhispr-ribbon-1"].expectedSizeBytes * 2.5;
+const CLEANUP_NEED = llmBytes("openwhispr-text-edit-2b-v1-q4_k_m") * 1.2;
 const ASSISTANT_NEED = llmBytes("qwen3.5-4b-q4_k_m") * 1.2;
+
+test("managed Fourier setup can install the bundle with three GB free", async () => {
+  const { fitLocalSetupToSpace } = await load();
+  const id = "oruk-fourier-2b";
+  const selected = await plan(mac({}), {
+    policy: managed({ speechModels: [id] }),
+    requiredSpeechModelId: id,
+  });
+  const fit = fitLocalSetupToSpace(selected, { cleanup: false, assistant: false }, space(3));
+  assert.equal(fit.state, "fits");
+  assert.equal(fit.requiredBytes, registry.parakeetModels[id].expectedSizeBytes * 1.01);
+});
 
 test("required bytes apply each download's reserve factor", async () => {
   const { localSetupRequiredBytes, enabledDownloads } = await load();
@@ -662,12 +724,14 @@ test("required bytes apply each download's reserve factor", async () => {
   const items = enabledDownloads(p, { cleanup: true, assistant: true }).flatMap((r) => r.items);
   const total = DICTATION_NEED + CLEANUP_NEED + ASSISTANT_NEED;
   assert.ok(Math.abs(localSetupRequiredBytes(items, factors) - total) < 1);
-  assert.ok(Math.abs(total / GB - 6.62) < 0.01);
+  assert.ok(Math.abs(total / GB - 6.25) < 0.01);
 
-  const nv = await plan(pc({ nvidia: rtx }));
-  const nvItems = enabledDownloads(nv, { cleanup: true, assistant: false }).flatMap((r) => r.items);
-  const nvNeed = DICTATION_NEED + CLEANUP_NEED + table.graphicsPackBytes["win32-x64"] * 1.5;
-  assert.ok(Math.abs(localSetupRequiredBytes(nvItems, factors) - nvNeed) < 1);
+  const gpuPlan = await plan(pc({ gpu: rtx }));
+  const gpuItems = enabledDownloads(gpuPlan, { cleanup: true, assistant: false }).flatMap(
+    (r) => r.items
+  );
+  const gpuNeed = DICTATION_NEED + CLEANUP_NEED + table.graphicsPackBytes["win32-x64"] * 1.5;
+  assert.ok(Math.abs(localSetupRequiredBytes(gpuItems, factors) - gpuNeed) < 1);
   assert.equal(localSetupRequiredBytes([], factors), 0);
 });
 
@@ -723,7 +787,7 @@ test("short space turns the assistant off first, then cleanup", async () => {
 test("dictation alone not fitting is noSpace", async () => {
   const { fitLocalSetupToSpace } = await load();
   const p = await plan(mac({}));
-  const fit = fitLocalSetupToSpace(p, {}, space(1.5));
+  const fit = fitLocalSetupToSpace(p, {}, space(1.2));
   assert.equal(fit.state, "noSpace");
   assert.ok(Math.abs(fit.requiredBytes - DICTATION_NEED) < 1, "the foot line quotes dictation");
   assert.deepEqual(fit.switches, { cleanup: false, assistant: false });
@@ -779,13 +843,17 @@ test("items already on disk cost nothing and their rows are never trimmed", asyn
   assert.notEqual(noRoom.state, "noSpace");
   assert.deepEqual(noRoom.autoOff, ["assistant", "cleanup"]);
 
-  // On NVIDIA a cleanup model on disk still needs its pack, so it can still be trimmed.
-  const nv = await plan(pc({ nvidia: rtx }));
-  const modelOnly = has(row(nv, "dictation").modelId, row(nv, "cleanup").modelId);
-  const nvTight = fitLocalSetupToSpace(nv, {}, space(0.01), modelOnly);
-  assert.deepEqual(nvTight.autoOff, ["assistant", "cleanup"]);
-  const withPack = has(row(nv, "dictation").modelId, row(nv, "cleanup").modelId, "llama-vulkan");
-  assert.deepEqual(fitLocalSetupToSpace(nv, {}, space(0.01), withPack).autoOff, ["assistant"]);
+  // On a GPU PC a cleanup model on disk still needs its pack, so it can still be trimmed.
+  const gpuPlan = await plan(pc({ gpu: rtx }));
+  const modelOnly = has(row(gpuPlan, "dictation").modelId, row(gpuPlan, "cleanup").modelId);
+  const gpuTight = fitLocalSetupToSpace(gpuPlan, {}, space(0.01), modelOnly);
+  assert.deepEqual(gpuTight.autoOff, ["assistant", "cleanup"]);
+  const withPack = has(
+    row(gpuPlan, "dictation").modelId,
+    row(gpuPlan, "cleanup").modelId,
+    "llama-vulkan"
+  );
+  assert.deepEqual(fitLocalSetupToSpace(gpuPlan, {}, space(0.01), withPack).autoOff, ["assistant"]);
 });
 
 async function updateCatalog(t, update) {

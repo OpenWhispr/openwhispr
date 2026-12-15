@@ -1,7 +1,7 @@
 import { PROVIDER_ERROR_CODES, SELF_HOSTED_NAME, providerError } from "./providerHttpErrors.js";
 
 /** @typedef {{ name: string, value: string }} SelfHostedSttHeader */
-/** @typedef {{ dictation: SelfHostedSttHeader[], upload: SelfHostedSttHeader[] }} SelfHostedSttHeaders */
+/** @typedef {{ dictation: SelfHostedSttHeader[], upload: SelfHostedSttHeader[], meeting: SelfHostedSttHeader[] }} SelfHostedSttHeaders */
 
 const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 const INVALID_HEADER_VALUE = /[^\t\x20-\x7e\x80-\xff]/;
@@ -19,6 +19,7 @@ const RESERVED_HEADER_NAMES = new Set([
   "proxy-authenticate",
 ]);
 
+const SURFACES = ["dictation", "upload", "meeting"];
 const isRow = (row) => typeof row?.name === "string" && typeof row?.value === "string";
 const rowsOf = (rows) => (Array.isArray(rows) ? rows.filter(isRow) : []);
 const hasContent = (row) => Boolean(row.name.trim() || row.value);
@@ -39,8 +40,8 @@ export function selfHostedSttHeaderProblem({ name, value }) {
 }
 
 /**
- * Dictation (with its retries and voice drafts) and uploads post to different servers (#2049),
- * so each keeps its own headers.
+ * Dictation (with its retries and voice drafts), uploads and meetings can each post to a
+ * different server (#2049), so each surface keeps its own headers.
  * @returns {SelfHostedSttHeaders}
  */
 export function parseSelfHostedSttHeaders(serialized) {
@@ -48,20 +49,43 @@ export function parseSelfHostedSttHeaders(serialized) {
   try {
     parsed = serialized ? JSON.parse(serialized) : null;
   } catch {}
-  return { dictation: rowsOf(parsed?.dictation), upload: rowsOf(parsed?.upload) };
+  return Object.fromEntries(SURFACES.map((surface) => [surface, rowsOf(parsed?.[surface])]));
 }
 
 /**
- * The stored form, without empty rows: "" once neither server has a header, so clearing the
+ * Preserve editable blank rows on surfaces whose persisted headers are unchanged.
+ * @param {SelfHostedSttHeaders} current
+ * @param {string} serialized
+ * @returns {SelfHostedSttHeaders}
+ */
+export function reconcileSelfHostedSttHeaders(current, serialized) {
+  const published = parseSelfHostedSttHeaders(serialized);
+  for (const surface of SURFACES) {
+    const saved = published[surface];
+    const currentRows = rowsOf(current?.[surface]);
+    const local = currentRows.filter(hasContent);
+    if (
+      local.length === saved.length &&
+      local.every(
+        (row, index) => row.name === saved[index].name && row.value === saved[index].value
+      )
+    ) {
+      published[surface] = currentRows;
+    }
+  }
+  return published;
+}
+
+/**
+ * The stored form, without empty rows: "" once no surface has a header, so clearing the
  * last one deletes the secret.
  * @param {SelfHostedSttHeaders} headers
  */
 export function serializeSelfHostedSttHeaders(headers) {
-  const kept = {
-    dictation: rowsOf(headers.dictation).filter(hasContent),
-    upload: rowsOf(headers.upload).filter(hasContent),
-  };
-  return kept.dictation.length || kept.upload.length ? JSON.stringify(kept) : "";
+  const kept = Object.fromEntries(
+    SURFACES.map((surface) => [surface, rowsOf(headers?.[surface]).filter(hasContent)])
+  );
+  return SURFACES.some((surface) => kept[surface].length > 0) ? JSON.stringify(kept) : "";
 }
 
 /**

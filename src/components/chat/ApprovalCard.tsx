@@ -23,15 +23,19 @@ import {
   recipientsLabel,
 } from "../../helpers/connectors/emailCompose";
 import { approvalCardFields } from "../../utils/approvalCardFields";
+import { isMixedDirectionAddress } from "../../utils/emailApprovalFields";
 import { issueProblemCopy, issueSentCopy, issueUnknownCopy } from "../../utils/issueApprovalFields";
 import {
   salesforceFieldsCopyText,
   salesforceOutcomeKey,
 } from "../../utils/salesforceApprovalFields";
 import { SalesforceApprovalFields } from "./SalesforceApprovalFields";
+import { useApprovalText } from "./useApprovalText";
+import { singleLine, withoutHiddenCharacters } from "../../helpers/connectors/outgoingText";
 import { EmailApprovalFields } from "./EmailApprovalFields";
 import { IssueApprovalFields } from "./IssueApprovalFields";
 import { SlackChannelPicker } from "./SlackChannelPicker";
+import { BIDI_VALUE_TOKEN, BidiInterpolatedText } from "../ui/BidiInterpolatedText";
 import { ConnectRow } from "./interactions/ConnectionCard";
 import { HeaderRow } from "./interactions/HeaderRow";
 import {
@@ -43,7 +47,7 @@ import {
 import slackMark from "../../assets/icons/slack.svg";
 
 export const APPROVAL_CARD_CLASS =
-  "my-1.5 rounded-lg border border-border/70 bg-surface-2/60 p-3 text-[13px] outline-none focus-visible:ring-1 focus-visible:ring-ring";
+  "my-1.5 rounded-lg border border-default/70 bg-surface-secondary p-3 text-[13px] outline-none focus-visible:ring-1 focus-visible:ring-focus";
 
 /** The message body: edited in place while the card can still send it. */
 function BodyField({
@@ -52,6 +56,7 @@ function BodyField({
   label,
   invalidBecause,
   className,
+  preserveText,
   onChange,
 }: {
   value: string;
@@ -60,22 +65,27 @@ function BodyField({
   /** The id of the text saying why Send is blocked, when the body is the reason. */
   invalidBecause?: string;
   className?: string;
+  preserveText: boolean;
   onChange: (value: string) => void;
 }): ReactElement {
+  const body = useApprovalText(
+    editing ? value : undefined,
+    onChange,
+    preserveText ? (text) => text : withoutHiddenCharacters
+  );
   return editing ? (
     <textarea
       data-approval-field="body"
       aria-label={label}
       {...(invalidBecause ? { "aria-invalid": true, "aria-describedby": invalidBecause } : {})}
       dir="auto"
-      value={value}
-      onChange={(event) => onChange(event.target.value)}
+      {...body}
       className={cn(INLINE_TEXT_FIELD, className)}
     />
   ) : (
     <p
       className={cn(
-        "whitespace-pre-wrap break-words leading-6 text-foreground agent:leading-snug",
+        "whitespace-pre-wrap break-words leading-6 text-primary agent:leading-snug",
         className
       )}
       dir="auto"
@@ -120,21 +130,29 @@ export function ApprovalCard({ entry }: { entry: ApprovalEntry }): ReactElement 
       preview.destinationLabel);
   const isSalesforceFields = preview.verbKey === "salesforceFields";
   const problemsId = useId();
-  const emailProblemText = !problems
-    ? null
-    : problems.invalid.length > 0
-      ? t("connectors.approval.email.invalidAddress", { address: problems.invalid[0] })
-      : problems.missingTo
-        ? t("connectors.approval.email.missingTo")
-        : problems.tooManyRecipients
-          ? t("connectors.approval.email.tooManyRecipients", { max: MAX_EMAIL_RECIPIENTS })
-          : problems.subjectTooLong
-            ? t("connectors.approval.email.subjectTooLong", { max: MAX_EMAIL_SUBJECT_LENGTH })
-            : problems.bodyTooLong
-              ? t("connectors.approval.email.bodyTooLong")
-              : null;
+  const invalidAddress = problems?.invalid[0];
+  const mixedDirection = invalidAddress !== undefined && isMixedDirectionAddress(invalidAddress);
+  const emailProblemText: ReactNode = !problems ? null : invalidAddress !== undefined ? (
+    <BidiInterpolatedText
+      text={t(
+        mixedDirection
+          ? "connectors.approval.email.mixedDirectionAddress"
+          : "connectors.approval.email.invalidAddress",
+        { address: BIDI_VALUE_TOKEN }
+      )}
+      value={invalidAddress}
+    />
+  ) : problems.missingTo ? (
+    t("connectors.approval.email.missingTo")
+  ) : problems.tooManyRecipients ? (
+    t("connectors.approval.email.tooManyRecipients", { max: MAX_EMAIL_RECIPIENTS })
+  ) : problems.subjectTooLong ? (
+    t("connectors.approval.email.subjectTooLong", { max: MAX_EMAIL_SUBJECT_LENGTH })
+  ) : problems.bodyTooLong ? (
+    t("connectors.approval.email.bodyTooLong")
+  ) : null;
   const issueProblemRef = verb && issueProblem ? issueProblemCopy(issueProblem, verb) : null;
-  const problemText = salesforceProblem
+  const problemText: ReactNode = salesforceProblem
     ? t(`connectors.approval.salesforce.${salesforceProblem}`)
     : issueProblemRef
       ? t(issueProblemRef.key, issueProblemRef.values)
@@ -142,8 +160,12 @@ export function ApprovalCard({ entry }: { entry: ApprovalEntry }): ReactElement 
   // Announced by kind, never naming the address being typed, so a screen
   // reader hears each new reason once instead of every partial address.
   const problemAnnouncement =
-    problems && problems.invalid.length > 0
-      ? t("connectors.approval.email.invalidAddressAnnouncement")
+    invalidAddress !== undefined
+      ? t(
+          mixedDirection
+            ? "connectors.approval.email.mixedDirectionAddressAnnouncement"
+            : "connectors.approval.email.invalidAddressAnnouncement"
+        )
       : problemText;
   const hasFieldLayout = Boolean(emailFields || issueFields || isSalesforceFields);
   // Copy takes the message itself, as the card shows it now; a field card's
@@ -220,7 +242,7 @@ export function ApprovalCard({ entry }: { entry: ApprovalEntry }): ReactElement 
         })
       : destination;
   const withSlackMark = (content: ReactNode): ReactElement => (
-    <span className="flex min-w-0 flex-1 items-center gap-1.5 text-foreground" dir="auto">
+    <span className="flex min-w-0 flex-1 items-center gap-1.5 text-primary" dir="auto">
       <img
         src={slackMark}
         alt=""
@@ -246,6 +268,11 @@ export function ApprovalCard({ entry }: { entry: ApprovalEntry }): ReactElement 
       />
     ) : null;
 
+  const title = useApprovalText(
+    editing ? draft.title : undefined,
+    (title) => updateApprovalDraft(entry.key, { title }),
+    singleLine
+  );
   const header = emailFields ? (
     <EmailApprovalFields
       fields={emailFields}
@@ -266,27 +293,27 @@ export function ApprovalCard({ entry }: { entry: ApprovalEntry }): ReactElement 
       <HeaderRow label={t("connectors.approval.slack.channelLabel")}>
         {inCall
           ? (channelPicker ?? (
-              <span className="min-w-0 flex-1 truncate text-foreground" dir="auto">
+              <span className="min-w-0 flex-1 truncate text-primary" dir="auto">
                 {channelText}
               </span>
             ))
           : withSlackMark(channelPicker ?? <span className="truncate">{channelText}</span>)}
       </HeaderRow>
       <HeaderRow label={t("connectors.approval.slack.asLabel")}>
-        <span className="min-w-0 flex-1 truncate font-medium text-foreground" dir="auto">
+        <span className="min-w-0 flex-1 truncate font-medium text-primary" dir="auto">
           {preview.accountLabel}
         </span>
       </HeaderRow>
     </>
   ) : (
     <>
-      <p className="font-medium text-foreground">
+      <p className="font-medium text-primary">
         {t(`connectors.approval.headers.${preview.verbKey}`, {
           destination,
           defaultValue: t("connectors.approval.headers.default", { destination }),
         })}
       </p>
-      <p className="text-xs text-muted-foreground agent:text-[13px]">
+      <p className="text-xs text-secondary agent:text-[13px]">
         {preview.workspaceLabel
           ? t("connectors.approval.identityWithWorkspace", {
               account: preview.accountLabel,
@@ -328,8 +355,7 @@ export function ApprovalCard({ entry }: { entry: ApprovalEntry }): ReactElement 
             aria-label={t("connectors.approval.titleLabel")}
             className={INLINE_TITLE_FIELD}
             dir="auto"
-            value={draft.title}
-            onChange={(event) => updateApprovalDraft(entry.key, { title: event.target.value })}
+            {...title}
           />
         ) : (
           <p className="mb-1 font-medium" dir="auto">
@@ -337,6 +363,7 @@ export function ApprovalCard({ entry }: { entry: ApprovalEntry }): ReactElement 
           </p>
         ))}
       <BodyField
+        preserveText={entry.connectorId === "salesforce"}
         value={body}
         editing={editing}
         label={t(
@@ -356,7 +383,7 @@ export function ApprovalCard({ entry }: { entry: ApprovalEntry }): ReactElement 
       onClick={() => void copyText(copyAllText).then((done) => done && confirmCopied(copyAllText))}
       className={PILL_BUTTON}
     >
-      {copied ? <Check size={14} className="text-success" /> : <CopyRounded size={14} />}
+      {copied ? <Check size={14} className="text-green-solid" /> : <CopyRounded size={14} />}
       {t(
         copied
           ? "common.copied"
@@ -371,7 +398,7 @@ export function ApprovalCard({ entry }: { entry: ApprovalEntry }): ReactElement 
       type="button"
       onClick={() => openLink(entry.url as string)}
       className={cn(
-        "inline-flex items-center gap-1 rounded-sm text-xs font-medium text-primary hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-ring/40 agent:text-[13px]",
+        "inline-flex items-center gap-1 rounded-sm text-xs font-medium text-brand-solid hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-focus/40 agent:text-[13px]",
         // At the foot it stands apart at the start; in the title row, beside Copy.
         !titleActions && "me-auto"
       )}
@@ -390,7 +417,7 @@ export function ApprovalCard({ entry }: { entry: ApprovalEntry }): ReactElement 
         <button
           type="button"
           onClick={() => focusCardAnd(() => cancelApproval(entry.key))}
-          className={cn(PILL_BUTTON, "text-muted-foreground")}
+          className={cn(PILL_BUTTON, "text-secondary")}
         >
           {t("connectors.approval.cancel")}
         </button>
@@ -430,7 +457,7 @@ export function ApprovalCard({ entry }: { entry: ApprovalEntry }): ReactElement 
         </button>
       )}
       {entry.state === "sent" && (
-        <span className="inline-flex h-8 items-center gap-1.5 px-2 text-[13px] text-muted-foreground agent:text-[14px]">
+        <span className="inline-flex h-8 items-center gap-1.5 px-2 text-[13px] text-secondary agent:text-[14px]">
           <Check size={14} />
           {verb
             ? sentText
@@ -451,7 +478,7 @@ export function ApprovalCard({ entry }: { entry: ApprovalEntry }): ReactElement 
       data-call={callPlacement ?? undefined}
       onKeyDown={inCall ? undefined : keepEscape}
       className={cn(
-        "my-1.5 flex flex-col overflow-hidden rounded-2xl border border-border/60 bg-surface-1 text-[13px] outline-none focus-visible:ring-1 focus-visible:ring-ring agent:border-border agent:text-[15px]",
+        "my-1.5 flex flex-col overflow-hidden rounded-2xl border border-default/60 bg-surface-secondary text-[13px] outline-none focus-visible:ring-1 focus-visible:ring-focus agent:border-default agent:text-[15px]",
         // Above a call's pill the frame around the card is its outline.
         callPlacement === "compact" && "my-0 border-0"
       )}
@@ -460,12 +487,12 @@ export function ApprovalCard({ entry }: { entry: ApprovalEntry }): ReactElement 
         <>
           <div className="flex items-center gap-2 px-4 py-3">
             <Mail size={16} className="shrink-0" />
-            <span className="me-auto font-medium text-foreground">
+            <span className="me-auto font-medium text-primary">
               {t("connectors.approval.email.title")}
             </span>
             {!(pending && entry.reconnect) && actions}
           </div>
-          <div className="border-t border-border/50 agent:border-border" />
+          <div className="border-t border-default/50 agent:border-default" />
         </>
       )}
       <div
@@ -478,7 +505,7 @@ export function ApprovalCard({ entry }: { entry: ApprovalEntry }): ReactElement 
       >
         {header}
       </div>
-      <div className="border-t border-border/50 agent:border-border" />
+      <div className="border-t border-default/50 agent:border-default" />
       {/* A long message scrolls here; who it goes to and the actions stay put. */}
       <div
         data-approval-body=""
@@ -500,10 +527,7 @@ export function ApprovalCard({ entry }: { entry: ApprovalEntry }): ReactElement 
       <div className={cn("px-4", titleActions && "pb-2")}>
         {hasFieldLayout && editing && (
           <>
-            <p
-              id={problemsId}
-              className="pb-1 text-xs text-destructive empty:hidden agent:text-[13px]"
-            >
+            <p id={problemsId} className="pb-1 text-xs text-red empty:hidden agent:text-[13px]">
               {problemText}
             </p>
             {/* Always present while editable, so each new reason is heard. */}
@@ -518,11 +542,7 @@ export function ApprovalCard({ entry }: { entry: ApprovalEntry }): ReactElement 
               !entry.outsideThread || note.key !== "connectors.approval.slack.notes.replyInThread"
           )
           .map((note) => (
-            <p
-              key={note.key}
-              className="pb-1 text-xs text-muted-foreground agent:text-[13px]"
-              dir="auto"
-            >
+            <p key={note.key} className="pb-1 text-xs text-secondary agent:text-[13px]" dir="auto">
               {/* Some note copy (issue.notes.droppedLabels) interpolates the
                 card's destination, which connectors don't themselves send in
                 note values — the note's own values win on conflict. */}
@@ -533,10 +553,10 @@ export function ApprovalCard({ entry }: { entry: ApprovalEntry }): ReactElement 
             screen reader announces each change. */}
         <div role="status" aria-live="polite" className="text-xs agent:text-[13px]">
           {pending && entry.notice === "policy_retry" && (
-            <p className="pb-1 text-muted-foreground">{t("connectors.approval.policyRetry")}</p>
+            <p className="pb-1 text-secondary">{t("connectors.approval.policyRetry")}</p>
           )}
           {pending && entry.notice === "identity_changed" && (
-            <p className="pb-1 text-muted-foreground" dir="auto">
+            <p className="pb-1 text-secondary" dir="auto">
               {t("connectors.approval.identityChanged", { account: preview.accountLabel })}
             </p>
           )}
@@ -544,12 +564,12 @@ export function ApprovalCard({ entry }: { entry: ApprovalEntry }): ReactElement 
             <p className="sr-only">{t("connectors.approval.sending")}</p>
           )}
           {entry.state === "sent" && (
-            <p className={entry.outsideThread ? "pb-1 text-foreground" : "sr-only"}>{sentText}</p>
+            <p className={entry.outsideThread ? "pb-1 text-primary" : "sr-only"}>{sentText}</p>
           )}
           {/* Translated copy only: entry.message is the connector's English,
               written for the model. */}
           {entry.state === "failed" && (
-            <p className="pb-1 text-destructive">
+            <p className="pb-1 text-red">
               {t("connectors.approval.failed", {
                 message: connectorErrorText(t, "approval", entry.connectorId, entry.errorCode, {
                   destination,
@@ -558,12 +578,12 @@ export function ApprovalCard({ entry }: { entry: ApprovalEntry }): ReactElement 
               })}
             </p>
           )}
-          {entry.state === "unknown" && <p className="pb-1 text-foreground">{unknownText}</p>}
+          {entry.state === "unknown" && <p className="pb-1 text-primary">{unknownText}</p>}
           {entry.state === "cancelled" && (
-            <p className="pb-1 text-muted-foreground">{t("connectors.approval.cancelled")}</p>
+            <p className="pb-1 text-secondary">{t("connectors.approval.cancelled")}</p>
           )}
           {entry.state === "not_sent" && (
-            <p className="pb-1 text-muted-foreground">{t("connectors.approval.notSent")}</p>
+            <p className="pb-1 text-secondary">{t("connectors.approval.notSent")}</p>
           )}
         </div>
       </div>

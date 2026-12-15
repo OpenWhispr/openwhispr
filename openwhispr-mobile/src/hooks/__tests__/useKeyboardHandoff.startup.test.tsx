@@ -1,6 +1,7 @@
 jest.mock('../../../modules/background-uploader/src', () => ({
   BackgroundUploader: { clearProviderRecovery: () => false },
 }));
+import { snapshotKeyboardAgentRequest } from '@/lib/keyboardAgentSync';
 import { Linking } from 'react-native';
 import { act, render, waitFor } from '@testing-library/react-native';
 
@@ -264,7 +265,7 @@ jest.mock('../../../global.css', () => ({}));
 jest.mock('react-native-css-interop', () => ({
   createInteropElement: jest.requireActual('react').createElement,
 }));
-jest.mock('@react-navigation/native', () => ({}));
+jest.mock('expo-router/react-navigation', () => ({}));
 jest.mock('expo-router', () => ({ useSegments: () => [], router: { replace: jest.fn() } }));
 jest.mock('expo-font', () => ({ useFonts: () => [false] }));
 jest.mock('@expo-google-fonts/space-grotesk', () => ({}));
@@ -293,7 +294,7 @@ jest.mock('@/hooks/useAnonymousOnboardingSession', () => ({
 jest.mock('@/hooks/useGuestPrivateMode', () => ({ useGuestPrivateMode: () => undefined }));
 jest.mock('@/store/useCustomPromptsStore', () => ({ startRetiredPromptSweep: () => undefined }));
 jest.mock('@/store/useUsageStore', () => ({ useUsageStore: { getState: () => ({}) } }));
-jest.mock('@/lib/appResume', () => ({ resolveResumeAction: () => ({}) }));
+jest.mock('@/lib/appResume', () => ({ resolveResumeAction: () => ({ refreshUsage: false }) }));
 jest.mock('@/lib/navigateHome', () => ({ navigateHome: () => undefined }));
 jest.mock('@/db/migrate', () => ({ runMigrations: () => undefined }));
 jest.mock('@/lib/sentry', () => ({
@@ -304,6 +305,14 @@ jest.mock('@/lib/appsflyer', () => ({ initAppsFlyer: () => undefined }));
 jest.mock('@/sync/syncEngine', () => ({ initSyncTriggers: () => undefined }));
 jest.mock('@/lib/keyboardFullAccessProbe', () => ({
   startKeyboardFullAccessProbe: () => () => undefined,
+}));
+jest.mock('@/lib/sharedCallImport', () => ({
+  isConfigHydrated: () => true,
+  startSharedCallImportOutbox: () => () => undefined,
+  startSharedCallImportOwnerSync: () => () => undefined,
+}));
+jest.mock('@/lib/sharedCallImportLink', () => ({
+  consumePendingSharedImportId: () => null,
 }));
 jest.mock('@/services/providers/ProviderCredentials', () => ({
   eraseProviderCredentialsFromPreviousInstall: async () => undefined,
@@ -413,6 +422,49 @@ beforeEach(async () => {
   jest.spyOn(Linking, 'getInitialURL').mockResolvedValue('openwhispr://keyboard-dictation');
 });
 afterEach(() => jest.restoreAllMocks());
+
+it.each(['url', 'fallback'])(
+  'refuses a missing assistant request after startup via %s',
+  async (source) => {
+    jest
+      .mocked(Linking.getInitialURL)
+      .mockResolvedValue(
+        source === 'url' ? 'openwhispr://keyboard-dictation?intent=agent-recording' : null,
+      );
+    if (source === 'fallback') items.set('keyboard_handoff_intent_at_ms', 'agent:' + Date.now());
+    render(<RootLayout />);
+    await settle();
+    await restoreLocal();
+    expect(storage.startNativeRecording).not.toHaveBeenCalled();
+    expect(storage.setKeyboardStatus).toHaveBeenCalledWith('agent_error', 'request_expired');
+  },
+);
+
+it.each(['compose', 'follow_up'])(
+  'starts a fresh %s assistant recording after startup',
+  async (kind) => {
+    jest
+      .mocked(Linking.getInitialURL)
+      .mockResolvedValue('openwhispr://keyboard-dictation?intent=agent-recording');
+    (snapshotKeyboardAgentRequest as jest.Mock).mockReturnValueOnce({ kind });
+    render(<RootLayout />);
+    await settle();
+    await restoreLocal();
+    expect(snapshotKeyboardAgentRequest).toHaveBeenCalledTimes(1);
+    expect(storage.startNativeRecording).toHaveBeenCalledTimes(1);
+  },
+);
+
+it('does not claim an abandoned assistant request for an explicit mic tap', async () => {
+  jest
+    .mocked(Linking.getInitialURL)
+    .mockResolvedValue('openwhispr://keyboard-dictation?intent=dictation');
+  render(<RootLayout />);
+  await settle();
+  await restoreLocal();
+  expect(storage.startNativeRecording).toHaveBeenCalledTimes(1);
+  expect(snapshotKeyboardAgentRequest).not.toHaveBeenCalled();
+});
 
 it('restores local startup before cold capture without waiting for account network restoration', async () => {
   render(<RootLayout />);

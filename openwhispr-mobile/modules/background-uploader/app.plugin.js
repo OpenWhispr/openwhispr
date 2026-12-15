@@ -3,7 +3,8 @@ const fs = require('fs');
 const path = require('path');
 
 const RECOVERY_MARKER = '// MARK: - Background upload recovery';
-const APP_DELEGATE_CLASS = /^class AppDelegate: ExpoAppDelegate \{/m;
+// SDK 58's template also conforms to ExpoReactNativeFactoryProvider.
+const APP_DELEGATE_CLASS = /^class AppDelegate: ExpoAppDelegate(?:, [\w, ]+)? \{/m;
 const RECOVERY_CALLBACK = fs.readFileSync(
   path.join(__dirname, 'plugin', 'BackgroundUploadAppDelegate.swift'),
   'utf8',

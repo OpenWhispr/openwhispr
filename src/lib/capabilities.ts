@@ -27,6 +27,7 @@ function workspaceCapabilitiesForRole(role: WorkspaceRole): WorkspaceCapabilitie
     transfer_ownership: isOwner,
     // The owner must transfer ownership before leaving.
     leave: role !== "owner",
+    upgrade_workspace: isAdmin,
   };
 }
 

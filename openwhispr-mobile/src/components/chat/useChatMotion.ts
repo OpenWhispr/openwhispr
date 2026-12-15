@@ -46,7 +46,7 @@ export function usePulseStyle(
   minOpacity: number,
   durationMs: number,
   enabled = true,
-): { opacity: number } {
+): ReturnType<typeof useAnimatedStyle<{ opacity: number }>> {
   const reducedMotion = useReducedMotion();
   const progress = useLoopValue(durationMs, true, enabled);
   return useAnimatedStyle(() => ({

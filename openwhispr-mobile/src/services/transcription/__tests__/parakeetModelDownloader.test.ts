@@ -16,6 +16,8 @@ jest.mock('../../../../modules/parakeet-asr/src', () => ({
       stagingDirectory: '/AppSupport/FluidAudio/Models/parakeet-tdt-0.6b-v2.downloading',
       entries: ['Decoder.mlmodelc', 'parakeet_vocab.json'],
     })),
+    installZipArchive: jest.fn(async () => undefined),
+    deleteModel: jest.fn(async () => undefined),
   },
 }));
 
@@ -1053,5 +1055,174 @@ describe('stagedParakeetBytes', () => {
 
     await expect(stagedParakeetBytes('v2')).resolves.toBe(0);
     expect(mockParakeetASR.modelSpec).not.toHaveBeenCalled();
+  });
+});
+
+describe('parakeetModelDownloader zip archives (Ribbon 1)', () => {
+  const RIBBON_INSTALL = '/AppSupport/FluidAudio/Models/openwhispr-ribbon-1-coreml';
+  const RIBBON_STAGING = `${RIBBON_INSTALL}.downloading`;
+  const RIBBON_STAGING_URI = `file://${RIBBON_STAGING}`;
+  const RIBBON_ARCHIVE_URI = `${RIBBON_STAGING_URI}/archive.zip`;
+  const RIBBON_SHA = 'e'.repeat(64);
+  const RIBBON_SIZE = 2000;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    written.clear();
+    markerContent = null;
+    mockParakeetASR.isAvailable.mockReturnValue(true);
+    mockParakeetASR.installZipArchive.mockResolvedValue(undefined);
+    mockParakeetASR.deleteModel.mockResolvedValue(undefined);
+    mockParakeetASR.modelSpec.mockResolvedValue({
+      kind: 'zip',
+      repo: 'OpenWhispr/openwhispr-ribbon-1-coreml',
+      directory: RIBBON_INSTALL,
+      stagingDirectory: RIBBON_STAGING,
+      entries: ['Encoder.mlmodelc', 'parakeet_vocab.json'],
+      url: 'https://huggingface.co/OpenWhispr/openwhispr-ribbon-1-coreml/resolve/main/ribbon.zip',
+      sha256: RIBBON_SHA,
+      archiveRoot: 'openwhispr-ribbon-1-coreml',
+      expectedSizeBytes: RIBBON_SIZE,
+    });
+    mockGetInfoAsync.mockImplementation(async (uri: string) => {
+      if (uri === `${RIBBON_STAGING_URI}/.revision`) {
+        return (
+          markerContent === null
+            ? { exists: false, uri, isDirectory: false }
+            : { exists: true, uri, size: markerContent.length, isDirectory: false }
+        ) as never;
+      }
+      const size = written.get(uri);
+      return size !== undefined
+        ? ({ exists: true, uri, size, isDirectory: false } as never)
+        : ({ exists: false, uri, isDirectory: false } as never);
+    });
+    mockReadAsStringAsync.mockImplementation(async () => markerContent ?? '');
+    mockWriteAsStringAsync.mockImplementation(async (uri: string, contents: string) => {
+      if (uri === `${RIBBON_STAGING_URI}/.revision`) {
+        markerContent = contents;
+      }
+    });
+    mockDeleteAsync.mockImplementation(async (uri: string) => {
+      if (uri === RIBBON_STAGING_URI) {
+        markerContent = null;
+        written.clear();
+      } else {
+        written.delete(uri);
+      }
+    });
+    mockCreateDownloadResumable.mockImplementation((_url, destination, _opts, callback) => {
+      return {
+        downloadAsync: jest.fn(async () => {
+          callback?.({
+            totalBytesWritten: RIBBON_SIZE / 2,
+            totalBytesExpectedToWrite: RIBBON_SIZE,
+          });
+          callback?.({ totalBytesWritten: RIBBON_SIZE, totalBytesExpectedToWrite: RIBBON_SIZE });
+          written.set(destination, RIBBON_SIZE);
+          return { status: 200, uri: destination };
+        }),
+        pauseAsync: jest.fn(async () => undefined),
+        resumeAsync: jest.fn(async () => ({ status: 200, uri: destination })),
+        cancelAsync: jest.fn(async () => undefined),
+      } as unknown as ReturnType<typeof FileSystem.createDownloadResumable>;
+    });
+  });
+
+  it('downloads zip, reserves 5% for installZipArchive, and finishes at 1', async () => {
+    const progressValues: number[] = [];
+    await downloadParakeetModel('ribbon-1', { onProgress: (p) => progressValues.push(p) });
+
+    expect(mockParakeetASR.installZipArchive).toHaveBeenCalledWith(
+      RIBBON_ARCHIVE_URI,
+      'ribbon-1',
+      RIBBON_SHA,
+      'openwhispr-ribbon-1-coreml',
+    );
+    expect(progressValues).toContain(0.95);
+    expect(progressValues[progressValues.length - 1]).toBe(1);
+  });
+
+  it('deletes a corrupt staged archive when installZipArchive fails so retry redownloads', async () => {
+    mockParakeetASR.installZipArchive.mockRejectedValueOnce(
+      Object.assign(new Error('Archive SHA-256 mismatch'), { code: 'ARCHIVE_CORRUPT' }),
+    );
+
+    await expect(downloadParakeetModel('ribbon-1')).rejects.toThrow(/SHA-256 mismatch/);
+
+    expect(mockDeleteAsync).toHaveBeenCalledWith(RIBBON_ARCHIVE_URI, { idempotent: true });
+    expect(written.has(RIBBON_ARCHIVE_URI)).toBe(false);
+
+    // Retry downloads fresh archive instead of reusing the deleted corrupt one.
+    await downloadParakeetModel('ribbon-1');
+    expect(mockCreateDownloadResumable).toHaveBeenCalledTimes(2);
+    expect(mockParakeetASR.installZipArchive).toHaveBeenCalledTimes(2);
+  });
+
+  it('deletes the installed model if cancelled while installZipArchive is running', async () => {
+    const installRelease: { current: (() => void) | null } = { current: null };
+    mockParakeetASR.installZipArchive.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          installRelease.current = resolve;
+        }),
+    );
+
+    const download = downloadParakeetModel('ribbon-1');
+    await flush();
+    expect(mockParakeetASR.installZipArchive).toHaveBeenCalledTimes(1);
+
+    await cancelParakeetDownload('ribbon-1');
+    installRelease.current?.();
+
+    await expect(download).rejects.toThrow(/cancelled/i);
+    expect(mockParakeetASR.deleteModel).toHaveBeenCalledWith('ribbon-1');
+  });
+
+  it('keeps the staged archive when the install fails for a reason other than a bad archive', async () => {
+    mockParakeetASR.installZipArchive.mockRejectedValueOnce(
+      new Error('The file couldn’t be saved because there isn’t enough space.'),
+    );
+
+    await expect(downloadParakeetModel('ribbon-1')).rejects.toThrow(/enough space/);
+
+    expect(written.get(RIBBON_ARCHIVE_URI)).toBe(RIBBON_SIZE);
+
+    // The retry installs from the staged archive without transferring it again.
+    await downloadParakeetModel('ribbon-1');
+    expect(mockCreateDownloadResumable).toHaveBeenCalledTimes(1);
+    expect(mockParakeetASR.installZipArchive).toHaveBeenCalledTimes(2);
+  });
+
+  it('holds a restart until the cancelled run has left the native install', async () => {
+    const installRelease: { current: (() => void) | null } = { current: null };
+    mockParakeetASR.installZipArchive.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          installRelease.current = resolve;
+        }),
+    );
+
+    const cancelled = downloadParakeetModel('ribbon-1');
+    await flush();
+    await cancelParakeetDownload('ribbon-1');
+
+    const restart = downloadParakeetModel('ribbon-1');
+    await flush();
+    // Nothing is staged while the first run's install, and the delete that follows it, can still
+    // remove the staging directory.
+    expect(mockCreateDownloadResumable).toHaveBeenCalledTimes(1);
+    expect(mockParakeetASR.deleteModel).not.toHaveBeenCalled();
+
+    installRelease.current?.();
+    await expect(cancelled).rejects.toThrow(/cancelled/i);
+    await restart;
+
+    expect(mockParakeetASR.deleteModel).toHaveBeenCalledTimes(1);
+    expect(mockCreateDownloadResumable).toHaveBeenCalledTimes(2);
+    expect(mockParakeetASR.installZipArchive).toHaveBeenCalledTimes(2);
+    expect(mockParakeetASR.deleteModel.mock.invocationCallOrder[0]).toBeLessThan(
+      mockCreateDownloadResumable.mock.invocationCallOrder[1],
+    );
   });
 });

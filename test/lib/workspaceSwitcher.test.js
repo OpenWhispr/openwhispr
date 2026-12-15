@@ -138,14 +138,26 @@ test("the default workspace is the account's own, else its entitled Enterprise w
   const pro = { id: "beta", plan: "pro", status: "active", is_default: false };
   const own = { id: "mine", plan: "free", status: "active", is_default: true };
   const enterprise = (status) => ({ id: "acme", plan: "enterprise", status, is_default: false });
-  // Another member's default reads is_default false for this caller.
-  const someoneElses = { ...pro, id: "theirs", is_account_default: true };
 
   assert.equal(resolveDefaultWorkspaceId([pro, enterprise("active"), own]), "mine");
   assert.equal(resolveDefaultWorkspaceId([pro, enterprise("active")]), "acme");
-  assert.equal(resolveDefaultWorkspaceId([pro, enterprise("canceled")]), null);
-  assert.equal(resolveDefaultWorkspaceId([someoneElses]), null);
   assert.equal(resolveDefaultWorkspaceId([]), null);
+});
+
+test("without either, a workspace they're in stands in, picked as the server picks one", async () => {
+  const { resolveDefaultWorkspaceId } = await load();
+  const workspace = (id, fields) => ({ id, plan: "free", status: "active", ...fields });
+  // Another member's default reads is_default false for this caller.
+  const someoneElses = workspace("theirs", { role: "member", is_account_default: true });
+  const teamTheyMade = workspace("team", { role: "owner", member_count: 3 });
+  const soloTheyMade = workspace("solo", { role: "owner", member_count: 1 });
+  const canceledEnterprise = workspace("acme", { plan: "enterprise", status: "canceled" });
+
+  // One they made with just them, else the oldest they made (the list is oldest first)...
+  assert.equal(resolveDefaultWorkspaceId([someoneElses, teamTheyMade, soloTheyMade]), "solo");
+  assert.equal(resolveDefaultWorkspaceId([someoneElses, teamTheyMade]), "team");
+  // ...else the first they belong to.
+  assert.equal(resolveDefaultWorkspaceId([someoneElses, canceledEnterprise]), "theirs");
 });
 
 test("the switcher never offers Personal", async () => {
@@ -225,11 +237,10 @@ test("private notes of a workspace being left go to the default workspace, by na
     privateNotesDestinationName([{ ...mine, name: "  " }, acme], "acme", "Ada", t),
     "Ada's workspace"
   );
-  // Leaving the Enterprise workspace that stood in as the default: the account's own default,
-  // which the server makes next, takes them.
-  assert.equal(
-    privateNotesDestinationName([enterprise, acme], "corp", "Ada", t),
-    "Ada's workspace"
-  );
+  // Leaving the Enterprise workspace that stood in as the default: the workspace they're still
+  // in stands in next, since the server makes no default for them.
+  assert.equal(privateNotesDestinationName([enterprise, acme], "corp", "Ada", t), "Acme");
+  // Leaving the last one: the default the server makes, by the name it is made with.
+  assert.equal(privateNotesDestinationName([acme], "acme", "Ada", t), "Ada's workspace");
   assert.equal(privateNotesDestinationName([acme], "acme", null, t), "My workspace");
 });

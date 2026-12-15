@@ -764,3 +764,35 @@ describe('LocalNotesRepository — per-workspace Private', () => {
     expect(repo.createFolder('Ideas').privateWorkspaceId).toBeNull();
   });
 });
+
+it('only links the viewer’s own meeting notes, including legacy personal and unsynced rows', () => {
+  const { repo, db } = createMemoryRepository();
+  const team = createTeamSpace(db);
+  function add(overrides: Partial<typeof notes.$inferInsert> = {}) {
+    return db
+      .insert(notes)
+      .values({
+        title: 'Meeting',
+        content: '',
+        calendarEventId: 'event',
+        spaceId: team,
+        remoteId: randomUUID(),
+        ...overrides,
+      })
+      .returning()
+      .get().id;
+  }
+  const personal = add({ spaceId: privateSpaceId(db) });
+  const own = add({ ownerUserId: 'me' });
+  const local = add({ remoteId: null });
+  add({ ownerUserId: 'colleague' });
+  add();
+  add({ ownerUserId: 'me', deletedAt: '2026-12-01' });
+  add({ ownerUserId: 'me', leftTeam: 1 });
+  expect(
+    repo
+      .getCalendarLinkedNotes('me')
+      .map((row) => row.id)
+      .sort(),
+  ).toEqual([personal, own, local].sort());
+});

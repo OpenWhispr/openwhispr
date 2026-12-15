@@ -29,7 +29,7 @@ export function SpeakerTranscript({
         return (
           <View
             key={block.id}
-            className="border-b border-separator/40 pb-4"
+            className="border-b border-separator pb-4"
             testID={`speaker-transcript-block-${block.id}`}
           >
             <View className="mb-2 flex-row items-center gap-2">

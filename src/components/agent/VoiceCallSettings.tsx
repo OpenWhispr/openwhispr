@@ -21,15 +21,15 @@ import { useLanguageName } from "./useVoiceLanguageName";
 
 // A control at the right of a row: the voice and language menus' triggers.
 const MENU_TRIGGER =
-  "flex h-8 min-w-[118px] items-center justify-between gap-2 rounded-full border border-border bg-surface-1 ps-3 pe-2 text-[14px] text-foreground transition-colors hover:bg-surface-2 focus:outline-none focus-visible:ring-1 focus-visible:ring-ring/40 data-[state=open]:bg-surface-2";
+  "flex h-8 min-w-[118px] items-center justify-between gap-2 rounded-full border border-default bg-surface-secondary ps-3 pe-2 text-[14px] text-primary transition-colors hover:bg-surface-tertiary focus:outline-none focus-visible:ring-1 focus-visible:ring-focus/40 data-[state=open]:bg-surface-tertiary";
 const MENU_ITEM =
-  "flex items-center justify-between gap-3 rounded-lg px-2.5 py-1.5 text-[14px] leading-5 text-foreground";
+  "flex items-center justify-between gap-3 rounded-lg px-2.5 py-1.5 text-[14px] leading-5 text-primary";
 // The gap between a menu and its trigger.
 const MENU_OFFSET = 6;
 // The speed stepper's − and +: bright until they reach a bound.
 const STEPPER_BUTTON = cn(
   ICON_BUTTON,
-  "size-6 text-foreground active:bg-foreground/15 disabled:text-muted-foreground"
+  "size-6 text-primary active:bg-text-primary/15 disabled:text-secondary"
 );
 
 const VOICE_LABELS = {
@@ -101,7 +101,7 @@ function LanguagePicker({ menuRef }: { menuRef: Ref<HTMLDivElement> }) {
     >
       <PopoverTrigger className={MENU_TRIGGER} aria-label={t("agentWindow.call.settings.language")}>
         <span className="truncate">{nameOf(language)}</span>
-        <ChevronDown size={14} className="shrink-0 text-muted-foreground" />
+        <ChevronDown size={14} className="shrink-0 text-secondary" />
       </PopoverTrigger>
       <PopoverContent
         ref={menuRef}
@@ -112,7 +112,7 @@ function LanguagePicker({ menuRef }: { menuRef: Ref<HTMLDivElement> }) {
         className="max-h-[var(--radix-popover-content-available-height)] w-[220px] min-w-0 overflow-y-auto rounded-xl p-1.5"
         onOpenAutoFocus={(event) => event.preventDefault()}
       >
-        <label className="mb-1 flex h-8 items-center gap-2 rounded-lg bg-foreground/4 px-2.5 text-muted-foreground">
+        <label className="mb-1 flex h-8 items-center gap-2 rounded-lg bg-text-primary/4 px-2.5 text-secondary">
           <Search size={14} className="shrink-0" />
           <input
             dir="auto"
@@ -121,7 +121,7 @@ function LanguagePicker({ menuRef }: { menuRef: Ref<HTMLDivElement> }) {
             onChange={(event) => setQuery(event.target.value)}
             placeholder={t("agentWindow.call.settings.searchLanguages")}
             aria-label={t("agentWindow.call.settings.searchLanguages")}
-            className="input-inline min-w-0 flex-1 bg-transparent text-[14px] text-foreground outline-none placeholder:text-muted-foreground/70"
+            className="input-inline min-w-0 flex-1 bg-transparent text-[14px] text-primary outline-none placeholder:text-secondary/70"
           />
         </label>
         <div
@@ -130,7 +130,7 @@ function LanguagePicker({ menuRef }: { menuRef: Ref<HTMLDivElement> }) {
           className="flex flex-col gap-1"
         >
           {matches.length === 0 && (
-            <p className="px-2.5 py-2 text-[14px] text-muted-foreground">
+            <p className="px-2.5 py-2 text-[14px] text-secondary">
               {t("agentWindow.call.settings.noLanguages")}
             </p>
           )}
@@ -156,11 +156,11 @@ function LanguagePicker({ menuRef }: { menuRef: Ref<HTMLDivElement> }) {
                 }}
                 className={cn(
                   MENU_ITEM,
-                  "w-full text-start transition-colors hover:bg-foreground/5 focus:outline-none focus-visible:bg-foreground/5 disabled:cursor-default disabled:hover:bg-transparent",
-                  code === language && "bg-foreground/8 hover:bg-foreground/8"
+                  "w-full text-start transition-colors hover:bg-text-primary/5 focus:outline-none focus-visible:bg-text-primary/5 disabled:cursor-default disabled:hover:bg-transparent",
+                  code === language && "bg-text-primary/8 hover:bg-text-primary/8"
                 )}
               >
-                <span className={cn("flex flex-col", !available && "text-muted-foreground")}>
+                <span className={cn("flex flex-col", !available && "text-secondary")}>
                   {nameOf(code)}
                   {!available && (
                     <span className="text-[12px]">
@@ -241,7 +241,7 @@ export function VoiceCallSettings({ onClose }: { onClose: () => void }) {
         ref={panelRef}
         role="dialog"
         aria-label={t("agentWindow.call.settings.title")}
-        className="agent-panel flex w-[320px] max-w-full flex-col rounded-[20px] border border-border bg-surface-0 px-3 pt-1.5 pb-2 text-foreground shadow-[var(--shadow-card)]"
+        className="agent-panel flex w-[320px] max-w-full flex-col rounded-[20px] border border-default bg-surface-primary px-3 pt-1.5 pb-2 text-primary shadow-[var(--shadow-card)]"
         onKeyDown={(event) => {
           if (event.key === "Escape" && !event.defaultPrevented) {
             event.preventDefault();
@@ -270,7 +270,7 @@ export function VoiceCallSettings({ onClose }: { onClose: () => void }) {
               aria-label={t("agentWindow.call.settings.voice")}
             >
               <span className="truncate">{t(VOICE_LABELS[voice].name)}</span>
-              <ChevronDown size={14} className="shrink-0 text-muted-foreground" />
+              <ChevronDown size={14} className="shrink-0 text-secondary" />
             </DropdownMenuTrigger>
             <DropdownMenuContent
               ref={fitMenu}
@@ -288,7 +288,7 @@ export function VoiceCallSettings({ onClose }: { onClose: () => void }) {
                   onSelect={() => setVoice(option)}
                   className={cn(
                     MENU_ITEM,
-                    option === voice && "bg-foreground/8 focus:bg-foreground/8"
+                    option === voice && "bg-text-primary/8 focus:bg-text-primary/8"
                   )}
                 >
                   <span>
@@ -302,7 +302,7 @@ export function VoiceCallSettings({ onClose }: { onClose: () => void }) {
         </div>
         <div className="flex h-11 items-center justify-between">
           <span className="text-[15px]">{t("agentWindow.call.settings.speed")}</span>
-          <div className="flex h-8 min-w-[118px] items-center justify-between rounded-full border border-border bg-surface-1 px-1">
+          <div className="flex h-8 min-w-[118px] items-center justify-between rounded-full border border-default bg-surface-secondary px-1">
             <button
               type="button"
               onClick={() => setSpeed(speed - VOICE_CALL_SPEED.step)}
@@ -342,12 +342,12 @@ export function VoiceCallSettings({ onClose }: { onClose: () => void }) {
 export function VoiceLicenseNotice() {
   const { t } = useTranslation();
   return (
-    <p dir="auto" className="text-[12px] text-muted-foreground">
+    <p dir="auto" className="text-[12px] text-secondary">
       {t("agentWindow.call.settings.voiceLicense")}{" "}
       <button
         type="button"
         onClick={() => void window.electronAPI?.voiceConversation?.openVoiceLicense()}
-        className="rounded-sm underline underline-offset-2 hover:text-foreground focus:outline-none focus-visible:ring-1 focus-visible:ring-ring/40"
+        className="rounded-sm underline underline-offset-2 hover:text-primary focus:outline-none focus-visible:ring-1 focus-visible:ring-focus/40"
       >
         {t("agentWindow.call.settings.viewLicense")}
       </button>

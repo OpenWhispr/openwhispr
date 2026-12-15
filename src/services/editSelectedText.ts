@@ -1,5 +1,6 @@
 import ReasoningService from "./ReasoningService";
 import type { ReasoningConfig } from "./BaseReasoningService";
+import { cancelRequest, trackRequest } from "./ai/requestCancellation";
 import { providerSupportsImages } from "./ai/inferenceProviders";
 import { getSettings } from "../stores/settingsStore";
 import { resolveChatStreamingInference } from "../helpers/dictationAgentInference";
@@ -16,6 +17,7 @@ import {
   SELECTION_EDIT_RESPONSE_FORMAT,
 } from "../helpers/selectionEditing";
 import { appendScreenContextSuffix, resolvePrompt } from "../config/prompts";
+import { formatActiveWindowSuffix } from "../utils/activeWindowContext";
 import { getDictionaryHintWords } from "../utils/snippets";
 import { getAgentName } from "../utils/agentName";
 import { usePolicyStore } from "../stores/policyStore";
@@ -23,6 +25,7 @@ import { isScreenContextAllowed } from "../stores/policyRules";
 import { resolveDictationToneStyle, type ToneAppCategory } from "../config/toneStyle";
 import { selectionEditToneSentence } from "../config/prompts/toneStyle";
 import type { ChatImageAttachment } from "../components/chat/types";
+import { shouldRetryWithoutScreenContext } from "../utils/screenContextFallback";
 
 /** Null means the instruction asks about the selection; answer it in chat. */
 export async function editSelectedText(
@@ -104,35 +107,42 @@ export async function editSelectedText(
   };
   if (screenContext) {
     config.screenContext = screenContext;
-    const screenPrompt = appendScreenContextSuffix(cloudBasePrompt, settings.uiLanguage);
+    const windowSuffix = formatActiveWindowSuffix(attachment?.activeWindow);
+    const screenPrompt =
+      appendScreenContextSuffix(cloudBasePrompt, settings.uiLanguage) + windowSuffix;
     config.systemPrompt = local
-      ? appendScreenContextSuffix(systemPrompt, settings.uiLanguage)
+      ? appendScreenContextSuffix(systemPrompt, settings.uiLanguage) + windowSuffix
       : usesJsonResponse
         ? buildLocalSelectionEditSystemPrompt({ customPrompt: screenPrompt })
         : buildSelectionEditSystemPrompt(screenPrompt, marker);
   }
+  const requestId = config.requestId!;
+  const releaseRequest = trackRequest(requestId);
   const cancel = (): void => {
-    if (local) void window.electronAPI?.cancelLocalReasoning?.(config.requestId);
+    cancelRequest(requestId);
+    if (local) void window.electronAPI?.cancelLocalReasoning?.(requestId);
   };
-  signal.throwIfAborted();
-  signal.addEventListener("abort", cancel, { once: true });
-  const run = (runConfig: ReasoningConfig): Promise<string> =>
-    ReasoningService.processText(
-      usesJsonResponse
-        ? buildLocalSelectionEditUserPrompt(instruction, selectedText)
-        : buildSelectionEditUserPrompt(instruction, selectedText),
-      target.model,
-      agentName,
-      runConfig
-    );
   try {
+    signal.throwIfAborted();
+    signal.addEventListener("abort", cancel, { once: true });
+    const run = (runConfig: ReasoningConfig): Promise<string> =>
+      ReasoningService.processText(
+        usesJsonResponse
+          ? buildLocalSelectionEditUserPrompt(instruction, selectedText)
+          : buildSelectionEditUserPrompt(instruction, selectedText),
+        target.model,
+        agentName,
+        runConfig
+      );
     let result: string;
     try {
       result = await run(config);
     } catch (error) {
-      // As with the wake word, a screenshot the model or transport rejects
-      // must not cost the edit: run it once more without the screenshot.
-      if (!config.screenContext || signal.aborted) throw error;
+      // Only rerun text-only when the model or endpoint rejected the screenshot;
+      // timeouts, rate limits, auth failures, and outages must surface directly.
+      if (!config.screenContext || signal.aborted || !shouldRetryWithoutScreenContext(error)) {
+        throw error;
+      }
       result = await run({ ...config, screenContext: undefined, systemPrompt });
     }
     signal.throwIfAborted();
@@ -142,5 +152,6 @@ export async function editSelectedText(
       : extractSelectionEditReplacement(result, marker);
   } finally {
     signal.removeEventListener("abort", cancel);
+    releaseRequest();
   }
 }

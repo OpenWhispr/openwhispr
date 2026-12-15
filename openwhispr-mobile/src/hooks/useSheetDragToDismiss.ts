@@ -1,5 +1,5 @@
-import { useEffect } from 'react';
-import { Dimensions } from 'react-native';
+import { useEffect, useRef } from 'react';
+import { useWindowDimensions } from 'react-native';
 import { Gesture } from 'react-native-gesture-handler';
 import {
   runOnJS,
@@ -12,7 +12,6 @@ import {
 // Drag distance / fling velocity past which a downward pull dismisses the sheet.
 const DISMISS_DISTANCE = 110;
 const DISMISS_VELOCITY = 800;
-const SCREEN_HEIGHT = Dimensions.get('window').height;
 
 export function shouldDismissSheetDrag(translationY: number, velocityY: number): boolean {
   'worklet';
@@ -27,27 +26,49 @@ export function shouldDismissSheetDrag(translationY: number, velocityY: number):
 export function useSheetDragToDismiss(
   visible: boolean,
   onClose: () => void,
+  enabled = true,
 ): {
   dragGesture: ReturnType<typeof Gesture.Pan>;
   sheetStyle: ReturnType<typeof useAnimatedStyle>;
 } {
   const translateY = useSharedValue(0);
+  const wasEnabledRef = useRef(enabled);
+  // Read live: the window resizes when an iPhone Duo folds or unfolds, and in iPad multitasking.
+  const { height: windowHeight } = useWindowDimensions();
 
   useEffect(() => {
     if (visible) translateY.value = 0;
   }, [visible, translateY]);
 
+  useEffect(() => {
+    const wasEnabled = wasEnabledRef.current;
+    wasEnabledRef.current = enabled;
+    if (visible && wasEnabled && !enabled) {
+      translateY.value = withSpring(0, { damping: 20, stiffness: 220 });
+    }
+  }, [enabled, visible, translateY]);
+
   const dragGesture = Gesture.Pan()
+    .enabled(enabled)
     .activeOffsetY(10)
     .onUpdate((event) => {
+      if (!enabled) return;
       translateY.value = Math.max(0, event.translationY);
     })
-    .onEnd((event) => {
+    .onEnd((event, success) => {
+      if (!enabled || !success) return;
       if (shouldDismissSheetDrag(event.translationY, event.velocityY)) {
-        translateY.value = withTiming(SCREEN_HEIGHT, { duration: 200 }, () => {
-          runOnJS(onClose)();
+        translateY.value = withTiming(windowHeight, { duration: 200 }, (finished) => {
+          if (finished) {
+            runOnJS(onClose)();
+          }
         });
       } else {
+        translateY.value = withSpring(0, { damping: 20, stiffness: 220 });
+      }
+    })
+    .onFinalize((_, success) => {
+      if (!success) {
         translateY.value = withSpring(0, { damping: 20, stiffness: 220 });
       }
     });

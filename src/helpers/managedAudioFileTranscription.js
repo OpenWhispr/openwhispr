@@ -4,6 +4,7 @@ const { getSafeTempDir } = require("./safeTempDir");
 const { splitAudioFile, convertToMp3 } = require("./ffmpegUtils");
 const { providerContentType, prepareProviderUpload } = require("./providerUploadAudio");
 const { CLOUD_CHUNK_MAX_LOSS_RATIO } = require("./cloudChunkPolicy");
+const { joinTranscriptSegments } = require("../utils/transcriptJoiner");
 
 // Provider overload and dropped connections are retried; a chunk that still
 // fails is skipped and the job keeps the rest. DNS, certificate and proxy
@@ -135,16 +136,32 @@ async function transcribeManagedAudioFile({
   try {
     onProgress?.({ stage: "splitting", chunksTotal: 0, chunksCompleted: 0 });
     // At 128 kbit/s, leave room for MP3/container overhead and encoder padding.
-    const segmentDuration = Math.max(
+    // When chunks are at least a minute long, snap cuts to natural pauses and
+    // reserve the search window so a silence-shifted piece never exceeds maxUploadBytes.
+    const rawSegmentDuration = Math.max(
       1,
       Math.min(600, Math.floor((maxUploadBytes - 65536) / 16000))
     );
-    const { chunkPaths, durationSeconds } = await splitAudioFile(filePath, directory, {
-      segmentDuration,
-      signal,
-    });
-    const tailDuration =
-      durationSeconds === null ? null : durationSeconds - (chunkPaths.length - 1) * segmentDuration;
+    const silenceWindowSeconds = 15;
+    const snapToSilence = rawSegmentDuration >= 60;
+    const segmentDuration = snapToSilence
+      ? rawSegmentDuration - silenceWindowSeconds
+      : rawSegmentDuration;
+    const { chunkPaths, chunkOffsets, durationSeconds } = await splitAudioFile(
+      filePath,
+      directory,
+      {
+        segmentDuration,
+        snapToSilence,
+        silenceSearchWindowSeconds: silenceWindowSeconds,
+        signal,
+      }
+    );
+    const lastOffset =
+      Array.isArray(chunkOffsets) && chunkOffsets.length === chunkPaths.length
+        ? chunkOffsets.at(-1)
+        : (chunkPaths.length - 1) * segmentDuration;
+    const tailDuration = durationSeconds === null ? null : durationSeconds - lastOffset;
     // Encoder padding can create a trailing clip Azure cannot decode. Keep any
     // final speech and pad it with silence instead of dropping the short tail.
     if (tailDuration === null || tailDuration < 1) {
@@ -203,7 +220,7 @@ async function transcribeManagedAudioFile({
       chunksTotal: chunkPaths.length,
       chunksCompleted: chunkPaths.length,
     });
-    const text = texts.filter(Boolean).join(" ");
+    const text = joinTranscriptSegments(texts.filter(Boolean));
     // Nothing got through, so the last refusal names the cause better than a loss count.
     if (failed.length === chunkPaths.length) throw lastError;
     // Past the cloud path's loss cap the "transcript" is more hole than content.

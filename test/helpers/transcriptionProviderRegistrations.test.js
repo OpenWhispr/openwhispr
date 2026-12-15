@@ -1,7 +1,10 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { bundledRegistryData } = require("../../src/models/registryData.js");
-const { resolveProviderRequest } = require("../../src/helpers/providerConnectionTest");
+const {
+  resolveProviderRequest,
+  testProviderConnection,
+} = require("../../src/helpers/providerConnectionTest");
 const { mountByokStep } = require("../lib/byokStepHarness");
 
 // The catalog alone lists a provider in onboarding. Each place below is a
@@ -39,8 +42,15 @@ test("onboarding checks every provider's typed key and stores it in a slot of it
 
 // Onboarding unlocks Proceed only on a check's verdict, so a provider the check
 // has no request for could never be set up.
-test("every provider has a connection check", () => {
+test("every provider has a connection check", async () => {
   for (const id of providers) {
+    // Zoom Scribe proves a key with a Live handshake (testZoomScribeKey) instead of a
+    // request; an empty key reaches that check without opening a socket.
+    if (id === "zoom") {
+      const result = await testProviderConnection({ provider: id, apiKey: "" });
+      assert.equal(result.errorCode, "apiKeyRequired", id);
+      continue;
+    }
     assert.doesNotThrow(() => resolveProviderRequest({ provider: id, apiKey: "key" }), id);
   }
 });

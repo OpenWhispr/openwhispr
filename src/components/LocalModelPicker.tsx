@@ -5,14 +5,78 @@ import { ProviderTabs } from "./ui/ProviderTabs";
 import { DownloadProgressBar } from "./ui/DownloadProgressBar";
 import { ConfirmDialog } from "./ui/dialog";
 import ModelCardList, { type ModelCardOption } from "./ui/ModelCardList";
+import { usePanelVisible } from "./ui/usePanelVisible";
 import { useDialogs } from "../hooks/useDialogs";
-import { useModelDownload, type ModelType } from "../hooks/useModelDownload";
+import {
+  LOCAL_MODELS_CHANGED_EVENT,
+  useModelDownload,
+  type LocalModelsChange,
+  type ModelType,
+} from "../hooks/useModelDownload";
 import { MODEL_PICKER_COLORS, type ColorScheme } from "../utils/modelPickerStyles";
 import { getProviderIcon, isMonochromeProvider } from "../utils/providerIcons";
+import type { InferenceScope } from "../config/inferenceScopes";
+import { useSettingsStore, selectResolvedLLMConfig } from "../stores/settingsStore";
 import { usePolicySnapshot } from "../hooks/usePolicy";
 import { usePolicyStore } from "../stores/policyStore";
-import { isLocalModelAllowedByPolicy, localModelRowRefusal } from "../stores/policyRules";
+import {
+  getManagedScopeResolution,
+  useEnterpriseIdentityStore,
+} from "../stores/enterpriseIdentityStore";
+import {
+  isAgentAllowed,
+  isLocalModelAllowedByPolicy,
+  isModeAllowedByPolicy,
+  localModelRowRefusal,
+} from "../stores/policyRules";
 import { isListedModel } from "../models/legacyModels";
+
+type SettingsSnapshot = ReturnType<typeof useSettingsStore.getState>;
+
+function isScopeEnabled(state: SettingsSnapshot, scope: InferenceScope): boolean {
+  if (scope === "dictationCleanup") return state.useCleanupModel;
+  if (scope === "dictationAgent") return state.useDictationAgent;
+  if (scope === "dictationAgentVision") return state.useDictationAgentVisionModel;
+  if (scope === "dictationTranslation") return state.useDictationTranslation;
+  return true;
+}
+
+function captureSelectionLease(scope: InferenceScope) {
+  const snapshot = () => {
+    const state = useSettingsStore.getState();
+    const config = selectResolvedLLMConfig(state, scope);
+    return JSON.stringify([config.mode, config.provider, config.model, state.enterpriseSetupMode]);
+  };
+  const allowed = () =>
+    getManagedScopeResolution(scope, useSettingsStore.getState().enterpriseSetupMode).kind ===
+      "manual" &&
+    isModeAllowedByPolicy(usePolicyStore.getState(), "llm", "local") &&
+    (!["dictationAgent", "dictationAgentVision", "chatIntelligence"].includes(scope) ||
+      isAgentAllowed(usePolicyStore.getState()));
+  const initial = snapshot();
+  const initialState = useSettingsStore.getState();
+  const startedEnabled = isScopeEnabled(initialState, scope);
+  const stillEnabled = (state: SettingsSnapshot) => !startedEnabled || isScopeEnabled(state, scope);
+  let current = selectResolvedLLMConfig(initialState, scope).mode === "local" && allowed();
+  const unsubscribeSettings = useSettingsStore.subscribe((state) => {
+    if (snapshot() !== initial || !stillEnabled(state)) current = false;
+  });
+  const unsubscribePolicy = usePolicyStore.subscribe(() => {
+    if (!allowed()) current = false;
+  });
+  const unsubscribeIdentity = useEnterpriseIdentityStore.subscribe(() => {
+    if (!allowed()) current = false;
+  });
+  return {
+    isCurrent: () =>
+      current && snapshot() === initial && stillEnabled(useSettingsStore.getState()) && allowed(),
+    release: () => {
+      unsubscribeSettings();
+      unsubscribePolicy();
+      unsubscribeIdentity();
+    },
+  };
+}
 
 export interface LocalModel {
   id: string;
@@ -44,6 +108,7 @@ interface LocalModelPickerProps {
   colorScheme?: Exclude<ColorScheme, "blue">;
   className?: string;
   onDownloadComplete?: () => void;
+  selectionScope?: InferenceScope;
 }
 
 export default function LocalModelPicker({
@@ -56,14 +121,41 @@ export default function LocalModelPicker({
   colorScheme = "purple",
   className = "",
   onDownloadComplete,
+  selectionScope,
 }: LocalModelPickerProps) {
   const { t } = useTranslation();
   const policy = usePolicySnapshot();
+  const visible = usePanelVisible();
   const scope = modelType === "llm" ? "llm" : "transcription";
   const modelAllowed = (modelId: string): boolean =>
     isLocalModelAllowedByPolicy(policy, scope, modelId);
-  const [downloadedModels, setDownloadedModels] = useState<Set<string>>(new Set());
+  const [downloadedInventory, setDownloadedInventory] = useState<{
+    modelType: ModelType;
+    ids: Set<string>;
+  } | null>(null);
+  const downloadedModels =
+    downloadedInventory?.modelType === modelType ? downloadedInventory.ids : null;
   const loadDownloadedModelsRequestRef = useRef(0);
+  const loadedModelTypeRef = useRef<ModelType | null>(null);
+  const dirtyRef = useRef(false);
+  const verifiedInventoryRef = useRef<{ ids: Set<string>; modelId: string } | null>(null);
+  const visibleRef = useRef(visible);
+  const onModelSelectRef = useRef(onModelSelect);
+  const liveOwner = useRef(false);
+  useEffect(() => {
+    liveOwner.current = true;
+    return () => {
+      liveOwner.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    visibleRef.current = visible;
+  }, [visible]);
+
+  useEffect(() => {
+    onModelSelectRef.current = onModelSelect;
+  }, [onModelSelect]);
 
   const knownModelIds = useMemo(
     () => new Set(providers.flatMap((provider) => provider.models.map((model) => model.id))),
@@ -71,74 +163,134 @@ export default function LocalModelPicker({
   );
 
   const { confirmDialog, showConfirmDialog, hideConfirmDialog } = useDialogs();
-  const styles = useMemo(() => MODEL_PICKER_COLORS[colorScheme], [colorScheme]);
+  const styles = MODEL_PICKER_COLORS[colorScheme];
 
-  const loadDownloadedModels = useCallback(async () => {
-    const requestId = ++loadDownloadedModelsRequestRef.current;
+  const loadDownloadedModels = useCallback(
+    async (verifyForModel?: string) => {
+      const requestId = ++loadDownloadedModelsRequestRef.current;
+      // A failed read leaves the list unknown, so the next reveal or model event reads it again.
+      const failed = () => {
+        if (requestId === loadDownloadedModelsRequestRef.current) dirtyRef.current = true;
+        return null;
+      };
 
-    try {
-      let downloaded = new Set<string>();
-      if (modelType === "whisper") {
-        const result = await window.electronAPI?.listWhisperModels();
-        if (result?.success) {
+      try {
+        let downloaded: Set<string>;
+        if (modelType === "whisper") {
+          const result = await window.electronAPI?.listWhisperModels();
+          if (!result?.success || !Array.isArray(result.models)) return failed();
           downloaded = new Set(
             result.models
               .filter((m: { downloaded?: boolean }) => m.downloaded)
               .map((m: { model: string }) => m.model)
           );
-        }
-      } else if (modelType === "parakeet") {
-        const result = await window.electronAPI?.listParakeetModels();
-        if (result?.success) {
+        } else if (modelType === "parakeet") {
+          const result = await window.electronAPI?.listParakeetModels();
+          if (!result?.success || !Array.isArray(result.models)) return failed();
           downloaded = new Set(
             result.models
               .filter((m: { downloaded?: boolean }) => m.downloaded)
               .map((m: { model: string }) => m.model)
           );
-        }
-      } else {
-        const result = await window.electronAPI?.modelGetAll?.();
-        if (result && Array.isArray(result)) {
+        } else {
+          const result = await window.electronAPI?.modelGetAll?.();
+          if (!Array.isArray(result)) return failed();
           downloaded = new Set(
             result
               .filter((m: { isDownloaded?: boolean }) => m.isDownloaded)
               .map((m: { id: string }) => m.id)
           );
         }
+        if (requestId === loadDownloadedModelsRequestRef.current) {
+          verifiedInventoryRef.current = verifyForModel
+            ? { ids: downloaded, modelId: verifyForModel }
+            : null;
+          setDownloadedInventory({ modelType, ids: downloaded });
+          return downloaded;
+        }
+        return null;
+      } catch (error) {
+        console.error("Failed to load downloaded models:", error);
+        return failed();
       }
-      if (requestId === loadDownloadedModelsRequestRef.current) {
-        setDownloadedModels(downloaded);
-        return downloaded;
-      }
-      return null;
-    } catch (error) {
-      console.error("Failed to load downloaded models:", error);
-      return null;
+    },
+    [modelType]
+  );
+
+  const refreshDownloadedModels = useCallback(async () => {
+    if (visibleRef.current) {
+      dirtyRef.current = false;
+      await loadDownloadedModels();
+    } else {
+      dirtyRef.current = true;
     }
+  }, [loadDownloadedModels]);
+
+  useEffect(() => {
+    if (!visible) return;
+    if (loadedModelTypeRef.current === modelType && !dirtyRef.current) return;
+    loadedModelTypeRef.current = modelType;
+    dirtyRef.current = false;
+    void loadDownloadedModels();
+  }, [visible, modelType, loadDownloadedModels]);
+
+  useEffect(() => {
+    const requests = loadDownloadedModelsRequestRef;
+    return () => {
+      // A late reply cannot validate an old selection or an unmounted picker.
+      requests.current++;
+      loadedModelTypeRef.current = null;
+      verifiedInventoryRef.current = null;
+    };
   }, [modelType]);
 
   useEffect(() => {
-    const initAndValidate = async () => {
-      const downloaded = await loadDownloadedModels();
-      // Only clear ids this picker owns — a foreign id (e.g. a cloud model)
-      // must survive untouched.
-      if (
-        downloaded &&
-        selectedModel &&
-        isLocalModelAllowedByPolicy(usePolicyStore.getState(), scope, selectedModel) &&
-        knownModelIds.has(selectedModel) &&
-        !downloaded.has(selectedModel)
-      ) {
-        onModelSelect("");
-      }
+    const handleExternalChange = (event: Event) => {
+      const change = (event as CustomEvent<LocalModelsChange>).detail;
+      if (change && change.modelType !== modelType) return;
+      void refreshDownloadedModels();
     };
-    initAndValidate();
-  }, [loadDownloadedModels, selectedModel, onModelSelect, knownModelIds, scope]);
+    window.addEventListener(LOCAL_MODELS_CHANGED_EVENT, handleExternalChange);
+    window.addEventListener("openwhispr-models-cleared", handleExternalChange);
+    return () => {
+      window.removeEventListener(LOCAL_MODELS_CHANGED_EVENT, handleExternalChange);
+      window.removeEventListener("openwhispr-models-cleared", handleExternalChange);
+    };
+  }, [modelType, refreshDownloadedModels]);
+
+  useEffect(() => {
+    if (verifiedInventoryRef.current && verifiedInventoryRef.current.modelId !== selectedModel) {
+      verifiedInventoryRef.current = null;
+    }
+    // Only clear ids this picker owns — a foreign id (e.g. a cloud model)
+    // must survive untouched.
+    if (
+      !downloadedModels ||
+      dirtyRef.current ||
+      !selectedModel ||
+      !isLocalModelAllowedByPolicy(usePolicyStore.getState(), scope, selectedModel) ||
+      !knownModelIds.has(selectedModel) ||
+      downloadedModels.has(selectedModel)
+    ) {
+      return;
+    }
+    // The cached list may predate a download another surface just finished,
+    // so only a list read after the selection was found missing clears it.
+    if (
+      verifiedInventoryRef.current?.ids === downloadedModels &&
+      verifiedInventoryRef.current.modelId === selectedModel
+    ) {
+      verifiedInventoryRef.current = null;
+      onModelSelectRef.current("");
+      return;
+    }
+    void loadDownloadedModels(selectedModel);
+  }, [downloadedModels, selectedModel, knownModelIds, scope, loadDownloadedModels]);
 
   const handleDownloadComplete = useCallback(async () => {
-    await loadDownloadedModels();
+    await refreshDownloadedModels();
     await onDownloadComplete?.();
-  }, [loadDownloadedModels, onDownloadComplete]);
+  }, [refreshDownloadedModels, onDownloadComplete]);
 
   const {
     downloads,
@@ -150,57 +302,66 @@ export default function LocalModelPicker({
   } = useModelDownload({
     modelType,
     onDownloadComplete: handleDownloadComplete,
-    onModelsCleared: loadDownloadedModels,
   });
 
   const allModels = useMemo(() => providers.flatMap((provider) => provider.models), [providers]);
-  const selectionStateRef = useRef({ selectedModel, downloadedModels, knownModelIds });
+  const selectionStateRef = useRef({
+    selectedModel,
+    downloadedModels,
+    knownModelIds,
+    selectionScope,
+  });
 
   useEffect(() => {
-    selectionStateRef.current = { selectedModel, downloadedModels, knownModelIds };
-  }, [selectedModel, downloadedModels, knownModelIds]);
+    selectionStateRef.current = { selectedModel, downloadedModels, knownModelIds, selectionScope };
+  }, [selectedModel, downloadedModels, knownModelIds, selectionScope]);
 
-  const handleDownload = useCallback(
-    (modelId: string) => {
-      const selectedWhenStarted = selectionStateRef.current.selectedModel;
+  const handleDownload = (modelId: string) => {
+    const selectedWhenStarted = selectionStateRef.current.selectedModel;
+    const lease = selectionScope ? captureSelectionLease(selectionScope) : null;
 
-      downloadModel(modelId, (downloadedId) => {
-        const {
-          selectedModel: current,
-          downloadedModels: downloaded,
-          knownModelIds: known,
-        } = selectionStateRef.current;
-        if (
-          current !== selectedWhenStarted ||
-          !isLocalModelAllowedByPolicy(usePolicyStore.getState(), scope, downloadedId) ||
-          (current && !isLocalModelAllowedByPolicy(usePolicyStore.getState(), scope, current))
-        )
-          return;
+    void downloadModel(modelId, (downloadedId) => {
+      if (lease ? !lease.isCurrent() : !liveOwner.current) return;
+      if (selectionStateRef.current.selectionScope !== selectionScope) return;
+      const {
+        selectedModel: current,
+        downloadedModels: downloaded,
+        knownModelIds: known,
+      } = selectionStateRef.current;
+      if (
+        current !== selectedWhenStarted ||
+        !isLocalModelAllowedByPolicy(usePolicyStore.getState(), scope, downloadedId) ||
+        (current && !isLocalModelAllowedByPolicy(usePolicyStore.getState(), scope, current))
+      )
+        return;
 
-        const selectionGone = known.has(current) && !downloaded.has(current);
-        if (!current || selectionGone) {
-          onModelSelect(downloadedId);
-        }
-      });
-    },
-    [downloadModel, onModelSelect, scope]
-  );
+      const selectionGone = downloaded && known.has(current) && !downloaded.has(current);
+      if (!current || selectionGone) {
+        setDownloadedInventory((prev) => {
+          const next = new Set(prev?.modelType === modelType ? prev.ids : []);
+          next.add(downloadedId);
+          return { modelType, ids: next };
+        });
+        onModelSelectRef.current(downloadedId);
+      }
+    }).finally(() => lease?.release());
+  };
 
-  const handleDelete = useCallback(
-    (modelId: string) => {
-      showConfirmDialog({
-        title: t("transcription.deleteModel.title"),
-        description: t("transcription.deleteModel.description"),
-        onConfirm: () => deleteModel(modelId, loadDownloadedModels),
-        variant: "destructive",
-      });
-    },
-    [showConfirmDialog, deleteModel, loadDownloadedModels, t]
-  );
+  const handleDelete = (modelId: string) => {
+    showConfirmDialog({
+      title: t("transcription.deleteModel.title"),
+      description: t("transcription.deleteModel.description"),
+      onConfirm: () =>
+        deleteModel(modelId, () => {
+          void loadDownloadedModels();
+        }),
+      variant: "destructive",
+    });
+  };
 
   const activeModels = allModels.filter((model) => downloads[model.id]);
   const isModelDownloaded = (model: LocalModel) =>
-    downloadedModels.has(model.id) || model.isDownloaded || model.downloaded;
+    downloadedModels?.has(model.id) || model.isDownloaded || model.downloaded;
   const listedProviders = providers.filter((provider) =>
     provider.models.some(
       (model) =>
@@ -215,7 +376,7 @@ export default function LocalModelPicker({
     ? selectedProvider
     : (listedProviders[0]?.id ?? selectedProvider);
   const currentProvider = providers.find((p) => p.id === displayedProviderId);
-  const models = useMemo(() => currentProvider?.models || [], [currentProvider?.models]);
+  const models = currentProvider?.models || [];
 
   return (
     <div className={className}>

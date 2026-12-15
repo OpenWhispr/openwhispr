@@ -1210,15 +1210,22 @@ export class SyncService {
   // Sign-out clears account-scoped renderer/session state without deleting
   // workspace-owned rows. The main-process account scope hides those rows as
   // soon as the bearer token is cleared.
-  async purgeTeamSpacesForSignOut(): Promise<void> {
+  async purgeTeamSpacesForSignOut(expectedGeneration?: number): Promise<void> {
     // Wait for the sync lock so an in-flight pass cannot repopulate renderer
     // state after this account boundary has been cleared.
+    let acquired = false;
+    const clear = async () => {
+      acquired = true;
+      if (expectedGeneration !== undefined) await assertAuthGenerationCurrent(expectedGeneration);
+      await this.clearTeamSpaceSessionState(expectedGeneration);
+    };
     try {
-      await navigator.locks.request(SYNC_ALL_LOCK, () => this.clearTeamSpaceSessionState());
+      await navigator.locks.request(SYNC_ALL_LOCK, clear);
     } catch (err) {
+      if (acquired) throw err;
       console.error("Sign-out cleanup could not take the sync lock:", err);
-      // Never block sign-out: clear session state even if the lock failed.
-      await this.clearTeamSpaceSessionState();
+      // Never block sign-out: check the same credential even without a lock.
+      await clear();
     }
   }
 
@@ -1271,7 +1278,7 @@ export class SyncService {
     return purgedCount;
   }
 
-  private async clearTeamSpaceSessionState(): Promise<void> {
+  private async clearTeamSpaceSessionState(expectedGeneration?: number): Promise<void> {
     clearTeamSpacesCapability();
     localStorage.removeItem("teamSpacesCapability.probedAt");
     localStorage.removeItem("lastSyncedAt.notes.team");
@@ -1292,7 +1299,7 @@ export class SyncService {
     localStorage.removeItem(SHARED_DICTIONARY_CAPABILITY_KEY);
     useSharedDictionaryStore.getState().resetForAccountChange();
     try {
-      await window.electronAPI?.clearSharedDictionary?.();
+      await window.electronAPI?.clearSharedDictionary?.(undefined, expectedGeneration);
     } catch (err) {
       // Never block sign-out; the cleared cursors make the next account
       // snapshot (and replace) whatever is left.
@@ -1533,6 +1540,26 @@ export class SyncService {
         void this.syncSharedDictionaryNow();
       }
     });
+    window.electronAPI?.onSyncEvent?.(({ name, payload }) => {
+      if (name !== "local-write-sync" || !hasValidatedAuthContext()) return;
+      const record = payload as
+        { method?: unknown; entityType?: unknown; entityId?: unknown } | undefined;
+      const method = record?.method;
+      if (
+        method === "syncDictionaryNow" ||
+        method === "syncSnippetsNow" ||
+        method === "syncSkillsNow"
+      ) {
+        if (this.canSync()) void this[method]();
+      } else if (method === "requestSyncAllManual") {
+        this.requestSyncAll("manual");
+      } else if (
+        (record?.entityType === "note" || record?.entityType === "folder") &&
+        typeof record.entityId === "number"
+      ) {
+        this.debouncedPush(record.entityType, record.entityId);
+      }
+    });
     setInterval(() => this.requestSyncAll("interval"), AUTO_SYNC_INTERVAL_MS);
   }
 
@@ -1694,7 +1721,20 @@ export class SyncService {
   requestSyncAll(
     reason: "start" | "focus" | "interval" | "online" | "manual" | "team-push" | "retry"
   ): void {
-    if (!this.canSync() && !this.canSyncSharedNotes()) return;
+    if (!this.canSync() && !this.canSyncSharedNotes()) {
+      if (
+        reason === "manual" &&
+        !hasValidatedAuthContext() &&
+        typeof window !== "undefined" &&
+        typeof localStorage !== "undefined" &&
+        localStorage.getItem("isSignedIn") === "true"
+      ) {
+        void window.electronAPI
+          ?.emitSyncEvent?.("local-write-sync", { method: "requestSyncAllManual" })
+          ?.catch(() => {});
+      }
+      return;
+    }
     const waitForLock = reason === "manual" || reason === "retry";
     // An older client may have just stamped the global sync time without ever
     // probing team spaces. The upgrade's first probe must bypass that throttle;
@@ -1831,7 +1871,20 @@ export class SyncService {
       entityType === "note"
         ? this.canSyncSharedNotes()
         : entityType === "folder" && this.canSyncTeamSpaces();
-    if (!this.canSync() && !canPushWithoutBackup) return;
+    if (!this.canSync() && !canPushWithoutBackup) {
+      if (
+        (entityType === "note" || entityType === "folder") &&
+        !hasValidatedAuthContext() &&
+        typeof window !== "undefined" &&
+        typeof localStorage !== "undefined" &&
+        localStorage.getItem("isSignedIn") === "true"
+      ) {
+        void window.electronAPI
+          ?.emitSyncEvent?.("local-write-sync", { entityType, entityId })
+          ?.catch(() => {});
+      }
+      return;
+    }
     const key = `${entityType}:${entityId}`;
     const existing = this.pushTimers.get(key);
     if (existing) clearTimeout(existing);
@@ -5340,15 +5393,24 @@ export class SyncService {
         if (cloudTs.length === 0) break;
 
         for (const cloudT of cloudTs) {
-          const local = await window.electronAPI.getTranscriptionByClientId?.(
-            cloudT.client_transcription_id ?? ""
-          );
+          const local = cloudT.client_transcription_id
+            ? await window.electronAPI.getTranscriptionByClientId?.(cloudT.client_transcription_id)
+            : await window.electronAPI.getTranscriptionByCloudId?.(cloudT.id);
 
           if (cloudT.deleted_at) {
-            if (local) {
-              stopIfPullStale(
-                await window.electronAPI.hardDeleteTranscription?.(local.id, authGeneration)
+            // Older builds stored several copies of a row with no client id, and
+            // they all go with it.
+            let copy = local;
+            while (copy) {
+              const deleted = await window.electronAPI.hardDeleteTranscription?.(
+                copy.id,
+                authGeneration
               );
+              stopIfPullStale(deleted);
+              copy =
+                deleted?.success && !cloudT.client_transcription_id
+                  ? await window.electronAPI.getTranscriptionByCloudId?.(cloudT.id)
+                  : null;
             }
             continue;
           }

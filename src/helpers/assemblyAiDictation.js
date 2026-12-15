@@ -5,6 +5,7 @@ const {
   providerError,
   redactProviderBody,
 } = require("./providerHttpErrors");
+const { joinTranscriptSegments } = require("../utils/transcriptJoiner");
 
 const ASSEMBLYAI_DICTATION_URL = "https://dictation.assemblyai.com/v1/transcribe";
 
@@ -128,7 +129,7 @@ async function transcribeAssemblyAiRecording(
     const input = filePath ?? path.join(directory, "recording");
     if (!filePath) {
       const bytes = ArrayBuffer.isView(audioBuffer) ? audioBuffer : new Uint8Array(audioBuffer);
-      await fs.writeFile(input, bytes, { signal });
+      await fs.writeFile(input, bytes, { signal, mode: 0o600 });
     }
     const splitAt = (seconds, output) =>
       split(input, output, { segmentDuration: seconds, audioOnly: true, signal });
@@ -150,7 +151,7 @@ async function transcribeAssemblyAiRecording(
       if (text?.trim()) parts.push(text.trim());
     }
     // Cleanup, translation, and snippet matching need the complete utterance.
-    return { text: parts.join(" ") };
+    return { text: joinTranscriptSegments(parts) };
   } finally {
     await fs.rm(directory, { recursive: true, force: true });
   }

@@ -6,8 +6,23 @@ extension DirectDictationTests {
   /// AirPods dropping to call quality for the take costs the user nothing.
   static func testRoute() {
     typealias R = DirectAudioRoute
-    expect(R.blocksDirectCapture(otherAudioPlaying: true), true, "music playing")
-    expect(R.blocksDirectCapture(otherAudioPlaying: false), false, "nothing playing, any output")
+    expect(R.blocksDirectCapture(otherAudioPlaying: true, pausesOtherAudio: false), true, "music playing")
+    expect(R.blocksDirectCapture(otherAudioPlaying: false, pausesOtherAudio: false), false,
+           "nothing playing, any output")
+    // The user chose to have their audio paused for the take rather than open the app.
+    expect(R.blocksDirectCapture(otherAudioPlaying: true, pausesOtherAudio: true), false,
+           "music playing, pausing allowed")
+    expect(R.blocksDirectCapture(otherAudioPlaying: false, pausesOtherAudio: true), false,
+           "nothing playing, pausing allowed")
+    // Active phone/VoIP calls always block direct capture, whatever the audio settings are.
+    expect(R.blocksDirectCapture(otherAudioPlaying: false, pausesOtherAudio: false, callActive: true), true,
+           "active call blocks without other audio")
+    expect(R.blocksDirectCapture(otherAudioPlaying: true, pausesOtherAudio: false, callActive: true), true,
+           "active call blocks with other audio")
+    expect(R.blocksDirectCapture(otherAudioPlaying: false, pausesOtherAudio: true, callActive: true), true,
+           "active call blocks even when pausing allowed")
+    expect(R.blocksDirectCapture(otherAudioPlaying: true, pausesOtherAudio: true, callActive: true), true,
+           "active call blocks with other audio and pausing allowed")
 
     let bluetooth = R.bluetoothStartTimeout
     let standard = R.defaultStartTimeout

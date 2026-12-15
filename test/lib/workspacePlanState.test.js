@@ -455,12 +455,22 @@ test("Business admin without a paid seat: personal plan applies, seats meter", (
   assert.deepEqual(state.details, memberDetails("admin", "noPaidSeat"));
 });
 
-test("Enterprise member: managed, unlimited, no console", () => {
+test("Enterprise member: managed, no usage, no console", () => {
   const state = workspacePlanState(workspace({ role: "member", plan: "enterprise" }), null, NOW);
   assert.equal(state.tier, "enterprise");
   assert.equal(state.managedBadge, true);
   assert.deepEqual(state.planActions, []);
-  assert.deepEqual(state.usage, [{ kind: "unlimited" }]);
+  assert.deepEqual(state.usage, []);
+});
+
+test("provisioned Enterprise owner: no usage meter when invoiced outside Stripe", () => {
+  const state = workspacePlanState(
+    workspace({ plan: "enterprise", stripe_subscription_id: null, has_subscription: false }),
+    people(3, 0),
+    NOW
+  );
+  assert.equal(state.tier, "enterprise");
+  assert.deepEqual(state.usage, []);
 });
 
 test("Enterprise admin: Open console", () => {
@@ -542,7 +552,7 @@ test("free workspace owner: free buttons, members count, plans grid", () => {
     tier: "free",
     badge: null,
     managedBadge: false,
-    planLine: { key: "planLine.free" },
+    planLine: null,
     billingInterval: null,
     seatPrice: null,
     planActions: [],

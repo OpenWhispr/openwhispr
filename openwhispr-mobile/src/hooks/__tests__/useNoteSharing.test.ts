@@ -125,7 +125,9 @@ beforeEach((): void => {
   });
   jest.mocked(tokens.readNoteShareToken).mockResolvedValue(null);
   jest.mocked(ensureNoteSynced).mockResolvedValue('remote');
-  jest.spyOn(Share, 'share').mockResolvedValue({ action: Share.dismissedAction });
+  jest
+    .spyOn(Share, 'share')
+    .mockResolvedValue({ action: Share.dismissedAction, activityType: undefined });
 });
 it('only loads settings when opened', async (): Promise<void> => {
   const { result } = setup();

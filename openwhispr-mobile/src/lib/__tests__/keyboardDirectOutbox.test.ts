@@ -1,4 +1,5 @@
 import {
+  clearKeyboardDirectOutbox,
   drainKeyboardDirectOutbox,
   startKeyboardDirectOutbox,
   type OutboxDeps,
@@ -15,7 +16,10 @@ jest.mock('expo-file-system/legacy', () => ({
   readAsStringAsync: (...args: string[]) => mockRead(...args),
   deleteAsync: async () => undefined,
 }));
-jest.mock('react-native', () => ({ AppState: { addEventListener: () => ({ remove: () => {} }) } }));
+jest.mock('react-native', () => ({
+  Platform: require('./reactNativePlatformMock').mockIosPlatform,
+  AppState: { addEventListener: () => ({ remove: () => {} }) },
+}));
 jest.mock('expo-router', () => ({ router: { push: jest.fn() } }));
 jest.mock('@/store/useAuthStore', () => ({
   useAuthStore: {
@@ -150,6 +154,7 @@ describe('drainKeyboardDirectOutbox', () => {
         requestContext: 'keyboard',
         keyboardTone: 'formal',
         duration: 4,
+        spokenDurationMs: 4000,
         createdAt: NOW - 29 * MINUTE,
       },
     ]);
@@ -286,6 +291,7 @@ describe('drainKeyboardDirectOutbox', () => {
         audioFileName: 'job-1.m4a',
         audioMimeType: 'audio/mp4',
         duration: 4,
+        spokenDurationMs: 4000,
         provider: 'cloud',
         requestContext: 'keyboard',
         keyboardTone: 'formal',
@@ -332,7 +338,7 @@ describe('drainKeyboardDirectOutbox', () => {
       'job-1.pcm': 'x'.repeat(64000),
     });
     await drainKeyboardDirectOutbox(h.deps);
-    expect(h.failed).toEqual([expect.objectContaining({ duration: 2 })]);
+    expect(h.failed).toEqual([expect.objectContaining({ duration: 2, spokenDurationMs: 2000 })]);
   });
 
   it('leaves a recent pending dictation to the keyboard', async () => {
@@ -450,6 +456,7 @@ describe('drainKeyboardDirectOutbox', () => {
         requestContext: 'keyboard',
         keyboardTone: 'formal',
         duration: 4,
+        spokenDurationMs: 4000,
         createdAt: NOW - 29 * MINUTE,
       },
     ]);
@@ -479,6 +486,7 @@ describe('drainKeyboardDirectOutbox', () => {
         audioFileName: 'job-1.wav',
         audioMimeType: 'audio/wav',
         duration: 4,
+        spokenDurationMs: 4000,
         provider: 'local',
         localOnly: true,
         requestContext: 'keyboard',
@@ -544,6 +552,47 @@ describe('drainKeyboardDirectOutbox', () => {
     expect(h.failed[0]).not.toHaveProperty('localOnly');
   });
 
+  it('drops a voice assistant instruction instead of making it a History row', async () => {
+    const h = harness({
+      'job-1.json': JSON.stringify(
+        record({
+          engine: 'assistant',
+          status: 'pending',
+          startedAtMs: NOW - 20 * MINUTE,
+          text: null,
+          originalText: null,
+        }),
+      ),
+      'job-1.m4a': 'audio',
+      'job-2.json': JSON.stringify(
+        record({ jobId: 'job-2', engine: 'assistant', status: 'failed', text: null }),
+      ),
+      'job-2.pcm': 'raw',
+      'job-3.json': JSON.stringify(
+        record({ jobId: 'job-3', engine: 'assistant', status: 'completed', text: 'rewrite it' }),
+      ),
+      'job-4.json': JSON.stringify(
+        record({
+          jobId: 'job-4',
+          engine: 'assistant',
+          status: 'pending',
+          startedAtMs: NOW - 2 * MINUTE,
+          text: null,
+          originalText: null,
+        }),
+      ),
+      'job-4.m4a': 'in-flight',
+    });
+    expect(await drainKeyboardDirectOutbox(h.deps)).toEqual({
+      completed: 0,
+      failed: 0,
+      dropped: 3,
+    });
+    expect(h.added).toEqual([]);
+    expect(h.failed).toEqual([]);
+    expect(Object.keys(h.disk).sort()).toEqual(['job-4.json', 'job-4.m4a']);
+  });
+
   it('treats an engine it does not know as local, never as cloud', async () => {
     const h = harness({
       'job-1.json': JSON.stringify(
@@ -598,5 +647,53 @@ describe('drainKeyboardDirectOutbox', () => {
       failed: 0,
       dropped: 0,
     });
+  });
+});
+
+describe('clearKeyboardDirectOutbox', () => {
+  it('removes completed, failed, and pending dictations with their audio while keeping model logs', async () => {
+    const h = harness({
+      'local-model.log': 'model log\n',
+      'job-completed.json': JSON.stringify(record({ jobId: 'job-completed', status: 'completed' })),
+      'job-failed.json': JSON.stringify(record({ jobId: 'job-failed', status: 'failed' })),
+      'job-failed.m4a': 'audio',
+      'job-pending.json': JSON.stringify(
+        record({ jobId: 'job-pending', status: 'pending', startedAtMs: NOW - 2 * MINUTE }),
+      ),
+      'job-pending.pcm': 'raw',
+      'job-pending.wav': 'wav',
+      'job-pending.partial.m4a': 'partial',
+    });
+
+    await clearKeyboardDirectOutbox(h.deps.files);
+
+    expect(h.disk).toEqual({ 'local-model.log': 'model log\n' });
+  });
+
+  it('cancels an in-flight startKeyboardDirectOutbox drain so cleared dictations are not written back', async () => {
+    mockList.mockReset();
+    mockRead.mockReset();
+    mockSave.mockReset();
+    let finishListing!: (names: string[]) => void;
+    mockList
+      .mockImplementationOnce(
+        () =>
+          new Promise<string[]>((resolve) => {
+            finishListing = resolve;
+          }),
+      )
+      .mockResolvedValueOnce([]);
+    mockRead.mockResolvedValueOnce(JSON.stringify(record({ jobId: 'job-1', userId: 'u1' })));
+    mockActiveUserId = 'u1';
+
+    const stop = startKeyboardDirectOutbox();
+    try {
+      await clearKeyboardDirectOutbox();
+      finishListing(['job-1.json']);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(mockSave).not.toHaveBeenCalled();
+    } finally {
+      stop();
+    }
   });
 });

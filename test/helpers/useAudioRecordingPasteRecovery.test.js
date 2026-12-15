@@ -327,10 +327,26 @@ test("generic errors retain Retry, transcript and the platform's paste guidance"
   assert.equal(card.description, guidance);
   assert.equal(card.duration, undefined);
   assert.equal(card.dismissible, undefined);
+  assert.equal(typeof card.onClose, "function");
   card.actions[1].onClick();
   assert.deepEqual(h.shown, ["raw words"]);
-  await h.error({ title: "Other error", description: "details" });
+  await h.error({
+    title: "Other error",
+    description: "details",
+    technicalDetails: { provider: "openai", status: 401 },
+  });
   assert.equal(h.hidden.length, 1);
+  const detailed = h.toasts.at(-1);
+  const copyDetails = detailed.actions.find((a) => a.icon === "copy");
+  assert.equal(await copyDetails.onClick(), true);
+  assert.equal(h.writes.length, 1);
+  detailed.onClose();
+  assert.equal(
+    await copyDetails.onClick(),
+    undefined,
+    "closing the error card retires Copy details"
+  );
+  assert.equal(h.writes.length, 1);
 });
 
 test("completed batch and streaming dictations are saved when automatic paste is denied", async (t) => {

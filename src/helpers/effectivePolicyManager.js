@@ -1,5 +1,9 @@
 const { compareAppVersions } = require("./appVersion");
 const { isValidPolicyShape } = require("./policyValidation");
+const {
+  blocksExternalAttendees,
+  requiresParticipantNotification,
+} = require("./meetingRecordingPolicy");
 
 function mergePolicies(policies) {
   if (!policies.length) return null;
@@ -48,9 +52,12 @@ function mergePolicies(policies) {
     ),
     // Any start other than automatic, known to this build or not, is manual.
     meetings: {
-      externalAttendees: policies.some(
-        (policy) => (policy.meetings?.externalAttendees ?? "allowed") !== "allowed"
+      participantNotification: policies.some((policy) =>
+        requiresParticipantNotification(policy.meetings)
       )
+        ? "required"
+        : "off",
+      externalAttendees: policies.some((policy) => blocksExternalAttendees(policy.meetings))
         ? "blocked"
         : "allowed",
       internalDomains: [

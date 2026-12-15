@@ -310,6 +310,35 @@ test("main gets only the shared words that fit the transcription prompt", async 
   assert.ok(fewer.space.length + fewer.workspace.length < total.length);
 });
 
+test("main's shared words fit the prompt window counted in bytes, as Groq counts it", async (t) => {
+  const sent = [];
+  const loaded = await loadStore(t, {
+    cachePrefix: "openwhispr-shared-hints-prompt-bytes-",
+    initialStorage: { activeWorkspaceId: WS_A },
+    electronAPI: {
+      setSharedDictionaryHints: async (hints) => {
+        sent.push(hints);
+      },
+    },
+  });
+  const { WHISPER_DECODER_PROMPT_CHARS } = await loaded.vite.ssrLoadModule(
+    "/utils/dictionaryPromptCap.js"
+  );
+  await initialize(loaded);
+  const workspace = Array.from({ length: 60 }, (_, index) => `Робочеслово${index}`);
+
+  loaded.useSettingsStore.getState().setSharedDictionaryHints({ space: [], workspace }, WS_A);
+
+  const reached = sent.at(-1).workspace;
+  const prompt = ["OpenWhispr", ...reached].join(", ");
+  assert.ok(reached.length > 0);
+  assert.ok(Buffer.byteLength(prompt, "utf8") <= WHISPER_DECODER_PROMPT_CHARS);
+  // Counted in characters, the window would let about twice as many through.
+  const next = ["OpenWhispr", ...workspace.slice(0, reached.length + 1)].join(", ");
+  assert.ok(Buffer.byteLength(next, "utf8") > WHISPER_DECODER_PROMPT_CHARS);
+  assert.ok(next.length <= WHISPER_DECODER_PROMPT_CHARS);
+});
+
 test("main's shared words leave room for the script bias and skip words too long for a keyterm", async (t) => {
   const sent = [];
   const loaded = await loadStore(t, {

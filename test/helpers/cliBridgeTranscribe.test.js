@@ -160,6 +160,26 @@ test("POST /v1/transcribe reports silence as empty text, not an error", async ()
   });
 });
 
+test("POST /v1/transcribe reports a model's read failure only when that model is requested", async () => {
+  const { bridge } = createBridge([
+    ...MODELS,
+    {
+      provider: "whisper",
+      model: "small",
+      downloaded: false,
+      code: "EACCES",
+      error: "Permission denied",
+    },
+  ]);
+  const { file } = audioFile();
+  await assert.rejects(call(bridge, "POST", "/v1/transcribe", { path: file, model: "small" }), {
+    code: "EACCES",
+    message: /Permission denied/,
+  });
+  const result = await call(bridge, "POST", "/v1/transcribe", { path: file, model: "base" });
+  assert.equal(result.data.model, "base");
+});
+
 test("POST /v1/transcribe refuses models that are unknown or not downloaded", async () => {
   const { bridge, calls } = createBridge();
   const { file } = audioFile();

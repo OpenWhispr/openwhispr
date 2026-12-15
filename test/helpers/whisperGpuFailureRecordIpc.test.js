@@ -123,13 +123,22 @@ function anything() {
   });
 }
 
-function createHandlers({ downloadError = null } = {}) {
+function createHandlers({
+  downloadError = null,
+  deleteError = null,
+  cudaDeletedCount = 1,
+  needsUpdate = false,
+  isSupported = true,
+} = {}) {
   const IPCHandlers = require(handlersModulePath);
   const WhisperManager = require(whisperModulePath);
   // The real manager, so the status reports the pack main has in use from the
   // same rule every server start uses. No server is ever started here.
+  let stopServerCalls = 0;
   const whisperManager = Object.assign(new WhisperManager(), {
-    stopServer: async () => {},
+    stopServer: async () => {
+      stopServerCalls++;
+    },
     restartServerWithGpuPreference: async () => ({ success: true, restarted: false }),
   });
   const { serverManager } = whisperManager;
@@ -137,19 +146,35 @@ function createHandlers({ downloadError = null } = {}) {
     if (downloadError) throw downloadError;
   };
   const whisperCudaManager = {
+    isSupported: () => isSupported,
     isDownloaded: () => true,
-    needsUpdate: () => false,
+    needsUpdate: () => needsUpdate,
     isDownloading: () => false,
-    getCudaBinaryPath: () => null,
+    getCudaBinaryPath: () => "/userData/bin/whisper-cuda/whisper-server",
     download,
-    delete: async () => ({ success: true }),
+    delete: async () =>
+      deleteError
+        ? {
+            success: false,
+            deleted_count: 0,
+            error: deleteError,
+            path: "/userData/bin/whisper-cuda",
+          }
+        : { success: true, deleted_count: cudaDeletedCount },
   };
   const whisperVulkanManager = {
+    isSupported: () => isSupported,
     isDownloaded: () => true,
-    needsUpdate: () => false,
+    needsUpdate: () => needsUpdate,
     isDownloading: () => false,
+    binDir: "/userData/bin/whisper-vulkan",
     download,
-    delete: async () => ({ success: true, deletedCount: 1 }),
+    // The shared pack manager's own result, which the Vulkan handler reads
+    delete: async () => ({
+      deletedCount: deleteError ? 0 : 1,
+      freedBytes: deleteError ? 0 : 1,
+      error: deleteError,
+    }),
   };
   whisperManager.setGpuBinaryManagers({ cuda: whisperCudaManager, vulkan: whisperVulkanManager });
   // What each .env rewrite would persist, captured at the moment of the write
@@ -171,7 +196,7 @@ function createHandlers({ downloadError = null } = {}) {
   IPCHandlers.prototype.setupHandlers.call(withDevicePolicy(context));
   context._attachWhisperServerListeners(serverManager);
   const invoke = (channel) => handlers.get(channel)({ sender: { isDestroyed: () => true } });
-  return { serverManager, invoke, envWrites };
+  return { serverManager, invoke, envWrites, getStopServerCalls: () => stopServerCalls };
 }
 
 test("a Vulkan fallback saves its reason with the flag", () => {
@@ -271,6 +296,123 @@ test("deleting the CUDA pack and re-downloading Vulkan clear their reasons too",
   assert.equal(process.env.WHISPER_GPU_FAILED_REASON_VULKAN, DEVICE_LOST);
   await invoke("download-vulkan-whisper-binary");
   assert.equal(process.env.WHISPER_GPU_FAILED_REASON_VULKAN, undefined);
+});
+
+test("#3511: a Remove that leaves the CUDA files switches the pack off, and says so", async () => {
+  const { serverManager, invoke } = createHandlers({
+    deleteError: "EBUSY: resource busy",
+    // Partial rm on Windows can delete unlocked DLLs before hitting the locked .exe
+    needsUpdate: true,
+  });
+  process.env.WHISPER_CUDA_ENABLED = "true";
+  serverManager.emit("cuda-fallback", { reason: "could not launch (UNKNOWN)" });
+  broadcasts.length = 0;
+
+  const result = await invoke("delete-cuda-whisper-binary");
+
+  assert.deepEqual(result, {
+    success: false,
+    deleted_count: 0,
+    error: "EBUSY: resource busy",
+    path: "/userData/bin/whisper-cuda",
+  });
+  // A pack on disk is used unless its flag says "false"
+  assert.equal(process.env.WHISPER_CUDA_ENABLED, "false");
+  assert.equal(process.env.WHISPER_GPU_FAILED, undefined);
+  assert.equal(process.env.WHISPER_GPU_FAILED_REASON_CUDA, undefined);
+  const status = await invoke("get-cuda-whisper-status");
+  assert.equal(status.downloaded, false, "never shown as ready while switched off");
+  assert.equal(status.needsUpdate, false, "never stuck on re-download while switched off");
+  assert.equal(status.path, null, "no binary path reported while switched off");
+  assert.equal(status.inUse, false);
+  assert.deepEqual(toldToReread(), [
+    ["dictation", undefined],
+    ["control-panel", undefined],
+  ]);
+});
+
+test("#3511: a Remove that leaves the Vulkan files switches the pack off too", async () => {
+  const { invoke } = createHandlers({
+    deleteError: "EPERM: operation not permitted",
+    needsUpdate: true,
+  });
+  process.env.WHISPER_VULKAN_ENABLED = "true";
+  process.env.WHISPER_VULKAN_DEVICE = "1";
+
+  const result = await invoke("delete-vulkan-whisper-binary");
+
+  assert.deepEqual(result, {
+    success: false,
+    deletedCount: 0,
+    error: "EPERM: operation not permitted",
+    path: "/userData/bin/whisper-vulkan",
+  });
+  assert.equal(process.env.WHISPER_VULKAN_ENABLED, "false");
+  assert.equal(process.env.WHISPER_VULKAN_DEVICE, undefined);
+  const status = await invoke("get-vulkan-whisper-status");
+  assert.equal(status.downloaded, false);
+  assert.equal(status.needsUpdate, false);
+});
+
+test("opting out via WHISPER_*_ENABLED=false keeps a failed pack out of inUse", async () => {
+  const { serverManager, invoke } = createHandlers();
+  process.env.WHISPER_CUDA_ENABLED = "false";
+  process.env.WHISPER_VULKAN_ENABLED = "false";
+  serverManager.emit("cuda-fallback", { reason: KERNEL_IMAGE });
+  serverManager.emit("gpu-fallback", { reason: DEVICE_LOST });
+
+  assert.equal((await invoke("get-cuda-whisper-status")).inUse, false);
+  assert.equal((await invoke("get-vulkan-whisper-status")).inUse, false);
+});
+
+test("deleting on an unsupported platform does not stop the server or opt out the pack", async () => {
+  const { invoke, getStopServerCalls } = createHandlers({ isSupported: false });
+  process.env.WHISPER_CUDA_ENABLED = "true";
+  process.env.WHISPER_VULKAN_ENABLED = "true";
+
+  const cudaResult = await invoke("delete-cuda-whisper-binary");
+  const vulkanResult = await invoke("delete-vulkan-whisper-binary");
+
+  assert.deepEqual(cudaResult, { success: false, error: "Not supported on this platform" });
+  assert.deepEqual(vulkanResult, { success: false, error: "Not supported on this platform" });
+  assert.equal(getStopServerCalls(), 0);
+  assert.equal(process.env.WHISPER_CUDA_ENABLED, "true");
+  assert.equal(process.env.WHISPER_VULKAN_ENABLED, "true");
+});
+
+test("deleting an already-empty CUDA folder still clears env and saved failure", async () => {
+  const { serverManager, invoke } = createHandlers({ cudaDeletedCount: 0 });
+  process.env.WHISPER_CUDA_ENABLED = "true";
+  serverManager.emit("cuda-fallback", { reason: KERNEL_IMAGE });
+  broadcasts.length = 0;
+
+  const result = await invoke("delete-cuda-whisper-binary");
+
+  assert.equal(result.success, true);
+  assert.equal(process.env.WHISPER_CUDA_ENABLED, undefined);
+  assert.equal(process.env.WHISPER_GPU_FAILED, undefined);
+  assert.equal(toldToReread().length, 2);
+});
+
+test("a Remove that deletes the files clears the flag, so a re-download turns it back on", async () => {
+  const { invoke } = createHandlers();
+  process.env.WHISPER_CUDA_ENABLED = "true";
+  process.env.WHISPER_VULKAN_ENABLED = "true";
+
+  assert.equal((await invoke("delete-cuda-whisper-binary")).success, true);
+  assert.deepEqual(await invoke("delete-vulkan-whisper-binary"), {
+    success: true,
+    deletedCount: 1,
+  });
+
+  assert.equal(process.env.WHISPER_CUDA_ENABLED, undefined);
+  assert.equal(process.env.WHISPER_VULKAN_ENABLED, undefined);
+
+  // Re-downloading after a failed Remove flips the opt-out back to enabled
+  process.env.WHISPER_CUDA_ENABLED = "false";
+  assert.equal((await invoke("download-cuda-whisper-binary")).success, true);
+  assert.equal(process.env.WHISPER_CUDA_ENABLED, "true");
+  assert.equal((await invoke("get-cuda-whisper-status")).downloaded, true);
 });
 
 test("each pack's status says whether it is the pack main has in use", async () => {

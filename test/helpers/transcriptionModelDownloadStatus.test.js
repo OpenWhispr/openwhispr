@@ -61,6 +61,14 @@ test("Parakeet reports its packaged runtime as unsupported on macOS below 15.5",
   });
 });
 
+test("Parakeet reports which packaged runtimes can run installed models", async (t) => {
+  stubMacosVersion(t, "15.5");
+  const manager = new ParakeetManager();
+  manager.serverManager.getBinaryPath = (runtime) => (runtime === "offline" ? "/offline/ws" : null);
+  const status = await manager.checkInstallation();
+  assert.deepEqual(status.runtimes, { offline: true, online: false });
+});
+
 test("Parakeet refuses explicit server startup on unsupported macOS", async (t) => {
   stubMacosVersion(t, "12.7.6");
   const manager = new ParakeetManager();
@@ -339,6 +347,74 @@ test("an Orukeet directory without the sherpa ONNX files is not downloaded", asy
   assert.equal((await manager.checkModelStatus(modelName)).downloaded, true);
 });
 
+for (const [name, Manager, files] of [
+  ["base", WhisperManager, ["ggml-base.bin"]],
+  [
+    "orukeet-v0.1.0",
+    ParakeetManager,
+    ["encoder.int8.onnx", "decoder.int8.onnx", "joiner.int8.onnx", "tokens.txt"],
+  ],
+]) {
+  test(`${name} presence and status distinguish unreadable files from a missing model`, async (t) => {
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), "openwhispr-model-permissions-"));
+    t.after(() => fs.rm(directory, { recursive: true, force: true }));
+    const manager = new Manager();
+    manager.getModelsDir = () => directory;
+    manager.serverManager.getModelsDir = () => directory;
+    const modelDir = Manager === ParakeetManager ? path.join(directory, name) : directory;
+    await fs.mkdir(modelDir, { recursive: true });
+    for (const file of files) await fs.writeFile(path.join(modelDir, file), "fixture");
+    const unreadableFile = path.join(modelDir, files.at(-1));
+    const nativeFs = require("node:fs");
+    const open = nativeFs.openSync;
+    let cannotInspectModel = false;
+    t.mock.method(nativeFs, "openSync", (candidate, ...args) => {
+      // NTFS can allow attribute checks while denying an actual read handle.
+      if (
+        candidate === unreadableFile ||
+        (cannotInspectModel && candidate.startsWith(modelDir + path.sep))
+      ) {
+        throw Object.assign(new Error("Permission denied"), { code: "EACCES" });
+      }
+      return open(candidate, ...args);
+    });
+    assert.throws(() => manager.isModelDownloaded(name), { code: "EACCES" });
+    await assert.rejects(manager.checkModelStatus(name), { code: "EACCES" });
+    const download = Manager === WhisperManager ? "downloadWhisperModel" : "downloadParakeetModel";
+    await assert.rejects(manager[download](name), { code: "EACCES" });
+    assert.equal(manager.currentDownloadProcess, null);
+    const sibling = Manager === WhisperManager ? "tiny" : "parakeet-tdt-110m-en";
+    if (Manager === WhisperManager) {
+      await fs.writeFile(path.join(directory, "ggml-tiny.bin"), "fixture");
+    } else {
+      const siblingDir = path.join(directory, sibling);
+      await fs.mkdir(siblingDir);
+      for (const file of files) await fs.writeFile(path.join(siblingDir, file), "fixture");
+    }
+    const inventory =
+      Manager === WhisperManager
+        ? await manager.listWhisperModels()
+        : await manager.listParakeetModels();
+    assert.equal(inventory.success, true);
+    const failed = inventory.models.find((row) => row.model === name);
+    assert.equal(failed.success, false);
+    assert.equal(failed.code, "EACCES");
+    assert.equal(failed.filesPresent, true);
+    assert.equal(failed.downloaded, false);
+    assert.equal(inventory.models.find((row) => row.model === sibling).downloaded, true);
+    assert.equal((await manager[download](sibling)).downloaded, true);
+
+    const deletion = Manager === WhisperManager ? "deleteWhisperModel" : "deleteParakeetModel";
+    assert.equal((await manager[deletion](name)).deleted, true);
+    assert.equal((await fs.readdir(modelDir).catch(() => [])).includes(files.at(-1)), false);
+    const list = Manager === WhisperManager ? "listWhisperModels" : "listParakeetModels";
+    cannotInspectModel = true;
+    const unknown = (await manager[list]()).models.find((row) => row.model === name);
+    assert.equal(unknown.success, false);
+    assert.ok(!unknown.filesPresent, "a read failure alone does not establish presence");
+  });
+}
+
 test("Orukeet inherits the packaged sherpa macOS floor before download or startup", async (t) => {
   stubMacosVersion(t, "14.8");
   const manager = new ParakeetManager();
@@ -353,4 +429,118 @@ test("Orukeet inherits the packaged sherpa macOS floor before download or startu
   await assert.rejects(manager.downloadParakeetModel(modelName), {
     code: "PARAKEET_UNSUPPORTED_OS",
   });
+});
+
+for (const runtime of ["Whisper", "offline", "online"]) {
+  test(`${runtime} recovery rechecks the executable at the selected decoder path`, async (t) => {
+    const resources = await fs.mkdtemp(path.join(os.tmpdir(), "openwhispr-decoder-access-"));
+    const savedResources = process.resourcesPath;
+    process.resourcesPath = resources;
+    t.after(async () => {
+      if (savedResources === undefined) delete process.resourcesPath;
+      else process.resourcesPath = savedResources;
+      await fs.rm(resources, { recursive: true, force: true });
+    });
+    const whisper = runtime === "Whisper";
+    const manager = whisper ? new WhisperManager() : new ParakeetManager();
+    const prefix = whisper
+      ? "whisper-server"
+      : runtime === "online"
+        ? "sherpa-onnx-online-ws"
+        : "sherpa-onnx-ws";
+    const extension = process.platform === "win32" ? ".exe" : "";
+    const binary = path.join(
+      resources,
+      "bin",
+      `${prefix}-${process.platform}-${process.arch}${extension}`
+    );
+    const lookup = () =>
+      whisper
+        ? manager.serverManager.getServerBinaryPath()
+        : manager.serverManager.getBinaryPath(runtime);
+    await fs.mkdir(path.dirname(binary));
+    await fs.writeFile(binary, "decoder fixture", { mode: 0o755 });
+    assert.equal(lookup(), binary);
+    if (process.platform !== "win32") {
+      await fs.chmod(binary, 0o644);
+      assert.notEqual(
+        lookup(),
+        binary,
+        "an executable that loses execute permission is unavailable"
+      );
+      await fs.chmod(binary, 0o755);
+      assert.equal(lookup(), binary);
+    }
+    await fs.unlink(binary);
+    assert.notEqual(lookup(), binary, "a removed executable is unavailable");
+    await fs.mkdir(binary);
+    assert.notEqual(lookup(), binary, "a directory at the executable path is unavailable");
+  });
+}
+
+test("recovery launches only the requested decoder and rejects a failed startup", async (t) => {
+  const nativeFs = require("node:fs");
+  const childProcess = require("node:child_process");
+  const resources = await fs.mkdtemp(path.join(os.tmpdir(), "openwhispr-decoder-probe-"));
+  const original = process.resourcesPath;
+  process.resourcesPath = resources;
+  t.after(async () => {
+    if (original === undefined) delete process.resourcesPath;
+    else process.resourcesPath = original;
+    await fs.rm(resources, { recursive: true, force: true });
+  });
+  const ext = process.platform === "win32" ? ".exe" : "";
+  const makeBinary = async (name) => {
+    const file = path.join(
+      resources,
+      "bin",
+      name + "-" + process.platform + "-" + process.arch + ext
+    );
+    await fs.writeFile(file, "decoder fixture", { mode: 0o755 });
+    return file;
+  };
+  await fs.mkdir(path.join(resources, "bin"));
+  const offline = await makeBinary("sherpa-onnx-ws");
+  const online = await makeBinary("sherpa-onnx-online-ws");
+  const whisperBinary = await makeBinary("whisper-server");
+  const launch = t.mock.method(childProcess, "execFile", (file, args, options, done) => {
+    assert.deepEqual(args, ["--help"]);
+    assert.equal(options.windowsHide, true);
+    assert.ok(options.timeout > 0);
+    assert.equal(options.killSignal, "SIGKILL");
+    assert.ok(nativeFs.existsSync(file));
+    done(file === offline ? null : Object.assign(new Error("launch denied"), { code: "EACCES" }));
+  });
+  const sherpa = new ParakeetManager();
+  const whisper = new WhisperManager();
+  assert.equal((await sherpa.checkInstallation()).working, true);
+  assert.equal((await whisper.checkWhisperInstallation()).working, true);
+  assert.equal(launch.mock.callCount(), 0, "ordinary availability checks do not start decoders");
+  assert.equal((await sherpa.checkInstallation("online")).runtimes.online, false);
+  assert.equal((await sherpa.checkInstallation("offline")).runtimes.offline, true);
+  assert.equal((await whisper.checkWhisperInstallation(true)).working, false);
+  assert.deepEqual(
+    launch.mock.calls.map((call) => call.arguments[0]),
+    [online, offline, whisperBinary]
+  );
+});
+
+test("overlapping recovery checks share only the in-flight launch of the same decoder", async (t) => {
+  const finish = [];
+  t.mock.method(require("node:child_process"), "execFile", (_file, _args, _options, done) => {
+    finish.push(done);
+  });
+  const manager = new WhisperManager();
+  manager.serverManager.getServerBinaryPath = () => process.execPath;
+  const first = manager.checkWhisperInstallation(true);
+  const second = manager.checkWhisperInstallation(true);
+  assert.equal(finish.length, 1);
+  finish.shift()(null);
+  assert.ok((await first).working);
+  assert.ok((await second).working);
+
+  const recheck = manager.checkWhisperInstallation(true);
+  assert.equal(finish.length, 1);
+  finish.shift()(Object.assign(new Error("executable removed"), { code: "ENOENT" }));
+  assert.equal((await recheck).working, false);
 });

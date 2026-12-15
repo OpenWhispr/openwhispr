@@ -10,7 +10,7 @@ async function setup(t, { loading = false } = {}) {
     for (const callback of cleanup.reverse()) await callback();
   });
   const happyWindow = await installHappyDom(context);
-  const state = { refreshCalls: 0, cards: [], loading };
+  const state = { refreshCalls: 0, cards: [], planCards: [], loading };
   globalThis.__billingViewTest = state;
   t.after(() => delete globalThis.__billingViewTest);
   const vite = await createRendererServer(context, {
@@ -29,6 +29,11 @@ async function setup(t, { loading = false } = {}) {
             onViewPersonal: props.onViewPersonal,
           });
           return React.createElement("div", { "data-card": props.workspace.id });
+        }`,
+      "/WorkspacePlanCard": `import React from "react";
+        export default function WorkspacePlanCard(props) {
+          globalThis.__billingViewTest.planCards.push(props.workspace.id);
+          return React.createElement("div", { "data-plan-card": props.workspace.id });
         }`,
     },
   });
@@ -82,4 +87,40 @@ test("switching workspace mounts a fresh card", async (t) => {
   await render({ kind: "workspace", workspace: { id: "b", name: "B" } });
   assert.equal(container.querySelectorAll('[data-card="a"]').length, 0);
   assert.equal(container.querySelectorAll('[data-card="b"]').length, 1);
+});
+
+// The new card loads on first use, so a render waits for it.
+async function untilShown(container, selector) {
+  for (let attempt = 0; attempt < 100 && !container.querySelector(selector); attempt += 1) {
+    await React.act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  }
+  assert.ok(container.querySelector(selector), selector);
+}
+
+test("one plan per workspace: Free and per-member workspaces get the new card", async (t) => {
+  const { state, container, render } = await setup(t);
+  await render({
+    kind: "workspace",
+    workspace: { id: "free", name: "Acme", plan: "free", billing_model: "seats" },
+  });
+  await untilShown(container, '[data-plan-card="free"]');
+  await render({
+    kind: "workspace",
+    workspace: { id: "pro", name: "Acme", plan: "pro", billing_model: "members" },
+  });
+  await untilShown(container, '[data-plan-card="pro"]');
+  assert.deepEqual([...new Set(state.planCards)], ["free", "pro"]);
+  assert.equal(container.querySelectorAll("[data-plan-card]").length, 1);
+  assert.deepEqual(state.cards, []);
+});
+
+test("a paid workspace on seats, or an API without billing_model, keeps today's card", async (t) => {
+  const { state, render } = await setup(t);
+  await render({
+    kind: "workspace",
+    workspace: { id: "seats", name: "Acme", plan: "business", billing_model: "seats" },
+  });
+  await render({ kind: "workspace", workspace: { id: "legacy", name: "Acme", plan: "free" } });
+  assert.deepEqual([...new Set(state.cards.map((card) => card.id))], ["seats", "legacy"]);
+  assert.deepEqual(state.planCards, []);
 });

@@ -33,7 +33,6 @@ extension DirectDictationTests {
     try! writer.append(pcm(seconds: 1, amplitude: 0.05))
     writer.close()
     expect(writer.sampleCount, 16_002, "sampleCount")
-    expect(writer.peakSample, 32_768, "peak is the largest absolute value")
     expect(writer.durationMs, 1000, "durationMs")
     expect((try! Data(contentsOf: pcmURL)).count, 32_004, "bytes on disk")
 
@@ -84,6 +83,130 @@ extension DirectDictationTests {
     expect(quietSpeech.result().reason, "speech_activity_detected", "quiet tone over silence")
     expect(quietSpeech.result().noSpeechLikely, false, "quiet speech is speech")
     expect(quietSpeech.result().durationMs, 1500, "duration")
+
+    // Start/stop finger-tap impulses next to the mic must not collapse DirectGain to 1x and drown quiet speech.
+    var tappedTake = SpeechActivityMeter()
+    tappedTake.add(pcm(seconds: 0.04, amplitude: 1.0, hz: 400))    // 40 ms full-scale start tap
+    tappedTake.add(pcm(seconds: 0.4, amplitude: 0))                // pause before speaking
+    tappedTake.add(pcm(seconds: 1.0, amplitude: 0.015, hz: 220))   // raw unboosted speech (~491 peak)
+    tappedTake.add(pcm(seconds: 0.04, amplitude: 0.95, hz: 400))   // 40 ms stop tap on Confirm
+    let sustainedPeak = tappedTake.representativePeakSample()
+    expect(sustainedPeak > 400 && sustainedPeak < 600, true, "sustained peak ignores start/stop tap clicks")
+    let tappedGain = DirectGain.factor(peakSample: sustainedPeak)
+    expect(tappedGain > 30, true, "quiet speech with tap clicks still gets ~30 dB boost")
+    expect(tappedTake.result(gain: tappedGain).noSpeechLikely, false, "tapped quiet speech is detected as speech")
+
+    // A sample the gain pushes past the knee is rounded off below full scale, in order and
+    // with its sign; one under the knee passes unchanged.
+    expect(DirectGain.limited(20_000), 20_000, "limiter leaves samples under the knee alone")
+    expect(DirectGain.limited(-20_000), -20_000, "limiter leaves negative samples under the knee alone")
+    let bent = DirectGain.limited(40_000)
+    let bentMore = DirectGain.limited(400_000)
+    expect(bent > 26_213 && bent < bentMore && bentMore <= 32_767, true, "limiter bends overshoot toward full scale")
+    expect(DirectGain.limited(-400_000) >= -32_767, true, "limiter holds negative overshoot inside Int16")
+
+    // The encoder writes limited samples: one past the knee comes out bent, not merely cut at
+    // full scale, and nothing wraps.
+    expect(DirectAudioEncoder.boosted(1_000, gain: 10), 10_000, "encoder leaves a sample under the knee at its boosted value")
+    expect(DirectAudioEncoder.boosted(3_000, gain: 10), 29_628, "encoder bends a sample past the knee")
+    expect(DirectAudioEncoder.boosted(-3_000, gain: 10), -29_628, "encoder bends a negative sample past the knee")
+    expect(DirectAudioEncoder.boosted(Int16.max, gain: 31.6), 32_767, "encoder holds the largest overshoot at full scale")
+    expect(DirectAudioEncoder.boosted(Int16.min, gain: 31.6), -32_767, "encoder holds the largest negative overshoot at full scale")
+
+    // A single short spoken word ("Yes", 300 ms) inside a long 4 s pause still measures the word's peak, not silence.
+    var shortWordInPause = SpeechActivityMeter()
+    shortWordInPause.add(pcm(seconds: 2.0, amplitude: 0))
+    shortWordInPause.add(pcm(seconds: 0.3, amplitude: 0.07, hz: 220))
+    shortWordInPause.add(pcm(seconds: 2.0, amplitude: 0))
+    let wordPeak = shortWordInPause.representativePeakSample()
+    expect(abs(DirectGain.factor(peakSample: wordPeak) - 10) < 0.2, true, "short word in long pause keeps word peak")
+
+    // A crisp 100 ms word ("No", 5 frames) inside silence must not be skipped to 0 (which would collapse gain to 1x).
+    var crispWord = SpeechActivityMeter()
+    crispWord.add(pcm(seconds: 1.0, amplitude: 0))
+    crispWord.add(pcm(seconds: 0.1, amplitude: 0.015, hz: 220))
+    crispWord.add(pcm(seconds: 1.0, amplitude: 0))
+    let crispPeak = crispWord.representativePeakSample()
+    expect(crispPeak > 400 && crispPeak < 600, true, "100 ms word keeps its peak instead of collapsing to silence")
+    expect(DirectGain.factor(peakSample: crispPeak) > 30, true, "100 ms quiet word still gets full boost")
+
+    // A realistic 160 ms Hann-enveloped word keeps a peak near its vowel center (no +16 dB tail over-boost).
+    var envelopedWord = SpeechActivityMeter()
+    envelopedWord.add(pcm(seconds: 0.5, amplitude: 0))
+    let wordSamples = Int(0.16 * 16_000)
+    var wordPcm = Data(capacity: wordSamples * 2)
+    for i in 0..<wordSamples {
+      let env = 0.5 * (1 - cos(2 * .pi * Double(i) / Double(wordSamples - 1)))
+      let sample = Int16(0.15 * env * 32_767 * sin(2 * .pi * 220 * Double(i) / 16_000))
+      withUnsafeBytes(of: sample.littleEndian) { wordPcm.append(contentsOf: $0) }
+    }
+    envelopedWord.add(wordPcm)
+    envelopedWord.add(pcm(seconds: 0.5, amplitude: 0))
+    let envPeak = envelopedWord.representativePeakSample()
+    expect(envPeak > 3_500 && envPeak < 5_000, true, "Hann-enveloped 160 ms word measures near vowel peak")
+
+    // A 100 ms word is measured at its second-loudest frame, under 1 dB below its true peak, so
+    // the gain target's 3 dB of headroom keeps it from clipping. Measuring it at the level it
+    // sustains would over-boost it into clipping.
+    var peakyWord = SpeechActivityMeter()
+    peakyWord.add(pcm(seconds: 0.5, amplitude: 0))
+    let peakySamples = Int(0.1 * 16_000)
+    var peakyPcm = Data(capacity: peakySamples * 2)
+    for i in 0..<peakySamples {
+      let env = 0.5 * (1 - cos(2 * .pi * Double(i) / Double(peakySamples - 1)))
+      let sample = Int16(0.06 * env * 32_767 * sin(2 * .pi * 220 * Double(i) / 16_000))
+      withUnsafeBytes(of: sample.littleEndian) { peakyPcm.append(contentsOf: $0) }
+    }
+    peakyWord.add(peakyPcm)
+    peakyWord.add(pcm(seconds: 0.5, amplitude: 0))
+    let peakyPeak = peakyWord.representativePeakSample()
+    expect(peakyPeak, 1_769, "100 ms peaky word measures near its 1963 peak")
+
+    // Boundary taps around digital silence return 0 peak so gain stays at 1x instead of boosting silence.
+    var tapsOnly = SpeechActivityMeter()
+    tapsOnly.add(pcm(seconds: 0.04, amplitude: 1.0, hz: 400))
+    tapsOnly.add(pcm(seconds: 1.0, amplitude: 0))
+    tapsOnly.add(pcm(seconds: 0.04, amplitude: 1.0, hz: 400))
+    expect(tapsOnly.representativePeakSample(), 0, "taps around digital silence have 0 sustained peak")
+    expect(DirectGain.factor(peakSample: tapsOnly.representativePeakSample()), 1, "taps around silence stay unity gain")
+
+    // A brief 20 ms mid-take bump inside quiet speech is also ignored.
+    var midBump = SpeechActivityMeter()
+    midBump.add(pcm(seconds: 0.5, amplitude: 0.015, hz: 220))
+    midBump.add(pcm(seconds: 0.02, amplitude: 1.0, hz: 400))
+    midBump.add(pcm(seconds: 0.5, amplitude: 0.015, hz: 220))
+    let midBumpPeak = midBump.representativePeakSample()
+    expect(midBumpPeak > 400 && midBumpPeak < 600, true, "20 ms mid-take bump ignored")
+
+    // Taps don't land on 20 ms frame boundaries or flush with the take's ends: a 40 ms tap is
+    // ignored wherever it falls, including after a lead-in and ahead of the stop.
+    for offsetMs in [0, 5, 10, 15] {
+      var shifted = SpeechActivityMeter()
+      shifted.add(pcm(seconds: 0.5 + Double(offsetMs) / 1000, amplitude: 0.015, hz: 220))
+      shifted.add(pcm(seconds: 0.04, amplitude: 1.0, hz: 400))
+      shifted.add(pcm(seconds: 0.5, amplitude: 0.015, hz: 220))
+      let peak = shifted.representativePeakSample()
+      expect(peak > 400 && peak < 600, true, "40 ms mid-take tap ignored at +\(offsetMs) ms")
+    }
+    var insetTaps = SpeechActivityMeter()
+    insetTaps.add(pcm(seconds: 0.07, amplitude: 0.015, hz: 220))   // prewarmed audio ahead of the start tap
+    insetTaps.add(pcm(seconds: 0.04, amplitude: 1.0, hz: 400))
+    insetTaps.add(pcm(seconds: 1.0, amplitude: 0.015, hz: 220))
+    insetTaps.add(pcm(seconds: 0.04, amplitude: 0.95, hz: 400))    // touch-down on Confirm
+    insetTaps.add(pcm(seconds: 0.13, amplitude: 0.015, hz: 220))   // finger still down until touch-up
+    let insetPeak = insetTaps.representativePeakSample()
+    expect(insetPeak > 400 && insetPeak < 600, true, "taps inset from the take's ends ignored")
+    expect(DirectGain.factor(peakSample: insetPeak) > 30, true, "inset taps keep the speech boost")
+
+    // PcmFileScan recovers the sustained speech peak from disk even when bounded by full-scale tap clicks.
+    let tappedFile = try! PcmFileWriter(url: pcmURL)
+    try! tappedFile.append(pcm(seconds: 0.04, amplitude: 1.0, hz: 400))
+    try! tappedFile.append(pcm(seconds: 1.0, amplitude: 0.02, hz: 220))
+    try! tappedFile.append(pcm(seconds: 0.04, amplitude: 1.0, hz: 400))
+    tappedFile.close()
+    let scanned = try! PcmFileScan.scan(pcmURL)
+    expect(DirectGain.factor(peakSample: scanned.peakSample) > 25, true, "disk scan ignores tap transients")
+    expect(scanned.activity.noSpeechLikely, false, "disk scan keeps speech activity")
 
     expect(SpeechActivityMeter().result().reason, "analysis_empty", "no audio")
     expect(directMeterLevel(rms: 1), 1, "0 dB clamps to 1")

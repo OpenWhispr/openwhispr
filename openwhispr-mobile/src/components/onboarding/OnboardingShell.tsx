@@ -5,6 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button } from '@/components/ui/Button';
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { describeOnboardingError } from '@/lib/onboardingErrors';
+import { readableColumn } from '@/components/ui/readableColumn';
 
 interface OnboardingShellProps {
   progress?: { current: number; total: number };
@@ -23,6 +24,8 @@ interface OnboardingShellProps {
   subtitle?: string;
   ctaLabel: string;
   ctaDisabled?: boolean;
+  /** Runs when the user taps the button while it is disabled, to say why it is. */
+  onDisabledCtaPress?: () => void;
   ctaLoading?: boolean;
   onCta: () => void | Promise<unknown>;
   secondaryCtaLabel?: string;
@@ -45,6 +48,7 @@ export function OnboardingShell({
   subtitle,
   ctaLabel,
   ctaDisabled,
+  onDisabledCtaPress,
   ctaLoading,
   onCta,
   secondaryCtaLabel,
@@ -77,8 +81,8 @@ export function OnboardingShell({
     }
   };
   return (
-    <SafeAreaView className="flex-1 bg-systemBackground" edges={['top', 'bottom']}>
-      <View className="flex-1">
+    <SafeAreaView className="flex-1 bg-systemBackground" edges={['top', 'bottom', 'left', 'right']}>
+      <View className="flex-1" style={readableColumn}>
         <View className="flex-row items-center justify-between px-6 pt-2">
           {onBack ? (
             <Pressable
@@ -166,14 +170,21 @@ export function OnboardingShell({
               </Pressable>
             </View>
           ) : null}
-          <Button
-            onPress={() => run('primary')}
-            disabled={ctaDisabled || busy}
-            loading={ctaLoading || busyAction === 'primary'}
-            size="lg"
+          {/* A disabled button takes no touches, so this wrapper catches the tap on it. */}
+          <Pressable
+            accessible={false}
+            disabled={!ctaDisabled || busy || !onDisabledCtaPress}
+            onPress={onDisabledCtaPress}
           >
-            {ctaLabel}
-          </Button>
+            <Button
+              onPress={() => run('primary')}
+              disabled={ctaDisabled || busy}
+              loading={ctaLoading || busyAction === 'primary'}
+              size="lg"
+            >
+              {ctaLabel}
+            </Button>
+          </Pressable>
           {secondaryCtaLabel && onSecondaryCta ? (
             secondaryCtaVariant === 'card' ? (
               <Pressable

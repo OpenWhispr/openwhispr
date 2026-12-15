@@ -21,6 +21,7 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
 const mockAppStateListeners: ((state: string) => void)[] = [];
 
 jest.mock('react-native', () => ({
+  Platform: require('./reactNativePlatformMock').mockIosPlatform,
   AppState: {
     addEventListener: (_event: string, listener: (state: string) => void) => {
       mockAppStateListeners.push(listener);
@@ -54,7 +55,7 @@ describe('startKeyboardTypingSync', () => {
   it('leaves language and layout to the keyboard by default, with haptics on', async () => {
     const stop = startKeyboardTypingSync();
     await settle();
-    expect(store).toEqual({ keyboard_haptics_enabled: '1' });
+    expect(store).toEqual({ keyboard_haptics_enabled: '1', keyboard_suggestions_enabled: '1' });
     stop();
   });
 
@@ -63,6 +64,7 @@ describe('startKeyboardTypingSync', () => {
       keyboardTypingLanguage: 'de',
       keyboardTypingLayout: 'qwerty',
       keyboardHapticsEnabled: false,
+      keyboardSuggestionsEnabled: false,
     });
     const stop = startKeyboardTypingSync();
     await settle();
@@ -70,6 +72,7 @@ describe('startKeyboardTypingSync', () => {
       keyboard_typing_language: 'de',
       keyboard_typing_layout: 'qwerty',
       keyboard_haptics_enabled: '0',
+      keyboard_suggestions_enabled: '0',
     });
     stop();
   });
@@ -103,6 +106,26 @@ describe('startKeyboardTypingSync', () => {
     await settle();
     expect(useConfigStore.getState().config?.keyboardTypingLanguage).toBe('other');
     stopAgain();
+  });
+
+  it('mirrors and adopts Spanish, French, and AZERTY', async () => {
+    setConfig({ keyboardTypingLanguage: 'es', keyboardTypingLayout: 'qwerty' });
+    const stopSpanish = startKeyboardTypingSync();
+    await settle();
+    expect(store.keyboard_typing_language).toBe('es');
+    expect(store.keyboard_typing_layout).toBe('qwerty');
+    stopSpanish();
+
+    setConfig({ keyboardTypingLanguage: 'en', keyboardTypingLayout: 'qwerty' });
+    store.keyboard_typing_language = 'fr';
+    store.keyboard_typing_layout = 'azerty';
+    const stopFrench = startKeyboardTypingSync();
+    await settle();
+    expect(useConfigStore.getState().config?.keyboardTypingLanguage).toBe('fr');
+    expect(useConfigStore.getState().config?.keyboardTypingLayout).toBe('azerty');
+    expect(store.keyboard_typing_language).toBe('fr');
+    expect(store.keyboard_typing_layout).toBe('azerty');
+    stopFrench();
   });
 
   it('mirrors and adopts the Swiss French keys', async () => {
@@ -154,8 +177,8 @@ describe('startKeyboardTypingSync', () => {
 
   it('replaces an invalid stored value from config', async () => {
     setConfig({ keyboardTypingLanguage: 'en' });
-    store.keyboard_typing_language = 'fr';
-    store.keyboard_typing_layout = 'azerty';
+    store.keyboard_typing_language = 'it';
+    store.keyboard_typing_layout = 'dvorak';
     const stop = startKeyboardTypingSync();
     await settle();
     expect(useConfigStore.getState().config?.keyboardTypingLanguage).toBe('en');
@@ -166,7 +189,7 @@ describe('startKeyboardTypingSync', () => {
   });
 
   it('treats an unknown saved value as unset', async () => {
-    setConfig({ keyboardTypingLanguage: 'fr' as never, keyboardTypingLayout: 'azerty' as never });
+    setConfig({ keyboardTypingLanguage: 'it' as never, keyboardTypingLayout: 'dvorak' as never });
     const stop = startKeyboardTypingSync();
     await settle();
     expect('keyboard_typing_language' in store).toBe(false);

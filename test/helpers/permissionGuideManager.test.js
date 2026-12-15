@@ -141,6 +141,9 @@ function fixture({
             readSettingsWindowState: async () => settingsState(),
             isSettingsWindowStateAvailable: () => available,
           };
+        // The faked platform's path rules, not the host's: on a Windows host the
+        // darwin bundle path would otherwise resolve onto a drive letter.
+        if (name === "path") return platform === "win32" ? path.win32 : path.posix;
         return require(name);
       },
     }

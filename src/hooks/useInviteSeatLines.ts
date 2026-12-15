@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { getValidatedAuthGeneration, subscribeAuthRequestContext } from "../lib/authRequestContext";
 import { workspaceCan } from "../lib/capabilities";
+import { billsPerMember } from "../lib/workspacePlanCard";
 import { WorkspacesService, type SeatPreview } from "../services/WorkspacesService";
 import { useWorkspaceStore } from "../stores/workspaceStore";
 import type { Workspace } from "../types/electron";
@@ -43,11 +44,14 @@ export function useInviteSeatLines(
     getValidatedAuthGeneration,
     () => null
   );
-  const canManageBilling = workspaceCan(workspace, "manage_billing");
+  // One plan for everyone: each person who joins is added to the bill, and there are no seats to
+  // run out of. Owners and admins see what that costs; seats are the owner's.
+  const perMember = workspace !== undefined && billsPerMember(workspace);
+  const canQuote = workspaceCan(workspace, perMember ? "upgrade_workspace" : "manage_billing");
   const scope = useMemo(
     (): InviteQuoteScope | null =>
-      open && canManageBilling && generation !== null ? { workspaceId, generation } : null,
-    [open, canManageBilling, workspaceId, generation]
+      open && canQuote && generation !== null ? { workspaceId, generation } : null,
+    [open, canQuote, workspaceId, generation]
   );
   const [storedQuotes, setQuotes] = useState<InviteQuotes | null>(null);
   const quotes = storedQuotes?.scope === scope ? storedQuotes : null;
@@ -56,6 +60,7 @@ export function useInviteSeatLines(
   // A free workspace's `seats` is a placeholder, so only a subscription has purchased seats left.
   const workspaceSeatsUsed = workspace?.seats_used;
   const purchasedLeft =
+    !perMember &&
     workspace?.has_subscription === true &&
     typeof workspace.seats === "number" &&
     typeof workspaceSeatsUsed === "number"
@@ -87,11 +92,13 @@ export function useInviteSeatLines(
   }, [scope]);
 
   // Seats this send would add if every invitation is accepted: those it needs beyond the
-  // subscription's free ones.
+  // subscription's free ones, or every one of them on a plan billed per member.
   const billedSeats =
     seatPreview === null || pricedCount === null
       ? 0
-      : Math.max(0, seatPreview.seats_used + pricedCount - seatPreview.current_quantity);
+      : perMember
+        ? pricedCount
+        : Math.max(0, seatPreview.seats_used + pricedCount - seatPreview.current_quantity);
 
   const batchPreview = billedSeats > 1 ? quotes?.batches.get(billedSeats) : undefined;
   useEffect(() => {
@@ -126,7 +133,16 @@ export function useInviteSeatLines(
   // The opening preview prices one added seat; more come from their own preview.
   let seatCostLine: string | null = null;
   const priced = billedSeats === 1 ? seatPreview : batchPreview;
-  if (billedSeats > 0) {
+  if (billedSeats > 0 && perMember) {
+    const members = t("settingsPage.billing.workspacePlan.memberCount", { count: billedSeats });
+    seatCostLine =
+      priced?.proration_amount == null
+        ? t("workspaces.invite.memberCostUnpriced", { members })
+        : t("workspaces.invite.memberCost", {
+            members,
+            amount: formatAmount(priced.proration_amount, priced.currency),
+          });
+  } else if (billedSeats > 0) {
     // Legacy amount_due is the whole invoice. Only a split quote can price the added seats.
     if (priced?.proration_amount == null) {
       seatCostLine = t("workspaces.invite.seatCostManyUnpriced", { count: billedSeats });

@@ -1,4 +1,8 @@
 const { getRunnableSpeechModel } = require("../models/registryData.js");
+const { resolveSherpaModelLanguage } = require("./sherpaModelLanguage.js");
+
+const { files: qwenFiles } = require("./qwen3AsrBundle");
+const { files: cohereV2Files } = require("./cohereOnnxBundle");
 
 const TRANSDUCER_MODEL_FILES = [
   "encoder.int8.onnx",
@@ -23,9 +27,7 @@ function getModelRuntime(modelName) {
 }
 
 function getModelType(modelName) {
-  return getModelInfo(modelName)?.modelType === "cohere-transcribe"
-    ? "cohere-transcribe"
-    : "transducer";
+  return getModelInfo(modelName)?.modelType ?? "transducer";
 }
 
 function getSherpaModelType(modelName) {
@@ -38,10 +40,15 @@ function getSherpaModelType(modelName) {
     : null;
 }
 
+function isCohereModelType(modelType) {
+  return modelType === "cohere-transcribe" || modelType === "cohere-transcribe-v2";
+}
+
 function getRequiredModelFiles(modelName) {
-  return getModelType(modelName) === "cohere-transcribe"
-    ? COHERE_TRANSCRIBE_MODEL_FILES
-    : TRANSDUCER_MODEL_FILES;
+  const modelType = getModelType(modelName);
+  if (modelType === "qwen3-asr") return qwenFiles;
+  if (modelType === "cohere-transcribe-v2") return cohereV2Files;
+  return modelType === "cohere-transcribe" ? COHERE_TRANSCRIBE_MODEL_FILES : TRANSDUCER_MODEL_FILES;
 }
 
 // Both providers route to the parakeet/sherpa-onnx stack; only whisper differs.
@@ -49,24 +56,14 @@ function isSherpaLocalProvider(provider) {
   return provider === "nvidia" || provider === "cohere";
 }
 
-// Cohere Transcribe has no auto language detection — the WS server is started
-// for exactly one language. Maps the app language (e.g. "auto", "zh-CN") to a
-// supported code, falling back to English. Self-detecting models get null.
 function resolveModelLanguage(modelName, language) {
-  if (getModelType(modelName) !== "cohere-transcribe") return null;
-  const base =
-    typeof language === "string"
-      ? language.trim().replace(/_/g, "-").split("-")[0].toLowerCase()
-      : "";
-  const supported = getModelInfo(modelName)?.supportedLanguages || [];
-  if (supported.includes(base)) return base;
-  // English when the model offers it, otherwise a language the model can actually run.
-  return supported.length === 0 || supported.includes("en") ? "en" : supported[0];
+  return resolveSherpaModelLanguage(getModelInfo(modelName), language);
 }
 
 module.exports = {
   getModelRuntime,
   getModelType,
+  isCohereModelType,
   getSherpaModelType,
   getRequiredModelFiles,
   isSherpaLocalProvider,

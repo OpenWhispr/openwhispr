@@ -77,9 +77,9 @@ test("transcribes audible mono 16 kHz WAV input", async (t) => {
       return {
         ...ffmpegUtils,
         getFFmpegPath: () => "/mock/ffmpeg",
-        convertToWav: async (_inputPath, outputPath) => {
+        convertBufferToWav: async () => {
           conversions += 1;
-          fs.writeFileSync(outputPath, createPcm16Wav(0.5));
+          return createPcm16Wav(0.5);
         },
       };
     }

@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 
 const { personalPlanState, showsCreatorLink } = require("../../src/lib/personalPlanState.ts");
 const {
+  personalPlanGridCards,
   personalProCardKind,
 } = require("../../src/components/settings/billing/personalGridHandlers.ts");
 const { isPastDueUsage, normalizeUsage, storeBillingOf } = require("../../src/lib/usageStore.ts");
@@ -132,7 +133,7 @@ test("free solo: Pro leads, then Business; no banners; a normal words row", () =
     { kind: "words", used: 100, limit: 2000, remaining: 1900, tone: "normal" },
   ]);
   assert.equal(result.badge, null);
-  assert.deepEqual(result.price, { key: "price.free" });
+  assert.equal(result.price, null);
   assert.deepEqual(result.details, []);
 });
 
@@ -150,6 +151,49 @@ test("free over the limit gets a destructive words row and the weekly limit bann
   assert.equal(weekly.tone, "warning");
   assert.equal(weekly.titleKey, "banners.weeklyLimit.title");
   assert.equal(weekly.action, undefined);
+});
+
+const MEETING_RESET = "2026-12-01T00:00:00.000Z";
+const meetingUsage = (usedSeconds, limitSeconds) => ({
+  usedSeconds,
+  limitSeconds,
+  resetAt: MEETING_RESET,
+});
+
+test("free with metered meetings: the dictation words row, then a meeting-hours meter", () => {
+  assert.deepEqual(ready({ meeting: meetingUsage(1800, 18_000) }).usage, [
+    { kind: "words", used: 100, limit: 2000, remaining: 1900, tone: "normal" },
+    {
+      kind: "meetingHours",
+      usedSeconds: 1800,
+      limitSeconds: 18_000,
+      resetAt: MEETING_RESET,
+      tone: "normal",
+    },
+  ]);
+});
+
+test("the meeting meter warns from 80% and turns destructive at the limit", () => {
+  assert.equal(ready({ meeting: meetingUsage(14_400, 18_000) }).usage[1].tone, "warning");
+  assert.equal(ready({ meeting: meetingUsage(18_000, 18_000) }).usage[1].tone, "destructive");
+});
+
+test("Pro meters meetings beside unlimited dictation; unlimited plans show both unlimited", () => {
+  assert.deepEqual(
+    ready({ ...STRIPE_PRO, meeting: meetingUsage(3600, 72_000) }).usage.map((row) => row.kind),
+    ["unlimited", "meetingHours"]
+  );
+  assert.deepEqual(ready({ ...COVERED, meeting: meetingUsage(0, -1) }).usage, [
+    { kind: "unlimited" },
+    { kind: "meetingUnlimited" },
+  ]);
+});
+
+test("an API without meeting metering shows no meeting row", () => {
+  assert.deepEqual(
+    ready({ meeting: null }).usage.map((row) => row.kind),
+    ["words"]
+  );
 });
 
 test("free covered by a workspace: no actions, the covered banner, unlimited usage", () => {
@@ -830,4 +874,53 @@ test("a discounted monthly Pro subscriber sees the invoice amount without a cata
   assert.equal(result.price, null);
   assert.equal(result.badge.key, "badges.monthly");
   assert.deepEqual(result.details[0].value, { kind: "invoice", ...next_invoice });
+});
+
+test("personalPlanGridCards maps Free, Pro, and Business card actions across personal tiers", () => {
+  const triggered = [];
+  const gridFor = (usageOverrides = {}, businessTile = VIEW_WORKSPACE) => {
+    const u = usage(usageOverrides);
+    const s = state(usageOverrides, { businessAction: businessTile });
+    return personalPlanGridCards({
+      signedIn: true,
+      state: s,
+      usage: u,
+      businessTile,
+      busyAction: null,
+      proCheckoutOpening: false,
+      previewLoading: false,
+      t: (key) => key,
+      formatDate: (iso) => iso,
+      onPersonalAction: (action) => triggered.push(action),
+      onSubscribePro: (interval) => triggered.push({ kind: "subscribePro", interval }),
+      onDowngradePro: (interval) => triggered.push({ kind: "downgradePro", interval }),
+    });
+  };
+
+  const freeGrid = gridFor();
+  assert.equal(freeGrid.currentTier, "free");
+  assert.equal(freeGrid.free.kind, "current");
+  assert.equal(freeGrid.pro.kind, "subscribe");
+  assert.deepEqual(freeGrid.business, VIEW_WORKSPACE);
+
+  const proGrid = gridFor(STRIPE_PRO);
+  assert.equal(proGrid.currentTier, "pro");
+  assert.equal(proGrid.free.kind, "downgrade");
+  assert.equal(proGrid.pro.kind, "manage");
+  assert.equal(proGrid.pro.portalIcon, true);
+  proGrid.free.onClick();
+  assert.deepEqual(triggered.pop(), { kind: "cancelPro" });
+
+  const bizGrid = gridFor({ ...STRIPE_PRO, plan: "business" }, { kind: "none" });
+  assert.equal(bizGrid.currentTier, "business");
+  assert.equal(bizGrid.free.kind, "downgrade");
+  assert.equal(bizGrid.pro.kind, "downgrade");
+  assert.equal(bizGrid.business.kind, "manage");
+  bizGrid.free.onClick();
+  assert.deepEqual(triggered.pop(), { kind: "cancelBusiness" });
+
+  const storeGrid = gridFor(store("active", "play_store"));
+  assert.equal(storeGrid.pro.kind, "manage");
+  assert.equal(storeGrid.pro.portalIcon, false);
+  assert.equal(storeGrid.pro.label, "settingsPage.account.billing.manageInGooglePlay");
 });

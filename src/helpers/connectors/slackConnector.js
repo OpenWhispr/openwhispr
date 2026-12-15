@@ -1,5 +1,6 @@
 const { resolveTarget } = require("./targetResolution");
-const { isValidEmailAddress } = require("./emailCompose");
+const { isContactEmailAddress } = require("./emailCompose");
+const { withoutHiddenCharacters } = require("./outgoingText");
 const { createSlackApi } = require("./slackApi");
 const { createSlackAuth } = require("./slackAuth");
 const { createSlackDirectory } = require("./slackDirectory");
@@ -169,7 +170,7 @@ function textProblem(text) {
 function parseDestination(raw) {
   const value = raw.trim();
   if (value.startsWith("#")) return { kind: "channel", query: value.slice(1) };
-  if (isValidEmailAddress(value)) return { kind: "email", query: value };
+  if (isContactEmailAddress(value)) return { kind: "email", query: value };
   if (value.startsWith("@")) return { kind: "person", query: value.slice(1) };
   const link = parseSlackLink(value);
   if (link) return { kind: "link", query: link.channelId, threadTs: link.threadTs };
@@ -533,7 +534,9 @@ function createSlackConnector({ api, auth, directory, credentials }) {
     async prepare(action, args, { binding, slackWindowTitle } = {}) {
       if (action !== "send_message")
         return prepareFailed("unknown_action", "Unknown Slack action.");
-      const text = typeof args.text === "string" ? args.text : "";
+      // The card shows the message as text, so what would show as nothing
+      // there (tag characters, zero-width spaces) is dropped.
+      const text = typeof args.text === "string" ? withoutHiddenCharacters(args.text) : "";
       const problem = textProblem(text);
       if (problem) return prepareFailed(problem, failureMessage(problem));
       const destination = typeof args.destination === "string" ? args.destination.trim() : "";
@@ -673,7 +676,9 @@ function createSlackConnector({ api, auth, directory, credentials }) {
       }
       const { thread } = payload;
       let { target } = payload;
-      const text = typeof edits.body === "string" ? edits.body : payload.text;
+      const text = withoutHiddenCharacters(
+        typeof edits.body === "string" ? edits.body : payload.text
+      );
       // Checked before anything reaches Slack, a DM open included.
       const problem = textProblem(text);
       if (problem) return { state: "failed", errorCode: problem, message: failureMessage(problem) };

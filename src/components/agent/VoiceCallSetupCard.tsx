@@ -81,7 +81,7 @@ export function VoiceCallSetupCard({
     <div
       role="alertdialog"
       aria-labelledby="voice-call-setup-message"
-      className="flex flex-col gap-3 rounded-2xl border border-border bg-surface-1 p-3 text-[15px] text-foreground shadow-[var(--shadow-card)]"
+      className="flex flex-col gap-3 rounded-2xl border border-default bg-surface-secondary p-3 text-[15px] text-primary shadow-[var(--shadow-card)]"
     >
       <div className="flex items-start gap-2">
         <p id="voice-call-setup-message" dir="auto" className="flex-1 pt-1">
@@ -113,7 +113,7 @@ export function VoiceCallSetupCard({
         <div className="flex items-center justify-end gap-2">
           {download ? (
             <>
-              <span className="text-[13px] text-muted-foreground" aria-live="polite">
+              <span className="text-[13px] text-secondary" aria-live="polite">
                 {t("agentWindow.call.setup.downloading", { percent: download.percent })}
               </span>
               <button type="button" onClick={cancelDownload} className={PILL_BUTTON}>

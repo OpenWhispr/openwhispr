@@ -411,10 +411,12 @@ test("_syncCalendar keeps the user's other Microsoft addresses out of contacts",
 test("fetchCalendars stores the account's mail, sign-in name and SMTP aliases", async () => {
   const MicrosoftCalendarManager = loadManagerModule();
   const saved = [];
+  const cleaned = [];
   const manager = new MicrosoftCalendarManager(
     {
       saveMicrosoftCalendars: () => {},
       saveMicrosoftOwnAddresses: (email, addresses) => saved.push([email, addresses]),
+      syncCalendarContacts: (...args) => cleaned.push(args),
       applyMicrosoftPrimaryOnlyToSelection: () => {},
       removeEventsFromDeselectedCalendars: () => {},
     },
@@ -436,6 +438,7 @@ test("fetchCalendars stores the account's mail, sign-in name and SMTP aliases", 
   assert.deepEqual(saved, [
     ["cpiha@corp.test", ["chad.piha@corp.test", "cpiha@corp.test", "chad@old-corp.test"]],
   ]);
+  assert.deepEqual(cleaned, [["microsoft", "cpiha@corp.test", [], saved[0][1]]]);
   assert.ok(paths.includes("/me?$select=mail,userPrincipalName,proxyAddresses"));
 });
 

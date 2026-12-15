@@ -7,13 +7,16 @@ extension TypingTests {
   static func runAutocorrectTests(plugin: URL) {
     runEnglishAutocorrectTests(BenchEnvironment(plugin: plugin, language: .english, layout: .qwerty, split: "dev"))
     runGermanAutocorrectTests(BenchEnvironment(plugin: plugin, language: .german, layout: .qwertz, split: "dev"))
+    runSpanishTests(BenchEnvironment(plugin: plugin, language: .spanish, layout: .qwerty, split: "dev"))
+    runFrenchTests(BenchEnvironment(plugin: plugin, language: .french, layout: .azerty, split: "dev"))
     runDocumentAndLearningTests(plugin: plugin)
     runSessionTests(BenchEnvironment(plugin: plugin, language: .english, layout: .qwerty, split: "dev"))
     // The keyboard asks for the word list to be read ahead as it appears.
-    for language in [TypingLanguage.english, .german] {
+    let commonWords: [TypingLanguage: String] = [.english: "the", .german: "der", .spanish: "que", .french: "que"]
+    for language in TypingLanguage.allCases {
       let lexicon = BenchEnvironment(plugin: plugin, language: language, layout: .qwerty, split: "dev").lexicon()
       check("\(language.rawValue) lexicon accepts the read-ahead hint", lexicon.prefetch())
-      check("\(language.rawValue) lexicon still answers after it", lexicon.id(of: language == .english ? "the" : "der") != nil)
+      check("\(language.rawValue) lexicon still answers after it", lexicon.id(of: commonWords[language] ?? "") != nil)
     }
   }
 
@@ -115,16 +118,182 @@ extension TypingTests {
     // A letter straight after the full stop: an address or abbreviation, not a sentence end.
     check("a correction before a full stop is undone when a letter follows", typed("I asked i.e. him ") .hasPrefix("I asked i.e."))
     check("an address keeps its lower case", typed("Mail kent.shoemaker now ").contains("kent.shoemaker"))
+
+    // Spatial tap-coordinate autocorrect & retroactive 2-word context within 24 chars.
+    let geo = environment.geometry()
+    func centre(_ c: Character) -> CGPoint { geo.centres[c]! }
+    func midpoint(_ a: Character, _ b: Character, t: CGFloat = 0.5) -> CGPoint {
+      let p = centre(a), q = centre(b)
+      return CGPoint(x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t)
+    }
+    func typeWithPoints(_ steps: [(Character, CGPoint?)]) -> String {
+      session.reset()
+      var doc = BenchDocument()
+      for (ch, pt) in steps { doc.apply(session.insert(String(ch), at: pt)) }
+      return doc.text
+    }
+    // 2-letter spatial recovery when tap 2 landed on the i/o border ("ti" → "to").
+    let tiTo = typeWithPoints([
+      ("g", centre("g")), ("o", centre("o")), (" ", nil),
+      ("t", centre("t")), ("i", midpoint("i", "o", t: 0.48)), (" ", nil),
+    ])
+    check("spatial: ambiguous 2-letter border tap fixes 'go ti ' → 'go to ' (\(tiTo))", tiTo == "go to ")
+    // Off-centre taps still inside the drawn keycap (t = 0.35..0.40) preserve valid short words.
+    let stateIf = typeWithPoints([
+      ("s", centre("s")), ("t", centre("t")), ("a", centre("a")), ("t", centre("t")), ("e", centre("e")), (" ", nil),
+      ("i", midpoint("i", "o", t: 0.40)), ("f", centre("f")), (" ", nil),
+    ])
+    check("spatial: in-key off-centre tap preserves 'state if ' (\(stateIf))", stateIf == "state if ")
+    let outOr = typeWithPoints([
+      ("o", centre("o")), ("u", centre("u")), ("t", centre("t")), (" ", nil),
+      ("o", centre("o")), ("r", midpoint("r", "f", t: 0.40)), (" ", nil),
+    ])
+    check("spatial: in-key off-centre tap preserves 'out or ' (\(outOr))", outOr == "out or ")
+    let iGave = typeWithPoints([
+      ("I", centre("i")), (" ", nil),
+      ("g", midpoint("g", "h", t: 0.40)), ("a", centre("a")), ("v", centre("v")), ("e", centre("e")), (" ", nil),
+    ])
+    check("spatial: in-key off-centre tap preserves 'I gave ' (\(iGave))", iGave == "I gave ")
+    // Mid-word rotation clears cached tap points so pre-rotation coordinates are ignored.
+    do {
+      session.reset()
+      var doc = BenchDocument()
+      for (ch, pt) in [("g", centre("g")), ("o", centre("o")), (" ", nil), ("t", centre("t")), ("i", midpoint("i", "o", t: 0.48))] as [(Character, CGPoint?)] {
+        doc.apply(session.insert(String(ch), at: pt))
+      }
+      session.clearTapPoints()
+      doc.apply(session.insert(" "))
+      check("spatial: clearTapPoints on rotation prevents stale coordinate correction (\(doc.text))", doc.text == "go ti ")
+    }
+    // Multi-slip 3-letter word ("rge" with r/t and g/h border taps → "the").
+    let rgeThe = typeWithPoints([
+      ("i", centre("i")), ("n", centre("n")), (" ", nil),
+      ("r", midpoint("r", "t", t: 0.48)), ("g", midpoint("g", "h", t: 0.48)), ("e", centre("e")), (" ", nil),
+    ])
+    check("spatial: multi-slip 3-letter border taps fix 'in rge ' → 'in the ' (\(rgeThe))", rgeThe == "in the ")
+    // VoiceOver / nil tap points never retroactively rewrite the previous word.
+    let noPointRetro = typeWithPoints([
+      ("t", nil), ("h", nil), ("e", nil), (" ", nil),
+      ("f", nil), ("o", nil), ("o", nil), ("d", nil), (" ", nil),
+      ("n", nil), ("e", nil), ("w", nil), ("s", nil), (" ", nil),
+    ])
+    check("retroactive: nil tap points never rewrite 'the food news ' (\(noPointRetro))", noPointRetro == "the food news ")
+    // Retroactive 2-word context on space: "the food " stays on space 1 even with an f/g
+    // border tap ("the food" is common), then "news " revises "food" → "good" via right-hand
+    // bigram ("good news"), backspace undoes the 2-word revision, and the undo is sticky so
+    // typing "the food news " again does not re-fire.
+    do {
+      let retroSession = TypingSession(corrector: environment.corrector())
+      retroSession.policy = TypingFieldPolicy(autocorrects: true, suggests: false, learns: false)
+      var doc = BenchDocument()
+      let first: [(Character, CGPoint?)] = [
+        ("t", centre("t")), ("h", centre("h")), ("e", centre("e")), (" ", nil),
+        ("f", midpoint("f", "g", t: 0.48)), ("o", centre("o")), ("o", centre("o")), ("d", centre("d")), (" ", nil),
+      ]
+      for (ch, pt) in first { doc.apply(retroSession.insert(String(ch), at: pt)) }
+      let afterFirst = doc.text
+      let second: [(Character, CGPoint?)] = [
+        ("n", centre("n")), ("e", centre("e")), ("w", centre("w")), ("s", centre("s")), (" ", nil),
+      ]
+      for (ch, pt) in second { doc.apply(retroSession.insert(String(ch), at: pt)) }
+      let afterSecond = doc.text
+      if let undo = retroSession.backspace() { doc.apply(undo) }
+      let afterUndo = doc.text
+      // Retyping the exact same sequence must NOT re-rewrite now that "food" is kept as typed.
+      retroSession.reset()
+      var repeatDoc = BenchDocument()
+      for (ch, pt) in first + second { repeatDoc.apply(retroSession.insert(String(ch), at: pt)) }
+      check(
+        "retroactive: 'the food ' stays then 'news ' revises to 'the good news ', backspace undoes and stays sticky (\(afterFirst) | \(afterSecond) → \(afterUndo) | repeat: \(repeatDoc.text))",
+        afterFirst == "the food " && afterSecond == "the good news " && afterUndo == "the food news " && repeatDoc.text == "the food news "
+      )
+    }
+    // Undoing a two-word revision rejects the pair only: the current word's own correction
+    // stays, its typo is not learned, and a second Backspace undoes that correction as usual.
+    do {
+      let pairSession = TypingSession(corrector: environment.corrector())
+      pairSession.policy = TypingFieldPolicy(autocorrects: true, suggests: false, learns: true)
+      pairSession.learnedWords = LearnedWordStore(url: nil)
+      var learned: [String] = []
+      pairSession.onWordLearned = { learned.append($0) }
+      var doc = BenchDocument()
+      let steps: [(Character, CGPoint?)] = [
+        ("T", centre("t")), ("h", centre("h")), ("e", centre("e")), (" ", nil),
+        ("g", midpoint("g", "f", t: 0.48)), ("o", centre("o")), ("o", centre("o")), ("d", centre("d")), (" ", nil),
+        ("t", centre("t")), ("a", centre("a")), ("s", centre("s")), ("r", centre("r")), ("e", centre("e")),
+        ("d", centre("d")), (" ", nil),
+      ]
+      for (ch, pt) in steps { doc.apply(pairSession.insert(String(ch), at: pt)) }
+      let revised = doc.text
+      if let undo = pairSession.backspace() { doc.apply(undo) }
+      let afterUndo = doc.text
+      let learnedByUndo = learned
+      if let undo = pairSession.backspace() { doc.apply(undo) }
+      check(
+        "retroactive: undoing 'The food tasted ' keeps the typo's own correction and learns only 'good' (\(revised) → \(afterUndo), learned \(learnedByUndo) → \(doc.text))",
+        revised == "The food tasted " && afterUndo == "The good tasted " && learnedByUndo == ["good"]
+          && doc.text == "The good tasred "
+      )
+    }
+    // A tap inside the drawn keycap reads as its own letter, however far off-centre.
+    let padGas = typeWithPoints([
+      ("p", centre("p")), ("a", centre("a")), ("d", centre("d")), (" ", nil),
+      ("g", midpoint("g", "h", t: 0.30)), ("a", centre("a")), ("s", centre("s")), (" ", nil),
+    ])
+    check("spatial: in-key off-centre tap preserves 'pad gas ' (\(padGas))", padGas == "pad gas ")
+    // A border tap is re-read on its own; it does not buy an extra edit elsewhere in the
+    // word, whether or not another tap also landed on a border.
+    func gvae(lastOnBorder: Bool) -> String {
+      typeWithPoints([
+        ("I", centre("i")), (" ", nil),
+        ("g", midpoint("g", "h", t: 0.48)), ("v", centre("v")), ("a", centre("a")),
+        ("e", lastOnBorder ? midpoint("e", "w", t: 0.48) : centre("e")), (" ", nil),
+      ])
+    }
+    check(
+      "spatial: an unrelated border tap does not change the correction of 'gvae' (\(gvae(lastOnBorder: false)) | \(gvae(lastOnBorder: true)))",
+      gvae(lastOnBorder: false) == "I gave " && gvae(lastOnBorder: true) == "I gave "
+    )
+    // A letter deleted and tapped again dead-centre is judged by the new tap.
+    do {
+      let barSession = TypingSession(corrector: environment.corrector())
+      barSession.policy = TypingFieldPolicy(autocorrects: true, suggests: true, learns: false)
+      var doc = BenchDocument()
+      for (ch, pt) in [
+        ("a", centre("a")), (" ", nil), ("l", centre("l")), ("o", centre("o")), ("t", centre("t")), (" ", nil),
+        ("o", centre("o")), ("r", midpoint("r", "f", t: 0.48)),
+      ] as [(Character, CGPoint?)] {
+        doc.apply(barSession.insert(String(ch), at: pt))
+      }
+      _ = barSession.suggestions()
+      if let edit = barSession.backspace() { doc.apply(edit) } else { doc.text.removeLast() }
+      doc.apply(barSession.insert("r", at: centre("r")))
+      doc.apply(barSession.insert(" "))
+      check("spatial: a letter retyped dead-centre is not judged by its earlier border tap (\(doc.text))", doc.text == "a lot or ")
+    }
+    // `onWordLearned` notifies listeners immediately when a word is learned mid-session.
+    do {
+      let learnSession = TypingSession(corrector: environment.corrector())
+      learnSession.policy = TypingFieldPolicy(autocorrects: true, suggests: false, learns: true)
+      learnSession.learnedWords = LearnedWordStore(url: nil)
+      var learnedMidSession: [String] = []
+      learnSession.onWordLearned = { learnedMidSession.append($0) }
+      var doc = BenchDocument()
+      for ch in "teh " { doc.apply(learnSession.insert(String(ch))) }
+      if let undo = learnSession.backspace() { doc.apply(undo) }
+      check("session: onWordLearned fires on undo learning (\(learnedMidSession))", learnedMidSession == ["teh"])
+    }
   }
 
   /// `expect("teh", "the", after: "this is")` checks the correction; a word expected to stay
   /// is its own expectation.
-  private static func checker(_ environment: BenchEnvironment) -> (String, String, String) -> Void {
+  static func checker(_ environment: BenchEnvironment) -> (String, String, String) -> Void {
     let session = TypingSession(corrector: environment.corrector())
     session.policy = TypingFieldPolicy(autocorrects: true, suggests: false, learns: false)
     let language = environment.language.rawValue
     return { word, expected, context in
-      let result = AutocorrectBench.typed(word, after: context.isEmpty ? "" : context + " ", session: session)
+      let before = AutocorrectBench.before(context, language: environment.language)
+      let result = AutocorrectBench.typed(word, after: before, session: session)
       let label = word == expected ? "\"\(word)\" stays" : "\"\(word)\" → \"\(expected)\""
       check("\(language): \(label)\(context.isEmpty ? "" : " after \"\(context)\"")\(result == expected ? "" : " (got \"\(result)\")")", result == expected)
     }
@@ -159,6 +328,94 @@ extension TypingTests {
     // …while a capitalised word a slip from a known one is mended.
     expect("Lodnon", "London", "flew to")
     expect("Hixden", "Hidden", "to")
+    // Sound-alike, doubled-letter, and lowercase-name misspellings with no usable context.
+    expect("dispence", "dispense", "1")
+    expect("hyjack", "hijack", "1")
+    expect("cynik", "cynic", "1")
+    expect("wass", "was", "1")
+    expect("ned", "need", "1")
+    // Same-key apostrophe forms stay preferred over 1-edit words when an acronym shares the key.
+    expect("doh", "D'oh", "1")
+    expect("kod", "KO'd", "1")
+    // A lexicon entry that is far rarer than the word one swap away gives way to it.
+    expect("teh", "the", "1")
+    // A regular ending the spelling rules do not allow does not protect the word.
+    expect("lazyness", "laziness", "1")
+    expect("automaticly", "automatically", "1")
+    expect("interchangable", "interchangeable", "1")
+    // Inflected ceiling keeps unlikely regular forms from beating a common correction.
+    expect("arguement", "argument", "1")
+    // Valid regular forms the lexicon lacks stay as typed (soft c/g + -able, monosyllabic y, i → y).
+    let lexicon = environment.lexicon()
+    check("en: \"renames\" is not in the lexicon", lexicon.ids(forKey: lexicon.key(of: "renames")).isEmpty)
+    expect("renames", "renames", "he")
+    expect("bridgeable", "bridgeable", "a")
+    expect("pronounceable", "pronounceable", "is")
+    expect("placeable", "placeable", "a")
+    expect("slyness", "slyness", "the")
+    expect("shyest", "shyest", "the")
+    expect("fussiness", "fussiness", "his")
+    expect("crankily", "crankily", "spoke")
+    // A syllable typed twice (including with a second edit); whole-word reduplications stay.
+    expect("oppositition", "opposition", "1")
+    expect("opposititoin", "opposition", "1")
+    expect("dodo", "dodo", "a")
+    expect("hehe", "hehe", "1")
+    expect("bonbon", "bonbon", "a")
+    // Two vowels swapped, and two letters swapped around a third.
+    expect("peice", "piece", "1")
+    expect("prevelant", "prevalent", "1")
+    expect("precedessor", "predecessor", "1")
+    expect("probalibity", "probability", "1")
+    // A real word gives way without bigram support when beaten clearly, and a capitalised one
+    // only when the word before vouches for the correction.
+    expect("mya", "may", "1")
+    expect("Untied", "United", "in the")
+    expect("Untied", "Untied", "1")
+    // Words added by the larger word list, and doubled-letter misspellings excluded from it.
+    for word in ["gerbil", "liquefy", "parakeets", "griddles"] {
+      check("en: larger lexicon contains \"\(word)\"", lexicon.id(of: word) != nil)
+    }
+    expect("parrakeets", "parakeets", "two")
+    expect("gridles", "griddles", "the")
+    expect("occassion", "occasion", "1")
+    expect("harrassment", "harassment", "1")
+    expect("embarassing", "embarrassing", "1")
+    expect("accomodation", "accommodation", "1")
+    expect("targetting", "targeting", "1")
+    expect("recommmendations", "recommendations", "1")
+    // Unknown names stay at sentence start and mid-sentence (except obvious triple letters).
+    expect("Jarek", "Jarek", "")
+    expect("Masoud", "Masoud", "in")
+    expect("Mattt", "Matt", "ask")
+    // Direct checks on differByADoubledLetter (including triple-letter rejection).
+    let key = lexicon.key(of:)
+    check("differByADoubledLetter matches doubled consonant", Autocorrector.differByADoubledLetter(key("Masoud"), key("Massoud")))
+    check("differByADoubledLetter matches leading double", Autocorrector.differByADoubledLetter(key("Arons"), key("Aarons")))
+    check("differByADoubledLetter rejects triple letters", !Autocorrector.differByADoubledLetter(key("Matt"), key("Mattt")))
+    check("differByADoubledLetter rejects unrelated insertion", !Autocorrector.differByADoubledLetter(key("Masoud"), key("Masound")))
+    check("differByADoubledLetter rejects equal keys", !Autocorrector.differByADoubledLetter(key("Masoud"), key("Masoud")))
+    // User contacts / learned words are never overridden by the new English real-word or name gates.
+    let learnedCorrector = environment.corrector()
+    for contact in ["Teo", "Mya", "teh"] { learnedCorrector.learned.insert(contact) }
+    check("learned contact stays mid-sentence with context", learnedCorrector.correct("Teo", previous: "ask", sentenceStart: false).replacement == nil)
+    check("learned contact stays in lower case", learnedCorrector.correct("teo", previous: "hi", sentenceStart: false).replacement == nil)
+    check("learned contact stays against unsupported real-word margin", learnedCorrector.correct("Mya", previous: "with", sentenceStart: false).replacement == nil)
+    check("learned word stays against rare/unsupported real-word gates", learnedCorrector.correct("teh", previous: "1", sentenceStart: false).replacement == nil)
+    // Non-English languages disable every English-only parameter and keep their sound-alike cost.
+    for language: TypingLanguage in [.german, .spanish, .french] {
+      let params = AutocorrectParameters(language: language)
+      let unchanged = params.soundAlikeSubstitution == 1.4
+        && params.inflectedFormMargin == 0
+        && params.lowerCaseNameMargin == .infinity
+        && params.nameDoubleLetter == 0
+        && params.unsupportedRealWordMargin == .infinity
+        && params.nameRealWordMargin == .infinity
+        && params.repeatedChunk == .infinity
+        && params.vowelTransposition == .infinity
+        && params.distantTransposition == .infinity
+      check("\(language.rawValue): English-only parameters remain disabled", unchanged)
+    }
   }
 
   private static func runGermanAutocorrectTests(_ environment: BenchEnvironment) {
@@ -177,5 +434,24 @@ extension TypingTests {
     expect("daß", "daß", "sagte,")
     expect("schon", "schon", "ist")
     expect("Müller", "Müller", "Herr")
+    // Dead-centre taps match nil-point behaviour even when ß shares the s key, and border taps
+    // without prior context respect German's infinite unsupportedRealWordMargin.
+    let corrector = environment.corrector()
+    let geometry = corrector.geometry
+    for word in ["Fus", "sas"] {
+      let nilResult = corrector.correct(word, previous: nil, sentenceStart: false, tapPoints: nil, wantsAlternatives: false).replacement
+      let points: [CGPoint?] = word.lowercased().map { geometry.centres[$0] }
+      let centreResult = corrector.correct(word, previous: nil, sentenceStart: false, tapPoints: points, wantsAlternatives: false).replacement
+      check("de: dead-centre taps on '\(word)' match nil points (\(String(describing: centreResult)))", nilResult == centreResult)
+    }
+    if let r = geometry.centres["r"], let t = geometry.centres["t"] {
+      let border = CGPoint(x: r.x + (t.x - r.x) * 0.48, y: r.y + (t.y - r.y) * 0.48)
+      let points: [CGPoint?] = [
+        geometry.centres["h"], geometry.centres["a"], border,
+        geometry.centres["t"], geometry.centres["e"], geometry.centres["n"],
+      ]
+      let noContext = corrector.correct("harten", previous: "1", sentenceStart: false, tapPoints: points, wantsAlternatives: false).replacement
+      check("de: border tap without context keeps 'harten' (\(String(describing: noContext)))", noContext == nil)
+    }
   }
 }

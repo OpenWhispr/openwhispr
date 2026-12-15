@@ -1,9 +1,9 @@
 // Builds the base64url `raw` message that Gmail's messages.send takes.
 // Ported from #1819's buildRawMessage (Gabriel Stein), with the spec §5.1
 // fixes: a header value holding CR or LF is refused, so model text can't add
-// a header; addresses must be bare and pass isValidEmailAddress; non-ASCII
+// a header; recipients must be bare and pass isValidEmailAddress; non-ASCII
 // subjects become bounded RFC 2047 encoded words; the body is CRLF-normalised.
-const { isValidEmailAddress, asciiDomain } = require("./emailCompose");
+const { isContactEmailAddress, isValidEmailAddress, asciiDomain } = require("./emailCompose");
 
 // Our cap on the finished `raw` string (ASCII, so length is bytes).
 const MAX_RAW_BYTES = 1024 * 1024;
@@ -70,7 +70,7 @@ function buildRawMessage({ from, to, cc = [], subject, body }) {
     return refuse("header_injection", "A header value contains a line break.");
   }
   if (to.length === 0) return refuse("invalid_recipients", "The email has no recipient.");
-  if (!addresses.every(isValidEmailAddress)) {
+  if (!isContactEmailAddress(from) || ![...to, ...cc].every(isValidEmailAddress)) {
     return refuse("invalid_recipients", "An address isn't a valid email address.");
   }
   const [fromHeader, ...recipientHeaders] = addresses.map(headerAddress);

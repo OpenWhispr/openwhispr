@@ -8,6 +8,7 @@ import {
   TextInput,
   View,
   type ImageSourcePropType,
+  type TextInputInstance,
 } from 'react-native';
 import { Text } from '@/components/ui/Text';
 import { OnboardingShell } from '@/components/onboarding/OnboardingShell';
@@ -42,7 +43,7 @@ export function DictationEmailStep(): ReactElement {
   const [noHistory] = useState(() => !hasRealAccountHistory());
   const sessionPossible = !isGuest && noHistory;
   const isTranscribing = useHandoffStore((state) => state.isTranscribing);
-  const input = useRef<TextInput>(null);
+  const input = useRef<TextInputInstance>(null);
   const dismissOnInsert = useRef(false);
   const [value, setValue] = useState('');
   const [status, setStatus] = useState('idle');

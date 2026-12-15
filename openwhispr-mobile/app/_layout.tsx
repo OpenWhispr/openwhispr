@@ -1,10 +1,10 @@
 import '../global.css';
 import { useEffect, useRef, useState } from 'react';
-import { AppState, useColorScheme } from 'react-native';
+import { AppState, useColorScheme, type ColorSchemeName } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { Stack, router, useSegments } from 'expo-router';
-import { ThemeProvider, DarkTheme, DefaultTheme } from '@react-navigation/native';
+import { Stack, router, useSegments, type Href } from 'expo-router';
+import { ThemeProvider, DarkTheme, DefaultTheme } from 'expo-router/react-navigation';
 import * as SplashScreen from 'expo-splash-screen';
 import { useFonts } from 'expo-font';
 import {
@@ -14,6 +14,7 @@ import {
   SpaceGrotesk_700Bold,
 } from '@expo-google-fonts/space-grotesk';
 import { useAuthStore } from '@/store/useAuthStore';
+import { startCalendarAccountObserver } from '@/store/useGoogleCalendarStore';
 import { useConfigStore } from '@/store/useConfigStore';
 import { startRetiredPromptSweep } from '@/store/useCustomPromptsStore';
 import { useOnboardingStore } from '@/store/useOnboardingStore';
@@ -49,9 +50,16 @@ import { startKeyboardCredentialSync } from '@/lib/keyboardCredentialSync';
 import { startKeyboardDirectSync } from '@/lib/keyboardDirectSync';
 import { startKeyboardTypingSync } from '@/lib/keyboardTypingSync';
 import { startKeyboardDirectOutbox } from '@/lib/keyboardDirectOutbox';
+import {
+  isConfigHydrated,
+  startSharedCallImportOutbox,
+  startSharedCallImportOwnerSync,
+} from '@/lib/sharedCallImport';
+import { consumePendingSharedImportId } from '@/lib/sharedCallImportLink';
 import { startKeyboardFullAccessProbe } from '@/lib/keyboardFullAccessProbe';
 import { OpenWhisprSuperwallProvider } from '@/components/superwall/OpenWhisprSuperwallProvider';
 import { eraseProviderCredentialsFromPreviousInstall } from '@/services/providers/ProviderCredentials';
+import { useHorizontalSafeAreaStyle } from '@/components/ui/horizontalSafeArea';
 
 initSentry();
 initAppsFlyer();
@@ -93,15 +101,18 @@ function RootLayout() {
   // gate renderInner uses to stop returning null.
   const appReady = isInitialized && onboardingHydrated && fontsLoaded;
 
-  // Live snapshot of the active route so the once-registered AppState listener and
-  // the post-auth effect can tell when Home is already on top. Segments include
-  // group names, so Home reads as ['(tabs)', '(record)'].
+  // Live snapshot of the active route so the post-auth effect can tell when
+  // Home is already on top. Segments include group names, so Home reads as
+  // ['(tabs)', '(record)'].
   const segments = useSegments() as string[];
-  const homeRouteRef = useRef({ inTabs: false, onHome: false });
+  const homeRouteRef = useRef({ inTabs: false, onHome: false, onImportCall: false });
   homeRouteRef.current = {
     inTabs: segments[0] === '(tabs)',
     onHome: segments[0] === '(tabs)' && segments[1] === '(record)',
+    onImportCall: segments[0] === 'import-call',
   };
+
+  useEffect(() => startCalendarAccountObserver(), []);
 
   useEffect(() => {
     let mounted = true;
@@ -171,6 +182,25 @@ function RootLayout() {
   // Brings dictations the keyboard finished on its own into History.
   useEffect(() => startKeyboardDirectOutbox(), []);
 
+  // Keeps the Share Extension's owner stamp aligned with the signed-in account or guest session.
+  useEffect(() => startSharedCallImportOwnerSync(), []);
+
+  // Picks up call recordings staged by the iOS Share Extension once config (Private vs. Cloud) is hydrated.
+  useEffect(() => {
+    if (!isInitialized || !onboardingFinished || (!user && !isGuest)) return;
+    let stopOutbox: (() => void) | undefined;
+    const startIfHydrated = (): void => {
+      if (stopOutbox || !isConfigHydrated()) return;
+      stopOutbox = startSharedCallImportOutbox();
+    };
+    startIfHydrated();
+    const unsubscribe = useConfigStore.subscribe(startIfHydrated);
+    return () => {
+      unsubscribe();
+      stopOutbox?.();
+    };
+  }, [isInitialized, onboardingFinished, user, isGuest]);
+
   // After an interactive sign-in (AuthScreen was shown, then auth completed),
   // land on home instead of restoring the route that was active before — e.g. the
   // Account screen the user signed in from. Cold launches and finishing onboarding
@@ -179,31 +209,50 @@ function RootLayout() {
   // onboarding: the Stack isn't mounted there, and the brief signed-out window
   // before the anonymous session lands would otherwise look like a sign-in.
   const showedAuthRef = useRef(false);
+  const showedOnboardingRef = useRef(false);
   useEffect(() => {
-    if (!isInitialized || !onboardingFinished) return;
+    if (!appReady) return;
+    if (!onboardingFinished) {
+      showedOnboardingRef.current = true;
+      return;
+    }
     if (!user && !isGuest) {
       showedAuthRef.current = true;
-    } else if (showedAuthRef.current) {
+      return;
+    }
+    const returningFromAuth = showedAuthRef.current;
+    const returningFromOnboarding = showedOnboardingRef.current;
+    if (returningFromAuth || returningFromOnboarding) {
       showedAuthRef.current = false;
-      // A Full Access recovery deep link that arrived while AuthScreen was up had
-      // nowhere to land — AuthScreen renders *instead of* the navigator, so
-      // expo-router never saw it. Send them there now rather than to Home.
-      if (consumeRecoveryDeepLink()) {
+      showedOnboardingRef.current = false;
+      // A Full Access recovery or call-import deep link that arrived while OnboardingFlow or
+      // AuthScreen was covering the navigator had nowhere to land — route there now.
+      if (returningFromAuth && consumeRecoveryDeepLink()) {
+        consumePendingSharedImportId();
         router.replace('/keyboard-full-access');
-      } else if (!homeRouteRef.current.onHome) {
-        navigateHome(homeRouteRef.current.inTabs);
+      } else {
+        const pendingImportId = consumePendingSharedImportId();
+        if (pendingImportId !== null) {
+          router.replace(
+            (pendingImportId
+              ? `/import-call?id=${encodeURIComponent(pendingImportId)}`
+              : '/import-call') as Href,
+          );
+        } else if (
+          returningFromAuth &&
+          !homeRouteRef.current.onHome &&
+          !homeRouteRef.current.onImportCall
+        ) {
+          navigateHome(homeRouteRef.current.inTabs);
+        }
       }
     }
-  }, [isInitialized, onboardingFinished, user, isGuest]);
+  }, [appReady, onboardingFinished, user, isGuest]);
 
-  // Returning to a still-in-memory app (background→foreground) should land on
-  // Home, not wherever it was suspended (e.g. the Account screen). Cold launches
-  // go through app/index.tsx; warm resume never re-resolves "/", so it needs this
-  // explicit reset. Tracking an actual 'background' first keeps transient
-  // 'inactive' flickers (control center, notifications) from resetting it; those
-  // returns only re-read ATT. `resolveResumeAction`
-  // owns the guard list — flows that drive their own navigation (keyboard
-  // handoff, calendar auth, Stripe link-out) opt out of the reset there.
+  // Keep the current screen in place on warm resume (background→foreground),
+  // refreshing ATT and any in-flight billing session. Tracking an actual
+  // 'background' first keeps transient 'inactive' flickers (control center,
+  // notifications, StoreKit/Face ID sheets) to a lightweight ATT recheck.
   useEffect(() => {
     let backgrounded = false;
     const sub = AppState.addEventListener('change', (state) => {
@@ -225,13 +274,12 @@ function RootLayout() {
         // ATT can change in iOS Settings while the app is backgrounded. Reapply
         // that system decision before allowing any further attribution events.
         refreshAppsFlyerTrackingAuthorization().catch(reportAttError);
-        const { resetToHome, refreshUsage } = resolveResumeAction(homeRouteRef.current.onHome);
+        const { refreshUsage } = resolveResumeAction();
         if (refreshUsage) {
           const usageStore = useUsageStore.getState();
           usageStore.endBillingSession();
           usageStore.load(true);
         }
-        if (resetToHome) navigateHome(homeRouteRef.current.inTabs);
       }
     });
     return () => sub.remove();
@@ -244,39 +292,7 @@ function RootLayout() {
     // Once onboarding is done, an explicit sign-out still lands on AuthScreen.
     if (!onboardingFinished) return <OnboardingFlow />;
     if (!user && !isGuest) return <AuthScreen />;
-    return (
-      <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
-        <Stack screenOptions={{ headerShown: false }}>
-          {/* Returning Home from outside the tabs replaces the root screen; suppress
-              the default slide so reopening to Home doesn't animate as if navigating. */}
-          <Stack.Screen name="index" options={{ animation: 'none' }} />
-          <Stack.Screen name="(tabs)" options={{ animation: 'none' }} />
-          <Stack.Screen
-            name="(account)"
-            options={{ animation: 'slide_from_right', gestureEnabled: true }}
-          />
-          <Stack.Screen
-            name="auth"
-            options={{
-              presentation: 'modal',
-              animation: 'slide_from_bottom',
-              gestureEnabled: true,
-            }}
-          />
-          {/* A self-contained recovery task with its own Close, not a drill-down —
-              same modal shape as auth. Declared rather than left to the navigator's
-              defaults so the presentation is ours and cannot drift. */}
-          <Stack.Screen
-            name="keyboard-full-access"
-            options={{
-              presentation: 'modal',
-              animation: 'slide_from_bottom',
-              gestureEnabled: true,
-            }}
-          />
-        </Stack>
-      </ThemeProvider>
-    );
+    return <RootStack colorScheme={colorScheme} />;
   };
 
   return (
@@ -293,6 +309,66 @@ function RootLayout() {
         {showSplash && <AnimatedSplash appReady={appReady} onFinish={() => setShowSplash(false)} />}
       </OpenWhisprSuperwallProvider>
     </GestureHandlerRootView>
+  );
+}
+
+/**
+ * Every screen outside the tabs keeps its content out of the side safe areas. A child of the
+ * root layout, so it reads the insets from the SafeAreaProvider the layout renders.
+ */
+export function RootStack({
+  colorScheme,
+}: {
+  colorScheme: ColorSchemeName | null;
+}): React.JSX.Element {
+  const contentStyle = useHorizontalSafeAreaStyle();
+  return (
+    <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
+      <Stack screenOptions={{ headerShown: false, contentStyle }}>
+        {/* Returning Home from outside the tabs replaces the root screen; suppress
+            the default slide so reopening to Home doesn't animate as if navigating. */}
+        <Stack.Screen name="index" options={{ animation: 'none' }} />
+        {/* The native tab bar belongs in the side safe area (the Duo's outer display keeps it
+            in the right-hand column), so the tabs pad their own stacks instead. */}
+        <Stack.Screen name="(tabs)" options={{ animation: 'none', contentStyle: undefined }} />
+        <Stack.Screen
+          name="(account)"
+          options={{
+            contentStyle: undefined,
+            animation: 'slide_from_right',
+            gestureEnabled: true,
+          }}
+        />
+        {/* Sign-in keeps its gradient edge to edge and insets its own content. */}
+        <Stack.Screen
+          name="auth"
+          options={{
+            contentStyle: undefined,
+            presentation: 'modal',
+            animation: 'slide_from_bottom',
+            gestureEnabled: true,
+          }}
+        />
+        {/* A self-contained recovery task with its own Close, not a drill-down —
+            same modal shape as auth. OnboardingShell handles its own side safe areas. */}
+        <Stack.Screen
+          name="keyboard-full-access"
+          options={{
+            contentStyle: undefined,
+            presentation: 'modal',
+            animation: 'slide_from_bottom',
+            gestureEnabled: true,
+          }}
+        />
+        <Stack.Screen
+          name="import-call"
+          options={{
+            contentStyle: undefined,
+            animation: 'none',
+          }}
+        />
+      </Stack>
+    </ThemeProvider>
   );
 }
 

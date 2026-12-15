@@ -54,14 +54,13 @@ export const SpeakerDiarization = {
     if (NativeModule) await NativeModule.deleteModel();
   },
 
-  /**
-   * Diarize a 16 kHz mono WAV. Assumes the model is already downloaded.
-   * @param numberOfSpeakers exact speaker-count hint; 0 = auto-detect.
-   */
-  async diarize(wavUri: string, numberOfSpeakers = 0): Promise<NativeDiarizationResult> {
+  /** Diarize a 16 kHz mono WAV, auto-detecting the speakers. Assumes the model is downloaded. */
+  async diarize(wavUri: string): Promise<NativeDiarizationResult> {
     if (!NativeModule) {
       throw new Error('SpeakerDiarization is only available on iOS 17+.');
     }
-    return NativeModule.diarize(wavUri, numberOfSpeakers);
+    // The second argument is a speaker count the native side no longer reads (builds before
+    // that forced it, and 0 meant auto). It must stay: the native call takes two arguments.
+    return NativeModule.diarize(wavUri, 0);
   },
 };

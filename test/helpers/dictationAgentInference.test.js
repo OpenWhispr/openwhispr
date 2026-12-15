@@ -518,3 +518,30 @@ test("another scope's block doesn't hold an unreachable assistant back from Chat
 
   assert.equal(config.scope, "chatIntelligence");
 });
+
+test("a held managed agent scope stays reachable so the command reports why", async (t) => {
+  const { resolveDictationAgentInference } = await load();
+  const { useEnterpriseIdentityStore } =
+    await import("../../src/stores/enterpriseIdentityStore.ts");
+  const previous = useEnterpriseIdentityStore.getState();
+  t.after(() => useEnterpriseIdentityStore.setState(previous));
+  useEnterpriseIdentityStore.setState({
+    accountId: "member",
+    workspaceId: "workspace-a",
+    authGeneration: 1,
+    status: "error",
+    config: null,
+    managedScopes: ["dictationAgent"],
+    enforcedScopes: ["dictationAgent"],
+  });
+
+  const result = resolveDictationAgentInference({
+    ...baseSettings,
+    dictationAgentMode: "openwhispr",
+    enterpriseSetupMode: "auto",
+  });
+
+  assert.equal(result.reachable, true);
+  assert.equal(result.config.provider, undefined);
+  assert.equal(result.config.inferenceScope, "dictationAgent");
+});

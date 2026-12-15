@@ -1,6 +1,8 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { createRendererServer, installBrowserGlobals } = require("../lib/rendererTestHarness");
+const { llmRequestTimeoutError } = require("../../src/helpers/llmRequestTimeout.js");
+const { asProviderError, providerHttpError } = require("../../src/helpers/providerHttpErrors.js");
 
 const MARKER_RE = /__OPENWHISPR_SELECTION_COMPLETE_[0-9a-f-]+/;
 
@@ -125,6 +127,69 @@ test("the text-only retry swaps in the pre-built prompt verbatim", async (t) => 
 
   assert.equal(result, "done");
   assert.deepEqual(prompts, ["BASE PROMPT WITH SUFFIX", "BASE PROMPT"]);
+});
+
+test("only screenshot rejections allow a command to be sent again", async (t) => {
+  const { setProcessText, createManager } = await loadAudioManager(t, {
+    cachePrefix: "openwhispr-sc-errors-",
+    settingsKey: "__scErrorSettings",
+    reasoningKey: "__scErrorProcessText",
+  });
+  const provider = { provider: "OpenAI", surface: "llm" };
+  const httpError = (status, message) =>
+    providerHttpError({ ...provider, status, body: { error: { message } } });
+  const config = {
+    screenContext: { mediaType: "image/jpeg", data: "x" },
+    textOnlySystemPrompt: "BASE",
+  };
+  const notices = [];
+  const manager = createManager({ onError: (notice) => notices.push(notice) });
+  const run = () => manager.processWithReasoningModel("hello", "gpt-5", "Agent", config);
+  for (const error of [
+    llmRequestTimeoutError(30),
+    asProviderError(llmRequestTimeoutError(30), provider),
+    httpError(400, "Invalid temperature"),
+    httpError(401, "Incorrect API key provided"),
+    httpError(402, "Insufficient credits"),
+    httpError(404, "The model 'gpt-99' does not exist"),
+    httpError(429, "Image processing rate limit exceeded"),
+    httpError(503, "Image processing unavailable"),
+    Object.assign(new Error("Image rejected"), { statusCode: 503 }),
+    Object.assign(new Error("Rate limit exceeded"), { status: 429 }),
+    Object.assign(new Error("Request timed out"), { code: "SERVER_ERROR" }),
+    Object.assign(new Error("Output truncated"), { code: "CLEANUP_TRUNCATED" }),
+    new DOMException("Image rejected", "AbortError"),
+    new Error("Failed to fetch"),
+  ]) {
+    const requests = [];
+    setProcessText(async (_text, _model, _agent, options) => {
+      requests.push(Boolean(options.screenContext));
+      throw error;
+    });
+    await assert.rejects(run(), (caught) => caught === error);
+    assert.deepEqual(requests, [true], error.message);
+  }
+  assert.deepEqual(notices, []);
+
+  for (const error of [
+    httpError(400, "This model does not support image inputs"),
+    httpError(400, "Invalid content type. image_url is only supported by certain models"),
+    httpError(400, "Multimodal input is not supported"),
+    httpError(404, "No endpoints found that support image input"),
+    httpError(413, "Payload too large"),
+    httpError(415, "Unsupported Media Type"),
+    httpError(422, "Invalid type for 'messages[0].content': expected a string, got an array"),
+    httpError(500, "image input is not supported - hint: provide the mmproj"),
+    Object.assign(new Error("Bad request"), { code: "INVALID_SCREEN_CONTEXT" }),
+    Object.assign(new Error("Expired"), { code: "SCREEN_CONTEXT_EXPIRED" }),
+  ]) {
+    setProcessText(async (_text, _model, _agent, options) => {
+      if (options.screenContext) throw error;
+      return "done";
+    });
+    assert.equal(await run(), "done");
+    assert.equal(notices.shift()?.code, "SCREEN_CONTEXT_SKIPPED");
+  }
 });
 
 test("a Cloud selection screenshot retry validates the same JSON contract", async (t) => {
@@ -265,4 +330,59 @@ test("a non-voice-agent recording clears a stale screen capture", async (t) => {
   // Guards the dead-code removal in getEffectiveSttLanguage.
   manager.translationRequested = false;
   assert.equal(manager.getEffectiveSttLanguage({ preferredLanguage: "en" }), "en");
+});
+
+test("a screenshot rejection after an ownership change never retries the transcript", async (t) => {
+  const { setProcessText, createManager } = await loadAudioManager(t, {
+    cachePrefix: "openwhispr-screen-workspace-switch-",
+    settingsKey: "__screenWorkspaceSettings",
+    reasoningKey: "__screenWorkspaceReasoning",
+  });
+  let cancelled = false;
+  const requests = [];
+  setProcessText(async (_text, _model, _agent, config) => {
+    requests.push(config);
+    cancelled = true;
+    throw new Error("image rejected");
+  });
+  const manager = createManager();
+  await assert.rejects(
+    manager.processWithReasoningModel(
+      "workspace A selection",
+      "claude-haiku-4-5",
+      "Assistant",
+      { screenContext: { mediaType: "image/jpeg", data: "image" } },
+      { wasCancelled: () => cancelled }
+    ),
+    { name: "AbortError" }
+  );
+  assert.equal(requests.length, 1);
+  assert.ok(requests[0].screenContext);
+});
+
+test("a translation cannot send the previous workspace's cleanup result", async (t) => {
+  const { setProcessText, createManager } = await loadAudioManager(t, {
+    cachePrefix: "openwhispr-translation-owner-",
+    settingsKey: "__translationOwnerSettings",
+    reasoningKey: "__translationOwnerReasoning",
+  });
+  let cancelled = false;
+  const models = [];
+  setProcessText(async (_text, model) => {
+    models.push(model);
+    cancelled = true;
+    return "cleaned words";
+  });
+  await assert.rejects(
+    createManager().runTranslationChain({
+      text: "workspace A words",
+      settings: { translationSourceLanguage: "en", translationTargetLanguage: "fr" },
+      agentName: "Assistant",
+      route: { cleanupReachable: true, model: "translator", config: {}, cleanupConfig: {} },
+      cleanup: { mode: "model", model: "cleanup" },
+      wasCancelled: () => cancelled,
+    }),
+    { name: "AbortError" }
+  );
+  assert.deepEqual(models, ["cleanup"]);
 });

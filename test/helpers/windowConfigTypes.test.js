@@ -89,7 +89,7 @@ test("onboarding sizing does not resize the normal control panel", () => {
   assert.deepEqual(windowConfig.ONBOARDING_WINDOW_SIZES.EXPANDED, { width: 1000, height: 740 });
   assert.deepEqual(windowConfig.ONBOARDING_WINDOW_SIZES.LOCAL_SETUP, {
     width: 1000,
-    height: 880,
+    height: 840,
   });
 });
 

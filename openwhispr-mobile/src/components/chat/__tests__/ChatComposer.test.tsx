@@ -1,5 +1,5 @@
 import { createRef } from 'react';
-import type { TextInput } from 'react-native';
+import type { TextInputInstance } from 'react-native';
 import { fireEvent, render } from '@testing-library/react-native';
 import { ChatComposer } from '../ChatComposer';
 
@@ -52,7 +52,7 @@ describe('ChatComposer', () => {
   });
 
   it('hands the screen its input, so Edit question can focus it', () => {
-    const inputRef = createRef<TextInput>();
+    const inputRef = createRef<TextInputInstance>();
     renderComposer({ inputRef });
     expect(typeof inputRef.current?.focus).toBe('function');
   });

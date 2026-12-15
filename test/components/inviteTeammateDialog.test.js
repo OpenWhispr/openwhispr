@@ -611,6 +611,68 @@ async function mountWithWorkspace(t, workspace, props = {}, options) {
   );
 }
 
+// One plan per workspace: everyone who joins is billed, and no seats run out.
+const PER_MEMBER = {
+  ...WORKSPACE,
+  plan: "pro",
+  status: "active",
+  billing_model: "members",
+  has_subscription: true,
+  seats: 5,
+  seats_used: 5,
+};
+const memberCount = (count) =>
+  "settingsPage.billing.workspacePlan.memberCount|" + JSON.stringify({ count });
+
+test("a workspace billed per member prices everyone invited, with no seat warning", async (t) => {
+  globalThis.__seatPreview = {
+    seats_used: 5,
+    current_quantity: 5,
+    amount_due: 9100,
+    proration_amount: 700,
+    currency: "usd",
+  };
+  // An admin: the preview serves owners and admins of a plan billed per member.
+  const { latest } = await mountWithWorkspace(t, PER_MEMBER, {
+    initialEmail: "a@x.com",
+    knownEmails: { members: [], invited: [] },
+  });
+  await React.act(async () => {});
+
+  assert.equal(latest().seatLine, null);
+  assert.deepEqual(latest().state.seats, { purchasedLeft: null, ceilingLeft: 495 });
+  assert.equal(
+    latest().seatCostLine,
+    "workspaces.invite.memberCost|" + JSON.stringify({ members: memberCount(1), amount: "$7.00" })
+  );
+
+  await React.act(async () => latest().dispatch({ type: "draft", text: "b@x.com," }));
+  assert.equal(
+    latest().seatCostLine,
+    "workspaces.invite.memberCostUnpriced|" + JSON.stringify({ members: memberCount(2) })
+  );
+  await React.act(async () => new Promise((resolve) => setTimeout(resolve, 350)));
+  assert.deepEqual(globalThis.__previewCalls, [1, 2]);
+  assert.equal(
+    latest().seatCostLine,
+    "workspaces.invite.memberCost|" + JSON.stringify({ members: memberCount(2), amount: "$14.00" })
+  );
+});
+
+test("a member inviting to a workspace billed per member sees no price", async (t) => {
+  globalThis.__seatPreview = { seats_used: 5, current_quantity: 5, amount_due: 0, currency: "usd" };
+  const { latest } = await mountWithWorkspace(
+    t,
+    { ...PER_MEMBER, role: "member" },
+    { initialEmail: "a@x.com" }
+  );
+  await React.act(async () => {});
+
+  assert.deepEqual(globalThis.__previewCalls, []);
+  assert.equal(latest().seatCostLine, null);
+  assert.equal(latest().seatLine, null);
+});
+
 test("seats left come from the workspace list", async (t) => {
   const { latest } = await mountWithWorkspace(
     t,

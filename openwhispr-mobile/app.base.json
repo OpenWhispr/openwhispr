@@ -4,7 +4,7 @@
     "slug": "openwhispr-mobile",
     "scheme": "openwhispr",
     "owner": "gizmo-labs",
-    "version": "1.3.0",
+    "version": "1.4.1",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -21,13 +21,37 @@
         "ITSAppUsesNonExemptEncryption": false,
         "UIBackgroundModes": ["audio"],
         "NSSupportsLiveActivities": true,
-        "LSApplicationQueriesSchemes": ["whatsapp", "slack", "twitter", "x"]
+        "LSApplicationQueriesSchemes": ["whatsapp", "slack", "twitter", "x"],
+        "UTImportedTypeDeclarations": [
+          {
+            "UTTypeIdentifier": "org.xiph.opus",
+            "UTTypeDescription": "Opus Audio",
+            "UTTypeConformsTo": ["public.audio"],
+            "UTTypeTagSpecification": {
+              "public.filename-extension": ["opus"],
+              "public.mime-type": ["audio/opus", "audio/x-opus"]
+            }
+          },
+          {
+            "UTTypeIdentifier": "org.xiph.ogg",
+            "UTTypeDescription": "Ogg Audio",
+            "UTTypeConformsTo": ["public.audio"],
+            "UTTypeTagSpecification": {
+              "public.filename-extension": ["ogg", "oga"],
+              "public.mime-type": ["audio/ogg", "application/ogg", "audio/x-ogg"]
+            }
+          }
+        ]
       },
       "privacyManifests": {
         "NSPrivacyAccessedAPITypes": [
           {
             "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryUserDefaults",
             "NSPrivacyAccessedAPITypeReasons": ["CA92.1"]
+          },
+          {
+            "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryFileTimestamp",
+            "NSPrivacyAccessedAPITypeReasons": ["C617.1"]
           }
         ]
       },
@@ -75,11 +99,11 @@
       "./plugins/provider-networking/withProviderNetworking",
       "./plugins/ios-cxx-standard/withIosCxxStandard",
       "./plugins/pod-deployment-target/withPodDeploymentTarget",
-      "./plugins/scene-lifecycle/withSceneLifecycle",
       "./modules/background-uploader/app.plugin",
       "./plugins/storekit/withStoreKitConfiguration",
       "./plugins/keyboard-extension/withKeyboardExtension",
       "./plugins/activity-extension/withActivityExtension",
+      "./plugins/share-extension/withShareExtension",
       "./plugins/settings-bundle/withSettingsBundle",
       "./plugins/hotkey-dictation/withHotkeyDictation",
       "./plugins/speaker-diarization/withSpeakerDiarization",
@@ -104,7 +128,8 @@
           "userTrackingPermission": "Allow tracking to help us measure which ads lead to OpenWhispr installs and subscriptions. Your voice and text are never used for advertising."
         }
       ],
-      "react-native-appsflyer"
+      "react-native-appsflyer",
+      "./plugins/app-delegate-links/withAppDelegateLinks"
     ],
     "experiments": {
       "reactCompiler": true
@@ -126,6 +151,13 @@
                 {
                   "targetName": "OpenWhisprActivity",
                   "bundleIdentifier": "com.gizmolabs.openwhispr.activity",
+                  "entitlements": {
+                    "com.apple.security.application-groups": ["group.com.gizmolabs.openwhispr"]
+                  }
+                },
+                {
+                  "targetName": "OpenWhisprShare",
+                  "bundleIdentifier": "com.gizmolabs.openwhispr.share",
                   "entitlements": {
                     "com.apple.security.application-groups": ["group.com.gizmolabs.openwhispr"]
                   }

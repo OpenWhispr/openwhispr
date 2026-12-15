@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { View, StyleSheet, Pressable, Dimensions } from 'react-native';
+import { View, StyleSheet, Pressable, useWindowDimensions } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   useSharedValue,
@@ -35,7 +35,6 @@ interface SwipeableCardProps {
 }
 
 const ACTION_WIDTH = 56;
-const SCREEN_WIDTH = Dimensions.get('window').width;
 
 export function SwipeableCard({
   children,
@@ -44,6 +43,8 @@ export function SwipeableCard({
   inset = false,
   cardBackground,
 }: SwipeableCardProps) {
+  // Read live: the window resizes when an iPhone Duo folds or unfolds, and in iPad multitasking.
+  const { width: windowWidth } = useWindowDimensions();
   const revealWidth = onMove ? ACTION_WIDTH * 2 : ACTION_WIDTH;
   const snapThreshold = -revealWidth * 0.5;
 
@@ -101,7 +102,7 @@ export function SwipeableCard({
 
   const handleDeletePress = () => {
     translateX.value = withTiming(
-      -SCREEN_WIDTH,
+      -windowWidth,
       { duration: 250, easing: Easing.in(Easing.cubic) },
       () => {
         runOnJS(requestDelete)();
@@ -213,6 +214,7 @@ const styles = StyleSheet.create({
   container: {
     position: 'relative',
     marginBottom: 4,
+    overflow: 'hidden',
   },
   containerInset: {
     marginBottom: 0,

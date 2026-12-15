@@ -29,7 +29,7 @@ export function SalesforceApprovalFields({
         const fieldName = (
           <>
             <span className="font-medium">{definition.label}</span>{" "}
-            <span className="text-xs text-muted-foreground">({definition.name})</span>
+            <span className="text-xs text-secondary">({definition.name})</span>
           </>
         );
         const legendId = `${id}-${index}-legend`;
@@ -55,23 +55,17 @@ export function SalesforceApprovalFields({
               <p dir="auto">
                 {fieldName}
                 {!included && (
-                  <span className="ms-1 text-xs text-muted-foreground">
+                  <span className="ms-1 text-xs text-secondary">
                     {t("connectors.approval.salesforce.omitted")}
                   </span>
                 )}
               </p>
             )}
-            <p className="text-xs text-muted-foreground">
-              {t("connectors.approval.salesforce.before")}
-            </p>
-            <p className="whitespace-pre-wrap break-words text-muted-foreground" dir="auto">
+            <p className="text-xs text-secondary">{t("connectors.approval.salesforce.before")}</p>
+            <p className="whitespace-pre-wrap break-words text-secondary" dir="auto">
               {definition.before || t("connectors.approval.salesforce.empty")}
             </p>
-            <label
-              id={labelId}
-              htmlFor={`${id}-${index}`}
-              className="block text-xs text-muted-foreground"
-            >
+            <label id={labelId} htmlFor={`${id}-${index}`} className="block text-xs text-secondary">
               {t("connectors.approval.salesforce.after")}
             </label>
             {editing ? (
@@ -91,7 +85,7 @@ export function SalesforceApprovalFields({
                 {value || t("connectors.approval.salesforce.empty")}
               </p>
             )}
-            <p className="text-xs text-muted-foreground">
+            <p className="text-xs text-secondary">
               {t("connectors.approval.salesforce.limit", {
                 count: value.length,
                 max: definition.maxLength,

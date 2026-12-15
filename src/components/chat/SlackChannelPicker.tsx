@@ -7,8 +7,8 @@ import type { ConnectorDestination } from "../../types/connectors";
 import { useCallCardPlacement } from "./callCardContext";
 
 const MENU_ITEM =
-  "flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-1.5 text-start text-[13px] text-foreground transition-colors hover:bg-foreground/5 focus:outline-none focus-visible:bg-foreground/5 agent:text-[14px]";
-const MENU_NOTE = "px-2.5 py-1.5 text-[13px] text-muted-foreground agent:text-[14px]";
+  "flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-1.5 text-start text-[13px] text-primary transition-colors hover:bg-text-primary/5 focus:outline-none focus-visible:bg-text-primary/5 agent:text-[14px]";
+const MENU_NOTE = "px-2.5 py-1.5 text-[13px] text-secondary agent:text-[14px]";
 
 /**
  * A Slack channel post's Channel, as a menu of the channels its Slack login
@@ -66,15 +66,15 @@ export function SlackChannelPicker({
       <PopoverTrigger
         data-approval-field="channel"
         className={cn(
-          "-mx-1 flex min-w-0 items-center gap-1.5 rounded-md px-1 py-0.5 text-foreground transition-colors hover:bg-foreground/5 focus:outline-none focus-visible:ring-1 focus-visible:ring-ring/40 data-[state=open]:bg-foreground/5",
+          "-mx-1 flex min-w-0 items-center gap-1.5 rounded-md px-1 py-0.5 text-primary transition-colors hover:bg-text-primary/5 focus:outline-none focus-visible:ring-1 focus-visible:ring-focus/40 data-[state=open]:bg-text-primary/5",
           inCall &&
-            "mx-0 h-7 min-w-40 justify-between justify-self-start rounded-lg bg-surface-2 px-2 hover:bg-surface-raised data-[state=open]:bg-surface-raised"
+            "mx-0 h-7 min-w-40 justify-between justify-self-start rounded-lg bg-surface-tertiary px-2 hover:bg-text-primary/15 data-[state=open]:bg-text-primary/15"
         )}
       >
         <span className="truncate" dir="auto">
           {label}
         </span>
-        <ChevronDown size={14} className="shrink-0 text-muted-foreground" />
+        <ChevronDown size={14} className="shrink-0 text-secondary" />
       </PopoverTrigger>
       <PopoverContent
         align="start"
@@ -88,8 +88,8 @@ export function SlackChannelPicker({
       >
         <label
           className={cn(
-            "mb-1 flex items-center gap-2 rounded-lg bg-surface-1 px-2.5 py-1.5 text-muted-foreground",
-            inCall && "bg-surface-2 py-2"
+            "mb-1 flex items-center gap-2 rounded-lg bg-surface-secondary px-2.5 py-1.5 text-secondary",
+            inCall && "bg-surface-tertiary py-2"
           )}
         >
           <Search size={14} className="shrink-0" />
@@ -100,7 +100,7 @@ export function SlackChannelPicker({
             onChange={(event) => setQuery(event.target.value)}
             placeholder={t("connectors.approval.slack.findChannel")}
             aria-label={t("connectors.approval.slack.findChannel")}
-            className="input-inline min-w-0 flex-1 bg-transparent text-[13px] text-foreground outline-none placeholder:text-muted-foreground/70 agent:text-[14px]"
+            className="input-inline min-w-0 flex-1 bg-transparent text-[13px] text-primary outline-none placeholder:text-secondary/70 agent:text-[14px]"
           />
         </label>
         <div
@@ -125,7 +125,7 @@ export function SlackChannelPicker({
                 onPick(channel);
                 changeOpen(false);
               }}
-              className={cn(MENU_ITEM, inCall && "min-h-9 aria-selected:bg-foreground/5")}
+              className={cn(MENU_ITEM, inCall && "min-h-9 aria-selected:bg-text-primary/5")}
             >
               <span className="truncate" dir="auto">
                 {channel.label}

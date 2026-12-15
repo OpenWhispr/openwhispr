@@ -23,44 +23,14 @@
   --shadow-modal: 0 0 #0000;
 }
 
-/* The assistant floats over any desktop, so in dark mode its surfaces (set
-   below) are a step deeper than the app's charcoal and neutral, with the brand
-   blue (the glass gradient's midpoint, as in light mode). Light mode keeps the
-   app's palette. The second selector reaches menus that portal out of the
-   window's tree (the chat switcher); the agent window is its own page. */
+/* The second selector reaches menus that portal out of the window's tree (the
+   chat switcher); the agent window is its own page. */
 .dark .agent-window,
 .dark:has(.agent-window) {
   --agent-glow-full: 1;
   --agent-glow-faint: 0.4;
-  --color-primary: #4577e9;
-  --color-ring: #4577e9;
-  --color-border: oklch(0.31 0 0);
   /* Within the window's 8px margin: a larger shadow is cut off at its edge. */
   --shadow-modal: 0 2px 8px -2px oklch(0 0 0 / 0.4);
-}
-
-/* Opaque surfaces keep desktop text from showing through the assistant.
-   Set on the root as well so menus and toasts inherit the same palette. */
-:root:has(.agent-window),
-.agent-panel > * {
-  --color-surface-0: rgb(255 255 255);
-  --color-surface-1: rgb(250 250 250);
-  --color-surface-2: rgb(255 255 255);
-  --color-surface-3: rgb(245 245 245);
-  --color-surface-raised: rgb(240 240 240);
-  --color-muted: rgb(245 245 245);
-  --color-popover: rgb(255 255 255);
-}
-
-.dark:has(.agent-window),
-.dark .agent-panel > * {
-  --color-surface-0: oklch(0.17 0 0);
-  --color-surface-1: oklch(0.218 0 0);
-  --color-surface-2: oklch(0.269 0 0);
-  --color-surface-3: oklch(0.29 0 0);
-  --color-surface-raised: oklch(0.31 0 0);
-  --color-muted: oklch(0.269 0 0);
-  --color-popover: oklch(0.218 0 0);
 }
 
 :root:has(.agent-window) .toast-surface {
@@ -181,19 +151,19 @@
   background:
     radial-gradient(
       30% 100% at 6% 100%,
-      color-mix(in oklab, var(--color-primary) 24%, transparent),
+      color-mix(in oklab, var(--color-brand-solid) 24%, transparent),
       transparent
     ),
     radial-gradient(
       30% 100% at 94% 100%,
-      color-mix(in oklab, var(--color-primary) 24%, transparent),
+      color-mix(in oklab, var(--color-brand-solid) 24%, transparent),
       transparent
     ),
     linear-gradient(
       to top,
-      color-mix(in oklab, var(--color-primary) 42%, transparent),
-      color-mix(in oklab, var(--color-primary) 36%, transparent) 30%,
-      color-mix(in oklab, var(--color-primary) 12%, transparent) 50%,
+      color-mix(in oklab, var(--color-brand-solid) 42%, transparent),
+      color-mix(in oklab, var(--color-brand-solid) 36%, transparent) 30%,
+      color-mix(in oklab, var(--color-brand-solid) 12%, transparent) 50%,
       transparent 68%
     );
 }
@@ -206,7 +176,7 @@
   transition: opacity 400ms ease-out;
   background: radial-gradient(
       circle,
-      color-mix(in oklab, var(--color-primary) 45%, transparent) 0.75px,
+      color-mix(in oklab, var(--color-brand-solid) 45%, transparent) 0.75px,
       transparent 1.25px
     )
     center bottom / 31px 21px;
@@ -230,7 +200,7 @@
 .agent-window [data-interaction-card][data-kind="connection"]:not([data-call]) {
   background-image: radial-gradient(
     55% 140% at 72% 100%,
-    color-mix(in oklab, var(--color-primary) 9%, transparent),
+    color-mix(in oklab, var(--color-brand-solid) 9%, transparent),
     transparent
   );
 }
@@ -238,8 +208,8 @@
 /* In a call a card's main and picked controls (Send, Allow, a ticked box,
    Open Settings) are neutral, as in the call's designs, not the brand blue. */
 .agent-window [data-call] {
-  --color-primary: var(--color-foreground);
-  --color-primary-foreground: var(--color-background);
+  --color-brand-solid: var(--color-text-primary);
+  --color-text-on-solid: var(--color-surface-primary);
 }
 
 /* A step that is running: the label in the foreground color, with the brand
@@ -247,9 +217,9 @@
 .agent-shimmer-text {
   background: linear-gradient(
       90deg,
-      var(--color-foreground) 30%,
-      var(--color-primary) 50%,
-      var(--color-foreground) 70%
+      var(--color-text-primary) 30%,
+      var(--color-brand-solid) 50%,
+      var(--color-text-primary) 70%
     )
     0 0 / 250% 100%;
   animation: agent-shimmer 2.4s linear infinite;
@@ -278,17 +248,17 @@
   0%,
   40%,
   100% {
-    color: var(--color-foreground);
+    color: var(--color-text-primary);
   }
   20% {
-    color: var(--color-primary);
+    color: var(--color-brand-solid);
   }
 }
 
 /* Expand while a card waits on the user (useAnswerNudge): a blue pulse, or a
    steady blue for reduced motion. */
 .agent-expand-cue {
-  color: var(--color-primary);
+  color: var(--color-brand-solid);
   animation: agent-expand-cue 1.2s ease-in-out infinite;
 }
 
@@ -298,20 +268,20 @@
     background-color: transparent;
   }
   50% {
-    background-color: color-mix(in oklab, var(--color-primary) 28%, transparent);
+    background-color: color-mix(in oklab, var(--color-brand-solid) 28%, transparent);
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .agent-expand-cue {
     animation: none;
-    background-color: color-mix(in oklab, var(--color-primary) 20%, transparent);
+    background-color: color-mix(in oklab, var(--color-brand-solid) 20%, transparent);
   }
 
   .agent-shimmer-text {
     animation: none;
     background: none;
-    -webkit-text-fill-color: var(--color-foreground);
+    -webkit-text-fill-color: var(--color-text-primary);
   }
 
   .voice-bar-shimmer {
@@ -341,9 +311,9 @@
   animation: voice-pill-swap 180ms ease-out;
   background: radial-gradient(
     55% 85% at 50% 100%,
-    var(--color-foreground),
-    color-mix(in oklab, var(--color-foreground) 45%, transparent) 30%,
-    color-mix(in oklab, var(--color-foreground) 12%, transparent) 60%,
+    var(--color-text-primary),
+    color-mix(in oklab, var(--color-text-primary) 45%, transparent) 30%,
+    color-mix(in oklab, var(--color-text-primary) 12%, transparent) 60%,
     transparent 80%
   );
   opacity: calc(0.6 + var(--voice-level, 0) * 0.4);

@@ -24,9 +24,9 @@ interface PlansBillingPickerProps {
 }
 
 const triggerClass =
-  "group inline-flex max-w-full items-center gap-2 h-8 px-2 rounded-md text-start outline-none hover:bg-foreground/4 dark:hover:bg-white/4 active:bg-foreground/6 data-[state=open]:bg-foreground/5 dark:data-[state=open]:bg-white/6 focus-visible:ring-1 focus-visible:ring-primary/30 transition-colors duration-150";
+  "group inline-flex max-w-full items-center gap-2 h-8 px-2 rounded-md text-start outline-none hover:bg-text-primary/4 active:bg-text-primary/6 data-[state=open]:bg-text-primary/5 focus-visible:ring-1 focus-visible:ring-brand-solid/30 transition-colors duration-150";
 const itemClass = "gap-3 px-2 py-2 text-[13px] rounded-lg";
-const badgeClass = "shrink-0 text-[11px] text-muted-foreground";
+const badgeClass = "shrink-0 text-[11px] text-secondary";
 
 /** Chooses which plan the page shows. Only the view changes, never the active workspace. */
 export function PlansBillingPicker({
@@ -58,39 +58,39 @@ export function PlansBillingPicker({
 
   return (
     <div className="flex items-center gap-2">
-      <span className="shrink-0 text-xs text-muted-foreground">
+      <span className="shrink-0 text-xs text-secondary">
         {t("settingsPage.billing.picker.label")}
       </span>
       <DropdownMenu modal={false}>
         <DropdownMenuTrigger className={triggerClass}>
           {request.kind === "personal" ? (
             <>
-              <UserCircle size={18} className="shrink-0 text-foreground/50" />
-              <span className="truncate text-sm font-medium text-foreground">
+              <UserCircle size={18} className="shrink-0 text-primary/50" />
+              <span className="truncate text-sm font-medium text-primary">
                 {t("settingsPage.billing.picker.personal")}
               </span>
             </>
           ) : viewed ? (
             <>
               <MemberAvatar name={viewed.name} email={null} image={viewed.icon_url} size="sm" />
-              <span dir="auto" className="truncate text-sm font-medium text-foreground">
+              <span dir="auto" className="truncate text-sm font-medium text-primary">
                 {viewed.name}
               </span>
             </>
           ) : loaded ? (
             // Listed without the requested workspace (a failed list): nothing to name, nothing to wait for.
-            <span className="truncate text-sm font-medium text-foreground">
+            <span className="truncate text-sm font-medium text-primary">
               {t("settingsPage.billing.picker.workspaces")}
             </span>
           ) : (
             <span
-              className="h-2.5 w-20 rounded bg-foreground/6 dark:bg-white/8 animate-pulse"
+              className="h-2.5 w-20 rounded bg-text-primary/6 animate-pulse"
               aria-hidden="true"
             />
           )}
           <ChevronsUpDown
             size={14}
-            className="shrink-0 text-foreground/45 group-hover:text-foreground/70 transition-colors duration-150"
+            className="shrink-0 text-primary/45 group-hover:text-primary/70 transition-colors duration-150"
           />
         </DropdownMenuTrigger>
         <DropdownMenuContent
@@ -101,16 +101,18 @@ export function PlansBillingPicker({
         >
           <DropdownMenuItem onSelect={() => onChange({ kind: "personal" })} className={itemClass}>
             <span className="flex w-7 shrink-0 justify-center">
-              <UserCircle size={18} className="text-foreground/50" />
+              <UserCircle size={18} className="text-primary/50" />
             </span>
             <span className="flex-1 min-w-0 truncate">
               {t("settingsPage.billing.picker.personal")}
             </span>
             {personalPlanLabel && <span className={badgeClass}>{personalPlanLabel}</span>}
-            {request.kind === "personal" && <Check size={16} className="shrink-0 text-primary" />}
+            {request.kind === "personal" && (
+              <Check size={16} className="shrink-0 text-brand-solid" />
+            )}
           </DropdownMenuItem>
           <DropdownMenuSeparator className="-mx-1.5 my-1.5" />
-          <DropdownMenuLabel className="px-2 py-1 text-[11px] font-medium text-muted-foreground">
+          <DropdownMenuLabel className="px-2 py-1 text-[11px] font-medium text-secondary">
             {t("settingsPage.billing.picker.workspaces")}
           </DropdownMenuLabel>
           {error && (
@@ -126,8 +128,8 @@ export function PlansBillingPicker({
               className="flex items-center gap-3 px-2 py-2"
               aria-hidden="true"
             >
-              <span className="w-7 h-7 rounded-full bg-foreground/6 dark:bg-white/8 animate-pulse" />
-              <span className="h-2.5 w-24 rounded bg-foreground/6 dark:bg-white/8 animate-pulse" />
+              <span className="w-7 h-7 rounded-full bg-text-primary/6 animate-pulse" />
+              <span className="h-2.5 w-24 rounded bg-text-primary/6 animate-pulse" />
             </div>
           ) : (
             listed.map((workspace) => (
@@ -141,7 +143,9 @@ export function PlansBillingPicker({
                   {workspace.name}
                 </span>
                 <span className={badgeClass}>{planBadge(workspace.plan)}</span>
-                {workspace.id === viewedId && <Check size={16} className="shrink-0 text-primary" />}
+                {workspace.id === viewedId && (
+                  <Check size={16} className="shrink-0 text-brand-solid" />
+                )}
               </DropdownMenuItem>
             ))
           )}

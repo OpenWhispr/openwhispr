@@ -61,8 +61,27 @@ extension AutocorrectParameters {
     case "margin": margin = value
     case "realWordMargin": realWordMargin = value
     case "missedSpace": missedSpace = value
+    case "missedApostrophe": missedApostrophe = value
+    case "elisionMargin": elisionMargin = value
+    case "soundAlikeSubstitution": soundAlikeSubstitution = value
+    case "missedSilentLetter": missedSilentLetter = value
+    case "rareRealWord": rareRealWord = value
+    case "rareRealWordLead": rareRealWordLead = value
+    case "droppedAccent": droppedAccent = value
     case "sameKeyMargin": sameKeyMargin = value
     case "completionPenalty": completionPenalty = value
+    case "lowerCaseNameMargin": lowerCaseNameMargin = value
+    case "nameDoubleLetter": nameDoubleLetter = value
+    case "inflectedFormMargin": inflectedFormMargin = value
+    case "unsupportedRealWordMargin": unsupportedRealWordMargin = value
+    case "nameRealWordMargin": nameRealWordMargin = value
+    case "repeatedChunk": repeatedChunk = value
+    case "vowelTransposition": vowelTransposition = value
+    case "distantTransposition": distantTransposition = value
+    case "unknownSentenceStart": unknownSentenceStart = value
+    case "spatialWeight": spatialWeight = value
+    case "spatialAmbiguousThreshold": spatialAmbiguousThreshold = value
+    case "retroactiveSpatialMargin": retroactiveSpatialMargin = value
     default: fatalError("Unknown parameter \(name)")
     }
   }

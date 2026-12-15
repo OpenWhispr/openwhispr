@@ -52,10 +52,10 @@ export const AudioTools = {
   },
 
   /**
-   * Re-paginates an Ogg-Opus file into standalone Ogg-Opus chunks under maxBytes
-   * each, without decoding the audio (AVFoundation can't read Opus). Used to get
-   * large Opus files past the cloud request-size cap. Caller owns the returned
-   * files and must pass them to cleanup() once done.
+   * Re-paginates a single-link Ogg-Opus or Ogg-Vorbis file into standalone Ogg
+   * chunks under maxBytes each, without re-encoding. Used to get large Ogg files
+   * past the cloud request-size cap. Caller owns the returned files and must pass
+   * them to cleanup() once done.
    */
   async splitOggOpus(inputUri: string, maxBytes: number): Promise<ChunkResult> {
     if (!NativeModule) {

@@ -17,13 +17,22 @@ const SCREEN_CAPTURE_WAIT_MS = 3000;
 
 export async function captureScreenNow(options?: {
   atCursor?: boolean;
+  preuploadCloud?: boolean;
 }): Promise<ChatImageAttachment | null> {
   try {
     const image = await Promise.race([
-      window.electronAPI?.captureScreenContext?.(options),
+      options !== undefined
+        ? window.electronAPI?.captureScreenContext?.(options)
+        : window.electronAPI?.captureScreenContext?.(),
       new Promise<null>((resolve) => setTimeout(() => resolve(null), SCREEN_CAPTURE_WAIT_MS)),
     ]);
-    return image ? { image: image.data, mediaType: image.mediaType } : null;
+    return image
+      ? {
+          image: image.data,
+          mediaType: image.mediaType,
+          ...(image.activeWindow ? { activeWindow: image.activeWindow } : {}),
+        }
+      : null;
   } catch {
     return null;
   }

@@ -1,6 +1,7 @@
 const { net } = require("electron");
 const debugLogger = require("./debugLogger");
 const MicrosoftCalendarOAuth = require("./microsoftCalendarOAuth");
+const CalendarSyncScope = require("./calendarSyncScope");
 const CalendarSyncInterval = require("./calendarSyncInterval");
 const { CALENDAR_LOOKBACK_MS } = require("./calendarCacheWindow");
 const { extractMeetingUrl } = require("./meetingJoinUrl");
@@ -59,8 +60,10 @@ class MicrosoftCalendarManager {
     this.reminderScheduler = reminderScheduler;
     this.oauth = new MicrosoftCalendarOAuth(databaseManager);
     this.accounts = new Map();
-    this.primaryOnly = true;
-    this._syncAbort = new AbortController();
+    // Until settings arrive, preserve saved selections and default only new
+    // calendars to primary. Pruning earlier can erase linked history.
+    this.primaryOnly = null;
+    this._syncAbort = new CalendarSyncScope();
     this.syncRunner = new CalendarSyncInterval(() => this.syncEvents(), {
       intervalMs: 2 * 60 * 1000,
       maxIntervalMs: 30 * 60 * 1000,
@@ -69,6 +72,7 @@ class MicrosoftCalendarManager {
   }
 
   start() {
+    this._started = true;
     const signal = this._syncAbort.signal;
     this._loadAccounts();
     if (this.accounts.size === 0) return;
@@ -84,9 +88,33 @@ class MicrosoftCalendarManager {
   }
 
   stop() {
+    this._started = false;
+    this._haltSync();
+  }
+
+  _haltSync() {
     this._syncAbort.abort();
-    this._syncAbort = new AbortController();
+    this._syncAbort = new CalendarSyncScope();
     this.syncRunner.stop();
+  }
+
+  // Logins belong to the OpenWhispr account that connected them (see
+  // database.js _calendarLoginScope). On a sign-out or account switch the
+  // previous account's sync stops mid-request and this account's logins, if
+  // any, take over; nothing syncs again unless the manager was started.
+  accountChanged() {
+    this._haltSync();
+    this.accounts.clear();
+    try {
+      if (this._started) this.start();
+      else this._loadAccounts();
+    } finally {
+      // Use the list just loaded. A failed read must still remove the
+      // previous account's addresses and refresh its meetings in every window.
+      this._broadcastAccountsChanged([...this.accounts.values()]);
+      broadcastToWindows("mcal-events-synced", {});
+      this.reminderScheduler.scheduleNextMeeting();
+    }
   }
 
   isConnected() {
@@ -98,21 +126,29 @@ class MicrosoftCalendarManager {
   }
 
   removeAccount(email) {
+    this._syncAbort.retire(email);
     this.accounts.delete(email);
     this.databaseManager.removeMicrosoftAccount(email);
     this._broadcastAccountsChanged();
 
     if (this.accounts.size === 0) {
-      this.stop();
+      this.syncRunner.stop();
       this.reminderScheduler.reset("microsoft");
       this.reminderScheduler.scheduleNextMeeting();
     }
   }
 
   async startOAuth({ signal } = {}) {
-    const syncSignal = this._syncAbort.signal;
+    const scope = this._syncAbort;
     const result = await this.oauth.startOAuthFlow({ signal });
     signal?.throwIfAborted();
+    // Saved for the account that started the connect; it must still be the
+    // signed-in one.
+    if (!this.databaseManager.getMicrosoftTokensByEmail(result.email)) {
+      throw new Error("The OpenWhispr account changed before the calendar connected");
+    }
+    scope.retire(result.email);
+    const syncSignal = scope.forLogin(result.email);
     this.addAccount(result.email);
 
     const followupSignal = signal ? AbortSignal.any([signal, syncSignal]) : syncSignal;
@@ -126,6 +162,14 @@ class MicrosoftCalendarManager {
       this._broadcastAccountsChanged();
     } catch (error) {
       if (!followupSignal.aborted) throw error;
+      // The renderer must not add a login already removed or replaced, nor
+      // one an account switch took out of scope while it synced.
+      if (
+        syncSignal.aborted &&
+        (!scope.signal.aborted || !this.databaseManager.getMicrosoftTokensByEmail(result.email))
+      ) {
+        return { success: false, error: "oauth_cancelled" };
+      }
     }
 
     return result;
@@ -133,17 +177,10 @@ class MicrosoftCalendarManager {
 
   // Microsoft has no public token-revocation endpoint for this flow; deleting
   // the local tokens severs access from our side.
+  // Without an address, every login the signed-in account sees.
   disconnect(email) {
-    if (email) {
-      this.removeAccount(email);
-    } else {
-      this.stop();
-      this.accounts.clear();
-      this.databaseManager.clearMicrosoftCalendarData();
-      this.reminderScheduler.reset("microsoft");
-      this.reminderScheduler.scheduleNextMeeting();
-      this._broadcastAccountsChanged();
-    }
+    const emails = email ? [email] : this.getAccounts().map((account) => account.email);
+    for (const address of emails) this.removeAccount(address);
   }
 
   getConnectionStatus() {
@@ -159,13 +196,18 @@ class MicrosoftCalendarManager {
     const emails = accountEmail ? [accountEmail] : this._getAccountEmails();
     const allCalendars = [];
 
-    for (const email of emails) {
+    const requests = emails.map((email) => ({
+      email,
+      loginSignal: this._syncAbort.forLogin(email, signal),
+    }));
+    for (const { email, loginSignal } of requests) {
       try {
+        loginSignal.throwIfAborted();
         const calendars = [];
         let url = "/me/calendars?$select=id,name,hexColor,isDefaultCalendar";
         while (url) {
-          const data = await this._apiGet(url, email, signal);
-          signal.throwIfAborted();
+          const data = await this._apiGet(url, email, loginSignal);
+          loginSignal.throwIfAborted();
           for (const item of data.value || []) {
             calendars.push({
               id: item.id,
@@ -176,17 +218,28 @@ class MicrosoftCalendarManager {
           }
           url = data["@odata.nextLink"] || null;
         }
-        this.databaseManager.saveMicrosoftCalendars(calendars, email);
+        this.databaseManager.saveMicrosoftCalendars(calendars, email, this.primaryOnly ?? true);
         allCalendars.push(...calendars);
       } catch (err) {
         signal.throwIfAborted();
+        if (loginSignal.aborted) {
+          if (emails.length === 1) throw err;
+          continue;
+        }
         debugLogger.error("Error fetching calendars", { email, error: err.message }, "mcal");
       }
-      await this._refreshOwnAddresses(email, signal);
+      try {
+        await this._refreshOwnAddresses(email, loginSignal);
+      } catch (err) {
+        signal.throwIfAborted();
+        if (!loginSignal.aborted || emails.length === 1) throw err;
+      }
     }
 
     signal.throwIfAborted();
+    if (this.primaryOnly === null) return allCalendars;
     this.databaseManager.applyMicrosoftPrimaryOnlyToSelection(this.primaryOnly);
+    this._syncAbort.resetSelection();
     this.databaseManager.removeEventsFromDeselectedCalendars("microsoft");
     return allCalendars;
   }
@@ -196,11 +249,14 @@ class MicrosoftCalendarManager {
     const selectedCalendars = this.databaseManager.getSelectedMicrosoftCalendars();
     if (selectedCalendars.length === 0) return this.reminderScheduler.scheduleNextMeeting();
 
-    for (const calendar of selectedCalendars) {
+    const requests = this._syncAbort.calendars(selectedCalendars, signal);
+    for (const { calendar, signal: loginSignal } of requests) {
       try {
-        await this._syncCalendar(calendar, signal);
+        loginSignal.throwIfAborted();
+        await this._syncCalendar(calendar, loginSignal);
       } catch (err) {
         signal.throwIfAborted();
+        if (loginSignal.aborted) continue;
         debugLogger.error(
           "Error syncing calendar",
           { calendarId: calendar.id, error: err.message },
@@ -214,7 +270,7 @@ class MicrosoftCalendarManager {
     this.reminderScheduler.scheduleNextMeeting();
   }
 
-  async _syncCalendar(calendar, signal = this._syncAbort.signal) {
+  async _syncCalendar(calendar, signal = this._syncAbort.forCalendar(calendar)) {
     const accountEmail = calendar.account_email;
 
     const items = [];
@@ -273,7 +329,11 @@ class MicrosoftCalendarManager {
       // stored in full would demote that meeting to an untitled time block, so
       // keep its details while applying any explicit RSVP update.
       if (isStrippedOccurrence(item)) {
-        const cached = this.databaseManager.getCalendarEventById(item.id);
+        const cached = this.databaseManager.getCalendarEventById(item.id, {
+          provider: "microsoft",
+          id: calendar.id,
+          account_email: accountEmail,
+        });
         if (cached) {
           toUpsert.push({
             ...cached,
@@ -306,13 +366,20 @@ class MicrosoftCalendarManager {
       this.databaseManager.removeStaleCalendarEvents(
         "microsoft",
         calendar.id,
-        events.map((event) => event.id)
+        events.map((event) => event.id),
+        accountEmail
       );
     }
-    if (toUpsert.length > 0) this.databaseManager.upsertCalendarEvents(toUpsert);
-    if (toRemove.length > 0) this.databaseManager.removeCalendarEvents(toRemove);
+    if (toUpsert.length > 0) this.databaseManager.upsertCalendarEvents(toUpsert, accountEmail);
+    if (toRemove.length > 0)
+      this.databaseManager.removeCalendarEvents(toRemove, "microsoft", calendar.id, accountEmail);
     if (deltaLink) {
-      this.databaseManager.updateMicrosoftCalendarSyncToken(calendar.id, deltaLink, tokenExpiresAt);
+      this.databaseManager.updateMicrosoftCalendarSyncToken(
+        calendar.id,
+        deltaLink,
+        tokenExpiresAt,
+        accountEmail
+      );
     }
     this.databaseManager.syncCalendarContacts(
       "microsoft",
@@ -421,12 +488,22 @@ class MicrosoftCalendarManager {
   async setPrimaryOnly(value) {
     const signal = this._syncAbort.signal;
     if (this.primaryOnly === value) return;
+    const restoring = this.primaryOnly === null;
     this.primaryOnly = value;
     if (!this.isConnected()) return;
 
+    // The default needs no second provider request at launch when the
+    // saved selection already contains only primary calendars.
+    if (
+      restoring &&
+      value &&
+      this.databaseManager.getSelectedMicrosoftCalendars().every((c) => c.is_primary)
+    )
+      return;
+
     await this.fetchCalendars(null, signal);
     signal.throwIfAborted();
-    this.reminderScheduler.reset("microsoft");
+    if (!restoring) this.reminderScheduler.reset("microsoft");
     await this.syncEvents(signal);
     signal.throwIfAborted();
     this.reminderScheduler.scheduleNextMeeting();
@@ -437,7 +514,7 @@ class MicrosoftCalendarManager {
     const accounts = this.databaseManager.getMicrosoftAccounts();
     this.accounts.clear();
     for (const account of accounts) {
-      this.accounts.set(account.email, { email: account.email });
+      this.accounts.set(account.email, account);
     }
   }
 
@@ -464,7 +541,7 @@ class MicrosoftCalendarManager {
       const ownAddresses = [...new Set(addresses)];
       this.databaseManager.saveMicrosoftOwnAddresses(email, ownAddresses);
       // Syncs before this lookup may have stored an alias as a contact.
-      this.databaseManager.removeContacts(ownAddresses);
+      this.databaseManager.syncCalendarContacts("microsoft", email, [], ownAddresses);
     } catch (err) {
       signal.throwIfAborted();
       debugLogger.warn(
@@ -485,8 +562,7 @@ class MicrosoftCalendarManager {
     return `/me/calendars/${encodeURIComponent(calendarId)}/calendarView/delta?${params.toString()}`;
   }
 
-  _broadcastAccountsChanged() {
-    const accounts = this.getAccounts();
+  _broadcastAccountsChanged(accounts = this.getAccounts()) {
     broadcastToWindows("mcal-connection-changed", { accounts });
   }
 

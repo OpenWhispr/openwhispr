@@ -3,6 +3,7 @@
 // for the account that sent them, the scoped audio deletes, the seed IPCs, and
 // the dictionary and snippets every window receives when the account changes.
 
+const { createSessionOwners } = require("./harness/sessionOwners");
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -18,6 +19,7 @@ const { withDevicePolicy } = require("./harness/devicePolicy");
 const handlersModulePath = require.resolve("../../src/helpers/ipcHandlers");
 const originalLoad = Module._load;
 const handlers = new Map();
+const sessionOwners = createSessionOwners();
 const broadcasts = [];
 const userDataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "account-scoped-sync-ipc-"));
 let tokenState = { token: "token-a", generation: 3 };
@@ -32,11 +34,18 @@ const electronStub = {
     requestSingleInstanceLock: () => true,
   },
   ipcMain: {
-    handle: (channel, fn) => handlers.set(channel, fn),
+    handle: (channel, fn) =>
+      handlers.set(
+        channel,
+        sessionOwners.trusting(channel, fn, () => tokenState.token)
+      ),
     on: () => {},
     removeHandler: () => {},
   },
-  net: { fetch: async () => ({ ok: true, status: 200, json: async () => ({}) }) },
+  net: {
+    fetch: async (url, init) =>
+      sessionOwners.answer(url, init) ?? { ok: true, status: 200, json: async () => ({}) },
+  },
   BrowserWindow: class BrowserWindow {
     static getAllWindows() {
       return [];
@@ -167,6 +176,8 @@ for (const stage of ["before headers", "response body"]) {
           else process.env.OPENWHISPR_API_URL = apiUrl;
         });
         t.mock.method(electronStub.net, "fetch", async (url, init) => {
+          const session = sessionOwners.answer(url, init);
+          if (session) return session;
           if (url.endsWith("/api/workspace-policy")) {
             if (init.headers.Authorization === "Bearer token-b") await policyReady.promise;
             return Response.json({ data: { managed: false, policy: null, policyUpdatedAt: null } });
@@ -259,7 +270,9 @@ for (const [path, status, isPublic] of [
       if (apiUrl === undefined) delete process.env.OPENWHISPR_API_URL;
       else process.env.OPENWHISPR_API_URL = apiUrl;
     });
-    t.mock.method(electronStub.net, "fetch", async (url) => {
+    t.mock.method(electronStub.net, "fetch", async (url, init) => {
+      const session = sessionOwners.answer(url, init);
+      if (session) return session;
       if (url.endsWith("/api/workspace-policy"))
         return Response.json({ data: { managed: false, policy: null, policyUpdatedAt: null } });
       if (new URL(url).pathname !== path) return Response.json({});
@@ -307,6 +320,8 @@ for (const stage of ["admission", "active request"]) {
     let createCalls = 0,
       requestSignal;
     t.mock.method(electronStub.net, "fetch", async (url, init) => {
+      const session = sessionOwners.answer(url, init);
+      if (session) return session;
       if (url.endsWith("/api/workspace-policy"))
         return Response.json({ data: { managed: false, policy: null, policyUpdatedAt: null } });
       if (!url.endsWith("/api/conversations/create")) return Response.json({});
@@ -1566,6 +1581,17 @@ test("conversation privacy IPC refuses stale accounts, foreign rows and malforme
   assert.equal(db.getAgentConversation(chat.id).device_only, 1);
 });
 
+// A chat turn's context for a note tool call, on a surface that shows note cards.
+let noteToolCalls = 0;
+const noteTurnContext = (signal) => ({
+  messageId: "msg-note-write",
+  toolCallId: `call-${++noteToolCalls}`,
+  signal,
+  onApprovalRequested() {},
+  claimTurnSlot: () => true,
+  releaseTurnSlot() {},
+});
+
 for (const operation of ["create", "update"]) {
   for (const existingFolder of [false, true]) {
     test(`${operation}_note cannot write after cancellation/account switch while resolving ${existingFolder ? "existing" : "new"} folder`, async (t) => {
@@ -1611,7 +1637,7 @@ for (const operation of ["create", "update"]) {
       );
       const tool = (
         operation === "create" ? module.createCreateNoteTool : module.createUpdateNoteTool
-      )({ spaceIds: [team.id] });
+      )({ spaceIds: [team.id], askApproval: true });
       const { executeTool } = await vite.ssrLoadModule("/services/tools/ToolRegistry.ts");
       const controller = new AbortController();
       const execute = tool.execute;
@@ -1629,7 +1655,7 @@ for (const operation of ["create", "update"]) {
           space: team.name,
           folder: "Target",
         },
-        { signal: controller.signal }
+        noteTurnContext(controller.signal)
       );
       await waiting;
       controller.abort();
@@ -1706,7 +1732,16 @@ for (const operation of ["create", "update"]) {
         );
         const tool = (
           operation === "create" ? module.createCreateNoteTool : module.createUpdateNoteTool
-        )({ spaceIds: [team.id] });
+        )({ spaceIds: [team.id], askApproval: true });
+        // A teamspace write waits on its card; the user approves it, and the write that
+        // follows must still be refused across the change.
+        const approvals = await vite.ssrLoadModule("/stores/noteApprovalStore.ts");
+        t.after(
+          approvals.useNoteApprovalStore.subscribe((state) => {
+            for (const entry of Object.values(state.entries))
+              if (entry.state === "pending") void approvals.saveNoteApproval(entry.key);
+          })
+        );
         const { executeTool } = await vite.ssrLoadModule("/services/tools/ToolRegistry.ts");
         const result = await executeTool(
           tool,
@@ -1717,9 +1752,10 @@ for (const operation of ["create", "update"]) {
             space: team.name,
             ...(pauseAt === "folder" ? { folder: "PRIVATE_FOLDER_CANARY" } : {}),
           },
-          { signal: new AbortController().signal }
+          noteTurnContext(new AbortController().signal)
         );
-        assert.equal(result.success, false);
+        assert.notEqual(result.data?.status, "saved");
+        assert.equal(result.data?.id, undefined);
         assert.equal(
           db.db.prepare("SELECT COUNT(*) AS count FROM notes").get().count,
           initialNotes
@@ -1741,6 +1777,178 @@ for (const operation of ["create", "update"]) {
     }
   }
 }
+
+test("an approved create refuses a folder moved to another team before the IPC write", async (t) => {
+  const db = setup(t);
+  if (!db) return;
+  const { TEAM_SPACE, joinTeamSpace } = require("./harness/teamSpace");
+  const { createRendererServer, installBrowserGlobals } = require("../lib/rendererTestHarness");
+  const team = joinTeamSpace(db, null);
+  const other = db.upsertSpaceFromCloud({ ...TEAM_SPACE, id: "design", name: "Design" });
+  const folder = db.createFolder("Projects", team.id).folder;
+  installBrowserGlobals(t, {
+    window: {
+      electronAPI: {
+        getNoteWriteGuard: async () => invoke("get-note-write-guard"),
+        getSpaces: async () => db.getSpaces(),
+        getFolders: async (spaceId) => db.getFolders(spaceId),
+        saveNote: async (...args) => {
+          assert.equal(db.moveFolderToSpace(folder.id, other.id).success, true);
+          return invoke("db-save-note", ...args);
+        },
+      },
+    },
+  });
+  const vite = await createRendererServer(t, {
+    mockModules: { "/SyncService.js": "export const syncService = { debouncedPush() {} };" },
+  });
+  const { createCreateNoteTool } = await vite.ssrLoadModule("/services/tools/createNoteTool.ts");
+  const approvals = await vite.ssrLoadModule("/stores/noteApprovalStore.ts");
+  const tool = createCreateNoteTool({ spaceIds: [team.id, other.id], askApproval: true });
+  const context = noteTurnContext(new AbortController().signal);
+  context.onApprovalRequested = () => {
+    const card = Object.values(approvals.useNoteApprovalStore.getState().entries)[0];
+    assert.equal(card.audience.spaceName, team.name);
+    void approvals.saveNoteApproval(card.key);
+  };
+  const result = await tool.execute(
+    { title: "Plan", content: "Draft", space: team.name, folder: folder.name },
+    context
+  );
+  assert.equal(result.data.status, "outdated");
+  assert.equal(db.db.prepare("SELECT COUNT(*) AS n FROM notes").get().n, 0);
+
+  // An ordinary user write still follows the folder.
+  const manual = await invoke(
+    "db-save-note",
+    "Plan",
+    "",
+    "personal",
+    null,
+    null,
+    folder.id,
+    team.id
+  );
+  assert.equal(manual.note.space_id, other.id);
+});
+
+test("renaming a destination between approval and IPC refuses the old label", async (t) => {
+  const db = setup(t);
+  if (!db) return;
+  const { TEAM_SPACE, joinTeamSpace } = require("./harness/teamSpace");
+  const team = joinTeamSpace(db, null);
+  const folder = db.createFolder("Projects", team.id).folder;
+  const note = db.saveNote("Plan", "Before", "personal", null, null, null, team.id).note;
+  const guard = await invoke("get-note-write-guard");
+  const writeGuard = {
+    ...guard,
+    destination: { teamName: team.name, folder: { name: folder.name, parentId: null } },
+  };
+  db.renameFolder(folder.id, "Archive");
+  const create = await invoke(
+    "db-save-note",
+    "New",
+    "",
+    "personal",
+    null,
+    null,
+    folder.id,
+    team.id,
+    null,
+    writeGuard
+  );
+  assert.equal(create.error, "Note destination changed");
+  db.renameFolder(folder.id, folder.name);
+  db.upsertSpaceFromCloud({ ...TEAM_SPACE, name: "Design" });
+  const edit = await invoke(
+    "db-update-note",
+    note.id,
+    { content: "After", folder_id: folder.id },
+    { undoable: true, expected: note, writeGuard }
+  );
+  assert.equal(edit.error, "Note destination changed");
+  assert.equal(db.getNote(note.id).content, "Before");
+  assert.equal(db.getNote(note.id).folder_id, null);
+});
+
+test("a late rename refuses the approved folder itself before creating or moving a note", async (t) => {
+  const db = setup(t);
+  if (!db) return;
+  const { TEAM_SPACE, joinTeamSpace } = require("./harness/teamSpace");
+  const { createRendererServer, installBrowserGlobals } = require("../lib/rendererTestHarness");
+  const team = joinTeamSpace(db, null);
+  const parent = db.createFolder("Projects", team.id).folder;
+  const note = db.saveNote("Plan", "Draft", "personal", null, null, null, team.id).note;
+  installBrowserGlobals(t, {
+    window: {
+      electronAPI: {
+        getNoteWriteGuard: async () => invoke("get-note-write-guard"),
+        getSpaces: async () => db.getSpaces(),
+        getNote: async (id) => db.getNote(id),
+        getFolders: async (spaceId) => db.getFolders(spaceId),
+        createFolder: async (name, spaceId, guard, parentId) => {
+          if (parentId != null) db.renameFolder(parentId, "Archive");
+          else db.upsertSpaceFromCloud({ ...TEAM_SPACE, name: "Design" });
+          return invoke("db-create-folder", name, spaceId, guard, parentId);
+        },
+        saveNote: async (...args) => invoke("db-save-note", ...args),
+        updateNote: async (...args) => invoke("db-update-note", ...args),
+      },
+    },
+  });
+  const vite = await createRendererServer(t, {
+    mockModules: { "/SyncService.js": "export const syncService = { debouncedPush() {} };" },
+  });
+  const { createCreateNoteTool } = await vite.ssrLoadModule("/services/tools/createNoteTool.ts");
+  const { createUpdateNoteTool } = await vite.ssrLoadModule("/services/tools/updateNoteTool.ts");
+  const approvals = await vite.ssrLoadModule("/stores/noteApprovalStore.ts");
+  const scope = { spaceIds: [team.id], askApproval: true };
+  for (const [tool, args] of [
+    [
+      createCreateNoteTool(scope),
+      { title: "Proposal", content: "New", space: team.name, folder: "Projects / Planning" },
+    ],
+    [createUpdateNoteTool(scope), { id: note.id, folder: "Planning" }],
+  ]) {
+    const context = noteTurnContext(new AbortController().signal);
+    context.onApprovalRequested = () => {
+      const card = Object.values(approvals.useNoteApprovalStore.getState().entries).find(
+        (entry) => entry.toolCallId === context.toolCallId
+      );
+      void approvals.saveNoteApproval(card.key);
+    };
+    const { data } = await tool.execute(args, context);
+    assert.equal(data.status, "outdated");
+    assert.equal(data.createdFolder, undefined);
+    assert.deepEqual(
+      db.getFolders(team.id).map((folder) => folder.id),
+      [parent.id]
+    );
+  }
+  assert.equal(db.getNote(note.id).folder_id, null);
+  assert.equal(db.db.prepare("SELECT COUNT(*) AS n FROM notes").get().n, 1);
+});
+
+test("a share confirmed after the assistant read a private note prevents an automatic edit", async (t) => {
+  const db = setup(t);
+  if (!db) return;
+  db.setActiveAccountId("owner");
+  const note = db.saveNote("Plan", "Before").note;
+  const guard = await invoke("get-note-write-guard");
+  const folder = db.createFolder("Projects", note.space_id).folder;
+  db.updateNoteShareState(note.id, { is_shared: 1 });
+  const result = await invoke(
+    "db-update-note",
+    note.id,
+    { content: "After", folder_id: folder.id },
+    { undoable: true, expected: note, writeGuard: guard }
+  );
+  assert.equal(result.success, false);
+  assert.match(result.error, /changed/i);
+  assert.equal(db.getNote(note.id).content, "Before");
+  assert.equal(db.getNote(note.id).folder_id, note.folder_id);
+  assert.deepEqual(db.getNoteUndos(), []);
+});
 
 test("guarded note/folder writes accept the original signed-in and signed-out account only", async (t) => {
   const db = setup(t);
@@ -2030,6 +2238,8 @@ function collectPolicyGuardedFacts(t) {
     return target.effectivePolicyManager.getCurrent();
   });
   t.mock.method(electronStub.net, "fetch", async (url, init) => {
+    const session = sessionOwners.answer(url, init);
+    if (session) return session;
     assert.equal(url, "https://api.openwhispr.test/api/product-events/batch");
     const body = JSON.parse(init.body);
     uploads.push(...body.events);

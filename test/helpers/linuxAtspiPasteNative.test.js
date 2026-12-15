@@ -15,6 +15,11 @@ const TEXT_MONITOR_FIXTURE = {
   packages: ["atspi-2", "gobject-2.0"],
   passed: /AT-SPI text monitor connection checks passed/,
 };
+const TEXT_MONITOR_FOCUS_FIXTURE = {
+  source: "linuxTextMonitorFocus.c",
+  packages: ["atspi-2", "gobject-2.0"],
+  passed: /AT-SPI text monitor focus and rich-text checks passed/,
+};
 
 // Compiles a test/native fixture, which includes a resources/ helper with libatspi
 // stubbed out, and runs it.
@@ -75,6 +80,12 @@ test(
   "native text monitor starts AT-SPI with direct application connections disabled",
   { skip: process.platform !== "linux", timeout: 30_000 },
   (t) => runNativeFixture(t, TEXT_MONITOR_FIXTURE, spawnSync)
+);
+
+test(
+  "native text monitor reads the active window's field and expands rich-text paragraphs",
+  { skip: process.platform !== "linux", timeout: 30_000 },
+  (t) => runNativeFixture(t, TEXT_MONITOR_FOCUS_FIXTURE, spawnSync)
 );
 
 for (const code of ["EACCES", "ETIMEDOUT"]) {

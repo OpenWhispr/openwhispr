@@ -2,6 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { EventEmitter } = require("node:events");
 const Module = require("node:module");
+const vm = require("node:vm");
 
 const {
   computeWorkAreas,
@@ -341,7 +342,7 @@ function fakeBus(answer) {
     messages: [],
     invoke(message, callback) {
       this.messages.push(message);
-      answer?.(callback, connection);
+      answer?.(callback, connection, message);
     },
   };
 }
@@ -372,6 +373,45 @@ test("the snapshot is one evaluateScript call to plasmashell on the session bus"
     signature: "s",
   });
   assert.match(body[0], /screenGeometry\(i\)[\s\S]*panels\(\)/);
+  assert.equal(bus.connection.ended, true);
+});
+
+test("the snapshot script skips panels on disconnected screens without reading height or hiding (#3659)", async () => {
+  const orphanedPanel = (screenIndex) => ({
+    screen: screenIndex,
+    location: "bottom",
+    get height() {
+      throw new Error("plasmashell crashed reading height on orphaned panel");
+    },
+    get hiding() {
+      throw new Error("plasmashell crashed reading hiding on orphaned panel");
+    },
+  });
+
+  const bus = fakeBus((callback, _connection, message) => {
+    let output = "";
+    vm.runInNewContext(message.body[0], {
+      screenCount: PLASMA_SNAPSHOT.screens.length,
+      screenGeometry: (i) => PLASMA_SNAPSHOT.screens[i],
+      panels: () => [
+        { screen: 0, location: "bottom", height: 46, hiding: "none" },
+        orphanedPanel(2),
+        orphanedPanel(-1),
+        { screen: 1, location: "bottom", height: 46, hiding: "none" },
+      ],
+      print: (line) => {
+        output += line;
+      },
+    });
+    callback(null, output);
+  });
+
+  const snapshot = await withDBus(bus, fetchPlasmaSnapshot);
+
+  assert.deepEqual(snapshot, PLASMA_SNAPSHOT);
+  const workAreas = computeWorkAreas(snapshot, ELECTRON_DISPLAYS);
+  assert.deepEqual(workAreas.get(33), { x: -1, y: 0, width: 1918, height: 1033 });
+  assert.deepEqual(workAreas.get(35), { x: 1916, y: 0, width: 2256, height: 1223 });
   assert.equal(bus.connection.ended, true);
 });
 

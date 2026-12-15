@@ -107,12 +107,57 @@ export function findSnippetTriggerRanges(
 }
 
 /** Variable names a snippet replacement may hold as `{{name}}`. */
-export const SNIPPET_VARIABLE_NAMES = ["date", "time", "datetime", "locale"] as const;
+export const SNIPPET_VARIABLE_NAMES = [
+  "clipboard",
+  "date",
+  "date_iso",
+  "date_long",
+  "time",
+  "datetime",
+  "weekday",
+  "timezone",
+  "name",
+  "first_name",
+  "email",
+  "locale",
+] as const;
+
+export type SnippetVariableName = (typeof SNIPPET_VARIABLE_NAMES)[number];
+export type SnippetVariableCategory = "context" | "datetime" | "profile";
+
+export interface SnippetVariableDefinition {
+  name: SnippetVariableName;
+  category: SnippetVariableCategory;
+}
+
+/** Variables shown in the snippet picker. Legacy `locale` still resolves silently. */
+export const SNIPPET_PICKER_VARIABLES: readonly SnippetVariableDefinition[] = [
+  { name: "clipboard", category: "context" },
+  { name: "date", category: "datetime" },
+  { name: "date_iso", category: "datetime" },
+  { name: "date_long", category: "datetime" },
+  { name: "time", category: "datetime" },
+  { name: "datetime", category: "datetime" },
+  { name: "weekday", category: "datetime" },
+  { name: "timezone", category: "datetime" },
+  { name: "name", category: "profile" },
+  { name: "first_name", category: "profile" },
+  { name: "email", category: "profile" },
+];
+
+const KNOWN_VARIABLE_SET = new Set<string>(SNIPPET_VARIABLE_NAMES);
+const VARIABLE_PATTERN = /\{\{([A-Za-z][A-Za-z0-9_]*)\}\}/g;
 
 export interface SnippetVariableContext {
   now?: Date;
   /** BCP 47 locale the date and time are written in; see `snippetLocale`. */
   locale?: string;
+  /** Plain text currently on the clipboard; fills `{{clipboard}}` when supplied. */
+  clipboard?: string;
+  /** Signed-in user's display name; fills `{{name}}` and `{{first_name}}` when non-empty. */
+  userName?: string;
+  /** Signed-in user's email address; fills `{{email}}` when non-empty. */
+  userEmail?: string;
 }
 
 function runtimeLocale(): string | undefined {
@@ -136,7 +181,18 @@ export function snippetLocale(
   return runtimeLanguage === uiLanguage.toLowerCase() ? fallback : uiLanguage;
 }
 
-function snippetVariableValues(now: Date, locale: string): Map<string, string> {
+function formatIsoDate(now: Date): string {
+  const year = String(now.getFullYear()).padStart(4, "0");
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function snippetVariableValues(
+  now: Date,
+  locale: string,
+  context: SnippetVariableContext
+): Map<string, string> {
   const format = (options: Intl.DateTimeFormatOptions): string =>
     new Intl.DateTimeFormat(locale, options).format(now);
   const shortTime = new Intl.DateTimeFormat(locale, { timeStyle: "short" });
@@ -147,31 +203,88 @@ function snippetVariableValues(now: Date, locale: string): Map<string, string> {
     shortTime.formatToParts(new Date(2000, 0, 1, 9)).find((part) => part.type === "hour")?.value
       .length === 2;
   const dateParts = { year: "numeric", month: "2-digit", day: "2-digit" } as const;
-  return new Map([
+  const timezone = new Intl.DateTimeFormat(locale, { timeZoneName: "short" })
+    .formatToParts(now)
+    .find((part) => part.type === "timeZoneName")?.value;
+
+  const values = new Map<string, string>([
     ["date", format(dateParts)],
+    ["date_iso", formatIsoDate(now)],
+    ["date_long", format({ dateStyle: "long" })],
     ["time", shortTime.format(now)],
     [
       "datetime",
       format({ ...dateParts, hour: hourPadded ? "2-digit" : "numeric", minute: "2-digit" }),
     ],
+    ["weekday", format({ weekday: "long" })],
     ["locale", locale],
   ]);
+
+  if (timezone) values.set("timezone", timezone);
+  if (context.clipboard !== undefined) values.set("clipboard", context.clipboard);
+
+  const trimmedName = context.userName?.trim();
+  if (trimmedName) {
+    values.set("name", trimmedName);
+    values.set("first_name", trimmedName.split(/\s+/)[0]);
+  }
+  const trimmedEmail = context.userEmail?.trim();
+  if (trimmedEmail) {
+    values.set("email", trimmedEmail);
+  }
+
+  return values;
+}
+
+/** Extract all known snippet variable names referenced in a template string. */
+export function findTemplateVariables(text: string): Set<SnippetVariableName> {
+  const found = new Set<SnippetVariableName>();
+  if (!text || !text.includes("{{")) return found;
+  for (const match of text.matchAll(VARIABLE_PATTERN)) {
+    const name = match[1];
+    if (KNOWN_VARIABLE_SET.has(name)) {
+      found.add(name as SnippetVariableName);
+    }
+  }
+  return found;
 }
 
 /**
- * Fill `{{date}}`, `{{time}}`, `{{datetime}}` and `{{locale}}` in a snippet's
- * saved text. Any other `{{…}}` is left as typed. There is no escape: a saved
- * snippet holding one of these exact names, from before they existed, now
- * fills it too, which is what someone typing it almost always meant.
+ * Find known snippet variables referenced by snippets that will actually match
+ * in `text`, so callers only fetch async runtime inputs (like clipboard) when needed.
+ */
+export function findReferencedSnippetVariables(
+  text: string,
+  snippets?: Snippet[] | null
+): Set<SnippetVariableName> {
+  const found = new Set<SnippetVariableName>();
+  if (!text) return found;
+  const matcher = getMatcher(snippets);
+  if (!matcher) return found;
+  for (const match of text.normalize("NFC").matchAll(matcher.regex)) {
+    const replacement = resolveReplacement(match[0], matcher.replacements);
+    if (!replacement) continue;
+    for (const name of findTemplateVariables(replacement)) {
+      found.add(name);
+    }
+  }
+  return found;
+}
+
+/**
+ * Fill known `{{name}}` variables in a snippet's saved text. Unknown names, or
+ * context-dependent variables whose value wasn't supplied, stay as typed.
  */
 export function resolveSnippetVariables(
   text: string,
-  { now = new Date(), locale = snippetLocale() }: SnippetVariableContext = {}
+  context: SnippetVariableContext = {}
 ): string {
   if (!text.includes("{{")) return text;
+  const now = context.now ?? new Date();
+  const locale = context.locale ?? snippetLocale();
   let values: Map<string, string> | undefined;
-  return text.replace(/\{\{([A-Za-z][A-Za-z0-9_]*)\}\}/g, (placeholder, name: string) => {
-    values ??= snippetVariableValues(now, locale);
+  return text.replace(VARIABLE_PATTERN, (placeholder, name: string) => {
+    values ??= snippetVariableValues(now, locale, context);
     return values.get(name) ?? placeholder;
   });
 }
@@ -191,7 +304,11 @@ export function expandSnippets(
   if (!matcher) return text;
   const { regex, replacements } = matcher;
   // One clock for every replacement, so two stamps in one dictation agree.
-  const variables = { now: context.now ?? new Date(), locale: context.locale ?? snippetLocale() };
+  const variables: SnippetVariableContext = {
+    ...context,
+    now: context.now ?? new Date(),
+    locale: context.locale ?? snippetLocale(),
+  };
   // NFC so a decomposed "I" + U+0307 in the transcript recombines into İ.
   return text.normalize("NFC").replace(regex, (match) => {
     const replacement = resolveReplacement(match, replacements);

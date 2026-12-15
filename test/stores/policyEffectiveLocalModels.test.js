@@ -397,6 +397,38 @@ test("point-of-use refusals name a blocked model or Local-off and leave other re
   }
 });
 
+test("Record can recover a deleted note model when policy requires Local", async (t) => {
+  let root;
+  t.after(async () => {
+    if (root) await React.act(async () => root.unmount());
+  });
+  installBrowserGlobals(t);
+  const container = installHookDom(t);
+  const { vite, useSettingsStore, recordMeetingLocalModelDeletion } = await loadStores(
+    t,
+    "recovery"
+  );
+  const { useTranscriptionContextAllowed } = await vite.ssrLoadModule("/hooks/usePolicy.ts");
+  const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
+  usePolicyStore.setState(snapshot({ speech: ["small", "tiny"], speechModes: ["local"] }));
+  useSettingsStore.setState({
+    meetingTranscriptionMode: "openwhispr",
+    meetingLocalTranscriptionProvider: "whisper",
+    meetingWhisperModel: "small",
+    whisperModel: "base",
+  });
+  let allowed;
+  function Harness() {
+    allowed = useTranscriptionContextAllowed("meeting");
+    return null;
+  }
+  root = createRoot(container);
+  await React.act(async () => root.render(React.createElement(Harness)));
+  assert.equal(allowed, true);
+  await React.act(async () => recordMeetingLocalModelDeletion("whisper", "small"));
+  assert.equal(allowed, true, "the missing model can be replaced with an approved model");
+});
+
 test("the recording and upload gates agree with the start: managed audio outranks a refused selection", async (t) => {
   let root;
   t.after(async () => {

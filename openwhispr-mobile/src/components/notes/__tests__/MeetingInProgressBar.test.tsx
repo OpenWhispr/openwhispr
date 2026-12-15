@@ -18,8 +18,9 @@ jest.mock('expo-router', () => ({
   router: { navigate: (...args: unknown[]): void => mockNavigate(...args) },
   useSegments: (): string[] => mockSegments,
 }));
+let mockInsets = { top: 0, bottom: 34, left: 0, right: 0 };
 jest.mock('react-native-safe-area-context', () => ({
-  useSafeAreaInsets: (): { bottom: number } => ({ bottom: 34 }),
+  useSafeAreaInsets: () => mockInsets,
 }));
 jest.mock('@/hooks/useKeyboardHeight', () => ({ useKeyboardHeight: (): number => 0 }));
 jest.mock('@/store/useHandoffStore', () => ({
@@ -38,6 +39,7 @@ const stop = jest.fn(() => Promise.resolve());
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockInsets = { top: 0, bottom: 34, left: 0, right: 0 };
   mockSegments = ['(tabs)', '(record)'];
   mockHandoff = false;
   mockAuth = { user: { id: 'u' }, isGuest: false };
@@ -60,10 +62,13 @@ beforeEach(() => {
 });
 
 describe('MeetingInProgressBar', () => {
-  it('shows the label and clock', () => {
-    render(<MeetingInProgressBar />);
+  it('shows the label and clock and respects horizontal safe-area insets', () => {
+    mockInsets = { top: 0, bottom: 34, left: 0, right: 76 };
+    const { toJSON } = render(<MeetingInProgressBar />);
     expect(screen.getByText('RECORDING')).toBeTruthy();
     expect(screen.getByText('01:05')).toBeTruthy();
+    const root = toJSON() as { props?: { style?: Record<string, unknown> } };
+    expect(root.props?.style).toMatchObject({ left: 0, right: 76 });
   });
 
   it.each([

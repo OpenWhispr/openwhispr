@@ -3,6 +3,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { AUDIO_POLICY_REFUSAL_CODES } = require("./audioPolicyRefusals");
 const { LOCAL_POLICY_CODES } = require("./localModelPolicyGate");
+const { isValidParticipantNoticeMethod } = require("./meetingRecordingPolicy");
 
 // A local, append-only record of meeting recordings for an IT log collector
 // (#3029). Meeting audio never reaches the server, and a managed device may run
@@ -186,10 +187,8 @@ function createMeetingAuditLog({
           trigger: entry.trigger ?? null,
           reason: entry.reason ?? null,
           durationSec: entry.durationSec ?? null,
-          // Filled in by participant notification (#3031) and the outside-guest
-          // policy (#3025), which define them.
-          participantsNotified: null,
-          notificationMethod: null,
+          participantsNotified: entry.notificationMethod ? true : null,
+          notificationMethod: entry.notificationMethod ?? null,
           externalAttendees: null,
           appVersion,
           deviceUser,
@@ -248,7 +247,7 @@ function createMeetingAuditLog({
     });
   }
 
-  function recordingStarted({ sessionId, noteId, trigger }) {
+  function recordingStarted({ sessionId, noteId, trigger, notificationMethod }) {
     if (!isEnabled()) return;
     const startedAt = now();
     const open = {
@@ -262,7 +261,13 @@ function createMeetingAuditLog({
     session = open;
     recoverInterrupted();
     enqueue(async () => {
-      await append(open.dir, startedAt, { event: "recording.started", ...open });
+      await append(open.dir, startedAt, {
+        event: "recording.started",
+        ...open,
+        notificationMethod: isValidParticipantNoticeMethod(notificationMethod)
+          ? notificationMethod
+          : null,
+      });
       await writeMarker(open);
     });
     checkpointTimer = setInterval(() => {

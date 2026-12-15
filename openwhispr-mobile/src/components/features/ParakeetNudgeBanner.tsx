@@ -12,6 +12,7 @@ import { detectPreferredLanguages } from '@/lib/deviceLanguages';
 import { getParakeetNudge, type ParakeetNudge } from '@/lib/parakeetNudges';
 import { LANGUAGES } from '@/lib/languages';
 import { safeHaptics } from '@/lib/utils';
+import { modelDownloadHref } from '@/lib/modelDownloadLink';
 
 /** "en" → "English" (the app list only has regional entries like en-US; drop the region). */
 function labelForBaseCode(code: string | undefined): string | null {
@@ -23,9 +24,9 @@ function labelForBaseCode(code: string | undefined): string | null {
 }
 
 /**
- * One-time Home banner steering private-mode users toward Parakeet: either "pick a language"
- * (selection routes to Whisper) or "download the faster model" (qualifying language, model not
- * installed). Decision logic lives in lib/parakeetNudges; this component owns dismissal writes
+ * Home banner steering private-mode users toward Parakeet: "pick a language" (selection routes
+ * to Whisper), "download the faster model" (qualifying language, model not installed), both
+ * one-time, or "download a model" while nothing downloaded covers the languages. Decision logic lives in lib/parakeetNudges; this component owns dismissal writes
  * and navigation.
  */
 export function ParakeetNudgeBanner() {
@@ -79,19 +80,22 @@ export function ParakeetNudgeBanner() {
     router.push(
       nudge.kind === 'pick-language'
         ? '/(account)/transcription-language'
-        : '/(account)/model-download',
+        : modelDownloadHref('speech'),
     );
   }, [nudge]);
 
   if (!nudge) return null;
 
   const suggestedLabel = labelForBaseCode(nudge.suggestedLanguageCode);
+  const missingModel = nudge.kind === 'missing-model';
   const message =
     nudge.kind === 'pick-language'
       ? suggestedLabel
         ? `Dictating in ${suggestedLabel}? Set your language to unlock a faster on-device model.`
         : 'Pick your language to unlock the faster on-device model.'
-      : `A faster on-device model is available${suggestedLabel ? ` for ${suggestedLabel}` : ''}.`;
+      : missingModel
+        ? `None of your downloaded models transcribes ${suggestedLabel ?? 'all your languages'}. Download one that does.`
+        : `A faster on-device model is available${suggestedLabel ? ` for ${suggestedLabel}` : ''}.`;
   const ctaLabel = nudge.kind === 'pick-language' ? 'Choose Language' : 'Get Model';
 
   return (
@@ -105,7 +109,9 @@ export function ParakeetNudgeBanner() {
           <SystemIcon name="bolt.fill" mdName="Zap" size={20} color="brand" />
         </View>
         <View className="min-w-0 flex-1 gap-1">
-          <Text className="text-[16px] font-semibold text-label">Faster private dictation</Text>
+          <Text className="text-[16px] font-semibold text-label">
+            {missingModel ? 'On-device model needed' : 'Faster private dictation'}
+          </Text>
           <Text className="text-[14px] leading-5 text-secondaryLabel">{message}</Text>
         </View>
       </View>
@@ -120,16 +126,18 @@ export function ParakeetNudgeBanner() {
         >
           <Text className="text-[14px] font-semibold text-white">{ctaLabel}</Text>
         </Pressable>
-        <Pressable
-          onPress={dismiss}
-          accessibilityRole="button"
-          accessibilityLabel="Dismiss faster model suggestion"
-          testID="parakeet-nudge-dismiss"
-          className="h-9 items-center justify-center rounded-lg bg-tertiarySystemFill px-4"
-          style={({ pressed }) => ({ opacity: pressed ? 0.75 : 1, borderCurve: 'continuous' })}
-        >
-          <Text className="text-[14px] font-medium text-label">Dismiss</Text>
-        </Pressable>
+        {missingModel ? null : (
+          <Pressable
+            onPress={dismiss}
+            accessibilityRole="button"
+            accessibilityLabel="Dismiss faster model suggestion"
+            testID="parakeet-nudge-dismiss"
+            className="h-9 items-center justify-center rounded-lg bg-tertiarySystemFill px-4"
+            style={({ pressed }) => ({ opacity: pressed ? 0.75 : 1, borderCurve: 'continuous' })}
+          >
+            <Text className="text-[14px] font-medium text-label">Dismiss</Text>
+          </Pressable>
+        )}
       </View>
     </View>
   );

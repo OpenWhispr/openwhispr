@@ -61,6 +61,60 @@ const meetingRoute = (mod, state) => {
   });
 };
 
+test("a removed inherited or default note model survives restart until an explicit local choice", async (t) => {
+  const { storage } = installBrowserGlobals(t);
+  const vite = await createRendererServer(t);
+  for (const [provider, modelType, dictationKey, inherited, removed] of [
+    ["nvidia", "parakeet", "parakeetModel", "orukeet-v0.1.0", "orukeet-v0.1.0"],
+    ["cohere", "parakeet", "cohereModel", "", "cohere-transcribe-03-2026"],
+    ["whisper", "whisper", "whisperModel", "small", "small"],
+  ]) {
+    storage.clear();
+    storage.setItem("meetingFollowsTranscription", "false");
+    storage.setItem("meetingTranscriptionMode", "local");
+    storage.setItem("meetingLocalTranscriptionProvider", provider);
+    storage.setItem(dictationKey, inherited);
+    vite.moduleGraph.invalidateAll();
+    const settings = await vite.ssrLoadModule("/stores/settingsStore.ts");
+    const wrongManager = modelType === "whisper" ? "parakeet" : "whisper";
+    settings.recordMeetingLocalModelDeletion(wrongManager, removed);
+    assert.equal(settings.getSettings().meetingRemovedLocalModel, "");
+    settings.recordMeetingLocalModelDeletion(modelType, removed);
+    assert.equal(settings.getSettings().meetingRemovedLocalModel, removed);
+    assert.equal(settings.getSettings()[dictationKey], inherited, "deletion preserves Dictation");
+    vite.moduleGraph.invalidateAll();
+    const restarted = await vite.ssrLoadModule("/stores/settingsStore.ts");
+    assert.equal(restarted.getSettings().meetingRemovedLocalModel, removed);
+    restarted.selectMeetingLocalModel("tiny", "whisper");
+    assert.equal(restarted.getSettings().meetingRemovedLocalModel, "");
+    assert.equal(storage.getItem("meetingRemovedLocalModel"), "");
+    assert.equal(storage.getItem("meetingWhisperModel"), "tiny");
+    assert.equal(storage.getItem("meetingLocalTranscriptionProvider"), "whisper");
+  }
+});
+
+test("confirming a replacement keeps its inherited provider after Dictation switches", async (t) => {
+  installBrowserGlobals(t, {
+    initialStorage: {
+      meetingFollowsTranscription: "false",
+      meetingTranscriptionMode: "local",
+      localTranscriptionProvider: "nvidia",
+      parakeetModel: "orukeet-v0.1.0",
+    },
+  });
+  const vite = await createRendererServer(t);
+  const settings = await vite.ssrLoadModule("/stores/settingsStore.ts");
+  settings.recordMeetingLocalModelDeletion("parakeet", "orukeet-v0.1.0");
+  settings.selectMeetingLocalModel("nemotron-speech-streaming-en-0.6b", "nvidia");
+  settings.getSettings().setLocalTranscriptionProvider("whisper");
+
+  vite.moduleGraph.invalidateAll();
+  const restarted = await vite.ssrLoadModule("/stores/settingsStore.ts");
+  const route = meetingRoute(restarted, restarted.getSettings());
+  assert.equal(route.localProvider, "nvidia");
+  assert.equal(route.localModel, "nemotron-speech-streaming-en-0.6b");
+});
+
 test("Note Recording modes survive the follow-flag migration", async (t) => {
   const { storage } = installBrowserGlobals(t);
   const vite = await createRendererServer(t, {
@@ -140,8 +194,8 @@ test("Note Recording modes survive the follow-flag migration", async (t) => {
     assert.equal(state.noteFormattingMode, "providers");
   });
 
-  // Parity with everyone who ran 1.6.8: Note Recording rejects self-hosted with
-  // a clear error rather than silently using OpenWhispr Cloud.
+  // Parity with everyone who ran 1.6.8: Note Recording preserves the copied
+  // self-hosted mode and URL rather than silently using OpenWhispr Cloud.
   await t.test(
     "a ≤1.6.7 custom-endpoint profile copies self-hosted and its remote type",
     async () => {

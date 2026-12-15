@@ -26,7 +26,7 @@ export function HeaderRow({
     >
       <span
         className={cn(
-          "shrink-0 text-xs text-muted-foreground agent:text-[13px]",
+          "shrink-0 text-xs text-secondary agent:text-[13px]",
           !inCall && "w-16 agent:w-auto agent:min-w-14"
         )}
       >

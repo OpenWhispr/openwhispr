@@ -439,6 +439,7 @@ function createElectronApi(db, options = {}) {
     getPendingTranscriptions: async () => db.getPendingTranscriptions(),
     getPendingTranscriptionDeletes: async () => db.getPendingTranscriptionDeletes(),
     getTranscriptionByClientId: async (clientId) => db.getTranscriptionByClientId(clientId),
+    getTranscriptionByCloudId: async (cloudId) => db.getTranscriptionByCloudId(cloudId),
     upsertTranscriptionFromCloud: async (cloudTranscription, expectedAuthGeneration) =>
       authState.isStale(expectedAuthGeneration)
         ? STALE_SYNC_ACK

@@ -91,4 +91,44 @@ describe('getParakeetNudge', () => {
       getParakeetNudge(input({ languages: ['en', 'he'], deviceLanguages: ['en', 'he'] })),
     ).toEqual({ kind: 'pick-language' });
   });
+
+  it('recognizes regional English combinations when Parakeet v2 is installed', () => {
+    expect(
+      getParakeetNudge(
+        input({
+          languages: ['en-US', 'en-GB'],
+          availability: availability({ parakeetV2Downloaded: true }),
+        }),
+      ),
+    ).toBeNull();
+  });
+
+  it('reports a missing model when only Parakeet v2 is installed and the user switches to German without Whisper', () => {
+    expect(
+      getParakeetNudge(
+        input({
+          languages: ['de'],
+          availability: availability({
+            parakeetV2Downloaded: true,
+            whisperDownloaded: false,
+          }),
+          config: { parakeetUpgradeNudgeDismissedAt: '2026-01-01' },
+        }),
+      ),
+    ).toEqual({ kind: 'missing-model', suggestedLanguageCode: 'de' });
+  });
+
+  it('names no language for a missing model when several are selected', () => {
+    expect(
+      getParakeetNudge(
+        input({
+          languages: ['en', 'de'],
+          availability: availability({
+            parakeetV2Downloaded: true,
+            whisperDownloaded: false,
+          }),
+        }),
+      ),
+    ).toEqual({ kind: 'missing-model' });
+  });
 });

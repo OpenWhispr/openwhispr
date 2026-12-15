@@ -6,6 +6,7 @@ const path = require("node:path");
 const Module = require("node:module");
 const sourceRoot = process.env.OPENWHISPR_TEST_SOURCE || path.resolve(__dirname, "../..");
 const { createRoot } = require("react-dom/client");
+const en = require(path.join(sourceRoot, "src/locales/en/translation.json"));
 const { createRendererServer, installBrowserGlobals, installHookDom } = require(
   path.join(sourceRoot, "test/lib/rendererTestHarness")
 );
@@ -132,6 +133,7 @@ async function mountRecording(t, fixture = {}) {
         onPrepareDictation: listen("PrepareDictation"),
         onCancelDictationPreparation: listen("CancelDictationPreparation"),
         onStopDictation: listen("StopDictation"),
+        onActiveAccountScopeChanged: listen("ActiveAccountScopeChanged"),
         onAgentRecordingChanged: (callback) => {
           listeners.agentRecording = callback;
           return () => {};
@@ -161,7 +163,8 @@ async function mountRecording(t, fixture = {}) {
   const { useAudioRecording } = await vite.ssrLoadModule("/hooks/useAudioRecording.js");
 
   let api;
-  const toast = () => {};
+  const toasts = [];
+  const toast = (value) => toasts.push(value);
   const options = { onDemoEvent: () => {} };
   function Harness() {
     api = useAudioRecording(toast, options);
@@ -186,6 +189,7 @@ async function mountRecording(t, fixture = {}) {
     api: () => api,
     vite,
     reported,
+    toasts,
     listeners,
     fixture,
     main,
@@ -290,6 +294,79 @@ test("stale lifecycle releases cannot revoke a newer owner", () => {
   agent.setVoiceState(sender, "recording", "a2");
   agent.setVoiceState(sender, "idle", "a1");
   assert.equal(agent.isRecording(), true);
+});
+
+test("managed route changes stop an active recording and invalidate a pending microphone admission", async (t) => {
+  const h = await mountRecording(t, { startResult: true });
+  const { useEnterpriseIdentityStore } = await h.vite.ssrLoadModule(
+    "/stores/enterpriseIdentityStore.ts"
+  );
+  const enter = (workspaceId) =>
+    useEnterpriseIdentityStore.setState({
+      accountId: "member",
+      authGeneration: 1,
+      workspaceId,
+      managedScopes: ["dictationCleanup"],
+    });
+  let previewsDismissed = 0;
+  globalThis.window.electronAPI.dismissDictationPreview = async () => {
+    previewsDismissed++;
+    return { success: true };
+  };
+  enter("a");
+  const capturing = deferred();
+  const target = deferred();
+  globalThis.window.electronAPI.captureDictationTarget = () => {
+    capturing.resolve();
+    return target.promise;
+  };
+  await React.act(async () => {
+    const pending = h.api().startRecording();
+    await capturing.promise;
+    enter("b");
+    enter("a");
+    target.resolve();
+    assert.equal(await pending, false);
+  });
+  assert.equal(h.fixture.starts, 0);
+  await React.act(async () => {
+    assert.equal(await h.api().startRecording(), true);
+  });
+  assert.equal(h.main.isDictationActive(), true);
+  const dismissedBefore = previewsDismissed;
+  const toastsBefore = h.toasts.length;
+  await React.act(async () => {
+    enter("b");
+  });
+  assert.equal(h.main.isDictationActive(), false);
+  assert.equal(previewsDismissed, dismissedBefore + 1, "the live preview closes");
+  assert.equal(h.toasts.length, toastsBefore + 1);
+  const copy = en.hooks.audioRecording.workspaceChanged;
+  assert.equal(h.toasts.at(-1).title, copy.title);
+  assert.equal(h.toasts.at(-1).description, copy.description);
+});
+
+test("a personal workspace switch, token rotation or account switch leaves a recording alone", async (t) => {
+  const h = await mountRecording(t, { startResult: true });
+  const { useEnterpriseIdentityStore } = await h.vite.ssrLoadModule(
+    "/stores/enterpriseIdentityStore.ts"
+  );
+  const auth = await h.vite.ssrLoadModule("/lib/authRequestContext.ts");
+  h.fixture.manager.invalidateSttConfig = () => {};
+  useEnterpriseIdentityStore.setState({ accountId: "member", authGeneration: 1, workspaceId: "a" });
+  await React.act(async () => {
+    assert.equal(await h.api().startRecording(), true);
+  });
+  await React.act(async () => {
+    useEnterpriseIdentityStore.setState({ workspaceId: "b" });
+    auth.observeAuthTokenStateEvent({ generation: 2, hasToken: true });
+    useEnterpriseIdentityStore.setState({ authGeneration: 2 });
+    // The dictation is filed under the account it was spoken in (accountChangedSince).
+    h.listeners.ActiveAccountScopeChanged({ accountId: "another-account", authGeneration: 3 });
+  });
+  assert.equal(h.main.isDictationActive(), true);
+  assert.equal(h.fixture.manager.getState().isRecording, true);
+  assert.deepEqual(h.toasts, []);
 });
 
 test("a held dictation target reserves ownership before real AudioManager capture", async (t) => {

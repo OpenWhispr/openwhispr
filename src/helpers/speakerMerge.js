@@ -25,7 +25,7 @@ function formatTimestamp(seconds) {
   return `${mins}:${String(secs).padStart(2, "0")}`;
 }
 
-function mergeSpeakersWithText(segments, text, durationSeconds) {
+function mergeSpeakersWithText(segments, text, durationSeconds, startSeconds = 0) {
   if (!segments || segments.length === 0) {
     return [{ speaker: "speaker_0", text, start: 0, end: durationSeconds || 0 }];
   }
@@ -45,7 +45,8 @@ function mergeSpeakersWithText(segments, text, durationSeconds) {
   let charOffset = 0;
 
   for (const sentence of sentences) {
-    const sentenceMidpoint = ((charOffset + sentence.length / 2) / totalChars) * totalDuration;
+    const sentenceMidpoint =
+      startSeconds + ((charOffset + sentence.length / 2) / totalChars) * totalDuration;
     charOffset += sentence.length;
 
     let bestSegment = null;
@@ -72,6 +73,10 @@ function mergeSpeakersWithText(segments, text, durationSeconds) {
     });
   }
 
+  return consolidateSpeakerTurns(assigned);
+}
+
+function consolidateSpeakerTurns(assigned) {
   const consolidated = [];
   for (const item of assigned) {
     const prev = consolidated[consolidated.length - 1];
@@ -103,8 +108,9 @@ function formatSpeakerTranscript(mergedSegments) {
     .join("\n\n");
 }
 
-module.exports = {
+export {
   mergeSpeakersWithText,
+  consolidateSpeakerTurns,
   formatSpeakerTranscript,
   splitIntoSentences,
   formatTimestamp,

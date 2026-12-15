@@ -17,19 +17,23 @@ function retiredModelFiles({ whisperDir, parakeetDir, llamaDir }, inUse = []) {
       models.flatMap((model) => [model.fileName, model.draftFileName])
     )
   );
-  const offeredWhisper = new Set(Object.values(data.whisperModels).map((m) => m.fileName));
+  const retired = listRetiredModels();
+  const retainedWhisperFiles = new Set(Object.values(data.whisperModels).map((m) => m.fileName));
+  for (const { section, id, model } of retired) {
+    if (section === "whisperModels" && selected.has(id)) retainedWhisperFiles.add(model.fileName);
+  }
   const inDir = (dir, names, offered) =>
     names
       .filter((name) => name && !offered.has(name) && path.basename(name) === name)
       .map((name) => path.join(dir, name));
 
-  return listRetiredModels().flatMap(({ section, providerId, id, model }) => {
+  return retired.flatMap(({ section, providerId, id, model }) => {
     if (section !== "localProviders" && selected.has(id)) return [];
     let paths = [];
     if (section === "localProviders")
       paths = inDir(llamaDir, [model.fileName, model.draftFileName], offeredGguf);
     else if (section === "whisperModels")
-      paths = inDir(whisperDir, [model.fileName], offeredWhisper);
+      paths = inDir(whisperDir, [model.fileName], retainedWhisperFiles);
     else if (section === "parakeetModels") paths = inDir(parakeetDir, [id], new Set());
     const onDisk = paths.filter((file) => fs.existsSync(file));
     return onDisk.length ? [{ section, providerId, id, name: model.name, paths: onDisk }] : [];

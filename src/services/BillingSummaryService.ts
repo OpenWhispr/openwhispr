@@ -15,6 +15,8 @@ export interface BillingSummary {
 export interface WorkspaceBillingSummary extends BillingSummary {
   interval?: "monthly" | "annual" | null;
   unit_amount?: number | null;
+  /** The subscription item's quantity: the member count on one plan per workspace. */
+  quantity?: number | null;
 }
 
 export async function getBillingSummary(

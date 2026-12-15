@@ -1,5 +1,11 @@
 import { createContext, forwardRef, useContext } from 'react';
-import { StyleSheet, Text as RNText, type TextProps, type TextStyle } from 'react-native';
+import {
+  StyleSheet,
+  Text as RNText,
+  type TextProps,
+  type TextStyle,
+  type TextInstance,
+} from 'react-native';
 import { cssInterop } from 'nativewind';
 import { displayFontFamily, fontFamilyForWeight } from '@/lib/fonts';
 
@@ -8,7 +14,7 @@ import { displayFontFamily, fontFamilyForWeight } from '@/lib/fonts';
 // mid-line.
 const ParentFontContext = createContext<string | undefined>(undefined);
 
-const BaseText = forwardRef<RNText, TextProps>(function BaseText({ style, ...props }, ref) {
+const BaseText = forwardRef<TextInstance, TextProps>(function BaseText({ style, ...props }, ref) {
   const parentFontFamily = useContext(ParentFontContext);
   const flat = (StyleSheet.flatten(style) ?? {}) as TextStyle;
   const headingFontFamily = props.accessibilityRole === 'header' ? displayFontFamily : undefined;

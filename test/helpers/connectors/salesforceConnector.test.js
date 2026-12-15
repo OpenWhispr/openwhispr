@@ -984,3 +984,24 @@ test("the card names the source note, and the provenance date is the note's loca
     { key: "connectors.salesforce.notes.sourceNoteUntitled" },
   ]);
 });
+
+test("Task titles with Unicode line or paragraph separators are refused on prepare and commit", async () => {
+  const fixtureState = fixture();
+  for (const separator of ["\u2028", "\u2029"]) {
+    const prepared = await prepare(fixtureState, "export_conversation", {
+      ...args,
+      title: `Line one${separator}Line two`,
+    });
+    assert.equal(prepared.status, "failed");
+    assert.equal(prepared.errorCode, "invalid_input");
+  }
+  const valid = await prepare(fixtureState);
+  const committed = await fixtureState.connector.commit(
+    "export_conversation",
+    valid.payload,
+    { title: "Line one\u2028Line two" },
+    { binding }
+  );
+  assert.equal(committed.state, "failed");
+  assert.equal(committed.errorCode, "invalid_input");
+});

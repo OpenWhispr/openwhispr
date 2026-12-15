@@ -20,7 +20,7 @@ export function SoundBars({ ref, shimmer = false, dimmed = false }: SoundBarsPro
     <div
       ref={ref}
       className={cn(
-        "flex h-7 shrink-0 items-center gap-[3.5px] text-foreground",
+        "flex h-7 shrink-0 items-center gap-[3.5px] text-primary",
         dimmed && "opacity-50"
       )}
       aria-hidden="true"

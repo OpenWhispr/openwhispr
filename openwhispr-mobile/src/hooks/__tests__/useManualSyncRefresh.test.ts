@@ -2,7 +2,7 @@ import { act, renderHook } from '@testing-library/react-native';
 import { useSyncStore } from '@/sync/useSyncStore';
 
 let mockIsFocused = true;
-jest.mock('@react-navigation/native', () => ({
+jest.mock('expo-router/react-navigation', () => ({
   useIsFocused: () => mockIsFocused,
 }));
 

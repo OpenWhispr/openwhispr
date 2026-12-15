@@ -231,6 +231,30 @@ test("a wake-word command spoken under a replaced account never reaches the agen
   assert.deepEqual(allCalls.agent, []);
 });
 
+test("a command transcribed in another workspace never reaches the agent window", async () => {
+  const { stub, calls, mainContents } = makeWindowManagerStub();
+  installWindowManager(stub);
+  target.databaseManager = { accountChangedSince: () => false, activeWorkspaceId: "workspace-b" };
+  const command = { text: "workspace A's question", workspaceId: "workspace-a" };
+  assert.equal(
+    await handlers.get("agent-window-submit-command")(frameOf(mainContents), command),
+    false
+  );
+  assert.deepEqual(calls.agent, []);
+});
+
+test("a personal-route command still reaches the agent window after a workspace switch", async () => {
+  const { stub, calls, mainContents } = makeWindowManagerStub();
+  installWindowManager(stub);
+  target.databaseManager = { accountChangedSince: () => false, activeWorkspaceId: "workspace-b" };
+  const command = { text: "a personal question", inferenceRoute: "personal" };
+  assert.equal(
+    await handlers.get("agent-window-submit-command")(frameOf(mainContents), command),
+    true
+  );
+  assert.deepEqual(calls.agent, [["command", command]]);
+});
+
 test("Esc reaches the window that registered it, and only that window takes it back", async () => {
   const { stub, calls: allCalls, mainContents } = makeWindowManagerStub();
   const calls = allCalls.agent;

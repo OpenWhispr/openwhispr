@@ -60,15 +60,18 @@ test("account deletion uses the validated bearer-generation cloud boundary", asy
   });
 
   const { deleteAccount } = await import("../../src/lib/accountDeletionRequest.ts");
-  await deleteAccount();
+  await deleteAccount(7);
 
   assert.deepEqual(state.requests, [
     {
       method: "DELETE",
       path: "/api/auth/delete-account",
       body: undefined,
-      public: undefined,
+      public: false,
       expectedAuthGeneration: 7,
     },
   ]);
+  // A queued dispatch must never adopt the current generation.
+  await deleteAccount(6);
+  assert.equal(state.requests[1].expectedAuthGeneration, 6);
 });

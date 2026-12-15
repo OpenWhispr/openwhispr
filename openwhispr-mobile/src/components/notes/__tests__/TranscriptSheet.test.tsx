@@ -31,6 +31,7 @@ jest.mock('@react-native-menu/menu', () => ({
   },
 }));
 jest.mock('react-native-safe-area-context', () => ({
+  SafeAreaView: require('react-native').View,
   useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
 }));
 jest.mock('@/components/ui/Text', () => ({ Text: require('react-native').Text }));
@@ -100,7 +101,9 @@ describe('TranscriptSheet', () => {
   });
 
   it('shares the transcript text', async () => {
-    const shareSpy = jest.spyOn(Share, 'share').mockResolvedValue({ action: 'sharedAction' });
+    const shareSpy = jest
+      .spyOn(Share, 'share')
+      .mockResolvedValue({ action: 'sharedAction', activityType: undefined });
     const { getByTestId } = renderSheet();
     await act(async () => {
       fireEvent.press(getByTestId('menu-share'));

@@ -1,4 +1,5 @@
 const test = require("node:test");
+const { registerUiTranslationBundles } = require("../lib/uiTranslationFixtures");
 const assert = require("node:assert/strict");
 const React = require("react");
 const { createRoot } = require("react-dom/client");
@@ -35,6 +36,7 @@ test("cleanup toast localizes AWS recovery guidance and keeps fallback status qu
     "/components/CleanupFailureToastListener.tsx"
   );
   const { default: i18n } = await vite.ssrLoadModule("/i18n.ts");
+  registerUiTranslationBundles(i18n, ["es"]);
   await i18n.changeLanguage("es");
   const { recordCleanupFailure, useCleanupFailureStore } = await vite.ssrLoadModule(
     "/stores/cleanupFailureStore.ts"
@@ -82,6 +84,7 @@ test("technical AWS details use the selected UI language", async (t) => {
     "/components/ui/TechnicalErrorDetails.tsx"
   );
   const { default: i18n } = await vite.ssrLoadModule("/i18n.ts");
+  registerUiTranslationBundles(i18n, ["es"]);
   await i18n.changeLanguage("es");
 
   const markup = renderToStaticMarkup(

@@ -31,4 +31,42 @@ function resolveDiarizationInput({
   };
 }
 
-module.exports = { resolveDiarizationInput };
+const SUSTAINED_SYSTEM_AUDIO_MS = 2000;
+const SYSTEM_AUDIO_SILENCE_RESET_MS = 3000;
+
+function createSustainedSystemAudioDetector({
+  confirmMs = SUSTAINED_SYSTEM_AUDIO_MS,
+  silenceResetMs = SYSTEM_AUDIO_SILENCE_RESET_MS,
+} = {}) {
+  let accumulatedMs = 0;
+  let lastAudibleEndMs = null;
+
+  return {
+    recordChunk({ audible, durationMs = 100, timestampMs = Date.now() }) {
+      const spanMs = Math.max(0, Number.isFinite(durationMs) ? durationMs : 0);
+      if (audible) {
+        if (lastAudibleEndMs !== null && timestampMs - lastAudibleEndMs > silenceResetMs) {
+          accumulatedMs = 0;
+        }
+        accumulatedMs += spanMs;
+        lastAudibleEndMs = timestampMs + spanMs;
+        return accumulatedMs >= confirmMs;
+      }
+
+      if (lastAudibleEndMs !== null && timestampMs - lastAudibleEndMs > silenceResetMs) {
+        accumulatedMs = 0;
+        lastAudibleEndMs = null;
+      }
+      return accumulatedMs >= confirmMs;
+    },
+    reset() {
+      accumulatedMs = 0;
+      lastAudibleEndMs = null;
+    },
+  };
+}
+
+module.exports = {
+  resolveDiarizationInput,
+  createSustainedSystemAudioDetector,
+};

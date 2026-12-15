@@ -7,6 +7,11 @@ on:
       - ".github/workflows/build-windows-fast-paste.yml"
     branches:
       - main
+  # Build and verify on PRs so compile or capability regressions fail before merge.
+  pull_request:
+    paths:
+      - "resources/windows-fast-paste.c"
+      - ".github/workflows/build-windows-fast-paste.yml"
   workflow_dispatch:
     inputs:
       version:
@@ -59,12 +64,14 @@ jobs:
         shell: pwsh
 
       - name: Upload artifact
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v7
         with:
           name: windows-fast-paste
           path: windows-fast-paste-win32-x64.zip
 
       - name: Create or update release
+        if: github.event_name != 'pull_request'
         uses: softprops/action-gh-release@v3
         with:
           tag_name: windows-fast-paste-v${{ inputs.version || '2.0.0' }}

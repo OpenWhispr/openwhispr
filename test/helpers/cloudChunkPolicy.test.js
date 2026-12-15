@@ -16,6 +16,7 @@ const {
   isTeardownCollateral,
   summarizeChunkResults,
   assembleChunkTranscript,
+  assembleChunkSegments,
   chunkRetryDelayMs,
   abortableSleep,
   createTeardownGate,
@@ -271,6 +272,15 @@ test("assembleChunkTranscript with no holes matches the plain join", () => {
   assert.equal(assembleChunkTranscript(results, 240), "a b c");
 });
 
+test("assembleChunkTranscript keeps Chinese chunks together and Latin spaces apart", () => {
+  // Chunk cuts are ours, not the speaker's, so a Chinese word split across two
+  // chunks must not gain a space (#3196).
+  const results = [{ text: "語音" }, { text: "識別" }, { text: "很快" }];
+  assert.equal(assembleChunkTranscript(results, 240), "語音識別很快");
+  const mixed = [{ text: "用 Gemini 3.5" }, { text: "辨識" }];
+  assert.equal(assembleChunkTranscript(mixed, 240), "用 Gemini 3.5 辨識");
+});
+
 test("silent chunks are omitted without consuming the failure budget", () => {
   const results = [{ text: "one" }, SILENT_CHUNK, null, { text: "four" }];
   assert.deepEqual(summarizeChunkResults(results), {
@@ -365,4 +375,30 @@ test("double-release does not mint extra capacity", async () => {
   assert.equal(secondAdmitted, false, "double-release created a phantom slot");
   r1();
   (await second)();
+});
+
+test("assembleChunkSegments shifts per-chunk timings onto source timeline and skips silent/failed chunks", () => {
+  const results = [
+    {
+      text: "First chunk.",
+      segments: [
+        { start: 1.5, end: 4.0, text: "First" },
+        { start: 235, end: 250, text: "Clamped" },
+      ],
+    },
+    null,
+    SILENT_CHUNK,
+    { text: "Plain text chunk." },
+  ];
+  const spans = [
+    { start: 0, end: 240 },
+    { start: 240, end: 480 },
+    { start: 480, end: 720 },
+    { start: 720, end: 900 },
+  ];
+  assert.deepEqual(assembleChunkSegments(results, spans), [
+    { start: 1.5, end: 4.0, text: "First" },
+    { start: 235, end: 240, text: "Clamped" },
+    { start: 720, end: 900, text: "Plain text chunk." },
+  ]);
 });

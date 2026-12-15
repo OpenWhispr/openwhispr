@@ -1,63 +1,19 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect } from "react";
 import { CircleCheck, FileText, Loader2, MessageCircle, UsersRound } from "../icons";
 import { useTranslation } from "react-i18next";
 import { Button } from "../ui/button";
 import { useSettingsStore } from "../../stores/settingsStore";
-import { useSystemAudioPermission } from "../../hooks/useSystemAudioPermission";
-import { canManageSystemAudioInApp } from "../../utils/systemAudioAccess";
-import { connectCalendar, type CalendarProvider } from "../../utils/calendarConnect";
+import { useCalendarConnect } from "../../hooks/useCalendarConnect";
 import googleCalendarIcon from "../../assets/icons/google-calendar.svg";
 import microsoftCalendarIcon from "../../assets/icons/microsoft-calendar.webp";
 import appleCalendarIcon from "../../assets/icons/apple-calendar.webp";
 import meetingDetectedPanel from "../../assets/onboarding-notes-meeting-detected.webp";
 
-const CALENDAR_I18N_KEYS: Record<CalendarProvider, string> = {
-  google: "integrations.googleCalendar",
-  microsoft: "integrations.microsoftCalendar",
-  apple: "integrations.appleCalendar",
-};
-
 export default function CalendarConnectionsStep() {
   const { t } = useTranslation();
   const store = useSettingsStore();
-  const systemAudio = useSystemAudioPermission();
-  const [connecting, setConnecting] = useState<CalendarProvider | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [appleDenied, setAppleDenied] = useState(false);
+  const { connecting, error, appleDenied, connect } = useCalendarConnect();
   const isMac = window.electronAPI?.getPlatform?.() === "darwin";
-
-  const ensureSystemAudio = useCallback(async () => {
-    if (systemAudio.granted || !canManageSystemAudioInApp(systemAudio)) return true;
-    return systemAudio.request();
-  }, [systemAudio]);
-
-  const connect = useCallback(
-    async (provider: CalendarProvider) => {
-      setConnecting(provider);
-      setError(null);
-      setAppleDenied(false);
-      try {
-        // Recording a meeting needs system audio; connecting a calendar does not.
-        // Awaited so the permission dialog doesn't race the OAuth browser window,
-        // but a denial no longer aborts the connection — that left a user who
-        // declined the prompt unable to connect any calendar at all.
-        await ensureSystemAudio();
-
-        const result = await connectCalendar(provider);
-        if (result === "denied") {
-          // Same distinction CalendarsPane draws: only a real permission
-          // denial sends the user to Privacy settings.
-          setAppleDenied(true);
-          setError(t("integrations.appleCalendar.permissionDeniedDescription"));
-        } else if (result === "failed") {
-          setError(t(`${CALENDAR_I18N_KEYS[provider]}.connectFailedDescription`));
-        }
-      } finally {
-        setConnecting(null);
-      }
-    },
-    [ensureSystemAudio, t]
-  );
 
   useEffect(() => {
     const google = window.electronAPI?.onGcalConnectionChanged?.((data) => {

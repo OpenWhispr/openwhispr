@@ -11,7 +11,7 @@ const utterance = (over: Partial<RealtimeUtterance>): RealtimeUtterance => ({
 
 describe('mapUtterancesToSegments', () => {
   it('uses present timings, trims text, nulls speaker, and orders by index', () => {
-    const segments = mapUtterancesToSegments(
+    const { segments } = mapUtterancesToSegments(
       [
         utterance({ text: '  first  ', startMs: 100, endMs: 900 }),
         utterance({ text: 'second', startMs: 1000, endMs: 1800 }),
@@ -25,7 +25,7 @@ describe('mapUtterancesToSegments', () => {
   });
 
   it('falls back to elapsed-derived timings when the utterance timings are null', () => {
-    const segments = mapUtterancesToSegments(
+    const { segments } = mapUtterancesToSegments(
       [utterance({ text: 'a' }), utterance({ text: 'b' }), utterance({ text: 'c' })],
       30,
     );
@@ -39,17 +39,20 @@ describe('mapUtterancesToSegments', () => {
   });
 
   it('clamps endMs to be at least startMs', () => {
-    const [segment] = mapUtterancesToSegments([utterance({ startMs: 5000, endMs: 1000 })], 30);
+    const [segment] = mapUtterancesToSegments(
+      [utterance({ startMs: 5000, endMs: 1000 })],
+      30,
+    ).segments;
     expect(segment.endMs).toBeGreaterThanOrEqual(segment.startMs);
   });
 
-  it('returns an empty array for no utterances', () => {
-    expect(mapUtterancesToSegments([], 30)).toEqual([]);
+  it('returns no segments for no utterances', () => {
+    expect(mapUtterancesToSegments([], 30)).toEqual({ segments: [], untimed: [] });
   });
 
   it('saves utterances in the order spoken, not the order their transcriptions finished', () => {
     // At a leg rotation the retired leg's last turn finishes after the new leg's first.
-    const segments = mapUtterancesToSegments(
+    const { segments } = mapUtterancesToSegments(
       [
         utterance({ text: 'new leg', startMs: 60_000, endMs: 62_000 }),
         utterance({ text: 'retired leg', startMs: 58_000, endMs: 60_500 }),
@@ -65,7 +68,7 @@ describe('mapUtterancesToSegments', () => {
   });
 
   it('never places an untimed utterance before the one that finished ahead of it', () => {
-    const segments = mapUtterancesToSegments(
+    const { segments, untimed } = mapUtterancesToSegments(
       [
         utterance({ text: 'timed late', startMs: 25_000, endMs: 26_000 }),
         utterance({ text: 'b' }),
@@ -79,6 +82,7 @@ describe('mapUtterancesToSegments', () => {
       ['b', 26_000, 1],
       ['timed later', 28_000, 2],
     ]);
+    expect(untimed).toEqual([{ startMs: 26_000, endMs: 26_000 }]);
   });
 });
 

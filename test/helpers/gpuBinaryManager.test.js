@@ -16,7 +16,7 @@ require.cache[require.resolve("electron")] = {
   exports: { app: { getPath: () => userDataDir } },
 };
 require.cache[require.resolve("../../src/helpers/safeTempDir.js")] = {
-  exports: { getSafeTempDir: () => tempDir },
+  exports: { getSafeTempDir: () => (state.getSafeTempDir ? state.getSafeTempDir() : tempDir) },
 };
 
 // Pin to linux-x64 so asset-config resolution behaves identically on any host
@@ -84,10 +84,16 @@ const WhisperCudaManager = require("../../src/helpers/whisperCudaManager.js");
 const LlamaVulkanManager = require("../../src/helpers/llamaVulkanManager.js");
 const WhisperVulkanManager = require("../../src/helpers/whisperVulkanManager.js");
 
-// CUDA pins real release digests, which a stubbed archive can never hash to. Tests that
-// exercise shared pipeline behavior rather than integrity drop the pin to reach it.
+// GPU packs pin real release digests, which a stubbed archive can never hash to. Tests
+// that exercise API resolution or shared pipeline behavior drop the pin to reach them.
 function cudaManagerWithoutDigestPin() {
   const manager = new WhisperCudaManager();
+  manager.config.expectedDigests = undefined;
+  return manager;
+}
+
+function llamaManagerWithoutDigestPin() {
+  const manager = new LlamaVulkanManager();
   manager.config.expectedDigests = undefined;
   return manager;
 }
@@ -134,6 +140,7 @@ test.beforeEach(() => {
   userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "gpuBinaryManager-user-"));
   tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "gpuBinaryManager-tmp-"));
   state.release = null;
+  state.getSafeTempDir = null;
   state.fetchedUrls = [];
   state.downloads = [];
   state.extractDirs = [];
@@ -166,7 +173,7 @@ test("CUDA: resolves its exact asset from the pinned tag and installs binary + c
   const manager = cudaManagerWithoutDigestPin();
   await manager.download();
 
-  assert.match(state.fetchedUrls[0], /OpenWhispr\/whisper\.cpp\/releases\/tags\/0\.0\.11$/);
+  assert.match(state.fetchedUrls[0], /OpenWhispr\/whisper\.cpp\/releases\/tags\/0\.0\.12$/);
   assert.equal(state.downloads[0].url, "https://dl/whisper-server-linux-x64-cuda.zip");
 
   const binDir = path.join(userDataDir, "bin", "whisper-cuda");
@@ -188,11 +195,12 @@ test("CUDA: resolves its exact asset from the pinned tag and installs binary + c
   );
 });
 
-test("llama Vulkan: resolves asset by regex from the pinned tag", async () => {
+test("llama Vulkan: unpinned tag resolves asset by regex via GitHub API", async () => {
   state.release = makeRelease("llama-b9763-bin-ubuntu-vulkan-x64.tar.gz");
   state.extractedFiles = { "llama-server": "binary", "libvulkan.so.1": "lib" };
 
-  const manager = new LlamaVulkanManager();
+  const manager = llamaManagerWithoutDigestPin();
+  delete manager.config.assets["linux-x64"].assetName;
   const result = await manager.download();
 
   assert.deepEqual(result, { success: true });
@@ -200,6 +208,60 @@ test("llama Vulkan: resolves asset by regex from the pinned tag", async () => {
   const packDir = path.join(userDataDir, "bin", "llama-vulkan");
   assert.ok(fs.existsSync(path.join(packDir, "llama-server-vulkan")), "renamed output");
   assert.ok(fs.existsSync(path.join(packDir, "libvulkan.so.1")));
+});
+
+test("#3767: pinned GPU packs download directly from github.com release CDN without calling api.github.com", async () => {
+  state.extractedFiles = {
+    "llama-server": "binary",
+    "libvulkan.so.1": "lib",
+    "whisper-server-linux-x64-vulkan": "vulkan-bin",
+    "whisper-server-linux-x64-cuda": "cuda-bin",
+    "libcudart.so.12": "cudart",
+    "libcublas.so.12": "cublas",
+    "libcublasLt.so.12": "cublasLt",
+  };
+
+  for (const Manager of [LlamaVulkanManager, WhisperVulkanManager, WhisperCudaManager]) {
+    state.downloads = [];
+    state.fetchedUrls = [];
+    state.release = new Proxy(
+      {},
+      {
+        get() {
+          throw new Error(
+            "HTTP 403 fetching https://api.github.com/repos/ggml-org/llama.cpp/releases/tags/b12110"
+          );
+        },
+      }
+    );
+    const manager = new Manager();
+    const assetName = manager.config.assets["linux-x64"].assetName;
+    manager.config.expectedDigests = { [assetName]: sha256(state.archiveContent) };
+
+    await manager.download();
+
+    assert.equal(
+      state.fetchedUrls.length,
+      0,
+      `${manager.config.name} never queries api.github.com`
+    );
+    assert.match(
+      state.downloads[0].url,
+      /^https:\/\/github\.com\/[^/]+\/[^/]+\/releases\/download\/[^/]+\//
+    );
+    assert.ok(state.downloads[0].url.endsWith(`/${assetName}`));
+    assert.ok(
+      state.downloads[0].opts.expectedSize > 0,
+      `${manager.config.name} passes pinned size`
+    );
+  }
+});
+
+test("llama Vulkan: pinned digest rejects an asset that doesn't match (fail closed)", async () => {
+  state.extractedFiles = { "llama-server": "binary" };
+
+  await assert.rejects(() => new LlamaVulkanManager().download(), { message: /integrity check/ });
+  assert.equal(new LlamaVulkanManager().isDownloaded(), false);
 });
 
 test("CUDA: pinned digest rejects an asset that doesn't match (fail closed)", async () => {
@@ -250,7 +312,7 @@ test("digest: pinned match installs; API-reported digest is the fallback and als
 });
 
 test("progress: raw (downloaded, total) callback passes straight through", async () => {
-  state.release = makeRelease("llama-b9763-bin-ubuntu-vulkan-x64.tar.gz");
+  state.release = makeRelease("llama-b12110-bin-ubuntu-vulkan-x64.tar.gz");
   state.extractedFiles = { "llama-server": "binary" };
   state.downloadImpl = async (_url, dest, opts) => {
     opts.onProgress(50, 100);
@@ -259,7 +321,9 @@ test("progress: raw (downloaded, total) callback passes straight through", async
   };
 
   const calls = [];
-  await new LlamaVulkanManager().download((downloaded, total) => calls.push([downloaded, total]));
+  await llamaManagerWithoutDigestPin().download((downloaded, total) =>
+    calls.push([downloaded, total])
+  );
   assert.deepEqual(calls, [
     [50, 100],
     [100, 100],
@@ -356,12 +420,44 @@ test("cleanup on failure: archive and extract dir removed, next download can sta
   assert.equal(manager.isDownloaded(), true);
 });
 
+test("cleanup on failure: getSafeTempDir error clears downloading state so next download succeeds", async () => {
+  state.release = makeRelease("whisper-server-linux-x64-cuda.zip");
+  state.extractedFiles = {
+    "whisper-server-linux-x64-cuda": "binary",
+    "libcudart.so.12": "cudart",
+    "libcublas.so.12": "cublas",
+    "libcublasLt.so.12": "cublasLt",
+  };
+  state.getSafeTempDir = () => {
+    throw new Error("Could not create a private temporary directory.");
+  };
+
+  const manager = cudaManagerWithoutDigestPin();
+  await assert.rejects(() => manager.download(), {
+    message: /Could not create a private temporary directory/,
+  });
+  assert.equal(manager.isDownloading(), false);
+  assert.equal(manager._downloadSignal, null);
+  assert.deepEqual(await manager.cancelDownload(), {
+    success: false,
+    error: "No active download to cancel",
+  });
+
+  state.getSafeTempDir = null;
+  await manager.download();
+  assert.equal(manager.isDownloaded(), true);
+});
+
 test("disk space: failure surfaces the friendly error with the 2.5x requirement", async () => {
   state.release = makeRelease("whisper-server-linux-x64-cuda.zip", { size: 100_000_000 });
   state.diskSpace = { ok: false, availableBytes: 5_000_000 };
 
-  await assert.rejects(() => new WhisperCudaManager().download(), {
+  await assert.rejects(() => cudaManagerWithoutDigestPin().download(), {
     message: "Not enough disk space. Need ~250MB, only 5MB available.",
+  });
+
+  await assert.rejects(() => new WhisperCudaManager().download(), {
+    message: "Not enough disk space. Need ~2000MB, only 5MB available.",
   });
 });
 
@@ -391,6 +487,94 @@ test("delete: removes only the pack's own directory; other packs untouched", asy
   assert.deepEqual(llamaResult, { success: true, deletedCount: 2 });
 });
 
+test("#3511: delete reports a pack Windows wouldn't let go of instead of calling it removed", async (t) => {
+  const cudaDir = seedPack("whisper-cuda", ["whisper-server-linux-x64-cuda", "libggml-cuda.so"]);
+  const rmCalls = [];
+  t.mock.method(fs.promises, "rm", async (target, options) => {
+    rmCalls.push({ target, options });
+    throw Object.assign(new Error(`EBUSY: resource busy or locked, rmdir '${target}'`), {
+      code: "EBUSY",
+    });
+  });
+  const manager = new WhisperCudaManager();
+
+  const result = await manager.delete();
+
+  assert.equal(result.success, false);
+  assert.equal(result.deleted_count, 0, "no files were actually deleted");
+  assert.equal(result.freed_bytes, 0);
+  assert.match(result.error, /EBUSY/);
+  assert.equal(result.path, cudaDir);
+  assert.ok(fs.existsSync(path.join(cudaDir, "whisper-server-linux-x64-cuda")), "still on disk");
+  // A file antivirus or Smart App Control is scanning is retried, not given up on
+  assert.equal(rmCalls.length, 1);
+  assert.equal(rmCalls[0].options.recursive, true);
+  assert.equal(rmCalls[0].options.force, true);
+  assert.ok(rmCalls[0].options.maxRetries > 0);
+  assert.ok(rmCalls[0].options.retryDelay > 0);
+});
+
+test("#3511: delete counts a pack removed once its binary is gone, leftover libs aside", async (t) => {
+  const cudaDir = seedPack("whisper-cuda", ["whisper-server-linux-x64-cuda", "libggml-cuda.so"]);
+  fs.writeFileSync(path.join(cudaDir, "whisper-server-linux-x64-cuda"), "ab");
+  fs.writeFileSync(path.join(cudaDir, "libggml-cuda.so"), "0123456789");
+  const eperm = () => Object.assign(new Error("EPERM: operation not permitted"), { code: "EPERM" });
+  // The binary went, a locked companion library stayed
+  const rm = t.mock.method(fs.promises, "rm", async () => {
+    fs.unlinkSync(path.join(cudaDir, "whisper-server-linux-x64-cuda"));
+    throw eperm();
+  });
+
+  const result = await new WhisperCudaManager().delete();
+
+  assert.equal(result.success, true);
+  assert.equal(result.error, undefined);
+  assert.equal(result.deleted_count, 1, "only the deleted binary is counted");
+  assert.equal(result.freed_bytes, 2, "surviving companion lib bytes are not counted as freed");
+
+  // The Vulkan pack's wrapper passes the error through as it is
+  const vulkanDir = seedPack("whisper-vulkan", ["whisper-server-linux-x64-vulkan"]);
+  rm.mock.mockImplementation(async () => {
+    throw eperm();
+  });
+  const vulkanResult = await new WhisperVulkanManager().delete();
+  assert.match(vulkanResult.error, /EPERM/);
+  assert.equal(vulkanResult.deletedCount, 0);
+  assert.ok(fs.existsSync(vulkanDir));
+});
+
+test("delete succeeds cleanly when the pack folder is already absent", async () => {
+  const result = await new WhisperCudaManager().delete();
+
+  assert.equal(result.success, true);
+  assert.equal(result.deleted_count, 0);
+  assert.equal(result.freed_bytes, 0);
+  assert.equal(result.error, undefined);
+});
+
+test("#3511: download retries a locked pack folder when replacing it", async (t) => {
+  const cudaDir = seedPack("whisper-cuda", ["whisper-server-linux-x64-cuda"]);
+  state.release = makeRelease("whisper-server-linux-x64-cuda.zip");
+  state.extractedFiles = {
+    "whisper-server-linux-x64-cuda": "new-bin",
+    "libcudart.so.12": "cudart",
+    "libcublas.so.12": "cublas",
+    "libcublasLt.so.12": "cublasLt",
+  };
+  const realRm = fs.promises.rm.bind(fs.promises);
+  const binDirRmCalls = [];
+  t.mock.method(fs.promises, "rm", async (target, options) => {
+    if (target === cudaDir) binDirRmCalls.push(options);
+    return realRm(target, options);
+  });
+
+  await cudaManagerWithoutDigestPin().download();
+
+  assert.equal(binDirRmCalls.length, 1);
+  assert.ok(binDirRmCalls[0].maxRetries > 0);
+  assert.ok(binDirRmCalls[0].retryDelay > 0);
+});
+
 test("install isolation: packs sharing lib names cannot clobber each other", async () => {
   state.release = makeRelease("whisper-server-linux-x64-cuda.zip");
   state.extractedFiles = {
@@ -401,9 +585,9 @@ test("install isolation: packs sharing lib names cannot clobber each other", asy
   };
   await cudaManagerWithoutDigestPin().download();
 
-  state.release = makeRelease("llama-b9763-bin-ubuntu-vulkan-x64.tar.gz");
+  state.release = makeRelease("llama-b12110-bin-ubuntu-vulkan-x64.tar.gz");
   state.extractedFiles = { "llama-server": "bin", "libcudart.so.12": "llama-cudart" };
-  await new LlamaVulkanManager().download();
+  await llamaManagerWithoutDigestPin().download();
 
   const read = (dir) =>
     fs.readFileSync(path.join(userDataDir, "bin", dir, "libcudart.so.12"), "utf8");
@@ -730,6 +914,18 @@ test("outdated detection: an outdated pack beside a working one for the same eng
     fs.writeFileSync(path.join(vulkan.binDir, library), "x");
   }
   assert.deepEqual(detectOutdatedGpuPacks(grouped), []);
+
+  // A sibling pack opted out with WHISPER_*_ENABLED=false does not hide an outdated pack
+  try {
+    process.env.WHISPER_CUDA_ENABLED = "false";
+    fs.rmSync(path.join(vulkan.binDir, "vcruntime140.dll"));
+    for (const library of WINDOWS_MSVC_RUNTIME_LIBRARIES) {
+      fs.writeFileSync(path.join(cuda.binDir, library), "x");
+    }
+    assert.deepEqual(detectOutdatedGpuPacks(grouped), ["Vulkan whisper"]);
+  } finally {
+    delete process.env.WHISPER_CUDA_ENABLED;
+  }
 });
 
 test("getStatus reflects supported/downloaded/downloading", async () => {

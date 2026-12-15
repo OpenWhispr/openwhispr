@@ -3,7 +3,8 @@ import Foundation
 extension TypingTests {
   static func runSwipeTests(plugin: URL) {
     runSwipeClassifierTests()
-    for (language, layout) in [(TypingLanguage.english, KeyLayoutKind.qwerty), (.german, .qwertz)] {
+    for language in TypingLanguage.allCases {
+      let layout = language.defaultLayout
       let environment = BenchEnvironment(plugin: plugin, language: language, layout: layout, split: "dev")
       runSwipeDecoderTests(environment)
     }
@@ -58,11 +59,17 @@ extension TypingTests {
     var generator = SeededGenerator(seed: 11)
 
     // Repeated letters, a word along one row, a word that doubles back, umlauts and ß.
-    let words = environment.language == .german
-      ? ["hallo", "schön", "straße", "zwischen", "können", "für"]
-      : ["hello", "people", "there", "were", "letter", "quite"]
+    // Spanish and French: accented letters are swiped over their plain keys, ñ over its own.
+    let words: [String]
+    switch environment.language {
+    case .english: words = ["hello", "people", "there", "were", "letter", "quite", "all", "or", "wall", "pet"]
+    case .german: words = ["hallo", "schön", "straße", "zwischen", "können", "für"]
+    case .spanish: words = ["hola", "gracias", "también", "mañana", "pequeño", "tiempo"]
+    case .french: words = ["bonjour", "merci", "voilà", "français", "déjà", "aujourd'hui"]
+    }
+    let folding = lexicon.foldsAccents
     for word in words {
-      guard let path = SwipeSimulator.path(for: word, geometry: geometry, noise: 0, generator: &generator) else {
+      guard let path = SwipeSimulator.path(for: word, geometry: geometry, noise: 0, folding: folding, generator: &generator) else {
         check("\(name): \(word) has a path", false)
         continue
       }
@@ -82,17 +89,64 @@ extension TypingTests {
         ))
       }
       for word in decoder.decode(path: path, limit: 5) {
-        let known = lexicon.ids(forKey: TypingLexicon.key(of: word)).contains { lexicon.word($0) == word }
-        if !known || TypingLexicon.key(of: word).count < 2 { onlyWords = false }
+        let known = lexicon.ids(forKey: lexicon.key(of: word)).contains { lexicon.word($0) == word }
+        if !known || lexicon.key(of: word).count < 2 { onlyWords = false }
       }
     }
     check("\(name): a swipe only ever gives lexicon words", onlyWords)
+
+    func cleanPath(for word: String) -> [CGPoint] {
+      SwipeSimulator.path(for: word, geometry: geometry, noise: 0, folding: folding, generator: &generator) ?? []
+    }
+
+    // A coordinate that isn't finite, or is too large to square, gives nothing wherever it
+    // is in the path.
+    let valid = cleanPath(for: words[0])
+    var rejectsBadPoints = true
+    for bad in [CGFloat.nan, .infinity, -.infinity, 1e300, -1e300, 1e20] {
+      for index in [0, valid.count / 2, valid.count - 1] {
+        var path = valid
+        path[index].x = bad
+        if !decoder.decode(path: path).isEmpty { rejectsBadPoints = false }
+        path = valid
+        path[index].y = bad
+        if !decoder.decode(path: path).isEmpty { rejectsBadPoints = false }
+      }
+    }
+    check("\(name): a path with a point that isn't finite or is far off gives nothing", rejectsBadPoints)
+
+    if environment.language == .english {
+      func swipesFirst(_ word: String) -> Bool { decoder.decode(path: cleanPath(for: word)).first == word }
+
+      // Contacts: the first few in sorted order, whatever order they come in.
+      let contacts = ["Thandiwe", "Oyelaran", "Zsofia", "Kowalczyk", "Bjornsson"]
+      decoder.parameters.maxContactWords = 3
+      for order in [contacts, contacts.reversed()] {
+        decoder.setContactWords(order)
+        check("en: the first contacts in sorted order can be swiped", ["Bjornsson", "Kowalczyk", "Oyelaran"].allSatisfy(swipesFirst))
+        check("en: contacts past the limit can't be swiped", !swipesFirst("Thandiwe") && !swipesFirst("Zsofia"))
+      }
+
+      // Learned words don't count as contacts: one learned with the contacts full is swiped at once.
+      check("en: a word not learned yet can't be swiped", !swipesFirst("OpenWhispr"))
+      decoder.addLearnedWord("OpenWhispr")
+      check("en: a word learned with the contacts full is swiped first", swipesFirst("OpenWhispr"))
+      decoder.releaseIndex()
+      check("en: learned words and contacts outlive releaseIndex()", swipesFirst("OpenWhispr") && swipesFirst("Kowalczyk"))
+      decoder.setLearnedWords([])
+      check("en: cleared learned words can't be swiped, contacts still can", !swipesFirst("OpenWhispr") && swipesFirst("Kowalczyk"))
+      decoder.setContactWords([])
+    }
     check("\(name): a path of one point gives nothing", decoder.decode(path: [CGPoint(x: 50, y: 20)]).isEmpty)
     check("\(name): a path far from the keys gives nothing", decoder.decode(
       path: [CGPoint(x: -400, y: -400), CGPoint(x: -300, y: -400)]
     ).isEmpty)
     check("\(name): asking for one word gives one", decoder.decode(
-      path: SwipeSimulator.path(for: words[0], geometry: geometry, noise: 0, generator: &generator) ?? [], limit: 1
+      path: SwipeSimulator.path(for: words[0], geometry: geometry, noise: 0, folding: folding, generator: &generator) ?? [], limit: 1
     ).count == 1)
+    decoder.releaseIndex()
+    if let path = SwipeSimulator.path(for: words[0], geometry: geometry, noise: 0, folding: folding, generator: &generator) {
+      check("\(name): decoding still works after releaseIndex()", decoder.decode(path: path).first?.lowercased() == words[0])
+    }
   }
 }

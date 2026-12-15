@@ -12,6 +12,14 @@ export interface RealtimeUtterance {
   text: string;
   startMs: number | null;
   endMs: number | null;
+  avgLogprob?: number | null;
+}
+
+export interface RealtimeAudioActivity {
+  startMs: number;
+  endMs: number;
+  rms: number;
+  peak: number;
 }
 
 export interface RealtimeCallbacks {
@@ -44,6 +52,8 @@ export interface RealtimeCallbacks {
   onReconnected?: () => void;
   /** The microphone stopped or resumed delivering audio. */
   onCaptureState?: (event: { capturing: boolean; reason: string }) => void;
+  /** Local PCM chunk energy telemetry on the capture clock, for hallucination cross-checking. */
+  onAudioActivity?: (activity: RealtimeAudioActivity) => void;
   /** The server gave up transcribing a turn; its timing, when known, is where its audio sits. */
   onTranscriptionFailed?: (failure: {
     itemId: string;
@@ -77,6 +87,22 @@ interface RealtimeServerEvent {
   transcript?: string;
   audio_start_ms?: number;
   audio_end_ms?: number;
+  logprobs?: Array<{ logprob?: number }>;
+}
+
+export function computeMeanLogprob(
+  logprobs: Array<{ logprob?: number }> | undefined,
+): number | null {
+  if (!Array.isArray(logprobs) || logprobs.length === 0) return null;
+  let sum = 0;
+  let count = 0;
+  for (const entry of logprobs) {
+    if (typeof entry?.logprob === 'number' && Number.isFinite(entry.logprob)) {
+      sum += entry.logprob;
+      count += 1;
+    }
+  }
+  return count > 0 ? sum / count : null;
 }
 
 export interface RealtimeEventReducer {
@@ -166,11 +192,13 @@ export function createRealtimeEventReducer(callbacks: RealtimeCallbacks): Realti
         speechStarted.delete(itemId);
         speechOpen.delete(itemId);
         const t = timing.get(itemId) ?? { startMs: null, endMs: null };
+        const avgLogprob = computeMeanLogprob(event.logprobs);
         const utterance: RealtimeUtterance = {
           itemId,
           text: (event.transcript ?? '').trim(),
           startMs: t.startMs,
           endMs: t.endMs,
+          ...(avgLogprob !== null ? { avgLogprob } : {}),
         };
         partials.delete(itemId);
         timing.delete(itemId);

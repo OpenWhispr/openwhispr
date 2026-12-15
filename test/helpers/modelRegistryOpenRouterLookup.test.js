@@ -38,3 +38,12 @@ test("every OpenRouter vision model resolves to a registry model with vision", a
     assert.equal(getCloudModel(id, "openrouter")?.supportsVision, true, id);
   }
 });
+
+test("a pinned Anthropic model inherits its catalog entry's screenshot support", async () => {
+  const { getCloudModel } = await load();
+  const pinned = "claude-haiku-4-5-20251001";
+  assert.equal(getCloudModel(pinned, "anthropic")?.id, "claude-haiku-4-5");
+  assert.equal(getCloudModel(pinned, "anthropic")?.supportsVision, true);
+  assert.equal(getCloudModel("claude-unknown-20251001", "anthropic"), undefined);
+  assert.equal(getCloudModel(pinned, "custom"), undefined);
+});

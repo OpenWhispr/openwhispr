@@ -6,6 +6,10 @@ import AssistantNoteUndoListener from "../notes/AssistantNoteUndoListener";
 import { mirrorActiveAccountScope } from "../../lib/accountScopeMirror";
 import { subscribeAuthBoundary } from "../../lib/authRequestContext";
 import { usePolicyStore } from "../../stores/policyStore";
+import {
+  isInferenceRouteCurrent,
+  subscribeInferenceRouteChange,
+} from "../../stores/enterpriseIdentityStore";
 import { isAgentAllowed, isScreenContextAllowed } from "../../stores/policyRules";
 import {
   getSettings,
@@ -33,6 +37,7 @@ import { getSelectionCaptureDisposition } from "../../helpers/selectionEditing";
 import { markdownToPlainText } from "../../helpers/markdownToPlainText";
 import type { ToneAppCategory } from "../../config/toneStyle";
 import { useSkillApprovalStore } from "../../stores/skillApprovalStore";
+import { useNoteApprovalStore } from "../../stores/noteApprovalStore";
 import { INTERACTION_TOOL_NAMES } from "../../services/tools/interactionTools";
 import { captureScreenNow } from "../../services/tools/lookAtScreenTool";
 import type { ChatImageAttachment, Message } from "../chat/types";
@@ -201,7 +206,7 @@ function replyToCard(card: PendingCard, text: string, take: ReplyTake): boolean 
 async function captureRequestScreen(): Promise<ChatImageAttachment | null> {
   if (!getSettings().voiceAgentScreenContext || !isScreenContextAllowed(usePolicyStore.getState()))
     return null;
-  return captureScreenNow();
+  return captureScreenNow(isCloudDictationAgentMode() ? { preuploadCloud: true } : undefined);
 }
 
 const releaseCapture = (sessionId: string | null | undefined) => {
@@ -310,16 +315,21 @@ export default function AgentWindow() {
   const interactions = useAgentInteractionStore((store) => store.entries);
   const approvals = useConnectorApprovalStore((store) => store.entries);
   const skillApprovals = useSkillApprovalStore((store) => store.entries);
+  const noteApprovals = useNoteApprovalStore((store) => store.entries);
   const pendingCards = useMemo(
-    () => findPendingCards(shown, interactions, approvals, { skillApprovals }),
-    [approvals, interactions, shown, skillApprovals]
+    () => findPendingCards(shown, interactions, approvals, { skillApprovals, noteApprovals }),
+    [approvals, interactions, noteApprovals, shown, skillApprovals]
   );
   const pendingCard = pendingCards[0] ?? null;
   // What the composer answers: a restored question too, though nothing waits on it.
   const answerableCard = useMemo(
     () =>
-      findPendingCard(shown, interactions, approvals, { includeRestored: true, skillApprovals }),
-    [approvals, interactions, shown, skillApprovals]
+      findPendingCard(shown, interactions, approvals, {
+        includeRestored: true,
+        skillApprovals,
+        noteApprovals,
+      }),
+    [approvals, interactions, noteApprovals, shown, skillApprovals]
   );
   // A card waiting on the user or sending carries the turn: the pill reads as
   // at rest. Stop stays only beside a card with no dismiss control of its own
@@ -713,10 +723,9 @@ export default function AgentWindow() {
           }
           const edited =
             target.value.slice(0, target.start) + replacement + target.value.slice(target.end);
-          const fieldValue = target.field === "subject" ? edited.replace(/[\r\n]+/g, " ") : edited;
           updateApprovalDraft(
             target.key,
-            entry.draft.fields ? { fields: { [target.field]: fieldValue } } : { body: fieldValue }
+            entry.draft.fields ? { fields: { [target.field]: edited } } : { body: edited }
           );
         } else {
           const result = await window.electronAPI?.replaceSelectedText?.(
@@ -1363,18 +1372,23 @@ export default function AgentWindow() {
     if (selectionEditRef.current) dropTake();
     else cancelTurn();
   }, [cancelCaretDelivery, cancelTurn, dropTake, replyId]);
-  useEffect(
-    () =>
-      subscribeAuthBoundary(() => {
-        dropTake();
-        stopReading();
-        cancelVoiceModelDownload();
-        void endVoiceCall();
-        dispatch({ type: "endCall" });
-        dispatch({ type: "setDraft", draft: "" });
-      }),
-    [cancelVoiceModelDownload, dispatch, dropTake, endVoiceCall, stopReading]
-  );
+  useEffect(() => {
+    const reset = (): void => {
+      dropTake();
+      stopReading();
+      cancelVoiceModelDownload();
+      void endVoiceCall();
+      dispatch({ type: "endCall" });
+      dispatch({ type: "setDraft", draft: "" });
+    };
+    // A take, call, or draft begun on the agent's managed route never goes to another provider.
+    const offRoute = subscribeInferenceRouteChange(reset, "dictationAgent");
+    const offAuth = subscribeAuthBoundary(reset);
+    return () => {
+      offRoute();
+      offAuth();
+    };
+  }, [cancelVoiceModelDownload, dispatch, dropTake, endVoiceCall, stopReading]);
   // Bumped when the user opens another chat, so the list starts again at the
   // newest message instead of wherever the previous chat was scrolled.
   const [openedChat, setOpenedChat] = useState(0);
@@ -1537,6 +1551,18 @@ export default function AgentWindow() {
       dispatch({ type: "show", layout, input: "keyboard" });
     },
     command: (command) => {
+      // Spoken on a managed route this window has since left: it says so rather than answer.
+      if (
+        command.inferenceRoute !== undefined &&
+        !isInferenceRouteCurrent(command.inferenceRoute, "dictationAgent", command.workspaceId)
+      ) {
+        if (!stateRef.current.visible) dispatch({ type: "show", layout: "pill", input: "voice" });
+        dispatch({
+          type: "notice",
+          notice: "hooks.audioRecording.commandWorkspaceChanged.description",
+        });
+        return;
+      }
       if (refuseIfRestricted()) return;
       setRefusal(null);
       // A call can't be running (it holds the mic): one stopped or that couldn't start is left.
@@ -1858,7 +1884,7 @@ export default function AgentWindow() {
             ) : null}
             {/* The typing pill shows no notices: why a call ended shows here. */}
             {!inModal && notice ? (
-              <p className="px-1 pb-1 text-xs text-muted-foreground">{notice}</p>
+              <p className="px-1 pb-1 text-xs text-secondary">{notice}</p>
             ) : null}
           </>
         }
@@ -1868,16 +1894,16 @@ export default function AgentWindow() {
   };
 
   const emptyState = refusal ? (
-    <div className="flex flex-1 flex-col items-center justify-center gap-2 px-8 text-center text-sm text-muted-foreground">
-      <BrandMarkIcon size={22} className="text-primary" />
+    <div className="flex flex-1 flex-col items-center justify-center gap-2 px-8 text-center text-sm text-secondary">
+      <BrandMarkIcon size={22} className="text-brand-solid" />
       <p dir="auto">{t(refusal)}</p>
     </div>
   ) : state.input === "keyboard" && !state.call && !forkOrigin?.parentTitle ? (
     // A fork with nothing of its own yet shows just its chip.
     <div className="flex flex-1 flex-col items-center justify-center gap-2 text-center">
-      <BrandMarkIcon size={22} className="text-primary" />
-      <p className="text-lg font-medium text-foreground">{t("agentWindow.empty.title")}</p>
-      <p className="text-sm text-muted-foreground">{t("agentWindow.empty.description")}</p>
+      <BrandMarkIcon size={22} className="text-brand-solid" />
+      <p className="text-lg font-medium text-primary">{t("agentWindow.empty.title")}</p>
+      <p className="text-sm text-secondary">{t("agentWindow.empty.description")}</p>
     </div>
   ) : null;
 
@@ -2030,7 +2056,7 @@ export default function AgentWindow() {
               ) : (
                 <div className="flex flex-col items-center gap-2">
                   {state.input === "keyboard" && notice && (
-                    <p className="self-start px-1 text-xs text-muted-foreground">{notice}</p>
+                    <p className="self-start px-1 text-xs text-secondary">{notice}</p>
                   )}
                   {state.selectedContext && <div className="w-full">{pendingContext(false)}</div>}
                   {state.input === "keyboard" ? (
@@ -2075,7 +2101,7 @@ export default function AgentWindow() {
                     <div
                       key={depth}
                       aria-hidden="true"
-                      className="-mb-4 h-6.5 self-stretch rounded-t-2xl border-x border-t border-border/50 bg-surface-1"
+                      className="-mb-4 h-6.5 self-stretch rounded-t-2xl border-x border-t border-default/50 bg-surface-secondary"
                       style={{ marginInline: (questionsBehind - depth) * 8 }}
                     />
                   ))}
@@ -2084,7 +2110,7 @@ export default function AgentWindow() {
                     "flex max-h-[520px] max-w-full shrink-0 flex-col",
                     callAbovePill
                       ? "w-[420px] items-center"
-                      : "agent-chat-scroll overflow-y-auto rounded-2xl border border-border/50 shadow-[var(--shadow-card)] [&>*>*]:my-0",
+                      : "agent-chat-scroll overflow-y-auto rounded-2xl border border-default/50 shadow-[var(--shadow-card)] [&>*>*]:my-0",
                     // An answer or connect card is the call's wide card; a question the narrower one.
                     !callAbovePill && (wideCallCard ? "w-[450px]" : "w-[420px]")
                   )}
@@ -2112,7 +2138,7 @@ export default function AgentWindow() {
               onPointerMove={(event) => {
                 if (event.movementX || event.movementY) nudge.cancel();
               }}
-              className="agent-chat-scroll flex max-h-[400px] w-[420px] shrink-0 flex-col overflow-y-auto rounded-2xl border border-border/50 shadow-[var(--shadow-card)] [&>*>*]:my-0"
+              className="agent-chat-scroll flex max-h-[400px] w-[420px] shrink-0 flex-col overflow-y-auto rounded-2xl border border-default/50 shadow-[var(--shadow-card)] [&>*>*]:my-0"
             >
               <ToolCallCard messageId={pendingCard.messageId} toolCall={pendingCard.toolCall} />
             </div>

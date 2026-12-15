@@ -56,6 +56,31 @@ test("a stop requested during startup waits for startup and tears down that sess
   assert.deepEqual(events, ["start:meeting-1:begin", "start:meeting-1:end", "stop:meeting-1"]);
 });
 
+test("owner loss cancels reconnect during a user stop and preserves its audit reason", async () => {
+  const owner = createOwnerWebContents();
+  const wait = createDeferred();
+  const events = [];
+  const lifecycle = createMeetingTranscriptionLifecycle({
+    start: async () => ({ success: true }),
+    stop: async (id, reason) => {
+      events.push([id, reason]);
+      await wait.promise;
+      return { success: true };
+    },
+    onOwnerLost: (id) => events.push([id, "cancel reconnect"]),
+  });
+  await lifecycle.startSession({ sessionId: "take", ownerWebContents: owner });
+  const stopped = lifecycle.stopSession("take", "user");
+  await Promise.resolve();
+  owner.emit("render-process-gone");
+  wait.resolve();
+  await stopped;
+  assert.deepEqual(events, [
+    ["take", "user"],
+    ["take", "cancel reconnect"],
+  ]);
+});
+
 test("owner loss during startup tears down after the deferred start settles", async () => {
   const startDeferred = createDeferred();
   const stopCompleted = createDeferred();
@@ -270,4 +295,122 @@ test("a stop passes its reason through, owner loss stops as window-lost", async 
     ["s1", "auto-end"],
     ["s2", "window-lost"],
   ]);
+});
+
+test("a stop aborts the start it interrupts, and a stop after the start succeeded still stops cleanly", async () => {
+  const startDeferred = createDeferred();
+  let startSignal;
+  const stops = [];
+  const lifecycle = createMeetingTranscriptionLifecycle({
+    start: async ({ signal }) => {
+      startSignal = signal;
+      await startDeferred.promise;
+      return signal.aborted ? { success: false, error: "aborted" } : { success: true };
+    },
+    stop: async (sessionId, reason) => {
+      stops.push([sessionId, reason]);
+      return { success: true };
+    },
+  });
+
+  const startPromise = lifecycle.startSession({
+    sessionId: "meeting-1",
+    ownerWebContents: createOwnerWebContents(),
+    options: {},
+  });
+  await Promise.resolve();
+  assert.equal(startSignal.aborted, false);
+  const stopPromise = lifecycle.stopSession("meeting-1", "user");
+  assert.equal(startSignal.aborted, true, "the connect is told at once, not after it settles");
+  startDeferred.resolve();
+  assert.equal((await startPromise).success, false);
+  assert.deepEqual(await stopPromise, { success: true });
+
+  const liveLifecycle = createMeetingTranscriptionLifecycle({
+    start: async ({ signal }) => {
+      startSignal = signal;
+      return { success: true };
+    },
+    stop: async (sessionId, reason) => {
+      stops.push([sessionId, reason]);
+      return { success: true };
+    },
+  });
+  assert.equal(
+    (
+      await liveLifecycle.startSession({
+        sessionId: "meeting-2",
+        ownerWebContents: createOwnerWebContents(),
+        options: {},
+      })
+    ).success,
+    true
+  );
+  assert.equal(startSignal.aborted, false);
+  assert.deepEqual(await liveLifecycle.stopSession("meeting-2", "user"), { success: true });
+  assert.deepEqual(stops, [["meeting-2", "user"]]);
+});
+
+test("onQueued runs once a stop can find the session", async () => {
+  const startDeferred = createDeferred();
+  const stops = [];
+  let lifecycle;
+  lifecycle = createMeetingTranscriptionLifecycle({
+    start: async () => {
+      await startDeferred.promise;
+      return { success: true };
+    },
+    stop: async (sessionId) => {
+      stops.push(sessionId);
+      return { success: true };
+    },
+  });
+  let stopFromQueued;
+  const startPromise = lifecycle.startSession({
+    sessionId: "meeting-1",
+    ownerWebContents: createOwnerWebContents(),
+    options: {},
+    onQueued: () => {
+      stopFromQueued = lifecycle.stopSession("meeting-1", "user");
+    },
+  });
+  startDeferred.resolve();
+  assert.deepEqual(await startPromise, {
+    success: false,
+    error: "Start canceled",
+    reason: "canceled",
+    sessionId: "meeting-1",
+  });
+  assert.deepEqual(await stopFromQueued, { success: true });
+  assert.deepEqual(stops, [], "a start that never ran has nothing to stop");
+});
+
+test("quitting stops starts still in progress and leaves a live recording to its own stop", async () => {
+  const live = createMeetingTranscriptionLifecycle({
+    start: async () => ({ success: true }),
+    stop: async () => ({ success: true }),
+  });
+  await live.startSession({ sessionId: "live", ownerWebContents: createOwnerWebContents() });
+  assert.deepEqual(await live.stopStartingSessions("app-quit"), []);
+
+  const startDeferred = createDeferred();
+  let startSignal;
+  const starting = createMeetingTranscriptionLifecycle({
+    start: async ({ signal }) => {
+      startSignal = signal;
+      await startDeferred.promise;
+      return { success: false };
+    },
+    stop: async () => ({ success: true }),
+  });
+  const startPromise = starting.startSession({
+    sessionId: "connecting",
+    ownerWebContents: createOwnerWebContents(),
+  });
+  await Promise.resolve();
+  const quitting = starting.stopStartingSessions("app-quit");
+  assert.equal(startSignal.aborted, true);
+  startDeferred.resolve();
+  await startPromise;
+  assert.deepEqual(await quitting, [{ status: "fulfilled", value: { success: true } }]);
 });

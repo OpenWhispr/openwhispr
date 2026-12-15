@@ -31,6 +31,7 @@ import {
 } from "./chatPersistence";
 import type { SendToAIOptions, TurnDetails } from "./chatTurnEngine";
 import { isConversationInScope, resolveAssistantScopeSpaceIds } from "../../lib/assistantNoteScope";
+import { captureInferenceOwner } from "../../stores/enterpriseIdentityStore";
 import { useSourceNote, type SourceNote } from "./useSourceNote";
 import type { ChatSkills } from "./chatSkillMemory";
 import type { AgentState, Message, ToolCallInfo } from "./types";
@@ -47,6 +48,7 @@ interface LoadedSnapshot {
 export interface MainChatSession {
   selection: ChatSelection;
   loading: boolean;
+  settlingNote: boolean;
   messages: Message[];
   agentState: AgentState;
   toolStatus: string;
@@ -393,6 +395,7 @@ export function useMainChatSession(): MainChatSession {
   const send = useCallback(
     async (text: string, options?: SendToAIOptions): Promise<boolean> => {
       const expectedToken = selectionToken();
+      const sameRoute = captureInferenceOwner("chatIntelligence");
       const currentSelection = useChatTurnStore.getState().selection;
       if (
         currentSelection.kind === "conversation" &&
@@ -407,6 +410,7 @@ export function useMainChatSession(): MainChatSession {
         const scopeSpaceIds = await resolveAssistantScopeSpaceIds();
         if (
           selectionToken() !== expectedToken ||
+          !sameRoute() ||
           !row ||
           !isConversationInScope(row, scopeSpaceIds)
         )
@@ -414,7 +418,7 @@ export function useMainChatSession(): MainChatSession {
         // Another window running this conversation (or holding its question) keeps it.
         const id = currentSelection.conversationId;
         const claim = await claimChatConversation(id);
-        if (selectionToken() !== expectedToken) {
+        if (selectionToken() !== expectedToken || !sameRoute()) {
           if (claim?.owned) releaseConversation(id);
           return false;
         }
@@ -439,6 +443,7 @@ export function useMainChatSession(): MainChatSession {
           currentSelection.kind === "conversation" ? (loaded?.noteId ?? undefined) : undefined,
         sourceNoteSpaceId:
           currentSelection.kind === "conversation" ? source.sourceNote?.spaceId : undefined,
+        sameRoute,
         options,
       });
       if (currentSelection.kind === "conversation") {
@@ -473,6 +478,7 @@ export function useMainChatSession(): MainChatSession {
   return {
     selection,
     loading: !validated,
+    settlingNote: Boolean(entry?.settlingNote),
     messages: !ready
       ? EMPTY_MESSAGES
       : (entry?.messages ??

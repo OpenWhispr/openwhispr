@@ -57,6 +57,7 @@ export function useAgentChat({
     allowConnectors: true,
     allowInteractions: true,
     screenOnRequest: true,
+    allowNoteApprovals: true,
     skillsEnabled: true,
     onStreamComplete: persistence.saveAssistantMessage,
     claimConversation: persistence.claimConversation,
@@ -74,6 +75,7 @@ export function useAgentChat({
     persistence,
     streaming,
     createConversation,
+    inferenceScope: "dictationAgent",
     onSendingChange: setSubmissionInFlight,
   });
   // The send in flight, so a spoken turn can wait for a stopped one to let go.

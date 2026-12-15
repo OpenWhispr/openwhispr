@@ -25,10 +25,37 @@ function frameEnergy(samples, offset, frameBytes) {
   return sum;
 }
 
-function windowEnergy(energies, start) {
+function windowEnergy(energies, start, windowFrames) {
   let sum = 0;
-  for (let i = start; i < start + PAUSE_FRAMES; i++) sum += energies[i];
+  for (let i = start; i < start + windowFrames; i++) sum += energies[i];
   return sum;
+}
+
+// Finds the quietest contiguous windowFrames stretch within [fromFrame, toFrame).
+// Windows are summed afresh rather than slid so equal stretches of digital
+// silence compare equal and a run of them resolves to its middle frame.
+function findQuietestEnergyWindow(
+  energies,
+  windowFrames,
+  { fromFrame = 0, toFrame = energies.length } = {}
+) {
+  if (toFrame - fromFrame < windowFrames || windowFrames <= 0) return null;
+  let quietestEnergy = Infinity;
+  let runStart = fromFrame;
+  let runEnd = fromFrame;
+  for (let start = fromFrame; start + windowFrames <= toFrame; start++) {
+    const energy = windowEnergy(energies, start, windowFrames);
+    if (energy < quietestEnergy) {
+      quietestEnergy = energy;
+      runStart = start;
+      runEnd = start;
+    } else if (energy === quietestEnergy && runEnd === start - 1) {
+      runEnd = start;
+    }
+  }
+  const limitEnergy = windowEnergy(energies, toFrame - windowFrames, windowFrames);
+  const midFrame = Math.floor((runStart + runEnd + windowFrames) / 2);
+  return { quietestEnergy, limitEnergy, runStart, runEnd, midFrame };
 }
 
 // Returns the byte offset to cut at within [from, to]; `to` is the hard limit.
@@ -40,25 +67,9 @@ function findPauseCut(samples, from, to, frameBytes) {
     energies.push(frameEnergy(samples, from + frame * frameBytes, frameBytes));
   }
 
-  // Windows are summed afresh rather than slid, so equal stretches of digital
-  // silence compare equal. A run of them is cut in its middle, away from the
-  // words on either side.
-  let quietestEnergy = Infinity;
-  let runStart = 0;
-  let runEnd = 0;
-  for (let start = 0; start + PAUSE_FRAMES <= frameCount; start++) {
-    const energy = windowEnergy(energies, start);
-    if (energy < quietestEnergy) {
-      quietestEnergy = energy;
-      runStart = start;
-      runEnd = start;
-    } else if (energy === quietestEnergy && runEnd === start - 1) {
-      runEnd = start;
-    }
-  }
-  const limitEnergy = windowEnergy(energies, frameCount - PAUSE_FRAMES);
-  if (quietestEnergy >= limitEnergy * PAUSE_ENERGY_RATIO) return to;
-  return from + Math.floor((runStart + runEnd + PAUSE_FRAMES) / 2) * frameBytes;
+  const found = findQuietestEnergyWindow(energies, PAUSE_FRAMES);
+  if (!found || found.quietestEnergy >= found.limitEnergy * PAUSE_ENERGY_RATIO) return to;
+  return from + found.midFrame * frameBytes;
 }
 
 // samples: Buffer of float32 PCM. Returns subarrays that together cover the
@@ -90,4 +101,4 @@ function splitAtPauses(samples, { sampleRate, maxSegmentSeconds }) {
   return segments;
 }
 
-module.exports = { splitAtPauses };
+module.exports = { splitAtPauses, findQuietestEnergyWindow };

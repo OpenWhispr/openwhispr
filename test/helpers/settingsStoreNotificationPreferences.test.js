@@ -59,6 +59,35 @@ test("startup syncs the full saved notification snapshot once", async (t) => {
   ]);
 });
 
+test("a changed preference is sent by the window that changed it, not by one mirroring it", async (t) => {
+  const storageListeners = [];
+  const sent = [];
+  const { storage, useSettingsStore } = await startSettings(t, {
+    storageListeners,
+    syncNotificationPreferences: async (prefs) => {
+      sent.push(prefs);
+    },
+  });
+  sent.length = 0;
+  const state = useSettingsStore.getState();
+  state.setNotificationsEnabled(false);
+  state.setNotifyMeetingDetection(false);
+  state.setNotifyCalendarReminders(false);
+  state.setMeetingProcessDetection(false);
+  assert.deepEqual(sent, [
+    { notificationsEnabled: false },
+    { notifyMeetingDetection: false },
+    { notifyCalendarReminders: false },
+    { meetingProcessDetection: false },
+  ]);
+
+  storageListeners.forEach((listener) =>
+    listener({ key: "notificationsEnabled", newValue: "true", storageArea: storage })
+  );
+  assert.equal(useSettingsStore.getState().notificationsEnabled, true);
+  assert.equal(sent.length, 4);
+});
+
 test("apps ignored from another window arrive as a list", async (t) => {
   const storageListeners = [];
   const { storage, useSettingsStore } = await startSettings(t, { storageListeners });

@@ -10,6 +10,7 @@ const config = require("../../electron-builder.json");
 const afterPack = require("../../scripts/afterPack").default;
 const afterSign = require("../../scripts/afterSign").default;
 const { buildPeImage } = require("../helpers/harness/peFixture");
+const { WINDOWS_MSVC_RUNTIME_LIBRARIES } = require("../../src/helpers/whisperCppRelease");
 
 const appPublisher = config.win.azureSignOptions.publisherName;
 const microsoft =
@@ -51,6 +52,10 @@ function buildContext(
   return { context, signed, commands };
 }
 
+function expectedFilesArg(files, mapFile = (file) => file) {
+  return `-Files '${files.map(mapFile).join(",").replace(/'/g, "''")}'`;
+}
+
 test("signs unsigned native modules and preserves valid Microsoft signatures", async () => {
   const { signWindowsNativeModules } = require("../../scripts/lib/windows-signatures");
   const { context, signed, commands } = buildContext([
@@ -67,34 +72,101 @@ test("signs unsigned native modules and preserves valid Microsoft signatures", a
 
   await signWindowsNativeModules(context);
 
-  assert.deepEqual(signed, [
-    path.join("resources", "app.asar.unpacked", "better_sqlite3.node"),
-    path.join("resources", "bin", "ow-onnxrt.dll"),
-    path.join("resources", "bin", "other.dll"),
-  ]);
+  // First unsigned module primes electron-builder's signer; remaining modules
+  // are batch-signed in a single Invoke-TrustedSigning PowerShell call.
+  assert.deepEqual(signed, [path.join("resources", "app.asar.unpacked", "better_sqlite3.node")]);
+  assert.equal(commands.length, 2);
   assert.match(commands[0], /fixture''s unpacked app/);
   assert.match(commands[0], /\$extensions = '\.dll', '\.node';/);
   assert.match(commands[0], /verify \/pa \/tw /);
+  const expectedFiles = expectedFilesArg([
+    path.join(context.appOutDir, "resources", "bin", "ow-onnxrt.dll"),
+    path.join(context.appOutDir, "resources", "bin", "other.dll"),
+  ]);
+  assert.match(commands[1], /Invoke-TrustedSigning/);
+  assert.match(commands[1], /-Endpoint 'https:\/\/eus\.codesigning\.azure\.net\/'/);
+  assert.match(commands[1], /-CertificateProfileName 'openwhispr-release'/);
+  assert.match(commands[1], /-CodeSigningAccountName 'OpenWhispr'/);
+  assert.ok(commands[1].includes(expectedFiles));
+  assert.doesNotMatch(commands[1], /@\(/);
+  assert.doesNotMatch(commands[1], /DirectML\.dll|already-signed\.dll|better_sqlite3\.node/);
   assert.equal(config.win.signExts, undefined);
 });
 
-test("afterPack signs native modules in the packaged Windows app", async (t) => {
+test("batchSignWithAzure chunks files by AZURE_SIGN_BATCH_SIZE with comma-separated -Files strings", async () => {
+  const {
+    AZURE_SIGN_BATCH_SIZE,
+    batchSignWithAzure,
+  } = require("../../scripts/lib/windows-signatures");
+  const { context, commands } = buildContext([]);
+  const vm = await context.packager.vm.value;
+  vm.toVmFile = (file) => `Z:${file}`;
+  const files = Array.from({ length: AZURE_SIGN_BATCH_SIZE + 1 }, (_, index) =>
+    path.join(context.appOutDir, "resources", "bin", `module-${index}.dll`)
+  );
+
+  await batchSignWithAzure(context, files);
+
+  assert.equal(commands.length, 2);
+  assert.ok(commands[0].includes(expectedFilesArg(files.slice(0, AZURE_SIGN_BATCH_SIZE), vm.toVmFile)));
+  assert.ok(commands[1].includes(expectedFilesArg(files.slice(AZURE_SIGN_BATCH_SIZE), vm.toVmFile)));
+  assert.doesNotMatch(commands[0], /@\(/);
+  assert.doesNotMatch(commands[1], /@\(/);
+});
+
+test("batchSignWithAzure skips PowerShell when no files are provided", async () => {
+  const { batchSignWithAzure } = require("../../scripts/lib/windows-signatures");
+  const { context, commands } = buildContext([]);
+
+  await batchSignWithAzure(context, []);
+
+  assert.deepEqual(commands, []);
+});
+
+test("falls back to sequential signIf when Azure Trusted Signing is not configured", async () => {
+  const { signWindowsNativeModules } = require("../../scripts/lib/windows-signatures");
+  const { context, signed, commands } = buildContext([
+    { file: "resources\\app.asar.unpacked\\better_sqlite3.node", error: "No signature found" },
+    { file: "resources\\bin\\ow-onnxrt.dll", error: "Hash mismatch" },
+  ]);
+  context.packager.platformSpecificBuildOptions = {
+    ...config.win,
+    azureSignOptions: null,
+    signtoolOptions: { publisherName: appPublisher },
+  };
+
+  await signWindowsNativeModules(context);
+
+  assert.deepEqual(signed, [
+    path.join("resources", "app.asar.unpacked", "better_sqlite3.node"),
+    path.join("resources", "bin", "ow-onnxrt.dll"),
+  ]);
+  assert.equal(commands.length, 1);
+});
+
+// The files afterPack checks for in a packaged Windows app
+function packagedWindowsApp(t, { add = [], omit = [] } = {}) {
   const appOutDir = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-afterpack-"));
   t.after(() => fs.rmSync(appOutDir, { recursive: true, force: true }));
-  const unpacked = path.join(appOutDir, "resources", "app.asar.unpacked");
-  for (const file of [
+  const unpacked = path.join("resources", "app.asar.unpacked");
+  const bin = path.join("resources", "bin");
+  const files = [
     path.join(unpacked, "node_modules", "ffmpeg-static", "ffmpeg.exe"),
     path.join(unpacked, "node_modules", "ps-list", "vendor", "fastlist-0.3.0-x64.exe"),
     path.join(unpacked, "src", "workers", "onnxWorker.js"),
-    path.join(appOutDir, "resources", "bin", "ow-onnxrt.dll"),
-    path.join(appOutDir, "resources", "bin", "windows-key-listener.exe"),
-    path.join(appOutDir, "resources", "bin", "windows-fast-paste.exe"),
-  ]) {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, "");
+    path.join(bin, "ow-onnxrt.dll"),
+    path.join(bin, "windows-key-listener.exe"),
+    path.join(bin, "windows-fast-paste.exe"),
+    ...WINDOWS_MSVC_RUNTIME_LIBRARIES.map((library) => path.join(bin, "llama", library)),
+    ...add,
+  ].filter((file) => !omit.includes(file));
+  for (const file of files) {
+    fs.mkdirSync(path.dirname(path.join(appOutDir, file)), { recursive: true });
+    fs.writeFileSync(path.join(appOutDir, file), "");
   }
   // The voice runtime afterPack checks and makes private on Windows.
   const ortBinding = path.join(
+    appOutDir,
     unpacked,
     "node_modules",
     "onnxruntime-node",
@@ -112,7 +184,7 @@ test("afterPack signs native modules in the packaged Windows app", async (t) => 
     path.join(ortBinding, "onnxruntime_binding.node"),
     buildPeImage({ imports: ["KERNEL32.dll", "onnxruntime.dll"] })
   );
-  const ortWeb = path.join(unpacked, "node_modules", "onnxruntime-web", "dist");
+  const ortWeb = path.join(appOutDir, unpacked, "node_modules", "onnxruntime-web", "dist");
   fs.mkdirSync(ortWeb, { recursive: true });
   for (const file of [
     "ort.node.min.js",
@@ -123,6 +195,11 @@ test("afterPack signs native modules in the packaged Windows app", async (t) => 
   }
   t.mock.method(console, "log", () => {});
   t.mock.method(console, "warn", () => {});
+  return appOutDir;
+}
+
+test("afterPack signs native modules in the packaged Windows app", async (t) => {
+  const appOutDir = packagedWindowsApp(t);
   const { context, signed, commands } = buildContext(
     [{ file: "resources\\app.asar.unpacked\\better_sqlite3.node", error: "No signature found" }],
     { appOutDir }
@@ -132,6 +209,30 @@ test("afterPack signs native modules in the packaged Windows app", async (t) => 
 
   assert.deepEqual(signed, [path.join("resources", "app.asar.unpacked", "better_sqlite3.node")]);
   assert.match(commands[0], /\$extensions = '\.dll', '\.node';/);
+});
+
+// whisper-server loads every ggml library beside it, and llama.cpp's crashed it
+// at startup in 1.12.1 on Windows
+test("afterPack fails a package with a ggml library beside whisper-server", async (t) => {
+  const appOutDir = packagedWindowsApp(t, {
+    add: [path.join("resources", "bin", "ggml-base.dll")],
+  });
+  const { context, signed } = buildContext([], { appOutDir });
+
+  await assert.rejects(afterPack(context), /ggml-base\.dll must not ship/);
+  assert.deepEqual(signed, []);
+});
+
+test("afterPack fails a Windows package without the MSVC runtime beside llama-server", async (t) => {
+  const appOutDir = packagedWindowsApp(t, {
+    omit: [path.join("resources", "bin", "llama", WINDOWS_MSVC_RUNTIME_LIBRARIES[0])],
+  });
+  const { context, signed } = buildContext([], { appOutDir });
+
+  await assert.rejects(afterPack(context), (error) =>
+    error.message.includes(`${WINDOWS_MSVC_RUNTIME_LIBRARIES[0]} missing from`)
+  );
+  assert.deepEqual(signed, []);
 });
 
 test("both signing hooks are registered with electron-builder", () => {

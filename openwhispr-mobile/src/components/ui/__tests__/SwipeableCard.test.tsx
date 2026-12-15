@@ -6,15 +6,19 @@ import { SwipeableCard } from '../SwipeableCard';
 const mockSharedValues: { value: number }[] = [];
 
 jest.mock('react-native-reanimated', () => {
+  const React = require('react');
   const { View } = require('react-native');
   const easing = { cubic: 'cubic', quad: 'quad', out: () => 'out', in: () => 'in' };
   return {
     __esModule: true,
     default: { View },
     useSharedValue: (initial: number) => {
-      const sharedValue = { value: initial };
-      mockSharedValues.push(sharedValue);
-      return sharedValue;
+      const ref = React.useRef(null as { value: number } | null);
+      if (ref.current === null) {
+        ref.current = { value: initial };
+        mockSharedValues.push(ref.current);
+      }
+      return ref.current;
     },
     useAnimatedStyle: () => ({}),
     // Animations land on their target at once, finishing callbacks included.
@@ -67,5 +71,32 @@ describe('SwipeableCard', () => {
     restore();
 
     expect(translateX()).toBe(0);
+  });
+
+  it('uses the live window width after a fold/unfold resize when sliding out on Delete', () => {
+    const ReactNative = require('react-native');
+    const dimensions = jest.spyOn(ReactNative, 'useWindowDimensions');
+    const onDelete = jest.fn();
+    try {
+      dimensions.mockReturnValue({ width: 466, height: 852, scale: 3, fontScale: 1 });
+      const { rerender } = render(
+        <SwipeableCard onDelete={onDelete}>
+          <Text>Row</Text>
+        </SwipeableCard>,
+      );
+
+      // Unfold from Duo outer (466pt) to inner sideways (951pt) before tapping Delete.
+      dimensions.mockReturnValue({ width: 951, height: 669, scale: 3, fontScale: 1 });
+      rerender(
+        <SwipeableCard onDelete={onDelete}>
+          <Text>Row</Text>
+        </SwipeableCard>,
+      );
+
+      fireEvent.press(screen.getByLabelText('Delete'));
+      expect(translateX()).toBe(-951);
+    } finally {
+      dimensions.mockRestore();
+    }
   });
 });

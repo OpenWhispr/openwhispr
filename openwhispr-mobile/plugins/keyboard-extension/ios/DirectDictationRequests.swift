@@ -13,6 +13,9 @@ struct DirectRequestContext: Equatable {
   let translationTarget: String?
   /// The target's English label, which the prompt names.
   let translationLabel: String?
+  /// The take is a spoken instruction for the voice assistant: transcribed as spoken, with no
+  /// cleanup, since the assistant reads it and nothing of it is typed.
+  var isAssistantInstruction = false
 }
 
 /// A request was asked for with a snapshot that has no server: a Local take.
@@ -66,14 +69,14 @@ enum DirectDictationRequests {
     ]
     if let language = config.language { fields.append(("language", language)) }
     if !config.dictionary.prompt.isEmpty { fields.append(("prompt", config.dictionary.prompt)) }
-    guard config.cleanup.enabled else { return fields }
+    guard config.cleanup.enabled, !context.isAssistantInstruction else { return fields }
 
     fields.append(("cleanup", "full"))
     fields.append(("cleanupEnabled", "1"))
     fields.append(("cleanupTimeoutMs", cleanupTimeoutMs))
+    // Pass spoken language only; omit cleanupLocale (UI locale) so the API uses the default English base prompt.
     if let language = config.cleanup.language {
       fields.append(("cleanupLanguage", language))
-      fields.append(("cleanupLocale", language))
     }
     if !config.dictionary.personal.isEmpty {
       fields.append(("customDictionary", jsonArray(config.dictionary.personal)))
@@ -131,9 +134,9 @@ enum DirectDictationRequests {
     ]
     if !config.dictionary.personal.isEmpty { payload["customDictionary"] = config.dictionary.personal }
     if !config.dictionary.shared.isEmpty { payload["sharedDictionary"] = config.dictionary.shared }
+    // Pass spoken language only; omit locale (UI locale) so the API uses the default English base prompt.
     if let language = config.cleanup.language {
       payload["language"] = language
-      payload["locale"] = language
     }
     if let tone = appliedTone(context) { payload["tone"] = tone }
 
@@ -222,12 +225,12 @@ enum DirectDictationRequests {
     return source == target
   }
 
-  private static func cloudBaseURL(_ context: DirectRequestContext) throws -> URL {
+  static func cloudBaseURL(_ context: DirectRequestContext) throws -> URL {
     guard case let .cloud(apiBaseURL) = context.config.engine else { throw DirectRequestError.notCloud }
     return apiBaseURL
   }
 
-  private static func baseRequest(_ context: DirectRequestContext, base: URL, path: String, timeout: TimeInterval) -> URLRequest {
+  static func baseRequest(_ context: DirectRequestContext, base: URL, path: String, timeout: TimeInterval) -> URLRequest {
     var request = URLRequest(url: base.appendingPathComponent(path), timeoutInterval: timeout)
     request.httpMethod = "POST"
     request.httpShouldHandleCookies = false

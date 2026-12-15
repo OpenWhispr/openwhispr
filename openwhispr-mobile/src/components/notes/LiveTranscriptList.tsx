@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import type React from 'react';
-import { ScrollView, View } from 'react-native';
+import { ScrollView, View, type ScrollViewInstance } from 'react-native';
 import { Text } from '@/components/ui/Text';
 import { BRAND } from '@/config/colors';
 import type { RealtimeUtterance } from '@/services/transcription/realtimeEvents';
@@ -20,7 +20,7 @@ export function LiveTranscriptList({
   utterances,
   partialText,
 }: LiveTranscriptListProps): React.JSX.Element {
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<ScrollViewInstance>(null);
 
   useEffect(() => {
     scrollRef.current?.scrollToEnd({ animated: true });

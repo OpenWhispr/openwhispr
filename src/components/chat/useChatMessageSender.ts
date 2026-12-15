@@ -2,6 +2,8 @@ import { useCallback, useRef } from "react";
 import type { ChatPersistence } from "./useChatPersistence";
 import type { ChatStreaming, SendToAIOptions } from "./useChatStreaming";
 import type { Message } from "./types";
+import type { InferenceScope } from "../../config/inferenceScopes";
+import { captureInferenceOwner } from "../../stores/enterpriseIdentityStore";
 import { normalizeAgentSelectionContext } from "../../utils/agentSelectionContext";
 
 interface PersistedMessageContext {
@@ -15,6 +17,7 @@ interface UseChatMessageSenderOptions {
   persistence: ChatPersistence;
   streaming: Pick<ChatStreaming, "sendToAI">;
   createConversation: (text: string) => Promise<number>;
+  inferenceScope?: InferenceScope;
   onMessagePersisted?: (context: PersistedMessageContext) => void | Promise<void>;
   onSendingChange?: (sending: boolean) => void;
 }
@@ -45,6 +48,7 @@ export function useChatMessageSender({
   persistence,
   streaming,
   createConversation,
+  inferenceScope = "chatIntelligence",
   onMessagePersisted,
   onSendingChange,
 }: UseChatMessageSenderOptions): (text: string, options?: SendToAIOptions) => Promise<boolean> {
@@ -56,8 +60,11 @@ export function useChatMessageSender({
   return useCallback(
     async (text: string, options?: SendToAIOptions) => {
       const version = persistence.getSessionVersion?.();
+      const sameRoute = captureInferenceOwner(inferenceScope);
       const isCurrent = () =>
-        version === persistence.getSessionVersion?.() && options?.voice?.isCurrent?.() !== false;
+        version === persistence.getSessionVersion?.() &&
+        sameRoute() &&
+        options?.voice?.isCurrent?.() !== false;
       let submitted = false;
       const accepted = await submissionLockRef.current!.run(async () => {
         onSendingChange?.(true);
@@ -118,6 +125,7 @@ export function useChatMessageSender({
     [
       conversationId,
       createConversation,
+      inferenceScope,
       onMessagePersisted,
       onSendingChange,
       persistence,

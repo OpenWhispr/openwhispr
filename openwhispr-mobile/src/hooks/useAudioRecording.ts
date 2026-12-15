@@ -8,6 +8,7 @@ import {
   type TranscriptionJobRoute,
 } from '../lib/inferenceRouting';
 import { transcribeAndCleanup } from '../lib/transcribeAndCleanup';
+import { prewarmLocalCleanup } from '../lib/prewarmLocalCleanup';
 import { isLocalModelMissingError } from '../services/transcription/TranscriptionService';
 import { analyzeSpeechActivity, createNoSpeechError } from '../lib/speechActivity';
 import {
@@ -32,6 +33,7 @@ import {
   type ProductEventsCaptureContext,
 } from '../lib/productEvents';
 import { countSpokenWords } from '../lib/wordCount';
+import { normalizeSpokenDurationMs } from '../lib/dictationStats';
 import type { TranscriptionProvider } from '../types';
 import {
   getExpoAudioModule,
@@ -77,6 +79,7 @@ type RetainedRecordingAudio = {
   audioUrl: string;
   audioFileName?: string;
   audioMimeType?: string;
+  spokenDurationMs?: number;
 };
 
 // Marks cleanup unavailable for a recording without cleanup: the job then skips the fused cloud
@@ -104,6 +107,7 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
   const addFailedTranscript = useTranscriptStore((state) => state.addFailedTranscript);
   const jobRouteRef = useRef<TranscriptionJobRoute>({ provider: 'cloud' });
   const captureContextRef = useRef<ProductEventsCaptureContext | null>(null);
+  const recordingStartedAtRef = useRef<number | null>(null);
   // Held only across a native stop: whichever stop or cancel claims it owns the recording, so a
   // second one never stops it again or deletes the file the first is transcribing.
   const stoppingRef = useRef(false);
@@ -217,6 +221,7 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
 
       // Release any stale state from a previous recording attempt.
       if (recorder.isRecording) {
+        recordingStartedAtRef.current = null;
         try {
           await recorder.stop();
         } catch {}
@@ -228,7 +233,15 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
       await recorder.prepareToRecordAsync(recorderOptions);
       captureContextRef.current = options.recordsDictation ? captureDictationContext() : null;
       await recorder.record();
+      recordingStartedAtRef.current = Date.now();
       openRef.current = true;
+
+      if (cleanup && !allowsBackgroundRecording) {
+        prewarmLocalCleanup({
+          cleanupRoute: jobRouteRef.current?.cleanupRoute,
+          context: 'recording',
+        }).catch(() => undefined);
+      }
 
       setIsRecording(true);
       setCurrentText('');
@@ -257,9 +270,14 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
 
       // Keep this capture's owner even if another session or recording starts while it processes.
       const captureContext = captureContextRef.current;
+      const elapsedMs =
+        recordingStartedAtRef.current !== null
+          ? Date.now() - recordingStartedAtRef.current
+          : undefined;
       stoppingRef.current = true;
       try {
         await recorder.stop();
+        recordingStartedAtRef.current = null;
         openRef.current = false;
       } finally {
         stoppingRef.current = false;
@@ -299,9 +317,12 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
       if (speechAnalysis?.noSpeechLikely) {
         throw createNoSpeechError();
       }
+      const spokenDurationMs =
+        normalizeSpokenDurationMs(speechAnalysis?.durationMs) ??
+        normalizeSpokenDurationMs(elapsedMs);
       const clientTranscriptionId = `recording-${randomUUID()}`;
 
-      const retained = await retainRecording(uri);
+      const retained = await retainRecording(uri, spokenDurationMs);
       sourceUriToDiscard = null;
       const transcriptionProvider = jobRouteRef.current.provider;
       try {
@@ -376,7 +397,10 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
     }
   };
 
-  const retainRecording = async (uri: string): Promise<RetainedRecordingAudio> => {
+  const retainRecording = async (
+    uri: string,
+    spokenDurationMs?: number,
+  ): Promise<RetainedRecordingAudio> => {
     const id = createTranscriptId();
     const audioFileName = fileNameFromUri(uri);
     const audioMimeType = mimeTypeFromFileName(audioFileName);
@@ -385,7 +409,7 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
       audioFileName,
       audioMimeType,
     });
-    return { id, audioUrl, audioFileName, audioMimeType };
+    return { id, audioUrl, audioFileName, audioMimeType, spokenDurationMs };
   };
 
   // Never lets a cleanup failure replace the result or error being reported.
@@ -404,6 +428,9 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
         audioUrl: retained.audioUrl,
         audioFileName: retained.audioFileName,
         audioMimeType: retained.audioMimeType,
+        ...(retained.spokenDurationMs !== undefined
+          ? { spokenDurationMs: retained.spokenDurationMs }
+          : {}),
         provider,
         inferenceRoute: provider === 'byok' ? jobRouteRef.current.inferenceRoute : undefined,
         cleanupRoute: jobRouteRef.current.cleanupRoute,
@@ -489,6 +516,9 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
       audioFileName: retained.audioFileName,
       audioMimeType: retained.audioMimeType,
       duration: processedResult.transcription.duration,
+      ...(retained.spokenDurationMs !== undefined
+        ? { spokenDurationMs: retained.spokenDurationMs }
+        : {}),
       provider: processedResult.transcription.provider,
       inferenceRoute: processedResult.transcription.inferenceRoute,
       cleanupRoute: processedResult.transcription.cleanupRoute,
@@ -555,6 +585,7 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
       return;
     }
     stoppingRef.current = true;
+    recordingStartedAtRef.current = null;
     // Read before stopping: the recorder may move on to a new file once it stops.
     const uri = audioRecorder.uri;
     try {
@@ -590,6 +621,7 @@ export function useAudioRecording(options: UseAudioRecordingOptions = {}) {
       return null;
     }
     stoppingRef.current = true;
+    recordingStartedAtRef.current = null;
     const paused = !audioRecorder.isRecording;
     try {
       // A paused recorder may refuse to stop even though its file is complete; keep the file.

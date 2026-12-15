@@ -122,9 +122,7 @@ test("leaderboard requests carry scope, pagination, filters and no body data", a
     },
     viewerUserId: "user_1",
     metric: "mobile_words",
-    range: "week",
-    weekStart: "2026-08-31",
-    availableWeekStarts: ["2026-08-31"],
+    range: "month_to_date",
     leaders: [],
     members: [],
     totalMembers: 0,
@@ -150,8 +148,8 @@ test("leaderboard requests carry scope, pagination, filters and no body data", a
       },
       {
         metric: "mobile_words",
-        range: "week",
-        weekStart: "2026-08-31",
+        range: "month_to_date",
+        today: "2026-11-30",
         page: 2,
       }
     ),
@@ -160,7 +158,7 @@ test("leaderboard requests carry scope, pagination, filters and no body data", a
   assert.equal(requests[0].method, "GET");
   assert.equal(
     requests[0].path,
-    "/api/workspaces/workspace%2Fone/leaderboard?metric=mobile_words&range=week&page=2&weekStart=2026-08-31"
+    "/api/workspaces/workspace%2Fone/leaderboard?metric=mobile_words&range=month_to_date&today=2026-11-30&page=2&includeWeekStarts=false"
   );
   assert.equal(requests[0].body, undefined);
 
@@ -177,27 +175,25 @@ test("leaderboard requests carry scope, pagination, filters and no body data", a
     {
       metric: "total_words",
       range: "all",
-      includeWeekStarts: false,
+      today: "2026-11-30",
       page: 0,
     }
   );
   assert.equal(
     requests[1].path,
-    "/api/leaderboard/domain?metric=total_words&range=all&page=0&includeWeekStarts=false"
+    "/api/leaderboard/domain?metric=total_words&range=all&today=2026-11-30&page=0&includeWeekStarts=false"
   );
 });
 
-// The renderer formats these week values with Intl and drives a refresh timer
-// off refreshAfterSeconds, both outside any try block. A shape that survives
-// validation but not formatting throws during render, where the only boundary
-// left is the app-level one that replaces the whole control panel.
+// The renderer drives a refresh timer off refreshAfterSeconds outside any try
+// block, and labels the board from its range. A shape that survives validation
+// but not rendering throws during render, where the only boundary left is the
+// app-level one that replaces the whole control panel.
 const boardResponse = (overrides) => ({
   scope: { key: "domain:acme.test", kind: "domain", id: "acme.test", name: "acme.test" },
   viewerUserId: "user_1",
   metric: "total_words",
-  range: "week",
-  weekStart: "2026-08-31",
-  availableWeekStarts: ["2026-08-31"],
+  range: "last_7_days",
   leaders: [],
   members: [],
   totalMembers: 0,
@@ -219,17 +215,11 @@ const domainScope = {
   role: null,
 };
 
+const boardQuery = { metric: "total_words", range: "last_7_days", today: "2026-11-30", page: 0 };
+
 for (const [label, overrides] of [
-  ["an empty weekStart", { weekStart: "" }],
-  ["an unparseable weekStart", { weekStart: "not-a-date" }],
-  ["a weekStart that is not a real day", { weekStart: "2026-02-30" }],
-  ["a timestamp where a calendar day belongs", { weekStart: "2026-08-31T00:00:00.000Z" }],
-  ["an empty entry in availableWeekStarts", { availableWeekStarts: ["2026-08-31", ""] }],
-  ["an unparseable entry in availableWeekStarts", { availableWeekStarts: ["nope"] }],
-  [
-    "more weeks than a year can hold",
-    { availableWeekStarts: Array.from({ length: 54 }, () => "2026-08-31") },
-  ],
+  ["a period this client has no label for", { range: "week" }],
+  ["no period at all", { range: undefined }],
   ["a refresh interval no timer can hold", { refreshAfterSeconds: 2 ** 31 }],
 ]) {
   test(`the leaderboard is rejected when it carries ${label}`, async (t) => {
@@ -237,31 +227,18 @@ for (const [label, overrides] of [
     const { LeaderboardService } = require("../../src/services/LeaderboardService.ts");
 
     await assert.rejects(
-      LeaderboardService.getLeaderboard(domainScope, { metric: "total_words", range: "week" }),
+      LeaderboardService.getLeaderboard(domainScope, boardQuery),
       /Malformed leaderboard/
     );
   });
 }
 
-test("a board with no week selected and a full year of history stays valid", async (t) => {
-  captureRequests(
-    t,
-    boardResponse({
-      range: "all",
-      weekStart: null,
-      availableWeekStarts: Array.from({ length: 53 }, (_, week) =>
-        new Date(Date.UTC(2026, 0, 5 + week * 7)).toISOString().slice(0, 10)
-      ),
-    })
-  );
+test("a board from an API that still lists week history stays valid", async (t) => {
+  captureRequests(t, boardResponse({ weekStart: null, availableWeekStarts: [] }));
   const { LeaderboardService } = require("../../src/services/LeaderboardService.ts");
 
-  const board = await LeaderboardService.getLeaderboard(domainScope, {
-    metric: "total_words",
-    range: "all",
-  });
-  assert.equal(board.weekStart, null);
-  assert.equal(board.availableWeekStarts.length, 53);
+  const board = await LeaderboardService.getLeaderboard(domainScope, boardQuery);
+  assert.equal(board.range, "last_7_days");
 });
 
 // An opt-out the network never delivered has to reach the account eventually,

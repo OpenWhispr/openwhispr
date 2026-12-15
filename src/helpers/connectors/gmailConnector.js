@@ -4,6 +4,7 @@
 const {
   isValidEmailAddress,
   bareEmailAddress,
+  distinctRecipients,
   recipientsLabel,
   emailBodyBytes,
   MAX_EMAIL_RECIPIENTS: MAX_RECIPIENTS,
@@ -16,6 +17,7 @@ const { connectorResultPage } = require("./oauthResultPage");
 const { buildRawMessage } = require("./gmailMime");
 const { isTransportErrorCode } = require("./deliveryClassifier");
 const { characterCount } = require("./connectorText");
+const { singleLineOutgoingText, withoutHiddenCharacters } = require("./outgoingText");
 
 function stringList(value) {
   return Array.isArray(value) ? value.filter((item) => typeof item === "string") : [];
@@ -24,23 +26,15 @@ function stringList(value) {
 // Trimmed, bare (a "Name <address>" keeps only the address) and de-duplicated
 // case-insensitively. An address in both To and Cc stays in To only.
 function normalizeRecipients({ to, cc } = {}) {
-  const seen = new Set();
+  const bare = (list) => stringList(list).map(bareEmailAddress).filter(Boolean);
+  const recipients = distinctRecipients(bare(to), bare(cc));
   const invalid = [];
-  const clean = (list) => {
-    const kept = [];
-    for (const raw of stringList(list)) {
-      const address = bareEmailAddress(raw);
-      const key = address.toLowerCase();
-      if (!address || seen.has(key)) continue;
-      seen.add(key);
-      if (isValidEmailAddress(address)) kept.push(address);
-      else invalid.push(address);
-    }
-    return kept;
+  const valid = (address) => {
+    if (isValidEmailAddress(address)) return true;
+    invalid.push(address);
+    return false;
   };
-  const toList = clean(to);
-  const ccList = clean(cc);
-  return { to: toList, cc: ccList, invalid };
+  return { to: recipients.to.filter(valid), cc: recipients.cc.filter(valid), invalid };
 }
 
 // Plan 3 Task 1 checked the #sent/<id> link (spec §10).
@@ -101,14 +95,17 @@ function commitFailed(errorCode, message = failureMessage(errorCode)) {
 }
 
 // The card's four fields: what the user kept or edited, over what prepare
-// stored. Nothing else from the model or the edits survives.
+// stored. Nothing else from the model or the edits survives, and nothing in
+// the subject or body that the card would show as nothing.
 function cardFields(payload, edits) {
   const changes = edits ?? {};
   return {
     to: Array.isArray(changes.to) ? changes.to : payload.to,
     cc: Array.isArray(changes.cc) ? changes.cc : payload.cc,
-    subject: typeof changes.subject === "string" ? changes.subject : payload.subject,
-    body: typeof changes.body === "string" ? changes.body : payload.body,
+    subject: withoutHiddenCharacters(
+      typeof changes.subject === "string" ? changes.subject : payload.subject
+    ),
+    body: withoutHiddenCharacters(typeof changes.body === "string" ? changes.body : payload.body),
   };
 }
 
@@ -194,11 +191,12 @@ function createGmailConnector({ api, auth, credentials }) {
         return prepareFailed("too_many_recipients");
       }
       // A subject is one header line: line breaks become spaces, as in the
-      // compose path.
-      const subject =
-        typeof args?.subject === "string" ? args.subject.replace(/[\r\n]+/g, " ") : "";
+      // compose path. The card shows the subject and body as text, so what
+      // would show as nothing there (tag characters, zero-width spaces) is
+      // dropped.
+      const subject = typeof args?.subject === "string" ? singleLineOutgoingText(args.subject) : "";
       if (characterCount(subject) > MAX_SUBJECT_LENGTH) return prepareFailed("too_long");
-      const body = typeof args?.body === "string" ? args.body : "";
+      const body = typeof args?.body === "string" ? withoutHiddenCharacters(args.body) : "";
       if (emailBodyBytes(body) > MAX_BODY_BYTES) return prepareFailed("too_long");
 
       const built = sizedMessage(binding, { to: recipients.to, cc: recipients.cc, subject, body });
