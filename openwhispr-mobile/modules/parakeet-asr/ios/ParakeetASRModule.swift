@@ -226,6 +226,10 @@ public class ParakeetASRModule: Module {
       return try SharedSpeechModels.cleanupModelsDirectory().path
     }
 
+    AsyncFunction("existingCleanupModelsDirectory") { () -> String? in
+      return SharedSpeechModels.existingCleanupModelsDirectory()?.path
+    }
+
     AsyncFunction("deleteModel") { (version: String, promise: Promise) in
       Task {
         do {

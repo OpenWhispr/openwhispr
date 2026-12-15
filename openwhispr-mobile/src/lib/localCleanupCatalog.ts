@@ -74,15 +74,9 @@ export const LOCAL_CLEANUP_MODEL_TITLES: Record<LocalCleanupOptionKey, string> =
   'apple-fm': 'Apple Intelligence',
 };
 
-const MIB = 1024 * 1024;
-const GIB = 1024 * MIB;
+const GIB = 1024 * 1024 * 1024;
 // 8 GB iPhones report slightly below 8 GiB usable physicalMemory (~7.5–7.7 GiB).
 export const EIGHT_GB_DEVICE_THRESHOLD_BYTES = 7.2 * GIB;
-
-export function formatCleanupStorageBytes(bytes: number): string {
-  if (bytes < GIB) return `${Math.round(bytes / MIB)} MB`;
-  return `${(bytes / GIB).toFixed(2)} GB`;
-}
 
 export function isLocalCleanupModelKey(value: unknown): value is LocalCleanupModelKey {
   return typeof value === 'string' && Object.hasOwn(LOCAL_CLEANUP_MODEL_SPECS, value);

@@ -18,11 +18,11 @@ import {
   workflowSummary,
 } from '@/lib/aiWorkflows';
 import {
-  formatCleanupStorageBytes,
   isLocalCleanupOptionKey,
+  LOCAL_CLEANUP_GGUF_ENABLED,
   type LocalCleanupChoice,
 } from '@/lib/localCleanupCatalog';
-import { modelDownloadHref } from '@/lib/modelDownloadLink';
+import { formatBytes, modelDownloadHref } from '@/lib/modelDownloadLink';
 import type { InferenceSelection, MobileInferenceScope } from '@/lib/mobileProviders';
 import {
   LocalCleanupModelService,
@@ -52,7 +52,10 @@ const WORKFLOW_ICONS: Record<MobileInferenceScope, { icon: string; mdIcon: Lucid
 function localReasoningStatusLabel(readiness: LocalReasoningReadiness | null): string {
   if (
     Platform.OS !== 'ios' &&
-    (readiness?.status === 'unsupportedOS' || readiness?.status === 'unsupportedDevice')
+    (readiness?.status === 'unsupportedOS' ||
+      readiness?.status === 'unsupportedDevice' ||
+      readiness?.status === 'unavailable' ||
+      readiness?.status === 'disabled')
   ) {
     return 'Not available on Android';
   }
@@ -157,8 +160,8 @@ export default function AIModelsScreen(): React.JSX.Element {
             }
           })
           .catch(() => undefined);
-        if (!LocalCleanupModelService.isAvailable()) {
-          LocalCleanupModelService.getLegacyCleanupStorageBytes?.()
+        if (!LOCAL_CLEANUP_GGUF_ENABLED) {
+          LocalCleanupModelService.getLegacyCleanupStorageBytes()
             .then((bytes) => {
               if (!cancelled) setLegacyCleanupBytes(bytes);
             })
@@ -253,7 +256,7 @@ export default function AIModelsScreen(): React.JSX.Element {
               icon="trash"
               mdIcon="Trash2"
               title="Unused Cleanup Models"
-              description={`${formatCleanupStorageBytes(legacyCleanupBytes)} on device · Delete to free up storage.`}
+              description={`${formatBytes(legacyCleanupBytes)} on device · Delete to free up storage.`}
               onPress={() => router.push(modelDownloadHref('cleanup'))}
             />
           ) : null}

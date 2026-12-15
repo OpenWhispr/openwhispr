@@ -52,6 +52,10 @@ export function clearLocalReasoningReadinessCache(): void {
 export async function getLocalReasoningReadiness(options?: {
   refresh?: boolean;
 }): Promise<LocalReasoningReadiness> {
+  if (Platform.OS !== 'ios') {
+    return { status: 'unsupportedOS', tokenCounting: false };
+  }
+
   if (!isAppleLocalIntelligenceEnabled()) {
     return { status: 'disabled', tokenCounting: false };
   }
@@ -239,12 +243,7 @@ export function getLocalReasoningLanguageNote(readiness: LocalReasoningReadiness
 }
 
 export function getLocalReasoningUnavailableMessage(readiness?: LocalReasoningReadiness): string {
-  if (
-    Platform.OS !== 'ios' &&
-    (readiness?.status === 'unsupportedOS' ||
-      readiness?.status === 'unsupportedDevice' ||
-      readiness?.status === 'unavailable')
-  ) {
+  if (Platform.OS !== 'ios') {
     return 'On-device AI is not available on Android.';
   }
   switch (readiness?.status) {

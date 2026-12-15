@@ -346,3 +346,27 @@ describe('fitsLocalCleanupOutput', () => {
     await expect(fitsLocalCleanupOutput('word '.repeat(100))).resolves.toBe(true);
   });
 });
+
+describe('Android local reasoning availability', () => {
+  it('always reports unsupportedOS and Android copy even when the Apple Intelligence toggle is off', async () => {
+    const { Platform } = require('react-native');
+    const originalOS = Platform.OS;
+    Platform.OS = 'android';
+    mockConfigState.config = { appleLocalIntelligenceEnabled: false };
+    try {
+      await expect(getLocalReasoningReadiness({ refresh: true })).resolves.toEqual({
+        status: 'unsupportedOS',
+        tokenCounting: false,
+      });
+      expect(mockAppleAvailability).not.toHaveBeenCalled();
+      expect(
+        getLocalReasoningUnavailableMessage({ status: 'disabled', tokenCounting: false }),
+      ).toBe('On-device AI is not available on Android.');
+      expect(getLocalReasoningUnavailableMessage(undefined)).toBe(
+        'On-device AI is not available on Android.',
+      );
+    } finally {
+      Platform.OS = originalOS;
+    }
+  });
+});

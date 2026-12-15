@@ -100,6 +100,7 @@ interface NativeParakeetASR {
     expectedBytes: number | null,
   ): Promise<void>;
   cleanupModelsDirectory(): Promise<string>;
+  existingCleanupModelsDirectory?: () => Promise<string | null>;
   deleteModel(version: ParakeetVersion): Promise<void>;
   modelSizeBytes(version: ParakeetVersion): Promise<number>;
   deviceInfo(): Promise<DeviceInfo>;
@@ -173,6 +174,14 @@ export const ParakeetASR = {
   /** Application Support/CleanupModels directory (excluded from iCloud backup), or null off-iOS. */
   async cleanupModelsDirectory(): Promise<string | null> {
     return NativeModule ? NativeModule.cleanupModelsDirectory() : null;
+  },
+
+  /** Existing Application Support/CleanupModels directory without creating it, or null if absent. */
+  async existingCleanupModelsDirectory(): Promise<string | null> {
+    if (!NativeModule) return null;
+    return typeof NativeModule.existingCleanupModelsDirectory === 'function'
+      ? NativeModule.existingCleanupModelsDirectory()
+      : NativeModule.cleanupModelsDirectory();
   },
 
   async deleteModel(version: ParakeetVersion): Promise<void> {

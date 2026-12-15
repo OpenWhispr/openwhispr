@@ -347,12 +347,13 @@ describe('useModelDownloadStore', () => {
     mockCleanup.isAvailable.mockReturnValue(false);
     try {
       await useModelDownloadStore.getState().startDownload('openwhispr-text-edit-2b-v1-q4_k_m');
-      const error =
-        useModelDownloadStore.getState().downloads['openwhispr-text-edit-2b-v1-q4_k_m'].error;
+      const entry = useModelDownloadStore.getState().downloads['openwhispr-text-edit-2b-v1-q4_k_m'];
+      expect(entry.status).toBe('error');
+      expect(mockCleanup.downloadModel).not.toHaveBeenCalled();
       if (LOCAL_CLEANUP_GGUF_ENABLED) {
-        expect(error).toContain('npx expo run:android');
+        expect(entry.error).toContain('npx expo run:android');
       } else {
-        expect(error).toBe('On-device cleanup models are currently unavailable.');
+        expect(entry.error).toBe('On-device cleanup models are currently unavailable.');
       }
     } finally {
       Platform.OS = originalOS;

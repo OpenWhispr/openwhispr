@@ -40,6 +40,7 @@ type ParakeetASRModuleLike = {
     expectedBytes?: number,
   ) => Promise<void>;
   cleanupModelsDirectory?: () => Promise<string | null>;
+  existingCleanupModelsDirectory?: () => Promise<string | null>;
 };
 
 let llamaModule: LlamaRnModule | null | undefined;
@@ -127,6 +128,45 @@ async function getCleanupModelsDir(): Promise<string | null> {
   }
   return legacyCleanupModelsDir();
 }
+
+async function getExistingCleanupDirs(): Promise<string[]> {
+  const dirs: string[] = [];
+  if (Platform.OS === 'ios') {
+    const parakeet = getParakeetModule();
+    if (parakeet?.isAvailable()) {
+      const lookup =
+        typeof parakeet.existingCleanupModelsDirectory === 'function'
+          ? parakeet.existingCleanupModelsDirectory
+          : typeof parakeet.cleanupModelsDirectory === 'function'
+            ? parakeet.cleanupModelsDirectory
+            : null;
+      if (lookup) {
+        try {
+          const nativeDir = await lookup();
+          if (typeof nativeDir === 'string' && nativeDir.length > 0) {
+            const trimmed = nativeDir.replace(/\/$/, '');
+            dirs.push(trimmed.startsWith('file://') ? trimmed : `file://${trimmed}`);
+          }
+        } catch {
+          // Ignore native lookup failure; still inspect legacy Documents directory below.
+        }
+      }
+    }
+  }
+  const legacyDir = legacyCleanupModelsDir();
+  if (legacyDir && !dirs.includes(legacyDir)) {
+    dirs.push(legacyDir);
+  }
+  return dirs;
+}
+
+function cleanupUnavailableMessage(): string {
+  return LOCAL_CLEANUP_GGUF_ENABLED
+    ? 'On-device cleanup models require a native iOS or Android build.'
+    : 'On-device cleanup models are currently unavailable.';
+}
+
+let orphanedStagedSwept = false;
 
 function modelFileUri(dir: string, key: LocalCleanupModelKey): string {
   return `${dir}/${LOCAL_CLEANUP_MODEL_SPECS[key].fileName}`;
@@ -299,16 +339,12 @@ export class LocalCleanupModelService {
   }
 
   /**
-   * Removes any interrupted `.gguf.downloading` staging files left on disk when GGUF cleanup is
-   * disabled (no GGUF download can resume while unavailable, so leaving them strands up to ~2.7 GB).
+   * Removes any interrupted `.gguf.downloading` staging files left on disk while GGUF cleanup is
+   * gated off (no GGUF download can resume while disabled, so leaving them strands up to ~2.7 GB).
    */
   static async clearOrphanedStagedDownloads(): Promise<void> {
-    if (this.isAvailable()) return;
-    const dir = await getCleanupModelsDir();
-    const legacyDir = legacyCleanupModelsDir();
-    const dirs = [dir, legacyDir && legacyDir !== dir ? legacyDir : null].filter(
-      (value): value is string => Boolean(value),
-    );
+    if (LOCAL_CLEANUP_GGUF_ENABLED) return;
+    const dirs = await getExistingCleanupDirs();
     await Promise.all(
       dirs.flatMap((folder) =>
         LOCAL_CLEANUP_MODEL_KEYS.map((key) =>
@@ -318,21 +354,53 @@ export class LocalCleanupModelService {
         ),
       ),
     );
+    orphanedStagedSwept = true;
   }
 
   /**
-   * Total bytes occupied by previously downloaded GGUF files while GGUF cleanup is disabled.
-   * Also cleans up any interrupted `.gguf.downloading` staging files on the same pass.
+   * Read-only inspection of actual on-disk bytes for any legacy `.gguf` files (including truncated
+   * or older-revision files) across both storage directories, without creating directories or
+   * moving files. Returns all zeros when `LOCAL_CLEANUP_GGUF_ENABLED` is true.
+   */
+  static async getLegacyCleanupFileSizes(): Promise<Record<LocalCleanupModelKey, number>> {
+    const empty: Record<LocalCleanupModelKey, number> = {
+      'openwhispr-text-edit-0.8b-v1-q8_0': 0,
+      'openwhispr-text-edit-2b-v1-q4_k_m': 0,
+      'openwhispr-text-edit-4b-v1-q4_k_m': 0,
+    };
+    if (LOCAL_CLEANUP_GGUF_ENABLED) return empty;
+    const dirs = await getExistingCleanupDirs();
+    if (dirs.length === 0) return empty;
+    const totals: Record<LocalCleanupModelKey, number> = { ...empty };
+    await Promise.all(
+      dirs.flatMap((folder) =>
+        LOCAL_CLEANUP_MODEL_KEYS.map(async (key) => {
+          try {
+            const info = await FileSystem.getInfoAsync(modelFileUri(folder, key));
+            if (info.exists && info.size > 0) {
+              totals[key] += info.size;
+            }
+          } catch {
+            // Ignore unreadable paths; best-effort storage scan.
+          }
+        }),
+      ),
+    );
+    return totals;
+  }
+
+  /**
+   * Total bytes occupied by previously downloaded GGUF files while GGUF cleanup is gated off.
+   * Also cleans up any interrupted `.gguf.downloading` staging files once per session.
    */
   static async getLegacyCleanupStorageBytes(): Promise<number> {
-    if (this.isAvailable()) return 0;
-    await this.clearOrphanedStagedDownloads().catch(() => undefined);
-    const downloaded = await this.getDownloadedMap().catch(() => null);
-    if (!downloaded) return 0;
-    return LOCAL_CLEANUP_MODEL_KEYS.reduce(
-      (sum, key) => sum + (downloaded[key] ? LOCAL_CLEANUP_MODEL_SPECS[key].sizeBytes : 0),
-      0,
-    );
+    if (LOCAL_CLEANUP_GGUF_ENABLED) return 0;
+    if (!orphanedStagedSwept) {
+      await this.clearOrphanedStagedDownloads().catch(() => undefined);
+    }
+    const sizes = await this.getLegacyCleanupFileSizes().catch(() => null);
+    if (!sizes) return 0;
+    return LOCAL_CLEANUP_MODEL_KEYS.reduce((sum, key) => sum + sizes[key], 0);
   }
 
   static async downloadModel(
@@ -340,7 +408,7 @@ export class LocalCleanupModelService {
     onProgress?: (progress: number) => void,
   ): Promise<void> {
     if (!this.isAvailable()) {
-      throw Object.assign(new Error('On-device cleanup models are currently unavailable.'), {
+      throw Object.assign(new Error(cleanupUnavailableMessage()), {
         retryable: false,
       });
     }
@@ -568,14 +636,9 @@ export class LocalCleanupModelService {
     request: ReasoningRequest,
   ): Promise<ReasoningResponse> {
     if (!this.isAvailable()) {
-      throw Object.assign(
-        new Error(
-          LOCAL_CLEANUP_GGUF_ENABLED
-            ? 'On-device cleanup models require a native iOS or Android build.'
-            : 'On-device cleanup models are currently unavailable.',
-        ),
-        { retryable: false },
-      );
+      throw Object.assign(new Error(cleanupUnavailableMessage()), {
+        retryable: false,
+      });
     }
 
     // Increment synchronously before any await so concurrent prewarm() bails out immediately.

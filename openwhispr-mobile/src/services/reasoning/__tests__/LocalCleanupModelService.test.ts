@@ -666,17 +666,20 @@ describe('LocalCleanupModelService', () => {
       });
       await expect(LocalCleanupModelService.prewarm(modelId)).resolves.toBe(false);
 
-      // Legacy GGUF inspection, deletion, and orphaned partial cleanup still work while disabled.
+      // Legacy GGUF inspection (including truncated/corrupted files), deletion, and orphaned
+      // partial cleanup still work without migrating files while disabled.
+      const truncatedBytes = 123_456_789;
       jest.mocked(FileSystem.getInfoAsync).mockImplementation(async (uri: string) => ({
         exists: uri.endsWith(spec.fileName),
         isDirectory: false,
-        size: uri.endsWith(spec.fileName) ? spec.sizeBytes : 0,
+        size: uri.endsWith(spec.fileName) ? truncatedBytes : 0,
         uri,
         modificationTime: 0,
       }));
       await expect(LocalCleanupModelService.getLegacyCleanupStorageBytes()).resolves.toBe(
-        spec.sizeBytes,
+        truncatedBytes,
       );
+      expect(FileSystem.moveAsync).not.toHaveBeenCalled();
       expect(FileSystem.deleteAsync).toHaveBeenCalledWith(
         `file:///docs/cleanup-models/${spec.fileName}.downloading`,
         { idempotent: true },

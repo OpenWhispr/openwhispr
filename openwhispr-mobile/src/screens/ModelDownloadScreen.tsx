@@ -30,6 +30,7 @@ import {
   LOCAL_CLEANUP_MODEL_KEYS,
   LOCAL_CLEANUP_MODEL_TITLES,
   type LocalCleanupCatalogEntry,
+  type LocalCleanupModelKey,
 } from '@/lib/localCleanupCatalog';
 import { parakeetVersionForLocalModelKey } from '@/services/transcription/localEngine';
 import { SystemIcon } from '@/components/ui/SystemIcon';
@@ -45,16 +46,10 @@ import {
 import { confirmDestructive } from '@/lib/alerts';
 import { safeHaptics } from '@/lib/utils';
 import { ModelLanguagesButton } from '@/components/settings/ModelLanguagesButton';
-import type { ModelDownloadKind } from '@/lib/modelDownloadLink';
+import { formatBytes, type ModelDownloadKind } from '@/lib/modelDownloadLink';
 
 const MB = 1024 * 1024;
 const RIBBON_1_DOWNLOAD_PROGRESS_CAP = 0.95;
-
-function formatBytes(bytes: number): string {
-  if (bytes < MB) return `${(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 * MB) return `${(bytes / MB).toFixed(1)} MB`;
-  return `${(bytes / (1024 * MB)).toFixed(2)} GB`;
-}
 
 function clampProgress(progress: number): number {
   if (!Number.isFinite(progress)) return 0;
@@ -610,6 +605,39 @@ function OtherModelRow({
   );
 }
 
+function ModelCardList({
+  rows,
+  downloads,
+  stagedBytes,
+  callbacks,
+}: {
+  rows: RenderableModelRow[];
+  downloads: Record<DownloadableModelKey, ModelDownloadEntry>;
+  stagedBytes: Partial<Record<DownloadableModelKey, number>>;
+  callbacks: ModelRowCallbacks;
+}): React.JSX.Element {
+  return (
+    <View style={styles.insetCardShadow} className="bg-secondarySystemGroupedBackground">
+      <View
+        style={styles.continuous}
+        className="overflow-hidden rounded-[14px] border border-separator"
+      >
+        {rows.map((model, index) => (
+          <React.Fragment key={model.key}>
+            {index > 0 ? <View className="ml-4 h-px bg-separator" /> : null}
+            <OtherModelRow
+              model={model}
+              download={downloads[model.key]}
+              staged={stagedBytes[model.key] ?? 0}
+              callbacks={callbacks}
+            />
+          </React.Fragment>
+        ))}
+      </View>
+    </View>
+  );
+}
+
 function ModelGroup({
   rows,
   recommendedLabel,
@@ -647,24 +675,12 @@ function ModelGroup({
           <Text className="px-2 text-xs font-semibold uppercase tracking-wider text-secondaryLabel">
             {otherLabel}
           </Text>
-          <View style={styles.insetCardShadow} className="bg-secondarySystemGroupedBackground">
-            <View
-              style={styles.continuous}
-              className="overflow-hidden rounded-[14px] border border-separator"
-            >
-              {others.map((model, index) => (
-                <React.Fragment key={model.key}>
-                  {index > 0 ? <View className="ml-4 h-px bg-separator" /> : null}
-                  <OtherModelRow
-                    model={model}
-                    download={downloads[model.key]}
-                    staged={stagedBytes[model.key] ?? 0}
-                    callbacks={callbacks}
-                  />
-                </React.Fragment>
-              ))}
-            </View>
-          </View>
+          <ModelCardList
+            rows={others}
+            downloads={downloads}
+            stagedBytes={stagedBytes}
+            callbacks={callbacks}
+          />
         </View>
       ) : null}
     </View>
@@ -698,10 +714,12 @@ export default function ModelDownloadScreen() {
   );
   const anyBusy = activeKey !== undefined;
   // Downloads run one at a time, so a filtered screen says when the one blocking it isn't listed.
+  // Skip on the delete-only disabled cleanup screen where nothing can be downloaded anyway.
   const busyElsewhere =
     kind !== undefined &&
     activeKey !== undefined &&
-    isLocalCleanupModelKey(activeKey) !== (kind === 'cleanup');
+    isLocalCleanupModelKey(activeKey) !== (kind === 'cleanup') &&
+    (kind !== 'cleanup' || cleanupAvailable);
   const autoStartedRef = useRef(false);
 
   useEffect(() => {
@@ -720,37 +738,49 @@ export default function ModelDownloadScreen() {
       const nextCleanupAvailable = LocalCleanupModelService.isAvailable();
       setCleanupAvailable(nextCleanupAvailable);
 
-      if (showCleanup && !nextCleanupAvailable) {
-        await LocalCleanupModelService.clearOrphanedStagedDownloads?.().catch(() => undefined);
+      if (showCleanup && !LOCAL_CLEANUP_GGUF_ENABLED) {
+        await LocalCleanupModelService.clearOrphanedStagedDownloads().catch(() => undefined);
       }
 
-      const [speechAvailability, cleanupDownloaded, totalMemoryBytes] = await Promise.all([
-        speechAvailable ? LocalTranscriptionService.getAvailability() : Promise.resolve(null),
-        // Still inspect disk when cleanup downloads are hidden (and cleanup rows can be shown) so
-        // users who previously downloaded a GGUF (0.8–2.7 GB) can see and delete it to reclaim space.
-        showCleanup
-          ? LocalCleanupModelService.getDownloadedMap().catch(() => ({
-              'openwhispr-text-edit-0.8b-v1-q8_0': false,
-              'openwhispr-text-edit-2b-v1-q4_k_m': false,
-              'openwhispr-text-edit-4b-v1-q4_k_m': false,
-            }))
-          : Promise.resolve(null),
-        showCleanup && nextCleanupAvailable ? getDeviceTotalMemoryBytes() : Promise.resolve(null),
-      ]);
+      const [speechAvailability, cleanupDownloaded, legacyCleanupSizes, totalMemoryBytes] =
+        await Promise.all([
+          speechAvailable ? LocalTranscriptionService.getAvailability() : Promise.resolve(null),
+          showCleanup && nextCleanupAvailable
+            ? LocalCleanupModelService.getDownloadedMap().catch(() => null)
+            : Promise.resolve(null),
+          // Still inspect disk when GGUF cleanup is gated off (including truncated or older
+          // revisions) so users who previously downloaded a GGUF can delete it to reclaim space.
+          showCleanup && !LOCAL_CLEANUP_GGUF_ENABLED
+            ? LocalCleanupModelService.getLegacyCleanupFileSizes().catch(() => null)
+            : Promise.resolve(null),
+          showCleanup && nextCleanupAvailable ? getDeviceTotalMemoryBytes() : Promise.resolve(null),
+        ]);
+      if (!mountedRef.current) return;
 
-      const rawCleanupEntries = cleanupDownloaded
-        ? getLocalCleanupCatalog({
-            llamaSupported: true,
-            downloaded: cleanupDownloaded,
-            appleFmReady: false,
-            totalMemoryBytes,
-          })
-        : [];
-      const nextCleanupRows = (
-        nextCleanupAvailable
-          ? rawCleanupEntries
-          : rawCleanupEntries.filter((entry) => entry.downloaded)
-      ).map(cleanupRow);
+      let nextCleanupRows: RenderableModelRow[] = [];
+      if (nextCleanupAvailable && cleanupDownloaded) {
+        nextCleanupRows = getLocalCleanupCatalog({
+          llamaSupported: true,
+          downloaded: cleanupDownloaded,
+          appleFmReady: false,
+          totalMemoryBytes,
+        }).map(cleanupRow);
+      } else if (!LOCAL_CLEANUP_GGUF_ENABLED && legacyCleanupSizes) {
+        const legacyDownloaded = Object.fromEntries(
+          LOCAL_CLEANUP_MODEL_KEYS.map((key) => [key, (legacyCleanupSizes[key] ?? 0) > 0]),
+        ) as Record<LocalCleanupModelKey, boolean>;
+        nextCleanupRows = getLocalCleanupCatalog({
+          llamaSupported: true,
+          downloaded: legacyDownloaded,
+          appleFmReady: false,
+          totalMemoryBytes: null,
+        })
+          .filter((entry) => entry.downloaded)
+          .map((entry) => {
+            const actualBytes = legacyCleanupSizes[entry.key] || entry.sizeBytes;
+            return { ...cleanupRow(entry), sizeBytes: actualBytes, downloadBytes: actualBytes };
+          });
+      }
 
       const hasCleanupContent = nextCleanupAvailable || nextCleanupRows.length > 0;
       setIsAvailable(
@@ -770,10 +800,14 @@ export default function ModelDownloadScreen() {
       );
       setCleanupRows(nextCleanupRows);
     } catch {
-      Alert.alert('Error', 'Failed to load models');
+      if (mountedRef.current) {
+        Alert.alert('Error', 'Failed to load models');
+      }
     } finally {
-      hasLoadedRef.current = true;
-      setIsLoading(false);
+      if (mountedRef.current) {
+        hasLoadedRef.current = true;
+        setIsLoading(false);
+      }
     }
   }, [kind, showCleanup]);
 
@@ -932,7 +966,9 @@ export default function ModelDownloadScreen() {
             className="rounded-[14px] border border-separator bg-secondarySystemGroupedBackground p-5"
           >
             <Text className="mb-2 text-center text-base font-semibold text-label">
-              On-device models are not available
+              {kind === 'cleanup' && !LOCAL_CLEANUP_GGUF_ENABLED
+                ? 'No unused cleanup models'
+                : 'On-device models are not available'}
             </Text>
             <Text className="text-center text-sm text-secondaryLabel">
               {kind === 'cleanup' && !LOCAL_CLEANUP_GGUF_ENABLED
@@ -997,27 +1033,12 @@ export default function ModelDownloadScreen() {
                 <Text className="px-2 text-xs font-semibold uppercase tracking-wider text-secondaryLabel">
                   Unused Cleanup Models
                 </Text>
-                <View
-                  style={styles.insetCardShadow}
-                  className="bg-secondarySystemGroupedBackground"
-                >
-                  <View
-                    style={styles.continuous}
-                    className="overflow-hidden rounded-[14px] border border-separator"
-                  >
-                    {cleanupRows.map((model, index) => (
-                      <React.Fragment key={model.key}>
-                        {index > 0 ? <View className="ml-4 h-px bg-separator" /> : null}
-                        <OtherModelRow
-                          model={model}
-                          download={downloads[model.key]}
-                          staged={stagedBytes[model.key] ?? 0}
-                          callbacks={callbacks}
-                        />
-                      </React.Fragment>
-                    ))}
-                  </View>
-                </View>
+                <ModelCardList
+                  rows={cleanupRows}
+                  downloads={downloads}
+                  stagedBytes={stagedBytes}
+                  callbacks={callbacks}
+                />
                 <Text className="px-2 pt-0.5 text-xs leading-[18px] text-secondaryLabel">
                   On-device text cleanup models are no longer in use. Delete them to free up
                   storage.

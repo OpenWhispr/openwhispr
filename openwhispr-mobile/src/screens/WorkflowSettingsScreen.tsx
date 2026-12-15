@@ -55,8 +55,8 @@ import {
   workflowSwitchedOff,
 } from '@/lib/aiWorkflows';
 import { isLocalModelKey } from '@/lib/localModelCatalog';
-import { formatCleanupStorageBytes, isLocalCleanupOptionKey } from '@/lib/localCleanupCatalog';
-import { modelDownloadHref } from '@/lib/modelDownloadLink';
+import { isLocalCleanupOptionKey, LOCAL_CLEANUP_GGUF_ENABLED } from '@/lib/localCleanupCatalog';
+import { formatBytes, modelDownloadHref } from '@/lib/modelDownloadLink';
 import { LocalCleanupModelService } from '@/services/reasoning/LocalCleanupModelService';
 import { getDictationAgentName } from '@/lib/dictationAgent';
 import { safeHaptics } from '@/lib/utils';
@@ -358,12 +358,12 @@ function WorkflowSettings({ scope }: { scope: MobileInferenceScope }): React.JSX
   const cleanupHasLocalGguf = scope === 'cleanup' && LocalCleanupModelService.isAvailable();
   const [legacyCleanupBytes, setLegacyCleanupBytes] = useState(0);
   const refreshLegacyCleanupBytes = useCallback(() => {
-    if (scope !== 'cleanup' || cleanupHasLocalGguf) {
+    if (scope !== 'cleanup' || LOCAL_CLEANUP_GGUF_ENABLED) {
       setLegacyCleanupBytes(0);
       return undefined;
     }
     let cancelled = false;
-    LocalCleanupModelService.getLegacyCleanupStorageBytes?.()
+    LocalCleanupModelService.getLegacyCleanupStorageBytes()
       .then((bytes) => {
         if (!cancelled) setLegacyCleanupBytes(bytes);
       })
@@ -371,8 +371,7 @@ function WorkflowSettings({ scope }: { scope: MobileInferenceScope }): React.JSX
     return (): void => {
       cancelled = true;
     };
-  }, [scope, cleanupHasLocalGguf]);
-  useEffect(() => refreshLegacyCleanupBytes(), [refreshLegacyCleanupBytes]);
+  }, [scope]);
   useFocusEffect(refreshLegacyCleanupBytes);
   const appleIntelligenceEligible = canRunLocalReasoning(appleIntelligence);
   const pollAppleIntelligence = !speechScope && (!cleanupHasLocalGguf || appleIntelligenceEligible);
@@ -870,23 +869,12 @@ function WorkflowSettings({ scope }: { scope: MobileInferenceScope }): React.JSX
                 }
               />
             ) : null}
-            {selection.mode === 'local' &&
+            {Platform.OS === 'ios' &&
+            selection.mode === 'local' &&
             !speechScope &&
             !cleanupHasLocalGguf &&
             !onDeviceUnsupported ? (
               <SectionFooter>Runs on Apple Intelligence on this iPhone.</SectionFooter>
-            ) : null}
-            {scope === 'cleanup' && !cleanupHasLocalGguf && legacyCleanupBytes > 0 ? (
-              <SettingsSection title="Storage">
-                <SettingsRow
-                  iconStyle="line"
-                  icon="trash"
-                  mdIcon="Trash2"
-                  title="Unused Cleanup Models"
-                  description={`${formatCleanupStorageBytes(legacyCleanupBytes)} on device · Delete to free up storage.`}
-                  onPress={() => router.push(modelDownloadHref('cleanup'))}
-                />
-              </SettingsSection>
             ) : null}
             {selection.mode === 'providers' && provider ? (
               <>
@@ -1074,6 +1062,18 @@ function WorkflowSettings({ scope }: { scope: MobileInferenceScope }): React.JSX
             {scope === 'notes' ? <NoteTitleSettings /> : null}
           </>
         )}
+        {scope === 'cleanup' && !LOCAL_CLEANUP_GGUF_ENABLED && legacyCleanupBytes > 0 ? (
+          <SettingsSection title="Storage">
+            <SettingsRow
+              iconStyle="line"
+              icon="trash"
+              mdIcon="Trash2"
+              title="Unused Cleanup Models"
+              description={`${formatBytes(legacyCleanupBytes)} on device · Delete to free up storage.`}
+              onPress={() => router.push(modelDownloadHref('cleanup'))}
+            />
+          </SettingsSection>
+        ) : null}
       </SettingsScreen>
       <Toast {...toast} topOffset={headerHeight + 8} />
     </View>
