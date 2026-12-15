@@ -13,7 +13,6 @@ import {
   selectResolvedLLMConfig,
 } from "../stores/settingsStore";
 import { getAgentName } from "../utils/agentName";
-import { sarvamTranscriptLanguage } from "../utils/sarvam";
 import { hasTextContent } from "../helpers/translationChain";
 import { resolveCleanupTemperature } from "../helpers/dictationRouting";
 import {
@@ -86,16 +85,20 @@ async function runCleanup(item: TranscriptionItem, requestId: string) {
     return;
   const settings = getSettings();
   if (!sameOwner() || !settings.useCleanupModel) return;
-  const source = settings.preferredLanguage || "auto";
-  const language = sarvamTranscriptLanguage(row.provider, settings.sarvamMode, source) ?? source;
-  const preference = settings.chineseScriptPreference;
+  // History stores neither the original language nor the Sarvam mode. Today's
+  // selection could translate the recording or convert Japanese kanji.
+  const preference =
+    settings.preferredLanguage === "auto"
+      ? settings.chineseScriptPreference
+      : resolveChineseScriptTarget(settings.preferredLanguage, null);
+  const context = getCleanupLanguageContext("auto", preference);
   let scriptHandled = false;
   const text = await ReasoningService.processText(
     row.raw_text,
     getEffectiveCleanupModel(),
     getAgentName(),
     {
-      ...getCleanupLanguageContext(language, preference),
+      ...context,
       disableThinking: settings.cleanupDisableThinking,
       reasoningEffort: settings.cleanupReasoningEffort,
       temperature: resolveCleanupTemperature(selectResolvedLLMConfig(settings, "dictationCleanup")),
@@ -107,7 +110,7 @@ async function runCleanup(item: TranscriptionItem, requestId: string) {
     }
   );
   if (!sameOwner() || !hasTextContent(text)) return;
-  const target = resolveChineseScriptTarget(language, preference, text);
+  const target = resolveChineseScriptTarget("auto", preference, text);
   const scripted = scriptHandled
     ? await applyChineseScriptAfterCleanup(text, target)
     : await applyChineseScript(text, target);
@@ -118,14 +121,30 @@ async function runCleanup(item: TranscriptionItem, requestId: string) {
     // Convert only the spoken words, never recorded values such as clipboard text.
     const spoken = row.raw_text.trim();
     const originals = new Set([spoken]);
-    if (/\p{Script=Han}/u.test(spoken)) {
+    const hasHan = /\p{Script=Han}/u.test(spoken);
+    if (hasHan) {
       originals.add(await applyChineseScript(spoken, "simplified"));
       originals.add(await applyChineseScript(spoken, "traditional"));
+    }
+    // A short trigger alone may not identify the language of the reply.
+    const variants = new Map<string, string>();
+    if (hasHan && context.cleanupScript) {
+      for (const { trigger } of settings.snippets) {
+        if (!/\p{Script=Han}/u.test(trigger)) continue;
+        const converted = await applyChineseScript(trigger, context.cleanupScript);
+        if (converted !== trigger) variants.set(trigger, converted);
+      }
     }
     if (!sameOwner()) return;
     let restored: string | null = null;
     for (const original of originals) {
-      const match = restoreSavedSnippetExpansions(original, row.text, scripted, settings.snippets);
+      const match = restoreSavedSnippetExpansions(
+        original,
+        row.text,
+        scripted,
+        settings.snippets,
+        variants
+      );
       if (match === null) continue;
       // Different matches can put punctuation inside a saved value. Never guess.
       if (restored !== null && restored !== match) return;

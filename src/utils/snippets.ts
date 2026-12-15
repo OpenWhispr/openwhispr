@@ -348,7 +348,8 @@ export function restoreSavedSnippetExpansions(
   spoken: string,
   saved: string,
   cleaned: string,
-  snippets?: Snippet[] | null
+  snippets?: Snippet[] | null,
+  convertedTriggers?: ReadonlyMap<string, string>
 ): string | null {
   // A trigger added since dictation must not expand retroactively.
   const source = spoken.normalize("NFC");
@@ -357,12 +358,31 @@ export function restoreSavedSnippetExpansions(
   if (!matcher) return null;
   const result = cleaned.normalize("NFC");
   const before = findSnippetTriggerRanges(source, snippets);
-  const after = findSnippetTriggerRanges(result, snippets);
+  // Only the reply can use a converted spelling. Keep explicit triggers
+  // distinct, and reject ambiguous conversions such as 發 and 髮 to 发.
+  const aliases = new Map<string, string | null>();
+  const key = (value: string) =>
+    resolveTriggerKey(value.trim().normalize("NFC"), matcher.replacements);
+  convertedTriggers?.forEach((converted, trigger) => {
+    const alias = key(converted);
+    const original = key(trigger);
+    const previous = matcher.replacements.has(alias) ? alias : aliases.get(alias);
+    aliases.set(alias, previous === undefined || previous === original ? original : null);
+  });
+  const outputSnippets = aliases.size
+    ? [
+        ...(snippets ?? []),
+        ...Array.from(aliases.keys(), (trigger) => ({ trigger, replacement: "" })),
+      ]
+    : snippets;
+  const after = findSnippetTriggerRanges(result, outputSnippets);
   if (!before.length || before.length !== after.length) return null;
 
-  const trigger = (text: string, range: SnippetTriggerRange) =>
-    resolveTriggerKey(text.slice(range.start, range.end), matcher.replacements);
-  if (before.some((range, i) => trigger(source, range) !== trigger(result, after[i]))) return null;
+  for (const [i, range] of before.entries()) {
+    const output = key(result.slice(after[i].start, after[i].end));
+    const original = aliases.has(output) ? aliases.get(output) : output;
+    if (key(source.slice(range.start, range.end)) !== original) return null;
+  }
 
   const last = before.length - 1;
   const prefix = source.slice(0, before[0].start);

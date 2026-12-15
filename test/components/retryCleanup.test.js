@@ -214,8 +214,66 @@ test("cleanup retry uses the saved raw text without audio, transcription or past
     }
   });
 
+  await t.test("today's language and Sarvam mode cannot translate a saved recording", async () => {
+    useSettingsStore.setState({
+      preferredLanguage: "zh-TW",
+      sarvamMode: "translate",
+      snippets: [],
+    });
+    row.raw_text = row.text = "会議の資料を確認してください";
+    globalThis.__retryCleanup = (text, _model, _name, config) => {
+      assert.equal(config.language, "auto");
+      return text + "。";
+    };
+    for (const provider of ["whisper", "sarvam"]) {
+      row.provider = provider;
+      const result = await retrySavedCleanup(row);
+      assert.equal(result?.text, row.raw_text + "。");
+    }
+    delete row.provider;
+  });
+
+  await t.test(
+    "a Chinese trigger can change script without changing its recorded value",
+    async () => {
+      for (const [language, prefix, trigger, cleaned, expected] of [
+        ["zh-TW", "这是 ", "标签", "這是 標籤。", "這是 舊汉 TEST。"],
+        ["zh-CN", "這是 ", "標籤", "这是 标签。", "这是 舊汉 TEST。"],
+        ["zh-TW", "", "标签", "標籤。", "舊汉 TEST。"],
+      ]) {
+        const snippets = [{ trigger, replacement: "{{clipboard}}" }];
+        useSettingsStore.setState({ preferredLanguage: language, snippets });
+        row.raw_text = prefix + trigger;
+        row.text = expandSnippets(row.raw_text, snippets, { clipboard: "舊汉 TEST" });
+        globalThis.__retryCleanup = () => cleaned;
+        const result = await retrySavedCleanup(row);
+        assert.equal(result?.text, expected);
+        assert.equal(result.error_code, null);
+      }
+    }
+  );
+
+  await t.test(
+    "ambiguous or separately configured Chinese triggers cannot swap values",
+    async () => {
+      for (const other of ["髮", "发"]) {
+        useSettingsStore.setState({
+          preferredLanguage: "zh-CN",
+          snippets: ["發", other].map((trigger) => ({ trigger, replacement: "{{clipboard}}" })),
+        });
+        row.raw_text = "發";
+        row.text = "recorded";
+        globalThis.__retryCleanup = () => "发。";
+        const count = writes.length;
+        assert.equal(await retrySavedCleanup(row), undefined);
+        assert.equal(writes.length, count);
+      }
+    }
+  );
+
   await t.test("conflicting script matches leave the recorded fallback untouched", async () => {
     useSettingsStore.setState({
+      preferredLanguage: "auto",
       chineseScriptPreference: "traditional",
       snippets: [
         { trigger: "stamp", replacement: "{{clipboard}}" },
