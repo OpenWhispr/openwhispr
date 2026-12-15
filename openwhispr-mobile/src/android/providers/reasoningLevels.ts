@@ -44,6 +44,16 @@ const CAPABILITIES: Readonly<Record<string, Readonly<Record<string, ReasoningCap
       cleanupDefault: 'minimal',
       defaultLevel: 'minimal',
     },
+    'gemini-3.1-flash-lite': {
+      options: ['minimal', 'low', 'medium', 'high'],
+      cleanupDefault: 'minimal',
+      defaultLevel: 'minimal',
+    },
+    'gemini-3-flash-preview': {
+      options: ['minimal', 'low', 'medium', 'high'],
+      cleanupDefault: 'minimal',
+      defaultLevel: 'medium',
+    },
     'gemini-3.8-flash': {
       options: ['low', 'medium', 'high'],
       cleanupDefault: 'low',

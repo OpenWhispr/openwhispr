@@ -201,9 +201,7 @@ describe('TaskSheet · Variant A BYOK reasoning picker', () => {
     expect(screen.getByText('OpenAI · GPT-6 Luna')).toBeTruthy();
     expect(screen.getByText('Model default (Medium)')).toBeTruthy();
     expect(screen.getByText('Skips thinking · fastest')).toBeTruthy();
-    expect(
-      screen.getByText(/Only Text cleanup changes\.\s*Assistant keeps its own reasoning\s*level\./),
-    ).toBeTruthy();
+    expect(screen.queryByText(/Only Text cleanup changes/)).toBeNull();
 
     fireEvent.press(screen.getByText('Low'));
     await waitFor(() => {
@@ -232,8 +230,7 @@ describe('TaskSheet · Variant A BYOK reasoning picker', () => {
     renderSheet('agent');
     expect(screen.getByText('val:Low')).toBeTruthy();
     fireEvent.press(screen.getByText('Reasoning'));
-    expect(
-      screen.getByText(/Only Assistant changes\.\s*Text cleanup keeps its own reasoning\s*level\./),
-    ).toBeTruthy();
+    expect(screen.getByText('OpenAI · GPT-6 Luna')).toBeTruthy();
+    expect(screen.queryByText(/Only Assistant changes/)).toBeNull();
   });
 });

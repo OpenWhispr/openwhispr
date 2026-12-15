@@ -137,8 +137,6 @@ export const fableTranslations: FableTranslations = {
     reasoningHintHigh: 'Más minucioso · más lento',
     reasoningHintXhigh: 'Revisión profunda · notablemente más lento',
     reasoningHintMax: 'El más lento · razonamiento máximo',
-    onlyThisTaskReasoning:
-      'Solo cambia {{task}}. {{other}} conserva su propio nivel de razonamiento.',
   },
   fr: {
     taskCount_one: '{{count}} tâche',
@@ -275,8 +273,6 @@ export const fableTranslations: FableTranslations = {
     reasoningHintHigh: 'Plus approfondi · plus lent',
     reasoningHintXhigh: 'Vérification poussée · nettement plus lent',
     reasoningHintMax: 'Le plus lent · réflexion maximale',
-    onlyThisTaskReasoning:
-      'Seul {{task}} change. {{other}} garde son propre niveau de raisonnement.',
   },
   de: {
     taskCount_one: '{{count}} Aufgabe',
@@ -414,7 +410,6 @@ export const fableTranslations: FableTranslations = {
     reasoningHintHigh: 'Gründlicher · langsamer',
     reasoningHintXhigh: 'Tiefe Prüfung · spürbar langsamer',
     reasoningHintMax: 'Am langsamsten · maximales Nachdenken',
-    onlyThisTaskReasoning: 'Nur {{task}} ändert sich. {{other}} behält seine eigene Denktiefe.',
   },
   pt: {
     taskCount_one: '{{count}} tarefa',
@@ -552,8 +547,6 @@ export const fableTranslations: FableTranslations = {
     reasoningHintHigh: 'Mais detalhado · mais lento',
     reasoningHintXhigh: 'Verificação profunda · bem mais lento',
     reasoningHintMax: 'Mais lento · raciocínio máximo',
-    onlyThisTaskReasoning:
-      'Apenas {{task}} muda. {{other}} mantém seu próprio nível de raciocínio.',
   },
   it: {
     taskCount_one: '{{count}} attività',
@@ -690,8 +683,6 @@ export const fableTranslations: FableTranslations = {
     reasoningHintHigh: 'Più accurato · più lento',
     reasoningHintXhigh: 'Controllo approfondito · nettamente più lento',
     reasoningHintMax: 'Il più lento · ragionamento massimo',
-    onlyThisTaskReasoning:
-      'Cambia solo {{task}}. {{other}} mantiene il proprio livello di ragionamento.',
   },
   ru: {
     taskCount_one: '{{count}} задача',
@@ -835,8 +826,6 @@ export const fableTranslations: FableTranslations = {
     reasoningHintHigh: 'Тщательнее · медленнее',
     reasoningHintXhigh: 'Глубокая проверка · заметно медленнее',
     reasoningHintMax: 'Самое медленное · максимум размышлений',
-    onlyThisTaskReasoning:
-      'Меняется только {{task}}. {{other}} сохраняет свой уровень размышления.',
   },
   'zh-CN': {
     taskCount: '{{count}} 项任务',
@@ -964,7 +953,6 @@ export const fableTranslations: FableTranslations = {
     reasoningHintHigh: '更细致 · 较慢',
     reasoningHintXhigh: '深度检查 · 明显较慢',
     reasoningHintMax: '最慢 · 最大思考量',
-    onlyThisTaskReasoning: '仅更改{{task}}。{{other}}保持各自的思考强度。',
   },
   'zh-TW': {
     taskCount: '{{count}} 項任務',
@@ -1092,7 +1080,6 @@ export const fableTranslations: FableTranslations = {
     reasoningHintHigh: '更細緻 · 較慢',
     reasoningHintXhigh: '深度檢查 · 明顯較慢',
     reasoningHintMax: '最慢 · 最大思考量',
-    onlyThisTaskReasoning: '僅變更{{task}}。{{other}}會保留各自的思考強度。',
   },
   ja: {
     taskCount: '{{count}} 個のタスク',
@@ -1224,7 +1211,6 @@ export const fableTranslations: FableTranslations = {
     reasoningHintHigh: 'より丁寧・やや低速',
     reasoningHintXhigh: '深い確認・かなり低速',
     reasoningHintMax: '最も低速・最大限の思考',
-    onlyThisTaskReasoning: '{{task}}のみ変更されます。{{other}}は独自の思考レベルを保ちます。',
   },
   ar: {
     taskCount_zero: 'لا مهام',
@@ -1369,6 +1355,5 @@ export const fableTranslations: FableTranslations = {
     reasoningHintHigh: 'أكثر دقة · أبطأ',
     reasoningHintXhigh: 'مراجعة عميقة · أبطأ بوضوح',
     reasoningHintMax: 'الأبطأ · أقصى تفكير',
-    onlyThisTaskReasoning: 'يتغير {{task}} فقط. يحتفظ {{other}} بمستوى التفكير الخاص به.',
   },
 };

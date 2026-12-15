@@ -114,6 +114,18 @@ describe('Android BYOK reasoning levels', () => {
       cleanupDefault: 'minimal',
       defaultLevel: 'minimal',
     });
+    expect(getReasoningCapability('gemini', 'gemini-3.1-flash-lite')?.options).toEqual([
+      'minimal',
+      'low',
+      'medium',
+      'high',
+    ]);
+    expect(getReasoningCapability('gemini', 'gemini-3-flash-preview')?.options).toEqual([
+      'minimal',
+      'low',
+      'medium',
+      'high',
+    ]);
     expect(getReasoningCapability('gemini', 'gemini-4-carbon')?.options).toEqual([
       'low',
       'medium',

@@ -140,7 +140,6 @@ export const fableEnglish = {
   reasoningHintHigh: 'More thorough · slower',
   reasoningHintXhigh: 'Deep check · noticeably slower',
   reasoningHintMax: 'Slowest · maximum thinking',
-  onlyThisTaskReasoning: 'Only {{task}} changes. {{other}} keeps its own reasoning level.',
 };
 
 export type FableKey = keyof typeof fableEnglish;

@@ -296,7 +296,6 @@ export function TaskSheet({
   ) {
     const source = placement.source;
     const modelId = placement.modelId;
-    const otherTask = reasoningTask === 'cleanup' ? 'agent' : 'cleanup';
     const autoSubtitle =
       reasoningTask === 'cleanup' && reasoningCapability.cleanupDefault
         ? t('reasoningAutoCleanup', {
@@ -345,14 +344,7 @@ export function TaskSheet({
               />
             ))}
           </SheetCard>
-          <Text style={[settings.subtitle, { paddingHorizontal: 4 }]}>
-            {noOrphan(
-              t('onlyThisTaskReasoning', {
-                task: title,
-                other: t(TASK_TITLE[otherTask]),
-              }),
-            )}
-          </Text>
+          <View style={{ height: 4 }} />
         </SlideIn>
       </BottomSheet>
     );
