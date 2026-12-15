@@ -217,11 +217,36 @@ describe('withShareExtension', () => {
     expect(infoPlist.OpenWhisprAppGroupId).toBe('group.com.gizmolabs.openwhispr.dev');
     expect(infoPlist.OpenWhisprURLScheme).toBe('openwhispr-dev');
     expect(infoPlist.NSExtension.NSExtensionPointIdentifier).toBe('com.apple.share-services');
-    expect(infoPlist.NSExtension.NSExtensionAttributes.NSExtensionActivationRule).toContain(
+    const activationRule = infoPlist.NSExtension.NSExtensionAttributes.NSExtensionActivationRule;
+    for (const uti of [
       'public.audio',
-    );
-    expect(infoPlist.NSExtension.NSExtensionAttributes.NSExtensionActivationRule).not.toContain(
       'org.xiph.opus',
+      'public.opus',
+      'org.xiph.ogg',
+      'org.xiph.ogg-audio',
+      'public.ogg-audio',
+    ]) {
+      expect(activationRule).toContain(uti);
+    }
+    expect(infoPlist.UTImportedTypeDeclarations).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          UTTypeIdentifier: 'org.xiph.opus',
+          UTTypeTagSpecification: expect.objectContaining({
+            'public.mime-type': expect.arrayContaining(['audio/opus', 'audio/x-opus']),
+          }),
+        }),
+        expect.objectContaining({
+          UTTypeIdentifier: 'org.xiph.ogg',
+          UTTypeTagSpecification: expect.objectContaining({
+            'public.mime-type': expect.arrayContaining([
+              'audio/ogg',
+              'application/ogg',
+              'audio/x-ogg',
+            ]),
+          }),
+        }),
+      ]),
     );
 
     const entitlements = plist.parse(

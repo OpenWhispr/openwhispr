@@ -12,7 +12,10 @@ import {
 } from '@/lib/transcriptAudio';
 import { deriveImportedCallTitle } from '@/lib/importedCallTitle';
 import { CallImportError } from '@/lib/callImportError';
-import { isUnsupportedOpusAudio, UNSUPPORTED_OPUS_AUDIO_MESSAGE } from '@/lib/callImportAudio';
+import {
+  isUnsupportedCallAudioContainer,
+  UNSUPPORTED_CONTAINER_AUDIO_MESSAGE,
+} from '@/lib/callImportAudio';
 import { create } from 'zustand';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sentry from '@sentry/react-native';
@@ -1296,8 +1299,8 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
   },
 
   importAudioIntoMeetingNote: async (input) => {
-    if (isUnsupportedOpusAudio(input.fileName, input.audioUri)) {
-      throw new CallImportError('UNSUPPORTED_FORMAT', UNSUPPORTED_OPUS_AUDIO_MESSAGE);
+    if (isUnsupportedCallAudioContainer(input.fileName, input.audioUri)) {
+      throw new CallImportError('UNSUPPORTED_FORMAT', UNSUPPORTED_CONTAINER_AUDIO_MESSAGE);
     }
 
     if (isMeetingActive()) {

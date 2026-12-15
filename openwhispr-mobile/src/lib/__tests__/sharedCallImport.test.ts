@@ -152,7 +152,7 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
   AppGroupStorage: { getAppGroupContainerPath: () => mockContainerPath },
 }));
 
-import { CallImportError } from '@/lib/callImportError';
+import { CallImportError, isExpectedCallImportRefusal } from '@/lib/callImportError';
 import { deriveImportedCallTitle } from '@/lib/importedCallTitle';
 import { Sentry } from '@/lib/sentry';
 import { recordAnonymousUser } from '@/sync/syncIdentity';
@@ -336,6 +336,12 @@ describe('deriveImportedCallTitle', () => {
     expect(deriveImportedCallTitle('Investor Sync.m4a', null)).toBe('Investor Sync');
     expect(deriveImportedCallTitle('Call with Dr. Smith.m4a', null)).toBe('Call with Dr. Smith');
     expect(deriveImportedCallTitle('Call with Dr. Smith', null)).toBe('Call with Dr. Smith');
+    expect(deriveImportedCallTitle("WhatsApp Audio - Mom's Birthday.opus", null)).toBe(
+      "WhatsApp Audio - Mom's Birthday",
+    );
+    expect(deriveImportedCallTitle('WhatsApp Voice Note - Contract Negotiation.opus', null)).toBe(
+      'WhatsApp Voice Note - Contract Negotiation',
+    );
   });
 
   it('caps very long filenames to 120 characters', () => {
@@ -352,6 +358,12 @@ describe('deriveImportedCallTitle', () => {
     ['Call Recording 2.m4a', 'Audio Recording'],
     ['New Recording 14.m4a', null],
     ['PTT-20261210-WA0001.opus', null],
+    ['PTT-20261210-WA0001 (1).opus', null],
+    ['AUDIO-2026-12-14-14-30-00.opus', null],
+    ['AUDIO-2026-12-14-14-30-00 (2).opus', null],
+    ['WhatsApp Audio 2026-12-14 at 14.30.00.opus', null],
+    ['WhatsApp Ptt 2026-12-14 at 14.30.00.ogg', null],
+    ['Voice Note 1.opus', null],
     ['2026-12-10 09-30-00.m4a', null],
     ['20261210 093000.m4a', null],
     ['550e8400-e29b-41d4-a716-446655440000.m4a', null],
@@ -365,12 +377,18 @@ describe('toFriendlyCallImportError', () => {
     const err = Object.assign(new Error('AVAudioFile OSStatus -10875 /private/var/foo.m4a'), {
       code: 'AUDIO_TRANSCODE_ERROR',
     });
-    expect(toFriendlyCallImportError(err)).toMatch(/M4A, WAV, or MP3/i);
+    expect(toFriendlyCallImportError(err)).toMatch(/M4A, WAV, MP3, or OPUS/i);
 
     const diskErr = Object.assign(new Error('No space left on device'), {
       code: 'AUDIO_DISK_FULL_ERROR',
     });
     expect(toFriendlyCallImportError(diskErr)).toMatch(/storage space/i);
+
+    const vorbisErr = Object.assign(new Error('Only Opus audio inside Ogg containers'), {
+      code: 'AUDIO_UNSUPPORTED_OGG_CODEC',
+    });
+    expect(toFriendlyCallImportError(vorbisErr)).toMatch(/Only Opus audio inside Ogg/i);
+    expect(isExpectedCallImportRefusal(vorbisErr)).toBe(true);
   });
 });
 
@@ -498,12 +516,12 @@ describe('drainSharedCallImports', () => {
       'bad.json': JSON.stringify({
         version: 1,
         importId: 'bad',
-        fileName: 'Bad.opus',
-        audioFile: 'bad.opus',
-        fileExtension: 'opus',
+        fileName: 'Bad.webm',
+        audioFile: 'bad.webm',
+        fileExtension: 'webm',
         createdAtMs: now - 1_000,
       }),
-      'bad.opus': 'bytes',
+      'bad.webm': 'bytes',
     });
 
     const importCallAudio = jest.fn(async (input: { fileName: string }) => {
@@ -832,7 +850,7 @@ describe('drainSharedCallImports', () => {
     expect(result.errorsByImportId['needs-model']).toMatch(/on-device speech model/i);
     expect(result.errorsByImportId['disk-full']).toMatch(/storage space/i);
     expect(result.errorsByImportId['empty-audio']).toMatch(/playable audio/i);
-    expect(result.errorsByImportId['corrupt-audio']).toMatch(/M4A, WAV, or MP3/i);
+    expect(result.errorsByImportId['corrupt-audio']).toMatch(/M4A, WAV, MP3, or OPUS/i);
     // Recoverable/transient failures stay queued; permanent failures are swept.
     expect(remaining()).toEqual([
       'disk-full.json',

@@ -28,6 +28,7 @@ export function isExpectedCallImportRefusal(error: unknown): boolean {
   const code = getCallImportErrorCode(error);
   return (
     code === 'UNSUPPORTED_FORMAT' ||
+    code === 'AUDIO_UNSUPPORTED_OGG_CODEC' ||
     code === 'EMPTY_AUDIO' ||
     code === 'MEETING_ACTIVE' ||
     code === 'UNSUPPORTED_PLATFORM' ||
@@ -43,8 +44,11 @@ export function toFriendlyCallImportError(error: unknown): string {
   if (code === 'AUDIO_DISK_FULL_ERROR') {
     return 'Not enough storage space to import this call recording. Free up space and try again.';
   }
+  if (code === 'AUDIO_UNSUPPORTED_OGG_CODEC') {
+    return 'Only Opus audio inside Ogg files is supported. Export as M4A, WAV, MP3, or OPUS.';
+  }
   if (code === 'AUDIO_TRANSCODE_ERROR' || code === 'AUDIO_CHUNK_ERROR') {
-    return "Couldn't read this audio file. Please choose an M4A, WAV, or MP3 recording.";
+    return "Couldn't read this audio file. Please choose an M4A, WAV, MP3, or OPUS recording.";
   }
   if (error instanceof CallImportError && error.message.trim()) {
     return error.message.trim();

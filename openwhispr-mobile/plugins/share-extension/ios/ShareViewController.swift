@@ -34,6 +34,7 @@ private enum ShareImportError: LocalizedError, Sendable {
   case invalidFileURL
   case emptyAudio
   case unsupportedFormat(String)
+  case diskFull
   case copyFailed
 
   var errorDescription: String? {
@@ -45,10 +46,15 @@ private enum ShareImportError: LocalizedError, Sendable {
     case .emptyAudio:
       return "This audio file doesn't contain any playable audio."
     case .unsupportedFormat(let ext):
-      if ext == "opus" || ext == "ogg" || ext == "webm" {
-        return "Opus audio isn't supported yet. Export as M4A, WAV, or MP3."
+      if ext == "webm" {
+        return "WebM audio isn't supported yet. Export as M4A, WAV, MP3, or OPUS."
       }
-      return "Unsupported audio format. Share an M4A, WAV, MP3, AAC, CAF, AIFF, or FLAC file."
+      if ext == "non-opus-ogg" {
+        return "Only Opus audio inside Ogg files is supported. Export as M4A, WAV, MP3, or OPUS."
+      }
+      return "Unsupported audio format. Share an M4A, WAV, MP3, OPUS, AAC, CAF, AIFF, or FLAC file."
+    case .diskFull:
+      return "Not enough storage space to import this recording. Free up space and try again."
     case .copyFailed:
       return "Couldn't copy the audio recording into OpenWhispr."
     }
@@ -70,6 +76,9 @@ private enum SharedAudioStager {
     "m4a",
     "mp3",
     "wav",
+    "opus",
+    "ogg",
+    "oga",
     "aac",
     "caf",
     "aiff",
@@ -79,10 +88,6 @@ private enum SharedAudioStager {
   ]
 
   static let unsupportedAudioTypeIdentifiers: Set<String> = [
-    "org.xiph.opus",
-    "org.xiph.ogg",
-    "org.xiph.ogg-audio",
-    "public.ogg-audio",
     "org.webmproject.webm",
   ]
 
@@ -153,7 +158,7 @@ private enum SharedAudioStager {
         "Audio copy to temp failed: domain=\(nsError.domain, privacy: .public) code=\(nsError.code, privacy: .public) desc=\(nsError.localizedDescription, privacy: .private)"
       )
       try? FileManager.default.removeItem(at: tempAudioURL)
-      throw ShareImportError.copyFailed
+      throw isOutOfSpaceError(error) ? ShareImportError.diskFull : ShareImportError.copyFailed
     }
 
     if stagingState.withLock({ $0.isCancelled }) {
@@ -212,7 +217,7 @@ private enum SharedAudioStager {
       )
       try? FileManager.default.removeItem(at: destinationAudioURL)
       try? FileManager.default.removeItem(at: manifestURL)
-      throw ShareImportError.copyFailed
+      throw isOutOfSpaceError(error) ? ShareImportError.diskFull : ShareImportError.copyFailed
     }
 
     let staged = StagedAudioImport(importId: importId, audioFile: audioFileName)
@@ -248,6 +253,50 @@ private enum SharedAudioStager {
     }
   }
 
+  private enum OggSniffResult {
+    case oggOpus
+    case nonOpusOgg
+    case other
+  }
+
+  private static func sniffOggContainer(at url: URL) -> OggSniffResult {
+    guard let handle = try? FileHandle(forReadingFrom: url) else {
+      return .other
+    }
+    defer { try? handle.close() }
+    guard let header = try? handle.read(upToCount: 512), header.count >= 28 else {
+      return .other
+    }
+    let bytes = [UInt8](header)
+    guard bytes[0] == 0x4F, bytes[1] == 0x67, bytes[2] == 0x67, bytes[3] == 0x53 else {
+      return .other
+    }
+    let segmentCount = Int(bytes[26])
+    let payloadStart = 27 + segmentCount
+    let opusHeadMagic = Array("OpusHead".utf8)
+    if bytes[4] == 0, (bytes[5] & 0x02) != 0, segmentCount >= 1,
+      payloadStart + opusHeadMagic.count <= bytes.count,
+      bytes[payloadStart..<(payloadStart + opusHeadMagic.count)].elementsEqual(opusHeadMagic)
+    {
+      return .oggOpus
+    }
+    return .nonOpusOgg
+  }
+
+  private static func isOutOfSpaceError(_ error: Error) -> Bool {
+    let nsError = error as NSError
+    if nsError.domain == NSCocoaErrorDomain && nsError.code == NSFileWriteOutOfSpaceError {
+      return true
+    }
+    if nsError.domain == NSPOSIXErrorDomain && nsError.code == Int(ENOSPC) {
+      return true
+    }
+    if let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? Error {
+      return isOutOfSpaceError(underlying)
+    }
+    return false
+  }
+
   private static func resolveExtension(
     sourceURL: URL,
     resolvedURL: URL,
@@ -255,22 +304,34 @@ private enum SharedAudioStager {
   ) throws -> String {
     let sourceExt = sourceURL.pathExtension.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     let resolvedExt = resolvedURL.pathExtension.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    for ext in [sourceExt, resolvedExt] where ext == "opus" || ext == "ogg" || ext == "webm" {
+    for ext in [sourceExt, resolvedExt] where ext == "webm" {
       throw ShareImportError.unsupportedFormat(ext)
     }
     let normalizedType = typeIdentifier.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    if unsupportedAudioTypeIdentifiers.contains(normalizedType)
-      || normalizedType.contains("opus")
-      || normalizedType.contains("ogg")
-      || normalizedType.contains("webm")
-    {
-      throw ShareImportError.unsupportedFormat("opus")
+    if unsupportedAudioTypeIdentifiers.contains(normalizedType) || normalizedType.contains("webm") {
+      throw ShareImportError.unsupportedFormat("webm")
+    }
+    let oggSniff = sniffOggContainer(at: resolvedURL)
+    if oggSniff == .nonOpusOgg {
+      throw ShareImportError.unsupportedFormat("non-opus-ogg")
     }
     if allowedAudioExtensions.contains(sourceExt) {
       return sourceExt
     }
     if allowedAudioExtensions.contains(resolvedExt) {
       return resolvedExt
+    }
+    if oggSniff == .oggOpus {
+      return "opus"
+    }
+    if normalizedType == "org.xiph.opus" || normalizedType == "public.opus" {
+      return "opus"
+    }
+    if normalizedType == "org.xiph.ogg"
+      || normalizedType == "org.xiph.ogg-audio"
+      || normalizedType == "public.ogg-audio"
+    {
+      return "ogg"
     }
     if let preferred = UTType(typeIdentifier)?.preferredFilenameExtension?.lowercased(),
        allowedAudioExtensions.contains(preferred) {
@@ -285,6 +346,23 @@ private enum SharedAudioStager {
       return "m4a"
     }
     throw ShareImportError.unsupportedFormat(typeIdentifier)
+  }
+
+  static func extractFileURL(from item: NSSecureCoding?) -> URL? {
+    if let url = item as? URL {
+      return url.isFileURL ? url : nil
+    }
+    if let data = item as? Data,
+      let url = URL(dataRepresentation: data, relativeTo: nil)
+    {
+      return url.isFileURL ? url : nil
+    }
+    if let string = item as? String,
+      let url = URL(string: string.trimmingCharacters(in: .whitespacesAndNewlines))
+    {
+      return url.isFileURL ? url : nil
+    }
+    return nil
   }
 
   private static func readActiveOwnerAccountId(in containerURL: URL) -> String? {
@@ -316,6 +394,11 @@ final class ShareViewController: UIViewController {
   private static let preferredAudioTypeIdentifiers: [String] = [
     "com.apple.m4a-audio",
     "public.mpeg-4-audio",
+    "org.xiph.opus",
+    "public.opus",
+    "org.xiph.ogg",
+    "org.xiph.ogg-audio",
+    "public.ogg-audio",
     UTType.wav.identifier,
     UTType.mp3.identifier,
     "public.aac-audio",
@@ -526,7 +609,8 @@ final class ShareViewController: UIViewController {
       return
     }
 
-    let candidate = pendingCandidates[currentCandidateIndex]
+    let candidateIndex = currentCandidateIndex
+    let candidate = pendingCandidates[candidateIndex]
     currentCandidateIndex += 1
     let groupId = appGroupId
     let typeId = candidate.typeIdentifier
@@ -560,19 +644,7 @@ final class ShareViewController: UIViewController {
       }
     }
 
-    activeProgress = candidate.provider.loadFileRepresentation(forTypeIdentifier: typeId) { url, error in
-      guard let sourceURL = url, error == nil else {
-        if let error {
-          let nsError = error as NSError
-          shareLogger.error(
-            "loadFileRepresentation failed: domain=\(nsError.domain, privacy: .public) code=\(nsError.code, privacy: .public) desc=\(nsError.localizedDescription, privacy: .private)"
-          )
-        } else {
-          shareLogger.error("loadFileRepresentation returned nil URL without error")
-        }
-        onStageFinished(.failure(ShareImportError.invalidFileURL))
-        return
-      }
+    let stageURL: @Sendable (URL) -> Void = { sourceURL in
       // File representations are deleted as soon as this closure returns, so stage synchronously
       // on this background queue before hopping back to @MainActor.
       do {
@@ -593,6 +665,53 @@ final class ShareViewController: UIViewController {
         )
         onStageFinished(.failure(error))
       }
+    }
+
+    let canFallbackToFileURL =
+      typeId != UTType.fileURL.identifier
+      && candidate.provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
+
+    activeProgress = candidate.provider.loadFileRepresentation(forTypeIdentifier: typeId) {
+      [weak self] url, error in
+      if let sourceURL = url, error == nil {
+        stageURL(sourceURL)
+        return
+      }
+      if let error {
+        let nsError = error as NSError
+        shareLogger.error(
+          "loadFileRepresentation failed: domain=\(nsError.domain, privacy: .public) code=\(nsError.code, privacy: .public) desc=\(nsError.localizedDescription, privacy: .private)"
+        )
+      } else {
+        shareLogger.error("loadFileRepresentation returned nil URL without error")
+      }
+      // Some custom share providers only vend a file URL via loadItem for public.file-url
+      // (loadFileRepresentation for public.file-url writes a text file containing the URL string).
+      if canFallbackToFileURL {
+        Task { @MainActor [weak self] in
+          guard let self, !self.isCancelled, !sharedState.withLock({ $0.isCancelled }),
+            candidateIndex < self.pendingCandidates.count
+          else {
+            return
+          }
+          self.activeProgress = nil
+          let fallbackProvider = self.pendingCandidates[candidateIndex].provider
+          fallbackProvider.loadItem(
+            forTypeIdentifier: UTType.fileURL.identifier,
+            options: nil
+          ) { item, fallbackError in
+            guard fallbackError == nil,
+              let sourceURL = SharedAudioStager.extractFileURL(from: item)
+            else {
+              onStageFinished(.failure(ShareImportError.invalidFileURL))
+              return
+            }
+            stageURL(sourceURL)
+          }
+        }
+        return
+      }
+      onStageFinished(.failure(ShareImportError.invalidFileURL))
     }
   }
 

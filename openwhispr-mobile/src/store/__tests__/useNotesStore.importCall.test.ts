@@ -378,11 +378,41 @@ describe('useNotesStore.importAudioIntoMeetingNote', () => {
     expect(mockTranscodeToWav).not.toHaveBeenCalled();
   });
 
+  it('imports WhatsApp .opus voice notes in both Cloud and Private mode and lets AI title generic WhatsApp filenames', async () => {
+    const cloudNote = await useNotesStore.getState().importAudioIntoMeetingNote({
+      audioUri: 'file:///app-group/shared-imports/wa-1.opus',
+      fileName: 'AUDIO-2026-12-14-14-30-00.opus',
+    });
+    await flushAsync();
+    expect(cloudNote.id).toBe(40);
+    expect(cloudNote.title).toBe('Untitled meeting');
+    expect(mockTranscodeToWav).toHaveBeenCalledWith('file:///app-group/shared-imports/wa-1.opus');
+    expect(useNotesStore.getState().transcribeMeetingRecording).toHaveBeenCalledWith(
+      40,
+      expect.objectContaining({ keepNamedTitle: true }),
+    );
+
+    mockProcessingModeState.activeMode = 'private';
+    const privateNote = await useNotesStore.getState().importAudioIntoMeetingNote({
+      audioUri: 'file:///app-group/shared-imports/wa-2.opus',
+      fileName: 'PTT-20261214-WA0001.opus',
+    });
+    await flushAsync();
+    expect(privateNote.id).toBe(41);
+    expect(mockNotesById.get(41)?.isPrivate).toBe(1);
+    expect(useNotesStore.getState().runMeetingPipeline).toHaveBeenCalledWith(
+      41,
+      'file:///app/documents/meeting-41.wav',
+      2,
+      expect.objectContaining({ keepNamedTitle: true, skipDiarization: false }),
+    );
+  });
+
   it('rejects unsupported formats, zero-duration audio, and imports during an active meeting', async () => {
     await expect(
       useNotesStore.getState().importAudioIntoMeetingNote({
-        audioUri: 'file:///tmp/PTT-20261210-WA0001.opus',
-        fileName: 'PTT-20261210-WA0001.opus',
+        audioUri: 'file:///tmp/recording.webm',
+        fileName: 'recording.webm',
       }),
     ).rejects.toThrow(/format can't be imported/i);
 

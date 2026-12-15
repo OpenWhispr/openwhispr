@@ -21,7 +21,27 @@
         "ITSAppUsesNonExemptEncryption": false,
         "UIBackgroundModes": ["audio"],
         "NSSupportsLiveActivities": true,
-        "LSApplicationQueriesSchemes": ["whatsapp", "slack", "twitter", "x"]
+        "LSApplicationQueriesSchemes": ["whatsapp", "slack", "twitter", "x"],
+        "UTImportedTypeDeclarations": [
+          {
+            "UTTypeIdentifier": "org.xiph.opus",
+            "UTTypeDescription": "Opus Audio",
+            "UTTypeConformsTo": ["public.audio"],
+            "UTTypeTagSpecification": {
+              "public.filename-extension": ["opus"],
+              "public.mime-type": ["audio/opus", "audio/x-opus"]
+            }
+          },
+          {
+            "UTTypeIdentifier": "org.xiph.ogg",
+            "UTTypeDescription": "Ogg Audio",
+            "UTTypeConformsTo": ["public.audio"],
+            "UTTypeTagSpecification": {
+              "public.filename-extension": ["ogg", "oga"],
+              "public.mime-type": ["audio/ogg", "application/ogg", "audio/x-ogg"]
+            }
+          }
+        ]
       },
       "privacyManifests": {
         "NSPrivacyAccessedAPITypes": [

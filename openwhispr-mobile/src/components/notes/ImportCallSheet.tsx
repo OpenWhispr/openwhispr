@@ -54,7 +54,7 @@ const IOS_CALL_STEPS: readonly GuideStep[] = [
     mdIcon: 'Share',
     title: '3. Share to OpenWhispr',
     description:
-      'Touch and hold the audio recording (or open it and tap •••), choose Share Audio, then OpenWhispr — or pick a saved audio file below.',
+      'In Apple Notes, touch and hold the recording → Share Audio → OpenWhispr. In WhatsApp, forward a voice note → Share → OpenWhispr.',
   },
 ];
 
@@ -176,7 +176,7 @@ export function ImportCallSheet({
       setPhase('picking');
 
       const result = await DocumentPicker.getDocumentAsync({
-        type: ['audio/*', 'video/mp4'],
+        type: ['audio/*', 'audio/opus', 'audio/ogg', 'video/mp4'],
         copyToCacheDirectory: true,
       });
       if (result.canceled || !result.assets[0]?.uri) {
@@ -227,8 +227,8 @@ export function ImportCallSheet({
       onDismiss={handleModalDismiss}
       dismissible={phase === 'idle'}
       isSubmitting={phase === 'importing'}
-      title="Import Call Recording"
-      subtitle="Turn an iPhone call recording or voice memo into a transcript and post-call summary."
+      title="Import Call or Voice Note"
+      subtitle="Turn an iPhone call recording, WhatsApp voice note, or audio file into a transcript and summary."
       submitLabel={phase === 'importing' ? 'Importing…' : 'Choose Audio File'}
       canSubmit={phase === 'idle' && !isMeetingOpen}
       onSubmit={handlePickAudio}
