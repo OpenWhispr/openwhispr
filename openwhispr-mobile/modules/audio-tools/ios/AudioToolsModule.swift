@@ -5,12 +5,15 @@ import Foundation
 private enum AudioToolsError: LocalizedError {
   case invalidUri(String)
   case missingFile(String)
+  case unsupportedOggCodec
   case conversionFailed(String)
 
   var errorDescription: String? {
     switch self {
     case .invalidUri(let uri): return "Invalid audio uri: \(uri)"
     case .missingFile(let path): return "Audio file does not exist: \(path)"
+    case .unsupportedOggCodec:
+      return "Only Opus audio inside Ogg containers is supported on this device."
     case .conversionFailed(let reason): return "Audio conversion failed: \(reason)"
     }
   }
@@ -155,13 +158,18 @@ private enum AudioTranscoder {
     inputUrl: URL,
     onOutput: (AVAudioPCMBuffer) throws -> Void
   ) throws {
-    if OggOpusDecoder.isOggOpusFile(at: inputUrl) {
+    switch OggOpusDecoder.inspectContainer(at: inputUrl) {
+    case .oggOpus:
       try OggOpusDecoder.decodeToMonoFloat(
         inputUrl: inputUrl,
         targetSampleRate: targetSampleRate,
         onOutput: onOutput
       )
       return
+    case .nonOpusOgg:
+      throw AudioToolsError.unsupportedOggCodec
+    case .other:
+      break
     }
     let inputFile = try AVAudioFile(forReading: inputUrl)
     let inputFormat = inputFile.processingFormat
@@ -346,6 +354,7 @@ private enum OggSplitter {
     let bytes: [UInt8]
     let headerType: UInt8
     let granule: UInt64
+    let serialNumber: UInt32
     let completedPackets: Int
   }
 
@@ -362,6 +371,15 @@ private enum OggSplitter {
 
     let bytes = [UInt8](try Data(contentsOf: inputUrl))
     let pages = try parsePages(bytes)
+    guard let primarySerial = pages.first?.serialNumber else {
+      throw AudioToolsError.conversionFailed("not a splittable Ogg stream")
+    }
+    // Container-level splitting only supports single-link, non-multiplexed Ogg-Opus files.
+    for (index, page) in pages.enumerated() {
+      if page.serialNumber != primarySerial || (index > 0 && (page.headerType & 0x02) != 0) {
+        throw AudioToolsError.conversionFailed("not a splittable Ogg stream")
+      }
+    }
 
     // Header pages carry the first two packets (OpusHead + OpusTags). Counting completed
     // packets instead of checking granule == 0 handles multi-page OpusTags whose
@@ -459,6 +477,7 @@ private enum OggSplitter {
           bytes: Array(bytes[offset..<(offset + pageLength)]),
           headerType: bytes[offset + 5],
           granule: readUInt64LE(bytes, offset + 6),
+          serialNumber: readUInt32LE(bytes, offset + 14),
           completedPackets: completedPackets
         )
       )
@@ -494,6 +513,13 @@ private enum OggSplitter {
     return out
   }
 
+  private static func readUInt32LE(_ bytes: [UInt8], _ offset: Int) -> UInt32 {
+    UInt32(bytes[offset])
+      | (UInt32(bytes[offset + 1]) << 8)
+      | (UInt32(bytes[offset + 2]) << 16)
+      | (UInt32(bytes[offset + 3]) << 24)
+  }
+
   private static func readUInt64LE(_ bytes: [UInt8], _ offset: Int) -> UInt64 {
     var value: UInt64 = 0
     for i in 0..<8 {
@@ -512,7 +538,14 @@ public class AudioToolsModule: Module {
         do {
           promise.resolve(try AudioTranscoder.transcodeToWav(inputUri: inputUri))
         } catch {
-          let code = Self.isOutOfSpaceError(error) ? "AUDIO_DISK_FULL_ERROR" : "AUDIO_TRANSCODE_ERROR"
+          let code: String
+          if Self.isOutOfSpaceError(error) {
+            code = "AUDIO_DISK_FULL_ERROR"
+          } else if case AudioToolsError.unsupportedOggCodec = error {
+            code = "AUDIO_UNSUPPORTED_OGG_CODEC"
+          } else {
+            code = "AUDIO_TRANSCODE_ERROR"
+          }
           promise.reject(code, error.localizedDescription)
         }
       }

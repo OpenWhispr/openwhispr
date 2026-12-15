@@ -108,6 +108,7 @@ export function parseSharedCallImportManifest(
 
 const PERMANENT_ERROR_CODES = new Set([
   'AUDIO_TRANSCODE_ERROR',
+  'AUDIO_UNSUPPORTED_OGG_CODEC',
   'AUDIO_CHUNK_ERROR',
   'UNSUPPORTED_FORMAT',
   'EMPTY_AUDIO',

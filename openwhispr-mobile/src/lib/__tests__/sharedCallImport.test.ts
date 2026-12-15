@@ -142,6 +142,12 @@ describe('deriveImportedCallTitle', () => {
     expect(deriveImportedCallTitle('Investor Sync.m4a', null)).toBe('Investor Sync');
     expect(deriveImportedCallTitle('Call with Dr. Smith.m4a', null)).toBe('Call with Dr. Smith');
     expect(deriveImportedCallTitle('Call with Dr. Smith', null)).toBe('Call with Dr. Smith');
+    expect(deriveImportedCallTitle("WhatsApp Audio - Mom's Birthday.opus", null)).toBe(
+      "WhatsApp Audio - Mom's Birthday",
+    );
+    expect(deriveImportedCallTitle('WhatsApp Voice Note - Contract Negotiation.opus', null)).toBe(
+      'WhatsApp Voice Note - Contract Negotiation',
+    );
   });
 
   it('caps very long filenames to 120 characters', () => {
@@ -183,6 +189,11 @@ describe('toFriendlyCallImportError', () => {
       code: 'AUDIO_DISK_FULL_ERROR',
     });
     expect(toFriendlyCallImportError(diskErr)).toMatch(/storage space/i);
+
+    const vorbisErr = Object.assign(new Error('Only Opus audio inside Ogg containers'), {
+      code: 'AUDIO_UNSUPPORTED_OGG_CODEC',
+    });
+    expect(toFriendlyCallImportError(vorbisErr)).toMatch(/Only Opus audio inside Ogg/i);
   });
 });
 

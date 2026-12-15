@@ -28,6 +28,7 @@ import {
   backfillRetryDelayMs,
   clearPendingBackfill,
   excludeMeetingFileFromBackup,
+  extensionForAudio,
   hasPendingBackfillFile,
   isManagedMeetingAudioUri,
   meetingBackfillUri,
@@ -277,5 +278,40 @@ describe('keeping meeting files out of backups', () => {
 
     await expect(excludeMeetingFileFromBackup(meetingRecordingUri(7))).resolves.toBeUndefined();
     expect(mockExcludeFromBackup).toHaveBeenCalledWith(meetingRecordingUri(7));
+  });
+});
+
+describe('extensionForAudio', () => {
+  it('strips MIME parameters and maps Ogg/Opus variants to ogg for reliable uploads', () => {
+    expect(
+      extensionForAudio({
+        audioFileName: 'WhatsApp Voice Note',
+        audioMimeType: 'audio/ogg; codecs=opus',
+      }),
+    ).toBe('ogg');
+    expect(
+      extensionForAudio({
+        audioFileName: 'note',
+        audioMimeType: 'application/ogg',
+      }),
+    ).toBe('ogg');
+    expect(
+      extensionForAudio({
+        audioFileName: 'AUDIO-2026-12-14-14-30-00.opus',
+        audioMimeType: 'audio/opus',
+      }),
+    ).toBe('ogg');
+    expect(
+      extensionForAudio({
+        audioFileName: 'telegram.oga',
+        audioMimeType: 'audio/x-opus',
+      }),
+    ).toBe('ogg');
+    expect(
+      extensionForAudio({
+        audioFileName: 'call.m4a',
+        audioMimeType: 'audio/mp4',
+      }),
+    ).toBe('m4a');
   });
 });

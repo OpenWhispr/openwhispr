@@ -7,7 +7,11 @@ import {
   isLocalModelMissingError,
 } from '../services/transcription/TranscriptionService';
 import { createTranscriptId, useTranscriptStore } from '../store/useTranscriptStore';
-import { snapshotTextInference, snapshotTranscriptionJob } from '../lib/inferenceRouting';
+import {
+  getPickedLocalModel,
+  snapshotTextInference,
+  snapshotTranscriptionJob,
+} from '../lib/inferenceRouting';
 import { transcribeAndCleanup } from '../lib/transcribeAndCleanup';
 import { getPreferredTranscriptionLanguage } from '../lib/transcriptionLanguage';
 import { toFriendlyTranscriptionErrorMessage } from '../lib/transcriptionErrors';
@@ -72,17 +76,19 @@ async function assertProviderAcceptsFile(
   }
 }
 
+const NATIVE_AUDIO_ERROR_CODES = new Set([
+  'AUDIO_DISK_FULL_ERROR',
+  'AUDIO_UNSUPPORTED_OGG_CODEC',
+  'AUDIO_TRANSCODE_ERROR',
+  'AUDIO_CHUNK_ERROR',
+]);
+
 // The native module rejects unreadable/unsupported audio with these codes;
-// surface a clear instruction instead of the raw native error.
+// reuse the canonical user-facing mapping instead of exposing raw native errors.
 const toFriendlyUploadError = (error: unknown): Error => {
   const code = (error as { code?: string })?.code;
-  if (code === 'AUDIO_DISK_FULL_ERROR') {
-    return new Error(
-      'Not enough storage space to process this audio file. Free up space and try again.',
-    );
-  }
-  if (code === 'AUDIO_TRANSCODE_ERROR' || code === 'AUDIO_CHUNK_ERROR') {
-    return new Error("Couldn't read this audio file. Please try a WAV, MP3, M4A, or OPUS file.");
+  if (code && NATIVE_AUDIO_ERROR_CODES.has(code)) {
+    return new Error(toFriendlyTranscriptionErrorMessage(error));
   }
   return error instanceof Error ? error : new Error(String(error));
 };
@@ -91,9 +97,9 @@ const isNonRetryableLocalAudioError = (error: unknown): boolean => {
   const code = (error as { code?: string } | null | undefined)?.code;
   return (
     code === 'AUDIO_TRANSCODE_ERROR' ||
+    code === 'AUDIO_UNSUPPORTED_OGG_CODEC' ||
     code === 'AUDIO_CHUNK_ERROR' ||
-    code === 'EMPTY_AUDIO' ||
-    code === 'NON_OPUS_OGG_LOCAL'
+    code === 'EMPTY_AUDIO'
   );
 };
 
@@ -225,14 +231,9 @@ export function useFileUpload(options: UseFileUploadOptions = {}) {
           if (provider === 'local' && AudioTools.isAvailable()) {
             const { LocalTranscriptionService } =
               require('../services/transcription/LocalTranscriptionService') as typeof import('../services/transcription/LocalTranscriptionService');
-            const routing =
-              require('../lib/inferenceRouting') as typeof import('../lib/inferenceRouting');
-            const pickedModel =
-              typeof routing.getPickedLocalModel === 'function'
-                ? routing.getPickedLocalModel('upload')
-                : undefined;
+            const pickedModel = getPickedLocalModel('upload');
             if (
-              LocalTranscriptionService.isAvailable() &&
+              !LocalTranscriptionService.isAvailable() ||
               !(await LocalTranscriptionService.isReadyForLanguage(pickedModel))
             ) {
               throw new Error(
@@ -240,24 +241,7 @@ export function useFileUpload(options: UseFileUploadOptions = {}) {
               );
             }
 
-            let transcoded: { uri: string; durationMs: number };
-            try {
-              transcoded = await AudioTools.transcodeToWav(retainedAudioUrl);
-            } catch (transcodeError) {
-              const code = (transcodeError as { code?: string } | null | undefined)?.code;
-              if (
-                code === 'AUDIO_TRANSCODE_ERROR' &&
-                isOggOpus(file.name, file.mimeType, file.uri)
-              ) {
-                throw Object.assign(
-                  new Error(
-                    "This Ogg audio file isn't Opus-encoded and can't be transcribed on this device. Set Uploads to OpenWhispr Cloud in Account → AI Models, then try again.",
-                  ),
-                  { code: 'NON_OPUS_OGG_LOCAL' },
-                );
-              }
-              throw transcodeError;
-            }
+            const transcoded = await AudioTools.transcodeToWav(retainedAudioUrl);
             tempUris.push(transcoded.uri);
             if (!Number.isFinite(transcoded.durationMs) || transcoded.durationMs <= 0) {
               throw Object.assign(
@@ -270,7 +254,7 @@ export function useFileUpload(options: UseFileUploadOptions = {}) {
             audioUri = transcoded.uri;
             uploadFileName = file.name
               ? file.name.includes('.')
-                ? file.name.replace(/\.[^.]+$/, '.wav')
+                ? file.name.replace(/\.[^.]*$/, '.wav')
                 : `${file.name}.wav`
               : 'upload.wav';
             uploadMimeType = 'audio/wav';

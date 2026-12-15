@@ -35,6 +35,13 @@ describe('toFriendlyTranscriptionErrorMessage', () => {
     expect(toFriendlyTranscriptionErrorMessage(diskFull)).toBe(
       'Not enough storage space to process this audio file. Free up space and try again.',
     );
+
+    const vorbisOgg = Object.assign(new Error('Only Opus audio inside Ogg containers'), {
+      code: 'AUDIO_UNSUPPORTED_OGG_CODEC',
+    });
+    expect(toFriendlyTranscriptionErrorMessage(vorbisOgg)).toMatch(
+      /isn't Opus-encoded.*OpenWhispr Cloud/i,
+    );
   });
 
   it('passes already-friendly messages through untouched', () => {

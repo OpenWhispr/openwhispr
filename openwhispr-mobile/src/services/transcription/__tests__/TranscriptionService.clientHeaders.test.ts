@@ -350,5 +350,32 @@ describe('chunked transcription timing', (): void => {
         fileMimeType: 'audio/ogg',
       }),
     );
+
+    jest.mocked(FileSystem.getInfoAsync).mockResolvedValueOnce({
+      exists: true,
+      isDirectory: false,
+      uri: 'file:///my.opus.backup.wav',
+      size: 64 * 1024,
+      modificationTime: 0,
+    });
+    jest.mocked(BackgroundUploader.upload).mockResolvedValueOnce({
+      status: 200,
+      body: JSON.stringify({ text: 'Kept wav.' }),
+    });
+
+    await TranscriptionService.transcribe({
+      audioUri: 'file:///my.opus.backup.wav',
+      fileName: 'my.opus.backup.wav',
+      mimeType: 'audio/wav',
+      provider: 'cloud',
+      requestContext: 'file',
+    });
+
+    expect(BackgroundUploader.upload).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        fileName: 'my.opus.backup.wav',
+        fileMimeType: 'audio/wav',
+      }),
+    );
   });
 });

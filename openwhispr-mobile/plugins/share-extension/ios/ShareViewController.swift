@@ -280,6 +280,23 @@ private enum SharedAudioStager {
     throw ShareImportError.unsupportedFormat(typeIdentifier)
   }
 
+  static func extractFileURL(from item: NSSecureCoding?) -> URL? {
+    if let url = item as? URL {
+      return url.isFileURL ? url : nil
+    }
+    if let data = item as? Data,
+      let url = URL(dataRepresentation: data, relativeTo: nil)
+    {
+      return url.isFileURL ? url : nil
+    }
+    if let string = item as? String,
+      let url = URL(string: string.trimmingCharacters(in: .whitespacesAndNewlines))
+    {
+      return url.isFileURL ? url : nil
+    }
+    return nil
+  }
+
   private static func excludeFromBackup(_ url: URL) {
     var resourceURL = url
     var values = URLResourceValues()
@@ -522,17 +539,22 @@ final class ShareViewController: UIViewController {
         stageURL(sourceURL)
         return
       }
-      // Some custom share providers only vend a file URL under public.file-url.
+      // Some custom share providers only vend a file URL via loadItem for public.file-url
+      // (loadFileRepresentation for public.file-url writes a text file containing the URL string).
       if canFallbackToFileURL {
         Task { @MainActor [weak self] in
           guard let self, !self.isCancelled, candidateIndex < self.pendingCandidates.count else {
             return
           }
+          self.activeProgress = nil
           let fallbackProvider = self.pendingCandidates[candidateIndex].provider
-          self.activeProgress = fallbackProvider.loadFileRepresentation(
-            forTypeIdentifier: UTType.fileURL.identifier
-          ) { fallbackURL, fallbackError in
-            guard let sourceURL = fallbackURL, fallbackError == nil else {
+          fallbackProvider.loadItem(
+            forTypeIdentifier: UTType.fileURL.identifier,
+            options: nil
+          ) { item, fallbackError in
+            guard fallbackError == nil,
+              let sourceURL = SharedAudioStager.extractFileURL(from: item)
+            else {
               onStageFinished(.failure(ShareImportError.invalidFileURL))
               return
             }

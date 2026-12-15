@@ -502,7 +502,37 @@ struct OggOpusDecoderTestRunner {
       chainedSamples.count >= 12_000,
       "chained Ogg-Opus stream decodes both links (got \(chainedSamples.count))"
     )
-    print("PASS: multiplexed BOS & chained Ogg-Opus streams")
+
+    // Multiplexed Link 1 whose sibling EOS page follows Opus's EOS page, chained with Link 2
+    var muxChainedBytes: [UInt8] = []
+    muxChainedBytes.append(contentsOf: makeOggPage(packets: [makeOpusHead(channels: 1)], headerType: 0x02, granule: 0, serial: 1, sequence: 0))
+    muxChainedBytes.append(contentsOf: makeOggPage(packets: [Array("fishead\0".utf8)], headerType: 0x02, granule: 0, serial: 2, sequence: 0))
+    muxChainedBytes.append(contentsOf: makeOggPage(packets: [makeOpusTags()], headerType: 0x00, granule: 0, serial: 1, sequence: 1))
+    muxChainedBytes.append(contentsOf: makeOggPage(packets: shortPackets, headerType: 0x04, granule: UInt64(shortPackets.count) * 960, serial: 1, sequence: 2))
+    muxChainedBytes.append(contentsOf: makeOggPage(packets: [Array("fisbone\0".utf8)], headerType: 0x04, granule: 0, serial: 2, sequence: 1))
+    muxChainedBytes.append(contentsOf: buildOggOpusLink(channels: 1, packets: shortPackets, framesPerPacket: 960, serial: 3))
+    let muxChainedUrl = tmpDir.appendingPathComponent("mux-chained.opus")
+    try Data(muxChainedBytes).write(to: muxChainedUrl)
+    let muxChainedSamples = try decodeSamples(at: muxChainedUrl)
+    assertTrue(
+      muxChainedSamples.count >= 12_000,
+      "multiplexed chained stream skips sibling EOS page before Link 2 (got \(muxChainedSamples.count))"
+    )
+
+    // Chained stream missing EOS on Link 1 reusing the exact same serial number in Link 2
+    var sameSerialNoEos: [UInt8] = []
+    sameSerialNoEos.append(contentsOf: makeOggPage(packets: [makeOpusHead(channels: 1)], headerType: 0x02, granule: 0, serial: 7, sequence: 0))
+    sameSerialNoEos.append(contentsOf: makeOggPage(packets: [makeOpusTags()], headerType: 0x00, granule: 0, serial: 7, sequence: 1))
+    sameSerialNoEos.append(contentsOf: makeOggPage(packets: shortPackets, headerType: 0x00, granule: UInt64(shortPackets.count) * 960, serial: 7, sequence: 2))
+    sameSerialNoEos.append(contentsOf: buildOggOpusLink(channels: 1, packets: shortPackets, framesPerPacket: 960, serial: 7))
+    let sameSerialUrl = tmpDir.appendingPathComponent("chained-same-serial.opus")
+    try Data(sameSerialNoEos).write(to: sameSerialUrl)
+    let sameSerialSamples = try decodeSamples(at: sameSerialUrl)
+    assertTrue(
+      sameSerialSamples.count >= 12_000,
+      "chained stream reusing serial number without Link 1 EOS decodes both links (got \(sameSerialSamples.count))"
+    )
+    print("PASS: multiplexed BOS & chained Ogg-Opus streams (incl. sibling EOS & reused serial)")
 
     // 5. OutputGain scaling (+6 dB doubles amplitude)
     let quietPackets = encodeTestOpusPackets(frequencyHz: 440.0, durationSeconds: 0.5, framesPerPacket: 960, channels: 1, amplitude: 0.25)
@@ -552,6 +582,24 @@ struct OggOpusDecoderTestRunner {
     let vorbisUrl = tmpDir.appendingPathComponent("fake.ogg")
     try Data(makeOggPage(packets: [Array("\u{01}vorbis".utf8)], headerType: 0x02, granule: 0, serial: 1, sequence: 0)).write(to: vorbisUrl)
     assertTrue(!OggOpusDecoder.isOggOpusFile(at: vorbisUrl), "rejects non-Opus Ogg-Vorbis header")
+    assertEqual(OggOpusDecoder.inspectContainer(at: vorbisUrl), .nonOpusOgg, "inspectContainer classifies Vorbis as nonOpusOgg")
+    assertEqual(OggOpusDecoder.inspectContainer(at: renamedUrl), .oggOpus, "inspectContainer classifies Opus as oggOpus")
+
+    // Malformed multi-page OpusTags missing continuation bit on page 2 fails fast
+    var brokenTagsBytes: [UInt8] = []
+    brokenTagsBytes.append(contentsOf: makeOggPage(packets: [makeOpusHead(channels: 1)], headerType: 0x02, granule: 0, serial: 88, sequence: 0))
+    let tagsHead = Array("OpusTags".utf8) + [UInt8](repeating: 0x41, count: 247)
+    brokenTagsBytes.append(contentsOf: buildOggPage(segments: [255], body: tagsHead, headerType: 0x00, granule: UInt64.max, serial: 88, sequence: 1))
+    brokenTagsBytes.append(contentsOf: makeOggPage(packets: shortPackets, headerType: 0x04, granule: UInt64(shortPackets.count) * 960, serial: 88, sequence: 2))
+    let brokenTagsUrl = tmpDir.appendingPathComponent("broken-tags.opus")
+    try Data(brokenTagsBytes).write(to: brokenTagsUrl)
+    var threwBrokenTags = false
+    do {
+      _ = try decodeSamples(at: brokenTagsUrl)
+    } catch OggOpusDecoderError.invalidStream {
+      threwBrokenTags = true
+    }
+    assertTrue(threwBrokenTags, "rejects multi-page OpusTags missing continuation flag")
 
     let nonBosUrl = tmpDir.appendingPathComponent("non-bos.opus")
     try Data(makeOggPage(packets: [makeOpusHead(channels: 1)], headerType: 0x00, granule: 0, serial: 1, sequence: 0)).write(to: nonBosUrl)

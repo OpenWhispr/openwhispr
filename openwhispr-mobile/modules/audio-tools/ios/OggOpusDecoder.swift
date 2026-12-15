@@ -70,28 +70,39 @@ enum OggOpusDecoder {
     return crc == expected
   }
 
-  /// Fast O(1) magic-byte check: Ogg v0 BOS page with OpusHead identification packet on page 0.
-  static func isOggOpusFile(at url: URL) -> Bool {
+  enum OggContainerKind {
+    case oggOpus
+    case nonOpusOgg
+    case other
+  }
+
+  /// Fast O(1) magic-byte check distinguishing Ogg-Opus, non-Opus Ogg (e.g. Vorbis/FLAC), and other containers.
+  static func inspectContainer(at url: URL) -> OggContainerKind {
     guard let handle = try? FileHandle(forReadingFrom: url) else {
-      return false
+      return .other
     }
     defer { try? handle.close() }
-    guard let headerData = try? handle.read(upToCount: 512), headerData.count >= 36 else {
-      return false
+    guard let headerData = try? handle.read(upToCount: 512), headerData.count >= 28 else {
+      return .other
     }
     let bytes = [UInt8](headerData)
-    guard bytes.starts(with: oggMagic), bytes[4] == 0, (bytes[5] & 0x02) != 0 else {
-      return false
+    guard bytes.starts(with: oggMagic) else {
+      return .other
     }
     let segmentCount = Int(bytes[26])
-    guard segmentCount >= 1 else {
-      return false
-    }
     let payloadStart = 27 + segmentCount
-    guard payloadStart + opusHeadMagic.count <= bytes.count else {
-      return false
+    if bytes[4] == 0, (bytes[5] & 0x02) != 0, segmentCount >= 1,
+      payloadStart + opusHeadMagic.count <= bytes.count,
+      bytes[payloadStart..<(payloadStart + opusHeadMagic.count)].elementsEqual(opusHeadMagic)
+    {
+      return .oggOpus
     }
-    return bytes[payloadStart..<(payloadStart + opusHeadMagic.count)].elementsEqual(opusHeadMagic)
+    return .nonOpusOgg
+  }
+
+  /// Fast O(1) magic-byte check: Ogg v0 BOS page with OpusHead identification packet on page 0.
+  static func isOggOpusFile(at url: URL) -> Bool {
+    inspectContainer(at: url) == .oggOpus
   }
 
   /// Decodes an Ogg-Opus file (including chained logical streams) into mono Float32 PCM buffers
@@ -166,16 +177,17 @@ enum OggOpusDecoder {
       mReserved: 0
     )
 
+    // Keep context alive until after AudioConverterDispose runs (LIFO defer order).
+    let context = DecoderContext(stream: stream, channelCount: UInt32(header.channelCount))
+    let contextPtr = Unmanaged.passRetained(context).toOpaque()
+    defer { Unmanaged<DecoderContext>.fromOpaque(contextPtr).release() }
+
     var converterRef: AudioConverterRef?
     let initStatus = AudioConverterNew(&srcDesc, &dstDesc, &converterRef)
     guard initStatus == noErr, let converter = converterRef else {
       throw OggOpusDecoderError.decoderInitFailed(initStatus)
     }
     defer { AudioConverterDispose(converter) }
-
-    let context = DecoderContext(stream: stream, channelCount: UInt32(header.channelCount))
-    let contextPtr = Unmanaged.passRetained(context).toOpaque()
-    defer { Unmanaged<DecoderContext>.fromOpaque(contextPtr).release() }
 
     let resampleScale = targetSampleRate / opusSampleRate
     var preSkipRemaining = Int(round(Double(header.preSkip) * resampleScale))
@@ -510,21 +522,47 @@ private final class OggPacketStream {
     }
   }
 
-  /// Advances to a subsequent chained logical Ogg stream if one begins immediately after EOS.
+  /// Advances to a subsequent chained logical Ogg stream if one begins after EOS,
+  /// skipping any trailing non-BOS pages from sibling streams in a multiplexed link.
   func advanceToNextChainedStream() throws -> Bool {
     if !hasNextChainedStream {
-      guard try ensureBytes(6) else {
-        return false
-      }
-      let isNextBos =
-        buffer[bufferOffset] == 0x4F
-        && buffer[bufferOffset + 1] == 0x67
-        && buffer[bufferOffset + 2] == 0x67
-        && buffer[bufferOffset + 3] == 0x53
-        && buffer[bufferOffset + 4] == 0
-        && (buffer[bufferOffset + 5] & 0x02) != 0
-      guard isNextBos else {
-        return false
+      while true {
+        guard try ensureBytes(27) else {
+          return false
+        }
+        guard
+          buffer[bufferOffset] == 0x4F,
+          buffer[bufferOffset + 1] == 0x67,
+          buffer[bufferOffset + 2] == 0x67,
+          buffer[bufferOffset + 3] == 0x53,
+          buffer[bufferOffset + 4] == 0
+        else {
+          return false
+        }
+        let headerType = buffer[bufferOffset + 5]
+        if (headerType & 0x02) != 0 {
+          break
+        }
+        let serialNumber = readUInt32LE(at: bufferOffset + 14)
+        guard serialNumber != targetSerialNumber else {
+          return false
+        }
+        let segmentCount = Int(buffer[bufferOffset + 26])
+        let headerLength = 27 + segmentCount
+        guard try ensureBytes(headerLength) else {
+          return false
+        }
+        var bodyLength = 0
+        for i in 0..<segmentCount {
+          bodyLength += Int(buffer[bufferOffset + 27 + i])
+        }
+        let pageLength = headerLength + bodyLength
+        guard try ensureBytes(pageLength),
+          OggOpusDecoder.verifyOggPageCrc(in: buffer, start: bufferOffset, length: pageLength)
+        else {
+          return false
+        }
+        bufferOffset += pageLength
       }
     }
 
@@ -631,20 +669,25 @@ private final class OggPacketStream {
 
     if targetSerialNumber == nil {
       targetSerialNumber = serialNumber
-    } else if isBos && serialNumber != targetSerialNumber {
-      if !seenNonBosPage {
+    } else if isBos {
+      if !seenNonBosPage && serialNumber != targetSerialNumber {
         // Sibling logical stream BOS page in a multiplexed Ogg container; skip it.
         bufferOffset += pageLength
         return true
       }
-      // Chained logical stream boundary — leave buffered for advanceToNextChainedStream().
-      hasNextChainedStream = true
-      reachedEos = true
-      return false
+      if seenNonBosPage {
+        // Chained logical stream boundary (even if serialNumber is reused) — leave buffered for advanceToNextChainedStream().
+        hasNextChainedStream = true
+        reachedEos = true
+        return false
+      }
     }
 
     if serialNumber == targetSerialNumber {
       if !isContinuation {
+        if skippingPacket && !skippedPacketPrefix.isEmpty && !skippedPacketCompleted {
+          throw OggOpusDecoderError.invalidStream("truncated OpusTags packet")
+        }
         if !partialPacket.isEmpty {
           partialPacket.removeAll(keepingCapacity: true)
         }

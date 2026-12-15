@@ -60,6 +60,9 @@ export function toFriendlyCallImportError(error: unknown): string {
   if (code === 'AUDIO_DISK_FULL_ERROR' || code === 'DISK_FULL') {
     return 'Not enough storage space to import this call recording. Free up space and try again.';
   }
+  if (code === 'AUDIO_UNSUPPORTED_OGG_CODEC') {
+    return 'Only Opus audio inside Ogg files is supported. Export as M4A, WAV, MP3, or OPUS.';
+  }
   if (code === 'AUDIO_TRANSCODE_ERROR' || code === 'AUDIO_CHUNK_ERROR') {
     return "Couldn't read this audio file. Please choose an M4A, WAV, MP3, or OPUS recording.";
   }
