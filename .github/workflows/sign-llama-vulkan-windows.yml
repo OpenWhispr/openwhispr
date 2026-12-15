@@ -139,6 +139,7 @@ jobs:
             }
           }
           "skip=$($skip.ToString().ToLower())" >> $env:GITHUB_OUTPUT
+          $global:LASTEXITCODE = 0
 
       - name: Download and verify upstream Windows Vulkan archive
         if: steps.release.outputs.skip != 'true'
@@ -262,6 +263,9 @@ jobs:
         # azure/artifact-signing-action v2.0.0 (same identity as electron-builder.json)
         uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82
         with:
+          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
           endpoint: https://eus.codesigning.azure.net/
           signing-account-name: OpenWhispr
           certificate-profile-name: openwhispr-release
@@ -279,10 +283,6 @@ jobs:
           exclude-azure-powershell-credential: true
           exclude-azure-developer-cli-credential: true
           exclude-interactive-browser-credential: true
-        env:
-          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
-          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
 
       - name: Verify every binary is signed and timestamped
         if: steps.release.outputs.skip != 'true'
