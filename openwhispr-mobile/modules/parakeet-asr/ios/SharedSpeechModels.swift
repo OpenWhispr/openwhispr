@@ -164,7 +164,7 @@ enum SharedSpeechModels {
     guard sourceDir.standardizedFileURL != destinationDir.standardizedFileURL,
       let items = try? fm.contentsOfDirectory(
         at: sourceDir,
-        includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey],
+        includingPropertiesForKeys: [.fileSizeKey],
         options: [.skipsHiddenFiles]
       )
     else { return }

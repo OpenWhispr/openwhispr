@@ -300,7 +300,8 @@ describe('LocalCleanupModelService', () => {
   it('deletes and sweeps staged .partial/.partial.parts across App Group and private cleanup directories', async () => {
     Object.defineProperty(Platform, 'OS', { value: 'ios', configurable: true });
     mockParakeet.isAvailable.mockReturnValue(true);
-    const appGroupDir = '/var/mobile/Containers/Shared/AppGroup/Library/Application Support/CleanupModels';
+    const appGroupDir =
+      '/var/mobile/Containers/Shared/AppGroup/Library/Application Support/CleanupModels';
     const privateDir = '/var/mobile/Library/Application Support/CleanupModels';
     mockParakeet.existingCleanupModelsDirectories.mockResolvedValue([appGroupDir, privateDir]);
 
@@ -310,10 +311,9 @@ describe('LocalCleanupModelService', () => {
     await expect(LocalCleanupModelService.stagedDownloadBytes(modelId)).resolves.toBe(42_000_000);
 
     await LocalCleanupModelService.deleteModel(modelId);
-    expect(FileSystem.deleteAsync).toHaveBeenCalledWith(
-      `file://${appGroupDir}/${spec.fileName}`,
-      { idempotent: true },
-    );
+    expect(FileSystem.deleteAsync).toHaveBeenCalledWith(`file://${appGroupDir}/${spec.fileName}`, {
+      idempotent: true,
+    });
     expect(FileSystem.deleteAsync).toHaveBeenCalledWith(
       `file://${appGroupDir}/${spec.fileName}.downloading.partial`,
       { idempotent: true },
@@ -322,10 +322,9 @@ describe('LocalCleanupModelService', () => {
       `file://${appGroupDir}/${spec.fileName}.downloading.partial.parts`,
       { idempotent: true },
     );
-    expect(FileSystem.deleteAsync).toHaveBeenCalledWith(
-      `file://${privateDir}/${spec.fileName}`,
-      { idempotent: true },
-    );
+    expect(FileSystem.deleteAsync).toHaveBeenCalledWith(`file://${privateDir}/${spec.fileName}`, {
+      idempotent: true,
+    });
 
     jest.restoreAllMocks();
     jest.mocked(FileSystem.deleteAsync).mockClear();

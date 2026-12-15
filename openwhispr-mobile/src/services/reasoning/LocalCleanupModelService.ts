@@ -824,7 +824,9 @@ export class LocalCleanupModelService {
           };
         } finally {
           request.signal?.removeEventListener('abort', onAbort);
-          if (!this.loadedWithGpu && AppState.currentState !== 'active') {
+          if (!this.context) {
+            // Context was already released (e.g. failed reload); nothing to retain or unload.
+          } else if (!this.loadedWithGpu && AppState.currentState !== 'active') {
             const totalMemoryBytes = await getDeviceTotalMemoryBytes();
             const hasAmpleRam =
               modelId !== 'openwhispr-text-edit-4b-v1-q4_k_m' &&

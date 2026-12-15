@@ -100,13 +100,13 @@ interface NativeParakeetASR {
     expectedBytes: number | null,
   ): Promise<void>;
   cleanupModelsDirectory(): Promise<string>;
-  downloadFile(
+  downloadFile?: (
     id: string,
     url: string,
     destinationUri: string,
     expectedBytes: number | null,
-  ): Promise<void>;
-  cancelDownload(id: string): Promise<void>;
+  ) => Promise<void>;
+  cancelDownload?: (id: string) => Promise<void>;
   existingCleanupModelsDirectory?: () => Promise<string | null>;
   existingCleanupModelsDirectories?: () => Promise<string[]>;
   deleteModel(version: ParakeetVersion): Promise<void>;
@@ -199,6 +199,19 @@ export const ParakeetASR = {
   },
 
   /**
+   * True when the installed native iOS binary exposes the multi-stream FastModelDownloader bridge.
+   * Guarded separately from `isAvailable()` so JS OTA updates on older binaries fall back cleanly
+   * to `expo-file-system`.
+   */
+  isFastDownloaderAvailable(): boolean {
+    return (
+      NativeModule !== null &&
+      typeof NativeModule.downloadFile === 'function' &&
+      typeof NativeModule.cancelDownload === 'function'
+    );
+  },
+
+  /**
    * High-throughput foreground multi-stream HTTP Range downloader on iOS (off main thread,
    * 200 ms throttled progress, disk-backed `.partial.parts` resume).
    */
@@ -210,6 +223,9 @@ export const ParakeetASR = {
     onProgress?: (bytesWritten: number, totalBytes: number) => void,
   ): Promise<void> {
     const mod = requireNative();
+    if (typeof mod.downloadFile !== 'function') {
+      throw new Error('FastModelDownloader is not available in this native build.');
+    }
     const sub =
       onProgress && NativeEvents
         ? NativeEvents.addListener('onDownloadProgress', (event) => {
@@ -226,7 +242,7 @@ export const ParakeetASR = {
   },
 
   async cancelDownload(id: string): Promise<void> {
-    if (NativeModule) {
+    if (NativeModule && typeof NativeModule.cancelDownload === 'function') {
       await NativeModule.cancelDownload(id);
     }
   },

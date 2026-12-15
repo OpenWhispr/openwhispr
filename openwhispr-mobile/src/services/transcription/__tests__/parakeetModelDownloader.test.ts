@@ -1467,6 +1467,42 @@ describe('native FastModelDownloader integration', () => {
     expect(emitted).not.toContain(20 / 1050);
     expect(emitted).not.toContain(30 / 1050);
   });
+
+  it('falls back to expo-file-system when isFastDownloaderAvailable() is false on older iOS binaries', async () => {
+    const parakeetObj = ParakeetASR as Record<string, unknown>;
+    parakeetObj.isFastDownloaderAvailable = () => false;
+    try {
+      mockCreateDownloadResumable.mockImplementation((_url, destination) => {
+        const size = REMOTE_SIZES[remotePathOf(destination)] ?? 0;
+        return {
+          downloadAsync: jest.fn(async () => {
+            written.set(destination, size);
+            return { status: 200, uri: destination };
+          }),
+          pauseAsync: jest.fn(async () => undefined),
+          resumeAsync: jest.fn(async () => ({ status: 200, uri: destination })),
+          cancelAsync: jest.fn(async () => undefined),
+        } as unknown as ReturnType<typeof FileSystem.createDownloadResumable>;
+      });
+
+      await downloadParakeetModel('v2', { httpClient: fakeFetch() });
+      expect(mockDownloadFile).not.toHaveBeenCalled();
+      expect(mockCreateDownloadResumable).toHaveBeenCalled();
+    } finally {
+      delete parakeetObj.isFastDownloaderAvailable;
+    }
+  });
+
+  it('preserves the incomplete-file error when native downloadFile lands a mismatched size', async () => {
+    mockDownloadFile.mockImplementationOnce(async (_id, _url, destination: string) => {
+      // Write wrong byte count (5 bytes instead of expected size).
+      written.set(destination, 5);
+    });
+
+    await expect(downloadParakeetModel('v2', { httpClient: fakeFetch() })).rejects.toThrow(
+      'The downloaded model file was incomplete. Please try again.',
+    );
+  });
 });
 
 describe('parakeetModelDownloader zip archives (Ribbon 1)', () => {

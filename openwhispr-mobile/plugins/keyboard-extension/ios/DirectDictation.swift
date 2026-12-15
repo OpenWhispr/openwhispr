@@ -1115,7 +1115,9 @@ final class DirectDictation {
       inFlight = ClosureCancellable {
         settled = true
         timeout?.cancel()
+        timeout = nil
         waiter?.cancel()
+        waiter = nil
       }
     }
   }

@@ -15,7 +15,7 @@ import Darwin
 ///   data pages) so interrupted transfers resume cleanly across retries without redownloading
 ///   completed ranges.
 /// - Throttles progress callbacks to ~200 ms so JS / React only sees ~5 updates/second.
-final class FastModelDownloader {
+final class FastModelDownloader: @unchecked Sendable {
   enum DownloadError: Error, LocalizedError, Equatable {
     case invalidURL
     case rateLimited(Int)

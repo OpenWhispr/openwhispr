@@ -229,6 +229,7 @@ function throttleProgress(
 
 type NativeFastDownloader = {
   isAvailable: () => boolean;
+  isFastDownloaderAvailable?: () => boolean;
   downloadFile?: (
     id: string,
     url: string,
@@ -248,7 +249,11 @@ function getNativeFastDownloader(): NativeFastDownloader | null {
       ParakeetASR?: NativeFastDownloader;
     };
     const parakeet = mod.ParakeetASR;
-    if (parakeet?.isAvailable() && typeof parakeet.downloadFile === 'function') {
+    const supported =
+      typeof parakeet?.isFastDownloaderAvailable === 'function'
+        ? parakeet.isFastDownloaderAvailable()
+        : Boolean(parakeet?.isAvailable());
+    if (supported && typeof parakeet?.downloadFile === 'function') {
       return parakeet;
     }
   } catch {
@@ -343,18 +348,7 @@ async function downloadWithNativeFastDownloader(
           emitBytes(maxEmittedBytes, total > 0 ? total : download.expectedSize);
         },
       );
-      if (download.run.cancelled) {
-        throw new DownloadCancelledError();
-      }
-      const info = await FileSystem.getInfoAsync(download.destination);
-      if (
-        !info.exists ||
-        (download.expectedSize !== undefined && info.size !== download.expectedSize)
-      ) {
-        await FileSystem.deleteAsync(download.destination, { idempotent: true });
-        throw new Error('The downloaded model file was incomplete. Please try again.');
-      }
-      return;
+      break;
     } catch (error) {
       if (error instanceof DownloadCancelledError || download.run.cancelled) {
         throw new DownloadCancelledError();
@@ -387,6 +381,18 @@ async function downloadWithNativeFastDownloader(
     } finally {
       download.run.cancelNative = null;
     }
+  }
+
+  if (download.run.cancelled) {
+    throw new DownloadCancelledError();
+  }
+  const info = await FileSystem.getInfoAsync(download.destination);
+  if (
+    !info.exists ||
+    (download.expectedSize !== undefined && info.size !== download.expectedSize)
+  ) {
+    await FileSystem.deleteAsync(download.destination, { idempotent: true });
+    throw new Error('The downloaded model file was incomplete. Please try again.');
   }
 }
 
