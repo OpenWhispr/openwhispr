@@ -4,13 +4,7 @@ import { requiresRealAccount } from '@/lib/accountAccess';
 import { cloudAccessFor, workflowSelection, workflowSwitchedOff } from '@/lib/aiWorkflows';
 import { getClientVersionHeader } from '@/lib/apiClient';
 import { buildDictationHintTiers, buildLlmDictionary } from '@/lib/dictationHints';
-import { getDictationAgentName } from '@/lib/dictationAgent';
 import { snapshotTranscriptionJob } from '@/lib/inferenceRouting';
-import {
-  readKeyboardLocalCleanup,
-  refreshKeyboardLocalCleanup,
-  subscribeKeyboardLocalCleanup,
-} from '@/lib/keyboardLocalCleanup';
 import {
   readKeyboardLocalEngine,
   refreshKeyboardLocalEngine,
@@ -92,7 +86,6 @@ export function gatherKeyboardDirectInputs(): KeyboardDirectInputs {
   const language = getPreferredTranscriptionLanguage() ?? null;
   const route = dictationRoute();
   const guest = requiresRealAccount(user);
-  const customPromptText = getActiveCustomCleanupPrompt();
   return {
     settingEnabled: keyboardDirectDictationEnabled(config),
     pauseOtherAudio: keyboardDirectPauseAudioEnabled(config),
@@ -100,9 +93,7 @@ export function gatherKeyboardDirectInputs(): KeyboardDirectInputs {
     hasSessionCookie: Boolean(sessionCookie?.trim()),
     route,
     cleanupEnabled,
-    customCleanupPrompt: customPromptText !== undefined,
-    customCleanupPromptText: customPromptText,
-    cleanupAgentName: getDictationAgentName(config ?? { defaultMode: activeMode }),
+    customCleanupPrompt: getActiveCustomCleanupPrompt() !== undefined,
     // The app reads no workspace policy before it uploads a keyboard dictation; the server
     // refuses with 403, which turns the keyboard's path off until this snapshot changes.
     cloudTranscriptionAllowed: true,
@@ -122,7 +113,6 @@ export function gatherKeyboardDirectInputs(): KeyboardDirectInputs {
     localEngine: readKeyboardLocalEngine(),
     // Parakeet takes the hint only for exactly one selected language, as the cloud API does.
     localLanguageHint: language,
-    localCleanupModel: readKeyboardLocalCleanup(),
     translationApplies: isTranslationApplicable({
       mode: route?.cleanupMode ?? null,
       cleanupUnavailable: route?.cleanupUnavailable ?? false,
@@ -137,18 +127,12 @@ export function subscribeKeyboardDirectInputs(listener: () => void): () => void 
   const refreshLocalEngine = (): void => {
     refreshKeyboardLocalEngine().catch(() => {});
   };
-  const refreshLocalCleanup = (): void => {
-    refreshKeyboardLocalCleanup().catch(() => {});
-  };
   const unsubscribers = [
     useConfigStore.subscribe(listener),
     // The picked model and the languages live in the config; installed models only change on
-    // download or delete (LocalParakeetService / LocalCleanupModelService refresh then) or while
-    // the app was away.
+    // download or delete (LocalParakeetService refreshes then) or while the app was away.
     useConfigStore.subscribe(refreshLocalEngine),
-    useConfigStore.subscribe(refreshLocalCleanup),
     subscribeKeyboardLocalEngine(listener),
-    subscribeKeyboardLocalCleanup(listener),
     useAuthStore.subscribe(listener),
     useProcessingModeStore.subscribe(listener),
     useSnippetsStore.subscribe(listener),
@@ -161,10 +145,8 @@ export function subscribeKeyboardDirectInputs(listener: () => void): () => void 
     if (state !== 'active') return;
     listener();
     refreshLocalEngine();
-    refreshLocalCleanup();
   });
   refreshLocalEngine();
-  refreshLocalCleanup();
   return () => {
     unsubscribers.forEach((unsubscribe) => unsubscribe());
     appState.remove();

@@ -23,7 +23,7 @@ protocol DirectDictationControlling: AnyObject {
   var onLevel: ((Float) -> Void)? { get set }
   var onText: ((String) -> Void)? { get set }
   /// One line per on-device model load or transcription (timings and MB, never text). The runtime
-  /// also keeps them in `Library/Caches/local-model.log` in the App Group.
+  /// also keeps them in `direct-dictations/local-model.log` in the App Group.
   var onLocalModelLog: ((String) -> Void)? { get set }
   /// One line per unexpected capture end or start timeout, for keyboard diagnostics.
   var onCaptureLog: ((String) -> Void)? { get set }
@@ -78,11 +78,6 @@ final class DirectDictationRuntime {
   private let hasContainer: Bool
   #if canImport(FluidAudio)
   private let parakeet: KeyboardParakeetTranscriber
-  #endif
-  #if OPENWHISPR_KEYBOARD_EXTENSION
-  private let localCleanupRunner: KeyboardLocalCleanupRunner
-  #endif
-  #if canImport(FluidAudio) || OPENWHISPR_KEYBOARD_EXTENSION
   /// Every model line also goes to the App Group file, which a Release build can be read from.
   private let localModelLog: DirectLocalModelLog?
   private var localModelLogListener: ((String) -> Void)?
@@ -97,27 +92,13 @@ final class DirectDictationRuntime {
       .appendingPathComponent(DirectDictationStore.folderName, isDirectory: true)
     let store = DirectDictationStore(directory: folder, now: { Int64(Date().timeIntervalSince1970 * 1000) })
     store.prune()
-    #if canImport(FluidAudio) || OPENWHISPR_KEYBOARD_EXTENSION
-    localModelLog = container.map {
-      DirectLocalModelLog(
-        url: $0.appendingPathComponent("Library/Caches", isDirectory: true)
-          .appendingPathComponent(DirectLocalModelLog.fileName)
-      )
-    }
-    #endif
     #if canImport(FluidAudio)
     let parakeet = KeyboardParakeetTranscriber(appGroupContainer: container)
     self.parakeet = parakeet
+    localModelLog = container.map { _ in DirectLocalModelLog(url: folder.appendingPathComponent(DirectLocalModelLog.fileName)) }
     let localTranscriber: DirectLocalTranscriber? = parakeet
     #else
     let localTranscriber: DirectLocalTranscriber? = nil
-    #endif
-    #if OPENWHISPR_KEYBOARD_EXTENSION
-    let localCleanupRunner = KeyboardLocalCleanupRunner(appGroupContainer: container)
-    self.localCleanupRunner = localCleanupRunner
-    let localCleaner: DirectLocalCleaner? = localCleanupRunner
-    #else
-    let localCleaner: DirectLocalCleaner? = nil
     #endif
 
     let callObserver = CXCallObserver()
@@ -141,7 +122,6 @@ final class DirectDictationRuntime {
       makeJobId: { "\(Int64(Date().timeIntervalSince1970 * 1000))-\(UUID().uuidString)" },
       makeBoundary: { "OpenWhispr-\(UUID().uuidString)" },
       localTranscriber: localTranscriber,
-      localCleaner: localCleaner,
       isMeetingRecording: {
         MeetingCaptureLease.isMeetingRecording(defaults: defaults, nowMs: Int64(Date().timeIntervalSince1970 * 1000))
       },
@@ -163,12 +143,6 @@ final class DirectDictationRuntime {
     ))
     #if canImport(FluidAudio)
     parakeet.log = { [weak self] line in
-      self?.localModelLog?.append(line, at: Date())
-      self?.localModelLogListener?(line)
-    }
-    #endif
-    #if OPENWHISPR_KEYBOARD_EXTENSION
-    localCleanupRunner.log = { [weak self] line in
       self?.localModelLog?.append(line, at: Date())
       self?.localModelLogListener?(line)
     }
@@ -256,14 +230,14 @@ extension DirectDictationRuntime: DirectDictationControlling {
 
   var onLocalModelLog: ((String) -> Void)? {
     get {
-      #if canImport(FluidAudio) || OPENWHISPR_KEYBOARD_EXTENSION
+      #if canImport(FluidAudio)
       return localModelLogListener
       #else
       return nil
       #endif
     }
     set {
-      #if canImport(FluidAudio) || OPENWHISPR_KEYBOARD_EXTENSION
+      #if canImport(FluidAudio)
       localModelLogListener = newValue
       #endif
     }
@@ -297,9 +271,6 @@ extension DirectDictationRuntime: DirectDictationControlling {
   func releaseLocalModelWhenIdle() {
     #if canImport(FluidAudio)
     parakeet.releaseWhenIdle()
-    #endif
-    #if OPENWHISPR_KEYBOARD_EXTENSION
-    localCleanupRunner.releaseWhenIdle()
     #endif
   }
 

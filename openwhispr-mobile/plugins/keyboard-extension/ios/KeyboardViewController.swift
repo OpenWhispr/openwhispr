@@ -1546,11 +1546,11 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     syncTypingSessionWithField()
     syncShiftWithContextIfNeeded()
     refreshFieldAwareKeys()
-    if hasFullAccess {
+    if hasFullAccess, !isDirectTakeActive {
       // Spin up WebKit and any on-device model during the keyboard's slide-in animation rather
       // than waiting for viewDidAppear, so an immediate first tap finds capture ready.
       directDictation?.warmUp()
-      if !isDirectTakeActive { directDictation?.attach(to: view) }
+      directDictation?.attach(to: view)
     }
   }
 
@@ -5228,7 +5228,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     }
 
     // The pill reads the same either way: when the keyboard can't record here (the on-device
-    // model is still loading, music is playing, a model or route only the app runs), the tap
+    // model can't load locally, music is playing, a model or route only the app runs), the tap
     // opens OpenWhispr through the link over the pill and the app takes the dictation.
     applyRecordButtonStyle(
       title: "Tap to speak", image: CachedImages.brandLogoMark, opensApp: route == .handoff
@@ -6114,10 +6114,10 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// wasn't made (it is only made for an eligible keyboard), and it can be released or swapped
   /// while the keyboard shows. Attach now, and redraw a resting pill so it says what a tap does.
   private func directLocalModelReadyChanged() {
-    guard Self.directOwner === self, hasFullAccess, let direct = directDictation else { return }
+    guard Self.directOwner === self, hasFullAccess, !isDirectTakeActive, let direct = directDictation else { return }
     direct.attach(to: view)
-    // A take, a handoff or the review card owns the pill; a timed state redraws it when it ends.
-    guard !isDirectTakeActive, !isRemoteRecordingActive, !isDarwinStartPending, !isAgentReviewShown,
+    // A handoff or the review card owns the pill; a timed state redraws it when it ends.
+    guard !isRemoteRecordingActive, !isDarwinStartPending, !isAgentReviewShown,
       issueResetTimer == nil, waitForTranscriptTimer == nil, waitForAgentResultTimer == nil
     else { return }
     refreshRecordButton()

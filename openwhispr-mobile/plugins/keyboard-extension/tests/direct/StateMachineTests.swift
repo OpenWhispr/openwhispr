@@ -117,16 +117,30 @@ final class FakeLocalTranscriber: DirectLocalTranscriber {
   var prepared: [DirectLocalModel] = []
   var releases = 0
   var calls: [Call] = []
+  var waiterHandles: [FakeTranscription] = []
+  /// When true, `waitUntilReady` marks `readyModel = model` and invokes `completion(true)`
+  /// synchronously before returning, exercising synchronous-settle handle protection.
+  var syncWaitReady = false
   private var waiters: [(model: DirectLocalModel, completion: (Bool) -> Void, handle: FakeTranscription)] = []
 
   func canLoad(_ model: DirectLocalModel) -> Bool {
     readyModel == model || loadableModels.contains(model)
   }
 
-  func prepare(_ model: DirectLocalModel) { prepared.append(model) }
+  @discardableResult
+  func prepare(_ model: DirectLocalModel) -> Bool {
+    prepared.append(model)
+    return canLoad(model)
+  }
 
   func waitUntilReady(_ model: DirectLocalModel, completion: @escaping (Bool) -> Void) -> DirectCancellable {
     let handle = FakeTranscription()
+    waiterHandles.append(handle)
+    if syncWaitReady {
+      readyModel = model
+      completion(true)
+      return handle
+    }
     waiters.append((model: model, completion: completion, handle: handle))
     return handle
   }
@@ -157,42 +171,6 @@ final class FakeLocalTranscriber: DirectLocalTranscriber {
 
   func succeed(_ text: String) { calls.last?.completion(.success(text)) }
   func fail() { calls.last?.completion(.failure(NSError(domain: "parakeet", code: 1))) }
-}
-
-final class FakeLocalCleaner: DirectLocalCleaner {
-  struct Call {
-    let rawText: String
-    let spec: DirectLocalCleanupSpec
-    let releaseSpeechModel: () -> Void
-    let handle: FakeTranscription
-    let completion: (Result<String, Error>) -> Void
-  }
-
-  var calls: [Call] = []
-  var releases = 0
-  var memoryReleases = 0
-
-  func clean(
-    rawText: String,
-    spec: DirectLocalCleanupSpec,
-    releaseSpeechModel: @escaping () -> Void,
-    completion: @escaping (Result<String, Error>) -> Void
-  ) -> DirectCancellable {
-    let handle = FakeTranscription()
-    calls.append(Call(
-      rawText: rawText,
-      spec: spec,
-      releaseSpeechModel: releaseSpeechModel,
-      handle: handle,
-      completion: completion
-    ))
-    return handle
-  }
-
-  func release() { releases += 1 }
-  func releaseWhenIdle() { memoryReleases += 1 }
-  func succeed(_ text: String) { calls.last?.completion(.success(text)) }
-  func fail() { calls.last?.completion(.failure(NSError(domain: "cleanup", code: 1))) }
 }
 
 final class FakeScheduler: DirectScheduler {
@@ -245,10 +223,8 @@ final class Harness {
   /// The text before the cursor, as `readContextBefore` reports it.
   var contextBefore: String?
   let transcriber = FakeLocalTranscriber()
-  let cleaner = FakeLocalCleaner()
   /// False for a keyboard where Parakeet can't run (takes effect on the next process).
   var transcriberAvailable = true
-  var cleanerAvailable = true
   /// The keyboard's effective translation target, as `readTranslation` reports it.
   var translation: (code: String, label: String)?
   var translationReads = 0
@@ -310,7 +286,6 @@ final class Harness {
       },
       makeBoundary: { "B" },
       localTranscriber: transcriberAvailable ? transcriber : nil,
-      localCleaner: cleanerAvailable ? cleaner : nil,
       isMeetingRecording: { [unowned self] in
         MeetingCaptureLease.isMeetingRecording(defaults: self.meetingDefaults, nowMs: self.clock.ms)
       },
@@ -446,6 +421,7 @@ extension DirectDictationTests {
     testLocalResultWaitsForSameDocument()
     testLocalNoSpeechNeverTranscribes()
     testLocalAsksTranscriberToPrepare()
+    machineLocalEligibilityDoesNotMutateTranscriberMidTake()
     machineLocalDisappearWhileRecording()
     machineLocalCancelWhileTranscribing()
     machineCloudResultWaitsForSameDocument()
@@ -647,6 +623,44 @@ extension DirectDictationTests {
     h.transcriber.readyModel = .parakeetV2
     _ = h.dictation.isEligible
     expect(h.transcriber.prepared.count, 1, "local: a ready model isn't asked for again")
+  }
+
+  static func machineLocalEligibilityDoesNotMutateTranscriberMidTake() {
+    // Active take with a ready model: snapshot changing mid-take must never call prepare() or
+    // release(), leaving the active take undisturbed.
+    let ready = Harness()
+    defer { ready.cleanup() }
+    ready.useLocal(.parakeetV2)
+    ready.record(seconds: 1)
+    ready.configJSON = localConfig(model: .parakeetV3)
+    ready.transcriber.loadableModels = [.parakeetV3]
+    _ = ready.dictation.isEligible
+    _ = ready.dictation.isEligibleIgnoringTranslation
+    expect(ready.transcriber.prepared, [], "mid-take ready: never calls prepare for another model")
+    expect(ready.transcriber.releases, 0, "mid-take ready: never releases active model")
+    ready.dictation.confirm()
+    expect(ready.transcriber.calls.count, 1, "mid-take ready: transcribes with original model")
+    ready.transcriber.succeed("steady")
+    expect(ready.texts, ["steady"], "mid-take ready: delivers transcript")
+
+    // Active take during a cold-start load: snapshot swapping mid-take must never call prepare()
+    // for the new model (which would detach the loading model and fail its waiters).
+    let cold = Harness()
+    defer { cold.cleanup() }
+    cold.useLocal(.ribbon1, ready: false)
+    cold.transcriber.loadableModels = [.ribbon1, .parakeetV3]
+    cold.record(seconds: 1)
+    let preparedBeforeSwap = cold.transcriber.prepared.count
+    cold.configJSON = localConfig(model: .parakeetV3)
+    _ = cold.dictation.isEligible
+    _ = cold.dictation.isEligibleIgnoringTranslation
+    expect(cold.transcriber.prepared.count, preparedBeforeSwap, "mid-take cold: never calls prepare while job != nil")
+    expect(cold.transcriber.releases, 0, "mid-take cold: never releases while job != nil")
+    cold.dictation.confirm()
+    cold.transcriber.finishLoading(.ribbon1, ready: true)
+    expect(cold.transcriber.calls.count, 1, "mid-take cold: transcribes once original model finishes loading")
+    cold.transcriber.succeed("cold steady")
+    expect(cold.texts, ["cold steady"], "mid-take cold: delivers transcript")
   }
 
   static func machineLocalDisappearWhileRecording() {

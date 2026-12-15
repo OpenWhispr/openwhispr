@@ -15,7 +15,6 @@ swiftc -swift-version 5 -parse-as-library \
   "$IOS/DirectAssistant.swift" \
   "$IOS/DirectDictationStore.swift" \
   "$IOS/DirectLocalTranscription.swift" \
-  "$IOS/DirectLocalCleanup.swift" \
   "$IOS/DirectDictation.swift" \
   "$IOS/DirectAudioRoute.swift" \
   "$IOS/KeyboardCredentialStore.swift" \
