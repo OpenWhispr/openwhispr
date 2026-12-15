@@ -978,7 +978,9 @@ class ModelManager {
   }
 
   async stopServerWhenIdle(options) {
-    if (await this.serverManager.stopWhenIdle(options)) this.currentServerModelId = null;
+    const stopped = await this.serverManager.stopWhenIdle(options);
+    if (stopped) this.currentServerModelId = null;
+    return stopped;
   }
 
   getServerStatus() {

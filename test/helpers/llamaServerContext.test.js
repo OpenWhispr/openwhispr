@@ -1248,12 +1248,13 @@ test("a context step-down is recorded, so the server reports what it actually ha
   assert.equal(manager.contextSize, 16384);
 });
 
-test("#3511: a launch error in _startWithBinary skips sibling Vulkan rungs and jumps straight to CPU", async (t) => {
+test("#3511 #3822: launch errors and Windows policy exits skip Vulkan retries and use CPU", async () => {
   const { EventEmitter } = require("events");
   const Module = require("module");
   const llamaServerPath = require.resolve("../../src/helpers/llamaServer.js");
 
-  for (const mode of ["sync-throw", "async-error"]) {
+  for (const mode of ["sync-throw", "async-error", "policy-signed", "policy-unsigned"]) {
+    const policyBlock = mode.startsWith("policy-");
     const spawns = [];
     const origLoad = Module._load;
     const origCached = require.cache[llamaServerPath];
@@ -1293,6 +1294,11 @@ test("#3511: a launch error in _startWithBinary skips sibling Vulkan rungs and j
                 child.emit("close", -13, null);
               });
             }
+            if (binary === "/bin/vulkan" && policyBlock) {
+              child.pid = 4241;
+              child.exitCode = mode === "policy-signed" ? 0xc0e90002 | 0 : 0xc0e90002;
+              setImmediate(() => child.emit("close", child.exitCode, null));
+            }
             return child;
           },
         };
@@ -1328,6 +1334,10 @@ test("#3511: a launch error in _startWithBinary skips sibling Vulkan rungs and j
         `mode=${mode} skips Vulkan no-draft and reduced-context rungs`
       );
       assert.equal(manager.activeBackend, "cpu");
+      manager.cachedServerBinaryPaths = BINARIES;
+      assert.equal(manager.getStatus().vulkanBlockedByWindows, policyBlock);
+      manager.resetGpuDetection();
+      assert.equal(manager.vulkanBlockedByWindows, false);
       manager.process = null;
     } finally {
       Module._load = origLoad;
@@ -1335,7 +1345,6 @@ test("#3511: a launch error in _startWithBinary skips sibling Vulkan rungs and j
       if (origCached) require.cache[llamaServerPath] = origCached;
     }
   }
-  t.diagnostic("verified both sync spawn throw and async child error");
 });
 
 test("a port-owner lookup that fails once does not fail the llama start", async (t) => {

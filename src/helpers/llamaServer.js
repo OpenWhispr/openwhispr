@@ -184,6 +184,7 @@ class LlamaServerManager {
     this.healthCheckInterval = null;
     this.healthCheckFailures = 0;
     this.cachedServerBinaryPaths = null;
+    this.vulkanBlockedByWindows = false;
     this.activeBackend = null;
     this.idleTimer = null;
   }
@@ -702,6 +703,7 @@ class LlamaServerManager {
           options.startupSignal
         );
         this.activeBackend = rung.backend;
+        if (rung.backend === "vulkan") this.vulkanBlockedByWindows = false;
         this.activeDraftModelPath = rung.mtp ? this.draftModelPath : null;
         this.activeSpeculativePromptLookup = Boolean(
           (rung.mtp || rung.promptLookupOnly) && this.speculativePromptLookup
@@ -719,6 +721,9 @@ class LlamaServerManager {
         // request's scan starts past it (see findAvailablePort).
         if (err?.portTaken) throw err;
         lastError = err;
+        if (rung.backend === "vulkan") {
+          this.vulkanBlockedByWindows = Boolean(err?.blockedByWindows);
+        }
         // A binary the OS refuses to launch (e.g. Smart App Control blocking
         // an unsigned Vulkan pack) fails the same way for every arg variant;
         // skip sibling rungs sharing it instead of re-triggering OS prompts.
@@ -873,13 +878,15 @@ class LlamaServerManager {
               : "";
           const stderr = stderrBuffer.trim().slice(-800);
           const diagStr = diagParts.length ? ` (${diagParts.join(", ")})` : "";
-          settle(() =>
-            reject(
-              new Error(
-                `llama-server process died during startup${diagStr}${oomHint}${stderr ? `\nProcess output: ${stderr}` : ""}`
-              )
-            )
+          const error = new Error(
+            `llama-server process died during startup${diagStr}${oomHint}${stderr ? `\nProcess output: ${stderr}` : ""}`
           );
+          // Windows can block a DLL after spawn. Normalize signed NTSTATUS values.
+          if (code >>> 0 === 0xc0e90002) {
+            error.isLaunchError = true;
+            error.blockedByWindows = true;
+          }
+          settle(() => reject(error));
           return;
         }
 
@@ -1540,11 +1547,17 @@ class LlamaServerManager {
       modelName: this.modelPath ? path.basename(this.modelPath, ".gguf") : null,
       backend: this.activeBackend,
       gpuAccelerated: this.activeBackend === "vulkan" || this.activeBackend === "metal",
+      vulkanBlockedByWindows: this.vulkanBlockedByWindows,
     };
   }
 
   resetGpuDetection() {
     this.activeBackend = null;
+    this.invalidateBinaryCache();
+  }
+
+  invalidateBinaryCache() {
+    this.vulkanBlockedByWindows = false;
     this.cachedServerBinaryPaths = null;
   }
 }

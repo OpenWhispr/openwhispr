@@ -20,6 +20,8 @@ const modelManager = {
     modelManager.stops += 1;
   },
   serverManager: {
+    invalidateBinaryCache() {},
+    resetGpuDetection() {},
     cancelledStops: 0,
     cancelDeferredStop: () => {
       modelManager.serverManager.cancelledStops += 1;
@@ -198,6 +200,45 @@ test("Keep model loaded applies before the workspace policy settles", async () =
 
   await sync({ loaded: MODEL, signedIn: true, policySettled: false });
   assert.equal(modelManager.serverManager.keepResident, false, "missing means off");
+});
+
+test("GPU retry waits for active inference before resetting and warming the model", async (t) => {
+  const idle = Promise.withResolvers();
+  const stop = t.mock.method(modelManager, "stopServerWhenIdle", () => idle.promise);
+  const reset = t.mock.method(modelManager.serverManager, "resetGpuDetection");
+  const startup = Promise.withResolvers();
+  const warm = t.mock.fn(() => startup.promise);
+  modelManager.prewarmServer = warm;
+  modelManager.currentServerModelId = MODEL;
+  t.after(() => {
+    delete modelManager.prewarmServer;
+    modelManager.currentServerModelId = null;
+  });
+
+  let finished = false;
+  const retry = handlers
+    .get("llama-gpu-reset")()
+    .finally(() => {
+      finished = true;
+    });
+  assert.equal(reset.mock.callCount(), 0);
+  assert.equal(warm.mock.callCount(), 0);
+  assert.deepEqual(stop.mock.calls[0].arguments, [{ cancelOnReuse: false }]);
+  modelManager.currentServerModelId = null;
+  idle.resolve(true);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(reset.mock.callCount(), 1);
+  assert.deepEqual(warm.mock.calls[0].arguments, [MODEL]);
+  assert.equal(finished, false, "Settings must not show ready while the server is starting");
+  startup.resolve(true);
+  assert.deepEqual(await retry, { success: true });
+});
+
+test("GPU retry leaves a replacement server alone", async (t) => {
+  t.mock.method(modelManager, "stopServerWhenIdle", async () => false);
+  const reset = t.mock.method(modelManager.serverManager, "resetGpuDetection");
+  await handlers.get("llama-gpu-reset")();
+  assert.equal(reset.mock.callCount(), 0);
 });
 
 test("a downloaded GPU binary requests an idle stop that preferences cannot cancel", async (t) => {

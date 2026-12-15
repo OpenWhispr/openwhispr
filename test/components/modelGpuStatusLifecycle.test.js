@@ -262,6 +262,47 @@ test("usePanelVisible pauses routine 5s GPU and Whisper polling when hidden and 
   }
 });
 
+test("Windows blocking Vulkan replaces ready with a warning until GPU recovery", async (t) => {
+  const h = await setup(t);
+  h.api.llamaServerStatus = async () => ({
+    running: false,
+    backend: null,
+    gpuAccelerated: false,
+    vulkanBlockedByWindows: true,
+  });
+  await h.renderLlm(true);
+  assert.match(h.container.textContent, /gpu.blockedByWindows/);
+  assert.doesNotMatch(h.container.textContent, /gpu.reasoningActivationFailedDescription/);
+  h.api.llamaServerStatus = async () => ({
+    running: true,
+    backend: "cpu",
+    gpuAccelerated: false,
+    vulkanBlockedByWindows: true,
+  });
+  await h.tick(5000);
+  assert.match(h.container.textContent, /gpu.blockedByWindows/);
+  assert.match(h.container.textContent, /gpu.reasoningActivationFailedDescription/);
+  assert.doesNotMatch(h.container.textContent, /gpu.ready/);
+  const reset = deferred();
+  h.api.llamaGpuReset = () => reset.promise;
+  let retry;
+  await React.act(async () => {
+    retry = globalThis.__gpuActions["gpu.retryActivation"]();
+  });
+  assert.match(h.container.textContent, /gpu.activating/);
+  assert.doesNotMatch(h.container.textContent, /gpu.retryActivation/);
+  const refreshed = deferred();
+  h.api.llamaServerStatus = () => refreshed.promise;
+  await React.act(async () => reset.resolve({ success: true }));
+  assert.match(h.container.textContent, /gpu.activating/, "wait for the new backend status");
+  await React.act(async () => {
+    refreshed.resolve({ running: true, backend: "vulkan", gpuAccelerated: true });
+    await retry;
+  });
+  assert.match(h.container.textContent, /gpu.active/);
+  assert.doesNotMatch(h.container.textContent, /gpu.blockedByWindows/);
+});
+
 test("routine replies are ignored after hide, supersession, rejection, provider/mode change and close", async (t) => {
   const h = await setup(t);
   const pending = [];
