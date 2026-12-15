@@ -17,6 +17,12 @@ const { BIN_SUBDIR: LLAMA_VULKAN_BIN_SUBDIR } = require("./llamaVulkanManager");
 const { LLAMA_SERVER_BIN_SUBDIR } = require("./llamaCppRelease");
 const { BASELINE_CONTEXT_SIZE } = require("./llamaContextPolicy");
 const {
+  describeExitCode,
+  describeLaunchError,
+  extractWhisperGpuFailureReason,
+  isWindowsCodeIntegrityExitCode,
+} = require("./whisperGpuFailureReason");
+const {
   MAX_UNKNOWN_OWNER_CHECKS,
   getPortListenerOwnership,
   isLiveChild,
@@ -185,6 +191,8 @@ class LlamaServerManager {
     this.healthCheckFailures = 0;
     this.cachedServerBinaryPaths = null;
     this.activeBackend = null;
+    this.gpuFallbackFailed = false;
+    this.gpuFallbackReason = null;
     this.idleTimer = null;
   }
 
@@ -689,6 +697,8 @@ class LlamaServerManager {
     if (ladder.length === 0) throw new Error("No CPU llama-server binary available");
 
     let lastError = null;
+    let vulkanFailed = false;
+    let vulkanFailureReason = null;
     for (let i = 0; i < ladder.length; i++) {
       const rung = ladder[i];
       try {
@@ -702,6 +712,13 @@ class LlamaServerManager {
           options.startupSignal
         );
         this.activeBackend = rung.backend;
+        if (rung.backend === "vulkan") {
+          this.gpuFallbackFailed = false;
+          this.gpuFallbackReason = null;
+        } else if (rung.backend === "cpu" && vulkanFailed) {
+          this.gpuFallbackFailed = true;
+          this.gpuFallbackReason = vulkanFailureReason;
+        }
         this.activeDraftModelPath = rung.mtp ? this.draftModelPath : null;
         this.activeSpeculativePromptLookup = Boolean(
           (rung.mtp || rung.promptLookupOnly) && this.speculativePromptLookup
@@ -719,10 +736,24 @@ class LlamaServerManager {
         // request's scan starts past it (see findAvailablePort).
         if (err?.portTaken) throw err;
         lastError = err;
+        if (rung.backend === "vulkan") {
+          vulkanFailed = true;
+          if (!vulkanFailureReason) {
+            vulkanFailureReason =
+              err?.gpuFailureReason ||
+              (err?.isLaunchError && err?.code ? describeLaunchError(err) : null) ||
+              (typeof err?.exitCode === "number" ? describeExitCode(err.exitCode) : null) ||
+              null;
+          }
+        }
         // A binary the OS refuses to launch (e.g. Smart App Control blocking
-        // an unsigned Vulkan pack) fails the same way for every arg variant;
-        // skip sibling rungs sharing it instead of re-triggering OS prompts.
-        if (err?.isLaunchError) {
+        // an unsigned Vulkan pack or its DLLs) fails the same way for every
+        // arg variant; skip sibling rungs sharing it instead of re-triggering
+        // OS prompts.
+        if (
+          err?.isLaunchError ||
+          (process.platform === "win32" && isWindowsCodeIntegrityExitCode(err?.exitCode))
+        ) {
           while (i + 1 < ladder.length && ladder[i + 1].binary === rung.binary) {
             i++;
           }
@@ -786,6 +817,7 @@ class LlamaServerManager {
         });
       } catch (error) {
         error.isLaunchError = true;
+        error.gpuFailureReason = describeLaunchError(error);
         throw error;
       }
       lowerWindowsInferencePriority(child.pid);
@@ -820,6 +852,7 @@ class LlamaServerManager {
         if (this.process === child) this.ready = false;
         const launchError = new Error(`Failed to spawn llama-server: ${error.message}`);
         launchError.isLaunchError = true;
+        launchError.gpuFailureReason = describeLaunchError(error);
         settle(() => reject(launchError));
       });
 
@@ -866,20 +899,31 @@ class LlamaServerManager {
           const signal = exitSignal ?? child.signalCode;
           const diagParts = [];
           if (signal) diagParts.push(`signal: ${signal}`);
-          else if (code != null) diagParts.push(`exit code: ${code}`);
+          else if (code != null) {
+            diagParts.push(
+              `exit code: ${code >= 0x80000000 ? `0x${code.toString(16).toUpperCase()}` : code}`
+            );
+          }
           const oomHint =
             signal === "SIGKILL"
               ? " — the process was killed by the OS, likely due to insufficient memory. Try a smaller/more quantized model, or reduce the context size."
               : "";
           const stderr = stderrBuffer.trim().slice(-800);
           const diagStr = diagParts.length ? ` (${diagParts.join(", ")})` : "";
-          settle(() =>
-            reject(
-              new Error(
-                `llama-server process died during startup${diagStr}${oomHint}${stderr ? `\nProcess output: ${stderr}` : ""}`
-              )
-            )
+          const startupError = new Error(
+            `llama-server process died during startup${diagStr}${oomHint}${stderr ? `\nProcess output: ${stderr}` : ""}`
           );
+          startupError.exitCode = code;
+          startupError.signal = signal;
+          startupError.gpuFailureReason = extractWhisperGpuFailureReason({
+            stderr: stderrBuffer,
+            exitCode: code,
+            signal,
+          });
+          if (process.platform === "win32" && isWindowsCodeIntegrityExitCode(code)) {
+            startupError.isLaunchError = true;
+          }
+          settle(() => reject(startupError));
           return;
         }
 
@@ -911,7 +955,12 @@ class LlamaServerManager {
         }
 
         if (Date.now() - startTime >= timeoutMs) {
-          settle(() => reject(new Error(`llama-server failed to start within ${timeoutMs}ms`)));
+          const timeoutError = new Error(`llama-server failed to start within ${timeoutMs}ms`);
+          timeoutError.gpuFailureReason = extractWhisperGpuFailureReason({
+            stderr: stderrBuffer,
+            timeoutMs,
+          });
+          settle(() => reject(timeoutError));
           return;
         }
 
@@ -1540,12 +1589,20 @@ class LlamaServerManager {
       modelName: this.modelPath ? path.basename(this.modelPath, ".gguf") : null,
       backend: this.activeBackend,
       gpuAccelerated: this.activeBackend === "vulkan" || this.activeBackend === "metal",
+      gpuFailed: this.gpuFallbackFailed,
+      gpuFailReason: this.gpuFallbackReason,
     };
+  }
+
+  clearGpuFailure() {
+    this.gpuFallbackFailed = false;
+    this.gpuFallbackReason = null;
   }
 
   resetGpuDetection() {
     this.activeBackend = null;
     this.cachedServerBinaryPaths = null;
+    this.clearGpuFailure();
   }
 }
 

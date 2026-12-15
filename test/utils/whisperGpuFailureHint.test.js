@@ -15,6 +15,15 @@ test("#3511: a pack Windows refused to launch gets the Smart App Control hint", 
   assert.equal(isGpuLaunchBlockedByWindows(blocked("EACCES"), "win32"), true);
 });
 
+test("#3822: a pack whose DLL Windows Code Integrity blocked gets the Smart App Control hint", async () => {
+  const { isGpuLaunchBlockedByWindows } = await load();
+
+  assert.equal(isGpuLaunchBlockedByWindows("exit code 0xC0E90002", "win32"), true);
+  assert.equal(isGpuLaunchBlockedByWindows("exit code 0xC0000428", "win32"), true);
+  assert.equal(isGpuLaunchBlockedByWindows("exit code 0xC0E90002", "linux"), false);
+  assert.equal(isGpuLaunchBlockedByWindows("exit code 0xC0000428", "darwin"), false);
+});
+
 test("the hint stays off for other failures and other platforms", async () => {
   const { isGpuLaunchBlockedByWindows } = await load();
 

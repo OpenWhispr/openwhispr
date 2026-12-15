@@ -7,6 +7,15 @@ const { getSystemErrorName } = require("util");
 const MAX_REASON_LENGTH = 240;
 // The high bit marks an NTSTATUS warning or error; POSIX exit codes stop at 255
 const WINDOWS_STATUS_MIN = 0x80000000;
+// Windows NTSTATUS codes when Smart App Control / Code Integrity blocks loading
+// an unsigned DLL after CreateProcess succeeds:
+//   0xC0E90002 = STATUS_SYSTEM_INTEGRITY_POLICY_VIOLATION (#3822)
+//   0xC0000428 = STATUS_INVALID_IMAGE_HASH
+const WINDOWS_CODE_INTEGRITY_EXIT_CODES = new Set([0xc0e90002, 0xc0000428]);
+
+function isWindowsCodeIntegrityExitCode(exitCode) {
+  return typeof exitCode === "number" && WINDOWS_CODE_INTEGRITY_EXIT_CODES.has(exitCode);
+}
 
 // Where the reason is saved: one .env key per backend beside WHISPER_GPU_FAILED,
 // set and cleared with it.
@@ -134,6 +143,8 @@ function extractWhisperGpuFailureReason({
 
 module.exports = {
   WHISPER_GPU_FAILURE_REASON_KEYS,
+  describeExitCode,
   describeLaunchError,
   extractWhisperGpuFailureReason,
+  isWindowsCodeIntegrityExitCode,
 };

@@ -963,3 +963,41 @@ test("getBinaryPath: logs warning with missing required libraries when binary ex
     debugLogger.warn = originalWarn;
   }
 });
+
+test("#3822: LlamaVulkanManager uses signed OpenWhispr release for Windows while keeping upstream Linux", async () => {
+  const payload = Buffer.from("signed-vulkan-win-archive");
+  const digest = sha256(payload);
+  const signedPacks = {
+    b12110: {
+      tag: "llama-vulkan-b12110",
+      assetName: "llama-b12110-bin-win-vulkan-x64-signed.zip",
+      sha256: digest,
+      size: payload.length,
+    },
+  };
+
+  const winManager = useWindowsAsset(
+    new LlamaVulkanManager({ tag: "b12110", signedWindowsPacks: signedPacks })
+  );
+  state.downloadImpl = async (_url, dest) => fs.writeFileSync(dest, payload);
+  state.extractImpl = async (_archive, destDir) => {
+    fs.writeFileSync(path.join(destDir, "llama-server.exe"), "bin");
+    fs.writeFileSync(path.join(destDir, "ggml-vulkan.dll"), "dll");
+  };
+
+  await winManager.download();
+  assert.deepEqual(state.fetchedUrls, [], "pinned signed pack skips GitHub API");
+  assert.equal(
+    state.downloads[0].url,
+    "https://github.com/OpenWhispr/openwhispr/releases/download/llama-vulkan-b12110/llama-b12110-bin-win-vulkan-x64-signed.zip"
+  );
+  assert.equal(winManager.isDownloaded(), true);
+
+  // Linux still resolves directly from upstream ggml-org/llama.cpp
+  const linuxManager = new LlamaVulkanManager({ tag: "b12110", signedWindowsPacks: signedPacks });
+  const linuxAsset = await linuxManager._resolveAsset(linuxManager._getAssetConfig());
+  assert.equal(
+    linuxAsset.asset.browser_download_url,
+    "https://github.com/ggml-org/llama.cpp/releases/download/b12110/llama-b12110-bin-ubuntu-vulkan-x64.tar.gz"
+  );
+});

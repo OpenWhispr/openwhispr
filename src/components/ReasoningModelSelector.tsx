@@ -32,6 +32,7 @@ import { useCredentialDraft } from "../hooks/useCredentialDraft";
 import { useFocusHold } from "../hooks/useFocusHold";
 import { useTypingPause } from "../hooks/useTypingPause";
 import { getCachedPlatform } from "../utils/platform";
+import { isGpuLaunchBlockedByWindows } from "../utils/whisperGpuFailureHint";
 import { useSettingsStore } from "../stores/settingsStore";
 import {
   filterByokProviderOptionsByPolicy,
@@ -159,6 +160,11 @@ function GpuStatusBadge() {
 
   useEffect(() => {
     if (!activating) return;
+    if (serverStatus?.gpuFailed) {
+      setActivating(false);
+      setActivationFailed(true);
+      return;
+    }
     if (serverStatus?.gpuAccelerated || vulkanStatus?.downloaded) {
       setActivating(false);
       setActivationFailed(false);
@@ -169,7 +175,7 @@ function GpuStatusBadge() {
       setActivationFailed(true);
     }, 10000);
     return () => clearTimeout(timeout);
-  }, [activating, serverStatus?.gpuAccelerated, vulkanStatus?.downloaded]);
+  }, [activating, serverStatus?.gpuAccelerated, serverStatus?.gpuFailed, vulkanStatus?.downloaded]);
 
   const handleDownload = async () => {
     const action = ++requests.current.action;
@@ -209,12 +215,15 @@ function GpuStatusBadge() {
     await window.electronAPI?.deleteLlamaVulkanBinary?.();
     if (action !== requests.current.action) return;
     requests.current.status++;
+    setActivationFailed(false);
     setVulkanStatus((prev) => (prev ? { ...prev, downloaded: false } : prev));
+    setServerStatus((prev) => (prev ? { ...prev, gpuFailed: false, gpuFailReason: null } : prev));
   };
 
   const handleRetry = async () => {
     requests.current.status++;
     setActivationFailed(false);
+    setServerStatus((prev) => (prev ? { ...prev, gpuFailed: false, gpuFailReason: null } : prev));
     setActivating(true);
     await window.electronAPI?.llamaGpuReset?.();
   };
@@ -281,9 +290,10 @@ function GpuStatusBadge() {
   // State 4: Downloaded + GPU active
   if (vulkanStatus?.downloaded) {
     const isGpu = serverStatus?.gpuAccelerated && serverStatus?.backend === "vulkan";
+    const gpuFailReason = serverStatus?.gpuFailReason ?? null;
 
-    // State 6: Activation failed
-    if (!isGpu && activationFailed) {
+    // State 6: Activation failed or llama-server fell back to CPU
+    if (!isGpu && (activationFailed || serverStatus?.gpuFailed)) {
       return (
         <div className="mt-2 flex items-start justify-between gap-3 rounded-md border border-amber-solid/40 bg-amber-solid/5 p-2.5">
           <div className="flex min-w-0 items-start gap-2">
@@ -293,6 +303,19 @@ function GpuStatusBadge() {
               <p className="mt-0.5 text-xs leading-snug text-secondary">
                 {t("gpu.reasoningActivationFailedDescription")}
               </p>
+              {gpuFailReason && (
+                <p
+                  dir="ltr"
+                  className="mt-1 wrap-break-word font-mono text-[11px] leading-snug text-secondary"
+                >
+                  {gpuFailReason}
+                </p>
+              )}
+              {isGpuLaunchBlockedByWindows(gpuFailReason, platform) && (
+                <p className="mt-1 text-xs leading-snug text-secondary">
+                  {t("gpu.blockedByWindows")}
+                </p>
+              )}
               <Button
                 type="button"
                 onClick={handleRetry}

@@ -2,9 +2,11 @@ const GpuBinaryManager = require("./gpuBinaryManager");
 const { LLAMA_CPP_TAG } = require("./llamaCppRelease");
 
 const BIN_SUBDIR = "llama-vulkan";
+const SIGNED_WINDOWS_REPO = "OpenWhispr/openwhispr";
 
-// Pinned sha256 and archive sizes per tested llama.cpp tag; custom LLAMA_CPP_VERSION
-// overrides without an entry fall back to the GitHub Releases API + API digest.
+// Pinned sha256 and archive sizes per tested upstream ggml-org/llama.cpp tag;
+// custom LLAMA_CPP_VERSION overrides without an entry fall back to the GitHub
+// Releases API + API digest.
 const EXPECTED_DIGESTS = {
   b12110: {
     "llama-b12110-bin-win-vulkan-x64.zip":
@@ -21,27 +23,61 @@ const EXPECTED_SIZES = {
   },
 };
 
+// Authenticode-signed Windows Vulkan packs published by
+// .github/workflows/sign-llama-vulkan-windows.yml on OpenWhispr/openwhispr so
+// Smart App Control allows llama-server-vulkan.exe and its DLLs to run (#3822).
+// Entries are pinned here once the signing workflow publishes each tag.
+const SIGNED_WINDOWS_PACKS = {};
+
 class LlamaVulkanManager extends GpuBinaryManager {
-  constructor() {
-    const pinnedDigests = EXPECTED_DIGESTS[LLAMA_CPP_TAG];
-    super({
-      name: "Vulkan llama",
-      dirName: BIN_SUBDIR,
-      releaseUrl: `https://api.github.com/repos/ggml-org/llama.cpp/releases/tags/${LLAMA_CPP_TAG}`,
-      expectedDigests: pinnedDigests,
-      expectedSizes: EXPECTED_SIZES[LLAMA_CPP_TAG],
-      assets: {
-        "win32-x64": {
-          ...(pinnedDigests ? { assetName: `llama-${LLAMA_CPP_TAG}-bin-win-vulkan-x64.zip` } : {}),
+  constructor({ tag = LLAMA_CPP_TAG, signedWindowsPacks = SIGNED_WINDOWS_PACKS } = {}) {
+    const signedWin = signedWindowsPacks[tag];
+    const upstreamDigests = EXPECTED_DIGESTS[tag];
+    const upstreamSizes = EXPECTED_SIZES[tag];
+
+    const expectedDigests =
+      upstreamDigests || signedWin
+        ? {
+            ...upstreamDigests,
+            ...(signedWin ? { [signedWin.assetName]: signedWin.sha256 } : {}),
+          }
+        : undefined;
+
+    const expectedSizes =
+      upstreamSizes || signedWin
+        ? {
+            ...upstreamSizes,
+            ...(signedWin ? { [signedWin.assetName]: signedWin.size } : {}),
+          }
+        : undefined;
+
+    const winAsset = signedWin
+      ? {
+          releaseUrl: `https://api.github.com/repos/${SIGNED_WINDOWS_REPO}/releases/tags/${signedWin.tag}`,
+          assetName: signedWin.assetName,
+          assetPattern: /^llama-.*-bin-win-vulkan-x64-signed\.zip$/,
+          binaryName: "llama-server.exe",
+          outputName: "llama-server-vulkan.exe",
+          libPattern: /\.dll$/i,
+        }
+      : {
+          ...(upstreamDigests ? { assetName: `llama-${tag}-bin-win-vulkan-x64.zip` } : {}),
           assetPattern: /^llama-.*-bin-win-vulkan-x64\.zip$/,
           binaryName: "llama-server.exe",
           outputName: "llama-server-vulkan.exe",
           libPattern: /\.dll$/i,
-        },
+        };
+
+    super({
+      name: "Vulkan llama",
+      dirName: BIN_SUBDIR,
+      releaseUrl: `https://api.github.com/repos/ggml-org/llama.cpp/releases/tags/${tag}`,
+      expectedDigests,
+      expectedSizes,
+      assets: {
+        "win32-x64": winAsset,
         "linux-x64": {
-          ...(pinnedDigests
-            ? { assetName: `llama-${LLAMA_CPP_TAG}-bin-ubuntu-vulkan-x64.tar.gz` }
-            : {}),
+          ...(upstreamDigests ? { assetName: `llama-${tag}-bin-ubuntu-vulkan-x64.tar.gz` } : {}),
           assetPattern: /^llama-.*-bin-ubuntu-vulkan-x64\.tar\.gz$/,
           binaryName: "llama-server",
           outputName: "llama-server-vulkan",
@@ -71,3 +107,5 @@ class LlamaVulkanManager extends GpuBinaryManager {
 
 module.exports = LlamaVulkanManager;
 module.exports.BIN_SUBDIR = BIN_SUBDIR;
+module.exports.EXPECTED_DIGESTS = EXPECTED_DIGESTS;
+module.exports.SIGNED_WINDOWS_PACKS = SIGNED_WINDOWS_PACKS;

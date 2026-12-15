@@ -559,3 +559,42 @@ test("non-Settings callers poll independently and StrictMode cleans obsolete rea
   await React.act(async () => pending.at(-1).resolve({ gpuAccelerated: false }));
   assert.equal(h.intervals.size, 0);
 });
+
+test("#3822: LLM GPU badge shows Windows block warning when Vulkan falls back to CPU with 0xC0E90002", async (t) => {
+  const h = await setup(t);
+  h.api.getPlatform = () => "win32";
+  h.api.getLlamaVulkanStatus = async () => ({ downloaded: true });
+  h.api.llamaServerStatus = async () => ({
+    running: true,
+    backend: "cpu",
+    gpuAccelerated: false,
+    gpuFailed: true,
+    gpuFailReason: "exit code 0xC0E90002",
+  });
+
+  await h.render(React.createElement(h.Selector, h.llmProps));
+  assert.match(h.container.textContent, /gpu\.activationFailed/);
+  assert.match(h.container.textContent, /gpu\.reasoningActivationFailedDescription/);
+  assert.match(h.container.textContent, /exit code 0xC0E90002/);
+  assert.match(h.container.textContent, /gpu\.blockedByWindows/);
+  assert.doesNotMatch(h.container.textContent, /gpu\.ready/);
+});
+
+test("#3822: LLM GPU badge shows failure reason without Windows block hint on non-Windows", async (t) => {
+  const h = await setup(t);
+  h.api.getPlatform = () => "linux";
+  h.api.getLlamaVulkanStatus = async () => ({ downloaded: true });
+  h.api.llamaServerStatus = async () => ({
+    running: true,
+    backend: "cpu",
+    gpuAccelerated: false,
+    gpuFailed: true,
+    gpuFailReason: "ggml_vulkan: error ErrorDeviceLost",
+  });
+
+  await h.render(React.createElement(h.Selector, h.llmProps));
+  assert.match(h.container.textContent, /gpu\.activationFailed/);
+  assert.match(h.container.textContent, /ggml_vulkan: error ErrorDeviceLost/);
+  assert.doesNotMatch(h.container.textContent, /gpu\.blockedByWindows/);
+  assert.doesNotMatch(h.container.textContent, /gpu\.ready/);
+});

@@ -9160,6 +9160,7 @@ class IPCHandlers {
           process.env.LLAMA_VULKAN_ENABLED = "true";
           delete process.env.LLAMA_GPU_BACKEND;
           modelManager.serverManager.cachedServerBinaryPaths = null;
+          modelManager.serverManager.clearGpuFailure();
           await this.environmentManager.saveAllKeysToEnvFile().catch(() => {});
           // The next inference picks up the new Vulkan binary. The pack can land in
           // the background after onboarding, so an answer in progress finishes first.
@@ -9200,6 +9201,7 @@ class IPCHandlers {
         delete process.env.LLAMA_VULKAN_ENABLED;
         delete process.env.LLAMA_GPU_BACKEND;
         modelManager.serverManager.cachedServerBinaryPaths = null;
+        modelManager.serverManager.clearGpuFailure();
         this.environmentManager.saveAllKeysToEnvFile().catch(() => {});
 
         return result;

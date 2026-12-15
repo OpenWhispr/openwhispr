@@ -1455,3 +1455,71 @@ test("an early unknown port owner doesn't decide a later llama timeout", async (
   assert.ok(healthChecks >= 2);
   assert.equal(manager.process, null);
 });
+
+test("#3822: Windows Code Integrity DLL block (0xC0E90002) skips sibling Vulkan rungs and reports failure in getStatus", async (t) => {
+  const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform");
+  Object.defineProperty(process, "platform", { value: "win32", configurable: true });
+  t.after(() => Object.defineProperty(process, "platform", originalPlatform));
+
+  const { manager, attempts, baseArgs, options } = makeLadder(() => false);
+  manager._startWithBinary = async (binary) => {
+    attempts.push({ binary });
+    if (binary === BINARIES.vulkan) {
+      throw Object.assign(
+        new Error("llama-server process died during startup (exit code: 0xC0E90002)"),
+        {
+          exitCode: 0xc0e90002,
+          gpuFailureReason: "exit code 0xC0E90002",
+        }
+      );
+    }
+  };
+
+  await manager._startWithGpuFallback(BINARIES, baseArgs, options, [
+    "--model-draft",
+    "/d.gguf",
+    "--spec-type",
+    "draft-mtp",
+  ]);
+
+  assert.deepEqual(
+    attempts.map((a) => a.binary),
+    [BINARIES.vulkan, BINARIES.cpu],
+    "sibling Vulkan rungs are skipped after a Code Integrity policy violation"
+  );
+  assert.equal(manager.activeBackend, "cpu");
+  assert.equal(manager.getStatus().gpuFailed, true);
+  assert.equal(manager.getStatus().gpuFailReason, "exit code 0xC0E90002");
+
+  // Idle stop must not erase the failure so Settings doesn't revert to "ready"
+  await manager.stop();
+  assert.equal(manager.getStatus().gpuFailed, true);
+  assert.equal(manager.getStatus().gpuFailReason, "exit code 0xC0E90002");
+
+  // Retry/reset clears the recorded failure
+  manager.resetGpuDetection();
+  assert.equal(manager.getStatus().gpuFailed, false);
+  assert.equal(manager.getStatus().gpuFailReason, null);
+});
+
+test("#3822: a lower Vulkan rung succeeding clears gpuFailed instead of reporting a fallback", async () => {
+  const { manager, attempts, baseArgs, options } = makeLadder(() => false);
+  let vulkanTries = 0;
+  manager._startWithBinary = async (binary) => {
+    attempts.push({ binary });
+    if (binary === BINARIES.vulkan && ++vulkanTries === 1) {
+      throw Object.assign(new Error("draft failed"), { gpuFailureReason: "exit code 1" });
+    }
+  };
+
+  await manager._startWithGpuFallback(BINARIES, baseArgs, options, [
+    "--model-draft",
+    "/d.gguf",
+    "--spec-type",
+    "draft-mtp",
+  ]);
+
+  assert.equal(manager.activeBackend, "vulkan");
+  assert.equal(manager.getStatus().gpuFailed, false);
+  assert.equal(manager.getStatus().gpuFailReason, null);
+});

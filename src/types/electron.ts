@@ -1706,6 +1706,8 @@ export interface LlamaServerStatus {
   modelName: string | null;
   backend: GpuBackend;
   gpuAccelerated: boolean;
+  gpuFailed?: boolean;
+  gpuFailReason?: string | null;
 }
 
 export interface VulkanGpuResult {
