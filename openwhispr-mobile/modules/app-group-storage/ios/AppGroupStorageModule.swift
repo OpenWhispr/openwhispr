@@ -142,6 +142,7 @@ public class AppGroupStorageModule: Module {
     Name("AppGroupStorage")
 
     Constant("supportsKeyboardDirectPauseAudio") { true }
+    Constant("supportsKeyboardAppleCleanup") { true }
 
     Events(
       "onRecordingStopped",

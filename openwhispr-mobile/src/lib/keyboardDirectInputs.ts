@@ -1,10 +1,13 @@
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
+import { AppGroupStorage } from '../../modules/app-group-storage/src';
 import { API_ENDPOINTS } from '@/config/constants';
 import { requiresRealAccount } from '@/lib/accountAccess';
 import { cloudAccessFor, workflowSelection, workflowSwitchedOff } from '@/lib/aiWorkflows';
 import { getClientVersionHeader } from '@/lib/apiClient';
+import { getDictationAgentName } from '@/lib/dictationAgent';
 import { buildDictationHintTiers, buildLlmDictionary } from '@/lib/dictationHints';
 import { snapshotTranscriptionJob } from '@/lib/inferenceRouting';
+import { isAppleLocalIntelligenceEnabled } from '@/lib/localReasoning';
 import {
   readKeyboardLocalEngine,
   refreshKeyboardLocalEngine,
@@ -86,6 +89,11 @@ export function gatherKeyboardDirectInputs(): KeyboardDirectInputs {
   const language = getPreferredTranscriptionLanguage() ?? null;
   const route = dictationRoute();
   const guest = requiresRealAccount(user);
+  const customCleanupPromptText = getActiveCustomCleanupPrompt();
+  const preferredLanguage = config?.preferredLanguage;
+  const cleanupLanguage =
+    preferredLanguage && preferredLanguage !== 'auto' ? preferredLanguage : null;
+  const isIos = Platform.OS === 'ios';
   return {
     settingEnabled: keyboardDirectDictationEnabled(config),
     pauseOtherAudio: keyboardDirectPauseAudioEnabled(config),
@@ -93,7 +101,14 @@ export function gatherKeyboardDirectInputs(): KeyboardDirectInputs {
     hasSessionCookie: Boolean(sessionCookie?.trim()),
     route,
     cleanupEnabled,
-    customCleanupPrompt: getActiveCustomCleanupPrompt() !== undefined,
+    customCleanupPrompt: customCleanupPromptText !== undefined,
+    customCleanupPromptText: isIos ? customCleanupPromptText : undefined,
+    cleanupLanguage: isIos ? cleanupLanguage : undefined,
+    cleanupAgentName: isIos
+      ? getDictationAgentName(config ?? { defaultMode: activeMode })
+      : undefined,
+    supportsAppleCleanup: isIos && AppGroupStorage.supportsKeyboardAppleCleanup,
+    appleIntelligenceEnabled: isIos && isAppleLocalIntelligenceEnabled(config),
     // The app reads no workspace policy before it uploads a keyboard dictation; the server
     // refuses with 403, which turns the keyboard's path off until this snapshot changes.
     cloudTranscriptionAllowed: true,

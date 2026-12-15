@@ -1,5 +1,6 @@
 import { DEFAULT_TRANSLATE_PROMPT } from '@/config/prompts/registry';
 import { buildComposerSystemPrompt } from '@/services/agent/composerPrompt';
+import { buildProviderPrompt } from '@/services/reasoning/buildProviderPrompt';
 import * as fs from 'fs';
 import * as path from 'path';
 import {
@@ -83,6 +84,7 @@ describe('buildKeyboardDirectConfig', () => {
       appVersion: '1.2.6',
       language: 'en',
       cleanup: { enabled: true, language: 'en', toneApplies: true },
+      appleCleanup: null,
       dictionary: {
         personal: ['Kubernetes', 'my email'],
         shared: ['Gizmo'],
@@ -488,6 +490,258 @@ describe('buildKeyboardDirectConfig in Local Mode', () => {
       }),
     );
     expect(config).toMatchObject({ disabledReason: 'not_cloud', engine: 'cloud', local: null });
+  });
+});
+
+describe('Apple Intelligence cleanup in the keyboard', () => {
+  const localRoute: KeyboardDirectInputs['route'] = {
+    provider: 'local',
+    cleanupMode: 'local',
+    cleanupUnavailable: false,
+  };
+  const cloudLocalCleanupRoute: KeyboardDirectInputs['route'] = {
+    provider: 'cloud',
+    cleanupMode: 'local',
+    cleanupUnavailable: false,
+  };
+
+  it('emits optional appleCleanup for Local Mode default prompt even on older native builds', () => {
+    const config = buildKeyboardDirectConfig(
+      inputs({
+        route: localRoute,
+        localEngine: { engine: 'parakeet', version: 'ribbon-1' },
+        hasSessionCookie: false,
+        appleIntelligenceEnabled: true,
+        supportsAppleCleanup: false,
+        toneApplies: false,
+      }),
+    );
+    expect(config.enabled).toBe(true);
+    expect(config.cleanup.enabled).toBe(false);
+    expect(config.appleCleanup).not.toBeNull();
+    expect(config.appleCleanup?.required).toBe(false);
+    expect(config.appleCleanup?.tones).toBeUndefined();
+    expect(config.appleCleanup?.instructions).toBe(
+      buildProviderPrompt({
+        text: '',
+        language: 'en',
+        customDictionary: ['Kubernetes', 'my email'],
+        sharedDictionary: ['Gizmo'],
+      }).systemPrompt,
+    );
+  });
+
+  it('omits appleCleanup when Apple Intelligence is disabled in settings', () => {
+    const config = buildKeyboardDirectConfig(
+      inputs({
+        route: localRoute,
+        localEngine: { engine: 'parakeet', version: 'ribbon-1' },
+        hasSessionCookie: false,
+        appleIntelligenceEnabled: false,
+        supportsAppleCleanup: true,
+      }),
+    );
+    expect(config.enabled).toBe(true);
+    expect(config.appleCleanup).toBeNull();
+  });
+
+  it('gates Local Mode custom prompt on native Apple cleanup support', () => {
+    const enabled = buildKeyboardDirectConfig(
+      inputs({
+        route: localRoute,
+        localEngine: { engine: 'parakeet', version: 'ribbon-1' },
+        hasSessionCookie: false,
+        customCleanupPrompt: true,
+        customCleanupPromptText: 'Format as bullets for {{agentName}}.',
+        cleanupAgentName: 'Whispr',
+        appleIntelligenceEnabled: true,
+        supportsAppleCleanup: true,
+      }),
+    );
+    expect(enabled.enabled).toBe(true);
+    expect(enabled.appleCleanup).toMatchObject({ required: true, customPrompt: true });
+    expect(enabled.appleCleanup?.instructions).toContain('Format as bullets for Whispr.');
+    expect(enabled.appleCleanup?.tones).toBeUndefined();
+
+    const oldBinary = buildKeyboardDirectConfig(
+      inputs({
+        route: localRoute,
+        localEngine: { engine: 'parakeet', version: 'ribbon-1' },
+        hasSessionCookie: false,
+        customCleanupPrompt: true,
+        customCleanupPromptText: 'Format as bullets.',
+        appleIntelligenceEnabled: true,
+        supportsAppleCleanup: false,
+      }),
+    );
+    expect(oldBinary.enabled).toBe(false);
+    expect(oldBinary.disabledReason).toBe('custom_prompt');
+    expect(oldBinary.appleCleanup).toBeNull();
+
+    const emptyCustomPrompt = buildKeyboardDirectConfig(
+      inputs({
+        route: localRoute,
+        localEngine: { engine: 'parakeet', version: 'ribbon-1' },
+        hasSessionCookie: false,
+        customCleanupPrompt: true,
+        customCleanupPromptText: '   ',
+        appleIntelligenceEnabled: true,
+        supportsAppleCleanup: true,
+      }),
+    );
+    expect(emptyCustomPrompt.enabled).toBe(false);
+    expect(emptyCustomPrompt.disabledReason).toBe('custom_prompt');
+    expect(emptyCustomPrompt.appleCleanup).toBeNull();
+  });
+
+  it('enables Cloud speech + On-Device cleanup without tones (matching main app) and disables server cleanup', () => {
+    const config = buildKeyboardDirectConfig(
+      inputs({
+        route: cloudLocalCleanupRoute,
+        appleIntelligenceEnabled: true,
+        supportsAppleCleanup: true,
+        toneApplies: true,
+      }),
+    );
+    expect(config.enabled).toBe(true);
+    expect(config.engine).toBe('cloud');
+    expect(config.cleanup).toEqual({ enabled: false, language: 'en', toneApplies: false });
+    expect(config.appleCleanup?.required).toBe(true);
+    expect(config.appleCleanup?.tones).toBeUndefined();
+    expect(config.appleCleanup?.instructions).toBe(
+      buildProviderPrompt({
+        text: '',
+        language: 'en',
+        customDictionary: ['Kubernetes', 'my email'],
+        sharedDictionary: ['Gizmo'],
+      }).systemPrompt,
+    );
+  });
+
+  it('preserves regional cleanupLanguage instructions (e.g. zh-TW, en-GB) in appleCleanup', () => {
+    const zhTw = buildKeyboardDirectConfig(
+      inputs({
+        route: localRoute,
+        localEngine: { engine: 'parakeet', version: 'ribbon-1' },
+        language: 'zh',
+        cleanupLanguage: 'zh-TW',
+        appleIntelligenceEnabled: true,
+        supportsAppleCleanup: true,
+      }),
+    );
+    expect(zhTw.appleCleanup?.instructions).toBe(
+      buildProviderPrompt({
+        text: '',
+        language: 'zh-TW',
+        customDictionary: ['Kubernetes', 'my email'],
+        sharedDictionary: ['Gizmo'],
+      }).systemPrompt,
+    );
+    expect(zhTw.appleCleanup?.instructions).toContain('繁體中文');
+
+    const enGb = buildKeyboardDirectConfig(
+      inputs({
+        route: localRoute,
+        localEngine: { engine: 'parakeet', version: 'ribbon-1' },
+        language: 'en',
+        cleanupLanguage: 'en-GB',
+        appleIntelligenceEnabled: true,
+        supportsAppleCleanup: true,
+      }),
+    );
+    expect(enGb.appleCleanup?.instructions).toBe(
+      buildProviderPrompt({
+        text: '',
+        language: 'en-GB',
+        customDictionary: ['Kubernetes', 'my email'],
+        sharedDictionary: ['Gizmo'],
+      }).systemPrompt,
+    );
+  });
+
+  it('never enables Cloud server cleanup when a custom prompt expands to empty on a local cleanup route', () => {
+    const config = buildKeyboardDirectConfig(
+      inputs({
+        route: cloudLocalCleanupRoute,
+        customCleanupPrompt: true,
+        customCleanupPromptText: '{{agentName}}',
+        cleanupAgentName: '',
+        appleIntelligenceEnabled: true,
+        supportsAppleCleanup: true,
+      }),
+    );
+    expect(config.enabled).toBe(false);
+    expect(config.disabledReason).toBe('not_cloud');
+    expect(config.cleanup.enabled).toBe(false);
+    expect(config.appleCleanup).toBeNull();
+  });
+
+  it('supports Cloud speech + On-Device cleanup with a custom prompt and omits tones', () => {
+    const config = buildKeyboardDirectConfig(
+      inputs({
+        route: cloudLocalCleanupRoute,
+        customCleanupPrompt: true,
+        customCleanupPromptText: 'Fix grammar only.',
+        appleIntelligenceEnabled: true,
+        supportsAppleCleanup: true,
+        toneApplies: true,
+      }),
+    );
+    expect(config.enabled).toBe(true);
+    expect(config.cleanup.enabled).toBe(false);
+    expect(config.appleCleanup?.required).toBe(true);
+    expect(config.appleCleanup?.customPrompt).toBe(true);
+    expect(config.appleCleanup?.instructions).toContain('Fix grammar only.');
+    expect(config.appleCleanup?.tones).toBeUndefined();
+  });
+
+  it('keeps Cloud speech + On-Device cleanup off without native support, when disabled, or for translation', () => {
+    const noNative = buildKeyboardDirectConfig(
+      inputs({
+        route: cloudLocalCleanupRoute,
+        appleIntelligenceEnabled: true,
+        supportsAppleCleanup: false,
+      }),
+    );
+    expect(noNative.enabled).toBe(false);
+    expect(noNative.disabledReason).toBe('not_cloud');
+    expect(noNative.appleCleanup).toBeNull();
+
+    const aiOff = buildKeyboardDirectConfig(
+      inputs({
+        route: cloudLocalCleanupRoute,
+        appleIntelligenceEnabled: false,
+        supportsAppleCleanup: true,
+      }),
+    );
+    expect(aiOff.enabled).toBe(false);
+    expect(aiOff.disabledReason).toBe('not_cloud');
+    expect(aiOff.appleCleanup).toBeNull();
+
+    const translating = buildKeyboardDirectConfig(
+      inputs({
+        route: cloudLocalCleanupRoute,
+        appleIntelligenceEnabled: true,
+        supportsAppleCleanup: true,
+        translationApplies: true,
+      }),
+    );
+    expect(translating.enabled).toBe(true);
+    expect(translating.translation).toEqual({ enabled: false, prompt: '' });
+  });
+
+  it('carries no appleCleanup instructions when the snapshot is disabled', () => {
+    const config = buildKeyboardDirectConfig(
+      inputs({
+        settingEnabled: false,
+        route: localRoute,
+        localEngine: { engine: 'parakeet', version: 'ribbon-1' },
+        appleIntelligenceEnabled: true,
+        supportsAppleCleanup: true,
+      }),
+    );
+    expect(config.enabled).toBe(false);
+    expect(config.appleCleanup).toBeNull();
   });
 });
 

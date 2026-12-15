@@ -73,6 +73,7 @@ final class DirectDictationRuntime {
 
   let dictation: DirectDictation
   private let capture = WebAudioCapture()
+  private let appleCleaner = KeyboardAppleCleanupRunner()
   private let callObserver: CXCallObserver
   private let audioResumer: AudioSessionResumer
   private let hasContainer: Bool
@@ -122,6 +123,7 @@ final class DirectDictationRuntime {
       makeJobId: { "\(Int64(Date().timeIntervalSince1970 * 1000))-\(UUID().uuidString)" },
       makeBoundary: { "OpenWhispr-\(UUID().uuidString)" },
       localTranscriber: localTranscriber,
+      appleCleaner: appleCleaner,
       isMeetingRecording: {
         MeetingCaptureLease.isMeetingRecording(defaults: defaults, nowMs: Int64(Date().timeIntervalSince1970 * 1000))
       },

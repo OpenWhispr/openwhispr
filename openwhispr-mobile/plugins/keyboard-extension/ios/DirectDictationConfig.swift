@@ -19,6 +19,19 @@ struct DirectDictationConfig: Equatable {
     let toneApplies: Bool
   }
 
+  /// On-device Apple Intelligence cleanup instructions computed by the app. When `required` is
+  /// true (custom prompt or Cloud speech + On-Device cleanup), the keyboard only takes direct
+  /// dictations when Apple Intelligence is available on this device; when false (Local Mode
+  /// default prompt), the keyboard still runs and falls back to raw text if unavailable.
+  struct AppleCleanup: Equatable {
+    let instructions: String
+    let required: Bool
+    /// True when `instructions` comes from a user's custom cleanup prompt (may intentionally expand).
+    var customPrompt = false
+    /// Tone id ("formal", "casual", ...) to its prompt sentence (including priority instruction).
+    var tones: [String: String] = [:]
+  }
+
   struct Dictionary: Equatable {
     let personal: [String]
     let shared: [String]
@@ -55,6 +68,8 @@ struct DirectDictationConfig: Equatable {
   let appVersion: String?
   let language: String?
   let cleanup: Cleanup
+  /// Non-nil when the keyboard may run Apple Intelligence cleanup on device.
+  var appleCleanup: AppleCleanup? = nil
   let dictionary: Dictionary
   let snippets: [Snippet]
   let translation: Translation
@@ -87,6 +102,7 @@ struct DirectDictationConfig: Equatable {
         language: nonEmpty(raw.cleanup?.language),
         toneApplies: raw.cleanup?.toneApplies ?? false
       ),
+      appleCleanup: decodeAppleCleanup(raw),
       dictionary: Dictionary(
         personal: raw.dictionary?.personal ?? [],
         shared: raw.dictionary?.shared ?? [],
@@ -99,6 +115,19 @@ struct DirectDictationConfig: Equatable {
       ),
       assistant: decodeAssistant(raw, engine: engine),
       pausesOtherAudio: raw.pauseOtherAudio ?? false
+    )
+  }
+
+  private static func decodeAppleCleanup(_ raw: Raw) -> AppleCleanup? {
+    guard let rawApple = raw.appleCleanup, let instructions = nonEmpty(rawApple.instructions) else {
+      return nil
+    }
+    let tones = (rawApple.tones ?? [:]).filter { !$0.value.isEmpty }
+    return AppleCleanup(
+      instructions: instructions,
+      required: rawApple.required ?? false,
+      customPrompt: rawApple.customPrompt ?? false,
+      tones: tones
     )
   }
 
@@ -153,6 +182,13 @@ struct DirectDictationConfig: Equatable {
       let toneApplies: Bool?
     }
 
+    struct RawAppleCleanup: Decodable {
+      let instructions: String?
+      let required: Bool?
+      let customPrompt: Bool?
+      let tones: [String: String]?
+    }
+
     struct RawDictionary: Decodable {
       let personal: [String]?
       let shared: [String]?
@@ -195,6 +231,7 @@ struct DirectDictationConfig: Equatable {
     let appVersion: String?
     let language: String?
     let cleanup: RawCleanup?
+    let appleCleanup: RawAppleCleanup?
     let dictionary: RawDictionary?
     let snippets: [RawSnippet]?
     let translation: RawTranslation?
