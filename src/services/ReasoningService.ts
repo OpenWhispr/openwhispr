@@ -1129,6 +1129,8 @@ class ReasoningService extends BaseReasoningService {
       systemPrompt: string;
       /** Images tools attach mid-turn; read before every step. */
       stepImages?: readonly ChatImageAttachment[];
+      /** Rechecked before each step so mid-turn opt-out or policy revocation stops resending images. */
+      allowStepImages?: () => boolean;
       /** Whether a final answer claims an action no tool call in its turn did. */
       isUnbackedClaim?: (text: string) => boolean;
     },
@@ -1360,7 +1362,10 @@ class ReasoningService extends BaseReasoningService {
           ...(answer && tools ? { toolChoice: "none" as const } : {}),
           stopWhen: stepCountIs(maxSteps),
           prepareStep: ({ messages }) => ({
-            messages: withStepImages(compactTranscriptHistory(messages), config.stepImages),
+            messages: withStepImages(
+              compactTranscriptHistory(messages),
+              config.allowStepImages?.() === false ? undefined : config.stepImages
+            ),
           }),
           abortSignal: abortController.signal,
           ...(useTemperature ? { temperature: config.temperature ?? 0.3 } : {}),
@@ -1707,6 +1712,28 @@ class ReasoningService extends BaseReasoningService {
     })();
 
     return { stream: generator, wasCancelled: () => cancelled };
+  }
+
+  /** One Cloud request about a screenshot, with no tools: the vision chain's answer as text. */
+  async askAboutScreen(
+    question: string,
+    screenContext: { data: string; mediaType: string },
+    systemPrompt: string,
+    signal?: AbortSignal
+  ): Promise<string> {
+    const { controller, release } = this.createStreamOperation(signal);
+    try {
+      const { stream } = this.streamFromIPC(
+        [{ role: "user", content: question }],
+        { systemPrompt, screenContext },
+        controller.signal
+      );
+      let answer = "";
+      for await (const ev of stream) if (ev.type === "content") answer += ev.text as string;
+      return answer;
+    } finally {
+      release();
+    }
   }
 
   async *processTextStreamingCloud(

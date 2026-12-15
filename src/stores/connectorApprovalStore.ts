@@ -5,6 +5,7 @@ import type {
   ApprovalEdits,
   ApprovalOutcome,
   ConnectorCommitResult,
+  ConnectorDestination,
   ConnectorEdits,
   ConnectorPrepareResult,
   ConnectorPreview,
@@ -30,6 +31,8 @@ export interface ApprovalDraft {
   body: string;
   /** A fields preview's fields (an email's to, cc, subject, body); Send commits these. */
   fields?: DraftFields;
+  /** The channel picked on a card that offers the choice (Slack); unset is as prepared. */
+  channel?: ConnectorDestination;
 }
 
 export interface ApprovalEntry {
@@ -284,7 +287,12 @@ export function requestApproval(
 
 export function updateApprovalDraft(
   key: string,
-  patch: { title?: string; body?: string; fields?: Partial<DraftFields> }
+  patch: {
+    title?: string;
+    body?: string;
+    fields?: Partial<DraftFields>;
+    channel?: ConnectorDestination;
+  }
 ): void {
   const entry = entryFor(key);
   if (!entry || (entry.state !== "pending" && !entry.awaitingRetry)) return;
@@ -303,6 +311,9 @@ export function updateApprovalDraft(
         : {}),
       ...(patch.fields !== undefined && fields !== undefined
         ? { fields: mergeFields(fields, patch.fields) }
+        : {}),
+      ...(patch.channel !== undefined && entry.preview.channel !== undefined
+        ? { channel: patch.channel }
         : {}),
     },
   });
@@ -526,9 +537,10 @@ async function rebind(key: string): Promise<void> {
     entry.preview.accountLabel !== prepared.preview.accountLabel ||
     entry.preview.workspaceLabel !== prepared.preview.workspaceLabel ||
     entry.preview.destinationLabel !== prepared.preview.destinationLabel;
-  // Prepared again: an earlier failure is no longer what the card stands for.
+  // Prepared again: an earlier failure and any previously picked channel belong to the old action.
   pending.failure = undefined;
-  patchEntry(key, { actionId: prepared.actionId, preview: prepared.preview });
+  const draft = entry.draft.channel ? { ...entry.draft, channel: undefined } : entry.draft;
+  patchEntry(key, { actionId: prepared.actionId, preview: prepared.preview, draft });
   // Display labels cannot prove that a new action has the same sender or destination.
   waitForUserAgain(key, {
     state: "pending",
@@ -556,11 +568,16 @@ async function commitDraft(key: string): Promise<void> {
   const entry = entryFor(key);
   if (!entry) return;
   const draft = draftForSend(entry);
-  const { title, body, fields } = draft;
-  // A fields card commits its fields; main keeps only those the action declares.
+  const { title, body, fields, channel } = draft;
+  // A fields card commits its fields; main keeps only those the action
+  // declares, and checks a picked channel again for the bound login.
   const edits: ConnectorEdits = fields
     ? copyFields(fields)
-    : { ...(title !== undefined ? { title } : {}), body };
+    : {
+        ...(title !== undefined ? { title } : {}),
+        body,
+        ...(channel && entry.preview.channel !== undefined ? { channel: channel.id } : {}),
+      };
   // The expiry timer and abort listener stay armed while sending. They only
   // withdraw a card waiting on the user, and a Send that comes back without
   // sending returns the card to that; settle() disarms them for every final
@@ -591,14 +608,18 @@ async function commitDraft(key: string): Promise<void> {
 
   const userEdits = userEditsOf({ ...entry, draft });
   // Where it went, when that isn't where the first prepare said: as main
-  // reports it, or as the card showed it after a reconnect prepared it again.
+  // reports it, or else as the card showed it (a channel picked on it, or a
+  // reconnect that prepared it again), including unknown outcomes so the user
+  // knows which destination to check.
+  const shownDestination =
+    channel && entry.preview.channel !== undefined ? channel.label : entry.preview.destinationLabel;
   const reported =
     (result.state === "sent" || result.state === "unknown") &&
     typeof result.destinationLabel === "string" &&
     result.destinationLabel !== ""
       ? result.destinationLabel
-      : entry.preview.destinationLabel !== resolutions.get(key)?.preparedDestination
-        ? entry.preview.destinationLabel
+      : shownDestination !== resolutions.get(key)?.preparedDestination
+        ? shownDestination
         : undefined;
   const destination = reported ? { destinationLabel: reported } : {};
   // What a sent commit reports about the send: what it created ("ENG-124"),
