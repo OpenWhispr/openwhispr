@@ -465,6 +465,29 @@ function matchAgentTargets(runningWindows = [], { previousTarget = null } = {}) 
     }
   }
 
+  // Any other open terminal: one target per app, since its windows share a process.
+  const offeredPids = new Set(targets.map((target) => target.pid).filter(Boolean));
+  for (const win of windows) {
+    if (!isTerminalWindow(win) || !win.pid || offeredPids.has(win.pid)) continue;
+    offeredPids.add(win.pid);
+    const name = win.appName || t("annotate.targets.fallbackTerminal");
+    targets.push({
+      id: `terminal:${win.bundleId || win.pid}`,
+      label: name,
+      shortLabel: name,
+      sublabel: t("annotate.targets.fallbackTerminal"),
+      running: true,
+      variant: "cli",
+      deliveryMode: "path-and-text",
+      cliAgentId: detectCliAgentId(win),
+      pid: win.pid,
+      windowId: win.windowId || null,
+      bundleId: win.bundleId || null,
+      appName: win.appName || null,
+      isTerminal: true,
+    });
+  }
+
   targets.push({
     id: "clipboard",
     label: t("annotate.targets.copyOnly"),

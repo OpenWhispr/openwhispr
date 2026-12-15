@@ -8403,7 +8403,8 @@
         "blue": "أزرق",
         "amber": "كهرماني",
         "green": "أخضر"
-      }
+      },
+      "moreTargets": "المزيد"
     },
     "targets": {
       "previousApp": "التطبيق السابق",

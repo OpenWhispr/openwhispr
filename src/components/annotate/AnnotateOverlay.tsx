@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next";
 import {
   ArrowRight,
+  ChevronUp,
   Circle,
   Code2,
   Copy,
@@ -38,6 +39,7 @@ import {
 import {
   resolveInitialAnnotateTarget,
   resolveSourceContextIdentity,
+  splitAnnotateTargets,
   summarizeStrokeAnnotations,
 } from "./annotateContextMemory";
 import { useAnnotateVoice } from "./useAnnotateVoice";
@@ -139,6 +141,7 @@ export default function AnnotateOverlay() {
   const [submitting, setSubmitting] = useState(false);
   const [submitFailed, setSubmitFailed] = useState(false);
   const [dockAtTop, setDockAtTop] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [viewportTick, setViewportTick] = useState(0);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -171,6 +174,7 @@ export default function AnnotateOverlay() {
   const selectTarget = useCallback((id: string) => {
     setSelectedTargetId(id);
     setSuggestedContextLabel(null);
+    setMoreOpen(false);
   }, []);
 
   const resetSessionState = useCallback(() => {
@@ -184,6 +188,7 @@ export default function AnnotateOverlay() {
     setSubmitting(false);
     setSubmitFailed(false);
     setDockAtTop(false);
+    setMoreOpen(false);
     setSuggestedContextLabel(null);
     voiceRef.current.clearError();
   }, []);
@@ -397,7 +402,9 @@ export default function AnnotateOverlay() {
       if (event.metaKey || event.ctrlKey || event.altKey) return;
 
       if (event.key >= "1" && event.key <= "9") {
-        const target = currentSession.targets[Number(event.key) - 1];
+        const target = splitAnnotateTargets(currentSession.targets, targetIdRef.current).visible[
+          Number(event.key) - 1
+        ];
         if (target) {
           event.preventDefault();
           selectTarget(target.id);
@@ -477,6 +484,10 @@ export default function AnnotateOverlay() {
 
   const selectedTarget = useMemo(
     () => session?.targets.find((item) => item.id === selectedTargetId) ?? null,
+    [selectedTargetId, session]
+  );
+  const { visible: visibleTargets, overflow: overflowTargets } = useMemo(
+    () => splitAnnotateTargets(session?.targets ?? [], selectedTargetId),
     [selectedTargetId, session]
   );
 
@@ -584,6 +595,37 @@ export default function AnnotateOverlay() {
           </div>
         )}
 
+        {moreOpen && overflowTargets.length > 0 && (
+          <div className={cn("flex max-h-[40vh] flex-col overflow-y-auto rounded-2xl p-1", panel)}>
+            {overflowTargets.map((target) => {
+              const Icon = targetIcon(target);
+              return (
+                <button
+                  key={target.id}
+                  type="button"
+                  disabled={submitting}
+                  onMouseDown={preventFocus}
+                  onClick={() => selectTarget(target.id)}
+                  className={cn(
+                    "flex items-center gap-2 rounded-xl px-2.5 py-1.5 text-start text-xs font-medium whitespace-nowrap transition-all",
+                    idleButton
+                  )}
+                >
+                  <span
+                    className={cn(
+                      "h-1.5 w-1.5 shrink-0 rounded-full",
+                      target.running ? "bg-green-solid" : "bg-text-primary/25"
+                    )}
+                  />
+                  <Icon className="h-3.5 w-3.5 shrink-0" />
+                  <span>{target.label}</span>
+                  <span className="ms-auto ps-3 text-[10px] text-tertiary">{target.sublabel}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         {/* Target agent selector strip */}
         <div
           className={cn(
@@ -591,7 +633,7 @@ export default function AnnotateOverlay() {
             panel
           )}
         >
-          {session.targets.map((target, index) => {
+          {visibleTargets.map((target, index) => {
             const Icon = targetIcon(target);
             const active = target.id === selectedTargetId;
             return (
@@ -615,12 +657,26 @@ export default function AnnotateOverlay() {
                 />
                 <Icon className="h-3.5 w-3.5 shrink-0" />
                 <span>{target.shortLabel}</span>
-                {index < 9 && (
-                  <span className="ms-0.5 text-[10px] font-mono opacity-50">{index + 1}</span>
-                )}
+                <span className="ms-0.5 text-[10px] font-mono opacity-50">{index + 1}</span>
               </button>
             );
           })}
+          {overflowTargets.length > 0 && (
+            <button
+              type="button"
+              disabled={submitting}
+              aria-expanded={moreOpen}
+              onMouseDown={preventFocus}
+              onClick={() => setMoreOpen((open) => !open)}
+              className={cn(
+                "flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition-all",
+                moreOpen ? "bg-text-primary/20 text-primary" : idleButton
+              )}
+            >
+              <span>{t("annotate.overlay.moreTargets")}</span>
+              <ChevronUp className={cn("h-3.5 w-3.5 shrink-0", moreOpen && "rotate-180")} />
+            </button>
+          )}
         </div>
 
         {/* Main voice + drawing tools + send bar */}

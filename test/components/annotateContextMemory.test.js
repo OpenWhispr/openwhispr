@@ -4,6 +4,7 @@ const {
   resolveSourceContextIdentity,
   resolveInitialAnnotateTarget,
   recordContextTarget,
+  splitAnnotateTargets,
   summarizeStrokeAnnotations,
 } = require("../../src/components/annotate/annotateContextMemory.ts");
 
@@ -136,4 +137,22 @@ test("summarizeStrokeAnnotations emits compact normalized bounding boxes", () =>
       bounds: { x: 0.1, y: 0.2, width: 0.3, height: 0.4 },
     },
   ]);
+});
+
+test("the strip shows five running targets and keeps a hidden selection in view", () => {
+  const targets = ["a", "b", "off", "c", "d", "e", "f"].map((id) => ({
+    id,
+    running: id !== "off",
+  }));
+  const ids = (list) => list.map((target) => target.id);
+
+  const plain = splitAnnotateTargets(targets, "a");
+  assert.deepEqual(ids(plain.visible), ["a", "b", "c", "d", "e"]);
+  assert.deepEqual(ids(plain.overflow), ["f", "off"]);
+
+  const hidden = splitAnnotateTargets(targets, "off");
+  assert.deepEqual(ids(hidden.visible), ["a", "b", "c", "d", "off"]);
+  assert.deepEqual(ids(hidden.overflow), ["f", "e"]);
+
+  assert.deepEqual(splitAnnotateTargets(targets.slice(0, 3), "a").overflow, []);
 });

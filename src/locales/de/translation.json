@@ -7817,7 +7817,8 @@
         "blue": "Blau",
         "amber": "Bernstein",
         "green": "Grün"
-      }
+      },
+      "moreTargets": "Mehr"
     },
     "targets": {
       "previousApp": "Vorherige App",

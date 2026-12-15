@@ -7817,7 +7817,8 @@
         "blue": "蓝色",
         "amber": "琥珀色",
         "green": "绿色"
-      }
+      },
+      "moreTargets": "更多"
     },
     "targets": {
       "previousApp": "上一个应用",

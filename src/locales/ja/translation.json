@@ -7817,7 +7817,8 @@
         "blue": "青",
         "amber": "オレンジ",
         "green": "緑"
-      }
+      },
+      "moreTargets": "その他"
     },
     "targets": {
       "previousApp": "直前のアプリ",

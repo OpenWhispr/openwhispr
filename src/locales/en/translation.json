@@ -7817,7 +7817,8 @@
         "blue": "Blue",
         "amber": "Amber",
         "green": "Green"
-      }
+      },
+      "moreTargets": "More"
     },
     "targets": {
       "previousApp": "Previous App",

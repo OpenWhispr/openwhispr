@@ -7847,7 +7847,8 @@
         "blue": "Bleu",
         "amber": "Ambre",
         "green": "Vert"
-      }
+      },
+      "moreTargets": "Plus"
     },
     "targets": {
       "previousApp": "App précédente",

@@ -126,3 +126,23 @@ export function summarizeStrokeAnnotations(strokes: AnnotateStroke[]): AnnotateS
   }
   return summaries;
 }
+
+export const VISIBLE_TARGET_COUNT = 5;
+
+// Running targets lead; the selected one always stays in the strip, taking the last
+// slot when it would otherwise sit behind More.
+export function splitAnnotateTargets<T extends { id: string; running: boolean }>(
+  targets: T[],
+  selectedId: string,
+  visibleCount = VISIBLE_TARGET_COUNT
+): { visible: T[]; overflow: T[] } {
+  const ordered = [...targets.filter((t) => t.running), ...targets.filter((t) => !t.running)];
+  const visible = ordered.slice(0, visibleCount);
+  const overflow = ordered.slice(visibleCount);
+  const hidden = overflow.findIndex((t) => t.id === selectedId);
+  if (hidden >= 0 && visible.length > 0) {
+    const [selected] = overflow.splice(hidden, 1, visible[visible.length - 1]);
+    visible[visible.length - 1] = selected;
+  }
+  return { visible, overflow };
+}

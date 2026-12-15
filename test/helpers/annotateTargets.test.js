@@ -363,3 +363,24 @@ test("the previous target carries its CLI, and no page host reaches a label", ()
   })[0];
   assert.equal(JSON.stringify(browser).includes("secret.example.com"), false);
 });
+
+test("an open terminal with no agent CLI is offered once, without auto-submit rights", () => {
+  const iterm = { pid: 501, appName: "iTerm2", bundleId: "com.googlecode.iterm2" };
+  const targets = matchAgentTargets([iterm, { ...iterm, windowId: "0x2" }], {
+    previousTarget: { pid: 77, appName: "Slack", bundleId: "com.tinyspeck.slackmacgap" },
+  });
+  const terminals = targets.filter((target) => target.id.startsWith("terminal:"));
+
+  assert.equal(terminals.length, 1);
+  assert.equal(terminals[0].id, "terminal:com.googlecode.iterm2");
+  assert.equal(terminals[0].deliveryMode, "path-and-text");
+  assert.equal(terminals[0].cliAgentId, null);
+  assert.equal(targets.at(-1).id, "clipboard");
+});
+
+test("a terminal already offered as the previous app is not listed twice", () => {
+  const iterm = { pid: 501, appName: "iTerm2", bundleId: "com.googlecode.iterm2" };
+  const targets = matchAgentTargets([iterm], { previousTarget: iterm });
+
+  assert.equal(targets.filter((target) => target.pid === 501).length, 1);
+});
