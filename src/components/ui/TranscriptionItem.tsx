@@ -255,21 +255,23 @@ export default function TranscriptionItem({
         </div>
       </div>
 
-      {cleanupFailed && retryCleanup && (
+      {cleanupFailed && (
         <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
           <span className="inline-flex items-center gap-1.5 text-amber">
             <AlertCircle aria-hidden size={13} />
             {t("controlPanel.history.cleanupFailed")}
           </span>
-          <button
-            type="button"
-            disabled={isRetrying}
-            onClick={retryCleanup}
-            className="inline-flex items-center gap-1 font-medium text-primary hover:underline disabled:opacity-60"
-          >
-            <RotateCcw aria-hidden size={12} className={isRetrying ? "animate-spin" : ""} />
-            {t("controlPanel.history.retryCleanup")}
-          </button>
+          {retryCleanup && (
+            <button
+              type="button"
+              disabled={isRetrying}
+              onClick={retryCleanup}
+              className="inline-flex items-center gap-1 font-medium text-primary hover:underline disabled:opacity-60"
+            >
+              <RotateCcw aria-hidden size={12} className={isRetrying ? "animate-spin" : ""} />
+              {t("controlPanel.history.retryCleanup")}
+            </button>
+          )}
         </div>
       )}
       <div className="mt-1.5">

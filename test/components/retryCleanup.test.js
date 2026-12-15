@@ -5,6 +5,7 @@ const { createRendererServer, installBrowserGlobals } = require("../lib/renderer
 test("cleanup retry uses the saved raw text without audio, transcription or paste", async (t) => {
   const row = {
     id: 7,
+    account_id: "account-a",
     client_transcription_id: "first",
     status: "completed",
     has_audio: 0,
@@ -13,10 +14,22 @@ test("cleanup retry uses the saved raw text without audio, transcription or past
     error_code: "CLEANUP_FAILED",
   };
   const writes = [];
+  const guard = { accountId: "account-a", authGeneration: 7 };
+  const listeners = new Set();
+  let current = guard;
+  let afterRead = () => {};
   installBrowserGlobals(t, {
     window: {
       electronAPI: {
-        getTranscriptionById: async () => row,
+        getNoteWriteGuard: async () => current,
+        onActiveAccountScopeChanged: (listener) => {
+          listeners.add(listener);
+          return () => listeners.delete(listener);
+        },
+        getTranscriptionById: async () => {
+          afterRead();
+          return row;
+        },
         updateTranscriptionText: async (...args) => {
           writes.push(args);
           return { success: true, transcription: { ...row, text: args[1], error_code: null } };
@@ -65,7 +78,65 @@ test("cleanup retry uses the saved raw text without audio, transcription or past
       7,
       "Original.",
       "original",
-      { text: row.text, client_transcription_id: "first", error_code: "CLEANUP_FAILED" },
+      { ...guard, text: row.text, client_transcription_id: "first", error_code: "CLEANUP_FAILED" },
     ],
   ]);
+  // A personal account change must cancel permanently, even if it is reversed
+  // before the pending read or the provider promise settles.
+  const switchAndReturn = () => {
+    for (const listener of listeners) {
+      listener({ accountId: "account-b", authGeneration: 8 });
+      listener(guard);
+    }
+  };
+  globalThis.__retryCleanup = () => assert.fail("stale transcript sent to provider");
+  current = { ...guard, accountId: "account-b" };
+  assert.equal(await retrySavedCleanup(row), undefined);
+  current = guard;
+  afterRead = switchAndReturn;
+  assert.equal(await retrySavedCleanup(row), undefined);
+  // Main can see the credential change before the renderer gets a broadcast.
+  afterRead = () => {
+    current = { ...guard, authGeneration: 8 };
+  };
+  assert.equal(await retrySavedCleanup(row), undefined);
+  afterRead = () => {};
+  current = guard;
+  const { isRequestCancelled } = await vite.ssrLoadModule("/services/ai/requestCancellation.ts");
+  globalThis.__retryCleanup = (_text, _model, _name, config) => {
+    switchAndReturn();
+    assert.equal(isRequestCancelled(config.requestId), true);
+    return "Do not save";
+  };
+  assert.equal(await retrySavedCleanup(row), undefined);
+  assert.equal(writes.length, 1);
+  assert.equal(listeners.size, 0);
+
+  row.raw_text = "my signature";
+  row.text = "Best regards";
+  useSettingsStore.setState({
+    snippets: [{ trigger: "my signature", replacement: "Best regards" }],
+  });
+  globalThis.__retryCleanup = (text) => {
+    assert.equal(text, "my signature");
+    return "My signature.";
+  };
+  assert.equal((await retrySavedCleanup(row)).text, "Best regards.");
+  assert.deepEqual(writes[1].slice(0, 3), [7, "Best regards.", "my signature"]);
+
+  // Runtime variables can await clipboard IPC. An account change during
+  // expansion must still retire the retry before its History write.
+  useSettingsStore.setState({
+    snippets: [{ trigger: "my signature", replacement: "{{clipboard}}" }],
+  });
+  let reads = 0;
+  globalThis.window.electronAPI.readClipboard = async () => {
+    reads++;
+    switchAndReturn();
+    return "Do not save";
+  };
+  assert.equal(await retrySavedCleanup(row), undefined);
+  assert.equal(reads, 1);
+  assert.equal(writes.length, 2);
+  assert.equal(listeners.size, 0);
 });

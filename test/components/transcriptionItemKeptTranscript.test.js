@@ -136,6 +136,9 @@ test("a completed fallback can retry cleanup with no retained audio", async (t) 
     text: TRANSCRIPT,
     raw_text: TRANSCRIPT,
   });
+  const disabled = render(TranscriptionItem, item);
+  assert.match(disabled, /controlPanel.history.cleanupFailed/);
+  assert.doesNotMatch(disabled, /controlPanel.history.retryCleanup/);
   const calls = [];
   await React.act(async () =>
     root.render(

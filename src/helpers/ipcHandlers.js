@@ -17903,7 +17903,9 @@ class IPCHandlers {
         if (
           !row ||
           (expected &&
-            (row.deleted_at ||
+            (expected.accountId !== this.databaseManager.activeAccountId ||
+              expected.authGeneration !== tokenStore.getState().generation ||
+              row.deleted_at ||
               row.status !== "completed" ||
               row.route_kind === "translation" ||
               row.client_transcription_id !== expected.client_transcription_id ||

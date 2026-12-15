@@ -2270,7 +2270,8 @@ declare global {
         id: number,
         text: string,
         rawText: string,
-        expected?: Pick<TranscriptionItem, "text" | "client_transcription_id" | "error_code">
+        expected?: Pick<TranscriptionItem, "text" | "client_transcription_id" | "error_code"> &
+          Pick<NoteWriteGuard, "accountId" | "authGeneration">
       ) => Promise<{ success: boolean; transcription?: TranscriptionItem; error?: string }>;
 
       // Dictionary operations

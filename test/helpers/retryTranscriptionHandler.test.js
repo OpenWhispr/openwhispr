@@ -3857,7 +3857,13 @@ test("a delayed cleanup result cannot replace a changed or deleted transcript", 
   t.after(() => {
     db.getTranscriptionById = original;
   });
-  const expected = { text: "raw", client_transcription_id: "first", error_code: "CLEANUP_FAILED" };
+  const expected = {
+    accountId: db.activeAccountId,
+    authGeneration: tokenState.generation,
+    text: "raw",
+    client_transcription_id: "first",
+    error_code: "CLEANUP_FAILED",
+  };
   const row = { ...expected, status: "completed", raw_text: "raw" };
   const count = textUpdates.length;
   for (const change of [
@@ -3875,6 +3881,14 @@ test("a delayed cleanup result cannot replace a changed or deleted transcript", 
   }
   assert.equal(textUpdates.length, count);
   db.getTranscriptionById = () => row;
+  for (const stale of [
+    { accountId: "other" },
+    { authGeneration: tokenState.generation - 1 },
+    { authGeneration: undefined },
+  ]) {
+    assert.equal((await update({}, 7, "Clean.", "raw", { ...expected, ...stale })).success, false);
+  }
+  assert.equal(textUpdates.length, count);
   assert.equal((await update({}, 7, "Clean.", "raw", expected)).success, true);
   assert.equal(textUpdates.length, count + 1);
 });

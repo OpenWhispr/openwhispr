@@ -1,4 +1,11 @@
 import type { TranscriptionItem } from "../types/electron";
+import { getAuthRequestContextSnapshot, subscribeAuthBoundary } from "../lib/authRequestContext";
+import {
+  cancelRequest,
+  isRequestCancelled,
+  trackRequest,
+} from "../services/ai/requestCancellation";
+import { expandSnippetsWithRuntimeContext } from "../utils/snippetRuntimeContext";
 import { captureInferenceOwner } from "../stores/enterpriseIdentityStore";
 import { getSettings, getEffectiveCleanupModel } from "../stores/settingsStore";
 import { getAgentName } from "../utils/agentName";
@@ -24,10 +31,35 @@ export function canRetryCleanup(item: TranscriptionItem) {
 }
 
 export async function retrySavedCleanup(item: TranscriptionItem) {
-  const sameOwner = captureInferenceOwner("dictationCleanup");
-  const row = await window.electronAPI.getTranscriptionById(item.id);
+  // The inference owner alone can stay valid across personal accounts. Start
+  // listening before the first await and never revive a cancelled retry.
+  const requestId = crypto.randomUUID();
+  const release = trackRequest(requestId);
+  const unsubscribe = subscribeAuthBoundary(() => cancelRequest(requestId));
+  try {
+    return await runCleanup(item, requestId);
+  } finally {
+    unsubscribe();
+    release();
+  }
+}
+
+async function runCleanup(item: TranscriptionItem, requestId: string) {
+  const sameRoute = captureInferenceOwner("dictationCleanup");
+  const sameOwner = () => !isRequestCancelled(requestId) && sameRoute();
+  const { observedGeneration, sessionUserId, offlineAccount } = getAuthRequestContextSnapshot();
+  const accountId = sessionUserId ?? offlineAccount?.userId;
+  const [guard, row] = await Promise.all([
+    window.electronAPI.getNoteWriteGuard?.(),
+    window.electronAPI.getTranscriptionById(item.id),
+  ]);
   if (
+    !guard ||
+    !sameOwner() ||
+    (observedGeneration !== null && observedGeneration !== guard.authGeneration) ||
+    (accountId && accountId !== guard.accountId) ||
     !row ||
+    (guard.accountId && row.account_id && guard.accountId !== row.account_id) ||
     !canRetryCleanup(row) ||
     !row.raw_text ||
     row.client_transcription_id !== item.client_transcription_id ||
@@ -38,6 +70,15 @@ export async function retrySavedCleanup(item: TranscriptionItem) {
     return;
 
   const { default: ReasoningService } = await import("../services/ReasoningService");
+  // Main may already have switched credentials while the import was pending,
+  // before the renderer receives its account change event.
+  const current = await window.electronAPI.getNoteWriteGuard?.();
+  if (
+    !current ||
+    current.accountId !== guard.accountId ||
+    current.authGeneration !== guard.authGeneration
+  )
+    return;
   const settings = getSettings();
   if (!sameOwner() || !settings.useCleanupModel) return;
   const source = settings.preferredLanguage || "auto";
@@ -52,6 +93,7 @@ export async function retrySavedCleanup(item: TranscriptionItem) {
       ...getCleanupLanguageContext(language, preference),
       disableThinking: settings.cleanupDisableThinking,
       reasoningEffort: settings.cleanupReasoningEffort,
+      requestId,
       requireCompleteOutput: true,
     },
     () => {
@@ -60,9 +102,15 @@ export async function retrySavedCleanup(item: TranscriptionItem) {
   );
   if (!sameOwner() || !hasTextContent(text)) return;
   const target = resolveChineseScriptTarget(language, preference, text);
-  const finalText = scriptHandled
+  const scripted = scriptHandled
     ? await applyChineseScriptAfterCleanup(text, target)
     : await applyChineseScript(text, target);
+  if (!sameOwner() || !hasTextContent(scripted)) return;
+  const finalText = await expandSnippetsWithRuntimeContext(
+    scripted,
+    settings.snippets,
+    settings.uiLanguage
+  );
   if (!sameOwner() || !hasTextContent(finalText)) return;
 
   const updated = await window.electronAPI.updateTranscriptionText(
@@ -70,6 +118,8 @@ export async function retrySavedCleanup(item: TranscriptionItem) {
     finalText,
     row.raw_text,
     {
+      accountId: guard.accountId,
+      authGeneration: guard.authGeneration,
       text: row.text,
       client_transcription_id: row.client_transcription_id,
       error_code: row.error_code,
