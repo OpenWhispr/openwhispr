@@ -173,6 +173,44 @@ test("cleanup retry uses the saved raw text without audio, transcription or past
   const converted = await retrySavedCleanup(row);
   assert.equal(converted?.text, row.raw_text + "。");
   assert.equal(converted.error_code, null);
+
+  await t.test("a script switch preserves the recorded snippet in the new script", async () => {
+    const snippets = [{ trigger: "stamp", replacement: "{{clipboard}}" }];
+    const traditional = "這是一個關於漢語的測試";
+    const simplified = "这是一个关于汉语的测试";
+    for (const [preference, original, target] of [
+      ["traditional", simplified, traditional],
+      ["simplified", traditional, simplified],
+    ]) {
+      useSettingsStore.setState({ chineseScriptPreference: preference, snippets });
+      row.raw_text = target + " stamp";
+      row.text = expandSnippets(original + " stamp", snippets, { clipboard: "舊汉 TEST" });
+      const count = writes.length;
+      const result = await retrySavedCleanup(row);
+      assert.equal(result?.text, target + " 舊汉 TEST。");
+      assert.equal(result.error_code, null);
+      assert.equal(writes.length, count + 1);
+      assert.equal(writes.at(-1)[2], row.raw_text);
+      assert.equal(writes.at(-1)[3].text, row.text);
+    }
+  });
+
+  await t.test("conflicting script matches leave the recorded fallback untouched", async () => {
+    useSettingsStore.setState({
+      chineseScriptPreference: "traditional",
+      snippets: [
+        { trigger: "stamp", replacement: "{{clipboard}}" },
+        { trigger: "link", replacement: "{{name}}" },
+      ],
+    });
+    // Either spelling of the separator could be part of a recorded value.
+    row.raw_text = "stamp 這是漢語 link";
+    row.text = "A 这是汉语 B 這是漢語 C";
+    globalThis.__retryCleanup = () => "stamp，這是漢語 link。";
+    const count = writes.length;
+    assert.equal(await retrySavedCleanup(row), undefined);
+    assert.equal(writes.length, count);
+  });
   assert.equal(reads, 0);
   assert.equal(listeners.size, 0);
 });

@@ -108,23 +108,23 @@ async function runCleanup(item: TranscriptionItem, requestId: string) {
   if (!sameOwner() || !hasTextContent(scripted)) return;
   let finalText = scripted;
   if (row.text !== row.raw_text) {
-    // Reconstruct the pre-expansion fallback locally. The provider only gets
-    // raw_text, never the saved values (which can include clipboard contents).
+    // History doesn't store the script preference used before expansion.
+    // Convert only the spoken words, never recorded values such as clipboard text.
     const spoken = row.raw_text.trim();
-    const script = resolveChineseScriptTarget(language, preference, spoken);
-    let original = await applyChineseScript(spoken, script);
-    // History does not store the original script preference. An exact match
-    // with another rendering of the raw words needs no snippet restoration.
-    if (original !== row.text && /\p{Script=Han}/u.test(spoken)) {
-      for (const candidate of [null, "simplified", "traditional"] as const) {
-        if (candidate !== script && (await applyChineseScript(spoken, candidate)) === row.text) {
-          original = row.text;
-          break;
-        }
-      }
+    const originals = new Set([spoken]);
+    if (/\p{Script=Han}/u.test(spoken)) {
+      originals.add(await applyChineseScript(spoken, "simplified"));
+      originals.add(await applyChineseScript(spoken, "traditional"));
     }
     if (!sameOwner()) return;
-    const restored = restoreSavedSnippetExpansions(original, row.text, scripted, settings.snippets);
+    let restored: string | null = null;
+    for (const original of originals) {
+      const match = restoreSavedSnippetExpansions(original, row.text, scripted, settings.snippets);
+      if (match === null) continue;
+      // Different matches can put punctuation inside a saved value. Never guess.
+      if (restored !== null && restored !== match) return;
+      restored = match;
+    }
     if (!restored || !hasTextContent(restored)) return;
     finalText = restored;
   }
