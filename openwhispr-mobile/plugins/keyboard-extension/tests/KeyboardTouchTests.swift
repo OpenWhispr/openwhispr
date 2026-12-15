@@ -54,8 +54,21 @@ private enum TestEnvironment {
 /// Stands in for DirectDictationRuntime: records what the keyboard asks of it.
 @MainActor
 private final class FakeDirectDictation: DirectDictationControlling {
-  var canRecordHere = true
-  var canAssistHere = false
+  var requiresDocumentID = false
+  private var recordEligible = true
+  private var assistEligible = false
+  private(set) var assistEligibilityReads = 0
+  var canRecordHere: Bool {
+    get { recordEligible && (!requiresDocumentID || readDocumentID?() != nil) }
+    set { recordEligible = newValue }
+  }
+  var canAssistHere: Bool {
+    get {
+      assistEligibilityReads += 1
+      return assistEligible && (!requiresDocumentID || readDocumentID?() != nil)
+    }
+    set { assistEligible = newValue }
+  }
   var assistantNeedsSetup = false
   var assistantNeedsSignIn = false
   var isAssistantTurn = false
@@ -2270,27 +2283,50 @@ private extension KeyboardViewController {
   }
 
   /// Regression tests for direct runtime lifecycle:
-  /// 1. Loading/dismissing/memory-warning without Full Access must not instantiate
-  ///    `DirectDictationRuntime.shared` (which would freeze `hasContainer == false`).
-  /// 2. If `DirectDictationRuntime.shared` is ever created with a nil App Group container,
-  ///    it must recover once a container becomes available, preserving wired callbacks.
-  /// 3. If `currentDocumentID` is nil during `viewDidAppear` and arrives on `textDidChange`,
-  ///    both the resting pill and wand must switch from `.handoff` to `.direct`.
+  /// 1. Lifecycle, keystrokes, memory warnings, and amber-pill taps without Full Access never
+  ///    instantiate `DirectDictationRuntime.shared` or cache an unshared `UserDefaults` suite;
+  ///    flipping Full Access on in-place unlocks direct dictation on the same controller.
+  /// 2. If `DirectDictationRuntime.shared` is ever created with a nil App Group container, it
+  ///    does not leak a WKWebView into `view.subviews`, stays stable while nil, and recovers
+  ///    once a container becomes available (preserving wired callbacks).
+  /// 3. Late `documentIdentifier` arrival refreshes both pill and wand without premature
+  ///    latching before `attachDirectDictation()`, without per-keystroke churn while busy, and
+  ///    across reused controllers; in-place Full Access loss still cancels active prewarm/takes.
   static func checkDirectRuntimeLifecycle(_ checks: inout TouchChecks) {
     TestEnvironment.reset()
-    defer { TestEnvironment.reset() }
+    let savedSharedDefaults = KeyboardHandoffProvider.cachedSharedDefaults
+    let originalResolver: ((String) -> URL?)?
+    if #available(iOS 26.0, *) {
+      originalResolver = DirectDictationRuntime.containerURLResolver
+    } else {
+      originalResolver = nil
+    }
+    defer {
+      TestEnvironment.reset()
+      KeyboardHandoffProvider.cachedSharedDefaults = savedSharedDefaults
+      if #available(iOS 26.0, *) {
+        DirectDictationRuntime.resetSharedForTesting()
+        if let originalResolver {
+          DirectDictationRuntime.containerURLResolver = originalResolver
+        }
+      }
+    }
 
     if #available(iOS 26.0, *) {
-      let originalResolver = DirectDictationRuntime.containerURLResolver
-      defer {
-        DirectDictationRuntime.resetSharedForTesting()
-        DirectDictationRuntime.containerURLResolver = originalResolver
-      }
-
-      // 1. Without Full Access, lifecycle/cleanup paths never instantiate DirectDictationRuntime.
+      // 1. Without Full Access, no lifecycle or tap path instantiates DirectDictationRuntime or
+      //    poisons KeyboardHandoffProvider.cachedSharedDefaults.
       DirectDictationRuntime.resetSharedForTesting()
+      KeyboardHandoffProvider.cachedSharedDefaults = nil
       TestEnvironment.fullAccess = false
       let noAccessKeyboard = makeLaidOutKeyboard(width: 402)
+      noAccessKeyboard.viewWillAppear(false)
+      noAccessKeyboard.viewDidAppear(false)
+      noAccessKeyboard.textDidChange(nil)
+      let amberPress = TestLongPress(target: nil, action: nil)
+      amberPress.state = .began
+      noAccessKeyboard.handleRecordButtonPress(amberPress)
+      amberPress.state = .ended
+      noAccessKeyboard.handleRecordButtonPress(amberPress)
       noAccessKeyboard.refreshRecordButton()
       noAccessKeyboard.refreshAgentButton()
       noAccessKeyboard.didReceiveMemoryWarning()
@@ -2299,32 +2335,57 @@ private extension KeyboardViewController {
         "direct runtime: no Full Access never instantiates shared runtime",
         DirectDictationRuntime.sharedIfLoaded == nil
       )
+      checks.check(
+        "direct runtime: no Full Access never caches App Group UserDefaults",
+        KeyboardHandoffProvider.cachedSharedDefaults == nil
+      )
+      // Flipping Full Access back on for the same controller unlocks directDictation.
+      TestEnvironment.fullAccess = true
+      checks.check(
+        "direct runtime: enabling Full Access on same controller exposes runtime",
+        noAccessKeyboard.directDictation != nil
+      )
 
-      // 2. A runtime initialized while containerURL is nil recovers once a container exists.
+      // 2. A runtime initialized while containerURL is nil does not attach an orphaned WKWebView,
+      //    stays stable while nil, and recovers once a container exists (preserving callbacks).
       DirectDictationRuntime.resetSharedForTesting()
+      let isolatedContainer = FileManager.default.temporaryDirectory
+        .appendingPathComponent("direct-runtime-test-\(UUID().uuidString)", isDirectory: true)
+      defer { try? FileManager.default.removeItem(at: isolatedContainer) }
+
       DirectDictationRuntime.containerURLResolver = { _ in nil }
       let missingContainer = DirectDictationRuntime.shared
       let expectedDocID = UUID()
       missingContainer.readDocumentID = { expectedDocID }
+      let hostView = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 200))
+      missingContainer.attach(to: hostView)
       checks.check(
-        "direct runtime: nil container starts with hasContainer == false",
-        !missingContainer.hasContainer && !missingContainer.canRecordHere
+        "direct runtime: nil container starts with hasContainer == false and attaches no web view",
+        !missingContainer.hasContainer && !missingContainer.canRecordHere && hostView.subviews.isEmpty
       )
-      DirectDictationRuntime.containerURLResolver = { _ in FileManager.default.temporaryDirectory }
+      checks.check(
+        "direct runtime: repeated reads while container stays nil reuse same instance",
+        DirectDictationRuntime.shared === missingContainer
+      )
+      DirectDictationRuntime.containerURLResolver = { _ in isolatedContainer }
       let recovered = DirectDictationRuntime.shared
       checks.check(
         "direct runtime: recovers once container URL becomes available",
         recovered !== missingContainer && recovered.hasContainer
       )
       checks.check(
+        "direct runtime: repeated reads after recovery reuse recovered instance",
+        DirectDictationRuntime.shared === recovered
+      )
+      checks.check(
         "direct runtime: recovery preserves wired controller callbacks",
         recovered.readDocumentID?() == expectedDocID
       )
-      DirectDictationRuntime.resetSharedForTesting()
-      DirectDictationRuntime.containerURLResolver = originalResolver
+    } else {
+      print("SKIP: direct runtime iOS 26+ checks require iOS 26+ Mac Catalyst runtime")
     }
 
-    // 3. Document ID arriving on textDidChange after viewDidAppear refreshes pill and wand.
+    // 3. Late documentID arrival on textDidChange refreshes pill and wand cleanly.
     TestEnvironment.fullAccess = true
     guard let defaults = KeyboardHandoffProvider.shared.sharedDefaults() else {
       checks.check("direct runtime lifecycle: App Group suite opens", false)
@@ -2342,11 +2403,27 @@ private extension KeyboardViewController {
     defaults.set("1", forKey: "keyboard_agent_enabled")
     defaults.set("1", forKey: "keyboard_agent_applicable")
 
+    // 3a. textDidChange firing between viewWillAppear and viewDidAppear (before attachDirectDictation)
+    //     must not prematurely latch micDrawnHadDocumentID while readDocumentID is unwired.
+    let direct = FakeDirectDictation()
+    direct.requiresDocumentID = true
+    direct.canAssistHere = true
     let keyboard = makeLaidOutKeyboard(width: 402)
-    let direct = DocumentGatedDirectDictation()
+    keyboard.directDictationOverride = direct
+    KeyboardViewController.directOwner = nil
+    TestEnvironment.proxy.hidesDocumentIdentifier = true
+    keyboard.refreshRecordButton()
+    keyboard.isKeyboardOnScreen = true
+    TestEnvironment.proxy.hidesDocumentIdentifier = false
+    keyboard.textDidChange(nil)
+    checks.check(
+      "late documentID: textDidChange before attachDirectDictation does not prematurely latch",
+      !keyboard.micDrawnHadDocumentID && keyboard.touchTestPillLinkLive
+    )
+
+    // 3b. Once attached, arriving documentID switches resting pill and wand from handoff to direct.
     keyboard.touchTestUseDirect(direct)
     TestEnvironment.proxy.hidesDocumentIdentifier = true
-    keyboard.isKeyboardOnScreen = true
     keyboard.refreshRecordButton()
     checks.check(
       "late documentID: pill starts on handoff while documentID is nil",
@@ -2368,49 +2445,50 @@ private extension KeyboardViewController {
       "late documentID: textDidChange switches wand to direct once documentID arrives",
       keyboard.agentLinkHosting?.view.isUserInteractionEnabled == false
     )
-  }
-}
 
-/// Direct dictation fake whose eligibility mirrors DirectDictationRuntime's `readDocumentID?() != nil` gate.
-@MainActor
-private final class DocumentGatedDirectDictation: DirectDictationControlling {
-  var readDocumentID: (() -> UUID?)?
-  var readContextBefore: (() -> String?)?
-  var canRecordHere: Bool { readDocumentID?() != nil }
-  var canAssistHere: Bool { readDocumentID?() != nil }
-  var state: DirectDictationState = .idle
-  var isStartingOverBluetooth = false
-  var hasHeldDictation = false
-  var onHeldChange: (() -> Void)?
-  var onStateChange: ((DirectDictationState) -> Void)?
-  var onLevel: ((Float) -> Void)?
-  var onText: ((String) -> Void)?
-  var onLocalModelLog: ((String) -> Void)?
-  var onCaptureLog: ((String) -> Void)?
-  var onLocalModelReadyChange: (() -> Void)?
-  var onAssistantResult: ((DirectAssistantResult) -> Void)?
-  var onAssistantFailure: ((DirectFailure) -> Void)?
-  var isAssistantTurn = false
-  var assistantNeedsSetup = false
-  var assistantNeedsSignIn = false
-  var assistantResult: DirectAssistantResult?
-  func insertHeld() {}
-  func discardHeld() {}
-  func fieldChanged() {}
-  func attach(to view: UIView) {}
-  func warmUp() {}
-  func prepareCapture() {}
-  func cancelPreparedCapture() {}
-  func releaseLocalModelWhenIdle() {}
-  func start() {}
-  func confirm() {}
-  func cancel() {}
-  func keyboardWillDisappear() {}
-  func keyboardDidAppear() {}
-  func selectAssistantVersion(_ index: Int, sessionId: String) {}
-  func dismissAssistant(sessionId: String) {}
-  func startAssistant(field: DirectAssistantField, followUpOf sessionId: String?) -> DirectFailure? { nil }
-  func regenerateAssistant(sessionId: String) -> DirectFailure? { nil }
+    // 3c. Reused controller with non-resting pill (held dictation) and nil documentID on reappear:
+    //     wand refreshes once when documentID arrives and does NOT re-run on subsequent keystrokes.
+    direct.hasHeldDictation = true
+    TestEnvironment.proxy.hidesDocumentIdentifier = true
+    keyboard.refreshRecordButton()
+    checks.check(
+      "late documentID (held): wand starts on handoff while documentID is nil",
+      keyboard.agentLinkHosting?.view.isUserInteractionEnabled == true
+    )
+    TestEnvironment.proxy.hidesDocumentIdentifier = false
+    keyboard.textDidChange(nil)
+    checks.check(
+      "late documentID (held): wand switches to direct on first textDidChange",
+      keyboard.agentLinkHosting?.view.isUserInteractionEnabled == false
+    )
+    let readsAfterFirst = direct.assistEligibilityReads
+    keyboard.textDidChange(nil)
+    keyboard.textDidChange(nil)
+    checks.check(
+      "late documentID (held): subsequent keystrokes do not re-run refreshAgentButton",
+      direct.assistEligibilityReads == readsAfterFirst
+    )
+    direct.hasHeldDictation = false
+
+    // 3d. In-place Full Access loss still cancels prepared capture and active direct takes.
+    keyboard.refreshRecordButton()
+    keyboard.touchTestTouchDownDirectPill()
+    TestEnvironment.fullAccess = false
+    let cancelsBeforePrewarm = direct.cancelPreparedCaptures
+    keyboard.touchTestTouchCancelDirectPill()
+    checks.check(
+      "full access lost mid-prewarm: touch cancel still cancels prepared capture",
+      direct.cancelPreparedCaptures == cancelsBeforePrewarm + 1
+    )
+    direct.push(.recording)
+    let cancelsBeforeTake = direct.cancels
+    keyboard.handleCancelRecordingTapped()
+    checks.check(
+      "full access lost mid-take: cancel button still cancels active direct take",
+      direct.cancels == cancelsBeforeTake + 1
+    )
+    direct.push(.idle)
+  }
 }
 
 /// A long press whose state a test can set.

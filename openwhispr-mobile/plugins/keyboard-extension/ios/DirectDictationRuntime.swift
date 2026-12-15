@@ -71,11 +71,16 @@ protocol DirectDictationControlling: AnyObject {
 final class DirectDictationRuntime {
   private static var _shared: DirectDictationRuntime?
 
-  /// Resolves the App Group container URL; overridable in tests to simulate a transient nil
-  /// container before Full Access or container mount is ready.
+  #if !OPENWHISPR_KEYBOARD_EXTENSION
   static var containerURLResolver: (String) -> URL? = {
     FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: $0)
   }
+
+  static func resetSharedForTesting() {
+    _shared?.capture.reset()
+    _shared = nil
+  }
+  #endif
 
   /// Process-wide runtime. If an earlier initialization occurred before the App Group container
   /// was accessible (`hasContainer == false`), re-initializes once the container becomes
@@ -85,16 +90,25 @@ final class DirectDictationRuntime {
     if let existing = _shared {
       if !existing.hasContainer,
         existing.dictation.state == .idle,
-        Self.resolveContainerURL() != nil
+        let container = Self.resolveContainerURL()
       {
-        let refreshed = DirectDictationRuntime()
+        existing.capture.reset()
+        let refreshed = DirectDictationRuntime(container: container)
         refreshed.copyCallbacks(from: existing)
+        if let view = existing.attachedView {
+          refreshed.attach(to: view)
+        }
+        if existing.isKeyboardVisible {
+          refreshed.keyboardDidAppear()
+        } else if existing.hasObservedDisappear {
+          refreshed.keyboardWillDisappear()
+        }
         _shared = refreshed
         return refreshed
       }
       return existing
     }
-    let created = DirectDictationRuntime()
+    let created = DirectDictationRuntime(container: Self.resolveContainerURL())
     _shared = created
     return created
   }
@@ -103,17 +117,15 @@ final class DirectDictationRuntime {
   /// `DirectDictationRuntime` while Full Access is off or before direct dictation is needed.
   static var sharedIfLoaded: DirectDictationRuntime? { _shared }
 
-  /// Resets the cached runtime singleton (used by tests).
-  static func resetSharedForTesting() {
-    _shared = nil
-  }
-
   let dictation: DirectDictation
   private let capture = WebAudioCapture()
   private let appleCleaner = KeyboardAppleCleanupRunner()
   private let callObserver: CXCallObserver
   private let audioResumer: AudioSessionResumer
   let hasContainer: Bool
+  private weak var attachedView: UIView?
+  private var isKeyboardVisible = false
+  private var hasObservedDisappear = false
   #if canImport(FluidAudio)
   private let parakeet: KeyboardParakeetTranscriber
   /// Every model line also goes to the App Group file, which a Release build can be read from.
@@ -124,13 +136,16 @@ final class DirectDictationRuntime {
   private static var appGroupId: String { "group.\(containingAppBundleIdentifier)" }
 
   private static func resolveContainerURL() -> URL? {
-    containerURLResolver(appGroupId)
+    #if !OPENWHISPR_KEYBOARD_EXTENSION
+    return containerURLResolver(appGroupId)
+    #else
+    return FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupId)
+    #endif
   }
 
-  private init() {
+  private init(container: URL?) {
     let appGroupId = Self.appGroupId
     let defaults = UserDefaults(suiteName: appGroupId)
-    let container = Self.resolveContainerURL()
     hasContainer = container != nil
     let folder = (container ?? FileManager.default.temporaryDirectory)
       .appendingPathComponent(DirectDictationStore.folderName, isDirectory: true)
@@ -210,7 +225,8 @@ final class DirectDictationRuntime {
   /// Moves the hidden web view into this controller's view. The web view is only made for a
   /// keyboard that can dictate this way.
   func attach(to view: UIView) {
-    guard dictation.isEligibleIgnoringTranslation else { return }
+    attachedView = view
+    guard hasContainer, dictation.isEligibleIgnoringTranslation else { return }
     capture.attach(to: view)
   }
 
@@ -336,8 +352,16 @@ extension DirectDictationRuntime: DirectDictationControlling {
   func start() { dictation.start() }
   func confirm() { dictation.confirm() }
   func cancel() { dictation.cancel() }
-  func keyboardWillDisappear() { dictation.keyboardWillDisappear() }
-  func keyboardDidAppear() { dictation.keyboardDidAppear() }
+  func keyboardWillDisappear() {
+    isKeyboardVisible = false
+    hasObservedDisappear = true
+    dictation.keyboardWillDisappear()
+  }
+
+  func keyboardDidAppear() {
+    isKeyboardVisible = true
+    dictation.keyboardDidAppear()
+  }
 
   var onAssistantResult: ((DirectAssistantResult) -> Void)? {
     get { dictation.onAssistantResult }
