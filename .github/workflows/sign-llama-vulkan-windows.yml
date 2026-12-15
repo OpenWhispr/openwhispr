@@ -139,6 +139,7 @@ jobs:
             }
           }
           "skip=$($skip.ToString().ToLower())" >> $env:GITHUB_OUTPUT
+          $global:LASTEXITCODE = 0
 
       - name: Download and verify upstream Windows Vulkan archive
         if: steps.release.outputs.skip != 'true'
