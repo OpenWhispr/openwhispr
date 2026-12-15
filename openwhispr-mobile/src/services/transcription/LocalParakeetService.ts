@@ -93,7 +93,7 @@ export class LocalParakeetService {
    * wait so a dictation tap never pays it.
    */
   static async prepare(version: ParakeetVersion): Promise<void> {
-    this.residency.beginOperation();
+    this.residency.beginOperation('prepare');
     await this.runExclusive(async () => {
       try {
         await this.ensurePrepared(version);
@@ -140,7 +140,7 @@ export class LocalParakeetService {
       throw new Error(`Model "${label}" is not available. Please download it first from Settings.`);
     }
 
-    this.residency.beginOperation();
+    this.residency.beginOperation('transcribe');
     return this.runExclusive(async () => {
       try {
         await this.ensurePrepared(options.version);

@@ -203,7 +203,7 @@ describe('LocalAsrResidency', () => {
 
     // Simulates iOS 18 cold handoff: recording starts, prepare() runs, returnToHost backgrounds app.
     h.residency.setRecordingActive(true);
-    h.residency.beginOperation();
+    h.residency.beginOperation('prepare');
     h.setLoaded(true);
     await h.residency.endOperation('prepare', h.release);
 
@@ -219,12 +219,30 @@ describe('LocalAsrResidency', () => {
     expect(h.release).toHaveBeenCalledTimes(1);
   });
 
+  it('clears the recording hold as soon as transcribe begins so post-transcribe backgrounding releases on 4 GB', async () => {
+    const h = createHarness(FOUR_GB_REPORTED_BYTES);
+
+    h.residency.setRecordingActive(true);
+    h.residency.beginOperation('prepare');
+    h.setLoaded(true);
+    await h.residency.endOperation('prepare', h.release);
+
+    h.residency.beginOperation('transcribe');
+    await h.residency.endOperation('transcribe', h.release);
+    expect(h.release).not.toHaveBeenCalled();
+
+    // User backgrounds during post-transcribe cleanup/DB writes -> immediate release on 4 GB.
+    setAppState('background');
+    changeHandler?.('background');
+    expect(h.release).toHaveBeenCalledTimes(1);
+  });
+
   it('releases immediately when a background prepare finishes after the recording was already cancelled', async () => {
     setAppState('background');
     const h = createHarness(FOUR_GB_REPORTED_BYTES);
 
     h.residency.setRecordingActive(true);
-    h.residency.beginOperation();
+    h.residency.beginOperation('prepare');
     h.setLoaded(true);
 
     // User cancels before prepare() finishes.

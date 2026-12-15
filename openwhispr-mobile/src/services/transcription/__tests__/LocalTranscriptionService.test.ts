@@ -261,8 +261,26 @@ describe('LocalTranscriptionService', () => {
     expect(mockParakeet.cancelTranscription).toHaveBeenCalled();
   });
 
-  it('cleanup fans out to release all local engines', async () => {
-    await LocalTranscriptionService.cleanup();
+  it('cleanup fans out to release all local engines even if one rejects', async () => {
+    let finishParakeet!: () => void;
+    let parakeetSettled = false;
+    mockWhisper.cleanup.mockRejectedValueOnce(new Error('whisper release error'));
+    mockParakeet.cleanup.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          finishParakeet = () => {
+            parakeetSettled = true;
+            resolve();
+          };
+        }),
+    );
+
+    const pending = LocalTranscriptionService.cleanup();
+    await Promise.resolve();
+    expect(parakeetSettled).toBe(false);
+    finishParakeet();
+    await pending;
+    expect(parakeetSettled).toBe(true);
     expect(mockWhisper.cleanup).toHaveBeenCalled();
     expect(mockParakeet.cleanup).toHaveBeenCalled();
   });

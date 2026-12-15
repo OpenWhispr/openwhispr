@@ -34,7 +34,6 @@ type LlamaContextLike = Pick<LlamaContext, 'completion' | 'stopCompletion' | 're
 
 type ParakeetASRModuleLike = {
   isAvailable: () => boolean;
-  deviceInfo: () => Promise<{ totalMemoryBytes?: number }>;
   verifyFileSha256?: (
     filePath: string,
     expectedSha256: string,

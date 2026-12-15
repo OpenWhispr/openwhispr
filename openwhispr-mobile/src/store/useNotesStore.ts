@@ -206,9 +206,11 @@ let diarizerModelDownload: Promise<void> | null = null;
 // Release resident local ASR weights (~600 MB) before loading the ~300 MB CoreML diarizer or
 // local meeting note generation so large models never overlap in RAM on 4 GB devices.
 const releaseLocalAsrBestEffort = async (): Promise<void> => {
-  await loadLocalTranscriptionService()
-    .cleanup?.()
-    .catch(() => undefined);
+  try {
+    await loadLocalTranscriptionService().cleanup?.();
+  } catch {
+    // Best-effort memory release; never block diarization or note finalization.
+  }
 };
 
 // Diarizing with the model missing downloads it natively, into the folder a download

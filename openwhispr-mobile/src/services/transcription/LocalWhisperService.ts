@@ -127,7 +127,7 @@ export class LocalWhisperService {
       return;
     }
     const modelPath = model.path;
-    this.residency.beginOperation();
+    this.residency.beginOperation('prepare');
     await this.runExclusive(async () => {
       try {
         await this.ensureModelInitialized(modelPath);
@@ -183,7 +183,7 @@ export class LocalWhisperService {
 
     const modelPath = model.path;
 
-    this.residency.beginOperation();
+    this.residency.beginOperation('transcribe');
     return this.runExclusive(async () => {
       try {
         await this.ensureModelInitialized(modelPath);

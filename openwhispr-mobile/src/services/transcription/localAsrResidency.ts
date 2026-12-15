@@ -119,8 +119,13 @@ export class LocalAsrResidency {
   }
 
   /** Call synchronously right before enqueuing a serialized prepare/transcribe operation. */
-  beginOperation(): void {
+  beginOperation(kind: AsrActivityKind = 'transcribe'): void {
     this.activeOps += 1;
+    // Once transcription begins, audio capture for this take has ended; activeOps protects the
+    // model while transcribing so residency can resume immediately on completion.
+    if (kind === 'transcribe') {
+      this.recordingActive = false;
+    }
     this.idleSinceMs = null;
     this.clearIdleTimer();
     this.ensureListeners();
@@ -300,7 +305,9 @@ export class LocalAsrResidency {
     }
     const epoch = this.idleTimerEpoch;
     const timer = setTimeout(() => {
-      this.idleTimer = null;
+      if (this.idleTimer === timer) {
+        this.idleTimer = null;
+      }
       if (
         epoch !== this.idleTimerEpoch ||
         this.activeOps > 0 ||
