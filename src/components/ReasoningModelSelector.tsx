@@ -218,6 +218,11 @@ function GpuStatusBadge() {
         const resetResult = await window.electronAPI?.llamaGpuReset?.();
         if (!isCurrent()) return;
         requests.current.status++;
+        if (resetResult?.success === false) {
+          setActivating(false);
+          setError(resetResult.error || t("gpu.activationFailed"));
+          return;
+        }
         setActivationFailed(false);
         setActivating(Boolean(resetResult?.willRestart));
       } else if (isCurrent() && result && !result.cancelled) {
@@ -235,7 +240,7 @@ function GpuStatusBadge() {
   };
 
   const handleDelete = async () => {
-    if (deletingRef.current || retryingRef.current) return;
+    if (deletingRef.current || retryingRef.current || downloadingRef.current) return;
     deletingRef.current = true;
     const action = ++requests.current.action;
     requests.current.status++;
@@ -436,7 +441,7 @@ function GpuStatusBadge() {
           <Button
             type="button"
             onClick={handleDelete}
-            disabled={deleting}
+            disabled={deleting || downloading}
             size="sm"
             variant="ghost"
             className="h-6 shrink-0 px-2 text-xs text-secondary hover:text-red"
@@ -457,7 +462,7 @@ function GpuStatusBadge() {
         <button
           type="button"
           onClick={handleDelete}
-          disabled={deleting}
+          disabled={deleting || downloading}
           className="text-xs text-secondary hover:text-primary transition-colors ms-auto disabled:opacity-50"
         >
           {t("gpu.remove")}
@@ -491,7 +496,7 @@ function GpuStatusBadge() {
         <Button
           type="button"
           onClick={handleDelete}
-          disabled={deleting}
+          disabled={deleting || downloading}
           size="sm"
           variant="ghost"
           className="h-6 shrink-0 px-2 text-xs text-secondary hover:text-red"
