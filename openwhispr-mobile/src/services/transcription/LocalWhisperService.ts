@@ -41,6 +41,10 @@ export class LocalWhisperService {
     return result;
   }
 
+  static setRecordingActive(active: boolean): void {
+    this.residency.setRecordingActive(active);
+  }
+
   private static releaseIfIdle(): Promise<void> {
     return this.runExclusive(async () => {
       if (this.residency.isBusy()) {
@@ -343,11 +347,13 @@ export class LocalWhisperService {
       throw new Error(`Model "${modelName}" not found`);
     }
 
-    if (this.currentModel === model.path) {
-      await this.runExclusive(() => this.releaseContext());
-    }
-
-    await FileSystem.deleteAsync(model.path, { idempotent: true });
+    const modelPath = model.path;
+    await this.runExclusive(async () => {
+      if (this.currentModel === modelPath) {
+        await this.releaseContext();
+      }
+      await FileSystem.deleteAsync(modelPath, { idempotent: true });
+    });
     refreshKeyboardEngine();
   }
 

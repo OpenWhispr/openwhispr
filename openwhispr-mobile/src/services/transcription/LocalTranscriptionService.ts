@@ -105,7 +105,7 @@ export class LocalTranscriptionService {
 
     if (choice.engine === 'parakeet') {
       // Don't keep both runtimes' weights resident (~600 MB + ~500 MB) — release the idle one.
-      await LocalWhisperService.cleanup();
+      await LocalWhisperService.cleanup().catch(() => undefined);
       const response = await LocalParakeetService.transcribe(audioUri, {
         version: choice.version,
         // Exactly one selected language → pass the decoder hint; several → auto language ID.
@@ -117,7 +117,7 @@ export class LocalTranscriptionService {
     }
 
     if (choice.engine === 'whisper') {
-      await LocalParakeetService.cleanup();
+      await LocalParakeetService.cleanup().catch(() => undefined);
       const modelName = await LocalWhisperService.getRecommendedModelForLanguage(options.language);
       const response = await LocalWhisperService.transcribe(audioUri, {
         modelName,
@@ -139,10 +139,12 @@ export class LocalTranscriptionService {
   static async prepareForLanguage(language?: string, model?: LocalModelKey): Promise<void> {
     const { choice } = await this.resolveEngine(model);
     if (choice.engine === 'parakeet') {
+      await LocalWhisperService.cleanup().catch(() => undefined);
       await LocalParakeetService.prepare(choice.version);
       return;
     }
     if (choice.engine === 'whisper') {
+      await LocalParakeetService.cleanup().catch(() => undefined);
       await LocalWhisperService.prepareForLanguage(language);
     }
   }
@@ -174,6 +176,11 @@ export class LocalTranscriptionService {
       LocalWhisperService.cancelTranscription(),
       LocalParakeetService.cancelTranscription(),
     ]);
+  }
+
+  static setRecordingActive(active: boolean): void {
+    LocalParakeetService.setRecordingActive(active);
+    LocalWhisperService.setRecordingActive(active);
   }
 
   static async cleanup(): Promise<void> {

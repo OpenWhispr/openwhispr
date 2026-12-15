@@ -30,9 +30,11 @@ import { ParakeetASR } from '../../../../modules/parakeet-asr/src';
 import { refreshKeyboardLocalEngine } from '@/lib/keyboardLocalEngine';
 import { LocalParakeetService } from '../LocalParakeetService';
 import {
+  LOW_MEMORY_BACKGROUND_IDLE_MS,
   LOW_MEMORY_FOREGROUND_IDLE_MS,
-  resetAsrDeviceMemoryCacheForTests,
+  resetAllLocalAsrResidencyForTests,
 } from '../localAsrResidency';
+import { GIB } from '@/lib/deviceMemory';
 import {
   cancelParakeetDownload,
   downloadParakeetModel,
@@ -207,20 +209,26 @@ describe('LocalParakeetService.transcribe', () => {
 });
 
 describe('LocalParakeetService memory residency', () => {
-  const FOUR_GB_BYTES = 3.7 * 1024 * 1024 * 1024;
-  const EIGHT_GB_BYTES = 7.6 * 1024 * 1024 * 1024;
+  const FOUR_GB_BYTES = 3.7 * GIB;
+  const EIGHT_GB_BYTES = 7.6 * GIB;
   let memoryWarningHandler: (() => void) | null = null;
+  let removeChange: jest.Mock;
+  let removeMemoryWarning: jest.Mock;
 
   beforeEach(() => {
     jest.clearAllMocks();
-    resetAsrDeviceMemoryCacheForTests();
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (LocalParakeetService as any).residency.resetForTests();
+    resetAllLocalAsrResidencyForTests();
     Object.defineProperty(AppState, 'currentState', { value: 'active', configurable: true });
     memoryWarningHandler = null;
+    removeChange = jest.fn();
+    removeMemoryWarning = jest.fn();
     jest.spyOn(AppState, 'addEventListener').mockImplementation((event, handler) => {
+      if (event === 'change') {
+        return { remove: removeChange };
+      }
       if (event === 'memoryWarning') {
         memoryWarningHandler = handler as () => void;
+        return { remove: removeMemoryWarning };
       }
       return { remove: jest.fn() };
     });
@@ -260,7 +268,7 @@ describe('LocalParakeetService memory residency', () => {
     expect(mockNative.prepare).toHaveBeenCalledTimes(2);
   });
 
-  it('defers memoryWarning release until an in-flight transcription completes', async () => {
+  it('defers memoryWarning release until an in-flight transcription completes and ignores release errors', async () => {
     let finishNative!: (value: {
       text: string;
       confidence: number;
@@ -273,6 +281,7 @@ describe('LocalParakeetService memory residency', () => {
         finishNative = resolve;
       }),
     );
+    mockNative.release.mockRejectedValueOnce(new Error('transient release error'));
 
     const pending = LocalParakeetService.transcribe('file://a.wav', { version: 'ribbon-1' });
     await new Promise((resolve) => setImmediate(resolve));
@@ -292,7 +301,18 @@ describe('LocalParakeetService memory residency', () => {
     expect(mockNative.release).toHaveBeenCalledTimes(1);
   });
 
-  it('releases immediately after a background transcribe on 4 GB devices', async () => {
+  it('releases the previously loaded slot before native prepare when switching versions', async () => {
+    await LocalParakeetService.prepare('v2');
+    mockNative.prepare.mockRejectedValueOnce(new Error('missing v3'));
+
+    await expect(LocalParakeetService.prepare('v3')).rejects.toThrow('missing v3');
+    expect(mockNative.release).toHaveBeenCalledTimes(1);
+    expect(removeChange).toHaveBeenCalledTimes(1);
+    expect(removeMemoryWarning).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps 4 GB background dictations warm for 15s for rapid follow-ups, then releases', async () => {
+    jest.useFakeTimers();
     mockNative.deviceInfo.mockResolvedValue({
       model: 'iPhone12,1',
       totalMemoryBytes: FOUR_GB_BYTES,
@@ -302,6 +322,12 @@ describe('LocalParakeetService memory residency', () => {
 
     const res = await LocalParakeetService.transcribe('file://a.wav', { version: 'ribbon-1' });
     expect(res.text).toBe('hello world');
+    expect(mockNative.release).not.toHaveBeenCalled();
+
+    await jest.advanceTimersByTimeAsync(LOW_MEMORY_BACKGROUND_IDLE_MS - 1);
+    expect(mockNative.release).not.toHaveBeenCalled();
+
+    await jest.advanceTimersByTimeAsync(1);
     expect(mockNative.release).toHaveBeenCalledTimes(1);
   });
 
@@ -316,11 +342,20 @@ describe('LocalParakeetService memory residency', () => {
     await LocalParakeetService.transcribe('file://a.wav', { version: 'ribbon-1' });
     expect(mockNative.release).not.toHaveBeenCalled();
 
-    jest.advanceTimersByTime(LOW_MEMORY_FOREGROUND_IDLE_MS - 1);
+    await jest.advanceTimersByTimeAsync(LOW_MEMORY_FOREGROUND_IDLE_MS - 1);
     expect(mockNative.release).not.toHaveBeenCalled();
 
-    jest.advanceTimersByTime(1);
-    await Promise.resolve();
+    await jest.advanceTimersByTimeAsync(1);
     expect(mockNative.release).toHaveBeenCalledTimes(1);
+  });
+
+  it('clears listeners and timers when deleting the loaded model', async () => {
+    jest.useFakeTimers();
+    await LocalParakeetService.transcribe('file://a.wav', { version: 'v2' });
+
+    await LocalParakeetService.deleteModel('v2');
+    expect(mockNative.release).toHaveBeenCalledTimes(1);
+    expect(removeChange).toHaveBeenCalledTimes(1);
+    expect(removeMemoryWarning).toHaveBeenCalledTimes(1);
   });
 });

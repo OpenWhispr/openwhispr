@@ -2660,6 +2660,34 @@ describe('runMeetingPipeline', () => {
     expect(callOrder).toEqual(['asr-cleanup', 'diarize']);
   });
 
+  it('still runs speaker diarization when local ASR cleanup rejects', async () => {
+    mockLocalCleanup.mockRejectedValueOnce(new Error('cleanup failed'));
+    const mockDiarize = jest.fn(async () => ({ segments: [], embeddings: {} }));
+    mockGetDiarizer.mockReturnValue({
+      isAvailable: () => true,
+      diarize: mockDiarize,
+      isModelDownloaded: jest.fn(async () => true),
+      downloadModel: jest.fn(async () => undefined),
+      deleteModel: jest.fn(async () => undefined),
+    });
+    mockProcessMeeting.mockImplementationOnce(async (_input, deps) => {
+      await deps.diarizer.diarize('file://meeting.wav', 2);
+      return { speakerEmbeddingsByLabel: {} };
+    });
+
+    await useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2);
+
+    expect(mockDiarize).toHaveBeenCalledWith('file://meeting.wav', 2);
+  });
+
+  it('releases local ASR models after processMeeting when skipDiarization is true', async () => {
+    await useNotesStore
+      .getState()
+      .runMeetingPipeline(7, 'file://meeting.wav', 2, { skipDiarization: true });
+
+    expect(mockLocalCleanup).toHaveBeenCalledTimes(1);
+  });
+
   it('retries a failed meeting from its retained source file', async () => {
     (notesRepository.getNoteById as jest.Mock).mockReturnValue({
       id: 7,

@@ -5,6 +5,7 @@ jest.mock('../LocalWhisperService', () => ({
     getRecommendedModelForLanguage: jest.fn(async () => 'base'),
     transcribe: jest.fn(async () => ({ text: 'whisper text', duration: 1, provider: 'local' })),
     prepareForLanguage: jest.fn(async () => undefined),
+    setRecordingActive: jest.fn(),
     cancelTranscription: jest.fn(async () => undefined),
     cleanup: jest.fn(async () => undefined),
   },
@@ -15,6 +16,7 @@ jest.mock('../LocalParakeetService', () => ({
     isModelDownloaded: jest.fn(async () => true),
     transcribe: jest.fn(async () => ({ text: 'parakeet text', duration: 2, provider: 'local' })),
     prepare: jest.fn(async () => undefined),
+    setRecordingActive: jest.fn(),
     cancelTranscription: jest.fn(async () => undefined),
     cleanup: jest.fn(async () => undefined),
   },
@@ -206,17 +208,19 @@ describe('LocalTranscriptionService', () => {
     });
   });
 
-  it('prepareForLanguage warms the engine the selection routes to', async () => {
+  it('prepareForLanguage warms the engine the selection routes to and releases the other engine', async () => {
     setLanguages(['en']);
     await LocalTranscriptionService.prepareForLanguage('en');
+    expect(mockWhisper.cleanup).toHaveBeenCalled();
     expect(mockParakeet.prepare).toHaveBeenCalledWith('ribbon-1');
     expect(mockWhisper.prepareForLanguage).not.toHaveBeenCalled();
   });
 
-  it('prepareForLanguage never downloads: undownloaded Ribbon resolves to Whisper', async () => {
+  it('prepareForLanguage never downloads: undownloaded Ribbon resolves to Whisper and releases Parakeet', async () => {
     setLanguages(['en']);
     mockParakeet.isModelDownloaded.mockResolvedValue(false);
     await LocalTranscriptionService.prepareForLanguage('en');
+    expect(mockParakeet.cleanup).toHaveBeenCalled();
     expect(mockParakeet.prepare).not.toHaveBeenCalled();
     expect(mockWhisper.prepareForLanguage).toHaveBeenCalledWith('en');
   });
@@ -261,5 +265,18 @@ describe('LocalTranscriptionService', () => {
     await LocalTranscriptionService.cleanup();
     expect(mockWhisper.cleanup).toHaveBeenCalled();
     expect(mockParakeet.cleanup).toHaveBeenCalled();
+  });
+
+  it('setRecordingActive fans out to both local engines', () => {
+    LocalTranscriptionService.setRecordingActive(true);
+    expect(mockParakeet.setRecordingActive).toHaveBeenCalledWith(true);
+    expect(mockWhisper.setRecordingActive).toHaveBeenCalledWith(true);
+  });
+
+  it('continues transcribing even if releasing the alternate idle engine rejects', async () => {
+    setLanguages(['en']);
+    mockWhisper.cleanup.mockRejectedValueOnce(new Error('idle release failed'));
+    const res = await LocalTranscriptionService.transcribe('file://a.wav', { language: 'en' });
+    expect(res.text).toBe('parakeet text');
   });
 });

@@ -12,6 +12,7 @@ import {
   type LocalCleanupModelSpec,
   type LocalCleanupOptionKey,
 } from '@/lib/localCleanupCatalog';
+import { getDeviceTotalMemoryBytes } from '@/lib/deviceMemory';
 import { getLocalReasoningReadiness } from '@/lib/localReasoning';
 import {
   assertPlausibleCleanupOutput,
@@ -221,26 +222,7 @@ async function verifyStagedFileIntegrity(
   }
 }
 
-let cachedDeviceMemoryBytes: number | null | undefined;
-
-export async function getDeviceTotalMemoryBytes(): Promise<number | null> {
-  if (cachedDeviceMemoryBytes !== undefined) return cachedDeviceMemoryBytes;
-  try {
-    const parakeet = getParakeetModule();
-    if (!parakeet?.isAvailable()) {
-      cachedDeviceMemoryBytes = null;
-      return null;
-    }
-    const info = await parakeet.deviceInfo();
-    cachedDeviceMemoryBytes =
-      typeof info.totalMemoryBytes === 'number' && info.totalMemoryBytes > 0
-        ? info.totalMemoryBytes
-        : null;
-  } catch {
-    cachedDeviceMemoryBytes = null;
-  }
-  return cachedDeviceMemoryBytes;
-}
+export { getDeviceTotalMemoryBytes } from '@/lib/deviceMemory';
 
 export async function resolveLocalCleanupChoice(
   picked?: LocalCleanupOptionKey,

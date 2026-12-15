@@ -1,6 +1,5 @@
 import { AppState, type AppStateStatus } from 'react-native';
-
-const GIB = 1024 * 1024 * 1024;
+import { GIB, getDeviceTotalMemoryBytes, resetDeviceMemoryCacheForTests } from '@/lib/deviceMemory';
 
 // 4 GB iPhones report ~3.6–3.9 GiB physicalMemory; 6 GB iPhones report ~5.5–5.7 GiB.
 export const LOW_MEMORY_DEVICE_THRESHOLD_BYTES = 5.0 * GIB;
@@ -9,9 +8,9 @@ export const LOW_MEMORY_DEVICE_THRESHOLD_BYTES = 5.0 * GIB;
 export const STANDARD_FOREGROUND_IDLE_MS = 5 * 60 * 1000;
 export const STANDARD_BACKGROUND_IDLE_MS = 60 * 1000;
 export const LOW_MEMORY_FOREGROUND_IDLE_MS = 30 * 1000;
-// Long enough for a dictation prepared at recording/handoff start to finish, short enough to
-// reclaim RAM if the user cancels or never dictates after post-download preparation.
-export const LOW_MEMORY_PREPARE_IDLE_MS = 45 * 1000;
+// Short grace window for back-to-back background keyboard dictations on 4 GB devices while the
+// background audio session keeps JS alive, without leaving ~600 MB resident between sessions.
+export const LOW_MEMORY_BACKGROUND_IDLE_MS = 15 * 1000;
 
 export type AsrActivityKind = 'prepare' | 'transcribe';
 
@@ -23,55 +22,17 @@ export interface LocalAsrResidencyOptions {
    * Must be safe to call when already unloaded or when a new operation has started.
    */
   requestRelease: () => Promise<void>;
-  /** Optional override for physical RAM lookup (defaults to cached ParakeetASR.deviceInfo). */
+  /** Optional override for physical RAM lookup (defaults to cached getDeviceTotalMemoryBytes). */
   getTotalMemoryBytes?: () => Promise<number | null>;
 }
 
-let cachedTotalMemoryBytes: number | null | undefined;
-let memoryLookupPromise: Promise<number | null> | null = null;
+const residencyInstances = new Set<LocalAsrResidency>();
 
-function readParakeetDeviceMemory(): Promise<number | null> {
-  try {
-    const mod = require('../../../modules/parakeet-asr/src') as {
-      ParakeetASR?: {
-        isAvailable?: () => boolean;
-        deviceInfo?: () => Promise<{ totalMemoryBytes?: number }>;
-      };
-    };
-    const parakeet = mod.ParakeetASR;
-    if (!parakeet?.isAvailable?.() || typeof parakeet.deviceInfo !== 'function') {
-      return Promise.resolve(null);
-    }
-    return parakeet
-      .deviceInfo()
-      .then((info) =>
-        typeof info?.totalMemoryBytes === 'number' && info.totalMemoryBytes > 0
-          ? info.totalMemoryBytes
-          : null,
-      )
-      .catch(() => null);
-  } catch {
-    return Promise.resolve(null);
+export function resetAllLocalAsrResidencyForTests(): void {
+  resetDeviceMemoryCacheForTests();
+  for (const instance of residencyInstances) {
+    instance.resetForTests();
   }
-}
-
-export function getAsrDeviceTotalMemoryBytes(): Promise<number | null> {
-  if (cachedTotalMemoryBytes !== undefined) {
-    return Promise.resolve(cachedTotalMemoryBytes);
-  }
-  if (!memoryLookupPromise) {
-    memoryLookupPromise = readParakeetDeviceMemory().then((bytes) => {
-      cachedTotalMemoryBytes = bytes;
-      memoryLookupPromise = null;
-      return bytes;
-    });
-  }
-  return memoryLookupPromise;
-}
-
-export function resetAsrDeviceMemoryCacheForTests(): void {
-  cachedTotalMemoryBytes = undefined;
-  memoryLookupPromise = null;
 }
 
 function isBackgroundState(state: string | null | undefined = AppState.currentState): boolean {
@@ -93,18 +54,21 @@ function unrefTimerIfSupported(timer: ReturnType<typeof setTimeout>): void {
  * Manages idle, background, and memory-warning unloading for an on-device ASR singleton.
  *
  * - Never aborts an in-flight prepare/transcribe: a memoryWarning during an operation defers
- *   release until that operation finishes (under the caller's exclusive lock).
- * - On 4 GB devices (`< 5 GiB` physical RAM), releases immediately after a background
- *   transcription completes and on entering background after a transcription, while keeping a
- *   short 45s safety window after `prepare()` so a recording started across an iOS 18 handoff
- *   still finds the model warm when the user taps Stop.
- * - On 6 GB+ devices, uses a 5-minute foreground / 60-second background idle timeout.
+ *   release until all active/queued operations finish (under the caller's exclusive lock).
+ * - While a keyboard recording is active (`setRecordingActive(true)`), idle timers and
+ *   background handoff transitions never evict the pre-warmed model mid-recording.
+ * - Passive `prepare()` calls (HomeScreen pre-warm, post-download compile) release immediately
+ *   when entering background without an active recording so suspended apps never pin ~600 MB.
+ * - Tracks wall-clock `idleSinceMs` so transient `inactive -> active` focus blips and iOS
+ *   background suspension never extend the idle deadline.
  */
 export class LocalAsrResidency {
   private readonly options: LocalAsrResidencyOptions;
   private activeOps = 0;
+  private recordingActive = false;
   private lastActivity: AsrActivityKind | null = null;
   private releaseAfterOperation = false;
+  private idleSinceMs: number | null = null;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
   private idleTimerEpoch = 0;
   private appStateSub: { remove: () => void } | null = null;
@@ -114,6 +78,7 @@ export class LocalAsrResidency {
 
   constructor(options: LocalAsrResidencyOptions) {
     this.options = options;
+    residencyInstances.add(this);
   }
 
   /** True while a prepare or transcribe call is queued or executing. */
@@ -121,9 +86,42 @@ export class LocalAsrResidency {
     return this.activeOps > 0;
   }
 
+  /**
+   * Marks whether a recording session (e.g. keyboard handoff or warm background dictation) is
+   * actively capturing audio and expects any pre-warmed ASR model to stay resident until Stop.
+   */
+  setRecordingActive(active: boolean): void {
+    if (this.recordingActive === active) {
+      return;
+    }
+    this.recordingActive = active;
+    if (active) {
+      this.idleSinceMs = null;
+      this.clearIdleTimer();
+      return;
+    }
+    if (!this.options.isLoaded() || this.activeOps > 0) {
+      return;
+    }
+    if (this.releaseAfterOperation) {
+      this.clearIdleTimer();
+      this.options.requestRelease().catch(() => undefined);
+      return;
+    }
+    // Cancelled or no-speech background recording: drop a model that was only prepared.
+    if (this.lastActivity === 'prepare' && isBackgroundState()) {
+      this.clearIdleTimer();
+      this.options.requestRelease().catch(() => undefined);
+      return;
+    }
+    this.idleSinceMs = Date.now();
+    this.scheduleIdleUnload();
+  }
+
   /** Call synchronously right before enqueuing a serialized prepare/transcribe operation. */
   beginOperation(): void {
     this.activeOps += 1;
+    this.idleSinceMs = null;
     this.clearIdleTimer();
     this.ensureListeners();
     this.ensureMemoryProbed();
@@ -131,26 +129,30 @@ export class LocalAsrResidency {
 
   /**
    * Call in `finally` inside the caller's serialized operation lock.
-   * May invoke `releaseNow` directly under that lock when immediate unloading is required.
+   * May invoke `releaseNow` directly under that lock when immediate unloading is required;
+   * release errors are caught so residency cleanup never discards a completed transcription.
    */
   async endOperation(kind: AsrActivityKind, releaseNow: () => Promise<void>): Promise<void> {
-    this.activeOps = Math.max(0, this.activeOps - 1);
-    if (this.memoryProbePromise) {
-      await this.memoryProbePromise;
+    try {
+      if (this.memoryProbePromise) {
+        await this.memoryProbePromise;
+      }
+    } finally {
+      this.activeOps = Math.max(0, this.activeOps - 1);
     }
 
     if (!this.options.isLoaded()) {
-      this.releaseAfterOperation = false;
-      this.lastActivity = null;
+      this.idleSinceMs = null;
       this.clearIdleTimer();
       if (this.activeOps === 0) {
+        this.releaseAfterOperation = false;
+        this.lastActivity = null;
         this.removeListeners();
       }
       return;
     }
 
     this.lastActivity = kind;
-    this.ensureListeners();
 
     if (this.activeOps > 0) {
       return;
@@ -158,35 +160,43 @@ export class LocalAsrResidency {
 
     if (this.releaseAfterOperation) {
       this.releaseAfterOperation = false;
-      await releaseNow();
+      await releaseNow().catch(() => undefined);
       return;
     }
 
-    if (kind === 'transcribe' && this.isLowMemory() && isBackgroundState()) {
-      await releaseNow();
+    if (this.recordingActive) {
       return;
     }
 
+    if (kind === 'prepare' && isBackgroundState()) {
+      await releaseNow().catch(() => undefined);
+      return;
+    }
+
+    this.idleSinceMs = Date.now();
     this.scheduleIdleUnload();
   }
 
   /** Call whenever the engine releases its native model weights. */
   onReleased(): void {
+    this.idleSinceMs = null;
     this.clearIdleTimer();
-    this.lastActivity = null;
-    this.releaseAfterOperation = false;
     if (this.activeOps === 0) {
+      this.lastActivity = null;
+      this.releaseAfterOperation = false;
       this.removeListeners();
     }
   }
 
-  /** Reset cached RAM tier for tests that swap mocked device memory between cases. */
+  /** Reset cached state for unit tests. */
   resetForTests(): void {
     this.clearIdleTimer();
     this.removeListeners();
     this.activeOps = 0;
+    this.recordingActive = false;
     this.lastActivity = null;
     this.releaseAfterOperation = false;
+    this.idleSinceMs = null;
     this.lowMemory = null;
     this.memoryProbePromise = null;
   }
@@ -199,7 +209,7 @@ export class LocalAsrResidency {
     if (this.lowMemory !== null || this.memoryProbePromise) {
       return;
     }
-    const readMemory = this.options.getTotalMemoryBytes ?? getAsrDeviceTotalMemoryBytes;
+    const readMemory = this.options.getTotalMemoryBytes ?? getDeviceTotalMemoryBytes;
     this.memoryProbePromise = readMemory()
       .then((bytes) => {
         this.lowMemory =
@@ -241,8 +251,9 @@ export class LocalAsrResidency {
     if (!this.options.isLoaded() && this.activeOps === 0) {
       return;
     }
+    // Always latch so a warning is preserved even if a new operation preempts releaseIfIdle().
+    this.releaseAfterOperation = true;
     if (this.activeOps > 0) {
-      this.releaseAfterOperation = true;
       return;
     }
     this.clearIdleTimer();
@@ -250,14 +261,13 @@ export class LocalAsrResidency {
   }
 
   private handleAppStateChange(nextState: AppStateStatus): void {
-    if (!this.options.isLoaded()) {
+    if (!this.options.isLoaded() || this.activeOps > 0 || this.recordingActive) {
       return;
     }
     if (nextState === 'background') {
-      if (this.activeOps > 0) {
-        return;
-      }
-      if (this.isLowMemory() && this.lastActivity === 'transcribe') {
+      // Passive prepare (HomeScreen / post-download compile) or 4 GB app backgrounding: release
+      // immediately before iOS suspends the app and freezes JS timers.
+      if (this.lastActivity === 'prepare' || this.isLowMemory()) {
         this.clearIdleTimer();
         this.options.requestRelease().catch(() => undefined);
         return;
@@ -265,15 +275,15 @@ export class LocalAsrResidency {
       this.scheduleIdleUnload(nextState);
       return;
     }
-    if (nextState === 'active' && this.activeOps === 0) {
+    if (nextState === 'active') {
       this.scheduleIdleUnload(nextState);
     }
   }
 
   private computeIdleDelayMs(state: string | null | undefined): number {
     if (this.isLowMemory()) {
-      return this.lastActivity === 'prepare'
-        ? LOW_MEMORY_PREPARE_IDLE_MS
+      return isBackgroundState(state)
+        ? LOW_MEMORY_BACKGROUND_IDLE_MS
         : LOW_MEMORY_FOREGROUND_IDLE_MS;
     }
     return isBackgroundState(state) ? STANDARD_BACKGROUND_IDLE_MS : STANDARD_FOREGROUND_IDLE_MS;
@@ -281,15 +291,26 @@ export class LocalAsrResidency {
 
   private scheduleIdleUnload(state?: AppStateStatus): void {
     this.clearIdleTimer();
-    const epoch = this.idleTimerEpoch;
     const delayMs = this.computeIdleDelayMs(state ?? AppState.currentState);
+    const elapsedMs = this.idleSinceMs === null ? 0 : Math.max(0, Date.now() - this.idleSinceMs);
+    const remainingMs = delayMs - elapsedMs;
+    if (remainingMs <= 0) {
+      this.options.requestRelease().catch(() => undefined);
+      return;
+    }
+    const epoch = this.idleTimerEpoch;
     const timer = setTimeout(() => {
       this.idleTimer = null;
-      if (epoch !== this.idleTimerEpoch || this.activeOps > 0 || !this.options.isLoaded()) {
+      if (
+        epoch !== this.idleTimerEpoch ||
+        this.activeOps > 0 ||
+        this.recordingActive ||
+        !this.options.isLoaded()
+      ) {
         return;
       }
       this.options.requestRelease().catch(() => undefined);
-    }, delayMs);
+    }, remainingMs);
     unrefTimerIfSupported(timer);
     this.idleTimer = timer;
   }

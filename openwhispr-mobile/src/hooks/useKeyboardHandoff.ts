@@ -241,6 +241,7 @@ export function useKeyboardHandoff(
     const begin = (jobId?: string | null) => {
       activeRef.current = true;
       startedAtRef.current = Date.now();
+      TranscriptionService.setLocalRecordingActive?.(true);
       if (jobId) {
         currentJobIdRef.current = jobId;
       }
@@ -371,6 +372,7 @@ export function useKeyboardHandoff(
     const cleanup = (options: { resetStatus?: boolean } = {}) => {
       activeRef.current = false;
       startedAtRef.current = null;
+      TranscriptionService.setLocalRecordingActive?.(false);
       useHandoffStore.getState().setActive(false);
       useHandoffStore.getState().setTranscribing(false);
       if (options.resetStatus !== false) {

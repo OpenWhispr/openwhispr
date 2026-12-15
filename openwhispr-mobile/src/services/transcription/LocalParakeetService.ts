@@ -103,13 +103,20 @@ export class LocalParakeetService {
     });
   }
 
+  static setRecordingActive(active: boolean): void {
+    this.residency.setRecordingActive(active);
+  }
+
   private static async ensurePrepared(version: ParakeetVersion): Promise<void> {
     if (this.currentVersion === version) {
       return;
     }
-    // Native prepare releases the loaded engine before loading the new one, so a failed load
-    // leaves nothing warm.
-    this.currentVersion = null;
+    // Release any previously loaded slot explicitly before calling native prepare(): native
+    // prepare() validates the target folder before releasing the old manager, so an early
+    // failure would otherwise leak the prior ~600 MB weights while JS believes nothing is loaded.
+    if (this.currentVersion !== null) {
+      await this.releaseEngine();
+    }
     await ParakeetASR.prepare(version);
     this.currentVersion = version;
   }
