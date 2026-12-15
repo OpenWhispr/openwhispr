@@ -95,15 +95,22 @@ final class DirectDictationRuntime {
         existing.capture.reset()
         let refreshed = DirectDictationRuntime(container: container)
         refreshed.copyCallbacks(from: existing)
+        _shared = refreshed
         if let view = existing.attachedView {
           refreshed.attach(to: view)
         }
         if existing.isKeyboardVisible {
-          refreshed.keyboardDidAppear()
+          // Defer keyboardDidAppear() off the getter stack so resuming a pending Cloud take
+          // cannot re-enter `shared` or have its state transition overwritten by an in-progress
+          // refreshRecordButton()/refreshAgentButton() caller.
+          refreshed.isKeyboardVisible = true
+          DispatchQueue.main.async { [weak refreshed] in
+            guard let refreshed, Self._shared === refreshed, refreshed.isKeyboardVisible else { return }
+            refreshed.keyboardDidAppear()
+          }
         } else if existing.hasObservedDisappear {
           refreshed.keyboardWillDisappear()
         }
-        _shared = refreshed
         return refreshed
       }
       return existing

@@ -1551,7 +1551,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     if isKeyboardOnScreen, hasFullAccess, Self.directOwner === self, currentDocumentID != nil {
       if !micDrawnHadDocumentID, isRecordButtonAtRest {
         refreshRecordButton()
-      } else if !agentDrawnHadDocumentID {
+      } else if !agentDrawnHadDocumentID, !agentButton.isHidden, !isDirectTakeActive {
         refreshAgentButton()
       }
     }

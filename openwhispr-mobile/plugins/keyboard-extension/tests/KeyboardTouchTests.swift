@@ -2357,6 +2357,9 @@ private extension KeyboardViewController {
       let missingContainer = DirectDictationRuntime.shared
       let expectedDocID = UUID()
       missingContainer.readDocumentID = { expectedDocID }
+      var stateChangesDuringGetter = 0
+      missingContainer.onStateChange = { _ in stateChangesDuringGetter += 1 }
+      missingContainer.keyboardDidAppear()
       let hostView = UIView(frame: CGRect(x: 0, y: 0, width: 320, height: 200))
       missingContainer.attach(to: hostView)
       checks.check(
@@ -2370,8 +2373,8 @@ private extension KeyboardViewController {
       DirectDictationRuntime.containerURLResolver = { _ in isolatedContainer }
       let recovered = DirectDictationRuntime.shared
       checks.check(
-        "direct runtime: recovers once container URL becomes available",
-        recovered !== missingContainer && recovered.hasContainer
+        "direct runtime: recovers once container URL becomes available without sync state callbacks",
+        recovered !== missingContainer && recovered.hasContainer && stateChangesDuringGetter == 0
       )
       checks.check(
         "direct runtime: repeated reads after recovery reuse recovered instance",
@@ -2469,6 +2472,29 @@ private extension KeyboardViewController {
       direct.assistEligibilityReads == readsAfterFirst
     )
     direct.hasHeldDictation = false
+
+    // 3c-ii. While a direct take is active or Voice Assistant is disabled, textDidChange does not
+    //        re-run refreshAgentButton on every keystroke.
+    direct.push(.recording)
+    let readsDuringTake = direct.assistEligibilityReads
+    keyboard.textDidChange(nil)
+    keyboard.textDidChange(nil)
+    checks.check(
+      "active direct take: keystrokes do not churn refreshAgentButton",
+      direct.assistEligibilityReads == readsDuringTake && !keyboard.agentDrawnHadDocumentID
+    )
+    direct.push(.idle)
+
+    defaults.removeObject(forKey: "keyboard_agent_enabled")
+    keyboard.refreshRecordButton()
+    let readsWhileAgentDisabled = direct.assistEligibilityReads
+    keyboard.textDidChange(nil)
+    keyboard.textDidChange(nil)
+    checks.check(
+      "disabled assistant: keystrokes do not churn refreshAgentButton",
+      direct.assistEligibilityReads == readsWhileAgentDisabled && keyboard.agentButton.isHidden
+    )
+    defaults.set("1", forKey: "keyboard_agent_enabled")
 
     // 3d. In-place Full Access loss still cancels prepared capture and active direct takes.
     keyboard.refreshRecordButton()
