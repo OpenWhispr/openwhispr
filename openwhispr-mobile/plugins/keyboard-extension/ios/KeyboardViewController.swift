@@ -1199,7 +1199,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private let accentPopup = AccentPopupView()
   private weak var accentKey: KeyButton?
   /// Letter keys with a finger still on them, in the order they went down (`commitHeldLetters`).
-  private var heldLetters: [(key: KeyButton, committed: Bool, point: CGPoint?)] = []
+  private var heldLetters: [(key: KeyButton, committed: Bool)] = []
   /// Key feedback; tests swap in a counter, since a simulator has nothing to feel.
   var keyFeedback: KeyFeedbackGenerating = SystemKeyFeedback()
   private let numberPadStack = UIStackView()
@@ -1479,7 +1479,6 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     engine.corrector.geometry = geometry
     hitTargets = HitTargetModel(lexicon: engine.lexicon, geometry: geometry)
     swipeDecoder = SwipeDecoder(lexicon: engine.lexicon, geometry: geometry)
-    swipeDecoder?.setSupplementaryWords(engine.corrector.learned.words.values)
     return engine
   }
 
@@ -1655,25 +1654,24 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   @objc private func handleCharacterKeyTapped(_ sender: KeyButton) {
     guard let index = heldLetters.firstIndex(where: { $0.key === sender }) else {
       // Typed with no touch going down first (VoiceOver): the feedback comes now.
-      typeCharacterKey(sender, playsFeedback: true, tapPoint: nil)
+      typeCharacterKey(sender, playsFeedback: true)
       return
     }
     let committed = heldLetters[index].committed
-    let point = heldLetters[index].point
     heldLetters.remove(at: index)
     // It went in when the next key went down.
     if committed { return }
-    typeCharacterKey(sender, playsFeedback: false, tapPoint: point)
+    typeCharacterKey(sender, playsFeedback: false)
   }
 
   /// `playsFeedback`: false when the click and haptic came as the key was touched.
-  private func typeCharacterKey(_ sender: KeyButton, playsFeedback: Bool, tapPoint: CGPoint? = nil) {
+  private func typeCharacterKey(_ sender: KeyButton, playsFeedback: Bool) {
     guard let output = sender.output else { return }
     if playsFeedback { playKeyClick() }
 
     let insertion = layoutMode == .letters && isShiftEnabled ? output.uppercased() : output
     let text = smartQuoteSubstitution(for: insertion) ?? insertion
-    typeText(text, at: layoutMode == .letters ? tapPoint : nil)
+    typeText(text)
     if layoutMode != .letters {
       // Apple's apostrophe returns to letters at once ("rock 'n' roll", "'90s").
       if output == "'" { returnToLetters() } else { typedOnSymbolPage = true }
@@ -1692,12 +1690,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     refreshAfterEdit()
   }
 
-  @objc private func handleCharacterKeyDown(_ sender: KeyButton, forEvent event: UIEvent? = nil) {
+  @objc private func handleCharacterKeyDown(_ sender: KeyButton) {
     commitHeldLetters()
-    let point = layoutMode == .letters
-      ? event?.touches(for: sender)?.first?.location(in: keyboardRowsStack)
-      : nil
-    heldLetters.append((key: sender, committed: false, point: point))
+    heldLetters.append((key: sender, committed: false))
     // As on Apple's keyboard, the click and haptic come as a key is touched, so they keep an
     // even beat however the fingers overlap. Typing it later plays nothing more.
     playKeyClick()
@@ -1724,7 +1719,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private func commitHeldLetters() {
     for index in heldLetters.indices where !heldLetters[index].committed && heldLetters[index].key !== accentKey {
       heldLetters[index].committed = true
-      typeCharacterKey(heldLetters[index].key, playsFeedback: false, tapPoint: heldLetters[index].point)
+      typeCharacterKey(heldLetters[index].key, playsFeedback: false)
     }
   }
 
@@ -2754,7 +2749,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
 
   /// A key's text: through the typing session, which may correct the word it ends.
-  private func typeText(_ text: String, at tapPoint: CGPoint? = nil) {
+  private func typeText(_ text: String) {
     if isEmojiSearching {
       endShiftDoubleTap()
       // The letter keys type the emoji search, not the document.
@@ -2770,7 +2765,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     // A nonreporting host can withhold every callback. Recheck before a boundary can
     // learn or replace the word, even if no field-change notification arrived.
     if let first = text.first, !TypingSession.isWordCharacter(first) { session.policy = fieldPolicy }
-    performEdit(session.insert(text, at: tapPoint))
+    performEdit(session.insert(text))
   }
 
   /// The proxy removes a selection as one operation. Applying a word-sized sequence of
@@ -2905,12 +2900,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     // iOS text replacements and contact names. Asked once per keyboard; the answer comes
     // later on the main queue. Not in the test harness, which has no system lexicon.
     if Self.typingResourcesOverride == nil {
-      requestSupplementaryLexicon { [weak self, weak engine] lexicon in
+      requestSupplementaryLexicon { [weak engine] lexicon in
         let entries = lexicon.entries.map { (input: $0.userInput, replacement: $0.documentText) }
-        DispatchQueue.main.async {
-          engine?.setSystemEntries(entries)
-          if let engine { self?.swipeDecoder?.setSupplementaryWords(engine.corrector.learned.words.values) }
-        }
+        DispatchQueue.main.async { engine?.setSystemEntries(entries) }
       }
     }
     // The rows were laid out before the engine existed: build the swipe decoder and the
@@ -2926,12 +2918,10 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     else { return }
     if requested == defaults.string(forKey: "keyboard_learned_words_cleared_applied_ms") {
       typingEngine?.reloadLearnedWords()
-      if let engine = typingEngine { swipeDecoder?.setSupplementaryWords(engine.corrector.learned.words.values) }
     } else {
       guard let storage = KeyboardHandoffProvider.shared.containerURL() else { return }
       if let engine = loadedTypingEngine() {
         guard engine.clearLearnedWords(storage: storage) else { return }
-        swipeDecoder?.setSupplementaryWords(engine.corrector.learned.words.values)
       } else {
         for language in TypingLanguage.allCases {
           let store = LearnedWordStore(url: TypingEngine.learnedWordsURL(in: storage, language: language))
@@ -3573,7 +3563,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         let code = key.output?.utf16.first, letterButtonsByCode[code] === key
       {
         // The touch that became this short swipe already played the feedback.
-        typeCharacterKey(key, playsFeedback: false, tapPoint: start)
+        typeCharacterKey(key, playsFeedback: false)
       }
       return
     }
@@ -4446,7 +4436,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       default: break
       }
       button.addTarget(self, action: #selector(handleCharacterKeyTapped(_:)), for: .touchUpInside)
-      button.addTarget(self, action: #selector(handleCharacterKeyDown(_:forEvent:)), for: .touchDown)
+      button.addTarget(self, action: #selector(handleCharacterKeyDown(_:)), for: .touchDown)
       button.addTarget(
         self,
         action: #selector(handleCharacterKeyReleased(_:)),
