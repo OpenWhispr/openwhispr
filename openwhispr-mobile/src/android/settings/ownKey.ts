@@ -111,9 +111,13 @@ export async function runTaskOnKey(
   provider: KeyProviderId,
   task: MobileInferenceScope | 'meeting',
   modelId = startingModel(provider, task),
+  reasoningEffort?: string | null,
 ): Promise<void> {
   // Each task runs its own engine: moving one onto a key leaves the others where they are.
-  await setTask(task as SheetTask, await keySelection(provider, task as SheetTask, modelId));
+  await setTask(
+    task as SheetTask,
+    await keySelection(provider, task as SheetTask, modelId, reasoningEffort),
+  );
 }
 
 /** Saves a key that passed its check, so every task page can offer it. */

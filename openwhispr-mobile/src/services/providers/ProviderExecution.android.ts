@@ -35,6 +35,7 @@ import {
   PROVIDER_AUDIO_LIMIT_BYTES,
   providerAudioLimitBytes,
 } from '@/android/providers/audioLimits';
+import { scopedReasoningEffort } from '@/android/providers/reasoningLevels';
 
 type ProviderRoute = Extract<InferenceRoute, { mode: 'providers' }>;
 
@@ -441,6 +442,12 @@ async function requestChat(
   const conversation = [...(input.messages ?? []), { role: 'user' as const, content: input.text }];
   // A provider with its own client (registered by the platform) takes the conversation itself.
   const platform = platformTextProvider(route.providerId);
+  const effort = scopedReasoningEffort(
+    route.scope,
+    route.providerId,
+    route.modelId,
+    route.reasoningEffort,
+  );
   if (platform) {
     if (!apiKey) throw missingCredential(route);
     return platform.complete({
@@ -449,10 +456,16 @@ async function requestChat(
       scope: route.scope,
       systemPrompt: input.systemPrompt,
       messages: conversation,
+      ...(effort ? { reasoningEffort: effort } : {}),
       signal: input.signal,
     });
   }
   const modelConfig = catalogModelConfig(route.providerId, route.modelId);
+  const reasoningBody = effort
+    ? route.providerId === 'openrouter'
+      ? { reasoning: { effort } }
+      : { reasoning_effort: effort }
+    : {};
   const response = await safeRequest(
     dependencies,
     route,
@@ -467,6 +480,7 @@ async function requestChat(
           ? { temperature: input.temperature }
           : {}),
         ...(input.maxTokens !== undefined ? { [modelConfig.tokenParam]: input.maxTokens } : {}),
+        ...reasoningBody,
       }),
       signal: input.signal,
     },
@@ -635,7 +649,7 @@ async function testConnection(
     requestChat(
       dependencies,
       {
-        route,
+        route: { ...route, reasoningEffort: undefined },
         text: 'Reply with OK.',
         systemPrompt: 'This is a provider connection test. Reply only with OK.',
         signal: input.signal,
@@ -667,7 +681,12 @@ export function createProviderExecution(
   ): Promise<T> => {
     // One line per provider call: which provider, model and task, how long, and how it ended.
     const elapsed = startTimer();
-    const fields = { task, provider: input.route?.providerId, model: input.route?.modelId };
+    const fields = {
+      task,
+      provider: input.route?.providerId,
+      model: input.route?.modelId,
+      ...(input.route?.reasoningEffort ? { effort: input.route.reasoningEffort } : {}),
+    };
     return run().then(
       (result) => {
         dlog.info('net', 'provider.done', { ...fields, ms: elapsed() });

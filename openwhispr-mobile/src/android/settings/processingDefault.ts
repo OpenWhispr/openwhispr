@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { useConfigStore } from '@/android/store/useConfigStore';
 import { useProcessingModeStore } from '@/android/shared/store/useProcessingModeStore';
 import type { InferenceMode, InferenceSelection } from '@/android/providers/mobileProviders';
+import { scopedReasoningEffort } from '@/android/providers/reasoningLevels';
 import { getProviderCredentialReference } from '@/services/providers/ProviderCredentials';
 import type { UserConfig } from '@/android/types';
 import { upgradeSavedModels } from './androidModels';
@@ -87,12 +88,20 @@ export async function keySelection(
   provider: KeyProviderId,
   task: SheetTask,
   modelId = startingModel(provider, task),
+  reasoningEffort?: string | null,
 ): Promise<InferenceSelection> {
+  const remembered =
+    task === 'meeting'
+      ? undefined
+      : useConfigStore.getState().config?.rememberedInference?.[task]?.[provider]?.reasoningEffort;
+  const candidate = reasoningEffort === undefined ? remembered : reasoningEffort;
+  const validEffort = scopedReasoningEffort(task, provider, modelId, candidate);
   return {
     mode: 'providers',
     providerId: provider,
     modelId,
     credentialRef: await getProviderCredentialReference(provider),
+    ...(validEffort ? { reasoningEffort: validEffort } : {}),
   };
 }
 
