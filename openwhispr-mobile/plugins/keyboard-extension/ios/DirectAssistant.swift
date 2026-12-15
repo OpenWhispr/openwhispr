@@ -58,18 +58,20 @@ enum DirectAssistantRequests {
     "Revise your latest version: \(instruction)"
   }
 
-  /// Joins, with blank lines: the prefix, the REWRITE TARGET and FIELD CONTEXT blocks, the
-  /// tone's sentence, the suffix. The same text `buildComposerSystemPrompt` builds in the app.
+  /// Joins, with blank lines: the prefix (or rewritePrefix when rewriting a selection), the
+  /// REWRITE TARGET and FIELD CONTEXT blocks, the tone's sentence, the suffix. The same text
+  /// `buildComposerSystemPrompt` builds in the app.
   static func systemPrompt(
     _ assistant: DirectDictationConfig.Assistant, tone: String?, field: DirectAssistantField
   ) -> String {
     let selectedText = trimmed(field.selectedText)
     let contextBefore = trimmed(field.contextBefore)
     let contextAfter = trimmed(field.contextAfter)
-    var parts = [assistant.promptPrefix]
-    if !selectedText.isEmpty {
+    let isRewrite = !selectedText.isEmpty
+    var parts = [isRewrite ? (assistant.rewritePromptPrefix ?? assistant.promptPrefix) : assistant.promptPrefix]
+    if isRewrite {
       parts.append(
-        "REWRITE TARGET:\nThe following text is selected in the field — your output replaces it exactly. Apply the instruction to the entire selected text from start to finish without omitting later sentences or paragraphs unless asked, and preserve paragraph breaks unless the instruction asks to change them; ignore the 1–3 sentence default above.\n\n\(selectedText)"
+        "REWRITE TARGET:\nThe text inside <selected_text> is selected in the field — your output replaces it in full. Apply the instruction to the entire selected text from start to finish without summarizing or omitting any sentences or paragraphs unless explicitly asked, and preserve paragraph breaks unless the instruction asks to change them.\n\n<selected_text>\n\(selectedText)\n</selected_text>"
       )
     }
     if !contextBefore.isEmpty || !contextAfter.isEmpty {
@@ -81,7 +83,10 @@ enum DirectAssistantRequests {
       if !contextAfter.isEmpty { lines.append("After cursor: \(contextAfter)") }
       parts.append(lines.joined(separator: "\n"))
     }
-    if let tone, let sentence = assistant.tones[tone], !sentence.isEmpty { parts.append(sentence) }
+    if let tone {
+      let sentence = isRewrite ? (assistant.rewriteTones[tone] ?? assistant.tones[tone]) : assistant.tones[tone]
+      if let sentence, !sentence.isEmpty { parts.append(sentence) }
+    }
     if !assistant.promptSuffix.isEmpty { parts.append(assistant.promptSuffix) }
     return parts.joined(separator: "\n\n")
   }

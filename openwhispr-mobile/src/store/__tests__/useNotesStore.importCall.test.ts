@@ -564,6 +564,7 @@ describe('useNotesStore.importAudioIntoMeetingNote', () => {
     await flushAsync();
 
     expect(note.id).toBe(40);
+    expect(note.transcriptionStatus).toBe('transcribing');
     expect(mockMoveAsync).toHaveBeenCalledWith({
       from: tmpWavUri,
       to: 'file:///app/documents/meeting-40.wav',
@@ -572,8 +573,97 @@ describe('useNotesStore.importAudioIntoMeetingNote', () => {
       from: tmpWavUri,
       to: 'file:///app/documents/meeting-40.wav',
     });
+    expect(mockExcludeFromBackup).toHaveBeenCalledWith('file:///app/documents/meeting-40.wav');
+    expect(notesRepository.updateNoteMeta).toHaveBeenCalledWith(40, {
+      sourceFile: 'file:///app/documents/meeting-40.wav',
+      audioDurationSeconds: 13,
+    });
     expect(mockAudioCleanup).toHaveBeenCalledWith([tmpWavUri]);
     expect(notesRepository.hardDeleteNote).not.toHaveBeenCalled();
+  });
+
+  it('does not fall back to copyAsync on non-permission moveAsync errors even for tmp/ URIs', async () => {
+    const tmpWavUri =
+      'file:///private/var/mobile/Containers/Data/Application/123/tmp/audiotools_transcode_2.wav';
+    mockTranscodeToWav.mockResolvedValueOnce({ uri: tmpWavUri, durationMs: 12_500 });
+    mockMoveAsync.mockRejectedValueOnce(new Error('Disk full'));
+
+    await expect(
+      useNotesStore.getState().importAudioIntoMeetingNote({
+        audioUri: 'file:///app/group/shared-imports/voice-note.opus',
+        fileName: 'PTT-20261215-WA0002.opus',
+      }),
+    ).rejects.toThrow('Disk full');
+
+    expect(mockCopyAsync).not.toHaveBeenCalled();
+    expect(notesRepository.hardDeleteNote).toHaveBeenCalledWith(40);
+    expect(mockAudioCleanup).toHaveBeenCalledWith([tmpWavUri]);
+  });
+
+  it('rolls back note, destUri, and source temp WAV if copyAsync fallback fails', async () => {
+    const tmpWavUri =
+      'file:///private/var/mobile/Containers/Data/Application/123/tmp/audiotools_transcode_3.wav';
+    mockTranscodeToWav.mockResolvedValueOnce({ uri: tmpWavUri, durationMs: 12_500 });
+    mockMoveAsync.mockRejectedValueOnce(
+      new Error(
+        "File '/private/var/mobile/Containers/Data/Application/123/tmp/audiotools_transcode_3.wav/..' is not writable",
+      ),
+    );
+    mockCopyAsync.mockRejectedValueOnce(
+      Object.assign(new Error('NSFileWriteOutOfSpaceError'), { code: 'E_FILE_NOT_COPIED' }),
+    );
+
+    await expect(
+      useNotesStore.getState().importAudioIntoMeetingNote({
+        audioUri: 'file:///app/group/shared-imports/voice-note.opus',
+        fileName: 'PTT-20261215-WA0003.opus',
+      }),
+    ).rejects.toThrow('NSFileWriteOutOfSpaceError');
+
+    expect(notesRepository.hardDeleteNote).toHaveBeenCalledWith(40);
+    expect(mockDeleteAsync).toHaveBeenCalledWith('file:///app/documents/meeting-40.wav', {
+      idempotent: true,
+    });
+    expect(mockAudioCleanup).toHaveBeenCalledWith([tmpWavUri]);
+  });
+
+  it('cleans up both destUri and source temp WAV if saving metadata fails after copyAsync fallback', async () => {
+    const tmpWavUri =
+      'file:///private/var/mobile/Containers/Data/Application/123/tmp/audiotools_transcode_4.wav';
+    mockTranscodeToWav.mockResolvedValueOnce({ uri: tmpWavUri, durationMs: 12_500 });
+    mockMoveAsync.mockRejectedValueOnce(
+      new Error(
+        "File '/private/var/mobile/Containers/Data/Application/123/tmp/audiotools_transcode_4.wav/..' is not writable",
+      ),
+    );
+    const updateNoteMetaMock = notesRepository.updateNoteMeta as jest.Mock;
+    const origUpdateNoteMeta = updateNoteMetaMock.getMockImplementation();
+    updateNoteMetaMock.mockImplementation((id: number, meta: Record<string, unknown>) => {
+      if (meta.sourceFile) {
+        throw new Error('SQLite write failed');
+      }
+      return origUpdateNoteMeta?.(id, meta);
+    });
+
+    try {
+      await expect(
+        useNotesStore.getState().importAudioIntoMeetingNote({
+          audioUri: 'file:///app/group/shared-imports/voice-note.opus',
+          fileName: 'PTT-20261215-WA0004.opus',
+        }),
+      ).rejects.toThrow('SQLite write failed');
+    } finally {
+      if (origUpdateNoteMeta) {
+        updateNoteMetaMock.mockImplementation(origUpdateNoteMeta);
+      }
+    }
+
+    expect(mockCopyAsync).toHaveBeenCalledTimes(1);
+    expect(notesRepository.hardDeleteNote).toHaveBeenCalledWith(40);
+    expect(mockDeleteAsync).toHaveBeenCalledWith('file:///app/documents/meeting-40.wav', {
+      idempotent: true,
+    });
+    expect(mockAudioCleanup).toHaveBeenCalledWith([tmpWavUri]);
   });
 
   it('preserves keepNamedTitle and skipDiarization on retryMeetingTranscription for imported calls', async () => {

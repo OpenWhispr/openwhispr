@@ -1411,10 +1411,7 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
         // directly) and let `finally` delete the temp file natively via AudioTools.cleanup.
         const moveMessage =
           moveError instanceof Error ? moveError.message : String(moveError ?? '');
-        const isUnwritableTempSource =
-          /not writable/i.test(moveMessage) ||
-          (Boolean(FileSystem.cacheDirectory) &&
-            !transcoded.uri.startsWith(FileSystem.cacheDirectory!));
+        const isUnwritableTempSource = /not writable|isn't movable/i.test(moveMessage);
         if (!isUnwritableTempSource || typeof FileSystem.copyAsync !== 'function') {
           throw moveError;
         }

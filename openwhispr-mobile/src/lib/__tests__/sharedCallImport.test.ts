@@ -384,6 +384,12 @@ describe('toFriendlyCallImportError', () => {
     });
     expect(toFriendlyCallImportError(diskErr)).toMatch(/storage space/i);
 
+    const copyDiskErr = Object.assign(
+      new Error("File couldn't be copied: NSFileWriteOutOfSpaceError"),
+      { code: 'E_FILE_NOT_COPIED' },
+    );
+    expect(toFriendlyCallImportError(copyDiskErr)).toMatch(/storage space/i);
+
     const vorbisErr = Object.assign(new Error('Only Opus audio inside Ogg containers'), {
       code: 'AUDIO_UNSUPPORTED_OGG_CODEC',
     });
@@ -861,6 +867,38 @@ describe('drainSharedCallImports', () => {
     // Expected user refusals (LOCAL_MODEL_REQUIRED, EMPTY_AUDIO) are not sent to Sentry;
     // unexpected native failures (AUDIO_DISK_FULL_ERROR, AUDIO_TRANSCODE_ERROR) are.
     expect(Sentry.captureException).toHaveBeenCalledTimes(2);
+  });
+
+  it('drops unrecognized/unexpected errors after surfacing once so they do not re-alert on every launch', async () => {
+    const now = 5_000_000;
+    const { files, remaining } = createMemoryFiles({
+      'unexpected.json': JSON.stringify({
+        version: 1,
+        importId: 'unexpected',
+        fileName: 'PTT-20261215-WA0001.opus',
+        audioFile: 'unexpected.opus',
+        fileExtension: 'opus',
+        createdAtMs: now - 1_000,
+      }),
+      'unexpected.opus': 'bytes',
+    });
+
+    const result = await drainSharedCallImports({
+      preferredImportId: 'unexpected',
+      deps: {
+        files,
+        now: () => now,
+        canImport: () => true,
+        importCallAudio: jest.fn(async () => {
+          throw new Error("File '/tmp/audiotools_1.wav/..' is not writable");
+        }),
+      },
+    });
+
+    expect(result.dropped).toBe(1);
+    expect(result.errorsByImportId.unexpected).toMatch(/Please try again/i);
+    expect(remaining()).toEqual([]);
+    expect(Sentry.captureException).toHaveBeenCalledTimes(1);
   });
 });
 

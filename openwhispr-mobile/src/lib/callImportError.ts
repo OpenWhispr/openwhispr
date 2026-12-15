@@ -39,9 +39,15 @@ export function isExpectedCallImportRefusal(error: unknown): boolean {
   );
 }
 
+export function isDiskFullCallImportError(error: unknown): boolean {
+  if (getCallImportErrorCode(error) === 'AUDIO_DISK_FULL_ERROR') return true;
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  return /\bENOSPC\b|no space left|out of space|NSFileWriteOutOfSpaceError/i.test(message);
+}
+
 export function toFriendlyCallImportError(error: unknown): string {
   const code = getCallImportErrorCode(error);
-  if (code === 'AUDIO_DISK_FULL_ERROR') {
+  if (isDiskFullCallImportError(error)) {
     return 'Not enough storage space to import this call recording. Free up space and try again.';
   }
   if (code === 'AUDIO_UNSUPPORTED_OGG_CODEC') {

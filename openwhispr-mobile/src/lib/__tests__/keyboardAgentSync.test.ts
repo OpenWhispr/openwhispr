@@ -508,7 +508,7 @@ describe('writeKeyboardAgentResult', () => {
       multiParagraph,
     );
 
-    const longVersion = 'x'.repeat(10_000);
+    const longVersion = 'x'.repeat(16_000);
     writeKeyboardAgentResult({
       sessionId: 's',
       jobId: 'j',
@@ -517,7 +517,7 @@ describe('writeKeyboardAgentResult', () => {
     });
 
     const stored = JSON.parse(store.keyboard_agent_result) as KeyboardAgentResult;
-    expect(stored.versions[0].length).toBe(6_000);
+    expect(stored.versions[0].length).toBe(12_000);
   });
 
   it('round-trips through JSON correctly', () => {
@@ -537,9 +537,9 @@ describe('writeKeyboardAgentResult', () => {
   });
 
   it('safety-trim loop keeps activeIndex in bounds', () => {
-    // Create a payload that exceeds MAX_PAYLOAD_CHARS (18000) so the trim loop fires.
-    // Five versions each ~4500 chars → total payload ~22.5 KB → triggers trim.
-    const bigVersion = 'y'.repeat(4_500);
+    // Create a payload that exceeds MAX_PAYLOAD_CHARS (36000) so the trim loop fires.
+    // Five versions each ~9000 chars → total payload ~45 KB → triggers trim.
+    const bigVersion = 'y'.repeat(9_000);
     writeKeyboardAgentResult({
       sessionId: 's',
       jobId: 'j',

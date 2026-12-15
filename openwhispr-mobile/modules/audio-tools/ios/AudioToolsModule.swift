@@ -379,15 +379,59 @@ private enum AudioTranscoder {
     return url
   }
 
-  // Write temp files into Caches rather than NSTemporaryDirectory(): expo-file-system's scoped
-  // directories include Caches/Documents/Application Support/App Groups, whereas NSTemporaryDirectory
-  // falls through to an unstandardized `.../file.wav/..` write check that fails FileSystem.moveAsync.
+  private static let staleTempSweepLock = NSLock()
+  private static var didSweepStaleTempFiles = false
+  private static let staleTempMaxAge: TimeInterval = 24 * 60 * 60
+
+  // Write temp files into Caches/audiotools rather than NSTemporaryDirectory(): expo-file-system's
+  // scoped directories include Caches/Documents/Application Support/App Groups, whereas
+  // NSTemporaryDirectory falls through to an unstandardized `.../file.wav/..` write check that
+  // fails FileSystem.moveAsync.
   static func makeTempUrl(suffix: String, fileExtension: String) -> URL {
-    let baseDir =
-      FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
-      ?? URL(fileURLWithPath: NSTemporaryDirectory())
+    let baseDir: URL
+    if let cachesDir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first {
+      let audioToolsDir = cachesDir.appendingPathComponent("audiotools", isDirectory: true)
+      do {
+        try FileManager.default.createDirectory(at: audioToolsDir, withIntermediateDirectories: true)
+        sweepStaleTempFilesIfNeeded(in: audioToolsDir)
+        baseDir = audioToolsDir
+      } catch {
+        baseDir = URL(fileURLWithPath: NSTemporaryDirectory())
+      }
+    } else {
+      baseDir = URL(fileURLWithPath: NSTemporaryDirectory())
+    }
     let name = "audiotools_\(suffix).\(fileExtension)"
     return baseDir.appendingPathComponent(name)
+  }
+
+  private static func sweepStaleTempFilesIfNeeded(in directory: URL) {
+    staleTempSweepLock.lock()
+    if didSweepStaleTempFiles {
+      staleTempSweepLock.unlock()
+      return
+    }
+    didSweepStaleTempFiles = true
+    staleTempSweepLock.unlock()
+
+    let cutoff = Date().addingTimeInterval(-staleTempMaxAge)
+    guard
+      let entries = try? FileManager.default.contentsOfDirectory(
+        at: directory,
+        includingPropertiesForKeys: [.contentModificationDateKey],
+        options: [.skipsHiddenFiles]
+      )
+    else {
+      return
+    }
+    for entry in entries where entry.lastPathComponent.hasPrefix("audiotools_") {
+      if let values = try? entry.resourceValues(forKeys: [.contentModificationDateKey]),
+        let modified = values.contentModificationDate,
+        modified < cutoff
+      {
+        try? FileManager.default.removeItem(at: entry)
+      }
+    }
   }
 
   private static func writeInt16Pcm(
