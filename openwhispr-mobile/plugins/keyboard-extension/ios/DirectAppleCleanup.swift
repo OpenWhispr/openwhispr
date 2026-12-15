@@ -33,12 +33,20 @@ enum DirectAppleCleanup {
 
   private static let minWordsForRunawayCheck = 8
   private static let runawayWordRatio = 1.5
+  private static let minSpokenWordsForEmptyCheck = 4
   private static let minHalfLengthForDuplicationCheck = 6
+  private static let fillerWords: Set<String> = [
+    "um", "uh", "er", "erm", "ah", "hmm", "mm", "mhm",
+    "like", "so", "yeah", "okay", "ok", "well", "right",
+  ]
   private static let cleanupLabels: Set<String> = [
     "cleaned transcript:",
     "**cleaned transcript:**",
     "**cleaned transcript**:",
   ]
+  private static let closedThinkRegex = try? NSRegularExpression(pattern: #"(?i)<think>(?:(?!<think>)[\s\S])*?</think>"#)
+  private static let unclosedThinkRegex = try? NSRegularExpression(pattern: #"(?i)<think>[\s\S]*$"#)
+  private static let orphanThinkRegex = try? NSRegularExpression(pattern: #"(?i)</think>"#)
 
   static func estimateTokens(_ text: String) -> Int {
     guard !text.isEmpty else { return 0 }
@@ -96,9 +104,10 @@ enum DirectAppleCleanup {
     let rawTokens = comparisonTokens(rawText)
     let outputTokens = comparisonTokens(cleaned)
     if outputTokens.isEmpty {
-      // Short spoken punctuation (e.g. "question mark" -> "?") is valid; longer inputs yielding
+      // Short spoken punctuation (e.g. "um question mark" -> "?") is valid; longer inputs yielding
       // only punctuation are malformed.
-      return rawTokens.count < 4 ? cleaned : nil
+      let spokenCount = rawTokens.filter { !fillerWords.contains($0) }.count
+      return spokenCount < minSpokenWordsForEmptyCheck ? cleaned : nil
     }
 
     if outputTokens.count > minWordsForRunawayCheck,
@@ -116,8 +125,7 @@ enum DirectAppleCleanup {
 
   static func stripThinkingTags(_ text: String) -> String {
     var out = text
-    let pattern = #"(?i)<think>(?:(?!<think>)[\s\S])*?</think>"#
-    if let regex = try? NSRegularExpression(pattern: pattern) {
+    if let regex = closedThinkRegex {
       while true {
         let range = NSRange(out.startIndex..., in: out)
         let next = regex.stringByReplacingMatches(in: out, range: range, withTemplate: "")
@@ -125,11 +133,11 @@ enum DirectAppleCleanup {
         out = next
       }
     }
-    if let unclosed = try? NSRegularExpression(pattern: #"(?i)<think>[\s\S]*$"#) {
+    if let unclosed = unclosedThinkRegex {
       let range = NSRange(out.startIndex..., in: out)
       out = unclosed.stringByReplacingMatches(in: out, range: range, withTemplate: "")
     }
-    if let orphan = try? NSRegularExpression(pattern: #"(?i)</think>"#) {
+    if let orphan = orphanThinkRegex {
       let range = NSRange(out.startIndex..., in: out)
       out = orphan.stringByReplacingMatches(in: out, range: range, withTemplate: "")
     }

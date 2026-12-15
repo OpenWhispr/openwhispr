@@ -20,6 +20,9 @@ struct FastModelDownloaderTests {
     try await testPauseForBackgroundPersistsCheckpointAndResumes()
     try await testSingleStreamRetriesOnTransientFailure()
     try await testMismatchedContentRangeFailsWithoutHang()
+    try await testAcceptEncodingIdentityAndGzipped200OKFallback()
+    try await testInitialProbeRetriesOnTransient502()
+    try await testPauseBeforeStartThrowsBackgroundPaused()
     print("PASS")
   }
 
@@ -744,6 +747,112 @@ struct FastModelDownloaderTests {
       } else {
         expect(false, "expected .incomplete for mismatched Content-Range, got \(err)")
       }
+    }
+  }
+
+  private static func testAcceptEncodingIdentityAndGzipped200OKFallback() async throws {
+    let line = "{\"vocab\":[\"openwhispr\",\"parakeet\",\"ribbon\",\"transcription\"]}\n"
+    let rawPayload = Data(String(repeating: line, count: 20).utf8)
+    let gzippedPayload = Data([
+      0x1f, 0x8b, 0x08, 0x00, 0x27, 0x93, 0x21, 0x6b, 0x02, 0xff, 0xab, 0x56, 0x2a, 0xcb, 0x4f,
+      0x4e, 0x4c, 0x52, 0xb2, 0x8a, 0x56, 0xca, 0x2f, 0x48, 0xcd, 0x2b, 0xcf, 0xc8, 0x2c, 0x2e,
+      0x28, 0x52, 0xd2, 0x51, 0x2a, 0x48, 0x2c, 0x4a, 0xcc, 0x4e, 0x4d, 0x2d, 0x01, 0x32, 0x8b,
+      0x32, 0x93, 0x92, 0xf2, 0xf3, 0x80, 0x8c, 0x92, 0xa2, 0xc4, 0xbc, 0xe2, 0xe4, 0xa2, 0xcc,
+      0x82, 0x92, 0x4c, 0x20, 0x3f, 0xb6, 0x96, 0xab, 0x7a, 0x54, 0xf3, 0xa8, 0xe6, 0x51, 0xcd,
+      0xa3, 0x9a, 0x07, 0x56, 0x33, 0x00, 0x13, 0x5d, 0x37, 0x3e, 0xc4, 0x04, 0x00, 0x00,
+    ])
+    let acceptEncodings = LockedBox<[String]>([])
+
+    let server = try LocalHTTPServer { req, clientFD in
+      acceptEncodings.update { $0.append(req.headers["accept-encoding"] ?? "") }
+      // Simulate a CDN (like CloudFront) ignoring Range and returning 200 OK + Content-Encoding: gzip
+      // with compressed Content-Length (89) much smaller than the uncompressed file size (1220).
+      let header =
+        "HTTP/1.1 200 OK\r\n"
+        + "Content-Type: application/json\r\n"
+        + "Content-Encoding: gzip\r\n"
+        + "Content-Length: \(gzippedPayload.count)\r\n"
+        + "Connection: close\r\n\r\n"
+      guard LocalHTTPServer.writeAll(fd: clientFD, data: Data(header.utf8)) else { return }
+      _ = LocalHTTPServer.writeAll(fd: clientFD, data: gzippedPayload)
+    }
+    defer { server.stop() }
+
+    let tmpDir = try makeTempDir()
+    defer { try? FileManager.default.removeItem(at: tmpDir) }
+    let dest = tmpDir.appendingPathComponent("parakeet_vocab.json")
+
+    let downloader = FastModelDownloader()
+    try await downloader.download(
+      id: "gzip-200",
+      urlString: server.url("/parakeet_vocab.json"),
+      destination: dest,
+      expectedBytes: Int64(rawPayload.count),
+      parallelThresholdBytes: 64 * 1024
+    ) { _, _ in }
+
+    let seenEncodings = acceptEncodings.get()
+    expect(seenEncodings.count >= 2, "probe and single-stream requests were sent")
+    expect(seenEncodings.allSatisfy { $0.lowercased() == "identity" }, "all requests send Accept-Encoding: identity")
+    let downloaded = try Data(contentsOf: dest)
+    expect(downloaded == rawPayload, "gzipped 200 OK decompresses to exact uncompressed payload")
+  }
+
+  private static func testInitialProbeRetriesOnTransient502() async throws {
+    let payload = makeDeterministicData(count: 32 * 1024)
+    let probeHits = LockedBox<Int>(0)
+
+    let server = try LocalHTTPServer { req, clientFD in
+      if req.headers["range"] == "bytes=0-0" {
+        var hit = 0
+        probeHits.update {
+          $0 += 1
+          hit = $0
+        }
+        if hit == 1 {
+          let err = "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+          _ = LocalHTTPServer.writeAll(fd: clientFD, data: Data(err.utf8))
+          return
+        }
+      }
+      LocalHTTPServer.serveRangePayload(req: req, clientFD: clientFD, payload: payload, etag: "\"v1\"")
+    }
+    defer { server.stop() }
+
+    let tmpDir = try makeTempDir()
+    defer { try? FileManager.default.removeItem(at: tmpDir) }
+    let dest = tmpDir.appendingPathComponent("probe-retry.bin")
+
+    let downloader = FastModelDownloader()
+    try await downloader.download(
+      id: "probe-retry",
+      urlString: server.url("/probe-retry.bin"),
+      destination: dest,
+      expectedBytes: Int64(payload.count),
+      parallelThresholdBytes: 64 * 1024
+    ) { _, _ in }
+
+    expect(probeHits.get() == 2, "initial probe retried after transient 502")
+    expect(try Data(contentsOf: dest) == payload, "downloaded exact payload after probe retry")
+  }
+
+  private static func testPauseBeforeStartThrowsBackgroundPaused() async throws {
+    let tmpDir = try makeTempDir()
+    defer { try? FileManager.default.removeItem(at: tmpDir) }
+    let dest = tmpDir.appendingPathComponent("paused-before-start.bin")
+
+    let downloader = FastModelDownloader()
+    downloader.pauseForBackground(id: "early-pause")
+    do {
+      try await downloader.download(
+        id: "early-pause",
+        urlString: "https://example.invalid/model.bin",
+        destination: dest,
+        expectedBytes: nil
+      ) { _, _ in }
+      expect(false, "paused-before-start download must throw backgroundPaused")
+    } catch let err as FastModelDownloader.DownloadError {
+      expect(err == .backgroundPaused, "expected .backgroundPaused, got \(err)")
     }
   }
 }

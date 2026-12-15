@@ -323,6 +323,42 @@ extension DirectDictationTests {
     expect(syncWait.transcriber.calls.first?.handle.cancelled, true, "cold local sync wait: cancel still cancels transcription")
     expect(syncWait.state, .idle, "cold local sync wait: returns to idle")
     expect(syncWait.files(), [], "cold local sync wait: files removed")
+
+    // 7. Cold-start load completes BEFORE confirm() -> readyNow bypasses waitUntilReady.
+    let readyBeforeConfirm = Harness()
+    defer { readyBeforeConfirm.cleanup() }
+    readyBeforeConfirm.configJSON = ribbonConfig
+    readyBeforeConfirm.transcriber.readyModel = nil
+    readyBeforeConfirm.transcriber.loadableModels = [.ribbon1]
+    readyBeforeConfirm.record(seconds: 1)
+    readyBeforeConfirm.transcriber.readyModel = .ribbon1
+    readyBeforeConfirm.dictation.confirm()
+    expect(readyBeforeConfirm.transcriber.waiterHandles.count, 0, "cold local ready early: skips waiter")
+    expect(readyBeforeConfirm.transcriber.calls.count, 1, "cold local ready early: transcribes immediately")
+    readyBeforeConfirm.transcriber.succeed("ready early")
+    expect(readyBeforeConfirm.texts, ["ready early"], "cold local ready early: inserts text")
+
+    // 8. Cold-start load fails BEFORE confirm() -> fails immediately without waiting 12s, preserves PCM.
+    let failedBeforeConfirm = Harness()
+    defer { failedBeforeConfirm.cleanup() }
+    failedBeforeConfirm.configJSON = ribbonConfig
+    failedBeforeConfirm.transcriber.readyModel = nil
+    failedBeforeConfirm.transcriber.loadableModels = [.ribbon1]
+    failedBeforeConfirm.record(seconds: 1)
+    failedBeforeConfirm.transcriber.loadableModels = []
+    failedBeforeConfirm.dictation.confirm()
+    expect(failedBeforeConfirm.transcriber.waiterHandles.count, 0, "cold local failed early: does not wait 12s")
+    expect(failedBeforeConfirm.state, .failed(.tryAgain), "cold local failed early: fails immediately")
+    expect(failedBeforeConfirm.files(), ["job-1.json", "job-1.pcm"], "cold local failed early: preserves PCM")
+
+    // 9. canAssist on a Local snapshot must NEVER trigger transcriber.prepare().
+    let assistOnLocal = Harness()
+    defer { assistOnLocal.cleanup() }
+    assistOnLocal.configJSON = ribbonConfig
+    assistOnLocal.transcriber.readyModel = nil
+    assistOnLocal.transcriber.loadableModels = [.ribbon1]
+    expect(assistOnLocal.dictation.canAssist, false, "canAssist local: false on Local snapshot")
+    expect(assistOnLocal.transcriber.prepared, [], "canAssist local: never triggers prepare()")
   }
 
   static func testAppleCleanup() {
@@ -383,6 +419,11 @@ extension DirectDictationTests {
       DirectAppleCleanup.validatedOutput(rawText: "question mark", candidate: "?"),
       "?",
       "apple cleanup: short spoken punctuation accepted"
+    )
+    expect(
+      DirectAppleCleanup.validatedOutput(rawText: "um uh like question mark", candidate: "?"),
+      "?",
+      "apple cleanup: short spoken punctuation with fillers accepted"
     )
     expect(
       DirectAppleCleanup.validatedOutput(
@@ -560,5 +601,53 @@ extension DirectDictationTests {
     expect(hiddenCleanup.dictation.hasHeldDictation, true, "apple cleanup hidden: holds cleaned text")
     hiddenCleanup.dictation.keyboardDidAppear()
     expect(hiddenCleanup.texts, ["Finish in background."], "apple cleanup hidden: delivers on return")
+
+    // 9. Cloud Voice Assistant stays available (including Regenerate) even if Apple Intelligence is unavailable.
+    let cloudWithAssistant = """
+      {"version":2,"enabled":true,"disabledReason":null,"engine":"cloud","local":null,"userId":"u1",
+       "apiBaseUrl":"https://api.openwhispr.com","appVersion":"1.4.2","language":"en",
+       "cleanup":{"enabled":false,"language":"en","toneApplies":false},
+       "appleCleanup":{"instructions":"Clean up cloud speech.","required":true},
+       "dictionary":{"personal":[],"shared":[],"prompt":""},"snippets":[],
+       "assistant":{"prompt":{"prefix":"Compose text.","suffix":"","tones":{}}}}
+      """
+    let cloudAssist = Harness()
+    defer { cloudAssist.cleanup() }
+    cloudAssist.configJSON = cloudWithAssistant
+    cloudAssist.appleCleaner.isAvailable = false
+    expect(cloudAssist.dictation.isEligible, false, "cloud apple+assistant: dictation stands down when AI unavailable")
+    expect(cloudAssist.dictation.canAssist, true, "cloud apple+assistant: pure-Cloud Voice Assistant stays available")
+    expect(cloudAssist.dictation.startAssistant(field: DirectAssistantField(), followUpOf: nil), nil, "cloud apple+assistant: assistant starts")
+    cloudAssist.capture.started()
+    cloudAssist.feed(cloudAssist.loud(seconds: 1))
+    cloudAssist.dictation.confirm()
+    cloudAssist.transport.uploads.first?.complete(200, #"{"text":"write hello"}"#)
+    expect(cloudAssist.appleCleaner.calls.count, 0, "cloud apple+assistant: assistant instruction skips Apple cleanup")
+    expect(cloudAssist.transport.sends.count, 1, "cloud apple+assistant: streams to /api/agent/stream")
+    cloudAssist.transport.sends.first?.complete(200, #"{"type":"content","text":"Hello!"}"# + "\n" + #"{"type":"done"}"# + "\n")
+    guard let sessionId = cloudAssist.dictation.assistantResult?.sessionId else {
+      expect(false, true, "cloud apple+assistant: review card session created")
+      return
+    }
+    expect(cloudAssist.dictation.regenerateAssistant(sessionId: sessionId), nil, "cloud apple+assistant: regenerate succeeds while AI unavailable")
+    expect(cloudAssist.transport.sends.count, 2, "cloud apple+assistant: regenerate sends second stream")
+
+    // 10. Held suspended Cloud take still uploads on insertHeld() if Apple Intelligence becomes unavailable, falling back to raw.
+    let suspendedCloud = Harness()
+    defer { suspendedCloud.cleanup() }
+    suspendedCloud.configJSON = cloudRequiredApple
+    suspendedCloud.record(seconds: 1)
+    suspendedCloud.dictation.keyboardWillDisappear()
+    expect(suspendedCloud.dictation.hasHeldDictation, true, "suspended cloud apple: held after disappear")
+    suspendedCloud.appleCleaner.isAvailable = false
+    suspendedCloud.documentID = UUID()
+    suspendedCloud.dictation.keyboardDidAppear()
+    expect(suspendedCloud.dictation.hasHeldDictation, true, "suspended cloud apple: still offered on pill")
+    suspendedCloud.dictation.insertHeld()
+    expect(suspendedCloud.transport.uploads.count, 1, "suspended cloud apple: insertHeld uploads instead of vanishing")
+    suspendedCloud.transport.uploads.first?.complete(200, #"{"text":"raw resumed speech"}"#)
+    expect(suspendedCloud.appleCleaner.calls.count, 0, "suspended cloud apple: skips unavailable cleaner")
+    expect(suspendedCloud.texts, ["raw resumed speech"], "suspended cloud apple: falls back cleanly to raw text")
+    expect(suspendedCloud.store.record(jobId: "job-1")?.cleanupApplied, false, "suspended cloud apple: marks cleanupApplied false")
   }
 }

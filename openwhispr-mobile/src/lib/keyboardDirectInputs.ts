@@ -90,6 +90,9 @@ export function gatherKeyboardDirectInputs(): KeyboardDirectInputs {
   const route = dictationRoute();
   const guest = requiresRealAccount(user);
   const customCleanupPromptText = getActiveCustomCleanupPrompt();
+  const preferredLanguage = config?.preferredLanguage;
+  const cleanupLanguage =
+    preferredLanguage && preferredLanguage !== 'auto' ? preferredLanguage : null;
   const isIos = Platform.OS === 'ios';
   return {
     settingEnabled: keyboardDirectDictationEnabled(config),
@@ -100,6 +103,7 @@ export function gatherKeyboardDirectInputs(): KeyboardDirectInputs {
     cleanupEnabled,
     customCleanupPrompt: customCleanupPromptText !== undefined,
     customCleanupPromptText: isIos ? customCleanupPromptText : undefined,
+    cleanupLanguage: isIos ? cleanupLanguage : undefined,
     cleanupAgentName: isIos
       ? getDictationAgentName(config ?? { defaultMode: activeMode })
       : undefined,

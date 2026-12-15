@@ -746,8 +746,7 @@ final class DirectDictation {
   /// keyboard is in now. Resuming uploads, so only a Cloud snapshot resumes, and only a Cloud
   /// record (the store never returns a Local one; the app's outbox makes those retryable rows).
   private func resumeCloudTake(recordedIn: UUID) -> Bool {
-    guard job == nil, let documentID = readDocumentID?(), let (config, eligible) = eligibleContext(forCapture: false),
-      case let .cloud(cookie) = eligible,
+    guard job == nil, let documentID = readDocumentID?(), let (config, cookie) = cloudContext(forCapture: false),
       let record = deps.store.resumable(userId: config.userId, documentID: recordedIn), record.isCloud
     else { return false }
     nextToken += 1
@@ -1116,7 +1115,10 @@ final class DirectDictation {
     }
     timeout = deps.scheduler.after(12) { settle(false) }
     waiter = transcriber.waitUntilReady(model) { ready in settle(ready) }
-    if !settled {
+    if settled {
+      waiter?.cancel()
+      waiter = nil
+    } else {
       inFlight = ClosureCancellable {
         settled = true
         timeout?.cancel()
@@ -1513,10 +1515,18 @@ final class DirectDictation {
   }
 
   private func assistContext(forCapture: Bool = true) -> (DirectDictationConfig, String, DirectDictationConfig.Assistant)? {
-    guard !assistantNeedsSetup, let (config, eligible) = eligibleContext(forCapture: forCapture),
-      case let .cloud(cookie) = eligible, let assistant = config.assistant
+    guard !assistantNeedsSetup, let (config, cookie) = cloudContext(forCapture: forCapture),
+      let assistant = config.assistant
     else { return nil }
     return (config, cookie, assistant)
+  }
+
+  private func cloudContext(forCapture: Bool) -> (DirectDictationConfig, String)? {
+    guard let config = currentConfig(forCapture: forCapture),
+      case .cloud = config.engine,
+      let cookie = deps.readCookie(config.userId), !cookie.isEmpty
+    else { return nil }
+    return (config, cookie)
   }
 
   /// The session, while it belongs to this account and was last used within the app's 15 minutes.

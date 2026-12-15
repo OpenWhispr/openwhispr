@@ -5,12 +5,7 @@ import {
 } from '@/services/transcription/localEngine';
 import { DEFAULT_TRANSLATE_PROMPT } from '@/config/prompts/registry';
 import { capDictionaryForLocalGguf } from '@/lib/localCleanupCatalog';
-import {
-  composerPromptParts,
-  TONE_INSTRUCTIONS,
-  TONE_PRIORITY_INSTRUCTION,
-  type ComposerPromptParts,
-} from '@/services/agent/composerPrompt';
+import { composerPromptParts, type ComposerPromptParts } from '@/services/agent/composerPrompt';
 import { buildProviderPrompt } from '@/services/reasoning/buildProviderPrompt';
 import {
   gatherKeyboardDirectInputs,
@@ -95,6 +90,11 @@ export interface KeyboardDirectInputs {
   customCleanupPrompt: boolean;
   /** Active custom cleanup prompt text, used when building Apple Intelligence instructions. */
   customCleanupPromptText?: string;
+  /**
+   * Raw preferred cleanup language (preserving regional variants like `en-GB` or `zh-TW`),
+   * matching `cleanupTranscript.ts`. Falls back to `language` when omitted.
+   */
+  cleanupLanguage?: string | null;
   /** Dictation assistant name substituted into `{{agentName}}` in cleanup prompts. */
   cleanupAgentName?: string;
   /** True when the installed iOS native keyboard extension supports Apple Intelligence cleanup. */
@@ -127,10 +127,18 @@ export interface KeyboardDirectInputs {
   };
 }
 
+function resolveCustomCleanupPrompt(inputs: KeyboardDirectInputs): string | undefined {
+  const raw = inputs.customCleanupPromptText;
+  if (!raw?.trim()) return undefined;
+  const agentName = inputs.cleanupAgentName?.trim() ?? '';
+  const expanded = raw.replace(/\{\{agentName\}\}/g, (): string => agentName).trim();
+  return expanded ? raw : undefined;
+}
+
 function canUseKeyboardAppleCleanup(inputs: KeyboardDirectInputs): boolean {
   if (!inputs.cleanupEnabled || !inputs.appleIntelligenceEnabled) return false;
   if (inputs.route?.cleanupMode !== 'local' || inputs.route.cleanupUnavailable) return false;
-  if (inputs.customCleanupPrompt && !inputs.customCleanupPromptText?.trim()) return false;
+  if (inputs.customCleanupPrompt && !resolveCustomCleanupPrompt(inputs)) return false;
   return true;
 }
 
@@ -147,28 +155,25 @@ function buildAppleCleanupConfig(
   if (required && !inputs.supportsAppleCleanup) return null;
 
   const { personal, shared } = capDictionaryForLocalGguf(inputs.dictionary);
+  const cleanupLanguage =
+    inputs.cleanupLanguage !== undefined ? inputs.cleanupLanguage : inputs.language;
   const { systemPrompt } = buildProviderPrompt({
     text: '',
-    language: inputs.language ?? undefined,
+    language: cleanupLanguage ?? undefined,
     customDictionary: personal.length > 0 ? personal : undefined,
     sharedDictionary: shared.length > 0 ? shared : undefined,
-    customPrompt: inputs.customCleanupPrompt ? inputs.customCleanupPromptText : undefined,
+    customPrompt: inputs.customCleanupPrompt ? resolveCustomCleanupPrompt(inputs) : undefined,
     agentName: inputs.cleanupAgentName,
   });
   const instructions = systemPrompt.trim();
   if (!instructions) return null;
 
-  const tones: Record<string, string> = {};
-  if (!local && !inputs.customCleanupPrompt && inputs.toneApplies) {
-    for (const [tone, sentence] of Object.entries(TONE_INSTRUCTIONS)) {
-      if (sentence) tones[tone] = `${sentence} ${TONE_PRIORITY_INSTRUCTION}`;
-    }
-  }
+  // Match `transcribeAndCleanup.ts` (`cleanupToneForRequest`): tones are a Cloud cleanup option
+  // and On-Device cleanup never takes one, so keyboard and app behave identically.
   return {
     instructions,
     required,
     ...(inputs.customCleanupPrompt ? { customPrompt: true } : {}),
-    ...(Object.keys(tones).length > 0 ? { tones } : {}),
   };
 }
 
@@ -244,7 +249,11 @@ export function buildKeyboardDirectConfig(inputs: KeyboardDirectInputs): Keyboar
   // The assistant rides on the Cloud path's session and audio upload: a Local take never reaches
   // the network, and a provider or on-device assistant route is the app's to run.
   const assists = enabled && !local && inputs.assistant.onCloud;
-  const serverCleanupEnabled = !local && !appleCleanup && inputs.cleanupEnabled;
+  const serverCleanupEnabled =
+    !local &&
+    inputs.cleanupEnabled &&
+    inputs.route?.cleanupMode === 'openwhispr' &&
+    !inputs.route.cleanupUnavailable;
   return {
     version: 2,
     enabled,

@@ -233,7 +233,12 @@ describe('gatherKeyboardDirectInputs — assistant gating', () => {
     it('populates iOS Apple cleanup inputs from AppGroupStorage and UserConfig', () => {
       (getActiveCustomCleanupPrompt as jest.Mock).mockReturnValue('Keep it brief.');
       useConfigStore.setState({
-        config: { ...baseConfig, appleLocalIntelligenceEnabled: true, dictationAgentName: 'Nova' },
+        config: {
+          ...baseConfig,
+          preferredLanguage: 'en-GB',
+          appleLocalIntelligenceEnabled: true,
+          dictationAgentName: 'Nova',
+        },
       });
 
       const gathered = gatherKeyboardDirectInputs();
@@ -241,6 +246,7 @@ describe('gatherKeyboardDirectInputs — assistant gating', () => {
       expect(gathered.appleIntelligenceEnabled).toBe(true);
       expect(gathered.customCleanupPrompt).toBe(true);
       expect(gathered.customCleanupPromptText).toBe('Keep it brief.');
+      expect(gathered.cleanupLanguage).toBe('en-GB');
       expect(gathered.cleanupAgentName).toBe('Nova');
     });
 
@@ -262,6 +268,7 @@ describe('gatherKeyboardDirectInputs — assistant gating', () => {
       expect(gathered.supportsAppleCleanup).toBe(false);
       expect(gathered.appleIntelligenceEnabled).toBe(false);
       expect(gathered.customCleanupPromptText).toBeUndefined();
+      expect(gathered.cleanupLanguage).toBeUndefined();
       expect(gathered.cleanupAgentName).toBeUndefined();
     });
   });

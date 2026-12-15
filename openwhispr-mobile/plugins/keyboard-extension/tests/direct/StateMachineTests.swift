@@ -116,6 +116,7 @@ final class FakeLocalTranscriber: DirectLocalTranscriber {
   var loadableModels: Set<DirectLocalModel> = []
   var prepared: [DirectLocalModel] = []
   var releases = 0
+  var releaseCalls = 0
   var calls: [Call] = []
   var waiterHandles: [FakeTranscription] = []
   /// When true, `waitUntilReady` marks `readyModel = model` and invokes `completion(true)`
@@ -155,6 +156,7 @@ final class FakeLocalTranscriber: DirectLocalTranscriber {
   }
 
   func release() {
+    releaseCalls += 1
     guard readyModel != nil else { return }
     releases += 1
     readyModel = nil
@@ -701,7 +703,11 @@ extension DirectDictationTests {
     _ = cold.dictation.isEligible
     _ = cold.dictation.isEligibleIgnoringTranslation
     expect(cold.transcriber.prepared.count, preparedBeforeSwap, "mid-take cold: never calls prepare while job != nil")
-    expect(cold.transcriber.releases, 0, "mid-take cold: never releases while job != nil")
+    expect(cold.transcriber.releaseCalls, 0, "mid-take cold: never releases while job != nil")
+    // Switching to Cloud mid-take must also never call release() while job != nil.
+    cold.configJSON = validConfig
+    _ = cold.dictation.isEligible
+    expect(cold.transcriber.releaseCalls, 0, "mid-take cold -> cloud: never releases while job != nil")
     cold.dictation.confirm()
     cold.transcriber.finishLoading(.ribbon1, ready: true)
     expect(cold.transcriber.calls.count, 1, "mid-take cold: transcribes once original model finishes loading")

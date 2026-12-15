@@ -253,6 +253,13 @@ public class ParakeetASRModule: Module {
         defer {
           bgTask.endOnce()
         }
+        if bgTask.isExpired {
+          promise.reject(
+            FastModelDownloader.DownloadError.backgroundPaused.code,
+            FastModelDownloader.DownloadError.backgroundPaused.localizedDescription
+          )
+          return
+        }
         do {
           try await self.fastDownloader.download(
             id: id,
@@ -622,6 +629,11 @@ public class ParakeetASRModule: Module {
 private final class BackgroundTaskGuard: @unchecked Sendable {
   private let lock = NSLock()
   private var taskId: UIBackgroundTaskIdentifier = .invalid
+  private var expired = false
+
+  var isExpired: Bool {
+    lock.withLock { expired }
+  }
 
   static func begin(
     name: String,
@@ -630,11 +642,19 @@ private final class BackgroundTaskGuard: @unchecked Sendable {
     let guardBox = BackgroundTaskGuard()
     await MainActor.run {
       let id = UIApplication.shared.beginBackgroundTask(withName: name) {
+        guardBox.lock.lock()
+        guardBox.expired = true
+        guardBox.lock.unlock()
         onExpire()
         guardBox.endOnce()
       }
+      let deniedInBackground =
+        id == .invalid && UIApplication.shared.applicationState == .background
       guardBox.lock.lock()
       guardBox.taskId = id
+      if deniedInBackground {
+        guardBox.expired = true
+      }
       guardBox.lock.unlock()
     }
     return guardBox

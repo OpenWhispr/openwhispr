@@ -594,7 +594,7 @@ describe('Apple Intelligence cleanup in the keyboard', () => {
     expect(emptyCustomPrompt.appleCleanup).toBeNull();
   });
 
-  it('enables Cloud speech + On-Device cleanup with tones matching buildProviderPrompt and disables server cleanup', () => {
+  it('enables Cloud speech + On-Device cleanup without tones (matching main app) and disables server cleanup', () => {
     const config = buildKeyboardDirectConfig(
       inputs({
         route: cloudLocalCleanupRoute,
@@ -607,19 +607,73 @@ describe('Apple Intelligence cleanup in the keyboard', () => {
     expect(config.engine).toBe('cloud');
     expect(config.cleanup).toEqual({ enabled: false, language: 'en', toneApplies: false });
     expect(config.appleCleanup?.required).toBe(true);
-    expect(config.appleCleanup?.tones).toBeDefined();
-    for (const tone of ['formal', 'casual', 'very_casual', 'excited'] as const) {
-      const assembled = `${config.appleCleanup!.instructions}\n\n${config.appleCleanup!.tones![tone]}`;
-      expect(assembled).toBe(
-        buildProviderPrompt({
-          text: '',
-          language: 'en',
-          customDictionary: ['Kubernetes', 'my email'],
-          sharedDictionary: ['Gizmo'],
-          tone,
-        }).systemPrompt,
-      );
-    }
+    expect(config.appleCleanup?.tones).toBeUndefined();
+    expect(config.appleCleanup?.instructions).toBe(
+      buildProviderPrompt({
+        text: '',
+        language: 'en',
+        customDictionary: ['Kubernetes', 'my email'],
+        sharedDictionary: ['Gizmo'],
+      }).systemPrompt,
+    );
+  });
+
+  it('preserves regional cleanupLanguage instructions (e.g. zh-TW, en-GB) in appleCleanup', () => {
+    const zhTw = buildKeyboardDirectConfig(
+      inputs({
+        route: localRoute,
+        localEngine: { engine: 'parakeet', version: 'ribbon-1' },
+        language: 'zh',
+        cleanupLanguage: 'zh-TW',
+        appleIntelligenceEnabled: true,
+        supportsAppleCleanup: true,
+      }),
+    );
+    expect(zhTw.appleCleanup?.instructions).toBe(
+      buildProviderPrompt({
+        text: '',
+        language: 'zh-TW',
+        customDictionary: ['Kubernetes', 'my email'],
+        sharedDictionary: ['Gizmo'],
+      }).systemPrompt,
+    );
+    expect(zhTw.appleCleanup?.instructions).toContain('繁體中文');
+
+    const enGb = buildKeyboardDirectConfig(
+      inputs({
+        route: localRoute,
+        localEngine: { engine: 'parakeet', version: 'ribbon-1' },
+        language: 'en',
+        cleanupLanguage: 'en-GB',
+        appleIntelligenceEnabled: true,
+        supportsAppleCleanup: true,
+      }),
+    );
+    expect(enGb.appleCleanup?.instructions).toBe(
+      buildProviderPrompt({
+        text: '',
+        language: 'en-GB',
+        customDictionary: ['Kubernetes', 'my email'],
+        sharedDictionary: ['Gizmo'],
+      }).systemPrompt,
+    );
+  });
+
+  it('never enables Cloud server cleanup when a custom prompt expands to empty on a local cleanup route', () => {
+    const config = buildKeyboardDirectConfig(
+      inputs({
+        route: cloudLocalCleanupRoute,
+        customCleanupPrompt: true,
+        customCleanupPromptText: '{{agentName}}',
+        cleanupAgentName: '',
+        appleIntelligenceEnabled: true,
+        supportsAppleCleanup: true,
+      }),
+    );
+    expect(config.enabled).toBe(false);
+    expect(config.disabledReason).toBe('not_cloud');
+    expect(config.cleanup.enabled).toBe(false);
+    expect(config.appleCleanup).toBeNull();
   });
 
   it('supports Cloud speech + On-Device cleanup with a custom prompt and omits tones', () => {

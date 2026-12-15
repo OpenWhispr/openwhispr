@@ -224,12 +224,23 @@ final class FastModelDownloader: @unchecked Sendable {
     statusCode == 429 || statusCode == 503
   }
 
+  /// Returns true when the HTTP response carries a non-identity `Content-Encoding` (e.g. gzip/br),
+  /// meaning `Content-Length` / `expectedContentLength` reflects compressed wire bytes rather than
+  /// the decompressed payload delivered by `URLSession`.
+  static func hasCompressedContentEncoding(_ http: HTTPURLResponse) -> Bool {
+    guard let raw = http.value(forHTTPHeaderField: "Content-Encoding") else { return false }
+    let normalized = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    return !normalized.isEmpty && normalized != "identity"
+  }
+
   // MARK: - Active download registry
 
   private let lock = NSLock()
   private var activeRuns: [String: ActiveDownload] = [:]
   private var cancelledBeforeStartOrder: [String] = []
   private var cancelledBeforeStartSet: Set<String> = []
+  private var pausedBeforeStartOrder: [String] = []
+  private var pausedBeforeStartSet: Set<String> = []
 
   func download(
     id: String,
@@ -255,6 +266,9 @@ final class FastModelDownloader: @unchecked Sendable {
     let registration = register(run, for: id)
     if registration.cancelledBeforeStart {
       throw DownloadError.cancelled
+    }
+    if registration.pausedBeforeStart {
+      throw DownloadError.backgroundPaused
     }
     if let previous = registration.previous {
       previous.cancel()
@@ -283,23 +297,36 @@ final class FastModelDownloader: @unchecked Sendable {
   }
 
   func pauseForBackground(id: String) {
-    let run: ActiveDownload? = lock.withLock { activeRuns[id] }
+    let run: ActiveDownload? = lock.withLock {
+      if let existing = activeRuns[id] {
+        return existing
+      }
+      recordPausedBeforeStart(id)
+      return nil
+    }
     run?.pauseForBackground()
   }
 
   private func register(
     _ run: ActiveDownload,
     for id: String
-  ) -> (cancelledBeforeStart: Bool, previous: ActiveDownload?) {
+  ) -> (cancelledBeforeStart: Bool, pausedBeforeStart: Bool, previous: ActiveDownload?) {
     lock.lock()
     defer { lock.unlock() }
     if cancelledBeforeStartSet.remove(id) != nil {
       cancelledBeforeStartOrder.removeAll { $0 == id }
-      return (true, nil)
+      if pausedBeforeStartSet.remove(id) != nil {
+        pausedBeforeStartOrder.removeAll { $0 == id }
+      }
+      return (true, false, nil)
+    }
+    if pausedBeforeStartSet.remove(id) != nil {
+      pausedBeforeStartOrder.removeAll { $0 == id }
+      return (false, true, nil)
     }
     let previous = activeRuns[id]
     activeRuns[id] = run
-    return (false, previous)
+    return (false, false, previous)
   }
 
   private func unregister(_ run: ActiveDownload, for id: String) {
@@ -316,6 +343,15 @@ final class FastModelDownloader: @unchecked Sendable {
     if cancelledBeforeStartOrder.count > Self.maxCancelledBeforeStartCount {
       let oldest = cancelledBeforeStartOrder.removeFirst()
       cancelledBeforeStartSet.remove(oldest)
+    }
+  }
+
+  private func recordPausedBeforeStart(_ id: String) {
+    guard pausedBeforeStartSet.insert(id).inserted else { return }
+    pausedBeforeStartOrder.append(id)
+    if pausedBeforeStartOrder.count > Self.maxCancelledBeforeStartCount {
+      let oldest = pausedBeforeStartOrder.removeFirst()
+      pausedBeforeStartSet.remove(oldest)
     }
   }
 }
@@ -348,6 +384,7 @@ private final class ProbeOperation: NSObject, URLSessionDataDelegate, @unchecked
     var request = URLRequest(url: sourceURL)
     request.httpMethod = "GET"
     request.setValue("bytes=0-0", forHTTPHeaderField: "Range")
+    request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
     request.setValue(FastModelDownloader.userAgent, forHTTPHeaderField: "User-Agent")
     request.timeoutInterval = FastModelDownloader.probeTimeoutSeconds
 
@@ -469,11 +506,16 @@ private final class ProbeOperation: NSObject, URLSessionDataDelegate, @unchecked
     }
 
     if http.statusCode == 200 {
-      let lengthHeader = http.value(forHTTPHeaderField: "Content-Length")
-        .flatMap(Int64.init)
-        .flatMap { $0 > 0 ? $0 : nil }
-      let total = lengthHeader
-        ?? (http.expectedContentLength > 0 ? http.expectedContentLength : (expectedBytes ?? 0))
+      let total: Int64
+      if FastModelDownloader.hasCompressedContentEncoding(http) {
+        total = expectedBytes ?? 0
+      } else {
+        let lengthHeader = http.value(forHTTPHeaderField: "Content-Length")
+          .flatMap(Int64.init)
+          .flatMap { $0 > 0 ? $0 : nil }
+        total = lengthHeader
+          ?? (http.expectedContentLength > 0 ? http.expectedContentLength : (expectedBytes ?? 0))
+      }
       finish(
         .success(
           ProbeResult(
@@ -706,7 +748,7 @@ private final class ActiveDownload: NSObject, URLSessionDataDelegate, @unchecked
 
     do {
       try checkNotCancelled()
-      let probe = try await probeURL()
+      let probe = try await probeURLWithRetries()
       try checkNotCancelled()
 
       if let expected = expectedBytes, probe.totalBytes > 0, probe.totalBytes != expected {
@@ -737,6 +779,7 @@ private final class ActiveDownload: NSObject, URLSessionDataDelegate, @unchecked
 
       try checkNotCancelled()
       await teardown(session: urlSession, queue: queue, flushBeforeClose: true)
+      try checkNotCancelled()
 
       let fm = FileManager.default
       let finalAttrs = try fm.attributesOfItem(atPath: partialURL.path)
@@ -794,6 +837,34 @@ private final class ActiveDownload: NSObject, URLSessionDataDelegate, @unchecked
     await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
       queue.addBarrierBlock {
         continuation.resume()
+      }
+    }
+  }
+
+  private func probeURLWithRetries() async throws -> ProbeResult {
+    var attempt = 0
+    while true {
+      try checkNotCancelled()
+      do {
+        return try await probeURL()
+      } catch let error as FastModelDownloader.DownloadError {
+        switch error {
+        case .cancelled, .backgroundPaused, .rateLimited, .ioFailure, .invalidURL:
+          throw error
+        case .httpStatus(let code) where (400..<500).contains(code):
+          throw error
+        default:
+          break
+        }
+        try checkNotCancelled()
+        attempt += 1
+        if attempt > FastModelDownloader.maxPartRetries { throw error }
+        try await retryBackoff(attempt: attempt)
+      } catch {
+        try checkNotCancelled()
+        attempt += 1
+        if attempt > FastModelDownloader.maxPartRetries { throw error }
+        try await retryBackoff(attempt: attempt)
       }
     }
   }
@@ -864,11 +935,14 @@ private final class ActiveDownload: NSObject, URLSessionDataDelegate, @unchecked
     resolvedBox: URLBox,
     session: URLSession
   ) async throws {
-    var attempt = 0
+    let maxTotalRetries = FastModelDownloader.maxPartRetries * 4
+    var consecutiveFailures = 0
+    var totalRetries = 0
     while true {
       try checkNotCancelled()
       let range = currentPartRange(partIndex)
       if range.isComplete { return }
+      let cursorBefore = range.cursor
 
       do {
         try await runPartRangeTask(
@@ -887,16 +961,28 @@ private final class ActiveDownload: NSObject, URLSessionDataDelegate, @unchecked
         if case .ioFailure = error { throw error }
         if case .httpStatus(404) = error { throw error }
         try checkNotCancelled()
-        attempt += 1
-        if attempt > FastModelDownloader.maxPartRetries { throw error }
+        if currentPartRange(partIndex).cursor > cursorBefore {
+          consecutiveFailures = 0
+        }
+        consecutiveFailures += 1
+        totalRetries += 1
+        if consecutiveFailures > FastModelDownloader.maxPartRetries || totalRetries > maxTotalRetries {
+          throw error
+        }
         try await refreshResolvedURL(into: resolvedBox)
-        try await retryBackoff(attempt: attempt)
+        try await retryBackoff(attempt: consecutiveFailures)
       } catch {
         try checkNotCancelled()
-        attempt += 1
-        if attempt > FastModelDownloader.maxPartRetries { throw error }
+        if currentPartRange(partIndex).cursor > cursorBefore {
+          consecutiveFailures = 0
+        }
+        consecutiveFailures += 1
+        totalRetries += 1
+        if consecutiveFailures > FastModelDownloader.maxPartRetries || totalRetries > maxTotalRetries {
+          throw error
+        }
         try await refreshResolvedURL(into: resolvedBox)
-        try await retryBackoff(attempt: attempt)
+        try await retryBackoff(attempt: consecutiveFailures)
       }
     }
   }
@@ -911,6 +997,7 @@ private final class ActiveDownload: NSObject, URLSessionDataDelegate, @unchecked
     var request = URLRequest(url: url)
     request.httpMethod = "GET"
     request.setValue("bytes=\(start)-\(end)", forHTTPHeaderField: "Range")
+    request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
     request.setValue(FastModelDownloader.userAgent, forHTTPHeaderField: "User-Agent")
 
     let task = session.dataTask(with: request)
@@ -1010,6 +1097,7 @@ private final class ActiveDownload: NSObject, URLSessionDataDelegate, @unchecked
   ) async throws {
     var request = URLRequest(url: url)
     request.httpMethod = "GET"
+    request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
     request.setValue(FastModelDownloader.userAgent, forHTTPHeaderField: "User-Agent")
 
     let task = session.dataTask(with: request)
@@ -1177,6 +1265,7 @@ private final class ActiveDownload: NSObject, URLSessionDataDelegate, @unchecked
     state.headersValidated = true
     state.lastDataTime = Self.uptime
     if state.partIndex < 0 && singleStreamExpected == 0 && http.statusCode == 200
+      && !FastModelDownloader.hasCompressedContentEncoding(http)
       && http.expectedContentLength > 0
     {
       singleStreamExpected = http.expectedContentLength

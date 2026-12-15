@@ -31,27 +31,29 @@ final class KeyboardAppleCleanupRunner: @preconcurrency DirectAppleCleaner {
       completion: @escaping (Result<String, Error>) -> Void
     ) {
       self.completion = completion
-      let work = DispatchWorkItem { [weak self] in
-        MainActor.assumeIsolated {
-          self?.timedOut()
-        }
-      }
-      self.timeoutWork = work
-      DispatchQueue.main.asyncAfter(deadline: .now() + timeoutSeconds, execute: work)
+      scheduleTimeout(after: timeoutSeconds)
 
       let userPrompt = DirectAppleCleanup.buildUserPrompt(text)
       self.task = Task {
         do {
           let model = SystemLanguageModel.default
           guard model.isAvailable else { throw CleanupError.unavailable }
-          let fits = await KeyboardAppleCleanupRunner.fitsModelBudget(
+          let budget = await KeyboardAppleCleanupRunner.checkModelBudget(
             model: model,
             instructions: instructions,
             rawText: text,
             userPrompt: userPrompt
           )
-          guard fits else { throw CleanupError.exceedsContextBudget }
+          guard budget.fits else { throw CleanupError.exceedsContextBudget }
           try Task.checkCancellation()
+          if let measuredTokens = budget.measuredRawTokens {
+            let measuredTimeout = DirectAppleCleanup.timeoutSeconds(
+              estimatedTranscriptTokens: measuredTokens
+            )
+            if measuredTimeout > timeoutSeconds {
+              self.scheduleTimeout(after: measuredTimeout)
+            }
+          }
 
           let session = LanguageModelSession(instructions: instructions)
           let response = try await session.respond(
@@ -64,6 +66,18 @@ final class KeyboardAppleCleanupRunner: @preconcurrency DirectAppleCleaner {
           self.finish(.failure(error))
         }
       }
+    }
+
+    private func scheduleTimeout(after seconds: TimeInterval) {
+      guard !settled else { return }
+      timeoutWork?.cancel()
+      let work = DispatchWorkItem { [weak self] in
+        MainActor.assumeIsolated {
+          self?.timedOut()
+        }
+      }
+      timeoutWork = work
+      DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
     }
 
     func cancel() {
@@ -137,31 +151,32 @@ final class KeyboardAppleCleanupRunner: @preconcurrency DirectAppleCleaner {
   }
 
   #if canImport(FoundationModels)
-  private static func fitsModelBudget(
+  private static func checkModelBudget(
     model: SystemLanguageModel,
     instructions: String,
     rawText: String,
     userPrompt: String
-  ) async -> Bool {
+  ) async -> (fits: Bool, measuredRawTokens: Int?) {
     let contextSize = model.contextSize > 0 ? model.contextSize : DirectAppleCleanup.contextFallbackSize
     if #available(iOS 26.4, *) {
       do {
         let rawTokens = try await model.tokenCount(for: rawText)
-        guard rawTokens <= DirectAppleCleanup.maxTranscriptTokens else { return false }
+        guard rawTokens <= DirectAppleCleanup.maxTranscriptTokens else { return (false, rawTokens) }
         var inputTokens = try await model.tokenCount(for: userPrompt)
         if !instructions.isEmpty {
           inputTokens += try await model.tokenCount(for: instructions)
         }
-        return inputTokens < DirectAppleCleanup.inputTokenBudget(contextSize: contextSize)
+        return (inputTokens < DirectAppleCleanup.inputTokenBudget(contextSize: contextSize), rawTokens)
       } catch {
         // Fall back to character estimate if token counting fails.
       }
     }
-    return DirectAppleCleanup.fitsBudget(
+    let fits = DirectAppleCleanup.fitsBudget(
       instructions: instructions,
       rawText: rawText,
       contextSize: contextSize
     )
+    return (fits, nil)
   }
   #endif
 }
