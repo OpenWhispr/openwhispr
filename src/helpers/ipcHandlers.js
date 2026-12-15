@@ -9088,8 +9088,10 @@ class IPCHandlers {
       try {
         const modelManager = require("./modelManagerBridge").default;
         const previousModelId = modelManager.currentServerModelId;
+        // Let active answers finish. A replacement server owns its own GPU state.
+        const stopped = await modelManager.stopServerWhenIdle({ cancelOnReuse: false });
+        if (!stopped) return { success: true };
         modelManager.serverManager.resetGpuDetection();
-        await modelManager.stopServer();
 
         // Restart server with previous model so Vulkan binary is picked up
         if (previousModelId) {
@@ -9159,7 +9161,7 @@ class IPCHandlers {
         if (result.success) {
           process.env.LLAMA_VULKAN_ENABLED = "true";
           delete process.env.LLAMA_GPU_BACKEND;
-          modelManager.serverManager.cachedServerBinaryPaths = null;
+          modelManager.serverManager.invalidateBinaryCache();
           await this.environmentManager.saveAllKeysToEnvFile().catch(() => {});
           // The next inference picks up the new Vulkan binary. The pack can land in
           // the background after onboarding, so an answer in progress finishes first.
@@ -9199,7 +9201,7 @@ class IPCHandlers {
 
         delete process.env.LLAMA_VULKAN_ENABLED;
         delete process.env.LLAMA_GPU_BACKEND;
-        modelManager.serverManager.cachedServerBinaryPaths = null;
+        modelManager.serverManager.invalidateBinaryCache();
         this.environmentManager.saveAllKeysToEnvFile().catch(() => {});
 
         return result;

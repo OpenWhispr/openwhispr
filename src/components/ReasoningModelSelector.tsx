@@ -94,6 +94,7 @@ function GpuStatusBadge() {
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [activating, setActivating] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   const [activationFailed, setActivationFailed] = useState(false);
   const [dismissed, setDismissed] = useState(
     () => localStorage.getItem("llamaVulkanBannerDismissed") === "true"
@@ -103,7 +104,7 @@ function GpuStatusBadge() {
   const requests = useRef({ status: 0, action: 0 });
 
   useEffect(() => {
-    if ((!visible && !activating) || downloading) return;
+    if ((!visible && !activating) || downloading || retrying) return;
     let cancelled = false;
     const poll = () => {
       const request = ++requests.current.status;
@@ -129,7 +130,7 @@ function GpuStatusBadge() {
       cancelled = true;
       clearInterval(id);
     };
-  }, [platform, visible, activating, downloading]);
+  }, [platform, visible, activating, downloading, retrying]);
 
   useEffect(() => {
     let cancelled = false;
@@ -213,10 +214,17 @@ function GpuStatusBadge() {
   };
 
   const handleRetry = async () => {
+    const action = ++requests.current.action;
     requests.current.status++;
-    setActivationFailed(false);
-    setActivating(true);
-    await window.electronAPI?.llamaGpuReset?.();
+    setRetrying(true);
+    try {
+      const result = await window.electronAPI?.llamaGpuReset?.();
+      if (action === requests.current.action) setActivationFailed(!result?.success);
+    } catch {
+      if (action === requests.current.action) setActivationFailed(true);
+    } finally {
+      if (action === requests.current.action) setRetrying(false);
+    }
   };
 
   // State 1: macOS
@@ -269,7 +277,7 @@ function GpuStatusBadge() {
   }
 
   // State 5: Activating
-  if (activating) {
+  if (activating || retrying) {
     return (
       <div className="flex items-center gap-1.5 mt-2 px-1">
         <span className="inline-block w-1.5 h-1.5 rounded-full shrink-0 bg-brand-solid animate-pulse" />
@@ -283,16 +291,23 @@ function GpuStatusBadge() {
     const isGpu = serverStatus?.gpuAccelerated && serverStatus?.backend === "vulkan";
 
     // State 6: Activation failed
-    if (!isGpu && activationFailed) {
+    if (!isGpu && (activationFailed || serverStatus?.vulkanBlockedByWindows)) {
       return (
         <div className="mt-2 flex items-start justify-between gap-3 rounded-md border border-amber-solid/40 bg-amber-solid/5 p-2.5">
           <div className="flex min-w-0 items-start gap-2">
             <CircleAlert size={15} className="mt-0.5 shrink-0 text-amber-solid" />
             <div className="min-w-0">
               <p className="text-xs font-medium text-primary">{t("gpu.activationFailed")}</p>
-              <p className="mt-0.5 text-xs leading-snug text-secondary">
-                {t("gpu.reasoningActivationFailedDescription")}
-              </p>
+              {serverStatus?.vulkanBlockedByWindows && (
+                <p className="mt-0.5 text-xs leading-snug text-secondary">
+                  {t("gpu.blockedByWindows")}
+                </p>
+              )}
+              {serverStatus?.running && serverStatus.backend === "cpu" && (
+                <p className="mt-0.5 text-xs leading-snug text-secondary">
+                  {t("gpu.reasoningActivationFailedDescription")}
+                </p>
+              )}
               <Button
                 type="button"
                 onClick={handleRetry}
