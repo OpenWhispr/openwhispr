@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Easing, Pressable, StyleSheet, View } from 'react-native';
+import { Animated, Easing, StyleSheet, TouchableOpacity, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { Text } from '@/components/ui/Text';
 import { SystemIcon } from '@/components/ui/SystemIcon';
@@ -189,12 +189,13 @@ export function DrumrollStage({
   const orbBg = darkText ? styles.orbBgLight : styles.orbBgDark;
 
   return (
-    <Pressable
+    <TouchableOpacity
+      activeOpacity={0.9}
       onPress={onReveal}
       testID="wrapped-reveal-button"
       accessibilityRole="button"
       accessibilityLabel="Reveal Answer"
-      style={({ pressed }) => [styles.drumrollContainer, pressed && styles.drumrollPressed]}
+      style={styles.drumrollContainer}
     >
       <View testID="wrapped-drumroll" className="items-center justify-center gap-6">
         <View className="h-24 w-24 items-center justify-center">
@@ -249,7 +250,7 @@ export function DrumrollStage({
           </Text>
         </View>
       </View>
-    </Pressable>
+    </TouchableOpacity>
   );
 }
 
@@ -534,15 +535,16 @@ export function TwinVennVisual({
           <Text className="text-[11px] font-black tracking-wider text-[#D8FF4E]">100% MATCH</Text>
         </Animated.View>
       </View>
-      <Pressable
+      <TouchableOpacity
+        activeOpacity={0.82}
         onPress={onReroll}
         testID="wrapped-twin-reroll"
         accessibilityRole="button"
         accessibilityLabel="Meet another twin"
-        style={({ pressed }) => [styles.darkActionPill, pressed && styles.pillPressed]}
+        style={styles.darkActionPill}
       >
-        <Text className="text-xs font-bold text-white">Meet another twin</Text>
-      </Pressable>
+        <Text style={styles.darkActionText}>Meet another twin</Text>
+      </TouchableOpacity>
     </View>
   );
 }
@@ -576,9 +578,6 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  drumrollPressed: {
-    opacity: 0.92,
   },
   orbBgLight: {
     backgroundColor: 'rgba(0, 0, 0, 0.08)',
@@ -726,10 +725,12 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     borderRadius: 999,
     backgroundColor: '#111115',
-    paddingHorizontal: 16,
-    paddingVertical: 8,
+    paddingHorizontal: 18,
+    paddingVertical: 10,
   },
-  pillPressed: {
-    transform: [{ scale: 0.96 }],
+  darkActionText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#FFFFFF',
   },
 });

@@ -9,6 +9,7 @@ import {
   ScrollView,
   Share,
   StyleSheet,
+  TouchableOpacity,
   View,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
@@ -61,6 +62,7 @@ export function WrappedModal({ visible, onClose }: WrappedModalProps) {
   const [twinIndex, setTwinIndex] = useState(0);
   const [rollingStat, setRollingStat] = useState<string | null>(null);
   const [shareStatus, setShareStatus] = useState<'copied' | 'shared' | 'failed' | null>(null);
+  const [stageOverflows, setStageOverflows] = useState(false);
 
   const heroScale = useRef(new Animated.Value(1)).current;
   const heroOpacity = useRef(new Animated.Value(1)).current;
@@ -70,6 +72,9 @@ export function WrappedModal({ visible, onClose }: WrappedModalProps) {
   const stampScale = useRef(new Animated.Value(1)).current;
   const decryptTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isSharingRef = useRef(false);
+  const stageViewportHeightRef = useRef(0);
+  const stageContentHeightRef = useRef(0);
+  const stageOverflowsRef = useRef(false);
 
   const slide: MobileWrappedSlide = MOBILE_WRAPPED_SLIDES[slideIndex];
   const palette = slide.palette;
@@ -130,10 +135,22 @@ export function WrappedModal({ visible, onClose }: WrappedModalProps) {
     triggerHeroSpring();
   }, [reducedMotion, slide.id, triggerHeroSpring]);
 
+  const updateStageOverflow = useCallback(() => {
+    const overflows =
+      stageViewportHeightRef.current > 0 &&
+      stageContentHeightRef.current > stageViewportHeightRef.current + 8;
+    if (overflows !== stageOverflowsRef.current) {
+      stageOverflowsRef.current = overflows;
+      setStageOverflows(overflows);
+    }
+  }, []);
+
   const goToSlide = useCallback(
     (nextIndex: number, startRevealed: boolean) => {
       const clamped = Math.max(0, Math.min(MOBILE_WRAPPED_SLIDES.length - 1, nextIndex));
       resetSlideGags();
+      stageOverflowsRef.current = false;
+      setStageOverflows(false);
       setBurstKey(0);
       setSlideIndex(clamped);
       const shouldReveal = startRevealed || Boolean(MOBILE_WRAPPED_SLIDES[clamped].isCover);
@@ -171,16 +188,35 @@ export function WrappedModal({ visible, onClose }: WrappedModalProps) {
     onClose();
   }, [onClose]);
 
+  const handleStageTap = useCallback(() => {
+    if (slideIndex < MOBILE_WRAPPED_SLIDES.length - 1) {
+      advance();
+    }
+  }, [advance, slideIndex]);
+
   const swipeActionsRef = useRef({ advance, goBack });
   swipeActionsRef.current = { advance, goBack };
 
   const panResponder = useMemo(
     () =>
       PanResponder.create({
-        onMoveShouldSetPanResponder: (_evt, gesture) =>
-          Math.abs(gesture.dx) > 22 && Math.abs(gesture.dx) > Math.abs(gesture.dy) * 1.4,
+        onMoveShouldSetPanResponder: (_evt, gesture) => {
+          const absX = Math.abs(gesture.dx);
+          const absY = Math.abs(gesture.dy);
+          if (absX > 20 && absX > absY * 1.2) return true;
+          if (!stageOverflowsRef.current && absY > 20 && absY > absX * 1.2) return true;
+          return false;
+        },
         onPanResponderRelease: (_evt, gesture) => {
-          if (gesture.dx < -SWIPE_THRESHOLD) {
+          const absX = Math.abs(gesture.dx);
+          const absY = Math.abs(gesture.dy);
+          if (absY >= absX && !stageOverflowsRef.current) {
+            if (gesture.dy < -SWIPE_THRESHOLD) {
+              swipeActionsRef.current.advance();
+            } else if (gesture.dy > SWIPE_THRESHOLD) {
+              swipeActionsRef.current.goBack();
+            }
+          } else if (gesture.dx < -SWIPE_THRESHOLD) {
             swipeActionsRef.current.advance();
           } else if (gesture.dx > SWIPE_THRESHOLD) {
             swipeActionsRef.current.goBack();
@@ -433,7 +469,8 @@ export function WrappedModal({ visible, onClose }: WrappedModalProps) {
               >
                 {displayWord}
               </Text>
-              <Pressable
+              <TouchableOpacity
+                activeOpacity={0.8}
                 onPress={() => {
                   safeHaptics('light');
                   setRouletteWord(null);
@@ -442,12 +479,12 @@ export function WrappedModal({ visible, onClose }: WrappedModalProps) {
                 testID="wrapped-guess-button"
                 accessibilityRole="button"
                 accessibilityLabel={showingGuess ? 'Guess again' : 'Take a wild guess'}
-                style={({ pressed }) => [styles.glassActionPill, pressed && styles.pillPressed]}
+                style={styles.glassActionPill}
               >
-                <Text className="text-xs font-bold text-white">
+                <Text style={styles.glassActionText}>
                   {showingGuess ? 'Guess again' : 'Take a wild guess'}
                 </Text>
-              </Pressable>
+              </TouchableOpacity>
             </View>
           </View>
         );
@@ -512,22 +549,17 @@ export function WrappedModal({ visible, onClose }: WrappedModalProps) {
                   </Text>
                 </Animated.View>
               ) : null}
-              <Pressable
+              <TouchableOpacity
+                activeOpacity={0.82}
                 onPress={handleDecrypt}
                 testID="wrapped-decrypt-button"
                 accessibilityRole="button"
                 accessibilityLabel="Attempt Cloud Decryption"
-                style={({ pressed }) => [
-                  styles.accentActionPill,
-                  { backgroundColor: palette.accent },
-                  pressed && styles.pillPressed,
-                ]}
+                style={[styles.accentActionPill, { backgroundColor: palette.accent }]}
               >
-                <SystemIcon name="lock.fill" mdName="Lock" size={13} color="#111115" />
-                <Text className="text-xs font-extrabold text-[#111115]">
-                  Attempt Cloud Decryption
-                </Text>
-              </Pressable>
+                <SystemIcon name="lock.fill" mdName="Lock" size={14} color="#111115" />
+                <Text style={styles.accentActionText}>Attempt Cloud Decryption</Text>
+              </TouchableOpacity>
             </Animated.View>
           </View>
         );
@@ -602,18 +634,15 @@ export function WrappedModal({ visible, onClose }: WrappedModalProps) {
               </View>
 
               <View className="mt-3 flex-row gap-2">
-                <Pressable
+                <TouchableOpacity
+                  activeOpacity={0.85}
                   onPress={() => {
                     handleShare().catch(() => undefined);
                   }}
                   testID="wrapped-share-button"
                   accessibilityRole="button"
                   accessibilityLabel="Share"
-                  style={({ pressed }) => [
-                    styles.sharePrimaryButton,
-                    { backgroundColor: palette.accent },
-                    pressed && styles.sharePressed,
-                  ]}
+                  style={[styles.sharePrimaryButton, { backgroundColor: palette.accent }]}
                 >
                   <SystemIcon
                     name="square.and.arrow.up"
@@ -621,23 +650,21 @@ export function WrappedModal({ visible, onClose }: WrappedModalProps) {
                     size={14}
                     color="#111115"
                   />
-                  <Text className="text-xs font-extrabold text-[#111115]">Share</Text>
-                </Pressable>
-                <Pressable
+                  <Text style={styles.sharePrimaryText}>Share</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  activeOpacity={0.8}
                   onPress={() => {
                     handleCopyCaption().catch(() => undefined);
                   }}
                   testID="wrapped-copy-button"
                   accessibilityRole="button"
                   accessibilityLabel="Copy"
-                  style={({ pressed }) => [
-                    styles.shareSecondaryButton,
-                    pressed && styles.sharePressed,
-                  ]}
+                  style={styles.shareSecondaryButton}
                 >
                   <SystemIcon name="doc.on.doc" mdName="Copy" size={14} color="#FFFFFF" />
-                  <Text className="text-xs font-bold text-white">Copy</Text>
-                </Pressable>
+                  <Text style={styles.shareSecondaryText}>Copy</Text>
+                </TouchableOpacity>
               </View>
 
               {shareStatus ? (
@@ -670,7 +697,7 @@ export function WrappedModal({ visible, onClose }: WrappedModalProps) {
       testID="wrapped-modal"
       {...panResponder.panHandlers}
     >
-      <StatusBar style={palette.darkText ? 'dark' : 'light'} />
+      <StatusBar style={palette.darkText ? 'dark' : 'light'} animated />
 
       <View pointerEvents="none" style={StyleSheet.absoluteFill}>
         <View
@@ -775,7 +802,8 @@ export function WrappedModal({ visible, onClose }: WrappedModalProps) {
               <WrappedBrandTile size={26} />
               <Text style={[styles.headerBrandText, headerInk]}>OpenWhispr Wrapped</Text>
             </View>
-            <Pressable
+            <TouchableOpacity
+              activeOpacity={0.8}
               onPress={handleClose}
               testID="wrapped-modal-close"
               hitSlop={CLOSE_HIT_SLOP}
@@ -792,7 +820,7 @@ export function WrappedModal({ visible, onClose }: WrappedModalProps) {
                 size={15}
                 color={palette.darkText ? '#111115' : '#FFFFFF'}
               />
-            </Pressable>
+            </TouchableOpacity>
           </View>
 
           <View className="gap-2 pt-1">
@@ -820,7 +848,13 @@ export function WrappedModal({ visible, onClose }: WrappedModalProps) {
             onReveal={revealNow}
           />
         ) : (
-          <View className="flex-1">
+          <View
+            className="flex-1"
+            onLayout={(event) => {
+              stageViewportHeightRef.current = event.nativeEvent.layout.height;
+              updateStageOverflow();
+            }}
+          >
             {showRevealBurst ? (
               <ShockwaveSparks
                 accent={palette.accent}
@@ -832,16 +866,28 @@ export function WrappedModal({ visible, onClose }: WrappedModalProps) {
               className="flex-1"
               contentContainerStyle={styles.stageScrollContent}
               showsVerticalScrollIndicator={false}
+              scrollEnabled={stageOverflows}
               bounces={false}
+              onContentSizeChange={(_w, h) => {
+                stageContentHeightRef.current = h;
+                updateStageOverflow();
+              }}
             >
-              <Animated.View
-                style={{
-                  opacity: heroOpacity,
-                  transform: [{ scale: heroScale }],
-                }}
+              <Pressable
+                onPress={handleStageTap}
+                disabled={slideIndex >= MOBILE_WRAPPED_SLIDES.length - 1}
+                testID="wrapped-stage-tap"
+                style={styles.stageTapArea}
               >
-                {renderAnswerHero()}
-              </Animated.View>
+                <Animated.View
+                  style={{
+                    opacity: heroOpacity,
+                    transform: [{ scale: heroScale }],
+                  }}
+                >
+                  {renderAnswerHero()}
+                </Animated.View>
+              </Pressable>
             </ScrollView>
           </View>
         )}
@@ -849,7 +895,8 @@ export function WrappedModal({ visible, onClose }: WrappedModalProps) {
         {/* Bottom Navigation */}
         <View className="flex-row items-center justify-between pt-2">
           {slideIndex > 0 ? (
-            <Pressable
+            <TouchableOpacity
+              activeOpacity={0.8}
               onPress={goBack}
               testID="wrapped-back-button"
               accessibilityRole="button"
@@ -866,23 +913,20 @@ export function WrappedModal({ visible, onClose }: WrappedModalProps) {
                 color={palette.darkText ? '#111115' : '#FFFFFF'}
               />
               <Text style={[styles.navBackText, headerInk]}>Back</Text>
-            </Pressable>
+            </TouchableOpacity>
           ) : (
             <View />
           )}
 
           {!isWaitingReveal ? (
             slideIndex < MOBILE_WRAPPED_SLIDES.length - 1 ? (
-              <Pressable
+              <TouchableOpacity
+                activeOpacity={0.85}
                 onPress={advance}
                 testID="wrapped-next-button"
                 accessibilityRole="button"
                 accessibilityLabel={slideIndex === 0 ? 'Unwrap' : 'Next'}
-                style={({ pressed }) => [
-                  styles.navNextPill,
-                  { backgroundColor: palette.accent },
-                  pressed && styles.pillPressed,
-                ]}
+                style={[styles.navNextPill, { backgroundColor: palette.accent }]}
               >
                 <Text
                   style={[
@@ -898,9 +942,10 @@ export function WrappedModal({ visible, onClose }: WrappedModalProps) {
                   size={14}
                   color={palette.darkText ? '#FFFFFF' : '#111115'}
                 />
-              </Pressable>
+              </TouchableOpacity>
             ) : (
-              <Pressable
+              <TouchableOpacity
+                activeOpacity={0.8}
                 onPress={replay}
                 testID="wrapped-replay-button"
                 accessibilityRole="button"
@@ -913,8 +958,8 @@ export function WrappedModal({ visible, onClose }: WrappedModalProps) {
                   size={13}
                   color="#FFFFFF"
                 />
-                <Text className="text-xs font-bold text-white">Replay</Text>
-              </Pressable>
+                <Text style={styles.navReplayText}>Replay</Text>
+              </TouchableOpacity>
             )
           ) : null}
         </View>
@@ -955,6 +1000,10 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     justifyContent: 'center',
     paddingVertical: 12,
+  },
+  stageTapArea: {
+    flex: 1,
+    justifyContent: 'center',
   },
   bgOrbTop: {
     position: 'absolute',
@@ -1117,26 +1166,31 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     borderRadius: 999,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.28)',
-    backgroundColor: 'rgba(255, 255, 255, 0.16)',
-    paddingHorizontal: 16,
-    paddingVertical: 8,
+    borderColor: 'rgba(255, 255, 255, 0.32)',
+    backgroundColor: 'rgba(255, 255, 255, 0.18)',
+    paddingHorizontal: 18,
+    paddingVertical: 9,
+  },
+  glassActionText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#FFFFFF',
   },
   accentActionPill: {
-    marginTop: 6,
+    marginTop: 8,
     alignSelf: 'center',
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    justifyContent: 'center',
+    gap: 7,
     borderRadius: 999,
-    paddingHorizontal: 16,
-    paddingVertical: 9,
+    paddingHorizontal: 18,
+    paddingVertical: 11,
   },
-  pillPressed: {
-    transform: [{ scale: 0.96 }],
-  },
-  sharePressed: {
-    transform: [{ scale: 0.97 }],
+  accentActionText: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#111115',
   },
   redactedChip: {
     borderRadius: 8,
@@ -1199,24 +1253,38 @@ const styles = StyleSheet.create({
   },
   sharePrimaryButton: {
     flex: 1,
+    minHeight: 42,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
     borderRadius: 12,
-    paddingVertical: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+  },
+  sharePrimaryText: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: '#111115',
   },
   shareSecondaryButton: {
     flex: 1,
+    minHeight: 42,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.22)',
-    backgroundColor: 'rgba(255, 255, 255, 0.1)',
-    paddingVertical: 10,
+    borderColor: 'rgba(255, 255, 255, 0.24)',
+    backgroundColor: 'rgba(255, 255, 255, 0.14)',
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+  },
+  shareSecondaryText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#FFFFFF',
   },
   shareStatusText: {
     marginTop: 8,
@@ -1234,15 +1302,18 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    height: 36,
+    height: 40,
     borderRadius: 999,
-    paddingHorizontal: 14,
+    borderWidth: 1,
+    paddingHorizontal: 16,
   },
   navBackLight: {
-    backgroundColor: 'rgba(0, 0, 0, 0.09)',
+    backgroundColor: 'rgba(17, 17, 21, 0.14)',
+    borderColor: 'rgba(17, 17, 21, 0.18)',
   },
   navBackDark: {
-    backgroundColor: 'rgba(255, 255, 255, 0.14)',
+    backgroundColor: 'rgba(255, 255, 255, 0.18)',
+    borderColor: 'rgba(255, 255, 255, 0.22)',
   },
   navBackText: {
     fontSize: 13,
@@ -1251,10 +1322,11 @@ const styles = StyleSheet.create({
   navNextPill: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 6,
-    height: 36,
+    height: 40,
     borderRadius: 999,
-    paddingHorizontal: 18,
+    paddingHorizontal: 20,
   },
   navNextText: {
     fontSize: 13,
@@ -1263,12 +1335,18 @@ const styles = StyleSheet.create({
   navReplayPill: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 6,
-    height: 36,
+    height: 40,
     borderRadius: 999,
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.22)',
-    backgroundColor: 'rgba(255, 255, 255, 0.1)',
-    paddingHorizontal: 16,
+    borderColor: 'rgba(255, 255, 255, 0.24)',
+    backgroundColor: 'rgba(255, 255, 255, 0.14)',
+    paddingHorizontal: 18,
+  },
+  navReplayText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#FFFFFF',
   },
 });

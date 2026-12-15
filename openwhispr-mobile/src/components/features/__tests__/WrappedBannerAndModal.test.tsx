@@ -58,7 +58,7 @@ test('isWrapped2026Active gates banner to Dec 2026 through Jan 2027', () => {
   expect(isWrapped2026Active(new Date(2027, 1, 1))).toBe(false);
 });
 
-test('WrappedBanner triggers open and dismiss with haptics', () => {
+test('WrappedBanner triggers open when tapping anywhere on the banner and dismiss separately', () => {
   const onOpen = jest.fn();
   const onDismiss = jest.fn();
 
@@ -67,12 +67,21 @@ test('WrappedBanner triggers open and dismiss with haptics', () => {
   expect(screen.getByText('2026 WRAPPED')).toBeTruthy();
   expect(screen.getByText('Your 2026 OpenWhispr Wrapped is ready')).toBeTruthy();
 
-  fireEvent.press(screen.getByTestId('wrapped-banner-cta'));
+  // Tapping anywhere on the banner (e.g., the title area) opens Wrapped
+  fireEvent.press(screen.getByText('Your 2026 OpenWhispr Wrapped is ready'));
   expect(onOpen).toHaveBeenCalledTimes(1);
   expect(mockSafeHaptics).toHaveBeenCalledWith('selection');
 
-  fireEvent.press(screen.getByTestId('wrapped-banner-dismiss'));
+  // Tapping the banner CTA testID also opens Wrapped
+  fireEvent.press(screen.getByTestId('wrapped-banner-cta'));
+  expect(onOpen).toHaveBeenCalledTimes(2);
+
+  // Dismiss button has explicit top-right positioning and does not trigger onOpen
+  const dismissBtn = screen.getByTestId('wrapped-banner-dismiss');
+  expect(typeof dismissBtn.props.style).not.toBe('function');
+  fireEvent.press(dismissBtn);
   expect(onDismiss).toHaveBeenCalledTimes(1);
+  expect(onOpen).toHaveBeenCalledTimes(2);
   expect(mockSafeHaptics).toHaveBeenCalledWith('light');
 });
 
@@ -89,8 +98,8 @@ test('WrappedModal covers Tap to Reveal, guesses, decrypt, twins, plotTwist, sha
   expect(screen.getByText('OpenWhispr Wrapped')).toBeTruthy();
   expect(screen.queryByText(/0 BYTES ANALYZED/i)).toBeNull();
 
-  // Advance to Question 01 (Top Word)
-  fireEvent.press(screen.getByTestId('wrapped-next-button'));
+  // Advance from Cover by tapping anywhere on the stage
+  fireEvent.press(screen.getByTestId('wrapped-stage-tap'));
   expect(screen.getByTestId('wrapped-question-topWord')).toBeTruthy();
   expect(screen.queryByTestId('wrapped-answer-topWord')).toBeNull();
 
@@ -109,6 +118,10 @@ test('WrappedModal covers Tap to Reveal, guesses, decrypt, twins, plotTwist, sha
   expect(mockSafeHaptics).toHaveBeenCalledWith('heavy');
   fireEvent.press(screen.getByTestId('wrapped-guess-button'));
   expect(screen.getByText('"sourdough"')).toBeTruthy();
+
+  // Tapping anywhere on a revealed slide advances to the next slide
+  fireEvent.press(screen.getByTestId('wrapped-stage-tap'));
+  expect(screen.getByTestId('wrapped-question-peakHour')).toBeTruthy();
 
   // Jump to Slide 5 (Meeting Topic) and test Decrypt counter
   fireEvent.press(screen.getByLabelText('Go to slide 5'));
