@@ -380,8 +380,19 @@ it('renders a collapsible "Which model do I need?" disclosure footer', async () 
 });
 
 describe('when GGUF cleanup is disabled', () => {
+  let gateSpy: jest.SpyInstance;
+
   beforeEach(() => {
+    const { Platform } = require('react-native');
+    const localCleanupCatalog = require('@/lib/localCleanupCatalog');
+    gateSpy = jest
+      .spyOn(localCleanupCatalog, 'isLocalCleanupGgufEnabled')
+      .mockImplementation(() => Platform.OS !== 'ios');
     mockCleanup.isAvailable.mockReturnValue(false);
+  });
+
+  afterEach(() => {
+    gateSpy.mockRestore();
   });
 
   it('hides OpenWhispr Text Edit options and GGUF help copy in unfiltered view', async () => {

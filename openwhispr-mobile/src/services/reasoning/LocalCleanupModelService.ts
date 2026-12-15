@@ -345,13 +345,10 @@ export class LocalCleanupModelService {
   }
 
   static async stagedDownloadBytes(key: LocalCleanupModelKey): Promise<number> {
-    const dirs = await getExistingCleanupDirs();
-    let best = 0;
-    for (const dir of dirs) {
-      const bytes = await readStagedPartialBytes(stagingFileUri(dir, key)).catch(() => 0);
-      if (bytes > best) best = bytes;
-    }
-    return best;
+    if (!this.isAvailable()) return 0;
+    const dir = await getCleanupModelsDir();
+    if (!dir) return 0;
+    return readStagedPartialBytes(stagingFileUri(dir, key)).catch(() => 0);
   }
 
   /**
