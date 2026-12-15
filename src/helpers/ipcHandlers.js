@@ -52,7 +52,10 @@ const { openExternalUrl } = require("./externalUrlOpener");
 const { hasLinuxMailtoHandler } = require("./connectors/emailConnector");
 const { PRIVACY_SETTINGS_URL, usesAppControlPicker } = require("./macAppControl");
 const { resolveFailedGpuBackends } = require("./whisper");
-const { WHISPER_GPU_FAILURE_REASON_KEYS } = require("./whisperGpuFailureReason");
+const {
+  LLAMA_GPU_FAILURE_KEYS,
+  WHISPER_GPU_FAILURE_REASON_KEYS,
+} = require("./whisperGpuFailureReason");
 const { BYOK_API_KEYS } = require("../config/secretKeys");
 const { dictionaryWordKey } = require("../utils/dictionaryWordKey");
 const tokenStore = require("./tokenStore");
@@ -1071,6 +1074,12 @@ class IPCHandlers {
     this.parakeetManager = managers.parakeetManager;
     const localModelManager = require("./modelManagerBridge").default;
     this._initLocalModelPolicy(localModelManager);
+    this._pendingLlamaReloadModelId = null;
+    if (localModelManager?.serverManager) {
+      localModelManager.serverManager.onGpuFallback = ({ reason }) => {
+        this._recordLlamaGpuFailure(reason);
+      };
+    }
     this.dictationCleanupPrewarm = createLocalCleanupPrewarm(localModelManager);
     this.dictationSpeechPrewarm = createLocalSpeechPrewarm({
       parakeetManager: this.parakeetManager,
@@ -2351,6 +2360,21 @@ class IPCHandlers {
     } else {
       this._syncStartupEnv({}, ["WHISPER_GPU_FAILED", reasonKey]);
     }
+  }
+
+  _recordLlamaGpuFailure(reason) {
+    this._syncStartupEnv(
+      {
+        [LLAMA_GPU_FAILURE_KEYS.failed]: "true",
+        ...(reason ? { [LLAMA_GPU_FAILURE_KEYS.reason]: reason } : {}),
+      },
+      reason ? [] : [LLAMA_GPU_FAILURE_KEYS.reason]
+    );
+  }
+
+  _clearLlamaGpuFailure(modelManager) {
+    modelManager.serverManager.clearGpuFailure();
+    this._syncStartupEnv({}, [LLAMA_GPU_FAILURE_KEYS.failed, LLAMA_GPU_FAILURE_KEYS.reason]);
   }
 
   // The control panel shows the GPU pack notice. An app started to the tray
@@ -9087,16 +9111,20 @@ class IPCHandlers {
     ipcMain.handle("llama-gpu-reset", async () => {
       try {
         const modelManager = require("./modelManagerBridge").default;
-        const previousModelId = modelManager.currentServerModelId;
+        const previousModelId =
+          modelManager.currentServerModelId || this._pendingLlamaReloadModelId;
+        this._pendingLlamaReloadModelId = null;
+        this._clearLlamaGpuFailure(modelManager);
         modelManager.serverManager.resetGpuDetection();
         await modelManager.stopServer();
 
         // Restart server with previous model so Vulkan binary is picked up
+        const willRestart = Boolean(previousModelId);
         if (previousModelId) {
           modelManager.prewarmServer(previousModelId).catch(() => {});
         }
 
-        return { success: true };
+        return { success: true, willRestart };
       } catch (error) {
         return { success: false, error: error.message };
       }
@@ -9123,9 +9151,15 @@ class IPCHandlers {
           const LlamaVulkanManager = require("./llamaVulkanManager");
           this._llamaVulkanManager = new LlamaVulkanManager();
         }
-        return this._llamaVulkanManager.getStatus();
+        const enabled = (process.env.LLAMA_VULKAN_ENABLED || "").toLowerCase() !== "false";
+        const status = this._llamaVulkanManager.getStatus();
+        return {
+          ...status,
+          downloaded: enabled && status.downloaded,
+          needsUpdate: enabled && status.needsUpdate,
+        };
       } catch (error) {
-        return { supported: false, downloaded: false, error: error.message };
+        return { supported: false, downloaded: false, needsUpdate: false, error: error.message };
       }
     });
 
@@ -9138,7 +9172,11 @@ class IPCHandlers {
 
         // Stop Vulkan server before downloading to release file locks on DLLs (Windows EBUSY)
         const modelManager = require("./modelManagerBridge").default;
-        if (modelManager.serverManager.activeBackend === "vulkan") {
+        const previousModelId = modelManager.currentServerModelId;
+        if (
+          modelManager.serverManager.activeBackend === "vulkan" ||
+          modelManager.serverManager.startingRequest
+        ) {
           await modelManager.stopServer().catch((err) => {
             debugLogger.warn("Failed to stop Vulkan server before download", {
               error: err.message,
@@ -9157,11 +9195,10 @@ class IPCHandlers {
         });
 
         if (result.success) {
-          process.env.LLAMA_VULKAN_ENABLED = "true";
-          delete process.env.LLAMA_GPU_BACKEND;
+          this._syncStartupEnv({ LLAMA_VULKAN_ENABLED: "true" }, ["LLAMA_GPU_BACKEND"]);
           modelManager.serverManager.cachedServerBinaryPaths = null;
-          modelManager.serverManager.clearGpuFailure();
-          await this.environmentManager.saveAllKeysToEnvFile().catch(() => {});
+          this._clearLlamaGpuFailure(modelManager);
+          this._pendingLlamaReloadModelId = previousModelId;
           // The next inference picks up the new Vulkan binary. The pack can land in
           // the background after onboarding, so an answer in progress finishes first.
           modelManager.stopServerWhenIdle({ cancelOnReuse: false }).catch(() => {});
@@ -9192,17 +9229,25 @@ class IPCHandlers {
         }
 
         const modelManager = require("./modelManagerBridge").default;
-        if (modelManager.serverManager.activeBackend === "vulkan") {
-          await modelManager.stopServer();
+        this._pendingLlamaReloadModelId = null;
+        if (
+          modelManager.serverManager.activeBackend === "vulkan" ||
+          modelManager.serverManager.startingRequest
+        ) {
+          await modelManager.stopServer().catch(() => {});
         }
 
         const result = await this._llamaVulkanManager.deleteBinary();
 
-        delete process.env.LLAMA_VULKAN_ENABLED;
-        delete process.env.LLAMA_GPU_BACKEND;
+        if (result.error) {
+          // Files Windows wouldn't let go of are switched off instead: a pack on
+          // disk is used unless LLAMA_VULKAN_ENABLED says "false" (#3822).
+          this._syncStartupEnv({ LLAMA_VULKAN_ENABLED: "false" }, ["LLAMA_GPU_BACKEND"]);
+        } else {
+          this._syncStartupEnv({}, ["LLAMA_VULKAN_ENABLED", "LLAMA_GPU_BACKEND"]);
+        }
         modelManager.serverManager.cachedServerBinaryPaths = null;
-        modelManager.serverManager.clearGpuFailure();
-        this.environmentManager.saveAllKeysToEnvFile().catch(() => {});
+        this._clearLlamaGpuFailure(modelManager);
 
         return result;
       } catch (error) {

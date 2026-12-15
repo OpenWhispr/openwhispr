@@ -1,33 +1,36 @@
+const fs = require("fs");
+const path = require("path");
 const GpuBinaryManager = require("./gpuBinaryManager");
-const { LLAMA_CPP_TAG } = require("./llamaCppRelease");
+const {
+  LLAMA_CPP_TAG,
+  LLAMA_VULKAN_EXPECTED_DIGESTS,
+  LLAMA_VULKAN_EXPECTED_SIZES,
+} = require("./llamaCppRelease");
+const { WINDOWS_MSVC_RUNTIME_LIBRARIES } = require("./whisperCppRelease");
 
 const BIN_SUBDIR = "llama-vulkan";
 const SIGNED_WINDOWS_REPO = "OpenWhispr/openwhispr";
 
-// Pinned sha256 and archive sizes per tested upstream ggml-org/llama.cpp tag;
-// custom LLAMA_CPP_VERSION overrides without an entry fall back to the GitHub
-// Releases API + API digest.
-const EXPECTED_DIGESTS = {
-  b12110: {
-    "llama-b12110-bin-win-vulkan-x64.zip":
-      "9732a5e48887ca54d0bfe4af4324dc85fd56cd8cda19b52df3542fa6ebe6874f",
-    "llama-b12110-bin-ubuntu-vulkan-x64.tar.gz":
-      "a5d741940956ec62e8783aee7e5a4c7c761af867d6f027c3277a51e1a3ac59b0",
-  },
-};
-
-const EXPECTED_SIZES = {
-  b12110: {
-    "llama-b12110-bin-win-vulkan-x64.zip": 37_661_146,
-    "llama-b12110-bin-ubuntu-vulkan-x64.tar.gz": 35_858_360,
-  },
-};
+const EXPECTED_DIGESTS = LLAMA_VULKAN_EXPECTED_DIGESTS;
+const EXPECTED_SIZES = LLAMA_VULKAN_EXPECTED_SIZES;
 
 // Authenticode-signed Windows Vulkan packs published by
 // .github/workflows/sign-llama-vulkan-windows.yml on OpenWhispr/openwhispr so
 // Smart App Control allows llama-server-vulkan.exe and its DLLs to run (#3822).
 // Entries are pinned here once the signing workflow publishes each tag.
 const SIGNED_WINDOWS_PACKS = {};
+
+function hasRequiredLlamaVulkanLibraries(
+  binDir,
+  {
+    platform = process.platform,
+    tag = LLAMA_CPP_TAG,
+    signedWindowsPacks = SIGNED_WINDOWS_PACKS,
+  } = {}
+) {
+  if (platform !== "win32" || !signedWindowsPacks[tag]) return true;
+  return WINDOWS_MSVC_RUNTIME_LIBRARIES.every((lib) => fs.existsSync(path.join(binDir, lib)));
+}
 
 class LlamaVulkanManager extends GpuBinaryManager {
   constructor({ tag = LLAMA_CPP_TAG, signedWindowsPacks = SIGNED_WINDOWS_PACKS } = {}) {
@@ -59,6 +62,7 @@ class LlamaVulkanManager extends GpuBinaryManager {
           binaryName: "llama-server.exe",
           outputName: "llama-server-vulkan.exe",
           libPattern: /\.dll$/i,
+          requiredLibraries: WINDOWS_MSVC_RUNTIME_LIBRARIES,
         }
       : {
           ...(upstreamDigests ? { assetName: `llama-${tag}-bin-win-vulkan-x64.zip` } : {}),
@@ -87,6 +91,13 @@ class LlamaVulkanManager extends GpuBinaryManager {
     });
   }
 
+  getStatus() {
+    return {
+      ...super.getStatus(),
+      needsUpdate: this.needsUpdate(),
+    };
+  }
+
   async download(onProgress) {
     try {
       await super.download(onProgress);
@@ -98,9 +109,10 @@ class LlamaVulkanManager extends GpuBinaryManager {
   }
 
   async deleteBinary() {
-    // llama-server tries the next backend whenever this pack can't start, so
-    // leftover files never block inference; the result stays as it was
-    const { deletedCount } = await this.delete();
+    const { deletedCount, error } = await this.delete();
+    if (error) {
+      return { success: false, deletedCount, error, path: this.binDir };
+    }
     return { success: true, deletedCount };
   }
 }
@@ -109,3 +121,4 @@ module.exports = LlamaVulkanManager;
 module.exports.BIN_SUBDIR = BIN_SUBDIR;
 module.exports.EXPECTED_DIGESTS = EXPECTED_DIGESTS;
 module.exports.SIGNED_WINDOWS_PACKS = SIGNED_WINDOWS_PACKS;
+module.exports.hasRequiredLlamaVulkanLibraries = hasRequiredLlamaVulkanLibraries;

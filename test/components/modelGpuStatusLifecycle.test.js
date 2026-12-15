@@ -598,3 +598,88 @@ test("#3822: LLM GPU badge shows failure reason without Windows block hint on no
   assert.doesNotMatch(h.container.textContent, /gpu\.blockedByWindows/);
   assert.doesNotMatch(h.container.textContent, /gpu\.ready/);
 });
+
+test("#3822: Retry stays activating while Vulkan restarts and settles on failure instead of flashing ready", async (t) => {
+  const h = await setup(t);
+  h.api.getPlatform = () => "win32";
+  h.api.getLlamaVulkanStatus = async () => ({ downloaded: true });
+  let statusReply = {
+    running: true,
+    backend: "cpu",
+    gpuAccelerated: false,
+    gpuFailed: true,
+    gpuFailReason: "exit code 0xC0E90002",
+  };
+  h.api.llamaServerStatus = async () => statusReply;
+  h.api.llamaGpuReset = async () => {
+    statusReply = {
+      running: false,
+      backend: null,
+      gpuAccelerated: false,
+      gpuFailed: false,
+      gpuFailReason: null,
+    };
+    return { success: true, willRestart: true };
+  };
+
+  await h.render(React.createElement(h.Selector, h.llmProps));
+  assert.match(h.container.textContent, /gpu\.activationFailed/);
+
+  await React.act(async () => {
+    await globalThis.__gpuActions["gpu.retryActivation"]();
+  });
+  assert.match(
+    h.container.textContent,
+    /gpu\.activating/,
+    "Retry stays activating even though vulkanStatus.downloaded is already true"
+  );
+  assert.doesNotMatch(h.container.textContent, /gpu\.ready/);
+
+  // Restart hits Code Integrity again: 1s activation poll settles back to the warning
+  statusReply = {
+    running: true,
+    backend: "cpu",
+    gpuAccelerated: false,
+    gpuFailed: true,
+    gpuFailReason: "exit code 0xC0E90002",
+  };
+  await h.tick(1000);
+  assert.match(h.container.textContent, /gpu\.activationFailed/);
+  assert.match(h.container.textContent, /gpu\.blockedByWindows/);
+  assert.doesNotMatch(h.container.textContent, /gpu\.activating/);
+});
+
+test("#3822: locked Remove shows folder path and needsUpdate prompts re-download even when banner dismissed", async (t) => {
+  const h = await setup(t);
+  h.api.getPlatform = () => "win32";
+  globalThis.localStorage.setItem("llamaVulkanBannerDismissed", "true");
+  h.api.getLlamaVulkanStatus = async () => ({ downloaded: true, needsUpdate: false });
+  h.api.llamaServerStatus = async () => ({
+    running: true,
+    backend: "cpu",
+    gpuAccelerated: false,
+    gpuFailed: true,
+    gpuFailReason: "exit code 0xC0E90002",
+  });
+  const lockedDir = "C:\\Users\\test\\AppData\\Roaming\\open-whispr\\bin\\llama-vulkan";
+  h.api.deleteLlamaVulkanBinary = async () => ({
+    success: false,
+    deletedCount: 0,
+    error: "EBUSY",
+    path: lockedDir,
+  });
+
+  await h.render(React.createElement(h.Selector, h.llmProps));
+  await React.act(async () => {
+    await globalThis.__gpuActions["gpu.remove"]();
+  });
+  assert.match(h.container.textContent, /gpu\.removeFailed/);
+  assert.ok(h.container.textContent.includes(lockedDir));
+
+  // Pre-signed pack missing MSVC runtime shows Re-download card even when dismissed
+  h.api.getLlamaVulkanStatus = async () => ({ downloaded: false, needsUpdate: true });
+  await h.render(React.createElement(h.Selector, h.llmProps));
+  await h.tick(5000);
+  assert.match(h.container.textContent, /gpu\.redownloadNeeded/);
+  assert.match(h.container.textContent, /gpu\.redownloadButton/);
+});

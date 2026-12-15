@@ -93,7 +93,9 @@ function GpuStatusBadge() {
   const [gpuResult, setGpuResult] = useState<VulkanGpuResult | null>(null);
   const [progress, setProgress] = useState<LlamaVulkanDownloadProgress | null>(null);
   const [downloading, setDownloading] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [removeFailurePath, setRemoveFailurePath] = useState<string | null>(null);
   const [activating, setActivating] = useState(false);
   const [activationFailed, setActivationFailed] = useState(false);
   const [dismissed, setDismissed] = useState(
@@ -102,6 +104,7 @@ function GpuStatusBadge() {
   const platform = getCachedPlatform();
   const visible = usePanelVisible();
   const requests = useRef({ status: 0, action: 0 });
+  const deletingRef = useRef(false);
 
   useEffect(() => {
     if ((!visible && !activating) || downloading) return;
@@ -158,6 +161,8 @@ function GpuStatusBadge() {
     };
   }, []);
 
+  // Safety valve: a Vulkan cold start can take up to 120 s (VULKAN_STARTUP_TIMEOUT_MS);
+  // live status settles activating once the restarted server reports GPU active or failed.
   useEffect(() => {
     if (!activating) return;
     if (serverStatus?.gpuFailed) {
@@ -165,7 +170,7 @@ function GpuStatusBadge() {
       setActivationFailed(true);
       return;
     }
-    if (serverStatus?.gpuAccelerated || vulkanStatus?.downloaded) {
+    if (serverStatus?.gpuAccelerated) {
       setActivating(false);
       setActivationFailed(false);
       return;
@@ -173,29 +178,36 @@ function GpuStatusBadge() {
     const timeout = setTimeout(() => {
       setActivating(false);
       setActivationFailed(true);
-    }, 10000);
+    }, 150_000);
     return () => clearTimeout(timeout);
-  }, [activating, serverStatus?.gpuAccelerated, serverStatus?.gpuFailed, vulkanStatus?.downloaded]);
+  }, [activating, serverStatus?.gpuAccelerated, serverStatus?.gpuFailed]);
 
   const handleDownload = async () => {
+    if (deletingRef.current) return;
     const action = ++requests.current.action;
     requests.current.status++;
     const isCurrent = () => action === requests.current.action;
     setDownloading(true);
     setError(null);
+    setRemoveFailurePath(null);
     try {
       const result = await window.electronAPI?.downloadLlamaVulkanBinary?.();
       if (result?.success) {
         if (isCurrent()) {
           requests.current.status++;
-          setVulkanStatus((prev) => (prev ? { ...prev, downloaded: true } : prev));
+          setVulkanStatus((prev) =>
+            prev ? { ...prev, downloaded: true, needsUpdate: false } : prev
+          );
+          setServerStatus((prev) =>
+            prev ? { ...prev, gpuFailed: false, gpuFailReason: null } : prev
+          );
         }
         // The pack is installed: finish the native reset even if Settings closed.
-        await window.electronAPI?.llamaGpuReset?.();
+        const resetResult = await window.electronAPI?.llamaGpuReset?.();
         if (!isCurrent()) return;
         requests.current.status++;
-        setActivating(true);
         setActivationFailed(false);
+        setActivating(Boolean(resetResult?.willRestart));
       } else if (isCurrent() && result && !result.cancelled) {
         setError(result.error || t("gpu.activationFailed"));
       }
@@ -210,23 +222,57 @@ function GpuStatusBadge() {
   };
 
   const handleDelete = async () => {
+    if (deletingRef.current) return;
+    deletingRef.current = true;
     const action = ++requests.current.action;
     requests.current.status++;
-    await window.electronAPI?.deleteLlamaVulkanBinary?.();
-    if (action !== requests.current.action) return;
-    requests.current.status++;
-    setActivationFailed(false);
-    setVulkanStatus((prev) => (prev ? { ...prev, downloaded: false } : prev));
-    setServerStatus((prev) => (prev ? { ...prev, gpuFailed: false, gpuFailReason: null } : prev));
+    setDeleting(true);
+    setRemoveFailurePath(null);
+    setActivating(false);
+    try {
+      const result = await window.electronAPI?.deleteLlamaVulkanBinary?.();
+      if (action !== requests.current.action) return;
+      requests.current.status++;
+      const lockedPath = result?.error && result?.path ? result.path : null;
+      if (lockedPath) {
+        setRemoveFailurePath(lockedPath);
+      }
+      if (!result || result.success || lockedPath) {
+        setActivationFailed(false);
+        setVulkanStatus((prev) =>
+          prev ? { ...prev, downloaded: false, needsUpdate: false } : prev
+        );
+        setServerStatus((prev) =>
+          prev ? { ...prev, gpuFailed: false, gpuFailReason: null } : prev
+        );
+      }
+    } finally {
+      deletingRef.current = false;
+      if (action === requests.current.action) setDeleting(false);
+    }
   };
 
   const handleRetry = async () => {
+    if (deletingRef.current) return;
+    const action = ++requests.current.action;
     requests.current.status++;
     setActivationFailed(false);
+    setRemoveFailurePath(null);
     setServerStatus((prev) => (prev ? { ...prev, gpuFailed: false, gpuFailReason: null } : prev));
-    setActivating(true);
-    await window.electronAPI?.llamaGpuReset?.();
+    const result = await window.electronAPI?.llamaGpuReset?.();
+    if (action !== requests.current.action) return;
+    requests.current.status++;
+    setActivating(Boolean(result?.willRestart));
   };
+
+  const removeFailureBody = removeFailurePath && (
+    <>
+      <p>{t("gpu.removeFailed", { backend: "Vulkan" })}</p>
+      <span dir="ltr" className="mt-1 block break-all font-mono text-[11px]">
+        {removeFailurePath}
+      </span>
+    </>
+  );
 
   // State 1: macOS
   if (platform === "darwin") {
@@ -319,6 +365,7 @@ function GpuStatusBadge() {
               <Button
                 type="button"
                 onClick={handleRetry}
+                disabled={deleting}
                 size="sm"
                 className="mt-2 h-7 px-3 text-xs"
               >
@@ -329,6 +376,7 @@ function GpuStatusBadge() {
           <Button
             type="button"
             onClick={handleDelete}
+            disabled={deleting}
             size="sm"
             variant="ghost"
             className="h-6 shrink-0 px-2 text-xs text-secondary hover:text-red"
@@ -349,10 +397,47 @@ function GpuStatusBadge() {
         <button
           type="button"
           onClick={handleDelete}
-          className="text-xs text-secondary hover:text-primary transition-colors ms-auto"
+          disabled={deleting}
+          className="text-xs text-secondary hover:text-primary transition-colors ms-auto disabled:opacity-50"
         >
           {t("gpu.remove")}
         </button>
+      </div>
+    );
+  }
+
+  // State 6b: Pack on disk is from an older release (e.g. pre-signed pack missing MSVC runtime)
+  if (vulkanStatus?.needsUpdate) {
+    return (
+      <div className="mt-2 flex items-start justify-between gap-3 rounded-md border border-amber-solid/40 bg-amber-solid/5 p-2.5">
+        <div className="flex min-w-0 items-start gap-2">
+          <CircleAlert size={15} className="mt-0.5 shrink-0 text-amber-solid" />
+          <div className="min-w-0">
+            <p className="text-xs font-medium text-primary">{t("gpu.redownloadNeeded")}</p>
+            <p className="mt-0.5 text-xs leading-snug text-secondary">
+              {t("gpu.redownloadNeededDescription")}
+            </p>
+            <Button
+              type="button"
+              onClick={handleDownload}
+              disabled={deleting}
+              size="sm"
+              className="mt-2 h-7 px-3 text-xs"
+            >
+              {t("gpu.redownloadButton")}
+            </Button>
+          </div>
+        </div>
+        <Button
+          type="button"
+          onClick={handleDelete}
+          disabled={deleting}
+          size="sm"
+          variant="ghost"
+          className="h-6 shrink-0 px-2 text-xs text-secondary hover:text-red"
+        >
+          {t("gpu.remove")}
+        </Button>
       </div>
     );
   }
@@ -368,6 +453,7 @@ function GpuStatusBadge() {
             <div className="flex items-center gap-2 mt-1.5">
               <Button
                 onClick={handleDownload}
+                disabled={deleting}
                 size="sm"
                 variant="default"
                 className="h-6 px-2.5 text-xs"
@@ -375,6 +461,7 @@ function GpuStatusBadge() {
                 {t("gpu.enableButton")}
               </Button>
               <button
+                type="button"
                 onClick={() => {
                   localStorage.setItem("llamaVulkanBannerDismissed", "true");
                   setDismissed(true);
@@ -386,6 +473,17 @@ function GpuStatusBadge() {
             </div>
           </div>
         </div>
+        {removeFailureBody && (
+          <div className="mt-2 text-xs leading-snug text-red">{removeFailureBody}</div>
+        )}
+      </div>
+    );
+  }
+
+  if (removeFailureBody) {
+    return (
+      <div className="mt-2 rounded-md border border-default bg-surface-secondary p-2.5 text-xs leading-snug text-red">
+        {removeFailureBody}
       </div>
     );
   }

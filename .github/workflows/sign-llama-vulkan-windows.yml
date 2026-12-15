@@ -7,6 +7,15 @@ on:
         description: "llama.cpp tag to sign (defaults to LLAMA_CPP_TAG in src/helpers/llamaCppRelease.js)"
         required: false
         type: string
+      expected_sha256:
+        description: "Pinned SHA-256 of the upstream Windows Vulkan zip (required when llama_cpp_tag is not pinned in llamaCppRelease.js)"
+        required: false
+        type: string
+      allow_overwrite:
+        description: "Allow replacing an already-published release asset (breaks clients pinning the previous SHA-256)"
+        required: false
+        type: boolean
+        default: false
       dry_run:
         description: "Download, sign, and verify only; skip publishing the GitHub release"
         required: false
@@ -23,6 +32,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: sign-llama-vulkan-windows-${{ inputs.llama_cpp_tag || 'default' }}
+  cancel-in-progress: false
+
 jobs:
   sign-and-publish:
     runs-on: windows-latest
@@ -37,24 +50,46 @@ jobs:
       - name: Setup MSVC environment
         uses: ilammy/msvc-dev-cmd@v1
 
-      - name: Resolve llama.cpp tag and upstream digest
+      - name: Resolve llama.cpp tag, publisher, and pinned upstream digest
         id: meta
         shell: pwsh
         env:
           INPUT_TAG: ${{ inputs.llama_cpp_tag }}
+          INPUT_SHA256: ${{ inputs.expected_sha256 }}
         run: |
           $json = node -e '
-            const { LLAMA_CPP_TAG } = require("./src/helpers/llamaCppRelease");
-            const { EXPECTED_DIGESTS } = require("./src/helpers/llamaVulkanManager");
+            const fs = require("fs");
+            const {
+              LLAMA_CPP_TAG,
+              LLAMA_VULKAN_EXPECTED_DIGESTS,
+            } = require("./src/helpers/llamaCppRelease");
+            const builderConfig = JSON.parse(fs.readFileSync("./electron-builder.json", "utf8"));
+            const publisher = builderConfig?.win?.azureSignOptions?.publisherName || "";
+            if (!publisher) {
+              console.error("Missing win.azureSignOptions.publisherName in electron-builder.json");
+              process.exit(1);
+            }
             const tag = (process.env.INPUT_TAG || "").trim() || LLAMA_CPP_TAG;
-            if (!/^[A-Za-z0-9._-]+$/.test(tag)) {
+            if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(tag) || tag.includes("..")) {
               console.error(`Invalid llama.cpp tag: ${tag}`);
               process.exit(1);
             }
             const upstreamAsset = `llama-${tag}-bin-win-vulkan-x64.zip`;
             const signedAsset = `llama-${tag}-bin-win-vulkan-x64-signed.zip`;
-            const upstreamSha256 = EXPECTED_DIGESTS[tag]?.[upstreamAsset] || "";
-            console.log(JSON.stringify({ tag, releaseTag: `llama-vulkan-${tag}`, upstreamAsset, signedAsset, upstreamSha256 }));
+            const inputSha256 = (process.env.INPUT_SHA256 || "").trim().toLowerCase();
+            if (inputSha256 && !/^[0-9a-f]{64}$/.test(inputSha256)) {
+              console.error("expected_sha256 must be a 64-character hex SHA-256 digest");
+              process.exit(1);
+            }
+            const upstreamSha256 = inputSha256 || LLAMA_VULKAN_EXPECTED_DIGESTS[tag]?.[upstreamAsset] || "";
+            console.log(JSON.stringify({
+              tag,
+              releaseTag: `llama-vulkan-${tag}`,
+              upstreamAsset,
+              signedAsset,
+              upstreamSha256,
+              publisher,
+            }));
           '
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $meta = $json | ConvertFrom-Json
@@ -63,10 +98,13 @@ jobs:
           "upstream_asset=$($meta.upstreamAsset)" >> $env:GITHUB_OUTPUT
           "signed_asset=$($meta.signedAsset)" >> $env:GITHUB_OUTPUT
           "upstream_sha256=$($meta.upstreamSha256)" >> $env:GITHUB_OUTPUT
+          "publisher=$($meta.publisher)" >> $env:GITHUB_OUTPUT
           Write-Host "Resolved tag=$($meta.tag), release=$($meta.releaseTag), upstream=$($meta.upstreamAsset)"
 
-      # A push never replaces a published signed pack: downloads pin its exact
-      # sha256, so re-signing in place would break existing clients.
+      # A published signed pack's exact SHA-256 is pinned in clients, so re-signing
+      # in place (which generates a new RFC 3161 timestamp and hash) breaks shipped
+      # clients. Push runs skip silently; workflow_dispatch fails unless dry_run or
+      # allow_overwrite is explicitly selected.
       - name: Check release tag
         id: release
         shell: pwsh
@@ -74,40 +112,50 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
           EVENT_NAME: ${{ github.event_name }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          ALLOW_OVERWRITE: ${{ inputs.allow_overwrite }}
         run: |
-          gh release view $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY *> $null
-          $skip = $LASTEXITCODE -eq 0 -and $env:EVENT_NAME -eq 'push'
-          if ($skip) {
-            Write-Host "::warning::$env:RELEASE_TAG is already published. Bump LLAMA_CPP_TAG or run workflow_dispatch to sign a new release."
+          $ErrorActionPreference = 'Continue'
+          $output = & gh api "repos/$env:GITHUB_REPOSITORY/releases/tags/$env:RELEASE_TAG" 2>&1 | Out-String
+          $code = $LASTEXITCODE
+          $ErrorActionPreference = 'Stop'
+
+          $exists = $false
+          if ($code -eq 0) {
+            $exists = $true
+          } elseif ($output -match '\b404\b|HTTP 404') {
+            $exists = $false
+          } else {
+            throw "Failed to check whether release $env:RELEASE_TAG exists (exit $code): $output"
+          }
+
+          $skip = $false
+          if ($exists) {
+            if ($env:EVENT_NAME -eq 'push') {
+              $skip = $true
+              Write-Host "::warning::$env:RELEASE_TAG is already published. Bump LLAMA_CPP_TAG to sign a new release."
+            } elseif ($env:DRY_RUN -ne 'true' -and $env:ALLOW_OVERWRITE -ne 'true') {
+              throw "$env:RELEASE_TAG is already published. Refusing to overwrite a SHA-256-pinned asset; pass dry_run=true or allow_overwrite=true explicitly."
+            }
           }
           "skip=$($skip.ToString().ToLower())" >> $env:GITHUB_OUTPUT
-          $global:LASTEXITCODE = 0
 
       - name: Download and verify upstream Windows Vulkan archive
         if: steps.release.outputs.skip != 'true'
         shell: pwsh
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ steps.meta.outputs.tag }}
           UPSTREAM_ASSET: ${{ steps.meta.outputs.upstream_asset }}
           UPSTREAM_SHA256: ${{ steps.meta.outputs.upstream_sha256 }}
         run: |
+          $expectedSha = $env:UPSTREAM_SHA256
+          if (-not $expectedSha) {
+            throw "Refusing to sign upstream archive without a pinned SHA-256 digest in src/helpers/llamaCppRelease.js or the expected_sha256 workflow input."
+          }
+
           $workDir = Join-Path $env:RUNNER_TEMP "llama-vulkan-sign"
           $upstreamZip = Join-Path $workDir $env:UPSTREAM_ASSET
           New-Item -ItemType Directory -Force -Path $workDir | Out-Null
-
-          $expectedSha = $env:UPSTREAM_SHA256
-          if (-not $expectedSha) {
-            $release = gh api "repos/ggml-org/llama.cpp/releases/tags/$env:TAG" | ConvertFrom-Json
-            $asset = $release.assets | Where-Object { $_.name -eq $env:UPSTREAM_ASSET } | Select-Object -First 1
-            if (-not $asset) { throw "Asset $env:UPSTREAM_ASSET not found in ggml-org/llama.cpp@$env:TAG" }
-            if ($asset.digest -and $asset.digest.StartsWith("sha256:")) {
-              $expectedSha = $asset.digest.Substring(7).ToLowerInvariant()
-            }
-          }
-          if (-not $expectedSha) {
-            throw "Refusing to sign upstream archive without a verified SHA-256 digest."
-          }
 
           $url = "https://github.com/ggml-org/llama.cpp/releases/download/$env:TAG/$env:UPSTREAM_ASSET"
           Write-Host "Downloading $url"
@@ -164,12 +212,34 @@ jobs:
 
           # Bundle Microsoft-signed MSVC runtime DLLs so PCs without the VC++
           # redistributable can launch llama-server-vulkan.exe.
-          $crt = (Get-Item "$env:VCToolsRedistDir\x64\Microsoft.VC*.CRT" | Select-Object -First 1).FullName
-          $omp = (Get-Item "$env:VCToolsRedistDir\x64\Microsoft.VC*.OpenMP" | Select-Object -First 1).FullName
-          foreach ($dll in @("msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll")) {
-            Copy-Item (Join-Path $crt $dll) $stageDir
+          if ([string]::IsNullOrWhiteSpace($env:VCToolsRedistDir)) {
+            throw "VCToolsRedistDir is not set; Setup MSVC environment did not populate it"
           }
-          Copy-Item (Join-Path $omp "vcomp140.dll") $stageDir
+          $redistX64 = Join-Path $env:VCToolsRedistDir "x64"
+          $crtItem = Get-ChildItem -Path $redistX64 -Directory -Filter "Microsoft.VC*.CRT" -ErrorAction SilentlyContinue |
+            Sort-Object Name -Descending |
+            Select-Object -First 1
+          $ompItem = Get-ChildItem -Path $redistX64 -Directory -Filter "Microsoft.VC*.OpenMP" -ErrorAction SilentlyContinue |
+            Sort-Object Name -Descending |
+            Select-Object -First 1
+          if (-not $crtItem) { throw "Microsoft.VC*.CRT redistributable directory not found under $redistX64" }
+          if (-not $ompItem) { throw "Microsoft.VC*.OpenMP redistributable directory not found under $redistX64" }
+
+          $msvcDlls = @(node -e '
+            const { WINDOWS_MSVC_RUNTIME_LIBRARIES } = require("./src/helpers/whisperCppRelease");
+            for (const dll of WINDOWS_MSVC_RUNTIME_LIBRARIES) console.log(dll);
+          ')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($dll in $msvcDlls) {
+            $source = Join-Path $crtItem.FullName $dll
+            if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
+              $source = Join-Path $ompItem.FullName $dll
+            }
+            if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
+              throw "MSVC runtime DLL $dll not found in $($crtItem.FullName) or $($ompItem.FullName)"
+            }
+            Copy-Item -LiteralPath $source -Destination $stageDir
+          }
 
           Write-Host "Staged files:"
           Get-ChildItem $stageDir | Format-Table Name, Length
@@ -182,9 +252,10 @@ jobs:
           AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
           AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
           AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          RELEASE_PUBLISHER: ${{ steps.meta.outputs.publisher }}
         run: |
           $stageDir = Join-Path $env:RUNNER_TEMP "llama-vulkan-sign\stage"
-          & "scripts\lib\sign-windows-binaries.ps1" -Mode find-unsigned -Dir $stageDir
+          & "scripts\lib\sign-windows-binaries.ps1" -Mode find-unsigned -Dir $stageDir -ReleasePublisher $env:RELEASE_PUBLISHER
 
       - name: Sign with Azure Trusted Signing
         if: steps.release.outputs.skip != 'true' && steps.unsigned.outputs.files != ''
@@ -216,9 +287,11 @@ jobs:
       - name: Verify every binary is signed and timestamped
         if: steps.release.outputs.skip != 'true'
         shell: pwsh
+        env:
+          RELEASE_PUBLISHER: ${{ steps.meta.outputs.publisher }}
         run: |
           $stageDir = Join-Path $env:RUNNER_TEMP "llama-vulkan-sign\stage"
-          & "scripts\lib\sign-windows-binaries.ps1" -Mode verify -Dir $stageDir
+          & "scripts\lib\sign-windows-binaries.ps1" -Mode verify -Dir $stageDir -ReleasePublisher $env:RELEASE_PUBLISHER
 
       - name: Package signed archive and record SHA-256
         id: pkg
@@ -245,9 +318,17 @@ jobs:
 
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           $archive = [System.IO.Compression.ZipFile]::OpenRead($outZip)
-          $names = $archive.Entries.Name
-          $archive.Dispose()
-          $required = @("llama-server.exe", "ggml-vulkan.dll", "msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll", "vcomp140.dll")
+          try {
+            $names = @($archive.Entries.Name)
+          } finally {
+            $archive.Dispose()
+          }
+          $msvcDlls = @(node -e '
+            const { WINDOWS_MSVC_RUNTIME_LIBRARIES } = require("./src/helpers/whisperCppRelease");
+            for (const dll of WINDOWS_MSVC_RUNTIME_LIBRARIES) console.log(dll);
+          ')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $required = @("llama-server.exe", "ggml-vulkan.dll") + $msvcDlls
           $missing = $required | Where-Object { $names -notcontains $_ }
           if ($missing) { throw "$env:SIGNED_ASSET missing required files: $($missing -join ', ')" }
 
@@ -258,13 +339,14 @@ jobs:
           "sha256=$sha256" >> $env:GITHUB_OUTPUT
           "size=$size" >> $env:GITHUB_OUTPUT
 
+          $tagKey = if ($env:TAG -match '^[A-Za-z_$][A-Za-z0-9_$]*$') { $env:TAG } else { "`"$($env:TAG)`"" }
           $snippet = @"
           ### Signed Windows Vulkan llama-server ($env:TAG)
 
           Add to ``SIGNED_WINDOWS_PACKS`` in ``src/helpers/llamaVulkanManager.js``:
 
           ``````js
-            $($env:TAG): {
+            ${tagKey}: {
               tag: "$env:RELEASE_TAG",
               assetName: "$env:SIGNED_ASSET",
               sha256: "$sha256",
@@ -285,6 +367,8 @@ jobs:
       - name: Publish GitHub release
         if: steps.release.outputs.skip != 'true' && inputs.dry_run != true
         uses: softprops/action-gh-release@v3
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tag_name: ${{ steps.meta.outputs.release_tag }}
           name: Signed Windows Vulkan llama-server (${{ steps.meta.outputs.tag }})

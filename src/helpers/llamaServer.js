@@ -13,19 +13,25 @@ const { killProcess } = require("../utils/process");
 const { findAvailablePort } = require("../utils/serverUtils");
 const { app } = require("electron");
 const sidecarPidFile = require("./sidecarPidFile");
-const { BIN_SUBDIR: LLAMA_VULKAN_BIN_SUBDIR } = require("./llamaVulkanManager");
+const {
+  BIN_SUBDIR: LLAMA_VULKAN_BIN_SUBDIR,
+  hasRequiredLlamaVulkanLibraries,
+} = require("./llamaVulkanManager");
 const { LLAMA_SERVER_BIN_SUBDIR } = require("./llamaCppRelease");
 const { BASELINE_CONTEXT_SIZE } = require("./llamaContextPolicy");
 const {
+  LLAMA_GPU_FAILURE_KEYS,
   describeExitCode,
   describeLaunchError,
   extractWhisperGpuFailureReason,
+  formatExitCode,
   isWindowsCodeIntegrityExitCode,
 } = require("./whisperGpuFailureReason");
 const {
   MAX_UNKNOWN_OWNER_CHECKS,
   getPortListenerOwnership,
   isLiveChild,
+  waitForChildClose,
   warnPortOwnerUnchecked,
 } = require("../utils/portListenerOwner");
 
@@ -37,6 +43,7 @@ const VULKAN_STARTUP_TIMEOUT_MS = 120000;
 const HEALTH_CHECK_INTERVAL_MS = 5000;
 const HEALTH_CHECK_TIMEOUT_MS = 2000;
 const STARTUP_POLL_INTERVAL_MS = 500;
+const CHILD_CLOSE_WAIT_MS = 1000;
 const HEALTH_CHECK_FAILURE_THRESHOLD = 3;
 const IDLE_TIMEOUT_MS = 5 * 60 * 1000;
 // A restart waits this long for an answer in progress, unless the caller says otherwise.
@@ -191,8 +198,11 @@ class LlamaServerManager {
     this.healthCheckFailures = 0;
     this.cachedServerBinaryPaths = null;
     this.activeBackend = null;
-    this.gpuFallbackFailed = false;
-    this.gpuFallbackReason = null;
+    this.gpuFallbackFailed = process.env[LLAMA_GPU_FAILURE_KEYS.failed] === "true";
+    this.gpuFallbackReason = this.gpuFallbackFailed
+      ? process.env[LLAMA_GPU_FAILURE_KEYS.reason] || null
+      : null;
+    this.onGpuFallback = null;
     this.idleTimer = null;
   }
 
@@ -233,18 +243,19 @@ class LlamaServerManager {
         resolveBinary(`llama-server-${platformArch}`) || resolveBinary(`llama-server${ext}`);
       paths = defaultBin ? { default: defaultBin } : {};
     } else {
+      const vulkanEnabled = (process.env.LLAMA_VULKAN_ENABLED || "").toLowerCase() !== "false";
       const vulkanName = `llama-server-vulkan${ext}`;
       let vulkanBin = null;
-      try {
-        // Installed by LlamaVulkanManager into its own pack directory
-        const vulkanPath = path.join(
-          app.getPath("userData"),
-          "bin",
-          LLAMA_VULKAN_BIN_SUBDIR,
-          vulkanName
-        );
-        if (fs.existsSync(vulkanPath)) vulkanBin = vulkanPath;
-      } catch {}
+      if (vulkanEnabled) {
+        try {
+          // Installed by LlamaVulkanManager into its own pack directory
+          const vulkanDir = path.join(app.getPath("userData"), "bin", LLAMA_VULKAN_BIN_SUBDIR);
+          const vulkanPath = path.join(vulkanDir, vulkanName);
+          if (fs.existsSync(vulkanPath) && hasRequiredLlamaVulkanLibraries(vulkanDir)) {
+            vulkanBin = vulkanPath;
+          }
+        } catch {}
+      }
 
       const cpuBin =
         resolveBinary(`llama-server-${platformArch}-cpu${ext}`) ||
@@ -693,7 +704,14 @@ class LlamaServerManager {
       },
     ];
 
-    const ladder = rungs.filter((rung) => rung.binary && !(rung.noDraft && !hasDraft));
+    const skipRememberedVulkan = Boolean(binaryPaths.cpu) && this.gpuFallbackFailed;
+
+    const ladder = rungs.filter(
+      (rung) =>
+        rung.binary &&
+        !(rung.noDraft && !hasDraft) &&
+        !(skipRememberedVulkan && rung.backend === "vulkan")
+    );
     if (ladder.length === 0) throw new Error("No CPU llama-server binary available");
 
     let lastError = null;
@@ -713,11 +731,9 @@ class LlamaServerManager {
         );
         this.activeBackend = rung.backend;
         if (rung.backend === "vulkan") {
-          this.gpuFallbackFailed = false;
-          this.gpuFallbackReason = null;
+          this.clearGpuFailure();
         } else if (rung.backend === "cpu" && vulkanFailed) {
-          this.gpuFallbackFailed = true;
-          this.gpuFallbackReason = vulkanFailureReason;
+          this._recordGpuFallback(vulkanFailureReason);
         }
         this.activeDraftModelPath = rung.mtp ? this.draftModelPath : null;
         this.activeSpeculativePromptLookup = Boolean(
@@ -738,22 +754,16 @@ class LlamaServerManager {
         lastError = err;
         if (rung.backend === "vulkan") {
           vulkanFailed = true;
-          if (!vulkanFailureReason) {
-            vulkanFailureReason =
-              err?.gpuFailureReason ||
-              (err?.isLaunchError && err?.code ? describeLaunchError(err) : null) ||
-              (typeof err?.exitCode === "number" ? describeExitCode(err.exitCode) : null) ||
-              null;
-          }
+          const reason =
+            err?.gpuFailureReason ||
+            (typeof err?.exitCode === "number" ? describeExitCode(err.exitCode) : null);
+          if (reason) vulkanFailureReason = reason;
         }
         // A binary the OS refuses to launch (e.g. Smart App Control blocking
         // an unsigned Vulkan pack or its DLLs) fails the same way for every
         // arg variant; skip sibling rungs sharing it instead of re-triggering
         // OS prompts.
-        if (
-          err?.isLaunchError ||
-          (process.platform === "win32" && isWindowsCodeIntegrityExitCode(err?.exitCode))
-        ) {
+        if (err?.isLaunchError) {
           while (i + 1 < ladder.length && ladder[i + 1].binary === rung.binary) {
             i++;
           }
@@ -770,6 +780,9 @@ class LlamaServerManager {
       }
     }
 
+    if (vulkanFailed) {
+      this._recordGpuFallback(vulkanFailureReason);
+    }
     throw lastError || new Error("No CPU llama-server binary available");
   }
 
@@ -895,15 +908,19 @@ class LlamaServerManager {
           return;
         }
         if (!isLive()) {
+          // Node marks the child exited at "exit"; its last stderr and exit
+          // status arrive only at "close", once stdio drains.
+          if (child && this.process === child) await waitForChildClose(child, CHILD_CLOSE_WAIT_MS);
+          if (settled) return;
+          if (this.stopPromise || this.port !== port || (this.process && this.process !== child)) {
+            settle(() => reject(cancelledError()));
+            return;
+          }
           const code = exitCode ?? child.exitCode;
           const signal = exitSignal ?? child.signalCode;
           const diagParts = [];
           if (signal) diagParts.push(`signal: ${signal}`);
-          else if (code != null) {
-            diagParts.push(
-              `exit code: ${code >= 0x80000000 ? `0x${code.toString(16).toUpperCase()}` : code}`
-            );
-          }
+          else if (code != null) diagParts.push(`exit code: ${formatExitCode(code)}`);
           const oomHint =
             signal === "SIGKILL"
               ? " — the process was killed by the OS, likely due to insufficient memory. Try a smaller/more quantized model, or reduce the context size."
@@ -972,7 +989,13 @@ class LlamaServerManager {
     }).catch(async (error) => {
       // No idle timer is armed until startup succeeds. Reap every failed
       // attempt, including the last backend, unless stop already owns it.
-      if (child && this.process === child && !this.stopPromise && !startupSignal?.aborted) {
+      if (
+        child &&
+        this.process === child &&
+        isLiveChild(child) &&
+        !this.stopPromise &&
+        !startupSignal?.aborted
+      ) {
         await this._killCurrentProcess();
       }
       throw error;
@@ -1592,6 +1615,12 @@ class LlamaServerManager {
       gpuFailed: this.gpuFallbackFailed,
       gpuFailReason: this.gpuFallbackReason,
     };
+  }
+
+  _recordGpuFallback(reason) {
+    this.gpuFallbackFailed = true;
+    this.gpuFallbackReason = reason || null;
+    this.onGpuFallback?.({ reason: this.gpuFallbackReason });
   }
 
   clearGpuFailure() {
