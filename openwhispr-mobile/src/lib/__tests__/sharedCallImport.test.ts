@@ -384,6 +384,19 @@ describe('toFriendlyCallImportError', () => {
     });
     expect(toFriendlyCallImportError(diskErr)).toMatch(/storage space/i);
 
+    const cocoaSpaceErr = new Error('The file couldn’t be saved because there isn’t enough space.');
+    expect(toFriendlyCallImportError(cocoaSpaceErr)).toMatch(/storage space/i);
+
+    const sqliteFullErr = new Error('SQLITE_FULL: database or disk is full');
+    expect(toFriendlyCallImportError(sqliteFullErr)).toMatch(/storage space/i);
+
+    // Filenames containing "out of space" must not turn a transcode error into a disk-full error.
+    const filenameTranscodeErr = Object.assign(
+      new Error('Failed to read /tmp/Running out of space.m4a'),
+      { code: 'AUDIO_TRANSCODE_ERROR' },
+    );
+    expect(toFriendlyCallImportError(filenameTranscodeErr)).toMatch(/M4A, WAV, MP3, or OPUS/i);
+
     const vorbisErr = Object.assign(new Error('Only Opus audio inside Ogg containers'), {
       code: 'AUDIO_UNSUPPORTED_OGG_CODEC',
     });
@@ -861,6 +874,68 @@ describe('drainSharedCallImports', () => {
     // Expected user refusals (LOCAL_MODEL_REQUIRED, EMPTY_AUDIO) are not sent to Sentry;
     // unexpected native failures (AUDIO_DISK_FULL_ERROR, AUDIO_TRANSCODE_ERROR) are.
     expect(Sentry.captureException).toHaveBeenCalledTimes(2);
+  });
+
+  it('drops unrecognized/unexpected errors after surfacing once while retaining transient SQLite locks and SQLITE_FULL', async () => {
+    const now = 5_000_000;
+    const { files, remaining } = createMemoryFiles({
+      'unexpected.json': JSON.stringify({
+        version: 1,
+        importId: 'unexpected',
+        fileName: 'PTT-20261215-WA0001.opus',
+        audioFile: 'unexpected.opus',
+        fileExtension: 'opus',
+        createdAtMs: now - 3_000,
+      }),
+      'unexpected.opus': 'bytes-1',
+      'sqlite-busy.json': JSON.stringify({
+        version: 1,
+        importId: 'sqlite-busy',
+        fileName: 'PTT-20261215-WA0002.opus',
+        audioFile: 'sqlite-busy.opus',
+        fileExtension: 'opus',
+        createdAtMs: now - 2_000,
+      }),
+      'sqlite-busy.opus': 'bytes-2',
+      'sqlite-full.json': JSON.stringify({
+        version: 1,
+        importId: 'sqlite-full',
+        fileName: 'PTT-20261215-WA0003.opus',
+        audioFile: 'sqlite-full.opus',
+        fileExtension: 'opus',
+        createdAtMs: now - 1_000,
+      }),
+      'sqlite-full.opus': 'bytes-3',
+    });
+
+    const result = await drainSharedCallImports({
+      preferredImportId: 'unexpected',
+      deps: {
+        files,
+        now: () => now,
+        canImport: () => true,
+        importCallAudio: jest.fn(async (input: { fileName: string }) => {
+          if (input.fileName === 'PTT-20261215-WA0002.opus') {
+            throw new Error('SQLITE_BUSY: database is locked');
+          }
+          if (input.fileName === 'PTT-20261215-WA0003.opus') {
+            throw new Error('SQLITE_FULL: database or disk is full');
+          }
+          throw new Error("File '/tmp/audiotools_1.wav/..' is not writable");
+        }),
+      },
+    });
+
+    expect(result.dropped).toBe(1);
+    expect(result.errorsByImportId.unexpected).toMatch(/Please try again/i);
+    expect(result.errorsByImportId['sqlite-full']).toMatch(/storage space/i);
+    expect(remaining()).toEqual([
+      'sqlite-busy.json',
+      'sqlite-busy.opus',
+      'sqlite-full.json',
+      'sqlite-full.opus',
+    ]);
+    expect(Sentry.captureException).toHaveBeenCalledTimes(3);
   });
 });
 

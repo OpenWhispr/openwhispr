@@ -11,7 +11,7 @@ import {
   type PendingBackfillState,
 } from '@/lib/transcriptAudio';
 import { deriveImportedCallTitle } from '@/lib/importedCallTitle';
-import { CallImportError } from '@/lib/callImportError';
+import { CallImportError, isDiskFullCallImportError } from '@/lib/callImportError';
 import {
   isUnsupportedCallAudioContainer,
   UNSUPPORTED_CONTAINER_AUDIO_MESSAGE,
@@ -1000,6 +1000,37 @@ const transcribeAwaitedRecording = async (
     .catch(() => undefined);
 };
 
+async function normalizeAudioMoveError(error: unknown, sourceUri: string): Promise<unknown> {
+  if (isDiskFullCallImportError(error)) return error;
+  if (typeof FileSystem.getFreeDiskStorageAsync !== 'function') return error;
+  try {
+    const [freeBytes, info] = await Promise.all([
+      FileSystem.getFreeDiskStorageAsync(),
+      typeof FileSystem.getInfoAsync === 'function'
+        ? FileSystem.getInfoAsync(sourceUri).catch(() => null)
+        : Promise.resolve(null),
+    ]);
+    const requiredBytes =
+      info && info.exists && 'size' in info && typeof info.size === 'number' && info.size > 0
+        ? info.size
+        : 0;
+    if (
+      typeof freeBytes === 'number' &&
+      Number.isFinite(freeBytes) &&
+      freeBytes >= 0 &&
+      ((requiredBytes > 0 && freeBytes < requiredBytes) || freeBytes < 1024 * 1024)
+    ) {
+      return Object.assign(new Error('Not enough storage space to import recording'), {
+        code: 'AUDIO_DISK_FULL_ERROR',
+        cause: error,
+      });
+    }
+  } catch {
+    // Best-effort check — preserve the original filesystem error if storage lookup fails.
+  }
+  return error;
+}
+
 export const useNotesStore = create<NotesStore>((set, get) => ({
   folders: [],
   privateWorkspaces: [],
@@ -1401,8 +1432,26 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
       const destUri = meetingRecordingUri(note.id);
       managedUri = destUri;
       await FileSystem.deleteAsync(destUri, { idempotent: true });
-      await FileSystem.moveAsync({ from: transcoded.uri, to: destUri });
-      movedToManaged = true;
+      try {
+        await FileSystem.moveAsync({ from: transcoded.uri, to: destUri });
+        movedToManaged = true;
+      } catch (moveError) {
+        // Older iOS binaries wrote AudioTools temp WAVs to NSTemporaryDirectory(), where
+        // expo-file-system's moveAsync fails its unstandardized `.../file.wav/..` write check
+        // with "File '.../..' is not writable". Fall back to copyAsync (which checks fromUrl.path
+        // directly) and let `finally` delete the temp file natively via AudioTools.cleanup.
+        const moveMessage =
+          moveError instanceof Error ? moveError.message : String(moveError ?? '');
+        const isUnwritableTempSource = /not writable|isn't movable/i.test(moveMessage);
+        if (!isUnwritableTempSource || typeof FileSystem.copyAsync !== 'function') {
+          throw await normalizeAudioMoveError(moveError, transcoded.uri);
+        }
+        try {
+          await FileSystem.copyAsync({ from: transcoded.uri, to: destUri });
+        } catch (copyError) {
+          throw await normalizeAudioMoveError(copyError, transcoded.uri);
+        }
+      }
       await excludeMeetingFileFromBackup(destUri);
       notesRepository.updateNoteMeta(note.id, {
         sourceFile: destUri,
