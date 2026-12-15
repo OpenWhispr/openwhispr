@@ -729,6 +729,8 @@
       "showInFolderWindows": "إظهار في مستكشف الملفات",
       "showInFolderLinux": "إظهار في مدير الملفات",
       "retryTranscription": "إعادة التفريغ",
+      "transcribing": "جارٍ تفريغ الصوت…",
+      "cleaningUp": "جارٍ تنقيح النص…",
       "retrying": "جاري إعادة التفريغ...",
       "retrySuccess": "تم تحديث التفريغ",
       "retryError": "فشلت إعادة التفريغ",

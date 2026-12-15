@@ -435,6 +435,11 @@ export interface DatabaseAccountScope {
   visibleAccountId: string | null;
 }
 
+export interface DictationProgress {
+  stage: "transcribing" | "cleanup";
+  startedAt: number;
+}
+
 export interface TranscriptionItem {
   id: number;
   text: string;
@@ -2110,6 +2115,9 @@ declare global {
         callback: (payload?: { reason?: "timeout" | "reset" | "manual" }) => void
       ) => () => void;
       micWarmHoldChanged?: (active: boolean) => void;
+      dictationCleanupStarted: (attempt: string) => void;
+      getDictationProgress: () => Promise<DictationProgress | null>;
+      onDictationProgress: (callback: (progress: DictationProgress | null) => void) => () => void;
       dictationLifecycleStateChanged: (
         state: "idle" | "preparing" | "recording" | "processing",
         attempt: string,

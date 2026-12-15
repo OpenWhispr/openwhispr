@@ -163,6 +163,12 @@ contextBridge.exposeInMainWorld("electronAPI", {
     (callback) => (_event, payload) => callback(payload)
   ),
   micWarmHoldChanged: (active) => ipcRenderer.send("mic-warm-hold-changed", active),
+  dictationCleanupStarted: (attempt) => ipcRenderer.send("dictation-cleanup-started", attempt),
+  getDictationProgress: () => ipcRenderer.invoke("get-dictation-progress"),
+  onDictationProgress: registerListener(
+    "dictation-progress",
+    (callback) => (_event, progress) => callback(progress)
+  ),
   dictationLifecycleStateChanged: (state, attempt, voiceAgentRequested = false) =>
     ipcRenderer.invoke("dictation-lifecycle-state-changed", state, attempt, voiceAgentRequested),
 

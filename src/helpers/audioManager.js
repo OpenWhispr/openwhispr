@@ -885,6 +885,7 @@ class AudioManager {
     this.audioChunks = [];
     this.isRecording = false;
     this.isProcessing = false;
+    this.onCleanupStart = null;
     this.onStateChange = null;
     this.onError = null;
     this.onTranscriptionComplete = null;
@@ -1217,6 +1218,7 @@ class AudioManager {
   }
 
   setCallbacks({
+    onCleanupStart,
     onStateChange,
     onError,
     // Optional: the agent overlay has no dictation toast surface.
@@ -1227,6 +1229,7 @@ class AudioManager {
     onTranslationFallback,
     onRouteFenced,
   }) {
+    this.onCleanupStart = onCleanupStart;
     this.onStateChange = onStateChange;
     this.onError = onError;
     this.onNoAudio = onNoAudio;
@@ -3908,6 +3911,7 @@ class AudioManager {
   // Runs wherever a dictation's route is decided, with the reachability that
   // decision used. The notice reaches the user through the result extras.
   _noteCleanupRoute(settings, { kind, cleanupReachable }) {
+    if (kind === "cleanup") this.onCleanupStart?.();
     if (
       settings.useCleanupModel &&
       !cleanupReachable &&
@@ -4422,7 +4426,7 @@ class AudioManager {
       if (this.translationRequested && route.kind !== "translation") {
         this.notifyTranslationFallback("unreachable");
       }
-      this._noteCleanupRoute(settings, route);
+      if (!wasCancelled()) this._noteCleanupRoute(settings, route);
       // A cancelled upload can still resolve after the next dictation started;
       // reading the tone then would take that dictation's app.
       const toneStyle =
@@ -8146,6 +8150,7 @@ class AudioManager {
     } catch (e) {
       // Ignore errors during cleanup (page may be unloading)
     }
+    this.onCleanupStart = null;
     this.onStateChange = null;
     this.onError = null;
     this.onTranscriptionComplete = null;

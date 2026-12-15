@@ -140,6 +140,7 @@ class WindowManager {
     this._isDictatingToggle = false;
     this._dictationLifecycleState = DICTATION_LIFECYCLE.IDLE;
     this._dictationAttempt = null;
+    this.dictationProgress = null;
     this._externalStartPending = false;
     this._externalStartTimer = null;
     this._pendingMeetingNoteNavigation = null;
@@ -1113,10 +1114,25 @@ class WindowManager {
     if (nextState === this._dictationLifecycleState) return true;
 
     this._dictationLifecycleState = nextState;
+    if (nextState === DICTATION_LIFECYCLE.PROCESSING && !voiceAgentRequested) {
+      this.setDictationProgress({ stage: "transcribing", startedAt: Date.now() });
+    } else if (this.dictationProgress) {
+      this.setDictationProgress(null);
+    }
     this._isDictatingToggle = isDictationRecording(nextState);
     this.syncUserRecording();
     this.onDictationStateChanged?.(nextState, voiceAgentRequested);
     return true;
+  }
+
+  setDictationProgress(progress) {
+    this.dictationProgress = progress;
+    this.sendToControlPanel("dictation-progress", progress);
+  }
+
+  dictationCleanupStarted(attempt) {
+    if (!attempt || attempt !== this._dictationAttempt || !this.dictationProgress) return;
+    this.setDictationProgress({ ...this.dictationProgress, stage: "cleanup" });
   }
 
   // The tray's listen item is a toggle over this state, like the pill's.

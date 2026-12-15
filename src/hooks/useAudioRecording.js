@@ -852,6 +852,11 @@ export const useAudioRecording = (toast, options = {}) => {
     };
 
     audioManagerRef.current.setCallbacks({
+      onCleanupStart: () => {
+        const attempt = recordingAttemptRef.current;
+        if (attempt && !attempt.abandoned)
+          window.electronAPI?.dictationCleanupStarted?.(attempt.id);
+      },
       onStateChange: ({
         isRecording,
         isProcessing,

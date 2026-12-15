@@ -3600,6 +3600,17 @@ class IPCHandlers {
       }
     );
 
+    ipcMain.on("dictation-cleanup-started", (event, attempt) => {
+      if (isFromWindow(event, this.windowManager.mainWindow)) {
+        this.windowManager.dictationCleanupStarted(attempt);
+      }
+    });
+    ipcMain.handle("get-dictation-progress", (event) =>
+      isFromWindow(event, this.windowManager.controlPanelWindow)
+        ? this.windowManager.dictationProgress
+        : null
+    );
+
     // Dictionary handlers
     ipcMain.on("auto-learn-changed", (_event, enabled) => {
       // Both renderer windows re-sync this on mount — ignore same-value updates (#1080).
