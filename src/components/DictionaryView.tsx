@@ -92,6 +92,8 @@ import {
   WHISPER_DECODER_PROMPT_CHARS,
   dictionaryReachesTranscriptionModel,
 } from "../utils/dictionaryPromptCap";
+import { SettingsRow } from "./ui/SettingsSection";
+import { Toggle } from "./ui/toggle";
 import { getSherpaHotwordsScore, MAX_SHERPA_HOTWORDS } from "../utils/sherpaHotwords";
 import { getParakeetModelInfo } from "../models/ModelRegistry";
 import { workspaceCan } from "../lib/capabilities";
@@ -396,6 +398,8 @@ function DictionaryPage({
     if (s.localTranscriptionProvider === "cohere") return s.cohereModel || null;
     return null;
   });
+  const correctDictionaryWords = useSettingsStore((s) => s.correctDictionaryWords);
+  const setCorrectDictionaryWords = useSettingsStore((s) => s.setCorrectDictionaryWords);
   let localSherpaNotice: string | null = null;
   if (personalDictation && localSherpaModel) {
     const model = getParakeetModelInfo(localSherpaModel)?.name ?? localSherpaModel;
@@ -1180,7 +1184,19 @@ function DictionaryPage({
             {remoteIgnoredNotice ? (
               <p className="text-xs text-primary/45 leading-relaxed">{remoteIgnoredNotice}</p>
             ) : localSherpaNotice ? (
-              <p className="text-xs text-primary/45 leading-relaxed">{localSherpaNotice}</p>
+              <>
+                <p className="text-xs text-primary/45 leading-relaxed">{localSherpaNotice}</p>
+                <SettingsRow
+                  label={t("dictionary.correctWordsTitle")}
+                  description={t("dictionary.correctWordsDescription")}
+                >
+                  <Toggle
+                    ariaLabel={t("dictionary.correctWordsTitle")}
+                    checked={correctDictionaryWords}
+                    onChange={setCorrectDictionaryWords}
+                  />
+                </SettingsRow>
+              </>
             ) : (
               promptChars > WHISPER_DECODER_PROMPT_CHARS && (
                 <p className="text-xs text-primary/45 leading-relaxed">
