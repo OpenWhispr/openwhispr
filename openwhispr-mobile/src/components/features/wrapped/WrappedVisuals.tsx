@@ -3,6 +3,7 @@ import { Animated, Easing, Pressable, StyleSheet, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { Text } from '@/components/ui/Text';
 import { SystemIcon } from '@/components/ui/SystemIcon';
+import { safeHaptics } from '@/lib/utils';
 
 const PEAK_BAR_HEIGHTS = [42, 68, 86, 54, 78, 92, 62, 74, 96, 60, 82, 48] as const;
 const SPARK_ANGLES = [0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330] as const;
@@ -297,7 +298,13 @@ export function PeakHourChart({
     });
     const parallel = Animated.parallel(animations);
     parallel.start();
-    return () => parallel.stop();
+    const crashHapticTimer = setTimeout(() => {
+      safeHaptics('medium');
+    }, 900);
+    return () => {
+      parallel.stop();
+      clearTimeout(crashHapticTimer);
+    };
   }, [barScales, reducedMotion]);
 
   return (
@@ -488,7 +495,16 @@ export function TwinVennVisual({
       ]),
     ]);
     anim.start();
-    return () => anim.stop();
+    const mergeHapticTimer = setTimeout(
+      () => {
+        safeHaptics(isInitial ? 'success' : 'light');
+      },
+      isInitial ? 260 : 110,
+    );
+    return () => {
+      anim.stop();
+      clearTimeout(mergeHapticTimer);
+    };
   }, [leftX, matchScale, reducedMotion, rightX, twinIndex]);
 
   return (

@@ -149,7 +149,7 @@ export function WrappedModal({ visible, onClose }: WrappedModalProps) {
       return;
     }
     if (slideIndex < MOBILE_WRAPPED_SLIDES.length - 1) {
-      safeHaptics('selection');
+      safeHaptics(slideIndex === 0 ? 'medium' : 'selection');
       goToSlide(slideIndex + 1, false);
     }
   }, [goToSlide, revealNow, revealed, slide.isCover, slideIndex]);
@@ -162,9 +162,14 @@ export function WrappedModal({ visible, onClose }: WrappedModalProps) {
   }, [goToSlide, slideIndex]);
 
   const replay = useCallback(() => {
-    safeHaptics('selection');
+    safeHaptics('medium');
     goToSlide(0, true);
   }, [goToSlide]);
+
+  const handleClose = useCallback(() => {
+    safeHaptics('light');
+    onClose();
+  }, [onClose]);
 
   const swipeActionsRef = useRef({ advance, goBack });
   swipeActionsRef.current = { advance, goBack };
@@ -239,7 +244,7 @@ export function WrappedModal({ visible, onClose }: WrappedModalProps) {
 
   useEffect(() => clearDecryptTimer, [clearDecryptTimer]);
 
-  // Slide 2 (Top Word): Slot-machine word roulette on reveal
+  // Slide 2 (Top Word): Slot-machine word roulette on reveal with tactile ticks + landing thud
   useEffect(() => {
     if (!visible || slide.id !== 'topWord' || !revealed || guessIndex >= 0) return;
     if (reducedMotion) {
@@ -251,13 +256,23 @@ export function WrappedModal({ visible, onClose }: WrappedModalProps) {
     const timers: Array<ReturnType<typeof setTimeout>> = [];
     steps.forEach((wordIdx, i) => {
       if (i === 0) return;
-      timers.push(setTimeout(() => setRouletteWord(WRAPPED_FAKE_WORDS[wordIdx]), delays[i]));
+      timers.push(
+        setTimeout(() => {
+          safeHaptics('selection');
+          setRouletteWord(WRAPPED_FAKE_WORDS[wordIdx]);
+        }, delays[i]),
+      );
     });
-    timers.push(setTimeout(() => setRouletteWord(null), 1100));
+    timers.push(
+      setTimeout(() => {
+        setRouletteWord(null);
+        safeHaptics('heavy');
+      }, 1100),
+    );
     return () => timers.forEach((id) => clearTimeout(id));
   }, [guessIndex, reducedMotion, revealed, slide.id, visible]);
 
-  // Slide 7 (Plot Twist): High-speed odometer crash to 0 KB
+  // Slide 7 (Plot Twist): High-speed odometer crash to 0 KB with wheel ticks + payoff
   useEffect(() => {
     if (!visible || slide.id !== 'plotTwist' || !revealed) return;
     if (reducedMotion) {
@@ -268,7 +283,12 @@ export function WrappedModal({ visible, onClose }: WrappedModalProps) {
     const timers: Array<ReturnType<typeof setTimeout>> = [];
     PLOT_TWIST_ODOMETER.forEach((step, idx) => {
       if (idx === 0) return;
-      timers.push(setTimeout(() => setRollingStat(step), delays[idx]));
+      timers.push(
+        setTimeout(() => {
+          safeHaptics('selection');
+          setRollingStat(step);
+        }, delays[idx]),
+      );
     });
     timers.push(
       setTimeout(() => {
@@ -318,9 +338,11 @@ export function WrappedModal({ visible, onClose }: WrappedModalProps) {
       const result = await Share.share({ message: WRAPPED_SHARE_MESSAGE });
       // On Android, Share.share always resolves with sharedAction even when canceled.
       if (Platform.OS === 'ios' && result.action === Share.sharedAction) {
+        safeHaptics('success');
         setShareStatus('shared');
       }
     } catch {
+      safeHaptics('error');
       setShareStatus('failed');
     } finally {
       isSharingRef.current = false;
@@ -333,6 +355,7 @@ export function WrappedModal({ visible, onClose }: WrappedModalProps) {
       safeHaptics('success');
       setShareStatus('copied');
     } catch {
+      safeHaptics('error');
       setShareStatus('failed');
     }
   }, []);
@@ -412,7 +435,7 @@ export function WrappedModal({ visible, onClose }: WrappedModalProps) {
               </Text>
               <Pressable
                 onPress={() => {
-                  safeHaptics('selection');
+                  safeHaptics('light');
                   setRouletteWord(null);
                   setGuessIndex((prev) => (prev + 1) % WRAPPED_FAKE_WORDS.length);
                 }}
@@ -753,7 +776,7 @@ export function WrappedModal({ visible, onClose }: WrappedModalProps) {
               <Text style={[styles.headerBrandText, headerInk]}>OpenWhispr Wrapped</Text>
             </View>
             <Pressable
-              onPress={onClose}
+              onPress={handleClose}
               testID="wrapped-modal-close"
               hitSlop={CLOSE_HIT_SLOP}
               accessibilityRole="button"

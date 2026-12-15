@@ -98,9 +98,15 @@ test('WrappedModal covers Tap to Reveal, guesses, decrypt, twins, plotTwist, sha
   fireEvent.press(screen.getByLabelText('Go to slide 2'));
   expect(screen.queryByTestId('wrapped-answer-topWord')).toBeNull();
 
-  // Tap to Reveal + wild guess
+  // Tap to Reveal + roulette ticks/slam + wild guess
   fireEvent.press(screen.getByTestId('wrapped-reveal-button'));
   expect(screen.getByTestId('wrapped-answer-topWord')).toBeTruthy();
+  expect(mockSafeHaptics).toHaveBeenCalledWith('medium');
+  act(() => {
+    jest.advanceTimersByTime(1150);
+  });
+  expect(screen.getByText('?????')).toBeTruthy();
+  expect(mockSafeHaptics).toHaveBeenCalledWith('heavy');
   fireEvent.press(screen.getByTestId('wrapped-guess-button'));
   expect(screen.getByText('"sourdough"')).toBeTruthy();
 
@@ -117,6 +123,11 @@ test('WrappedModal covers Tap to Reveal, guesses, decrypt, twins, plotTwist, sha
   fireEvent.press(screen.getByLabelText('Go to slide 6'));
   fireEvent.press(screen.getByTestId('wrapped-reveal-button'));
   expect(screen.getByText('100% MATCH')).toBeTruthy();
+  mockSafeHaptics.mockClear();
+  act(() => {
+    jest.advanceTimersByTime(300);
+  });
+  expect(mockSafeHaptics).toHaveBeenCalledWith('success');
   fireEvent.press(screen.getByTestId('wrapped-twin-reroll'));
   expect(screen.getByText('On mute')).toBeTruthy();
 
@@ -145,12 +156,14 @@ test('WrappedModal covers Tap to Reveal, guesses, decrypt, twins, plotTwist, sha
     expect(screen.getByText('Shared!')).toBeTruthy();
   }
 
-  // Copy error path shows feedback
+  // Copy error path shows feedback with error haptic
+  mockSafeHaptics.mockClear();
   mockSetStringAsync.mockRejectedValueOnce(new Error('Clipboard unavailable'));
   await act(async () => {
     fireEvent.press(screen.getByTestId('wrapped-copy-button'));
   });
   expect(screen.getByText('Could not share')).toBeTruthy();
+  expect(mockSafeHaptics).toHaveBeenCalledWith('error');
 
   // Back goes to slide 7, Replay returns to Cover, Close calls onClose
   fireEvent.press(screen.getByTestId('wrapped-back-button'));
