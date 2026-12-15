@@ -203,12 +203,23 @@ const identifyMeetingSpeakers = (
 
 let diarizerModelDownload: Promise<void> | null = null;
 
+// Release resident local ASR weights (~600 MB) before loading the ~300 MB CoreML diarizer or
+// local meeting note generation so large models never overlap in RAM on 4 GB devices.
+const releaseLocalAsrBestEffort = async (): Promise<void> => {
+  try {
+    await loadLocalTranscriptionService().cleanup?.();
+  } catch {
+    // Best-effort memory release; never block diarization or note finalization.
+  }
+};
+
 // Diarizing with the model missing downloads it natively, into the folder a download
 // already running is writing, so it waits for that download first.
 const diarizerAfterModelDownload = (diarizer: Diarizer): Diarizer => ({
   ...diarizer,
   diarize: async (wavUri, numberOfSpeakers) => {
     await diarizerModelDownload?.catch(() => undefined);
+    await releaseLocalAsrBestEffort();
     return diarizer.diarize(wavUri, numberOfSpeakers);
   },
 });
@@ -1678,6 +1689,9 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
         // are the recording's last readers (the banner works from the embeddings kept above). A
         // throw above leaves the note failed with its recording, which Retry needs.
         await get().discardMeetingRecording(noteId);
+        if (options.skipDiarization) {
+          await releaseLocalAsrBestEffort();
+        }
         await finalizeMeetingNoteContent(
           noteId,
           fence,
@@ -2064,6 +2078,7 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
       if (canTransition(notesRepository.getTranscriptionStatus(noteId), 'diarizing')) {
         get().transitionStatus(noteId, 'diarizing');
       }
+      await releaseLocalAsrBestEffort();
       // The native engine streams the file from disk; the recording never enters JS memory.
       const diarization = await loadDiarizer().diarize(
         recordingUri,
@@ -2227,11 +2242,14 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
 
   // Shared, so a second caller can't start another download into the same model folder.
   downloadDiarizerModel: () => {
-    diarizerModelDownload ??= loadDiarizer()
-      .downloadModel()
-      .finally(() => {
-        diarizerModelDownload = null;
-      });
+    if (!diarizerModelDownload) {
+      releaseLocalAsrBestEffort();
+      diarizerModelDownload = loadDiarizer()
+        .downloadModel()
+        .finally(() => {
+          diarizerModelDownload = null;
+        });
+    }
     return diarizerModelDownload;
   },
   isDiarizerModelDownloading: () => diarizerModelDownload !== null,
@@ -2248,6 +2266,7 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
   enrollVoiceProfile: async (input) => {
     const { enrollVoiceProfile, getDiarizer } = loadVoiceEnrollmentDeps();
     await assertDiarizerModelReadyForEnrollment(getDiarizer);
+    await releaseLocalAsrBestEffort();
     const { analyzeSpeechActivity, AudioTools } = loadVoiceEnrollmentProcessingDeps();
     const profile = await enrollVoiceProfile(input, {
       diarizer: getDiarizer(),
@@ -2261,6 +2280,7 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
   reenrollVoiceProfile: async (input) => {
     const { reenrollVoiceProfile, getDiarizer } = loadVoiceEnrollmentDeps();
     await assertDiarizerModelReadyForEnrollment(getDiarizer);
+    await releaseLocalAsrBestEffort();
     const { analyzeSpeechActivity, AudioTools } = loadVoiceEnrollmentProcessingDeps();
     const profile = await reenrollVoiceProfile(input, {
       diarizer: getDiarizer(),
