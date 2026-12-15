@@ -7,10 +7,15 @@ import {
 } from "../services/ai/requestCancellation";
 import { restoreSavedSnippetExpansions } from "../utils/snippets";
 import { captureInferenceOwner } from "../stores/enterpriseIdentityStore";
-import { getSettings, getEffectiveCleanupModel } from "../stores/settingsStore";
+import {
+  getSettings,
+  getEffectiveCleanupModel,
+  selectResolvedLLMConfig,
+} from "../stores/settingsStore";
 import { getAgentName } from "../utils/agentName";
 import { sarvamTranscriptLanguage } from "../utils/sarvam";
 import { hasTextContent } from "../helpers/translationChain";
+import { resolveCleanupTemperature } from "../helpers/dictationRouting";
 import {
   applyChineseScript,
   applyChineseScriptAfterCleanup,
@@ -93,6 +98,7 @@ async function runCleanup(item: TranscriptionItem, requestId: string) {
       ...getCleanupLanguageContext(language, preference),
       disableThinking: settings.cleanupDisableThinking,
       reasoningEffort: settings.cleanupReasoningEffort,
+      temperature: resolveCleanupTemperature(selectResolvedLLMConfig(settings, "dictationCleanup")),
       requestId,
       requireCompleteOutput: true,
     },

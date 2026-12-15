@@ -57,6 +57,25 @@ test("cleanup retry uses the saved raw text without audio, transcription or past
   assert.equal(canRetryCleanup({ ...row, raw_text: " " }), false);
   assert.equal(canRetryCleanup({ ...row, error_code: null, text: "edited" }), false);
   assert.equal(canRetryCleanup({ ...row, error_code: null, text: row.raw_text }), true);
+  await t.test("retry uses the dictation temperature except for direct Gemini", async () => {
+    const { cleanupMode, cleanupProvider } = useSettingsStore.getState();
+    const temperatures = [];
+    globalThis.__retryCleanup = (_text, _model, _name, config) => {
+      temperatures.push(config.temperature);
+      return "";
+    };
+    for (const [mode, provider] of [
+      ["providers", "anthropic"],
+      ["providers", "gemini"],
+      ["self-hosted", "gemini"],
+      ["local", "gemini"],
+    ]) {
+      useSettingsStore.setState({ cleanupMode: mode, cleanupProvider: provider });
+      await retrySavedCleanup(row);
+    }
+    useSettingsStore.setState({ cleanupMode, cleanupProvider });
+    assert.deepEqual(temperatures, [0, undefined, 0, 0]);
+  });
   globalThis.__retryCleanup = () => {
     throw new Error("provider unavailable");
   };
