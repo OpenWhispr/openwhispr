@@ -289,6 +289,25 @@ export function resolveSnippetVariables(
   });
 }
 
+// Speech models end every utterance with a full stop, even a lone trigger. "?"
+// and "!" carry meaning, so they are kept.
+const TRAILING_FULL_STOP = /[.。．]+$/u;
+
+/**
+ * The trigger when it is all that was dictated, without the full stop the speech
+ * model added; null when anything else was said. An email address or URL
+ * dictated on its own must then land exactly as saved (#3494).
+ */
+export function standaloneSnippetTrigger(text: string, snippets?: Snippet[] | null): string | null {
+  const spoken = text.trim();
+  // A trigger may itself end in a full stop, so the text is tried as given first.
+  for (const candidate of [spoken, spoken.replace(TRAILING_FULL_STOP, "").trimEnd()]) {
+    const [first] = findSnippetTriggerRanges(candidate, snippets);
+    if (first?.start === 0 && first.end === candidate.length) return candidate;
+  }
+  return null;
+}
+
 /**
  * Replace every spoken trigger with its saved text in a single pass, filling
  * variables in that saved text only: a `{{date}}` the user dictated, or the
