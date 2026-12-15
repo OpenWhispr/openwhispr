@@ -3,13 +3,35 @@ import { PanResponder, Platform, Share, StyleSheet } from 'react-native';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { WrappedBanner } from '../wrapped/WrappedBanner';
 import { WrappedModal } from '../wrapped/WrappedModal';
-import { isWrapped2026Active, WRAPPED_SHARE_MESSAGE } from '../wrapped/wrappedSlides';
+import {
+  formatWrappedShareMessage,
+  isWrapped2026Active,
+  WRAPPED_SHARE_MESSAGE,
+} from '../wrapped/wrappedSlides';
 
 const mockSafeHaptics = jest.fn();
 const mockSetStringAsync = jest.fn<Promise<void>, [string]>(async () => undefined);
+const mockFetchReferralStats = jest.fn();
+let mockAuthState: {
+  user: { id: string; isAnonymous?: boolean } | null;
+  sessionCookie: string | null;
+} = {
+  user: { id: 'user-1', isAnonymous: false },
+  sessionCookie: 'session=abc',
+};
 
 jest.mock('@/lib/utils', () => ({
   safeHaptics: (...args: unknown[]) => mockSafeHaptics(...args),
+}));
+jest.mock('@/store/useAuthStore', () => ({
+  useAuthStore: (selector: (state: typeof mockAuthState) => unknown) => selector(mockAuthState),
+}));
+jest.mock('@/lib/accountAccess', () => ({
+  requiresRealAccount: (user: { isAnonymous?: boolean } | null) =>
+    !user || Boolean(user.isAnonymous),
+}));
+jest.mock('@/lib/referralApi', () => ({
+  fetchReferralStats: (...args: unknown[]) => mockFetchReferralStats(...args),
 }));
 jest.mock('expo-clipboard', () => ({
   setStringAsync: (value: string) => mockSetStringAsync(value),
@@ -45,6 +67,14 @@ jest.mock('@/components/ui/SystemIcon', () => ({ SystemIcon: () => null }));
 beforeEach(() => {
   jest.clearAllMocks();
   jest.useFakeTimers();
+  mockAuthState = {
+    user: { id: 'user-1', isAnonymous: false },
+    sessionCookie: 'session=abc',
+  };
+  mockFetchReferralStats.mockResolvedValue({
+    referralCode: 'CHAD2026',
+    referralLink: 'https://openwhispr.com/?ref=CHAD2026',
+  });
 });
 
 afterEach(() => {
@@ -56,6 +86,16 @@ test('isWrapped2026Active gates banner to Dec 2026 through Jan 2027', () => {
   expect(isWrapped2026Active(new Date(2026, 11, 1))).toBe(true);
   expect(isWrapped2026Active(new Date(2027, 0, 31))).toBe(true);
   expect(isWrapped2026Active(new Date(2027, 1, 1))).toBe(false);
+});
+
+test('formatWrappedShareMessage fixes copy and appends referral link when available', () => {
+  expect(WRAPPED_SHARE_MESSAGE).not.toContain('[no idea]');
+  expect(WRAPPED_SHARE_MESSAGE).toContain('top word: no idea');
+  expect(formatWrappedShareMessage()).toBe(WRAPPED_SHARE_MESSAGE);
+  expect(formatWrappedShareMessage('   ')).toBe(WRAPPED_SHARE_MESSAGE);
+  expect(formatWrappedShareMessage('https://openwhispr.com/?ref=CHAD2026')).toBe(
+    `${WRAPPED_SHARE_MESSAGE}\n\nTry OpenWhispr: https://openwhispr.com/?ref=CHAD2026`,
+  );
 });
 
 test('WrappedBanner triggers open when tapping anywhere on the banner and dismiss separately', () => {
@@ -199,16 +239,18 @@ test('WrappedModal covers Tap to Reveal, guesses, decrypt, twins, plotTwist, sha
     flexDirection: 'row',
   });
 
+  const expectedShareMessage = formatWrappedShareMessage('https://openwhispr.com/?ref=CHAD2026');
   await act(async () => {
     fireEvent.press(copyBtn);
   });
-  expect(mockSetStringAsync).toHaveBeenCalledWith(WRAPPED_SHARE_MESSAGE);
+  expect(mockFetchReferralStats).toHaveBeenCalledWith('session=abc');
+  expect(mockSetStringAsync).toHaveBeenCalledWith(expectedShareMessage);
   expect(screen.getByText('Copied to clipboard')).toBeTruthy();
 
   await act(async () => {
     fireEvent.press(shareBtn);
   });
-  expect(shareSpy).toHaveBeenCalledWith({ message: WRAPPED_SHARE_MESSAGE });
+  expect(shareSpy).toHaveBeenCalledWith({ message: expectedShareMessage });
   if (Platform.OS === 'ios') {
     expect(screen.getByText('Shared!')).toBeTruthy();
   }
@@ -294,4 +336,16 @@ test('WrappedModal supports swipe navigation, adaptive scroll overflow, and reop
   expect(screen.getByTestId('wrapped-stage-scroll').props.scrollEnabled).toBe(false);
 
   panSpy.mockRestore();
+});
+
+test('WrappedModal omits referral link for guest users and never fetches referral stats', async () => {
+  mockAuthState = { user: null, sessionCookie: null };
+  render(<WrappedModal visible onClose={jest.fn()} />);
+
+  fireEvent.press(screen.getByLabelText('Go to slide 8'));
+  await act(async () => {
+    fireEvent.press(screen.getByTestId('wrapped-copy-button'));
+  });
+  expect(mockFetchReferralStats).not.toHaveBeenCalled();
+  expect(mockSetStringAsync).toHaveBeenCalledWith(WRAPPED_SHARE_MESSAGE);
 });

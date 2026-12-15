@@ -19,7 +19,10 @@ import Svg, { Path } from 'react-native-svg';
 import { Text } from '@/components/ui/Text';
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { readableColumn } from '@/components/ui/readableColumn';
+import { requiresRealAccount } from '@/lib/accountAccess';
+import { fetchReferralStats } from '@/lib/referralApi';
 import { safeHaptics } from '@/lib/utils';
+import { useAuthStore } from '@/store/useAuthStore';
 import { WrappedBrandTile } from './WrappedBanner';
 import {
   AuraGhostVisual,
@@ -29,11 +32,11 @@ import {
   TwinVennVisual,
 } from './WrappedVisuals';
 import {
+  formatWrappedShareMessage,
   MOBILE_WRAPPED_SLIDES,
   useWrappedReducedMotion,
   WRAPPED_FAKE_TWINS,
   WRAPPED_FAKE_WORDS,
-  WRAPPED_SHARE_MESSAGE,
   WRAPPED_SUMMARY_STATS,
   type MobileWrappedSlide,
 } from './wrappedSlides';
@@ -51,10 +54,13 @@ const CLOSE_HIT_SLOP = { top: 8, bottom: 8, left: 8, right: 8 };
 const PILL_HIT_SLOP = { top: 6, bottom: 6, left: 10, right: 10 };
 const SWIPE_THRESHOLD = 32;
 const SWIPE_VELOCITY = 0.35;
+const REFERRAL_WAIT_MS = 800;
 const noop = () => undefined;
 
 export function WrappedModal({ visible, onClose }: WrappedModalProps) {
   const reducedMotion = useWrappedReducedMotion();
+  const user = useAuthStore((state) => state.user);
+  const sessionCookie = useAuthStore((state) => state.sessionCookie);
   const [slideIndex, setSlideIndex] = useState(0);
   const [revealed, setRevealed] = useState(true);
   const [burstKey, setBurstKey] = useState(0);
@@ -75,6 +81,9 @@ export function WrappedModal({ visible, onClose }: WrappedModalProps) {
   const stampScale = useRef(new Animated.Value(1)).current;
   const decryptTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isSharingRef = useRef(false);
+  const referralLinkRef = useRef<string | null>(null);
+  const referralUserIdRef = useRef<string | null>(null);
+  const referralFetchRef = useRef<Promise<string | null> | null>(null);
   const stageViewportHeightRef = useRef(0);
   const stageContentHeightRef = useRef(0);
   const stageOverflowsRef = useRef(false);
@@ -300,6 +309,57 @@ export function WrappedModal({ visible, onClose }: WrappedModalProps) {
 
   useEffect(() => clearDecryptTimer, [clearDecryptTimer]);
 
+  // Prefetch the user's referral link while browsing slides so Share / Copy is instant
+  useEffect(() => {
+    const userId = user?.id ?? null;
+    if (referralUserIdRef.current !== userId) {
+      referralUserIdRef.current = userId;
+      referralLinkRef.current = null;
+      referralFetchRef.current = null;
+    }
+    if (!visible || requiresRealAccount(user) || referralLinkRef.current) {
+      return;
+    }
+
+    let cancelled = false;
+    const pending = fetchReferralStats(sessionCookie)
+      .then((stats) => {
+        const link = stats?.referralLink?.trim() || null;
+        if (!cancelled) {
+          referralLinkRef.current = link;
+        }
+        return link;
+      })
+      .catch(() => null)
+      .finally(() => {
+        if (referralFetchRef.current === pending) {
+          referralFetchRef.current = null;
+        }
+      });
+
+    referralFetchRef.current = pending;
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionCookie, user, visible]);
+
+  const resolveReferralLink = useCallback(async (): Promise<string | null> => {
+    if (referralLinkRef.current) return referralLinkRef.current;
+    const pending = referralFetchRef.current;
+    if (!pending) return null;
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
+    try {
+      return await Promise.race([
+        pending,
+        new Promise<null>((resolve) => {
+          timeoutId = setTimeout(() => resolve(null), REFERRAL_WAIT_MS);
+        }),
+      ]);
+    } finally {
+      if (timeoutId !== null) clearTimeout(timeoutId);
+    }
+  }, []);
+
   // Slide 2 (Top Word): Slot-machine word roulette on reveal with tactile ticks + landing thud
   useEffect(() => {
     if (!visible || slide.id !== 'topWord' || !revealed || guessIndex >= 0) return;
@@ -391,7 +451,8 @@ export function WrappedModal({ visible, onClose }: WrappedModalProps) {
     isSharingRef.current = true;
     safeHaptics('selection');
     try {
-      const result = await Share.share({ message: WRAPPED_SHARE_MESSAGE });
+      const message = formatWrappedShareMessage(await resolveReferralLink());
+      const result = await Share.share({ message });
       // On Android, Share.share always resolves with sharedAction even when canceled.
       if (Platform.OS === 'ios' && result.action === Share.sharedAction) {
         safeHaptics('success');
@@ -403,18 +464,19 @@ export function WrappedModal({ visible, onClose }: WrappedModalProps) {
     } finally {
       isSharingRef.current = false;
     }
-  }, []);
+  }, [resolveReferralLink]);
 
   const handleCopyCaption = useCallback(async () => {
     try {
-      await Clipboard.setStringAsync(WRAPPED_SHARE_MESSAGE);
+      const message = formatWrappedShareMessage(await resolveReferralLink());
+      await Clipboard.setStringAsync(message);
       safeHaptics('success');
       setShareStatus('copied');
     } catch {
       safeHaptics('error');
       setShareStatus('failed');
     }
-  }, []);
+  }, [resolveReferralLink]);
 
   const cardBg = palette.darkText ? 'rgba(17, 17, 21, 0.09)' : 'rgba(0, 0, 0, 0.28)';
   const cardBorder = palette.darkText ? 'rgba(17, 17, 21, 0.18)' : 'rgba(255, 255, 255, 0.18)';
