@@ -229,4 +229,22 @@ describe('RootLayout post-auth / onboarding call-import routing', () => {
       expect(mockRouterReplace).toHaveBeenCalledWith('/import-call?id=after-auth-1');
     });
   });
+
+  it('replaces to the new /import-call id after Auth even when segments is already import-call', async () => {
+    mockSegments = ['import-call'];
+    mockPendingSharedImportId = 'call-2';
+    mockFontsLoaded = true;
+    mockAuthState = { ...mockAuthState, isInitialized: true, user: null, isGuest: false };
+    mockOnboardingState = { ...mockOnboardingState, hydrated: true, finished: true };
+
+    const { rerender } = render(<RootLayout />);
+    expect(mockRouterReplace).not.toHaveBeenCalled();
+
+    mockAuthState = { ...mockAuthState, isInitialized: true, user: { id: 'user-3' } };
+    rerender(<RootLayout />);
+
+    await waitFor(() => {
+      expect(mockRouterReplace).toHaveBeenCalledWith('/import-call?id=call-2');
+    });
+  });
 });

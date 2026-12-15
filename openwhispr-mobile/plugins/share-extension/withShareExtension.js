@@ -24,6 +24,7 @@ const {
   ensureBuildFileForSource,
   ensureSourcesBuildPhaseExists,
   ensureSourceMembershipForTarget,
+  findBuildFileUuidForFileRef,
   findTargetUuidByName,
 } = require('../ios-extension/xcodeExtensionHelpers');
 
@@ -31,6 +32,7 @@ const EXTENSION_NAME = 'OpenWhisprShare';
 const EXTENSION_BUNDLE_ID_SUFFIX = 'share';
 const DEPLOYMENT_TARGET = '17.0';
 const TARGET_SOURCES = ['ShareViewController.swift'];
+const PRIVACY_MANIFEST_FILE = 'PrivacyInfo.xcprivacy';
 
 function firstScheme(value) {
   if (Array.isArray(value)) {
@@ -48,12 +50,26 @@ function resolveShareEnvironment(cfg) {
     fallbackEnv.iosBundleIdentifier ||
     'com.gizmolabs.openwhispr';
   const configuredScheme = firstScheme(cfg.scheme) || '';
+  const hasExplicitFallbackShareId =
+    Boolean(fallbackEnv.shareBundleIdentifier) &&
+    (Boolean(process.env.OPENWHISPR_SHARE_BUNDLE_IDENTIFIER?.trim()) ||
+      fallbackEnv.shareBundleIdentifier !==
+        `${fallbackEnv.iosBundleIdentifier}.${EXTENSION_BUNDLE_ID_SUFFIX}`);
+  const hasExplicitFallbackAppGroup =
+    Boolean(fallbackEnv.appGroupId) &&
+    (Boolean(process.env.OPENWHISPR_APP_GROUP_ID?.trim()) ||
+      fallbackEnv.appGroupId !== deriveAppGroupId(fallbackEnv.iosBundleIdentifier));
   return {
     ...fallbackEnv,
     iosBundleIdentifier: bundleIdentifier,
     shareBundleIdentifier:
-      extraEnv?.shareBundleIdentifier || `${bundleIdentifier}.${EXTENSION_BUNDLE_ID_SUFFIX}`,
-    appGroupId: extraEnv?.appGroupId || deriveAppGroupId(bundleIdentifier),
+      extraEnv?.shareBundleIdentifier ||
+      (hasExplicitFallbackShareId ? fallbackEnv.shareBundleIdentifier : null) ||
+      `${bundleIdentifier}.${EXTENSION_BUNDLE_ID_SUFFIX}`,
+    appGroupId:
+      extraEnv?.appGroupId ||
+      (hasExplicitFallbackAppGroup ? fallbackEnv.appGroupId : null) ||
+      deriveAppGroupId(bundleIdentifier),
     displayName: extraEnv?.displayName || cfg.name || fallbackEnv.displayName || 'OpenWhispr',
     scheme: extraEnv?.scheme || configuredScheme || fallbackEnv.scheme || 'openwhispr',
   };
@@ -70,6 +86,10 @@ function writeExtensionSupportFiles(platformProjectRoot, environment) {
   for (const fileName of TARGET_SOURCES) {
     fs.copyFileSync(path.join(pluginSourceDir, fileName), path.join(extensionDir, fileName));
   }
+  fs.copyFileSync(
+    path.join(pluginSourceDir, PRIVACY_MANIFEST_FILE),
+    path.join(extensionDir, PRIVACY_MANIFEST_FILE),
+  );
 
   const infoPlist = readPlist(path.join(pluginSourceDir, 'Info.plist'));
   infoPlist.CFBundleDisplayName = environment.displayName;
@@ -86,6 +106,83 @@ function ensureExtensionGroup(xcodeProject) {
   return ensureNamedExtensionGroup(xcodeProject, EXTENSION_NAME);
 }
 
+function ensureResourcesBuildPhaseExists(xcodeProject, targetUuid) {
+  const nativeTargets = xcodeProject.pbxNativeTargetSection();
+  const target = nativeTargets?.[targetUuid];
+  if (!target?.buildPhases) {
+    return null;
+  }
+  const resourcePhases = xcodeProject.hash.project.objects.PBXResourcesBuildPhase || {};
+  for (const phaseRef of target.buildPhases) {
+    const phaseUuid = phaseRef?.value || phaseRef;
+    if (resourcePhases[phaseUuid]?.isa === 'PBXResourcesBuildPhase') {
+      return phaseUuid;
+    }
+  }
+  const newPhaseUuid = xcodeProject.generateUuid();
+  resourcePhases[newPhaseUuid] = {
+    isa: 'PBXResourcesBuildPhase',
+    buildActionMask: 2147483647,
+    files: [],
+    runOnlyForDeploymentPostprocessing: 0,
+  };
+  resourcePhases[`${newPhaseUuid}_comment`] = 'Resources';
+  xcodeProject.hash.project.objects.PBXResourcesBuildPhase = resourcePhases;
+  target.buildPhases.push({ value: newPhaseUuid, comment: 'Resources' });
+  return newPhaseUuid;
+}
+
+function ensureBuildFileForResource(xcodeProject, fileRefUuid, fileName) {
+  const existingBuildFileUuid = findBuildFileUuidForFileRef(xcodeProject, fileRefUuid);
+  if (existingBuildFileUuid) {
+    return existingBuildFileUuid;
+  }
+  const buildFiles = xcodeProject.hash.project.objects.PBXBuildFile || {};
+  const buildFileUuid = xcodeProject.generateUuid();
+  buildFiles[buildFileUuid] = {
+    isa: 'PBXBuildFile',
+    fileRef: fileRefUuid,
+    fileRef_comment: fileName,
+  };
+  buildFiles[`${buildFileUuid}_comment`] = `${fileName} in Resources`;
+  xcodeProject.hash.project.objects.PBXBuildFile = buildFiles;
+  return buildFileUuid;
+}
+
+function ensureResourceMembershipForTarget(
+  xcodeProject,
+  targetUuid,
+  resourceBuildFileUuid,
+  fileName,
+) {
+  const targetResourcesPhaseUuid = ensureResourcesBuildPhaseExists(xcodeProject, targetUuid);
+  if (!targetResourcesPhaseUuid) {
+    return;
+  }
+  const allResourcePhases = xcodeProject.hash.project.objects.PBXResourcesBuildPhase || {};
+  const targetResourcesPhase = allResourcePhases[targetResourcesPhaseUuid];
+  if (!targetResourcesPhase) {
+    return;
+  }
+  targetResourcesPhase.files = targetResourcesPhase.files || [];
+  if (!targetResourcesPhase.files.some((entry) => entry?.value === resourceBuildFileUuid)) {
+    targetResourcesPhase.files.push({
+      value: resourceBuildFileUuid,
+      comment: `${fileName} in Resources`,
+    });
+  }
+
+  for (const [phaseUuid, phase] of Object.entries(allResourcePhases)) {
+    if (phaseUuid.endsWith('_comment') || phaseUuid === targetResourcesPhaseUuid) {
+      continue;
+    }
+    if (!Array.isArray(phase?.files)) {
+      continue;
+    }
+    phase.files = phase.files.filter((entry) => entry?.value !== resourceBuildFileUuid);
+  }
+}
+
 function wireSourcesIntoTarget(xcodeProject, targetUuid, extensionGroupKey) {
   for (const fileName of TARGET_SOURCES) {
     const fileRefUuid = addFileReferenceToGroup(
@@ -97,6 +194,21 @@ function wireSourcesIntoTarget(xcodeProject, targetUuid, extensionGroupKey) {
     const buildFileUuid = ensureBuildFileForSource(xcodeProject, fileRefUuid, fileName);
     ensureSourceMembershipForTarget(xcodeProject, targetUuid, buildFileUuid, fileName);
   }
+}
+
+function wireResourcesIntoTarget(xcodeProject, targetUuid, extensionGroupKey) {
+  const fileRefUuid = addFileReferenceToGroup(
+    xcodeProject,
+    extensionGroupKey,
+    PRIVACY_MANIFEST_FILE,
+    'text.xml',
+  );
+  const buildFileUuid = ensureBuildFileForResource(
+    xcodeProject,
+    fileRefUuid,
+    PRIVACY_MANIFEST_FILE,
+  );
+  ensureResourceMembershipForTarget(xcodeProject, targetUuid, buildFileUuid, PRIVACY_MANIFEST_FILE);
 }
 
 function configureShareTargetInProject(xcodeProject, cfg, platformProjectRoot) {
@@ -145,6 +257,7 @@ function configureShareTargetInProject(xcodeProject, cfg, platformProjectRoot) {
   }
 
   wireSourcesIntoTarget(xcodeProject, targetKey, extensionGroupKey);
+  wireResourcesIntoTarget(xcodeProject, targetKey, extensionGroupKey);
 
   const buildSettings = {
     APPLICATION_EXTENSION_API_ONLY: 'YES',
@@ -225,6 +338,7 @@ function withShareExtension(config) {
       ensureSourcesBuildPhaseExists(xcodeProject, extensionTargetUuid);
       const extensionGroupKey = ensureExtensionGroup(xcodeProject);
       wireSourcesIntoTarget(xcodeProject, extensionTargetUuid, extensionGroupKey);
+      wireResourcesIntoTarget(xcodeProject, extensionTargetUuid, extensionGroupKey);
 
       fs.writeFileSync(projectFilePath, xcodeProject.writeSync());
       return cfg;
@@ -237,10 +351,12 @@ function withShareExtension(config) {
 module.exports = withShareExtension;
 module.exports.EXTENSION_NAME = EXTENSION_NAME;
 module.exports.TARGET_SOURCES = TARGET_SOURCES;
+module.exports.PRIVACY_MANIFEST_FILE = PRIVACY_MANIFEST_FILE;
 module.exports.quoteSetting = quoteSetting;
 module.exports.resolveShareEnvironment = resolveShareEnvironment;
 module.exports.writeExtensionSupportFiles = writeExtensionSupportFiles;
 module.exports.configureShareTargetInProject = configureShareTargetInProject;
 module.exports.ensureExtensionGroup = ensureExtensionGroup;
 module.exports.wireSourcesIntoTarget = wireSourcesIntoTarget;
+module.exports.wireResourcesIntoTarget = wireResourcesIntoTarget;
 module.exports.findTargetUuidByName = findTargetUuidByName;

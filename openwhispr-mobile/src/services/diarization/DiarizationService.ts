@@ -85,6 +85,45 @@ const UNDIARIZED_PAUSE_BREAK_MS = 1_500;
 const UNDIARIZED_SENTENCE_PAUSE_MS = 600;
 const UNDIARIZED_MAX_SEGMENT_MS = 20_000;
 const UNDIARIZED_MAX_WORDS = 35;
+const UNDIARIZED_UTTERANCE_AVG_DURATION_MS = 1_500;
+const SENTENCE_END_PATTERN = /[.!?。！？]["')\]」』】]*$/;
+const UNSPACED_SCRIPT_PATTERN = /[\u3040-\u30ff\u3400-\u9fff\u0e00-\u0e7f]/;
+
+function isWordLevelSegments(
+  segments: Array<{ text: string; startMs: number; endMs: number }>,
+  segmentGranularity?: TranscriptionResponse['segmentGranularity'],
+): boolean {
+  if (segmentGranularity === 'utterance') return false;
+  if (segmentGranularity === 'word') return true;
+  if (segments.length <= 1) return false;
+
+  const hasUnspacedScript = segments.some((seg) => UNSPACED_SCRIPT_PATTERN.test(seg.text));
+  if (hasUnspacedScript) {
+    const totalNonWsChars = segments.reduce(
+      (sum, seg) => sum + seg.text.replace(/\s+/g, '').length,
+      0,
+    );
+    const hasSentencePunctuation = segments.some((seg) => /[.!?。！？]/.test(seg.text));
+    if (hasSentencePunctuation || totalNonWsChars / segments.length > 3) {
+      return false;
+    }
+  }
+
+  const totalWords = segments.reduce(
+    (sum, seg) => sum + seg.text.split(/\s+/).filter(Boolean).length,
+    0,
+  );
+  if (totalWords / segments.length > 2) return false;
+
+  const sentenceEndingCount = segments.filter((seg) => SENTENCE_END_PATTERN.test(seg.text)).length;
+  if (sentenceEndingCount / segments.length > 0.5) return false;
+
+  const avgDurationMs =
+    segments.reduce((sum, seg) => sum + Math.max(0, seg.endMs - seg.startMs), 0) / segments.length;
+  if (avgDurationMs >= UNDIARIZED_UTTERANCE_AVG_DURATION_MS) return false;
+
+  return true;
+}
 
 /**
  * Converts timed Whisper/Parakeet segments into timestamped speakerless note segments.
@@ -94,6 +133,7 @@ const UNDIARIZED_MAX_WORDS = 35;
 function buildUndiarizedSegments(
   noteId: number,
   rawSegments: TranscriptionResponse['segments'],
+  segmentGranularity?: TranscriptionResponse['segmentGranularity'],
 ): NewSegment[] {
   const nonEmpty = (rawSegments ?? [])
     .map((seg) => ({
@@ -104,12 +144,7 @@ function buildUndiarizedSegments(
     .filter((seg) => seg.text.length > 0);
   if (nonEmpty.length === 0) return [];
 
-  const totalWords = nonEmpty.reduce(
-    (sum, seg) => sum + seg.text.split(/\s+/).filter(Boolean).length,
-    0,
-  );
-  const looksWordLevel = nonEmpty.length > 1 && totalWords / nonEmpty.length <= 2;
-  if (!looksWordLevel) {
+  if (!isWordLevelSegments(nonEmpty, segmentGranularity)) {
     return nonEmpty.map((seg) => ({
       noteId,
       text: seg.text,
@@ -139,7 +174,7 @@ function buildUndiarizedSegments(
   for (const token of nonEmpty) {
     if (parts.length > 0) {
       const gapMs = token.startMs - segEndMs;
-      const prevEndsSentence = /[.!?。！？]["')\]」』】]*$/.test(parts[parts.length - 1]);
+      const prevEndsSentence = SENTENCE_END_PATTERN.test(parts[parts.length - 1]);
       const spanMs = token.endMs - segStartMs;
       if (
         gapMs >= UNDIARIZED_PAUSE_BREAK_MS ||
@@ -199,7 +234,11 @@ export const processMeeting = async (
     }
 
     if (input.skipDiarization) {
-      const timedSegments = buildUndiarizedSegments(noteId, transcription.segments);
+      const timedSegments = buildUndiarizedSegments(
+        noteId,
+        transcription.segments,
+        transcription.segmentGranularity,
+      );
       const fallbackText = transcription.text?.trim();
       const segments: NewSegment[] =
         timedSegments.length > 0

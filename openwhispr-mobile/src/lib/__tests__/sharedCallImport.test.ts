@@ -30,7 +30,14 @@ const setMockConfigState = (patch: Partial<MockConfigState>): void => {
   for (const listener of mockConfigListeners) listener(mockConfigState);
 };
 
-let mockHandoffState = { isActive: false, isCheckingInitialUrl: false };
+type MockHandoffState = { isActive: boolean; isCheckingInitialUrl: boolean };
+let mockHandoffState: MockHandoffState = { isActive: false, isCheckingInitialUrl: false };
+const mockHandoffListeners = new Set<(state: MockHandoffState) => void>();
+const setMockHandoffState = (patch: Partial<MockHandoffState>): void => {
+  mockHandoffState = { ...mockHandoffState, ...patch };
+  for (const listener of mockHandoffListeners) listener(mockHandoffState);
+};
+const mockSyncState = new Map<string, string>();
 const mockImportAudioIntoMeetingNote = jest.fn();
 
 const mockAppStateListeners = new Set<(state: string) => void>();
@@ -110,7 +117,26 @@ jest.mock('@/store/useConfigStore', () => ({
   },
 }));
 jest.mock('@/store/useHandoffStore', () => ({
-  useHandoffStore: { getState: () => mockHandoffState },
+  useHandoffStore: {
+    getState: () => mockHandoffState,
+    subscribe: (listener: (state: MockHandoffState) => void) => {
+      mockHandoffListeners.add(listener);
+      return () => {
+        mockHandoffListeners.delete(listener);
+      };
+    },
+  },
+}));
+jest.mock('@/data', () => ({
+  notesRepository: {
+    getSyncState: (key: string) => mockSyncState.get(key) ?? null,
+    setSyncState: (key: string, value: string) => {
+      mockSyncState.set(key, value);
+    },
+    clearSyncState: (key: string) => {
+      mockSyncState.delete(key);
+    },
+  },
 }));
 jest.mock('@/store/useNotesStore', () => ({
   useNotesStore: {
@@ -129,6 +155,7 @@ jest.mock('../../../modules/app-group-storage/src', () => ({
 import { CallImportError } from '@/lib/callImportError';
 import { deriveImportedCallTitle } from '@/lib/importedCallTitle';
 import { Sentry } from '@/lib/sentry';
+import { recordAnonymousUser } from '@/sync/syncIdentity';
 import {
   acquireImportCallScreenOwnership,
   claimUnhandledOutboxError,
@@ -194,6 +221,8 @@ beforeEach(() => {
   };
   mockConfigListeners.clear();
   mockHandoffState = { isActive: false, isCheckingInitialUrl: false };
+  mockHandoffListeners.clear();
+  mockSyncState.clear();
   mockAppStateListeners.clear();
   mockAppStateCurrent = 'active';
   resetSharedCallImportCache();
@@ -669,6 +698,69 @@ describe('drainSharedCallImports', () => {
     expect(remaining()).toEqual([]);
   });
 
+  it('imports anonymous-stamped manifests after an anonymous-to-real account link while dropping unrelated accounts', async () => {
+    const now = 6_500_000;
+    const makeFixtures = () =>
+      createMemoryFiles({
+        'anon-call.json': JSON.stringify({
+          version: 1,
+          importId: 'anon-call',
+          fileName: 'Onboarding Call.m4a',
+          audioFile: 'anon-call.m4a',
+          fileExtension: 'm4a',
+          createdAtMs: now - 2_000,
+          ownerAccountId: 'anon-1',
+        }),
+        'anon-call.m4a': 'anon-bytes',
+        'stranger-call.json': JSON.stringify({
+          version: 1,
+          importId: 'stranger-call',
+          fileName: 'Stranger.m4a',
+          audioFile: 'stranger-call.m4a',
+          fileExtension: 'm4a',
+          createdAtMs: now - 1_000,
+          ownerAccountId: 'user-b',
+        }),
+        'stranger-call.m4a': 'stranger-bytes',
+      });
+
+    // 1. Custom isSameOwner dependency
+    const customFixtures = makeFixtures();
+    const customImport = jest.fn(async (_input: { fileName?: string | null }) => ({ id: 601 }));
+    const customResult = await drainSharedCallImports({
+      deps: {
+        files: customFixtures.files,
+        now: () => now,
+        canImport: () => true,
+        currentAccountId: () => 'real-1',
+        isSameOwner: (owner, current) => owner === 'anon-1' && current === 'real-1',
+        importCallAudio: customImport,
+      },
+    });
+    expect(customResult.importedNoteIds).toEqual([601]);
+    expect(customResult.dropped).toBe(1);
+    expect(customImport.mock.calls.map(([arg]) => arg.fileName)).toEqual(['Onboarding Call.m4a']);
+    expect(customFixtures.remaining()).toEqual([]);
+
+    // 2. Default isAccountLink integration via syncIdentity
+    recordAnonymousUser('anon-1');
+    const realLinkFixtures = makeFixtures();
+    const realLinkImport = jest.fn(async (_input: { fileName?: string | null }) => ({ id: 602 }));
+    const realLinkResult = await drainSharedCallImports({
+      deps: {
+        files: realLinkFixtures.files,
+        now: () => now,
+        canImport: () => true,
+        currentAccountId: () => 'real-1',
+        importCallAudio: realLinkImport,
+      },
+    });
+    expect(realLinkResult.importedNoteIds).toEqual([602]);
+    expect(realLinkResult.dropped).toBe(1);
+    expect(realLinkImport.mock.calls.map(([arg]) => arg.fileName)).toEqual(['Onboarding Call.m4a']);
+    expect(realLinkFixtures.remaining()).toEqual([]);
+  });
+
   it('preserves staged files on recoverable/transient errors (missing model, disk full) and drops permanent format/empty errors without noisy Sentry alerts', async () => {
     const now = 5_000_000;
     const { files, remaining } = createMemoryFiles({
@@ -765,6 +857,14 @@ describe('config hydration checks', () => {
     setMockConfigState({
       config: {},
       hydrated: false,
+      loadError: 'read failed',
+      error: 'read failed',
+    });
+    expect(isConfigHydrated()).toBe(false);
+
+    setMockConfigState({
+      config: {},
+      hydrated: true,
       loadError: 'read failed',
       error: 'read failed',
     });
@@ -933,6 +1033,27 @@ describe('startSharedCallImportOutbox', () => {
       expect(mockImportAudioIntoMeetingNote).not.toHaveBeenCalled();
     } finally {
       stopChecking();
+    }
+  });
+
+  it('automatically drains on cold start once isCheckingInitialUrl flips to false without needing a background cycle', async () => {
+    seedStagedFile('call-cold-recover');
+    mockImportAudioIntoMeetingNote.mockResolvedValue({ id: 92 });
+
+    mockHandoffState = { isActive: false, isCheckingInitialUrl: true };
+    const stop = startSharedCallImportOutbox();
+    try {
+      await flushAsync();
+      expect(mockImportAudioIntoMeetingNote).not.toHaveBeenCalled();
+      expect(mockHandoffListeners.size).toBe(1);
+
+      setMockHandoffState({ isCheckingInitialUrl: false });
+      await flushAsync();
+
+      expect(mockImportAudioIntoMeetingNote).toHaveBeenCalledTimes(1);
+      expect(mockHandoffListeners.size).toBe(0);
+    } finally {
+      stop();
     }
   });
 

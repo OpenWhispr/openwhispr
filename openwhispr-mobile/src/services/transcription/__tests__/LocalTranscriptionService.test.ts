@@ -123,6 +123,59 @@ describe('LocalTranscriptionService', () => {
     expect(response.endpoint).toBe('whisper-base');
   });
 
+  it('forwards segmentTimestamps:true and preserves segmentGranularity for both Parakeet and Whisper', async () => {
+    setLanguages(['en']);
+    mockParakeet.transcribe.mockResolvedValueOnce({
+      text: 'parakeet text',
+      duration: 2,
+      provider: 'local',
+      segments: [{ text: 'parakeet', t0: 0, t1: 50 }],
+      segmentGranularity: 'word',
+    });
+    const parakeetRes = await LocalTranscriptionService.transcribe('file://a.wav', {
+      wordTimestamps: false,
+      segmentTimestamps: true,
+    });
+    expect(mockParakeet.transcribe).toHaveBeenCalledWith('file://a.wav', {
+      version: 'ribbon-1',
+      language: 'en',
+      wordTimestamps: false,
+      segmentTimestamps: true,
+    });
+    expect(parakeetRes.segmentGranularity).toBe('word');
+
+    setLanguages([]);
+    mockWhisper.transcribe.mockResolvedValueOnce({
+      text: 'whisper text',
+      duration: 1,
+      provider: 'local',
+      segments: [{ text: 'whisper text', t0: 0, t1: 100 }],
+      segmentGranularity: 'utterance',
+    });
+    const whisperRes = await LocalTranscriptionService.transcribe('file://b.wav', {
+      wordTimestamps: false,
+      segmentTimestamps: true,
+    });
+    expect(mockWhisper.transcribe).toHaveBeenCalledWith('file://b.wav', {
+      modelName: 'base',
+      language: undefined,
+      wordTimestamps: false,
+      segmentTimestamps: true,
+      prompt: undefined,
+    });
+    expect(whisperRes.segmentGranularity).toBe('utterance');
+  });
+
+  it('omits segmentTimestamps from both Parakeet and Whisper calls when unset', async () => {
+    setLanguages(['en']);
+    await LocalTranscriptionService.transcribe('file://a.wav', { wordTimestamps: false });
+    expect(mockParakeet.transcribe.mock.calls[0][1]).not.toHaveProperty('segmentTimestamps');
+
+    setLanguages([]);
+    await LocalTranscriptionService.transcribe('file://b.wav', { wordTimestamps: false });
+    expect(mockWhisper.transcribe.mock.calls[0][1]).not.toHaveProperty('segmentTimestamps');
+  });
+
   it('falls back to Whisper when CoreML/ONNX models are missing', async () => {
     setLanguages(['en']);
     mockParakeet.isModelDownloaded.mockResolvedValue(false);

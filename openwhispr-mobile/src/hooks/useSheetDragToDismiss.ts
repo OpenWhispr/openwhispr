@@ -55,8 +55,8 @@ export function useSheetDragToDismiss(
       if (!enabled) return;
       translateY.value = Math.max(0, event.translationY);
     })
-    .onEnd((event) => {
-      if (!enabled) return;
+    .onEnd((event, success) => {
+      if (!enabled || !success) return;
       if (shouldDismissSheetDrag(event.translationY, event.velocityY)) {
         translateY.value = withTiming(windowHeight, { duration: 200 }, (finished) => {
           if (finished) {

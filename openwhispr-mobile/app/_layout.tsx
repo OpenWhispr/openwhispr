@@ -233,13 +233,11 @@ function RootLayout() {
       } else {
         const pendingImportId = consumePendingSharedImportId();
         if (pendingImportId !== null) {
-          if (!homeRouteRef.current.onImportCall) {
-            router.replace(
-              (pendingImportId
-                ? `/import-call?id=${encodeURIComponent(pendingImportId)}`
-                : '/import-call') as Href,
-            );
-          }
+          router.replace(
+            (pendingImportId
+              ? `/import-call?id=${encodeURIComponent(pendingImportId)}`
+              : '/import-call') as Href,
+          );
         } else if (
           returningFromAuth &&
           !homeRouteRef.current.onHome &&

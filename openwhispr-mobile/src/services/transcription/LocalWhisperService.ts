@@ -183,7 +183,12 @@ export class LocalWhisperService {
         duration,
         provider: 'local',
         processingMs: Date.now() - startTime,
-        ...(opts.wordTimestamps || opts.segmentTimestamps ? { segments: result.segments } : {}),
+        ...(opts.wordTimestamps || opts.segmentTimestamps
+          ? {
+              segments: result.segments,
+              segmentGranularity: opts.wordTimestamps ? ('word' as const) : ('utterance' as const),
+            }
+          : {}),
       };
     });
   }

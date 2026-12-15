@@ -53,6 +53,7 @@ export interface SharedCallImportDeps {
   canImport: () => boolean;
   accountKey?: () => string;
   currentAccountId?: () => string | null;
+  isSameOwner?: (manifestOwnerId: string, currentOwnerId: string) => boolean;
   importCallAudio: (input: {
     audioUri: string;
     fileName: string;
@@ -182,7 +183,7 @@ function createAppGroupSharedImportFiles(): SharedImportFiles | null {
 
 export function isConfigHydrated(): boolean {
   const configState = useConfigStore.getState();
-  return configState.hydrated && configState.config !== null;
+  return configState.hydrated && !configState.loadError && configState.config !== null;
 }
 
 /** Waits until useConfigStore finishes hydrating so Private mode is never misread as Cloud on cold start. */
@@ -452,6 +453,16 @@ function isPreferredSatisfied(
   );
 }
 
+function isLinkedAccountOwner(manifestOwnerId: string, currentOwnerId: string): boolean {
+  try {
+    const { isAccountLink } =
+      require('@/sync/syncIdentity') as typeof import('@/sync/syncIdentity');
+    return isAccountLink(manifestOwnerId, currentOwnerId);
+  } catch {
+    return false;
+  }
+}
+
 async function drainSharedCallImportsImpl(
   preferredImportId: string | undefined,
   deps: SharedCallImportDeps,
@@ -480,6 +491,7 @@ async function drainSharedCallImportsImpl(
   const currentAccountId = deps.currentAccountId
     ? deps.currentAccountId()
     : currentAuthOwnerAccountId();
+  const isSameOwner = deps.isSameOwner ?? ((a, b) => a === b || isLinkedAccountOwner(a, b));
 
   for (const manifestName of manifestNames) {
     let raw: string | null;
@@ -506,7 +518,10 @@ async function drainSharedCallImportsImpl(
       dropped += 1;
       continue;
     }
-    if (manifest.ownerAccountId && manifest.ownerAccountId !== currentAccountId) {
+    if (
+      manifest.ownerAccountId &&
+      !(currentAccountId !== null && isSameOwner(manifest.ownerAccountId, currentAccountId))
+    ) {
       await deps.files.remove(manifest.audioFile);
       await deps.files.remove(manifestName);
       dropped += 1;
@@ -654,6 +669,7 @@ export function startSharedCallImportOutbox(): () => void {
   if (Platform.OS !== 'ios') return () => undefined;
 
   let stopped = false;
+  let stopHandoffWait: (() => void) | undefined;
   syncSharedCallImportOwner().catch(() => undefined);
 
   const drainAndSurfaceErrors = (): void => {
@@ -672,7 +688,18 @@ export function startSharedCallImportOutbox(): () => void {
       .catch(() => undefined);
   };
 
-  drainAndSurfaceErrors();
+  if (useHandoffStore.getState().isCheckingInitialUrl) {
+    stopHandoffWait = useHandoffStore.subscribe((state) => {
+      if (stopped || state.isCheckingInitialUrl) return;
+      stopHandoffWait?.();
+      stopHandoffWait = undefined;
+      if (!state.isActive) {
+        drainAndSurfaceErrors();
+      }
+    });
+  } else {
+    drainAndSurfaceErrors();
+  }
 
   // Only re-drain after a real background trip so Control Center / Face ID / StoreKit sheets
   // don't repeatedly retry transient errors, and skip keyboard dictation handoff bounces.
@@ -691,6 +718,8 @@ export function startSharedCallImportOutbox(): () => void {
 
   return () => {
     stopped = true;
+    stopHandoffWait?.();
+    stopHandoffWait = undefined;
     subscription.remove();
   };
 }

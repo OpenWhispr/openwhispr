@@ -4,7 +4,7 @@ import { shouldDismissSheetDrag, useSheetDragToDismiss } from '../useSheetDragTo
 
 const mockSharedValues: { value: number }[] = [];
 type PanUpdateHandler = (event: { translationY: number }) => void;
-type PanEndHandler = (event: { translationY: number; velocityY: number }) => void;
+type PanEndHandler = (event: { translationY: number; velocityY: number }, success: boolean) => void;
 type PanFinalizeHandler = (event: unknown, success: boolean) => void;
 const mockGestureState: {
   enabled?: boolean;
@@ -13,6 +13,12 @@ const mockGestureState: {
   onFinalize?: PanFinalizeHandler;
 } = {};
 let mockWithTimingFinished = true;
+const mockWithTiming = jest.fn(
+  (target: number, _config: unknown, onFinish?: (finished: boolean) => void) => {
+    onFinish?.(mockWithTimingFinished);
+    return target;
+  },
+);
 const getCapturedOnUpdate = (): PanUpdateHandler | undefined => mockGestureState.onUpdate;
 const getCapturedOnEnd = (): PanEndHandler | undefined => mockGestureState.onEnd;
 const getCapturedOnFinalize = (): PanFinalizeHandler | undefined => mockGestureState.onFinalize;
@@ -29,10 +35,8 @@ jest.mock('react-native-reanimated', () => {
       return ref.current;
     },
     useAnimatedStyle: () => ({}),
-    withTiming: (target: number, _config: unknown, onFinish?: (finished: boolean) => void) => {
-      onFinish?.(mockWithTimingFinished);
-      return target;
-    },
+    withTiming: (target: number, config: unknown, onFinish?: (finished: boolean) => void) =>
+      mockWithTiming(target, config, onFinish),
     withSpring: (target: number) => target,
     runOnJS: <Args extends unknown[]>(fn: (...args: Args) => void) => fn,
   };
@@ -89,7 +93,7 @@ it('animates dismissal to the updated window height after a live resize', () => 
 
     const onEnd = getCapturedOnEnd();
     if (!onEnd) throw new Error('expected pan gesture onEnd callback');
-    onEnd({ translationY: 160, velocityY: 100 });
+    onEnd({ translationY: 160, velocityY: 100 }, true);
 
     expect(mockSharedValues[0].value).toBe(951);
     expect(onDismiss).toHaveBeenCalledTimes(1);
@@ -124,7 +128,7 @@ it('springs translateY back to 0 when enabled flips to false mid-drag', () => {
 
   const onEnd = getCapturedOnEnd();
   if (!onEnd) throw new Error('expected pan gesture onEnd callback');
-  onEnd({ translationY: 200, velocityY: 1200 });
+  onEnd({ translationY: 200, velocityY: 1200 }, true);
   expect(onDismiss).not.toHaveBeenCalled();
 });
 
@@ -143,7 +147,7 @@ it('does not invoke onClose when the dismiss timing animation is cancelled (fini
     render(React.createElement(Harness));
     const onEnd = getCapturedOnEnd();
     if (!onEnd) throw new Error('expected pan gesture onEnd callback');
-    onEnd({ translationY: 200, velocityY: 100 });
+    onEnd({ translationY: 200, velocityY: 100 }, true);
     expect(onDismiss).not.toHaveBeenCalled();
   } finally {
     mockWithTimingFinished = true;
@@ -171,5 +175,26 @@ it('springs translateY back to 0 when the gesture finalizes without succeeding (
 
   onFinalize({}, false);
   expect(mockSharedValues[0].value).toBe(0);
+  expect(onDismiss).not.toHaveBeenCalled();
+});
+
+it('does not trigger dismiss timing or onClose when onEnd fires with success=false', () => {
+  mockSharedValues.length = 0;
+  mockGestureState.onEnd = undefined;
+  mockWithTiming.mockClear();
+  const onDismiss = jest.fn();
+
+  function Harness() {
+    useSheetDragToDismiss(true, onDismiss, true);
+    return null;
+  }
+
+  render(React.createElement(Harness));
+  const onEnd = getCapturedOnEnd();
+  if (!onEnd) throw new Error('expected pan gesture onEnd callback');
+
+  onEnd({ translationY: 200, velocityY: 1200 }, false);
+
+  expect(mockWithTiming).not.toHaveBeenCalled();
   expect(onDismiss).not.toHaveBeenCalled();
 });

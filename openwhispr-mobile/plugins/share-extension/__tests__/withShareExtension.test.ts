@@ -25,6 +25,7 @@ const {
 const APP_TARGET = 'C40000000000000000000001';
 const APP_SOURCES_PHASE = 'C50000000000000000000001';
 const EXISTING_EMBED_PHASE = 'C50000000000000000000002';
+const APP_RESOURCES_PHASE = 'C50000000000000000000003';
 
 const FIXTURE = `// !$*UTF8*$!
 {
@@ -80,6 +81,7 @@ const FIXTURE = `// !$*UTF8*$!
 			buildConfigurationList = C70000000000000000000001 /* Build configuration list */;
 			buildPhases = (
 				${APP_SOURCES_PHASE} /* Sources */,
+				${APP_RESOURCES_PHASE} /* Resources */,
 				${EXISTING_EMBED_PHASE} /* Embed App Extensions */,
 			);
 			buildRules = (
@@ -105,6 +107,16 @@ const FIXTURE = `// !$*UTF8*$!
 			);
 		};
 /* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		${APP_RESOURCES_PHASE} /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		${APP_SOURCES_PHASE} /* Sources */ = {
@@ -218,6 +230,19 @@ describe('withShareExtension', () => {
     expect(entitlements['com.apple.security.application-groups']).toEqual([
       'group.com.gizmolabs.openwhispr.dev',
     ]);
+
+    const privacyManifestPath = path.join(extDir, 'PrivacyInfo.xcprivacy');
+    expect(fs.existsSync(privacyManifestPath)).toBe(true);
+    const privacyManifest = plist.parse(fs.readFileSync(privacyManifestPath, 'utf8'));
+    expect(privacyManifest.NSPrivacyTracking).toBe(false);
+    expect(privacyManifest.NSPrivacyTrackingDomains).toEqual([]);
+    expect(privacyManifest.NSPrivacyCollectedDataTypes).toEqual([]);
+    expect(privacyManifest.NSPrivacyAccessedAPITypes).toEqual([
+      {
+        NSPrivacyAccessedAPIType: 'NSPrivacyAccessedAPICategoryFileTimestamp',
+        NSPrivacyAccessedAPITypeReasons: ['C617.1'],
+      },
+    ]);
   });
 
   it('adds OpenWhisprShare target idempotently alongside existing extensions with dependencies and extension-only APIs', () => {
@@ -258,9 +283,11 @@ describe('withShareExtension', () => {
     const targetUuid = findTargetUuidByName(project, EXTENSION_NAME);
     expect(targetUuid).toBe(first.targetKey);
 
-    // Main app Sources phase must NOT include ShareViewController.swift.
+    // Main app Sources and Resources phases must NOT include OpenWhisprShare files.
     const appSources = project.hash.project.objects.PBXSourcesBuildPhase[APP_SOURCES_PHASE];
     expect(appSources.files).toHaveLength(0);
+    const appResources = project.hash.project.objects.PBXResourcesBuildPhase[APP_RESOURCES_PHASE];
+    expect(appResources.files).toHaveLength(0);
 
     // Extension target Sources phase MUST include ShareViewController.swift once.
     const extTarget = project.pbxNativeTargetSection()[targetUuid];
@@ -270,6 +297,26 @@ describe('withShareExtension', () => {
     const extSources = project.hash.project.objects.PBXSourcesBuildPhase[extSourcesPhaseRef.value];
     expect(extSources.files).toHaveLength(1);
     expect(extSources.files[0].comment).toBe('ShareViewController.swift in Sources');
+
+    // Extension target Resources phase & PBXGroup MUST include PrivacyInfo.xcprivacy once.
+    const shareGroupChildren = groups[groupKey].children || [];
+    const fileRefs = project.pbxFileReferenceSection() || {};
+    const privacyGroupRefs = shareGroupChildren.filter((child: { value: string }) => {
+      const entry = fileRefs[child.value];
+      return String(entry?.path ?? '').replace(/"/g, '') === 'PrivacyInfo.xcprivacy';
+    });
+    expect(privacyGroupRefs).toHaveLength(1);
+    const privacyFileRef = fileRefs[privacyGroupRefs[0].value];
+    expect(privacyFileRef.lastKnownFileType).toBe('text.xml');
+    expect(privacyFileRef.sourceTree).toBe('"<group>"');
+
+    const extResourcesPhaseRef = extTarget.buildPhases.find(
+      (phase: { comment?: string }) => phase.comment === 'Resources',
+    );
+    const extResources =
+      project.hash.project.objects.PBXResourcesBuildPhase[extResourcesPhaseRef.value];
+    expect(extResources.files).toHaveLength(1);
+    expect(extResources.files[0].comment).toBe('PrivacyInfo.xcprivacy in Resources');
 
     // Extension build settings enforce APPLICATION_EXTENSION_API_ONLY and carry buildNumber.
     const configLists = project.pbxXCConfigurationList();
@@ -323,6 +370,41 @@ describe('withShareExtension', () => {
       ios: { bundleIdentifier: 'com.example.app' },
     });
     expect(emptyArraySchemeEnv.scheme).toBe('openwhispr');
+  });
+
+  it('honors fallbackEnv shareBundleIdentifier and appGroupId overrides when extra.openWhispr is absent', () => {
+    const previousShareBundleId = process.env.OPENWHISPR_SHARE_BUNDLE_IDENTIFIER;
+    const previousAppGroupId = process.env.OPENWHISPR_APP_GROUP_ID;
+    process.env.OPENWHISPR_SHARE_BUNDLE_IDENTIFIER = 'com.custom.override.share';
+    process.env.OPENWHISPR_APP_GROUP_ID = 'group.com.custom.override';
+
+    try {
+      const envWithoutBundleId = resolveShareEnvironment({
+        name: 'OpenWhispr',
+        scheme: 'openwhispr',
+      });
+      expect(envWithoutBundleId.shareBundleIdentifier).toBe('com.custom.override.share');
+      expect(envWithoutBundleId.appGroupId).toBe('group.com.custom.override');
+
+      const envWithBundleId = resolveShareEnvironment({
+        name: 'OpenWhispr',
+        scheme: 'openwhispr',
+        ios: { bundleIdentifier: 'com.example.app' },
+      });
+      expect(envWithBundleId.shareBundleIdentifier).toBe('com.custom.override.share');
+      expect(envWithBundleId.appGroupId).toBe('group.com.custom.override');
+    } finally {
+      if (previousShareBundleId === undefined) {
+        delete process.env.OPENWHISPR_SHARE_BUNDLE_IDENTIFIER;
+      } else {
+        process.env.OPENWHISPR_SHARE_BUNDLE_IDENTIFIER = previousShareBundleId;
+      }
+      if (previousAppGroupId === undefined) {
+        delete process.env.OPENWHISPR_APP_GROUP_ID;
+      } else {
+        process.env.OPENWHISPR_APP_GROUP_ID = previousAppGroupId;
+      }
+    }
   });
 
   it('guards ensureTargetDependency against missing or unknown extension target UUIDs', () => {
@@ -536,6 +618,45 @@ describe('withShareExtension', () => {
         );
         expect(matchingRefs).toHaveLength(1);
       }
+
+      // OpenWhisprShare PrivacyInfo.xcprivacy is wired into its group & Resources phase once,
+      // and never leaks into the main app target across Pass 1, Pass 2, and Pass 3.
+      const shareGroupKey = ensureExtensionGroup(project);
+      const shareGroup = project.hash.project.objects.PBXGroup[shareGroupKey];
+      const sharePrivacyGroupRefs = (shareGroup?.children || []).filter(
+        (child: { value: string }) =>
+          String(fileRefs[child.value]?.path ?? '').replace(/"/g, '') === 'PrivacyInfo.xcprivacy',
+      );
+      expect(sharePrivacyGroupRefs).toHaveLength(1);
+      const sharePrivacyFileRefUuid = sharePrivacyGroupRefs[0].value;
+      expect(fileRefs[sharePrivacyFileRefUuid].lastKnownFileType).toBe('text.xml');
+      expect(fileRefs[sharePrivacyFileRefUuid].sourceTree).toBe('"<group>"');
+
+      const shareTargetUuid = findTargetUuidByName(project, EXTENSION_NAME);
+      const shareTarget = nativeTargets[shareTargetUuid];
+      const resourcePhases = project.hash.project.objects.PBXResourcesBuildPhase || {};
+      const shareResourcePhaseRefs = (shareTarget.buildPhases || []).filter(
+        (phase: { value: string }) => resourcePhases[phase.value]?.isa === 'PBXResourcesBuildPhase',
+      );
+      expect(shareResourcePhaseRefs).toHaveLength(1);
+      const shareResourceFiles = resourcePhases[shareResourcePhaseRefs[0].value].files || [];
+      const sharePrivacyBuildEntries = shareResourceFiles.filter(
+        (entry: { value: string }) => buildFiles[entry.value]?.fileRef === sharePrivacyFileRefUuid,
+      );
+      expect(sharePrivacyBuildEntries).toHaveLength(1);
+
+      const appResourcePhaseRefs = (appTarget.buildPhases || []).filter(
+        (phase: { value: string }) => resourcePhases[phase.value]?.isa === 'PBXResourcesBuildPhase',
+      );
+      const appPrivacyEntries = appResourcePhaseRefs.flatMap((phase: { value: string }) =>
+        (resourcePhases[phase.value]?.files || []).filter((entry: { value: string }) => {
+          const refUuid = buildFiles[entry.value]?.fileRef;
+          return (
+            String(fileRefs[refUuid]?.path ?? '').replace(/"/g, '') === 'PrivacyInfo.xcprivacy'
+          );
+        }),
+      );
+      expect(appPrivacyEntries).toHaveLength(0);
     };
 
     // Pass 1: Clean prebuild.

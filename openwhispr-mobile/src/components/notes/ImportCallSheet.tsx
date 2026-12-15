@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ComponentProps } from 'react';
-import { Alert, Platform, View } from 'react-native';
+import { AccessibilityInfo, Alert, Platform, View } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import { router, type Href } from 'expo-router';
@@ -96,6 +96,11 @@ export function ImportCallSheet({
   const isTeamContext = isTeamContextProp ?? (spaceId != null || isFolderInSpace);
   const showPrivateRedirectNotice = activeMode === 'private' && isTeamContext;
 
+  const reportError = (message: string) => {
+    setErrorMessage(message);
+    AccessibilityInfo.announceForAccessibility(message);
+  };
+
   const closeAndNavigate = (href: Href) => {
     if (Platform.OS === 'ios') {
       pendingHrefRef.current = href;
@@ -156,7 +161,7 @@ export function ImportCallSheet({
           const message = anonymous
             ? 'Create an account to import call recordings in Cloud mode, or download an on-device speech model in Account → AI Models.'
             : 'Sign in to import call recordings in Cloud mode, or download an on-device speech model in Account → AI Models.';
-          setErrorMessage(message);
+          reportError(message);
           Alert.alert(anonymous ? 'Create an account' : 'Sign in required', message, [
             { text: 'Cancel', style: 'cancel' },
             anonymous
@@ -180,14 +185,14 @@ export function ImportCallSheet({
       const asset = result.assets[0];
       pickedCacheUri = asset.uri;
 
+      if (!mountedRef.current) return;
+
       const validationError = validatePickedCallAudio(asset.name, asset.mimeType);
       if (validationError) {
         throw new CallImportError('UNSUPPORTED_FORMAT', validationError);
       }
 
-      if (mountedRef.current) {
-        setPhase('importing');
-      }
+      setPhase('importing');
 
       const note = await store.importAudioIntoMeetingNote({
         audioUri: asset.uri,
@@ -195,14 +200,14 @@ export function ImportCallSheet({
         folderId,
         spaceId,
       });
-      safeHaptics('success');
       if (!mountedRef.current) return;
+      safeHaptics('success');
       store.setActiveNoteId(note.id);
       closeAndNavigate(`/(tabs)/(notes)/${note.id}`);
     } catch (error) {
-      safeHaptics('error');
       if (mountedRef.current) {
-        setErrorMessage(toFriendlyCallImportError(error));
+        safeHaptics('error');
+        reportError(toFriendlyCallImportError(error));
       }
     } finally {
       busyRef.current = false;
@@ -231,6 +236,7 @@ export function ImportCallSheet({
       <View className="pb-4">
         {errorMessage ? (
           <Text
+            accessibilityRole="alert"
             accessibilityLiveRegion="polite"
             className="mb-4 px-1 text-[13px] leading-[18px] text-systemRed"
           >

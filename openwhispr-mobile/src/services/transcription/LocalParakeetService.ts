@@ -138,7 +138,10 @@ export class LocalParakeetService {
         provider: 'local' as const,
         processingMs: Date.now() - startTime,
         ...(wantTimings
-          ? { segments: tokenTimingsToWhisperSegments(result.tokenTimings ?? []) }
+          ? {
+              segments: tokenTimingsToWhisperSegments(result.tokenTimings ?? []),
+              segmentGranularity: 'word' as const,
+            }
           : {}),
       };
     });

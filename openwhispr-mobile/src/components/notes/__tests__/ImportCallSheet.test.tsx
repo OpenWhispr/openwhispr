@@ -1,5 +1,5 @@
 import React from 'react';
-import { Alert } from 'react-native';
+import { AccessibilityInfo, Alert } from 'react-native';
 import { act, fireEvent, render } from '@testing-library/react-native';
 
 const mockGetDocumentAsync = jest.fn();
@@ -458,5 +458,59 @@ describe('ImportCallSheet', () => {
     expect(lastFormSheetProps.dismissible).toBe(true);
     expect(lastFormSheetProps.canSubmit).toBe(true);
     expect(lastFormSheetProps.isSubmitting).toBe(false);
+  });
+
+  it('aborts before importing and still deletes pickedCacheUri when unmounted while DocumentPicker is pending', async () => {
+    let resolvePicker!: (val: {
+      canceled: false;
+      assets: { uri: string; name: string; mimeType: string }[];
+    }) => void;
+    mockGetDocumentAsync.mockReturnValue(
+      new Promise((resolve) => {
+        resolvePicker = resolve;
+      }),
+    );
+
+    const { getByTestId, unmount } = render(<ImportCallSheet visible onClose={jest.fn()} />);
+
+    await act(async () => {
+      fireEvent.press(getByTestId('import-submit'));
+      await Promise.resolve();
+    });
+
+    unmount();
+
+    await act(async () => {
+      resolvePicker({
+        canceled: false,
+        assets: [{ uri: 'file:///cache/late.m4a', name: 'late.m4a', mimeType: 'audio/m4a' }],
+      });
+      await Promise.resolve();
+    });
+
+    expect(mockImportAudioIntoMeetingNote).not.toHaveBeenCalled();
+    expect(mockDeleteAsync).toHaveBeenCalledWith('file:///cache/late.m4a', { idempotent: true });
+  });
+
+  it('announces error messages for accessibility with alert role', async () => {
+    const announceSpy = jest
+      .spyOn(AccessibilityInfo, 'announceForAccessibility')
+      .mockImplementation(() => undefined);
+    mockGetDocumentAsync.mockResolvedValue({
+      canceled: false,
+      assets: [{ uri: 'file:///cache/note.opus', name: 'note.opus', mimeType: 'audio/opus' }],
+    });
+
+    const { getByTestId, findByRole } = render(<ImportCallSheet visible onClose={jest.fn()} />);
+
+    await act(async () => {
+      fireEvent.press(getByTestId('import-submit'));
+    });
+
+    const alertNode = await findByRole('alert');
+    expect(alertNode).toBeTruthy();
+    expect(announceSpy).toHaveBeenCalledWith(
+      expect.stringMatching(/export the recording as M4A, WAV, or MP3/i),
+    );
   });
 });

@@ -494,7 +494,7 @@ final class ShareViewController: UIViewController {
       cancelExtensionRequest(with: error)
     case .cancel:
       cancelActiveImport()
-      let error = NSError(domain: "OpenWhisprShare", code: NSUserCancelledError, userInfo: nil)
+      let error = NSError(domain: NSCocoaErrorDomain, code: NSUserCancelledError, userInfo: nil)
       cancelExtensionRequest(with: error)
     case .openingHostApp:
       break

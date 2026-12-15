@@ -405,4 +405,95 @@ describe('processMeeting', () => {
       },
     ]);
   });
+
+  it('skipDiarization preserves pure-CJK Whisper multi-segment utterances with segmentGranularity: utterance without injecting spaces', async () => {
+    const { deps, calls } = makeDeps({
+      transcribe: async () => ({
+        text: '今日はお時間ありがとうございます。来週の予定を確認しましょう。',
+        duration: 5,
+        provider: 'local',
+        segmentGranularity: 'utterance',
+        segments: [
+          { text: '今日はお時間ありがとうございます。', t0: 0, t1: 210 },
+          { text: '来週の予定を確認しましょう。', t0: 230, t1: 450 },
+        ],
+      }),
+    });
+
+    await processMeeting({ noteId: 1, wavUri: 'file://m.wav', skipDiarization: true }, deps);
+
+    expect(calls.segments).toEqual([
+      {
+        noteId: 1,
+        text: '今日はお時間ありがとうございます。',
+        startMs: 0,
+        endMs: 2100,
+        speakerLabel: null,
+      },
+      {
+        noteId: 1,
+        text: '来週の予定を確認しましょう。',
+        startMs: 2300,
+        endMs: 4500,
+        speakerLabel: null,
+      },
+    ]);
+  });
+
+  it('skipDiarization preserves pure-CJK multi-segment utterances via fallback heuristic when segmentGranularity is omitted', async () => {
+    const { deps, calls } = makeDeps({
+      transcribe: async () => ({
+        text: '今天开会讨论发布计划明天再同步进度',
+        duration: 4,
+        provider: 'local',
+        segments: [
+          { text: '今天开会讨论发布计划', t0: 0, t1: 180 },
+          { text: '明天再同步进度', t0: 195, t1: 350 },
+        ],
+      }),
+    });
+
+    await processMeeting({ noteId: 1, wavUri: 'file://m.wav', skipDiarization: true }, deps);
+
+    expect(calls.segments).toEqual([
+      {
+        noteId: 1,
+        text: '今天开会讨论发布计划',
+        startMs: 0,
+        endMs: 1800,
+        speakerLabel: null,
+      },
+      {
+        noteId: 1,
+        text: '明天再同步进度',
+        startMs: 1950,
+        endMs: 3500,
+        speakerLabel: null,
+      },
+    ]);
+  });
+
+  it('skipDiarization preserves short English utterance lists when segmentGranularity is utterance', async () => {
+    const { deps, calls } = makeDeps({
+      transcribe: async () => ({
+        text: 'Hello? Yeah. Got it.',
+        duration: 3,
+        provider: 'local',
+        segmentGranularity: 'utterance',
+        segments: [
+          { text: 'Hello?', t0: 0, t1: 50 },
+          { text: 'Yeah.', t0: 60, t1: 110 },
+          { text: 'Got it.', t0: 120, t1: 190 },
+        ],
+      }),
+    });
+
+    await processMeeting({ noteId: 1, wavUri: 'file://m.wav', skipDiarization: true }, deps);
+
+    expect(calls.segments).toEqual([
+      { noteId: 1, text: 'Hello?', startMs: 0, endMs: 500, speakerLabel: null },
+      { noteId: 1, text: 'Yeah.', startMs: 600, endMs: 1100, speakerLabel: null },
+      { noteId: 1, text: 'Got it.', startMs: 1200, endMs: 1900, speakerLabel: null },
+    ]);
+  });
 });

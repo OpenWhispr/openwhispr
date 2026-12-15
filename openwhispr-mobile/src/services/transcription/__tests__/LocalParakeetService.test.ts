@@ -70,6 +70,7 @@ describe('LocalParakeetService.transcribe', () => {
     expect(response.duration).toBe(12.5);
     expect(typeof response.processingMs).toBe('number');
     expect(response.segments).toBeUndefined();
+    expect(response.segmentGranularity).toBeUndefined();
   });
 
   it('prepares the requested version before transcribing, once per version', async () => {
@@ -102,6 +103,35 @@ describe('LocalParakeetService.transcribe', () => {
       tokenTimings: true,
     });
     expect(response.segments).toEqual([{ text: 'hallo', t0: 50, t1: 90 }]);
+    expect(response.segmentGranularity).toBe('word');
+  });
+
+  it('requests token timings and returns word-granularity segments when segmentTimestamps:true', async () => {
+    mockNative.transcribe.mockResolvedValue({
+      text: 'hello world',
+      confidence: 0.94,
+      rtfx: 95,
+      inferMs: 120,
+      audioSeconds: 4,
+      tokenTimings: [
+        { token: '▁hello', startTime: 0.1, endTime: 0.4, confidence: 0.9 },
+        { token: '▁world', startTime: 0.5, endTime: 0.9, confidence: 0.9 },
+      ],
+    });
+    const response = await LocalParakeetService.transcribe('file://a.wav', {
+      version: 'v3',
+      wordTimestamps: false,
+      segmentTimestamps: true,
+    });
+    expect(mockNative.transcribe).toHaveBeenCalledWith('file://a.wav', 'v3', {
+      language: undefined,
+      tokenTimings: true,
+    });
+    expect(response.segments).toEqual([
+      { text: 'hello', t0: 10, t1: 40 },
+      { text: 'world', t0: 50, t1: 90 },
+    ]);
+    expect(response.segmentGranularity).toBe('word');
   });
 
   it('throws a missing-model error that isLocalModelMissingError recognizes', async () => {

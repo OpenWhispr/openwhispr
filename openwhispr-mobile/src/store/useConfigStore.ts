@@ -93,10 +93,15 @@ export const useConfigStore = create<ConfigState>((set, get) => ({
       set({ config: resolvedConfig, hydrated: true, loadError: null, isLoading: false });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      if (get().hydrated) {
+        set({ isLoading: false, error: message });
+        return;
+      }
       set({
-        error: message,
+        hydrated: false,
         loadError: message || 'Failed to load settings',
         isLoading: false,
+        error: message,
         config: { ...defaultConfig, usageAnalyticsEnabled: false },
       });
       useProcessingModeStore.getState().resetToDefault(defaultConfig.defaultMode);
@@ -127,7 +132,7 @@ export const useConfigStore = create<ConfigState>((set, get) => ({
       await prepareConfigChange(get().config, defaultConfig);
       await StorageService.clearConfig();
       useProcessingModeStore.getState().resetToDefault(defaultConfig.defaultMode);
-      set({ config: defaultConfig, isLoading: false });
+      set({ config: defaultConfig, hydrated: true, loadError: null, isLoading: false });
     } catch (error) {
       set({ error: (error as Error).message, isLoading: false });
     }

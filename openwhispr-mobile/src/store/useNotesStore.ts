@@ -1357,7 +1357,7 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
       if (!fence.isCurrent()) {
         throw new CallImportError('ACCOUNT_CHANGED', 'Account changed while importing audio.');
       }
-      if (useCloud && useProcessingModeStore.getState().activeMode === 'private') {
+      if (!isPrivate && useProcessingModeStore.getState().activeMode === 'private') {
         throw new CallImportError(
           'MODE_CHANGED',
           'Switched to Private mode while importing audio. Please try again.',

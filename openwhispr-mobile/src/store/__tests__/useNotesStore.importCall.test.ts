@@ -444,6 +444,30 @@ describe('useNotesStore.importAudioIntoMeetingNote', () => {
     expect(mockAudioCleanup).toHaveBeenCalledWith(['file:///app/cache/privacy-flip.wav']);
   });
 
+  it('aborts with MODE_CHANGED and cleans up temp audio when a signed-out non-guest Cloud-mode import flips to Private mid-transcode', async () => {
+    mockAuthState.user = null;
+    mockAuthState.isGuest = false;
+    mockProcessingModeState.activeMode = 'cloud';
+    mockTranscodeToWav.mockImplementationOnce(async () => {
+      mockProcessingModeState.activeMode = 'private';
+      return { uri: 'file:///app/cache/signed-out-privacy-flip.wav', durationMs: 12_000 };
+    });
+
+    await expect(
+      useNotesStore.getState().importAudioIntoMeetingNote({
+        audioUri: 'file:///tmp/call.m4a',
+        fileName: 'Call.m4a',
+      }),
+    ).rejects.toMatchObject({ code: 'MODE_CHANGED' });
+
+    expect(notesRepository.createNote).not.toHaveBeenCalled();
+    expect(useNotesStore.getState().runMeetingPipeline).not.toHaveBeenCalled();
+    expect(useNotesStore.getState().transcribeMeetingRecording).not.toHaveBeenCalled();
+    expect(mockAudioCleanup).toHaveBeenCalledWith([
+      'file:///app/cache/signed-out-privacy-flip.wav',
+    ]);
+  });
+
   it('hard-deletes the created note and deletes managed WAV if post-move setup fails', async () => {
     mockProcessingModeState.activeMode = 'private';
     const updateMeta = notesRepository.updateNoteMeta as jest.Mock;
