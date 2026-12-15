@@ -855,3 +855,82 @@ test("Vertex refuses a location that isn't one", async () => {
   }
   assert.equal(vertexLocation(undefined), "us-central1");
 });
+
+// Non-Anthropic Bedrock models (OpenAI GPT-5.x and gpt-oss, Amazon Ergo) answer
+// with reasoning blocks and reject settings that Claude takes. SDKs before
+// 4.0.2xx failed those replies with a response type validation error.
+function bedrockStreamBytes(events) {
+  const { EventStreamCodec } = require("@smithy/eventstream-codec");
+  const { toUtf8, fromUtf8 } = require("@smithy/util-utf8");
+  const codec = new EventStreamCodec(toUtf8, fromUtf8);
+  return Buffer.concat(
+    events.map(([eventType, payload]) =>
+      codec.encode({
+        headers: {
+          ":message-type": { type: "string", value: "event" },
+          ":event-type": { type: "string", value: eventType },
+        },
+        body: fromUtf8(JSON.stringify(payload)),
+      })
+    )
+  );
+}
+
+const staticBedrock = {
+  bedrockRegion: "us-east-1",
+  bedrockAccessKeyId: "AKIAEXAMPLE",
+  bedrockSecretAccessKey: "example-secret",
+};
+
+test("Bedrock OpenAI GPT-5.x replies with encrypted reasoning parse in cleanup", async (t) => {
+  const { generateText } = require("ai");
+  stubBedrockTransport(t);
+  global.fetch = async () =>
+    Response.json({
+      output: {
+        message: {
+          role: "assistant",
+          content: [
+            { reasoningContent: { redactedContent: "ZW5jcnlwdGVkLXJlYXNvbmluZw==" } },
+            { text: "Cleaned transcript." },
+          ],
+        },
+      },
+      stopReason: "end_turn",
+      usage: { inputTokens: 4, outputTokens: 3, totalTokens: 7 },
+      metrics: { latencyMs: 1 },
+    });
+  const model = await getEnterpriseAIModel("bedrock", "us.openai.gpt-5.6-luna", "", staticBedrock);
+  const result = await generateText({ model, prompt: "clean this", maxRetries: 0 });
+  assert.equal(result.text, "Cleaned transcript.");
+});
+
+test("Bedrock gpt-oss streams reasoning and text for chat", async (t) => {
+  stubBedrockTransport(t);
+  const bytes = bedrockStreamBytes([
+    ["messageStart", { role: "assistant" }],
+    ["contentBlockDelta", { contentBlockIndex: 0, delta: { reasoningContent: { text: "Hmm" } } }],
+    ["contentBlockStop", { contentBlockIndex: 0 }],
+    ["contentBlockDelta", { contentBlockIndex: 1, delta: { text: "Hello there." } }],
+    ["contentBlockStop", { contentBlockIndex: 1 }],
+    ["messageStop", { stopReason: "end_turn" }],
+    ["metadata", { usage: { inputTokens: 4, outputTokens: 5, totalTokens: 9 }, metrics: {} }],
+  ]);
+  global.fetch = async () =>
+    new Response(bytes, { headers: { "Content-Type": "application/vnd.amazon.eventstream" } });
+  const model = await getEnterpriseAIModel("bedrock", "openai.gpt-oss-120b-1:0", "", staticBedrock);
+  const { stream } = await model.doStream({ prompt: bedrockPrompt });
+  const parts = [];
+  for await (const part of stream) parts.push(part);
+  assert.ok(!parts.some((part) => part.type === "error"), JSON.stringify(parts));
+  assert.equal(parts.find((part) => part.type === "reasoning-delta").delta, "Hmm");
+  assert.equal(parts.find((part) => part.type === "text-delta").delta, "Hello there.");
+  assert.deepEqual(parts.at(-1).finishReason, { unified: "stop", raw: "end_turn" });
+});
+
+test("Bedrock Amazon Ergo requests leave out the temperature the model rejects", async (t) => {
+  const requests = stubBedrockTransport(t);
+  const model = await getEnterpriseAIModel("bedrock", "us.amazon.ergo-1.0", "", staticBedrock);
+  await model.doGenerate({ prompt: bedrockPrompt, temperature: 0.3 });
+  assert.equal(requests.at(-1).body.inferenceConfig?.temperature, undefined);
+});
