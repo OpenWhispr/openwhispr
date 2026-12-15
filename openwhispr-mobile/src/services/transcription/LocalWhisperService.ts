@@ -2,6 +2,7 @@ import { initWhisper, type WhisperContext } from 'whisper.rn';
 import * as FileSystem from 'expo-file-system/legacy';
 import { TranscriptionResponse } from '../../types';
 import { refreshKeyboardEngine } from './keyboardEngineRefresh';
+import { LocalAsrResidency } from './localAsrResidency';
 
 // whisper.rn skips an empty language and whisper.cpp then decodes as English; 'auto' is the
 // only value that turns language detection on.
@@ -23,6 +24,10 @@ export class LocalWhisperService {
     ReturnType<typeof FileSystem.createDownloadResumable>
   >();
   private static readonly maxThreads = 4;
+  private static readonly residency = new LocalAsrResidency({
+    isLoaded: () => this.whisperContext !== null,
+    requestRelease: () => this.releaseIfIdle(),
+  });
 
   // Serializes every operation that touches the native context (init, release,
   // transcribe) so a model swap can never release the context out from under an
@@ -36,14 +41,24 @@ export class LocalWhisperService {
     return result;
   }
 
-  private static async releaseContext(): Promise<void> {
-    if (!this.whisperContext) {
-      return;
-    }
+  private static releaseIfIdle(): Promise<void> {
+    return this.runExclusive(async () => {
+      if (this.residency.isBusy()) {
+        return;
+      }
+      await this.releaseContext();
+    });
+  }
 
-    await this.whisperContext.release();
+  private static async releaseContext(): Promise<void> {
+    const ctx = this.whisperContext;
     this.whisperContext = null;
     this.currentModel = null;
+    try {
+      await ctx?.release?.();
+    } finally {
+      this.residency.onReleased();
+    }
   }
 
   private static getModelsDir(): string {
@@ -108,7 +123,14 @@ export class LocalWhisperService {
       return;
     }
     const modelPath = model.path;
-    await this.runExclusive(() => this.ensureModelInitialized(modelPath));
+    this.residency.beginOperation();
+    await this.runExclusive(async () => {
+      try {
+        await this.ensureModelInitialized(modelPath);
+      } finally {
+        await this.residency.endOperation('prepare', () => this.releaseContext());
+      }
+    });
   }
 
   static async transcribe(
@@ -157,39 +179,46 @@ export class LocalWhisperService {
 
     const modelPath = model.path;
 
+    this.residency.beginOperation();
     return this.runExclusive(async () => {
-      await this.ensureModelInitialized(modelPath);
+      try {
+        await this.ensureModelInitialized(modelPath);
 
-      if (!this.whisperContext) {
-        throw new Error('Failed to initialize Whisper context. Please try again.');
+        if (!this.whisperContext) {
+          throw new Error('Failed to initialize Whisper context. Please try again.');
+        }
+
+        const startTime = Date.now();
+
+        const { promise } = this.whisperContext.transcribe(audioUri, {
+          language: opts.language,
+          maxThreads: this.maxThreads,
+          maxLen: opts.wordTimestamps ? 1 : 0,
+          tokenTimestamps: opts.wordTimestamps,
+          translate: false,
+          ...(opts.prompt ? { prompt: opts.prompt } : {}),
+        });
+        const result = await promise;
+
+        const duration = (Date.now() - startTime) / 1000;
+
+        return {
+          text: result.result.trim(),
+          duration,
+          provider: 'local',
+          processingMs: Date.now() - startTime,
+          ...(opts.wordTimestamps || opts.segmentTimestamps
+            ? {
+                segments: result.segments,
+                segmentGranularity: opts.wordTimestamps
+                  ? ('word' as const)
+                  : ('utterance' as const),
+              }
+            : {}),
+        };
+      } finally {
+        await this.residency.endOperation('transcribe', () => this.releaseContext());
       }
-
-      const startTime = Date.now();
-
-      const { promise } = this.whisperContext.transcribe(audioUri, {
-        language: opts.language,
-        maxThreads: this.maxThreads,
-        maxLen: opts.wordTimestamps ? 1 : 0,
-        tokenTimestamps: opts.wordTimestamps,
-        translate: false,
-        ...(opts.prompt ? { prompt: opts.prompt } : {}),
-      });
-      const result = await promise;
-
-      const duration = (Date.now() - startTime) / 1000;
-
-      return {
-        text: result.result.trim(),
-        duration,
-        provider: 'local',
-        processingMs: Date.now() - startTime,
-        ...(opts.wordTimestamps || opts.segmentTimestamps
-          ? {
-              segments: result.segments,
-              segmentGranularity: opts.wordTimestamps ? ('word' as const) : ('utterance' as const),
-            }
-          : {}),
-      };
     });
   }
 

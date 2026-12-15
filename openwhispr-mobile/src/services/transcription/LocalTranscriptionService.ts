@@ -175,4 +175,8 @@ export class LocalTranscriptionService {
       LocalParakeetService.cancelTranscription(),
     ]);
   }
+
+  static async cleanup(): Promise<void> {
+    await Promise.all([LocalWhisperService.cleanup(), LocalParakeetService.cleanup()]);
+  }
 }

@@ -1643,7 +1643,18 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
                 wordTimestamps: opts.wordTimestamps,
                 ...(opts.segmentTimestamps ? { segmentTimestamps: true } : {}),
               }),
-            diarizer: diarizerAfterModelDownload(getDiarizer()),
+            diarizer: (() => {
+              const base = diarizerAfterModelDownload(getDiarizer());
+              return {
+                ...base,
+                diarize: async (uri: string, speakerCount: number) => {
+                  // Release resident local ASR weights (~600 MB) before loading the ~300 MB
+                  // CoreML diarizer so they never overlap in RAM on 4 GB devices.
+                  await LocalTranscriptionService.cleanup?.().catch(() => undefined);
+                  return base.diarize(uri, speakerCount);
+                },
+              };
+            })(),
             repo: {
               getTranscriptionStatus: (id) => notesRepository.getTranscriptionStatus(id),
               getSpeakers: (id) => notesRepository.getSpeakers(id),

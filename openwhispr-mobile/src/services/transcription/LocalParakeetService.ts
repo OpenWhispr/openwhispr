@@ -7,6 +7,7 @@ import {
 } from './parakeetModelDownloader';
 import { LOCAL_MODEL_TITLES } from '../../lib/localModelCatalog';
 import { refreshKeyboardEngine } from './keyboardEngineRefresh';
+import { LocalAsrResidency } from './localAsrResidency';
 import { tokenTimingsToWhisperSegments } from './parakeetSegments';
 
 export interface ParakeetTranscribeServiceOptions {
@@ -28,6 +29,10 @@ export interface ParakeetTranscribeServiceOptions {
 export class LocalParakeetService {
   private static currentVersion: ParakeetVersion | null = null;
   private static operationChain: Promise<unknown> = Promise.resolve();
+  private static readonly residency = new LocalAsrResidency({
+    isLoaded: () => this.currentVersion !== null,
+    requestRelease: () => this.releaseIfIdle(),
+  });
 
   private static runExclusive<T>(operation: () => Promise<T>): Promise<T> {
     const result = this.operationChain.then(operation, operation);
@@ -75,8 +80,7 @@ export class LocalParakeetService {
   static async deleteModel(version: ParakeetVersion): Promise<void> {
     await this.runExclusive(async () => {
       if (this.currentVersion === version) {
-        await ParakeetASR.release();
-        this.currentVersion = null;
+        await this.releaseEngine();
       }
       await ParakeetASR.deleteModel(version);
     });
@@ -89,7 +93,14 @@ export class LocalParakeetService {
    * wait so a dictation tap never pays it.
    */
   static async prepare(version: ParakeetVersion): Promise<void> {
-    await this.runExclusive(() => this.ensurePrepared(version));
+    this.residency.beginOperation();
+    await this.runExclusive(async () => {
+      try {
+        await this.ensurePrepared(version);
+      } finally {
+        await this.residency.endOperation('prepare', () => this.releaseEngine());
+      }
+    });
   }
 
   private static async ensurePrepared(version: ParakeetVersion): Promise<void> {
@@ -122,28 +133,33 @@ export class LocalParakeetService {
       throw new Error(`Model "${label}" is not available. Please download it first from Settings.`);
     }
 
+    this.residency.beginOperation();
     return this.runExclusive(async () => {
-      await this.ensurePrepared(options.version);
+      try {
+        await this.ensurePrepared(options.version);
 
-      const wantTimings = Boolean(options.wordTimestamps || options.segmentTimestamps);
-      const startTime = Date.now();
-      const result = await ParakeetASR.transcribe(audioUri, options.version, {
-        language: options.language,
-        tokenTimings: wantTimings,
-      });
+        const wantTimings = Boolean(options.wordTimestamps || options.segmentTimestamps);
+        const startTime = Date.now();
+        const result = await ParakeetASR.transcribe(audioUri, options.version, {
+          language: options.language,
+          tokenTimings: wantTimings,
+        });
 
-      return {
-        text: result.text.trim(),
-        duration: result.audioSeconds,
-        provider: 'local' as const,
-        processingMs: Date.now() - startTime,
-        ...(wantTimings
-          ? {
-              segments: tokenTimingsToWhisperSegments(result.tokenTimings ?? []),
-              segmentGranularity: 'word' as const,
-            }
-          : {}),
-      };
+        return {
+          text: result.text.trim(),
+          duration: result.audioSeconds,
+          provider: 'local' as const,
+          processingMs: Date.now() - startTime,
+          ...(wantTimings
+            ? {
+                segments: tokenTimingsToWhisperSegments(result.tokenTimings ?? []),
+                segmentGranularity: 'word' as const,
+              }
+            : {}),
+        };
+      } finally {
+        await this.residency.endOperation('transcribe', () => this.releaseEngine());
+      }
     });
   }
 
@@ -160,11 +176,25 @@ export class LocalParakeetService {
     await this.runExclusive(() => this.releaseEngine());
   }
 
+  private static releaseIfIdle(): Promise<void> {
+    return this.runExclusive(async () => {
+      if (this.residency.isBusy()) {
+        return;
+      }
+      await this.releaseEngine();
+    });
+  }
+
   private static async releaseEngine(): Promise<void> {
     if (this.currentVersion === null) {
+      this.residency.onReleased();
       return;
     }
-    await ParakeetASR.release();
     this.currentVersion = null;
+    try {
+      await ParakeetASR.release();
+    } finally {
+      this.residency.onReleased();
+    }
   }
 }

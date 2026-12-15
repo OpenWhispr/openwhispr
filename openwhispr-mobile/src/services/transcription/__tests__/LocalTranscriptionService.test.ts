@@ -256,4 +256,10 @@ describe('LocalTranscriptionService', () => {
     expect(mockWhisper.cancelTranscription).toHaveBeenCalled();
     expect(mockParakeet.cancelTranscription).toHaveBeenCalled();
   });
+
+  it('cleanup fans out to release all local engines', async () => {
+    await LocalTranscriptionService.cleanup();
+    expect(mockWhisper.cleanup).toHaveBeenCalled();
+    expect(mockParakeet.cleanup).toHaveBeenCalled();
+  });
 });
