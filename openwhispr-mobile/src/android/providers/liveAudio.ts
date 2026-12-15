@@ -25,6 +25,8 @@ export interface LiveDictationStats {
   turnEnded: boolean;
   messages: number;
   messagesAfterEnd: number;
+  errorCode?: string;
+  closeCode?: number;
 }
 
 export interface ByokLiveSession {
@@ -55,6 +57,60 @@ export function decodeSocketText(data: unknown): string {
     return Buffer.from(data.buffer, data.byteOffset, data.byteLength).toString('utf8');
   }
   return '';
+}
+
+/**
+ * Zero-copy PCM `Buffer` slice safe on Hermes: `feross/buffer` inherits `Uint8Array.prototype.subarray`,
+ * which returns a plain `Uint8Array` (where `.toString('base64')` emits `"0,0,..."`) because Hermes
+ * lacks `Symbol.species`.
+ */
+export function slicePcm(pcm: Buffer, start: number, end: number): Buffer {
+  const clampedStart = Math.max(0, Math.min(pcm.length, start));
+  const clampedEnd = Math.max(clampedStart, Math.min(pcm.length, end));
+  return Buffer.from(pcm.buffer, pcm.byteOffset + clampedStart, clampedEnd - clampedStart);
+}
+
+/** Encodes PCM bytes as base64 even when `pcm` is a plain `Uint8Array` rather than a `Buffer`. */
+export function pcmToBase64(pcm: Uint8Array): string {
+  return Buffer.from(pcm.buffer, pcm.byteOffset, pcm.byteLength).toString('base64');
+}
+
+const SAFE_DIAGNOSTIC_CODE = /^[a-z0-9_.-]{1,48}$/i;
+
+/** Accepts only short identifier enum/status tokens — never free-form error messages or user text. */
+export function sanitizeDiagnosticCode(value: unknown): string | undefined {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    const str = String(value);
+    return SAFE_DIAGNOSTIC_CODE.test(str) ? str : undefined;
+  }
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return SAFE_DIAGNOSTIC_CODE.test(trimmed) ? trimmed : undefined;
+}
+
+/** Classifies OkHttp / WebSocket HTTP upgrade status errors (401/402/403/429) without leaking raw text. */
+export function classifyWsUpgradeError(
+  rawError: unknown,
+): { why: LiveFailure; code: string } | null {
+  const text =
+    typeof rawError === 'string'
+      ? rawError
+      : rawError instanceof Error
+        ? rawError.message
+        : typeof (rawError as { message?: unknown })?.message === 'string'
+          ? (rawError as { message: string }).message
+          : '';
+  if (!text) return null;
+  const statusMatch =
+    /(?:HTTP(?:\/\d(?:\.\d)?)?\s+|response[:\s]+|status[:\s]+|\bwas\s+['"]?)(401|402|403|429)\b/i.exec(
+      text,
+    ) ?? /\b(401|402|403|429)\s+(?:unauthorized|payment|forbidden|too\s+many)/i.exec(text);
+  const status = statusMatch ? Number(statusMatch[1]) : 0;
+  if (status === 401 || status === 403) return { why: 'refused', code: `http_${status}` };
+  if (status === 402) return { why: 'quota', code: 'http_402' };
+  if (status === 429) return { why: 'rate_limited', code: 'http_429' };
+  if (/\b(?:unauthorized|forbidden)\b/i.test(text)) return { why: 'refused', code: 'http_auth' };
+  return null;
 }
 
 export function computePcm16Rms(pcm: Buffer): number {

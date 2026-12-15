@@ -93,7 +93,10 @@ const serverContent = (content: Record<string, unknown>) =>
   socket.replyBinary({ serverContent: content });
 
 beforeEach(() => jest.useFakeTimers());
-afterEach(() => jest.useRealTimers());
+afterEach(() => {
+  jest.restoreAllMocks();
+  jest.useRealTimers();
+});
 
 describe('Gemini Live setup, binary frame decoding, and pre-setup audio hold', () => {
   it('connects with encoded API key, sets binaryType=arraybuffer, and sends gemini-transcribe-live-1 + VERBATIM setup without realtimeInputConfig', () => {
@@ -158,6 +161,38 @@ describe('Gemini Live setup, binary frame decoding, and pre-setup audio hold', (
     const done = live.finish();
     await jest.advanceTimersByTimeAsync(READY_WAIT_MS);
     await expect(done).resolves.toEqual({ ok: false, why: 'not_ready' });
+  });
+
+  it('encodes valid base64 across single and >500ms split chunks on Hermes where Buffer.prototype.subarray returns Uint8Array', async () => {
+    jest.spyOn(Buffer.prototype, 'subarray').mockImplementation(function (
+      this: Buffer,
+      startRaw?: unknown,
+      endRaw?: unknown,
+    ) {
+      const start = typeof startRaw === 'number' ? startRaw : 0;
+      const end = typeof endRaw === 'number' ? endRaw : this.length;
+      const s = Math.max(0, Math.min(this.length, start));
+      const e = Math.max(s, Math.min(this.length, end));
+      return new Uint8Array(this.buffer, this.byteOffset + s, e - s) as unknown as Buffer;
+    });
+
+    const live = open();
+    const singleRaw = Buffer.from(chunk(true, 100), 'base64');
+    const splitRaw = Buffer.from(chunk(true, 550), 'base64');
+    live.send(singleRaw.toString('base64'), true);
+    live.send(splitRaw.toString('base64'), true);
+
+    ready();
+    await jest.advanceTimersByTimeAsync(HELD_PACE_INTERVAL_MS * 3);
+
+    expect(socket.audioFrames).toHaveLength(7); // 1 x 100ms + 5 x 100ms + 1 x 50ms
+    for (const frame of socket.audioFrames) {
+      expect(frame.data).not.toMatch(/^\d+(,\d+)+$/);
+      expect(frame.data).toMatch(/^[A-Za-z0-9+/]+={0,2}$/);
+    }
+    const sentBytes = Buffer.concat(socket.audioFrames.map((f) => Buffer.from(f.data, 'base64')));
+    expect(sentBytes.equals(Buffer.concat([singleRaw, splitRaw]))).toBe(true);
+    live.cancel();
   });
 });
 
@@ -347,10 +382,32 @@ describe('0ms settle, #3608 450ms click-reopen probe, and VoiceMeter stall fallb
     expect(closeSpy).toHaveBeenCalledTimes(1);
   });
 
-  it('maps pre-setup 1007/1008 to refused, mid-take close to lost, empty result to empty, and settles immediately on cancel()', async () => {
+  it('maps pre-setup 1007/1008 & HTTP 401 to refused, records safe errorCode/closeCode, and settles immediately on cancel()', async () => {
     const refused = open();
     socket.onclose?.({ code: 1008 });
     await expect(refused.finish()).resolves.toEqual({ ok: false, why: 'refused' });
+    expect(refused.stats()).toMatchObject({ closeCode: 1008 });
+
+    const upgradeRefused = open();
+    socket.onerror?.({});
+    socket.onclose?.({
+      code: 1006,
+      reason: "Expected HTTP 101 response but was '401 Unauthorized'",
+    });
+    await expect(upgradeRefused.finish()).resolves.toEqual({ ok: false, why: 'refused' });
+    expect(upgradeRefused.stats()).toMatchObject({ errorCode: 'http_401', closeCode: 1006 });
+
+    const serverErr = open();
+    socket.onopen?.();
+    socket.replyBinary({
+      error: {
+        code: 400,
+        status: 'INVALID_ARGUMENT',
+        message: 'Raw message text that must never enter errorCode!',
+      },
+    });
+    await expect(serverErr.finish()).resolves.toEqual({ ok: false, why: 'refused' });
+    expect(serverErr.stats()).toMatchObject({ errorCode: 'INVALID_ARGUMENT' });
 
     const dropped = open();
     ready();
@@ -358,6 +415,7 @@ describe('0ms settle, #3608 450ms click-reopen probe, and VoiceMeter stall fallb
     serverContent({ inputTranscription: { text: 'Partial take.' } });
     socket.onclose?.({ code: 1006 });
     await expect(dropped.finish()).resolves.toEqual({ ok: false, why: 'lost' });
+    expect(dropped.stats()).toMatchObject({ closeCode: 1006 });
 
     const silent = open();
     ready();

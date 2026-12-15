@@ -7,9 +7,13 @@ import {
 import {
   BYTES_PER_MS,
   LIVE_SAMPLE_RATE,
+  classifyWsUpgradeError,
   computePcm16Rms,
   decodeSocketText,
   joinTranscriptSegments,
+  pcmToBase64,
+  sanitizeDiagnosticCode,
+  slicePcm,
   type ByokLiveSession,
   type LiveFailure,
   type LiveWebSocketLike,
@@ -17,18 +21,16 @@ import {
 
 /**
  * ElevenLabs Scribe v3 Live (`scribe_v3_live`) dictation over WebSocket:
- * mints a single-use realtime token so React Native's standard 2-arg `WebSocket` connects without
- * custom headers, paces coalesced 100ms–1000ms chunks on a 100ms tick, pauses behind client commit
- * ACKs, commits pauses past 20s before ElevenLabs' ~35s server cut, and finalizes with 3 commits
- * until 2 consecutive empty `committed_transcript` frames arrive. Any incomplete partial, mid-take
- * drop, or uncommitted speech falls back cleanly to batch `scribe_v3` on the saved `.wav`.
+ * connects directly with `{ headers: { 'xi-api-key' } }` via React Native's OkHttp WebSocket,
+ * paces coalesced 100ms–1000ms chunks on a 100ms tick, pauses behind client commit ACKs, commits
+ * pauses past 20s before ElevenLabs' ~35s server cut, and finalizes with 3 commits until 2
+ * consecutive empty `committed_transcript` frames arrive. Any incomplete partial, mid-take drop,
+ * or uncommitted speech falls back cleanly to batch `scribe_v3` on the saved `.wav`.
  */
 
-export const ELEVENLABS_TOKEN_URL = 'https://api.elevenlabs.io/v1/single-use-token/realtime_scribe';
 export const ELEVENLABS_REALTIME_URL = 'wss://api.elevenlabs.io/v1/speech-to-text/realtime';
 export const ELEVENLABS_LIVE_MODEL = 'scribe_v3_live';
 
-export const TOKEN_TIMEOUT_MS = 5_000;
 export const READY_TIMEOUT_MS = 6_000;
 export const MAX_HELD_MS = 5_000;
 export const SEND_INTERVAL_MS = 100;
@@ -57,8 +59,18 @@ export interface ElevenLabsLiveOptions {
   apiKey: string;
   language?: string;
   terms?: string[];
-  fetchImpl?: typeof fetch;
-  createSocket?: (url: string) => LiveWebSocketLike;
+  createSocket?: (url: string, headers?: Record<string, string>) => LiveWebSocketLike;
+}
+
+type HeaderWebSocketConstructor = new (
+  url: string,
+  protocols?: string | string[] | null,
+  options?: { headers?: Record<string, string> },
+) => LiveWebSocketLike;
+
+function openRealtimeSocket(url: string, headers?: Record<string, string>): LiveWebSocketLike {
+  const SocketCtor = WebSocket as unknown as HeaderWebSocketConstructor;
+  return headers ? new SocketCtor(url, null, { headers }) : new SocketCtor(url);
 }
 
 interface QueuedSlice {
@@ -91,7 +103,6 @@ export function stripScribeSilence(raw: string | undefined): string {
 }
 
 export function buildElevenLabsRealtimeUrl(
-  token: string,
   options: { language?: string; terms?: string[] } = {},
 ): string {
   const params = new URLSearchParams({
@@ -109,18 +120,16 @@ export function buildElevenLabsRealtimeUrl(
     MAX_REALTIME_KEYTERM_CHARS,
   );
   for (const term of keyterms) params.append('keyterms', term);
-  return `${ELEVENLABS_REALTIME_URL}?${params.toString()}&token=${encodeURIComponent(token)}`;
+  return `${ELEVENLABS_REALTIME_URL}?${params.toString()}`;
 }
 
 export function openElevenLabsLiveDictation(options: ElevenLabsLiveOptions): ByokLiveSession {
-  const fetcher = options.fetchImpl ?? fetch;
-  const createSocket =
-    options.createSocket ?? ((url: string) => new WebSocket(url) as unknown as LiveWebSocketLike);
+  const createSocket = options.createSocket ?? openRealtimeSocket;
 
   const startedAt = Date.now();
-  const tokenController = new AbortController();
   let socket: LiveWebSocketLike | null = null;
   let socketClosed = false;
+  let closingSelf = false;
 
   const preSession: { pcm: Buffer; voiced: boolean }[] = [];
   let heldMs = 0;
@@ -153,9 +162,10 @@ export function openElevenLabsLiveDictation(options: ElevenLabsLiveOptions): Byo
   let messages = 0;
   let messagesAfterEnd = 0;
   let ended = false;
+  let errorCode: string | undefined;
+  let closeCode: number | undefined;
 
   let readyTimer: ReturnType<typeof setTimeout> | null = null;
-  let tokenTimer: ReturnType<typeof setTimeout> | null = null;
   let sendInterval: ReturnType<typeof setInterval> | null = null;
   let wake: (() => void) | null = null;
 
@@ -173,17 +183,12 @@ export function openElevenLabsLiveDictation(options: ElevenLabsLiveOptions): Byo
     }
   };
 
-  const cleanup = () => {
+  const cleanup = (detachClose = false) => {
     if (readyTimer !== null) {
       clearTimeout(readyTimer);
       readyTimer = null;
     }
-    if (tokenTimer !== null) {
-      clearTimeout(tokenTimer);
-      tokenTimer = null;
-    }
     stopSending();
-    tokenController.abort();
     preSession.length = 0;
     heldMs = 0;
     sendQueue.length = 0;
@@ -192,11 +197,15 @@ export function openElevenLabsLiveDictation(options: ElevenLabsLiveOptions): Byo
       const active = socket;
       socket = null;
       socketClosed = true;
-      active.onopen = active.onmessage = active.onclose = active.onerror = null;
+      active.onopen = active.onmessage = active.onerror = null;
+      if (detachClose) active.onclose = null;
+      closingSelf = true;
       try {
         active.close(1000);
       } catch {
         // Already closed.
+      } finally {
+        closingSelf = false;
       }
     }
   };
@@ -220,7 +229,7 @@ export function openElevenLabsLiveDictation(options: ElevenLabsLiveOptions): Byo
         entry = { chunks: [], bytes: 0, voicedMs: 0, commit: false };
         sendQueue.push(entry);
       }
-      const slice = pcm.subarray(offset, offset + maxBytes - entry.bytes);
+      const slice = slicePcm(pcm, offset, offset + maxBytes - entry.bytes);
       const sliceMs = slice.length / BYTES_PER_MS;
       entry.chunks.push({ pcm: slice, voiced, quiet });
       entry.bytes += slice.length;
@@ -278,7 +287,7 @@ export function openElevenLabsLiveDictation(options: ElevenLabsLiveOptions): Byo
     socket!.send(
       JSON.stringify({
         message_type: 'input_audio_chunk',
-        audio_base_64: payload.toString('base64'),
+        audio_base_64: pcmToBase64(payload),
         commit: entry.commit,
         sample_rate: LIVE_SAMPLE_RATE,
       }),
@@ -405,12 +414,14 @@ export function openElevenLabsLiveDictation(options: ElevenLabsLiveOptions): Byo
         break;
 
       case 'session_time_limit_exceeded':
+        errorCode ??= sanitizeDiagnosticCode(type);
         fail('lost');
         break;
 
       default:
         if (type && ADVISORY_ERRORS.has(type)) break;
         if (type === 'error' || type?.endsWith('_error') || message.error) {
+          errorCode ??= sanitizeDiagnosticCode(type) ?? 'error';
           if (type && REFUSED_ERRORS.has(type)) fail('refused');
           else if (type === 'quota_exceeded') fail('quota');
           else if (type === 'rate_limited') fail('rate_limited');
@@ -420,79 +431,56 @@ export function openElevenLabsLiveDictation(options: ElevenLabsLiveOptions): Byo
     }
   };
 
-  const classifyTokenFailure = async (response: Response): Promise<LiveFailure> => {
-    const { status } = response;
-    if (status === 402) return 'quota';
-    if (status === 429) return 'rate_limited';
-    if (status === 400 || status === 401) {
-      const body = await response.text().catch(() => '');
-      if (/"status"\s*:\s*"quota_exceeded"/.test(body)) return 'quota';
-      return 'refused';
-    }
-    if (status === 403) return 'refused';
-    return 'not_ready';
-  };
-
   readyTimer = setTimeout(() => fail('not_ready'), READY_TIMEOUT_MS);
-  tokenTimer = setTimeout(() => tokenController.abort(), TOKEN_TIMEOUT_MS);
 
-  void (async () => {
-    try {
-      const response = await fetcher(ELEVENLABS_TOKEN_URL, {
-        method: 'POST',
-        headers: { 'xi-api-key': options.apiKey },
-        signal: tokenController.signal,
-      });
-      if (tokenTimer !== null) {
-        clearTimeout(tokenTimer);
-        tokenTimer = null;
-      }
-      if (cancelled || failure) return;
-      if (!response.ok) {
-        fail(await classifyTokenFailure(response));
+  try {
+    const ws = createSocket(
+      buildElevenLabsRealtimeUrl({ language: options.language, terms: options.terms }),
+      { 'xi-api-key': options.apiKey },
+    );
+    socket = ws;
+    ws.onmessage = (event) => {
+      if (ws === socket) handleMessage(event.data);
+    };
+    ws.onerror = (event) => {
+      if (ws !== socket || cancelled) return;
+      const upgrade = !ready ? classifyWsUpgradeError(event) : null;
+      if (upgrade) {
+        errorCode ??= upgrade.code;
+        fail(upgrade.why);
         return;
       }
-      const data = (await response.json()) as { token?: unknown };
-      const token = typeof data?.token === 'string' ? data.token.trim() : '';
-      if (!token) {
-        fail('not_ready');
+      fail(ready ? 'lost' : 'not_ready');
+    };
+    ws.onclose = (event) => {
+      if (closingSelf || cancelled) return;
+      ws.onclose = null;
+      socketClosed = true;
+      if (finalizedCleanly) {
+        notify();
         return;
       }
-      if (cancelled || failure) return;
-
-      const ws = createSocket(
-        buildElevenLabsRealtimeUrl(token, { language: options.language, terms: options.terms }),
-      );
-      socket = ws;
-      ws.onmessage = (event) => {
-        if (ws === socket) handleMessage(event.data);
-      };
-      ws.onerror = () => {
-        if (ws === socket) fail(ready ? 'lost' : 'not_ready');
-      };
-      ws.onclose = (event) => {
-        if (ws !== socket) return;
-        socketClosed = true;
-        if (finalizedCleanly) {
-          notify();
-          return;
-        }
-        const code = event?.code;
-        if (!ready) {
-          fail(code === 1007 || code === 1008 ? 'refused' : 'not_ready');
-          return;
-        }
-        fail('lost');
-      };
-    } catch {
-      if (!cancelled && !failure) fail('not_ready');
-    } finally {
-      if (tokenTimer !== null) {
-        clearTimeout(tokenTimer);
-        tokenTimer = null;
+      if (typeof event?.code === 'number') {
+        closeCode ??= event.code;
       }
-    }
-  })();
+      const upgrade = !ready ? classifyWsUpgradeError(event?.reason) : null;
+      if (upgrade) {
+        errorCode ??= upgrade.code;
+      }
+      const why: LiveFailure = !ready
+        ? (upgrade?.why ?? (event?.code === 1007 || event?.code === 1008 ? 'refused' : 'not_ready'))
+        : 'lost';
+      if (!failure) {
+        fail(why);
+      } else if (!ready && failure === 'not_ready' && why !== 'not_ready') {
+        failure = why;
+      }
+    };
+  } catch (error) {
+    const upgrade = classifyWsUpgradeError(error);
+    if (upgrade) errorCode ??= upgrade.code;
+    fail(upgrade?.why ?? 'not_ready');
+  }
 
   const waitForEvent = (budgetMs: number): Promise<void> =>
     new Promise<void>((resolve) => {
@@ -596,7 +584,7 @@ export function openElevenLabsLiveDictation(options: ElevenLabsLiveOptions): Byo
         finalizedCleanly = true;
         return { ok: true, text, partialKept: false };
       } finally {
-        cleanup();
+        cleanup(true);
       }
     },
 
@@ -604,7 +592,7 @@ export function openElevenLabsLiveDictation(options: ElevenLabsLiveOptions): Byo
       cancelled = true;
       finishing = true;
       failure ??= 'lost';
-      cleanup();
+      cleanup(true);
       notify();
     },
 
@@ -617,6 +605,8 @@ export function openElevenLabsLiveDictation(options: ElevenLabsLiveOptions): Byo
       turnEnded: emptyCommits >= STOP_COMMITS - 1 || (segments.length > 0 && !currentPartial),
       messages,
       messagesAfterEnd,
+      ...(errorCode !== undefined ? { errorCode } : {}),
+      ...(closeCode !== undefined ? { closeCode } : {}),
     }),
   };
 }

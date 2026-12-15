@@ -3,9 +3,13 @@ import {
   BYTES_PER_MS,
   ENDS_WITH_UNSPACED_CJK,
   LIVE_SAMPLE_RATE,
+  classifyWsUpgradeError,
   computePcm16Rms,
   decodeSocketText,
   joinTranscriptSegments,
+  pcmToBase64,
+  sanitizeDiagnosticCode,
+  slicePcm,
   type ByokLiveSession,
   type LiveFailure,
   type LiveWebSocketLike,
@@ -53,7 +57,7 @@ interface HeldChunk {
 
 interface ServerMessage {
   setupComplete?: unknown;
-  error?: { message?: string; code?: number | string };
+  error?: { message?: string; code?: number | string; status?: string };
   serverContent?: {
     interimInputTranscription?: { text?: string };
     inputTranscription?: { text?: string; finished?: boolean };
@@ -98,12 +102,12 @@ function splitIntoWireChunks(audio: string, voiced: boolean): HeldChunk[] {
   const pcm = Buffer.from(audio, 'base64');
   const maxBytes = MAX_WIRE_CHUNK_MS * BYTES_PER_MS;
   if (pcm.length <= maxBytes) {
-    return pcm.length > 0 ? [{ audio, pcm, voiced }] : [];
+    return pcm.length > 0 ? [{ audio: pcmToBase64(pcm), pcm, voiced }] : [];
   }
   const chunks: HeldChunk[] = [];
   for (let offset = 0; offset < pcm.length; offset += maxBytes) {
-    const slice = pcm.subarray(offset, offset + maxBytes);
-    chunks.push({ audio: slice.toString('base64'), pcm: slice, voiced });
+    const slice = slicePcm(pcm, offset, offset + maxBytes);
+    chunks.push({ audio: pcmToBase64(slice), pcm: slice, voiced });
   }
   return chunks;
 }
@@ -123,6 +127,7 @@ export function openGeminiLiveDictation(options: GeminiLiveOptions): ByokLiveSes
   let finishing = false;
   let cancelled = false;
   let closed = false;
+  let closingSelf = false;
   let ended = false;
 
   let hasCompletedTurn = false;
@@ -139,6 +144,8 @@ export function openGeminiLiveDictation(options: GeminiLiveOptions): ByokLiveSes
   let interims = 0;
   let messages = 0;
   let messagesAfterEnd = 0;
+  let errorCode: string | undefined;
+  let closeCode: number | undefined;
   let wake: (() => void) | null = null;
 
   const notify = () => wake?.();
@@ -150,17 +157,21 @@ export function openGeminiLiveDictation(options: GeminiLiveOptions): ByokLiveSes
     }
   };
 
-  const close = () => {
+  const close = (detachClose = false) => {
     stopFlushTimer();
     held.length = 0;
     heldMs = 0;
+    if (detachClose) socket.onclose = null;
     if (closed) return;
     closed = true;
-    socket.onopen = socket.onmessage = socket.onclose = socket.onerror = null;
+    socket.onopen = socket.onmessage = socket.onerror = null;
+    closingSelf = true;
     try {
       socket.close(1000);
     } catch {
       // Already closed.
+    } finally {
+      closingSelf = false;
     }
   };
 
@@ -289,6 +300,10 @@ export function openGeminiLiveDictation(options: GeminiLiveOptions): ByokLiveSes
     if (ended) messagesAfterEnd += 1;
 
     if (message.error) {
+      errorCode ??=
+        sanitizeDiagnosticCode(message.error.status) ??
+        sanitizeDiagnosticCode(message.error.code) ??
+        'error';
       fail(ready ? 'lost' : 'refused');
       return;
     }
@@ -352,18 +367,43 @@ export function openGeminiLiveDictation(options: GeminiLiveOptions): ByokLiveSes
     }
   };
 
-  socket.onerror = () => fail(ready ? 'lost' : 'not_ready');
-  socket.onclose = (event) => {
-    const code = event?.code;
-    if (!ready) {
-      fail(code === 1007 || code === 1008 ? 'refused' : 'not_ready');
+  socket.onerror = (event) => {
+    if (cancelled) return;
+    const upgrade = !ready ? classifyWsUpgradeError(event) : null;
+    if (upgrade) {
+      errorCode ??= upgrade.code;
+      fail(upgrade.why);
       return;
     }
-    if (finishing && turnEnded) {
+    fail(ready ? 'lost' : 'not_ready');
+  };
+  socket.onclose = (event) => {
+    if (closingSelf || cancelled) return;
+    socket.onclose = null;
+    if (typeof event?.code === 'number') {
+      closeCode ??= event.code;
+    }
+    if (!ready) {
+      const upgrade = classifyWsUpgradeError(event?.reason);
+      if (upgrade) {
+        errorCode ??= upgrade.code;
+      }
+      const why: LiveFailure =
+        upgrade?.why ?? (event?.code === 1007 || event?.code === 1008 ? 'refused' : 'not_ready');
+      if (!failure) {
+        fail(why);
+      } else if (failure === 'not_ready' && why !== 'not_ready') {
+        failure = why;
+      }
+      return;
+    }
+    if (finishing && turnEnded && !failure) {
       notify();
       return;
     }
-    fail('lost');
+    if (!failure) {
+      fail('lost');
+    }
   };
 
   const waitFor = async (done: () => boolean, budgetMs: number) => {
@@ -457,7 +497,7 @@ export function openGeminiLiveDictation(options: GeminiLiveOptions): ByokLiveSes
 
         return { ok: true, text, partialKept: Boolean(openTail) };
       } finally {
-        close();
+        close(true);
       }
     },
 
@@ -465,11 +505,10 @@ export function openGeminiLiveDictation(options: GeminiLiveOptions): ByokLiveSes
       cancelled = true;
       finishing = true;
       if (!failure) {
-        fail('lost');
-      } else {
-        close();
-        notify();
+        failure = 'lost';
       }
+      close(true);
+      notify();
     },
 
     stats: () => ({
@@ -481,6 +520,8 @@ export function openGeminiLiveDictation(options: GeminiLiveOptions): ByokLiveSes
       turnEnded,
       messages,
       messagesAfterEnd,
+      ...(errorCode !== undefined ? { errorCode } : {}),
+      ...(closeCode !== undefined ? { closeCode } : {}),
     }),
   };
 }

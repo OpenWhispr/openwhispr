@@ -99,6 +99,40 @@ describe('Gemini text', () => {
     });
   });
 
+  test.each(['gemini-3-flash-preview', 'gemini-3.1-flash-lite'] as const)(
+    'honors explicit reasoningEffort on %s and omits thinkingConfig on Auto Assistant',
+    async (modelId) => {
+      fetchMock.mockImplementation(async () => answer('ok'));
+      await geminiTextProvider.complete({
+        ...textInput,
+        modelId,
+        scope: 'cleanup',
+        reasoningEffort: 'medium',
+      });
+      expect(sent(0).body.generationConfig).toEqual({
+        thinkingConfig: { thinkingLevel: 'medium', includeThoughts: false },
+      });
+
+      await geminiTextProvider.complete({
+        ...textInput,
+        modelId,
+        scope: 'agent',
+        reasoningEffort: 'high',
+      });
+      expect(sent(1).body.generationConfig).toEqual({
+        thinkingConfig: { thinkingLevel: 'high', includeThoughts: false },
+      });
+
+      await geminiTextProvider.complete({
+        ...textInput,
+        modelId,
+        scope: 'agent',
+      });
+      expect(sent(2).body.generationConfig).toBeUndefined();
+      fetchMock.mockReset();
+    },
+  );
+
   test('leaves thought parts out of the answer', async () => {
     fetchMock.mockResolvedValueOnce(
       json({

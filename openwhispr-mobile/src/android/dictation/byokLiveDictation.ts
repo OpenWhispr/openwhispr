@@ -241,7 +241,13 @@ export async function takeByokLiveTranscript(
       after_end: stats.messagesAfterEnd,
     };
     if (!result.ok) {
-      dlog.warn('dict', 'live.result', { ...fields, mode: 'batch', why: result.why });
+      dlog.warn('dict', 'live.result', {
+        ...fields,
+        mode: 'batch',
+        why: result.why,
+        err_code: stats.errorCode,
+        close_code: stats.closeCode,
+      });
       return null;
     }
     dlog.info('dict', 'live.result', {

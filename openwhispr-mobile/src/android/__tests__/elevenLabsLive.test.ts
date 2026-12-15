@@ -2,12 +2,10 @@ import { Buffer } from 'buffer';
 import {
   COMMIT_ACK_TIMEOUT_MS,
   COMMIT_SILENCE_MS,
-  ELEVENLABS_TOKEN_URL,
   MAX_HELD_MS,
   READY_TIMEOUT_MS,
   SEND_INTERVAL_MS,
   STOP_COMMITS,
-  TOKEN_TIMEOUT_MS,
   buildElevenLabsRealtimeUrl,
   openElevenLabsLiveDictation,
   stripScribeSilence,
@@ -67,14 +65,8 @@ const pcmChunk = (speech = true, ms = 100) => {
 
 const bytesOf = (msg: SentAudioMessage) => Buffer.byteLength(msg.audio_base_64, 'base64');
 
-const jsonResponse = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { 'Content-Type': 'application/json' },
-  });
-
 let socket: FakeSocket | null = null;
-let fetchMock: jest.Mock;
+let socketHeaders: Record<string, string> | undefined;
 
 const flushMicrotasks = async () => {
   for (let i = 0; i < 6; i++) await Promise.resolve();
@@ -84,9 +76,9 @@ const openSession = (options: { language?: string; terms?: string[] } = {}) =>
   openElevenLabsLiveDictation({
     apiKey: 'xi-secret-key',
     ...options,
-    fetchImpl: fetchMock as unknown as typeof fetch,
-    createSocket: (url) => {
+    createSocket: (url, headers) => {
       socket = new FakeSocket(url);
+      socketHeaders = headers;
       return socket;
     },
   });
@@ -94,15 +86,16 @@ const openSession = (options: { language?: string; terms?: string[] } = {}) =>
 beforeEach(() => {
   jest.useFakeTimers();
   socket = null;
-  fetchMock = jest.fn(async () => jsonResponse({ token: 'tok/1+2' }));
+  socketHeaders = undefined;
 });
 
 afterEach(() => {
+  jest.restoreAllMocks();
   jest.useRealTimers();
 });
 
-describe('ElevenLabs Live URL & keyterm sanitization', () => {
-  it('mints a single-use token with xi-api-key and builds the 16 kHz WSS URL with 50x20 keyterms', async () => {
+describe('ElevenLabs Live URL, xi-api-key header & keyterm sanitization', () => {
+  it('opens the WebSocket immediately with xi-api-key header (no token query param) and 50x20 keyterms', () => {
     const terms = [
       'OpenWhispr',
       'openwhispr',
@@ -115,16 +108,9 @@ describe('ElevenLabs Live URL & keyterm sanitization', () => {
       ...Array.from({ length: 60 }, (_, idx) => `term${idx}`),
     ];
     const session = openSession({ language: 'tl', terms });
-    await flushMicrotasks();
-
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    const [tokenUrl, init] = fetchMock.mock.calls[0] as [string, RequestInit];
-    expect(tokenUrl).toBe(ELEVENLABS_TOKEN_URL);
-    expect(init.method).toBe('POST');
-    expect(init.headers).toEqual({ 'xi-api-key': 'xi-secret-key' });
-    expect(init.signal).toBeInstanceOf(AbortSignal);
 
     expect(socket).not.toBeNull();
+    expect(socketHeaders).toEqual({ 'xi-api-key': 'xi-secret-key' });
     const parsed = new URL(socket!.url);
     expect(`${parsed.origin}${parsed.pathname}`).toBe(
       'wss://api.elevenlabs.io/v1/speech-to-text/realtime',
@@ -135,31 +121,106 @@ describe('ElevenLabs Live URL & keyterm sanitization', () => {
     expect(parsed.searchParams.get('vad_silence_threshold_secs')).toBe('0.8');
     expect(parsed.searchParams.get('include_timestamps')).toBe('false');
     expect(parsed.searchParams.get('language_code')).toBe('fil');
-    expect(parsed.searchParams.get('token')).toBe('tok/1+2');
+    expect(parsed.searchParams.has('token')).toBe(false);
 
     const sentTerms = parsed.searchParams.getAll('keyterms');
     expect(sentTerms).toHaveLength(50);
     expect(sentTerms.slice(0, 2)).toEqual(['OpenWhispr', 'Gizmo Labs']);
     expect(sentTerms.every((t) => [...t].length <= 20)).toBe(true);
 
-    expect(buildElevenLabsRealtimeUrl('abc', { language: 'auto' })).not.toContain('language_code=');
+    expect(buildElevenLabsRealtimeUrl({ language: 'auto' })).not.toContain('language_code=');
     session.cancel();
   });
 
-  it('aborts a hung token request after 5s and falls back cleanly', async () => {
-    fetchMock.mockImplementationOnce(
-      (_url: string, init: RequestInit) =>
-        new Promise((_resolve, reject) => {
-          init.signal?.addEventListener('abort', () =>
-            reject(Object.assign(new Error('Aborted'), { name: 'AbortError' })),
-          );
-        }),
-    );
+  it('passes (url, null, { headers }) to React Native WebSocket by default and classifies HTTP 401/403/402/429 upgrade refusals', async () => {
+    const originalWebSocket = globalThis.WebSocket;
+    const ctorCalls: unknown[][] = [];
+    class MockRNWebSocket extends FakeSocket {
+      constructor(url: string, protocols?: unknown, options?: unknown) {
+        super(url);
+        ctorCalls.push([url, protocols, options]);
+        socket = this;
+      }
+    }
+    globalThis.WebSocket = MockRNWebSocket as unknown as typeof WebSocket;
+    try {
+      const rnSession = openElevenLabsLiveDictation({ apiKey: 'xi-rn-key' });
+      expect(ctorCalls).toHaveLength(1);
+      expect(ctorCalls[0][1]).toBeNull();
+      expect(ctorCalls[0][2]).toEqual({ headers: { 'xi-api-key': 'xi-rn-key' } });
+      // Simulate RN WebSocket.js `websocketFailed`: dispatches `Event('error')` then `CloseEvent(1006, reason)`
+      socket!.readyState = 3;
+      socket!.onerror?.({});
+      socket!.onclose?.({
+        code: 1006,
+        reason: "Expected HTTP 101 response but was '401 Unauthorized'",
+      });
+      await expect(rnSession.finish()).resolves.toEqual({ ok: false, why: 'refused' });
+      expect(rnSession.stats()).toMatchObject({ errorCode: 'http_401', closeCode: 1006 });
+    } finally {
+      globalThis.WebSocket = originalWebSocket;
+    }
+
+    // Also classify upgrade status surfaced directly on `onerror` or `1008` close code
+    const forbidden = openSession();
+    socket!.onerror?.({ message: 'Unexpected server response: 403' });
+    await expect(forbidden.finish()).resolves.toEqual({ ok: false, why: 'refused' });
+    expect(forbidden.stats()).toMatchObject({ errorCode: 'http_403' });
+
+    const quota = openSession();
+    socket!.onerror?.(new Error("Expected HTTP 101 response but was '402 Payment Required'"));
+    await expect(quota.finish()).resolves.toEqual({ ok: false, why: 'quota' });
+    expect(quota.stats()).toMatchObject({ errorCode: 'http_402' });
+
+    const rateLimited = openSession();
+    socket!.onerror?.({ message: 'HTTP/1.1 429 Too Many Requests' });
+    await expect(rateLimited.finish()).resolves.toEqual({ ok: false, why: 'rate_limited' });
+    expect(rateLimited.stats()).toMatchObject({ errorCode: 'http_429' });
+
+    const policyClose = openSession();
+    socket!.onclose?.({ code: 1008, reason: 'Invalid API key' });
+    await expect(policyClose.finish()).resolves.toEqual({ ok: false, why: 'refused' });
+    expect(policyClose.stats()).toMatchObject({ closeCode: 1008 });
+  });
+
+  it('encodes valid base64 (never comma-separated Uint8Array decimals) on Hermes where Buffer.prototype.subarray returns Uint8Array', async () => {
+    jest.spyOn(Buffer.prototype, 'subarray').mockImplementation(function (
+      this: Buffer,
+      startRaw?: unknown,
+      endRaw?: unknown,
+    ) {
+      const start = typeof startRaw === 'number' ? startRaw : 0;
+      const end = typeof endRaw === 'number' ? endRaw : this.length;
+      const s = Math.max(0, Math.min(this.length, start));
+      const e = Math.max(s, Math.min(this.length, end));
+      return new Uint8Array(this.buffer, this.byteOffset + s, e - s) as unknown as Buffer;
+    });
+
     const session = openSession();
-    session.send(pcmChunk(), true);
-    const pending = session.finish();
-    await jest.advanceTimersByTimeAsync(TOKEN_TIMEOUT_MS);
-    await expect(pending).resolves.toEqual({ ok: false, why: 'not_ready' });
+    socket!.reply({ message_type: 'session_started' });
+
+    // 1) Single-chunk queue entry (100ms, `entry.chunks.length === 1` — exact A73 Hermes bug path)
+    const singleRaw = Buffer.from(pcmChunk(true, 100), 'base64');
+    session.send(singleRaw.toString('base64'), true);
+    await jest.advanceTimersByTimeAsync(SEND_INTERVAL_MS);
+
+    // 2) >1000ms chunk (1,350ms -> split into 1000ms + 350ms single-chunk entries)
+    const splitRaw = Buffer.from(pcmChunk(true, 1350), 'base64');
+    session.send(splitRaw.toString('base64'), true);
+    await jest.advanceTimersByTimeAsync(SEND_INTERVAL_MS * 2);
+
+    expect(socket!.sent).toHaveLength(3);
+    for (const msg of socket!.sent) {
+      expect(msg.audio_base_64).not.toMatch(/^\d+(,\d+)+$/);
+      expect(msg.audio_base_64).toMatch(/^[A-Za-z0-9+/]+={0,2}$/);
+    }
+    expect(Buffer.from(socket!.sent[0].audio_base_64, 'base64').equals(singleRaw)).toBe(true);
+    const reassembled = Buffer.concat([
+      Buffer.from(socket!.sent[1].audio_base_64, 'base64'),
+      Buffer.from(socket!.sent[2].audio_base_64, 'base64'),
+    ]);
+    expect(reassembled.equals(splitRaw)).toBe(true);
+    session.cancel();
   });
 });
 
@@ -465,16 +526,24 @@ describe('Stop finalization, [pause] stripping, error/drop rejection, and cancel
     ['rate_limited', 'rate_limited'],
     ['queue_overflow', 'lost'],
     ['session_time_limit_exceeded', 'lost'],
-  ] as const)('fails immediately on server %s -> %s', async (errorType, expectedWhy) => {
-    const session = openSession();
-    await flushMicrotasks();
-    socket!.reply({ message_type: 'session_started' });
-    session.send(pcmChunk(true), true);
-    socket!.reply({ message_type: errorType, error: errorType });
-    await expect(session.finish()).resolves.toEqual({ ok: false, why: expectedWhy });
-  });
+    ['input_error', 'lost'],
+  ] as const)(
+    'fails immediately on server %s -> %s with safe errorCode',
+    async (errorType, expectedWhy) => {
+      const session = openSession();
+      await flushMicrotasks();
+      socket!.reply({ message_type: 'session_started' });
+      session.send(pcmChunk(true), true);
+      socket!.reply({
+        message_type: errorType,
+        error: 'Sensitive raw error text must never leak!',
+      });
+      await expect(session.finish()).resolves.toEqual({ ok: false, why: expectedWhy });
+      expect(session.stats().errorCode).toBe(errorType);
+    },
+  );
 
-  it('rejects on mid-take socket close so batch takes over', async () => {
+  it('rejects on mid-take socket close and records closeCode so batch takes over', async () => {
     const session = openSession();
     await flushMicrotasks();
     socket!.reply({ message_type: 'session_started' });
@@ -482,6 +551,7 @@ describe('Stop finalization, [pause] stripping, error/drop rejection, and cancel
     socket!.reply({ message_type: 'committed_transcript', text: 'Half of it.' });
     socket!.onclose?.({ code: 1006 });
     await expect(session.finish()).resolves.toEqual({ ok: false, why: 'lost' });
+    expect(session.stats().closeCode).toBe(1006);
   });
 
   it('cancel() closes the socket and settles a pending finish() immediately without waiting for onclose', async () => {

@@ -215,16 +215,34 @@ it.each([
 });
 
 it.each(['refused', 'quota', 'rate_limited', 'not_ready', 'lost', 'stalled', 'empty'] as const)(
-  'falls back to batch (returns null) when live finishes with %s',
+  'falls back to batch (returns null) and logs err_code/close_code when live finishes with %s',
   async (why) => {
     mockGeminiSession.finish.mockResolvedValueOnce({ ok: false, why });
+    mockGeminiSession.stats.mockReturnValueOnce({
+      audioMs: 400,
+      turns: 0,
+      ready: false,
+      interims: 0,
+      unheardMs: 400,
+      turnEnded: false,
+      messages: 2,
+      messagesAfterEnd: 0,
+      errorCode: 'input_error',
+      closeCode: 1008,
+    });
     startByokLiveDictation(makeJob());
     await flush();
     await expect(takeByokLiveTranscript('job-1')).resolves.toBeNull();
     expect(dlog.warn).toHaveBeenLastCalledWith(
       'dict',
       'live.result',
-      expect.objectContaining({ provider: 'gemini', mode: 'batch', why }),
+      expect.objectContaining({
+        provider: 'gemini',
+        mode: 'batch',
+        why,
+        err_code: 'input_error',
+        close_code: 1008,
+      }),
     );
   },
 );
