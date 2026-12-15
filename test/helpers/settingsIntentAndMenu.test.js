@@ -29,12 +29,18 @@ function loadWindowManager() {
     focus() {}
     show() {}
     setTitle() {}
+    getBounds() {
+      return { x: 0, y: 0, width: 1200, height: 800 };
+    }
+    setMinimumSize() {}
   }
   class Stub {}
   const mocks = {
     electron: {
       app: { on() {} },
-      screen: {},
+      screen: {
+        getDisplayMatching: () => ({ workArea: { x: 0, y: 0, width: 1920, height: 1080 } }),
+      },
       BrowserWindow: Win,
       dialog: {},
       ipcMain: {},
@@ -71,6 +77,7 @@ function loadWindowManager() {
     "./windowConfig": {
       WINDOW_SIZES: { BASE: {} },
       CONTROL_PANEL_CONFIG: {},
+      CONTROL_PANEL_MIN_SIZE: { width: 1150, height: 760 },
       NOTIFICATION_WINDOW_CONFIG: {},
     },
     "./onboardingWindowBounds": {},
