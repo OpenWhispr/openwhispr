@@ -1841,12 +1841,18 @@ extension DirectDictationTests {
       defer { defaults.removePersistentDomain(forName: suiteName) }
       let meeting = Harness()
       defer { meeting.cleanup() }
+      meeting.configJSON = pausingConfig
+      meeting.otherAudioPlaying = true
       meeting.meetingDefaults = defaults
       meeting.dictation.start()
+      meeting.otherAudioPlaying = false
       defaults.set(String(meeting.clock.ms), forKey: MeetingCaptureLease.heartbeatKey)
       meeting.capture.ended("failed: track-ended")
       expect(meeting.state, .idle, "meeting during start: yields to idle without retry")
       expect(meeting.capture.startCount, 1, "meeting during start: single start only")
+      meeting.scheduler.advance(seconds: delay + 0.01)
+      expect(meeting.audioResumes, 0, "meeting during start: does not resume other audio over active meeting")
+      expect(meeting.audioHoldDrops, 1, "meeting during start: drops held audio without notifying others")
       defaults.removeObject(forKey: MeetingCaptureLease.heartbeatKey)
       expect(meeting.dictation.isEligible, true, "meeting during start: no 5-minute cooldown after meeting ends")
     }

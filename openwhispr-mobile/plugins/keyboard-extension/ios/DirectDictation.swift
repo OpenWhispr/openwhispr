@@ -936,7 +936,7 @@ final class DirectDictation {
       deps.dropHeldOtherAudio()
       return
     }
-    guard !deps.isCallActive() else {
+    guard !deps.isCallActive(), !deps.isMeetingRecording() else {
       lastTakeStartedWithOtherAudio = false
       deps.dropHeldOtherAudio()
       return

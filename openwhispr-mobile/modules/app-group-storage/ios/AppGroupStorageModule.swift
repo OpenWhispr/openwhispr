@@ -100,6 +100,7 @@ public class AppGroupStorageModule: Module {
   private var meteringTimer: Timer?
   private var keepAliveHeartbeatTimer: Timer?
   private var warmMicIdleTimer: Timer?
+  private var warmMicIdleTimerGeneration: UInt64 = 0
   private let warmMicIdleTimeoutSeconds: TimeInterval = 10 * 60  // 10 min, tunable (spec §3)
   private let dictationModeEnabledKey = "dictation_mode_enabled"
   private var backgroundTaskId: UIBackgroundTaskIdentifier = .invalid
@@ -1146,6 +1147,9 @@ public class AppGroupStorageModule: Module {
         defaults?.synchronize()
         endBackgroundTask()
         setKeyboardStatus("idle")
+        sendEvent("onRecordingError", [
+          "message": "Recording was cancelled after fallback"
+        ])
         logMarker(
           "stopRecording.cancelledForFallback",
           extra: "reason=\(reason) frames=\(writtenFrames) audioMs=\(Int(capturedAudioMs)) durationMs=\(durationMs)"
@@ -2505,9 +2509,25 @@ public class AppGroupStorageModule: Module {
     defaults.synchronize()
   }
 
+  private func nextWarmMicIdleTimerGeneration() -> UInt64 {
+    audioStateLock.lock()
+    warmMicIdleTimerGeneration &+= 1
+    let generation = warmMicIdleTimerGeneration
+    audioStateLock.unlock()
+    return generation
+  }
+
+  private func isCurrentWarmMicIdleTimerGeneration(_ generation: UInt64) -> Bool {
+    audioStateLock.lock()
+    let current = warmMicIdleTimerGeneration == generation
+    audioStateLock.unlock()
+    return current
+  }
+
   private func resetWarmMicIdleTimer() {
+    let generation = nextWarmMicIdleTimerGeneration()
     let reset = { [weak self] in
-      guard let self else { return }
+      guard let self, self.isCurrentWarmMicIdleTimerGeneration(generation) else { return }
       self.warmMicIdleTimer?.invalidate()
       let timer = Timer(timeInterval: self.warmMicIdleTimeoutSeconds, repeats: false) { [weak self] _ in
         self?.onWarmMicIdleTimeout()
@@ -2524,13 +2544,15 @@ public class AppGroupStorageModule: Module {
   }
 
   private func stopWarmMicIdleTimer() {
+    let generation = nextWarmMicIdleTimerGeneration()
     if Thread.isMainThread {
       warmMicIdleTimer?.invalidate()
       warmMicIdleTimer = nil
     } else {
       DispatchQueue.main.async { [weak self] in
-        self?.warmMicIdleTimer?.invalidate()
-        self?.warmMicIdleTimer = nil
+        guard let self, self.isCurrentWarmMicIdleTimerGeneration(generation) else { return }
+        self.warmMicIdleTimer?.invalidate()
+        self.warmMicIdleTimer = nil
       }
     }
   }

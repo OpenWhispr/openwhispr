@@ -5129,6 +5129,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     // detection, not the App Group, so it can be true here and would otherwise
     // offer "Tap to speak" into a dead recorder.
     guard hasFullAccess else {
+      micDrawnForMeeting = false
+      micDrawnInPlace = canRecordInPlace(logStale: false)
       directDictation?.cancelPreparedCapture()
       dictationLinkHosting?.view.isUserInteractionEnabled = false
       applyRecordButtonStyle(
@@ -5286,6 +5288,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// or went while the keyboard sat open. Only a resting pill is redrawn; a take, a pending start
   /// or a timed state redraws when it ends.
   private func syncMicWithMeetingLease() {
+    guard hasFullAccess else { return }
     let provider = KeyboardHandoffProvider.shared
     let meetingRecording = provider.isMeetingRecording()
     let recordsInPlace = canRecordInPlace(logStale: false)
