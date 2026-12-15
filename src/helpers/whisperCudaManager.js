@@ -40,6 +40,13 @@ const EXPECTED_DIGESTS = {
   },
 };
 
+const EXPECTED_SIZES = {
+  "0.0.12": {
+    "whisper-server-win32-x64-cuda.zip": 772_931_574,
+    "whisper-server-linux-x64-cuda.zip": 800_070_911,
+  },
+};
+
 const BIN_SUBDIR = "whisper-cuda";
 
 class WhisperCudaManager extends GpuBinaryManager {
@@ -49,6 +56,7 @@ class WhisperCudaManager extends GpuBinaryManager {
       dirName: BIN_SUBDIR,
       releaseUrl: `https://api.github.com/repos/OpenWhispr/whisper.cpp/releases/tags/${WHISPER_CPP_TAG}`,
       expectedDigests: EXPECTED_DIGESTS[WHISPER_CPP_TAG],
+      expectedSizes: EXPECTED_SIZES[WHISPER_CPP_TAG],
       assets: {
         "win32-x64": {
           assetName: "whisper-server-win32-x64-cuda.zip",

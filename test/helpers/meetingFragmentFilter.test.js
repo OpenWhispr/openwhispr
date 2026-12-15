@@ -60,6 +60,7 @@ test("rows without letters are kept", () => {
 test("any of the user's languages makes its script expected", () => {
   assert.equal(isWrongScriptFragment("Да.", ["en", "ru"]), false);
   assert.equal(isWrongScriptFragment("어.", ["en", "ru"]), true);
+  assert.equal(isWrongScriptFragment("어.", ["es", "eu"]), true);
 });
 
 test("region codes count as their base language", () => {

@@ -74,6 +74,9 @@ test("thinking suppression uses controls supported by each registered Gemini mod
   for (const [model, control] of [
     ["gemini-3.6-flash", { thinkingLevel: "minimal" }],
     ["gemini-3.8-flash", { thinkingLevel: "low" }],
+    ["gemini-4-carbon", { thinkingLevel: "low" }],
+    ["gemini-4-neon", { thinkingLevel: "low" }],
+    ["gemini-4-hydrogen", { thinkingLevel: "low" }],
     ["gemini-4-argon", { thinkingLevel: "low" }],
     ["gemini-3.5-flash", { thinkingLevel: "minimal" }],
     ["gemini-3.5-flash-lite", { thinkingLevel: "minimal" }],

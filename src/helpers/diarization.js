@@ -1,5 +1,6 @@
 const fs = require("fs");
 const fsPromises = require("fs").promises;
+const os = require("os");
 const path = require("path");
 const { spawn } = require("child_process");
 const { pipeline } = require("node:stream/promises");
@@ -7,8 +8,16 @@ const debugLogger = require("./debugLogger");
 const { runSystemTar } = require("./systemTar");
 const { removeExtractDir, resetExtractDir } = require("./extractDirReset");
 const { downloadFile, createDownloadSignal, checkDiskSpace } = require("./downloadUtils");
-const { resolveBinaryPath, gracefulStopProcess } = require("../utils/serverUtils");
+const {
+  resolveBinaryPath,
+  gracefulStopProcess,
+  getAvailableParallelism,
+} = require("../utils/serverUtils");
 const { getModelsDirForService } = require("./modelDirUtils");
+const {
+  hasCompleteDiarizationModels,
+  getDevDiarizationModelsDir,
+} = require("./diarizationModelsDir");
 const { convertToWav } = require("./ffmpegUtils");
 const { getSafeTempDir } = require("./safeTempDir");
 const { applyConfirmedSpeaker, isSpeakerLocked } = require("./speakerAssignmentPolicy");
@@ -105,12 +114,23 @@ class DiarizationManager {
     return path.join(process.resourcesPath, "bin", "diarization-models");
   }
 
+  getDevModelsDir() {
+    return getDevDiarizationModelsDir();
+  }
+
   _resolveModelPath(relativePath) {
     const bundledModelsDir = this.getBundledModelsDir();
     if (bundledModelsDir) {
       const bundledPath = path.join(bundledModelsDir, relativePath);
       if (fs.existsSync(bundledPath)) {
         return bundledPath;
+      }
+    }
+
+    if (this.getModelsDir === DiarizationManager.prototype.getModelsDir) {
+      const devModelsDir = this.getDevModelsDir();
+      if (hasCompleteDiarizationModels(devModelsDir, fs)) {
+        return path.join(devModelsDir, relativePath);
       }
     }
 
@@ -332,10 +352,13 @@ class DiarizationManager {
 
     const segPath = this._resolveModelPath(SEGMENTATION_ONNX);
     const embPath = this._resolveModelPath(EMBEDDING_ONNX);
+    const numThreads = Math.min(4, Math.max(1, Math.floor(getAvailableParallelism() / 2)));
 
     const args = [
       `--segmentation.pyannote-model=${segPath}`,
+      `--segmentation.num-threads=${numThreads}`,
       `--embedding.model=${embPath}`,
+      `--embedding.num-threads=${numThreads}`,
       // Clustering always picks the count: a forced one splits short utterances
       // from long ones instead of one voice from another (#2021).
       "--clustering.num-clusters=-1",
@@ -371,6 +394,14 @@ class DiarizationManager {
         windowsHide: true,
         detached: process.platform !== "win32",
       });
+
+      if (Number.isInteger(proc.pid) && proc.pid > 0) {
+        try {
+          os.setPriority(proc.pid, os.constants.priority.PRIORITY_BELOW_NORMAL);
+        } catch {
+          // Best-effort background priority so diarization yields to UI and audio.
+        }
+      }
 
       this._processes.add(proc);
       sidecarPidFile.write("diarization", proc.pid);

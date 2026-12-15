@@ -294,11 +294,7 @@ test("every thrown sentinel is translated and rendered by the mount", () => {
   assert.match(translation.notes.meeting.unsupportedProvider, /\{\{provider\}\}/);
 });
 
-// gpt-live-transcribe has no server VAD and only completes a turn when the client
-// commits, which dictation does on stop and a long-running meeting stream never
-// does. Until that guard exists, the desktop must not be able to route a meeting
-// onto it: the picker filters it out, and a stale selection falls back to the default.
-test("gpt-live-transcribe is never offered for Note Recording", async () => {
+test("gpt-live-transcribe routes Note Recording through BYOK OpenAI Realtime", async () => {
   const { resolveMeetingTranscriptionOptions } = await load();
   // Mirrors getStreamingTranscriptionProviders(): the meeting BYOK picker.
   const registryStreamingProviders = modelRegistryData.transcriptionProviders
@@ -307,17 +303,26 @@ test("gpt-live-transcribe is never offered for Note Recording", async () => {
       models: transcriptionModelsForContext(provider.id, provider.models, "meeting"),
     }))
     .filter((provider) => provider.models.length > 0);
-  for (const provider of registryStreamingProviders) {
-    for (const model of provider.models) {
-      assert.equal(model.id.startsWith("gpt-live-transcribe"), false, model.id);
-    }
-  }
-
-  assert.equal(
+  assert.deepEqual(
     resolveMeetingTranscriptionOptions({
       ...baseOptions,
       selectedProvider: "openai",
       selectedModel: "gpt-live-transcribe",
+      byokProviders: registryStreamingProviders,
+    }),
+    {
+      provider: "openai-realtime",
+      model: "gpt-live-transcribe",
+      mode: "byok",
+      language: "en",
+      keyterms: ["OpenWhispr"],
+    }
+  );
+  assert.equal(
+    resolveMeetingTranscriptionOptions({
+      ...baseOptions,
+      selectedProvider: "openai",
+      selectedModel: "",
       byokProviders: registryStreamingProviders,
     }).model,
     "gpt-4o-mini-transcribe"
@@ -388,17 +393,43 @@ test("managed and BYOK Gemini route to gemini-realtime and merge dictionary + at
     }
   );
 
-  // BYOK Gemini routes to gemini-realtime with keyterms + attendee names.
+  // BYOK Gemini routes to gemini-realtime with keyterms + attendee names,
+  // offering both gemini-transcribe-live-1 (default first streaming entry) and gemini-3.5-transcribe-live.
+  const { getMeetingStreamingTranscriptionProviders } =
+    await import("../../src/models/ModelRegistry.ts");
+  const realByokProviders = getMeetingStreamingTranscriptionProviders();
+  const realGeminiProvider = realByokProviders.find((p) => p.id === "gemini");
+  assert.deepEqual(
+    realGeminiProvider.models.map((m) => m.id),
+    ["gemini-transcribe-live-1", "gemini-3.5-transcribe-live"]
+  );
+
+  assert.deepEqual(
+    resolveMeetingTranscriptionOptions({
+      ...baseOptions,
+      transcriptionMode: "providers",
+      selectedProvider: "gemini",
+      selectedModel: "",
+      byokProviders: realByokProviders,
+      keyterms: ["OpenWhispr"],
+      attendeeNames: ["Mei Lin"],
+    }),
+    {
+      provider: "gemini-realtime",
+      model: "gemini-transcribe-live-1",
+      mode: "byok",
+      language: "en",
+      keyterms: ["OpenWhispr", "Mei Lin"],
+    }
+  );
+
   assert.deepEqual(
     resolveMeetingTranscriptionOptions({
       ...baseOptions,
       transcriptionMode: "providers",
       selectedProvider: "gemini",
       selectedModel: "gemini-3.5-transcribe-live",
-      byokProviders: [
-        ...byokProviders,
-        { id: "gemini", models: [{ id: "gemini-3.5-transcribe-live", default: true }] },
-      ],
+      byokProviders: realByokProviders,
       keyterms: ["OpenWhispr"],
       attendeeNames: ["Mei Lin"],
     }),

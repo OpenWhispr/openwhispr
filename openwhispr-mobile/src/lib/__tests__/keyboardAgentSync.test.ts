@@ -496,8 +496,19 @@ describe('writeKeyboardAgentResult', () => {
     expect(stored.activeIndex).toBeLessThanOrEqual(stored.versions.length - 1);
   });
 
-  it('trims oversized version strings', () => {
-    const longVersion = 'x'.repeat(10_000);
+  it('trims oversized version strings without splitting surrogate pairs while preserving multi-paragraph rewrites up to 12,000 chars', () => {
+    const multiParagraph = 'Paragraph one.\n\n'.repeat(600); // 9,600 chars
+    writeKeyboardAgentResult({
+      sessionId: 's',
+      jobId: 'j',
+      versions: [multiParagraph],
+      activeIndex: 0,
+    });
+    expect((JSON.parse(store.keyboard_agent_result) as KeyboardAgentResult).versions[0]).toBe(
+      multiParagraph,
+    );
+
+    const longVersion = 'x'.repeat(16_000);
     writeKeyboardAgentResult({
       sessionId: 's',
       jobId: 'j',
@@ -506,7 +517,18 @@ describe('writeKeyboardAgentResult', () => {
     });
 
     const stored = JSON.parse(store.keyboard_agent_result) as KeyboardAgentResult;
-    expect(stored.versions[0].length).toBeLessThan(10_000);
+    expect(stored.versions[0].length).toBe(12_000);
+
+    // Emoji spanning indices 11,999–12,000 must not be split into a lone high surrogate.
+    const emojiBoundary = `${'x'.repeat(11_999)}😀trailing`;
+    writeKeyboardAgentResult({
+      sessionId: 's',
+      jobId: 'j',
+      versions: [emojiBoundary],
+      activeIndex: 0,
+    });
+    const storedEmoji = JSON.parse(store.keyboard_agent_result) as KeyboardAgentResult;
+    expect(storedEmoji.versions[0]).toBe('x'.repeat(11_999));
   });
 
   it('round-trips through JSON correctly', () => {
@@ -526,9 +548,9 @@ describe('writeKeyboardAgentResult', () => {
   });
 
   it('safety-trim loop keeps activeIndex in bounds', () => {
-    // Create a payload that exceeds MAX_PAYLOAD_CHARS (8000) so the trim loop fires.
-    // Five versions each ~2000 chars → total payload ~10 KB → triggers trim.
-    const bigVersion = 'y'.repeat(1_900);
+    // Create a payload that exceeds MAX_PAYLOAD_CHARS (36000) so the trim loop fires.
+    // Five versions each ~9000 chars → total payload ~45 KB → triggers trim.
+    const bigVersion = 'y'.repeat(9_000);
     writeKeyboardAgentResult({
       sessionId: 's',
       jobId: 'j',

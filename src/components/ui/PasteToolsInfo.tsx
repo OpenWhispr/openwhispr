@@ -114,7 +114,6 @@ export default function PasteToolsInfo({
     const wlCopyMissing = !!pasteToolsInfo.wlCopyMissing;
     const wtypeMissing = needsWtype(pasteToolsInfo);
     const needsPasteTool = !pasteToolsInfo.available || wtypeMissing;
-    const cosmicTerminalsOnly = wtypeMissing && !!pasteToolsInfo.isCosmic;
     const recommendedTool = wtypeMissing
       ? "wtype"
       : pasteToolsInfo.recommendedInstall === "wtype"
@@ -154,9 +153,7 @@ export default function PasteToolsInfo({
               {showInstall ? (
                 <>
                   <p className="text-sm text-amber mt-1">
-                    {cosmicTerminalsOnly ? (
-                      t("pasteToolsInfo.wtypeCosmicTerminalsDescription")
-                    ) : wtypeMissing ? (
+                    {wtypeMissing ? (
                       t("pasteToolsInfo.wtypeFallbackDescription")
                     ) : (
                       <>
@@ -194,7 +191,7 @@ export default function PasteToolsInfo({
               )}
 
               {/* Without wl-copy, a manual Ctrl+V in a Wayland app pastes stale text too. */}
-              {showInstall && !cosmicTerminalsOnly && !wlCopyMissing && (
+              {showInstall && !wlCopyMissing && (
                 <p className="text-sm text-amber mt-3">
                   {t("pasteToolsInfo.withoutToolPrefix")}{" "}
                   <kbd dir="ltr" className="bg-amber-solid/20 px-1 rounded text-xs">

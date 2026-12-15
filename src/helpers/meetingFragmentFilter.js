@@ -7,7 +7,7 @@ const { resolveSarvamInputLanguage } = require("../utils/sarvam");
 const MAX_FRAGMENT_CHARS = 4;
 
 const LATIN_LANGUAGES = new Set(
-  "af az bs ca cs cy da de en es et fi fr gl hr hu id is it lt lv mi ms mt nl no pl pt ro sk sl sv sw tl tr vi".split(
+  "af az bs ca cs cy da de en es et eu fi fr gl hr hu id is it lt lv mi ms mt nl no pl pt ro sk sl sv sw tl tr vi".split(
     " "
   )
 );

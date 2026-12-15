@@ -990,3 +990,32 @@ it('refuses a compose job whose recording had no agent route instead of using Cl
   expect(mockStreamAgentText).not.toHaveBeenCalled();
   expect(setKeyboardStatus).toHaveBeenCalledWith('agent_error', 'agent_setup_required');
 });
+
+it('retains multi-paragraph selectedText across follow_up and regenerate', async () => {
+  const sessionId = 'session-selected-paragraphs';
+  const selectedText = 'First paragraph of email.\n\nSecond paragraph of email.';
+  const composeJob = makeComposeJob({
+    sessionId,
+    jobId: 'job-sel-compose',
+    selectedText,
+  });
+  mockReadKeyboardAgentJob.mockReturnValue(composeJob);
+  mockStreamAgentText.mockResolvedValueOnce('Premier paragraphe.\n\nDeuxieme paragraphe.');
+
+  await generateForJob(composeJob, 'Translate to French', makeConfig().config);
+  expect(mockSaveAgentSessions.mock.calls.at(-1)?.[0][0].selectedText).toBe(selectedText);
+
+  const followJob = makeComposeJob({
+    sessionId,
+    jobId: 'job-sel-follow',
+    kind: 'follow_up',
+  });
+  mockReadKeyboardAgentJob.mockReturnValue(followJob);
+  mockStreamAgentText.mockResolvedValueOnce('Version formelle 1.\n\nVersion formelle 2.');
+  await generateForJob(followJob, 'Make it formal', makeConfig().config);
+  expect(mockStreamAgentText.mock.calls.at(-1)?.[0].systemPrompt).toContain(selectedText);
+
+  mockStreamAgentText.mockResolvedValueOnce('Autre version 1.\n\nAutre version 2.');
+  await handleAgentAction(makeAction({ sessionId }), makeConfig().config);
+  expect(mockStreamAgentText.mock.calls.at(-1)?.[0].systemPrompt).toContain(selectedText);
+});

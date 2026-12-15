@@ -90,6 +90,7 @@ import {
   startRecording as storeStartRecording,
   stopRecording as storeStopRecording,
   lockSpeaker,
+  lockSegmentSpeaker,
   setSessionDiarizationEnabled,
   setSessionExpectedCount,
   markRecordingNoteDeletedByUser,
@@ -1134,7 +1135,8 @@ export default function PersonalNotesView({
             speakerMappings,
             selfLabel,
             t,
-            viewerLabel
+            viewerLabel,
+            { coalesceTurns: true }
           );
           knownPeople = collectKnownPeople(identity, speakerMappings, segments);
         } else {
@@ -1345,6 +1347,7 @@ export default function PersonalNotesView({
                   : undefined
               }
               onLiveSpeakerLock={lockSpeaker}
+              onLiveSegmentLock={lockSegmentSpeaker}
               sessionDiarizationEnabled={sessionDiarizationEnabled}
               sessionExpectedCount={sessionExpectedCount}
               userTouchedStepper={userTouchedStepper}

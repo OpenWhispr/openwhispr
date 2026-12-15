@@ -5,6 +5,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 const { isTransientMeetingConnectionError } = require("../../src/helpers/meetingConnectionStartup");
 const { sendMeetingStreamingAudio } = require("../../src/helpers/meetingStreamingProviders");
+const { isOpenAiLiveTranscribeModel } = require("../../src/models/appTranscriptionProviders");
 
 // The meeting dispatch/start/teardown paths live inside the IPCHandlers
 // registration closure, so — like ipcPolicyHeaderCoverage.test.js — this pins
@@ -13,18 +14,67 @@ const source = fs.readFileSync(path.join(__dirname, "../../src/helpers/ipcHandle
 
 test("every meeting realtime connect labels the stream and gives system its own VAD threshold", () => {
   assert.match(source, /const MEETING_SYSTEM_VAD_THRESHOLD = 0\.3;/);
-  assert.match(
-    source,
-    /withMeetingSourceConnectOpts = \(connectOpts, source\) => \(\{\s*\.\.\.connectOpts,\s*streamLabel: source,\s*\.\.\.\(source === "system" \? \{ vadThreshold: MEETING_SYSTEM_VAD_THRESHOLD \} : \{\}\),\s*\}\)/
-  );
   // Initial connect and mid-meeting reconnect both go through the helper; a
   // bare ...connectOpts spread would silently drop the system channel's
   // threshold and its stream label.
   assert.equal(
-    (source.match(/\.\.\.withMeetingSourceConnectOpts\(connectOpts, source\)/g) ?? []).length,
+    (
+      source.match(
+        /\.\.\.withMeetingSourceConnectOpts\(connectOpts, source, options\.provider\)/g
+      ) ?? []
+    ).length,
     2
   );
   assert.doesNotMatch(source, /connect\(\{ apiKey: secret, token: secret, \.\.\.connectOpts \}\)/);
+});
+
+test("meeting sockets request manual turns only for BYOK OpenAI GPT-Live-Transcribe", () => {
+  const start = source.indexOf("const withMeetingSourceConnectOpts =");
+  const end = source.indexOf("const reconnectMeetingStreams =", start);
+  assert.ok(start >= 0 && end > start);
+  const getConnectOpts = vm.runInNewContext(
+    `${source.slice(start, end)}\nwithMeetingSourceConnectOpts`,
+    { isOpenAiLiveTranscribeModel, MEETING_SYSTEM_VAD_THRESHOLD: 0.3 }
+  );
+  const byok = { mode: "byok", model: "gpt-live-transcribe" };
+  const mic = getConnectOpts(byok, "mic", "openai-realtime");
+  assert.deepEqual({ ...mic }, { ...byok, streamLabel: "mic", manualMeetingTurns: true });
+
+  const snapshot = { ...byok, model: "gpt-live-transcribe-2026-08-21" };
+  const system = getConnectOpts(snapshot, "system", "openai-realtime");
+  assert.deepEqual(
+    { ...system },
+    { ...snapshot, streamLabel: "system", manualMeetingTurns: true, vadThreshold: 0.3 }
+  );
+
+  assert.equal(
+    getConnectOpts({ ...byok, mode: "openwhispr" }, "mic", "openai-realtime").manualMeetingTurns,
+    undefined
+  );
+  assert.equal(getConnectOpts(byok, "mic", "enterprise-realtime").manualMeetingTurns, undefined);
+  assert.equal(
+    getConnectOpts({ ...byok, model: "gpt-4o-mini-transcribe" }, "mic", "openai-realtime")
+      .manualMeetingTurns,
+    undefined
+  );
+});
+
+test("failed meeting commits mark the transcript incomplete while completed silence does not", async () => {
+  const start = source.indexOf("const drainMeetingStream =");
+  const end = source.indexOf("const resetMeetingStreamingState =", start);
+  assert.ok(start >= 0 && end > start);
+  const context = { meetingTranscriptIncomplete: false, drainingMeetingStreams: new Map() };
+  const drain = vm.runInNewContext(`${source.slice(start, end)}\ndrainMeetingStream`, context);
+  const runDrain = async (result) => {
+    context.meetingTranscriptIncomplete = false;
+    drain({ disconnect: async () => result });
+    await Promise.all(context.drainingMeetingStreams.values());
+    return context.meetingTranscriptIncomplete;
+  };
+
+  assert.equal(await runDrain({ text: "", finalStatus: "completed" }), false);
+  assert.equal(await runDrain({ text: "", finalStatus: "failed" }), true);
+  assert.equal(await runDrain({ text: "some text", partialTranscript: true }), true);
 });
 
 test("streaming dispatch logs system-channel levels", () => {

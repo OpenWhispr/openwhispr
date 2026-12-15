@@ -25,6 +25,7 @@ import { isScreenContextAllowed } from "../stores/policyRules";
 import { resolveDictationToneStyle, type ToneAppCategory } from "../config/toneStyle";
 import { selectionEditToneSentence } from "../config/prompts/toneStyle";
 import type { ChatImageAttachment } from "../components/chat/types";
+import { shouldRetryWithoutScreenContext } from "../utils/screenContextFallback";
 
 /** Null means the instruction asks about the selection; answer it in chat. */
 export async function editSelectedText(
@@ -137,9 +138,11 @@ export async function editSelectedText(
     try {
       result = await run(config);
     } catch (error) {
-      // As with the wake word, a screenshot the model or transport rejects
-      // must not cost the edit: run it once more without the screenshot.
-      if (!config.screenContext || signal.aborted) throw error;
+      // Only rerun text-only when the model or endpoint rejected the screenshot;
+      // timeouts, rate limits, auth failures, and outages must surface directly.
+      if (!config.screenContext || signal.aborted || !shouldRetryWithoutScreenContext(error)) {
+        throw error;
+      }
       result = await run({ ...config, screenContext: undefined, systemPrompt });
     }
     signal.throwIfAborted();

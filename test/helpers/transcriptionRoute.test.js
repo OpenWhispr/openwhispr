@@ -128,21 +128,28 @@ test("proxied providers carry their quirks as route data", async () => {
 
   const gemini = await resolve({ cloudTranscriptionProvider: "gemini" });
   assert.equal(gemini.transport, "proxied");
-  assert.equal(gemini.model, "gemini-3.5-transcribe");
+  assert.equal(gemini.model, "gemini-transcribe-1");
   assert.equal(
     gemini.sizeCapBytes,
     14 * 1024 * 1024,
     "inline base64 audio must fit Gemini's 20 MB request cap"
   );
-  const geminiLive = await resolve({
+  const geminiExplicit35 = await resolve({
     cloudTranscriptionProvider: "gemini",
-    cloudTranscriptionModel: "gemini-3.5-transcribe-live",
+    cloudTranscriptionModel: "gemini-3.5-transcribe",
   });
-  assert.equal(
-    geminiLive.model,
-    "gemini-3.5-transcribe",
-    "the Live model streams only; a batch request takes the batch model"
-  );
+  assert.equal(geminiExplicit35.model, "gemini-3.5-transcribe");
+  for (const liveModel of ["gemini-transcribe-live-1", "gemini-3.5-transcribe-live"]) {
+    const geminiLive = await resolve({
+      cloudTranscriptionProvider: "gemini",
+      cloudTranscriptionModel: liveModel,
+    });
+    assert.equal(
+      geminiLive.model,
+      "gemini-3.5-transcribe",
+      `${liveModel} streams only; a batch request takes the batch model`
+    );
+  }
 
   const elevenlabs = await resolve({ cloudTranscriptionProvider: "elevenlabs" });
   assert.equal(elevenlabs.transport, "proxied");
@@ -153,19 +160,40 @@ test("proxied providers carry their quirks as route data", async () => {
 
   const cohere = await resolve({
     cloudTranscriptionProvider: "cohere",
-    cloudTranscriptionModel: "transcribe-2.0-nano",
+    cloudTranscriptionModel: "cohere-transcribe-2.0-nano",
     preferredLanguage: "de",
   });
   assert.equal(cohere.transport, "proxied");
   assert.equal(cohere.provider, "cohere");
-  assert.equal(cohere.model, "transcribe-2.0-nano");
+  assert.equal(cohere.model, "cohere-transcribe-2.0-nano");
   assert.equal(cohere.language, "de");
   assert.equal(cohere.sizeCapBytes, 25 * 1024 * 1024);
+  const cohereLegacy = await resolve({
+    cloudTranscriptionProvider: "cohere",
+    cloudTranscriptionModel: " transcribe-2.0-nano ",
+    preferredLanguage: "de",
+  });
+  assert.equal(cohereLegacy.model, "cohere-transcribe-2.0-nano");
+  const cohereLegacyFull = await resolve({
+    cloudTranscriptionProvider: "cohere",
+    cloudTranscriptionModel: "transcribe-2.0",
+    preferredLanguage: "de",
+  });
+  assert.equal(cohereLegacyFull.model, "cohere-transcribe-2.0");
+  const cohereRetryLegacy = await resolve(
+    {
+      cloudTranscriptionProvider: "cohere",
+      cloudTranscriptionModel: "cohere-transcribe-2.0",
+      preferredLanguage: "de",
+    },
+    { request: { model: "transcribe-2.0-nano" } }
+  );
+  assert.equal(cohereRetryLegacy.model, "cohere-transcribe-2.0-nano");
   const cohereUnsupportedLang = await resolve({
     cloudTranscriptionProvider: "cohere",
     preferredLanguage: "ru",
   });
-  assert.equal(cohereUnsupportedLang.model, "transcribe-2.0");
+  assert.equal(cohereUnsupportedLang.model, "cohere-transcribe-2.0");
   assert.equal(cohereUnsupportedLang.language, undefined, "outside Cohere's 14-language allowlist");
 
   const sarvam = await resolve({
@@ -759,4 +787,42 @@ test("the Zoom input limit lets over-cap recordings reach the m4a transcode path
   const { byokFileSizeLimit } = await load();
   assert.equal(byokFileSizeLimit("zoom"), 500 * 1024 * 1024);
   assert.ok(byokFileSizeLimit("zoom") > 60 * 1024 * 1024);
+});
+
+test("scheme-less custom and self-hosted transcription URLs resolve over https while plain http public hosts fail closed", async () => {
+  const azureRoute = await resolve({
+    cloudTranscriptionProvider: "custom",
+    cloudTranscriptionBaseUrl: "my-resource.cognitiveservices.azure.com/openai/v1",
+    cloudTranscriptionModel: "gpt-4o-transcribe",
+  });
+  assert.equal(azureRoute.transport, "http-batch");
+  assert.equal(
+    azureRoute.endpoint,
+    "https://my-resource.cognitiveservices.azure.com/openai/deployments/gpt-4o-transcribe/audio/transcriptions?api-version=2025-03-01-preview"
+  );
+  assert.deepEqual(azureRoute.auth, { scheme: "azure-api-key", keyRef: "custom" });
+
+  const customOpenAiRoute = await resolve({
+    cloudTranscriptionProvider: "custom",
+    cloudTranscriptionBaseUrl: "stt.example.com/v1",
+    cloudTranscriptionModel: "whisper-1",
+  });
+  assert.equal(customOpenAiRoute.transport, "http-batch");
+  assert.equal(customOpenAiRoute.endpoint, "https://stt.example.com/v1/audio/transcriptions");
+  assert.deepEqual(customOpenAiRoute.auth, { scheme: "bearer", keyRef: "custom" });
+
+  const selfHostedRoute = await resolve({
+    transcriptionMode: "self-hosted",
+    remoteTranscriptionUrl: "stt.company.internal/v1",
+    remoteTranscriptionModel: "whisper-large-v3",
+  });
+  assert.equal(selfHostedRoute.transport, "http-batch");
+  assert.equal(selfHostedRoute.endpoint, "https://stt.company.internal/v1/audio/transcriptions");
+
+  const insecureAzure = await resolve({
+    cloudTranscriptionProvider: "custom",
+    cloudTranscriptionBaseUrl: "http://my-resource.openai.azure.com",
+    cloudTranscriptionModel: "whisper-1",
+  });
+  assert.equal(insecureAzure.transport, "error");
 });

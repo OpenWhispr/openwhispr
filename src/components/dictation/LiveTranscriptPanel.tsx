@@ -58,10 +58,10 @@ export function LiveTranscriptPanel({
         onMouseEnter={() => onHoldChange?.(true)}
         onMouseLeave={() => onHoldChange?.(false)}
         data-panel-scroll-region
-        className={`agent-chat-scroll min-h-0 flex-auto overflow-y-auto overscroll-contain px-5 pb-3 pt-8 transition-[opacity,transform] duration-200 ease-out ${
+        className={`agent-chat-scroll min-h-0 flex-auto overflow-y-auto overscroll-contain px-5 pb-3 pt-8 transition-[opacity,transform] duration-150 ease-out ${
           contentVisible
-            ? "translate-y-0 opacity-100 delay-75"
-            : "pointer-events-none translate-y-2 opacity-0 delay-0"
+            ? "translate-y-0 opacity-100"
+            : "pointer-events-none translate-y-2 opacity-0"
         }`}
         aria-label={t("transcriptionPreview.label")}
         aria-busy={shouldShimmer}
@@ -93,7 +93,7 @@ export function LiveTranscriptPanel({
         onMouseLeave={() => onHoldChange?.(false)}
       >
         <div
-          className={`flex items-center gap-2 transition-[opacity,transform] duration-200 ease-out ${
+          className={`flex items-center gap-2 transition-[opacity,transform] duration-150 ease-out ${
             controlsVisible
               ? "translate-x-0 opacity-100"
               : "pointer-events-none translate-x-2 rtl:-translate-x-2 opacity-0"

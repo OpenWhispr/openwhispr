@@ -10,8 +10,10 @@ import {
 import { getPlatform, type Platform } from "../../utils/platform";
 import {
   hasMetModifierOnlyHoldThreshold,
+  heldModifiersAfterKeyDown,
   shouldAcceptModifierOnlyCapture,
   shouldRestoreCaptureFocus,
+  type HeldModifiers,
 } from "./hotkeyCapturePolicy";
 
 const CODE_TO_KEY: Record<string, string> = {
@@ -42,6 +44,7 @@ const CODE_TO_KEY: Record<string, string> = {
   BracketLeft: "[",
   BracketRight: "]",
   Backslash: "\\",
+  IntlBackslash: "<",
   // ASDF row
   KeyA: "A",
   KeyS: "S",
@@ -218,7 +221,7 @@ export interface HotkeyInputProps {
   onHeldModifiersChange?: (chord: string) => void;
 }
 
-function mapKeyboardEventToHotkey(e: KeyboardEvent): string | null {
+function mapKeyboardEventToHotkey(e: KeyboardEvent, held?: HeldModifiers): string | null {
   if (MODIFIER_CODES.has(e.code)) {
     return null;
   }
@@ -230,17 +233,21 @@ function mapKeyboardEventToHotkey(e: KeyboardEvent): string | null {
 
   const platform = getPlatform();
   const modifiers: string[] = [];
+  const ctrl = e.ctrlKey || Boolean(held?.ctrl);
+  const meta = e.metaKey || Boolean(held?.meta);
+  const alt = e.altKey || Boolean(held?.alt);
+  const shift = e.shiftKey || Boolean(held?.shift);
 
   if (platform === "darwin") {
-    if (e.ctrlKey) modifiers.push("Control");
-    if (e.metaKey) modifiers.push("Command");
+    if (ctrl) modifiers.push("Control");
+    if (meta) modifiers.push("Command");
   } else {
-    if (e.ctrlKey) modifiers.push("Control");
-    if (e.metaKey) modifiers.push("Super");
+    if (ctrl) modifiers.push("Control");
+    if (meta) modifiers.push("Super");
   }
 
-  if (e.altKey) modifiers.push("Alt");
-  if (e.shiftKey) modifiers.push("Shift");
+  if (alt) modifiers.push("Alt");
+  if (shift) modifiers.push("Shift");
 
   return modifiers.length > 0 ? [...modifiers, baseKey].join("+") : baseKey;
 }
@@ -358,6 +365,9 @@ export function HotkeyInput({
 
       setValidationWarning(null);
       onValidationError?.(null);
+      heldModifiersRef.current = { ctrl: false, meta: false, alt: false, shift: false };
+      modifierCodesRef.current = {};
+      keyDownTimeRef.current = 0;
       onChange(hotkey);
       setIsCapturing(false);
       setActiveModifiers([]);
@@ -378,12 +388,8 @@ export function HotkeyInput({
       onValidationError?.(null);
 
       // Track held modifiers for modifier-only capture
-      heldModifiersRef.current = {
-        ctrl: e.ctrlKey,
-        meta: e.metaKey,
-        alt: e.altKey,
-        shift: e.shiftKey,
-      };
+      const heldNow = heldModifiersAfterKeyDown(e.nativeEvent, heldModifiersRef.current);
+      heldModifiersRef.current = heldNow;
 
       // Track which specific keys are pressed (for left/right detection)
       const code = e.nativeEvent.code;
@@ -407,19 +413,19 @@ export function HotkeyInput({
       const holdKind = (kind: ModifierKind) =>
         held.push(heldModifierToken(kind, codes[kind], platform));
       if (isMac) {
-        if (e.metaKey) holdKind("meta");
-        if (e.ctrlKey) holdKind("ctrl");
+        if (heldNow.meta) holdKind("meta");
+        if (heldNow.ctrl) holdKind("ctrl");
       } else {
-        if (e.ctrlKey) holdKind("ctrl");
-        if (e.metaKey) holdKind("meta");
+        if (heldNow.ctrl) holdKind("ctrl");
+        if (heldNow.meta) holdKind("meta");
       }
-      if (e.altKey) holdKind("alt");
-      if (e.shiftKey) holdKind("shift");
+      if (heldNow.alt) holdKind("alt");
+      if (heldNow.shift) holdKind("shift");
       if (fnHeldRef.current) held.push("Fn");
       setActiveModifiers(held);
 
       // Try to get non-modifier hotkey first
-      const hotkey = mapKeyboardEventToHotkey(e.nativeEvent);
+      const hotkey = mapKeyboardEventToHotkey(e.nativeEvent, heldNow);
       if (hotkey) {
         keyDownTimeRef.current = 0;
         if (fnHeldRef.current) {
@@ -482,7 +488,7 @@ export function HotkeyInput({
         }
       }
 
-      if (!attempted) {
+      if (!attempted && MODIFIER_CODES.has(e.nativeEvent.code)) {
         heldModifiersRef.current = { ctrl: false, meta: false, alt: false, shift: false };
         modifierCodesRef.current = {};
         setActiveModifiers(fnHeldRef.current ? ["Fn"] : []);
@@ -525,6 +531,9 @@ export function HotkeyInput({
 
   const handleBlur = useCallback(() => {
     setIsCapturing(false);
+    heldModifiersRef.current = { ctrl: false, meta: false, alt: false, shift: false };
+    modifierCodesRef.current = {};
+    keyDownTimeRef.current = 0;
     setActiveModifiers([]);
     setValidationWarning(null);
     clearFnHeld();

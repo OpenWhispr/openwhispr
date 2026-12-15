@@ -412,11 +412,69 @@
     {
       "id": "openai",
       "name": "OpenAI",
-      "defaultModel": "gpt-6-astra",
+      "defaultModel": "gpt-6.2-astra",
       "models": [
         {
-          "name": "GPT-6 Astra",
+          "name": "GPT-6.2 Astra",
           "description": "OpenAI's most capable model for coding, computer use, and research, 1M context",
+          "descriptionKey": "models.descriptions.cloud.openai_gpt_6_2_astra",
+          "id": "gpt-6.2-astra",
+          "supportsVision": true,
+          "tokenParam": "max_completion_tokens",
+          "supportsTemperature": false,
+          "reasoningEffort": {
+            "options": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "defaultValue": "medium"
+          }
+        },
+        {
+          "name": "GPT-6.2 Sol",
+          "description": "Near-Astra capability for chat and agentic work at lower cost, 1M context",
+          "descriptionKey": "models.descriptions.cloud.openai_gpt_6_2_sol",
+          "id": "gpt-6.2-sol",
+          "supportsVision": true,
+          "tokenParam": "max_completion_tokens",
+          "supportsTemperature": false,
+          "reasoningEffort": {
+            "options": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "defaultValue": "medium"
+          }
+        },
+        {
+          "name": "GPT-6.1 Terra",
+          "description": "Balanced GPT-6.1 capability, speed, and cost, 1M context",
+          "descriptionKey": "models.descriptions.cloud.openai_gpt_6_1_terra",
+          "id": "gpt-6.1-terra",
+          "supportsVision": true,
+          "tokenParam": "max_completion_tokens",
+          "supportsTemperature": false,
+          "reasoningEffort": {
+            "options": [
+              "none",
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "defaultValue": "medium"
+          }
+        },
+        {
+          "name": "GPT-6 Astra",
+          "description": "Previous Astra flagship for coding, computer use, and research, 1M context",
           "descriptionKey": "models.descriptions.cloud.openai_gpt_6_astra",
           "id": "gpt-6-astra",
           "supportsVision": true,
@@ -643,11 +701,19 @@
     {
       "id": "anthropic",
       "name": "Anthropic",
-      "defaultModel": "claude-fable-5-1",
+      "defaultModel": "claude-fable-5-2",
       "models": [
         {
-          "name": "Claude Fable 5.1",
+          "name": "Claude Fable 5.2",
           "description": "Anthropic's most capable model, Mythos-class, 1M context",
+          "descriptionKey": "models.descriptions.cloud.anthropic_claude_fable_5_2",
+          "id": "claude-fable-5-2",
+          "supportsVision": true,
+          "supportsTemperature": false
+        },
+        {
+          "name": "Claude Fable 5.1",
+          "description": "Mythos-class flagship model, 1M context",
           "descriptionKey": "models.descriptions.cloud.anthropic_claude_fable_5_1",
           "id": "claude-fable-5-1",
           "supportsVision": true,
@@ -811,9 +877,89 @@
           }
         },
         {
+          "name": "Gemini 4 Carbon",
+          "description": "Google's frontier reasoning model, 1M context",
+          "descriptionKey": "models.descriptions.cloud.gemini_gemini_4_carbon",
+          "minAppVersion": "1.12.1",
+          "id": "gemini-4-carbon",
+          "supportsThinking": true,
+          "supportsVision": true,
+          "reasoningEffort": {
+            "options": [
+              "low",
+              "medium",
+              "high"
+            ],
+            "defaultValue": "medium"
+          },
+          "thinkingFloor": {
+            "level": "low"
+          }
+        },
+        {
+          "name": "Gemini 4 Neon",
+          "description": "Frontier Gemini 4 for complex coding and reasoning, 1M context",
+          "descriptionKey": "models.descriptions.cloud.gemini_gemini_4_neon",
+          "minAppVersion": "1.12.1",
+          "id": "gemini-4-neon",
+          "supportsThinking": true,
+          "supportsVision": true,
+          "reasoningEffort": {
+            "options": [
+              "low",
+              "medium",
+              "high",
+              "xhigh"
+            ],
+            "defaultValue": "high"
+          },
+          "thinkingFloor": {
+            "level": "low"
+          }
+        },
+        {
+          "name": "Gemini 4 Hydrogen",
+          "description": "Fast, efficient Gemini 4 for everyday coding and agentic work, 1M context",
+          "descriptionKey": "models.descriptions.cloud.gemini_gemini_4_hydrogen",
+          "minAppVersion": "1.12.1",
+          "id": "gemini-4-hydrogen",
+          "supportsThinking": true,
+          "supportsVision": true,
+          "reasoningEffort": {
+            "options": [
+              "low",
+              "medium",
+              "high",
+              "xhigh"
+            ],
+            "defaultValue": "high"
+          },
+          "thinkingFloor": {
+            "level": "low"
+          }
+        },
+        {
+          "name": "Gemini 3.5 Flash Lite",
+          "description": "Fastest, most cost-effective 3.5 model",
+          "descriptionKey": "models.descriptions.cloud.gemini_gemini_3_5_flash_lite",
+          "id": "gemini-3.5-flash-lite",
+          "supportsThinking": true,
+          "supportsVision": true,
+          "reasoningEffort": {
+            "options": [
+              "minimal",
+              "low",
+              "medium",
+              "high"
+            ],
+            "defaultValue": "minimal"
+          }
+        },
+        {
           "name": "Gemini 4 Argon",
           "description": "Google's frontier reasoning model",
           "descriptionKey": "models.descriptions.cloud.gemini_gemini_4_argon",
+          "legacy": true,
           "id": "gemini-4-argon",
           "supportsThinking": true,
           "supportsVision": true,
@@ -842,23 +988,6 @@
               "high"
             ],
             "defaultValue": "medium"
-          }
-        },
-        {
-          "name": "Gemini 3.5 Flash Lite",
-          "description": "Fastest, most cost-effective 3.5 model",
-          "descriptionKey": "models.descriptions.cloud.gemini_gemini_3_5_flash_lite",
-          "id": "gemini-3.5-flash-lite",
-          "supportsThinking": true,
-          "supportsVision": true,
-          "reasoningEffort": {
-            "options": [
-              "minimal",
-              "low",
-              "medium",
-              "high"
-            ],
-            "defaultValue": "minimal"
           }
         },
         {
@@ -913,6 +1042,7 @@
           "name": "Gemini 2.5 Flash Lite",
           "description": "Lowest latency and cost",
           "descriptionKey": "models.descriptions.cloud.gemini_gemini_2_5_flash_lite",
+          "legacy": true,
           "id": "gemini-2.5-flash-lite",
           "supportsVision": true
         },
@@ -1004,10 +1134,19 @@
         },
         {
           "name": "Kimi K3.1 Pro",
-          "description": "Private Moonshot flagship for long-horizon coding and agentic work, 256K context",
+          "description": "Private Moonshot flagship for long-horizon coding and agentic work, 1M context",
           "descriptionKey": "models.descriptions.cloud.tinfoil_kimi_k3_1_pro",
           "minAppVersion": "1.12.1",
           "id": "kimi-k3-1-pro",
+          "supportsThinking": true,
+          "tokenParam": "max_tokens",
+          "supportsTemperature": true
+        },
+        {
+          "name": "DeepSeek V4.1 Flash",
+          "description": "Private fast DeepSeek model with optional reasoning, 1M context",
+          "descriptionKey": "models.descriptions.cloud.tinfoil_deepseek_v4_1_flash",
+          "id": "deepseek-v4-1-flash",
           "supportsThinking": true,
           "tokenParam": "max_tokens",
           "supportsTemperature": true
@@ -1027,6 +1166,14 @@
           "descriptionKey": "models.descriptions.cloud.tinfoil_gemma4_31b",
           "id": "gemma4-31b",
           "supportsThinking": true,
+          "tokenParam": "max_tokens",
+          "supportsTemperature": true
+        },
+        {
+          "name": "Llama 3.3 70B",
+          "description": "Private conversational model with tool calling, 128K context",
+          "descriptionKey": "models.descriptions.cloud.tinfoil_llama3_3_70b",
+          "id": "llama3-3-70b",
           "tokenParam": "max_tokens",
           "supportsTemperature": true
         },
@@ -1106,8 +1253,20 @@
           "id": "us.anthropic.claude-opus-5-5"
         },
         {
-          "name": "Claude Fable 5",
+          "name": "Claude Fable 5.2",
           "description": "Most capable Claude model, Mythos-class. Best for the hardest Agent Mode tasks.",
+          "descriptionKey": "models.descriptions.enterprise.bedrock_claude_fable_5_2",
+          "id": "us.anthropic.claude-fable-5-2"
+        },
+        {
+          "name": "Claude Fable 5.1",
+          "description": "Mythos-class flagship Claude model for complex Agent Mode tasks.",
+          "descriptionKey": "models.descriptions.enterprise.bedrock_claude_fable_5_1",
+          "id": "us.anthropic.claude-fable-5-1"
+        },
+        {
+          "name": "Claude Fable 5",
+          "description": "Previous Mythos-class Claude model for complex Agent Mode tasks.",
           "descriptionKey": "models.descriptions.enterprise.bedrock_claude_fable_5",
           "id": "us.anthropic.claude-fable-5"
         },
@@ -1168,6 +1327,33 @@
           "id": "gemini-3.8-flash"
         },
         {
+          "name": "Gemini 3.6 Flash",
+          "description": "Fast, high-capability Flash model via Vertex",
+          "descriptionKey": "models.descriptions.enterprise.vertex_gemini_3_6_flash",
+          "id": "gemini-3.6-flash"
+        },
+        {
+          "name": "Gemini 4 Carbon",
+          "description": "Google's frontier reasoning model via Vertex",
+          "descriptionKey": "models.descriptions.enterprise.vertex_gemini_4_carbon",
+          "minAppVersion": "1.12.1",
+          "id": "gemini-4-carbon"
+        },
+        {
+          "name": "Gemini 4 Neon",
+          "description": "Frontier Gemini 4 for complex coding and reasoning via Vertex",
+          "descriptionKey": "models.descriptions.enterprise.vertex_gemini_4_neon",
+          "minAppVersion": "1.12.1",
+          "id": "gemini-4-neon"
+        },
+        {
+          "name": "Gemini 4 Hydrogen",
+          "description": "Fast, efficient Gemini 4 for coding and agentic work via Vertex",
+          "descriptionKey": "models.descriptions.enterprise.vertex_gemini_4_hydrogen",
+          "minAppVersion": "1.12.1",
+          "id": "gemini-4-hydrogen"
+        },
+        {
           "name": "Gemini 3.5 Flash Lite",
           "description": "Fastest, lowest-cost model via Vertex",
           "descriptionKey": "models.descriptions.enterprise.vertex_gemini_3_5_flash_lite",
@@ -1177,6 +1363,7 @@
           "name": "Gemini 4 Argon",
           "description": "Google's frontier reasoning model via Vertex",
           "descriptionKey": "models.descriptions.enterprise.vertex_gemini_4_argon",
+          "legacy": true,
           "id": "gemini-4-argon"
         },
         {
@@ -1204,36 +1391,36 @@
       "baseUrl": "https://api.openai.com/v1",
       "models": [
         {
-          "name": "GPT Transcribe",
-          "description": "Newest, most accurate transcription",
-          "descriptionKey": "models.descriptions.transcription.openai_gpt_transcribe",
-          "id": "gpt-transcribe"
-        },
-        {
           "name": "GPT-Live-Transcribe",
-          "description": "Live transcription for dictation",
+          "description": "Latest live transcription model",
           "descriptionKey": "models.descriptions.transcription.openai_gpt_live_transcribe",
           "minAppVersion": "1.12.6",
           "id": "gpt-live-transcribe",
           "streaming": true
         },
         {
+          "name": "GPT-Transcribe",
+          "description": "Latest transcription model for recorded audio",
+          "descriptionKey": "models.descriptions.transcription.openai_gpt_transcribe",
+          "id": "gpt-transcribe"
+        },
+        {
           "name": "GPT-4o Mini Transcribe",
-          "description": "Fast and accurate transcription",
+          "description": "Legacy live transcription model",
           "descriptionKey": "models.descriptions.transcription.openai_gpt_4o_mini_transcribe",
           "id": "gpt-4o-mini-transcribe",
           "streaming": true
         },
         {
           "name": "GPT-4o Transcribe",
-          "description": "Most accurate transcription",
+          "description": "Legacy live transcription model",
           "descriptionKey": "models.descriptions.transcription.openai_gpt_4o_transcribe",
           "id": "gpt-4o-transcribe",
           "streaming": true
         },
         {
           "name": "Whisper",
-          "description": "Original Whisper model",
+          "description": "Legacy transcription model",
           "descriptionKey": "models.descriptions.transcription.openai_whisper_1",
           "id": "whisper-1"
         }
@@ -1287,13 +1474,13 @@
         },
         {
           "name": "Voxtral Mini Transcribe 3",
-          "description": "Fast transcription in 50+ languages (preview)",
+          "description": "Fast transcription in 50+ languages",
           "descriptionKey": "models.descriptions.transcription.mistral_voxtral_mini_transcribe_3_0",
           "id": "voxtral-mini-transcribe-3-0"
         },
         {
           "name": "Voxtral Small Transcribe 3",
-          "description": "Most accurate Voxtral, 50+ languages (preview)",
+          "description": "Most accurate Voxtral, 50+ languages",
           "descriptionKey": "models.descriptions.transcription.mistral_voxtral_small_transcribe_3_0",
           "id": "voxtral-small-transcribe-3-0"
         }
@@ -1302,10 +1489,23 @@
     {
       "id": "gemini",
       "name": "Gemini",
-      "defaultModel": "gemini-3.5-transcribe",
+      "defaultModel": "gemini-transcribe-1",
       "baseUrl": "https://generativelanguage.googleapis.com/v1beta",
       "batchModel": "gemini-3.5-transcribe",
       "models": [
+        {
+          "name": "Gemini Transcribe 1",
+          "description": "Google's most accurate speech-to-text, 88 languages",
+          "descriptionKey": "models.descriptions.transcription.gemini_transcribe_1",
+          "id": "gemini-transcribe-1"
+        },
+        {
+          "name": "Gemini Transcribe Live 1",
+          "description": "Low-latency realtime streaming speech-to-text, 88 languages",
+          "descriptionKey": "models.descriptions.transcription.gemini_transcribe_live_1",
+          "id": "gemini-transcribe-live-1",
+          "streaming": true
+        },
         {
           "name": "Gemini 3.5 Transcribe",
           "description": "Google's Gemini speech-to-text",
@@ -1364,6 +1564,13 @@
           "descriptionKey": "models.descriptions.transcription.deepgram_nova_3",
           "id": "nova-3",
           "streaming": true
+        },
+        {
+          "name": "Nova-3 Medical",
+          "description": "Clinical and medical realtime transcription",
+          "descriptionKey": "models.descriptions.transcription.deepgram_nova_3_medical",
+          "id": "nova-3-medical",
+          "streaming": true
         }
       ]
     },
@@ -1378,6 +1585,20 @@
           "description": "Highest accuracy realtime, 32 languages",
           "descriptionKey": "models.descriptions.transcription.assemblyai_universal_3_6_pro",
           "id": "universal-3-6-pro",
+          "streaming": true
+        },
+        {
+          "name": "Universal-3.7 Realtime",
+          "description": "Latest high-accuracy realtime transcription, 32 languages",
+          "descriptionKey": "models.descriptions.transcription.assemblyai_stt_3_7_realtime",
+          "id": "assemblyai-stt-3-7-realtime",
+          "streaming": true
+        },
+        {
+          "name": "Universal-3.7 Realtime Agent",
+          "description": "Low-latency turn detection for dictation and voice agents, 32 languages",
+          "descriptionKey": "models.descriptions.transcription.assemblyai_stt_3_7_realtime_agent",
+          "id": "assemblyai-stt-3-7-realtime-agent",
           "streaming": true
         },
         {
@@ -1474,6 +1695,55 @@
           "descriptionKey": "models.descriptions.transcription.openrouter_nvidia_nemotron_3_5_asr_streaming_multilingual_0_6b",
           "minAppVersion": "1.12.0",
           "id": "nvidia/nemotron-3.5-asr-streaming-multilingual-0.6b"
+        },
+        {
+          "name": "GPT Transcribe",
+          "description": "OpenAI's accurate multilingual transcription",
+          "descriptionKey": "models.descriptions.transcription.openrouter_openai_gpt_transcribe",
+          "minAppVersion": "1.12.0",
+          "id": "openai/gpt-transcribe"
+        },
+        {
+          "name": "Gemini 3.5 Transcribe",
+          "description": "Google's Gemini speech-to-text",
+          "descriptionKey": "models.descriptions.transcription.openrouter_google_gemini_3_5_transcribe",
+          "minAppVersion": "1.12.0",
+          "id": "google/gemini-3.5-transcribe"
+        },
+        {
+          "name": "Cohere Transcribe 2",
+          "description": "Cohere's high-accuracy multilingual transcription",
+          "descriptionKey": "models.descriptions.transcription.openrouter_cohere_transcribe_2",
+          "minAppVersion": "1.12.0",
+          "id": "cohere/transcribe-2"
+        },
+        {
+          "name": "Cohere Transcribe 2 Nano",
+          "description": "Cohere's fast, lightweight multilingual transcription",
+          "descriptionKey": "models.descriptions.transcription.openrouter_cohere_transcribe_2_nano",
+          "minAppVersion": "1.12.0",
+          "id": "cohere/transcribe-2-nano"
+        },
+        {
+          "name": "MAI-Transcribe 2.5",
+          "description": "Microsoft's high-accuracy multilingual transcription",
+          "descriptionKey": "models.descriptions.transcription.openrouter_microsoft_mai_transcribe_2_5",
+          "minAppVersion": "1.12.0",
+          "id": "microsoft/mai-transcribe-2.5"
+        },
+        {
+          "name": "Grok STT 2.0",
+          "description": "xAI's fast, accurate speech recognition",
+          "descriptionKey": "models.descriptions.transcription.openrouter_x_ai_grok_stt_2_0",
+          "minAppVersion": "1.12.0",
+          "id": "x-ai/grok-stt-2.0"
+        },
+        {
+          "name": "Qwen Audio 3.1 ASR Flash",
+          "description": "Qwen's fast multilingual speech recognition",
+          "descriptionKey": "models.descriptions.transcription.openrouter_qwen_audio_3_1_asr_flash",
+          "minAppVersion": "1.12.0",
+          "id": "qwen/qwen-audio-3.1-asr-flash"
         }
       ]
     }

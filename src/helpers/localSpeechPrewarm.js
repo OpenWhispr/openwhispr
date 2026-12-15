@@ -12,7 +12,13 @@ function createLocalSpeechPrewarm({ parakeetManager, whisperManager, startWhispe
     if (!active || !route) return;
     const current = route;
     const manager = current.engine === "parakeet" ? parakeetManager : whisperManager;
-    if (!manager?.isModelDownloaded?.(current.model)) return;
+    let downloaded = false;
+    try {
+      downloaded = Boolean(manager?.isModelDownloaded?.(current.model));
+    } catch {
+      return;
+    }
+    if (!downloaded) return;
     if (current.engine === "whisper" && manager.isRewarmingAfterWake?.()) return;
     const status = manager.getServerStatus?.();
     if (!status || status.running || status.starting || manager.serverManager?.startupPromise) {

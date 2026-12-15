@@ -285,6 +285,10 @@ public class ParakeetASRModule: Module {
       self.fastDownloader.cancel(id: id)
     }
 
+    AsyncFunction("existingCleanupModelsDirectory") { () -> String? in
+      return SharedSpeechModels.existingCleanupModelsDirectory()?.path
+    }
+
     AsyncFunction("deleteModel") { (version: String, promise: Promise) in
       Task {
         do {

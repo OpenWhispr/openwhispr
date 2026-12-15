@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AppState, useColorScheme, type ColorSchemeName } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { Stack, router, useSegments } from 'expo-router';
+import { Stack, router, useSegments, type Href } from 'expo-router';
 import { ThemeProvider, DarkTheme, DefaultTheme } from 'expo-router/react-navigation';
 import * as SplashScreen from 'expo-splash-screen';
 import { useFonts } from 'expo-font';
@@ -50,6 +50,12 @@ import { startKeyboardCredentialSync } from '@/lib/keyboardCredentialSync';
 import { startKeyboardDirectSync } from '@/lib/keyboardDirectSync';
 import { startKeyboardTypingSync } from '@/lib/keyboardTypingSync';
 import { startKeyboardDirectOutbox } from '@/lib/keyboardDirectOutbox';
+import {
+  isConfigHydrated,
+  startSharedCallImportOutbox,
+  startSharedCallImportOwnerSync,
+} from '@/lib/sharedCallImport';
+import { consumePendingSharedImportId } from '@/lib/sharedCallImportLink';
 import { startKeyboardFullAccessProbe } from '@/lib/keyboardFullAccessProbe';
 import { OpenWhisprSuperwallProvider } from '@/components/superwall/OpenWhisprSuperwallProvider';
 import { eraseProviderCredentialsFromPreviousInstall } from '@/services/providers/ProviderCredentials';
@@ -99,10 +105,11 @@ function RootLayout() {
   // Home is already on top. Segments include group names, so Home reads as
   // ['(tabs)', '(record)'].
   const segments = useSegments() as string[];
-  const homeRouteRef = useRef({ inTabs: false, onHome: false });
+  const homeRouteRef = useRef({ inTabs: false, onHome: false, onImportCall: false });
   homeRouteRef.current = {
     inTabs: segments[0] === '(tabs)',
     onHome: segments[0] === '(tabs)' && segments[1] === '(record)',
+    onImportCall: segments[0] === 'import-call',
   };
 
   useEffect(() => startCalendarAccountObserver(), []);
@@ -175,6 +182,25 @@ function RootLayout() {
   // Brings dictations the keyboard finished on its own into History.
   useEffect(() => startKeyboardDirectOutbox(), []);
 
+  // Keeps the Share Extension's owner stamp aligned with the signed-in account or guest session.
+  useEffect(() => startSharedCallImportOwnerSync(), []);
+
+  // Picks up call recordings staged by the iOS Share Extension once config (Private vs. Cloud) is hydrated.
+  useEffect(() => {
+    if (!isInitialized || !onboardingFinished || (!user && !isGuest)) return;
+    let stopOutbox: (() => void) | undefined;
+    const startIfHydrated = (): void => {
+      if (stopOutbox || !isConfigHydrated()) return;
+      stopOutbox = startSharedCallImportOutbox();
+    };
+    startIfHydrated();
+    const unsubscribe = useConfigStore.subscribe(startIfHydrated);
+    return () => {
+      unsubscribe();
+      stopOutbox?.();
+    };
+  }, [isInitialized, onboardingFinished, user, isGuest]);
+
   // After an interactive sign-in (AuthScreen was shown, then auth completed),
   // land on home instead of restoring the route that was active before — e.g. the
   // Account screen the user signed in from. Cold launches and finishing onboarding
@@ -183,22 +209,45 @@ function RootLayout() {
   // onboarding: the Stack isn't mounted there, and the brief signed-out window
   // before the anonymous session lands would otherwise look like a sign-in.
   const showedAuthRef = useRef(false);
+  const showedOnboardingRef = useRef(false);
   useEffect(() => {
-    if (!isInitialized || !onboardingFinished) return;
+    if (!appReady) return;
+    if (!onboardingFinished) {
+      showedOnboardingRef.current = true;
+      return;
+    }
     if (!user && !isGuest) {
       showedAuthRef.current = true;
-    } else if (showedAuthRef.current) {
+      return;
+    }
+    const returningFromAuth = showedAuthRef.current;
+    const returningFromOnboarding = showedOnboardingRef.current;
+    if (returningFromAuth || returningFromOnboarding) {
       showedAuthRef.current = false;
-      // A Full Access recovery deep link that arrived while AuthScreen was up had
-      // nowhere to land — AuthScreen renders *instead of* the navigator, so
-      // expo-router never saw it. Send them there now rather than to Home.
-      if (consumeRecoveryDeepLink()) {
+      showedOnboardingRef.current = false;
+      // A Full Access recovery or call-import deep link that arrived while OnboardingFlow or
+      // AuthScreen was covering the navigator had nowhere to land — route there now.
+      if (returningFromAuth && consumeRecoveryDeepLink()) {
+        consumePendingSharedImportId();
         router.replace('/keyboard-full-access');
-      } else if (!homeRouteRef.current.onHome) {
-        navigateHome(homeRouteRef.current.inTabs);
+      } else {
+        const pendingImportId = consumePendingSharedImportId();
+        if (pendingImportId !== null) {
+          router.replace(
+            (pendingImportId
+              ? `/import-call?id=${encodeURIComponent(pendingImportId)}`
+              : '/import-call') as Href,
+          );
+        } else if (
+          returningFromAuth &&
+          !homeRouteRef.current.onHome &&
+          !homeRouteRef.current.onImportCall
+        ) {
+          navigateHome(homeRouteRef.current.inTabs);
+        }
       }
     }
-  }, [isInitialized, onboardingFinished, user, isGuest]);
+  }, [appReady, onboardingFinished, user, isGuest]);
 
   // Keep the current screen in place on warm resume (background→foreground),
   // refreshing ATT and any in-flight billing session. Tracking an actual
@@ -309,6 +358,13 @@ export function RootStack({
             presentation: 'modal',
             animation: 'slide_from_bottom',
             gestureEnabled: true,
+          }}
+        />
+        <Stack.Screen
+          name="import-call"
+          options={{
+            contentStyle: undefined,
+            animation: 'none',
           }}
         />
       </Stack>

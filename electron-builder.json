@@ -222,14 +222,17 @@
       "--filesystem=xdg-documents",
       "--filesystem=xdg-download",
       "--talk-name=org.freedesktop.Notifications",
-      "--talk-name=org.freedesktop.portal.Desktop"
+      "--talk-name=org.freedesktop.portal.Desktop",
+      "--own-name=com.openwhispr.App"
     ]
   },
   "deb": {
     "afterInstall": "resources/linux/after-install.sh",
     "afterRemove": "resources/linux/after-remove.sh",
-    "depends": ["ydotool", "libpipewire-0.3-0"],
+    "depends": ["libpipewire-0.3-0"],
     "fpm": [
+      "--deb-recommends",
+      "ydotool",
       "--deb-recommends",
       "ydotoold",
       "--deb-suggests",
@@ -252,6 +255,8 @@
       "_build_id_links none",
       "--rpm-tag",
       "Recommends: ydotool",
+      "--rpm-tag",
+      "Recommends: dbus-tools",
       "--rpm-tag",
       "Requires: libpipewire-0.3.so.0()(64bit)",
       "--rpm-tag",

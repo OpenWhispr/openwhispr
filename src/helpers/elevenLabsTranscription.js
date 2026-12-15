@@ -1,6 +1,9 @@
 const { net } = require("electron");
 const debugLogger = require("./debugLogger");
-const { sanitizeElevenLabsKeyterms } = require("../utils/elevenLabsKeyterms.js");
+const {
+  normalizeElevenLabsLanguage,
+  sanitizeElevenLabsKeyterms,
+} = require("../utils/elevenLabsKeyterms.js");
 const { SCRIBE_SILENCE_MARKER } = require("../utils/scribeSilence.js");
 const {
   PROVIDER_ERROR_CODES,
@@ -13,9 +16,6 @@ const {
 // xi-api-key and takes model_id / language_code, so it is proxied through main.
 const ELEVENLABS_STT_URL = "https://api.elevenlabs.io/v1/speech-to-text";
 const DEFAULT_MODEL = "scribe_v3";
-
-// ElevenLabs lists Filipino rather than Tagalog, so the app's "tl" goes out as "fil".
-const LANGUAGE_CODES = { tl: "fil" };
 
 function isKeytermRefusal(errorText) {
   let detail;
@@ -106,8 +106,7 @@ async function transcribeWithElevenLabs(
   const type = contentType || "audio/webm";
   const buffer = Buffer.isBuffer(audioBuffer) ? audioBuffer : Buffer.from(audioBuffer);
   const audio = new Blob([buffer], { type });
-  const languageCode =
-    language && language !== "auto" ? (LANGUAGE_CODES[language] ?? language) : null;
+  const languageCode = normalizeElevenLabsLanguage(language);
   let terms = sanitizeElevenLabsKeyterms(keyterms);
   // A speaker is named per word, so speaker labels need the words as much as timestamps do.
   const requestsWords = diarize || timestamps;

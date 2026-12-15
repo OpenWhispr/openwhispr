@@ -215,7 +215,7 @@ export interface DictationRealtimeSessionOptions {
 export interface DictationLanguageMetadata {
   language: string | null;
   languageConfidence: number | null;
-  // Sum of detector scores for Orukeet's 25 languages, not a calibrated probability.
+  // Sum of detector scores for Hosted STT's 25 languages, not a calibrated probability.
   languageSupportedScore?: number;
   languageAudioSeconds?: number;
 }
@@ -1487,8 +1487,8 @@ export interface ScreenRecordingAccessResult {
 
 export type CloudReasonPurpose = "cleanup" | "assistant" | "translation" | "noteFormatting";
 
-// Orukeet's audio language estimate, reported for the backend's per-user gate.
-export interface OrukeetLanguageRoutingTelemetry {
+// Hosted STT's audio language estimate, reported for the backend's per-user gate.
+export interface HostedSttLanguageRoutingTelemetry {
   version: 1;
   mode: "shadow" | "supported-0.30" | "supported-0.10";
   auto: boolean;
@@ -1504,18 +1504,18 @@ export interface OrukeetLanguageRoutingTelemetry {
   selectedFallback: boolean;
   fallbackAvailable: boolean;
 }
-export interface OrukeetCleanupTelemetry {
+export interface HostedSttCleanupTelemetry {
   status: "complete" | "fallback" | "skipped";
-  model?: "gemma-4-12b";
+  model?: string;
   processingMs?: number;
   queueMs?: number;
   firstTextMs?: number;
   inputTokens?: number;
   outputTokens?: number;
 }
-export interface OrukeetTelemetry {
-  orukeetLanguageRouting?: OrukeetLanguageRoutingTelemetry;
-  orukeetCleanup?: OrukeetCleanupTelemetry;
+export interface HostedSttTelemetry {
+  hostedSttLanguageRouting?: HostedSttLanguageRoutingTelemetry;
+  hostedSttCleanup?: HostedSttCleanupTelemetry;
 }
 
 export interface SttDetectedLanguageFields {
@@ -1724,7 +1724,8 @@ export interface ComputerProfile {
   appleChip: { generation: number; tier: "" | "Pro" | "Max" | "Ultra" } | null;
   memoryGb: number; // installed GB: a Mac's own figure, Windows' modules, else snapped from usable; 0 = unread
   graphicsName: string | null; // null on Apple chips (UI shows "Built into chip")
-  nvidia: { name: string; vramMb: number | null } | null;
+  // Highest-VRAM Vulkan-vendor GPU read from the OS (may be a low-VRAM iGPU on Windows); gate on vramMb, not presence
+  gpu: { name: string; vramMb: number | null } | null;
   parakeetSupported: boolean; // getParakeetCapability().supported (macOS 15.5 rule)
   systemLanguages: string[]; // preferred system languages, as tags, e.g. ["pt-BR", "en-US"]
 }
@@ -2124,9 +2125,9 @@ declare global {
             dictation?: { mode: string };
             notes?: { mode: string };
             streamingProvider?: string;
-            orukeetPipeline?: "gemma12";
+            hostedSttPipeline?: string;
             geminiPipeline?: "gemma12" | "gemma31";
-            orukeetLanguageRouting?: "off" | "shadow" | "supported-0.30" | "supported-0.10";
+            hostedSttLanguageRouting?: "off" | "shadow" | "supported-0.30" | "supported-0.10";
           } & PolicyFailureMetadata)
         | null
       >;
@@ -2734,6 +2735,8 @@ declare global {
       onNoteUpdated?: (callback: (note: NoteItem) => void) => () => void;
       onNoteDeleted?: (callback: (payload: { id: number }) => void) => () => void;
       onNoteSynced?: (callback: (note: NoteItem) => void) => () => void;
+      onFolderCreated?: (callback: (folder: FolderItem) => void) => () => void;
+      onFolderRenamed?: (callback: (folder: FolderItem) => void) => () => void;
       onFolderSynced?: (callback: (folder: FolderItem) => void) => () => void;
       // noteIds: the notes the delete took with the folder (main's own delete and pulled ones).
       onFolderDeleted?: (
@@ -3168,6 +3171,8 @@ declare global {
         supportsPushToTalk: boolean;
         pushToTalkUnavailableReason: string | null;
         linuxInputAccessDenied?: boolean;
+        waylandXWaylandOnly?: boolean;
+        compositorBindCommand?: string;
       }>;
       getHyprlandConfigStatus?: () => Promise<{ canWrite: boolean; path: string } | null>;
 
@@ -3543,8 +3548,8 @@ declare global {
       }) => Promise<ScreenContextImage | null>;
       setScreenContextEnabled?: (enabled: boolean) => Promise<{ success: boolean }>;
       toggleMediaPlayback?: () => Promise<boolean>;
-      pauseMediaPlayback?: () => Promise<boolean>;
-      resumeMediaPlayback?: () => Promise<boolean>;
+      pauseMediaPlayback?: (sessionId: string) => Promise<boolean>;
+      resumeMediaPlayback?: (sessionId: string, restore: boolean) => Promise<boolean>;
       getModelCacheRoot?: () => Promise<string>;
       openWhisperModelsFolder?: () => Promise<{ success: boolean; error?: string }>;
 
@@ -3610,7 +3615,7 @@ declare global {
           // Why a managed-streaming user's dictation went batch (rollout metric).
           streamingFallbackReason?: string;
         } & SttDetectedLanguageFields &
-          OrukeetTelemetry
+          HostedSttTelemetry
       ) => Promise<
         {
           success: boolean;
@@ -3643,7 +3648,7 @@ declare global {
           cleanupScript?: ChineseScriptTarget;
           streamingFallbackReason?: string;
         } & SttDetectedLanguageFields &
-          OrukeetTelemetry
+          HostedSttTelemetry
       ) => Promise<{
         success: boolean;
         text?: string;
@@ -3656,6 +3661,7 @@ declare global {
         cleanupApplied?: boolean;
         error?: string;
         code?: string;
+        status?: number;
       }>;
       cancelCloudReason?: () => void;
       cloudStreamingUsage?: (
@@ -3676,7 +3682,7 @@ declare global {
           analyticsWordCount?: number;
           analyticsCounterVersion?: number;
         } & SttDetectedLanguageFields &
-          OrukeetTelemetry
+          HostedSttTelemetry
       ) => Promise<{
         success: boolean;
         wordsUsed?: number;
@@ -4075,15 +4081,23 @@ declare global {
       ) => () => void;
 
       // Gemini Live Streaming
-      geminiStreamingWarmup?: (
-        options?: DictationRealtimeSessionOptions
-      ) => Promise<
-        { success: boolean; alreadyWarm?: boolean; error?: string } & PolicyFailureMetadata
+      geminiStreamingWarmup?: (options?: DictationRealtimeSessionOptions) => Promise<
+        {
+          success: boolean;
+          alreadyWarm?: boolean;
+          supportsLivePartials?: boolean;
+          error?: string;
+        } & PolicyFailureMetadata
       >;
       geminiStreamingStart?: (
         options?: DictationRealtimeSessionOptions & { forceNew?: boolean }
       ) => Promise<
-        { success: boolean; usedWarmConnection?: boolean; error?: string } & PolicyFailureMetadata
+        {
+          success: boolean;
+          usedWarmConnection?: boolean;
+          supportsLivePartials?: boolean;
+          error?: string;
+        } & PolicyFailureMetadata
       >;
       geminiStreamingSend?: (audioBuffer: ArrayBuffer) => void;
       geminiStreamingFinalize?: () => Promise<{
@@ -4547,6 +4561,21 @@ declare global {
         email?: string | null,
         profileId?: number | null
       ) => Promise<{ success: boolean; profileId: number | null }>;
+      lockLiveMeetingSegment?: (
+        noteId: number,
+        segmentId: string,
+        displayName: string,
+        profileId?: number | null,
+        email?: string | null,
+        meta?: {
+          speakerId?: string;
+          startTime?: number;
+          endTime?: number;
+          text?: string;
+          source?: "mic" | "system";
+          isYou?: boolean;
+        }
+      ) => Promise<{ success: boolean; speakerId?: string | null; profileId?: number | null }>;
       removeSpeakerMapping?: (noteId: number, speakerId: string) => Promise<{ success: boolean }>;
       getSpeakerProfiles?: () => Promise<
         Array<{
@@ -4812,7 +4841,10 @@ declare global {
         code?: string;
       }>;
       dismissDictationPreview?: () => Promise<{ success: boolean }>;
-      updateDictationPreview?: (text: string) => Promise<{ success: boolean }>;
+      updateDictationPreview?: (
+        text: string,
+        opts?: { openSession?: boolean }
+      ) => Promise<{ success: boolean }>;
       completeDictationPreview?: (payload: { text?: string }) => Promise<{ success: boolean }>;
       hideDictationPreview?: () => Promise<{ success: boolean }>;
       sendDictationPreviewAudio?: (data: ArrayBuffer) => void;

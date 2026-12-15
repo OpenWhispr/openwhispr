@@ -6,11 +6,11 @@
 
 let
   pname = "openwhispr";
-  version = "1.12.5";
+  version = "1.12.6";
 
   src = fetchurl {
     url = "https://github.com/OpenWhispr/openwhispr/releases/download/v${version}/OpenWhispr-${version}-linux-x86_64.AppImage";
-    hash = "sha256-+g6kxfKR+hv63R1cSWpWmN+sskoqtOSJVT1tRa8aMRs=";
+    hash = "sha256-vTz5FFqnwqXUD9KAjnejzU5F4rRqWDbkAylmXK9pfbc=";
   };
 
   appimageContents = appimageTools.extractType2 { inherit pname version src; };
@@ -45,6 +45,9 @@ appimageTools.wrapType2 {
 
     substituteInPlace $out/share/applications/${pname}.desktop \
       --replace-fail 'Exec=AppRun --no-sandbox' 'Exec=${pname} --no-sandbox'
+
+    mkdir -p $out/bin
+    ln -sf ${pname} $out/bin/open-whispr
 
     cp -r ${appimageContents}/usr/share/icons $out/share/icons
   '';

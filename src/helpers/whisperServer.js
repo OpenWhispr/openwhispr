@@ -69,6 +69,11 @@ const INFERENCE_DECODER_FIELDS = Object.freeze({
   entropy_thold: "2.8",
   logprob_thold: "-1.25",
 });
+const WAV_HEADER_BYTES = 44;
+// Multi-window recordings over 2 minutes pass max_context=0 per /inference request so
+// whisper.cpp's carried text context cannot lock into a multi-minute repetition loop (#2336),
+// while short dictations keep full initial_prompt dictionary and zh-CN/zh-TW script biasing.
+const LONG_AUDIO_CONTEXT_CUTOFF_SECONDS = 120;
 
 function clamp(value, min, max) {
   return Math.max(min, Math.min(max, value));
@@ -741,31 +746,36 @@ class WhisperServerManager extends EventEmitter {
     this._lastProcessInfo = getProcessInfo;
 
     if (this.process) {
-      sidecarPidFile.write("whisper", this.process.pid);
+      const spawned = this.process;
+      sidecarPidFile.write("whisper", spawned.pid);
 
-      this.process.stdout.on("data", (data) => {
+      spawned.stdout.on("data", (data) => {
         debugLogger.debug("whisper-server stdout", { data: data.toString().trim() });
       });
 
-      this.process.stderr.on("data", (data) => {
+      spawned.stderr.on("data", (data) => {
         stderrBuffer += data.toString();
         debugLogger.debug("whisper-server stderr", { data: data.toString().trim() });
       });
 
-      this.process.on("error", (error) => {
+      spawned.on("error", (error) => {
         debugLogger.error("whisper-server process error", { error: error.message });
-        this.ready = false;
+        if (this.process === spawned) {
+          this.ready = false;
+        }
       });
 
-      this.process.on("close", (code, signal) => {
+      spawned.on("close", (code, signal) => {
         exitCode = code;
         exitSignal = signal;
         debugLogger.debug("whisper-server process exited", { code, signal });
-        this.ready = false;
-        this.process = null;
-        this.activeGpuBackend = null;
-        this.stopHealthCheck();
-        sidecarPidFile.clear("whisper");
+        if (this.process === spawned) {
+          this.ready = false;
+          this.process = null;
+          this.activeGpuBackend = null;
+          this.stopHealthCheck();
+          sidecarPidFile.clear("whisper");
+        }
       });
     }
 
@@ -1108,7 +1118,8 @@ class WhisperServerManager extends EventEmitter {
     });
 
     // signal is optional; only cancellable uploads pass one.
-    const { language, initialPrompt, signal, skipDecoderThresholds } = options;
+    const { language, initialPrompt, signal, skipDecoderThresholds, disableContextCarryover } =
+      options;
     if (signal?.aborted) throw createAbortError("whisper-server transcription cancelled");
 
     // whisper.cpp wants 16 kHz mono PCM16; a renderer PCM tap delivers exactly that.
@@ -1147,6 +1158,14 @@ class WhisperServerManager extends EventEmitter {
             `${value}\r\n`
         );
       }
+    }
+
+    const audioSeconds =
+      Math.max(0, finalBuffer.length - WAV_HEADER_BYTES) / PCM16_MONO_16K_BYTES_PER_SECOND;
+    if (disableContextCarryover === true || audioSeconds > LONG_AUDIO_CONTEXT_CUTOFF_SECONDS) {
+      parts.push(
+        `--${boundary}\r\n` + `Content-Disposition: form-data; name="max_context"\r\n\r\n` + `0\r\n`
+      );
     }
 
     // Add initial prompt for custom dictionary words
@@ -1443,36 +1462,39 @@ class WhisperServerManager extends EventEmitter {
     }
 
     debugLogger.debug("Stopping whisper-server");
+    const proc = this.process;
 
-    try {
-      killProcess(this.process, "SIGTERM");
+    if (proc.exitCode == null && proc.signalCode == null) {
+      try {
+        killProcess(proc, "SIGTERM");
 
-      await new Promise((resolve) => {
-        const timeout = setTimeout(() => {
-          if (this.process) {
-            killProcess(this.process, "SIGKILL");
-          }
-          resolve();
-        }, 5000);
+        await new Promise((resolve) => {
+          const timeout = setTimeout(() => {
+            if (proc && proc.exitCode == null && proc.signalCode == null) {
+              killProcess(proc, "SIGKILL");
+            }
+            resolve();
+          }, 5000);
+          timeout.unref?.();
 
-        if (this.process) {
-          this.process.once("close", () => {
+          proc.once("close", () => {
             clearTimeout(timeout);
             resolve();
           });
-        } else {
-          clearTimeout(timeout);
-          resolve();
-        }
-      });
-    } catch (error) {
-      debugLogger.error("Error stopping whisper-server", { error: error.message });
+        });
+      } catch (error) {
+        debugLogger.error("Error stopping whisper-server", { error: error.message });
+      }
     }
 
-    this.process = null;
-    this.ready = false;
-    this.port = null;
-    this.modelPath = null;
+    if (this.process === proc) {
+      this.process = null;
+      this.ready = false;
+      this.port = null;
+      this.modelPath = null;
+      this.activeGpuBackend = null;
+      sidecarPidFile.clear("whisper");
+    }
   }
 
   getStatus() {
@@ -1498,6 +1520,7 @@ module.exports = WhisperServerManager;
 module.exports.buildWhisperServerArgs = buildWhisperServerArgs;
 module.exports.buildWhisperSpawnEnv = buildWhisperSpawnEnv;
 module.exports.INFERENCE_DECODER_FIELDS = INFERENCE_DECODER_FIELDS;
+module.exports.LONG_AUDIO_CONTEXT_CUTOFF_SECONDS = LONG_AUDIO_CONTEXT_CUTOFF_SECONDS;
 module.exports.parseVulkanDevices = parseVulkanDevices;
 module.exports.resolveVulkanPinAction = resolveVulkanPinAction;
 module.exports.getVadSignature = getVadSignature;

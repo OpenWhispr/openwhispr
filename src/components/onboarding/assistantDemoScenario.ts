@@ -1,11 +1,11 @@
-/**
- * Which story the assistant demo tells. The email on the card is the same in
- * every case; what changes is the request the user is invited to speak, so it
- * only asks for what the assistant can actually deliver on this machine:
- * a connected calendar lets it look up free times, and active screen context
- * lets it read the sender's name and the ask off the card itself.
- */
+/** Picks the assistant demo's email and spoken suggestion from the active capabilities. */
 export type AssistantDemoScenario = "calendarScreen" | "screen" | "calendar" | "general";
+
+export type AssistantDemoEmailKey = "email" | "followupEmail";
+
+export function resolveAssistantDemoEmailKey(calendarConnected: boolean): AssistantDemoEmailKey {
+  return calendarConnected ? "email" : "followupEmail";
+}
 
 export function resolveAssistantDemoScenario({
   calendarConnected,

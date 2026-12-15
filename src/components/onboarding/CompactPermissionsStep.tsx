@@ -14,7 +14,10 @@ import type { SystemAudioAccessResult } from "../../types/electron";
 import type { PermissionGuideId } from "../../types/permissionGuide";
 import { canManageSystemAudioInApp } from "../../utils/systemAudioAccess";
 import { getPlatform } from "../../utils/platform";
-import { areRequiredPermissionsMet } from "../../utils/permissions";
+import {
+  areRequiredPermissionsMet,
+  supportsOnboardingScreenContext,
+} from "../../utils/permissions";
 import { needsLinuxPasteToolGuidance } from "../../utils/linuxPasteTools";
 import MicPermissionWarning from "../ui/MicPermissionWarning";
 import PasteToolsInfo from "../ui/PasteToolsInfo";
@@ -140,9 +143,7 @@ export default function CompactPermissionsStep({
   // showing those rows there is either a no-op button or a dead disabled one.
   const showAccessibility = platform === "darwin";
   const showSystemAudio = platform === "darwin";
-  // Screen Context: macOS grants via TCC, Windows is a permissionless opt-in;
-  // Linux is hidden because Wayland capture is unsupported.
-  const showScreenContext = platform === "darwin" || platform === "win32";
+  const showScreenContext = supportsOnboardingScreenContext(platform);
   const showLinuxPasteGuidance =
     platform === "linux" &&
     permissions.pasteToolsInfo !== null &&

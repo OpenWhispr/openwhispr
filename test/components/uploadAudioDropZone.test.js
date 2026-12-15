@@ -31,6 +31,16 @@ const MOCKS = {
     export const getSettings = useSettingsStore.getState;
     export const selectPolicyEffectiveSettings = (settings) => settings;
     export const selectIsCloudCleanupMode = () => false;
+    export const selectIsCloudNoteFormattingMode = () => false;
+    export const selectResolvedNoteFormatting = () => ({
+      provider: "",
+      model: "",
+      mode: "local",
+      cloudMode: "",
+      cloudBaseUrl: "",
+      remoteUrl: "",
+      customApiKey: "",
+    });
     export const selectResolvedUploadTranscription = (settings) => ({
       useLocalWhisper: false,
       cloudTranscriptionMode: "openwhispr",
@@ -214,11 +224,13 @@ test("the upload badge names the batch model used for a realtime selection", asy
   for (const [provider, configured, label] of [
     ["openai", "gpt-live-transcribe", "Openai · gpt-transcribe"],
     ["openai", "gpt-4o-mini-transcribe", "Openai · gpt-4o-mini-transcribe"],
+    ["elevenlabs", "scribe_v3_live", "Elevenlabs · scribe_v3"],
     ["tinfoil", "voxtral-mini-4b-realtime", "Tinfoil · voxtral-small-24b"],
   ]) {
     await React.act(async () =>
       useSettingsStore.setState({
         openaiApiKey: "fixture-key",
+        elevenlabsApiKey: "fixture-key",
         tinfoilApiKey: "fixture-key",
         uploadRoute: {
           cloudTranscriptionProvider: provider,

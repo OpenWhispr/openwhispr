@@ -41,9 +41,13 @@ struct DirectDictationConfig: Equatable {
   /// itself: a Cloud snapshot whose assistant runs on OpenWhispr Cloud.
   struct Assistant: Equatable {
     let promptPrefix: String
+    /// Selection-editing prefix without scratch-composition brevity rules; nil on older snapshots.
+    var rewritePromptPrefix: String? = nil
     let promptSuffix: String
     /// Tone id ("formal", "casual", ...) to its prompt sentence.
     let tones: [String: String]
+    /// Tone id to its selection-rewrite sentence; empty on older snapshots (falls back to `tones`).
+    var rewriteTones: [String: String] = [:]
   }
 
   let userId: String
@@ -120,7 +124,13 @@ struct DirectDictationConfig: Equatable {
     guard case .cloud = engine, let prompt = raw.assistant?.prompt, let prefix = nonEmpty(prompt.prefix) else {
       return nil
     }
-    return Assistant(promptPrefix: prefix, promptSuffix: prompt.suffix ?? "", tones: prompt.tones ?? [:])
+    return Assistant(
+      promptPrefix: prefix,
+      rewritePromptPrefix: nonEmpty(prompt.rewritePrefix),
+      promptSuffix: prompt.suffix ?? "",
+      tones: prompt.tones ?? [:],
+      rewriteTones: (prompt.rewriteTones ?? [:]).filter { !$0.value.isEmpty }
+    )
   }
 
   // A missing `engine` is not read as Cloud: version 2 always writes it, so its absence means
@@ -190,8 +200,10 @@ struct DirectDictationConfig: Equatable {
     struct RawAssistant: Decodable {
       struct RawPrompt: Decodable {
         let prefix: String?
+        let rewritePrefix: String?
         let suffix: String?
         let tones: [String: String]?
+        let rewriteTones: [String: String]?
       }
 
       let prompt: RawPrompt?

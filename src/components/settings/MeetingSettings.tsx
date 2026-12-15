@@ -20,7 +20,6 @@ import { Toggle } from "../ui/toggle";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import TranscriptionModelPicker from "../TranscriptionModelPicker";
 import SelfHostedPanel from "../SelfHostedPanel";
-import { VoiceProfilesSection } from "./VoiceProfilesSection";
 import type { InferenceMode } from "../../types/electron";
 import {
   getMeetingStreamingTranscriptionProviders,
@@ -331,7 +330,6 @@ export function MeetingTranscriptionPanel() {
         />
       )}
       <MeetingSpeakerDetectionRow />
-      <VoiceProfilesSection />
       <MeetingMicChannelRow />
       <MeetingEchoCancellationRow />
     </div>

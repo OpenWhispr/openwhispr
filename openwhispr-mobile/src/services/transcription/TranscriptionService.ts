@@ -85,8 +85,11 @@ const MIME_TO_EXTENSION: Record<string, string> = {
   'audio/wave': 'wav',
   'audio/flac': 'flac',
   'audio/ogg': 'ogg',
+  'audio/x-ogg': 'ogg',
   'audio/oga': 'ogg',
+  'application/ogg': 'ogg',
   'audio/opus': 'ogg',
+  'audio/x-opus': 'ogg',
   'audio/webm': 'webm',
 };
 
@@ -115,7 +118,7 @@ const normalizeExtension = (value?: string): string | undefined => {
   if (!sanitized) {
     return undefined;
   }
-  if (sanitized === 'opus') {
+  if (sanitized === 'opus' || sanitized === 'oga') {
     return 'ogg';
   }
   return sanitized;
@@ -125,8 +128,17 @@ const normalizeMimeType = (value?: string): string | undefined => {
   if (!value) {
     return undefined;
   }
-  const lower = value.toLowerCase();
-  if (lower === 'audio/opus') {
+  const lower = value.split(';')[0]?.trim().toLowerCase();
+  if (!lower) {
+    return undefined;
+  }
+  if (
+    lower === 'audio/opus' ||
+    lower === 'audio/x-opus' ||
+    lower === 'audio/oga' ||
+    lower === 'audio/x-ogg' ||
+    lower === 'application/ogg'
+  ) {
     return 'audio/ogg';
   }
   if (lower === 'application/octet-stream') {
@@ -205,17 +217,16 @@ const INLINE_SAFE_EXTENSIONS = new Set(['wav', 'mp3', 'flac', 'webm']);
 // compressed upload; other contexts have no such fallback.
 const KEYBOARD_INLINE_SAFE_EXTENSIONS = new Set([...INLINE_SAFE_EXTENSIONS, 'm4a', 'mp4']);
 
-// normalizeExtension collapses both .ogg and .opus to 'ogg', so this matches
-// any Ogg-Opus upload. AVFoundation can't decode these, so they take the
-// container-split chunking path instead of the WAV transcode path.
+// normalizeExtension collapses .ogg, .oga, and .opus to 'ogg', so this matches
+// any Ogg-Opus upload. Large cloud Ogg-Opus uploads take the container-split
+// chunking path to avoid re-encoding before upload.
 export const isOggOpus = (fileName?: string, mimeType?: string, uri?: string): boolean => {
   const extension =
     getExtensionFromFileName(fileName) || (uri ? getExtensionFromUri(uri) : undefined);
   if (extension === 'ogg') {
     return true;
   }
-  const normalized = (mimeType || '').toLowerCase();
-  return normalized === 'audio/ogg' || normalized === 'audio/opus';
+  return normalizeMimeType(mimeType) === 'audio/ogg';
 };
 
 // Single source of truth for the cloud chunking decision, shared by the
@@ -541,8 +552,16 @@ export class TranscriptionService {
     if (finalMimeType === 'audio/x-m4a' || finalMimeType === 'audio/m4a') {
       finalMimeType = 'audio/mp4';
     }
-    const uploadFileName =
+    const rawUploadFileName =
       fileName || getFileNameFromUri(audioUri) || `recording.${normalizedExtension}`;
+    // Match chunked Ogg uploads (`.ogg` + `audio/ogg`) so upstream cloud providers that
+    // infer codec from the filename extension never reject `.opus`, `.oga`, or extensionless names.
+    const uploadFileName =
+      finalMimeType === 'audio/ogg'
+        ? rawUploadFileName.includes('.')
+          ? rawUploadFileName.replace(/\.(opus|oga)$/i, '.ogg')
+          : `${rawUploadFileName}.ogg`
+        : rawUploadFileName;
 
     const parameters: Record<string, string> = {
       clientType: 'mobile',
@@ -620,9 +639,26 @@ export class TranscriptionService {
           : INLINE_SAFE_EXTENSIONS,
       );
       if (plan === 'ogg') {
-        const { chunks } = await AudioTools.splitOggOpus(audioUri, CLOUD_INLINE_LIMIT);
-        // Ogg chunks are cut by size, so their lengths in time are unknown.
-        return this.transcribeChunked(chunks, 'audio/ogg', parameters, sessionCookie, null);
+        try {
+          const { chunks } = await AudioTools.splitOggOpus(audioUri, CLOUD_INLINE_LIMIT);
+          // Ogg chunks are cut by size, so their lengths in time are unknown.
+          return this.transcribeChunked(chunks, 'audio/ogg', parameters, sessionCookie, null);
+        } catch (oggSplitError) {
+          // Chained, multiplexed, or oversized-header Ogg-Opus files cannot be container-split;
+          // fall back to streaming WAV chunking via OggOpusDecoder unless disk is full.
+          const code = (oggSplitError as { code?: string } | null | undefined)?.code;
+          if (code === 'AUDIO_DISK_FULL_ERROR') {
+            throw oggSplitError;
+          }
+          const { chunks } = await AudioTools.splitToChunks(audioUri, CLOUD_CHUNK_SECONDS);
+          return this.transcribeChunked(
+            chunks,
+            'audio/wav',
+            parameters,
+            sessionCookie,
+            CLOUD_CHUNK_SECONDS,
+          );
+        }
       }
       if (plan === 'wav') {
         const { chunks } = await AudioTools.splitToChunks(audioUri, CLOUD_CHUNK_SECONDS);

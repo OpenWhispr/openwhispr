@@ -389,8 +389,9 @@ async function runYtDlpTracked(binaryPath, args, abortSignal, timeoutMs, onOutpu
 
 // Throttled, single-flight, best-effort background self-update of the CACHE copy
 // only (never the bundled binary). Never throws/rejects to the caller.
-function maybeUpdateYtDlp({ force, abortSignal, timeoutMs } = {}) {
+function maybeUpdateYtDlp({ force, abortSignal, timeoutMs, allowSelfUpdate = true } = {}) {
   return new Promise((resolve) => {
+    if (!allowSelfUpdate) return resolve();
     const stampPath = path.join(YT_DLP_CACHE_DIR, ".last-update");
     const touchStamp = () => {
       try {
@@ -720,15 +721,23 @@ function looksLikeYouTubeBlock(message) {
 }
 
 // Single self-heal retry: on stale-extractor failures, force-update and retry once.
-async function runYtDlpWithSelfHeal(binary, args, abortSignal, timeoutMs, onBeforeRetry, onOutput) {
+async function runYtDlpWithSelfHeal(
+  binary,
+  args,
+  abortSignal,
+  timeoutMs,
+  onBeforeRetry,
+  onOutput,
+  allowSelfUpdate = true
+) {
   try {
     return await runYtDlpTracked(binary, args, abortSignal, timeoutMs, onOutput);
   } catch (e) {
-    if (e.code === "DOWNLOAD_CANCELLED") throw e;
+    if (e.code === "DOWNLOAD_CANCELLED" || !allowSelfUpdate) throw e;
     const text = `${e.message || ""} ${e.stderr || ""}`;
     if (!looksLikeStaleExtractor(text)) throw e;
     onBeforeRetry?.();
-    await maybeUpdateYtDlp({ force: true, abortSignal });
+    await maybeUpdateYtDlp({ force: true, abortSignal, allowSelfUpdate });
     return runYtDlpTracked(resolveYtDlpBinary() || binary, args, abortSignal, timeoutMs, onOutput);
   }
 }
@@ -877,7 +886,7 @@ function selectYtDlpOutput(tempDir, prefix) {
   return path.join(tempDir, best.name);
 }
 
-async function downloadYouTube(url, onProgress, abortSignal) {
+async function downloadYouTube(url, onProgress, abortSignal, { allowSelfUpdate = true } = {}) {
   seedYtDlpFromBundle();
   const binary = resolveYtDlpBinary();
   if (!binary) {
@@ -929,7 +938,10 @@ async function downloadYouTube(url, onProgress, abortSignal) {
       binary,
       [...proxyArgs, "--dump-single-json", "--no-warnings", sanitizedUrl],
       abortSignal,
-      YT_DLP_METADATA_TIMEOUT_MS
+      YT_DLP_METADATA_TIMEOUT_MS,
+      undefined,
+      undefined,
+      allowSelfUpdate
     );
     info = JSON.parse(stdout);
   } catch (e) {
@@ -1022,7 +1034,8 @@ async function downloadYouTube(url, onProgress, abortSignal) {
       abortSignal,
       YT_DLP_EXTRACTION_TIMEOUT_MS,
       () => cleanupTempArtifacts(tempBase),
-      onExtractionOutput
+      onExtractionOutput,
+      allowSelfUpdate
     );
 
     // --max-filesize makes yt-dlp skip the file and exit 0 with no output.
@@ -1046,7 +1059,7 @@ async function downloadYouTube(url, onProgress, abortSignal) {
     }
 
     // Throttled background self-update for next time (never awaited).
-    maybeUpdateYtDlp();
+    maybeUpdateYtDlp({ allowSelfUpdate });
 
     onProgress?.({ stage: "ready", percent: 100, title });
 
@@ -1583,12 +1596,12 @@ async function downloadDirect(url, onProgress, abortSignal, redirectCount = 0) {
   return { tempPath, title, durationSeconds: null, sizeBytes };
 }
 
-async function download(url, onProgress, abortSignal) {
+async function download(url, onProgress, abortSignal, options) {
   const type = detectUrlType(url);
   debugLogger.log("URL audio download starting", { url, type });
 
   if (type === "youtube") {
-    return downloadYouTube(url, onProgress, abortSignal);
+    return downloadYouTube(url, onProgress, abortSignal, options);
   }
 
   return downloadDirect(url, onProgress, abortSignal);

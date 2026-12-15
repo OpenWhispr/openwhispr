@@ -15,7 +15,11 @@ const MIME_EXTENSION: Record<string, string> = {
   'audio/mpeg': 'mp3',
   'audio/mp3': 'mp3',
   'audio/ogg': 'ogg',
-  'audio/opus': 'opus',
+  'audio/x-ogg': 'ogg',
+  'audio/oga': 'ogg',
+  'application/ogg': 'ogg',
+  'audio/opus': 'ogg',
+  'audio/x-opus': 'ogg',
   'audio/wav': 'wav',
   'audio/wave': 'wav',
   'audio/webm': 'webm',
@@ -242,7 +246,7 @@ export function isWavAudioFile(input: {
   audioFileName?: string | null;
   audioMimeType?: string | null;
 }): boolean {
-  const mime = input.audioMimeType?.trim().toLowerCase();
+  const mime = input.audioMimeType?.split(';')[0]?.trim().toLowerCase();
   if (mime === 'audio/wav' || mime === 'audio/x-wav' || mime === 'audio/wave') return true;
 
   const fileName = input.audioFileName ?? input.audioUrl ?? '';
@@ -255,11 +259,12 @@ export function extensionForAudio(input: {
   audioFileName?: string | null;
   audioMimeType?: string | null;
 }): string {
-  const mime = input.audioMimeType?.trim().toLowerCase();
+  const mime = input.audioMimeType?.split(';')[0]?.trim().toLowerCase();
   if (mime && MIME_EXTENSION[mime]) return MIME_EXTENSION[mime];
 
   const fileName = input.audioFileName ?? input.audioUrl ?? '';
   const extension = fileName.split('?')[0]?.split('#')[0]?.split('.').pop()?.toLowerCase();
+  if (extension === 'opus' || extension === 'oga') return 'ogg';
   return extension && /^[a-z0-9]{1,8}$/.test(extension) ? extension : 'm4a';
 }
 

@@ -16,11 +16,13 @@ const sliceBetween = (startMarker, endMarker) => {
   return source.slice(start, end);
 };
 
-function harness({ aec, options = null } = {}) {
+function harness({ aec, options = null, detector = null, realDispatch = false } = {}) {
   let now = 1_000_000;
   const dispatched = [];
   const dispatchedCapturedAt = [];
   const analyzed = [];
+  const micWireFrames = [];
+  const { sendMeetingStreamingAudio } = require("../../src/helpers/meetingStreamingProviders");
   const context = {
     effectivePolicyManager: { getCurrent: () => ({ success: true, managed: false }) },
     app: { getVersion: () => "1.11.1" },
@@ -32,6 +34,8 @@ function harness({ aec, options = null } = {}) {
     _audioFeaturePolicy: { activeFailure: () => null },
     Date: { now: () => now },
     ...micGate,
+    sendMeetingStreamingAudio,
+    debugLogger: { debug() {}, error() {}, warn() {}, info() {} },
     meetingPendingMicChunks: [],
     meetingPendingAnalysisMicChunks: [],
     meetingSystemAudioStrategy: null,
@@ -45,30 +49,56 @@ function harness({ aec, options = null } = {}) {
     clearMeetingSystemAudioSilenceTimer() {},
     meetingSustainedSystemAudio: { recordChunk: () => false },
     MEETING_PCM_BYTES_PER_MS: 48,
+    MEETING_MIC_BLEED_LOOKBACK_MS: 500,
+    MEETING_MIC_STATS_LOG_LIMIT: 0,
+    meetingMicStatsLogCount: 0,
+    meetingSendCounts: { mic: 0, system: 0 },
+    meetingReconnectPromise: null,
+    meetingReconnectReplaySources: new Set(),
+    requeueUnsentMeetingAudio() {},
+    queueMeetingReconnectAudio() {},
+    _meetingHallucinationGuard: { recordAudioActivity() {} },
+    _meetingMicStreaming: {
+      isConnected: true,
+      ws: { readyState: 1 },
+      audioBytesSent: 0,
+      sendAudio: (buf) => (micWireFrames.push(Buffer.from(buf)), true),
+    },
+    _meetingSystemStreaming: {
+      isConnected: true,
+      ws: { readyState: 1 },
+      audioBytesSent: 0,
+      sendAudio: () => true,
+    },
     meetingSystemAudioWatchdog: { recordChunk() {} },
-    meetingEchoLeakDetector: {
+    meetingEchoLeakDetector: detector ?? {
       recordSystemChunk() {},
       analyzeMicChunk: (_buffer, at) => {
         analyzed.push(at);
         return { shouldMute: false };
       },
     },
-    dispatchMeetingAudioBuffer: (buffer, source, _synthetic, capturedAt) => {
-      if (source === "mic") {
-        dispatched.push(String(buffer));
-        dispatchedCapturedAt.push(capturedAt);
-      }
-    },
+    ...(realDispatch
+      ? {}
+      : {
+          dispatchMeetingAudioBuffer: (buffer, source, _synthetic, capturedAt) => {
+            if (source === "mic") {
+              dispatched.push(String(buffer));
+              dispatchedCapturedAt.push(capturedAt);
+            }
+          },
+        }),
   };
   vm.createContext(context);
   vm.runInContext(
     `
     ${sliceBetween("const MEETING_MIC_REFERENCE_ALIGNMENT_MS =", "const MEETING_STARTUP_WARMUP_MS =")}
+    ${realDispatch ? sliceBetween("const dispatchMeetingAudioBuffer =", "const stopMeetingAec =") : ""}
     ${sliceBetween("const flushPendingMeetingMicChunks =", "const stopLiveSpeakerIdentification =")}
     ${sliceBetween("const sendMeetingAudio =", "// The Windows helper reports capture_silent")}
     globalThis.api = {
       setStrategy: setMeetingSystemAudioStrategy,
-      system: () => sendMeetingAudio(Buffer.alloc(4), "system"),
+      system: (buf = Buffer.alloc(4)) => sendMeetingAudio(buf, "system"),
       mic: (text, capturedAt = null) =>
         sendMeetingAudio(Buffer.isBuffer(text) ? text : Buffer.from(text), "mic", false, capturedAt),
     };
@@ -81,6 +111,7 @@ function harness({ aec, options = null } = {}) {
     analyzed,
     dispatched,
     dispatchedCapturedAt,
+    micWireFrames,
     advance: (ms) => {
       now += ms;
     },
@@ -399,4 +430,63 @@ test("delayed analysisOnly chunks stay isolated and never block or reorder undis
   now += 170;
   context.api.system();
   assert.deepEqual(analyzed, ["held", "hp"]);
+});
+
+test("end-to-end IPC dispatch streams un-AGC'd overlapping speech (< 0.018 RMS) while zeroing pure loudspeaker bleed", () => {
+  const MeetingEchoLeakDetector = require("../../src/helpers/meetingEchoLeakDetector");
+  const fx = require("./harness/pcmFixtures");
+
+  const detector = new MeetingEchoLeakDetector();
+  const { api, micWireFrames, advance, now } = harness({ detector, realDispatch: true });
+  api.setStrategy("native");
+
+  const chunkSamples = 800;
+  const delaySamples = Math.round(0.09 * 24000);
+  const advanceWithLiveSystem = (durationMs, seed) => {
+    const seg = fx.makeSeededNoise({ durationMs, amplitude: 0.14, seed });
+    for (const refChunk of fx.chunkBuffer(fx.toInt16Buffer(seg), chunkSamples)) {
+      api.system(refChunk);
+      advance(33);
+    }
+    return seg;
+  };
+  const delayedTail = (track, gain) =>
+    fx.scale(
+      track.subarray(track.length - delaySamples - chunkSamples, track.length - delaySamples),
+      gain
+    );
+
+  const initialRef = advanceWithLiveSystem(2000, 901);
+
+  // After 2 s of clean system audio (headphone fast-path), the first bleed chunk triggers
+  // delayed analysis to latch bleedObserved; subsequent pure bleed is held and zeroed.
+  api.mic(fx.toInt16Buffer(delayedTail(initialRef, 0.11)));
+  const bleedRef = advanceWithLiveSystem(400, 904);
+  assert.equal(detector.hasRecentBleed(now()), true);
+
+  micWireFrames.length = 0;
+  api.mic(fx.toInt16Buffer(delayedTail(bleedRef, 0.11)));
+  const overlapRef = advanceWithLiveSystem(400, 902);
+  assert.equal(micWireFrames.length, 1);
+  assert.equal(
+    micWireFrames[0].every((b) => b === 0),
+    true
+  );
+
+  const nearEndSpeech = fx.makeSeededNoise({
+    durationMs: (chunkSamples * 1000) / 24000,
+    amplitude: 0.019,
+    seed: 903,
+  });
+  const overlapBuf = fx.toInt16Buffer(fx.mix(delayedTail(overlapRef, 0.03), nearEndSpeech));
+  const overlapStats = micGate.computeChunkStats(overlapBuf);
+  assert.ok(overlapStats.rms >= 0.008 && overlapStats.rms < 0.018);
+
+  api.mic(overlapBuf);
+  advanceWithLiveSystem(400, 905);
+  assert.equal(micWireFrames.length, 2);
+  assert.equal(
+    micWireFrames[1].some((b) => b !== 0),
+    true
+  );
 });

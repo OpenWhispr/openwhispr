@@ -202,6 +202,10 @@ export default function ControlPanel({
   const [integrationsSection, setIntegrationsSection] = useState<IntegrationsSection>(
     DEFAULT_INTEGRATIONS_SECTION
   );
+  const [vocabularyTabRequest, setVocabularyTabRequest] = useState<{
+    id: number;
+    tab: "dictionary" | "snippets";
+  } | null>(null);
   const openCalendarIntegrations = useCallback(() => {
     setIntegrationsSection("calendars");
     setActiveView("integrations");
@@ -703,20 +707,30 @@ export default function ControlPanel({
     setIntegrationsSection(section as IntegrationsSection);
     setActiveView("integrations");
   }, []);
+  const openVocabulary = useCallback((tab: "dictionary" | "snippets") => {
+    setVocabularyTabRequest({ id: Date.now(), tab });
+    setActiveView("dictionary");
+  }, []);
   // The dictation panel's Upgrade: the limit dialog, whether or not it showed this session.
   const openUpgradePrompt = useCallback(() => {
     hasShownUpgradePrompt.current = true;
     setShowUpgradePrompt(true);
   }, []);
   useEffect(() => {
-    settingsNavigation.setState({ openTeamspace, openIntegrations, openUpgradePrompt });
+    settingsNavigation.setState({
+      openTeamspace,
+      openIntegrations,
+      openVocabulary,
+      openUpgradePrompt,
+    });
     return () =>
       settingsNavigation.setState({
         openTeamspace: null,
         openIntegrations: null,
+        openVocabulary: null,
         openUpgradePrompt: null,
       });
-  }, [settingsNavigation, openTeamspace, openIntegrations, openUpgradePrompt]);
+  }, [settingsNavigation, openTeamspace, openIntegrations, openVocabulary, openUpgradePrompt]);
   const openNoteInNotes = useCallback(
     (noteId: number, folderId: number | null, spaceId?: number | null) => {
       if (folderId != null) setActiveFolderId(folderId);
@@ -1570,7 +1584,10 @@ export default function ControlPanel({
               )}
               {activeView === "dictionary" && (
                 <Suspense fallback={null}>
-                  <DictionaryView onUpgrade={() => openSettings("plansBilling")} />
+                  <DictionaryView
+                    onUpgrade={() => openSettings("plansBilling")}
+                    requestedTab={vocabularyTabRequest}
+                  />
                 </Suspense>
               )}
               {activeView === "upload" && policyActionsAllowed && (

@@ -85,6 +85,13 @@ function createEasExtensionConfig(existingExtra, environment) {
                 'com.apple.security.application-groups': [environment.appGroupId],
               },
             },
+            {
+              targetName: 'OpenWhisprShare',
+              bundleIdentifier: environment.shareBundleIdentifier,
+              entitlements: {
+                'com.apple.security.application-groups': [environment.appGroupId],
+              },
+            },
           ],
         },
       },

@@ -62,9 +62,17 @@ async function uploadRoute(step) {
   });
 }
 
-async function saveElevenLabs(step) {
+async function saveElevenLabs(step, model) {
   await step.chooseProvider("elevenlabs");
+  if (model) await step.chooseModel(model);
   await step.type(PLACEHOLDER.hostedKey, "test-elevenlabs-key");
+  await step.passConnectionTest();
+  await step.proceed();
+}
+
+async function saveGroq(step) {
+  await step.chooseProvider("groq");
+  await step.type(PLACEHOLDER.hostedKey, "gsk-test-key");
   await step.passConnectionTest();
   await step.proceed();
 }
@@ -114,7 +122,7 @@ test("a first run opens blank", async (t) => {
   });
 });
 
-test("ElevenLabs onboarding keeps the streaming provider an existing meeting inherits", async (t) => {
+test("batch-only Groq onboarding keeps the streaming provider an existing meeting inherits", async (t) => {
   const step = await mountByokStep(t, {
     settings: {
       cloudTranscriptionProvider: "deepgram",
@@ -126,22 +134,22 @@ test("ElevenLabs onboarding keeps the streaming provider an existing meeting inh
   });
   assert.equal(step.state().meetingCloudTranscriptionProvider, "");
   assert.equal(step.state().meetingCloudTranscriptionModel, "");
-  await saveElevenLabs(step);
+  await saveGroq(step);
 
   const dictation = await routeAfterOnboardingSave(step);
   const upload = await uploadRoute(step);
   for (const route of [dictation, upload]) {
-    assert.equal(route.provider, "elevenlabs");
-    assert.equal(route.model, "scribe_v3");
+    assert.equal(route.provider, "groq");
+    assert.equal(route.model, "whisper-large-v3");
   }
 
   const recording = await meetingRecording(step);
   assert.equal(recording.provider, "deepgram-realtime");
   assert.equal(recording.model, "nova-3");
-  assert.equal(step.state().transcriptionModelByProvider["meeting:elevenlabs"], undefined);
+  assert.equal(step.state().transcriptionModelByProvider["meeting:groq"], undefined);
 });
 
-test("ElevenLabs onboarding preserves a Cloud recording model inherited from dictation", async (t) => {
+test("batch-only Groq onboarding preserves a Cloud recording model inherited from dictation", async (t) => {
   const step = await mountByokStep(t, {
     settings: {
       cloudTranscriptionProvider: "openwhispr",
@@ -159,10 +167,24 @@ test("ElevenLabs onboarding preserves a Cloud recording model inherited from dic
   const before = await meetingRecording(step, managedProviders);
   assert.equal(before.model, "gpt-4o-transcribe");
 
-  await saveElevenLabs(step);
+  await saveGroq(step);
+
+  assert.equal(step.state().cloudTranscriptionProvider, "groq");
+  assert.deepEqual(await meetingRecording(step, managedProviders), before);
+});
+
+test("ElevenLabs Scribe v3 Live onboarding configures dictation and meeting streaming and batch upload", async (t) => {
+  const step = await mountByokStep(t, {});
+  await saveElevenLabs(step, "scribe_v3_live");
 
   assert.equal(step.state().cloudTranscriptionProvider, "elevenlabs");
-  assert.deepEqual(await meetingRecording(step, managedProviders), before);
+  assert.equal(step.state().cloudTranscriptionModel, "scribe_v3_live");
+  const upload = await uploadRoute(step);
+  assert.equal(upload.provider, "elevenlabs");
+  assert.equal(upload.model, "scribe_v3");
+  const recording = await meetingRecording(step);
+  assert.equal(recording.provider, "elevenlabs-realtime");
+  assert.equal(recording.model, "scribe_v3_live");
 });
 
 test("the surcharge notice follows the ElevenLabs dictation choice before Proceed", async (t) => {
@@ -179,8 +201,8 @@ test("the surcharge notice follows the ElevenLabs dictation choice before Procee
   assert.equal(step.showsText(notice), false);
 
   await saveElevenLabs(step);
-  assert.equal(step.state().meetingTranscriptionMode, "openwhispr");
-  assert.equal(step.state().meetingCloudTranscriptionProvider, "openai");
+  assert.equal(step.state().meetingTranscriptionMode, "providers");
+  assert.equal(step.state().meetingCloudTranscriptionProvider, "elevenlabs");
 });
 
 test("a saved hosted provider reopens with its model and key, and the draft stays key-free", async (t) => {

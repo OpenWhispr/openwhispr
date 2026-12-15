@@ -158,7 +158,7 @@ function useSettingsLifecycle(): AutoLearnCorrectionsValue {
   );
 
   // One-time initialization: sync API keys, dictation key, activation mode,
-  // UI language, and dictionary from the main process / SQLite.
+  // and dictionary from the main process / SQLite.
   useEffect(() => {
     initializeSettings().catch((err) => {
       logger.warn(

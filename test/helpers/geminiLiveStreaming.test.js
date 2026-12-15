@@ -7,6 +7,7 @@ const {
   buildGeminiLiveUrl,
   closeFrameError,
   isAllowedGeminiGatewayUrl,
+  resolveGeminiLiveModel,
   GEMINI_GATEWAY_PROTOCOL,
   MAX_MEETING_COMPLETED_SEGMENTS,
   MAX_WARM_SOCKET_AGE_MS,
@@ -231,6 +232,44 @@ test("setup: a non-Gemini model id never reaches the wire", async () => {
     streaming.buildSetupMessage({ model: "gemini-3.5-transcribe-live" }).setup.model,
     "models/gemini-3.5-transcribe-live"
   );
+  assert.equal(
+    streaming.buildSetupMessage({ mode: "openwhispr", model: "gemini-transcribe-live-1" }).setup
+      .model,
+    "models/gemini-transcribe-live-1"
+  );
+  // Direct ephemeral-token fallback: server-returned resolvedModel overrides stale client model.
+  assert.equal(
+    streaming.buildSetupMessage({
+      mode: "openwhispr",
+      model: "gemini-3.5-transcribe-live",
+      resolvedModel: "gemini-transcribe-live-1",
+    }).setup.model,
+    "models/gemini-transcribe-live-1"
+  );
+  // Batch Gemini IDs and non-Gemini gateway backend IDs never leak into Live setup.model.
+  for (const invalidLiveId of [
+    "gemini-3.5-transcribe",
+    "gemini-transcribe-1",
+    "MAI-Transcribe-2-Streaming",
+  ]) {
+    assert.equal(
+      resolveGeminiLiveModel({ mode: "openwhispr", resolvedModel: invalidLiveId }),
+      "gemini-3.5-transcribe-live"
+    );
+  }
+});
+
+test("managed direct ephemeral token connect sends server-returned gemini-transcribe-live-1 in setup", async () => {
+  await withServer(async ({ streaming, received }) => {
+    await streaming.connect({
+      token: "auth_tokens/ephemeral-live1",
+      mode: "openwhispr",
+      model: "gemini-3.5-transcribe-live",
+      resolvedModel: "gemini-transcribe-live-1",
+    });
+    assert.equal(received[0].setup.model, "models/gemini-transcribe-live-1");
+    assert.equal(streaming.currentModel, "gemini-transcribe-live-1");
+  });
 });
 
 test("audio: cold-start buffering is bounded at three seconds of PCM", async () => {
@@ -289,6 +328,41 @@ test("transcripts: partials replace, finals accumulate", async () => {
         JSON.stringify({
           serverContent: { inputTranscription: { text: "OpenWhispr transcription test." } },
         })
+      );
+    }
+  );
+});
+
+test("zh-TW finals that arrive per character keep the characters together (#3196)", async () => {
+  await withServer(
+    async ({ streaming }) => {
+      const finals = [];
+      streaming.onFinalTranscript = (text) => finals.push(text);
+
+      await streaming.connect({ token: "t", mode: "byok" });
+      streaming.sendAudio(FRAME);
+      await new Promise((resolve) => setTimeout(resolve, 60));
+
+      // A slow speaker makes the server close a turn per character, and the
+      // client must not turn each turn boundary into a space inside a word.
+      assert.equal(
+        streaming.getFullTranscript(),
+        "現在語音識別的速度真是快到沒朋友。 Gemini 3.5 很快"
+      );
+      assert.equal(finals.at(-1), "現在語音識別的速度真是快到沒朋友。 Gemini 3.5 很快");
+      assert.ok(!/現 在/.test(finals.at(-1)), finals.at(-1));
+    },
+    (socket, message) => {
+      if (message.setup) {
+        socket.send(JSON.stringify({ setupComplete: {} }));
+        return;
+      }
+      if (!message.realtimeInput?.audio) return;
+      for (const text of [..."現在語音識別的速度真是快到沒朋友。"]) {
+        socket.send(JSON.stringify({ serverContent: { inputTranscription: { text } } }));
+      }
+      socket.send(
+        JSON.stringify({ serverContent: { inputTranscription: { text: "Gemini 3.5 很快" } } })
       );
     }
   );
@@ -1944,4 +2018,188 @@ test("dictation finals carry no sentence times", () => {
   );
   assert.equal(calls.length, 1);
   assert.equal(calls[0][3], undefined);
+});
+
+test("online speakerDiarization extension: sent only on gateway, omitted on direct Google/BYOK URLs, maps captureClock offsets, and carries seedSpeakers across 55m rotation", async () => {
+  const makeVec192 = (axis) => {
+    const vec = new Float32Array(192);
+    vec[axis] = 1;
+    return vec;
+  };
+  const vec0 = makeVec192(0);
+  const vec1 = makeVec192(1);
+  const encodeVec = (v) => Buffer.from(v.buffer, v.byteOffset, v.byteLength).toString("base64");
+
+  // 1) Direct BYOK and direct Google constrained URLs MUST NEVER include setup.speakerDiarization!
+  const directClient = new GeminiLiveStreaming();
+  directClient.speakerDiarizationOptions = { enabled: true, maxSpeakers: 6 };
+  const byokSetup = directClient._buildSetupMessage({
+    mode: "byok",
+    token: "AIzaDirectKey1234567890",
+    speakerDiarizationOptions: { enabled: true, maxSpeakers: 6 },
+  });
+  assert.equal(byokSetup.setup.speakerDiarization, undefined, "never sent on BYOK Google URL");
+
+  const constrainedSetup = directClient._buildSetupMessage({
+    mode: "openwhispr",
+    token: "ya29.direct_constrained_token_12345",
+    speakerDiarizationOptions: { enabled: true, maxSpeakers: 6 },
+  });
+  assert.equal(
+    constrainedSetup.setup.speakerDiarization,
+    undefined,
+    "never sent on direct Google constrained URL without gatewayUrl"
+  );
+
+  // 2) Gateway WebSocket session: sends setup.speakerDiarization, activates on setupComplete,
+  // maps speakerIdentification offsets via captureClock, fires onSpeakerSummary, and carries
+  // seedSpeakers forward on _rotateGatewaySocket()!
+  let clock = 1_700_000_000_000;
+  const setupMessages = [];
+  const server = new WebSocketServer({
+    host: "127.0.0.1",
+    port: 0,
+    handleProtocols: (protocols) =>
+      protocols.has(GEMINI_GATEWAY_PROTOCOL) ? GEMINI_GATEWAY_PROTOCOL : false,
+  });
+  await new Promise((resolve) => server.once("listening", resolve));
+  const { port } = server.address();
+  const gatewayUrl = `ws://127.0.0.1:${port}/ws`;
+
+  server.on("connection", (socket) => {
+    socket.on("message", (raw) => {
+      const msg = JSON.parse(raw.toString());
+      if (msg.setup) {
+        setupMessages.push(msg.setup);
+        socket.send(
+          JSON.stringify({
+            setupComplete: {
+              speakerDiarization: {
+                enabled: true,
+                maxSpeakers: msg.setup.speakerDiarization?.maxSpeakers ?? 7,
+              },
+            },
+          })
+        );
+        if (setupMessages.length === 1) {
+          socket.send(
+            JSON.stringify({
+              serverContent: {
+                speakerIdentification: {
+                  speakerId: "speaker_0",
+                  startOffsetMs: 1000,
+                  endOffsetMs: 3500,
+                  speechStartOffsetMs: 1250,
+                  speechEndOffsetMs: 3250,
+                  embedding: encodeVec(vec0),
+                  tentative: false,
+                  retroactive: false,
+                  rejudged: false,
+                },
+              },
+            })
+          );
+          socket.send(
+            JSON.stringify({
+              serverContent: {
+                speakerSummary: {
+                  speakers: [
+                    { speakerId: "speaker_1", embedding: encodeVec(vec1), durationSec: 4.2 },
+                  ],
+                },
+              },
+            })
+          );
+        }
+        return;
+      }
+      if (msg.realtimeInput?.audioStreamEnd) {
+        socket.send(JSON.stringify({ serverContent: { generationComplete: true } }));
+      }
+    });
+  });
+
+  try {
+    const client = new GeminiLiveStreaming({ now: () => clock });
+    const readyEvents = [];
+    const speakerEvents = [];
+    const summaryEvents = [];
+    client.onGatewaySpeakerDiarizationReady = (info) => readyEvents.push(info);
+    client.onSpeakerIdentification = (ev) => speakerEvents.push(ev);
+    client.onSpeakerSummary = (sum) => summaryEvents.push(sum);
+
+    // Buffer first 24kHz chunk with capturedAt = clock + 500 before connect finishes so captureClock.firstSampleAt = clock + 500!
+    client.beginConnecting({ inputSampleRate: 24000 });
+    const fiveSeconds24k = Buffer.alloc(24000 * 2 * 5);
+    client.sendAudio(fiveSeconds24k, clock + 500);
+
+    await client.connect({
+      mode: "openwhispr",
+      token: "valid_gateway_token_1234567890",
+      gatewayUrl,
+      meetingMode: true,
+      inputSampleRate: 24000,
+      speakerDiarizationOptions: { enabled: true, maxSpeakers: 5 },
+      refreshToken: async () => ({
+        token: "rotated_gateway_token_1234567890",
+        gatewayUrl,
+      }),
+    });
+
+    assert.equal(client.isGateway, true);
+    assert.equal(client.gatewaySpeakerDiarizationActive, true);
+    assert.deepEqual(setupMessages[0].speakerDiarization, {
+      enabled: true,
+      maxSpeakers: 5,
+    });
+    assert.equal(readyEvents.length, 1);
+
+    // Wait a tick for post-setupComplete messages to process after cold-start flush sets captureClock.firstSampleAt.
+    client.handleMessage(
+      JSON.stringify({
+        serverContent: {
+          speakerIdentification: {
+            speakerId: "speaker_0",
+            startOffsetMs: 1000,
+            endOffsetMs: 3500,
+            speechStartOffsetMs: 1250,
+            speechEndOffsetMs: 3250,
+            embedding: encodeVec(vec0),
+            tentative: false,
+            retroactive: true,
+            rejudged: false,
+          },
+        },
+      })
+    );
+
+    const lastIdent = speakerEvents.at(-1);
+    const expectedOriginMs = clock + 500;
+    assert.equal(lastIdent.speakerId, "speaker_0");
+    assert.equal(lastIdent.startTimeSec, (expectedOriginMs + 1000) / 1000);
+    assert.equal(lastIdent.endTimeSec, (expectedOriginMs + 3500) / 1000);
+    assert.equal(lastIdent.speechStartTimeSec, (expectedOriginMs + 1250) / 1000);
+    assert.equal(lastIdent.speechEndTimeSec, (expectedOriginMs + 3250) / 1000);
+    assert.ok(lastIdent.embedding instanceof Float32Array);
+    assert.equal(lastIdent.embedding.length, 192);
+    assert.equal(lastIdent.embedding[0], 1);
+    assert.equal(lastIdent.retroactive, true);
+    assert.equal(summaryEvents.length, 1);
+
+    // Rotate socket at 55m (_rotateGatewaySocket): new socket setup.speakerDiarization.seedSpeakers
+    // automatically carries forward both speaker_0 and speaker_1 centroids!
+    clock += 55 * 60 * 1000;
+    await client._rotateGatewaySocket();
+    assert.equal(setupMessages.length, 2);
+    assert.equal(setupMessages[1].speakerDiarization.enabled, true);
+    assert.equal(setupMessages[1].speakerDiarization.maxSpeakers, 5);
+    assert.deepEqual(setupMessages[1].speakerDiarization.seedSpeakers, [
+      { speakerId: "speaker_0", embedding: encodeVec(vec0) },
+      { speakerId: "speaker_1", embedding: encodeVec(vec1) },
+    ]);
+
+    await client.disconnect({ commit: false });
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
 });

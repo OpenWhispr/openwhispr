@@ -5,12 +5,22 @@
 
 const OFFLINE_MESSAGE = 'No internet connection. Check your connection and try again.';
 const TIMEOUT_MESSAGE = 'The request timed out. Check your connection and try again.';
+const DISK_FULL_MESSAGE =
+  'Not enough storage space to process this audio file. Free up space and try again.';
+const UNSUPPORTED_OGG_CODEC_MESSAGE =
+  "This Ogg audio file isn't Opus-encoded and can't be transcribed on this device. Set Uploads to OpenWhispr Cloud in Account → AI Models, then try again.";
 const UNREADABLE_AUDIO_MESSAGE =
-  "Couldn't read this audio file. Please try a WAV, MP3, or M4A file.";
+  "Couldn't read this audio file. Please try a WAV, MP3, M4A, or OPUS file.";
 const GENERIC_MESSAGE = 'Something went wrong. Please try again.';
 
 export function toFriendlyTranscriptionErrorMessage(error: unknown): string {
   const code = (error as { code?: string } | null | undefined)?.code;
+  if (code === 'AUDIO_DISK_FULL_ERROR') {
+    return DISK_FULL_MESSAGE;
+  }
+  if (code === 'AUDIO_UNSUPPORTED_OGG_CODEC') {
+    return UNSUPPORTED_OGG_CODEC_MESSAGE;
+  }
   if (code === 'AUDIO_TRANSCODE_ERROR' || code === 'AUDIO_CHUNK_ERROR') {
     return UNREADABLE_AUDIO_MESSAGE;
   }

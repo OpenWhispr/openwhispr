@@ -236,10 +236,9 @@ const ONBOARDING_WINDOW_SIZES = {
   COMPACT: { width: 480, height: 624 },
   EXPANDED: { width: 1000, height: 740 },
   // The local setup step is the one expanded step taller than 740: its heading,
-  // three 96px rows, button, foot line and the footer navigation come to about
-  // 834px in English. 880 fits that with room to spare, and fits the
-  // translations whose title wraps to a second line.
-  LOCAL_SETUP: { width: 1000, height: 880 },
+  // computer summary, three model rows, action buttons, foot line and footer
+  // navigation fit cleanly inside 840px across supported translations.
+  LOCAL_SETUP: { width: 1000, height: 840 },
 };
 
 // Control panel window configuration

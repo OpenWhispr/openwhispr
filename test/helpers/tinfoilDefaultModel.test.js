@@ -303,6 +303,15 @@ test("a replacement with no curated name is still announced, by id", async (t) =
   const vite = await createRendererServer(t, {
     cachePrefix: "openwhispr-tinfoil-unnamed-replacement-test-",
   });
+  const registryStore = await vite.ssrLoadModule("/models/registryData.js");
+  const unseeded = structuredClone(registryStore.getRegistrySnapshot().data);
+  const tinfoil = unseeded.cloudProviders.find((p) => p.id === "tinfoil");
+  tinfoil.models = tinfoil.models.filter((m) => m.id !== "deepseek-v4-1-flash");
+  registryStore.replaceRegistryData({
+    data: unseeded,
+    manifestVersion: registryStore.getRegistryVersion() + 1,
+  });
+
   const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
   const { consumeRetiredModelSwitches } = await vite.ssrLoadModule(
     "/stores/retiredModelSwitchStore.ts"

@@ -294,7 +294,8 @@ function membersRows(facts: Facts): WorkspaceUsageRow[] {
 }
 
 function resolveUsage(facts: Facts): WorkspaceUsageRow[] {
-  const { role, tier, paidSeat } = facts;
+  const { role, tier, paidSeat, stripe } = facts;
+  if (tier === "enterprise") return role !== "member" && stripe ? [seatsRow(facts)] : [];
   if (role === "member") return paidSeat ? [{ kind: "unlimited" }] : [];
   return tier === "free" ? membersRows(facts) : [seatsRow(facts)];
 }

@@ -320,3 +320,31 @@ test("local self mappings name the viewer while stored self corrections name the
     );
   }
 });
+
+test("buildLlmTranscript with coalesceTurns merges consecutive same-speaker monologue segments without merging distinct clusters", async () => {
+  const { buildLlmTranscript } = await load();
+  const segments = [
+    { source: "mic", speaker: "you", text: "Morning everyone." },
+    { source: "mic", speaker: "you", text: "  Let's walk through Q3 goals.  " },
+    { source: "mic", speaker: "you", text: "   " },
+    { source: "system", speaker: "speaker_0", text: "Sounds good." },
+    { source: "system", speaker: "speaker_0", text: "I have the metrics ready." },
+    // Distinct cluster sharing the same display name must remain its own turn.
+    { source: "system", speaker: "speaker_1", text: "And I have the design deck." },
+  ];
+  assert.equal(
+    buildLlmTranscript(
+      segments,
+      { speaker_0: "Alex", speaker_1: "Alex" },
+      "Gabriel Stein",
+      t,
+      "Gabriel Stein",
+      { coalesceTurns: true }
+    ),
+    [
+      "Gabriel Stein: Morning everyone. Let's walk through Q3 goals.",
+      "Alex: Sounds good. I have the metrics ready.",
+      "Alex: And I have the design deck.",
+    ].join("\n")
+  );
+});
