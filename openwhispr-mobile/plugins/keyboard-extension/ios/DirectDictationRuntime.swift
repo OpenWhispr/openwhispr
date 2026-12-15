@@ -69,14 +69,51 @@ protocol DirectDictationControlling: AnyObject {
 @available(iOS 26.0, *)
 @MainActor
 final class DirectDictationRuntime {
-  static let shared = DirectDictationRuntime()
+  private static var _shared: DirectDictationRuntime?
+
+  /// Resolves the App Group container URL; overridable in tests to simulate a transient nil
+  /// container before Full Access or container mount is ready.
+  static var containerURLResolver: (String) -> URL? = {
+    FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: $0)
+  }
+
+  /// Process-wide runtime. If an earlier initialization occurred before the App Group container
+  /// was accessible (`hasContainer == false`), re-initializes once the container becomes
+  /// available so a transient startup or Full-Access race cannot permanently disable direct
+  /// dictation for the lifetime of the keyboard extension process.
+  static var shared: DirectDictationRuntime {
+    if let existing = _shared {
+      if !existing.hasContainer,
+        existing.dictation.state == .idle,
+        Self.resolveContainerURL() != nil
+      {
+        let refreshed = DirectDictationRuntime()
+        refreshed.copyCallbacks(from: existing)
+        _shared = refreshed
+        return refreshed
+      }
+      return existing
+    }
+    let created = DirectDictationRuntime()
+    _shared = created
+    return created
+  }
+
+  /// Already-initialized runtime, if any. Cleanup paths use this so they never instantiate
+  /// `DirectDictationRuntime` while Full Access is off or before direct dictation is needed.
+  static var sharedIfLoaded: DirectDictationRuntime? { _shared }
+
+  /// Resets the cached runtime singleton (used by tests).
+  static func resetSharedForTesting() {
+    _shared = nil
+  }
 
   let dictation: DirectDictation
   private let capture = WebAudioCapture()
   private let appleCleaner = KeyboardAppleCleanupRunner()
   private let callObserver: CXCallObserver
   private let audioResumer: AudioSessionResumer
-  private let hasContainer: Bool
+  let hasContainer: Bool
   #if canImport(FluidAudio)
   private let parakeet: KeyboardParakeetTranscriber
   /// Every model line also goes to the App Group file, which a Release build can be read from.
@@ -84,10 +121,16 @@ final class DirectDictationRuntime {
   private var localModelLogListener: ((String) -> Void)?
   #endif
 
+  private static var appGroupId: String { "group.\(containingAppBundleIdentifier)" }
+
+  private static func resolveContainerURL() -> URL? {
+    containerURLResolver(appGroupId)
+  }
+
   private init() {
-    let appGroupId = "group.\(Self.containingAppBundleIdentifier)"
+    let appGroupId = Self.appGroupId
     let defaults = UserDefaults(suiteName: appGroupId)
-    let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupId)
+    let container = Self.resolveContainerURL()
     hasContainer = container != nil
     let folder = (container ?? FileManager.default.temporaryDirectory)
       .appendingPathComponent(DirectDictationStore.folderName, isDirectory: true)
@@ -169,6 +212,20 @@ final class DirectDictationRuntime {
   func attach(to view: UIView) {
     guard dictation.isEligibleIgnoringTranslation else { return }
     capture.attach(to: view)
+  }
+
+  private func copyCallbacks(from previous: DirectDictationRuntime) {
+    readDocumentID = previous.readDocumentID
+    readContextBefore = previous.readContextBefore
+    onHeldChange = previous.onHeldChange
+    onStateChange = previous.onStateChange
+    onLevel = previous.onLevel
+    onText = previous.onText
+    onLocalModelLog = previous.onLocalModelLog
+    onCaptureLog = previous.onCaptureLog
+    onLocalModelReadyChange = previous.onLocalModelReadyChange
+    onAssistantResult = previous.onAssistantResult
+    onAssistantFailure = previous.onAssistantFailure
   }
 
   private static func routePortTypes() -> [String] {

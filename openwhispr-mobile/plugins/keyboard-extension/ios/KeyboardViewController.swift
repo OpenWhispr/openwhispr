@@ -1279,12 +1279,26 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   // Detected once at setup (the host is fixed for the extension's lifetime).
   // Avoids calling the heavy private-API host detection on every button refresh.
   private var hostIsOwnApp = false
-  // Records and transcribes in the keyboard when the app isn't running (iOS 26+). Lazy, so the
-  // touch tests can put a fake in before anything reads it.
-  private lazy var directDictation: DirectDictationControlling? = {
-    if #available(iOS 26.0, *) { return DirectDictationRuntime.shared }
+  private var directDictationOverride: DirectDictationControlling?
+  // Records and transcribes in the keyboard when the app isn't running (iOS 26+). Never
+  // instantiates DirectDictationRuntime.shared while Full Access is off, so a pre-Full-Access
+  // load cannot freeze the runtime with a nil App Group container.
+  private var directDictation: DirectDictationControlling? {
+    get {
+      if let override = directDictationOverride { return override }
+      guard hasFullAccess else { return nil }
+      if #available(iOS 26.0, *) { return DirectDictationRuntime.shared }
+      return nil
+    }
+    set { directDictationOverride = newValue }
+  }
+  /// Already-loaded direct dictation runtime (or test fake). Cleanup and status checks use this
+  /// so they never force-initialize `DirectDictationRuntime.shared`.
+  private var loadedDirectDictation: DirectDictationControlling? {
+    if let override = directDictationOverride { return override }
+    if #available(iOS 26.0, *) { return DirectDictationRuntime.sharedIfLoaded }
     return nil
-  }()
+  }
   private var didRequestCancelForCurrentSession = false
 
   private var layoutMode: KeyboardLayoutMode = .letters
@@ -1512,6 +1526,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// a meeting that started (or stay off after one ended) while the keyboard sat open.
   private var micDrawnForMeeting = false
   private var micDrawnInPlace = false
+  private var micDrawnHadDocumentID = false
   private var agentDrawnForMeeting = false
   private var agentDrawnInPlace = false
 
@@ -1531,7 +1546,14 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     syncTypingSessionWithField()
     syncShiftWithContextIfNeeded()
     refreshFieldAwareKeys()
-    if isKeyboardOnScreen, Self.directOwner === self { directDictation?.fieldChanged() }
+    if isKeyboardOnScreen, Self.directOwner === self { loadedDirectDictation?.fieldChanged() }
+    if isKeyboardOnScreen, hasFullAccess, !micDrawnHadDocumentID, currentDocumentID != nil {
+      if isRecordButtonAtRest {
+        refreshRecordButton()
+      } else {
+        refreshAgentButton()
+      }
+    }
     _ = consumePendingTranscriptIfAvailable(trigger: "textDidChange")
   }
 
@@ -1614,7 +1636,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
   override func didReceiveMemoryWarning() {
     super.didReceiveMemoryWarning()
-    directDictation?.releaseLocalModelWhenIdle()
+    loadedDirectDictation?.releaseLocalModelWhenIdle()
     swipeDecoder?.releaseIndex()
   }
 
@@ -2512,7 +2534,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// The canvas opens while a direct take is still starting; until the mic is live it says so,
   /// since nothing spoken before then is recorded.
   private func refreshRecordingCaption() {
-    if directDictation?.state == .starting {
+    if loadedDirectDictation?.state == .starting {
       recordingCaptionLabel.text = "Starting…"
     } else if isAgentRecordingActive {
       recordingCaptionLabel.text = agentRecordingHint.map { "\u{201C}\($0)\u{201D}" } ?? "Listening"
@@ -3414,17 +3436,20 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// Link overlay is enabled only for the handoff path — an in-place tap goes
   /// through requestStart() in the press handler instead.
   private func refreshAgentButton() {
-    let meetingRecording = KeyboardHandoffProvider.shared.isMeetingRecording()
-    agentDrawnForMeeting = meetingRecording
-    let recordsInPlace = canRecordInPlace(logStale: false)
-    agentDrawnInPlace = recordsInPlace
-    // isAgentEnabled() already fails closed on a dead App Group; stating it
-    // makes the intent greppable rather than incidental.
+    // Check Full Access before reading the App Group so a pre-Full-Access draw never caches an
+    // unshared UserDefaults suite or initializes DirectDictationRuntime without a container.
     guard hasFullAccess else {
+      agentDrawnForMeeting = false
+      agentDrawnInPlace = false
+      agentDrawnDirect = false
       agentButton.isHidden = true
       agentLinkHosting?.view.isUserInteractionEnabled = false
       return
     }
+    let meetingRecording = KeyboardHandoffProvider.shared.isMeetingRecording()
+    agentDrawnForMeeting = meetingRecording
+    let recordsInPlace = canRecordInPlace(logStale: false)
+    agentDrawnInPlace = recordsInPlace
     let provider = KeyboardHandoffProvider.shared
     let enabled = provider.isAgentEnabled()
     agentButton.isHidden = !enabled
@@ -5130,8 +5155,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     // offer "Tap to speak" into a dead recorder.
     guard hasFullAccess else {
       micDrawnForMeeting = false
-      micDrawnInPlace = canRecordInPlace(logStale: false)
-      directDictation?.cancelPreparedCapture()
+      micDrawnInPlace = false
+      micDrawnHadDocumentID = false
+      loadedDirectDictation?.cancelPreparedCapture()
       dictationLinkHosting?.view.isUserInteractionEnabled = false
       applyRecordButtonStyle(
         title: "Turn on Full Access",
@@ -5160,7 +5186,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     hideFullAccessPanel(animated: false)
 
     // A take the keyboard is recording or transcribing itself owns the pill until it ends.
-    if isDirectTakeActive, let direct = directDictation {
+    if isDirectTakeActive, let direct = loadedDirectDictation {
       // The reset above cleared them; an instruction for the assistant keeps its canvas.
       if isDirectAssistantTurn {
         isAgentRecordingActive = true
@@ -5174,7 +5200,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     // A dictation that ended while the keyboard was covered and could not be typed by itself
     // (iOS gave the field a new ID and the text before the cursor changed): the pill offers it,
     // and the X discards it.
-    if Self.directOwner === self, let direct = directDictation, direct.hasHeldDictation {
+    if Self.directOwner === self, let direct = loadedDirectDictation, direct.hasHeldDictation {
       direct.cancelPreparedCapture()
       dictationLinkHosting?.view.isUserInteractionEnabled = false
       recordButton.addTarget(self, action: #selector(handleInsertHeldTapped), for: .touchUpInside)
@@ -5206,12 +5232,13 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     let meetingRecording = KeyboardHandoffProvider.shared.isMeetingRecording()
     micDrawnForMeeting = meetingRecording
     micDrawnInPlace = recordsInPlace
+    micDrawnHadDocumentID = currentDocumentID != nil
     let route = MeetingCaptureLease.micTapRoute(
       meetingRecording: meetingRecording, recordsInPlace: recordsInPlace, recordsDirect: recordsDirect
     )
     dictationLinkHosting?.view.isUserInteractionEnabled = route == .handoff
     if route != .direct {
-      directDictation?.cancelPreparedCapture()
+      loadedDirectDictation?.cancelPreparedCapture()
     }
 
     switch route {
@@ -5333,7 +5360,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     issueResetTimer?.invalidate()
     issueResetTimer = nil
     clearRecordButtonTargets()
-    directDictation?.cancelPreparedCapture()
+    loadedDirectDictation?.cancelPreparedCapture()
     dictationLinkHosting?.view.isUserInteractionEnabled = false
     // Cleanup uses the desktop accent purple to match the widget; the other
     // long-running states stay on the brand blue.
@@ -5470,7 +5497,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       }
     case .cancelled, .failed:
       setRecordButtonPressed(false)
-      directDictation?.cancelPreparedCapture()
+      loadedDirectDictation?.cancelPreparedCapture()
     default:
       break
     }
@@ -5636,7 +5663,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     isAgentRecordingActive = true
     agentRecordingHeaderText = caption
     clearRecordButtonTargets()
-    directDictation?.cancelPreparedCapture()
+    loadedDirectDictation?.cancelPreparedCapture()
 
     cancelledProcessingJobId = nil
     isRemoteRecordingActive = false
@@ -5838,7 +5865,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
     // The pill's targets go, so a press in progress would never report its end.
     clearRecordButtonTargets()
-    directDictation?.cancelPreparedCapture()
+    loadedDirectDictation?.cancelPreparedCapture()
 
     showRecordingCanvas()
     logRecordMarker("enterRecordingMode")
@@ -6048,14 +6075,14 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
   private func directKeyboardWillDisappear() {
     guard Self.directOwner === self else {
-      directDictation?.cancelPreparedCapture()
+      loadedDirectDictation?.cancelPreparedCapture()
       return
     }
-    directDictation?.keyboardWillDisappear()
+    loadedDirectDictation?.keyboardWillDisappear()
   }
 
   private var isDirectTakeActive: Bool {
-    switch directDictation?.state {
+    switch loadedDirectDictation?.state {
     case .starting?, .recording?, .transcribing?, .writing?: return true
     default: return false
     }
@@ -6538,7 +6565,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     issueResetTimer?.invalidate()
     issueResetTimer = nil
     clearRecordButtonTargets()
-    directDictation?.cancelPreparedCapture()
+    loadedDirectDictation?.cancelPreparedCapture()
     dictationLinkHosting?.view.isUserInteractionEnabled = false
     applyRecordButtonStyle(
       title: "Writing",
