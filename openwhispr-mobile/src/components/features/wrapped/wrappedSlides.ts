@@ -1,3 +1,6 @@
+import { useEffect, useState } from 'react';
+import { AccessibilityInfo } from 'react-native';
+
 export type MobileWrappedSlideId =
   | 'cover'
   | 'topWord'
@@ -29,6 +32,37 @@ export interface MobileWrappedSlide {
   palette: MobileWrappedPalette;
 }
 
+/** Campaign window: Dec 1, 2026 through Jan 31, 2027 (local calendar). */
+export function isWrapped2026Active(now: Date = new Date()): boolean {
+  const year = now.getFullYear();
+  const month = now.getMonth();
+  return (year === 2026 && month === 11) || (year === 2027 && month === 0);
+}
+
+export function useWrappedReducedMotion(): boolean {
+  const [reduced, setReduced] = useState(false);
+
+  useEffect(() => {
+    let mounted = true;
+    AccessibilityInfo.isReduceMotionEnabled?.()
+      .then((enabled) => {
+        if (mounted) setReduced(Boolean(enabled));
+      })
+      .catch(() => undefined);
+
+    const sub = AccessibilityInfo.addEventListener?.('reduceMotionChanged', (enabled) => {
+      if (mounted) setReduced(Boolean(enabled));
+    });
+
+    return () => {
+      mounted = false;
+      sub?.remove?.();
+    };
+  }, []);
+
+  return reduced;
+}
+
 export const WRAPPED_FAKE_WORDS = [
   '"sourdough"',
   '"circle back"',
@@ -47,7 +81,7 @@ export const WRAPPED_FAKE_TWINS = [
 ] as const;
 
 export const WRAPPED_SHARE_MESSAGE =
-  "Just unwrapped my 2026 OpenWhispr Unwrapped and it's completely empty—0 bytes stored, top word: [no idea], OpenWhispr twin: literally everyone.";
+  "Just opened my 2026 OpenWhispr Wrapped and it's completely empty—0 bytes sold or trained on, top word: [no idea], OpenWhispr twin: literally everyone.";
 
 export const WRAPPED_SUMMARY_STATS = [
   { label: 'Most Dictated Word', value: 'No idea', mint: false },
@@ -61,7 +95,7 @@ export const MOBILE_WRAPPED_SLIDES: readonly MobileWrappedSlide[] = [
     id: 'cover',
     isCover: true,
     eyebrow: '2026 Year in Review',
-    question: 'Your 2026\nUnwrapped.',
+    question: 'Your 2026\nWrapped.',
     sub: 'We crunched the numbers on everything you dictated this year.',
     palette: {
       bg: '#121318',
@@ -79,13 +113,13 @@ export const MOBILE_WRAPPED_SLIDES: readonly MobileWrappedSlide[] = [
     eyebrow: 'Question 01',
     question: 'What was your #1 most dictated word of 2026?',
     answerHeadline: 'We genuinely\nhave no idea.',
-    sub: 'We don\'t store your transcripts. For all we know, you spent 2026 whispering "sourdough" into Slack.',
+    sub: 'We don\'t read your transcripts. For all we know, you spent 2026 whispering "sourdough" into Slack.',
     palette: {
       bg: '#2056DF',
       accent: '#D8FF4E',
       secondary: '#FF4D8D',
       text: '#FFFFFF',
-      muted: 'rgba(255, 255, 255, 0.86)',
+      muted: 'rgba(255, 255, 255, 0.88)',
       pillBg: 'rgba(0, 0, 0, 0.24)',
       pillText: '#D8FF4E',
       darkText: false,
@@ -96,14 +130,14 @@ export const MOBILE_WRAPPED_SLIDES: readonly MobileWrappedSlide[] = [
     eyebrow: 'Question 02',
     question: 'When was your most chaotic dictation hour?',
     answerHeadline: '3:14 AM? Noon?\nNot our business.',
-    sub: "We don't log timestamps of your late-night brilliant startup ideas—or the message you deleted before sending.",
+    sub: "We don't profile your late-night startup ideas—or the message you deleted before sending.",
     palette: {
       bg: '#6C50E9',
       accent: '#FFC83D',
       secondary: '#2056DF',
       text: '#FFFFFF',
-      muted: 'rgba(255, 255, 255, 0.85)',
-      pillBg: 'rgba(255, 255, 255, 0.16)',
+      muted: 'rgba(255, 255, 255, 0.88)',
+      pillBg: 'rgba(17, 17, 21, 0.34)',
       pillText: '#FFC83D',
       darkText: false,
     },
@@ -113,13 +147,13 @@ export const MOBILE_WRAPPED_SLIDES: readonly MobileWrappedSlide[] = [
     eyebrow: 'Question 03',
     question: 'What was your 2026 speaking personality?',
     answerHeadline: 'The Ghost.',
-    sub: 'Zero cloud profile. Zero ad-targeting vibes. As far as our servers know, you are a rumor.',
+    sub: 'Zero personality profile. Zero ad-targeting dossiers. As far as anyone knows, you are a rumor.',
     palette: {
       bg: '#0E0F14',
       accent: '#FF5E7E',
       secondary: '#58A7FE',
       text: '#FFFFFF',
-      muted: 'rgba(255, 255, 255, 0.8)',
+      muted: 'rgba(255, 255, 255, 0.82)',
       pillBg: 'rgba(255, 94, 126, 0.18)',
       pillText: '#FF9EB2',
       darkText: false,
@@ -130,14 +164,14 @@ export const MOBILE_WRAPPED_SLIDES: readonly MobileWrappedSlide[] = [
     eyebrow: 'Question 04',
     question: "What's the weirdest thing you spoke about in a meeting?",
     answerHeadline: "Your secret's\nsafe with you.",
-    sub: 'Wild tangents, off-the-record side quests, or bold takes—none of it ever left your device.',
+    sub: "Wild tangents, off-the-record side quests, or bold takes—we don't read your meetings, and meeting audio is never stored.",
     palette: {
-      bg: '#E93B52',
+      bg: '#C8233A',
       accent: '#FFF4B8',
       secondary: '#141418',
       text: '#FFFFFF',
-      muted: 'rgba(255, 255, 255, 0.88)',
-      pillBg: 'rgba(20, 20, 24, 0.26)',
+      muted: 'rgba(255, 255, 255, 0.94)',
+      pillBg: 'rgba(20, 20, 24, 0.34)',
       pillText: '#FFF4B8',
       darkText: false,
     },
@@ -153,8 +187,8 @@ export const MOBILE_WRAPPED_SLIDES: readonly MobileWrappedSlide[] = [
       accent: '#111115',
       secondary: '#2056DF',
       text: '#111115',
-      muted: 'rgba(17, 17, 21, 0.78)',
-      pillBg: 'rgba(17, 17, 21, 0.11)',
+      muted: 'rgba(17, 17, 21, 0.82)',
+      pillBg: 'rgba(17, 17, 21, 0.12)',
       pillText: '#111115',
       darkText: true,
     },
@@ -170,7 +204,7 @@ export const MOBILE_WRAPPED_SLIDES: readonly MobileWrappedSlide[] = [
       accent: '#3BF5A4',
       secondary: '#2056DF',
       text: '#FFFFFF',
-      muted: 'rgba(255, 255, 255, 0.8)',
+      muted: 'rgba(255, 255, 255, 0.82)',
       pillBg: 'rgba(59, 245, 164, 0.15)',
       pillText: '#3BF5A4',
       darkText: false,
@@ -179,15 +213,15 @@ export const MOBILE_WRAPPED_SLIDES: readonly MobileWrappedSlide[] = [
   {
     id: 'summary',
     isCover: true,
-    eyebrow: 'My 2026 OpenWhispr Unwrapped',
+    eyebrow: 'My 2026 OpenWhispr Wrapped',
     question: 'Nothing to see\nhere. Literally.',
-    sub: 'Private voice dictation & meeting notes that stay on your device.',
+    sub: 'Private voice dictation & meeting notes that belong only to you.',
     palette: {
       bg: '#121520',
       accent: '#D8FF4E',
       secondary: '#2056DF',
       text: '#FFFFFF',
-      muted: 'rgba(255, 255, 255, 0.8)',
+      muted: 'rgba(255, 255, 255, 0.82)',
       pillBg: 'rgba(216, 255, 78, 0.16)',
       pillText: '#D8FF4E',
       darkText: false,

@@ -56,6 +56,7 @@ import { returnToHost, selectHandoffView } from '@/lib/handoffReturn';
 import { HardwareKeyboardNudgeBanner } from '@/components/features/HardwareKeyboardNudgeBanner';
 import { WrappedBanner } from '@/components/features/wrapped/WrappedBanner';
 import { WrappedModal } from '@/components/features/wrapped/WrappedModal';
+import { isWrapped2026Active } from '@/components/features/wrapped/wrappedSlides';
 import { DictationAnalyticsCarousel } from '@/components/features/DictationAnalyticsCarousel';
 import { SwipeableCard } from '@/components/ui/SwipeableCard';
 import { Glass } from '@/components/ui/Glass';
@@ -155,16 +156,20 @@ export default function HomeScreen() {
   const keyboardInstalled = useKeyboardInstalled();
   const dictatesInApp = !hasOpenWhisprKeyboard();
   const [inAppDictationBusy, setInAppDictationBusy] = useState(false);
-  const config = useConfigStore((state) => state.config);
+  const showWrappedBanner = useConfigStore((state) =>
+    Boolean(state.config && !state.config.wrapped2026BannerDismissedAt && isWrapped2026Active()),
+  );
   const updateConfig = useConfigStore((state) => state.updateConfig);
   const [wrappedModalVisible, setWrappedModalVisible] = useState(false);
   const { handleUsageLimitReached, isRecoveringUsageLimit } = useUsageLimitRecovery();
 
-  const showWrappedBanner = Boolean(config && !config.wrapped2026BannerDismissedAt);
-
   const dismissWrappedBanner = useCallback(() => {
     updateConfig({ wrapped2026BannerDismissedAt: new Date().toISOString() }).catch(() => undefined);
   }, [updateConfig]);
+
+  useEffect(() => {
+    if (isKeyboardHandoffSession) setWrappedModalVisible(false);
+  }, [isKeyboardHandoffSession]);
 
   const showCopied = useCallback(() => {
     setShowCopiedToast(true);
@@ -459,9 +464,7 @@ export default function HomeScreen() {
         onClose={closeTranscriptModal}
       />
 
-      {wrappedModalVisible ? (
-        <WrappedModal visible={wrappedModalVisible} onClose={() => setWrappedModalVisible(false)} />
-      ) : null}
+      <WrappedModal visible={wrappedModalVisible} onClose={() => setWrappedModalVisible(false)} />
 
       <View className="px-4" style={[readableColumn, { paddingTop: insets.top + 8 }]}>
         <View className="min-h-[44px] flex-row items-center justify-between">
@@ -484,12 +487,6 @@ export default function HomeScreen() {
         </View>
         <KeyboardFullAccessBanner />
         <HardwareKeyboardNudgeBanner />
-        {showWrappedBanner ? (
-          <WrappedBanner
-            onOpen={() => setWrappedModalVisible(true)}
-            onDismiss={dismissWrappedBanner}
-          />
-        ) : null}
         {activeMode === 'cloud' ? (
           <UsageLimitBanner usage={usage} onPress={handleUsageWarningPress} />
         ) : null}
@@ -514,6 +511,13 @@ export default function HomeScreen() {
         showsVerticalScrollIndicator={false}
         contentContainerStyle={[readableColumn, { paddingBottom: insets.bottom + 16 }]}
       >
+        {showWrappedBanner ? (
+          <WrappedBanner
+            onOpen={() => setWrappedModalVisible(true)}
+            onDismiss={dismissWrappedBanner}
+            paused={wrappedModalVisible}
+          />
+        ) : null}
         <DictationAnalyticsCarousel
           transcripts={transcripts}
           dictatesInApp={dictatesInApp}

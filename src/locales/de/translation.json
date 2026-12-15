@@ -7756,13 +7756,13 @@
     "review": "Dein Link ist zur Prüfung gespeichert."
   },
   "wrapped": {
-    "dialogTitle": "2026 OpenWhispr Unwrapped",
-    "dialogDescription": "Dein privater Jahresrückblick ohne Datenspeicherung.",
-    "headerLabel": "OpenWhispr Unwrapped",
+    "dialogTitle": "2026 OpenWhispr Wrapped",
+    "dialogDescription": "Dein OpenWhispr Jahresrückblick.",
+    "headerLabel": "OpenWhispr Wrapped",
     "drumroll": "Trommelwirbel bitte...",
     "banner": {
-      "badge": "2026 Unwrapped",
-      "title": "Dein 2026 OpenWhispr Unwrapped ist da",
+      "badge": "2026 Wrapped",
+      "title": "Dein 2026 OpenWhispr Wrapped ist da",
       "cta": "2026 auspacken"
     },
     "actions": {
@@ -7792,7 +7792,7 @@
     "slides": {
       "cover": {
         "eyebrow": "Jahresrückblick 2026",
-        "question": "Dein 2026\nUnwrapped.",
+        "question": "Dein 2026\nWrapped.",
         "sub": "Wir haben alles ausgewertet, was du dieses Jahr diktiert hast."
       },
       "topWord": {
@@ -7804,42 +7804,41 @@
         "takeGuess": "Einfach mal raten",
         "guessAgain": "Nochmal raten",
         "answerHeadline": "Wir haben echt\nkeine Ahnung.",
-        "sub": "Wir speichern deine Transkripte nicht. Von uns aus hast du 2026 nur \"Sauerteig\" in Slack geflüstert."
+        "sub": "Wir lesen deine Transkripte nicht. Von uns aus hast du 2026 nur „Sauerteig“ in Slack geflüstert."
       },
       "peakHour": {
         "eyebrow": "Frage 02",
         "question": "Wann war deine chaotischste Diktier-Stunde?",
-        "chartLabel": "CLOUD-AKTIVITÄTSPROTOKOLL",
+        "chartLabel": "WERBEPROFIL-PROTOKOLL",
         "answerHeadline": "3:14 Uhr? Mittag?\nGeht uns nichts an.",
-        "sub": "Wir protokollieren weder deine nächtlichen Geistesblitze noch die Slack-Nachricht, die du wieder gelöscht hast."
+        "sub": "Wir erstellen kein Profil deiner nächtlichen Geistesblitze – und auch nicht der Slack-Nachricht, die du wieder gelöscht hast."
       },
       "aura": {
         "eyebrow": "Frage 03",
         "question": "Was war deine Sprach-Persönlichkeit 2026?",
         "badgeStat": "TOP 0,00 %",
         "answerHeadline": "Der Geist.",
-        "sub": "Kein Cloud-Profil. Kein Ad-Targeting. Für unsere Server bist du praktisch ein Gerücht."
+        "sub": "Kein Persönlichkeitsprofil. Keine Werbedossiers. Soweit irgendjemand weiß, bist du nur ein Gerücht."
       },
       "plotTwist": {
         "eyebrow": "Plot Twist",
         "question": "Moment — gibt es eine Zahl, die wir wirklich kennen?",
         "bigStat": "0 KB",
-        "architecturePill": "Zero-Retention-Architektur",
         "answerHeadline": "Null Bytes.",
-        "sub": "Deiner Stimme, Transkripte oder Meetings wurden 2026 verkauft, geteilt oder für KI-Training genutzt."
+        "sub": "Von deiner Stimme, deinen Transkripten oder Meetings wurde 2026 nichts verkauft, geteilt oder für KI-Training genutzt."
       },
       "summary": {
-        "eyebrow": "Mein 2026 OpenWhispr Unwrapped",
+        "eyebrow": "Mein 2026 OpenWhispr Wrapped",
         "question": "Hier gibt es nichts\nzu sehen. Wirklich.",
-        "sub": "Privates Diktieren & Meeting-Notizen, die auf deinem Rechner bleiben."
+        "sub": "Privates Diktieren & Meeting-Notizen, die allein dir gehören."
       },
       "meetingTopic": {
         "eyebrow": "Frage 04",
         "question": "Was war das Schrägste, worüber du in einem Meeting gesprochen hast?",
         "decryptCta": "Cloud-Entschlüsselung testen",
-        "accessDenied": "ZUGRIFF VERWEIGERT · NUR AUF DEINEM GERÄT ({{count}}x)",
+        "accessDenied": "ZUGRIFF VERWEIGERT · NUR FÜR DICH ({{count}}x)",
         "answerHeadline": "Dein Geheimnis ist\nbei dir sicher.",
-        "sub": "Wilde Abschweifungen, Off-the-Record-Nebenquests oder mutige Thesen – nichts davon hat dein Gerät verlassen."
+        "sub": "Wilde Abschweifungen, Off-the-Record-Nebenquests oder mutige Thesen – wir lesen deine Meetings nicht, und Meeting-Audio wird nie gespeichert."
       },
       "twin": {
         "eyebrow": "Frage 05",
@@ -7852,12 +7851,12 @@
       }
     },
     "shareCard": {
-      "badge": "2026 Unwrapped",
+      "badge": "2026 Wrapped",
       "headlineLine1": "Mein 2026 OpenWhispr",
       "headlineLine2": "Wrapped ist leer.",
       "statWordLabel": "Meistdiktiertes Wort",
       "statWordValue": "Keine Ahnung",
-      "statWordSub": "Transkripte nie gespeichert",
+      "statWordSub": "Transkripte bleiben privat",
       "statAuraLabel": "Sprach-Aura 2026",
       "statAuraValue": "Der Geist",
       "statAuraSub": "Top 0,00 % am privatesten",
@@ -7865,14 +7864,14 @@
       "statCloudValue": "0 Bytes",
       "statCloudSub": "Privat durch Architektur",
       "footerLeft": "OpenWhispr · Privates Diktieren & Notizen",
-      "footerRight": "0 Bytes gespeichert",
+      "footerRight": "0 Bytes verkauft oder trainiert",
       "statTwinLabel": "OpenWhispr-Zwilling",
       "statTwinValue": "Alle",
       "statTwinSub": "100 % Match, 0 % Daten"
     },
     "twins": {
       "everyone": "Alle",
-      "someoneOnMute": "Stummgeschaltet",
+      "someoneOnMute": "Auf Stumm",
       "strangerInTokyo": "In Tokio",
       "yourNeighbor": "Nachbar",
       "anotherGhost": "Ein Geist"

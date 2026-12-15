@@ -7756,13 +7756,13 @@
     "review": "Your referral is saved for review."
   },
   "wrapped": {
-    "dialogTitle": "2026 OpenWhispr Unwrapped",
-    "dialogDescription": "Your private, zero-data year in review.",
-    "headerLabel": "OpenWhispr Unwrapped",
+    "dialogTitle": "2026 OpenWhispr Wrapped",
+    "dialogDescription": "Your OpenWhispr year in review.",
+    "headerLabel": "OpenWhispr Wrapped",
     "drumroll": "Drumroll please...",
     "banner": {
-      "badge": "2026 Unwrapped",
-      "title": "Your 2026 OpenWhispr Unwrapped is ready",
+      "badge": "2026 Wrapped",
+      "title": "Your 2026 OpenWhispr Wrapped is ready",
       "cta": "Unwrap 2026"
     },
     "actions": {
@@ -7792,7 +7792,7 @@
     "slides": {
       "cover": {
         "eyebrow": "2026 Year in Review",
-        "question": "Your 2026\nUnwrapped.",
+        "question": "Your 2026\nWrapped.",
         "sub": "We crunched the numbers on everything you dictated this year."
       },
       "topWord": {
@@ -7804,42 +7804,41 @@
         "takeGuess": "Take a wild guess",
         "guessAgain": "Guess again",
         "answerHeadline": "We genuinely\nhave no idea.",
-        "sub": "We don't store your transcripts. For all we know, you spent 2026 whispering \"sourdough\" into Slack."
+        "sub": "We don't read your transcripts. For all we know, you spent 2026 whispering \"sourdough\" into Slack."
       },
       "peakHour": {
         "eyebrow": "Question 02",
         "question": "When was your most chaotic dictation hour?",
-        "chartLabel": "CLOUD ACTIVITY LOG",
+        "chartLabel": "AD-PROFILE ACTIVITY LOG",
         "answerHeadline": "3:14 AM? Noon?\nNot our business.",
-        "sub": "We don't log timestamps of your late-night brilliant startup ideas—or the Slack message you deleted before sending."
+        "sub": "We don't profile your late-night startup ideas—or the Slack message you deleted before sending."
       },
       "aura": {
         "eyebrow": "Question 03",
         "question": "What was your 2026 speaking personality?",
         "badgeStat": "TOP 0.00%",
         "answerHeadline": "The Ghost.",
-        "sub": "Zero cloud profile. Zero ad-targeting vibes. As far as our servers know, you are a rumor."
+        "sub": "Zero personality profile. Zero ad-targeting dossiers. As far as anyone knows, you are a rumor."
       },
       "plotTwist": {
         "eyebrow": "Plot Twist",
         "question": "Wait — is there one stat we actually know?",
         "bigStat": "0 KB",
-        "architecturePill": "Zero-retention architecture",
         "answerHeadline": "Zero bytes.",
         "sub": "Of your voice, transcripts, or meetings sold, shared, or used to train AI models in 2026."
       },
       "summary": {
-        "eyebrow": "My 2026 OpenWhispr Unwrapped",
+        "eyebrow": "My 2026 OpenWhispr Wrapped",
         "question": "Nothing to see\nhere. Literally.",
-        "sub": "Private voice dictation & meeting notes that stay on your machine."
+        "sub": "Private voice dictation & meeting notes that belong only to you."
       },
       "meetingTopic": {
         "eyebrow": "Question 04",
         "question": "What's the weirdest thing you spoke about in a meeting?",
         "decryptCta": "Attempt Cloud Decryption",
-        "accessDenied": "ACCESS DENIED · DEVICE ONLY ({{count}}x)",
+        "accessDenied": "ACCESS DENIED · YOUR EYES ONLY ({{count}}x)",
         "answerHeadline": "Your secret's\nsafe with you.",
-        "sub": "Wild tangents, off-the-record side quests, or bold takes—none of it ever left your device."
+        "sub": "Wild tangents, off-the-record side quests, or bold takes—we don't read your meetings, and meeting audio is never stored."
       },
       "twin": {
         "eyebrow": "Question 05",
@@ -7852,12 +7851,12 @@
       }
     },
     "shareCard": {
-      "badge": "2026 Unwrapped",
+      "badge": "2026 Wrapped",
       "headlineLine1": "My 2026 OpenWhispr",
       "headlineLine2": "Wrapped is empty.",
       "statWordLabel": "Most Dictated Word",
       "statWordValue": "No idea",
-      "statWordSub": "Transcripts never stored",
+      "statWordSub": "Transcripts stay private",
       "statAuraLabel": "2026 Voice Aura",
       "statAuraValue": "The Ghost",
       "statAuraSub": "Top 0.00% most private",
@@ -7865,7 +7864,7 @@
       "statCloudValue": "0 bytes",
       "statCloudSub": "Private by architecture",
       "footerLeft": "OpenWhispr · Private Voice Dictation & Notes",
-      "footerRight": "0 bytes retained",
+      "footerRight": "0 bytes sold or trained on",
       "statTwinLabel": "OpenWhispr Twin",
       "statTwinValue": "Everyone",
       "statTwinSub": "100% match, 0% data"

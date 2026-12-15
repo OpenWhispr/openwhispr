@@ -1,31 +1,36 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { Animated, Easing, Pressable, StyleSheet, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Svg, { Circle, Path } from 'react-native-svg';
 import { Text } from '@/components/ui/Text';
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { safeHaptics } from '@/lib/utils';
+import { useWrappedReducedMotion } from './wrappedSlides';
 
 interface WrappedBannerProps {
   onOpen: () => void;
   onDismiss: () => void;
+  paused?: boolean;
 }
+
+const DISMISS_HIT_SLOP = { top: 8, bottom: 8, left: 8, right: 8 };
 
 export function WrappedBrandTile({ size = 40 }: { size?: number }) {
   const iconSize = Math.round(size * 0.56);
+  const sizeStyle = useMemo(
+    () => ({
+      width: size,
+      height: size,
+      borderRadius: Math.round(size * 0.28),
+    }),
+    [size],
+  );
   return (
     <LinearGradient
       colors={['#5588F0', '#2056DF']}
       start={{ x: 0.5, y: 0 }}
       end={{ x: 0.5, y: 1 }}
-      style={[
-        styles.brandTile,
-        {
-          width: size,
-          height: size,
-          borderRadius: Math.round(size * 0.28),
-        },
-      ]}
+      style={[styles.brandTile, sizeStyle]}
     >
       <Svg width={iconSize} height={iconSize} viewBox="0 0 1024 1024">
         <Circle cx={512} cy={512} r={314} fill="none" stroke="#FFFFFF" strokeWidth={80} />
@@ -37,11 +42,17 @@ export function WrappedBrandTile({ size = 40 }: { size?: number }) {
   );
 }
 
-export function WrappedBanner({ onOpen, onDismiss }: WrappedBannerProps) {
+export function WrappedBanner({ onOpen, onDismiss, paused = false }: WrappedBannerProps) {
+  const reducedMotion = useWrappedReducedMotion();
   const spin = useRef(new Animated.Value(0)).current;
   const float = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
+    if (reducedMotion || paused) {
+      spin.setValue(0);
+      float.setValue(0);
+      return;
+    }
     const spinLoop = Animated.loop(
       Animated.timing(spin, {
         toValue: 1,
@@ -72,27 +83,45 @@ export function WrappedBanner({ onOpen, onDismiss }: WrappedBannerProps) {
       spinLoop.stop();
       floatLoop.stop();
     };
-  }, [float, spin]);
+  }, [float, paused, reducedMotion, spin]);
 
-  const rotate = spin.interpolate({
-    inputRange: [0, 1],
-    outputRange: ['0deg', '360deg'],
-  });
-  const translateY = float.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0, -4],
-  });
+  const starburstStyle = useMemo(
+    () => ({
+      transform: [
+        {
+          rotate: spin.interpolate({
+            inputRange: [0, 1],
+            outputRange: ['0deg', '360deg'],
+          }),
+        },
+      ],
+    }),
+    [spin],
+  );
+
+  const floatStyle = useMemo(
+    () => ({
+      transform: [
+        {
+          translateY: float.interpolate({
+            inputRange: [0, 1],
+            outputRange: [0, -4],
+          }),
+        },
+      ],
+    }),
+    [float],
+  );
 
   return (
-    <View style={styles.shadowWrapper} className="mt-3" testID="wrapped-banner">
+    <View style={styles.shadowWrapper} className="mx-4 mt-3" testID="wrapped-banner">
       <LinearGradient
         colors={['#121318', '#1B2142', '#2056DF']}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
         style={styles.card}
       >
-        {/* Rotating starburst accent */}
-        <Animated.View pointerEvents="none" style={[styles.starburst, { transform: [{ rotate }] }]}>
+        <Animated.View pointerEvents="none" style={[styles.starburst, starburstStyle]}>
           <Svg width={68} height={68} viewBox="0 0 64 64">
             <Path
               d="M32 2L38 24L60 22L42 36L52 56L32 44L12 56L22 36L4 22L26 24L32 2Z"
@@ -101,38 +130,35 @@ export function WrappedBanner({ onOpen, onDismiss }: WrappedBannerProps) {
           </Svg>
         </Animated.View>
 
-        {/* Dismiss button */}
         <Pressable
           onPress={() => {
             safeHaptics('light');
             onDismiss();
           }}
           accessibilityRole="button"
-          accessibilityLabel="Dismiss 2026 Unwrapped banner"
+          accessibilityLabel="Dismiss 2026 Wrapped banner"
           testID="wrapped-banner-dismiss"
-          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-          style={({ pressed }) => [styles.dismissButton, { opacity: pressed ? 0.55 : 0.75 }]}
+          hitSlop={DISMISS_HIT_SLOP}
+          style={({ pressed }) => [styles.dismissButton, pressed && styles.dismissButtonPressed]}
         >
           <SystemIcon name="xmark" mdName="X" size={13} color="#FFFFFF" />
         </Pressable>
 
-        {/* Top Row: Floating brand mark + Badge + Title */}
         <View className="flex-row items-center gap-3 pr-6">
-          <Animated.View style={{ transform: [{ translateY }] }}>
+          <Animated.View style={floatStyle}>
             <WrappedBrandTile size={40} />
           </Animated.View>
           <View className="min-w-0 flex-1">
             <View style={styles.badge}>
               <View style={styles.badgeDot} />
-              <Text style={styles.badgeText}>2026 UNWRAPPED</Text>
+              <Text style={styles.badgeText}>2026 WRAPPED</Text>
             </View>
             <Text style={styles.title} numberOfLines={2}>
-              Your 2026 OpenWhispr Unwrapped is ready
+              Your 2026 OpenWhispr Wrapped is ready
             </Text>
           </View>
         </View>
 
-        {/* Full-width lime CTA pill */}
         <Pressable
           onPress={() => {
             safeHaptics('selection');
@@ -141,10 +167,7 @@ export function WrappedBanner({ onOpen, onDismiss }: WrappedBannerProps) {
           accessibilityRole="button"
           accessibilityLabel="Unwrap 2026"
           testID="wrapped-banner-cta"
-          style={({ pressed }) => [
-            styles.ctaButton,
-            { transform: [{ scale: pressed ? 0.98 : 1 }], opacity: pressed ? 0.9 : 1 },
-          ]}
+          style={({ pressed }) => [styles.ctaButton, pressed && styles.ctaButtonPressed]}
         >
           <Text style={styles.ctaText}>Unwrap 2026</Text>
           <SystemIcon name="arrow.right" mdName="ArrowRight" size={14} color="#111115" />
@@ -194,6 +217,10 @@ const styles = StyleSheet.create({
     borderRadius: 13,
     alignItems: 'center',
     justifyContent: 'center',
+    opacity: 0.75,
+  },
+  dismissButtonPressed: {
+    opacity: 0.55,
   },
   badge: {
     alignSelf: 'flex-start',
@@ -234,6 +261,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
+  },
+  ctaButtonPressed: {
+    opacity: 0.9,
+    transform: [{ scale: 0.98 }],
   },
   ctaText: {
     color: '#111115',

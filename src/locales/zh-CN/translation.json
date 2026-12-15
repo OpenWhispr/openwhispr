@@ -7756,13 +7756,13 @@
     "review": "您的链接已保存，等待审核。"
   },
   "wrapped": {
-    "dialogTitle": "2026 OpenWhispr 年度“无”总结",
-    "dialogDescription": "零云端存储的私密年度回顾。",
-    "headerLabel": "OpenWhispr Unwrapped",
+    "dialogTitle": "2026 OpenWhispr Wrapped",
+    "dialogDescription": "你的 OpenWhispr 年度回顾。",
+    "headerLabel": "OpenWhispr Wrapped",
     "drumroll": "激动人心的时刻……",
     "banner": {
-      "badge": "2026 Unwrapped",
-      "title": "你的 2026 OpenWhispr 年度总结来了",
+      "badge": "2026 Wrapped",
+      "title": "你的 2026 OpenWhispr Wrapped 来了",
       "cta": "拆开 2026"
     },
     "actions": {
@@ -7792,7 +7792,7 @@
     "slides": {
       "cover": {
         "eyebrow": "2026 年度回顾",
-        "question": "你的 2026\nUnwrapped。",
+        "question": "你的 2026\nWrapped。",
         "sub": "我们统计了你今年语音输入的所有内容。"
       },
       "topWord": {
@@ -7804,42 +7804,41 @@
         "takeGuess": "随便猜一个",
         "guessAgain": "再猜一次",
         "answerHeadline": "我们真的\n一无所知。",
-        "sub": "我们不存储你的转写内容。就算你一整年都在 Slack 里默念“酸面包”，我们也无从得知。"
+        "sub": "我们不阅读你的转写内容。就算你一整年都在 Slack 里默念“酸面包”，我们也无从得知。"
       },
       "peakHour": {
         "eyebrow": "问题 02",
         "question": "你最上头的语音输入时段是几点？",
-        "chartLabel": "云端活动日志",
+        "chartLabel": "广告画像活动日志",
         "answerHeadline": "凌晨 3:14？中午？\n不关我们的事。",
-        "sub": "我们不会记录你深夜灵光一现的时间，也不会记录你发前删掉的 Slack 消息。"
+        "sub": "我们不会为你深夜灵光一现的想法建档，也不会追踪你发前删掉的 Slack 消息。"
       },
       "aura": {
         "eyebrow": "问题 03",
         "question": "你的 2026 语音人格是什么？",
         "badgeStat": "前 0.00%",
         "answerHeadline": "幽灵。",
-        "sub": "零云端画像，零广告追踪。在我们的服务器眼里，你只是个传说。"
+        "sub": "零性格画像，零广告定向档案。在任何人眼里，你只是个传说。"
       },
       "plotTwist": {
         "eyebrow": "反转",
         "question": "等等 — 有一个数字我们确实知道",
         "bigStat": "0 KB",
-        "architecturePill": "零留存架构",
         "answerHeadline": "零字节。",
         "sub": "2026 年被出售、共享或用于训练 AI 模型的你的语音、转写与会议数据总量。"
       },
       "summary": {
-        "eyebrow": "我的 2026 OpenWhispr Unwrapped",
+        "eyebrow": "我的 2026 OpenWhispr Wrapped",
         "question": "这里真的\n什么都没有。",
-        "sub": "始终留在你电脑上的私密语音输入与会议笔记。"
+        "sub": "只属于你的私密语音输入与会议笔记。"
       },
       "meetingTopic": {
         "eyebrow": "问题 04",
         "question": "你在会议里聊过最离谱的话题是什么？",
         "decryptCta": "尝试云端解密",
-        "accessDenied": "拒绝访问 · 仅保存在你的设备（{{count}} 次）",
+        "accessDenied": "拒绝访问 · 仅你可见（{{count}} 次）",
         "answerHeadline": "你的秘密，\n只有你自己知道。",
-        "sub": "天马行空的跑题、私下吐槽，还是大胆发言——这些内容从未离开过你的设备。"
+        "sub": "天马行空的跑题、私下吐槽，还是大胆发言——我们不阅读你的会议内容，也从不存储会议音频。"
       },
       "twin": {
         "eyebrow": "问题 05",
@@ -7852,12 +7851,12 @@
       }
     },
     "shareCard": {
-      "badge": "2026 Unwrapped",
+      "badge": "2026 Wrapped",
       "headlineLine1": "我的 2026 OpenWhispr",
-      "headlineLine2": "年度总结一片空白。",
+      "headlineLine2": "Wrapped 一片空白。",
       "statWordLabel": "年度高频词",
       "statWordValue": "完全不知",
-      "statWordSub": "转写内容从不留存",
+      "statWordSub": "转写内容保持私密",
       "statAuraLabel": "2026 语音气质",
       "statAuraValue": "幽灵",
       "statAuraSub": "前 0.00% 极致私密",
@@ -7865,7 +7864,7 @@
       "statCloudValue": "0 字节",
       "statCloudSub": "架构级隐私保护",
       "footerLeft": "OpenWhispr · 私密语音输入与会议笔记",
-      "footerRight": "云端留存 0 字节",
+      "footerRight": "0 字节被出售或用于训练",
       "statTwinLabel": "OpenWhispr 双胞胎",
       "statTwinValue": "所有人",
       "statTwinSub": "100% 匹配，0% 数据"

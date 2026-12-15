@@ -1,5 +1,5 @@
 /* ==========================================================================
-   OpenWhispr Wrapped — Spotify-Wrapped-inspired kinetic motion choreography
+   OpenWhispr Wrapped — kinetic motion choreography
    ========================================================================== */
 
 /* Directional slide entrances */
@@ -25,7 +25,7 @@
   }
 }
 
-/* Masked kinetic typography rise (Spotify / Apple reel style) */
+/* Masked kinetic typography rise */
 @keyframes wrapped-mask-rise {
   0% {
     opacity: 0;
@@ -85,13 +85,13 @@
   }
 }
 
-/* Drifting diagonal graphic stripes & contour waves (Spotify Wrapped poster texture) */
+/* Compositor-only drifting diagonal stripes & contour waves */
 @keyframes wrapped-stripes-drift {
   from {
-    background-position: 0 0;
+    transform: translate3d(0, 0, 0);
   }
   to {
-    background-position: 72px 72px;
+    transform: translate3d(72px, 72px, 0);
   }
 }
 
@@ -105,20 +105,17 @@
   }
 }
 
-/* Morphing Spotify-style liquid mesh blobs */
+/* Compositor-only floating mesh blobs (transform only, no border-radius repaints) */
 @keyframes wrapped-blob-morph-a {
   0%,
   100% {
     transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
-    border-radius: 42% 58% 62% 38% / 45% 42% 58% 55%;
   }
   33% {
-    transform: translate3d(-24px, 22px, 0) scale(1.18) rotate(35deg);
-    border-radius: 58% 42% 36% 64% / 55% 60% 40% 45%;
+    transform: translate3d(-24px, 22px, 0) scale(1.16, 1.06) rotate(35deg);
   }
   66% {
-    transform: translate3d(18px, -14px, 0) scale(0.94) rotate(-25deg);
-    border-radius: 38% 62% 55% 45% / 62% 38% 62% 38%;
+    transform: translate3d(18px, -14px, 0) scale(0.94, 1.08) rotate(-25deg);
   }
 }
 
@@ -126,11 +123,9 @@
   0%,
   100% {
     transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
-    border-radius: 55% 45% 40% 60% / 50% 62% 38% 50%;
   }
   50% {
-    transform: translate3d(26px, -24px, 0) scale(1.22) rotate(-42deg);
-    border-radius: 40% 60% 62% 38% / 64% 40% 60% 36%;
+    transform: translate3d(26px, -24px, 0) scale(1.2, 1.05) rotate(-42deg);
   }
 }
 
@@ -150,12 +145,10 @@
   0% {
     opacity: 0.9;
     transform: translate(-50%, -50%) scale(0.15);
-    border-width: 10px;
   }
   100% {
     opacity: 0;
     transform: translate(-50%, -50%) scale(3.4);
-    border-width: 1px;
   }
 }
 
@@ -266,12 +259,10 @@
   0% {
     opacity: 0.45;
     transform: translate3d(0, -14px, 0) scale(0.95);
-    filter: blur(1.5px);
   }
   100% {
     opacity: 1;
     transform: translate3d(0, 0, 0) scale(1);
-    filter: blur(0);
   }
 }
 
@@ -329,7 +320,7 @@
   }
 }
 
-/* Slide 5 (Aura): Ghost materialize, bob, eye blink, orbiting satellites */
+/* Slide 4 (Aura): Ghost materialize, bob, eye blink, orbiting satellites */
 @keyframes wrapped-ghost-bob {
   0%,
   100% {
@@ -361,8 +352,27 @@
   }
 }
 
-/* Slide 6 (Dictionary): Scanline sweep, shake, heavy stamp */
-@keyframes wrapped-shake {
+/* Slide 5 (Meeting Topic): Alternating shake keyframes so clicks replay without remounting */
+@keyframes wrapped-shake-a {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  18% {
+    transform: translate3d(-9px, 0, 0) rotate(-1.5deg);
+  }
+  36% {
+    transform: translate3d(9px, 0, 0) rotate(1.5deg);
+  }
+  54% {
+    transform: translate3d(-6px, 0, 0) rotate(-0.8deg);
+  }
+  72% {
+    transform: translate3d(5px, 0, 0) rotate(0.6deg);
+  }
+}
+
+@keyframes wrapped-shake-b {
   0%,
   100% {
     transform: translate3d(0, 0, 0);
@@ -413,7 +423,7 @@
   }
 }
 
-/* Slide 7 (OpenWhispr Twin): Two silhouettes slide together into a 100% match Venn merge */
+/* Slide 6 (OpenWhispr Twin): Two silhouettes slide together into a 100% match Venn merge */
 @keyframes wrapped-twin-left {
   0% {
     opacity: 0;
@@ -459,7 +469,7 @@
   }
 }
 
-/* Slide 8 (Plot Twist): High-speed odometer roll + 0 KB slam */
+/* Slide 7 (Plot Twist): High-speed odometer roll + 0 KB slam */
 @keyframes wrapped-odometer-tick {
   from {
     opacity: 0.5;
@@ -490,12 +500,41 @@
 }
 
 /* Utility classes */
+.wrapped-stage-bg {
+  transform: translate3d(var(--wrapped-px, 0px), var(--wrapped-py, 0px), 0);
+}
+
+.wrapped-card-tilt {
+  transform: perspective(850px) rotateX(var(--wrapped-rx, 0deg)) rotateY(var(--wrapped-ry, 0deg));
+}
+
+.wrapped-card-glare {
+  background: radial-gradient(
+    circle at var(--wrapped-gx, 50%) var(--wrapped-gy, 50%),
+    rgba(216, 255, 78, 0.5),
+    transparent 60%
+  );
+}
+
+.wrapped-paused,
+.wrapped-paused * {
+  animation-play-state: paused !important;
+}
+
 .wrapped-enter-next {
   animation: wrapped-enter-next 0.4s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .wrapped-enter-prev {
   animation: wrapped-enter-prev 0.4s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+[dir="rtl"] .wrapped-enter-next {
+  animation-name: wrapped-enter-prev;
+}
+
+[dir="rtl"] .wrapped-enter-prev {
+  animation-name: wrapped-enter-next;
 }
 
 .wrapped-mask-wrap {
@@ -548,10 +587,12 @@
 }
 
 .wrapped-orb-a {
+  border-radius: 46% 54% 58% 42% / 48% 44% 56% 52%;
   animation: wrapped-blob-morph-a 8.5s ease-in-out infinite;
 }
 
 .wrapped-orb-b {
+  border-radius: 54% 46% 42% 58% / 52% 60% 40% 48%;
   animation: wrapped-blob-morph-b 10.5s ease-in-out infinite;
 }
 
@@ -566,13 +607,16 @@
   width: 110px;
   height: 110px;
   border-radius: 9999px;
+  border-width: 6px;
   border-style: solid;
   pointer-events: none;
+  opacity: 0;
   animation: wrapped-shockwave 0.72s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .wrapped-curtain-flash {
   pointer-events: none;
+  opacity: 0;
   animation: wrapped-curtain-flash 0.48s ease-out both;
 }
 
@@ -621,6 +665,7 @@
     rgba(255, 255, 255, 0.5) 50%,
     transparent 100%
   );
+  transform: translateX(-140%) skewX(-22deg);
   animation: wrapped-sheen 2.6s ease-in-out infinite;
   pointer-events: none;
 }
@@ -633,6 +678,7 @@
   height: 18px;
   border-radius: 9999px;
   pointer-events: none;
+  opacity: 0;
   animation: wrapped-spark 0.62s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
@@ -676,6 +722,14 @@
   animation: wrapped-twin-right 0.56s cubic-bezier(0.22, 1, 0.36, 1) 0.12s both;
 }
 
+[dir="rtl"] .wrapped-twin-left {
+  animation-name: wrapped-twin-right;
+}
+
+[dir="rtl"] .wrapped-twin-right {
+  animation-name: wrapped-twin-left;
+}
+
 .wrapped-match-pop {
   animation: wrapped-match-pop 0.45s cubic-bezier(0.22, 1, 0.36, 1) 0.36s both;
 }
@@ -688,8 +742,12 @@
   animation: wrapped-zero-land 0.54s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-.wrapped-anim-shake {
-  animation: wrapped-shake 0.38s ease-in-out;
+.wrapped-anim-shake-a {
+  animation: wrapped-shake-a 0.38s ease-in-out;
+}
+
+.wrapped-anim-shake-b {
+  animation: wrapped-shake-b 0.38s ease-in-out;
 }
 
 .wrapped-anim-stamp {
@@ -697,6 +755,7 @@
 }
 
 .wrapped-scanline {
+  opacity: 0;
   animation: wrapped-scanline 0.48s ease-out both;
 }
 
@@ -729,6 +788,18 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .wrapped-shockwave,
+  .wrapped-curtain-flash,
+  .wrapped-spark,
+  .wrapped-scanline,
+  .wrapped-btn-sheen::after,
+  .wrapped-orbit-dot,
+  .wrapped-orbit-dot-slow,
+  .wrapped-ripple,
+  .wrapped-ripple-delayed {
+    display: none !important;
+  }
+
   .wrapped-enter-next,
   .wrapped-enter-prev,
   .wrapped-mask-rise,
@@ -741,32 +812,24 @@
   .wrapped-orb-a,
   .wrapped-orb-b,
   .wrapped-ribbon-wave,
-  .wrapped-shockwave,
-  .wrapped-curtain-flash,
   .wrapped-eq-bar,
   .wrapped-anim-float,
   .wrapped-anim-spin,
   .wrapped-anim-spin-reverse,
-  .wrapped-ripple,
-  .wrapped-ripple-delayed,
   .wrapped-wiggle,
-  .wrapped-btn-sheen::after,
-  .wrapped-spark,
   .wrapped-slot-tick,
   .wrapped-slot-land,
   .wrapped-bar-groove-crash,
   .wrapped-ghost-bob,
   .wrapped-ghost-eyes,
-  .wrapped-orbit-dot,
-  .wrapped-orbit-dot-slow,
   .wrapped-twin-left,
   .wrapped-twin-right,
   .wrapped-match-pop,
   .wrapped-odometer-tick,
   .wrapped-zero-land,
-  .wrapped-anim-shake,
-  .wrapped-anim-stamp,
-  .wrapped-scanline {
-    animation: none;
+  .wrapped-anim-shake-a,
+  .wrapped-anim-shake-b,
+  .wrapped-anim-stamp {
+    animation: none !important;
   }
 }
