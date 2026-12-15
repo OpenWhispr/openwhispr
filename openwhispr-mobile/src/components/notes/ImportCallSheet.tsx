@@ -1,17 +1,18 @@
 import { useEffect, useRef, useState, type ComponentProps } from 'react';
-import { Alert, View } from 'react-native';
+import { Alert, Platform, View } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
-import { router } from 'expo-router';
+import { router, type Href } from 'expo-router';
 import { FormSheet } from '@/components/ui/FormSheet';
 import { Text } from '@/components/ui/Text';
 import { SystemIcon } from '@/components/ui/SystemIcon';
 import { GroupedList } from '@/components/notes/GroupedList';
 import { useMeetingOpen } from '@/components/notes/liveMeetingNote';
 import { canRunCloudMeeting } from '@/lib/accountAccess';
+import { validatePickedCallAudio } from '@/lib/callImportAudio';
+import { CallImportError, toFriendlyCallImportError } from '@/lib/callImportError';
 import { LOCAL_MODEL_TITLES } from '@/lib/localModelCatalog';
 import { modelDownloadHref } from '@/lib/modelDownloadLink';
-import { toFriendlyCallImportError } from '@/lib/callImportError';
 import { safeHaptics } from '@/lib/utils';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useNotesStore } from '@/store/useNotesStore';
@@ -22,7 +23,7 @@ interface ImportCallSheetProps {
   onClose: () => void;
   folderId?: number;
   spaceId?: number;
-  /** Set when opened from a team space or one of its folders (independent of transient spaceFolders cache). */
+  /** Set when opened from a team space or one of its folders. */
   isTeamContext?: boolean;
 }
 
@@ -33,37 +34,7 @@ interface GuideStep {
   description: string;
 }
 
-const ALLOWED_AUDIO_EXTENSIONS = new Set([
-  'm4a',
-  'mp3',
-  'wav',
-  'aac',
-  'caf',
-  'aiff',
-  'aif',
-  'flac',
-  'mp4',
-]);
-
-const UNSUPPORTED_OPUS_EXTENSIONS = new Set(['opus', 'ogg', 'webm']);
-
-const ALLOWED_AUDIO_MIME_TYPES = new Set([
-  'audio/m4a',
-  'audio/x-m4a',
-  'audio/mp4',
-  'audio/mpeg',
-  'audio/mp3',
-  'audio/wav',
-  'audio/x-wav',
-  'audio/wave',
-  'audio/aac',
-  'audio/x-caf',
-  'audio/aiff',
-  'audio/x-aiff',
-  'audio/flac',
-  'audio/x-flac',
-  'video/mp4',
-]);
+type ImportPhase = 'idle' | 'checking' | 'picking' | 'importing';
 
 const IOS_CALL_STEPS: readonly GuideStep[] = [
   {
@@ -87,22 +58,6 @@ const IOS_CALL_STEPS: readonly GuideStep[] = [
   },
 ];
 
-function validatePickedAudio(name?: string | null, mimeType?: string | null): string | null {
-  const ext = name?.includes('.') ? name.split('.').pop()?.toLowerCase() : undefined;
-  const baseMime = mimeType?.split(';')[0]?.trim().toLowerCase();
-  if (
-    (ext && UNSUPPORTED_OPUS_EXTENSIONS.has(ext)) ||
-    baseMime === 'audio/ogg' ||
-    baseMime === 'audio/opus' ||
-    baseMime === 'audio/webm'
-  ) {
-    return "This audio format can't be imported into call notes yet. Export the recording as M4A, WAV, or MP3 and try again.";
-  }
-  if (ext && ALLOWED_AUDIO_EXTENSIONS.has(ext)) return null;
-  if (baseMime && ALLOWED_AUDIO_MIME_TYPES.has(baseMime)) return null;
-  return 'Unsupported file type. Please choose an M4A, WAV, MP3, AAC, CAF, AIFF, or FLAC file.';
-}
-
 export function ImportCallSheet({
   visible,
   onClose,
@@ -110,13 +65,18 @@ export function ImportCallSheet({
   spaceId,
   isTeamContext: isTeamContextProp,
 }: ImportCallSheetProps) {
-  const [isImporting, setIsImporting] = useState(false);
+  const [phase, setPhase] = useState<ImportPhase>('idle');
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const activeMode = useProcessingModeStore((s) => s.activeMode);
-  const spaceFolders = useNotesStore((s) => s.spaceFolders);
+  const isFolderInSpace = useNotesStore((s) =>
+    visible && isTeamContextProp === undefined && spaceId == null && folderId != null
+      ? s.spaceFolders.some((f) => f.id === folderId)
+      : false,
+  );
   const isMeetingOpen = useMeetingOpen();
-  const importingRef = useRef(false);
+  const busyRef = useRef(false);
   const mountedRef = useRef(true);
+  const pendingHrefRef = useRef<Href | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -127,62 +87,89 @@ export function ImportCallSheet({
 
   useEffect(() => {
     if (!visible) return;
-    if (!importingRef.current) {
+    pendingHrefRef.current = null;
+    if (!busyRef.current) {
       setErrorMessage(null);
     }
   }, [visible]);
 
-  const isTeamContext =
-    isTeamContextProp ??
-    (spaceId != null || (folderId != null && spaceFolders.some((f) => f.id === folderId)));
+  const isTeamContext = isTeamContextProp ?? (spaceId != null || isFolderInSpace);
   const showPrivateRedirectNotice = activeMode === 'private' && isTeamContext;
 
+  const closeAndNavigate = (href: Href) => {
+    if (Platform.OS === 'ios') {
+      pendingHrefRef.current = href;
+      onClose();
+    } else {
+      onClose();
+      router.push(href);
+    }
+  };
+
+  const handleModalDismiss = () => {
+    const href = pendingHrefRef.current;
+    if (!href) return;
+    pendingHrefRef.current = null;
+    router.push(href);
+  };
+
   const handleClose = () => {
-    if (importingRef.current) return;
+    if (busyRef.current) return;
     onClose();
   };
 
   const handlePickAudio = async () => {
-    if (importingRef.current || isMeetingOpen) return;
+    if (busyRef.current || isMeetingOpen) return;
+    busyRef.current = true;
+    setPhase('checking');
     setErrorMessage(null);
 
-    // Check local speech model readiness upfront so users don't download a large iCloud file
-    // via DocumentPicker only to fail immediately afterward.
-    const store = useNotesStore.getState();
-    const user = useAuthStore.getState().user;
-    const mode = useProcessingModeStore.getState().activeMode;
-    const useCloud = canRunCloudMeeting(user, mode);
-    if (!useCloud && !(await store.isLocalAsrModelReady())) {
-      if (!mountedRef.current) return;
-      if (mode === 'private') {
-        const missing = await store.missingMeetingAsrModel();
-        if (!mountedRef.current) return;
-        const title = missing ? LOCAL_MODEL_TITLES[missing] : 'an on-device speech model';
-        Alert.alert(
-          'Speech model needed',
-          `Download ${title} in Settings → AI Models → Dictation → Manage downloads, then try again.`,
-          [
-            { text: 'Not now', style: 'cancel' },
-            {
-              text: 'Download',
-              onPress: () => {
-                onClose();
-                router.push(modelDownloadHref('speech'));
-              },
-            },
-          ],
-        );
-      } else {
-        setErrorMessage(
-          'Sign in to import call recordings in Cloud mode, or download an on-device speech model in Settings → AI Models.',
-        );
-      }
-      return;
-    }
-
-    importingRef.current = true;
     let pickedCacheUri: string | null = null;
     try {
+      // Check local speech model readiness upfront so users don't download a large iCloud file
+      // via DocumentPicker only to fail immediately afterward.
+      const store = useNotesStore.getState();
+      const auth = useAuthStore.getState();
+      const user = auth.user;
+      const mode = useProcessingModeStore.getState().activeMode;
+      const isPrivate = mode === 'private' || auth.isGuest;
+      const useCloud = canRunCloudMeeting(user, isPrivate ? 'private' : mode);
+      if (!useCloud && !(await store.isLocalAsrModelReady())) {
+        if (!mountedRef.current) return;
+        if (isPrivate) {
+          const missing = await store.missingMeetingAsrModel();
+          if (!mountedRef.current) return;
+          const title = missing ? LOCAL_MODEL_TITLES[missing] : 'an on-device speech model';
+          Alert.alert(
+            'Speech model needed',
+            `Download ${title} in Account → AI Models → Dictation → Manage downloads, then try again.`,
+            [
+              { text: 'Not now', style: 'cancel' },
+              {
+                text: 'Download',
+                onPress: () => closeAndNavigate(modelDownloadHref('speech')),
+              },
+            ],
+          );
+        } else {
+          const anonymous = user?.isAnonymous === true;
+          const message = anonymous
+            ? 'Create an account to import call recordings in Cloud mode, or download an on-device speech model in Account → AI Models.'
+            : 'Sign in to import call recordings in Cloud mode, or download an on-device speech model in Account → AI Models.';
+          setErrorMessage(message);
+          Alert.alert(anonymous ? 'Create an account' : 'Sign in required', message, [
+            { text: 'Cancel', style: 'cancel' },
+            anonymous
+              ? { text: 'Create Account', onPress: () => closeAndNavigate('/auth') }
+              : { text: 'Account', onPress: () => closeAndNavigate('/(account)') },
+          ]);
+        }
+        return;
+      }
+
+      if (!mountedRef.current) return;
+      setPhase('picking');
+
       const result = await DocumentPicker.getDocumentAsync({
         type: ['audio/*', 'video/mp4'],
         copyToCacheDirectory: true,
@@ -193,13 +180,13 @@ export function ImportCallSheet({
       const asset = result.assets[0];
       pickedCacheUri = asset.uri;
 
-      const validationError = validatePickedAudio(asset.name, asset.mimeType);
+      const validationError = validatePickedCallAudio(asset.name, asset.mimeType);
       if (validationError) {
-        throw new Error(validationError);
+        throw new CallImportError('UNSUPPORTED_FORMAT', validationError);
       }
 
       if (mountedRef.current) {
-        setIsImporting(true);
+        setPhase('importing');
       }
 
       const note = await store.importAudioIntoMeetingNote({
@@ -211,17 +198,16 @@ export function ImportCallSheet({
       safeHaptics('success');
       if (!mountedRef.current) return;
       store.setActiveNoteId(note.id);
-      onClose();
-      router.push(`/(tabs)/(notes)/${note.id}`);
+      closeAndNavigate(`/(tabs)/(notes)/${note.id}`);
     } catch (error) {
       safeHaptics('error');
       if (mountedRef.current) {
         setErrorMessage(toFriendlyCallImportError(error));
       }
     } finally {
-      importingRef.current = false;
+      busyRef.current = false;
       if (mountedRef.current) {
-        setIsImporting(false);
+        setPhase('idle');
       }
       if (pickedCacheUri) {
         FileSystem.deleteAsync(pickedCacheUri, { idempotent: true }).catch(() => undefined);
@@ -233,15 +219,34 @@ export function ImportCallSheet({
     <FormSheet
       visible={visible}
       onClose={handleClose}
-      dismissible={!isImporting}
-      isSubmitting={isImporting}
+      onDismiss={handleModalDismiss}
+      dismissible={phase === 'idle'}
+      isSubmitting={phase === 'importing'}
       title="Import Call Recording"
       subtitle="Turn an iPhone call recording or voice memo into a transcript and post-call summary."
-      submitLabel={isImporting ? 'Importing…' : 'Choose Audio File'}
-      canSubmit={!isImporting && !isMeetingOpen}
+      submitLabel={phase === 'importing' ? 'Importing…' : 'Choose Audio File'}
+      canSubmit={phase === 'idle' && !isMeetingOpen}
       onSubmit={handlePickAudio}
     >
       <View className="pb-4">
+        {errorMessage ? (
+          <Text
+            accessibilityLiveRegion="polite"
+            className="mb-4 px-1 text-[13px] leading-[18px] text-systemRed"
+          >
+            {errorMessage}
+          </Text>
+        ) : null}
+
+        {isMeetingOpen ? (
+          <Text
+            accessibilityLiveRegion="polite"
+            className="mb-4 px-1 text-[13px] leading-[18px] text-secondaryLabel"
+          >
+            Finish your current meeting recording before importing a call.
+          </Text>
+        ) : null}
+
         <GroupedList>
           {IOS_CALL_STEPS.map((step) => (
             <GroupedList.Row
@@ -260,27 +265,9 @@ export function ImportCallSheet({
           ))}
         </GroupedList>
 
-        {isMeetingOpen ? (
-          <Text
-            accessibilityLiveRegion="polite"
-            className="mt-4 px-1 text-[13px] leading-[18px] text-secondaryLabel"
-          >
-            Finish your current meeting recording before importing a call.
-          </Text>
-        ) : null}
-
         {showPrivateRedirectNotice ? (
           <Text className="mt-4 px-1 text-[13px] leading-[18px] text-secondaryLabel">
             Private mode saves imported calls to your Private Meetings folder.
-          </Text>
-        ) : null}
-
-        {errorMessage ? (
-          <Text
-            accessibilityLiveRegion="polite"
-            className="mt-4 px-1 text-[13px] leading-[18px] text-systemRed"
-          >
-            {errorMessage}
           </Text>
         ) : null}
       </View>

@@ -16,6 +16,7 @@ const {
   writePlist,
   applyBuildSettingsToTarget,
   resolveDevelopmentTeamId,
+  ensureExtensionGroup,
   ensureEmbeddedExtension,
   ensureTargetDependency,
   ensureBuildFileForSource,
@@ -127,19 +128,17 @@ function withActivityExtension(config) {
     const developmentTeamId = resolveDevelopmentTeamId(cfg, xcodeProject);
     writeExtensionSupportFiles(platformProjectRoot, environment);
 
-    const existingTarget = xcodeProject.pbxTargetByName(EXTENSION_NAME);
+    const existingTargetUuid = findTargetUuidByName(xcodeProject, EXTENSION_NAME);
     let targetKey;
     let productRefUuid;
 
-    if (existingTarget) {
-      targetKey = existingTarget.uuid;
+    if (existingTargetUuid) {
+      targetKey = existingTargetUuid;
       const nativeTargets = xcodeProject.pbxNativeTargetSection();
       productRefUuid = nativeTargets?.[targetKey]?.productReference;
       ensureSourcesBuildPhaseExists(xcodeProject, targetKey);
     } else {
-      const extensionGroupKey = xcodeProject.pbxCreateGroup(EXTENSION_NAME, EXTENSION_NAME);
-      const mainGroupKey = xcodeProject.getFirstProject().firstProject.mainGroup;
-      xcodeProject.addToPbxGroup(extensionGroupKey, mainGroupKey);
+      const extensionGroupKey = ensureExtensionGroup(xcodeProject, EXTENSION_NAME);
 
       xcodeProject.addFile('Info.plist', extensionGroupKey, {
         lastKnownFileType: 'text.plist.xml',
@@ -200,7 +199,7 @@ function withActivityExtension(config) {
       ensureEmbeddedExtension(xcodeProject, mainTarget.uuid, EXTENSION_NAME, productRefUuid);
     }
 
-    if (existingTarget) {
+    if (existingTargetUuid) {
       console.log(`[activity-extension] Updated ${EXTENSION_NAME} target build settings`);
     } else {
       console.log(`[activity-extension] Added ${EXTENSION_NAME} target to Xcode project`);
@@ -236,12 +235,7 @@ function withActivityExtension(config) {
       }
       ensureSourcesBuildPhaseExists(xcodeProject, extensionTargetUuid);
 
-      let extensionGroupKey = xcodeProject.findPBXGroupKey({ name: EXTENSION_NAME });
-      if (!extensionGroupKey) {
-        extensionGroupKey = xcodeProject.pbxCreateGroup(EXTENSION_NAME, EXTENSION_NAME);
-        const mainGroupKey = xcodeProject.getFirstProject().firstProject.mainGroup;
-        xcodeProject.addToPbxGroup(extensionGroupKey, mainGroupKey);
-      }
+      const extensionGroupKey = ensureExtensionGroup(xcodeProject, EXTENSION_NAME);
 
       for (const fileName of TARGET_SOURCES) {
         if (!findFileReferenceUuidByBasename(xcodeProject, fileName)) {

@@ -20,7 +20,12 @@ export const DEFAULT_MIN_SEGMENT_MS = 1500;
 export interface DiarizationDeps {
   transcribe: (
     audioUri: string,
-    opts: { wordTimestamps: boolean; modelName?: string; language?: string },
+    opts: {
+      wordTimestamps: boolean;
+      segmentTimestamps?: boolean;
+      modelName?: string;
+      language?: string;
+    },
   ) => Promise<TranscriptionResponse>;
   diarizer: Diarizer;
   repo: {
@@ -103,7 +108,7 @@ function buildUndiarizedSegments(
     (sum, seg) => sum + seg.text.split(/\s+/).filter(Boolean).length,
     0,
   );
-  const looksWordLevel = nonEmpty.length > 3 && totalWords / nonEmpty.length <= 2;
+  const looksWordLevel = nonEmpty.length > 1 && totalWords / nonEmpty.length <= 2;
   if (!looksWordLevel) {
     return nonEmpty.map((seg) => ({
       noteId,
@@ -134,7 +139,7 @@ function buildUndiarizedSegments(
   for (const token of nonEmpty) {
     if (parts.length > 0) {
       const gapMs = token.startMs - segEndMs;
-      const prevEndsSentence = /[.!?]["')\]]*$/.test(parts[parts.length - 1]);
+      const prevEndsSentence = /[.!?。！？]["')\]」』】]*$/.test(parts[parts.length - 1]);
       const spanMs = token.endMs - segStartMs;
       if (
         gapMs >= UNDIARIZED_PAUSE_BREAK_MS ||
@@ -144,12 +149,15 @@ function buildUndiarizedSegments(
       ) {
         flush();
         segStartMs = token.startMs;
+        segEndMs = token.endMs;
+      } else {
+        segEndMs = Math.max(segEndMs, token.endMs);
       }
     } else {
       segStartMs = token.startMs;
+      segEndMs = token.endMs;
     }
     parts.push(token.text);
-    segEndMs = Math.max(segEndMs, token.endMs);
   }
   flush();
   return grouped;
@@ -174,12 +182,15 @@ export const processMeeting = async (
 
   let entered = false;
   try {
-    advance('transcribing');
+    if (current !== 'transcribing') {
+      advance('transcribing');
+    }
     entered = true;
     const transcription = await deps.transcribe(wavUri, {
-      // Request word/segment timestamps even when skipping diarization so both Whisper and
-      // Parakeet return timed segments instead of collapsing the call into a single [0:00] block.
-      wordTimestamps: true,
+      // Request utterance-level segment timestamps when skipping diarization so Whisper keeps
+      // natural BPE word/CJK spacing (maxLen=0) while Parakeet still supplies timed tokens.
+      wordTimestamps: !input.skipDiarization,
+      ...(input.skipDiarization ? { segmentTimestamps: true } : {}),
       modelName: input.modelName,
       language: input.language,
     });

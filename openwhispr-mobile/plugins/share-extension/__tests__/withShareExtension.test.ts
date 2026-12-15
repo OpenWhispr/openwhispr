@@ -4,6 +4,8 @@ import path from 'path';
 
 const plist = require('@expo/plist').default;
 const xcode = require('xcode');
+const withActivityExtension = require('../../activity-extension/withActivityExtension');
+const withKeyboardExtension = require('../../keyboard-extension/withKeyboardExtension');
 const withShareExtension = require('../withShareExtension');
 
 const {
@@ -298,15 +300,41 @@ describe('withShareExtension', () => {
     expect((copyPhases[0] as any).files).toHaveLength(2);
   });
 
-  it('escapes backslashes and quotes in quoteSetting and falls back to cfg.scheme', () => {
+  it('escapes backslashes and quotes in quoteSetting and falls back to string or array cfg.scheme', () => {
     expect(quoteSetting('a\\b"c')).toBe('"a\\\\b\\"c"');
-    const env = resolveShareEnvironment({
+    const stringSchemeEnv = resolveShareEnvironment({
       name: 'OpenWhispr',
       scheme: 'custom-scheme',
       ios: { bundleIdentifier: 'com.example.app' },
     });
-    expect(env.scheme).toBe('custom-scheme');
-    expect(env.shareBundleIdentifier).toBe('com.example.app.share');
+    expect(stringSchemeEnv.scheme).toBe('custom-scheme');
+    expect(stringSchemeEnv.shareBundleIdentifier).toBe('com.example.app.share');
+
+    const arraySchemeEnv = resolveShareEnvironment({
+      name: 'OpenWhispr',
+      scheme: ['', '  ', ' array-scheme ', 'com.googleusercontent.apps.123'],
+      ios: { bundleIdentifier: 'com.example.app' },
+    });
+    expect(arraySchemeEnv.scheme).toBe('array-scheme');
+
+    const emptyArraySchemeEnv = resolveShareEnvironment({
+      name: 'OpenWhispr',
+      scheme: ['', '   '],
+      ios: { bundleIdentifier: 'com.example.app' },
+    });
+    expect(emptyArraySchemeEnv.scheme).toBe('openwhispr');
+  });
+
+  it('guards ensureTargetDependency against missing or unknown extension target UUIDs', () => {
+    const { dir, project } = loadFixtureProject();
+    dirsToClean.push(dir);
+
+    expect(() => ensureTargetDependency(project, APP_TARGET, undefined)).not.toThrow();
+    expect(() => ensureTargetDependency(project, APP_TARGET, 'NONEXISTENT_TARGET')).not.toThrow();
+    expect(() =>
+      ensureTargetDependency(project, APP_TARGET, `${APP_TARGET}_comment`),
+    ).not.toThrow();
+    expect(project.pbxNativeTargetSection()[APP_TARGET].dependencies).toEqual([]);
   });
 
   it('consolidates Embed App Extensions into a single phase even under LIFO clean prebuild order', () => {
@@ -352,5 +380,213 @@ describe('withShareExtension', () => {
     ).filter((entry: any) => entry?.isa === 'PBXCopyFilesBuildPhase');
     expect(copyPhases).toHaveLength(1);
     expect((copyPhases[0] as any).files).toHaveLength(3);
+  });
+
+  it('runs all three real extension plugins cleanly across clean, incremental, and post-CocoaPods prebuilds', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'all-extensions-prebuild-'));
+    dirsToClean.push(root);
+
+    const pbxPath = path.join(root, 'App.xcodeproj', 'project.pbxproj');
+    fs.mkdirSync(path.dirname(pbxPath), { recursive: true });
+
+    const loadCleanProject = () => {
+      fs.writeFileSync(pbxPath, FIXTURE);
+      const project = xcode.project(pbxPath);
+      project.parseSync();
+      // Remove the pre-existing keyboard embed entry and phase to start from a clean app-only project.
+      const objects = project.hash.project.objects;
+      const appTarget = project.pbxNativeTargetSection()[APP_TARGET];
+      appTarget.buildPhases = appTarget.buildPhases.filter(
+        (ref: { value: string }) => ref.value !== EXISTING_EMBED_PHASE,
+      );
+      delete objects.PBXCopyFilesBuildPhase[EXISTING_EMBED_PHASE];
+      delete objects.PBXCopyFilesBuildPhase[`${EXISTING_EMBED_PHASE}_comment`];
+      delete objects.PBXBuildFile.C10000000000000000000001;
+      delete objects.PBXBuildFile.C10000000000000000000001_comment;
+      delete objects.PBXFileReference.C20000000000000000000001;
+      delete objects.PBXFileReference.C20000000000000000000001_comment;
+      fs.writeFileSync(pbxPath, project.writeSync());
+      const fresh = xcode.project(pbxPath);
+      fresh.parseSync();
+      return fresh;
+    };
+
+    const baseCfg = {
+      name: 'OpenWhispr',
+      slug: 'openwhispr',
+      version: '1.4.1',
+      scheme: ['openwhispr', 'com.googleusercontent.apps.123'],
+      ios: {
+        bundleIdentifier: 'com.gizmolabs.openwhispr',
+        buildNumber: '42',
+        appleTeamId: 'T832773L2J',
+      },
+      extra: {
+        openWhispr: {
+          iosBundleIdentifier: 'com.gizmolabs.openwhispr',
+          keyboardBundleIdentifier: 'com.gizmolabs.openwhispr.keyboard',
+          activityBundleIdentifier: 'com.gizmolabs.openwhispr.activity',
+          shareBundleIdentifier: 'com.gizmolabs.openwhispr.share',
+          appGroupId: 'group.com.gizmolabs.openwhispr',
+          displayName: 'OpenWhispr',
+          scheme: 'openwhispr',
+        },
+      },
+    };
+
+    const modRequest = {
+      projectRoot: root,
+      platformProjectRoot: root,
+      projectName: 'App',
+      platform: 'ios',
+      introspect: false,
+    };
+
+    const runAllThreePlugins = async (inputProject: any) => {
+      // Match app.base.json plugin registration order: keyboard -> activity -> share.
+      let config = withKeyboardExtension(structuredClone(baseCfg));
+      config = withActivityExtension(config);
+      config = withShareExtension(config);
+
+      fs.writeFileSync(pbxPath, inputProject.writeSync());
+      await config.mods.ios.dangerous({
+        ...config,
+        modRequest,
+      });
+
+      const reloaded = xcode.project(pbxPath);
+      reloaded.parseSync();
+
+      const result = await config.mods.ios.xcodeproj({
+        ...config,
+        modResults: reloaded,
+        modRequest,
+      });
+
+      const written = result.modResults.writeSync();
+      fs.writeFileSync(pbxPath, written);
+      const roundTripped = xcode.project(pbxPath);
+      roundTripped.parseSync();
+      return { project: roundTripped, pbxText: written };
+    };
+
+    const assertThreeExtensionsHealthy = (project: any) => {
+      const nativeTargets = project.pbxNativeTargetSection();
+      const targetNames = Object.entries(nativeTargets)
+        .filter(([uuid]) => !uuid.endsWith('_comment'))
+        .map(([, target]: [string, any]) => String(target?.name ?? '').replace(/"/g, ''));
+
+      for (const extName of ['OpenWhisprActivity', 'OpenWhisprKeyboard', 'OpenWhisprShare']) {
+        expect(targetNames.filter((name) => name === extName)).toHaveLength(1);
+      }
+
+      const groups = Object.entries(project.hash.project.objects.PBXGroup || {}).filter(
+        ([uuid]) => !uuid.endsWith('_comment'),
+      );
+      for (const extName of ['OpenWhisprActivity', 'OpenWhisprKeyboard', 'OpenWhisprShare']) {
+        const matchingGroups = groups.filter(([, group]: [string, any]) => {
+          const name = String(group?.name ?? '').replace(/"/g, '');
+          const groupPath = String(group?.path ?? '').replace(/"/g, '');
+          return name === extName || groupPath === extName;
+        });
+        expect(matchingGroups).toHaveLength(1);
+      }
+
+      const appTarget = nativeTargets[APP_TARGET];
+      expect(appTarget.dependencies).toHaveLength(3);
+      const targetDeps = Object.entries(
+        project.hash.project.objects.PBXTargetDependency || {},
+      ).filter(([uuid]) => !uuid.endsWith('_comment'));
+      expect(targetDeps).toHaveLength(3);
+
+      const expectedUuids = new Set(
+        ['OpenWhisprActivity', 'OpenWhisprKeyboard', 'OpenWhisprShare'].map((name) =>
+          findTargetUuidByName(project, name),
+        ),
+      );
+      expect(expectedUuids.size).toBe(3);
+      for (const [, dep] of targetDeps as [string, any][]) {
+        expect(expectedUuids.has(dep.target)).toBe(true);
+      }
+
+      const copyPhases = Object.values(
+        project.hash.project.objects.PBXCopyFilesBuildPhase || {},
+      ).filter((entry: any) => entry?.isa === 'PBXCopyFilesBuildPhase');
+      expect(copyPhases).toHaveLength(1);
+      const embedFiles = (copyPhases[0] as any).files;
+      expect(embedFiles).toHaveLength(3);
+      const buildFiles = project.hash.project.objects.PBXBuildFile || {};
+      const fileRefs = project.pbxFileReferenceSection() || {};
+      const embeddedAppexNames = embedFiles
+        .map((entry: { value: string }) => {
+          const refUuid = buildFiles[entry.value]?.fileRef;
+          return String(fileRefs[refUuid]?.path ?? '').replace(/"/g, '');
+        })
+        .sort();
+      expect(embeddedAppexNames).toEqual([
+        'OpenWhisprActivity.appex',
+        'OpenWhisprKeyboard.appex',
+        'OpenWhisprShare.appex',
+      ]);
+      // No duplicate PBXFileReference entries for any extension .appex product across prebuild passes.
+      for (const appex of embeddedAppexNames) {
+        const matchingRefs = Object.entries(fileRefs).filter(
+          ([uuid, entry]: [string, any]) =>
+            !uuid.endsWith('_comment') && String(entry?.path ?? '').replace(/"/g, '') === appex,
+        );
+        expect(matchingRefs).toHaveLength(1);
+      }
+    };
+
+    // Pass 1: Clean prebuild.
+    const pass1 = await runAllThreePlugins(loadCleanProject());
+    assertThreeExtensionsHealthy(pass1.project);
+
+    // Pass 2: Incremental prebuild (no --clean).
+    const pass2 = await runAllThreePlugins(pass1.project);
+    assertThreeExtensionsHealthy(pass2.project);
+
+    // Pass 3: Post-CocoaPods normalization (unquoted target names/comments & path-only groups).
+    const extNames = ['OpenWhisprActivity', 'OpenWhisprKeyboard', 'OpenWhisprShare'];
+    let cocoaPodsNormalized = pass2.pbxText;
+    for (const extName of extNames) {
+      cocoaPodsNormalized = cocoaPodsNormalized
+        .replace(new RegExp(`"(${extName})"`, 'g'), '$1')
+        .replace(new RegExp(`/\\* "${extName}" \\*/`, 'g'), `/* ${extName} */`);
+    }
+    expect(cocoaPodsNormalized).toContain('/* OpenWhisprActivity */');
+    fs.writeFileSync(pbxPath, cocoaPodsNormalized);
+    const postPodsProject = xcode.project(pbxPath);
+    postPodsProject.parseSync();
+
+    // CocoaPods strips `name` from PBXGroup entries where `name == path`.
+    for (const [uuid, group] of Object.entries<any>(
+      postPodsProject.hash.project.objects.PBXGroup || {},
+    )) {
+      if (uuid.endsWith('_comment') || !group) {
+        continue;
+      }
+      const groupName = String(group.name ?? '').replace(/"/g, '');
+      const groupPath = String(group.path ?? '').replace(/"/g, '');
+      if (extNames.includes(groupName) || extNames.includes(groupPath)) {
+        delete group.name;
+      }
+    }
+    const postPodsPbxText = postPodsProject.writeSync();
+    const pbxGroupSection = postPodsPbxText.slice(
+      postPodsPbxText.indexOf('/* Begin PBXGroup section */'),
+      postPodsPbxText.indexOf('/* End PBXGroup section */'),
+    );
+    expect(pbxGroupSection).not.toContain('name = OpenWhisprActivity;');
+    expect(postPodsProject.findPBXGroupKey({ name: 'OpenWhisprActivity' })).toBeFalsy();
+
+    const pass3 = await runAllThreePlugins(postPodsProject);
+    assertThreeExtensionsHealthy(pass3.project);
+    // Final writeSync -> parseSync round-trip check.
+    const finalPbx = pass3.project.writeSync();
+    fs.writeFileSync(pbxPath, finalPbx);
+    const finalReparsed = xcode.project(pbxPath);
+    expect(() => finalReparsed.parseSync()).not.toThrow();
+    assertThreeExtensionsHealthy(finalReparsed);
   });
 });

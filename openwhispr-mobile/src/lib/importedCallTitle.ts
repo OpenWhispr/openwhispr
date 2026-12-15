@@ -1,6 +1,6 @@
-const MAX_IMPORTED_CALL_TITLE_LENGTH = 120;
+import { KNOWN_CALL_AUDIO_EXTENSION_PATTERN } from './callImportAudio';
 
-const KNOWN_AUDIO_EXTENSION_PATTERN = /\.(m4a|mp3|wav|aac|caf|aiff|aif|flac|mp4|ogg|opus|webm)$/i;
+const MAX_IMPORTED_CALL_TITLE_LENGTH = 120;
 
 const GENERIC_TITLE_PATTERNS: readonly RegExp[] = [
   /^(call|audio|voice|new)[\s_-]+recording([\s_-]+\d+|\s*\(\d+\))?$/i,
@@ -10,7 +10,7 @@ const GENERIC_TITLE_PATTERNS: readonly RegExp[] = [
   /^untitled([\s_-]+\d+|\s*\(\d+\))?$/i,
   /^(ptt|aud)[-_]\d{6,8}[-_]wa\d+$/i,
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
-  /^\d{4}[-_]\d{2}[-_]\d{2}([ T_-]\d{2}[-_:]\d{2}([-_:]\d{2})?)?$/,
+  /^\d{4}[-_]\d{2}[-_]\d{2}([ T_-]\d{2}[-_:.]\d{2}([-_:.]\d{2})?)?$/,
   /^\d{8}[\s_-]\d{6}$/,
 ];
 
@@ -23,12 +23,15 @@ function isGenericRecordingTitle(value: string): boolean {
 function stripKnownAudioExtension(value: string): string {
   const trimmed = value.trim();
   if (!trimmed) return '';
-  return trimmed.replace(KNOWN_AUDIO_EXTENSION_PATTERN, '').trim();
+  return trimmed.replace(KNOWN_CALL_AUDIO_EXTENSION_PATTERN, '').trim();
 }
 
 function normalizeCandidateTitle(raw: string | null | undefined): string | undefined {
   if (!raw) return undefined;
-  const cleaned = stripKnownAudioExtension(raw).slice(0, MAX_IMPORTED_CALL_TITLE_LENGTH).trim();
+  const collapsed = raw.replace(/\s+/g, ' ');
+  const cleaned = stripKnownAudioExtension(collapsed)
+    .slice(0, MAX_IMPORTED_CALL_TITLE_LENGTH)
+    .trim();
   if (!cleaned || isGenericRecordingTitle(cleaned)) return undefined;
   return cleaned;
 }

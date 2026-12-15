@@ -71,13 +71,12 @@ private enum AudioTranscoder {
       channels: 1,
       bitsPerSample: 16
     )
-    FileManager.default.createFile(atPath: outputUrl.path, contents: placeholderHeader)
-
     var totalFrames = 0
     var totalPcmBytes: UInt64 = 0
     var sampleScratch: [Int16] = []
 
     do {
+      try placeholderHeader.write(to: outputUrl)
       let handle = try FileHandle(forWritingTo: outputUrl)
       defer { try? handle.close() }
       try handle.seekToEnd()
@@ -110,6 +109,9 @@ private enum AudioTranscoder {
   }
 
   static func splitToChunks(inputUri: String, segmentSeconds: Int) throws -> [String: Any] {
+    guard segmentSeconds > 0 else {
+      throw AudioToolsError.conversionFailed("segmentSeconds must be positive")
+    }
     let inputUrl = try resolveExistingFile(inputUri)
     let segmentFrames = AVAudioFramePosition(Double(segmentSeconds) * targetSampleRate)
 
@@ -161,13 +163,23 @@ private enum AudioTranscoder {
       throw AudioToolsError.conversionFailed("invalid source sample rate")
     }
 
+    let monoLayout = AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_Mono)
     guard
-      let outputFormat = AVAudioFormat(
-        commonFormat: .pcmFormatFloat32,
-        sampleRate: targetSampleRate,
-        channels: 1,
-        interleaved: false
-      )
+      let outputFormat =
+        (monoLayout.map {
+          AVAudioFormat(
+            commonFormat: .pcmFormatFloat32,
+            sampleRate: targetSampleRate,
+            interleaved: false,
+            channelLayout: $0
+          )
+        }
+          ?? AVAudioFormat(
+            commonFormat: .pcmFormatFloat32,
+            sampleRate: targetSampleRate,
+            channels: 1,
+            interleaved: false
+          ))
     else {
       throw AudioToolsError.conversionFailed("could not create 16kHz mono format")
     }
@@ -217,7 +229,12 @@ private enum AudioTranscoder {
           do {
             try inputFile.read(into: inputBuffer)
           } catch {
-            readError = error
+            let nsError = error as NSError
+            // Compressed VBR streams (e.g. MP3/M4A) can signal EOF with CoreAudio eofErr (-39)
+            // slightly before AVAudioFile.length when header duration estimates exceed decoded frames.
+            if !(nsError.domain == NSOSStatusErrorDomain && nsError.code == -39) {
+              readError = error
+            }
             reachedEof = true
             inputStatus.pointee = .endOfStream
             return nil
@@ -410,23 +427,32 @@ private enum OggSplitter {
 
     let batchId = UUID().uuidString
     var chunkUris: [String] = []
-    for (groupIndex, group) in groups.enumerated() {
-      let allPages = headerPages + group
-      var out: [UInt8] = []
-      for (pageIndex, page) in allPages.enumerated() {
-        out.append(
-          contentsOf: reserialize(
-            page: page.bytes,
-            sequence: UInt32(pageIndex),
-            isFirst: pageIndex == 0,
-            isLast: pageIndex == allPages.count - 1
+    do {
+      for (groupIndex, group) in groups.enumerated() {
+        let allPages = headerPages + group
+        var out: [UInt8] = []
+        for (pageIndex, page) in allPages.enumerated() {
+          out.append(
+            contentsOf: reserialize(
+              page: page.bytes,
+              sequence: UInt32(pageIndex),
+              isFirst: pageIndex == 0,
+              isLast: pageIndex == allPages.count - 1
+            )
           )
-        )
+        }
+        let chunkUrl = URL(fileURLWithPath: NSTemporaryDirectory())
+          .appendingPathComponent("audiotools_\(batchId)_opus-\(String(format: "%03d", groupIndex)).ogg")
+        chunkUris.append(chunkUrl.absoluteString)
+        try Data(out).write(to: chunkUrl)
       }
-      let chunkUrl = URL(fileURLWithPath: NSTemporaryDirectory())
-        .appendingPathComponent("audiotools_\(batchId)_opus-\(String(format: "%03d", groupIndex)).ogg")
-      try Data(out).write(to: chunkUrl)
-      chunkUris.append(chunkUrl.absoluteString)
+    } catch {
+      for chunkUri in chunkUris {
+        if let url = AudioTranscoder.fileUrl(from: chunkUri) {
+          try? FileManager.default.removeItem(at: url)
+        }
+      }
+      throw error
     }
 
     let lastGranule = audioPages.last(where: { $0.granule != UInt64.max })?.granule ?? 0
@@ -525,7 +551,8 @@ public class AudioToolsModule: Module {
         do {
           promise.resolve(try OggSplitter.split(inputUri: inputUri, maxBytes: maxBytes))
         } catch {
-          promise.reject("AUDIO_CHUNK_ERROR", error.localizedDescription)
+          let code = Self.isOutOfSpaceError(error) ? "AUDIO_DISK_FULL_ERROR" : "AUDIO_CHUNK_ERROR"
+          promise.reject(code, error.localizedDescription)
         }
       }
     }
@@ -537,7 +564,8 @@ public class AudioToolsModule: Module {
             try AudioTranscoder.splitToChunks(inputUri: inputUri, segmentSeconds: segmentSeconds)
           )
         } catch {
-          promise.reject("AUDIO_CHUNK_ERROR", error.localizedDescription)
+          let code = Self.isOutOfSpaceError(error) ? "AUDIO_DISK_FULL_ERROR" : "AUDIO_CHUNK_ERROR"
+          promise.reject(code, error.localizedDescription)
         }
       }
     }
@@ -557,6 +585,10 @@ public class AudioToolsModule: Module {
       return true
     }
     if nsError.domain == NSPOSIXErrorDomain && nsError.code == Int(ENOSPC) {
+      return true
+    }
+    // CoreAudio / Carbon dskFulErr (-34) or ENOSPC can surface from AVAudioFile writes on full volumes.
+    if nsError.domain == NSOSStatusErrorDomain && (nsError.code == -34 || nsError.code == Int(ENOSPC)) {
       return true
     }
     if let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? Error {

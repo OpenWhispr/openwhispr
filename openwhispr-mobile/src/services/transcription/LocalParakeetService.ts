@@ -14,6 +14,7 @@ export interface ParakeetTranscribeServiceOptions {
   /** Base ISO code hint for v3's language filter; omit for auto language ID. Ignored by v2. */
   language?: string;
   wordTimestamps?: boolean;
+  segmentTimestamps?: boolean;
 }
 
 /**
@@ -124,10 +125,11 @@ export class LocalParakeetService {
     return this.runExclusive(async () => {
       await this.ensurePrepared(options.version);
 
+      const wantTimings = Boolean(options.wordTimestamps || options.segmentTimestamps);
       const startTime = Date.now();
       const result = await ParakeetASR.transcribe(audioUri, options.version, {
         language: options.language,
-        tokenTimings: options.wordTimestamps ?? false,
+        tokenTimings: wantTimings,
       });
 
       return {
@@ -135,7 +137,7 @@ export class LocalParakeetService {
         duration: result.audioSeconds,
         provider: 'local' as const,
         processingMs: Date.now() - startTime,
-        ...(options.wordTimestamps
+        ...(wantTimings
           ? { segments: tokenTimingsToWhisperSegments(result.tokenTimings ?? []) }
           : {}),
       };

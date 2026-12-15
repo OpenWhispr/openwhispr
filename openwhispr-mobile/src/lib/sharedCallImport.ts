@@ -6,16 +6,19 @@ import {
   isExpectedCallImportRefusal,
   toFriendlyCallImportError,
 } from '@/lib/callImportError';
+import { hasPendingSharedImportId } from '@/lib/sharedCallImportLink';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useConfigStore } from '@/store/useConfigStore';
+import { useHandoffStore } from '@/store/useHandoffStore';
 import { useNotesStore } from '@/store/useNotesStore';
 import { useOnboardingStore } from '@/store/useOnboardingStore';
 import { AppGroupStorage } from '../../modules/app-group-storage/src';
-export { deriveImportedCallTitle } from './importedCallTitle';
 export { toFriendlyCallImportError } from './callImportError';
 
 /** The Share Extension's staging folder inside the App Group container. */
 export const SHARED_IMPORT_FOLDER = 'shared-imports';
+/** App Group file storing the active account/guest id for the Share Extension to stamp on manifests. */
+export const SHARED_IMPORT_OWNER_FILE = 'shared-call-owner.json';
 
 /** Stale manifests or orphaned audio files older than this are swept on drain. */
 const STALE_IMPORT_MS = 24 * 60 * 60 * 1000;
@@ -31,11 +34,12 @@ export interface SharedCallImportManifest {
   fileExtension: string;
   createdAtMs: number;
   suggestedTitle?: string | null;
+  ownerAccountId?: string | null;
 }
 
 export interface SharedImportFiles {
   list(): Promise<string[]>;
-  /** Returns file text, `null` when invalid/missing, or throws on transient I/O errors. */
+  /** Returns file text, `null` when missing, or throws on transient I/O errors. */
   read(name: string): Promise<string | null>;
   exists(name: string): Promise<boolean>;
   mtimeMs?(name: string): Promise<number | null>;
@@ -48,6 +52,7 @@ export interface SharedCallImportDeps {
   now: () => number;
   canImport: () => boolean;
   accountKey?: () => string;
+  currentAccountId?: () => string | null;
   importCallAudio: (input: {
     audioUri: string;
     fileName: string;
@@ -92,6 +97,8 @@ export function parseSharedCallImportManifest(
     ) {
       return null;
     }
+    const ownerAccountId =
+      typeof value.ownerAccountId === 'string' ? value.ownerAccountId.trim() || null : null;
     return {
       version: 1,
       importId: value.importId.trim(),
@@ -99,7 +106,9 @@ export function parseSharedCallImportManifest(
       audioFile: value.audioFile.trim(),
       fileExtension: value.fileExtension.trim().toLowerCase(),
       createdAtMs: value.createdAtMs,
-      suggestedTitle: typeof value.suggestedTitle === 'string' ? value.suggestedTitle.trim() : null,
+      suggestedTitle:
+        typeof value.suggestedTitle === 'string' ? value.suggestedTitle.trim() || null : null,
+      ...(ownerAccountId !== null ? { ownerAccountId } : {}),
     };
   } catch {
     return null;
@@ -122,12 +131,20 @@ function isPermanentImportError(error: unknown): boolean {
   return false;
 }
 
-function createAppGroupSharedImportFiles(): SharedImportFiles | null {
+function getAppGroupContainerDirUri(): string | null {
   if (Platform.OS !== 'ios') return null;
   const containerPath = AppGroupStorage.getAppGroupContainerPath();
   if (!containerPath) return null;
   const base = containerPath.endsWith('/') ? containerPath : `${containerPath}/`;
-  const dirUri = `${base.startsWith('file://') ? base : `file://${base}`}${SHARED_IMPORT_FOLDER}/`;
+  if (base.startsWith('file://')) return base;
+  const encodedPath = base.split('/').map(encodeURIComponent).join('/');
+  return `file://${encodedPath}`;
+}
+
+function createAppGroupSharedImportFiles(): SharedImportFiles | null {
+  const containerUri = getAppGroupContainerDirUri();
+  if (!containerUri) return null;
+  const dirUri = `${containerUri}${SHARED_IMPORT_FOLDER}/`;
 
   return {
     uri: (name) => `${dirUri}${encodeURIComponent(name)}`,
@@ -137,7 +154,10 @@ function createAppGroupSharedImportFiles(): SharedImportFiles | null {
       return FileSystem.readDirectoryAsync(dirUri).catch(() => []);
     },
     async read(name) {
-      return FileSystem.readAsStringAsync(`${dirUri}${encodeURIComponent(name)}`);
+      const uri = `${dirUri}${encodeURIComponent(name)}`;
+      const info = await FileSystem.getInfoAsync(uri).catch(() => null);
+      if (info && !info.exists) return null;
+      return FileSystem.readAsStringAsync(uri);
     },
     async exists(name) {
       const info = await FileSystem.getInfoAsync(`${dirUri}${encodeURIComponent(name)}`).catch(
@@ -162,7 +182,7 @@ function createAppGroupSharedImportFiles(): SharedImportFiles | null {
 
 export function isConfigHydrated(): boolean {
   const configState = useConfigStore.getState();
-  return configState.config !== null && !configState.isLoading && !configState.error;
+  return configState.hydrated && configState.config !== null;
 }
 
 /** Waits until useConfigStore finishes hydrating so Private mode is never misread as Cloud on cold start. */
@@ -171,6 +191,7 @@ export function waitForConfigHydrated(timeoutMs = 5_000, signal?: AbortSignal): 
   if (signal?.aborted) return Promise.resolve(false);
   return new Promise((resolve) => {
     let settled = false;
+    let recovering = false;
     const finish = (value: boolean): void => {
       if (settled) return;
       settled = true;
@@ -181,13 +202,44 @@ export function waitForConfigHydrated(timeoutMs = 5_000, signal?: AbortSignal): 
     };
     const onAbort = (): void => finish(false);
     const timer = setTimeout(() => finish(isConfigHydrated()), timeoutMs);
-    const unsubscribe = useConfigStore.subscribe(() => {
+    const unsubscribe = useConfigStore.subscribe((state) => {
       if (isConfigHydrated()) {
         finish(true);
+      } else if (!recovering && state.loadError && !state.isLoading) {
+        finish(false);
       }
     });
     signal?.addEventListener('abort', onAbort, { once: true });
+
+    const current = useConfigStore.getState();
+    if (current.loadError && !current.isLoading) {
+      if (typeof current.loadConfig !== 'function') {
+        finish(false);
+        return;
+      }
+      recovering = true;
+      Promise.resolve(current.loadConfig())
+        .catch(() => undefined)
+        .finally(() => {
+          recovering = false;
+          if (isConfigHydrated()) {
+            finish(true);
+          } else {
+            const after = useConfigStore.getState();
+            if (after.loadError && !after.isLoading) {
+              finish(false);
+            }
+          }
+        });
+    }
   });
+}
+
+function currentAuthOwnerAccountId(): string | null {
+  const auth = useAuthStore.getState();
+  if (auth.user?.id) return auth.user.id;
+  if (auth.isGuest) return 'guest';
+  return null;
 }
 
 function currentAuthAccountKey(): string {
@@ -197,11 +249,84 @@ function currentAuthAccountKey(): string {
   return 'signed-out';
 }
 
+let ownerSyncQueue: Promise<void> = Promise.resolve();
+
+/**
+ * Mirrors the active account (or `'guest'`) into the App Group container so ShareViewController
+ * can stamp `ownerAccountId` on staged manifests, and deletes the file when signed out.
+ */
+export function syncSharedCallImportOwner(): Promise<void> {
+  const run = async (): Promise<void> => {
+    const containerUri = getAppGroupContainerDirUri();
+    if (!containerUri) return;
+    const ownerUri = `${containerUri}${SHARED_IMPORT_OWNER_FILE}`;
+    const accountId = currentAuthOwnerAccountId();
+    try {
+      if (accountId) {
+        await FileSystem.writeAsStringAsync(ownerUri, JSON.stringify({ accountId }));
+      } else {
+        await FileSystem.deleteAsync(ownerUri, { idempotent: true });
+      }
+    } catch {
+      // Best-effort — Share Extension handles an absent owner file gracefully.
+    }
+  };
+  ownerSyncQueue = ownerSyncQueue.then(run, run);
+  return ownerSyncQueue;
+}
+
+/** Subscribes to auth changes on iOS so `shared-call-owner.json` stays aligned with the signed-in account. */
+export function startSharedCallImportOwnerSync(): () => void {
+  if (Platform.OS !== 'ios') return () => undefined;
+  let lastAccountId: string | null | undefined;
+  const sync = (): void => {
+    const auth = useAuthStore.getState();
+    if (!auth.isInitialized) return;
+    const next = currentAuthOwnerAccountId();
+    if (next === lastAccountId) return;
+    lastAccountId = next;
+    syncSharedCallImportOwner().catch(() => undefined);
+  };
+  sync();
+  return useAuthStore.subscribe(sync);
+}
+
+/** Deletes all staged shared call imports and the owner file from the App Group container (best-effort). */
+export async function clearSharedCallImports(): Promise<void> {
+  recentNoteByImportId.clear();
+  recentErrorByImportId.clear();
+  alertedOutboxErrors.clear();
+  const containerUri = getAppGroupContainerDirUri();
+  if (!containerUri) return;
+  const dirUri = `${containerUri}${SHARED_IMPORT_FOLDER}/`;
+  const ownerUri = `${containerUri}${SHARED_IMPORT_OWNER_FILE}`;
+  try {
+    const info = await FileSystem.getInfoAsync(dirUri).catch(() => null);
+    if (info?.exists) {
+      const entries = await FileSystem.readDirectoryAsync(dirUri).catch(() => []);
+      await Promise.all(
+        entries.map((entry) =>
+          FileSystem.deleteAsync(`${dirUri}${encodeURIComponent(entry)}`, {
+            idempotent: true,
+          }).catch(() => undefined),
+        ),
+      );
+    }
+  } catch {
+    // Best-effort cleanup on sign-out / account deletion.
+  }
+  const deleteOwner = (): Promise<void> =>
+    FileSystem.deleteAsync(ownerUri, { idempotent: true }).catch(() => undefined);
+  ownerSyncQueue = ownerSyncQueue.then(deleteOwner, deleteOwner);
+  await ownerSyncQueue;
+}
+
 function defaultDeps(): SharedCallImportDeps {
   return {
     files: createAppGroupSharedImportFiles(),
     now: () => Date.now(),
     accountKey: currentAuthAccountKey,
+    currentAccountId: currentAuthOwnerAccountId,
     // Wait for config hydration so Private mode is known before deciding Cloud vs. On-Device.
     canImport: () => {
       const auth = useAuthStore.getState();
@@ -222,7 +347,40 @@ function defaultDeps(): SharedCallImportDeps {
 let recentCacheAccountKey = '';
 const recentNoteByImportId = new Map<string, number>();
 const recentErrorByImportId = new Map<string, string>();
-const alertedOutboxErrors = new Set<string>();
+const alertedOutboxErrors = new Map<string, string>();
+let activeImportCallScreens = 0;
+
+/** Marks an active ImportCallScreen mount so the background outbox suppresses duplicate alerts. */
+export function acquireImportCallScreenOwnership(): () => void {
+  activeImportCallScreens += 1;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    activeImportCallScreens = Math.max(0, activeImportCallScreens - 1);
+  };
+}
+
+/**
+ * Claims an error alert for `importId` so neither ImportCallScreen nor the background outbox
+ * stacks a duplicate alert for the same failure. Returns false if already alerted.
+ */
+export function claimUnhandledOutboxError(importId: string | undefined, message: string): boolean {
+  if (importId) {
+    if (alertedOutboxErrors.get(importId) === message) {
+      return false;
+    }
+    rememberMapEntry(alertedOutboxErrors, importId, message);
+  }
+  return true;
+}
+
+/** Records errors already surfaced by ImportCallScreen so the background outbox does not re-alert them. */
+export function markOutboxErrorsHandled(errorsByImportId: Record<string, string>): void {
+  for (const [importId, message] of Object.entries(errorsByImportId)) {
+    rememberMapEntry(alertedOutboxErrors, importId, message);
+  }
+}
 
 function syncRecentCacheAccount(accountKey: string): void {
   if (recentCacheAccountKey === accountKey) return;
@@ -247,10 +405,15 @@ export function resetSharedCallImportCache(): void {
   recentNoteByImportId.clear();
   recentErrorByImportId.clear();
   alertedOutboxErrors.clear();
+  activeImportCallScreens = 0;
   drainInFlight = null;
+  ownerSyncQueue = Promise.resolve();
 }
 
-let drainInFlight: Promise<SharedCallDrainResult> | null = null;
+let drainInFlight: {
+  promise: Promise<SharedCallDrainResult>;
+  accountKey: string;
+} | null = null;
 
 function resolveResultForPreferred(
   base: SharedCallDrainResult,
@@ -312,18 +475,39 @@ async function drainSharedCallImportsImpl(
   const valid: Array<{ manifestName: string; manifest: SharedCallImportManifest }> = [];
   const referencedAudioFiles = new Set<string>();
   let dropped = 0;
+  let hadTransientManifestReadError = false;
   const nowMs = deps.now();
+  const currentAccountId = deps.currentAccountId
+    ? deps.currentAccountId()
+    : currentAuthOwnerAccountId();
 
   for (const manifestName of manifestNames) {
     let raw: string | null;
     try {
       raw = await deps.files.read(manifestName);
     } catch {
+      // If a manifest has been unreadable beyond the staleness window (e.g. corrupt non-UTF-8
+      // bytes), sweep it so it doesn't permanently block the orphan-audio cleanup.
+      const mtime = deps.files.mtimeMs
+        ? await deps.files.mtimeMs(manifestName).catch(() => null)
+        : null;
+      if (mtime !== null && nowMs - mtime > STALE_IMPORT_MS) {
+        await deps.files.remove(manifestName);
+        dropped += 1;
+        continue;
+      }
       // Transient filesystem read error — leave the manifest in place for the next pass.
+      hadTransientManifestReadError = true;
       continue;
     }
     const manifest = parseSharedCallImportManifest(raw);
     if (!manifest || manifestName !== `${manifest.importId}.json`) {
+      await deps.files.remove(manifestName);
+      dropped += 1;
+      continue;
+    }
+    if (manifest.ownerAccountId && manifest.ownerAccountId !== currentAccountId) {
+      await deps.files.remove(manifest.audioFile);
       await deps.files.remove(manifestName);
       dropped += 1;
       continue;
@@ -340,12 +524,17 @@ async function drainSharedCallImportsImpl(
   }
 
   // Sweep orphaned audio files left behind by a killed Share Extension or corrupt manifest,
-  // respecting a grace window so an in-progress copy is never deleted.
-  if (deps.files.mtimeMs) {
+  // respecting a grace window so an in-progress copy is never deleted (and a 24h window for
+  // *.tmp staging files so active copies aren't raced while Jetsam-abandoned ones still clear).
+  // Skip the sweep when any manifest had a transient read error so its audio isn't mistaken for an orphan.
+  if (deps.files.mtimeMs && !hadTransientManifestReadError) {
     for (const fileName of nonManifestNames) {
       if (referencedAudioFiles.has(fileName)) continue;
       const mtime = await deps.files.mtimeMs(fileName).catch(() => null);
-      if (mtime !== null && nowMs - mtime > ORPHAN_AUDIO_GRACE_MS) {
+      const thresholdMs = fileName.toLowerCase().endsWith('.tmp')
+        ? STALE_IMPORT_MS
+        : ORPHAN_AUDIO_GRACE_MS;
+      if (mtime !== null && nowMs - mtime > thresholdMs) {
         await deps.files.remove(fileName);
         dropped += 1;
       }
@@ -406,25 +595,55 @@ async function drainSharedCallImportsImpl(
  * Concurrent calls share one in-flight run and re-drain if a newly shared preferredImportId
  * arrived after the in-flight pass already snapshotted the directory.
  */
+async function drainSharedCallImportsWithLimit(
+  options: { preferredImportId?: string; deps?: SharedCallImportDeps },
+  allowFollowUp: boolean,
+): Promise<SharedCallDrainResult> {
+  const resolvedDeps = options.deps ?? defaultDeps();
+  const callerAccountKey = resolvedDeps.accountKey
+    ? resolvedDeps.accountKey()
+    : currentAuthAccountKey();
+
+  if (drainInFlight) {
+    const active = drainInFlight;
+    const sharedResult = await active.promise;
+    const sameAccount = active.accountKey === callerAccountKey;
+    if (sameAccount && isPreferredSatisfied(sharedResult, options.preferredImportId)) {
+      return resolveResultForPreferred(sharedResult, options.preferredImportId);
+    }
+    if (!allowFollowUp) {
+      return sameAccount
+        ? resolveResultForPreferred(sharedResult, options.preferredImportId)
+        : {
+            importedNoteIds: [],
+            primaryNoteId: null,
+            noteIdsByImportId: {},
+            errorsByImportId: {},
+            dropped: 0,
+          };
+    }
+    // A newer recording arrived (or the active account switched) while the first pass ran —
+    // run at most one follow-up pass per caller so a missing importId cannot loop unboundedly.
+    return drainSharedCallImportsWithLimit(options, false);
+  }
+
+  let runEntry: { promise: Promise<SharedCallDrainResult>; accountKey: string };
+  const promise = drainSharedCallImportsImpl(options.preferredImportId, resolvedDeps).finally(
+    () => {
+      if (drainInFlight === runEntry) {
+        drainInFlight = null;
+      }
+    },
+  );
+  runEntry = { promise, accountKey: callerAccountKey };
+  drainInFlight = runEntry;
+  return promise;
+}
+
 export async function drainSharedCallImports(
   options: { preferredImportId?: string; deps?: SharedCallImportDeps } = {},
 ): Promise<SharedCallDrainResult> {
-  if (drainInFlight) {
-    const sharedResult = await drainInFlight;
-    if (isPreferredSatisfied(sharedResult, options.preferredImportId)) {
-      return resolveResultForPreferred(sharedResult, options.preferredImportId);
-    }
-    // A newer recording arrived while the first pass was running — run a follow-up pass.
-    return drainSharedCallImports(options);
-  }
-  const resolvedDeps = options.deps ?? defaultDeps();
-  const run = drainSharedCallImportsImpl(options.preferredImportId, resolvedDeps).finally(() => {
-    if (drainInFlight === run) {
-      drainInFlight = null;
-    }
-  });
-  drainInFlight = run;
-  return run;
+  return drainSharedCallImportsWithLimit(options, true);
 }
 
 /**
@@ -434,13 +653,18 @@ export async function drainSharedCallImports(
 export function startSharedCallImportOutbox(): () => void {
   if (Platform.OS !== 'ios') return () => undefined;
 
+  let stopped = false;
+  syncSharedCallImportOwner().catch(() => undefined);
+
   const drainAndSurfaceErrors = (): void => {
+    const handoff = useHandoffStore.getState();
+    if (handoff.isActive || handoff.isCheckingInitialUrl) return;
     drainSharedCallImports()
       .then((result) => {
-        if (AppState.currentState !== 'active') return;
+        if (stopped || AppState.currentState !== 'active') return;
+        if (activeImportCallScreens > 0 || hasPendingSharedImportId()) return;
         for (const [importId, message] of Object.entries(result.errorsByImportId)) {
-          if (alertedOutboxErrors.has(importId)) continue;
-          alertedOutboxErrors.add(importId);
+          if (!claimUnhandledOutboxError(importId, message)) continue;
           Alert.alert("Couldn't import call recording", message);
           break;
         }
@@ -451,9 +675,10 @@ export function startSharedCallImportOutbox(): () => void {
   drainAndSurfaceErrors();
 
   // Only re-drain after a real background trip so Control Center / Face ID / StoreKit sheets
-  // don't repeatedly retry transient errors.
+  // don't repeatedly retry transient errors, and skip keyboard dictation handoff bounces.
   let backgrounded = false;
   const subscription = AppState.addEventListener('change', (state) => {
+    if (stopped) return;
     if (state === 'background') {
       backgrounded = true;
       return;
@@ -465,6 +690,7 @@ export function startSharedCallImportOutbox(): () => void {
   });
 
   return () => {
+    stopped = true;
     subscription.remove();
   };
 }

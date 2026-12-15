@@ -3,6 +3,11 @@ import os
 import UIKit
 import UniformTypeIdentifiers
 
+private let shareLogger = Logger(
+  subsystem: Bundle.main.bundleIdentifier ?? "com.gizmolabs.openwhispr.share",
+  category: "ShareImport"
+)
+
 private struct SharedCallImportManifest: Encodable, Sendable {
   let version: Int
   let importId: String
@@ -11,11 +16,17 @@ private struct SharedCallImportManifest: Encodable, Sendable {
   let fileExtension: String
   let createdAtMs: Int64
   let suggestedTitle: String?
+  let ownerAccountId: String?
 }
 
 private struct StagedAudioImport: Sendable {
   let importId: String
   let audioFile: String
+}
+
+private struct StagingState: Sendable {
+  var isCancelled = false
+  var staged: [StagedAudioImport] = []
 }
 
 private enum ShareImportError: LocalizedError, Sendable {
@@ -47,7 +58,12 @@ private enum ShareImportError: LocalizedError, Sendable {
 /// Nonisolated staging helper so NSItemProvider's @Sendable background callbacks can stream-copy
 /// temporary files synchronously without violating @MainActor isolation under Swift 6 / Xcode 16+.
 private enum SharedAudioStager {
+  private struct ActiveOwner: Decodable {
+    let accountId: String
+  }
+
   static let importsFolderName = "shared-imports"
+  static let activeOwnerFileName = "shared-call-owner.json"
   static let manifestVersion = 1
 
   static let allowedAudioExtensions: Set<String> = [
@@ -75,9 +91,9 @@ private enum SharedAudioStager {
     typeIdentifier: String,
     suggestedTitle: String?,
     appGroupId: String,
-    cancellationFlag: OSAllocatedUnfairLock<Bool>
+    stagingState: OSAllocatedUnfairLock<StagingState>
   ) throws -> StagedAudioImport {
-    if cancellationFlag.withLock({ $0 }) {
+    if stagingState.withLock({ $0.isCancelled }) {
       throw CancellationError()
     }
 
@@ -107,7 +123,11 @@ private enum SharedAudioStager {
       throw ShareImportError.missingAppGroup
     }
 
-    let fileExtension = try resolveExtension(for: resolvedURL, typeIdentifier: typeIdentifier)
+    let fileExtension = try resolveExtension(
+      sourceURL: sourceURL,
+      resolvedURL: resolvedURL,
+      typeIdentifier: typeIdentifier
+    )
 
     let importsDir = containerURL.appendingPathComponent(importsFolderName, isDirectory: true)
     try FileManager.default.createDirectory(at: importsDir, withIntermediateDirectories: true)
@@ -115,33 +135,59 @@ private enum SharedAudioStager {
 
     let importId = UUID().uuidString.lowercased()
     let audioFileName = "\(importId).\(fileExtension)"
+    let tempAudioURL = importsDir.appendingPathComponent("\(audioFileName).tmp")
     let destinationAudioURL = importsDir.appendingPathComponent(audioFileName)
 
+    if FileManager.default.fileExists(atPath: tempAudioURL.path) {
+      try FileManager.default.removeItem(at: tempAudioURL)
+    }
     if FileManager.default.fileExists(atPath: destinationAudioURL.path) {
       try FileManager.default.removeItem(at: destinationAudioURL)
     }
 
     do {
-      try FileManager.default.copyItem(at: resolvedURL, to: destinationAudioURL)
+      try FileManager.default.copyItem(at: resolvedURL, to: tempAudioURL)
     } catch {
+      let nsError = error as NSError
+      shareLogger.error(
+        "Audio copy to temp failed: domain=\(nsError.domain, privacy: .public) code=\(nsError.code, privacy: .public) desc=\(nsError.localizedDescription, privacy: .private)"
+      )
+      try? FileManager.default.removeItem(at: tempAudioURL)
+      throw ShareImportError.copyFailed
+    }
+
+    if stagingState.withLock({ $0.isCancelled }) {
+      try? FileManager.default.removeItem(at: tempAudioURL)
+      throw CancellationError()
+    }
+
+    // Refresh mtime on the temp file before renaming so the host app's orphan-audio sweep
+    // never observes an in-flight copy or an old recording mtime preserved by copyItem.
+    try? FileManager.default.setAttributes(
+      [.modificationDate: Date()],
+      ofItemAtPath: tempAudioURL.path
+    )
+    excludeFromBackup(tempAudioURL)
+
+    do {
+      try FileManager.default.moveItem(at: tempAudioURL, to: destinationAudioURL)
+    } catch {
+      let nsError = error as NSError
+      shareLogger.error(
+        "Audio rename from temp failed: domain=\(nsError.domain, privacy: .public) code=\(nsError.code, privacy: .public) desc=\(nsError.localizedDescription, privacy: .private)"
+      )
+      try? FileManager.default.removeItem(at: tempAudioURL)
       try? FileManager.default.removeItem(at: destinationAudioURL)
       throw ShareImportError.copyFailed
     }
 
-    if cancellationFlag.withLock({ $0 }) {
+    if stagingState.withLock({ $0.isCancelled }) {
       try? FileManager.default.removeItem(at: destinationAudioURL)
       throw CancellationError()
     }
 
-    // Refresh mtime so the host app's orphan-audio grace window reflects staging time rather
-    // than the original recording date preserved by FileManager.copyItem.
-    try? FileManager.default.setAttributes(
-      [.modificationDate: Date()],
-      ofItemAtPath: destinationAudioURL.path
-    )
-    excludeFromBackup(destinationAudioURL)
-
     let originalFileName = sourceURL.lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
+    let ownerAccountId = readActiveOwnerAccountId(in: containerURL)
     let manifest = SharedCallImportManifest(
       version: manifestVersion,
       importId: importId,
@@ -149,28 +195,41 @@ private enum SharedAudioStager {
       audioFile: audioFileName,
       fileExtension: fileExtension,
       createdAtMs: Int64(Date().timeIntervalSince1970 * 1000),
-      suggestedTitle: suggestedTitle
+      suggestedTitle: suggestedTitle,
+      ownerAccountId: ownerAccountId
     )
 
     let manifestURL = importsDir.appendingPathComponent("\(importId).json")
     do {
       let manifestData = try JSONEncoder().encode(manifest)
-      // Write atomically AFTER copy succeeds so the host app never reads a partial file.
+      // Write atomically AFTER copy and rename succeed so the host app never reads a partial file.
       try manifestData.write(to: manifestURL, options: .atomic)
       excludeFromBackup(manifestURL)
     } catch {
+      let nsError = error as NSError
+      shareLogger.error(
+        "Manifest write failed: domain=\(nsError.domain, privacy: .public) code=\(nsError.code, privacy: .public) desc=\(nsError.localizedDescription, privacy: .private)"
+      )
       try? FileManager.default.removeItem(at: destinationAudioURL)
       try? FileManager.default.removeItem(at: manifestURL)
       throw ShareImportError.copyFailed
     }
 
-    if cancellationFlag.withLock({ $0 }) {
+    let staged = StagedAudioImport(importId: importId, audioFile: audioFileName)
+    let accepted = stagingState.withLock { state -> Bool in
+      if state.isCancelled {
+        return false
+      }
+      state.staged.append(staged)
+      return true
+    }
+    if !accepted {
       try? FileManager.default.removeItem(at: manifestURL)
       try? FileManager.default.removeItem(at: destinationAudioURL)
       throw CancellationError()
     }
 
-    return StagedAudioImport(importId: importId, audioFile: audioFileName)
+    return staged
   }
 
   static func removeStagedImports(_ items: [StagedAudioImport], appGroupId: String) {
@@ -189,33 +248,55 @@ private enum SharedAudioStager {
     }
   }
 
-  private static func resolveExtension(for url: URL, typeIdentifier: String) throws -> String {
-    let pathExt = url.pathExtension.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    if pathExt == "opus" || pathExt == "ogg" || pathExt == "webm" {
-      throw ShareImportError.unsupportedFormat(pathExt)
+  private static func resolveExtension(
+    sourceURL: URL,
+    resolvedURL: URL,
+    typeIdentifier: String
+  ) throws -> String {
+    let sourceExt = sourceURL.pathExtension.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let resolvedExt = resolvedURL.pathExtension.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    for ext in [sourceExt, resolvedExt] where ext == "opus" || ext == "ogg" || ext == "webm" {
+      throw ShareImportError.unsupportedFormat(ext)
     }
     let normalizedType = typeIdentifier.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     if unsupportedAudioTypeIdentifiers.contains(normalizedType)
       || normalizedType.contains("opus")
       || normalizedType.contains("ogg")
+      || normalizedType.contains("webm")
     {
       throw ShareImportError.unsupportedFormat("opus")
     }
-    if allowedAudioExtensions.contains(pathExt) {
-      return pathExt
+    if allowedAudioExtensions.contains(sourceExt) {
+      return sourceExt
+    }
+    if allowedAudioExtensions.contains(resolvedExt) {
+      return resolvedExt
     }
     if let preferred = UTType(typeIdentifier)?.preferredFilenameExtension?.lowercased(),
        allowedAudioExtensions.contains(preferred) {
       return preferred
     }
-    if !pathExt.isEmpty {
-      throw ShareImportError.unsupportedFormat(pathExt)
+    let nonEmptyExt = !sourceExt.isEmpty ? sourceExt : resolvedExt
+    if !nonEmptyExt.isEmpty {
+      throw ShareImportError.unsupportedFormat(nonEmptyExt)
     }
     // Generic public.audio without an extension defaults to m4a (Apple Notes / Voice Memos).
     if typeIdentifier == UTType.audio.identifier || typeIdentifier == "com.apple.m4a-audio" {
       return "m4a"
     }
     throw ShareImportError.unsupportedFormat(typeIdentifier)
+  }
+
+  private static func readActiveOwnerAccountId(in containerURL: URL) -> String? {
+    let ownerURL = containerURL.appendingPathComponent(activeOwnerFileName)
+    guard
+      let data = try? Data(contentsOf: ownerURL),
+      let owner = try? JSONDecoder().decode(ActiveOwner.self, from: data)
+    else {
+      return nil
+    }
+    let trimmed = owner.accountId.trimmingCharacters(in: .whitespacesAndNewlines)
+    return trimmed.isEmpty ? nil : trimmed
   }
 
   private static func excludeFromBackup(_ url: URL) {
@@ -245,6 +326,7 @@ final class ShareViewController: UIViewController {
 
   private enum ActionMode {
     case cancel
+    case openingHostApp
     case complete
     case dismiss
   }
@@ -256,9 +338,10 @@ final class ShareViewController: UIViewController {
   }
 
   private var hasStartedImport = false
+  private var hasCompleted = false
   private var isCancelled = false
   private var actionMode: ActionMode = .cancel
-  private let cancellationFlag = OSAllocatedUnfairLock(initialState: false)
+  private let stagingState = OSAllocatedUnfairLock(initialState: StagingState())
   private var activeProgress: Progress?
   private var pendingCandidates: [AttachmentCandidate] = []
   private var currentCandidateIndex = 0
@@ -278,6 +361,25 @@ final class ShareViewController: UIViewController {
     guard !hasStartedImport else { return }
     hasStartedImport = true
     importSharedAudio()
+  }
+
+  override func viewDidDisappear(_ animated: Bool) {
+    super.viewDidDisappear(animated)
+    guard isBeingDismissed || isMovingFromParent || (parent?.isBeingDismissed ?? false) else {
+      return
+    }
+    guard !hasCompleted, !isCancelled else { return }
+    switch actionMode {
+    case .cancel, .dismiss:
+      cancelActiveImport()
+      cancelExtensionRequest(
+        with: NSError(domain: NSCocoaErrorDomain, code: NSUserCancelledError)
+      )
+    case .complete:
+      completeExtensionRequest()
+    case .openingHostApp:
+      break
+    }
   }
 
   private var appGroupId: String {
@@ -349,10 +451,38 @@ final class ShareViewController: UIViewController {
     ])
   }
 
+  private func cancelActiveImport() {
+    isCancelled = true
+    let itemsToRemove = stagingState.withLock { state -> [StagedAudioImport] in
+      state.isCancelled = true
+      let items = state.staged
+      state.staged = []
+      return items
+    }
+    activeProgress?.cancel()
+    activeProgress = nil
+    SharedAudioStager.removeStagedImports(itemsToRemove, appGroupId: appGroupId)
+    stagedImports = []
+  }
+
+  private func completeExtensionRequest() {
+    guard !hasCompleted else { return }
+    hasCompleted = true
+    isModalInPresentation = false
+    extensionContext?.completeRequest(returningItems: nil)
+  }
+
+  private func cancelExtensionRequest(with error: Error) {
+    guard !hasCompleted else { return }
+    hasCompleted = true
+    isModalInPresentation = false
+    extensionContext?.cancelRequest(withError: error)
+  }
+
   @objc private func handleActionTap() {
     switch actionMode {
     case .complete:
-      extensionContext?.completeRequest(returningItems: nil)
+      completeExtensionRequest()
     case .dismiss:
       isCancelled = true
       let message = lastErrorMessage ?? "Couldn't read the shared audio file."
@@ -361,16 +491,13 @@ final class ShareViewController: UIViewController {
         code: 0,
         userInfo: [NSLocalizedDescriptionKey: message]
       )
-      extensionContext?.cancelRequest(withError: error)
+      cancelExtensionRequest(with: error)
     case .cancel:
-      isCancelled = true
-      cancellationFlag.withLock { $0 = true }
-      activeProgress?.cancel()
-      activeProgress = nil
-      SharedAudioStager.removeStagedImports(stagedImports, appGroupId: appGroupId)
-      stagedImports = []
+      cancelActiveImport()
       let error = NSError(domain: "OpenWhisprShare", code: NSUserCancelledError, userInfo: nil)
-      extensionContext?.cancelRequest(withError: error)
+      cancelExtensionRequest(with: error)
+    case .openingHostApp:
+      break
     }
   }
 
@@ -383,6 +510,7 @@ final class ShareViewController: UIViewController {
       finishWithError("No supported audio recording was found.")
       return
     }
+    isModalInPresentation = true
     processNextCandidate()
   }
 
@@ -403,12 +531,17 @@ final class ShareViewController: UIViewController {
     let groupId = appGroupId
     let typeId = candidate.typeIdentifier
     let suggestedTitle = candidate.suggestedTitle
-    let cancelFlag = cancellationFlag
+    let sharedState = stagingState
 
     let onStageFinished: @Sendable (Result<StagedAudioImport, Error>) -> Void = { [weak self] result in
+      if sharedState.withLock({ $0.isCancelled }) {
+        if case .success(let staged) = result {
+          SharedAudioStager.removeStagedImports([staged], appGroupId: groupId)
+        }
+        return
+      }
       Task { @MainActor [weak self] in
-        guard let self else { return }
-        if self.isCancelled {
+        guard let self, !self.isCancelled, !sharedState.withLock({ $0.isCancelled }) else {
           if case .success(let staged) = result {
             SharedAudioStager.removeStagedImports([staged], appGroupId: groupId)
           }
@@ -429,6 +562,14 @@ final class ShareViewController: UIViewController {
 
     activeProgress = candidate.provider.loadFileRepresentation(forTypeIdentifier: typeId) { url, error in
       guard let sourceURL = url, error == nil else {
+        if let error {
+          let nsError = error as NSError
+          shareLogger.error(
+            "loadFileRepresentation failed: domain=\(nsError.domain, privacy: .public) code=\(nsError.code, privacy: .public) desc=\(nsError.localizedDescription, privacy: .private)"
+          )
+        } else {
+          shareLogger.error("loadFileRepresentation returned nil URL without error")
+        }
         onStageFinished(.failure(ShareImportError.invalidFileURL))
         return
       }
@@ -440,10 +581,16 @@ final class ShareViewController: UIViewController {
           typeIdentifier: typeId,
           suggestedTitle: suggestedTitle,
           appGroupId: groupId,
-          cancellationFlag: cancelFlag
+          stagingState: sharedState
         )
         onStageFinished(.success(staged))
+      } catch is CancellationError {
+        onStageFinished(.failure(CancellationError()))
       } catch {
+        let nsError = error as NSError
+        shareLogger.error(
+          "Staging shared audio failed: domain=\(nsError.domain, privacy: .public) code=\(nsError.code, privacy: .public) desc=\(nsError.localizedDescription, privacy: .private)"
+        )
         onStageFinished(.failure(error))
       }
     }
@@ -459,30 +606,37 @@ final class ShareViewController: UIViewController {
         ?? self.sanitizeTitle(item.attributedContentText?.string)
     }.first
 
-    var audioCandidates: [AttachmentCandidate] = []
+    var rawCandidates: [(provider: NSItemProvider, typeIdentifier: String, itemTitle: String?, suggestedName: String?)] = []
 
     for item in items {
       let itemTitle =
         sanitizeTitle(item.attributedTitle?.string)
         ?? sanitizeTitle(item.attributedContentText?.string)
-        ?? fallbackSharedTitle
 
       for provider in item.attachments ?? [] {
         guard let matchedType = selectAudioTypeIdentifier(for: provider) else {
           continue
         }
-        let suggestedTitle = itemTitle ?? sanitizeTitle(provider.suggestedName)
-        audioCandidates.append(
-          AttachmentCandidate(
-            provider: provider,
-            typeIdentifier: matchedType,
-            suggestedTitle: suggestedTitle
-          )
-        )
+        rawCandidates.append((
+          provider: provider,
+          typeIdentifier: matchedType,
+          itemTitle: itemTitle,
+          suggestedName: sanitizeTitle(provider.suggestedName)
+        ))
       }
     }
 
-    return audioCandidates
+    let isMultiAudio = rawCandidates.count > 1
+    return rawCandidates.map { candidate in
+      let suggestedTitle = isMultiAudio
+        ? (candidate.suggestedName ?? candidate.itemTitle ?? fallbackSharedTitle)
+        : (candidate.itemTitle ?? fallbackSharedTitle ?? candidate.suggestedName)
+      return AttachmentCandidate(
+        provider: candidate.provider,
+        typeIdentifier: candidate.typeIdentifier,
+        suggestedTitle: suggestedTitle
+      )
+    }
   }
 
   private func selectAudioTypeIdentifier(for provider: NSItemProvider) -> String? {
@@ -528,6 +682,7 @@ final class ShareViewController: UIViewController {
       return
     }
 
+    actionMode = .openingHostApp
     actionButton.isEnabled = false
 
     // iOS 18+ blocks the deprecated UIApplication.openURL(_:) selector inside extensions.
@@ -535,11 +690,21 @@ final class ShareViewController: UIViewController {
     var responder: UIResponder? = self
     while let current = responder {
       if let application = current as? UIApplication {
+        // Watchdog in case UIApplication.open's completion never fires in a host sheet,
+        // ensuring the user isn't stuck on a disabled button.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
+          guard let self, !self.hasCompleted, !self.isCancelled, self.actionMode == .openingHostApp else {
+            return
+          }
+          self.finishStagedWithoutLaunch()
+        }
         application.open(deepLinkURL, options: [:]) { [weak self] success in
           Task { @MainActor [weak self] in
-            guard let self, !self.isCancelled else { return }
+            guard let self, !self.hasCompleted, !self.isCancelled, self.actionMode == .openingHostApp else {
+              return
+            }
             if success {
-              self.extensionContext?.completeRequest(returningItems: nil)
+              self.completeExtensionRequest()
             } else {
               self.finishStagedWithoutLaunch()
             }
@@ -554,6 +719,7 @@ final class ShareViewController: UIViewController {
   }
 
   private func finishStagedWithoutLaunch() {
+    isModalInPresentation = false
     spinner.stopAnimating()
     spinner.isHidden = true
     statusLabel.text = "Saved — open \(displayName) to finish importing."
@@ -561,12 +727,15 @@ final class ShareViewController: UIViewController {
     actionButton.isEnabled = true
     actionButton.setTitle("Done", for: .normal)
     DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) { [weak self] in
-      guard let self, !self.isCancelled, self.actionMode == .complete else { return }
-      self.extensionContext?.completeRequest(returningItems: nil)
+      guard let self, !self.hasCompleted, !self.isCancelled, self.actionMode == .complete else {
+        return
+      }
+      self.completeExtensionRequest()
     }
   }
 
   private func finishWithError(_ message: String) {
+    isModalInPresentation = false
     lastErrorMessage = message
     spinner.stopAnimating()
     spinner.isHidden = true

@@ -32,6 +32,13 @@ const EXTENSION_BUNDLE_ID_SUFFIX = 'share';
 const DEPLOYMENT_TARGET = '17.0';
 const TARGET_SOURCES = ['ShareViewController.swift'];
 
+function firstScheme(value) {
+  if (Array.isArray(value)) {
+    return value.find((item) => typeof item === 'string' && item.trim())?.trim() ?? null;
+  }
+  return typeof value === 'string' && value.trim() ? value.trim() : null;
+}
+
 function resolveShareEnvironment(cfg) {
   const extraEnv = cfg.extra?.openWhispr;
   const fallbackEnv = extraEnv ?? resolveOpenWhisprEnvironment();
@@ -40,7 +47,7 @@ function resolveShareEnvironment(cfg) {
     cfg.ios?.bundleIdentifier ||
     fallbackEnv.iosBundleIdentifier ||
     'com.gizmolabs.openwhispr';
-  const configuredScheme = typeof cfg.scheme === 'string' ? cfg.scheme : '';
+  const configuredScheme = firstScheme(cfg.scheme) || '';
   return {
     ...fallbackEnv,
     iosBundleIdentifier: bundleIdentifier,

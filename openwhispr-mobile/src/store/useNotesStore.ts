@@ -12,6 +12,7 @@ import {
 } from '@/lib/transcriptAudio';
 import { deriveImportedCallTitle } from '@/lib/importedCallTitle';
 import { CallImportError } from '@/lib/callImportError';
+import { isUnsupportedOpusAudio, UNSUPPORTED_OPUS_AUDIO_MESSAGE } from '@/lib/callImportAudio';
 import { create } from 'zustand';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sentry from '@sentry/react-native';
@@ -352,6 +353,12 @@ export const meetingNoteBlockedByPrivateMode = (note: Note): boolean =>
   useProcessingModeStore.getState().activeMode === 'private' &&
   note.spaceId != null &&
   note.spaceId !== spacesRepository.getPrivateSpace().id;
+
+// Mirrors accountAccess.canRunCloudMeeting without pulling expo-router into the store module graph.
+const canRunCloudMeetingSession = (
+  user: ReturnType<typeof useAuthStore.getState>['user'],
+  isPrivate: boolean,
+): boolean => !isPrivate && Boolean(user) && !user?.isAnonymous;
 
 const canUseCloudForMeetingNote = (note: Note | null | undefined): note is Note => {
   if (
@@ -1289,15 +1296,8 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
   },
 
   importAudioIntoMeetingNote: async (input) => {
-    const unsupportedFormatPattern = /\.(ogg|opus|webm)([?#].*)?$/i;
-    if (
-      (input.fileName && unsupportedFormatPattern.test(input.fileName)) ||
-      unsupportedFormatPattern.test(input.audioUri)
-    ) {
-      throw new CallImportError(
-        'UNSUPPORTED_FORMAT',
-        "This audio format can't be imported into call notes yet. Export the recording as M4A, WAV, or MP3 and try again.",
-      );
+    if (isUnsupportedOpusAudio(input.fileName, input.audioUri)) {
+      throw new CallImportError('UNSUPPORTED_FORMAT', UNSUPPORTED_OPUS_AUDIO_MESSAGE);
     }
 
     if (isMeetingActive()) {
@@ -1318,21 +1318,21 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
     // Snapshot account fence and processing mode BEFORE transcoding so an account or privacy-mode
     // switch mid-transcode never files or uploads one account's/private audio under another mode.
     const fence = captureMeetingAccount();
-    const user = useAuthStore.getState().user;
+    const auth = useAuthStore.getState();
     const processingMode = useProcessingModeStore.getState().activeMode;
-    const isPrivate = processingMode === 'private';
-    const useCloud = !isPrivate && Boolean(user) && !user?.isAnonymous;
+    const isPrivate = processingMode === 'private' || auth.isGuest;
+    const useCloud = canRunCloudMeetingSession(auth.user, isPrivate);
 
     if (!useCloud && !(await get().isLocalAsrModelReady())) {
       if (isPrivate) {
         throw new CallImportError(
           'LOCAL_MODEL_REQUIRED',
-          'Download an on-device speech model in Settings → AI Models → Dictation → Manage downloads to import call recordings in Private mode.',
+          'Download an on-device speech model in Account → AI Models → Dictation → Manage downloads to import call recordings in Private mode.',
         );
       }
       throw new CallImportError(
         'ACCOUNT_REQUIRED',
-        'Sign in to import call recordings in Cloud mode, or download an on-device speech model in Settings → AI Models.',
+        'Sign in to import call recordings in Cloud mode, or download an on-device speech model in Account → AI Models.',
       );
     }
 
@@ -1348,6 +1348,12 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
     let managedUri: string | null = null;
 
     try {
+      if (isMeetingActive()) {
+        throw new CallImportError(
+          'MEETING_ACTIVE',
+          'Finish your current meeting recording before importing a call.',
+        );
+      }
       if (!fence.isCurrent()) {
         throw new CallImportError('ACCOUNT_CHANGED', 'Account changed while importing audio.');
       }
@@ -1400,30 +1406,44 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
         audioDurationSeconds: Math.max(1, Math.round(transcoded.durationMs / 1000)),
       });
 
+      const failIfLive = (): void => {
+        if (!isLiveNote(note.id)) return;
+        const status = notesRepository.getTranscriptionStatus(note.id);
+        if (canTransition(status, 'failed')) {
+          get().transitionStatus(note.id, 'failed');
+        }
+      };
+
       if (useCloud) {
         get().transitionStatus(note.id, 'transcribing');
         pipelineStarted = true;
         meetingBackfillsInFlight.add(note.id);
         (async () => {
           try {
-            if (!isLiveNote(note.id) || !fence.isCurrent()) return;
-            if (!(await isDeviceOnline())) {
-              if (!isLiveNote(note.id) || !fence.isCurrent()) return;
-              await recordAwaitingConnection(note.id, fence.accountId);
-              const status = notesRepository.getTranscriptionStatus(note.id);
-              if (isLiveNote(note.id) && canTransition(status, 'failed')) {
-                get().transitionStatus(note.id, 'failed');
-              }
+            if (!isLiveNote(note.id)) return;
+            if (!fence.isCurrent()) {
+              failIfLive();
               return;
             }
-            await get()
-              .transcribeMeetingRecording(note.id, { fence, keepNamedTitle: true })
-              .catch(() => undefined);
+            if (!(await isDeviceOnline())) {
+              if (!isLiveNote(note.id)) return;
+              if (!fence.isCurrent()) {
+                failIfLive();
+                return;
+              }
+              await recordAwaitingConnection(note.id, fence.accountId);
+              failIfLive();
+              return;
+            }
+            await get().transcribeMeetingRecording(note.id, { fence, keepNamedTitle: true });
+          } catch {
+            failIfLive();
           } finally {
             meetingBackfillsInFlight.delete(note.id);
           }
         })().catch(() => undefined);
       } else {
+        get().transitionStatus(note.id, 'transcribing');
         pipelineStarted = true;
         meetingBackfillsInFlight.add(note.id);
         get()
@@ -1433,7 +1453,9 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
             skipDiarization: !canDiarize,
             abortIfDeleted: true,
           })
-          .catch(() => undefined)
+          .catch(() => {
+            failIfLive();
+          })
           .finally(() => {
             meetingBackfillsInFlight.delete(note.id);
           });
@@ -1443,8 +1465,14 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
       return notesRepository.getNoteById(note.id) ?? note;
     } catch (error) {
       if (createdNoteId != null && !pipelineStarted) {
-        // Hard-delete unsynced rollback rows so Private-mode notes never get stuck with pendingSync = 1.
-        notesRepository.hardDeleteNote(createdNoteId);
+        // Tombstone if a concurrent sync already published a remote copy; otherwise hard-delete
+        // so unsynced Private-mode rollback rows never get stuck with pendingSync = 1.
+        const created = notesRepository.getNoteById(createdNoteId);
+        if (created?.remoteId) {
+          notesRepository.deleteNote(createdNoteId);
+        } else {
+          notesRepository.hardDeleteNote(createdNoteId);
+        }
         if (managedUri) {
           await FileSystem.deleteAsync(managedUri, { idempotent: true }).catch(() => undefined);
         }
@@ -1561,9 +1589,20 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
               LocalTranscriptionService.transcribe(uri, {
                 language: opts.language,
                 wordTimestamps: opts.wordTimestamps,
+                ...(opts.segmentTimestamps ? { segmentTimestamps: true } : {}),
               }),
             diarizer: diarizerAfterModelDownload(getDiarizer()),
-            repo: notesRepository,
+            repo: {
+              getTranscriptionStatus: (id) => notesRepository.getTranscriptionStatus(id),
+              getSpeakers: (id) => notesRepository.getSpeakers(id),
+              replaceSegments: (id, segments) => notesRepository.replaceSegments(id, segments),
+              upsertSpeakers: (id, rows) => notesRepository.upsertSpeakers(id, rows),
+              updateSpeaker: (id, updates) => notesRepository.updateSpeaker(id, updates),
+              setTranscriptionStatus: (id, status) => {
+                notesRepository.setTranscriptionStatus(id, status);
+                get().loadNotes();
+              },
+            },
           },
         );
         if (options.abortIfDeleted && !isLiveNote(noteId)) return;
@@ -1608,7 +1647,11 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
     }
     // A cloud meeting's recording goes back to the cloud; the on-device pipeline would
     // diarize a meeting the user never chose to process on this phone.
-    if (canUseCloudForMeetingNote(note) && note.diarizationEnabled === 0) {
+    if (
+      canRunCloudMeetingSession(useAuthStore.getState().user, note.isPrivate === 1) &&
+      canUseCloudForMeetingNote(note) &&
+      note.diarizationEnabled === 0
+    ) {
       if (meetingBackfillsInFlight.has(noteId)) return 'already-running';
       meetingBackfillsInFlight.add(noteId);
       try {
@@ -1639,6 +1682,7 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
         note.expectedSpeakerCount ?? undefined,
         {
           keepNamedTitle: true,
+          abortIfDeleted: true,
           ...(skipDiarization ? { skipDiarization: true } : {}),
         },
       );

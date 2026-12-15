@@ -54,4 +54,15 @@ describe('LocalWhisperService word-timestamp plumbing', () => {
     expect(capture.opts).toMatchObject({ tokenTimestamps: false, maxLen: 0 });
     expect(res.segments).toBeUndefined();
   });
+
+  it('returns utterance segments with maxLen:0 and tokenTimestamps:false when segmentTimestamps:true', async () => {
+    const capture: { opts?: Record<string, unknown> } = {};
+    installFakeContext(capture);
+    const res = await LocalWhisperService.transcribe('file://x.wav', {
+      wordTimestamps: false,
+      segmentTimestamps: true,
+    });
+    expect(capture.opts).toMatchObject({ tokenTimestamps: false, maxLen: 0 });
+    expect(res.segments).toEqual(fakeSegments);
+  });
 });

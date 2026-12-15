@@ -117,6 +117,7 @@ export class LocalWhisperService {
       modelName?: string;
       language?: string;
       wordTimestamps?: boolean;
+      segmentTimestamps?: boolean;
       prompt?: string;
     } = {},
   ): Promise<TranscriptionResponse> {
@@ -125,6 +126,7 @@ export class LocalWhisperService {
       // An English-only model has no language tokens, so detection would only add an encoder pass.
       language: options.language ?? (modelName.endsWith('.en') ? 'en' : WHISPER_AUTO_LANGUAGE),
       wordTimestamps: options.wordTimestamps ?? false,
+      segmentTimestamps: options.segmentTimestamps ?? false,
       prompt: options.prompt,
     };
 
@@ -181,7 +183,7 @@ export class LocalWhisperService {
         duration,
         provider: 'local',
         processingMs: Date.now() - startTime,
-        ...(opts.wordTimestamps ? { segments: result.segments } : {}),
+        ...(opts.wordTimestamps || opts.segmentTimestamps ? { segments: result.segments } : {}),
       };
     });
   }

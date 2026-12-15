@@ -10,6 +10,9 @@ const mockAudioAvailable = jest.fn(() => true);
 const mockExcludeFromBackup = jest.fn(async (): Promise<void> => undefined);
 const mockIsMeetingActive = jest.fn(() => false);
 const mockStartMeetingRecoveryOnce = jest.fn();
+const mockLocalTranscribe = jest.fn();
+const mockDiarize = jest.fn();
+const mockLogTranscriptionCompleted = jest.fn();
 
 jest.mock('expo-file-system/legacy', () => ({
   documentDirectory: 'file:///app/documents/',
@@ -55,8 +58,28 @@ jest.mock('@/lib/uuid', () => ({
 jest.mock('@/lib/localReasoningFallback', () => ({
   promptLocalReasoningFallback: jest.fn(),
 }));
+jest.mock('@/lib/appsflyer', () => ({
+  logTranscriptionCompleted: (...args: unknown[]) => mockLogTranscriptionCompleted(...args),
+}));
+jest.mock('@/lib/diarization/getDiarizer', () => ({
+  getDiarizer: () => ({
+    isAvailable: () => true,
+    isModelDownloaded: async () => true,
+    diarize: (...args: unknown[]) => mockDiarize(...args),
+    downloadModel: async () => undefined,
+    deleteModel: async () => undefined,
+  }),
+}));
+jest.mock('@/services/transcription/LocalTranscriptionService', () => ({
+  LocalTranscriptionService: {
+    isAvailable: () => true,
+    isReadyForLanguage: async () => true,
+    transcribe: (...args: unknown[]) => mockLocalTranscribe(...args),
+  },
+}));
 
 const mockNotesById = new Map<number, Record<string, unknown>>();
+const mockSegmentsByNoteId = new Map<number, Array<Record<string, unknown>>>();
 let mockNextNoteId = 40;
 
 jest.mock('@/data', () => ({
@@ -86,11 +109,15 @@ jest.mock('@/data', () => ({
       return row;
     }),
     getNoteById: jest.fn((id: number) => mockNotesById.get(id) ?? null),
-    getAllNotes: jest.fn(() => [...mockNotesById.values()]),
-    getNotesByFolder: jest.fn(() => [...mockNotesById.values()]),
-    getSpaceNotesWithoutFolder: jest.fn(() => [...mockNotesById.values()]),
+    getAllNotes: jest.fn(() => [...mockNotesById.values()].map((n) => ({ ...n }))),
+    getNotesByFolder: jest.fn(() => [...mockNotesById.values()].map((n) => ({ ...n }))),
+    getSpaceNotesWithoutFolder: jest.fn(() => [...mockNotesById.values()].map((n) => ({ ...n }))),
     getFolderCounts: jest.fn(() => ({})),
     getActions: jest.fn(() => []),
+    updateNote: jest.fn((id: number, patch: Record<string, unknown>) => {
+      const row = mockNotesById.get(id);
+      if (row) Object.assign(row, patch);
+    }),
     updateNoteMeta: jest.fn((id: number, patch: Record<string, unknown>) => {
       const row = mockNotesById.get(id);
       if (row) Object.assign(row, patch);
@@ -102,9 +129,11 @@ jest.mock('@/data', () => ({
     }),
     deleteNote: jest.fn((id: number) => {
       mockNotesById.delete(id);
+      mockSegmentsByNoteId.delete(id);
     }),
     hardDeleteNote: jest.fn((id: number) => {
       mockNotesById.delete(id);
+      mockSegmentsByNoteId.delete(id);
     }),
     getTranscriptionStatus: jest.fn(
       (id: number) => mockNotesById.get(id)?.transcriptionStatus ?? 'idle',
@@ -113,8 +142,14 @@ jest.mock('@/data', () => ({
       const row = mockNotesById.get(id);
       if (row) row.transcriptionStatus = status;
     }),
-    getSegments: jest.fn(() => []),
+    getSegments: jest.fn((id: number) => mockSegmentsByNoteId.get(id) ?? []),
+    replaceSegments: jest.fn((id: number, segs: Array<Record<string, unknown>>) => {
+      mockSegmentsByNoteId.set(id, segs);
+    }),
     getSpeakers: jest.fn(() => []),
+    upsertSpeakers: jest.fn(),
+    updateSpeaker: jest.fn(),
+    getSpeakerProfiles: jest.fn(() => []),
     getSyncState: jest.fn(),
     setSyncState: jest.fn(),
     seedDefaultFolders: jest.fn(),
@@ -128,11 +163,21 @@ jest.mock('@/data', () => ({
 
 const mockAuthState: {
   user: { id: string; email: string; emailVerified: boolean; isAnonymous?: boolean } | null;
+  isGuest: boolean;
 } = {
   user: { id: 'user-1', email: 'test@example.com', emailVerified: true },
+  isGuest: false,
 };
 const mockProcessingModeState: { activeMode: 'cloud' | 'private' } = {
   activeMode: 'cloud',
+};
+const mockConfigState: {
+  config: {
+    autoGenerateNoteTitle?: boolean;
+    inference?: { notes?: { mode: 'local' | 'providers' } };
+  };
+} = {
+  config: { autoGenerateNoteTitle: false },
 };
 
 jest.mock('@/store/useAuthStore', () => ({
@@ -142,7 +187,7 @@ jest.mock('@/store/useProcessingModeStore', () => ({
   useProcessingModeStore: { getState: () => mockProcessingModeState },
 }));
 jest.mock('@/store/useConfigStore', () => ({
-  useConfigStore: { getState: () => ({ config: {} }) },
+  useConfigStore: { getState: () => mockConfigState },
 }));
 
 import { notesRepository } from '@/data';
@@ -168,16 +213,34 @@ describe('useNotesStore.importAudioIntoMeetingNote', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockNotesById.clear();
+    mockSegmentsByNoteId.clear();
     mockNextNoteId = 40;
     mockAudioAvailable.mockReturnValue(true);
     mockIsMeetingActive.mockReturnValue(false);
     mockNetworkState.mockResolvedValue({ isConnected: true });
+    mockGetInfoAsync.mockResolvedValue({ exists: false, size: 0 });
     mockTranscodeToWav.mockResolvedValue({
       uri: 'file:///app/cache/transcoded-call.wav',
       durationMs: 42_000,
     });
+    mockLocalTranscribe.mockResolvedValue({
+      text: 'Hello there',
+      duration: 2,
+      provider: 'local',
+      segments: [
+        { text: 'Hello', t0: 0, t1: 60 },
+        { text: 'there', t0: 70, t1: 150 },
+      ],
+    });
+    mockDiarize.mockResolvedValue({
+      speakerCount: 1,
+      segments: [{ start: 0, end: 2.0, speakerId: 0 }],
+      embeddings: { 0: [1, 0] },
+    });
     mockAuthState.user = { id: 'user-1', email: 'test@example.com', emailVerified: true };
+    mockAuthState.isGuest = false;
     mockProcessingModeState.activeMode = 'cloud';
+    mockConfigState.config = { autoGenerateNoteTitle: false };
     mockInitialize = jest.fn(() => useNotesStore.setState({ isInitialized: true }));
     mockIsLocalAsrModelReady = jest.fn(async () => true);
     mockIsDiarizerAvailable = jest.fn(async () => true);
@@ -291,7 +354,7 @@ describe('useNotesStore.importAudioIntoMeetingNote', () => {
       }),
     ).rejects.toMatchObject({
       code: 'LOCAL_MODEL_REQUIRED',
-      message: expect.stringMatching(/Settings → AI Models/i),
+      message: expect.stringMatching(/Account → AI Models/i),
     });
 
     mockProcessingModeState.activeMode = 'cloud';
@@ -446,7 +509,302 @@ describe('useNotesStore.importAudioIntoMeetingNote', () => {
       expect.objectContaining({
         keepNamedTitle: true,
         skipDiarization: true,
+        abortIfDeleted: true,
       }),
+    );
+  });
+
+  it('synchronously sets transcriptionStatus to transcribing on local import before runMeetingPipeline resolves, and live-syncs loadNotes across real processMeeting transitions', async () => {
+    mockProcessingModeState.activeMode = 'private';
+    let releaseTranscribe!: () => void;
+    let statusDuringDiarize: string | null | undefined;
+
+    mockLocalTranscribe.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          releaseTranscribe = () =>
+            resolve({
+              text: 'Hello there',
+              duration: 2,
+              provider: 'local',
+              segments: [
+                { text: 'Hello', t0: 0, t1: 60 },
+                { text: 'there', t0: 70, t1: 150 },
+              ],
+            });
+        }),
+    );
+    mockDiarize.mockImplementationOnce(async () => {
+      // Immediately after processMeeting advances to 'diarizing', store notes must already reflect it.
+      statusDuringDiarize = useNotesStore
+        .getState()
+        .notes.find((n) => n.id === 40)?.transcriptionStatus;
+      return {
+        speakerCount: 1,
+        segments: [{ start: 0, end: 2.0, speakerId: 0 }],
+        embeddings: { 0: [1, 0] },
+      };
+    });
+
+    useNotesStore.setState({ runMeetingPipeline: originalState.runMeetingPipeline });
+
+    const note = await useNotesStore.getState().importAudioIntoMeetingNote({
+      audioUri: 'file:///tmp/call.m4a',
+      fileName: 'Call with Alex.m4a',
+    });
+
+    // Synchronously visible as 'transcribing' before the async ASR/diarizer finishes.
+    expect(note.transcriptionStatus).toBe('transcribing');
+    expect(useNotesStore.getState().notes.find((n) => n.id === note.id)?.transcriptionStatus).toBe(
+      'transcribing',
+    );
+
+    await flushAsync();
+    releaseTranscribe();
+    await flushAsync();
+    await flushAsync();
+
+    expect(statusDuringDiarize).toBe('diarizing');
+    expect(mockNotesById.get(note.id)?.transcriptionStatus).toBe('done');
+    expect(useNotesStore.getState().notes.find((n) => n.id === note.id)?.transcriptionStatus).toBe(
+      'done',
+    );
+  });
+
+  it('keeps back-to-back local imports in transcribing status while note #2 is queued behind note #1', async () => {
+    mockProcessingModeState.activeMode = 'private';
+    let releaseFirst!: () => void;
+    let startedSecond = false;
+
+    mockLocalTranscribe
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            releaseFirst = () =>
+              resolve({
+                text: 'First call',
+                duration: 2,
+                provider: 'local',
+                segments: [
+                  { text: 'First', t0: 0, t1: 50 },
+                  { text: 'call', t0: 55, t1: 100 },
+                ],
+              });
+          }),
+      )
+      .mockImplementationOnce(async () => {
+        startedSecond = true;
+        return {
+          text: 'Second call',
+          duration: 2,
+          provider: 'local',
+          segments: [
+            { text: 'Second', t0: 0, t1: 50 },
+            { text: 'call', t0: 55, t1: 100 },
+          ],
+        };
+      });
+
+    useNotesStore.setState({ runMeetingPipeline: originalState.runMeetingPipeline });
+
+    const note1 = await useNotesStore.getState().importAudioIntoMeetingNote({
+      audioUri: 'file:///tmp/call-1.m4a',
+      fileName: 'First Call.m4a',
+    });
+    const note2 = await useNotesStore.getState().importAudioIntoMeetingNote({
+      audioUri: 'file:///tmp/call-2.m4a',
+      fileName: 'Second Call.m4a',
+    });
+    await flushAsync();
+
+    expect(startedSecond).toBe(false);
+    expect(note1.transcriptionStatus).toBe('transcribing');
+    expect(note2.transcriptionStatus).toBe('transcribing');
+    expect(mockNotesById.get(note2.id)?.transcriptionStatus).toBe('transcribing');
+
+    releaseFirst();
+    await flushAsync();
+    await flushAsync();
+    await flushAsync();
+
+    expect(startedSecond).toBe(true);
+    expect(mockNotesById.get(note1.id)?.transcriptionStatus).toBe('done');
+    expect(mockNotesById.get(note2.id)?.transcriptionStatus).toBe('done');
+  });
+
+  it('keeps retryMeetingTranscription local for anonymous users and signed-out BYOK-notes users', async () => {
+    mockProcessingModeState.activeMode = 'cloud';
+    mockIsDiarizerModelReady.mockResolvedValue(false);
+
+    // Case 1: Anonymous user imported locally with diarizationEnabled = 0.
+    mockAuthState.user = {
+      id: 'anon-1',
+      email: '',
+      emailVerified: false,
+      isAnonymous: true,
+    };
+    const anonNote = await useNotesStore.getState().importAudioIntoMeetingNote({
+      audioUri: 'file:///tmp/anon-call.m4a',
+      fileName: 'Anon Call.m4a',
+    });
+    await flushAsync();
+    expect(mockNotesById.get(anonNote.id)?.isPrivate).toBe(0);
+    expect(mockNotesById.get(anonNote.id)?.diarizationEnabled).toBe(0);
+
+    (useNotesStore.getState().runMeetingPipeline as jest.Mock).mockClear();
+    (useNotesStore.getState().transcribeMeetingRecording as jest.Mock).mockClear();
+    await useNotesStore.getState().retryMeetingTranscription(anonNote.id);
+    expect(useNotesStore.getState().runMeetingPipeline).toHaveBeenCalledTimes(1);
+    expect(useNotesStore.getState().transcribeMeetingRecording).not.toHaveBeenCalled();
+
+    // Case 2: Signed-out user with BYOK notes configured imported locally with diarizationEnabled = 0.
+    mockAuthState.user = null;
+    mockConfigState.config = {
+      autoGenerateNoteTitle: false,
+      inference: { notes: { mode: 'providers' } },
+    };
+    const byokNote = await useNotesStore.getState().importAudioIntoMeetingNote({
+      audioUri: 'file:///tmp/byok-call.m4a',
+      fileName: 'BYOK Call.m4a',
+    });
+    await flushAsync();
+
+    (useNotesStore.getState().runMeetingPipeline as jest.Mock).mockClear();
+    (useNotesStore.getState().transcribeMeetingRecording as jest.Mock).mockClear();
+    await useNotesStore.getState().retryMeetingTranscription(byokNote.id);
+    expect(useNotesStore.getState().runMeetingPipeline).toHaveBeenCalledTimes(1);
+    expect(useNotesStore.getState().transcribeMeetingRecording).not.toHaveBeenCalled();
+  });
+
+  it('transitions a live Cloud import note to failed instead of leaving it stuck in transcribing when account switches mid-flight', async () => {
+    let resolveNetwork!: (state: { isConnected: boolean }) => void;
+    mockNetworkState.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveNetwork = resolve;
+        }),
+    );
+
+    const note = await useNotesStore.getState().importAudioIntoMeetingNote({
+      audioUri: 'file:///tmp/call.m4a',
+      fileName: 'Cloud Call.m4a',
+    });
+    expect(note.transcriptionStatus).toBe('transcribing');
+
+    // Switch account before the offline check settles.
+    mockAuthState.user = { id: 'user-2', email: 'other@example.com', emailVerified: true };
+    resolveNetwork({ isConnected: false });
+    await flushAsync();
+
+    expect(mockNotesById.get(note.id)?.transcriptionStatus).toBe('failed');
+    expect(mockWriteAsStringAsync).not.toHaveBeenCalled();
+    expect(useNotesStore.getState().transcribeMeetingRecording).not.toHaveBeenCalled();
+  });
+
+  it('treats guest users as Private even when activeMode is still cloud on cold launch', async () => {
+    mockAuthState.user = null;
+    mockAuthState.isGuest = true;
+    mockProcessingModeState.activeMode = 'cloud';
+
+    mockIsLocalAsrModelReady.mockResolvedValueOnce(false);
+    await expect(
+      useNotesStore.getState().importAudioIntoMeetingNote({
+        audioUri: 'file:///tmp/guest-call.m4a',
+        fileName: 'Guest Call.m4a',
+      }),
+    ).rejects.toMatchObject({
+      code: 'LOCAL_MODEL_REQUIRED',
+      message: expect.stringMatching(/Account → AI Models/i),
+    });
+
+    mockIsLocalAsrModelReady.mockResolvedValueOnce(true);
+    const note = await useNotesStore.getState().importAudioIntoMeetingNote({
+      audioUri: 'file:///tmp/guest-call.m4a',
+      fileName: 'Guest Call.m4a',
+    });
+    await flushAsync();
+
+    expect(mockNotesById.get(note.id)?.isPrivate).toBe(1);
+    expect(useNotesStore.getState().runMeetingPipeline).toHaveBeenCalledTimes(1);
+    expect(useNotesStore.getState().transcribeMeetingRecording).not.toHaveBeenCalled();
+  });
+
+  it('aborts with MEETING_ACTIVE and cleans up temp WAV if a live meeting starts during transcodeToWav', async () => {
+    mockTranscodeToWav.mockImplementationOnce(async () => {
+      mockIsMeetingActive.mockReturnValue(true);
+      return { uri: 'file:///app/cache/mid-meeting.wav', durationMs: 12_000 };
+    });
+
+    await expect(
+      useNotesStore.getState().importAudioIntoMeetingNote({
+        audioUri: 'file:///tmp/call.m4a',
+        fileName: 'Call.m4a',
+      }),
+    ).rejects.toMatchObject({ code: 'MEETING_ACTIVE' });
+
+    expect(notesRepository.createNote).not.toHaveBeenCalled();
+    expect(mockAudioCleanup).toHaveBeenCalledWith(['file:///app/cache/mid-meeting.wav']);
+  });
+
+  it('aborts retryMeetingTranscription cleanly without persisting segments when the note is deleted mid-retry', async () => {
+    mockProcessingModeState.activeMode = 'private';
+    let releaseRetryTranscribe!: () => void;
+
+    const note = await useNotesStore.getState().importAudioIntoMeetingNote({
+      audioUri: 'file:///tmp/call.m4a',
+      fileName: 'Call.m4a',
+    });
+    await flushAsync();
+    mockNotesById.get(note.id)!.transcriptionStatus = 'failed';
+
+    mockLocalTranscribe.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          releaseRetryTranscribe = () =>
+            resolve({
+              text: 'Should be discarded',
+              duration: 2,
+              provider: 'local',
+              segments: [{ text: 'Should be discarded', t0: 0, t1: 100 }],
+            });
+        }),
+    );
+
+    useNotesStore.setState({ runMeetingPipeline: originalState.runMeetingPipeline });
+    const retryPromise = useNotesStore.getState().retryMeetingTranscription(note.id);
+    await flushAsync();
+
+    // User deletes the note while the retry is transcribing.
+    useNotesStore.getState().deleteNote(note.id);
+    releaseRetryTranscribe();
+    await retryPromise;
+
+    expect(notesRepository.replaceSegments).not.toHaveBeenCalled();
+    expect(mockNotesById.has(note.id)).toBe(false);
+  });
+
+  it('transitions a live local import note to failed if runMeetingPipeline rejects before processMeeting runs', async () => {
+    mockProcessingModeState.activeMode = 'private';
+    let rejectPipeline!: (err: Error) => void;
+    (useNotesStore.getState().runMeetingPipeline as jest.Mock).mockImplementationOnce(
+      () =>
+        new Promise((_resolve, reject) => {
+          rejectPipeline = reject;
+        }),
+    );
+
+    const note = await useNotesStore.getState().importAudioIntoMeetingNote({
+      audioUri: 'file:///tmp/call.m4a',
+      fileName: 'Local Failure Call.m4a',
+    });
+    expect(note.transcriptionStatus).toBe('transcribing');
+
+    rejectPipeline(new Error('Native pipeline init failed'));
+    await flushAsync();
+
+    expect(mockNotesById.get(note.id)?.transcriptionStatus).toBe('failed');
+    expect(useNotesStore.getState().notes.find((n) => n.id === note.id)?.transcriptionStatus).toBe(
+      'failed',
     );
   });
 });

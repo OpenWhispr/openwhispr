@@ -6,8 +6,7 @@ export type CallImportErrorCode =
   | 'ACCOUNT_REQUIRED'
   | 'LOCAL_MODEL_REQUIRED'
   | 'ACCOUNT_CHANGED'
-  | 'MODE_CHANGED'
-  | 'DISK_FULL';
+  | 'MODE_CHANGED';
 
 export class CallImportError extends Error {
   readonly code: CallImportErrorCode;
@@ -41,13 +40,13 @@ export function isExpectedCallImportRefusal(error: unknown): boolean {
 
 export function toFriendlyCallImportError(error: unknown): string {
   const code = getCallImportErrorCode(error);
-  if (code === 'AUDIO_DISK_FULL_ERROR' || code === 'DISK_FULL') {
+  if (code === 'AUDIO_DISK_FULL_ERROR') {
     return 'Not enough storage space to import this call recording. Free up space and try again.';
   }
   if (code === 'AUDIO_TRANSCODE_ERROR' || code === 'AUDIO_CHUNK_ERROR') {
     return "Couldn't read this audio file. Please choose an M4A, WAV, or MP3 recording.";
   }
-  if (error instanceof Error && error.message.trim()) {
+  if (error instanceof CallImportError && error.message.trim()) {
     return error.message.trim();
   }
   return "Couldn't import this call recording. Please try again.";
