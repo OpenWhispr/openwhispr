@@ -5454,7 +5454,7 @@ class AudioManager {
   async saveTranscription(
     text,
     rawText = null,
-    { clientTranscriptionId, analyticsOccurredAt } = {}
+    { clientTranscriptionId, analyticsOccurredAt, cleanupFailed } = {}
   ) {
     const { dataRetentionEnabled, audioRetentionDays } = getEffectiveRetentionPreferences();
     if (!dataRetentionEnabled) {
@@ -5488,6 +5488,7 @@ class AudioManager {
 
     try {
       const result = await window.electronAPI.saveTranscription(text, rawText, {
+        ...(cleanupFailed && !this.translationRequested ? { errorCode: "CLEANUP_FAILED" } : {}),
         clientTranscriptionId: eventId,
         routeKind: this.translationRequested ? "translation" : null,
         analyticsOccurredAt: occurredAt.toISOString(),

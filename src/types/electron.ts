@@ -226,6 +226,7 @@ export type NoteRecordingConfigResult =
   { success: true; providers: NoteRecordingProvider[] } | NoteRecordingConfigFailure;
 
 export type TranscriptionErrorCode =
+  | "CLEANUP_FAILED"
   | "TIMEOUT"
   | "NETWORK"
   | "SERVER_ERROR"
@@ -2268,7 +2269,8 @@ declare global {
       updateTranscriptionText: (
         id: number,
         text: string,
-        rawText: string
+        rawText: string,
+        expected?: Pick<TranscriptionItem, "text" | "client_transcription_id" | "error_code">
       ) => Promise<{ success: boolean; transcription?: TranscriptionItem; error?: string }>;
 
       // Dictionary operations

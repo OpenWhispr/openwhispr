@@ -729,6 +729,8 @@
       "showInFolderWindows": "إظهار في مستكشف الملفات",
       "showInFolderLinux": "إظهار في مدير الملفات",
       "retryTranscription": "إعادة التفريغ",
+      "cleanupFailed": "تعذر تنقيح النص",
+      "retryCleanup": "إعادة محاولة التنقيح",
       "transcribing": "جارٍ تفريغ الصوت…",
       "cleaningUp": "جارٍ تنقيح النص…",
       "retrying": "جاري إعادة التفريغ...",

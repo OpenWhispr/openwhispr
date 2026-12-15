@@ -810,6 +810,8 @@
       "showInFolderWindows": "Afficher dans l'Explorateur",
       "showInFolderLinux": "Afficher dans le gestionnaire de fichiers",
       "retryTranscription": "Retranscrire",
+      "cleanupFailed": "Échec de la correction",
+      "retryCleanup": "Réessayer la correction",
       "transcribing": "Transcription de l’audio…",
       "cleaningUp": "Correction de la transcription…",
       "retrying": "Retranscription en cours…",

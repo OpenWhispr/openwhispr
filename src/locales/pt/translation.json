@@ -789,6 +789,8 @@
       "showInFolderWindows": "Mostrar no Explorador",
       "showInFolderLinux": "Mostrar no gerenciador de arquivos",
       "retryTranscription": "Retranscrever",
+      "cleanupFailed": "Falha na revisão",
+      "retryCleanup": "Tentar revisar novamente",
       "transcribing": "Transcrevendo áudio…",
       "cleaningUp": "Revisando a transcrição…",
       "retrying": "Retranscrevendo…",

@@ -90,6 +90,7 @@ interface HistoryViewProps {
   onOpenSettings: (section?: string) => void;
   onOpenIntegrations: () => void;
   onShowAudioInFolder: (id: number) => void;
+  onRetryCleanup?: (item: TranscriptionItemType) => Promise<void>;
   onRetryTranscription: (id: number, options?: { isRecover?: boolean }) => Promise<void>;
   showDiscarded: boolean;
   onToggleDiscarded: () => void;
@@ -109,6 +110,7 @@ function HistoryView({
   onOpenSettings,
   onOpenIntegrations,
   onShowAudioInFolder,
+  onRetryCleanup,
   onRetryTranscription,
   showDiscarded,
   onToggleDiscarded,
@@ -317,6 +319,7 @@ function HistoryView({
                         onDelete={deleteTranscription}
                         onShowAudioInFolder={onShowAudioInFolder}
                         onRetryTranscription={onRetryTranscription}
+                        onRetryCleanup={useCleanupModel ? onRetryCleanup : undefined}
                         onOpenSettings={(section) => onOpenSettings(section ?? "transcription")}
                       />
                     ))}

@@ -1,0 +1,11 @@
+# Dictation cleanup in History
+
+Use a test profile with local History enabled. Select a self-hosted cleanup model and keep audio retention off. Dictate a sentence into a blank editor.
+
+1. Delay transcription, then delay cleanup. History shows the current stage and one elapsed clock, including when opened after capture stops. Cancel a recording during processing and check that the indicator clears.
+2. Have the cleanup endpoint respond with HTTP 500 and `{"error":{"message":"model name=example failed to load"}}`. Check that the endpoint receives one request. The existing fallback notice reports the failure and the editor receives the unformatted text once.
+3. In History, check that the text remains copyable and **Retry cleanup** appears. Retry with the endpoint still failing. The saved text and retry action should remain.
+4. Restore the endpoint and retry. The current cleanup model receives the saved raw text. Only that History entry changes. Verify that there was no second transcription request or paste and that the saved raw text is unchanged.
+5. Repeat with a delayed response and delete the entry before it returns. The entry must stay deleted.
+
+Older entries with identical saved and raw text can use **More actions → Retry cleanup**. This does not identify them as failures. Translation entries keep their existing retry behavior.

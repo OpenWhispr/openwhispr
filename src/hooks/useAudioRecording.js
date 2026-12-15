@@ -1030,6 +1030,7 @@ export const useAudioRecording = (toast, options = {}) => {
             // another one. The transcript stays on this device, as any dictation's does.
             const persisted = await audioManagerRef.current
               .saveTranscription(result.text, result.rawText ?? result.text, {
+                ...(result.cleanupFailure ? { cleanupFailed: true } : {}),
                 clientTranscriptionId: result.clientTranscriptionId,
                 ...(result.analyticsOccurredAt
                   ? { analyticsOccurredAt: result.analyticsOccurredAt }
@@ -1150,6 +1151,7 @@ export const useAudioRecording = (toast, options = {}) => {
 
           const persistencePromise = audioManagerRef.current
             .saveTranscription(result.text, result.rawText ?? result.text, {
+              ...(result.cleanupFailure ? { cleanupFailed: true } : {}),
               clientTranscriptionId: result.clientTranscriptionId,
               // Spread rather than set: a result with no analytics timestamp
               // must not gain the key as undefined, matching how audioManager

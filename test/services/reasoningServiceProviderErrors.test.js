@@ -136,3 +136,19 @@ for (const { provider, model, displayName } of [
     assert.equal(error.surface, "llm");
   });
 }
+
+test("LAN cleanup reports a failed model load on the first response", async (t) => {
+  const service = await loadReasoningService(t, "openwhispr-lan-model-load-");
+  const calls = mockFetch(t, () =>
+    Response.json(
+      { error: { code: 500, message: "model name=example failed to load", type: "server_error" } },
+      { status: 500 }
+    )
+  );
+  await assert.rejects(runLanCleanup(service), (error) => {
+    assert.equal(error.technicalDetails.status, 500);
+    assert.match(error.technicalDetails.underlyingError, /failed to load/);
+    return true;
+  });
+  assert.equal(calls.length, 1);
+});

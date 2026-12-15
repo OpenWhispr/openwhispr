@@ -3849,3 +3849,32 @@ test("local Whisper file upload and history retry use account-scoped tiered dict
   assert.equal(retryCalls[1].vadEnabled, false);
   assert.equal(textUpdates.at(-1)?.text, "Recovered quiet dictation");
 });
+
+test("a delayed cleanup result cannot replace a changed or deleted transcript", async (t) => {
+  const update = handlers.get("update-transcription-text");
+  const db = fakeThis.databaseManager;
+  const original = db.getTranscriptionById;
+  t.after(() => {
+    db.getTranscriptionById = original;
+  });
+  const expected = { text: "raw", client_transcription_id: "first", error_code: "CLEANUP_FAILED" };
+  const row = { ...expected, status: "completed", raw_text: "raw" };
+  const count = textUpdates.length;
+  for (const change of [
+    { text: "edited" },
+    { raw_text: "new" },
+    { deleted_at: "today" },
+    { status: "discarded" },
+    { route_kind: "translation" },
+    { client_transcription_id: "second" },
+    { error_code: null },
+  ]) {
+    db.getTranscriptionById = () => ({ ...row, ...change });
+    const result = await update({}, 7, "Clean.", "raw", expected);
+    assert.equal(result.success, false);
+  }
+  assert.equal(textUpdates.length, count);
+  db.getTranscriptionById = () => row;
+  assert.equal((await update({}, 7, "Clean.", "raw", expected)).success, true);
+  assert.equal(textUpdates.length, count + 1);
+});

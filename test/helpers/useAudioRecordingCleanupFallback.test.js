@@ -27,7 +27,7 @@ export default class FakeAudioManager {
     return { pasted: outcome.pasted === true, ...(outcome.reason ? { reason: outcome.reason } : {}) };
   }
   markCleanupNoticeShown(failure) { this.shownNotices.push(failure); }
-  async saveTranscription() { return true; }
+  async saveTranscription(text, rawText, options) { this.saved = { text, rawText, options }; return true; }
   cleanup() {}
 }
 `;
@@ -111,6 +111,8 @@ test("a raw cleanup fallback is reported with whether the dictation was pasted",
   let report = await recorded({ success: true, pasted: true });
   assert.equal(manager.pasteCalls, 1);
   assert.equal(report.pending, 1);
+  assert.equal(manager.saved.rawText, result.rawText);
+  assert.equal(manager.saved.options.cleanupFailed, true);
   assert.deepEqual(report.lastFailure, { ...cleanupFailure, pasted: true });
   assert.deepEqual(report.shown, [cleanupFailure]);
 

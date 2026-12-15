@@ -17895,9 +17895,22 @@ class IPCHandlers {
       return { success: true, streamed, text: streamedText };
     });
 
-    ipcMain.handle("update-transcription-text", async (_event, id, text, rawText) => {
+    ipcMain.handle("update-transcription-text", async (_event, id, text, rawText, expected) => {
       try {
-        if (!this.databaseManager.getTranscriptionById(id)) {
+        // A cleanup retry can finish after deletion, a re-transcription or an account switch.
+        // Check the owned row immediately before the synchronous write.
+        const row = this.databaseManager.getTranscriptionById(id);
+        if (
+          !row ||
+          (expected &&
+            (row.deleted_at ||
+              row.status !== "completed" ||
+              row.route_kind === "translation" ||
+              row.client_transcription_id !== expected.client_transcription_id ||
+              row.raw_text !== rawText ||
+              row.text !== expected.text ||
+              row.error_code !== expected.error_code))
+        ) {
           return { success: false, error: "Transcription not found" };
         }
         this.databaseManager.updateTranscriptionText(id, text, rawText);
