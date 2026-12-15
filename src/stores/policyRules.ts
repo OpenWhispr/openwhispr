@@ -596,6 +596,10 @@ export function isAssemblyAiRewriteAllowedByPolicy(state: PolicyDecisionSnapshot
   return isLlmSelectionAllowed(state, { mode: "providers", provider: "assemblyai" });
 }
 
+export function isGeminiSmartCleanupAllowedByPolicy(state: PolicyDecisionSnapshot): boolean {
+  return isLlmSelectionAllowed(state, { mode: "providers", provider: "gemini" });
+}
+
 export interface TranscriptionSelection {
   mode: InferenceMode;
   provider: string;

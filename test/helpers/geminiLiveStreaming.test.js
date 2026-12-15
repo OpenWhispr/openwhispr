@@ -2203,3 +2203,171 @@ test("online speakerDiarization extension: sent only on gateway, omitted on dire
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test("setup: SMART mode only applies to BYOK non-meeting dictation", () => {
+  const streaming = new GeminiLiveStreaming();
+  assert.equal(
+    streaming.buildSetupMessage({
+      mode: "byok",
+      model: "gemini-transcribe-live-1",
+      geminiMode: "smart",
+    }).setup.inputAudioTranscription.mode,
+    "SMART"
+  );
+  assert.equal(
+    streaming.buildSetupMessage({
+      mode: "byok",
+      model: "gemini-transcribe-live-1",
+      geminiMode: "verbatim",
+    }).setup.inputAudioTranscription.mode,
+    "VERBATIM"
+  );
+  assert.equal(
+    streaming.buildSetupMessage({
+      mode: "openwhispr",
+      model: "gemini-transcribe-live-1",
+      geminiMode: "smart",
+    }).setup.inputAudioTranscription.mode,
+    "VERBATIM"
+  );
+  assert.equal(
+    streaming.buildSetupMessage({
+      mode: "byok",
+      model: "gemini-transcribe-live-1",
+      geminiMode: "smart",
+      meetingMode: true,
+    }).setup.inputAudioTranscription.mode,
+    "VERBATIM"
+  );
+});
+
+test("smart mode: inputTranscription replaces cumulative transcript and handles empty clear", async () => {
+  const finals = [];
+  const partials = [];
+  const sockets = [];
+  await withServer(
+    async ({ streaming, received }) => {
+      streaming.onPartialTranscript = (text) => partials.push(text);
+      streaming.onFinalTranscript = (text) => finals.push(text);
+      await streaming.connect({
+        token: "t",
+        mode: "byok",
+        model: "gemini-transcribe-live-1",
+        geminiMode: "smart",
+      });
+      assert.equal(received[0].setup.inputAudioTranscription.mode, "SMART");
+
+      const socket = sockets[0];
+      socket.send(
+        JSON.stringify({
+          serverContent: { interimInputTranscription: { text: "um let us meet tuesday" } },
+        })
+      );
+      socket.send(
+        JSON.stringify({
+          serverContent: {
+            inputTranscription: { text: "Let's meet Tuesday." },
+            generationComplete: true,
+          },
+        })
+      );
+      // Turn 2: self-correction returns full cumulative replacement, not a delta.
+      socket.send(
+        JSON.stringify({
+          serverContent: { interimInputTranscription: { text: "actually no wednesday" } },
+        })
+      );
+      socket.send(
+        JSON.stringify({
+          serverContent: {
+            inputTranscription: { text: "Let's meet Wednesday." },
+            turnComplete: true,
+          },
+        })
+      );
+      await new Promise((resolve) => setTimeout(resolve, 30));
+
+      assert.equal(streaming.getFullTranscript(), "Let's meet Wednesday.");
+      assert.deepEqual(finals, ["Let's meet Tuesday.", "Let's meet Wednesday."]);
+      assert.deepEqual(partials, ["um let us meet tuesday", "actually no wednesday"]);
+
+      // Turn 3: voice edit clears all text (inputTranscription present with unset text).
+      socket.send(
+        JSON.stringify({
+          serverContent: {
+            inputTranscription: {},
+            generationComplete: true,
+          },
+        })
+      );
+      await new Promise((resolve) => setTimeout(resolve, 30));
+
+      assert.equal(streaming.getFullTranscript(), "");
+      assert.deepEqual(finals, ["Let's meet Tuesday.", "Let's meet Wednesday.", ""]);
+
+      await streaming.disconnect({ commit: false });
+    },
+    (socket, message) => {
+      if (message.setup) {
+        sockets.push(socket);
+        socket.send(JSON.stringify({ setupComplete: {} }));
+      }
+    }
+  );
+});
+
+test("smart mode: socket rotation preserves pre-rotation transcript segments", async () => {
+  const sockets = [];
+  await withServer(
+    async ({ streaming }) => {
+      await streaming.connect({
+        token: "t",
+        mode: "byok",
+        model: "gemini-transcribe-live-1",
+        geminiMode: "smart",
+      });
+
+      sockets[0].send(
+        JSON.stringify({
+          serverContent: {
+            inputTranscription: { text: "First paragraph." },
+            generationComplete: true,
+          },
+        })
+      );
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      assert.equal(streaming.getFullTranscript(), "First paragraph.");
+
+      await streaming._rotateBeforeSessionCap();
+      assert.equal(sockets.length, 2);
+
+      // New socket starts with empty server context; its cumulative turns must not erase socket 0.
+      sockets[1].send(
+        JSON.stringify({
+          serverContent: {
+            inputTranscription: { text: "Second paragraph draft." },
+            generationComplete: true,
+          },
+        })
+      );
+      sockets[1].send(
+        JSON.stringify({
+          serverContent: {
+            inputTranscription: { text: "Second paragraph final." },
+            generationComplete: true,
+          },
+        })
+      );
+      await new Promise((resolve) => setTimeout(resolve, 30));
+
+      assert.equal(streaming.getFullTranscript(), "First paragraph. Second paragraph final.");
+      await streaming.disconnect({ commit: false });
+    },
+    (socket, message) => {
+      if (message.setup) {
+        sockets.push(socket);
+        socket.send(JSON.stringify({ setupComplete: {} }));
+      }
+    }
+  );
+});

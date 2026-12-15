@@ -19,6 +19,7 @@ import type {
   InferenceMode,
   SelfHostedType,
 } from "../types/electron";
+import type { GeminiTranscriptionMode } from "../utils/gemini.js";
 import type { SharedHintWords } from "../utils/sharedDictionaryHints";
 import {
   effectiveAudioRetentionDays,
@@ -45,6 +46,7 @@ export interface TranscriptionSettings {
   chineseScriptPreference: ChineseScriptPreference;
   cloudTranscriptionProvider: string;
   cloudTranscriptionModel: string;
+  geminiTranscriptionMode?: GeminiTranscriptionMode;
   cloudTranscriptionBaseUrl?: string;
   cloudTranscriptionMode: string;
   transcriptionMode: InferenceMode;

@@ -2,7 +2,11 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
 import { LOCAL_MODELS_CHANGED_EVENT } from "../../hooks/useModelDownload";
-import { useAssemblyAiDictationCleanup, usePolicySnapshot } from "../../hooks/usePolicy";
+import {
+  useAssemblyAiDictationCleanup,
+  useGeminiSmartDictationCleanup,
+  usePolicySnapshot,
+} from "../../hooks/usePolicy";
 import { selectPolicyEffectiveSettings, useSettingsStore } from "../../stores/settingsStore";
 import type { InferenceMode } from "../../types/electron";
 import { ChevronDown } from "../icons";
@@ -62,6 +66,7 @@ export default function DictationCleanupSettings({
   const { t } = useTranslation();
   const policy = usePolicySnapshot();
   const included = useAssemblyAiDictationCleanup();
+  const geminiSmartIncluded = useGeminiSmartDictationCleanup();
   const { mode, model, customized } = useSettingsStore(
     useShallow((state) => {
       const settings = selectPolicyEffectiveSettings(state, policy);
@@ -118,6 +123,16 @@ export default function DictationCleanupSettings({
           <SettingsPanelRow>
             <SettingsRow label={t(`${copy}.standard`)} description={t(`${copy}.included`)}>
               <span className="text-xs font-medium">AssemblyAI</span>
+            </SettingsRow>
+          </SettingsPanelRow>
+        )}
+        {!included && geminiSmartIncluded && enabled && (
+          <SettingsPanelRow>
+            <SettingsRow
+              label={t("transcription.gemini.cleanupTitle")}
+              description={t("transcription.gemini.cleanupDescription")}
+            >
+              <span className="text-xs font-medium">Gemini Smart</span>
             </SettingsRow>
           </SettingsPanelRow>
         )}

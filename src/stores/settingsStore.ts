@@ -8,6 +8,7 @@ import { migrateLegacyCohereModelId } from "../helpers/cohereModelId.js";
 import { RETIRED_TINFOIL_MODEL_NAMES } from "../config/retiredCloudModelPolicy.js";
 import { create } from "zustand";
 import { resolveSarvamMode, type SarvamMode } from "../utils/sarvam.js";
+import { resolveGeminiTranscriptionMode, type GeminiTranscriptionMode } from "../utils/gemini.js";
 import { GENERATE_NOTES_KEY } from "../helpers/builtinActions";
 import { API_ENDPOINTS } from "../config/constants";
 import { selectUiLanguage } from "../locales/uiLanguageRuntime";
@@ -1592,6 +1593,8 @@ export interface SettingsState
   meetingSarvamMode: SarvamMode;
   uploadSarvamMode: SarvamMode;
   setSarvamMode: (mode: string, context?: TranscriptionPolicyContext) => void;
+  geminiTranscriptionMode: GeminiTranscriptionMode;
+  setGeminiTranscriptionMode: (mode: string) => void;
 
   // Corti (BYOK)
   cortiEnvironment: string;
@@ -2033,6 +2036,9 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   sarvamMode: resolveSarvamMode(readString("sarvamMode", "")),
   meetingSarvamMode: resolveSarvamMode(readString("meetingSarvamMode", "")),
   uploadSarvamMode: resolveSarvamMode(readString("uploadSarvamMode", "")),
+  geminiTranscriptionMode: resolveGeminiTranscriptionMode(
+    readString("geminiTranscriptionMode", "")
+  ),
   cortiEnvironment: readString("cortiEnvironment", "us"),
   cortiTenant: readString("cortiTenant", "base"),
   customDictionary: readStringArray("customDictionary", []),
@@ -2760,6 +2766,8 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   setXaiApiKey: createSecretSetter("xaiApiKey", "xai"),
   setSarvamMode: (mode, context = "dictation") =>
     setStringSetting(SARVAM_MODE_KEYS[context], resolveSarvamMode(mode)),
+  setGeminiTranscriptionMode: (mode) =>
+    setStringSetting("geminiTranscriptionMode", resolveGeminiTranscriptionMode(mode)),
   setSarvamApiKey: createSecretSetter("sarvamApiKey", "sarvam"),
   setMistralApiKey: createSecretSetter("mistralApiKey", "mistral"),
   setOpenrouterApiKey: createSecretSetter("openrouterApiKey", "openrouter"),
@@ -3139,6 +3147,8 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
       s.setCloudTranscriptionProvider(settings.cloudTranscriptionProvider);
     if (settings.cloudTranscriptionModel !== undefined)
       s.setCloudTranscriptionModel(settings.cloudTranscriptionModel);
+    if (settings.geminiTranscriptionMode !== undefined)
+      s.setGeminiTranscriptionMode(settings.geminiTranscriptionMode);
     if (settings.cloudTranscriptionBaseUrl !== undefined)
       s.setCloudTranscriptionBaseUrl(settings.cloudTranscriptionBaseUrl);
     if (settings.cloudTranscriptionMode !== undefined)
@@ -5067,6 +5077,8 @@ export async function initializeSettings(): Promise<void> {
       }
     } else if (key === "sarvamMode" || key === "meetingSarvamMode" || key === "uploadSarvamMode") {
       value = resolveSarvamMode(newValue);
+    } else if (key === "geminiTranscriptionMode") {
+      value = resolveGeminiTranscriptionMode(newValue);
     } else if (key === "emailDraftTarget") {
       value = normalizeEmailDraftTarget(newValue);
     } else if (key === "toneStyles") {

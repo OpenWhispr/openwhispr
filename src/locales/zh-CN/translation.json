@@ -1082,6 +1082,14 @@
     },
     "zoom": {
       "premiumNote": "English Pro 需要 Zoom Scribe 高级模型权限。"
+    },
+    "gemini": {
+      "mode": "输出模式",
+      "verbatim": "逐字转写",
+      "smart": "智能整理",
+      "smartDescription": "直接去除语气词、修正口误并整理格式，无需额外的文本整理。可能会改写或省略部分原话。",
+      "cleanupTitle": "标准听写整理",
+      "cleanupDescription": "已由 Gemini Smart 处理。仅在启用自定义提示词或语气与风格时使用单独的整理模型。"
     }
   },
   "hooks": {

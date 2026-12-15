@@ -1,4 +1,5 @@
 import type { SarvamMode } from "../utils/sarvam.js";
+import type { GeminiTranscriptionMode } from "../utils/gemini.js";
 import type { ModelDefinition } from "../models/ModelRegistry";
 import type { ReasoningConfig } from "../services/BaseReasoningService";
 import type { PermissionGuideState, PermissionGuideAction } from "./permissionGuide";
@@ -204,6 +205,7 @@ export interface DictationRealtimeSessionOptions {
   language?: string;
   sampleRate?: number;
   sarvamMode?: SarvamMode;
+  geminiMode?: GeminiTranscriptionMode;
   sarvamCaptureId?: string;
   liveCaptureId?: string;
   keyterms?: string[];
@@ -3244,6 +3246,7 @@ declare global {
         model?: string;
         language?: string;
         keyterms?: string[];
+        geminiMode?: GeminiTranscriptionMode;
       }) => Promise<ProxyTranscriptionResult>;
 
       // Groq API key management

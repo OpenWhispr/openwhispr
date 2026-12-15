@@ -30,11 +30,7 @@ const RENDERER_STREAMING_PROVIDERS = [
 
 // Providers that share the dictation-realtime-* IPC channels and therefore
 // need a fetchRealtimeToken entry under exactly their renderer name.
-const SHARED_CHANNEL_PROVIDERS = [
-  "openai-realtime",
-  "elevenlabs-realtime",
-  "tinfoil-realtime",
-];
+const SHARED_CHANNEL_PROVIDERS = ["openai-realtime", "elevenlabs-realtime", "tinfoil-realtime"];
 
 const SETTINGS_DEFAULTS = {
   cloudTranscriptionProvider: "openai",
@@ -569,4 +565,47 @@ test("options: managed gemini forwards pipelineOptions while BYOK gemini omits t
     pipelineOptions,
   });
   assert.equal(byok.pipelineOptions, undefined);
+});
+
+test("options: BYOK gemini forwards geminiMode for dictation and forces verbatim for assistant, translation, and managed", async () => {
+  const { buildStreamingSessionOptions } = await loadRouting();
+  const smartSettings = settingsWith({
+    cloudTranscriptionMode: "byok",
+    cloudTranscriptionProvider: "gemini",
+    cloudTranscriptionModel: "gemini-transcribe-live-1",
+    geminiTranscriptionMode: "smart",
+  });
+
+  const normal = buildStreamingSessionOptions({
+    providerName: "gemini",
+    settings: smartSettings,
+    language: "zh",
+  });
+  assert.equal(normal.geminiMode, "smart");
+
+  const assistant = buildStreamingSessionOptions({
+    providerName: "gemini",
+    settings: smartSettings,
+    language: "zh",
+    voiceAgentRequested: true,
+  });
+  assert.equal(assistant.geminiMode, "verbatim");
+
+  const translation = buildStreamingSessionOptions({
+    providerName: "gemini",
+    settings: smartSettings,
+    language: "zh",
+    translationRequested: true,
+  });
+  assert.equal(translation.geminiMode, "verbatim");
+
+  const managed = buildStreamingSessionOptions({
+    providerName: "gemini",
+    settings: settingsWith({
+      cloudTranscriptionMode: "openwhispr",
+      geminiTranscriptionMode: "smart",
+    }),
+    language: "zh",
+  });
+  assert.equal(managed.geminiMode, undefined);
 });

@@ -16,6 +16,7 @@ import {
   filterModeOptionsByPolicy,
   getTranscriptionSelection,
   isByokTranscriptionAllowed,
+  isGeminiSmartCleanupAllowedByPolicy,
   isModeAllowedByPolicy,
   isTranscriptionSelectionAllowed,
   isAudioFeatureAllowed,
@@ -79,6 +80,33 @@ export function useAssemblyAiDictationCleanup(): boolean {
   const stt = useManagedScopeResolution("transcription", sttSetup);
   const cleanup = useManagedScopeResolution("dictationCleanup", cleanupSetup);
   return batch && stt.kind === "manual" && cleanup.kind === "manual";
+}
+
+/** Whether the selected dictation route uses Gemini Smart mode to stand in for standard cleanup. */
+export function useGeminiSmartDictationCleanup(): boolean {
+  useRegistryVersion();
+  const policy = usePolicySnapshot();
+  const { smartGemini, sttSetup, cleanupSetup } = useSettingsStore(
+    useShallow((state) => {
+      const s = selectPolicyEffectiveSettings(state, policy);
+      return {
+        smartGemini:
+          s.transcriptionMode === "providers" &&
+          !s.useLocalWhisper &&
+          s.cloudTranscriptionMode === "byok" &&
+          s.cloudTranscriptionProvider === "gemini" &&
+          s.geminiTranscriptionMode === "smart" &&
+          isAudioFeatureAllowed(policy, "dictation") &&
+          isByokTranscriptionAllowed(policy, "gemini", s.cloudTranscriptionModel) &&
+          isGeminiSmartCleanupAllowedByPolicy(policy),
+        sttSetup: s.enterpriseTranscriptionSetupMode,
+        cleanupSetup: s.enterpriseSetupMode,
+      };
+    })
+  );
+  const stt = useManagedScopeResolution("transcription", sttSetup);
+  const cleanup = useManagedScopeResolution("dictationCleanup", cleanupSetup);
+  return smartGemini && stt.kind === "manual" && cleanup.kind === "manual";
 }
 
 interface MeetingAutoTranscriptionAuth {

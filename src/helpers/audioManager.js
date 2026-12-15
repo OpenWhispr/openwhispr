@@ -118,9 +118,11 @@ import {
 import {
   allowsPersonalDictationCleanup,
   canUseAssemblyAiRewrite,
+  canUseGeminiSmartCleanup,
   getManagedTranscriptionResolution,
   isManagedTranscriptionActive,
 } from "../services/managedTranscription.ts";
+import { resolveGeminiTranscriptionMode } from "../utils/gemini.js";
 import { getTranscriptionApiKey } from "../services/fileTranscription";
 import { shouldSkipTranscriptionApiKey } from "./transcriptionAuth";
 import { supportsWhisperSegments } from "./uploadTimestamps";
@@ -789,11 +791,12 @@ const PROXY_TRANSCRIPTION_PROVIDERS = {
   gemini: {
     displayName: "Gemini",
     ipc: () => window.electronAPI?.proxyGeminiTranscription,
-    buildPayload: ({ audioBuffer, model, language, keyterms }) => ({
+    buildPayload: ({ audioBuffer, model, language, keyterms, geminiMode }) => ({
       audioBuffer,
       model,
       language,
       keyterms: keyterms.length > 0 ? keyterms : undefined,
+      ...(geminiMode === "smart" ? { geminiMode: "smart" } : {}),
     }),
     echoPrompt: ({ keyterms }) => keyterms.join(", "),
   },
@@ -3976,7 +3979,7 @@ class AudioManager {
     text,
     source,
     wasCancelled = neverCancelled,
-    { cleanedText, transcriptLanguage, onScriptHandled } = {}
+    { cleanedText, geminiSmart = false, transcriptLanguage, onScriptHandled } = {}
   ) {
     const normalizedText = typeof text === "string" ? text.trim() : "";
 
@@ -4028,6 +4031,18 @@ class AudioManager {
       }
       logger.logReasoning("PROVIDER_CLEANUP_USED", { source });
       return providerCleanedText;
+    }
+    if (
+      geminiSmart &&
+      !this.voiceAgentRequested &&
+      !this.translationRequested &&
+      providerCleanupStandsIn(settings, {
+        cleanupReachable,
+        providerLlmAllowed: canUseGeminiSmartCleanup(),
+      })
+    ) {
+      logger.logReasoning("PROVIDER_CLEANUP_USED", { source });
+      return normalizedText;
     }
     if (
       !cleanupReachable &&
@@ -4698,6 +4713,10 @@ class AudioManager {
           dictionaryPrompt: proxyDictionaryPrompt,
           sarvamMode: metadata.sarvamMode,
           sarvamCaptureId: metadata.sarvamCaptureId,
+          geminiMode:
+            !this.voiceAgentRequested && !this.translationRequested
+              ? resolveGeminiTranscriptionMode(apiSettings.geminiTranscriptionMode)
+              : "verbatim",
           priorityDictionaryPrompt: this.getWhisperPrompt(apiSettings, priorityDictionary),
           keyterms: limitBatchKeyterms(this.getKeyterms()),
         };
@@ -4756,6 +4775,9 @@ class AudioManager {
           ...(transcriptLanguage && { transcriptLanguage }),
           // A rewrite of a transcript that recited the dictionary still carries the recital.
           cleanedText: proxyText === result.text ? result.cleanedText : undefined,
+          ...(providerName === "gemini" && proxyPayload.geminiMode === "smart"
+            ? { geminiSmart: true }
+            : {}),
         });
         timings.reasoningProcessingDurationMs = Math.round(performance.now() - reasoningStart);
 
@@ -6415,14 +6437,19 @@ class AudioManager {
       const finalCleanup = provider.onFinal((text) => {
         if (!ownsSession()) return;
         // text = accumulated final text from streaming provider.
-        // Extract just the new segment (delta from previous accumulated final).
-        const prevLen = this.streamingFinalText.length;
+        // Extract just the new segment (delta from previous accumulated final),
+        // or notify on any non-prefix revision (e.g. Gemini Smart rewriting/clearing text).
+        const prevText = this.streamingFinalText;
         this.streamingFinalText = text;
         this.streamingPartialText = "";
         this.streamingTextBump?.();
-        const newSegment = text.slice(prevLen);
-        if (newSegment) {
-          this.onStreamingCommit?.(newSegment);
+        if (text.startsWith(prevText)) {
+          const newSegment = text.slice(prevText.length);
+          if (newSegment) {
+            this.onStreamingCommit?.(newSegment);
+          }
+        } else if (text !== prevText) {
+          this.onStreamingCommit?.(text);
         }
       });
 
@@ -6560,6 +6587,7 @@ class AudioManager {
             this.getEffectiveSttLanguage(streamingSettings),
           keyterms: this.getKeyterms(),
           voiceAgentRequested: this.voiceAgentRequested,
+          translationRequested: this.translationRequested,
           pipelineOptions: this._activePipelineOptions,
         });
         // Decided from the credentials this session opens with, so a mode
@@ -6570,6 +6598,9 @@ class AudioManager {
         if (providerName === "sarvam") {
           this._activeStreamingConfig.sarvamMode = sessionOptions.sarvamMode;
           sessionOptions.sarvamCaptureId = this._activeStreamingConfig.sarvamCaptureId;
+        }
+        if (providerName === "gemini") {
+          this._activeStreamingConfig.geminiMode = sessionOptions.geminiMode;
         }
         const res = await provider.start(sessionOptions);
         if (providerName === HOSTED_STT_PROVIDER) {
@@ -7540,12 +7571,26 @@ class AudioManager {
       if (this.translationRequested && route.kind !== "translation") {
         this.notifyTranslationFallback("unreachable");
       }
-      this._noteCleanupRoute(stSettings, route);
+      const geminiSmartStandsIn =
+        providerName === "gemini" &&
+        this._activeStreamingConfig?.geminiMode === "smart" &&
+        !this.voiceAgentRequested &&
+        !this.translationRequested &&
+        providerCleanupStandsIn(stSettings, {
+          cleanupReachable: route.cleanupReachable,
+          providerLlmAllowed: canUseGeminiSmartCleanup(),
+        });
+      if (!geminiSmartStandsIn) {
+        this._noteCleanupRoute(stSettings, route);
+      }
       const isCloudCleanup = isCloudCleanupMode();
-      const toneStyle = route.kind === "cleanup" ? await this.consumeToneStyle() : null;
+      const toneStyle =
+        !geminiSmartStandsIn && route.kind === "cleanup" ? await this.consumeToneStyle() : null;
 
       try {
-        if (route.kind === "agent") {
+        if (geminiSmartStandsIn) {
+          logger.logReasoning("PROVIDER_CLEANUP_USED", { source: "gemini-streaming" });
+        } else if (route.kind === "agent") {
           const reasoned = await this.processAgentCommand(
             finalText,
             route.model,
@@ -7985,8 +8030,19 @@ class AudioManager {
 
   shouldShowPreviewCleanupState() {
     const settings = getSettings();
+    const cleanupReachable =
+      !!settings.useCleanupModel && (!!getEffectiveCleanupModel() || isCloudCleanupMode());
+    const geminiSmartStandsIn =
+      this.getActiveStreamingProviderName() === "gemini" &&
+      this._activeStreamingConfig?.geminiMode === "smart" &&
+      !this.voiceAgentRequested &&
+      !this.translationRequested &&
+      providerCleanupStandsIn(settings, {
+        cleanupReachable,
+        providerLlmAllowed: canUseGeminiSmartCleanup(),
+      });
     return (
-      !!settings.useCleanupModel ||
+      (!!settings.useCleanupModel && !geminiSmartStandsIn) ||
       !!settings.useDictationAgent ||
       (this.translationRequested && !!settings.useDictationTranslation)
     );
