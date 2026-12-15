@@ -1,4 +1,8 @@
-import { elevenLabsKeyterms, elevenLabsProvider } from '../providers/elevenlabs';
+import {
+  elevenLabsKeyterms,
+  elevenLabsProvider,
+  normalizeElevenLabsLanguage,
+} from '../providers/elevenlabs';
 import { promptTerms } from '../providers/http';
 import {
   ELEVENLABS_MAX_KEYTERMS,
@@ -115,7 +119,21 @@ describe('ElevenLabs transcription', () => {
     fetchMock.mockResolvedValueOnce(json({ text: 'Kumusta.' }));
     await transcribe({ language: 'tl' });
     expect(sent(1).form.get('language_code')).toBe('fil');
+    expect(normalizeElevenLabsLanguage('auto')).toBeUndefined();
+    expect(normalizeElevenLabsLanguage('tl')).toBe('fil');
   });
+
+  test.each(['scribe_v3_live', 'scribe_v3_realtime'])(
+    'maps %s to scribe_v3 on batch fallback or retry',
+    async (liveModel) => {
+      fetchMock.mockResolvedValueOnce(json({ text: 'Recovered.' }));
+      await expect(transcribe({ modelId: liveModel })).resolves.toEqual({
+        text: 'Recovered.',
+        duration: 0,
+      });
+      expect(sent().form.get('model_id')).toBe('scribe_v3');
+    },
+  );
 
   test('an empty or [pause] transcript is no speech', async () => {
     fetchMock.mockResolvedValueOnce(json({ text: '  ' }));
@@ -231,6 +249,13 @@ describe('ElevenLabs transcription', () => {
       ]),
     ).toEqual(['Gizmo', 'Open Whispr']);
     expect(elevenLabsKeyterms(Array.from({ length: 150 }, (_, i) => `term${i}`))).toHaveLength(100);
+    expect(
+      elevenLabsKeyterms(
+        ['short', 'x'.repeat(21), ...Array.from({ length: 60 }, (_, i) => `rt${i}`)],
+        50,
+        20,
+      ),
+    ).toHaveLength(50);
   });
 
   test('personal words win the 100 keyterms over shared ones', () => {
@@ -397,8 +422,12 @@ describe('ElevenLabs key check', () => {
 });
 
 describe('ElevenLabs as a key', () => {
-  test('runs dictation and uploads on Scribe, never meetings or text', () => {
-    expect(providerModels('elevenlabs', 'dictation')).toEqual(['scribe_v3', 'scribe_v2']);
+  test('runs dictation on Scribe (including Live) and uploads on batch Scribe only, never meetings or text', () => {
+    expect(providerModels('elevenlabs', 'dictation')).toEqual([
+      'scribe_v3',
+      'scribe_v3_live',
+      'scribe_v2',
+    ]);
     expect(providerModels('elevenlabs', 'upload')).toEqual(['scribe_v3', 'scribe_v2']);
     expect(providerCanRun('elevenlabs', 'cleanup')).toBe(false);
     expect(providerCanRun('elevenlabs', 'agent')).toBe(false);

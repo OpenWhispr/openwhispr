@@ -24,6 +24,8 @@ export interface ProviderModel {
   name: string;
   // Superseded: offered only while it is the selection, so a saved one keeps working.
   legacy?: boolean;
+  /** Live WebSocket dictation only; hidden from whole-file uploads. */
+  streaming?: boolean;
 }
 export interface ProviderDefinition {
   id: string;
@@ -190,14 +192,18 @@ export function getMobileProvidersForScope(scope: InferenceScope): ProviderDefin
       CUSTOM_PROVIDER,
     ];
   }
+  const modelsForScope = (models: readonly ProviderModel[]) =>
+    scope === 'upload' ? models.filter((model) => !model.streaming) : models;
   return [
     ...catalog.transcriptionProviders.map((provider) => ({
       id: provider.id,
       name: provider.name,
       endpoint: provider.baseUrl,
-      models: provider.models,
+      models: modelsForScope(provider.models),
     })),
-    ...platformTranscription.values(),
+    ...[...platformTranscription.values()].map((provider) =>
+      scope === 'upload' ? { ...provider, models: modelsForScope(provider.models) } : provider,
+    ),
     CUSTOM_PROVIDER,
   ];
 }

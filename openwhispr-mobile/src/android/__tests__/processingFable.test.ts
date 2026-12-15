@@ -350,4 +350,53 @@ describe('Processing · Fable’s take', () => {
     expect(inference?.notes).toBeUndefined();
     expect(inference?.meeting).toEqual({ mode: 'local' });
   });
+
+  it('offers Gemini and ElevenLabs live models on dictation, hides them on uploads, and labels them cleanly', async () => {
+    expect(places.sourceModels('gemini', 'dictation')).toEqual([
+      'gemini-transcribe-1',
+      'gemini-transcribe-live-1',
+      'gemini-3.5-transcribe',
+    ]);
+    expect(places.sourceModels('gemini', 'upload')).toEqual([
+      'gemini-transcribe-1',
+      'gemini-3.5-transcribe',
+    ]);
+    expect(places.sourceModels('elevenlabs', 'dictation')).toEqual([
+      'scribe_v3',
+      'scribe_v3_live',
+      'scribe_v2',
+    ]);
+    expect(places.sourceModels('elevenlabs', 'upload')).toEqual(['scribe_v3', 'scribe_v2']);
+
+    expect(places.modelLabel('gemini', 'cleanup', 'gemini-3-flash-preview')).toBe('Gemini 3 Flash');
+    expect(places.modelLabel('gemini', 'cleanup', 'gemini-3.1-flash-lite')).toBe(
+      'Gemini 3.1 Flash-Lite',
+    );
+    expect(places.modelLabel('gemini', 'dictation', 'gemini-transcribe-1')).toBe(
+      'Gemini Transcribe 1',
+    );
+    expect(places.modelLabel('gemini', 'dictation', 'gemini-transcribe-live-1')).toBe(
+      'Gemini Transcribe Live 1',
+    );
+    expect(places.modelLabel('gemini', 'upload', 'gemini-transcribe-live-1')).toBe(
+      'Gemini Transcribe Live 1',
+    );
+    expect(places.modelLabel('elevenlabs', 'dictation', 'scribe_v3_live')).toBe('Scribe v3 Live');
+    expect(places.modelLabel('elevenlabs', 'upload', 'scribe_v3_live')).toBe('Scribe v3 Live');
+
+    await places.addSource('gemini', 'AIza-key', true);
+    const geminiInference = useConfigStore.getState().config?.inference;
+    expect(geminiInference?.dictation).toMatchObject({
+      providerId: 'gemini',
+      modelId: 'gemini-transcribe-1',
+    });
+    expect(geminiInference?.upload).toMatchObject({
+      providerId: 'gemini',
+      modelId: 'gemini-transcribe-1',
+    });
+    expect(geminiInference?.cleanup).toMatchObject({
+      providerId: 'gemini',
+      modelId: 'gemini-3.5-flash-lite',
+    });
+  });
 });

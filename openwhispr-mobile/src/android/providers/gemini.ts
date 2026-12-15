@@ -9,7 +9,7 @@ import { noSpeech, promptTerms, requestJson, statusError } from './http';
 
 const NAME = 'Gemini';
 const API = 'https://generativelanguage.googleapis.com/v1beta';
-const TRANSCRIBE_MODEL = 'gemini-3.5-transcribe';
+const DEFAULT_BATCH_MODEL = 'gemini-transcribe-1';
 
 /** Google refuses a bad key with 400 + API_KEY_INVALID rather than 401. */
 function refuse(status: number, body: string): ProviderExecutionError | undefined {
@@ -22,10 +22,14 @@ const headers = (apiKey: string) => ({
 });
 
 /**
- * Cleanup's thinking floor, as desktop sends it: Flash-Lite takes "minimal", and 3.8 Flash and
- * the Gemini 4 models refuse it, so they get "low".
+ * Cleanup's thinking floor, as desktop sends it: Flash-Lite and Gemini 3 Flash take "minimal",
+ * and 3.8 Flash and the Gemini 4 models refuse it, so they get "low".
  */
-const MINIMAL_THINKING = new Set(['gemini-3.5-flash-lite']);
+const MINIMAL_THINKING = new Set([
+  'gemini-3.5-flash-lite',
+  'gemini-3.1-flash-lite',
+  'gemini-3-flash-preview',
+]);
 
 type GeminiCandidate = {
   finishReason?: string;
@@ -41,6 +45,8 @@ export const geminiTextProvider: PlatformTextProvider = {
   models: [
     { id: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash' },
     { id: 'gemini-3.5-flash-lite', name: 'Gemini 3.5 Flash-Lite' },
+    { id: 'gemini-3-flash-preview', name: 'Gemini 3 Flash' },
+    { id: 'gemini-3.1-flash-lite', name: 'Gemini 3.1 Flash-Lite' },
     { id: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen' },
     { id: 'gemini-4-neon', name: 'Gemini 4 Neon' },
     { id: 'gemini-4-carbon', name: 'Gemini 4 Carbon' },
@@ -99,16 +105,24 @@ export const geminiTextProvider: PlatformTextProvider = {
 const MIME_TYPES: Record<string, string> = { 'audio/mpeg': 'audio/mp3', 'audio/mp4': 'audio/aac' };
 
 /**
- * Gemini 3.5 Transcribe, served only by the Interactions API. The audio goes inline as base64
- * in a request Google caps at 20 MB, so files are held to 14 MB.
+ * Gemini batch transcription, served by the Interactions API. Live models run over WebSockets,
+ * so any batch fallback or retry maps them to `gemini-transcribe-1`. The audio goes inline as
+ * base64 in a request Google caps at 20 MB, so files are held to 14 MB.
  */
 export const geminiTranscriptionProvider: PlatformTranscriptionProvider = {
   id: 'gemini',
   name: NAME,
   endpoint: API,
-  models: [{ id: TRANSCRIBE_MODEL, name: 'Gemini 3.5 Transcribe' }],
+  models: [
+    { id: DEFAULT_BATCH_MODEL, name: 'Gemini Transcribe 1' },
+    { id: 'gemini-transcribe-live-1', name: 'Gemini Transcribe Live 1', streaming: true },
+    { id: 'gemini-3.5-transcribe', name: 'Gemini 3.5 Transcribe' },
+  ],
   maxAudioBytes: 14 * 1024 * 1024,
   async transcribe({ apiKey, modelId, audioUri, mimeType, language, prompt, signal }) {
+    const trimmedModel = modelId?.trim();
+    const batchModel =
+      !trimmedModel || /-live(?:-\d+)?$/i.test(trimmedModel) ? DEFAULT_BATCH_MODEL : trimmedModel;
     const data = await FileSystem.readAsStringAsync(audioUri, {
       encoding: FileSystem.EncodingType.Base64,
     });
@@ -125,7 +139,7 @@ export const geminiTranscriptionProvider: PlatformTranscriptionProvider = {
         method: 'POST',
         headers: headers(apiKey),
         body: JSON.stringify({
-          model: modelId || TRANSCRIBE_MODEL,
+          model: batchModel,
           input: [{ type: 'audio', data, mime_type: MIME_TYPES[type] ?? type }],
           store: false,
           ...(Object.keys(transcription).length

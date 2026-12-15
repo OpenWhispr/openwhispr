@@ -278,3 +278,54 @@ it('adds a provider the platform registers to transcription only, and routes to 
     ).toMatchObject({ ok: true, route: { providerId: 'deepgram', modelId: 'nova-3' } });
   });
 });
+
+it('offers streaming transcription models on dictation and hides them from uploads', () => {
+  jest.isolateModules(() => {
+    const providers =
+      require('@/android/providers/mobileProviders') as typeof import('@/android/providers/mobileProviders');
+    providers.registerTranscriptionProvider({
+      id: 'elevenlabs',
+      name: 'ElevenLabs',
+      endpoint: 'https://api.elevenlabs.io/v1',
+      models: [
+        { id: 'scribe_v3', name: 'Scribe v3' },
+        { id: 'scribe_v3_live', name: 'Scribe v3 Live', streaming: true },
+        { id: 'scribe_v2', name: 'Scribe v2' },
+      ],
+      transcribe: async () => ({ text: '', duration: 0 }),
+    });
+    expect(
+      providers
+        .getMobileProvidersForScope('dictation')
+        .find((p) => p.id === 'elevenlabs')
+        ?.models.map((m) => m.id),
+    ).toEqual(['scribe_v3', 'scribe_v3_live', 'scribe_v2']);
+    expect(
+      providers
+        .getMobileProvidersForScope('upload')
+        .find((p) => p.id === 'elevenlabs')
+        ?.models.map((m) => m.id),
+    ).toEqual(['scribe_v3', 'scribe_v2']);
+
+    const liveSelection = {
+      mode: 'providers' as const,
+      providerId: 'elevenlabs',
+      modelId: 'scribe_v3_live',
+      credentialRef: 'provider.elevenlabs',
+    };
+    expect(
+      providers.resolveMobileInferenceRoute({
+        scope: 'dictation',
+        selection: liveSelection,
+        policy: { status: 'unmanaged' },
+      }),
+    ).toMatchObject({ ok: true, route: { providerId: 'elevenlabs', modelId: 'scribe_v3_live' } });
+    expect(
+      providers.resolveMobileInferenceRoute({
+        scope: 'upload',
+        selection: liveSelection,
+        policy: { status: 'unmanaged' },
+      }),
+    ).toEqual({ ok: false, code: 'MODEL_UNSUPPORTED' });
+  });
+});

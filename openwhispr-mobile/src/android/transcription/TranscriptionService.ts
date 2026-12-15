@@ -1247,6 +1247,24 @@ export class TranscriptionService {
         );
         transcriptionLifecycle.assertCurrent(request);
         const recoveryJobId = request.jobId ?? request.clientTranscriptionId;
+        if (scope === 'dictation' && recoveryJobId) {
+          const { takeByokLiveTranscript } =
+            require('@/android/dictation/byokLiveDictation') as typeof import('@/android/dictation/byokLiveDictation');
+          const liveText = await takeByokLiveTranscript(
+            recoveryJobId,
+            transcriptionLifecycle.signalOptions(request).signal,
+          );
+          transcriptionLifecycle.assertCurrent(request);
+          if (liveText !== null) {
+            return {
+              text: liveText,
+              duration: 0,
+              provider: 'byok',
+              inferenceRoute: route,
+              endpoint: route.providerId,
+            };
+          }
+        }
         const routeSnapshot = recoveryJobId
           ? JSON.stringify({
               version: 1,

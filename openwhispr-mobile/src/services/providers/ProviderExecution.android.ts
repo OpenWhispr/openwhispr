@@ -230,6 +230,13 @@ async function prepareRoute(
   return { endpoint, apiKey: await apiKeyForRoute(route, getCredential) };
 }
 
+/** The saved key for a route, for a client that talks to the provider itself (live dictation). */
+export async function providerApiKey(route: ProviderRoute): Promise<string> {
+  const { apiKey } = await prepareRoute(route, getProviderCredential);
+  if (!apiKey) throw missingCredential(route);
+  return apiKey;
+}
+
 function authHeaders(apiKey: string | null): Record<string, string> {
   return apiKey ? { Authorization: `Bearer ${apiKey}` } : {};
 }

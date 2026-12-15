@@ -87,6 +87,8 @@ describe('Gemini text', () => {
 
   test.each([
     ['gemini-3.5-flash-lite', 'minimal'],
+    ['gemini-3.1-flash-lite', 'minimal'],
+    ['gemini-3-flash-preview', 'minimal'],
     ['gemini-3.8-flash', 'low'],
     ['gemini-4-carbon', 'low'],
   ])('cleanup on %s thinks at its lowest level (%s)', async (modelId, level) => {
@@ -96,6 +98,40 @@ describe('Gemini text', () => {
       thinkingConfig: { thinkingLevel: level, includeThoughts: false },
     });
   });
+
+  test.each(['gemini-3-flash-preview', 'gemini-3.1-flash-lite'] as const)(
+    'honors explicit reasoningEffort on %s and omits thinkingConfig on Auto Assistant',
+    async (modelId) => {
+      fetchMock.mockImplementation(async () => answer('ok'));
+      await geminiTextProvider.complete({
+        ...textInput,
+        modelId,
+        scope: 'cleanup',
+        reasoningEffort: 'medium',
+      });
+      expect(sent(0).body.generationConfig).toEqual({
+        thinkingConfig: { thinkingLevel: 'medium', includeThoughts: false },
+      });
+
+      await geminiTextProvider.complete({
+        ...textInput,
+        modelId,
+        scope: 'agent',
+        reasoningEffort: 'high',
+      });
+      expect(sent(1).body.generationConfig).toEqual({
+        thinkingConfig: { thinkingLevel: 'high', includeThoughts: false },
+      });
+
+      await geminiTextProvider.complete({
+        ...textInput,
+        modelId,
+        scope: 'agent',
+      });
+      expect(sent(2).body.generationConfig).toBeUndefined();
+      fetchMock.mockReset();
+    },
+  );
 
   test('leaves thought parts out of the answer', async () => {
     fetchMock.mockResolvedValueOnce(
@@ -185,11 +221,24 @@ describe('Gemini transcription', () => {
 
   test('auto-detects the language and sends no config when there is nothing to set', async () => {
     fetchMock.mockResolvedValueOnce(json({ status: 'completed', output_text: 'Hola.' }));
-    await transcribe({ language: 'auto', prompt: undefined, mimeType: 'audio/m4a' });
+    await transcribe({ language: 'auto', prompt: undefined, mimeType: 'audio/m4a', modelId: '' });
     const { body } = sent();
+    expect(body.model).toBe('gemini-transcribe-1');
     expect(body.generation_config).toBeUndefined();
     expect(body.input[0].mime_type).toBe('audio/m4a');
   });
+
+  test.each(['gemini-transcribe-live-1', 'gemini-3.5-transcribe-live'])(
+    'maps %s to gemini-transcribe-1 on batch fallback or retry',
+    async (liveModel) => {
+      fetchMock.mockResolvedValueOnce(json({ status: 'completed', output_text: 'Recovered.' }));
+      await expect(transcribe({ modelId: liveModel })).resolves.toEqual({
+        text: 'Recovered.',
+        duration: 0,
+      });
+      expect(sent().body.model).toBe('gemini-transcribe-1');
+    },
+  );
 
   test('reads the steps when output_text is missing', async () => {
     fetchMock.mockResolvedValueOnce(
@@ -280,17 +329,28 @@ describe('Gemini key and models', () => {
     });
   });
 
-  test('cleanup starts on Flash-Lite, notes and the Assistant on 3.8 Flash', () => {
+  test('cleanup starts on Flash-Lite, notes and the Assistant on 3.8 Flash, and uploads hide Live', () => {
     expect(providerModels('gemini', 'cleanup')).toEqual([
       'gemini-3.5-flash-lite',
       'gemini-3.8-flash',
+      'gemini-3-flash-preview',
+      'gemini-3.1-flash-lite',
       'gemini-4-hydrogen',
       'gemini-4-neon',
       'gemini-4-carbon',
     ]);
     expect(startingModel('gemini', 'notes')).toBe('gemini-3.8-flash');
     expect(startingModel('gemini', 'agent')).toBe('gemini-3.8-flash');
-    expect(providerModels('gemini', 'dictation')).toEqual(['gemini-3.5-transcribe']);
-    expect(providerModels('gemini', 'upload')).toEqual(['gemini-3.5-transcribe']);
+    expect(startingModel('gemini', 'dictation')).toBe('gemini-transcribe-1');
+    expect(startingModel('gemini', 'upload')).toBe('gemini-transcribe-1');
+    expect(providerModels('gemini', 'dictation')).toEqual([
+      'gemini-transcribe-1',
+      'gemini-transcribe-live-1',
+      'gemini-3.5-transcribe',
+    ]);
+    expect(providerModels('gemini', 'upload')).toEqual([
+      'gemini-transcribe-1',
+      'gemini-3.5-transcribe',
+    ]);
   });
 });
