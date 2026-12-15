@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Easing, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { Animated, Easing, Pressable, StyleSheet, TouchableOpacity, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { Text } from '@/components/ui/Text';
 import { SystemIcon } from '@/components/ui/SystemIcon';
@@ -8,6 +8,8 @@ import { safeHaptics } from '@/lib/utils';
 const PEAK_BAR_HEIGHTS = [42, 68, 86, 54, 78, 92, 62, 74, 96, 60, 82, 48] as const;
 const SPARK_ANGLES = [0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330] as const;
 const EQ_BAR_COUNT = 5;
+const PILL_HIT_SLOP = { top: 6, bottom: 6, left: 10, right: 10 };
+const noop = () => undefined;
 
 export function ShockwaveSparks({
   accent,
@@ -230,7 +232,7 @@ export function DrumrollStage({
           <SystemIcon name="arrow.right" mdName="ArrowRight" size={15} color={inkColor} />
         </View>
 
-        <View className="flex-row items-center gap-2 opacity-75">
+        <View className="flex-row items-center gap-2 opacity-90">
           <View className="h-3.5 flex-row items-end gap-0.5">
             {eqValues.map((val, idx) => (
               <Animated.View
@@ -509,8 +511,13 @@ export function TwinVennVisual({
   }, [leftX, matchScale, reducedMotion, rightX, twinIndex]);
 
   return (
-    <View style={[styles.surfaceCard, { backgroundColor: cardBg, borderColor: cardBorder }]}>
-      <View className="h-26 flex-row items-center justify-center">
+    <Pressable
+      accessible={false}
+      focusable={false}
+      onPress={noop}
+      style={[styles.surfaceCard, { backgroundColor: cardBg, borderColor: cardBorder }]}
+    >
+      <View style={styles.twinVennRow}>
         <Animated.View
           style={[styles.twinCircle, styles.twinLeftCircle, { transform: [{ translateX: leftX }] }]}
         >
@@ -538,6 +545,7 @@ export function TwinVennVisual({
       <TouchableOpacity
         activeOpacity={0.82}
         onPress={onReroll}
+        hitSlop={PILL_HIT_SLOP}
         testID="wrapped-twin-reroll"
         accessibilityRole="button"
         accessibilityLabel="Meet another twin"
@@ -545,7 +553,7 @@ export function TwinVennVisual({
       >
         <Text style={styles.darkActionText}>Meet another twin</Text>
       </TouchableOpacity>
-    </View>
+    </Pressable>
   );
 }
 
@@ -693,6 +701,12 @@ const styles = StyleSheet.create({
     height: 4,
     borderRadius: 2,
     backgroundColor: '#FFFFFF',
+  },
+  twinVennRow: {
+    height: 104,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   twinCircle: {
     width: 86,

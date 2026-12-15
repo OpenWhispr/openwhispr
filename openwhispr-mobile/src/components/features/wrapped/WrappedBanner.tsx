@@ -122,7 +122,7 @@ export function WrappedBanner({ onOpen, onDismiss, paused = false }: WrappedBann
           onOpen();
         }}
         accessibilityRole="button"
-        accessibilityLabel="Unwrap 2026"
+        accessibilityLabel="2026 Wrapped. Your 2026 OpenWhispr Wrapped is ready. Unwrap 2026"
         testID="wrapped-banner-cta"
       >
         <LinearGradient
@@ -140,7 +140,7 @@ export function WrappedBanner({ onOpen, onDismiss, paused = false }: WrappedBann
             </Svg>
           </Animated.View>
 
-          <View className="flex-row items-center gap-3 pr-8">
+          <View className="flex-row items-center gap-3 pr-10">
             <Animated.View style={floatStyle}>
               <WrappedBrandTile size={40} />
             </Animated.View>
@@ -183,6 +183,7 @@ export function WrappedBanner({ onOpen, onDismiss, paused = false }: WrappedBann
 const styles = StyleSheet.create({
   shadowWrapper: {
     borderRadius: 18,
+    backgroundColor: '#121318',
     shadowColor: '#000000',
     shadowOpacity: 0.18,
     shadowRadius: 12,

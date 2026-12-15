@@ -48,7 +48,10 @@ const CIPHER_FLASH = ['0x4F 0x57', '0x00 0xFF', '0xDE 0xAD', '0x00 0x00'] as con
 const PLOT_TWIST_ODOMETER = ['9.4 GB', '2.1 GB', '418 MB', '64 MB', '890 KB', '14 KB'] as const;
 const PROGRESS_HIT_SLOP = { top: 18, bottom: 18, left: 4, right: 4 };
 const CLOSE_HIT_SLOP = { top: 8, bottom: 8, left: 8, right: 8 };
-const SWIPE_THRESHOLD = 48;
+const PILL_HIT_SLOP = { top: 6, bottom: 6, left: 10, right: 10 };
+const SWIPE_THRESHOLD = 32;
+const SWIPE_VELOCITY = 0.35;
+const noop = () => undefined;
 
 export function WrappedModal({ visible, onClose }: WrappedModalProps) {
   const reducedMotion = useWrappedReducedMotion();
@@ -135,6 +138,16 @@ export function WrappedModal({ visible, onClose }: WrappedModalProps) {
     triggerHeroSpring();
   }, [reducedMotion, slide.id, triggerHeroSpring]);
 
+  const triggerHeroSpringRef = useRef(triggerHeroSpring);
+  triggerHeroSpringRef.current = triggerHeroSpring;
+
+  const resetStageOverflow = useCallback(() => {
+    stageViewportHeightRef.current = 0;
+    stageContentHeightRef.current = 0;
+    stageOverflowsRef.current = false;
+    setStageOverflows(false);
+  }, []);
+
   const updateStageOverflow = useCallback(() => {
     const overflows =
       stageViewportHeightRef.current > 0 &&
@@ -149,15 +162,14 @@ export function WrappedModal({ visible, onClose }: WrappedModalProps) {
     (nextIndex: number, startRevealed: boolean) => {
       const clamped = Math.max(0, Math.min(MOBILE_WRAPPED_SLIDES.length - 1, nextIndex));
       resetSlideGags();
-      stageOverflowsRef.current = false;
-      setStageOverflows(false);
+      resetStageOverflow();
       setBurstKey(0);
       setSlideIndex(clamped);
       const shouldReveal = startRevealed || Boolean(MOBILE_WRAPPED_SLIDES[clamped].isCover);
       setRevealed(shouldReveal);
       if (shouldReveal) triggerHeroSpring();
     },
-    [resetSlideGags, triggerHeroSpring],
+    [resetSlideGags, resetStageOverflow, triggerHeroSpring],
   );
 
   const advance = useCallback(() => {
@@ -188,12 +200,6 @@ export function WrappedModal({ visible, onClose }: WrappedModalProps) {
     onClose();
   }, [onClose]);
 
-  const handleStageTap = useCallback(() => {
-    if (slideIndex < MOBILE_WRAPPED_SLIDES.length - 1) {
-      advance();
-    }
-  }, [advance, slideIndex]);
-
   const swipeActionsRef = useRef({ advance, goBack });
   swipeActionsRef.current = { advance, goBack };
 
@@ -211,14 +217,26 @@ export function WrappedModal({ visible, onClose }: WrappedModalProps) {
           const absX = Math.abs(gesture.dx);
           const absY = Math.abs(gesture.dy);
           if (absY >= absX && !stageOverflowsRef.current) {
-            if (gesture.dy < -SWIPE_THRESHOLD) {
+            if (
+              gesture.dy < -SWIPE_THRESHOLD ||
+              (gesture.dy < -12 && gesture.vy < -SWIPE_VELOCITY)
+            ) {
               swipeActionsRef.current.advance();
-            } else if (gesture.dy > SWIPE_THRESHOLD) {
+            } else if (
+              gesture.dy > SWIPE_THRESHOLD ||
+              (gesture.dy > 12 && gesture.vy > SWIPE_VELOCITY)
+            ) {
               swipeActionsRef.current.goBack();
             }
-          } else if (gesture.dx < -SWIPE_THRESHOLD) {
+          } else if (
+            gesture.dx < -SWIPE_THRESHOLD ||
+            (gesture.dx < -12 && gesture.vx < -SWIPE_VELOCITY)
+          ) {
             swipeActionsRef.current.advance();
-          } else if (gesture.dx > SWIPE_THRESHOLD) {
+          } else if (
+            gesture.dx > SWIPE_THRESHOLD ||
+            (gesture.dx > 12 && gesture.vx > SWIPE_VELOCITY)
+          ) {
             swipeActionsRef.current.goBack();
           }
         },
@@ -229,6 +247,7 @@ export function WrappedModal({ visible, onClose }: WrappedModalProps) {
   useEffect(() => {
     if (!visible) {
       clearDecryptTimer();
+      resetStageOverflow();
       bgSpin.setValue(0);
       bgWave.setValue(0);
       return;
@@ -236,9 +255,10 @@ export function WrappedModal({ visible, onClose }: WrappedModalProps) {
     setSlideIndex(0);
     setRevealed(true);
     setBurstKey(0);
+    resetStageOverflow();
     resetSlideGags();
-    triggerHeroSpring();
-  }, [bgSpin, bgWave, clearDecryptTimer, resetSlideGags, triggerHeroSpring, visible]);
+    triggerHeroSpringRef.current();
+  }, [bgSpin, bgWave, clearDecryptTimer, resetSlideGags, resetStageOverflow, visible]);
 
   useEffect(() => {
     if (!visible || reducedMotion) {
@@ -457,7 +477,10 @@ export function WrappedModal({ visible, onClose }: WrappedModalProps) {
         return (
           <View className="gap-5">
             {answerBlock(false)}
-            <View
+            <Pressable
+              accessible={false}
+              focusable={false}
+              onPress={noop}
               style={[styles.surfaceCard, { backgroundColor: cardBg, borderColor: cardBorder }]}
             >
               <Text className="mb-1 text-center text-[11px] font-bold tracking-widest text-white/75 uppercase">
@@ -476,16 +499,17 @@ export function WrappedModal({ visible, onClose }: WrappedModalProps) {
                   setRouletteWord(null);
                   setGuessIndex((prev) => (prev + 1) % WRAPPED_FAKE_WORDS.length);
                 }}
+                hitSlop={PILL_HIT_SLOP}
                 testID="wrapped-guess-button"
                 accessibilityRole="button"
                 accessibilityLabel={showingGuess ? 'Guess again' : 'Take a wild guess'}
                 style={styles.glassActionPill}
               >
-                <Text style={styles.glassActionText}>
+                <Text style={styles.lightPillText}>
                   {showingGuess ? 'Guess again' : 'Take a wild guess'}
                 </Text>
               </TouchableOpacity>
-            </View>
+            </Pressable>
           </View>
         );
       }
@@ -515,51 +539,50 @@ export function WrappedModal({ visible, onClose }: WrappedModalProps) {
         return (
           <View className="gap-5">
             {answerBlock(false)}
-            <Animated.View
-              style={[
-                styles.surfaceCard,
-                {
-                  backgroundColor: cardBg,
-                  borderColor: cardBorder,
-                  transform: [{ translateX: vaultShake }],
-                },
-              ]}
-            >
-              <View className="mb-3 flex-row flex-wrap justify-center gap-1.5">
-                {REDACTED_BLOCKS.map((block, index) => (
-                  <View
-                    key={index}
-                    style={[styles.redactedChip, decrypting && styles.redactedChipActive]}
-                  >
-                    <Text style={decrypting ? styles.cipherTextActive : styles.cipherTextIdle}>
-                      {decrypting ? CIPHER_FLASH[index] : block}
-                    </Text>
-                  </View>
-                ))}
-              </View>
-              {decryptAttempts > 0 ? (
-                <Animated.View
-                  style={[
-                    styles.deniedStamp,
-                    { transform: [{ rotate: '-5deg' }, { scale: stampScale }] },
-                  ]}
-                >
-                  <Text className="text-[11px] font-black tracking-wider text-[#FFF4B8]">
-                    {`ACCESS DENIED · YOUR EYES ONLY (${decryptAttempts}x)`}
-                  </Text>
-                </Animated.View>
-              ) : null}
-              <TouchableOpacity
-                activeOpacity={0.82}
-                onPress={handleDecrypt}
-                testID="wrapped-decrypt-button"
-                accessibilityRole="button"
-                accessibilityLabel="Attempt Cloud Decryption"
-                style={[styles.accentActionPill, { backgroundColor: palette.accent }]}
+            <Animated.View style={{ transform: [{ translateX: vaultShake }] }}>
+              <Pressable
+                accessible={false}
+                focusable={false}
+                onPress={noop}
+                style={[styles.surfaceCard, { backgroundColor: cardBg, borderColor: cardBorder }]}
               >
-                <SystemIcon name="lock.fill" mdName="Lock" size={14} color="#111115" />
-                <Text style={styles.accentActionText}>Attempt Cloud Decryption</Text>
-              </TouchableOpacity>
+                <View className="mb-3 flex-row flex-wrap justify-center gap-1.5">
+                  {REDACTED_BLOCKS.map((block, index) => (
+                    <View
+                      key={index}
+                      style={[styles.redactedChip, decrypting && styles.redactedChipActive]}
+                    >
+                      <Text style={decrypting ? styles.cipherTextActive : styles.cipherTextIdle}>
+                        {decrypting ? CIPHER_FLASH[index] : block}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+                {decryptAttempts > 0 ? (
+                  <Animated.View
+                    style={[
+                      styles.deniedStamp,
+                      { transform: [{ rotate: '-5deg' }, { scale: stampScale }] },
+                    ]}
+                  >
+                    <Text className="text-[11px] font-black tracking-wider text-[#FFF4B8]">
+                      {`ACCESS DENIED · YOUR EYES ONLY (${decryptAttempts}x)`}
+                    </Text>
+                  </Animated.View>
+                ) : null}
+                <TouchableOpacity
+                  activeOpacity={0.82}
+                  onPress={handleDecrypt}
+                  hitSlop={PILL_HIT_SLOP}
+                  testID="wrapped-decrypt-button"
+                  accessibilityRole="button"
+                  accessibilityLabel="Attempt Cloud Decryption"
+                  style={[styles.accentActionPill, { backgroundColor: palette.accent }]}
+                >
+                  <SystemIcon name="lock.fill" mdName="Lock" size={14} color="#111115" />
+                  <Text style={styles.darkPillText}>Attempt Cloud Decryption</Text>
+                </TouchableOpacity>
+              </Pressable>
             </Animated.View>
           </View>
         );
@@ -650,7 +673,7 @@ export function WrappedModal({ visible, onClose }: WrappedModalProps) {
                     size={14}
                     color="#111115"
                   />
-                  <Text style={styles.sharePrimaryText}>Share</Text>
+                  <Text style={styles.darkPillText}>Share</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
                   activeOpacity={0.8}
@@ -663,7 +686,7 @@ export function WrappedModal({ visible, onClose }: WrappedModalProps) {
                   style={styles.shareSecondaryButton}
                 >
                   <SystemIcon name="doc.on.doc" mdName="Copy" size={14} color="#FFFFFF" />
-                  <Text style={styles.shareSecondaryText}>Copy</Text>
+                  <Text style={styles.lightPillText}>Copy</Text>
                 </TouchableOpacity>
               </View>
 
@@ -697,7 +720,7 @@ export function WrappedModal({ visible, onClose }: WrappedModalProps) {
       testID="wrapped-modal"
       {...panResponder.panHandlers}
     >
-      <StatusBar style={palette.darkText ? 'dark' : 'light'} animated />
+      {visible ? <StatusBar style={palette.darkText ? 'dark' : 'light'} animated /> : null}
 
       <View pointerEvents="none" style={StyleSheet.absoluteFill}>
         <View
@@ -765,203 +788,211 @@ export function WrappedModal({ visible, onClose }: WrappedModalProps) {
         </View>
       </View>
 
-      <SafeAreaView style={[styles.safeContent, readableColumn]}>
-        {/* Top Progress Bar + Header + Question */}
-        <View className="gap-4">
-          <View className="flex-row gap-1.5">
-            {MOBILE_WRAPPED_SLIDES.map((item, idx) => (
-              <Pressable
-                key={item.id}
-                onPress={() => {
-                  if (idx === slideIndex) return;
-                  safeHaptics('selection');
-                  goToSlide(idx, idx < slideIndex);
-                }}
-                hitSlop={PROGRESS_HIT_SLOP}
+      <SafeAreaView style={styles.container}>
+        <View style={[styles.safeContent, readableColumn]}>
+          {/* Top Progress Bar + Header + Question */}
+          <View className="gap-4">
+            <View className="flex-row gap-1.5">
+              {MOBILE_WRAPPED_SLIDES.map((item, idx) => (
+                <Pressable
+                  key={item.id}
+                  onPress={() => {
+                    if (idx === slideIndex) return;
+                    safeHaptics('selection');
+                    goToSlide(idx, idx < slideIndex);
+                  }}
+                  hitSlop={PROGRESS_HIT_SLOP}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Go to slide ${idx + 1}`}
+                  accessibilityState={{ selected: idx === slideIndex }}
+                  style={[
+                    styles.progressTrack,
+                    palette.darkText ? styles.progressTrackLight : styles.progressTrackDark,
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.progressFill,
+                      idx <= slideIndex ? styles.progressFilled : styles.progressEmpty,
+                      palette.darkText ? styles.progressFillDark : styles.progressFillLight,
+                    ]}
+                  />
+                </Pressable>
+              ))}
+            </View>
+
+            <View className="flex-row items-center justify-between">
+              <View className="flex-row items-center gap-2">
+                <WrappedBrandTile size={26} />
+                <Text style={[styles.headerBrandText, headerInk]}>OpenWhispr Wrapped</Text>
+              </View>
+              <TouchableOpacity
+                activeOpacity={0.8}
+                onPress={handleClose}
+                testID="wrapped-modal-close"
+                hitSlop={CLOSE_HIT_SLOP}
                 accessibilityRole="button"
-                accessibilityLabel={`Go to slide ${idx + 1}`}
-                accessibilityState={{ selected: idx === slideIndex }}
+                accessibilityLabel="Close"
                 style={[
-                  styles.progressTrack,
-                  palette.darkText ? styles.progressTrackLight : styles.progressTrackDark,
+                  styles.closeCircle,
+                  palette.darkText ? styles.closeCircleLight : styles.closeCircleDark,
                 ]}
               >
-                <View
-                  style={[
-                    styles.progressFill,
-                    idx <= slideIndex ? styles.progressFilled : styles.progressEmpty,
-                    palette.darkText ? styles.progressFillDark : styles.progressFillLight,
-                  ]}
+                <SystemIcon
+                  name="xmark"
+                  mdName="X"
+                  size={15}
+                  color={palette.darkText ? '#111115' : '#FFFFFF'}
                 />
-              </Pressable>
-            ))}
-          </View>
-
-          <View className="flex-row items-center justify-between">
-            <View className="flex-row items-center gap-2">
-              <WrappedBrandTile size={26} />
-              <Text style={[styles.headerBrandText, headerInk]}>OpenWhispr Wrapped</Text>
+              </TouchableOpacity>
             </View>
-            <TouchableOpacity
-              activeOpacity={0.8}
-              onPress={handleClose}
-              testID="wrapped-modal-close"
-              hitSlop={CLOSE_HIT_SLOP}
-              accessibilityRole="button"
-              accessibilityLabel="Close"
-              style={[
-                styles.closeCircle,
-                palette.darkText ? styles.closeCircleLight : styles.closeCircleDark,
-              ]}
-            >
-              <SystemIcon
-                name="xmark"
-                mdName="X"
-                size={15}
-                color={palette.darkText ? '#111115' : '#FFFFFF'}
-              />
-            </TouchableOpacity>
-          </View>
 
-          <View className="gap-2 pt-1">
-            <View style={[styles.eyebrowPill, { backgroundColor: palette.pillBg }]}>
-              <Text style={[styles.eyebrowText, { color: palette.pillText }]}>{slide.eyebrow}</Text>
+            <View className="gap-2 pt-1">
+              <View style={[styles.eyebrowPill, { backgroundColor: palette.pillBg }]}>
+                <Text style={[styles.eyebrowText, { color: palette.pillText }]}>
+                  {slide.eyebrow}
+                </Text>
+              </View>
+              {!slide.isCover ? (
+                <Text
+                  testID={`wrapped-question-${slide.id}`}
+                  accessibilityRole="header"
+                  style={[styles.questionTitle, { color: palette.text }]}
+                >
+                  {slide.question}
+                </Text>
+              ) : null}
             </View>
-            {!slide.isCover ? (
-              <Text
-                testID={`wrapped-question-${slide.id}`}
-                accessibilityRole="header"
-                style={[styles.questionTitle, { color: palette.text }]}
-              >
-                {slide.question}
-              </Text>
-            ) : null}
           </View>
-        </View>
 
-        {/* Center Stage: Drumroll or Scrollable Animated Answer Hero */}
-        {isWaitingReveal ? (
-          <DrumrollStage
-            accent={palette.accent}
-            darkText={palette.darkText}
-            reducedMotion={reducedMotion}
-            onReveal={revealNow}
-          />
-        ) : (
-          <View
-            className="flex-1"
-            onLayout={(event) => {
-              stageViewportHeightRef.current = event.nativeEvent.layout.height;
-              updateStageOverflow();
-            }}
-          >
-            {showRevealBurst ? (
-              <ShockwaveSparks
-                accent={palette.accent}
-                triggerKey={burstKey}
-                reducedMotion={reducedMotion}
-              />
-            ) : null}
-            <ScrollView
+          {/* Center Stage: Drumroll or Scrollable Animated Answer Hero */}
+          {isWaitingReveal ? (
+            <DrumrollStage
+              accent={palette.accent}
+              darkText={palette.darkText}
+              reducedMotion={reducedMotion}
+              onReveal={revealNow}
+            />
+          ) : (
+            <View
+              key={slide.id}
               className="flex-1"
-              contentContainerStyle={styles.stageScrollContent}
-              showsVerticalScrollIndicator={false}
-              scrollEnabled={stageOverflows}
-              bounces={false}
-              onContentSizeChange={(_w, h) => {
-                stageContentHeightRef.current = h;
+              onLayout={(event) => {
+                stageViewportHeightRef.current = event.nativeEvent.layout.height;
                 updateStageOverflow();
               }}
             >
-              <Pressable
-                onPress={handleStageTap}
-                disabled={slideIndex >= MOBILE_WRAPPED_SLIDES.length - 1}
-                testID="wrapped-stage-tap"
-                style={styles.stageTapArea}
+              {showRevealBurst ? (
+                <ShockwaveSparks
+                  accent={palette.accent}
+                  triggerKey={burstKey}
+                  reducedMotion={reducedMotion}
+                />
+              ) : null}
+              <ScrollView
+                testID="wrapped-stage-scroll"
+                className="flex-1"
+                contentContainerStyle={styles.stageScrollContent}
+                showsVerticalScrollIndicator={false}
+                scrollEnabled={stageOverflows}
+                bounces={false}
+                onContentSizeChange={(_w, h) => {
+                  stageContentHeightRef.current = h;
+                  updateStageOverflow();
+                }}
               >
-                <Animated.View
-                  style={{
-                    opacity: heroOpacity,
-                    transform: [{ scale: heroScale }],
-                  }}
+                <Pressable
+                  accessible={false}
+                  focusable={false}
+                  onPress={advance}
+                  disabled={slideIndex >= MOBILE_WRAPPED_SLIDES.length - 1}
+                  testID="wrapped-stage-tap"
+                  style={styles.stageTapArea}
                 >
-                  {renderAnswerHero()}
-                </Animated.View>
-              </Pressable>
-            </ScrollView>
-          </View>
-        )}
-
-        {/* Bottom Navigation */}
-        <View className="flex-row items-center justify-between pt-2">
-          {slideIndex > 0 ? (
-            <TouchableOpacity
-              activeOpacity={0.8}
-              onPress={goBack}
-              testID="wrapped-back-button"
-              accessibilityRole="button"
-              accessibilityLabel="Back"
-              style={[
-                styles.navBackPill,
-                palette.darkText ? styles.navBackLight : styles.navBackDark,
-              ]}
-            >
-              <SystemIcon
-                name="arrow.left"
-                mdName="ArrowLeft"
-                size={14}
-                color={palette.darkText ? '#111115' : '#FFFFFF'}
-              />
-              <Text style={[styles.navBackText, headerInk]}>Back</Text>
-            </TouchableOpacity>
-          ) : (
-            <View />
+                  <Animated.View
+                    style={{
+                      opacity: heroOpacity,
+                      transform: [{ scale: heroScale }],
+                    }}
+                  >
+                    {renderAnswerHero()}
+                  </Animated.View>
+                </Pressable>
+              </ScrollView>
+            </View>
           )}
 
-          {!isWaitingReveal ? (
-            slideIndex < MOBILE_WRAPPED_SLIDES.length - 1 ? (
-              <TouchableOpacity
-                activeOpacity={0.85}
-                onPress={advance}
-                testID="wrapped-next-button"
-                accessibilityRole="button"
-                accessibilityLabel={slideIndex === 0 ? 'Unwrap' : 'Next'}
-                style={[styles.navNextPill, { backgroundColor: palette.accent }]}
-              >
-                <Text
-                  style={[
-                    styles.navNextText,
-                    palette.darkText ? styles.textLight : styles.textDark,
-                  ]}
-                >
-                  {slideIndex === 0 ? 'Unwrap' : 'Next'}
-                </Text>
-                <SystemIcon
-                  name="arrow.right"
-                  mdName="ArrowRight"
-                  size={14}
-                  color={palette.darkText ? '#FFFFFF' : '#111115'}
-                />
-              </TouchableOpacity>
-            ) : (
+          {/* Bottom Navigation */}
+          <View className="flex-row items-center justify-between pt-2">
+            {slideIndex > 0 ? (
               <TouchableOpacity
                 activeOpacity={0.8}
-                onPress={replay}
-                testID="wrapped-replay-button"
+                onPress={goBack}
+                testID="wrapped-back-button"
                 accessibilityRole="button"
-                accessibilityLabel="Replay"
-                style={styles.navReplayPill}
+                accessibilityLabel="Back"
+                style={[
+                  styles.navBackPill,
+                  palette.darkText ? styles.navBackLight : styles.navBackDark,
+                ]}
               >
                 <SystemIcon
-                  name="arrow.counterclockwise"
-                  mdName="RotateCcw"
-                  size={13}
-                  color="#FFFFFF"
+                  name="arrow.left"
+                  mdName="ArrowLeft"
+                  size={14}
+                  color={palette.darkText ? '#111115' : '#FFFFFF'}
                 />
-                <Text style={styles.navReplayText}>Replay</Text>
+                <Text style={[styles.navBackText, headerInk]}>Back</Text>
               </TouchableOpacity>
-            )
-          ) : null}
+            ) : (
+              <View />
+            )}
+
+            {!isWaitingReveal ? (
+              slideIndex < MOBILE_WRAPPED_SLIDES.length - 1 ? (
+                <TouchableOpacity
+                  activeOpacity={0.85}
+                  onPress={advance}
+                  testID="wrapped-next-button"
+                  accessibilityRole="button"
+                  accessibilityLabel={slideIndex === 0 ? 'Unwrap' : 'Next'}
+                  style={[styles.navNextPill, { backgroundColor: palette.accent }]}
+                >
+                  <Text
+                    style={[
+                      styles.navNextText,
+                      palette.darkText ? styles.textLight : styles.textDark,
+                    ]}
+                  >
+                    {slideIndex === 0 ? 'Unwrap' : 'Next'}
+                  </Text>
+                  <SystemIcon
+                    name="arrow.right"
+                    mdName="ArrowRight"
+                    size={14}
+                    color={palette.darkText ? '#FFFFFF' : '#111115'}
+                  />
+                </TouchableOpacity>
+              ) : (
+                <TouchableOpacity
+                  activeOpacity={0.8}
+                  onPress={replay}
+                  testID="wrapped-replay-button"
+                  accessibilityRole="button"
+                  accessibilityLabel="Replay"
+                  style={styles.navReplayPill}
+                >
+                  <SystemIcon
+                    name="arrow.counterclockwise"
+                    mdName="RotateCcw"
+                    size={13}
+                    color="#FFFFFF"
+                  />
+                  <Text style={styles.lightPillText}>Replay</Text>
+                </TouchableOpacity>
+              )
+            ) : null}
+          </View>
         </View>
       </SafeAreaView>
     </View>
@@ -972,17 +1003,16 @@ export function WrappedModal({ visible, onClose }: WrappedModalProps) {
       visible={visible}
       animationType="slide"
       presentationStyle="fullScreen"
+      backdropColor={palette.bg}
       statusBarTranslucent
       navigationBarTranslucent
-      onRequestClose={onClose}
+      onRequestClose={handleClose}
     >
-      {visible ? (
-        typeof SafeAreaProvider === 'function' ? (
-          <SafeAreaProvider>{modalContent}</SafeAreaProvider>
-        ) : (
-          modalContent
-        )
-      ) : null}
+      {typeof SafeAreaProvider === 'function' ? (
+        <SafeAreaProvider>{modalContent}</SafeAreaProvider>
+      ) : (
+        modalContent
+      )}
     </Modal>
   );
 }
@@ -1002,7 +1032,7 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
   },
   stageTapArea: {
-    flex: 1,
+    flexGrow: 1,
     justifyContent: 'center',
   },
   bgOrbTop: {
@@ -1171,11 +1201,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
     paddingVertical: 9,
   },
-  glassActionText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#FFFFFF',
-  },
   accentActionPill: {
     marginTop: 8,
     alignSelf: 'center',
@@ -1187,7 +1212,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
     paddingVertical: 11,
   },
-  accentActionText: {
+  lightPillText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  darkPillText: {
     fontSize: 13,
     fontWeight: '800',
     color: '#111115',
@@ -1262,11 +1292,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 11,
   },
-  sharePrimaryText: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: '#111115',
-  },
   shareSecondaryButton: {
     flex: 1,
     minHeight: 42,
@@ -1280,11 +1305,6 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255, 255, 255, 0.14)',
     paddingHorizontal: 14,
     paddingVertical: 11,
-  },
-  shareSecondaryText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#FFFFFF',
   },
   shareStatusText: {
     marginTop: 8,
@@ -1301,6 +1321,7 @@ const styles = StyleSheet.create({
   navBackPill: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 5,
     height: 40,
     borderRadius: 999,
@@ -1312,7 +1333,7 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(17, 17, 21, 0.18)',
   },
   navBackDark: {
-    backgroundColor: 'rgba(255, 255, 255, 0.18)',
+    backgroundColor: 'rgba(0, 0, 0, 0.28)',
     borderColor: 'rgba(255, 255, 255, 0.22)',
   },
   navBackText: {
@@ -1343,10 +1364,5 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(255, 255, 255, 0.24)',
     backgroundColor: 'rgba(255, 255, 255, 0.14)',
     paddingHorizontal: 18,
-  },
-  navReplayText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#FFFFFF',
   },
 });
