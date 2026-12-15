@@ -7789,7 +7789,7 @@
   },
   "annotate": {
     "overlay": {
-      "hint": "Kreisen Sie beim Sprechen ein, was Sie zeigen möchten · Enter zum Senden · Esc zum Abbrechen",
+      "hint": "Markieren Sie beim Sprechen, was Sie zeigen möchten · Enter zum Senden · Esc zum Abbrechen",
       "notePlaceholder": "Notiz zum Screenshot hinzufügen oder bearbeiten…",
       "muteMic": "Mikrofon stummschalten (M)",
       "unmuteMic": "Mikrofon einschalten (M)",

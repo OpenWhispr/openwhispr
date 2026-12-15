@@ -7789,7 +7789,7 @@
   },
   "annotate": {
     "overlay": {
-      "hint": "話しながら見せたい箇所を丸で囲む · Enter で送信 · Esc でキャンセル",
+      "hint": "話しながら見せたい箇所をマーク · Enter で送信 · Esc でキャンセル",
       "notePlaceholder": "スクリーンショットと一緒に送るメモを追加・編集…",
       "muteMic": "マイクをミュート (M)",
       "unmuteMic": "マイクを開始 (M)",

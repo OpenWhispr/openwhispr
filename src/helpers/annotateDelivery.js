@@ -92,22 +92,24 @@ function notifyUser(title, body) {
   } catch {}
 }
 
+const ACTIVATION_SETTLE_MS = 350;
+
 async function activateTargetWindow(
   target,
   { textEditMonitor, selectionManager, platform = process.platform } = {}
 ) {
   if (!target) return false;
   if (platform === "darwin") {
-    if (Number.isInteger(target.pid) && target.pid > 0) {
-      // Reuse TextEditMonitor.activatePid so already-frontmost Chromium apps
-      // never lose first-responder focus (#668) and activation is confirmed.
-      const ok = await textEditMonitor?.activatePid?.(target.pid);
-      if (ok) return true;
-    }
-    if (target.bundleId) {
-      return await runExec("open", ["-b", target.bundleId]);
-    }
-    return false;
+    const hasPid = Number.isInteger(target.pid) && target.pid > 0;
+    // An already-frontmost Chromium app loses its field's focus when activated
+    // again (#668), so it is left alone.
+    if (hasPid && (await textEditMonitor?._readFrontmostPid?.()) === target.pid) return true;
+    // Activating a process leaves a minimized window in the Dock; reopening the app
+    // restores it. The window then needs a moment before its input takes a paste.
+    const reopened = target.bundleId ? await runExec("open", ["-b", target.bundleId]) : false;
+    const activated = hasPid ? Boolean(await textEditMonitor?.activatePid?.(target.pid)) : reopened;
+    if (activated) await new Promise((resolve) => setTimeout(resolve, ACTIVATION_SETTLE_MS));
+    return activated;
   }
 
   if (platform === "win32") {

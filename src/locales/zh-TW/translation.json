@@ -7789,7 +7789,7 @@
   },
   "annotate": {
     "overlay": {
-      "hint": "邊說邊圈出想展示的內容 · Enter 傳送 · Esc 取消",
+      "hint": "邊說邊標出想展示的內容 · Enter 傳送 · Esc 取消",
       "notePlaceholder": "新增或編輯隨擷取畫面傳送的備註…",
       "muteMic": "將麥克風靜音 (M)",
       "unmuteMic": "開啟麥克風 (M)",

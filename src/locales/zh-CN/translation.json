@@ -7789,7 +7789,7 @@
   },
   "annotate": {
     "overlay": {
-      "hint": "边说边圈出想展示的内容 · Enter 发送 · Esc 取消",
+      "hint": "边说边标出想展示的内容 · Enter 发送 · Esc 取消",
       "notePlaceholder": "添加或编辑随截图发送的备注…",
       "muteMic": "静音麦克风 (M)",
       "unmuteMic": "开启麦克风 (M)",

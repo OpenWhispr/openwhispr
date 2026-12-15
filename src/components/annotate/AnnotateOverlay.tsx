@@ -129,7 +129,7 @@ export default function AnnotateOverlay() {
   const [session, setSession] = useState<AnnotateOpenPayload | null>(null);
   const [strokes, setStrokes] = useState<AnnotateStroke[]>([]);
   const [activeStroke, setActiveStroke] = useState<AnnotateStroke | null>(null);
-  const [tool, setTool] = useState<AnnotateTool>("circle");
+  const [tool, setTool] = useState<AnnotateTool>("box");
   const [color, setColor] = useState<string>(ANNOTATE_COLORS[0].value);
   const [cropMode, setCropMode] = useState<AnnotateCropMode>(
     () => useSettingsStore.getState().annotateCropMode
@@ -182,7 +182,7 @@ export default function AnnotateOverlay() {
     submittingRef.current = false;
     setActiveStroke(null);
     setStrokes([]);
-    setTool("circle");
+    setTool("box");
     setTypedNote("");
     setNoteOpen(false);
     setSubmitting(false);

@@ -7789,7 +7789,7 @@
   },
   "annotate": {
     "overlay": {
-      "hint": "Circle what you want to show while speaking · Enter to send · Esc to cancel",
+      "hint": "Mark what you want to show while speaking · Enter to send · Esc to cancel",
       "notePlaceholder": "Add or edit a note to send with your screenshot…",
       "muteMic": "Mute microphone (M)",
       "unmuteMic": "Start microphone (M)",

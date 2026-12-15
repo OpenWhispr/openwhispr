@@ -7813,7 +7813,7 @@
   },
   "annotate": {
     "overlay": {
-      "hint": "Rodea lo que quieras mostrar mientras hablas · Enter para enviar · Esc para cancelar",
+      "hint": "Marca lo que quieras mostrar mientras hablas · Enter para enviar · Esc para cancelar",
       "notePlaceholder": "Añade o edita una nota para enviar con tu captura…",
       "muteMic": "Silenciar micrófono (M)",
       "unmuteMic": "Activar micrófono (M)",
