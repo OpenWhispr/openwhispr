@@ -328,8 +328,17 @@ export function buildStreamingSessionOptions({
   if (providerName === "tinfoil-realtime" && !voiceAgentRequested) {
     options.preview = true;
   }
-  if (providerName === "gemini" && options.mode !== "byok" && pipelineOptions) {
-    options.pipelineOptions = pipelineOptions;
+  if (providerName === "gemini") {
+    if (options.mode !== "byok" && pipelineOptions) {
+      options.pipelineOptions = pipelineOptions;
+    }
+    if (
+      options.mode === "byok" &&
+      options.model === "gemini-transcribe-live-1" &&
+      settings.geminiSmartTranscription
+    ) {
+      options.smartTranscription = true;
+    }
   }
   if (providerName === HOSTED_STT_PROVIDER) {
     options.model = HOSTED_STT_MODEL;

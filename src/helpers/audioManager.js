@@ -789,11 +789,15 @@ const PROXY_TRANSCRIPTION_PROVIDERS = {
   gemini: {
     displayName: "Gemini",
     ipc: () => window.electronAPI?.proxyGeminiTranscription,
-    buildPayload: ({ audioBuffer, model, language, keyterms }) => ({
+    buildPayload: ({ audioBuffer, model, language, keyterms, apiSettings }) => ({
       audioBuffer,
       model,
       language,
       keyterms: keyterms.length > 0 ? keyterms : undefined,
+      smartTranscription:
+        model === "gemini-transcribe-1" && Boolean(apiSettings?.geminiSmartTranscription)
+          ? true
+          : undefined,
     }),
     echoPrompt: ({ keyterms }) => keyterms.join(", "),
   },
@@ -6415,13 +6419,15 @@ class AudioManager {
       const finalCleanup = provider.onFinal((text) => {
         if (!ownsSession()) return;
         // text = accumulated final text from streaming provider.
-        // Extract just the new segment (delta from previous accumulated final).
-        const prevLen = this.streamingFinalText.length;
+        // Extract the new segment when appended, or forward the rewritten text
+        // when SMART mode edits/shortens the transcript, so the preview always refreshes.
+        const prevText = this.streamingFinalText;
+        const hadPartial = Boolean(this.streamingPartialText);
         this.streamingFinalText = text;
         this.streamingPartialText = "";
         this.streamingTextBump?.();
-        const newSegment = text.slice(prevLen);
-        if (newSegment) {
+        const newSegment = text.startsWith(prevText) ? text.slice(prevText.length) : text;
+        if (newSegment || text !== prevText || hadPartial) {
           this.onStreamingCommit?.(newSegment);
         }
       });

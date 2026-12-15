@@ -1082,6 +1082,11 @@
     },
     "zoom": {
       "premiumNote": "English Pro requires Zoom Scribe premium model access."
+    },
+    "gemini": {
+      "smartTranscription": "Smart transcription (Gemini native cleanup)",
+      "smartTranscriptionDescription": "Removes filler words, repetitions, and fixes punctuation directly in Gemini's speech engine.",
+      "smartCleanupNote": "AI text cleanup is also enabled. You can turn it off in Language Model settings to avoid running cleanup twice."
     }
   },
   "hooks": {

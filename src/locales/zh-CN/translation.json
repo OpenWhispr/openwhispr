@@ -1082,6 +1082,11 @@
     },
     "zoom": {
       "premiumNote": "English Pro 需要 Zoom Scribe 高级模型权限。"
+    },
+    "gemini": {
+      "smartTranscription": "智能转录（Gemini 原生清理）",
+      "smartTranscriptionDescription": "直接通过 Gemini 语音引擎去除语气词、重复内容并修正标点符号。",
+      "smartCleanupNote": "AI 文本清理也已开启。你可以在语言模型设置中将其关闭，以避免重复清理。"
     }
   },
   "hooks": {

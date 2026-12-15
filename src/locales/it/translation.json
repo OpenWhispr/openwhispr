@@ -1082,6 +1082,11 @@
     },
     "zoom": {
       "premiumNote": "English Pro richiede l’accesso ai modelli premium di Zoom Scribe."
+    },
+    "gemini": {
+      "smartTranscription": "Smart transcription (pulizia nativa di Gemini)",
+      "smartTranscriptionDescription": "Rimuove intercalari e ripetizioni e corregge la punteggiatura direttamente dal motore vocale di Gemini.",
+      "smartCleanupNote": "Anche la pulizia del testo con IA è attiva. Puoi disattivarla nelle impostazioni del modello linguistico per evitare una doppia pulizia."
     }
   },
   "hooks": {

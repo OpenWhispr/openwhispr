@@ -242,3 +242,46 @@ test("supports gemini-transcribe-1 and guards against live WebSocket model IDs o
     assert.equal(resFallback.model, "gemini-3.5-transcribe");
   }
 });
+
+test("sends transcription_config.mode = smart only for gemini-transcribe-1 when smartTranscription is enabled", async () => {
+  const smartOn = makeFetch({ status: "completed", output_text: "clean" });
+  await transcribeWithGemini(
+    {
+      audioBuffer: AUDIO,
+      model: "gemini-transcribe-1",
+      contentType: "audio/webm",
+      smartTranscription: true,
+      apiKey: "k",
+    },
+    smartOn.fetchImpl
+  );
+  assert.deepEqual(requestBody(smartOn.calls).generation_config, {
+    transcription_config: { mode: "smart" },
+  });
+
+  const smartOff = makeFetch({ status: "completed", output_text: "raw" });
+  await transcribeWithGemini(
+    {
+      audioBuffer: AUDIO,
+      model: "gemini-transcribe-1",
+      contentType: "audio/webm",
+      smartTranscription: false,
+      apiKey: "k",
+    },
+    smartOff.fetchImpl
+  );
+  assert.equal("generation_config" in requestBody(smartOff.calls), false);
+
+  const otherModel = makeFetch({ status: "completed", output_text: "raw" });
+  await transcribeWithGemini(
+    {
+      audioBuffer: AUDIO,
+      model: "gemini-3.5-transcribe",
+      contentType: "audio/webm",
+      smartTranscription: true,
+      apiKey: "k",
+    },
+    otherModel.fetchImpl
+  );
+  assert.equal("generation_config" in requestBody(otherModel.calls), false);
+});

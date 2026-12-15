@@ -904,6 +904,7 @@ export default function ControlPanel({
           cloudTranscriptionModel: s.cloudTranscriptionModel,
           cloudTranscriptionBaseUrl: s.cloudTranscriptionBaseUrl,
           sarvamMode: s.sarvamMode,
+          geminiSmartTranscription: s.geminiSmartTranscription,
           cortiEnvironment: s.cortiEnvironment,
           cortiTenant: s.cortiTenant,
           parakeetModel: s.parakeetModel,

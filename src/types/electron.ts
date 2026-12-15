@@ -203,6 +203,7 @@ export interface DictationRealtimeSessionOptions {
   transcriptionMode?: string;
   language?: string;
   sampleRate?: number;
+  smartTranscription?: boolean;
   sarvamMode?: SarvamMode;
   sarvamCaptureId?: string;
   liveCaptureId?: string;
@@ -2235,6 +2236,7 @@ declare global {
           preferredLanguage?: string;
           translationSourceLanguage?: string;
           sarvamMode?: SarvamMode;
+          geminiSmartTranscription?: boolean;
           keyterms?: string[];
           transcriptionMode?: InferenceMode;
           remoteTranscriptionType?: SelfHostedType;
@@ -3244,6 +3246,7 @@ declare global {
         model?: string;
         language?: string;
         keyterms?: string[];
+        smartTranscription?: boolean;
       }) => Promise<ProxyTranscriptionResult>;
 
       // Groq API key management
@@ -3810,6 +3813,7 @@ declare global {
       getSarvamKeyGeneration: () => Promise<number>;
       transcribeAudioFileByok?: (options: {
         sarvamMode?: SarvamMode;
+        smartTranscription?: boolean;
         sarvamKeyGeneration?: number | null;
         keyterms?: string[];
         filePath: string;

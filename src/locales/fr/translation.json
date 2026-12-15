@@ -1082,6 +1082,11 @@
     },
     "zoom": {
       "premiumNote": "English Pro nécessite l’accès aux modèles premium de Zoom Scribe."
+    },
+    "gemini": {
+      "smartTranscription": "Transcription intelligente (nettoyage natif Gemini)",
+      "smartTranscriptionDescription": "Supprime les mots de remplissage, les répétitions et corrige la ponctuation directement depuis le moteur vocal de Gemini.",
+      "smartCleanupNote": "Le nettoyage de texte par IA est également activé. Vous pouvez le désactiver dans les paramètres du modèle de langage pour éviter un double nettoyage."
     }
   },
   "hooks": {

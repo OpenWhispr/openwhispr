@@ -9,6 +9,8 @@ import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
 import { Button } from "./ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
+import { SettingsPanel, SettingsPanelRow, SettingsRow } from "./ui/SettingsSection";
+import { Toggle } from "./ui/toggle";
 import { Download, Trash2, Cloud, Lock, X, Zap, Check, CircleAlert } from "./icons";
 import { ProviderIcon } from "./ui/ProviderIcon";
 import { LocalModelPolicyNotice } from "./ui/LocalModelPolicyNotice";
@@ -854,6 +856,10 @@ export default function TranscriptionModelPicker({
   const policyState = usePolicySnapshot();
   const assemblyAiCleanup = useAssemblyAiDictationCleanup();
   const cleanupEnabled = useSettingsStore((state) => state.useCleanupModel);
+  const geminiSmartTranscription = useSettingsStore((state) => state.geminiSmartTranscription);
+  const setGeminiSmartTranscription = useSettingsStore(
+    (state) => state.setGeminiSmartTranscription
+  );
   const modelAllowed = useByokTranscriptionModelAllowed(policyState);
   const providerAllowed = useCallback(
     (providerId: string) => isProviderAllowedByPolicy(policyState, "transcription", providerId),
@@ -1101,6 +1107,10 @@ export default function TranscriptionModelPicker({
   // A tab that is only being browsed, or stands in for a provider this tab can't use, has
   // no model of this panel's: the key alone is checked.
   const panelModel = committedCloudProvider === displayedCloudProvider ? displayedCloudModel : "";
+  const showGeminiSmartToggle =
+    transcriptionContext !== "meeting" &&
+    displayedCloudProvider === "gemini" &&
+    (panelModel === "gemini-transcribe-live-1" || panelModel === "gemini-transcribe-1");
 
   // Only dictation saves its corrected pair. Settings mounts the Note Recording and Upload
   // pickers beside it, so a correction there rewrote a tab nobody opened (#3100): a blank
@@ -2412,6 +2422,31 @@ export default function TranscriptionModelPicker({
                         </p>
                       )}
                   </div>
+                  {showGeminiSmartToggle && (
+                    <div className="space-y-1.5 pt-1">
+                      <SettingsPanel>
+                        <SettingsPanelRow>
+                          <SettingsRow
+                            label={t("transcription.gemini.smartTranscription")}
+                            description={t("transcription.gemini.smartTranscriptionDescription")}
+                          >
+                            <Toggle
+                              ariaLabel={t("transcription.gemini.smartTranscription")}
+                              checked={geminiSmartTranscription}
+                              onChange={setGeminiSmartTranscription}
+                            />
+                          </SettingsRow>
+                        </SettingsPanelRow>
+                      </SettingsPanel>
+                      {geminiSmartTranscription &&
+                        cleanupEnabled &&
+                        transcriptionContext === "dictation" && (
+                          <p className="text-xs text-secondary/80">
+                            {t("transcription.gemini.smartCleanupNote")}
+                          </p>
+                        )}
+                    </div>
+                  )}
                 </div>
               )}
               {transcriptionContext === "dictation" &&

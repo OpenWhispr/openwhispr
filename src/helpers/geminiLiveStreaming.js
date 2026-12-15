@@ -54,6 +54,7 @@ const TURN_REOPEN_RMS = 0.012;
 const MEETING_MIC_TURN_REOPEN_RMS = 0.008;
 const SYSTEM_TURN_REOPEN_RMS = 0.002;
 const GEMINI_LIVE_MODEL = "gemini-3.5-transcribe-live";
+const GEMINI_SMART_LIVE_MODELS = new Set(["gemini-transcribe-live-1"]);
 const GEMINI_GATEWAY_PROTOCOL = "openwhispr.gemini.v1";
 const GATEWAY_TOKEN_PATTERN = /^[A-Za-z0-9._-]{16,4096}$/;
 const DEFAULT_GATEWAY_MAX_SPEAKERS = 7;
@@ -125,6 +126,14 @@ function resolveGeminiLiveModel({ model, resolvedModel, mode } = {}) {
     if (isGeminiLiveModelId(candidate)) return candidate.trim();
   }
   return GEMINI_LIVE_MODEL;
+}
+
+function resolveGeminiTranscriptionMode(options = {}, { meetingMode = false } = {}) {
+  if (meetingMode || options?.mode !== "byok" || !options?.smartTranscription) {
+    return "VERBATIM";
+  }
+  const resolved = resolveGeminiLiveModel(options);
+  return GEMINI_SMART_LIVE_MODELS.has(resolved) ? "SMART" : "VERBATIM";
 }
 
 const WS_BASE = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage";
@@ -204,6 +213,8 @@ class GeminiLiveStreaming {
     this.connectedAt = null;
     this.completedSegments = [];
     this.openTurnPartial = "";
+    this.geminiTranscriptionMode = "VERBATIM";
+    this._sessionSegmentStartIndex = 0;
     this.onPartialTranscript = null;
     this.onFinalTranscript = null;
     this.onError = null;
@@ -306,6 +317,11 @@ class GeminiLiveStreaming {
   // so any contiguous suffix of completedSegments up to the latest turn is stripped.
   _openTurnText() {
     let text = this.openTurnPartial;
+    if (this.geminiTranscriptionMode === "SMART") {
+      // SMART mode finalizes rewritten text while interim partials remain literal
+      // spoken words, so verbatim prefix stripping against completedSegments does not apply.
+      return text.trim();
+    }
     if (!this.meetingMode) {
       for (const segment of this.completedSegments) {
         const rest = text.trimStart();
@@ -370,7 +386,10 @@ class GeminiLiveStreaming {
       .map((term) => String(term).trim())
       .filter(Boolean)
       .slice(-MAX_CUSTOM_VOCABULARY);
-    const inputAudioTranscription = { mode: "VERBATIM" };
+    const transcriptionMode = resolveGeminiTranscriptionMode(options, {
+      meetingMode: Boolean(options.meetingMode ?? this.meetingMode),
+    });
+    const inputAudioTranscription = { mode: transcriptionMode };
     // `languageCodes` on its own costs punctuation and sentence casing, and an
     // invalid locale is accepted silently — only ever send a language the user
     // picked explicitly ("auto" is stripped upstream).
@@ -433,6 +452,9 @@ class GeminiLiveStreaming {
     }
 
     this.meetingMode = Boolean(options.meetingMode);
+    this.geminiTranscriptionMode = resolveGeminiTranscriptionMode(options, {
+      meetingMode: this.meetingMode,
+    });
     const requestedRate = options.inputSampleRate ?? (this.meetingMode ? options.sampleRate : null);
     this.inputSampleRate =
       Number.isFinite(requestedRate) && requestedRate > 0 ? requestedRate : SAMPLE_RATE;
@@ -445,6 +467,7 @@ class GeminiLiveStreaming {
     if (!this.bufferingAudio) this.beginConnecting({ inputSampleRate: this.inputSampleRate });
     if (!options.preserveTranscript) {
       this.completedSegments = [];
+      this._sessionSegmentStartIndex = 0;
       this.openTurnPartial = "";
       this.audioBytesSent = 0;
       this._hasRotated = false;
@@ -453,6 +476,10 @@ class GeminiLiveStreaming {
       this.captureClock = this.meetingMode
         ? createMeetingCaptureClock(() => (this.inputSampleRate * 2) / 1000)
         : null;
+    } else {
+      // On proactive session rotation, preserve pre-rotation segments while
+      // letting the new SMART session's cumulative transcript replace only its slice.
+      this._sessionSegmentStartIndex = this.completedSegments.length;
     }
     const gatewayEndpoint = resolveGatewayEndpoint(options);
     this.currentModel =
@@ -776,63 +803,94 @@ class GeminiLiveStreaming {
         }
       }
 
-      const final = serverContent.inputTranscription?.text?.trim();
-      if (final) {
-        this._reopenedWithoutPartial = false;
-        this._reopenedLoudFrames = 0;
-        const speechStartOffsetMs = serverContent.inputTranscription?.speechStartOffsetMs;
-        const speechEndOffsetMs = serverContent.inputTranscription?.speechEndOffsetMs;
-        const mappedStart = this.meetingMode
-          ? this._mapOffsetToEpochMs(speechStartOffsetMs, false)
-          : null;
-        const mappedEnd = this.meetingMode
-          ? this._mapOffsetToEpochMs(speechEndOffsetMs, true)
-          : null;
-        let finalTimestamp;
-        if (mappedStart !== null) {
-          finalTimestamp = mappedStart;
-        } else if (this.meetingMode && this._turnSpeechStartAt !== null) {
-          finalTimestamp = this._turnSpeechStartAt;
-        } else {
-          finalTimestamp = this._now();
-        }
-        const rawEndTimestamp =
-          mappedEnd !== null ? mappedEnd : this.meetingMode ? this._turnSpeechEndAt : null;
-        const finalEndTimestamp =
-          rawEndTimestamp !== null && rawEndTimestamp > finalTimestamp ? rawEndTimestamp : null;
-        const sentenceTimings = this.meetingMode ? this._consumeTurnSentenceTimings(final) : null;
-        this._turnSpeechStartAt = null;
-        this._turnSpeechEndAt = null;
-        this.completedSegments.push(final);
-        if (this.meetingMode && this.completedSegments.length > MAX_MEETING_COMPLETED_SEGMENTS) {
-          this.completedSegments = this.completedSegments.slice(-MAX_MEETING_COMPLETED_SEGMENTS);
-        }
-        this.openTurnPartial = "";
-        this._partialWaitResolve?.(true);
-        this._partialWaitResolve = null;
-        if (this.meetingMode) {
-          this.onFinalTranscript?.(
-            final,
-            finalTimestamp,
-            finalEndTimestamp,
-            sentenceTimings ? { sentenceTimings } : null
-          );
-          debugLogger.debug(
-            "Gemini Live turn completed",
-            this._logContext({
-              turnText: final.slice(0, 100),
-              timestamp: finalTimestamp,
-              segments: this.completedSegments.length,
-            })
-          );
-        } else {
+      const isSmartMode = !this.meetingMode && this.geminiTranscriptionMode === "SMART";
+      if (isSmartMode) {
+        if (serverContent.inputTranscription) {
+          this._reopenedWithoutPartial = false;
+          this._reopenedLoudFrames = 0;
+          const finalTimestamp = this._now();
+          this._turnSpeechStartAt = null;
+          this._turnSpeechEndAt = null;
+          const smartText =
+            typeof serverContent.inputTranscription.text === "string"
+              ? serverContent.inputTranscription.text.trim()
+              : "";
+          // SMART mode returns the full cumulative cleaned transcript for the
+          // current Live session, so replace this session's slice rather than appending.
+          this.completedSegments.length = this._sessionSegmentStartIndex;
+          if (smartText) {
+            this.completedSegments.push(smartText);
+          }
+          this.openTurnPartial = "";
+          this._partialWaitResolve?.(true);
+          this._partialWaitResolve = null;
           const fullText = this.getFullTranscript();
           this.onFinalTranscript?.(fullText, finalTimestamp);
-          debugLogger.debug("Gemini Live turn completed", {
-            turnText: final.slice(0, 100),
+          debugLogger.debug("Gemini Live SMART turn completed", {
+            turnText: smartText.slice(0, 100),
             totalLength: fullText.length,
             segments: this.completedSegments.length,
           });
+        }
+      } else {
+        const final = serverContent.inputTranscription?.text?.trim();
+        if (final) {
+          this._reopenedWithoutPartial = false;
+          this._reopenedLoudFrames = 0;
+          const speechStartOffsetMs = serverContent.inputTranscription?.speechStartOffsetMs;
+          const speechEndOffsetMs = serverContent.inputTranscription?.speechEndOffsetMs;
+          const mappedStart = this.meetingMode
+            ? this._mapOffsetToEpochMs(speechStartOffsetMs, false)
+            : null;
+          const mappedEnd = this.meetingMode
+            ? this._mapOffsetToEpochMs(speechEndOffsetMs, true)
+            : null;
+          let finalTimestamp;
+          if (mappedStart !== null) {
+            finalTimestamp = mappedStart;
+          } else if (this.meetingMode && this._turnSpeechStartAt !== null) {
+            finalTimestamp = this._turnSpeechStartAt;
+          } else {
+            finalTimestamp = this._now();
+          }
+          const rawEndTimestamp =
+            mappedEnd !== null ? mappedEnd : this.meetingMode ? this._turnSpeechEndAt : null;
+          const finalEndTimestamp =
+            rawEndTimestamp !== null && rawEndTimestamp > finalTimestamp ? rawEndTimestamp : null;
+          const sentenceTimings = this.meetingMode ? this._consumeTurnSentenceTimings(final) : null;
+          this._turnSpeechStartAt = null;
+          this._turnSpeechEndAt = null;
+          this.completedSegments.push(final);
+          if (this.meetingMode && this.completedSegments.length > MAX_MEETING_COMPLETED_SEGMENTS) {
+            this.completedSegments = this.completedSegments.slice(-MAX_MEETING_COMPLETED_SEGMENTS);
+          }
+          this.openTurnPartial = "";
+          this._partialWaitResolve?.(true);
+          this._partialWaitResolve = null;
+          if (this.meetingMode) {
+            this.onFinalTranscript?.(
+              final,
+              finalTimestamp,
+              finalEndTimestamp,
+              sentenceTimings ? { sentenceTimings } : null
+            );
+            debugLogger.debug(
+              "Gemini Live turn completed",
+              this._logContext({
+                turnText: final.slice(0, 100),
+                timestamp: finalTimestamp,
+                segments: this.completedSegments.length,
+              })
+            );
+          } else {
+            const fullText = this.getFullTranscript();
+            this.onFinalTranscript?.(fullText, finalTimestamp);
+            debugLogger.debug("Gemini Live turn completed", {
+              turnText: final.slice(0, 100),
+              totalLength: fullText.length,
+              segments: this.completedSegments.length,
+            });
+          }
         }
       }
 
@@ -926,7 +984,7 @@ class GeminiLiveStreaming {
       // The server closes a turn on trailing silence, often before the hotkey is
       // released; that generationComplete already answers the final. Speech
       // (a loud frame or a new partial) reopens a turn, so a later stop waits again.
-      if (serverContent.generationComplete) {
+      if (serverContent.generationComplete || serverContent.turnComplete) {
         if (this._audioStreamEndSentAt !== null && this._asrFinalMs === null) {
           this._asrFinalMs = Math.max(0, this._now() - this._audioStreamEndSentAt);
         }
@@ -1478,6 +1536,8 @@ class GeminiLiveStreaming {
     const text = snapshot?.text ?? this.getFullTranscript();
     this.completedSegments = [];
     this.openTurnPartial = "";
+    this.geminiTranscriptionMode = "VERBATIM";
+    this._sessionSegmentStartIndex = 0;
     this._resetTurnSentenceAnchors();
     this._finalizedSnapshot = null;
     this._gatewayCleanupResult = null;
@@ -1524,4 +1584,5 @@ module.exports = {
   SESSION_FORCE_ROTATE_AGE_MS,
   GATEWAY_MEETING_PREEMPT_MS,
   resolveGeminiLiveModel,
+  resolveGeminiTranscriptionMode,
 };

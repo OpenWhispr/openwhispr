@@ -8009,17 +8009,20 @@ class IPCHandlers {
     // OpenAI-compatible multipart, so batch transcription is proxied through main.
     handleProviderTranscription(
       "proxy-gemini-transcription",
-      serializeIpcError(async (event, { audioBuffer, model, language, keyterms }, signal) => {
-        return await transcribeWithGemini({
-          signal,
-          audioBuffer: Buffer.from(audioBuffer),
-          model,
-          contentType: "audio/webm",
-          language,
-          keyterms,
-          apiKey: this.environmentManager.getGeminiKey(),
-        });
-      })
+      serializeIpcError(
+        async (event, { audioBuffer, model, language, keyterms, smartTranscription }, signal) => {
+          return await transcribeWithGemini({
+            signal,
+            audioBuffer: Buffer.from(audioBuffer),
+            model,
+            contentType: "audio/webm",
+            language,
+            keyterms,
+            smartTranscription: Boolean(smartTranscription),
+            apiKey: this.environmentManager.getGeminiKey(),
+          });
+        }
+      )
     );
 
     // ElevenLabs Scribe authenticates with xi-api-key and takes model_id /
@@ -11619,6 +11622,7 @@ class IPCHandlers {
             model: route.model,
             contentType: "audio/webm",
             language: route.language,
+            smartTranscription: Boolean(settings?.geminiSmartTranscription),
             apiKey: this.environmentManager.getGeminiKey(),
           });
           result = { text, source: "gemini", model: route.model };
@@ -18779,6 +18783,7 @@ class IPCHandlers {
           timestamps,
           keyterms,
           sarvamMode,
+          smartTranscription,
           sarvamKeyGeneration: expectedSarvamKeyGeneration,
           provider,
           language,
@@ -19049,6 +19054,7 @@ class IPCHandlers {
                 signal,
                 model: route.model,
                 contentType: providerContentType(realByok),
+                smartTranscription: Boolean(smartTranscription),
                 apiKey: apiKey || this.environmentManager.getGeminiKey(),
               });
               return { success: true, text };
@@ -20108,6 +20114,11 @@ class IPCHandlers {
           .filter(Boolean)
           .slice(-100),
         options.mode === "byok" ? null : options.pipelineOptions || null,
+        options.mode === "byok" &&
+        options.smartTranscription &&
+        geminiConnectionModel(options) === "gemini-transcribe-live-1"
+          ? "SMART"
+          : "VERBATIM",
       ]);
 
     const isGeminiSocketWarm = (streaming) =>

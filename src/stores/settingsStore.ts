@@ -596,6 +596,7 @@ const BOOLEAN_SETTINGS = new Set([
   "allowOpenAIFallback",
   "allowLocalFallback",
   "assemblyAiStreaming",
+  "geminiSmartTranscription",
   "autoGenerateNoteTitle",
   "useCleanupModel",
   "toneStyleEnabled",
@@ -1561,6 +1562,7 @@ export interface SettingsState
   setSnippets: (snippets: Snippet[], listsOwner?: number) => void;
   applySnippetsFromExternal: (snippets: Snippet[]) => void;
   setAssemblyAiStreaming: (value: boolean) => void;
+  setGeminiSmartTranscription: (value: boolean) => void;
   setAutoGenerateNoteTitle: (value: boolean) => void;
   setUseCleanupModel: (value: boolean) => void;
   setUseDictationAgent: (value: boolean) => void;
@@ -2046,6 +2048,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     }
   })(),
   assemblyAiStreaming: readBoolean("assemblyAiStreaming", true),
+  geminiSmartTranscription: readBoolean("geminiSmartTranscription", false),
 
   autoGenerateNoteTitle: readBoolean("autoGenerateNoteTitle", true),
   useCleanupModel: readBoolean("useCleanupModel", true),
@@ -2614,6 +2617,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   setCleanupCloudMode: createStringSetter("cleanupCloudMode"),
   setCleanupCloudBaseUrl: createStringSetter("cleanupCloudBaseUrl"),
   setAssemblyAiStreaming: createBooleanSetter("assemblyAiStreaming"),
+  setGeminiSmartTranscription: createBooleanSetter("geminiSmartTranscription"),
   setAutoGenerateNoteTitle: createBooleanSetter("autoGenerateNoteTitle"),
   setUseCleanupModel: createBooleanSetter("useCleanupModel"),
   setUseDictationAgent: createBooleanSetter("useDictationAgent"),
@@ -3147,6 +3151,8 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     if (settings.snippets !== undefined) s.setSnippets(settings.snippets);
     if (settings.assemblyAiStreaming !== undefined)
       s.setAssemblyAiStreaming(settings.assemblyAiStreaming);
+    if (settings.geminiSmartTranscription !== undefined)
+      s.setGeminiSmartTranscription(settings.geminiSmartTranscription);
     if (settings.showTranscriptionPreview !== undefined)
       s.setShowTranscriptionPreview(settings.showTranscriptionPreview);
   },

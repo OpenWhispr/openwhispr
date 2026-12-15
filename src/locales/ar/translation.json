@@ -7346,6 +7346,11 @@
     },
     "zoom": {
       "premiumNote": "يتطلب English Pro إمكانية الوصول إلى نماذج Zoom Scribe المميزة."
+    },
+    "gemini": {
+      "smartTranscription": "النسخ الذكي (تنظيف Gemini الأصلي)",
+      "smartTranscriptionDescription": "يزيل كلمات الحشو والتكرار ويصحح علامات الترقيم مباشرةً من محرك الكلام في Gemini.",
+      "smartCleanupNote": "تم تفعيل تنظيف النص بالذكاء الاصطناعي أيضًا. يمكنك إيقافه في إعدادات نموذج اللغة لتجنب التنظيف مرتين."
     }
   },
   "cleanupPrompt": "التنظيف",

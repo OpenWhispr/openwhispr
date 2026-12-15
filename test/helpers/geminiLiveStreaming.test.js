@@ -2203,3 +2203,179 @@ test("online speakerDiarization extension: sent only on gateway, omitted on dire
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test("SMART mode: setup enables mode SMART only for BYOK gemini-transcribe-live-1 in dictation", () => {
+  const streaming = new GeminiLiveStreaming();
+
+  assert.equal(
+    streaming.buildSetupMessage({
+      mode: "byok",
+      model: "gemini-transcribe-live-1",
+      smartTranscription: true,
+    }).setup.inputAudioTranscription.mode,
+    "SMART"
+  );
+  assert.equal(
+    streaming.buildSetupMessage({
+      mode: "byok",
+      model: "gemini-transcribe-live-1",
+      smartTranscription: false,
+    }).setup.inputAudioTranscription.mode,
+    "VERBATIM"
+  );
+  assert.equal(
+    streaming.buildSetupMessage({
+      mode: "byok",
+      model: "gemini-3.5-transcribe-live",
+      smartTranscription: true,
+    }).setup.inputAudioTranscription.mode,
+    "VERBATIM"
+  );
+  assert.equal(
+    streaming.buildSetupMessage({
+      mode: "byok",
+      model: "gemini-transcribe-live-1",
+      smartTranscription: true,
+      meetingMode: true,
+    }).setup.inputAudioTranscription.mode,
+    "VERBATIM"
+  );
+  assert.equal(
+    streaming.buildSetupMessage({
+      mode: "openwhispr",
+      model: "gemini-transcribe-live-1",
+      smartTranscription: true,
+    }).setup.inputAudioTranscription.mode,
+    "VERBATIM"
+  );
+});
+
+test("SMART mode: replaces session transcript without duplication, keeps literal interim previews, and handles clear-all", async () => {
+  await withServer(async ({ streaming, received }) => {
+    const partials = [];
+    const finals = [];
+    streaming.onPartialTranscript = (text) => partials.push(text);
+    streaming.onFinalTranscript = (text) => finals.push(text);
+
+    await streaming.connect({
+      token: "key",
+      mode: "byok",
+      model: "gemini-transcribe-live-1",
+      smartTranscription: true,
+    });
+    assert.equal(received[0].setup.inputAudioTranscription.mode, "SMART");
+
+    // Turn 1: literal interim preview, then cumulative SMART final.
+    streaming.handleMessage(
+      JSON.stringify({ serverContent: { interimInputTranscription: { text: "eh hola mundo" } } })
+    );
+    assert.deepEqual(partials, ["eh hola mundo"]);
+    assert.deepEqual(streaming.completedSegments, []);
+
+    streaming.handleMessage(
+      JSON.stringify({ serverContent: { inputTranscription: { text: "Hola mundo." } } })
+    );
+    assert.deepEqual(finals, ["Hola mundo."]);
+    assert.equal(streaming.getFullTranscript(), "Hola mundo.");
+
+    // Turn 2: SMART mode returns cumulative text that replaces Turn 1 rather than concatenating.
+    streaming.handleMessage(
+      JSON.stringify({ serverContent: { interimInputTranscription: { text: "digo adios" } } })
+    );
+    assert.equal(partials.at(-1), "digo adios");
+    assert.equal(streaming.getFullTranscript(), "Hola mundo. digo adios");
+
+    streaming.handleMessage(
+      JSON.stringify({
+        serverContent: { inputTranscription: { text: "Hola, adiós." }, turnComplete: true },
+      })
+    );
+    assert.equal(finals.at(-1), "Hola, adiós.");
+    assert.equal(streaming.getFullTranscript(), "Hola, adiós.");
+
+    // Turn 3: spoken clear-all returns inputTranscription without text -> clears buffer to "".
+    streaming.handleMessage(JSON.stringify({ serverContent: { inputTranscription: {} } }));
+    assert.equal(finals.at(-1), "");
+    assert.equal(streaming.getFullTranscript(), "");
+
+    await streaming.disconnect({ commit: false });
+  });
+});
+
+test("SMART mode: turnComplete resolves finalizeAndWait", async () => {
+  await withServer(
+    async ({ streaming }) => {
+      await streaming.connect({
+        token: "key",
+        mode: "byok",
+        model: "gemini-transcribe-live-1",
+        smartTranscription: true,
+      });
+      streaming.sendAudio(LOUD_FRAME);
+      const result = await streaming.finalizeAndWait();
+      assert.equal(result.text, "Texto limpio.");
+      await streaming.disconnect({ commit: false });
+    },
+    (socket, message) => {
+      if (message.setup) {
+        socket.send(JSON.stringify({ setupComplete: {} }));
+        return;
+      }
+      if (message.realtimeInput?.audioStreamEnd) {
+        socket.send(
+          JSON.stringify({
+            serverContent: {
+              inputTranscription: { text: "Texto limpio." },
+              turnComplete: true,
+            },
+          })
+        );
+      }
+    }
+  );
+});
+
+test("SMART mode: proactive session rotation preserves pre-rotation text while replacing post-rotation turns", async () => {
+  await withServer(async ({ streaming }) => {
+    await streaming.connect({
+      token: "key",
+      mode: "byok",
+      model: "gemini-transcribe-live-1",
+      smartTranscription: true,
+    });
+
+    streaming.handleMessage(
+      JSON.stringify({
+        serverContent: {
+          inputTranscription: { text: "Primera parte antes de rotar." },
+          generationComplete: true,
+        },
+      })
+    );
+
+    await streaming._rotateBeforeSessionCap();
+
+    streaming.handleMessage(
+      JSON.stringify({
+        serverContent: {
+          inputTranscription: { text: "Segunda parte limpia." },
+          generationComplete: true,
+        },
+      })
+    );
+    streaming.handleMessage(
+      JSON.stringify({
+        serverContent: {
+          inputTranscription: { text: "Segunda parte revisada." },
+          generationComplete: true,
+        },
+      })
+    );
+
+    assert.equal(
+      streaming.getFullTranscript(),
+      "Primera parte antes de rotar. Segunda parte revisada."
+    );
+    await streaming.disconnect({ commit: false });
+  });
+});

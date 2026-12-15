@@ -1082,6 +1082,11 @@
     },
     "zoom": {
       "premiumNote": "English Pro には Zoom Scribe のプレミアムモデルへのアクセスが必要です。"
+    },
+    "gemini": {
+      "smartTranscription": "スマート文字起こし（Gemini ネイティブ補正）",
+      "smartTranscriptionDescription": "Gemini の音声エンジン内でフィラーや言い直しを除去し、句読点を直接修正します。",
+      "smartCleanupNote": "AI テキスト補正も有効になっています。二重処理を避けるには、言語モデル設定でオフにできます。"
     }
   },
   "hooks": {

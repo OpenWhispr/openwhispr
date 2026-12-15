@@ -12,6 +12,7 @@ const { joinTranscriptSegments } = require("../utils/transcriptJoiner");
 // are served by the Interactions API; Live models only exist on WebSockets.
 const GEMINI_INTERACTIONS_URL = "https://generativelanguage.googleapis.com/v1beta/interactions";
 const DEFAULT_BATCH_MODEL = "gemini-3.5-transcribe";
+const GEMINI_SMART_BATCH_MODELS = new Set(["gemini-transcribe-1"]);
 
 function isGeminiLiveModelId(model) {
   return typeof model === "string" && /-live(?:-\d+)?$/i.test(model.trim());
@@ -41,7 +42,7 @@ function extractText(data) {
 const MAX_CUSTOM_VOCABULARY = 100;
 
 async function transcribeWithGemini(
-  { audioBuffer, model, contentType, language, keyterms, apiKey, signal },
+  { audioBuffer, model, contentType, language, keyterms, smartTranscription, apiKey, signal },
   fetchImpl
 ) {
   if (!apiKey?.trim()) {
@@ -55,6 +56,9 @@ async function transcribeWithGemini(
   const resolvedModel =
     trimmedModel && !isGeminiLiveModelId(trimmedModel) ? trimmedModel : DEFAULT_BATCH_MODEL;
   const transcriptionConfig = {};
+  if (smartTranscription === true && GEMINI_SMART_BATCH_MODELS.has(resolvedModel)) {
+    transcriptionConfig.mode = "smart";
+  }
   if (language && language !== "auto") {
     transcriptionConfig.language_codes = [language];
   }

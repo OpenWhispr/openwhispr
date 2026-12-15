@@ -1082,6 +1082,11 @@
     },
     "zoom": {
       "premiumNote": "English Pro erfordert Zugriff auf die Premium-Modelle von Zoom Scribe."
+    },
+    "gemini": {
+      "smartTranscription": "Smart Transcription (native Bereinigung von Gemini)",
+      "smartTranscriptionDescription": "Entfernt Füllwörter, Wiederholungen und korrigiert die Zeichensetzung direkt in der Gemini-Sprach-Engine.",
+      "smartCleanupNote": "Die KI-Textbereinigung ist ebenfalls aktiviert. Du kannst sie in den Sprachmodell-Einstellungen deaktivieren, um eine doppelte Bereinigung zu vermeiden."
     }
   },
   "hooks": {

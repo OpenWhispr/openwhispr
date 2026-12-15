@@ -68,6 +68,7 @@ export interface FileTranscriptionConfig {
   cloudTranscriptionModel: string;
   language: string;
   sarvamMode?: SarvamMode;
+  geminiSmartTranscription?: boolean;
   // A queue started under managed STT has no personal credential to fall back to.
   sarvamKeyGeneration?: number | null;
   cortiEnvironment?: string;
@@ -268,6 +269,13 @@ export async function transcribeFile(
           : sarvamSettings.uploadSarvamMode),
       keyterms: getEffectiveDictionaryWords(sarvamSettings),
     }),
+    ...(route.transport === "proxied" && route.provider === "gemini"
+      ? {
+          smartTranscription: Boolean(
+            cfg.geminiSmartTranscription ?? getSettings().geminiSmartTranscription
+          ),
+        }
+      : {}),
     environment: cfg.cortiEnvironment,
     tenant: cfg.cortiTenant,
     transcriptionMode: cfg.transcriptionMode,
