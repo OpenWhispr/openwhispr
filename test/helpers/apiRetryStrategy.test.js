@@ -127,7 +127,9 @@ test("an exhausted quota does not retry, but a plain rate limit still does", asy
   const { shouldRetry } = createApiRetryStrategy();
 
   assert.equal(
-    shouldRetry(Object.assign(new Error("out of credit"), { status: 429, code: "PROVIDER_QUOTA_EXHAUSTED" })),
+    shouldRetry(
+      Object.assign(new Error("out of credit"), { status: 429, code: "PROVIDER_QUOTA_EXHAUSTED" })
+    ),
     false
   );
   assert.equal(shouldRetry(Object.assign(new Error("slow down"), { status: 429 })), true);
@@ -143,5 +145,35 @@ test("a classified 408 or 504 timeout still retries", async () => {
     const gatewayTimeout = providerHttpError({ ...ctx, status, body: "" });
     assert.equal(gatewayTimeout.code, "PROVIDER_TIMEOUT");
     assert.equal(shouldRetry(gatewayTimeout), true, String(status));
+  }
+});
+
+test("self-hosted model load failures surface after one request", async () => {
+  const { createApiRetryStrategy, withRetry } = await load();
+  const { providerHttpError } = await import("../../src/helpers/providerHttpErrors.js");
+  const opts = {
+    selfHosted: true,
+    surface: "llm",
+    status: 500,
+    body: { error: { message: "model name=example failed to load" } },
+  };
+  const strategy = createApiRetryStrategy();
+  let calls = 0;
+  await assert.rejects(
+    withRetry(async () => {
+      calls++;
+      throw providerHttpError(opts);
+    }, strategy),
+    { status: 500 }
+  );
+  assert.equal(calls, 1);
+  for (const override of [
+    { selfHosted: false },
+    { surface: "stt" },
+    { status: 429 },
+    { body: "model is loading" },
+    { body: "internal error" },
+  ]) {
+    assert.equal(strategy.shouldRetry(providerHttpError({ ...opts, ...override })), true);
   }
 });
