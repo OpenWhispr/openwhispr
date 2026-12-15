@@ -54,7 +54,9 @@ final class WebAudioCapture: NSObject {
   private var heartbeat: Timer?
 
   private static let prewarmTimeoutSeconds: TimeInterval = 2.0
-  private static let releaseTimeoutSeconds: TimeInterval = 1.5
+  // Bounded to match DirectAudioRoute.resumeOtherAudioDelay (0.5 s) so a missing JS `released`
+  // ack cannot mask newly resumed audio after `AudioSessionResumer.resume()` fires.
+  private static let releaseTimeoutSeconds: TimeInterval = 0.5
   private static let teardownReleaseSeconds: TimeInterval = 0.5
   private static let maxPrewarmAudioChunks = 25
 

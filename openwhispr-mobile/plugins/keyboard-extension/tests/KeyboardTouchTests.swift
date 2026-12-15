@@ -1871,7 +1871,8 @@ private func checkDirectDictation(_ checks: inout TouchChecks) {
         && keyboard.touchTestPillActions.isEmpty)
 
     // Failed Agent Darwin start clears keyboard_agent_request, does not fall back to direct
-    // dictation even when direct dictation is eligible, and keeps the dictation wake link off.
+    // dictation even when direct dictation is eligible, keeps the dictation wake link off, and
+    // clears plain-dictation tap targets from the "Try again" pill.
     direct.canRecordHere = true
     defaults.set("1", forKey: "background_session_ready")
     defaults.set(String(nowMs()), forKey: "background_session_heartbeat")
@@ -1880,12 +1881,45 @@ private func checkDirectDictation(_ checks: inout TouchChecks) {
     let startsBeforeAgentFallback = direct.starts
     keyboard.touchTestStartAgentInPlace()
     keyboard.touchTestTriggerDarwinFallback()
-    checks.check("direct: agent Darwin fallback clears request and avoids dictation wake link",
+    checks.check("direct: agent Darwin fallback clears request, wake link, and plain dictation targets",
       defaults.string(forKey: "keyboard_agent_request") == nil
         && direct.starts == startsBeforeAgentFallback
         && keyboard.touchTestPillTitle == "Try again"
         && !keyboard.touchTestPillOpensApp
-        && !keyboard.touchTestPillLinkLive)
+        && !keyboard.touchTestPillLinkLive
+        && keyboard.touchTestPillActions.isEmpty)
+
+    // A late-arriving recording for the timed-out Agent job is cancelled instead of being adopted
+    // as a plain dictation recording.
+    let timedOutJobId = defaults.string(forKey: "keyboard_recording_job_id")
+    defaults.set("1", forKey: "keyboard_recording_active")
+    defaults.set("1", forKey: "background_session_ready")
+    defaults.set(String(nowMs()), forKey: "background_session_heartbeat")
+    defaults.removeObject(forKey: "keyboard_cancel_requested")
+    defaults.synchronize()
+    keyboard.touchTestPoll()
+    checks.check("direct: late recording matching timed-out fallback job is cancelled rather than adopted",
+      timedOutJobId != nil
+        && !keyboard.touchTestCanvasShown
+        && defaults.string(forKey: "keyboard_cancel_requested") == "1"
+        && defaults.string(forKey: "background_session_ready") == "0"
+        && defaults.string(forKey: "keyboard_recording_active") == "0")
+
+    // Self-hosted foreground cold start (containing_app_foreground_at_ms fresh, ready == "0")
+    // survives past 4 poll ticks (480 ms) so cold-starting AVAudioEngine isn't aborted early.
+    defaults.set("0", forKey: "background_session_ready")
+    defaults.set(String(nowMs()), forKey: "containing_app_foreground_at_ms")
+    defaults.removeObject(forKey: "keyboard_recording_active")
+    defaults.removeObject(forKey: "keyboard_cancel_requested")
+    defaults.synchronize()
+    keyboard.touchTestRefreshPill()
+    keyboard.touchTestTapDarwinPill()
+    for _ in 0..<5 { keyboard.touchTestPoll() }
+    checks.check("direct: self-hosted foreground cold start survives past 480ms poll ticks",
+      keyboard.touchTestDarwinStartPending
+        && defaults.string(forKey: "keyboard_cancel_requested") == nil)
+    keyboard.touchTestTriggerDarwinFallback()
+    defaults.removeObject(forKey: "containing_app_foreground_at_ms")
 
     // Stale Agent wand tap (warm mic expired before poll) recovers straight to direct assistant.
     defaults.set("1", forKey: "keyboard_agent_enabled")

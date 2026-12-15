@@ -3416,6 +3416,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private func refreshAgentButton() {
     let meetingRecording = KeyboardHandoffProvider.shared.isMeetingRecording()
     agentDrawnForMeeting = meetingRecording
+    let recordsInPlace = canRecordInPlace(logStale: false)
+    agentDrawnInPlace = recordsInPlace
     // isAgentEnabled() already fails closed on a dead App Group; stating it
     // makes the intent greppable rather than incidental.
     guard hasFullAccess else {
@@ -3424,8 +3426,6 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       return
     }
     let provider = KeyboardHandoffProvider.shared
-    let recordsInPlace = canRecordInPlace(logStale: false)
-    agentDrawnInPlace = recordsInPlace
     let enabled = provider.isAgentEnabled()
     agentButton.isHidden = !enabled
     // The SwiftUI Link handles the tap independently of our gesture recognizer.
@@ -5295,6 +5295,11 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       refreshAgentButton()
       // The review card's follow-up wake link opens the app to record, so it follows too.
       if isAgentReviewShown { refreshAgentReviewControls() }
+    } else if isAgentReviewShown, !isDirectReview,
+              let regenLink = agentReviewRegenerateWakeLink,
+              regenLink.view.isUserInteractionEnabled == provider.isAppHeartbeatFresh() {
+      // Regenerate tracks app heartbeat freshness even after ready=0 already dropped recordsInPlace.
+      refreshAgentReviewControls()
     }
   }
 
@@ -5752,8 +5757,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       // A dead app can't ack the start: after a force-quit the heartbeat
       // freezes and goes stale within seconds, and an interruption drops the
       // ready flag. Bail to the handoff fallback then, instead of stranding
-      // the user on "Starting" for the full timeout.
-      if darwinStartPendingTicks >= 4, !provider.isBackgroundSessionReady() {
+      // the user on "Starting" for the full timeout. Use canRecordInPlace() so
+      // a self-hosted foreground cold start (ready=0 while warming) gets the full wait.
+      if darwinStartPendingTicks >= 4, !canRecordInPlace() {
         logRecordMarker("poll.pendingAbortNotReady", extra: "ticks=\(darwinStartPendingTicks)")
         handleDarwinStartFallback()
         return
@@ -5769,11 +5775,17 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     let active = provider.isRecordingActive()
 
     if active && !isRemoteRecordingActive {
-      if isDirectTakeActive {
-        // A late Darwin start finished in the app after we already fell back to direct dictation:
-        // cancel the runaway app recording rather than adopting it over the active direct take.
-        logRecordMarker("poll.cancelRemoteDuringDirect")
-        cancelledProcessingJobId = provider.currentRecordingJobId()
+      let activeJobId = provider.currentRecordingJobId()
+      let isCancelledJob =
+        cancelledProcessingJobId != nil && activeJobId == cancelledProcessingJobId
+      if isDirectTakeActive || isCancelledJob {
+        // A late Darwin start finished in the app after we already fell back or timed out:
+        // cancel the runaway app recording rather than adopting it.
+        logRecordMarker(
+          isDirectTakeActive ? "poll.cancelRemoteDuringDirect" : "poll.cancelRemoteAfterFallback"
+        )
+        cancelledProcessingJobId = activeJobId
+        provider.clearBackgroundSessionReady()
         provider.requestCancel()
         provider.forceClearActiveFlag()
         return
@@ -6393,6 +6405,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     // Invalidate a native start still waiting for local startup, so it cannot record after this timeout.
     let provider = KeyboardHandoffProvider.shared
     let wasAgentSession = isAgentRecordingActive || isAgentActionInFlight
+    cancelledProcessingJobId = provider.currentRecordingJobId()
     provider.cancelProcessingJob()
     provider.clearBackgroundSessionReady()
     provider.clearAgentRequest()
@@ -6436,7 +6449,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     // link is already armed by refreshRecordButton() above) so tapping the pill does not silently
     // convert an Agent request into plain Dictation.
     let canOpenApp = !selfHosted && !wasAgentRecording
-    if canOpenApp { clearRecordButtonTargets() }
+    if canOpenApp || wasAgentRecording { clearRecordButtonTargets() }
     showIssueState(title: canOpenApp ? "Tap to open app" : "Try again", opensApp: canOpenApp)
     logRecordMarker("handleDarwinStartFallback")
   }
@@ -7278,7 +7291,7 @@ private struct KeyboardHandoffProvider {
 
   /// The dictation agent is off entirely unless the app has mirrored enabled=1.
   func isAgentEnabled() -> Bool {
-    UserDefaults(suiteName: appGroupId)?.string(forKey: agentEnabledKey) == "1"
+    sharedDefaults()?.string(forKey: agentEnabledKey) == "1"
   }
 
   /// Applicable = the voice assistant can run: an account for Cloud, or its own
@@ -7315,7 +7328,7 @@ private struct KeyboardHandoffProvider {
   /// used for recording-active). While the agent is generating, a stale/missing
   /// heartbeat means the app process died mid-job and no result is coming.
   func isAppHeartbeatFresh() -> Bool {
-    guard let defaults = UserDefaults(suiteName: appGroupId),
+    guard let defaults = sharedDefaults(),
           let raw = defaults.string(forKey: backgroundSessionHeartbeatKey),
           let heartbeatMs = Double(raw) else { return false }
     return Date().timeIntervalSince1970 * 1000 - heartbeatMs <= 5_000
@@ -7500,12 +7513,13 @@ private struct KeyboardHandoffProvider {
   }
 
   func forceClearActiveFlag() {
-    guard let defaults = UserDefaults(suiteName: appGroupId) else { return }
+    guard let defaults = sharedDefaults() else { return }
     defaults.set("0", forKey: recordingActiveKey)
+    defaults.synchronize()
   }
 
   func clearBackgroundSessionReady() {
-    guard let defaults = UserDefaults(suiteName: appGroupId) else { return }
+    guard let defaults = sharedDefaults() else { return }
     defaults.set("0", forKey: backgroundSessionReadyKey)
     defaults.synchronize()
   }
@@ -7546,14 +7560,14 @@ private struct KeyboardHandoffProvider {
   }
 
   func currentRecordingJobId() -> String? {
-    UserDefaults(suiteName: appGroupId)?.string(forKey: recordingJobIdKey)
+    sharedDefaults()?.string(forKey: recordingJobIdKey)
   }
 
   /// Cancel during the transcription phase (recording already stopped). Raises
   /// the cancel flag the app polls at its checkpoints and clears any transcript
   /// already written for this job, leaving the status idle.
   func cancelProcessingJob() {
-    guard let defaults = UserDefaults(suiteName: appGroupId) else { return }
+    guard let defaults = sharedDefaults() else { return }
     defaults.removeObject(forKey: startRequestedAtMsKey)
     defaults.set("1", forKey: cancelRequestedKey)
     defaults.removeObject(forKey: pendingTranscriptKey)

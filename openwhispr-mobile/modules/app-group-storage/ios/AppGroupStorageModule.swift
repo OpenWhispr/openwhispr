@@ -366,6 +366,7 @@ public class AppGroupStorageModule: Module {
     defaults.removeObject(forKey: stopRequestedKey)
     defaults.removeObject(forKey: stopRequestedAtMsKey)
     defaults.removeObject(forKey: startRequestedAtMsKey)
+    defaults.removeObject(forKey: cancelRequestedKey)
     defaults.removeObject(forKey: "keyboard_audio_level")
     defaults.removeObject(forKey: "background_session_heartbeat")
     defaults.removeObject(forKey: containingAppForegroundKey)
@@ -1022,6 +1023,12 @@ public class AppGroupStorageModule: Module {
       return false
     }
 
+    if isDarwinStartCancelled(trigger: trigger) {
+      try? FileManager.default.removeItem(at: recordingTarget.1)
+      abortCancelledDarwinStart(trigger: trigger, jobId: jobId)
+      return false
+    }
+
     audioStateLock.lock()
     recordingFile = recordingTarget.0
     recordingFileUrl = recordingTarget.1
@@ -1099,7 +1106,13 @@ public class AppGroupStorageModule: Module {
     let durationMs = max(0, Int64((ProcessInfo.processInfo.systemUptime - startedUptime) * 1000))
     let capturedAudioMs = targetSampleRate > 0 ? Double(writtenFrames) / targetSampleRate * 1000 : 0
     let defaults = UserDefaults(suiteName: appGroupId)
+    defaults?.synchronize()
     let cancelRequested = defaults?.string(forKey: cancelRequestedKey) == "1"
+    // When the keyboard cancelled a runaway clip after falling back to direct dictation, it also
+    // cleared background_session_ready to "0": relinquish the warm mic silently and discard the
+    // clip so the app never fights WebKit over the microphone or re-advertises ready=1.
+    let cancelledForFallback =
+      cancelRequested && defaults?.string(forKey: "background_session_ready") == "0"
     let stopOutcome = RecordingStopPolicy.evaluate(
       isAudioInterruption: isAudioInterruption,
       cancelRequested: cancelRequested,
@@ -1115,60 +1128,76 @@ public class AppGroupStorageModule: Module {
     case .transcribe, .interruptedBeforeSpeech, .cancelledBeforeSpeech(releaseWarmMic: false):
       shouldReleaseWarmMic = false
     }
-    if shouldReleaseWarmMic {
-      releaseWarmMic(reason: "stopRecording.zeroFrames")
+    let relinquishWarmMic = shouldReleaseWarmMic || cancelledForFallback
+    if relinquishWarmMic {
+      releaseWarmMic(
+        reason: cancelledForFallback ? "stopRecording.cancelledForFallback" : "stopRecording.zeroFrames",
+        notifyOthers: !cancelledForFallback
+      )
     }
 
-    let engineRunning = !shouldReleaseWarmMic && isAudioEngineRunning() && isInputFlowing()
+    let engineRunning = !relinquishWarmMic && isAudioEngineRunning() && isInputFlowing()
     setSharedRecordingState(active: false, ready: engineRunning, clearStopRequested: true, clearAudioLevel: true)
 
     if let fileUrl {
-      switch stopOutcome {
-      case let .cancelledBeforeSpeech(releaseWarmMic):
+      if cancelledForFallback {
         try? FileManager.default.removeItem(at: fileUrl)
         defaults?.removeObject(forKey: cancelRequestedKey)
         defaults?.synchronize()
         endBackgroundTask()
         setKeyboardStatus("idle")
-        sendEvent("onRecordingError", [
-          "message": "Recording was cancelled before speech could be captured"
-        ])
         logMarker(
-          releaseWarmMic ? "stopRecording.cancelledStalledZeroFrames" : "stopRecording.cancelledBeforeSpeech",
+          "stopRecording.cancelledForFallback",
           extra: "reason=\(reason) frames=\(writtenFrames) audioMs=\(Int(capturedAudioMs)) durationMs=\(durationMs)"
         )
-      case .interruptedBeforeSpeech, .stalledZeroFrames:
-        try? FileManager.default.removeItem(at: fileUrl)
-        endBackgroundTask()
-        setKeyboardStatus("error", detail: "recording_interrupted")
-        sendEvent("onRecordingError", [
-          "message": "Recording was interrupted before speech could be captured"
-        ])
-        logMarker(
-          stopOutcome == .stalledZeroFrames ? "stopRecording.stalledZeroFrames" : "stopRecording.interruptedBeforeSpeech",
-          extra: "reason=\(reason) frames=\(writtenFrames) audioMs=\(Int(capturedAudioMs)) durationMs=\(durationMs)"
-        )
-      case .transcribe:
-        endBackgroundTask()
-        backgroundTaskId = UIApplication.shared.beginBackgroundTask(withName: "OpenWhisprTranscription") {
-          self.endBackgroundTask()
+      } else {
+        switch stopOutcome {
+        case let .cancelledBeforeSpeech(releaseWarmMic):
+          try? FileManager.default.removeItem(at: fileUrl)
+          defaults?.removeObject(forKey: cancelRequestedKey)
+          defaults?.synchronize()
+          endBackgroundTask()
+          setKeyboardStatus("idle")
+          sendEvent("onRecordingError", [
+            "message": "Recording was cancelled before speech could be captured"
+          ])
+          logMarker(
+            releaseWarmMic ? "stopRecording.cancelledStalledZeroFrames" : "stopRecording.cancelledBeforeSpeech",
+            extra: "reason=\(reason) frames=\(writtenFrames) audioMs=\(Int(capturedAudioMs)) durationMs=\(durationMs)"
+          )
+        case .interruptedBeforeSpeech, .stalledZeroFrames:
+          try? FileManager.default.removeItem(at: fileUrl)
+          endBackgroundTask()
+          setKeyboardStatus("error", detail: "recording_interrupted")
+          sendEvent("onRecordingError", [
+            "message": "Recording was interrupted before speech could be captured"
+          ])
+          logMarker(
+            stopOutcome == .stalledZeroFrames ? "stopRecording.stalledZeroFrames" : "stopRecording.interruptedBeforeSpeech",
+            extra: "reason=\(reason) frames=\(writtenFrames) audioMs=\(Int(capturedAudioMs)) durationMs=\(durationMs)"
+          )
+        case .transcribe:
+          endBackgroundTask()
+          backgroundTaskId = UIApplication.shared.beginBackgroundTask(withName: "OpenWhisprTranscription") {
+            self.endBackgroundTask()
+          }
+          setKeyboardStatus("transcribing")
+          rewriteAsCanonicalWav(at: fileUrl)
+          let fileSize = fileSizeBytes(for: fileUrl)
+          logMarker(
+            "stopRecording.fileReady",
+            extra: "bytes=\(fileSize ?? -1) durationMs=\(durationMs)"
+          )
+          sendEvent("onRecordingStopped", [
+            "fileUri": fileUrl.absoluteString,
+            "fileName": fileUrl.lastPathComponent,
+            "mimeType": recordingMimeType(for: fileUrl),
+            "recordingFormat": fileUrl.pathExtension.lowercased(),
+            "jobId": jobId ?? "",
+            "fileSizeBytes": fileSize ?? 0,
+            "recordingDurationMs": durationMs
+          ])
         }
-        setKeyboardStatus("transcribing")
-        rewriteAsCanonicalWav(at: fileUrl)
-        let fileSize = fileSizeBytes(for: fileUrl)
-        logMarker(
-          "stopRecording.fileReady",
-          extra: "bytes=\(fileSize ?? -1) durationMs=\(durationMs)"
-        )
-        sendEvent("onRecordingStopped", [
-          "fileUri": fileUrl.absoluteString,
-          "fileName": fileUrl.lastPathComponent,
-          "mimeType": recordingMimeType(for: fileUrl),
-          "recordingFormat": fileUrl.pathExtension.lowercased(),
-          "jobId": jobId ?? "",
-          "fileSizeBytes": fileSize ?? 0,
-          "recordingDurationMs": durationMs
-        ])
       }
     } else {
       endBackgroundTask()
@@ -1322,7 +1351,9 @@ public class AppGroupStorageModule: Module {
           "audioSession.activateRetry",
           extra: "attempt=\(attempt) error=\(error.localizedDescription)"
         )
-        Thread.sleep(forTimeInterval: 0.2)
+        if attempt < 4 {
+          Thread.sleep(forTimeInterval: 0.2)
+        }
       }
     }
     throw lastError ?? NSError(domain: "AppGroupStorage", code: -1)
@@ -1391,6 +1422,11 @@ public class AppGroupStorageModule: Module {
   /// Caller must hold `audioPipelineLock`.
   private func abortCancelledDarwinStart(trigger: String, jobId: String) {
     shutdownAudioPipelineLocked(reason: "darwin_start_cancelled", notifyOthers: false)
+    if let defaults = UserDefaults(suiteName: appGroupId) {
+      defaults.removeObject(forKey: cancelRequestedKey)
+      defaults.removeObject(forKey: startRequestedAtMsKey)
+      defaults.synchronize()
+    }
     logMarker("startRecording.abortedCancelled", extra: "trigger=\(trigger) jobId=\(jobId)")
   }
 
@@ -1840,6 +1876,8 @@ public class AppGroupStorageModule: Module {
     ) {
       startDarwinRecording()
     } else if cancelled && hadMatchingPending {
+      defaults.removeObject(forKey: cancelRequestedKey)
+      defaults.synchronize()
       releaseWarmMic(reason: "darwin_start_cancelled", notifyOthers: false)
     }
   }
@@ -1881,6 +1919,23 @@ public class AppGroupStorageModule: Module {
     guard let defaults = UserDefaults(suiteName: appGroupId) else { return }
     defaults.synchronize()
     guard let jobId = consumeStartRequest(defaults) else {
+      // If the keyboard's startup timeout already fired before we woke up, cancelProcessingJob()
+      // removed startRequestedAtMsKey while raising cancelRequestedKey and clearing
+      // background_session_ready. Relinquish the warm mic silently so we don't keep AVAudioEngine
+      // running alongside direct dictation.
+      if defaults.string(forKey: cancelRequestedKey) == "1",
+         defaults.string(forKey: "background_session_ready") == "0",
+         defaults.string(forKey: transcriptionStatusKey) == "idle" {
+        audioStateLock.lock()
+        let recording = isClipRecording
+        audioStateLock.unlock()
+        if !recording {
+          defaults.removeObject(forKey: cancelRequestedKey)
+          defaults.synchronize()
+          releaseWarmMic(reason: "darwin_start_cancelled", notifyOthers: false)
+          return
+        }
+      }
       if rechecksLeft > 0 {
         // The senders flush before posting, but synchronize() doesn't promise
         // this process sees another's write at once: keep looking for a while
@@ -1905,6 +1960,8 @@ public class AppGroupStorageModule: Module {
     ) {
       startDarwinRecording()
     } else if cancelled {
+      defaults.removeObject(forKey: cancelRequestedKey)
+      defaults.synchronize()
       releaseWarmMic(reason: "darwin_start_cancelled", notifyOthers: false)
     }
   }

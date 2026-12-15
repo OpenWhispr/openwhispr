@@ -819,6 +819,12 @@ final class DirectDictation {
         resumeOtherAudioSoon()
         return
       }
+      if let current = job, deps.isCallActive() || deps.isMeetingRecording() {
+        resumeOtherAudioSoon()
+        discardCaptureJob(current, resetCapture: true)
+        state = .idle
+        return
+      }
       if let current = job, shouldRetryCaptureStart(reason: reason, job: current) {
         retryCaptureStart(current)
         return
@@ -833,8 +839,13 @@ final class DirectDictation {
       let hasSpeech = capturedMs > 0 && (job?.hasLiveSignal ?? false) && !(job?.meter.result(gain: gain).noSpeechLikely ?? true)
       // Unexpected capture death without usable speech (0 ms, < 250 ms, or dead/silent buffers)
       // is a broken capture session, not user silence: trip the fallback rather than loop on "No speech".
+      // If a phone call or meeting interrupted capture before speech, yield cleanly without tripping
+      // the 5-minute captureUnavailable refusal cooldown.
       if hasSpeech {
         finishRecording(upload: true)
+      } else if let current = job, deps.isCallActive() || deps.isMeetingRecording() {
+        discardCaptureJob(current, resetCapture: true)
+        state = .idle
       } else {
         captureUnavailable()
       }
