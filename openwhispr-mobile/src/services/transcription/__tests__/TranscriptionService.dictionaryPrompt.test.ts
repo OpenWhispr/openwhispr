@@ -200,6 +200,26 @@ test('a personal-only fused request is what it always was', async (): Promise<vo
   expect(parameters).not.toHaveProperty('sharedDictionary');
 });
 
+test('fused cleanup passes spoken language as cleanupLanguage without cleanupLocale', async (): Promise<void> => {
+  await TranscriptionService.transcribeWithCloudCleanup({
+    ...recording('cloud'),
+    language: 'es',
+  });
+  const parameters = uploadedParameters();
+  expect(parameters.cleanupLanguage).toBe('es');
+  expect(parameters).not.toHaveProperty('cleanupLocale');
+});
+
+test('fused cleanup omits cleanupLanguage and cleanupLocale for auto language', async (): Promise<void> => {
+  await TranscriptionService.transcribeWithCloudCleanup({
+    ...recording('cloud'),
+    language: 'auto',
+  });
+  const parameters = uploadedParameters();
+  expect(parameters).not.toHaveProperty('cleanupLanguage');
+  expect(parameters).not.toHaveProperty('cleanupLocale');
+});
+
 // Groq counts its 896-character prompt limit in UTF-8 bytes. This Ukrainian dictionary is 828
 // characters, under the old 890-character cap, and 1,428 bytes: Groq refused it with 400
 // invalid_prompt.

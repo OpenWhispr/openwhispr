@@ -1,5 +1,7 @@
 import { isBuiltInMicrophone } from "../utils/audioDeviceUtils";
-import { resolveMicDeviceSelection } from "./micDeviceSelection";
+import { CHROMIUM_ALIAS_DEVICE_IDS, resolveMicDeviceSelection } from "./micDeviceSelection";
+
+export { CHROMIUM_ALIAS_DEVICE_IDS };
 
 export const MICROPHONE_SELECTION_MODES = ["system", "built-in", "specific"];
 
@@ -17,16 +19,19 @@ export const TRANSCRIPTION_AUDIO_CONSTRAINTS = Object.freeze({
 // Chromium lists the Windows default input twice ("default" and the
 // "communications" role alias) under the device's own label. They are aliases,
 // not candidates: matching them makes every Windows mic tie with itself.
-export const CHROMIUM_ALIAS_DEVICE_IDS = new Set(["default", "communications"]);
 
 export function getMicrophoneSelectionMode(settings = {}) {
+  const hasSpecificDevice =
+    Boolean(settings.selectedMicDeviceId) &&
+    !CHROMIUM_ALIAS_DEVICE_IDS.has(settings.selectedMicDeviceId);
   if (MICROPHONE_SELECTION_MODES.includes(settings.microphoneSelectionMode)) {
+    if (settings.microphoneSelectionMode === "specific" && !hasSpecificDevice) {
+      return "system";
+    }
     return settings.microphoneSelectionMode;
   }
   if (settings.preferBuiltInMic) return "built-in";
-  return settings.selectedMicDeviceId && settings.selectedMicDeviceId !== "default"
-    ? "specific"
-    : "system";
+  return hasSpecificDevice ? "specific" : "system";
 }
 
 export function normalizeMicrophoneLabel(label = "") {

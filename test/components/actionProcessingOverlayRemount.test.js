@@ -60,3 +60,18 @@ test("an idle mount renders nothing", async (t) => {
 
   assert.equal(html, "");
 });
+
+test("waiting on speaker finalization displays statusLabel and offers Generate now alongside Cancel", async (t) => {
+  const html = await renderOverlay(t, {
+    state: "processing",
+    actionName: "Generate AI Summary",
+    statusLabel: "notes.speaker.waitingForSpeakersBeforeSummary",
+    onRunNow: () => {},
+    onCancel: () => {},
+  });
+
+  assert.match(html, />Generate AI Summary</);
+  assert.match(html, />notes\.speaker\.waitingForSpeakersBeforeSummary</);
+  assert.match(html, /<button[^>]*>notes\.speaker\.generateNow</);
+  assert.match(html, /<button[^>]*>common\.cancel</);
+});

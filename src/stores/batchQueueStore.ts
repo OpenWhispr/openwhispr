@@ -255,8 +255,8 @@ export function processBatchQueue(
       const requestId = crypto.randomUUID();
       activeUploadRequestId = requestId;
       let cleanupTranscriptionProgress: (() => void) | undefined;
-      // Both send a file in pieces and report each one as it finishes.
-      if (isManagedTranscriptionActive() || usesSarvamKey) {
+      // Managed, local Sherpa, and Sarvam uploads report each piece as it finishes.
+      if (isManagedTranscriptionActive() || usesSarvamKey || transcription.useLocalWhisper) {
         cleanupTranscriptionProgress = window.electronAPI.onUploadTranscriptionProgress?.(
           ({ chunksCompleted, chunksTotal }) => {
             if (chunksTotal > 0)

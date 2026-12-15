@@ -1,4 +1,5 @@
 import { joinFolderPath, splitFolderPath } from "../../components/notes/shared";
+import i18n from "../../i18n";
 import type { FolderItem, SpaceItem, NoteWriteGuard } from "../../types/electron";
 import type { NoteScope } from "./noteScope";
 
@@ -8,8 +9,18 @@ type ResolveFolderResult =
 
 const sameFolderName = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 
+// "Personal" (the name older builds gave it), "Private" or the UI language's name for it.
+export function namesPrivate(spaceName: string): boolean {
+  const name = spaceName.trim().toLowerCase();
+  return (
+    name === "personal" ||
+    name === "private" ||
+    name === i18n.t("meetingNotification.folders.private").toLowerCase()
+  );
+}
+
 // The label list_folders shows, so a model can pass back what it was given.
-function folderLabels(folders: FolderItem[]): Array<{ folder: FolderItem; label: string }> {
+export function folderLabels(folders: FolderItem[]): Array<{ folder: FolderItem; label: string }> {
   const nameById = new Map(folders.map((f) => [f.id, f.name]));
   return folders.map((folder) => {
     const parentName =
@@ -19,17 +30,20 @@ function folderLabels(folders: FolderItem[]): Array<{ folder: FolderItem; label:
 }
 
 // A folder may literally be named "A / B", so its name wins over a label.
-function findFolder(folders: FolderItem[], name: string): FolderItem | undefined {
+export function findFolder(folders: FolderItem[], name: string): FolderItem | undefined {
+  const trimmed = name.trim();
   return (
-    folders.find((f) => sameFolderName(f.name, name)) ??
-    folderLabels(folders).find(({ label }) => sameFolderName(label, name))?.folder
+    folders.find((f) => sameFolderName(f.name, trimmed)) ??
+    folderLabels(folders).find(({ label }) => sameFolderName(label, trimmed))?.folder
   );
 }
 
-const availableFolders = (folders: FolderItem[]): string =>
-  `Available folders: ${folderLabels(folders)
-    .map(({ label }) => label)
-    .join(", ")}`;
+export const availableFolders = (folders: FolderItem[]): string =>
+  folders.length
+    ? `Available folders: ${folderLabels(folders)
+        .map(({ label }) => label)
+        .join(", ")}`
+    : "No folders available";
 
 type FolderDestination = {
   folderId: number | null;
@@ -236,6 +250,16 @@ export function resolveSpace(spaces: SpaceItem[], spaceName: string): ResolveSpa
   if (match) return { space: match };
   const available = spaces.map((s) => s.name).join(", ");
   return { error: `Space "${normalized}" not found. Available spaces: ${available}` };
+}
+
+export function resolveScopedSpace(spaces: SpaceItem[], spaceName: string): ResolveSpaceResult {
+  const resolved = resolveSpace(spaces, spaceName);
+  if (!resolved.error) return resolved;
+  if (namesPrivate(spaceName)) {
+    const privateSpace = spaces.find((s) => s.kind === "private");
+    if (privateSpace) return { space: privateSpace };
+  }
+  return resolved;
 }
 
 type NoteByClientIdLookup = (

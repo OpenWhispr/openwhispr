@@ -20,6 +20,7 @@ import { HotkeyListInput } from "../ui/HotkeyListInput";
 import { ActivationModeSelector } from "../ui/ActivationModeSelector";
 import LinuxPttSetupInfo from "../ui/LinuxPttSetupInfo";
 import PermissionCard from "../ui/PermissionCard";
+import WaylandShortcutSetupInfo from "../ui/WaylandShortcutSetupInfo";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/select";
 import { SettingsPanel, SettingsPanelRow, SettingsRow, SectionHeader } from "../ui/SettingsSection";
 import { Toggle } from "../ui/toggle";
@@ -253,6 +254,8 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) 
     gnomeHoldInputAccessDenied,
     pushToTalkUnavailableReason,
     linuxInputAccessDenied,
+    waylandXWaylandOnly,
+    compositorBindCommand,
   } = useHotkeyModeInfo("settings", dictationKey);
   const [effectiveDefaultHotkey, setEffectiveDefaultHotkey] = useState<string | null>(null);
 
@@ -365,7 +368,11 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) 
               {pushToTalkUnavailableReason && !linuxInputAccessDenied && (
                 <p className="mt-2 text-xs text-secondary">{pushToTalkUnavailableReason}</p>
               )}
+              {getCachedPlatform() === "linux" && waylandXWaylandOnly && (
+                <WaylandShortcutSetupInfo command={compositorBindCommand} />
+              )}
               {getCachedPlatform() === "linux" &&
+                !waylandXWaylandOnly &&
                 (activationMode === "push" || linuxInputAccessDenied) && (
                   <LinuxPttSetupInfo isAvailable={!linuxInputAccessDenied && linuxPttAvailable} />
                 )}

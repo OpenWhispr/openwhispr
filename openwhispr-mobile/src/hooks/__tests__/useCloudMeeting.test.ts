@@ -31,6 +31,12 @@ jest.mock('expo-file-system/legacy', () => ({
   getInfoAsync: (...args: unknown[]) => mockGetInfo(...args),
 }));
 
+const mockBuildEffectiveDictionaryWords = jest.fn<string[], []>(() => []);
+
+jest.mock('@/lib/dictationHints', () => ({
+  buildEffectiveDictionaryWords: () => mockBuildEffectiveDictionaryWords(),
+}));
+
 jest.mock('@/lib/meetingCaptureTelemetry', () => ({
   reportCaptureInterrupted: jest.fn(),
   reportSessionEnded: jest.fn(),
@@ -77,6 +83,7 @@ beforeEach(() => {
   mockFailedListeners.length = 0;
   mockRemove.mockClear();
   mockGetInfo.mockReset().mockResolvedValue({ exists: false });
+  mockBuildEffectiveDictionaryWords.mockReset().mockReturnValue([]);
   (reportCaptureInterrupted as jest.Mock).mockClear();
   (reportSessionEnded as jest.Mock).mockClear();
   mockStart.mockReset().mockImplementation((_opts: unknown, callbacks: RealtimeCallbacks) => {
@@ -785,5 +792,109 @@ describe('useCloudMeeting', () => {
       value = await stopped;
     });
     expect((value as unknown as CloudMeetingResult).recordingUri).toBeNull();
+  });
+
+  it('stop() excludes utterances dropped by hallucinationGuard and retains clean ones', async () => {
+    const { result } = setup();
+    await goLive();
+    const fake = latest();
+
+    act(() => {
+      fake.deliver('Actual meeting decision.');
+      // Stock hallucination boilerplate during silence: dropped by hallucinationGuard.
+      fake.deliver('Thank you for watching!');
+    });
+    expect(result.current.utterances.map((u) => u.text)).toEqual(['Actual meeting decision.']);
+
+    let stopped: Promise<CloudMeetingResult> = Promise.resolve({
+      utterances: [],
+      droppedWindows: [],
+      recordingUri: null,
+    });
+    act(() => {
+      stopped = result.current.stop();
+    });
+    let value: CloudMeetingResult | null = null;
+    await act(async () => {
+      fake.drain.resolve();
+      value = await stopped;
+    });
+    expect((value as unknown as CloudMeetingResult).utterances.map((u) => u.text)).toEqual([
+      'Actual meeting decision.',
+    ]);
+  });
+
+  it('passes keyterms into hallucinationGuard so dictionary words survive in non-Latin meetings', async () => {
+    const hook = renderHook(() =>
+      useCloudMeeting({
+        enabled: true,
+        language: 'ja',
+        keyterms: ['OpenWhispr'],
+      }),
+    );
+    await goLive();
+    const fake = latest();
+
+    act(() => {
+      const knownTerm: RealtimeUtterance = {
+        itemId: 'item-known',
+        text: 'OpenWhispr',
+        startMs: 0,
+        endMs: 500,
+        avgLogprob: -1.1,
+      };
+      fake.delivered.push(knownTerm);
+      fake.callbacks.onUtterance?.(knownTerm);
+
+      const unknownTerm: RealtimeUtterance = {
+        itemId: 'item-unknown',
+        text: 'RandomNoise',
+        startMs: 600,
+        endMs: 1100,
+        avgLogprob: -1.1,
+      };
+      fake.delivered.push(unknownTerm);
+      fake.callbacks.onUtterance?.(unknownTerm);
+    });
+
+    expect(hook.result.current.utterances.map((u) => u.text)).toEqual(['OpenWhispr']);
+  });
+
+  it('falls back to buildEffectiveDictionaryWords() when keyterms is omitted', async () => {
+    mockBuildEffectiveDictionaryWords.mockReturnValueOnce(['FluidAudio']);
+    const hook = renderHook(() => useCloudMeeting({ enabled: true, language: 'ja' }));
+    await goLive();
+    const fake = latest();
+
+    act(() => {
+      const dictTerm: RealtimeUtterance = {
+        itemId: 'item-dict',
+        text: 'FluidAudio',
+        startMs: 0,
+        endMs: 500,
+        avgLogprob: -1.1,
+      };
+      fake.delivered.push(dictTerm);
+      fake.callbacks.onUtterance?.(dictTerm);
+    });
+
+    expect(mockBuildEffectiveDictionaryWords).toHaveBeenCalledTimes(1);
+    expect(mockStart).toHaveBeenCalledWith(
+      expect.objectContaining({ keyterms: ['FluidAudio'] }),
+      expect.any(Object),
+    );
+    expect(hook.result.current.utterances.map((u) => u.text)).toEqual(['FluidAudio']);
+  });
+
+  it('forwards explicit empty keyterms: [] consistently without invoking buildEffectiveDictionaryWords (R4-L4)', async () => {
+    mockBuildEffectiveDictionaryWords.mockReturnValue(['FluidAudio']);
+    renderHook(() => useCloudMeeting({ enabled: true, language: 'ja', keyterms: [] }));
+    await goLive();
+
+    expect(mockBuildEffectiveDictionaryWords).not.toHaveBeenCalled();
+    expect(mockStart).toHaveBeenCalledWith(
+      expect.objectContaining({ keyterms: [] }),
+      expect.any(Object),
+    );
   });
 });

@@ -8,7 +8,7 @@ import { KeyboardDetectedToast } from '@/components/onboarding/KeyboardDetectedT
 import { useKeyboardHeartbeat } from '@/hooks/useKeyboardHeartbeat';
 import { startKeyboardPipTutorial, stopKeyboardPipTutorial } from '@/lib/keyboardPipTutorial';
 import { Sentry } from '@/lib/sentry';
-import { useKeyboardRecoveryStore } from '@/store/useKeyboardRecoveryStore';
+import { consumeRecoveryDeepLink } from '@/store/useKeyboardRecoveryStore';
 
 // Deliberately three steps, not onboarding's five: the keyboard is already
 // added by the time a user lands here, so "Enable OpenWhispr" would describe
@@ -48,18 +48,15 @@ export default function KeyboardFullAccessScreen() {
 
   const detected = useKeyboardHeartbeat(dismiss);
 
-  // Scoped to the screen's lifetime so a failed navigation can't strand the
-  // flag and pin the app to whatever is on screen.
+  // Claim any pending recovery deep link now that the screen is mounted so it
+  // can't linger and hijack a future sign-in.
   useEffect(() => {
-    useKeyboardRecoveryStore.getState().setRecoveryActive(true);
+    consumeRecoveryDeepLink();
     Sentry.addBreadcrumb({
       category: 'keyboard',
       message: 'full access recovery opened',
       level: 'info',
     });
-    return () => {
-      useKeyboardRecoveryStore.getState().setRecoveryActive(false);
-    };
   }, []);
 
   useEffect(() => {
@@ -75,9 +72,6 @@ export default function KeyboardFullAccessScreen() {
     const subscription = AppState.addEventListener('change', (next: AppStateStatus) => {
       if (next === 'background' || next === 'inactive') {
         leftAppRef.current = true;
-        // Only a real background counts: 'inactive' fires for a notification
-        // shade or control centre, which is not the user walking away.
-        if (next === 'background') useKeyboardRecoveryStore.getState().markBackgrounded();
       } else if (next === 'active' && leftAppRef.current) {
         leftAppRef.current = false;
         stopKeyboardPipTutorial();

@@ -60,8 +60,11 @@ function ignoredFieldsGuidance(ignoredFields: string[]): string {
   return `Ignored blank ${ignoredFields.join(", ")}: nothing was cleared.${clearHint}`;
 }
 
-const isClearFields = (value: unknown): value is Array<"content" | "summary"> =>
-  Array.isArray(value) && value.every((field) => field === "content" || field === "summary");
+type ClearableNoteField = "content" | "summary" | "folder";
+
+const isClearFields = (value: unknown): value is ClearableNoteField[] =>
+  Array.isArray(value) &&
+  value.every((field) => field === "content" || field === "summary" || field === "folder");
 
 /** update_note, changing only notes in `scope`: any other id reads as not found. */
 export function createUpdateNoteTool(scope: NoteScope): ToolDefinition {
@@ -69,7 +72,7 @@ export function createUpdateNoteTool(scope: NoteScope): ToolDefinition {
   return {
     name: "update_note",
     description:
-      "Updates a note's title, personal content, AI summary, or folder. Read get_note first to identify the field that contains the text being edited; content and summary are separate documents. Supply only the changed field, never the combined note context or transcript. Before moving to a folder, call list_folders and reuse an existing folder when its topic fits; only pass a new name when nothing existing fits. Use the note ID from context if provided; otherwise search_notes first. An edit of a note other people read (in a teamspace, or shared) is saved only after the user approves it on a card that shows the change: the card is the confirmation, so call update_note with the complete change right away and never first ask whether to make it.",
+      'Updates a note\'s title, personal content, AI summary, or folder (or unfiles it from a folder via clear_fields: ["folder"]). Read get_note first to identify the field that contains the text being edited; content and summary are separate documents. Supply only the changed field, never the combined note context or transcript. Before moving to a folder, call list_folders and reuse an existing folder when its topic fits; only pass a new name when nothing existing fits. Use the note ID from context if provided; otherwise search_notes or list_notes first. An edit of a note other people read (in a teamspace, or shared) is saved only after the user approves it on a card that shows the change: the card is the confirmation, so call update_note with the complete change right away and never first ask whether to make it.',
     parameters: {
       type: "object",
       properties: {
@@ -93,14 +96,14 @@ export function createUpdateNoteTool(scope: NoteScope): ToolDefinition {
         },
         clear_fields: {
           type: "array",
-          items: { type: "string", enum: ["content", "summary"] },
+          items: { type: "string", enum: ["content", "summary", "folder"] },
           description:
-            "Fields to empty, only when the user asks to clear the field or to remove text that is all of it. For any other section removal, supply the remaining text instead. Never infer clear intent from an empty optional field.",
+            'Fields to empty: "content" or "summary" only when the user asks to clear the entire field, or "folder" to remove the note from its folder (move it to the space root). Never infer clear intent from an empty optional field.',
         },
         folder: {
           type: "string",
           description:
-            'Folder to move the note to: a plain folder name, or the "Parent / Child" label list_folders shows for a subfolder. Created automatically if it does not exist; a new subfolder needs an existing parent.',
+            'Folder to move the note to: a plain folder name, or the "Parent / Child" label list_folders shows for a subfolder. Created automatically if it does not exist; a new subfolder needs an existing parent. To remove a note from its folder instead, pass clear_fields: ["folder"].',
         },
       },
       required: ["id"],
@@ -126,21 +129,33 @@ export function createUpdateNoteTool(scope: NoteScope): ToolDefinition {
       );
       if (invalidField) return invalid(invalidField);
       if (!isClearFields(clearFields)) {
-        return invalid('clear_fields (an array of "content" and/or "summary")');
+        return invalid('clear_fields (an array of "content", "summary", and/or "folder")');
       }
       const isBlank = (value: unknown): value is string =>
         typeof value === "string" && !value.trim();
       const title = typeof args.title === "string" && args.title.trim() ? args.title : undefined;
       const folderName =
         typeof args.folder === "string" && args.folder.trim() ? args.folder : undefined;
+      const clearFolder = clearFields.includes("folder");
+      if (clearFolder && folderName) {
+        return {
+          success: false,
+          data: null,
+          displayText: "Cannot move to a folder and clear folder together",
+        };
+      }
       const updates: Parameters<typeof window.electronAPI.updateNote>[1] = {};
       const ignoredFields: string[] = [];
       if (title) updates.title = title;
       else if (isBlank(args.title)) ignoredFields.push("title");
-      if (!folderName && isBlank(args.folder)) ignoredFields.push("folder");
+      if (clearFolder) updates.folder_id = null;
+      else if (!folderName && isBlank(args.folder)) ignoredFields.push("folder");
+      const textClearFields = clearFields.filter(
+        (field): field is "content" | "summary" => field === "content" || field === "summary"
+      );
       for (const field of ["content", "summary"] as const) {
         const value = args[field];
-        const clear = clearFields.includes(field);
+        const clear = textClearFields.includes(field);
         if (clear && typeof value === "string" && value.trim()) {
           return {
             success: false,
@@ -158,7 +173,7 @@ export function createUpdateNoteTool(scope: NoteScope): ToolDefinition {
           success: false,
           data: null,
           displayText:
-            "No changes supplied. Blank fields are ignored; to empty content or summary (a requested clear, or a removal that leaves nothing), use clear_fields.",
+            'No changes supplied. Blank fields are ignored; to empty content or summary (a requested clear, or a removal that leaves nothing), use clear_fields (also accepts "folder" to unfile).',
         };
       }
 
@@ -243,7 +258,7 @@ export function createUpdateNoteTool(scope: NoteScope): ToolDefinition {
             sharedCloudId:
               audience.kind === "shared" && audience.remoteShared ? note.cloud_id : null,
             updates,
-            clearFields,
+            clearFields: textClearFields,
             folderName,
             ignoredFields,
             writeGuard,
@@ -279,8 +294,8 @@ export function createUpdateNoteTool(scope: NoteScope): ToolDefinition {
           id,
           {
             ...updates,
-            ...(clearFields.length && {
-              clear_fields: clearFields.map((field) =>
+            ...(textClearFields.length && {
+              clear_fields: textClearFields.map((field) =>
                 field === "summary" ? "enhanced_content" : "content"
               ),
             }),
@@ -431,6 +446,8 @@ async function updateWithApproval(
   }
   if (folder && (folder.folderId == null || folder.folderId !== note.folder_id)) {
     changes.push({ field: "folder", before: await folderLabel(note), after: folder.label });
+  } else if (updates.folder_id === null && note.folder_id != null) {
+    changes.push({ field: "folder", before: await folderLabel(note), after: "" });
   }
   if (context.signal.aborted) return { success: false, data: null, displayText: "" };
   if (!context.claimTurnSlot(NOTE_CARD_SLOT, MAX_NOTE_CARDS_PER_ANSWER)) {

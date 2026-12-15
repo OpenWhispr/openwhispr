@@ -177,18 +177,30 @@ const sameWord = (left: string, right: string): boolean =>
 interface DictionaryViewProps {
   // Opens Plans & Billing from a Shared list's upsell.
   onUpgrade: () => void;
+  requestedTab?: { id: number; tab: "dictionary" | "snippets" } | null;
 }
 
 // Remounted when the personal lists start belonging to another account, which
 // closes any open editor or selection; an edit from the old instance carries
 // its owner and is refused.
-export default function DictionaryView({ onUpgrade }: DictionaryViewProps): ReactElement {
+export default function DictionaryView({
+  onUpgrade,
+  requestedTab,
+}: DictionaryViewProps): ReactElement {
   const listsOwner = useListsOwnerRevision();
-  return <DictionaryPage key={listsOwner} listsOwner={listsOwner} onUpgrade={onUpgrade} />;
+  return (
+    <DictionaryPage
+      key={listsOwner}
+      listsOwner={listsOwner}
+      onUpgrade={onUpgrade}
+      requestedTab={requestedTab}
+    />
+  );
 }
 
 function DictionaryPage({
   onUpgrade,
+  requestedTab,
   listsOwner,
 }: DictionaryViewProps & { listsOwner: number }): ReactElement {
   const { t, i18n } = useTranslation();
@@ -220,7 +232,7 @@ function DictionaryPage({
   const lastSyncedAt = useSharedDictionaryStore((state) => state.lastSyncedAt);
   const requestedList = useSharedDictionaryStore((state) => state.requestedList);
 
-  const [tab, setTab] = useState("dictionary");
+  const [tab, setTab] = useState<string>(requestedTab?.tab ?? "dictionary");
   const [list, setList] = useState<ListKey>(requestedList ?? "all");
   const [search, setSearch] = useState("");
   const [snippetSearch, setSnippetSearch] = useState("");
@@ -310,6 +322,10 @@ function DictionaryPage({
     setSearch("");
     useSharedDictionaryStore.getState().setRequestedList(null);
   }, [requestedList]);
+
+  useEffect(() => {
+    if (requestedTab) setTab(requestedTab.tab);
+  }, [requestedTab]);
 
   const access = resolveSharedAccessState({
     status,

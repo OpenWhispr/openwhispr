@@ -124,7 +124,7 @@ const LISTENER_KEY_NAMES = new Set([
   "volumemute",
 ]);
 
-const SINGLE_CHAR_KEY_PATTERN = /^[a-z0-9`\-=[\]\\;',./]$/i;
+const SINGLE_CHAR_KEY_PATTERN = /^[a-z0-9`\-=[\]\\;',./<]$/i;
 
 function isRecognizedHotkey(hotkey) {
   if (typeof hotkey !== "string" || hotkey.length === 0) return false;
@@ -153,9 +153,9 @@ function isRecognizedHotkey(hotkey) {
 // in a sandbox without /sys, the node counts as a keyboard rather than refuse a
 // hotkey it may serve.
 function couldBeKeyboard(device) {
-  const capabilities = path.join(INPUT_SYSFS_DIR, device, "device", "capabilities");
+  const capabilities = path.posix.join(INPUT_SYSFS_DIR, device, "device", "capabilities");
   const hasBit = (bitmap, bit) => {
-    const words = fs.readFileSync(path.join(capabilities, bitmap), "utf8").trim().split(" ");
+    const words = fs.readFileSync(path.posix.join(capabilities, bitmap), "utf8").trim().split(" ");
     return ((BigInt(`0x${words.at(-1)}`) >> bit) & 1n) === 1n;
   };
   try {
@@ -339,6 +339,11 @@ class LinuxKeyManager extends EventEmitter {
   checkAvailability(hotkey) {
     const listenerPath = this.resolveListenerBinary();
     if (!listenerPath) return { available: false, reason: "binary_missing" };
+    let hasElevatedMode = false;
+    try {
+      const stats = fs.statSync(listenerPath);
+      hasElevatedMode = typeof stats.mode === "number" && (stats.mode & 0o6000) !== 0;
+    } catch {}
     if (hotkey && this.unrecognizedKeys.has(hotkey)) {
       return { available: false, reason: "unrecognized_key" };
     }
@@ -360,7 +365,7 @@ class LinuxKeyManager extends EventEmitter {
     let readable = false;
     for (const device of devices) {
       try {
-        fs.accessSync(path.join(INPUT_DIR, device), fs.constants.R_OK);
+        fs.accessSync(path.posix.join(INPUT_DIR, device), fs.constants.R_OK);
       } catch {
         denied = true;
         continue;
@@ -375,10 +380,12 @@ class LinuxKeyManager extends EventEmitter {
       }
       return { available: true };
     }
-    if (hotkey && readable) {
-      // In a mixed-permission setup the readable node could supply the whole
-      // chord, just its modifiers, or unrelated gamepad buttons.
-      const { status } = spawnSync(listenerPath, ["--check", hotkey], {
+    if ((hotkey && readable) || hasElevatedMode) {
+      // Mixed-permission setups (or a setgid `input` listener binary that can open
+      // /dev/input nodes the unprivileged Electron process cannot) delegate the
+      // device capability check to the native helper itself.
+      const probeHotkey = hotkey || "F8";
+      const { status } = spawnSync(listenerPath, ["--check", probeHotkey], {
         stdio: "ignore",
         timeout: 1000,
       });
@@ -443,10 +450,11 @@ class LinuxKeyManager extends EventEmitter {
       ].forEach((candidate) => candidates.add(candidate));
     }
 
-    for (const candidate of [...candidates]) {
+    for (const candidate of candidates) {
       try {
-        const stats = fs.statSync(candidate);
-        if (stats.isFile()) return candidate;
+        if (fs.statSync(candidate).isFile()) {
+          return candidate;
+        }
       } catch {
         continue;
       }

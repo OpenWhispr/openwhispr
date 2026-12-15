@@ -75,7 +75,7 @@ for (const kind of ["cleanup", "dictationAgent", "translate"]) {
     await click(container, "promptStudio.tabs.customize");
     const textarea = () => container.querySelector('textarea[rows="16"]');
     assert.equal(textarea().value, prompts.getDefaultPromptText(kind, "en"));
-    await React.act(async () => store.getState().setUiLanguage("es"));
+    await React.act(async () => store.setState({ uiLanguage: "es" }));
     assert.equal(textarea().value, prompts.getDefaultPromptText(kind, "es"));
     await click(container, "promptStudio.common.save");
     assert.equal(
@@ -87,7 +87,7 @@ for (const kind of ["cleanup", "dictationAgent", "translate"]) {
     assert.equal(textarea().value, "External {{agentName}}");
     await edit(textarea(), "Dirty {{agentName}}");
     await React.act(async () => {
-      store.getState().setUiLanguage("fr");
+      store.setState({ uiLanguage: "fr" });
       store.getState().setCustomPrompt(kind, "New saved");
     });
     assert.equal(textarea().value, "Dirty {{agentName}}");

@@ -79,6 +79,18 @@ export function resolveInitialAnnotateTarget({
   };
 }
 
+export function parseAnnotateTargetByContext(raw: string | null): Record<string, string> {
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, string>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
 export function recordContextTarget(
   existing: Record<string, string> | undefined,
   contextKey: string,

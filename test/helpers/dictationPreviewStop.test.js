@@ -81,7 +81,7 @@ function scenario(t, { decode, stream, online = false } = {}) {
     return id;
   });
   t.mock.method(global, "clearInterval", (id) => timers.delete(id));
-  const calls = { decode: [], appended: [], shown: [], held: [], hidden: 0 };
+  const calls = { decode: [], appended: [], shown: [], completed: [], held: [], hidden: 0 };
   const target = {
     parakeetManager: {
       supportsOnlineStreaming: () => online,
@@ -98,6 +98,7 @@ function scenario(t, { decode, stream, online = false } = {}) {
     windowManager: {
       showTranscriptionPreview: (text) => calls.shown.push(text),
       appendTranscriptionPreview: (text) => calls.appended.push(text),
+      completeTranscriptionPreview: (text) => calls.completed.push(text),
       holdTranscriptionPreview: (options) => calls.held.push(options),
       hideTranscriptionPreview: () => {
         calls.hidden++;
@@ -454,4 +455,19 @@ test("local Whisper live preview sends tiered dictionary prompt and discards ech
   await s.tick();
   assert.equal(whisperCalls.length, 3);
   assert.deepEqual(s.calls.appended, ["Real live words."]);
+});
+
+test("update-dictation-preview ignores empty partials by default, but opens a session on { openSession: true } so short streaming takes still complete", async (t) => {
+  const s = scenario(t);
+
+  await s.invoke("update-dictation-preview", "   ");
+  await s.invoke("complete-dictation-preview", { text: "Ignored without session" });
+  assert.deepEqual(s.calls.shown, []);
+  assert.deepEqual(s.calls.completed, []);
+
+  await s.invoke("update-dictation-preview", "", { openSession: true });
+  assert.deepEqual(s.calls.shown, [""]);
+
+  await s.invoke("complete-dictation-preview", { text: "Short cloud take" });
+  assert.deepEqual(s.calls.completed, ["Short cloud take"]);
 });

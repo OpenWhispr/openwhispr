@@ -28,7 +28,7 @@ export type LocalSetupLabel = "fast" | "slower" | "unavailable";
 export type MachineType =
   | "pc-under-16"
   | "pc-16-plus"
-  | "pc-nvidia"
+  | "pc-gpu"
   | "mac-under-16"
   | "mac-16-plus" // the cautious row for unread chips
   | `mac-m${number}` // base chip, e.g. "mac-m4"
@@ -102,8 +102,8 @@ interface LocalSetupTable {
     cleanup: string;
     assistant: string;
   };
-  /** Machine-type cut-offs: an NVIDIA card counts from this much video memory; "16" in the type names. */
-  classification: { nvidiaMinVramMb: number; memoryBandGb: number };
+  /** Machine-type cut-offs: a Vulkan GPU counts from this much video memory; "16" in the type names. */
+  classification: { gpuMinVramMb: number; memoryBandGb: number };
   memoryNeededGb: Record<"cleanup" | "assistant", { mac: number; pc: number }>;
   graphicsPackBytes: Record<string, number>;
   olderMacDictation: DictationEntry;
@@ -146,7 +146,7 @@ export function isAppleChipMac(profile: ComputerProfile): boolean {
 }
 
 export function classifyMachine(profile: ComputerProfile): MachineType {
-  const { memoryBandGb, nvidiaMinVramMb } = table.classification;
+  const { memoryBandGb, gpuMinVramMb } = table.classification;
   if (isAppleChipMac(profile)) {
     if (!(profile.memoryGb >= memoryBandGb)) return "mac-under-16";
     const chip = profile.appleChip;
@@ -168,8 +168,11 @@ export function classifyMachine(profile: ComputerProfile): MachineType {
     }
     return "mac-16-plus";
   }
-  const vramMb = profile.nvidia?.vramMb;
-  if (vramMb != null && vramMb >= nvidiaMinVramMb) return "pc-nvidia";
+  const hasVulkanPack = Boolean(table.graphicsPackBytes[`${profile.platform}-${profile.arch}`]);
+  const vramMb = profile.gpu?.vramMb;
+  if (profile.platform !== "darwin" && hasVulkanPack && vramMb != null && vramMb >= gpuMinVramMb) {
+    return "pc-gpu";
+  }
   return profile.memoryGb >= memoryBandGb ? "pc-16-plus" : "pc-under-16";
 }
 
@@ -189,7 +192,7 @@ function languageTag(code: string): string {
   return /^(tw|hk|mo|hant)$/i.test(region) ? "zh-Hant" : "zh-Hans";
 }
 
-function normalizeLanguageTags(codes: string[]): string[] {
+export function normalizeLanguageTags(codes: string[]): string[] {
   const out: string[] = [];
   for (const code of codes) {
     if (typeof code !== "string" || !code || baseCode(code) === "auto") continue;
@@ -432,7 +435,7 @@ export function buildLocalSetupPlan(input: {
 
   const packBytes = table.graphicsPackBytes[`${profile.platform}-${profile.arch}`];
   const graphicsPack: LocalSetupDownload | null =
-    machineType === "pc-nvidia" && packBytes
+    machineType === "pc-gpu" && packBytes
       ? { kind: "llamaVulkan", id: "llama-vulkan", bytes: packBytes }
       : null;
 
@@ -504,20 +507,18 @@ export function localSetupRequiredBytes(
 const TRIM_ORDER: Array<keyof LocalSetupSwitches> = ["assistant", "cleanup"];
 
 /**
- * The least free space Local can start with, in whole GB: dictation alone, since
- * the step turns the optional rows off to fit and Proceed only waits for dictation.
+ * The least disk space Local needs for dictation alone, in whole GB (at least 1 GB),
+ * since optional rows turn off to fit and Proceed only waits for dictation.
  * Undefined when dictation won't download here, so the card keeps its default
  * rather than claiming nothing is needed.
  */
-export function localSetupMinimumSpaceGb(
-  plan: LocalSetupPlan,
-  factors: LocalSetupFactors
-): number | undefined {
+export function localSetupMinimumSpaceGb(plan: LocalSetupPlan): number | undefined {
   const items = enabledDownloads(plan, { cleanup: false, assistant: false }).flatMap(
     (row) => row.items
   );
   if (items.length === 0) return undefined;
-  return Math.ceil(localSetupRequiredBytes(items, factors) / 1e9);
+  const installedBytes = items.reduce((sum, item) => sum + item.bytes, 0);
+  return Math.max(1, Math.ceil(installedBytes / 1e9));
 }
 
 /**

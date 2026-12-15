@@ -100,10 +100,18 @@ test("exports every Hyprland D-Bus toggle", async () => {
     manager.callbacks.annotate = () => calls.push("annotate");
 
     assert.deepEqual(Object.keys(exported.iface.methods).sort(), [
+      "Cancel",
+      "CancelDictation",
+      "GetStatus",
       "PttDown",
       "PttUp",
+      "Start",
+      "StartDictation",
+      "Stop",
+      "StopDictation",
       "Toggle",
       "ToggleAnnotate",
+      "ToggleDictation",
       "ToggleMeeting",
       "ToggleTranslation",
       "ToggleVoiceAgent",
@@ -316,7 +324,7 @@ test(
     assert.equal(hyprctl.calls.filter(({ args }) => args[0] === "systeminfo").length, 1);
 
     assert.equal(HyprlandShortcutManager.getHyprlandConfigStatus().path, luaPath);
-    assert.match(fs.readFileSync(luaPath, "utf8"), /pcall\(require, .+openwhispr-binds\.lua/);
+    assert.match(fs.readFileSync(luaPath, "utf8"), /pcall\(dofile, .+openwhispr-binds\.lua/);
     assert.equal(
       (fs.readFileSync(luaPath, "utf8").match(/openwhispr-binds\.lua/g) || []).length,
       1
@@ -522,7 +530,7 @@ test(
     assert.equal(await manager.registerKeybinding("Control+Shift+Enter"), true);
     assert.equal(HyprlandShortcutManager.getHyprlandConfigStatus().path, configPath);
     assert.equal(hyprctl.calls.filter(({ args }) => args[0] === "systeminfo").length, 0);
-    assert.match(fs.readFileSync(configPath, "utf8"), /pcall\(require,/);
+    assert.match(fs.readFileSync(configPath, "utf8"), /pcall\(dofile,/);
     assert.equal(fs.existsSync(path.join(path.dirname(configPath), "openwhispr-binds.lua")), true);
   })
 );
@@ -578,7 +586,7 @@ test(
     fs.mkdirSync(configDir, { recursive: true });
     fs.writeFileSync(
       luaPath,
-      `-- lua config\ndofile("${bindsPath}")\nreturn {}\n-- trailing comment\n`
+      `-- lua config\ndofile(${JSON.stringify(bindsPath)})\nreturn {}\n-- trailing comment\n`
     );
     const hyprctl = successfulHyprctl("lua");
     const HyprlandShortcutManager = loadManager(hyprctl.execFileSync);
@@ -589,7 +597,7 @@ test(
     );
 
     const content = fs.readFileSync(luaPath, "utf8");
-    const existingLoader = `dofile("${bindsPath}")`;
+    const existingLoader = `dofile(${JSON.stringify(bindsPath)})`;
     assert.match(content, /dofile\(/);
     assert.equal((content.match(/openwhispr-binds\.lua/g) || []).length, 1);
     assert.ok(content.indexOf(existingLoader) < content.indexOf("return {}"));
@@ -656,7 +664,7 @@ for (const filename of ["hyprland.lua", "openwhispr-binds.lua"]) {
       assert.equal(manager.persistencePending, false);
       assert.equal(HyprlandShortcutManager.getHyprlandConfigStatus().canWrite, true);
       assert.equal(fs.lstatSync(path.join(configDir, filename)).isSymbolicLink(), true);
-      assert.match(fs.readFileSync(configPath, "utf8"), /pcall\(require,/);
+      assert.match(fs.readFileSync(configPath, "utf8"), /pcall\(dofile,/);
       assert.match(fs.readFileSync(path.join(configDir, "openwhispr-binds.lua"), "utf8"), /F8/);
     })
   );

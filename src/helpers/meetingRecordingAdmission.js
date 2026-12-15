@@ -109,6 +109,12 @@ function createMeetingRecordingAdmission({
     return method;
   }
 
+  function attachOwnerListeners(owner, attempt) {
+    owner.once?.("destroyed", attempt.lost);
+    owner.once?.("render-process-gone", attempt.lost);
+    owner.on?.("did-start-navigation", attempt.navigated);
+  }
+
   function release(owner, sessionId) {
     const attempt = pending.get(owner);
     if (!attempt || attempt.sessionId !== sessionId) return;
@@ -136,9 +142,7 @@ function createMeetingRecordingAdmission({
     attempt.navigated = (details) => {
       if (details?.isMainFrame && !details.isSameDocument) attempt.lost();
     };
-    owner.once?.("destroyed", attempt.lost);
-    owner.once?.("render-process-gone", attempt.lost);
-    owner.on?.("did-start-navigation", attempt.navigated);
+    attachOwnerListeners(owner, attempt);
     pending.set(owner, attempt);
     const current = () => !controller.signal.aborted && attempt.generation === generation();
     try {
@@ -342,8 +346,21 @@ function createMeetingRecordingAdmission({
     },
     activeRefusal: () => active?.refusal ?? null,
     hasActive: (owner) => Boolean(active && !active.refusal && (!owner || active.owner === owner)),
-    end(sessionId) {
-      if (active?.sessionId === sessionId) active = null;
+    end(sessionId, { restorePending = false } = {}) {
+      if (active?.sessionId !== sessionId) return;
+      const ending = active;
+      active = null;
+      if (
+        restorePending &&
+        ending.approved &&
+        !ending.refusal &&
+        !ending.owner?.isDestroyed?.() &&
+        !pending.has(ending.owner)
+      ) {
+        ending.controller = new AbortController();
+        attachOwnerListeners(ending.owner, ending);
+        pending.set(ending.owner, ending);
+      }
     },
   };
 }

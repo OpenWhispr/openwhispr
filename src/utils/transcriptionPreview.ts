@@ -1,14 +1,19 @@
 import type { InferenceMode } from "../types/electron";
+import { joinTranscriptSegments } from "./transcriptJoiner.js";
 
 export function supportsLiveTranscriptionPreview(
   mode: InferenceMode,
   selectedCloudModelStreams = false
 ): boolean {
-  return mode === "local" || (mode === "providers" && selectedCloudModelStreams);
+  return (
+    mode === "local" || mode === "openwhispr" || (mode === "providers" && selectedCloudModelStreams)
+  );
 }
 
 export function buildLiveTranscriptionPreview(committedText = "", partialText = ""): string {
-  return [committedText.trim(), partialText.trim()].filter(Boolean).join(" ");
+  // The preview runs ahead of the transcript itself, so it joins the same way:
+  // Chinese turns stay unspaced while Latin words keep their space (#3196).
+  return joinTranscriptSegments([committedText.trim(), partialText.trim()]);
 }
 
 /**
@@ -23,6 +28,19 @@ export function shouldDisplayDictationPreview(
   voiceAgentRequested: boolean
 ): boolean {
   return !!enabled && !voiceAgentRequested;
+}
+
+export function shouldShowStreamingPreview(
+  enabled: boolean,
+  cloudTranscriptionMode: string,
+  voiceAgentRequested = false,
+  supportsLivePartials = true
+): boolean {
+  if (!shouldDisplayDictationPreview(enabled, voiceAgentRequested)) {
+    return false;
+  }
+  if (cloudTranscriptionMode === "byok") return true;
+  return cloudTranscriptionMode === "openwhispr" && supportsLivePartials;
 }
 
 export function shouldShowByokStreamingPreview(

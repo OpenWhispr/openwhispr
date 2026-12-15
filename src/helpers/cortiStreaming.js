@@ -6,6 +6,7 @@ const {
   tagWebSocketError,
 } = require("./streamingCloseError");
 const { WARM_IDLE_TIMEOUT_MS, WarmConnectionIdleTimer } = require("./warmConnectionIdleTimer");
+const { joinTranscriptSegments } = require("../utils/transcriptJoiner");
 
 const SAMPLE_RATE = 16000;
 const WEBSOCKET_TIMEOUT_MS = 30000;
@@ -437,7 +438,7 @@ class CortiStreaming {
           const trimmed = text.trim();
           if (!trimmed) break;
           this.completedSegments.push(trimmed);
-          this.accumulatedText = this.completedSegments.join(" ");
+          this.accumulatedText = joinTranscriptSegments(this.completedSegments);
           const startedAt =
             this.sessionStartedAt != null && typeof message.data.start === "number"
               ? this.sessionStartedAt + message.data.start * 1000

@@ -116,9 +116,12 @@ it('switches dictation to On-Device along with the app mode', async () => {
 it('opens the model list when no on-device transcription model is downloaded', async () => {
   mockPrivateReadiness.mockResolvedValue({ status: 'missing', modelName: 'Parakeet v2' });
   await expect(switchWorkflowMode('upload', 'local')).resolves.toBe('needs-model');
-  // Every model is offered there, not just the one recommended for the language.
+  // Every speech model is offered there, not just the one recommended for the language.
   expect(alert).not.toHaveBeenCalled();
-  expect(mockPush).toHaveBeenCalledWith('/(account)/model-download');
+  expect(mockPush).toHaveBeenCalledWith({
+    pathname: '/(account)/model-download',
+    params: { kind: 'speech' },
+  });
   expect(mockUpdateConfig).not.toHaveBeenCalled();
 });
 

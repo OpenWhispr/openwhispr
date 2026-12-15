@@ -1063,7 +1063,7 @@ test("a blank Note Recording provider names the dictation provider it runs on", 
   assert.equal(hint(panel), undefined, "Deepgram is already in use");
 });
 
-test("Dictation Settings keeps a working inherited Note Recording route when selecting Scribe", async (t) => {
+test("Dictation Settings keeps a working inherited Note Recording route when selecting a batch-only provider", async (t) => {
   // Legacy BYOK users could keep the default OpenAI provider without writing a provider key.
   const panel = await mount(t, {
     settings: { _providerSettingsMigrated: "", cloudTranscriptionMode: "byok" },
@@ -1098,10 +1098,10 @@ test("Dictation Settings keeps a working inherited Note Recording route when sel
   assert.equal(deepgramRecording.model, "nova-3");
 
   await panel.setProps({ selectedCloudProvider: "deepgram", selectedCloudModel: "nova-3" });
-  await panel.selectTab("elevenlabs");
-  await panel.selectModel("scribe_v2");
-  assert.equal(panel.state().cloudTranscriptionProvider, "elevenlabs");
-  assert.equal(panel.state().cloudTranscriptionModel, "scribe_v2");
+  await panel.selectTab("groq");
+  await panel.selectModel("whisper-large-v3-turbo");
+  assert.equal(panel.state().cloudTranscriptionProvider, "groq");
+  assert.equal(panel.state().cloudTranscriptionModel, "whisper-large-v3-turbo");
   assert.deepEqual(recording(), deepgramRecording);
   assert.equal(localStorage.getItem("meetingCloudTranscriptionProvider"), "deepgram");
   assert.equal(localStorage.getItem("meetingCloudTranscriptionModel"), "nova-3");
@@ -1154,7 +1154,7 @@ test("ElevenLabs shows the dictionary surcharge on dictation and Note Recording"
   assert.equal(notices().length, 0);
 });
 
-test("GPT-Live-Transcribe appears only in the OpenAI dictation picker", async (t) => {
+test("GPT-Live-Transcribe leads the OpenAI Dictation and Note Recording pickers", async (t) => {
   const selected = [];
   const panel = await mount(t, {
     overrides: {
@@ -1164,6 +1164,48 @@ test("GPT-Live-Transcribe appears only in the OpenAI dictation picker", async (t
     },
   });
   const model = "gpt-live-transcribe";
+  const options = () =>
+    panel.find((node) => typeof node.props?.onModelSelect === "function")[0].props.models;
+  const modelIds = () => options().map((option) => option.value);
+  const recordedAudioLabel = () => options().find(({ value }) => value === "gpt-transcribe").label;
+  assert.equal(recordedAudioLabel(), "GPT-Transcribe");
+
+  const registry = await panel.vite.ssrLoadModule("/models/registryData.js");
+  const { data, manifestVersion } = registry.getRegistrySnapshot();
+  const openai = data.transcriptionProviders.find(({ id }) => id === "openai");
+  openai.models.find(({ id }) => id === "gpt-transcribe").name = "GPT Transcribe";
+  await act(() => registry.replaceRegistryData({ data, manifestVersion: manifestVersion + 1 }));
+  assert.equal(recordedAudioLabel(), "GPT-Transcribe");
+
+  assert.deepEqual(modelIds(), [
+    model,
+    "gpt-transcribe",
+    "gpt-4o-mini-transcribe",
+    "gpt-4o-transcribe",
+    "whisper-1",
+  ]);
+  await panel.selectModel(model);
+  assert.deepEqual(selected, [model]);
+
+  await panel.setProps({ transcriptionContext: "meeting", streamingOnly: true });
+  assert.deepEqual(modelIds(), [model, "gpt-4o-mini-transcribe", "gpt-4o-transcribe"]);
+  await panel.selectModel(model);
+  assert.deepEqual(selected, [model, model]);
+  await panel.setProps({ transcriptionContext: "upload", streamingOnly: false });
+  assert.equal(modelIds()[0], "gpt-transcribe");
+  assert.ok(!modelIds().includes(model));
+});
+
+test("Scribe v3 Live appears in the ElevenLabs dictation and Note Recording pickers, not upload", async (t) => {
+  const selected = [];
+  const panel = await mount(t, {
+    overrides: {
+      selectedCloudProvider: "elevenlabs",
+      selectedCloudModel: "scribe_v3",
+      onCloudModelSelect: (id) => selected.push(id),
+    },
+  });
+  const model = "scribe_v3_live";
   const modelIds = () =>
     panel
       .find((node) => typeof node.props?.onModelSelect === "function")[0]
@@ -1173,9 +1215,18 @@ test("GPT-Live-Transcribe appears only in the OpenAI dictation picker", async (t
   await panel.selectModel(model);
   assert.deepEqual(selected, [model]);
 
-  await panel.setProps({ transcriptionContext: "meeting", streamingOnly: true });
-  assert.ok(!modelIds().includes(model));
-  await panel.setProps({ transcriptionContext: "upload", streamingOnly: false });
+  await panel.setProps({
+    transcriptionContext: "meeting",
+    streamingOnly: true,
+    selectedCloudModel: model,
+  });
+  assert.ok(modelIds().includes(model));
+
+  await panel.setProps({
+    transcriptionContext: "upload",
+    streamingOnly: false,
+    selectedCloudModel: "scribe_v3",
+  });
   assert.ok(!modelIds().includes(model));
 });
 

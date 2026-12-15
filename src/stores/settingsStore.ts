@@ -4,12 +4,13 @@ import {
   reconcileSelfHostedSttHeaders,
   serializeSelfHostedSttHeaders,
 } from "../helpers/selfHostedSttHeaders.js";
+import { migrateLegacyCohereModelId } from "../helpers/cohereModelId.js";
 import { RETIRED_TINFOIL_MODEL_NAMES } from "../config/retiredCloudModelPolicy.js";
 import { create } from "zustand";
 import { resolveSarvamMode, type SarvamMode } from "../utils/sarvam.js";
 import { GENERATE_NOTES_KEY } from "../helpers/builtinActions";
 import { API_ENDPOINTS } from "../config/constants";
-import i18n, { normalizeUiLanguage } from "../i18n";
+import { selectUiLanguage } from "../locales/uiLanguageRuntime";
 import { readStoredAccountScopeUserId } from "../lib/authAccountScope";
 import { ensureAgentNameInDictionary } from "../utils/agentName";
 import { chooseDictionaryStartupAction } from "../helpers/dictionaryStartup";
@@ -38,6 +39,7 @@ import {
   inheritsFallbackEndpoint,
 } from "../helpers/reasoningRouting";
 import { findStaleLocalModelKeys } from "../helpers/localModelSelections";
+import { CHROMIUM_ALIAS_DEVICE_IDS } from "../helpers/micDeviceSelection";
 import {
   INFERENCE_SCOPES,
   type InferenceScope,
@@ -76,7 +78,6 @@ import {
 } from "../helpers/meetingTranscriptionRouting";
 import { STREAMING_ONLY_PROVIDERS } from "../helpers/transcriptionRoute";
 import {
-  isDictationOnlyTranscriptionModel,
   isUploadOnlyTranscriptionModel,
   transcriptionModelsForContext,
 } from "../models/appTranscriptionProviders.js";
@@ -124,6 +125,10 @@ import {
 import type { EnterpriseSetupMode } from "../types/enterpriseIdentity";
 import { bindInferenceRouteSetupMode, getManagedScopeResolution } from "./enterpriseIdentityStore";
 import { syncAfterLocalWrite } from "../services/syncAfterLocalWrite";
+import {
+  parseAnnotateTargetByContext,
+  recordContextTarget,
+} from "../components/annotate/annotateContextMemory";
 
 let _ReasoningService: typeof import("../services/ReasoningService").default | null = null;
 
@@ -194,7 +199,6 @@ function transcriptionProviderModels(
   return transcriptionModelsForContext(providerId, models, context);
 }
 
-// A provider can offer a separate Note Recording model that dictation never selects.
 function canInheritDictationProviderForMeeting(providerId: string): boolean {
   return (
     MEETING_TRANSCRIPTION_POLICY_CATALOG.byokProviders.includes(providerId) &&
@@ -548,17 +552,21 @@ export type HotkeyRegistrationResult = { success: boolean; message?: string };
 
 function migrateMicrophoneSelectionMode() {
   if (!isBrowser) return;
-  const current = localStorage.getItem("microphoneSelectionMode");
-  if (current === "system" || current === "built-in" || current === "specific") return;
-
   const selectedDeviceId = localStorage.getItem("selectedMicDeviceId") || "";
+  const hasSpecificDevice =
+    Boolean(selectedDeviceId) && !CHROMIUM_ALIAS_DEVICE_IDS.has(selectedDeviceId);
+  const current = localStorage.getItem("microphoneSelectionMode");
+  if (current === "system" || current === "built-in") return;
+  if (current === "specific") {
+    if (!hasSpecificDevice) {
+      localStorage.setItem("microphoneSelectionMode", "system");
+    }
+    return;
+  }
+
   const legacyBuiltIn = localStorage.getItem("preferBuiltInMic");
   const mode: MicrophoneSelectionMode =
-    legacyBuiltIn === "true"
-      ? "built-in"
-      : selectedDeviceId && selectedDeviceId !== "default"
-        ? "specific"
-        : "system";
+    legacyBuiltIn === "true" ? "built-in" : hasSpecificDevice ? "specific" : "system";
   localStorage.setItem("microphoneSelectionMode", mode);
 }
 
@@ -574,6 +582,16 @@ function initializeAutoUpdatesDefault() {
 }
 
 initializeAutoUpdatesDefault();
+
+// Live transcription preview defaults on for new installs only. Existing
+// installs that already finished onboarding keep it off unless opted in.
+export function initializeTranscriptionPreviewDefault() {
+  if (!isBrowser || localStorage.getItem("showTranscriptionPreview") !== null) return;
+  const isExistingInstall = localStorage.getItem("onboardingCompleted") === "true";
+  localStorage.setItem("showTranscriptionPreview", String(!isExistingInstall));
+}
+
+initializeTranscriptionPreviewDefault();
 
 const BOOLEAN_SETTINGS = new Set([
   "useLocalWhisper",
@@ -1218,6 +1236,60 @@ function migrateRetiredCloudModels() {
 }
 
 migrateRetiredCloudModels();
+
+// 1.12.6 shipped BYOK Cohere under unprefixed catalog IDs ("transcribe-2.0",
+// "transcribe-2.0-nano"). Repoint saved Cohere selections and per-provider
+// memory to Cohere's API model names silently (same model, just fixed ID).
+function migrateCohereByokModelIds() {
+  if (!isBrowser) return;
+  try {
+    if (localStorage.getItem("_cohereByokModelIdsMigrated") === "1") return;
+
+    const baseProvider = localStorage.getItem("cloudTranscriptionProvider");
+    const scopes: ReadonlyArray<[string, string, boolean]> = [
+      ["cloudTranscriptionProvider", "cloudTranscriptionModel", false],
+      ["uploadCloudTranscriptionProvider", "uploadCloudTranscriptionModel", true],
+      ["meetingCloudTranscriptionProvider", "meetingCloudTranscriptionModel", true],
+    ];
+    for (const [providerKey, modelKey, inheritsBase] of scopes) {
+      const provider = localStorage.getItem(providerKey) || (inheritsBase ? baseProvider : null);
+      if (provider !== "cohere") continue;
+      const stored = localStorage.getItem(modelKey);
+      if (!stored) continue;
+      const next = migrateLegacyCohereModelId(stored);
+      if (next !== stored) localStorage.setItem(modelKey, next);
+    }
+
+    const rawMemory = localStorage.getItem("transcriptionModelByProvider");
+    if (rawMemory) {
+      try {
+        const memory = JSON.parse(rawMemory);
+        if (memory && typeof memory === "object" && !Array.isArray(memory)) {
+          let changed = false;
+          for (const [key, value] of Object.entries(memory)) {
+            if (!key.endsWith(":cohere") || typeof value !== "string") continue;
+            const next = migrateLegacyCohereModelId(value);
+            if (next !== value) {
+              memory[key] = next;
+              changed = true;
+            }
+          }
+          if (changed) {
+            localStorage.setItem("transcriptionModelByProvider", JSON.stringify(memory));
+          }
+        }
+      } catch {
+        // Malformed JSON falls back to {} when readModelMemory runs.
+      }
+    }
+
+    localStorage.setItem("_cohereByokModelIdsMigrated", "1");
+  } catch {
+    // A storage failure leaves the sentinel unset so the next launch retries.
+  }
+}
+
+migrateCohereByokModelIds();
 
 export type SelfHostedSttHeader = { name: string; value: string };
 // Dictation, uploads, and meetings can each point to a self-hosted server (#2049).
@@ -1959,9 +2031,7 @@ export const MAX_TRANSLATION_TARGETS = 5;
 
 export const useSettingsStore = create<SettingsState>()((set, get) => ({
   agentName: readString("agentName", "OpenWhispr").trim() || "OpenWhispr",
-  uiLanguage: normalizeUiLanguage(
-    isBrowser ? localStorage.getItem("uiLanguage") || i18n.language : null
-  ),
+  uiLanguage: "en",
   useLocalWhisper: readBoolean("useLocalWhisper", false),
   whisperModel: readString("whisperModel", "base"),
   localTranscriptionProvider: readLocalProvider("localTranscriptionProvider"),
@@ -2414,18 +2484,9 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     const raw = Number(readString("annotateCaptureRetentionDays", "30"));
     return Number.isFinite(raw) && raw >= 0 ? Math.round(raw) : 30;
   })(),
-  annotateTargetByContext: (() => {
-    const raw = readString("annotateTargetByContext", "");
-    if (!raw) return {};
-    try {
-      const parsed = JSON.parse(raw);
-      return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-        ? (parsed as Record<string, string>)
-        : {};
-    } catch {
-      return {};
-    }
-  })(),
+  annotateTargetByContext: parseAnnotateTargetByContext(
+    readString("annotateTargetByContext", "")
+  ),
   emailDraftTarget: normalizeEmailDraftTarget(readString("emailDraftTarget", "auto")),
   defaultSummaryTemplateId: readString("defaultSummaryTemplateId", GENERATE_NOTES_KEY),
   toneStyleEnabled: readBoolean("toneStyleEnabled", false),
@@ -2491,13 +2552,11 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   },
   rememberAnnotateTargetForContext: (contextKey: string, targetId: string) => {
     if (!contextKey || !targetId) return;
-    const prev = useSettingsStore.getState().annotateTargetByContext;
-    const safePrev = prev && typeof prev === "object" && !Array.isArray(prev) ? prev : {};
-    const entries = Object.entries(safePrev).filter(([k]) => k !== contextKey);
-    const trimmed = entries.slice(Math.max(0, entries.length - 49));
-    const next: Record<string, string> = {};
-    for (const [k, v] of trimmed) next[k] = v;
-    next[contextKey] = targetId;
+    const next = recordContextTarget(
+      useSettingsStore.getState().annotateTargetByContext,
+      contextKey,
+      targetId
+    );
     if (isBrowser) localStorage.setItem("annotateTargetByContext", JSON.stringify(next));
     set({ annotateTargetByContext: next });
   },
@@ -2763,21 +2822,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     set({ snippets });
   },
 
-  setUiLanguage: (language: string) => {
-    const normalized = normalizeUiLanguage(language);
-    if (isBrowser) localStorage.setItem("uiLanguage", normalized);
-    set({ uiLanguage: normalized });
-    void i18n.changeLanguage(normalized);
-    if (isBrowser && window.electronAPI?.setUiLanguage) {
-      window.electronAPI.setUiLanguage(normalized).catch((err) => {
-        logger.warn(
-          "Failed to sync UI language to main process",
-          { error: (err as Error).message },
-          "settings"
-        );
-      });
-    }
-  },
+  setUiLanguage: selectUiLanguage,
 
   setOpenaiApiKey: createSecretSetter("openaiApiKey", "openai"),
   setAnthropicApiKey: createSecretSetter("anthropicApiKey", "anthropic"),
@@ -3210,13 +3255,14 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     );
     s.setTranscriptionMode(mode);
     const hasSelfHostedServer = mode === "self-hosted" && Boolean(remoteTranscriptionUrl.trim());
-    const dictationOnlyModel = isDictationOnlyTranscriptionModel(
-      cloudTranscriptionProvider,
-      cloudTranscriptionModel
-    );
-    const mirroredModel = (context: "meeting" | "upload") =>
-      dictationOnlyModel
-        ? defaultTranscriptionModel(cloudTranscriptionProvider, context)
+    const uploadModel =
+      mode === "providers" &&
+      !transcriptionModelBelongsToProvider(
+        cloudTranscriptionProvider,
+        cloudTranscriptionModel,
+        "upload"
+      )
+        ? defaultTranscriptionModel(cloudTranscriptionProvider, "upload")
         : cloudTranscriptionModel;
     const applyToMeeting =
       mode === "self-hosted"
@@ -3228,7 +3274,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
       s.setMeetingLocalTranscriptionProvider(localTranscriptionProvider);
       s.setMeetingCloudTranscriptionMode(cloudTranscriptionMode);
       s.setMeetingCloudTranscriptionProvider(cloudTranscriptionProvider);
-      s.setMeetingCloudTranscriptionModel(mirroredModel("meeting"));
+      s.setMeetingCloudTranscriptionModel(cloudTranscriptionModel);
       if (hasSelfHostedServer) {
         s.setMeetingRemoteTranscriptionUrl(remoteTranscriptionUrl);
         s.setMeetingRemoteTranscriptionModel(remoteTranscriptionModel);
@@ -3244,7 +3290,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     s.setUploadLocalTranscriptionProvider(localTranscriptionProvider);
     s.setUploadCloudTranscriptionMode(cloudTranscriptionMode);
     s.setUploadCloudTranscriptionProvider(cloudTranscriptionProvider);
-    s.setUploadCloudTranscriptionModel(mirroredModel("upload"));
+    s.setUploadCloudTranscriptionModel(uploadModel);
     if (hasSelfHostedServer) {
       s.setUploadRemoteTranscriptionUrl(remoteTranscriptionUrl);
       s.setUploadRemoteTranscriptionModel(remoteTranscriptionModel);
@@ -3256,7 +3302,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
       for (const { context } of TRANSCRIPTION_CONTEXT_KEYS) {
         if (context !== "meeting" || applyToMeeting) {
           memory[`${context}:${cloudTranscriptionProvider}`] =
-            context === "dictation" ? cloudTranscriptionModel : mirroredModel(context);
+            context === "upload" ? uploadModel : cloudTranscriptionModel;
         }
       }
       persistTranscriptionModelMemory(memory);
@@ -4514,102 +4560,6 @@ export async function initializeSettings(): Promise<void> {
 
   if (!isBrowser) return;
 
-  // Register cross-window localStorage sync BEFORE any awaits so prewarmed
-  // windows (like `?annotate=true`) never miss settings edits made mid-boot.
-  window.addEventListener("storage", (event) => {
-    if (
-      event.storageArea === localStorage &&
-      (event.key === ACTIVE_WORKSPACE_STORAGE_KEY ||
-        (event.key === SHARED_HINTS_KEY && event.newValue === null))
-    ) {
-      useSettingsStore.setState({ sharedDictionaryHints: readPersistedSharedHints() });
-      return;
-    }
-    if (
-      !event.key ||
-      event.key === "agentName" ||
-      event.storageArea !== localStorage ||
-      event.newValue === null
-    )
-      return;
-
-    const { key, newValue } = event;
-    if (key === "gcalAccounts" || key === "mcalAccounts") return;
-
-    if (key.startsWith("customPrompt.")) {
-      const kind = key.slice("customPrompt.".length) as PromptKind;
-      if (!PROMPT_KIND_LIST.includes(kind)) return;
-      useSettingsStore.setState((s) => ({
-        customPrompts: { ...s.customPrompts, [kind]: newValue },
-      }));
-      return;
-    }
-
-    const state = useSettingsStore.getState();
-    if (!(key in state) || typeof (state as unknown as Record<string, unknown>)[key] === "function")
-      return;
-
-    let value: unknown;
-    if (BOOLEAN_SETTINGS.has(key)) {
-      value = newValue === "true";
-    } else if (key === "meetingDetectionIgnoredApps") {
-      value = parseIgnoredApps(newValue);
-    } else if (key === "annotateTargetByContext") {
-      try {
-        const parsed = JSON.parse(newValue);
-        value =
-          parsed && typeof parsed === "object" && !Array.isArray(parsed)
-            ? (parsed as Record<string, string>)
-            : {};
-      } catch {
-        value = {};
-      }
-    } else if (key === "annotateCropMode") {
-      value = newValue === "region" ? "region" : "full";
-    } else if (ARRAY_SETTINGS.has(key)) {
-      try {
-        const parsed = JSON.parse(newValue);
-        value = Array.isArray(parsed) ? parsed : [];
-      } catch {
-        value = [];
-      }
-    } else if (key === SHARED_HINTS_KEY) {
-      value = parseSharedHints(newValue, localStorage.getItem(ACTIVE_WORKSPACE_STORAGE_KEY));
-    } else if (NUMERIC_SETTINGS.has(key)) {
-      const parsed = Number(newValue);
-      if (Number.isNaN(parsed)) {
-        value =
-          key === "audioRetentionDays" || key === "annotateCaptureRetentionDays"
-            ? 30
-            : (state as unknown as Record<string, unknown>)[key];
-      } else if (key === "audioRetentionDays") {
-        value = Math.round(parsed);
-      } else if (key === "annotateCaptureRetentionDays") {
-        value = parsed >= 0 ? Math.round(parsed) : 30;
-      } else if (key === "micWarmHoldSeconds") {
-        value = snapMicWarmHold(parsed);
-      } else if (key === "meetingMicChannel") {
-        value = snapMeetingMicChannel(parsed);
-      } else {
-        value = parsed;
-      }
-    } else if (key === "sarvamMode" || key === "meetingSarvamMode" || key === "uploadSarvamMode") {
-      value = resolveSarvamMode(newValue);
-    } else if (key === "emailDraftTarget") {
-      value = normalizeEmailDraftTarget(newValue);
-    } else if (key === "toneStyles") {
-      value = normalizeToneStyles(newValue);
-    } else {
-      value = newValue;
-    }
-
-    useSettingsStore.setState({ [key]: value });
-
-    if (key === "uiLanguage" && typeof value === "string") {
-      void i18n.changeLanguage(value);
-    }
-  });
-
   localStorage.removeItem("gcalAccounts");
   localStorage.removeItem("mcalAccounts");
   const calendarAccounts = initializeCalendarAccounts();
@@ -4960,24 +4910,6 @@ export async function initializeSettings(): Promise<void> {
       );
     }
 
-    // Sync UI language from main process
-    try {
-      const envLanguage = await window.electronAPI.getUiLanguage?.();
-      const resolved = normalizeUiLanguage(envLanguage || state.uiLanguage);
-      if (resolved !== state.uiLanguage) {
-        if (isBrowser) localStorage.setItem("uiLanguage", resolved);
-        useSettingsStore.setState({ uiLanguage: resolved });
-      }
-      await i18n.changeLanguage(resolved);
-    } catch (err) {
-      logger.warn(
-        "Failed to sync UI language on startup",
-        { error: (err as Error).message },
-        "settings"
-      );
-      void i18n.changeLanguage(normalizeUiLanguage(state.uiLanguage));
-    }
-
     const migratedLang = isBrowser ? localStorage.getItem("preferredLanguage") : null;
     if (migratedLang && migratedLang !== state.preferredLanguage) {
       useSettingsStore.setState({ preferredLanguage: migratedLang });
@@ -5159,6 +5091,95 @@ export async function initializeSettings(): Promise<void> {
     }
   }
 
+  // Agent-name storage/removal and native notifications have one app-lifetime subscriber.
+  // Sync remaining Zustand preferences when another window writes to localStorage.
+  window.addEventListener("storage", (event) => {
+    // Another window switched or cleared the workspace: the persisted hints
+    // belong to the old one now. A removed hints key (another window's quota
+    // fallback) empties them too, before removals are skipped below.
+    if (
+      event.storageArea === localStorage &&
+      (event.key === ACTIVE_WORKSPACE_STORAGE_KEY ||
+        (event.key === SHARED_HINTS_KEY && event.newValue === null))
+    ) {
+      useSettingsStore.setState({ sharedDictionaryHints: readPersistedSharedHints() });
+      return;
+    }
+    if (
+      !event.key ||
+      event.key === "agentName" ||
+      event.storageArea !== localStorage ||
+      event.newValue === null
+    )
+      return;
+
+    const { key, newValue } = event;
+    if (key === "gcalAccounts" || key === "mcalAccounts" || key === "uiLanguage") return;
+
+    if (key.startsWith("customPrompt.")) {
+      const kind = key.slice("customPrompt.".length) as PromptKind;
+      if (!PROMPT_KIND_LIST.includes(kind)) return;
+      useSettingsStore.setState((s) => ({
+        customPrompts: { ...s.customPrompts, [kind]: newValue },
+      }));
+      return;
+    }
+
+    const state = useSettingsStore.getState();
+    if (!(key in state) || typeof (state as unknown as Record<string, unknown>)[key] === "function")
+      return;
+
+    let value: unknown;
+    if (BOOLEAN_SETTINGS.has(key)) {
+      value = newValue === "true";
+    } else if (key === "meetingDetectionIgnoredApps") {
+      value = parseIgnoredApps(newValue);
+    } else if (key === "annotateTargetByContext") {
+      value = parseAnnotateTargetByContext(newValue);
+    } else if (key === "annotateCropMode") {
+      value = newValue === "region" ? "region" : "full";
+    } else if (ARRAY_SETTINGS.has(key)) {
+      try {
+        const parsed = JSON.parse(newValue);
+        value = Array.isArray(parsed) ? parsed : [];
+      } catch {
+        value = [];
+      }
+    } else if (key === SHARED_HINTS_KEY) {
+      value = parseSharedHints(newValue, localStorage.getItem(ACTIVE_WORKSPACE_STORAGE_KEY));
+    } else if (NUMERIC_SETTINGS.has(key)) {
+      const parsed = Number(newValue);
+      if (Number.isNaN(parsed)) {
+        value =
+          key === "audioRetentionDays" || key === "annotateCaptureRetentionDays"
+            ? 30
+            : (state as unknown as Record<string, unknown>)[key];
+      } else if (key === "audioRetentionDays") {
+        value = Math.round(parsed);
+      } else if (key === "annotateCaptureRetentionDays") {
+        value = parsed >= 0 ? Math.round(parsed) : 30;
+      } else if (key === "micWarmHoldSeconds") {
+        // Same whitelist as the setter — a hand-edited localStorage value
+        // synced from another window must not exceed the offered durations.
+        value = snapMicWarmHold(parsed);
+      } else if (key === "meetingMicChannel") {
+        value = snapMeetingMicChannel(parsed);
+      } else {
+        value = parsed;
+      }
+    } else if (key === "sarvamMode" || key === "meetingSarvamMode" || key === "uploadSarvamMode") {
+      value = resolveSarvamMode(newValue);
+    } else if (key === "emailDraftTarget") {
+      value = normalizeEmailDraftTarget(newValue);
+    } else if (key === "toneStyles") {
+      value = normalizeToneStyles(newValue);
+    } else {
+      value = newValue;
+    }
+
+    useSettingsStore.setState({ [key]: value });
+  });
+
   void window.electronAPI
     ?.getDatabaseAccountScope?.()
     .then((scope) => {
@@ -5184,6 +5205,7 @@ export async function initializeSettings(): Promise<void> {
 
   // Sync settings pushed from main process (e.g., hotkey changed in control panel)
   window.electronAPI?.onSettingUpdated?.((data) => {
+    if (data.key === "uiLanguage") return;
     const state = useSettingsStore.getState();
     if (
       data.key in state &&

@@ -1,8 +1,15 @@
 import type { TFunction } from "i18next";
+import type { ProviderStore } from "../../../lib/usageStore";
 import { formatAmount } from "../../../utils/formatAmount";
 
 const PLANS = "settingsPage.billing.plans";
 const PRICING = "settingsPage.account.pricing";
+
+export function storeManageLabelKey(store: ProviderStore): string {
+  return store === "play_store"
+    ? "settingsPage.account.billing.manageInGooglePlay"
+    : "settingsPage.account.billing.manageInAppStore";
+}
 
 /**
  * The list prices in cents, as checkout charges them for one person or one member; the pricing

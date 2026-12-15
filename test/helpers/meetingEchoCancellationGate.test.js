@@ -76,6 +76,20 @@ test("Sarvam dates AEC output from buffered mic input across a capture gap", asy
   });
 });
 
+test("when AEC is enabled, meetingEchoLeakDetector analyzes post-AEC audio instead of raw pre-AEC audio", async () => {
+  const analyzed = [];
+  await startMeetingAec({ aecEnabled: true }, (context, output) => {
+    context.meetingEchoLeakDetector = {
+      analyzeMicChunk: (buf) => analyzed.push(String(buf)),
+    };
+    context.dispatchMeetingAudioBuffer = () => {};
+    context.mic(Buffer.from("raw-pre-aec"), 1000);
+    assert.deepEqual(analyzed, [], "raw pre-AEC audio must not be fed to echo detector");
+    output(Buffer.from("cleaned-post-aec"));
+    assert.deepEqual(analyzed, ["cleaned-post-aec"]);
+  });
+});
+
 test("non-Sarvam AEC preserves pre-hold capture timestamps across local and cloud modes", async () => {
   await startMeetingAec({ aecEnabled: true }, (context, output) => {
     const times = [];

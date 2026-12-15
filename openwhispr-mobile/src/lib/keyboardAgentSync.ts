@@ -11,8 +11,8 @@ import { AppGroupStorage, APP_GROUP_KEYS } from '../../modules/app-group-storage
 // App Group UserDefaults is memory-mapped into the jetsam-constrained keyboard
 // extension. Cap each version string and the total payload to keep the key small.
 const MAX_VERSIONS = 5;
-const MAX_VERSION_CHARS = 2_000; // ~2 KB per version
-const MAX_PAYLOAD_CHARS = 8_000; // ~8 KB total safety budget
+const MAX_VERSION_CHARS = 6_000; // Matches desktop MAX_SELECTION_EDIT_CODE_POINTS
+const MAX_PAYLOAD_CHARS = 18_000; // ~18 KB total App Group UserDefaults budget
 
 const FRESH_REQUEST_TTL_MS = 15_000;
 

@@ -1,5 +1,10 @@
 import { getSettings } from "../stores/settingsStore";
-import { getEffectiveDictionaryWords } from "../utils/snippets";
+import {
+  getEffectiveDictionaryWords,
+  getKeytermDictionaryWords,
+  limitBatchKeyterms,
+} from "../utils/snippets";
+import { getCloudTranscriptionLanguageHint } from "../utils/languageSupport";
 import { refreshEnterpriseIdentityForUse } from "../stores/enterpriseIdentityStore";
 import { withSessionRefresh } from "../lib/auth";
 import {
@@ -184,10 +189,22 @@ export async function transcribeFile(
     };
   }
 
+  const { language: optLanguage, ...cloudRestOpts } = opts;
+  const effectiveLanguage = optLanguage ?? cfg.language;
   if (!managed && cfg.isOpenWhisprCloud) {
+    const cloudLanguage = getCloudTranscriptionLanguageHint(effectiveLanguage);
+    const dictionaryWords =
+      opts.purpose === "dictation"
+        ? []
+        : limitBatchKeyterms(getKeytermDictionaryWords(getSettings()));
+    const cloudOpts = {
+      ...cloudRestOpts,
+      ...(cloudLanguage ? { language: cloudLanguage } : {}),
+      ...(dictionaryWords.length > 0 ? { prompt: dictionaryWords.join(", ") } : {}),
+    };
     return withSessionRefresh(async () => {
       signal?.throwIfAborted();
-      const r = await window.electronAPI.transcribeAudioFileCloud!(filePath, opts);
+      const r = await window.electronAPI.transcribeAudioFileCloud!(filePath, cloudOpts);
       if (!r.success && r.code) {
         throw Object.assign(new Error(r.error || "Cloud transcription failed"), {
           code: r.code,
@@ -388,7 +405,12 @@ export async function transcribeFileWithSpeakers(
   }
 
   try {
-    if (result.provider === "sarvam" && result.segments?.length) {
+    if (
+      (result.provider === "sarvam" ||
+        (!isManagedTranscriptionActive() && cfg.isOpenWhisprCloud)) &&
+      result.segments?.length &&
+      !(result.failedChunks && result.failedChunks > 0)
+    ) {
       const segments = assignSpeakers(result.segments, diar.segments, true);
       return {
         ...result,

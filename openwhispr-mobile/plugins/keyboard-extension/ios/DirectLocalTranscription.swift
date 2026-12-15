@@ -1,14 +1,16 @@
 import Foundation
 
-/// The Parakeet model a Local snapshot names. The raw values are the contract strings of
+/// The CoreML TDT model a Local snapshot names. The raw values are the contract strings of
 /// `keyboard_direct_config` and of a record's `engine`.
 enum DirectLocalModel: String, Equatable {
+  case ribbon1 = "openwhispr-ribbon-1"
   case parakeetV2 = "parakeet-v2"
   case parakeetV3 = "parakeet-v3"
 
   /// The model's folder under the App Group's `SpeechModels/`, as the app stores it.
   var folderName: String {
     switch self {
+    case .ribbon1: return "openwhispr-ribbon-1"
     case .parakeetV2: return "parakeet-tdt-0.6b-v2"
     case .parakeetV3: return "parakeet-tdt-0.6b-v3"
     }

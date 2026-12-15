@@ -369,3 +369,51 @@ test("a removal names the stored spelling, so an NFD-stored word is really remov
     )
   );
 });
+
+test("list_dictionary returns personal and shared words with overlap and cap diagnostics", async () => {
+  const { createListDictionaryTool } = await load();
+  const { actions } = harness(
+    ["OpenWhispr", "Kubernetes"],
+    [
+      { id: "s1", word: "kubernetes", reachesPrompt: true },
+      { id: "s2", word: "TailTerm", reachesPrompt: false },
+    ]
+  );
+  const tool = createListDictionaryTool(actions);
+  assert.equal(tool.readOnly, true);
+
+  const all = await tool.execute({});
+  assert.equal(all.success, true);
+  assert.equal(all.displayText, "Dictionary: 2 personal, 2 team shared");
+  const parsed = JSON.parse(all.data);
+  assert.equal(parsed.personalCount, 2);
+  assert.equal(parsed.sharedCount, 2);
+  assert.equal(parsed.excludedByPromptCapCount, 1);
+  assert.deepEqual(parsed.overlappingWithShared, ["Kubernetes"]);
+
+  const filtered = await tool.execute({ query: "whispr" });
+  assert.equal(JSON.parse(filtered.data).personal.length, 1);
+  assert.equal(JSON.parse(filtered.data).shared.length, 0);
+});
+
+test("update_dictionary replace edits existing entries and reports missing targets without adding", async () => {
+  const { createUpdateDictionaryTool } = await load();
+  const { actions, calls } = harness(["Parakeat", "Acme"]);
+  const tool = createUpdateDictionaryTool(actions);
+
+  const edited = await tool.execute({
+    replace: [
+      { from: "parakeat", to: "Parakeet" },
+      { from: "Acme", to: "ACME" },
+    ],
+  });
+  assert.equal(edited.success, true);
+  assert.deepEqual(calls, [{ add: ["Parakeet", "ACME"], remove: ["Parakeat", "Acme"] }]);
+
+  const missing = await tool.execute({
+    replace: [{ from: "NonExistent", to: "ShouldNotAdd" }],
+  });
+  assert.equal(missing.success, false);
+  assert.equal(calls.length, 1);
+  assert.equal(missing.displayText, 'Not in the dictionary: "NonExistent"');
+});

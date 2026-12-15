@@ -182,7 +182,8 @@ test("managed transcription fallback binds known providers to their canonical en
   const effective = getSettings();
   assert.equal(effective.cloudTranscriptionProvider, "openai");
   assert.equal(effective.cloudTranscriptionBaseUrl, openai.baseUrl);
-  assert.equal(effective.cloudTranscriptionModel, openai.models[0].id);
+  // Picker order does not determine the provider's configured fallback.
+  assert.equal(effective.cloudTranscriptionModel, openai.defaultModel);
   assert.equal(effective.meetingCloudTranscriptionProvider, "openai");
   assert.equal(effective.meetingCloudTranscriptionBaseUrl, openai.baseUrl);
   assert.equal(effective.uploadCloudTranscriptionProvider, "openai");

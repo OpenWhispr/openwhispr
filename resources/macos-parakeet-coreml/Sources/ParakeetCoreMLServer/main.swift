@@ -102,20 +102,17 @@ private enum LoadedBackend {
 // Serializes CoreML/ANE inference safely across concurrent HTTP connections.
 private actor TranscriberEngine {
     private let backend: LoadedBackend
-    private let versionLabel: String
+    nonisolated let healthBody: Data
 
     init(backend: LoadedBackend, versionLabel: String) {
         self.backend = backend
-        self.versionLabel = versionLabel
-    }
-
-    func healthPayload() -> Data {
         let obj: [String: Any] = [
             "status": "ok",
             "engine": "coreml-ane",
             "version": versionLabel,
         ]
-        return (try? JSONSerialization.data(withJSONObject: obj)) ?? Data("{\"status\":\"ok\"}".utf8)
+        self.healthBody =
+            (try? JSONSerialization.data(withJSONObject: obj)) ?? Data("{\"status\":\"ok\"}".utf8)
     }
 
     func transcribe(pcmData: Data, languageHint: String?) async throws -> Data {
@@ -132,6 +129,7 @@ private actor TranscriberEngine {
 
         let t0 = CFAbsoluteTimeGetCurrent()
         let text: String
+        var tokenTimingsPayload: [[String: Any]]? = nil
         switch backend {
         case .tdt(let manager, let version, let supportsLanguageFilter):
             var state = TdtDecoderState.make()
@@ -140,15 +138,27 @@ private actor TranscriberEngine {
                 : nil
             let result = try await manager.transcribe(samples, decoderState: &state, language: language)
             text = result.text
+            if let timings = result.tokenTimings, !timings.isEmpty {
+                tokenTimingsPayload = timings.map { timing in
+                    [
+                        "token": timing.token,
+                        "startTime": timing.startTime,
+                        "endTime": timing.endTime,
+                    ]
+                }
+            }
         case .unified(let manager):
             text = try await manager.transcribe(samples)
         }
         let elapsedMs = Int(((CFAbsoluteTimeGetCurrent() - t0) * 1000.0).rounded())
 
-        let obj: [String: Any] = [
+        var obj: [String: Any] = [
             "text": text,
             "processingMs": elapsedMs,
         ]
+        if let tokenTimingsPayload {
+            obj["tokenTimings"] = tokenTimingsPayload
+        }
         return try JSONSerialization.data(withJSONObject: obj)
     }
 }
@@ -300,6 +310,14 @@ private struct HttpRequest {
     let body: Data
 }
 
+private func configureClientSocket(fd: Int32) {
+    var yes: Int32 = 1
+    setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &yes, socklen_t(MemoryLayout<Int32>.size))
+    var timeout = timeval(tv_sec: 30, tv_usec: 0)
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+}
+
 private func readExact(fd: Int32, count: Int) -> Data? {
     var out = Data()
     out.reserveCapacity(count)
@@ -307,6 +325,7 @@ private func readExact(fd: Int32, count: Int) -> Data? {
     while out.count < count {
         let remaining = count - out.count
         let n = recv(fd, &buf, min(buf.count, remaining), 0)
+        if n < 0 && errno == EINTR { continue }
         if n <= 0 { return nil }
         out.append(contentsOf: buf[0..<n])
     }
@@ -321,6 +340,7 @@ private func readHttpRequest(fd: Int32) -> HttpRequest? {
 
     while headerEndRange == nil {
         let n = recv(fd, &buf, buf.count, 0)
+        if n < 0 && errno == EINTR { continue }
         if n <= 0 { return nil }
         raw.append(contentsOf: buf[0..<n])
         if raw.count > 65536 { return nil }
@@ -388,6 +408,7 @@ private func writeAll(fd: Int32, data: Data) {
         var sent = 0
         while sent < data.count {
             let n = send(fd, base.advanced(by: sent), data.count - sent, 0)
+            if n < 0 && errno == EINTR { continue }
             if n <= 0 { break }
             sent += n
         }
@@ -450,8 +471,8 @@ private func runAcceptLoop(listenFd: Int32, engine: TranscriberEngine) {
             if errno == EINTR { continue }
             break
         }
-        Task {
-            defer { close(clientFd) }
+        DispatchQueue.global(qos: .userInitiated).async {
+            configureClientSocket(fd: clientFd)
             guard let req = readHttpRequest(fd: clientFd) else {
                 sendJsonResponse(
                     fd: clientFd,
@@ -459,22 +480,38 @@ private func runAcceptLoop(listenFd: Int32, engine: TranscriberEngine) {
                     statusText: "Bad Request",
                     body: Data("{\"error\":\"malformed request\"}".utf8)
                 )
+                close(clientFd)
                 return
             }
             if req.method == "GET" && req.path == "/health" {
-                let body = await engine.healthPayload()
-                sendJsonResponse(fd: clientFd, statusCode: 200, statusText: "OK", body: body)
+                sendJsonResponse(
+                    fd: clientFd,
+                    statusCode: 200,
+                    statusText: "OK",
+                    body: engine.healthBody
+                )
+                close(clientFd)
                 return
             }
             if req.method == "POST" && req.path == "/transcribe" {
-                do {
-                    let lang = req.query["language"]
-                    let body = try await engine.transcribe(pcmData: req.body, languageHint: lang)
-                    sendJsonResponse(fd: clientFd, statusCode: 200, statusText: "OK", body: body)
-                } catch {
-                    let errObj = ["error": error.localizedDescription]
-                    let body = (try? JSONSerialization.data(withJSONObject: errObj)) ?? Data("{\"error\":\"transcribe failed\"}".utf8)
-                    sendJsonResponse(fd: clientFd, statusCode: 500, statusText: "Internal Server Error", body: body)
+                Task {
+                    defer { close(clientFd) }
+                    do {
+                        let lang = req.query["language"]
+                        let body = try await engine.transcribe(pcmData: req.body, languageHint: lang)
+                        sendJsonResponse(fd: clientFd, statusCode: 200, statusText: "OK", body: body)
+                    } catch {
+                        let errObj = ["error": error.localizedDescription]
+                        let body =
+                            (try? JSONSerialization.data(withJSONObject: errObj))
+                            ?? Data("{\"error\":\"transcribe failed\"}".utf8)
+                        sendJsonResponse(
+                            fd: clientFd,
+                            statusCode: 500,
+                            statusText: "Internal Server Error",
+                            body: body
+                        )
+                    }
                 }
                 return
             }
@@ -484,6 +521,7 @@ private func runAcceptLoop(listenFd: Int32, engine: TranscriberEngine) {
                 statusText: "Not Found",
                 body: Data("{\"error\":\"not found\"}".utf8)
             )
+            close(clientFd)
         }
     }
 }

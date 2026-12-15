@@ -16,6 +16,7 @@ export async function generateNoteTitle(
       systemPrompt: TITLE_SYSTEM_PROMPT,
       inferenceScope: "noteFormatting",
       temperature: 0.3,
+      maxTokens: 64,
       disableThinking: getSettings().noteFormattingDisableThinking,
       reasoningEffort: getSettings().noteFormattingReasoningEffort,
       ...config,

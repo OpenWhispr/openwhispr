@@ -7,7 +7,8 @@ const {
   connectTimeoutError,
   tagWebSocketError,
 } = require("./streamingCloseError");
-const { downsample24kTo16k } = require("../utils/audioUtils");
+const { createDownsample24kTo16kState, downsample24kTo16k } = require("../utils/audioUtils");
+const { joinTranscriptSegments } = require("../utils/transcriptJoiner");
 const { captureStartFromDelivery, createMeetingCaptureClock } = require("./meetingCaptureClock");
 
 // Sarvam discards an audio frame over 16,000 bytes, and a stalled main process can
@@ -201,11 +202,12 @@ class SarvamRealtimeStreaming {
   }
 
   fullText() {
-    return [...this.utterances]
-      .sort(([a], [b]) => a - b)
-      .map(([, text]) => text)
-      .filter(Boolean)
-      .join(" ");
+    return joinTranscriptSegments(
+      [...this.utterances]
+        .sort(([a], [b]) => a - b)
+        .map(([, text]) => text)
+        .filter(Boolean)
+    );
   }
 
   emitFinal() {
@@ -278,6 +280,7 @@ class SarvamMeetingStreaming extends SarvamRealtimeStreaming {
     super(WebSocketImpl);
     this.completedSegments = [];
     this.remainder = Buffer.alloc(0);
+    this.resampleState = createDownsample24kTo16kState();
     this.sessionStartedAt = null;
     this.captureClock = createMeetingCaptureClock();
   }
@@ -295,7 +298,10 @@ class SarvamMeetingStreaming extends SarvamRealtimeStreaming {
     // Three 24 kHz samples produce two 16 kHz samples. Preserve phase across IPC frames.
     const usable = pcm.length - (pcm.length % 6);
     this.remainder = pcm.subarray(usable);
-    return usable === 0 || super.sendAudio(downsample24kTo16k(pcm.subarray(0, usable)));
+    return (
+      usable === 0 ||
+      super.sendAudio(downsample24kTo16k(pcm.subarray(0, usable), this.resampleState))
+    );
   }
 
   emitFinal(text, startSeconds) {

@@ -29,7 +29,7 @@ const mac = (o) => ({
   appleChip: { generation: 5, tier: "Pro" },
   memoryGb: 48,
   graphicsName: null,
-  nvidia: null,
+  gpu: null,
   parakeetSupported: true,
   systemLanguages: ["en"],
   ...o,
@@ -43,7 +43,7 @@ const pc = (o) => ({
   appleChip: null,
   memoryGb: 16,
   graphicsName: "Intel Iris Xe",
-  nvidia: null,
+  gpu: null,
   parakeetSupported: true,
   systemLanguages: ["en"],
   ...o,
@@ -209,6 +209,8 @@ async function mount(
   const proceeded = [];
   const handOffs = [];
 
+  const usedCloud = [];
+
   root = createRoot(container);
   await React.act(async () =>
     root.render(
@@ -219,6 +221,7 @@ async function mount(
           handOffs.push(taken);
           proceeded.push({ ready: taken.ready, pending: taken.pending });
         },
+        onUseCloud: () => usedCloud.push(true),
       })
     )
   );
@@ -233,6 +236,7 @@ async function mount(
             handOffs.push(taken);
             proceeded.push({ ready: taken.ready, pending: taken.pending });
           },
+          onUseCloud: () => usedCloud.push(true),
         })
       )
     );
@@ -253,11 +257,16 @@ async function mount(
   const button = () => {
     const [match] = elements(
       container,
-      (node) => node.localName === "button" && node.textContent.includes(`${K}button.`)
+      (node) =>
+        node.localName === "button" &&
+        node.textContent.includes(`${K}button.`) &&
+        node.attributes["data-local-setup-use-cloud"] == null
     );
     assert.ok(match, "the setup button is on screen");
     return match;
   };
+  const useCloudButton = () =>
+    elements(container, (node) => node.attributes["data-local-setup-use-cloud"] != null)[0];
   const click = async (node) => {
     await React.act(async () => reactProps(node).onClick({}));
     await flush();
@@ -300,10 +309,12 @@ async function mount(
     calls,
     pending,
     proceeded,
+    usedCloud,
     handOffs,
     row,
     switchOf,
     button,
+    useCloudButton,
     click,
     finish,
     unmount,
@@ -336,9 +347,16 @@ test("idle M5 English shows three rows, both switches on, Download models", asyn
   assert.ok(!s.row("dictation").textContent.includes(`${K}badge.`), "dictation has no badge");
 
   const text = s.container.textContent;
-  for (const piece of ["MacBook Pro", "Apple M5 Pro", "English", `${K}computer.chip`]) {
+  for (const piece of ["MacBook Pro", "Apple M5 Pro", `${K}computer.chip`]) {
     assert.ok(text.includes(piece), `card shows ${piece}`);
   }
+  assert.ok(!text.includes("English"), "card does not repeat the full language list");
+  assert.ok(s.useCloudButton(), "Use OpenWhispr Cloud instead escape hatch renders");
+  await s.click(s.useCloudButton());
+  assert.equal(s.usedCloud.length, 1);
+  await s.rerender({ ...s.plan, cloudAllowed: false });
+  assert.equal(s.useCloudButton(), undefined, "hidden when policy disallows Cloud");
+  await s.rerender(s.plan);
   assert.ok(text.includes(`${K}computer.memoryValue {"gb":48}`));
   assert.ok(text.includes(`${K}computer.builtIn`));
   assert.equal(s.foot(), `${K}foot.default`);
@@ -512,7 +530,7 @@ test("Proceed mid-download hands the rest to the background, which finishes it",
 });
 
 test("a model on disk is ready at Proceed even while its graphics pack downloads", async (t) => {
-  const profile = pc({ formFactor: "desktop", memoryGb: 32, nvidia: rtx });
+  const profile = pc({ formFactor: "desktop", memoryGb: 32, gpu: rtx });
   const s = await mount(t, { profile, onDisk: { parakeet: [DICTATION] } });
   await s.click(s.button());
   await s.finish(CLEANUP);
@@ -873,11 +891,11 @@ test("nothing is turned off to fit before the inventory has loaded", async (t) =
   assert.equal(ticks(s.row("dictation")).length + ticks(s.row("cleanup")).length, 2);
 });
 
-test("NVIDIA cleanup row size includes the graphics pack, which is never named", async (t) => {
+test("GPU cleanup row size includes the graphics pack, which is never named", async (t) => {
   const profile = pc({
     formFactor: "desktop",
     memoryGb: 32,
-    nvidia: rtx,
+    gpu: rtx,
     graphicsName: rtx.name,
     processorName: "AMD Ryzen 7 7700",
   });
@@ -887,7 +905,7 @@ test("NVIDIA cleanup row size includes the graphics pack, which is never named",
     spokenLanguages: ["de"],
     mapPlan: (p) => ({ ...p, graphicsPack: p.graphicsPack && { ...p.graphicsPack, bytes: 5e8 } }),
   });
-  assert.ok(s.plan.graphicsPack, "an NVIDIA plan carries the pack");
+  assert.ok(s.plan.graphicsPack, "a GPU plan carries the pack");
   const cleanup = s.plan.rows.find((r) => r.id === "cleanup");
   const assistant = s.plan.rows.find((r) => r.id === "assistant");
   const withPack = s.setup.rowSizeLabel(cleanup, s.plan.graphicsPack);
@@ -896,7 +914,7 @@ test("NVIDIA cleanup row size includes the graphics pack, which is never named",
   assert.ok(s.row("assistant").textContent.includes(s.setup.rowSizeLabel(assistant, null)));
   assert.doesNotMatch(s.container.textContent, /vulkan|graphics pack/i);
   assert.ok(s.container.textContent.includes(`${K}computer.windowsDesktop`));
-  assert.ok(s.container.textContent.includes("German"));
+  assert.ok(!s.container.textContent.includes("German"));
 
   // Cleanup off: the pack moves to the assistant row, with its size.
   await s.click(s.switchOf("cleanup"));
@@ -904,6 +922,35 @@ test("NVIDIA cleanup row size includes the graphics pack, which is never named",
     s.row("assistant").textContent.includes(s.setup.rowSizeLabel(assistant, s.plan.graphicsPack))
   );
   assert.ok(s.row("cleanup").textContent.includes(s.setup.rowSizeLabel(cleanup, null)));
+});
+
+test("Windows 32 GB with AMD Radeon RX 9070 offers the assistant and cleanup on", async (t) => {
+  const rx9070 = { name: "AMD Radeon RX 9070", vramMb: 16384 };
+  const profile = pc({
+    formFactor: "desktop",
+    memoryGb: 32,
+    gpu: rx9070,
+    graphicsName: rx9070.name,
+    processorName: "AMD Ryzen 7 9800X3D",
+  });
+  const s = await mount(t, { profile });
+  assert.equal(s.plan.machineType, "pc-gpu");
+  assert.ok(s.plan.graphicsPack);
+  assert.equal(s.switchOf("cleanup").attributes["aria-checked"], "true");
+  assert.equal(s.switchOf("assistant").attributes["aria-checked"], "true");
+  assert.ok(!s.row("assistant").textContent.includes(`${K}unavailable.notEnoughMemory`));
+  assert.ok(s.container.textContent.includes("AMD Radeon RX 9070"));
+});
+
+test("ComputerCard falls back to profile.gpu.name when graphicsName is null", async (t) => {
+  const profile = pc({
+    formFactor: "desktop",
+    memoryGb: 32,
+    graphicsName: null,
+    gpu: { name: "AMD GPU", vramMb: 16384 },
+  });
+  const s = await mount(t, { profile });
+  assert.ok(s.container.textContent.includes("AMD GPU"));
 });
 
 test("the placeholder holds the card's frame and can say the policy didn't load", async (t) => {

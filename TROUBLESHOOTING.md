@@ -102,7 +102,7 @@
 4. Clear model cache: `rm -rf ~/.cache/openwhispr/whisper-models`
 5. Try cloud transcription as fallback
 
-**GPU acceleration (CUDA / Vulkan):** If the GPU-accelerated whisper-server crashes at startup (unsupported GPU, out of VRAM), OpenWhispr automatically restarts it on CPU, retries the same request, and shows a "using CPU instead" notice — the dictation still completes. GPU acceleration can be toggled off from the GPU card in the transcription model picker. That card also shows the error line that caused the fallback (for example `vk::PhysicalDevice::createDevice: ErrorDeviceLost`); include it, or a screenshot of the card, when you report a GPU problem.
+**GPU acceleration (CUDA / Vulkan):** CUDA and Vulkan runtime packs download directly from GitHub's release asset CDN (`release-assets.githubusercontent.com`). If the GPU-accelerated whisper-server crashes at startup (unsupported GPU, out of VRAM), OpenWhispr automatically restarts it on CPU, retries the same request, and shows a "using CPU instead" notice — the dictation still completes. GPU acceleration can be toggled off from the GPU card in the transcription model picker. That card also shows the error line that caused the fallback (for example `vk::PhysicalDevice::createDevice: ErrorDeviceLost`); include it, or a screenshot of the card, when you report a GPU problem. Recordings longer than two minutes automatically disable decoder context carryover (`max_context=0`) so local Whisper does not loop on repeated phrases.
 
 ### Wayland Clipboard Issues (Linux)
 
@@ -116,11 +116,12 @@
    - Debian/Ubuntu: `sudo apt install wl-clipboard`
    - Fedora/RHEL: `sudo dnf install wl-clipboard`
    - Arch: `sudo pacman -S wl-clipboard`
-2. OpenWhispr chooses a compositor-specific paste method:
+2. OpenWhispr uses `/dev/uinput` natively where permitted (configured out of the box on `.deb` and `.rpm`), or chooses a compositor-specific paste method:
    - Hyprland: `wtype`, then `hyprctl dispatch sendshortcut`
    - Sway and other wlroots compositors: `wtype`
+   - COSMIC: `/dev/uinput` (`Shift+Insert`) or `ydotool` (not `wtype`)
    - GNOME and KDE Plasma: the RemoteDesktop keyboard portal
-   - `ydotool` is a fallback and requires the `ydotoold` daemon
+   - `ydotool` is a fallback and requires the `ydotoold` daemon (the `.deb` package recommends `ydotool` without blocking installation on Debian 13)
 3. Restart OpenWhispr after installing
 
 OpenWhispr tries clipboard methods in order: `wl-copy` (most reliable) → renderer `navigator.clipboard` → X11 fallback.
@@ -160,7 +161,7 @@ When you report the flicker, add `--log-level=debug` on its own line in the same
 2. Make sure the PipeWire user service is running for the current session
 3. Sign out and back in after installing or updating PipeWire packages
 4. Restart OpenWhispr and start meeting transcription again
-5. No screen-share chooser is expected for Linux system audio; OpenWhispr captures the default sink monitor directly through PipeWire
+5. No screen-share chooser is expected for Linux system audio; OpenWhispr captures the default sink monitor directly through PipeWire using the `Music` media role so Bluetooth headphones stay in high-quality A2DP playback mode during meetings
 
 ### GNOME Hold Keeps Recording (Linux)
 
@@ -180,9 +181,9 @@ Until then, release the main key first: for Ctrl+Shift+D, lift D while Ctrl and 
 
 **macOS:**
 
-1. Grant Screen Recording permission: System Settings → Privacy & Security → Screen Recording → enable OpenWhispr
-2. Restart the app after granting permission
-3. Ensure Google Calendar is connected in Integrations
+1. Grant Screen & System Audio Recording permission: System Settings → Privacy & Security → Screen & System Audio Recording → enable OpenWhispr
+2. Restart the app after granting permission if audio capture was already running
+3. Connect Google Calendar, Microsoft Outlook, or Apple Calendar in Integrations if you want calendar-based meeting prompts
 
 **Windows:**
 
@@ -194,10 +195,10 @@ Until then, release the main key first: for Ctrl+Shift+D, lift D while Ctrl and 
 
 **All Platforms:**
 
-1. Check that meeting detection is enabled in settings
-2. Verify your OpenAI API key is valid (required for Realtime API transcription)
-3. Ensure your meeting app (Zoom, Teams, FaceTime) is running — process detection looks for known meeting applications
-4. If auto-detection fails, you can manually start recording from the in-app meeting prompt (an always-on-top overlay card — it works even with Focus/Do Not Disturb on and never appears in screen shares)
+1. Check that meeting detection is enabled in Settings → Meetings
+2. Verify your selected Note Recording transcription mode (OpenWhispr Cloud, an on-device speech model, a self-hosted endpoint, or a streaming BYOK/enterprise provider) is configured and ready
+3. Ensure your meeting app (Zoom, Teams, Meet, Webex, Slack, FaceTime) is running — process and mic detection watch active calls
+4. If auto-detection doesn't appear, start recording manually from Notes or the in-app meeting prompt (an always-on-top overlay card that never appears in screen shares)
 
 ### Voice Assistant Issues
 
@@ -222,7 +223,7 @@ Until then, release the main key first: for Ctrl+Shift+D, lift D while Ctrl and 
 
 **Antivirus / Windows Defender blocking binaries:**
 
-whisper.cpp and FFmpeg may be quarantined silently. Add OpenWhispr to exclusions: Settings → Virus & threat protection → Exclusions.
+`whisper-server`, `sherpa-onnx`, `llama-server`, and FFmpeg may be quarantined silently. Add OpenWhispr to exclusions: Settings → Virus & threat protection → Exclusions.
 
 **Permission errors:**
 
@@ -232,9 +233,9 @@ Right-click OpenWhispr → Run as administrator (or set permanently in Propertie
 
 Allow OpenWhispr through Windows Firewall when using cloud transcription providers.
 
-**Firewall prompt for sherpa-onnx (local Parakeet transcription):**
+**Firewall prompt for sherpa-onnx (local Ribbon 1, Parakeet, and Cohere transcription):**
 
-Windows may ask whether to allow `sherpa-onnx-ws-win32-x64` on public and private networks the first time local Parakeet transcription starts. The bundled sherpa-onnx server only serves OpenWhispr itself over `127.0.0.1`, but it has no loopback-only bind option, so Windows sees it listening on all interfaces. Either choice is safe — Windows never filters loopback traffic, so transcription works even if you click Cancel. All-users installs register a firewall rule that blocks outside access and suppresses the prompt entirely; per-user installs may still see it once.
+Windows may ask whether to allow `sherpa-onnx-ws-win32-x64` on public and private networks the first time local ONNX speech transcription starts. The bundled sherpa-onnx server only serves OpenWhispr itself over `127.0.0.1`, but it has no loopback-only bind option, so Windows sees it listening on all interfaces. Either choice is safe — Windows never filters loopback traffic, so transcription works even if you click Cancel. All-users installs register a firewall rule that blocks outside access and suppresses the prompt entirely; per-user installs may still see it once.
 
 **Complete reset (after uninstalling):**
 

@@ -7,6 +7,7 @@ const {
 } = require("./streamingCloseError");
 const { WARM_IDLE_TIMEOUT_MS, WarmConnectionIdleTimer } = require("./warmConnectionIdleTimer");
 const { createMeetingCaptureClock } = require("./meetingCaptureClock");
+const { joinTranscriptSegments } = require("../utils/transcriptJoiner");
 
 const SAMPLE_RATE = 16000;
 const WEBSOCKET_TIMEOUT_MS = 30000;
@@ -16,7 +17,7 @@ const TOKEN_EXPIRY_MS = 300000;
 const REWARM_DELAY_MS = 2000;
 const MAX_REWARM_ATTEMPTS = 10;
 const KEEPALIVE_INTERVAL_MS = 15000;
-const COLD_START_BUFFER_MAX = 3 * SAMPLE_RATE * 2; // 3 seconds of 16-bit PCM
+const COLD_START_BUFFER_SECONDS = 3;
 const MIN_FRAME_MS = 50;
 // AssemblyAI hard-closes the session outside 50-1000 ms but documents 50-250 ms
 // as the supported shape, so the split targets the recommended ceiling: 1000 would
@@ -74,6 +75,10 @@ class AssemblyAiStreaming {
     this.speechStartedAt = null;
     this._speechStartedQueue = [];
     this.captureClock = createMeetingCaptureClock(() => (this.sessionSampleRate * 2) / 1000);
+  }
+
+  _coldStartBufferMaxBytes() {
+    return COLD_START_BUFFER_SECONDS * (this.sessionSampleRate || SAMPLE_RATE) * 2;
   }
 
   buildWebSocketUrl(options) {
@@ -375,6 +380,10 @@ class AssemblyAiStreaming {
         reason: reason?.toString(),
         wasActive,
       });
+      if (this.terminationResolve) {
+        this.terminationResolve({ text: this.accumulatedText });
+        this.terminationResolve = null;
+      }
       this.cleanup();
       if (wasActive && !this.isDisconnecting) {
         this.notifyConnectionLost(new Error(`Connection lost (code: ${code})`));
@@ -438,6 +447,9 @@ class AssemblyAiStreaming {
     this.lastTurnText = "";
     this.turns = [];
     this.connectionLossNotified = false;
+    if (options.sampleRate) {
+      this.sessionSampleRate = options.sampleRate;
+    }
     // The caller may already be holding audio from before its token fetch.
     if (!this.bufferingAudio) this.beginConnecting();
 
@@ -526,6 +538,10 @@ class AssemblyAiStreaming {
           );
           this.pendingReject = null;
           this.pendingResolve = null;
+        }
+        if (this.terminationResolve) {
+          this.terminationResolve({ text: this.accumulatedText });
+          this.terminationResolve = null;
         }
         this.cleanup();
         if (wasActive && !this.isDisconnecting) {
@@ -616,7 +632,7 @@ class AssemblyAiStreaming {
                 }
                 this.completedSegments[this.completedSegments.length - 1] = trimmedTranscript;
                 this.lastTurnText = trimmedTranscript;
-                this.accumulatedText = this.turns.map((turn) => turn.text).join(" ");
+                this.accumulatedText = joinTranscriptSegments(this.turns.map((turn) => turn.text));
                 this.onFinalTranscript?.(
                   this.accumulatedText,
                   previousTurn.startedAt,
@@ -647,20 +663,14 @@ class AssemblyAiStreaming {
             });
             this.completedSegments.push(trimmedTranscript);
             this.lastTurnText = trimmedTranscript;
-            this.accumulatedText = this.turns.map((turn) => turn.text).join(" ");
+            this.accumulatedText = joinTranscriptSegments(this.turns.map((turn) => turn.text));
             this.onFinalTranscript?.(this.accumulatedText, speechTimestamp, speechEndTimestamp);
             debugLogger.debug("AssemblyAI final transcript (end_of_turn)", {
               text: trimmedTranscript.slice(0, 100),
               totalAccumulated: this.accumulatedText.length,
             });
           } else if (message.transcript) {
-            if (message.turn_is_formatted) {
-              // Formatted but turn not ended yet - show as preview without accumulating
-              this.onPartialTranscript?.(message.transcript);
-            } else {
-              // Partial transcript - show real-time updates (current turn only)
-              this.onPartialTranscript?.(message.transcript);
-            }
+            this.onPartialTranscript?.(message.transcript);
           }
           break;
 
@@ -758,7 +768,7 @@ class AssemblyAiStreaming {
       if (
         !this.bufferingAudio ||
         this.isConnected ||
-        this.pendingAudioBytes >= COLD_START_BUFFER_MAX
+        this.pendingAudioBytes >= this._coldStartBufferMaxBytes()
       ) {
         return false;
       }
@@ -823,7 +833,9 @@ class AssemblyAiStreaming {
       this.isDisconnecting = false;
       return { text: this.accumulatedText };
     }
-    if (!this.ws) return { text: this.accumulatedText };
+    if (!this.ws) {
+      return { text: this.accumulatedText };
+    }
 
     this.isDisconnecting = true;
 

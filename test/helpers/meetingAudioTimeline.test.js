@@ -91,9 +91,10 @@ function harness({ native = true, local = false } = {}) {
     fs: {
       createWriteStream: (spoolPath, options) => {
         spools.push({ spoolPath, options });
+        const isMicSpool = path.basename(spoolPath).startsWith("ow-diarize-raw-mic-");
         const stream = new Writable({
           write(buffer, _encoding, done) {
-            pcm.push(buffer);
+            if (!isMicSpool) pcm.push(buffer);
             done();
           },
         });
@@ -106,6 +107,7 @@ function harness({ native = true, local = false } = {}) {
     meetingMicDiarizationStream: null,
     meetingMicDiarizationStartedAt: null,
     meetingSustainedSystemAudio: createSustainedSystemAudioDetector(),
+    _meetingHallucinationGuard: { recordAudioActivity() {} },
     MEETING_PCM_BYTES_PER_MS: 48,
     silenceWarningsCancelled: 0,
     clearMeetingSystemAudioSilenceTimer() {
@@ -183,7 +185,7 @@ test("the raw system audio spool is written to the private temp dir, readable by
   run.chunk(100);
   assert.equal(run.spools.length, 1);
   assert.equal(path.dirname(run.spools[0].spoolPath), privateTemp);
-  assert.match(path.basename(run.spools[0].spoolPath), /^ow-diarize-raw-\d+\.pcm$/);
+  assert.match(path.basename(run.spools[0].spoolPath), /^ow-diarize-raw-\d+-[a-z0-9]+\.pcm$/);
   assert.equal(run.spools[0].options?.mode, 0o600);
 });
 
@@ -331,6 +333,54 @@ test("Sarvam keeps native, buffered renderer and replay audio on the local speak
   assert.equal(clock.elapsedMs(2100), 60000);
   assert.equal(bytes(run.pcm), 2200 * 48);
   assert.equal(bytes(run.live), 2200 * 48);
+});
+
+test("captureClock tracks gaps for all meeting providers, not just Sarvam", async () => {
+  const run = harness({ native: false });
+  await run.start();
+  run.context.meetingConnectionOptions = { provider: "openai-realtime" };
+  run.at(1000);
+  run.chunk(100);
+  run.at(11100); // 10 s gap
+  run.chunk(100);
+  const clock = run.context.meetingClockByPcm.get(run.context.meetingDiarizationStream);
+  assert.ok(clock, "non-Sarvam providers must also populate captureClock");
+  assert.equal(clock.elapsedMs(100, true), 100);
+  assert.equal(clock.elapsedMs(100), 10100);
+});
+
+test("a transient Slack ping during an in-person meeting does not discard mic diarization capture", async () => {
+  let droppedMic = false;
+  const run = harness({ native: false });
+  run.context.dropMeetingMicDiarizationCapture = () => {
+    droppedMic = true;
+  };
+  await run.start();
+  run.at(1000);
+  // 500 ms of audible system audio (e.g., notification ping) is below the 2 s threshold.
+  const loudChunk = Buffer.alloc(48000);
+  for (let i = 0; i < loudChunk.length; i += 2) loudChunk.writeInt16LE(4000, i);
+  run.context.meetingConnectionOptions = { provider: "openai-realtime" };
+  run.rendererSend(loudChunk, "system", 1500);
+  assert.equal(run.context.meetingSystemAudioHeard, false);
+  assert.equal(droppedMic, false);
+
+  // Sustained audible system audio (>= 2000 ms cumulative) marks the call as underway.
+  run.rendererSend(loudChunk, "system", 2000);
+  run.rendererSend(loudChunk, "system", 2500);
+  run.rendererSend(loudChunk, "system", 3000);
+  assert.equal(run.context.meetingSystemAudioHeard, true);
+  assert.equal(droppedMic, true);
+});
+
+test("raw diarization PCM spool is skipped when diarization is disabled", async () => {
+  const run = harness({ native: false });
+  run.context.resolveDiarizationEnabled = () => false;
+  await run.start();
+  run.at(1000);
+  run.chunk(100);
+  assert.equal(run.spools.length, 0);
+  assert.equal(run.context.meetingDiarizationStream, null);
 });
 
 test("macOS dates the first Sarvam system sample alongside renderer audio, including after a restart", async () => {

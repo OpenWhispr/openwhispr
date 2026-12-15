@@ -1656,7 +1656,11 @@ test("cloud caret delivery follows the real IPC completion and recovers a reject
       requests.push({ messages, options });
       queueMicrotask(() => {
         if (scenario === "image failure" && options.screenContext) {
-          listeners.error({ requestId, error: "API error: 500" });
+          listeners.error({ requestId, error: "Image input is not supported", status: 400 });
+          return;
+        }
+        if (scenario === "server error") {
+          listeners.error({ requestId, error: "API error: 500", status: 500 });
           return;
         }
         listeners.chunk({
@@ -1693,7 +1697,15 @@ test("cloud caret delivery follows the real IPC completion and recovers a reject
     { electronAPI }
   );
   reasoningService.processTextStreamingCloud.mock.restore();
-  for (scenario of ["stop", "length", "EOF", "stream error", "incomplete tool", "image failure"]) {
+  for (scenario of [
+    "stop",
+    "length",
+    "EOF",
+    "stream error",
+    "incomplete tool",
+    "image failure",
+    "server error",
+  ]) {
     const before = requests.length;
     const completed = [];
     const question = "Reply that Monday works";
@@ -1703,7 +1715,15 @@ test("cloud caret delivery follows the real IPC completion and recovers a reject
       onComplete: (result) => completed.push(result),
     });
     assert.equal(requests.length - before, scenario === "image failure" ? 2 : 1, scenario);
-    if (scenario === "stream error" || scenario === "incomplete tool") {
+    assert.deepEqual(requests[before].options.screenContext, {
+      data: "captured-image",
+      mediaType: "image/jpeg",
+    });
+    if (
+      scenario === "stream error" ||
+      scenario === "incomplete tool" ||
+      scenario === "server error"
+    ) {
       assert.deepEqual(completed, []);
       assert.equal(getMessages().at(-1).turn.status, "error");
       if (scenario === "incomplete tool") {

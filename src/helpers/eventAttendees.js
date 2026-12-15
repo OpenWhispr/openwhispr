@@ -19,6 +19,26 @@ export function isEventGuest(attendee) {
 }
 
 /**
+ * Human display names from calendar participants for STT keyterm biasing.
+ * Skips rooms, declined non-self guests, and raw email strings, deduplicating case-insensitively.
+ */
+export function extractAttendeeNames(attendees) {
+  if (!Array.isArray(attendees) || attendees.length === 0) return [];
+  const names = [];
+  const seen = new Set();
+  for (const attendee of attendees) {
+    if (!attendee || typeof attendee !== "object" || !isEventGuest(attendee)) continue;
+    const name = typeof attendee.displayName === "string" ? attendee.displayName.trim() : "";
+    if (!name || name.includes("@")) continue;
+    const key = name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    names.push(name);
+  }
+  return names;
+}
+
+/**
  * An event's attendees JSON for the note it creates. Each guest is tagged with
  * the event (`addedByEvent`) so removing the event later takes them off again,
  * except the user (`self`), who recorded the note whichever event it links.

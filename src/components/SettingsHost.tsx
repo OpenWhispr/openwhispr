@@ -83,6 +83,10 @@ export function SettingsHost({
         const { openUpgradePrompt, setSettingsOpen } = navigation.getState();
         openUpgradePrompt?.();
         setSettingsOpen(false);
+      } else if (request.section === "dictionary" || request.section === "snippets") {
+        const { openVocabulary, setSettingsOpen } = navigation.getState();
+        openVocabulary?.(request.section);
+        setSettingsOpen(false);
       } else if (request.section?.startsWith(INTEGRATIONS_TARGET_PREFIX)) {
         // Integrations is a view, not a Settings section.
         const { openIntegrations, setSettingsOpen } = navigation.getState();

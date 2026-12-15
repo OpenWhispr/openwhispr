@@ -785,7 +785,7 @@ export function MeetingSessionProvider({
   endMeetingRef.current = endMeeting;
   const stop = useCallback((): Promise<void> => endMeetingRef.current(), []);
 
-  // Handed to non-React callers (sign-out, warm resume). Reads refs only, so it never goes stale.
+  // Handed to non-React callers (sign-out). Reads refs only, so it never goes stale.
   const stopSettled = useCallback(async (): Promise<void> => {
     if (startingRef.current) {
       await startPromiseRef.current?.catch(() => undefined);

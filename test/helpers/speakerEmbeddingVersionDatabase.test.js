@@ -16,13 +16,17 @@ const valuesOf = (profile) =>
   );
 
 // A profile as an earlier build stored it, or one in the current version.
-function insertProfile(db, name, { email = null, version = null, samples = 1, value = 1 } = {}) {
+function insertProfile(
+  db,
+  name,
+  { email = null, version = null, samples = 1, value = 1, embedding = null } = {}
+) {
   const dim = version === EMBEDDING_VERSION ? EMBEDDING_DIM : LEGACY_DIM;
   return db.db
     .prepare(
       "INSERT INTO speaker_profiles (display_name, email, embedding, embedding_version, sample_count) VALUES (?, ?, ?, ?, ?)"
     )
-    .run(name, email, voice(dim, value), version, samples).lastInsertRowid;
+    .run(name, email, embedding ?? voice(dim, value), version, samples).lastInsertRowid;
 }
 
 const profileRow = (db, id) => db.db.prepare("SELECT * FROM speaker_profiles WHERE id = ?").get(id);
@@ -89,12 +93,25 @@ test("labeling a stale profile replaces its voice in place, then blends as befor
   assert.equal(enrolled.email, "alice@example.com");
   assert.equal(enrolled.embedding_version, EMBEDDING_VERSION);
   assert.equal(enrolled.sample_count, 1);
-  assert.deepEqual([...new Set(valuesOf(enrolled))], [1]);
+  const expectedUnit = 1 / Math.sqrt(EMBEDDING_DIM);
+  assert.ok(
+    valuesOf(enrolled).every((v) => Math.abs(v - expectedUnit) < 1e-5),
+    "re-enrolled stale profile embedding must be unit-normalized"
+  );
 
-  const blended = db.upsertSpeakerProfile("Alice", null, voice(EMBEDDING_DIM, 0));
+  // Zero-norm samples are rejected without poisoning or incrementing sample_count.
+  const rejectedZero = db.upsertSpeakerProfile("Alice", null, voice(EMBEDDING_DIM, 0));
+  assert.equal(rejectedZero.sample_count, 1);
+
+  const secondSample = Buffer.from(
+    new Float32Array(EMBEDDING_DIM).map((_, i) => (i < EMBEDDING_DIM / 2 ? 1 : 0.5)).buffer
+  );
+  const blended = db.upsertSpeakerProfile("Alice", null, secondSample);
   assert.equal(blended.sample_count, 2);
   assert.equal(valuesOf(blended).length, EMBEDDING_DIM);
-  assert.ok(Math.abs(valuesOf(blended)[0] - 0.7 / Math.sqrt(EMBEDDING_DIM)) < 1e-6);
+  // L2-normalized centroid has unit norm.
+  const norm = Math.sqrt(valuesOf(blended).reduce((sum, v) => sum + v * v, 0));
+  assert.ok(Math.abs(norm - 1) < 1e-5, `expected unit norm, got ${norm}`);
 });
 
 // Embeddings became unit length without a new version, so older profiles hold much longer
@@ -110,8 +127,10 @@ test("a voice stored before embeddings were unit length still takes its share of
   );
   const blended = valuesOf(db.upsertSpeakerProfile("Alice", null, Buffer.from(sample.buffer)));
 
-  // 0.7 stored + 0.3 sample by direction: (0.7 - 0.3) / (0.7 + 0.3).
-  assert.ok(Math.abs(blended.at(-1) / blended[0] - 0.4) < 1e-5);
+  // With sample_count=1 -> alpha=0.5, pre-blend unit normalization gives equal weight
+  // to the legacy norm-8 stored voice and the unit-length incoming sample (cancellation on 2nd half).
+  assert.ok(blended[0] > 0);
+  assert.ok(Math.abs(blended.at(-1)) < 1e-5);
 });
 
 // attachEmailToProfile merges the two profiles when the email belongs to another.
@@ -134,16 +153,29 @@ test("merging profiles keeps the current voice and never blends across versions"
   assert.equal(merged.embedding_version, null);
   assert.equal(profileRow(db, stale), undefined);
 
+  const axis0 = new Float32Array(EMBEDDING_DIM);
+  axis0[0] = 1;
+  const axis1 = new Float32Array(EMBEDDING_DIM);
+  axis1[1] = 1;
   const first = insertProfile(db, "First", {
     email: "c@example.com",
     version: EMBEDDING_VERSION,
     samples: 1,
-    value: 1,
+    embedding: Buffer.from(axis0.buffer),
   });
-  const second = insertProfile(db, "Second", { version: EMBEDDING_VERSION, samples: 3, value: 0 });
+  const second = insertProfile(db, "Second", {
+    version: EMBEDDING_VERSION,
+    samples: 3,
+    embedding: Buffer.from(axis1.buffer),
+  });
   merged = db.attachEmailToProfile(second, "c@example.com");
   assert.equal(merged.sample_count, 4);
-  assert.ok(Math.abs(valuesOf(merged)[0] - 0.25 / Math.sqrt(EMBEDDING_DIM)) < 1e-6);
+  const mergedVec = valuesOf(merged);
+  const mergedNorm = Math.sqrt(mergedVec.reduce((sum, v) => sum + v * v, 0));
+  assert.ok(Math.abs(mergedNorm - 1) < 1e-5, `expected unit norm, got ${mergedNorm}`);
+  // Weighted 1:3 blend of axis0 and axis1, then L2-normalized -> [1/sqrt(10), 3/sqrt(10), 0, ...].
+  assert.ok(Math.abs(mergedVec[0] - 1 / Math.sqrt(10)) < 1e-5);
+  assert.ok(Math.abs(mergedVec[1] - 3 / Math.sqrt(10)) < 1e-5);
   assert.equal(profileRow(db, first), undefined);
 });
 

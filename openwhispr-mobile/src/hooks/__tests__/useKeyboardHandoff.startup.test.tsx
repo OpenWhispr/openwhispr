@@ -294,7 +294,7 @@ jest.mock('@/hooks/useAnonymousOnboardingSession', () => ({
 jest.mock('@/hooks/useGuestPrivateMode', () => ({ useGuestPrivateMode: () => undefined }));
 jest.mock('@/store/useCustomPromptsStore', () => ({ startRetiredPromptSweep: () => undefined }));
 jest.mock('@/store/useUsageStore', () => ({ useUsageStore: { getState: () => ({}) } }));
-jest.mock('@/lib/appResume', () => ({ resolveResumeAction: () => ({}) }));
+jest.mock('@/lib/appResume', () => ({ resolveResumeAction: () => ({ refreshUsage: false }) }));
 jest.mock('@/lib/navigateHome', () => ({ navigateHome: () => undefined }));
 jest.mock('@/db/migrate', () => ({ runMigrations: () => undefined }));
 jest.mock('@/lib/sentry', () => ({

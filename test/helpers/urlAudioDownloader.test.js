@@ -1214,6 +1214,23 @@ test("maybeUpdateYtDlp updates on the nightly channel and re-records the checksu
   }
 });
 
+test("maybeUpdateYtDlp skips spawning when allowSelfUpdate is false", async () => {
+  const cleanup = ensureCacheBinary();
+  const origSpawn = childProcess.spawn;
+  let spawnCount = 0;
+  childProcess.spawn = () => {
+    spawnCount += 1;
+    return makeFakeChild();
+  };
+  try {
+    await resolvesWithin(maybeUpdateYtDlp({ force: true, allowSelfUpdate: false }), 2000);
+    assert.equal(spawnCount, 0, "IT-managed updates must never spawn yt-dlp self-update");
+  } finally {
+    childProcess.spawn = origSpawn;
+    cleanup();
+  }
+});
+
 // --- YouTube network-block heuristic ---
 
 test("looksLikeYouTubeBlock matches bot checks, 403s, and login walls but not ordinary errors", () => {

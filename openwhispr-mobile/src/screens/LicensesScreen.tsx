@@ -14,6 +14,20 @@ interface LicenseEntry {
 // Static so the screen renders offline — CC-BY attribution must not depend on a network call.
 const ENTRIES: LicenseEntry[] = [
   {
+    name: 'OpenWhispr Ribbon 1',
+    license: 'AGPL-3.0',
+    copyright: '© OpenWhispr (fine-tuned from NVIDIA Parakeet TDT 0.6b v3, CC-BY-4.0)',
+    note: 'On-device 25-language speech recognition model trained for dictation and spoken code.',
+    url: 'https://huggingface.co/OpenWhispr/ribbon-1',
+  },
+  {
+    name: 'OpenWhispr Text Edit (0.8B, 2B, 4B)',
+    license: 'AGPL-3.0',
+    copyright: '© OpenWhispr (fine-tuned from Alibaba Cloud Qwen3.5 0.8B, 2B and 4B, Apache-2.0)',
+    note: 'On-device dictation cleanup models in GGUF format.',
+    url: 'https://huggingface.co/OpenWhispr',
+  },
+  {
     name: 'NVIDIA Parakeet TDT 0.6b (v2, v3)',
     license: 'CC-BY-4.0',
     copyright: '© NVIDIA Corporation',
@@ -47,6 +61,13 @@ const ENTRIES: LicenseEntry[] = [
     copyright: '© FluidInference',
     note: 'On-device ASR and speaker-diarization runtime.',
     url: 'https://github.com/FluidInference/FluidAudio',
+  },
+  {
+    name: 'llama.cpp / llama.rn',
+    license: 'MIT',
+    copyright: '© The ggml authors and llama.rn contributors',
+    note: 'On-device GGUF inference runtime for OpenWhispr Text Edit.',
+    url: 'https://github.com/ggml-org/llama.cpp',
   },
   {
     name: 'whisper.cpp / whisper.rn',

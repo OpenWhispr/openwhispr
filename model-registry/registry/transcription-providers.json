@@ -5,37 +5,37 @@
     "baseUrl": "https://api.openai.com/v1",
     "models": [
       {
-        "id": "gpt-transcribe",
-        "name": "GPT Transcribe",
-        "description": "Newest, most accurate transcription",
-        "descriptionKey": "models.descriptions.transcription.openai_gpt_transcribe"
-      },
-      {
         "id": "gpt-live-transcribe",
         "name": "GPT-Live-Transcribe",
-        "description": "Live transcription for dictation",
+        "description": "Latest live transcription model",
         "descriptionKey": "models.descriptions.transcription.openai_gpt_live_transcribe",
         "streaming": true,
         "minAppVersion": "1.12.6"
       },
       {
+        "id": "gpt-transcribe",
+        "name": "GPT-Transcribe",
+        "description": "Latest transcription model for recorded audio",
+        "descriptionKey": "models.descriptions.transcription.openai_gpt_transcribe"
+      },
+      {
         "id": "gpt-4o-mini-transcribe",
         "name": "GPT-4o Mini Transcribe",
-        "description": "Fast and accurate transcription",
+        "description": "Legacy live transcription model",
         "descriptionKey": "models.descriptions.transcription.openai_gpt_4o_mini_transcribe",
         "streaming": true
       },
       {
         "id": "gpt-4o-transcribe",
         "name": "GPT-4o Transcribe",
-        "description": "Most accurate transcription",
+        "description": "Legacy live transcription model",
         "descriptionKey": "models.descriptions.transcription.openai_gpt_4o_transcribe",
         "streaming": true
       },
       {
         "id": "whisper-1",
         "name": "Whisper",
-        "description": "Original Whisper model",
+        "description": "Legacy transcription model",
         "descriptionKey": "models.descriptions.transcription.openai_whisper_1"
       }
     ],
@@ -89,13 +89,13 @@
       {
         "id": "voxtral-mini-transcribe-3-0",
         "name": "Voxtral Mini Transcribe 3",
-        "description": "Fast transcription in 50+ languages (preview)",
+        "description": "Fast transcription in 50+ languages",
         "descriptionKey": "models.descriptions.transcription.mistral_voxtral_mini_transcribe_3_0"
       },
       {
         "id": "voxtral-small-transcribe-3-0",
         "name": "Voxtral Small Transcribe 3",
-        "description": "Most accurate Voxtral, 50+ languages (preview)",
+        "description": "Most accurate Voxtral, 50+ languages",
         "descriptionKey": "models.descriptions.transcription.mistral_voxtral_small_transcribe_3_0"
       }
     ],
@@ -107,6 +107,19 @@
     "baseUrl": "https://generativelanguage.googleapis.com/v1beta",
     "batchModel": "gemini-3.5-transcribe",
     "models": [
+      {
+        "id": "gemini-transcribe-1",
+        "name": "Gemini Transcribe 1",
+        "description": "Google's most accurate speech-to-text, 88 languages",
+        "descriptionKey": "models.descriptions.transcription.gemini_transcribe_1"
+      },
+      {
+        "id": "gemini-transcribe-live-1",
+        "name": "Gemini Transcribe Live 1",
+        "description": "Low-latency realtime streaming speech-to-text, 88 languages",
+        "descriptionKey": "models.descriptions.transcription.gemini_transcribe_live_1",
+        "streaming": true
+      },
       {
         "id": "gemini-3.5-transcribe",
         "name": "Gemini 3.5 Transcribe",
@@ -121,7 +134,7 @@
         "streaming": true
       }
     ],
-    "defaultModel": "gemini-3.5-transcribe"
+    "defaultModel": "gemini-transcribe-1"
   },
   {
     "id": "corti",
@@ -165,6 +178,13 @@
         "description": "Deepgram's most accurate realtime model",
         "descriptionKey": "models.descriptions.transcription.deepgram_nova_3",
         "streaming": true
+      },
+      {
+        "id": "nova-3-medical",
+        "name": "Nova-3 Medical",
+        "description": "Clinical and medical realtime transcription",
+        "descriptionKey": "models.descriptions.transcription.deepgram_nova_3_medical",
+        "streaming": true
       }
     ],
     "defaultModel": "nova-3"
@@ -179,6 +199,20 @@
         "name": "Universal-3.6 Pro",
         "description": "Highest accuracy realtime, 32 languages",
         "descriptionKey": "models.descriptions.transcription.assemblyai_universal_3_6_pro",
+        "streaming": true
+      },
+      {
+        "id": "assemblyai-stt-3-7-realtime",
+        "name": "Universal-3.7 Realtime",
+        "description": "Latest high-accuracy realtime transcription, 32 languages",
+        "descriptionKey": "models.descriptions.transcription.assemblyai_stt_3_7_realtime",
+        "streaming": true
+      },
+      {
+        "id": "assemblyai-stt-3-7-realtime-agent",
+        "name": "Universal-3.7 Realtime Agent",
+        "description": "Low-latency turn detection for dictation and voice agents, 32 languages",
+        "descriptionKey": "models.descriptions.transcription.assemblyai_stt_3_7_realtime_agent",
         "streaming": true
       },
       {
@@ -274,6 +308,55 @@
         "name": "Nemotron 3.5 ASR 0.6B",
         "description": "NVIDIA's lowest-cost multilingual transcription",
         "descriptionKey": "models.descriptions.transcription.openrouter_nvidia_nemotron_3_5_asr_streaming_multilingual_0_6b",
+        "minAppVersion": "1.12.0"
+      },
+      {
+        "id": "openai/gpt-transcribe",
+        "name": "GPT Transcribe",
+        "description": "OpenAI's accurate multilingual transcription",
+        "descriptionKey": "models.descriptions.transcription.openrouter_openai_gpt_transcribe",
+        "minAppVersion": "1.12.0"
+      },
+      {
+        "id": "google/gemini-3.5-transcribe",
+        "name": "Gemini 3.5 Transcribe",
+        "description": "Google's Gemini speech-to-text",
+        "descriptionKey": "models.descriptions.transcription.openrouter_google_gemini_3_5_transcribe",
+        "minAppVersion": "1.12.0"
+      },
+      {
+        "id": "cohere/transcribe-2",
+        "name": "Cohere Transcribe 2",
+        "description": "Cohere's high-accuracy multilingual transcription",
+        "descriptionKey": "models.descriptions.transcription.openrouter_cohere_transcribe_2",
+        "minAppVersion": "1.12.0"
+      },
+      {
+        "id": "cohere/transcribe-2-nano",
+        "name": "Cohere Transcribe 2 Nano",
+        "description": "Cohere's fast, lightweight multilingual transcription",
+        "descriptionKey": "models.descriptions.transcription.openrouter_cohere_transcribe_2_nano",
+        "minAppVersion": "1.12.0"
+      },
+      {
+        "id": "microsoft/mai-transcribe-2.5",
+        "name": "MAI-Transcribe 2.5",
+        "description": "Microsoft's high-accuracy multilingual transcription",
+        "descriptionKey": "models.descriptions.transcription.openrouter_microsoft_mai_transcribe_2_5",
+        "minAppVersion": "1.12.0"
+      },
+      {
+        "id": "x-ai/grok-stt-2.0",
+        "name": "Grok STT 2.0",
+        "description": "xAI's fast, accurate speech recognition",
+        "descriptionKey": "models.descriptions.transcription.openrouter_x_ai_grok_stt_2_0",
+        "minAppVersion": "1.12.0"
+      },
+      {
+        "id": "qwen/qwen-audio-3.1-asr-flash",
+        "name": "Qwen Audio 3.1 ASR Flash",
+        "description": "Qwen's fast multilingual speech recognition",
+        "descriptionKey": "models.descriptions.transcription.openrouter_qwen_audio_3_1_asr_flash",
         "minAppVersion": "1.12.0"
       }
     ],

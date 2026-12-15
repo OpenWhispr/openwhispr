@@ -1506,7 +1506,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// The poll redraws them when this goes out of date, so the handoff links never stay live over
   /// a meeting that started (or stay off after one ended) while the keyboard sat open.
   private var micDrawnForMeeting = false
+  private var micDrawnInPlace = false
   private var agentDrawnForMeeting = false
+  private var agentDrawnInPlace = false
 
   // Between viewWillAppear and viewWillDisappear: the only time the field may be read from a
   // deferred block.
@@ -3420,6 +3422,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     let recordsInPlace = provider.isBackgroundSessionReady()
       || hostIsOwnApp
       || provider.isContainingAppForeground()
+    agentDrawnInPlace = recordsInPlace
     // With the app gone, the keyboard can run the assistant itself for Cloud users, as it
     // dictates: the tap records here and nothing opens.
     let needsSetup = !recordsInPlace && (directDictation?.assistantNeedsSetup == true)
@@ -5185,6 +5188,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     // starts nothing and says why. The link stays off, since it opens the app with no callback.
     let meetingRecording = KeyboardHandoffProvider.shared.isMeetingRecording()
     micDrawnForMeeting = meetingRecording
+    micDrawnInPlace = recordsInPlace
     let route = MeetingCaptureLease.micTapRoute(
       meetingRecording: meetingRecording, recordsInPlace: recordsInPlace, recordsDirect: recordsDirect
     )
@@ -5256,13 +5260,18 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     )
   }
 
-  /// Called by the poll: a meeting started or ended while the keyboard sat open. Only a resting
-  /// pill is redrawn; a take, a pending start or a timed state redraws when it ends.
+  /// Called by the poll: a meeting started or ended, or the app's warm background session came
+  /// or went while the keyboard sat open. Only a resting pill is redrawn; a take, a pending start
+  /// or a timed state redraws when it ends.
   private func syncMicWithMeetingLease() {
-    let meetingRecording = KeyboardHandoffProvider.shared.isMeetingRecording()
-    if meetingRecording != micDrawnForMeeting, isRecordButtonAtRest {
+    let provider = KeyboardHandoffProvider.shared
+    let meetingRecording = provider.isMeetingRecording()
+    let recordsInPlace = provider.isBackgroundSessionReady(logStale: false)
+      || hostIsOwnApp
+      || provider.isContainingAppForeground()
+    if (meetingRecording != micDrawnForMeeting || recordsInPlace != micDrawnInPlace), isRecordButtonAtRest {
       refreshRecordButton()
-    } else if meetingRecording != agentDrawnForMeeting {
+    } else if meetingRecording != agentDrawnForMeeting || recordsInPlace != agentDrawnInPlace {
       refreshAgentButton()
       // The review card's follow-up wake link opens the app to record, so it follows too.
       if isAgentReviewShown { refreshAgentReviewControls() }
@@ -5542,7 +5551,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     // is written for the app, or its next recording would be taken for this instruction.
     if !recordsInPlace, agentDrawnDirect {
       guard let direct = directDictation, direct.canAssistHere else {
-        // Music or a call started since the wand was drawn: the next tap opens the app.
+        // Other audio (when pausing isn't enabled) or a call started since the wand was drawn:
+        // the next tap opens the app.
         logRecordMarker("handleAgentButtonTapped.directUnavailable")
         refreshAgentButton()
         return
@@ -5739,6 +5749,13 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     let active = provider.isRecordingActive()
 
     if active && !isRemoteRecordingActive {
+      if isDirectTakeActive {
+        // A late Darwin start finished in the app after we already fell back to direct dictation:
+        // cancel the runaway app recording rather than adopting it over the active direct take.
+        logRecordMarker("poll.cancelRemoteDuringDirect")
+        provider.requestCancel()
+        return
+      }
       isRemoteRecordingActive = true
       // A recording we didn't start locally (handoff): recover whether it's an
       // agent job so the canvas and post-stop path match.
@@ -6264,6 +6281,26 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     directDictation?.cancelPreparedCapture()
   }
 
+  @discardableResult
+  private func startDirectDictationIfEligible() -> Bool {
+    guard let direct = directDictation, direct.canRecordHere else { return false }
+    clearRecordButtonTargets()
+    // Idempotent; covers a web view never made because the model wasn't ready at appearance.
+    // Capture waits for the page to load.
+    direct.attach(to: view)
+    let before = direct.state
+    KeyboardHandoffProvider.shared.clearAgentRequest()
+    isAgentRecordingActive = false
+    direct.start()
+    // A start that changed nothing (the snapshot changed since the pill was drawn, or it failed
+    // the same way again) sends no state change: caller puts the pill back rather than leave it dead.
+    if direct.state == before && !isDirectTakeActive {
+      direct.cancelPreparedCapture()
+      return false
+    }
+    return true
+  }
+
   @objc private func handleDirectRecordTapped() {
     guard !isDirectTakeActive, !isAgentGenerating else {
       directDictation?.cancelPreparedCapture()
@@ -6278,24 +6315,10 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       directDictation?.cancelPreparedCapture()
       return
     }
-    // Music may have started since the pill was drawn; recording here would stop it for good,
-    // so the audio is checked at the tap.
-    guard let direct = directDictation, direct.canRecordHere else {
+    // Other audio (when pausing isn't enabled) or a call may have started since the pill was
+    // drawn, so eligibility is rechecked at the tap.
+    if !startDirectDictationIfEligible() {
       directDictation?.cancelPreparedCapture()
-      refreshRecordButton()
-      return
-    }
-    // Idempotent; covers a web view never made because the model wasn't ready at appearance.
-    // Capture waits for the page to load.
-    direct.attach(to: view)
-    let before = direct.state
-    KeyboardHandoffProvider.shared.clearAgentRequest()
-    isAgentRecordingActive = false
-    direct.start()
-    // A start that changed nothing (the snapshot changed since the pill was drawn, or it failed
-    // the same way again) sends no state change: put the pill back rather than leave it dead.
-    if direct.state == before && !isDirectTakeActive {
-      direct.cancelPreparedCapture()
       refreshRecordButton()
     }
   }
@@ -6308,15 +6331,27 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       return
     }
 
+    let provider = KeyboardHandoffProvider.shared
+    let recordsInPlace = provider.isBackgroundSessionReady()
+      || hostIsOwnApp
+      || provider.isContainingAppForeground()
+    if !recordsInPlace {
+      logRecordMarker("handleDarwinRecordTapped.notInPlace")
+      if !startDirectDictationIfEligible() {
+        refreshRecordButton()
+      }
+      return
+    }
+
     clearRecordButtonTargets()
 
-    KeyboardHandoffProvider.shared.clearAgentRequest()
+    provider.clearAgentRequest()
     isAgentRecordingActive = false
     cancelledProcessingJobId = nil
     isRemoteRecordingActive = false
     didRequestStopForCurrentSession = false
     logRecordMarker("handleDarwinRecordTapped.beforeRequest")
-    KeyboardHandoffProvider.shared.requestStart()
+    provider.requestStart()
     isDarwinStartPending = true
     darwinStartPendingTicks = 0
     darwinStartActiveTicks = 0
@@ -6331,14 +6366,25 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
 
   private func handleDarwinStartFallback() {
+    issueResetTimer?.invalidate()
+    issueResetTimer = nil
     isDarwinStartPending = false
     darwinStartPendingTicks = 0
     darwinStartActiveTicks = 0
     didRequestStopForCurrentSession = false
 
     // Invalidate a native start still waiting for local startup, so it cannot record after this timeout.
-    KeyboardHandoffProvider.shared.cancelProcessingJob()
-    KeyboardHandoffProvider.shared.clearBackgroundSessionReady()
+    let provider = KeyboardHandoffProvider.shared
+    let wasAgentSession = isAgentRecordingActive || isAgentActionInFlight
+    provider.cancelProcessingJob()
+    provider.clearBackgroundSessionReady()
+    if wasAgentSession {
+      provider.clearAgentRequest()
+      agentRecordingHeaderText = nil
+      agentRecordingHint = nil
+    }
+    let selfHosted = hostIsOwnApp || provider.isContainingAppForeground()
+    let meetingRecording = provider.isMeetingRecording()
 
     // A follow-up recording failed to start: the existing card versions are still
     // insertable, so restore the card instead of abandoning them to idle.
@@ -6346,14 +6392,27 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       isAgentActionInFlight = false
       isAgentRecordingActive = false
       restoreAgentReviewCard()
-      flashAgentReviewNote(hostIsOwnApp ? "Try again" : "Tap to open app")
+      flashAgentReviewNote(selfHosted ? "Try again" : "Tap to open app")
       logRecordMarker("handleDarwinStartFallback.restoreCard")
       return
     }
+    let wasAgentRecording = isAgentRecordingActive
     isAgentActionInFlight = false
+    isAgentRecordingActive = false
     agentReviewVersions = []
+    if meetingRecording {
+      showMeetingRecordingHint()
+      logRecordMarker("handleDarwinStartFallback.meetingRecording")
+      return
+    }
+    if !wasAgentRecording, !selfHosted, startDirectDictationIfEligible() {
+      logRecordMarker("handleDarwinStartFallback.directFallback")
+      return
+    }
     refreshRecordButton()
-    showIssueState(title: hostIsOwnApp ? "Try again" : "Tap to open app")
+    let canOpenApp = !selfHosted
+    if canOpenApp { clearRecordButtonTargets() }
+    showIssueState(title: selfHosted ? "Try again" : "Tap to open app", opensApp: canOpenApp)
     logRecordMarker("handleDarwinStartFallback")
   }
 
@@ -6830,7 +6889,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       guard !isDirectTakeActive else { return }
       playKeyClick()
       if direct.assistantNeedsSetup || direct.assistantNeedsSignIn { openKeyboardSettings(); return }
-      // Music or a call holds the audio: recording here would stop it.
+      // Other audio (when pausing isn't enabled) or a call blocks direct capture.
       guard direct.canAssistHere else {
         logRecordMarker("handleAgentReviewFollowUpTapped.directUnavailable")
         flashAgentReviewNote(Self.directFailureTitle(.tryAgain))
@@ -7554,13 +7613,15 @@ private struct KeyboardHandoffProvider {
     defaults.synchronize()
   }
 
-  func isBackgroundSessionReady() -> Bool {
+  func isBackgroundSessionReady(logStale: Bool = true) -> Bool {
     guard let defaults = UserDefaults(suiteName: appGroupId) else { return false }
     guard defaults.string(forKey: backgroundSessionReadyKey) == "1" else { return false }
 
     guard let rawHeartbeat = defaults.string(forKey: backgroundSessionHeartbeatKey),
           let heartbeatMs = Double(rawHeartbeat) else {
-      KeyboardLog.echo("MARKER provider.backgroundReady.noHeartbeat appAssumedDead")
+      if logStale {
+        KeyboardLog.echo("MARKER provider.backgroundReady.noHeartbeat appAssumedDead")
+      }
       return false
     }
 
@@ -7568,7 +7629,9 @@ private struct KeyboardHandoffProvider {
     if ageMs <= 5_000 {
       return true
     }
-    KeyboardLog.echo("MARKER provider.backgroundReady.heartbeatStale ageMs=\(Int(ageMs))")
+    if logStale {
+      KeyboardLog.echo("MARKER provider.backgroundReady.heartbeatStale ageMs=\(Int(ageMs))")
+    }
     return false
   }
 

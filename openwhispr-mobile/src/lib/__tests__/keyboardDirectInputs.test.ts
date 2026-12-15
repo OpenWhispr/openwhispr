@@ -1,3 +1,4 @@
+import { Platform } from 'react-native';
 import { gatherKeyboardDirectInputs } from '@/lib/keyboardDirectInputs';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useConfigStore } from '@/store/useConfigStore';
@@ -7,9 +8,16 @@ import { useSharedDictionaryStore } from '@/store/useSharedDictionaryStore';
 import { useSnippetsStore } from '@/store/useSnippetsStore';
 
 jest.mock('../../../modules/app-group-storage/src', () => ({
-  AppGroupStorage: { getItem: jest.fn(() => null), setItem: jest.fn(() => true) },
+  AppGroupStorage: {
+    getItem: jest.fn(() => null),
+    setItem: jest.fn(() => true),
+    supportsKeyboardDirectDictation: true,
+    supportsKeyboardDirectPauseAudio: true,
+  },
   APP_GROUP_KEYS: {},
 }));
+
+import { AppGroupStorage } from '../../../modules/app-group-storage/src';
 
 jest.mock('@/lib/accountAccess', () => ({
   requiresRealAccount: (user: { id?: string; isAnonymous?: boolean } | null | undefined) =>
@@ -158,5 +166,50 @@ describe('gatherKeyboardDirectInputs — assistant gating', () => {
 
     useConfigStore.setState({ config: { ...baseConfig, languages: [] } });
     expect(gatherKeyboardDirectInputs().assistant.language).toBeNull();
+  });
+
+  describe('pauseOtherAudio gating', () => {
+    const originalOS = Platform.OS;
+    const originalVersion = Object.getOwnPropertyDescriptor(Platform, 'Version');
+
+    beforeEach(() => {
+      Platform.OS = 'ios';
+      Object.defineProperty(Platform, 'Version', { configurable: true, value: '26.1' });
+      AppGroupStorage.supportsKeyboardDirectDictation = true;
+      AppGroupStorage.supportsKeyboardDirectPauseAudio = true;
+    });
+
+    afterEach(() => {
+      Platform.OS = originalOS;
+      AppGroupStorage.supportsKeyboardDirectDictation = true;
+      AppGroupStorage.supportsKeyboardDirectPauseAudio = true;
+      if (originalVersion) Object.defineProperty(Platform, 'Version', originalVersion);
+    });
+
+    it('passes pauseOtherAudio from UserConfig when supported, on by default', () => {
+      expect(gatherKeyboardDirectInputs().pauseOtherAudio).toBe(true);
+
+      useConfigStore.setState({
+        config: { ...baseConfig, keyboardDirectPauseAudio: false },
+      });
+      expect(gatherKeyboardDirectInputs().pauseOtherAudio).toBe(false);
+    });
+
+    it('forces pauseOtherAudio to false when direct dictation is off or native build is older', () => {
+      useConfigStore.setState({
+        config: {
+          ...baseConfig,
+          keyboardDirectDictation: false,
+          keyboardDirectPauseAudio: true,
+        },
+      });
+      expect(gatherKeyboardDirectInputs().pauseOtherAudio).toBe(false);
+
+      useConfigStore.setState({
+        config: { ...baseConfig, keyboardDirectPauseAudio: true },
+      });
+      AppGroupStorage.supportsKeyboardDirectPauseAudio = false;
+      expect(gatherKeyboardDirectInputs().pauseOtherAudio).toBe(false);
+    });
   });
 });

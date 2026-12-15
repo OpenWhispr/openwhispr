@@ -241,9 +241,35 @@ test("isRiskyMicDuplicateProfile: warmup alone is risky, even with no suppressio
   assert.equal(isRiskyMicDuplicateProfile({ suppression: null, inStartupWarmup: true }), true);
 });
 
-test("characterization: isRiskyMicDuplicateProfile treats systemSpeaking alone as risky (D4b changes this)", () => {
+test("isRiskyMicDuplicateProfile: bare systemSpeaking without bleed evidence is not risky (headphone calls)", () => {
   assert.equal(
-    isRiskyMicDuplicateProfile({ suppression: { systemSpeaking: true, reason: "clean" } }),
+    isRiskyMicDuplicateProfile({ suppression: { systemSpeaking: true, reason: "clean_local" } }),
+    false
+  );
+  assert.equal(
+    isRiskyMicDuplicateProfile({
+      suppression: { systemSpeaking: true, reason: "clean_local" },
+      recentBleedObserved: true,
+    }),
+    true
+  );
+});
+
+test("isRiskyMicDuplicateProfile: active AEC skips holdback unless residual bleed exists", () => {
+  assert.equal(
+    isRiskyMicDuplicateProfile({
+      suppression: { systemSpeaking: true, reason: "clean_local" },
+      inStartupWarmup: true,
+      aecEnabled: true,
+      recentBleedObserved: true,
+    }),
+    false
+  );
+  assert.equal(
+    isRiskyMicDuplicateProfile({
+      suppression: { hasBleedEvidence: true, reason: "render_bleed" },
+      aecEnabled: true,
+    }),
     true
   );
 });
@@ -620,5 +646,129 @@ test("local mode: a mic row is a duplicate of the same chunk's system row", () =
       hasNearbyTranscriptMatch: overlapMatcher,
     }),
     true
+  );
+});
+
+test("L3: partitionOverlappingPendingMicFinals treats suppression.reason === 'render_bleed' as bleed-flagged", () => {
+  const seen = [];
+  const { kept, removed } = partitionOverlappingPendingMicFinals({
+    pending: [
+      entry({
+        text: "Yeah right",
+        micSuppression: { reason: "render_bleed", systemSpeaking: true },
+      }),
+    ],
+    systemText: "Yeah right",
+    systemTimestamp: NOW,
+    hasNearbyTranscriptMatch: (_source, text, _ts, options) => {
+      seen.push({ text, unflaggedEcho: !!options?.unflaggedEcho, relaxed: !!options?.relaxed });
+      return true;
+    },
+  });
+
+  assert.equal(kept.length, 0);
+  assert.equal(removed.length, 1);
+  assert.deepEqual(seen, [{ text: "Yeah right", unflaggedEcho: false, relaxed: false }]);
+});
+
+test("long system turns retract mid-turn and 3-word tail mic echoes via [timestamp, endTimestamp] overlap", () => {
+  const {
+    buildMergedCandidates,
+    transcriptEchoesSystem,
+    transcriptsOverlap,
+  } = require("../../src/helpers/transcriptText");
+
+  const systemStart = NOW;
+  const systemEnd = NOW + 22_000;
+  const systemText =
+    "To them, they're discovering something for the first time and trying to understand the cycles of the universe and they are discovering divine secrets, right?";
+
+  const segments = [
+    entry({
+      source: "mic",
+      text: "they're discovering something for the first time and trying to understand the cycles of the universe",
+      timestamp: NOW + 11_000,
+      endTimestamp: NOW + 20_000,
+      committedAt: NOW + 20_000,
+      systemSpeaking: true,
+    }),
+    entry({
+      source: "mic",
+      text: "discovering divine secrets",
+      timestamp: NOW + 20_000,
+      endTimestamp: NOW + 22_000,
+      committedAt: NOW + 22_000,
+      systemSpeaking: true,
+      recentTextEcho: true,
+    }),
+  ];
+
+  const hasNearbyTranscriptMatch = (_source, text, timestamp, options = {}) => {
+    const candidates = buildMergedCandidates({
+      segments: [],
+      timestamp,
+      endTimestamp: options.endTimestamp ?? null,
+      windowMs: DUPLICATE_WINDOW,
+      mergeLimit: 3,
+      extraSegment: options.extraSegment ?? null,
+    });
+    const matcher = options.unflaggedEcho
+      ? (mic, sys) =>
+          transcriptEchoesSystem(mic, sys, {
+            allowThreeWordVerbatim: Boolean(options.allowThreeWordVerbatim),
+          })
+      : transcriptsOverlap;
+    return candidates.some((candidateText) => matcher(text, candidateText));
+  };
+
+  assert.equal(
+    isWithinRetractWindow({
+      candidate: segments[0],
+      systemTimestamp: systemStart,
+      systemEndTimestamp: systemEnd,
+      windowMs: DUPLICATE_WINDOW,
+    }),
+    true
+  );
+
+  const indices = selectRacingMicEntryIndices({
+    segments,
+    systemText,
+    systemTimestamp: systemStart,
+    systemEndTimestamp: systemEnd,
+    recentTextEcho: true,
+    hasNearbyTranscriptMatch,
+    duplicateWindowMs: DUPLICATE_WINDOW,
+    retractWindowMs: RETRACT_WINDOW,
+  });
+
+  assert.deepEqual(indices, [1, 0]);
+});
+
+test("isRiskyMicDuplicateProfile holds back residual text echoes even when AEC is enabled, without slowing clean AEC", () => {
+  assert.equal(
+    isRiskyMicDuplicateProfile({
+      suppression: { systemSpeaking: true, reason: "clean_local" },
+      aecEnabled: true,
+      echoesActiveSystemPartial: true,
+    }),
+    true
+  );
+  assert.equal(
+    isRiskyMicDuplicateProfile({
+      suppression: { systemSpeaking: true, reason: "clean_local" },
+      aecEnabled: true,
+      recentTextEchoObserved: true,
+    }),
+    true
+  );
+  assert.equal(
+    isRiskyMicDuplicateProfile({
+      suppression: { systemSpeaking: true, reason: "clean_local" },
+      aecEnabled: true,
+      recentTextEchoObserved: false,
+      echoesActiveSystemPartial: false,
+    }),
+    false
   );
 });

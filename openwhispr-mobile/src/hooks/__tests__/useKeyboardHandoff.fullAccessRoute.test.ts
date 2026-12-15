@@ -32,7 +32,6 @@ const mockHandoffStoreState = {
 };
 const mockSubscription = { remove: jest.fn() };
 const mockMarkRecoveryDeepLink = jest.fn();
-const mockMarkKeyboardSettingsLink = jest.fn();
 const mockAddTranscript = jest.fn();
 const mockAddFailedTranscript = jest.fn();
 const mockCleanupTranscript = jest.fn();
@@ -93,10 +92,6 @@ jest.mock('@/store/useKeyboardRecoveryStore', () => ({
   useKeyboardRecoveryStore: {
     getState: () => ({ markRecoveryDeepLink: mockMarkRecoveryDeepLink }),
   },
-}));
-jest.mock('@/lib/keyboardSettingsLink', () => ({
-  KEYBOARD_SETTINGS_ROUTE: 'keyboard-settings',
-  markKeyboardSettingsLink: () => mockMarkKeyboardSettingsLink(),
 }));
 jest.mock('@/store/useProcessingModeStore', () => ({
   useProcessingModeStore: { getState: () => ({ activeMode: 'cloud' }) },
@@ -286,9 +281,9 @@ describe('useKeyboardHandoff — keyboard-full-access route', () => {
     expect(mockHandoffStoreState.setActive).not.toHaveBeenCalled();
   });
 
-  // The one side effect this route does own. Without it a concurrent warm resume
-  // replaces the recovery screen with Home before the user ever sees it.
-  it('stamps the recovery store so the warm resume cannot bounce the screen', async () => {
+  // The one side effect this route does own: record the link so the post-auth
+  // effect can route there if AuthScreen was rendered when the link arrived.
+  it('stamps the recovery store for post-auth routing', async () => {
     mountWithInitialUrl('openwhispr://keyboard-full-access?source=keyboard');
 
     await waitFor(() => expect(mockMarkRecoveryDeepLink).toHaveBeenCalled());
@@ -302,17 +297,16 @@ describe('useKeyboardHandoff — keyboard-full-access route', () => {
     await waitFor(() => expect(storage.startNativeRecording).toHaveBeenCalled());
     expect(storage.setKeyboardStatus).toHaveBeenCalledWith('recording', null);
     expect(mockMarkRecoveryDeepLink).not.toHaveBeenCalled();
-    expect(mockMarkKeyboardSettingsLink).not.toHaveBeenCalled();
   });
 });
 
 describe('useKeyboardHandoff — keyboard-settings route', () => {
-  // Keyboard Settings… opens the Keyboard screen through expo-router; the hook only stamps the link
-  // so a concurrent warm resume doesn't replace that screen with Home.
-  it('stamps the link and starts no recording', async () => {
+  // Keyboard Settings… opens the Keyboard screen through expo-router; the hook
+  // ignores the URL and starts no recording or handoff state.
+  it('ignores keyboard-settings and starts no recording', async () => {
     mountWithInitialUrl('openwhispr://keyboard-settings');
 
-    await waitFor(() => expect(mockMarkKeyboardSettingsLink).toHaveBeenCalled());
+    await waitFor(() => expect(mockHandoffStoreState.setCheckingInitialUrl).toHaveBeenCalled());
     expect(storage.startNativeRecording).not.toHaveBeenCalled();
     expect(storage.setKeyboardStatus).not.toHaveBeenCalled();
     expect(mockHandoffStoreState.setActive).not.toHaveBeenCalled();

@@ -343,6 +343,67 @@ test("ParakeetCoreMlServer health check disables connection pooling (agent: fals
   }
 });
 
+test("ParakeetCoreMlServer transcribe disables connection pooling and suppresses health checks while busy", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const seenRequests = [];
+  const realLoad = Module._load;
+  Module._load = function (request, parent, isMain) {
+    if (request === "electron") {
+      return { app: { getPath: () => os.tmpdir(), isPackaged: false } };
+    }
+    if (request === "http") {
+      return {
+        ...realLoad.call(this, request, parent, isMain),
+        request(options, cb) {
+          seenRequests.push(options);
+          const EventEmitter = require("events");
+          const req = new EventEmitter();
+          req.end = () => {
+            const res = new EventEmitter();
+            res.statusCode = 200;
+            cb(res);
+            res.emit("data", Buffer.from(JSON.stringify({ text: "bonjour", processingMs: 8 })));
+            res.emit("end");
+          };
+          req.destroy = () => {};
+          return req;
+        },
+      };
+    }
+    return realLoad.call(this, request, parent, isMain);
+  };
+  try {
+    const resolved = require.resolve("../../src/helpers/parakeetCoreMlServer.js");
+    delete require.cache[resolved];
+    const ParakeetCoreMlServer = require(resolved);
+    const server = new ParakeetCoreMlServer();
+    server.port = 6030;
+    server.ready = true;
+    server.process = {};
+    let healthProbes = 0;
+    server._checkHealth = async () => {
+      healthProbes++;
+      return false;
+    };
+
+    const release = server.reserveTranscription();
+    server._startHealthCheck();
+    t.mock.timers.tick(30_000);
+    await new Promise(setImmediate);
+    assert.equal(healthProbes, 0);
+    assert.equal(server.ready, true);
+
+    release();
+    const res = await server.transcribe(Buffer.alloc(16000 * 4), 16000, { language: "fr" });
+    assert.equal(res.text, "bonjour");
+    assert.equal(seenRequests.length, 1);
+    assert.equal(seenRequests[0].agent, false);
+    server._clearHealthCheck();
+  } finally {
+    Module._load = realLoad;
+  }
+});
+
 test(
   "ParakeetCoreMlServer fails fast on foreign listener and rotates past takenPort on retry",
   { skip: process.platform === "win32" },
@@ -420,3 +481,69 @@ test(
     }
   }
 );
+
+test("ParakeetCoreMlServer forwards tokenTimings when returned by CoreML TDT sidecar", async () => {
+  const ParakeetCoreMlServer = loadWithElectronStub("../../src/helpers/parakeetCoreMlServer.js");
+  const stub = http.createServer((req, res) => {
+    req.resume();
+    req.on("end", () => {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          text: "First point. Second point.",
+          processingMs: 38,
+          tokenTimings: [
+            { token: " First", startTime: 0.1, endTime: 0.4 },
+            { token: " point.", startTime: 0.4, endTime: 0.8 },
+            { token: " Second", startTime: 1.2, endTime: 1.6 },
+            { token: " point.", startTime: 1.6, endTime: 2.0 },
+          ],
+        })
+      );
+    });
+  });
+  await new Promise((resolve) => stub.listen(0, "127.0.0.1", resolve));
+  const { port } = stub.address();
+  try {
+    const server = new ParakeetCoreMlServer();
+    server.port = port;
+    server.ready = true;
+    const res = await server.transcribe(Buffer.alloc(16000 * 4), 16000, { language: "en" });
+    assert.equal(res.text, "First point. Second point.");
+    assert.equal(res.tokenTimings.length, 4);
+  } finally {
+    stub.close();
+  }
+});
+
+test("ParakeetCoreMlServer switches between running CoreML models without self-aborting stopSignal", async () => {
+  const ParakeetCoreMlServer = loadWithElectronStub("../../src/helpers/parakeetCoreMlServer.js");
+  const server = new ParakeetCoreMlServer();
+  const startedModels = [];
+  let stoppedCount = 0;
+
+  server.process = { exitCode: null, signalCode: null };
+  server.ready = true;
+  server.modelName = "parakeet-tdt-0.6b-v3";
+  server.modelDir = "/tmp/parakeet-coreml";
+  server._stopProcess = async () => {
+    stoppedCount += 1;
+    server.process = null;
+    server.ready = false;
+  };
+  server._doStart = async (modelName, coreMlDir, stopSignal) => {
+    stopSignal.throwIfAborted();
+    startedModels.push({ modelName, coreMlDir });
+    server.modelName = modelName;
+    server.modelDir = coreMlDir;
+    server.ready = true;
+    server.process = { exitCode: null, signalCode: null };
+  };
+
+  await server.start("openwhispr-ribbon-1", "/tmp/ribbon-coreml");
+  assert.equal(stoppedCount, 1);
+  assert.deepEqual(startedModels, [
+    { modelName: "openwhispr-ribbon-1", coreMlDir: "/tmp/ribbon-coreml" },
+  ]);
+  assert.equal(server.ready, true);
+});

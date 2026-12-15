@@ -72,7 +72,10 @@ function classifyTransientNetworkCode(error, depth = 0) {
   if (TRANSIENT_CODES.has(error.networkCode)) return error.networkCode;
   if (TRANSIENT_CODES.has(error.code)) return error.code;
   if (typeof error.code === "string" && error.code) {
-    if (TRANSIENT_STATUSES.has(error.status) && !/^(POLICY_|DEVICE_POLICY|AUTH_)/.test(error.code))
+    if (
+      TRANSIENT_STATUSES.has(error.status) &&
+      !/^(POLICY_|DEVICE_POLICY|AUTH_|MEETING_GEMINI_)/.test(error.code)
+    )
       return "UPSTREAM_UNAVAILABLE";
     if (error.code === "PROXY_FAILED" || error.code === "NETWORK_ERROR") {
       return classifyTransientNetworkCode(error.cause, depth + 1);

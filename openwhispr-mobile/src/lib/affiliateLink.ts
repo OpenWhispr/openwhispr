@@ -56,7 +56,6 @@ export function parseAffiliateInput(input: string, domain: string): URL {
 // Native routing can run before auth/config hydration. Keep that explicit arrival
 // until the root hook can bind it to the correct session; never navigate to its destination.
 let arrival: string | null = null;
-let arrivedAt = 0;
 export function captureAffiliateArrival(value: string): boolean {
   const config = getAffiliateClientConfig();
   if (!config) return false;
@@ -65,7 +64,6 @@ export function captureAffiliateArrival(value: string): boolean {
     // Share sheets can append a slash to a short link.
     url.pathname = url.pathname.replace(/^(\/[^/]+)\/$/, '$1');
     arrival = parseAffiliateLink(url.toString(), config.domain).toString();
-    arrivedAt = Date.now();
     return true;
   } catch {
     return false;
@@ -86,8 +84,4 @@ export function consumeAffiliateArrival(): string | null {
   const value = arrival;
   arrival = null;
   return value;
-}
-export function isAffiliateArrivalFresh(): boolean {
-  const age = Date.now() - arrivedAt;
-  return arrivedAt > 0 && age >= 0 && age < 5000;
 }

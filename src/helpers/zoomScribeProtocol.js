@@ -3,6 +3,8 @@
 // Pure ESM: no sockets, no Electron, no logger, so both transports and the tests
 // build the same payloads.
 
+import { joinTranscriptSegments } from "../utils/transcriptJoiner.js";
+
 export const ZOOM_SCRIBE_LIVE_URL = "wss://api.zoom.us/v2/aiservices/scribe/live";
 export const ZOOM_SCRIBE_FAST_URL = "https://api.zoom.us/v2/aiservices/scribe/transcribe";
 export const ZOOM_SCRIBE_LIVE_SUBPROTOCOL = "live-asr";
@@ -115,7 +117,9 @@ export function cleanZoomScribeText(text, model) {
 }
 
 export function joinZoomScribeTurns(turns, model) {
-  return cleanZoomScribeText(turns.join(" "), model);
+  // The zh model collapses spaces that are already inside one turn; every model
+  // still needs its turn boundaries joined the way the script is written (#3196).
+  return cleanZoomScribeText(joinTranscriptSegments(turns), model);
 }
 
 export function normalizeVocabulary(terms) {
@@ -175,9 +179,9 @@ export function parseFastResponse(payload, model) {
     return cleanZoomScribeText(result.text_display, model);
   if (Array.isArray(result?.segments)) {
     return cleanZoomScribeText(
-      result.segments
-        .map((segment) => (typeof segment?.text === "string" ? segment.text : ""))
-        .join(" "),
+      joinTranscriptSegments(
+        result.segments.map((segment) => (typeof segment?.text === "string" ? segment.text : ""))
+      ),
       model
     );
   }

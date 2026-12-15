@@ -110,6 +110,7 @@ private final class FakeDirectDictation: DirectDictationControlling {
   /// What `attaches` was when the last `start()` ran.
   var attachesAtStart: Int?
   var starts = 0
+  var startHook: (() -> Void)?
   var confirms = 0
   var cancels = 0
   var appears = 0
@@ -127,6 +128,7 @@ private final class FakeDirectDictation: DirectDictationControlling {
   func start() {
     starts += 1
     attachesAtStart = attaches
+    startHook?()
   }
   func confirm() { confirms += 1 }
   func cancel() { cancels += 1 }
@@ -398,6 +400,7 @@ private extension KeyboardViewController {
   func touchTestTouchCancelDirectPill() { handleDirectRecordTouchCancel() }
   func touchTestPressRecordButton(_ gesture: UILongPressGestureRecognizer) { handleRecordButtonPress(gesture) }
   func touchTestTapDarwinPill() { handleDarwinRecordTapped() }
+  func touchTestTriggerDarwinFallback() { handleDarwinStartFallback() }
   func touchTestTapMeetingPill() { handleMeetingRecordingTapped() }
   func touchTestTapAgentButton() { handleAgentButtonTapped() }
   func touchTestTapFollowUp() { handleAgentReviewFollowUpTapped() }
@@ -1712,6 +1715,137 @@ private func checkDirectDictation(_ checks: inout TouchChecks) {
   keyboard.touchTestTapDirectPill()
   checks.check("direct: a declined tap leaves a working pill", keyboard.touchTestPillActions == ["handleDirectRecordTapped"])
   direct.state = .idle
+
+  // A warm background session that expires while the keyboard sits open switches the pill back
+  // to direct dictation on the next poll, and tapping before that poll still falls straight into
+  // direct dictation instead of posting a doomed Darwin start.
+  let defaults = KeyboardHandoffProvider.shared.sharedDefaults()
+  checks.check("direct: the App Group suite opens", defaults != nil)
+  if let defaults {
+    let keys = [
+      "background_session_ready",
+      "background_session_heartbeat",
+      "containing_app_foreground_at_ms",
+      MeetingCaptureLease.heartbeatKey,
+      "keyboard_recording_job_id",
+      "keyboard_recording_active",
+      "keyboard_recording_heartbeat",
+      "keyboard_start_requested_at_ms",
+      "keyboard_stop_requested",
+      "keyboard_stop_requested_at_ms",
+      "keyboard_cancel_requested",
+      "keyboard_transcription_status",
+      "keyboard_transcription_status_updated_at_ms",
+      "keyboard_transcription_error",
+      "keyboard_audio_level",
+      "keyboard_pending_transcript",
+      "keyboard_pending_transcript_job_id",
+      "keyboard_orphaned_raw_transcript",
+      "keyboard_orphaned_raw_transcript_job_id",
+      "keyboard_agent_request",
+    ]
+    let saved = keys.map { defaults.object(forKey: $0) }
+    defer {
+      for (key, value) in zip(keys, saved) {
+        if let value { defaults.set(value, forKey: key) }
+        else { defaults.removeObject(forKey: key) }
+      }
+      defaults.synchronize()
+    }
+    for key in keys { defaults.removeObject(forKey: key) }
+    let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+    defaults.set("1", forKey: "background_session_ready")
+    defaults.set(String(nowMs), forKey: "background_session_heartbeat")
+    defaults.synchronize()
+    direct.canRecordHere = true
+    keyboard.touchTestRefreshPill()
+    checks.check("direct: live background session wires Darwin tap",
+      keyboard.touchTestPillActions == ["handleDarwinRecordTapped"])
+
+    // Stale heartbeat (>5s) with background_session_ready still "1": poll switches pill to direct.
+    defaults.set(String(nowMs - 10_000), forKey: "background_session_heartbeat")
+    defaults.synchronize()
+    keyboard.touchTestPoll()
+    checks.check("direct: poll switches pill from stale background heartbeat to direct",
+      keyboard.touchTestPillActions == ["handleDirectRecordTapped"])
+
+    // Background session expires right before tap (before poll runs): Darwin tap starts direct.
+    defaults.set("1", forKey: "background_session_ready")
+    defaults.set(String(nowMs), forKey: "background_session_heartbeat")
+    defaults.synchronize()
+    keyboard.touchTestRefreshPill()
+    defaults.set("0", forKey: "background_session_ready")
+    defaults.synchronize()
+    let startsBeforeStaleDarwin = direct.starts
+    direct.startHook = { direct.push(.starting) }
+    keyboard.touchTestTapDarwinPill()
+    direct.startHook = nil
+    checks.check("direct: stale Darwin tap starts direct dictation instead of Darwin handoff",
+      direct.starts == startsBeforeStaleDarwin + 1 && !keyboard.touchTestDarwinStartPending && keyboard.touchTestCanvasShown)
+    direct.push(.idle)
+
+    // Darwin fallback (app died inside the 5s heartbeat window) seamlessly starts direct dictation
+    // instead of flashing "Tap to open app" when direct dictation is available.
+    defaults.set("1", forKey: "background_session_ready")
+    defaults.set(String(nowMs), forKey: "background_session_heartbeat")
+    defaults.synchronize()
+    keyboard.touchTestRefreshPill()
+    keyboard.touchTestTapDarwinPill()
+    checks.check("direct: Darwin start initially pending", keyboard.touchTestDarwinStartPending)
+    let startsBeforeFallback = direct.starts
+    direct.startHook = { direct.push(.starting) }
+    keyboard.touchTestTriggerDarwinFallback()
+    direct.startHook = nil
+    checks.check("direct: Darwin fallback hands off to direct dictation when eligible",
+      direct.starts == startsBeforeFallback + 1 && !keyboard.touchTestDarwinStartPending && keyboard.touchTestCanvasShown)
+
+    // A late remote recording finishing in the app while direct dictation is active is cancelled
+    // rather than adopted over the direct take.
+    defaults.set("1", forKey: "keyboard_recording_active")
+    defaults.set(String(nowMs), forKey: "keyboard_recording_heartbeat")
+    defaults.removeObject(forKey: "keyboard_cancel_requested")
+    defaults.synchronize()
+    keyboard.touchTestPoll()
+    checks.check("direct: poll cancels late remote recording during active direct take",
+      defaults.string(forKey: "keyboard_cancel_requested") == "1" && keyboard.touchTestCanvasShown)
+    defaults.set("0", forKey: "keyboard_recording_active")
+    defaults.synchronize()
+    direct.push(.idle)
+
+    // Darwin fallback inside OpenWhispr (via containing_app_foreground_at_ms when hostIsOwnApp misses)
+    // shows "Try again" without opening the app.
+    defaults.set(String(nowMs), forKey: "containing_app_foreground_at_ms")
+    defaults.synchronize()
+    keyboard.touchTestTriggerDarwinFallback()
+    checks.check("direct: self-hosted Darwin fallback via foreground heartbeat reads Try again",
+      keyboard.touchTestPillTitle == "Try again" && !keyboard.touchTestPillOpensApp && !keyboard.touchTestPillLinkLive)
+    defaults.removeObject(forKey: "containing_app_foreground_at_ms")
+
+    // Darwin fallback during a meeting shows the meeting hint rather than "Tap to open app".
+    defaults.set(String(nowMs), forKey: MeetingCaptureLease.heartbeatKey)
+    defaults.synchronize()
+    keyboard.touchTestTriggerDarwinFallback()
+    checks.check("direct: Darwin fallback during a meeting shows meeting hint",
+      keyboard.touchTestPillTitle == MeetingCaptureLease.unavailableHint && !keyboard.touchTestPillLinkLive)
+    defaults.removeObject(forKey: MeetingCaptureLease.heartbeatKey)
+
+    // When direct dictation is NOT available, Darwin fallback shows a tappable "Tap to open app".
+    defaults.set("1", forKey: "background_session_ready")
+    defaults.set(String(nowMs), forKey: "background_session_heartbeat")
+    defaults.synchronize()
+    direct.canRecordHere = false
+    keyboard.touchTestRefreshPill()
+    keyboard.touchTestTapDarwinPill()
+    keyboard.touchTestTriggerDarwinFallback()
+    checks.check("direct: Darwin fallback without direct dictation shows tappable Tap to open app",
+      !keyboard.touchTestDarwinStartPending
+        && keyboard.touchTestPillTitle == "Tap to open app"
+        && keyboard.touchTestPillOpensApp
+        && keyboard.touchTestPillLinkLive
+        && keyboard.touchTestPillActions.isEmpty)
+    direct.canRecordHere = true
+    keyboard.touchTestRefreshPill()
+  }
 
   // iOS recreated the keyboard mid-take: the new one picks the take up.
   direct.state = .recording

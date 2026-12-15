@@ -1314,7 +1314,7 @@ test("Cohere key check POSTs model without audio using Bearer auth", async () =>
   for (const status of [400, 422]) {
     let seen;
     const result = await testProviderConnection(
-      { provider: "cohere", apiKey: "co-secret", model: "transcribe-2.0-nano" },
+      { provider: "cohere", apiKey: "co-secret", model: "cohere-transcribe-2.0-nano" },
       async (url, init) => {
         seen = { url, init };
         return new Response(JSON.stringify({ message: "file is required" }), { status });
@@ -1323,9 +1323,28 @@ test("Cohere key check POSTs model without audio using Bearer auth", async () =>
     assert.deepEqual(result, { success: true });
     assert.equal(seen.url, "https://api.cohere.com/v2/audio/transcriptions");
     assert.equal(seen.init.method, "POST");
-    assert.equal(seen.init.body.get("model"), "transcribe-2.0-nano");
+    assert.equal(seen.init.body.get("model"), "cohere-transcribe-2.0-nano");
     assert.equal(seen.init.body.get("language"), "auto");
     assert.equal(seen.init.body.has("file"), false);
+  }
+
+  for (const [inputModel, expectedModel] of [
+    ["transcribe-2.0", "cohere-transcribe-2.0"],
+    ["transcribe-2.0-nano", "cohere-transcribe-2.0-nano"],
+    [" transcribe-2.0-nano ", "cohere-transcribe-2.0-nano"],
+    ["", "cohere-transcribe-2.0"],
+    [undefined, "cohere-transcribe-2.0"],
+  ]) {
+    let seenModel;
+    const result = await testProviderConnection(
+      { provider: "cohere", apiKey: "co-secret", model: inputModel },
+      async (_url, init) => {
+        seenModel = init.body.get("model");
+        return new Response(JSON.stringify({ message: "file is required" }), { status: 400 });
+      }
+    );
+    assert.deepEqual(result, { success: true });
+    assert.equal(seenModel, expectedModel);
   }
 
   const rejected = await testProviderConnection({ provider: "cohere", apiKey: "bad" }, async () =>

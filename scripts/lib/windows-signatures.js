@@ -125,8 +125,10 @@ async function batchSignWithAzure(context, files) {
 
   for (let i = 0; i < files.length; i += AZURE_SIGN_BATCH_SIZE) {
     const batch = files.slice(i, i + AZURE_SIGN_BATCH_SIZE);
-    const fileList = batch.map((file) => formatPowerShellString(vm.toVmFile(file))).join(", ");
-    const command = `$ErrorActionPreference = 'Stop'; $files = @(${fileList}); Invoke-TrustedSigning ${baseArgs} -Files $files`;
+    // Invoke-TrustedSigning declares [string]$Files and splits on commas, so
+    // PowerShell arrays fail parameter transformation to System.String.
+    const fileList = formatPowerShellString(batch.map((file) => vm.toVmFile(file)).join(","));
+    const command = `$ErrorActionPreference = 'Stop'; Invoke-TrustedSigning ${baseArgs} -Files ${fileList}`;
     await vm.exec(powershell, ["-NoProfile", "-NonInteractive", "-Command", command], {
       timeout: 300_000,
     });
@@ -168,6 +170,7 @@ async function signWindowsNativeModules(context) {
 }
 
 module.exports = {
+  AZURE_SIGN_BATCH_SIZE,
   batchSignWithAzure,
   inspectWindowsSignatures,
   isApprovedSignature,

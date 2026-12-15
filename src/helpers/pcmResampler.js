@@ -87,12 +87,11 @@ export class PcmResampler {
   // Appends samples and returns the output that is now complete, as PCM16 LE.
   // An odd byte is carried into the next chunk to preserve PCM16 alignment.
   process(pcmBuffer) {
-    pcmBuffer = Buffer.from(pcmBuffer ?? []);
-    if (this.trailingByte !== null)
-      pcmBuffer = Buffer.concat([Buffer.from([this.trailingByte]), pcmBuffer]);
-    this.trailingByte = pcmBuffer.length % 2 ? pcmBuffer[pcmBuffer.length - 1] : null;
-    const count = Math.floor(pcmBuffer.length / 2);
-    for (let i = 0; i < count; i++) this.history.push(pcmBuffer.readInt16LE(i * 2));
+    let buf = Buffer.isBuffer(pcmBuffer) ? pcmBuffer : Buffer.from(pcmBuffer ?? []);
+    if (this.trailingByte !== null) buf = Buffer.concat([Buffer.from([this.trailingByte]), buf]);
+    this.trailingByte = buf.length % 2 ? buf[buf.length - 1] : null;
+    const count = Math.floor(buf.length / 2);
+    for (let i = 0; i < count; i++) this.history.push(buf.readInt16LE(i * 2));
     return this.emit();
   }
 

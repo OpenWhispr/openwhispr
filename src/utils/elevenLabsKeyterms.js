@@ -1,3 +1,11 @@
+// ElevenLabs lists Filipino rather than Tagalog, so "tl" goes out as "fil".
+const LANGUAGE_CODES = { tl: "fil" };
+
+export function normalizeElevenLabsLanguage(language) {
+  if (!language || language === "auto") return null;
+  return LANGUAGE_CODES[language] ?? language;
+}
+
 // ElevenLabs rejects the whole request (400) for a single keyterm outside its
 // documented limits, so terms that break them are dropped rather than sent.
 // It takes 1000 keyterms, but bills at least 20 seconds for a request with more

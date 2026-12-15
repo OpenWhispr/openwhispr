@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { AppState, Platform, View } from 'react-native';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { useHeaderHeight } from 'expo-router/react-navigation';
 import { SettingsRow, SettingsSection } from '@/components/ui/SettingsSection';
 import { SettingsScreen } from '@/components/ui/SettingsScreen';
@@ -10,9 +10,16 @@ import { Toast } from '@/components/ui/Toast';
 import { useConfigToggle } from '@/hooks/useConfigToggle';
 import { useToast } from '@/hooks/useToast';
 import { confirmDestructive } from '@/lib/alerts';
-import { WORKFLOW_LABELS, WORKFLOWS, cloudAccessFor, workflowSummary } from '@/lib/aiWorkflows';
-import { getLocalReasoningReadiness } from '@/lib/localReasoning';
+import {
+  WORKFLOW_LABELS,
+  WORKFLOWS,
+  cloudAccessFor,
+  workflowSelection,
+  workflowSummary,
+} from '@/lib/aiWorkflows';
+import { isLocalCleanupOptionKey, type LocalCleanupChoice } from '@/lib/localCleanupCatalog';
 import type { InferenceSelection, MobileInferenceScope } from '@/lib/mobileProviders';
+import { resolveLocalCleanupChoice } from '@/services/reasoning/LocalCleanupModelService';
 import {
   clearProviderCredentials,
   getProviderCredentialReference,
@@ -21,6 +28,7 @@ import {
 } from '@/services/providers/ProviderCredentials';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useConfigStore } from '@/store/useConfigStore';
+import { useModelDownloadStore } from '@/store/useModelDownloadStore';
 import { useProcessingModeStore } from '@/store/useProcessingModeStore';
 import type { LocalReasoningReadiness } from '@/types';
 
@@ -80,12 +88,19 @@ export default function AIModelsScreen(): React.JSX.Element {
   const activeMode = useProcessingModeStore((state) => state.activeMode);
   const cloudAccess = useAuthStore((state) => cloudAccessFor(state.user));
   const [localReadiness, setLocalReadiness] = useState<LocalReasoningReadiness | null>(null);
+  const [cleanupChoice, setCleanupChoice] = useState<LocalCleanupChoice | null>(null);
+  const completedCount = useModelDownloadStore((state) => state.completedCount);
   const localIntelligenceEnabled = config?.appleLocalIntelligenceEnabled ?? true;
   const handleToggleLocalIntelligence = useConfigToggle('appleLocalIntelligenceEnabled');
   const [busy, setBusy] = useState(false);
   const { toast, showToast } = useToast();
   const headerHeight = useHeaderHeight();
   const [missingKeys, setMissingKeys] = useState<MobileInferenceScope[]>([]);
+  const cleanupSelection = workflowSelection(config, 'cleanup', activeMode, cloudAccess);
+  const pickedCleanupModel =
+    cleanupSelection.mode === 'local' && isLocalCleanupOptionKey(cleanupSelection.modelId)
+      ? cleanupSelection.modelId
+      : undefined;
 
   useEffect(() => {
     if (Platform.OS !== 'ios') return undefined;
@@ -107,29 +122,39 @@ export default function AIModelsScreen(): React.JSX.Element {
     };
   }, [config]);
 
-  useEffect(() => {
-    let cancelled = false;
-    if (!localIntelligenceEnabled) {
-      setLocalReadiness({ status: 'disabled', tokenCounting: false });
+  useFocusEffect(
+    useCallback(() => {
+      let cancelled = false;
+      if (!localIntelligenceEnabled) {
+        setLocalReadiness({ status: 'disabled', tokenCounting: false });
+      }
+      const check = (): void => {
+        resolveLocalCleanupChoice(pickedCleanupModel, {
+          refreshAppleReadiness: localIntelligenceEnabled,
+        })
+          .then(({ choice, appleReadiness }) => {
+            if (cancelled) return;
+            if (localIntelligenceEnabled) {
+              setLocalReadiness(appleReadiness);
+              setCleanupChoice(choice);
+            } else {
+              setCleanupChoice(choice.engine === 'openwhispr-gguf' ? choice : null);
+            }
+          })
+          .catch(() => undefined);
+      };
+      check();
+      // Apple Intelligence is turned on, or finishes its model, outside the app.
+      const subscription = AppState.addEventListener('change', (state) => {
+        if (state === 'active') check();
+      });
       return () => {
         cancelled = true;
+        subscription.remove();
       };
-    }
-    const check = (): void => {
-      getLocalReasoningReadiness({ refresh: true }).then((readiness) => {
-        if (!cancelled) setLocalReadiness(readiness);
-      });
-    };
-    check();
-    // Apple Intelligence is turned on, or finishes its model, outside the app.
-    const subscription = AppState.addEventListener('change', (state) => {
-      if (state === 'active') check();
-    });
-    return () => {
-      cancelled = true;
-      subscription.remove();
-    };
-  }, [localIntelligenceEnabled]);
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [completedCount, localIntelligenceEnabled, pickedCleanupModel]),
+  );
 
   function removeAllCredentials(): void {
     confirmDestructive(
@@ -168,6 +193,7 @@ export default function AIModelsScreen(): React.JSX.Element {
               subtitle={workflowSummary(config, scope, activeMode, {
                 keyMissing: missingKeys.includes(scope),
                 onDeviceUnavailable,
+                localCleanupChoice: scope === 'cleanup' ? cleanupChoice : undefined,
                 cloudAccess,
               })}
               onPress={() => router.push({ pathname: '/(account)/ai-workflow', params: { scope } })}

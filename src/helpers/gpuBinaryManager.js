@@ -23,11 +23,33 @@ const FALLBACK_ASSET_SIZE = 100_000_000;
 const DELETE_MAX_RETRIES = 5;
 const DELETE_RETRY_DELAY_MS = 100;
 
+const GITHUB_TAG_RELEASE_API_PATTERN =
+  /^https:\/\/api\.github\.com\/repos\/([^/]+\/[^/]+)\/releases\/tags\/([^/?#]+)$/;
+
 function githubReleaseHeaders() {
   const headers = { Accept: "application/vnd.github+json" };
   const token = process.env.GITHUB_TOKEN || process.env.GH_TOKEN;
   if (token) headers.Authorization = `Bearer ${token}`;
   return headers;
+}
+
+// When a pack pins both the exact asset filename and its sha256 for a fixed release
+// tag, download straight from github.com's release CDN instead of querying
+// api.github.com (which enforces a 60 req/hr unauthenticated per-IP limit, #3767).
+function resolvePinnedGithubReleaseAsset(releaseUrl, assetConfig, expectedDigests, expectedSizes) {
+  if (!assetConfig.assetName || !expectedDigests?.[assetConfig.assetName]) return null;
+  const match = GITHUB_TAG_RELEASE_API_PATTERN.exec(releaseUrl || "");
+  if (!match) return null;
+  const [, repo, rawTag] = match;
+  const tag = decodeURIComponent(rawTag);
+  return {
+    asset: {
+      name: assetConfig.assetName,
+      browser_download_url: `https://github.com/${repo}/releases/download/${encodeURIComponent(tag)}/${encodeURIComponent(assetConfig.assetName)}`,
+      size: expectedSizes?.[assetConfig.assetName] || 0,
+    },
+    version: tag,
+  };
 }
 
 function sha256File(filePath) {
@@ -137,6 +159,14 @@ class GpuBinaryManager {
   }
 
   async _resolveAsset(assetConfig) {
+    const pinned = resolvePinnedGithubReleaseAsset(
+      this.config.releaseUrl,
+      assetConfig,
+      this.config.expectedDigests,
+      this.config.expectedSizes
+    );
+    if (pinned) return pinned;
+
     const release = await fetchJson(this.config.releaseUrl, { headers: githubReleaseHeaders() });
     if (!release?.assets) throw new Error(`Could not fetch ${this.config.name} release info`);
 

@@ -1,12 +1,13 @@
 import { useEffect } from "react";
 import { useTranslation } from "react-i18next";
-import { ORUKEET_MODEL } from "../helpers/dictationStreamingRouting";
+import { HOSTED_STT_MODEL } from "../helpers/dictationStreamingRouting";
 import { selfHostedSttHeaderProblem } from "../helpers/selfHostedSttHeaders.js";
 import { useConnectionAutoCheck } from "../hooks/useConnectionAutoCheck";
 import { useCredentialDraft } from "../hooks/useCredentialDraft";
 import { useFocusHold } from "../hooks/useFocusHold";
 import { useTypingPause } from "../hooks/useTypingPause";
 import type { SelfHostedSttHeader } from "../stores/settingsStore";
+import { withHttpsScheme } from "../utils/urlUtils";
 import { Button } from "./ui/button";
 import { ConnectionCheckAnnouncer } from "./ui/ConnectionCheckAnnouncer";
 import { ProviderCheckField } from "./ui/ProviderCheckField";
@@ -67,7 +68,7 @@ export default function SelfHostedPanel({
       Boolean(onModelChange && url.trim() && trimmedModel) &&
       // The app sends this model's server a key this panel has no field for, so a check
       // could only ask without it.
-      trimmedModel !== ORUKEET_MODEL &&
+      trimmedModel !== HOSTED_STT_MODEL &&
       // A header no server takes is shown on its row instead.
       problems.every((problem) => !problem) &&
       // A hidden panel is not ready to ask; a shown one asks again, and the main process
@@ -106,7 +107,13 @@ export default function SelfHostedPanel({
           value={url}
           onChange={(e) => onUrlChange(e.target.value)}
           onFocus={urlHold.onFocus}
-          onBlur={urlHold.onBlur}
+          onBlur={(event) => {
+            urlHold.onBlur(event);
+            const committed = withHttpsScheme(url);
+            if (committed && committed !== url) {
+              onUrlChange(committed);
+            }
+          }}
           placeholder={placeholderUrl}
           autoComplete="off"
           spellCheck={false}

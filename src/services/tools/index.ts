@@ -1,17 +1,24 @@
 import { productHelpTools } from "./productHelpTools";
 import { ToolRegistry } from "./ToolRegistry";
 import { createSearchNotesTool } from "./searchNotesTool";
+import { createListNotesTool } from "./listNotesTool";
 import { createGetNoteTool } from "./getNoteTool";
 import { createCreateNoteTool } from "./createNoteTool";
 import { createUpdateNoteTool } from "./updateNoteTool";
+import { createDeleteNoteTool } from "./deleteNoteTool";
 import { createListFoldersTool } from "./listFoldersTool";
+import { createManageFolderTool } from "./folderTools";
 import type { NoteScope } from "./noteScope";
 import { clipboardTool } from "./clipboardTool";
 import { webSearchTool } from "./webSearchTool";
 import { calendarTool } from "./calendarTool";
 import { calendarAvailabilityTool } from "./calendarAvailabilityTool";
 import { createSnippetTool, createUpdateSnippetsTool, type SnippetActions } from "./snippetTool";
-import { createUpdateDictionaryTool, type DictionaryActions } from "./dictionaryTool";
+import {
+  createListDictionaryTool,
+  createUpdateDictionaryTool,
+  type DictionaryActions,
+} from "./dictionaryTool";
 import {
   registerConnectorTools,
   type ConnectorToolSettings,
@@ -22,8 +29,11 @@ import {
   type InteractionToolOptions,
 } from "./interactionTools";
 import {
+  createDeleteSkillTool,
+  createInspectSkillTool,
   createLoadSkillTool,
   createProposeSkillTool,
+  createToggleSkillTool,
   createUpdateSkillTool,
   type SkillToolDeps,
 } from "./skillTools";
@@ -77,6 +87,7 @@ export function createToolRegistry(settings: ToolRegistrySettings): ToolRegistry
     for (const tool of productHelpTools) registry.register(tool);
 
   const useCloudSearch = settings.isSignedIn && settings.cloudBackupEnabled;
+  const canConfirm = Boolean(settings.interactions);
   const noteScope: NoteScope = {
     spaceIds: settings.scopeSpaceIds,
     protectNotes: settings.protectNotes,
@@ -97,16 +108,32 @@ export function createToolRegistry(settings: ToolRegistrySettings): ToolRegistry
   );
   const getNoteTool = createGetNoteTool(noteScope);
   registry.register(getNoteTool);
+  if (settings.openNoteId == null) {
+    registry.register(
+      createListNotesTool({
+        fixedScope: settings.searchScope,
+        scopeSpaceIds: noteScope.spaceIds,
+        protectNotes: settings.protectNotes,
+      })
+    );
+  }
   registry.register(createCreateNoteTool(noteScope));
-  if (!settings.keepNotesUnchanged) registry.register(createUpdateNoteTool(noteScope));
+  if (!settings.keepNotesUnchanged) {
+    registry.register(createUpdateNoteTool(noteScope));
+    if (canConfirm && settings.openNoteId == null) {
+      registry.register(createDeleteNoteTool(noteScope));
+      registry.register(createManageFolderTool(noteScope));
+    }
+  }
   registry.register(createListFoldersTool(noteScope));
   registry.register(clipboardTool);
 
   if (settings.vocabulary) {
     const snippets = settings.vocabulary.getSnippets();
-    if (snippets.length > 0) registry.register(createSnippetTool(snippets));
-    registry.register(createUpdateDictionaryTool(settings.vocabulary));
+    if (snippets.length > 0) registry.register(createSnippetTool(settings.vocabulary));
     registry.register(createUpdateSnippetsTool(settings.vocabulary));
+    registry.register(createListDictionaryTool(settings.vocabulary));
+    registry.register(createUpdateDictionaryTool(settings.vocabulary));
   }
 
   if (settings.isSignedIn && settings.webSearchEnabled) {
@@ -131,17 +158,19 @@ export function createToolRegistry(settings: ToolRegistrySettings): ToolRegistry
     for (const tool of createInteractionTools(settings.interactions)) registry.register(tool);
   }
   if (settings.skills) {
-    const hasSkills = settings.skills.usable.length > 0;
-    if (hasSkills) {
+    const allSkills = settings.skills.all ? settings.skills.all() : settings.skills.usable;
+    const hasSavedSkills = allSkills.length > 0;
+    const hasUsableSkills = settings.skills.usable.length > 0;
+    if (hasSavedSkills) {
+      registry.register(createInspectSkillTool(settings.skills));
+      registry.register(createToggleSkillTool(settings.skills));
+      if (canConfirm) registry.register(createDeleteSkillTool(settings.skills));
+    }
+    if (hasUsableSkills) {
       registry.register(createLoadSkillTool(settings.skills));
       registry.register(createUpdateSkillTool(settings.skills.usable));
     }
-    // A skill card writes only on this computer, so it needs no sign-in, plan or connector.
-    // Someone with no skills makes their first through the skill creator, so every other
-    // request leaves the tool out.
-    if (hasSkills || settings.skills.creatorAttached) {
-      registry.register(createProposeSkillTool());
-    }
+    registry.register(createProposeSkillTool(hasSavedSkills));
   }
 
   return registry;

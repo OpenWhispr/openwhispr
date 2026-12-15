@@ -1,3 +1,4 @@
+import type { TFunction } from "i18next";
 import {
   isCardlessTrial,
   type PersonalAction,
@@ -6,7 +7,16 @@ import {
 } from "../../../lib/personalPlanState";
 import { CONTACT_SALES_URL } from "../../../lib/contactSales";
 import { storeSubscriptionsUrl } from "../../../lib/upsell";
-import type { BusinessCardAction, EnterpriseCardAction } from "./PlansGrid";
+import type { BusinessTileAction } from "../../../lib/workspaceBilling";
+import { storeManageLabelKey, translationParams } from "./billingFormat";
+import type { BillingTone } from "./billingTones";
+import type {
+  BusinessCardAction,
+  EnterpriseCardAction,
+  FreeCardAction,
+  PlanCardId,
+  ProCardAction,
+} from "./PlansGrid";
 
 export type PersonalProCardKind =
   "subscribe" | "current" | "covered" | "signIn" | "downgrade" | "none";
@@ -22,18 +32,20 @@ export interface PersonalPlanHandlers {
   createWorkspace: () => void;
 }
 
+type PersonalProCardUsage = Pick<
+  PersonalUsage,
+  | "isPersonallySubscribed"
+  | "isPastDue"
+  | "isTrial"
+  | "plan"
+  | "storeBilling"
+  | "entitledWorkspaceIds"
+>;
+
 export function personalProCardKind(input: {
   signedIn: boolean;
   state: PersonalPlanState;
-  usage: Pick<
-    PersonalUsage,
-    | "isPersonallySubscribed"
-    | "isPastDue"
-    | "isTrial"
-    | "plan"
-    | "storeBilling"
-    | "entitledWorkspaceIds"
-  > | null;
+  usage: PersonalProCardUsage | null;
 }): PersonalProCardKind {
   const { signedIn, state, usage } = input;
   if (!signedIn) return "signIn";
@@ -126,4 +138,119 @@ export function personalBusyAction(input: {
   if (input.proCheckoutOpening) return "subscribePro";
   if (input.isRetrying) return "retry";
   return input.isOpeningBilling ? input.portalAction : null;
+}
+
+type ManageablePersonalAction = Extract<
+  PersonalAction,
+  { kind: "manageBilling" | "updatePayment" | "manageInStore" }
+>;
+
+function isManageablePersonalAction(action: PersonalAction): action is ManageablePersonalAction {
+  return (
+    action.kind === "manageBilling" ||
+    action.kind === "updatePayment" ||
+    action.kind === "manageInStore"
+  );
+}
+
+export function personalPlanGridCards(input: {
+  signedIn: boolean;
+  state: PersonalPlanState;
+  usage: (PersonalProCardUsage & { checkoutLoading?: boolean }) | null;
+  businessTile: BusinessTileAction;
+  busyAction: PersonalAction["kind"] | null;
+  proCheckoutOpening: boolean;
+  previewLoading: boolean;
+  t: TFunction;
+  formatDate: (iso: string) => string;
+  onPersonalAction: (action: PersonalAction) => void;
+  onSubscribePro: (interval: BillingIntervalChoice) => void;
+  onDowngradePro: (interval: BillingIntervalChoice) => void;
+}): {
+  currentTier: PlanCardId | undefined;
+  currentBadge: { label: string; tone: BillingTone } | undefined;
+  free: FreeCardAction;
+  pro: ProCardAction;
+  business: BusinessCardAction;
+} {
+  const {
+    signedIn,
+    state,
+    usage,
+    businessTile,
+    busyAction,
+    proCheckoutOpening,
+    previewLoading,
+    t,
+    formatDate,
+    onPersonalAction,
+    onSubscribePro,
+    onDowngradePro,
+  } = input;
+  const proKind = personalProCardKind({ signedIn, state, usage });
+  const ready = state.kind === "ready" ? state : null;
+  const currentTier: PlanCardId | undefined = !signedIn ? undefined : (ready?.tier ?? undefined);
+  const currentBadge = ready?.badge
+    ? {
+        label: t(
+          `settingsPage.billing.personal.${ready.badge.key}`,
+          translationParams(ready.badge.params, formatDate)
+        ),
+        tone: ready.badge.tone,
+      }
+    : undefined;
+  const manageAction = ready?.actions.find(isManageablePersonalAction);
+  const toCardManage = (action: ManageablePersonalAction) => ({
+    kind: "manage" as const,
+    label:
+      action.kind === "manageInStore"
+        ? t(storeManageLabelKey(action.store))
+        : t(`settingsPage.billing.personal.actions.${action.kind}`),
+    portalIcon: action.kind === "manageBilling",
+    busy: busyAction === action.kind,
+    disabled: isPortalAction(busyAction) && isPortalAction(action.kind),
+    onClick: () => onPersonalAction(action),
+  });
+
+  const free: FreeCardAction = !signedIn
+    ? { kind: "signIn" }
+    : !ready
+      ? { kind: "none" }
+      : ready.tier === "free"
+        ? manageAction
+          ? toCardManage(manageAction)
+          : { kind: "current" }
+        : manageAction && ready.tier !== null
+          ? {
+              kind: "downgrade",
+              busy: busyAction === "cancelPro" || busyAction === "cancelBusiness",
+              disabled: isPortalAction(busyAction),
+              onClick: () =>
+                onPersonalAction(
+                  manageAction.kind === "manageInStore"
+                    ? manageAction
+                    : { kind: ready.tier === "business" ? "cancelBusiness" : "cancelPro" }
+                ),
+            }
+          : { kind: "none" };
+
+  const pro: ProCardAction =
+    proKind === "subscribe"
+      ? { kind: "subscribe", busy: proCheckoutOpening, onClick: onSubscribePro }
+      : proKind === "downgrade"
+        ? {
+            kind: "downgrade",
+            busy: previewLoading || Boolean(usage?.checkoutLoading),
+            onClick: onDowngradePro,
+          }
+        : (proKind === "current" || ready?.tier === null) && manageAction
+          ? toCardManage(manageAction)
+          : { kind: proKind };
+
+  const business: BusinessCardAction =
+    ready?.tier === "business" && manageAction && businessTile.kind === "none"
+      ? toCardManage(manageAction)
+      : businessTile;
+
+  return { currentTier, currentBadge, free, pro, business };
 }

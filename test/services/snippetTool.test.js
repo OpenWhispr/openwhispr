@@ -89,9 +89,11 @@ test("registry exposes the vocabulary tools, and get_snippet only when snippets 
   const noVocabulary = createToolRegistry(settings);
 
   assert.match(withSnippets.get("get_snippet")?.description ?? "", /"investor ask"/);
+  assert.equal(withSnippets.get("list_dictionary")?.readOnly, true);
   assert.equal(withSnippets.get("update_dictionary")?.readOnly, false);
   assert.equal(withSnippets.get("update_snippets")?.readOnly, false);
   assert.equal(withoutSnippets.get("get_snippet"), undefined);
+  assert.match(withoutSnippets.get("update_snippets")?.description ?? "", /0 saved snippets/);
   assert.equal(withoutSnippets.get("update_snippets")?.readOnly, false);
   assert.equal(noVocabulary.get("update_dictionary"), undefined);
 });
@@ -148,4 +150,34 @@ test("the agent prompt tells the model when to fetch a snippet", async () => {
   assert.match(prompt, /Use get_snippet whenever the user names one of their saved snippets/);
   assert.match(prompt, /reproduce the returned text verbatim/);
   assert.doesNotMatch(getAgentSystemPrompt(["copy_to_clipboard"]), /get_snippet/);
+});
+
+test("get_snippet lists templates/variables when trigger is omitted and sees mid-turn updates", async () => {
+  const { createSnippetTool, createUpdateSnippetsTool } = await load();
+  let live = [...snippets, { trigger: "stamp", replacement: "Today is {{date}}" }];
+  const actions = {
+    getSnippets: () => live,
+    setSnippets: (next) => {
+      live = next;
+    },
+  };
+
+  const getTool = createSnippetTool(actions);
+  const listed = await getTool.execute({ query: "date" });
+  assert.equal(listed.success, true);
+  const parsed = JSON.parse(listed.data);
+  assert.equal(parsed.totalCount, 3);
+  assert.equal(parsed.snippets.length, 1);
+  assert.deepEqual(parsed.snippets[0].variables, ["date"]);
+
+  const updateTool = createUpdateSnippetsTool(actions);
+  const renamed = await updateTool.execute({
+    rename: [{ from: "Sign-off", to: "Warm sign-off" }],
+  });
+  assert.equal(renamed.success, true);
+  assert.deepEqual(renamed.data.renamed, [{ from: "Sign-off", to: "Warm sign-off" }]);
+
+  const fetched = await getTool.execute({ trigger: "warm sign-off" });
+  assert.equal(fetched.success, true);
+  assert.equal(fetched.data.text, "Best,\nGabe");
 });

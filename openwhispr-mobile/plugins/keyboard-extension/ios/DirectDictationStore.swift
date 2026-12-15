@@ -16,8 +16,8 @@ struct DirectDictationRecord: Codable, Equatable {
   var text: String?
   var originalText: String?
   var cleanupApplied: Bool?
-  /// "cloud", or the Local model's raw value ("parakeet-v2", "parakeet-v3"). Records written
-  /// before Local existed have none and are Cloud takes.
+  /// "cloud", or the Local model's raw value ("openwhispr-ribbon-1", "parakeet-v2", "parakeet-v3").
+  /// Records written before Local existed have none and are Cloud takes.
   var engine: String?
   /// The keyboard's target when the dictation started, so a resumed take translates into it.
   /// Only a Cloud take has one.

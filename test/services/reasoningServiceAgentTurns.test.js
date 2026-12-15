@@ -414,9 +414,9 @@ function cloudBridge() {
       }
       listeners.end({ requestId });
     },
-    fail(error) {
+    fail(error, extra = {}) {
       const [requestId] = startCalls.at(-1);
-      listeners.error({ requestId, error });
+      listeners.error({ requestId, error, ...extra });
     },
   };
 }
@@ -537,6 +537,8 @@ test("cloud screenshot recovery never replays emitted content, tool calls, later
   const { reasoningService } = await loadReasoningService(t, { electronAPI: bridge.electronAPI });
   for (const scenario of [
     "retry fails",
+    "stream outage",
+    "rate limit",
     "content",
     "tool call",
     "later step",
@@ -585,12 +587,16 @@ test("cloud screenshot recovery never replays emitted content, tool calls, later
         ],
         null
       );
-    } else {
-      bridge.fail("Stream interrupted");
+    } else if (scenario === "retry fails") {
+      bridge.fail("Vision request failed");
       await settle();
-      if (scenario === "retry fails" && bridge.startCalls.length === before + 2) {
+      if (bridge.startCalls.length === before + 2) {
         bridge.fail("Stream interrupted");
       }
+    } else if (scenario === "rate limit") {
+      bridge.fail("Vision rate limit", { status: 429 });
+    } else {
+      bridge.fail("Stream interrupted");
     }
     const result = await settled;
     assert.equal(
@@ -600,6 +606,7 @@ test("cloud screenshot recovery never replays emitted content, tool calls, later
     );
     assert.equal(executions, scenario === "later step" ? 1 : 0, scenario);
     if (scenario === "cancel") assert.equal(result.chunks.at(-1).finishReason, "abort");
+    else if (scenario === "rate limit") assert.match(result.error?.message ?? "", /rate limit/i);
     else assert.match(result.error?.message ?? "", /Stream interrupted/, scenario);
   }
 });

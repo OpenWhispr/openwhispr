@@ -134,6 +134,8 @@ public class AppGroupStorageModule: Module {
   public func definition() -> ModuleDefinition {
     Name("AppGroupStorage")
 
+    Constant("supportsKeyboardDirectPauseAudio") { true }
+
     Events(
       "onRecordingStopped",
       "onRecordingError",
@@ -979,6 +981,16 @@ public class AppGroupStorageModule: Module {
         "message": "Failed to start audio engine"
       ])
       logMarker("startRecording.audioEngineStartFailed", extra: "trigger=\(trigger)")
+      return false
+    }
+
+    // Re-check cancellation right before committing a Darwin clip: if the keyboard's startup
+    // timeout already fired and fell back to direct dictation while the engine was starting,
+    // abort here so the two recorders never fight over the microphone.
+    if trigger == "darwin.startNotification",
+       let defaults = UserDefaults(suiteName: appGroupId),
+       defaults.string(forKey: "keyboard_cancel_requested") == "1" {
+      logMarker("startRecording.abortedCancelled", extra: "trigger=\(trigger) jobId=\(jobId)")
       return false
     }
 

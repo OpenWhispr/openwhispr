@@ -242,18 +242,22 @@ test("reports symlinked files/dirs and non-file SKILL.md explicitly and refuses 
     error: "invalid",
   });
 
-  // 1. Symlinked SKILL.md file
+  // 1. Symlinked SKILL.md file (requires file symlink privileges on Windows)
   const claudeTargetDir = path.join(homeDir, ".claude", "skills", "openwhispr-cli");
   const outsideFile = path.join(homeDir, "outside.txt");
-  fs.mkdirSync(claudeTargetDir, { recursive: true });
-  fs.writeFileSync(outsideFile, "do not touch", "utf8");
-  fs.symlinkSync(outsideFile, path.join(claudeTargetDir, "SKILL.md"));
+  const { dirLinkType, needsSymlinks } = require("./harness/symlinks");
+  const hasFileSymlinks = !needsSymlinks.skip;
+  if (hasFileSymlinks) {
+    fs.mkdirSync(claudeTargetDir, { recursive: true });
+    fs.writeFileSync(outsideFile, "do not touch", "utf8");
+    fs.symlinkSync(outsideFile, path.join(claudeTargetDir, "SKILL.md"));
+  }
 
   // 2. Symlinked skill directory
   const outsideDir = path.join(homeDir, "outside-skill-dir");
   fs.mkdirSync(outsideDir, { recursive: true });
   fs.mkdirSync(path.join(homeDir, ".agents", "skills"), { recursive: true });
-  fs.symlinkSync(outsideDir, path.join(homeDir, ".agents", "skills", "openwhispr-cli"));
+  fs.symlinkSync(outsideDir, path.join(homeDir, ".agents", "skills", "openwhispr-cli"), dirLinkType);
 
   // 3. Non-file SKILL.md (directory)
   const dirAsSkillFile = path.join(
@@ -268,18 +272,22 @@ test("reports symlinked files/dirs and non-file SKILL.md explicitly and refuses 
 
   const status = await getAgentSkillsStatus(opts);
   const byId = Object.fromEntries(status.agents.map((a) => [a.id, a]));
-  assert.equal(byId["claude-code"].statuses["openwhispr-cli"].state, "symlink");
+  if (hasFileSymlinks) {
+    assert.equal(byId["claude-code"].statuses["openwhispr-cli"].state, "symlink");
+  }
   assert.equal(byId.codex.statuses["openwhispr-cli"].state, "symlink");
   assert.equal(byId.opencode.statuses["openwhispr-cli"].state, "invalid");
 
-  assert.deepEqual(
-    installAgentSkill("claude-code", "openwhispr-cli", { ...opts, overwrite: true }),
-    { ok: false, error: "symlink" }
-  );
-  assert.deepEqual(removeAgentSkill("claude-code", "openwhispr-cli", opts), {
-    ok: false,
-    error: "symlink",
-  });
+  if (hasFileSymlinks) {
+    assert.deepEqual(
+      installAgentSkill("claude-code", "openwhispr-cli", { ...opts, overwrite: true }),
+      { ok: false, error: "symlink" }
+    );
+    assert.deepEqual(removeAgentSkill("claude-code", "openwhispr-cli", opts), {
+      ok: false,
+      error: "symlink",
+    });
+  }
   assert.deepEqual(installAgentSkill("codex", "openwhispr-cli", { ...opts, overwrite: true }), {
     ok: false,
     error: "symlink",
@@ -292,7 +300,9 @@ test("reports symlinked files/dirs and non-file SKILL.md explicitly and refuses 
     ok: false,
     error: "invalidTarget",
   });
-  assert.equal(fs.readFileSync(outsideFile, "utf8"), "do not touch");
+  if (hasFileSymlinks) {
+    assert.equal(fs.readFileSync(outsideFile, "utf8"), "do not touch");
+  }
 });
 
 test("checkCliOnPath validates POSIX executability, Windows PATHEXT, and ignores extensionless win32 shims", async (t) => {

@@ -28,6 +28,7 @@ import { useAuthStore } from '@/store/useAuthStore';
 import { useHandoffStore } from '@/store/useHandoffStore';
 import { useAppInit } from '@/hooks/useAppInit';
 import { TranscriptionService } from '@/services/transcription/TranscriptionService';
+import { prewarmLocalCleanup } from '@/lib/prewarmLocalCleanup';
 import { getPrivateModeReadiness, promptLocalModelFallback } from '@/lib/privateMode';
 import { getPreferredTranscriptionLanguage } from '@/lib/transcriptionLanguage';
 import { accountRequiredForCloud, showAccountRequiredAlert } from '@/lib/accountAccess';
@@ -216,6 +217,18 @@ export default function HomeScreen() {
       }
     });
   }, [activeMode, localModelStatus]);
+
+  useEffect(() => {
+    if (
+      activeMode !== 'private' ||
+      localModelStatus !== 'ready' ||
+      isKeyboardHandoffSession ||
+      !dictatesInApp
+    ) {
+      return;
+    }
+    prewarmLocalCleanup({ context: 'recording' }).catch(() => undefined);
+  }, [activeMode, localModelStatus, isKeyboardHandoffSession, dictatesInApp]);
 
   const handleCancelHandoffRecording = () => {
     if (handoffTranscribing) return;

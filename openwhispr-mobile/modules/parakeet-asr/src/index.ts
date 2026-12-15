@@ -1,8 +1,8 @@
 import { requireNativeModule } from 'expo';
 import { Platform } from 'react-native';
 
-/** The two shipped Parakeet variants. Precision is fixed at int8 (applies to v3 only; v2 ignores it). */
-export type ParakeetVersion = 'v2' | 'v3';
+/** Shipped CoreML/FluidAudio TDT speech variants (Parakeet v2/v3 and OpenWhispr Ribbon 1). */
+export type ParakeetVersion = 'v2' | 'v3' | 'ribbon-1';
 
 /** Word-piece timing from the TDT decoder. Times are seconds from the start of the clip. */
 export interface ParakeetTokenTiming {
@@ -49,8 +49,18 @@ export interface ParakeetPrepareResult {
 
 /** What the JS downloader needs to fetch one version into the layout FluidAudio loads from. */
 export interface ParakeetModelSpec {
-  /** HuggingFace repo id, e.g. "FluidInference/parakeet-tdt-0.6b-v2-coreml". */
+  /** 'zip' for pinned archive releases (Ribbon 1); 'hf-tree' (default) for loose HuggingFace files. */
+  kind?: 'hf-tree' | 'zip';
+  /** HuggingFace repo id, e.g. "FluidInference/parakeet-tdt-0.6b-v2-coreml" or "OpenWhispr/ribbon-1". */
   repo: string;
+  /** Direct archive URL when kind === 'zip'. */
+  url?: string;
+  /** Expected lowercase hex SHA-256 of the archive when kind === 'zip'. */
+  sha256?: string;
+  /** Exact archive size in bytes when kind === 'zip'. */
+  expectedSizeBytes?: number;
+  /** Top-level directory stripped inside the archive when kind === 'zip'. */
+  archiveRoot?: string;
   /** Absolute path (no file:// scheme) of the directory FluidAudio loads this version from. */
   directory: string;
   /**
@@ -78,6 +88,18 @@ export interface MemorySample {
 interface NativeParakeetASR {
   isModelDownloaded(version: ParakeetVersion): Promise<boolean>;
   modelSpec(version: ParakeetVersion): Promise<ParakeetModelSpec>;
+  installZipArchive(
+    zipUri: string,
+    version: ParakeetVersion,
+    expectedSha256: string | null,
+    archiveRoot: string | null,
+  ): Promise<void>;
+  verifyFileSha256(
+    filePath: string,
+    expectedSha256: string,
+    expectedBytes: number | null,
+  ): Promise<void>;
+  cleanupModelsDirectory(): Promise<string>;
   deleteModel(version: ParakeetVersion): Promise<void>;
   modelSizeBytes(version: ParakeetVersion): Promise<number>;
   deviceInfo(): Promise<DeviceInfo>;
@@ -122,6 +144,35 @@ export const ParakeetASR = {
   /** Repo id, install and staging directories, and required entries for a version, from FluidAudio's own model tables. */
   async modelSpec(version: ParakeetVersion): Promise<ParakeetModelSpec> {
     return requireNative().modelSpec(version);
+  },
+
+  /** Verify SHA-256, stream-extract a CoreML zip archive, and atomically install it for `version`. */
+  async installZipArchive(
+    zipUri: string,
+    version: ParakeetVersion,
+    expectedSha256?: string,
+    archiveRoot?: string,
+  ): Promise<void> {
+    await requireNative().installZipArchive(
+      zipUri,
+      version,
+      expectedSha256 ?? null,
+      archiveRoot ?? null,
+    );
+  },
+
+  /** Verify a file's optional exact byte count and streaming SHA-256 natively. */
+  async verifyFileSha256(
+    filePath: string,
+    expectedSha256: string,
+    expectedBytes?: number,
+  ): Promise<void> {
+    await requireNative().verifyFileSha256(filePath, expectedSha256, expectedBytes ?? null);
+  },
+
+  /** Application Support/CleanupModels directory (excluded from iCloud backup), or null off-iOS. */
+  async cleanupModelsDirectory(): Promise<string | null> {
+    return NativeModule ? NativeModule.cleanupModelsDirectory() : null;
   },
 
   async deleteModel(version: ParakeetVersion): Promise<void> {

@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 
 const { personalPlanState, showsCreatorLink } = require("../../src/lib/personalPlanState.ts");
 const {
+  personalPlanGridCards,
   personalProCardKind,
 } = require("../../src/components/settings/billing/personalGridHandlers.ts");
 const { isPastDueUsage, normalizeUsage, storeBillingOf } = require("../../src/lib/usageStore.ts");
@@ -873,4 +874,53 @@ test("a discounted monthly Pro subscriber sees the invoice amount without a cata
   assert.equal(result.price, null);
   assert.equal(result.badge.key, "badges.monthly");
   assert.deepEqual(result.details[0].value, { kind: "invoice", ...next_invoice });
+});
+
+test("personalPlanGridCards maps Free, Pro, and Business card actions across personal tiers", () => {
+  const triggered = [];
+  const gridFor = (usageOverrides = {}, businessTile = VIEW_WORKSPACE) => {
+    const u = usage(usageOverrides);
+    const s = state(usageOverrides, { businessAction: businessTile });
+    return personalPlanGridCards({
+      signedIn: true,
+      state: s,
+      usage: u,
+      businessTile,
+      busyAction: null,
+      proCheckoutOpening: false,
+      previewLoading: false,
+      t: (key) => key,
+      formatDate: (iso) => iso,
+      onPersonalAction: (action) => triggered.push(action),
+      onSubscribePro: (interval) => triggered.push({ kind: "subscribePro", interval }),
+      onDowngradePro: (interval) => triggered.push({ kind: "downgradePro", interval }),
+    });
+  };
+
+  const freeGrid = gridFor();
+  assert.equal(freeGrid.currentTier, "free");
+  assert.equal(freeGrid.free.kind, "current");
+  assert.equal(freeGrid.pro.kind, "subscribe");
+  assert.deepEqual(freeGrid.business, VIEW_WORKSPACE);
+
+  const proGrid = gridFor(STRIPE_PRO);
+  assert.equal(proGrid.currentTier, "pro");
+  assert.equal(proGrid.free.kind, "downgrade");
+  assert.equal(proGrid.pro.kind, "manage");
+  assert.equal(proGrid.pro.portalIcon, true);
+  proGrid.free.onClick();
+  assert.deepEqual(triggered.pop(), { kind: "cancelPro" });
+
+  const bizGrid = gridFor({ ...STRIPE_PRO, plan: "business" }, { kind: "none" });
+  assert.equal(bizGrid.currentTier, "business");
+  assert.equal(bizGrid.free.kind, "downgrade");
+  assert.equal(bizGrid.pro.kind, "downgrade");
+  assert.equal(bizGrid.business.kind, "manage");
+  bizGrid.free.onClick();
+  assert.deepEqual(triggered.pop(), { kind: "cancelBusiness" });
+
+  const storeGrid = gridFor(store("active", "play_store"));
+  assert.equal(storeGrid.pro.kind, "manage");
+  assert.equal(storeGrid.pro.portalIcon, false);
+  assert.equal(storeGrid.pro.label, "settingsPage.account.billing.manageInGooglePlay");
 });

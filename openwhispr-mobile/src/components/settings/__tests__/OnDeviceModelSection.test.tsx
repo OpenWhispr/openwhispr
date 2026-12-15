@@ -1,5 +1,6 @@
 import React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import { fireEvent, render, screen, within } from '@testing-library/react-native';
+import type { DownloadableModelKey, ModelDownloadEntry } from '@/store/useModelDownloadStore';
 
 const mockPush = jest.fn();
 const mockPickLocalModel = jest.fn().mockResolvedValue(undefined);
@@ -11,6 +12,18 @@ let mockAvailability = {
   whisperDownloaded: false,
 };
 
+const IDLE_DOWNLOADS = (): Record<DownloadableModelKey, ModelDownloadEntry> => ({
+  'openwhispr-ribbon-1': { status: 'idle', progress: 0 },
+  'parakeet-v2': { status: 'idle', progress: 0 },
+  'parakeet-v3': { status: 'idle', progress: 0 },
+  'whisper-base': { status: 'idle', progress: 0 },
+  'openwhispr-text-edit-0.8b-v1-q8_0': { status: 'idle', progress: 0 },
+  'openwhispr-text-edit-2b-v1-q4_k_m': { status: 'idle', progress: 0 },
+  'openwhispr-text-edit-4b-v1-q4_k_m': { status: 'idle', progress: 0 },
+});
+
+let mockDownloads: Record<DownloadableModelKey, ModelDownloadEntry> = IDLE_DOWNLOADS();
+
 jest.mock('@/components/ui/Text', () => ({ Text: require('react-native').Text }));
 jest.mock('@/components/ui/SystemIcon', () => ({ SystemIcon: () => null }));
 jest.mock('expo-router', () => ({
@@ -18,7 +31,8 @@ jest.mock('expo-router', () => ({
   useFocusEffect: (effect: () => void) => require('react').useEffect(effect, [effect]),
 }));
 jest.mock('@/store/useModelDownloadStore', () => ({
-  useModelDownloadStore: (selector: (state: unknown) => unknown) => selector({ completedCount: 0 }),
+  useModelDownloadStore: (selector: (state: unknown) => unknown) =>
+    selector({ completedCount: 0, downloads: mockDownloads }),
 }));
 jest.mock('@/lib/transcriptionLanguage', () => ({
   getPreferredTranscriptionLanguages: () => mockLanguages,
@@ -41,6 +55,7 @@ function isSelected(title: string): boolean {
 beforeEach(() => {
   jest.clearAllMocks();
   mockLanguages = ['en'];
+  mockDownloads = IDLE_DOWNLOADS();
   mockAvailability = {
     parakeetSupported: true,
     parakeetV2Downloaded: true,
@@ -89,10 +104,13 @@ it('shows the picked model as selected and can go back to Automatic', async () =
   expect(mockPickLocalModel).toHaveBeenCalledWith('dictation', undefined);
 });
 
-it('sends a model that is not downloaded to the download screen', async () => {
+it('opens the speech models with the tapped model downloading', async () => {
   render(<OnDeviceModelSection scope="dictation" picked={undefined} />);
   fireEvent.press(await screen.findByText('Whisper base'));
-  expect(mockPush).toHaveBeenCalledWith('/(account)/model-download');
+  expect(mockPush).toHaveBeenCalledWith({
+    pathname: '/(account)/model-download',
+    params: { kind: 'speech', download: 'whisper-base' },
+  });
   expect(mockPickLocalModel).not.toHaveBeenCalled();
 });
 
@@ -154,4 +172,44 @@ it('explains the auto-detect limit when Automatic falls back to v3', async () =>
   await screen.findByText(/Using Parakeet v3\. Auto-detect is limited to 25 European languages\./);
   expect(isSelected('Automatic')).toBe(true);
   expect(screen.queryByText(/doesn't cover your languages/i)).toBeNull();
+});
+
+it('shows live download progress, preparing, and error states on non-downloaded rows and navigates on press', async () => {
+  mockAvailability = {
+    parakeetSupported: true,
+    parakeetV2Downloaded: false,
+    parakeetV3Downloaded: false,
+    whisperDownloaded: false,
+  };
+  mockDownloads = {
+    ...IDLE_DOWNLOADS(),
+    'openwhispr-ribbon-1': { status: 'downloading', progress: 0.42 },
+    'parakeet-v2': { status: 'preparing', progress: 1 },
+    'whisper-base': { status: 'error', progress: 0, error: 'Failed' },
+  };
+  render(<OnDeviceModelSection scope="dictation" picked={undefined} />);
+
+  function rowFor(title: string) {
+    let node = screen.getByText(title).parent;
+    while (node && node.props.accessibilityRole !== 'button') node = node.parent;
+    return node!;
+  }
+
+  await screen.findByText('OpenWhispr Ribbon 1');
+  expect(within(rowFor('OpenWhispr Ribbon 1')).getByText('42%')).toBeTruthy();
+  expect(within(rowFor('Parakeet v2')).getByText('Preparing…')).toBeTruthy();
+  expect(within(rowFor('Whisper base')).getByText('Failed')).toBeTruthy();
+  expect(within(rowFor('Parakeet v3')).getByText('Download')).toBeTruthy();
+
+  fireEvent.press(screen.getByText('OpenWhispr Ribbon 1'));
+  expect(mockPush).toHaveBeenCalledWith({
+    pathname: '/(account)/model-download',
+    params: { kind: 'speech', download: 'openwhispr-ribbon-1' },
+  });
+
+  fireEvent.press(screen.getByText('Whisper base'));
+  expect(mockPush).toHaveBeenCalledWith({
+    pathname: '/(account)/model-download',
+    params: { kind: 'speech', download: 'whisper-base' },
+  });
 });
