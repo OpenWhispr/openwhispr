@@ -379,9 +379,15 @@ private enum AudioTranscoder {
     return url
   }
 
-  private static func makeTempUrl(suffix: String, fileExtension: String) -> URL {
+  // Write temp files into Caches rather than NSTemporaryDirectory(): expo-file-system's scoped
+  // directories include Caches/Documents/Application Support/App Groups, whereas NSTemporaryDirectory
+  // falls through to an unstandardized `.../file.wav/..` write check that fails FileSystem.moveAsync.
+  static func makeTempUrl(suffix: String, fileExtension: String) -> URL {
+    let baseDir =
+      FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+      ?? URL(fileURLWithPath: NSTemporaryDirectory())
     let name = "audiotools_\(suffix).\(fileExtension)"
-    return URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(name)
+    return baseDir.appendingPathComponent(name)
   }
 
   private static func writeInt16Pcm(
@@ -559,8 +565,10 @@ private enum OggSplitter {
             )
           )
         }
-        let chunkUrl = URL(fileURLWithPath: NSTemporaryDirectory())
-          .appendingPathComponent("audiotools_\(batchId)_opus-\(String(format: "%03d", groupIndex)).ogg")
+        let chunkUrl = AudioTranscoder.makeTempUrl(
+          suffix: "\(batchId)_opus-\(String(format: "%03d", groupIndex))",
+          fileExtension: "ogg"
+        )
         chunkUris.append(chunkUrl.absoluteString)
         try Data(out).write(to: chunkUrl)
       }

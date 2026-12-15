@@ -1401,8 +1401,25 @@ export const useNotesStore = create<NotesStore>((set, get) => ({
       const destUri = meetingRecordingUri(note.id);
       managedUri = destUri;
       await FileSystem.deleteAsync(destUri, { idempotent: true });
-      await FileSystem.moveAsync({ from: transcoded.uri, to: destUri });
-      movedToManaged = true;
+      try {
+        await FileSystem.moveAsync({ from: transcoded.uri, to: destUri });
+        movedToManaged = true;
+      } catch (moveError) {
+        // Older iOS binaries wrote AudioTools temp WAVs to NSTemporaryDirectory(), where
+        // expo-file-system's moveAsync fails its unstandardized `.../file.wav/..` write check
+        // with "File '.../..' is not writable". Fall back to copyAsync (which checks fromUrl.path
+        // directly) and let `finally` delete the temp file natively via AudioTools.cleanup.
+        const moveMessage =
+          moveError instanceof Error ? moveError.message : String(moveError ?? '');
+        const isUnwritableTempSource =
+          /not writable/i.test(moveMessage) ||
+          (Boolean(FileSystem.cacheDirectory) &&
+            !transcoded.uri.startsWith(FileSystem.cacheDirectory!));
+        if (!isUnwritableTempSource || typeof FileSystem.copyAsync !== 'function') {
+          throw moveError;
+        }
+        await FileSystem.copyAsync({ from: transcoded.uri, to: destUri });
+      }
       await excludeMeetingFileFromBackup(destUri);
       notesRepository.updateNoteMeta(note.id, {
         sourceFile: destUri,
