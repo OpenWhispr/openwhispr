@@ -79,6 +79,9 @@ extension AutocorrectParameters {
     case "vowelTransposition": vowelTransposition = value
     case "distantTransposition": distantTransposition = value
     case "unknownSentenceStart": unknownSentenceStart = value
+    case "spatialWeight": spatialWeight = value
+    case "spatialAmbiguousThreshold": spatialAmbiguousThreshold = value
+    case "retroactiveSpatialMargin": retroactiveSpatialMargin = value
     default: fatalError("Unknown parameter \(name)")
     }
   }

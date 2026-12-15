@@ -24,6 +24,7 @@ import { useTranscriptStore } from '@/store/useTranscriptStore';
 import { useProcessingModeStore } from '@/store/useProcessingModeStore';
 import { useModelDownloadStore } from '@/store/useModelDownloadStore';
 import { useUsageStore } from '@/store/useUsageStore';
+import { useConfigStore } from '@/store/useConfigStore';
 import { useAuthStore } from '@/store/useAuthStore';
 import { useHandoffStore } from '@/store/useHandoffStore';
 import { useAppInit } from '@/hooks/useAppInit';
@@ -53,6 +54,9 @@ import { KeyboardFullAccessBanner } from '@/components/features/KeyboardFullAcce
 import { KeyboardHandoffReturnView } from '@/components/features/KeyboardHandoffReturnView';
 import { returnToHost, selectHandoffView } from '@/lib/handoffReturn';
 import { HardwareKeyboardNudgeBanner } from '@/components/features/HardwareKeyboardNudgeBanner';
+import { WrappedBanner } from '@/components/features/wrapped/WrappedBanner';
+import { WrappedModal } from '@/components/features/wrapped/WrappedModal';
+import { isWrapped2026Active } from '@/components/features/wrapped/wrappedSlides';
 import { DictationAnalyticsCarousel } from '@/components/features/DictationAnalyticsCarousel';
 import { SwipeableCard } from '@/components/ui/SwipeableCard';
 import { Glass } from '@/components/ui/Glass';
@@ -152,7 +156,20 @@ export default function HomeScreen() {
   const keyboardInstalled = useKeyboardInstalled();
   const dictatesInApp = !hasOpenWhisprKeyboard();
   const [inAppDictationBusy, setInAppDictationBusy] = useState(false);
+  const showWrappedBanner = useConfigStore((state) =>
+    Boolean(state.config && !state.config.wrapped2026BannerDismissedAt && isWrapped2026Active()),
+  );
+  const updateConfig = useConfigStore((state) => state.updateConfig);
+  const [wrappedModalVisible, setWrappedModalVisible] = useState(false);
   const { handleUsageLimitReached, isRecoveringUsageLimit } = useUsageLimitRecovery();
+
+  const dismissWrappedBanner = useCallback(() => {
+    updateConfig({ wrapped2026BannerDismissedAt: new Date().toISOString() }).catch(() => undefined);
+  }, [updateConfig]);
+
+  useEffect(() => {
+    if (isKeyboardHandoffSession) setWrappedModalVisible(false);
+  }, [isKeyboardHandoffSession]);
 
   const showCopied = useCallback(() => {
     setShowCopiedToast(true);
@@ -447,6 +464,8 @@ export default function HomeScreen() {
         onClose={closeTranscriptModal}
       />
 
+      <WrappedModal visible={wrappedModalVisible} onClose={() => setWrappedModalVisible(false)} />
+
       <View className="px-4" style={[readableColumn, { paddingTop: insets.top + 8 }]}>
         <View className="min-h-[44px] flex-row items-center justify-between">
           {/* Private mode is a setting, not a quick switch: Home only shows it's on. */}
@@ -492,6 +511,13 @@ export default function HomeScreen() {
         showsVerticalScrollIndicator={false}
         contentContainerStyle={[readableColumn, { paddingBottom: insets.bottom + 16 }]}
       >
+        {showWrappedBanner ? (
+          <WrappedBanner
+            onOpen={() => setWrappedModalVisible(true)}
+            onDismiss={dismissWrappedBanner}
+            paused={wrappedModalVisible}
+          />
+        ) : null}
         <DictationAnalyticsCarousel
           transcripts={transcripts}
           dictatesInApp={dictatesInApp}

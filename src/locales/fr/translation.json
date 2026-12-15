@@ -3110,7 +3110,7 @@
         "targetClipboard": "Copier uniquement",
         "cropModeLabel": "Cadrage de l'export :",
         "cropModeFull": "Plein écran",
-        "cropModeRegion": "Recadrer autour des cercles",
+        "cropModeRegion": "Recadrer autour des annotations",
         "autoSubmitLabel": "Envoyer automatiquement après le collage",
         "autoSubmitDescription": "Appuie automatiquement sur Enter après avoir collé la capture et la transcription dans votre agent",
         "saveCapturesLabel": "Enregistrer les captures pour les agents IA",
@@ -7817,15 +7817,135 @@
     "privacy": "Les liens de créateurs ne sont pas disponibles avec vos paramètres de suivi actuels. Videz le champ pour continuer.",
     "review": "Votre lien a été enregistré pour vérification."
   },
+  "wrapped": {
+    "dialogTitle": "2026 OpenWhispr Wrapped",
+    "dialogDescription": "Votre rétrospective annuelle OpenWhispr.",
+    "headerLabel": "OpenWhispr Wrapped",
+    "drumroll": "Roulement de tambour...",
+    "banner": {
+      "badge": "2026 Wrapped",
+      "title": "Votre OpenWhispr Wrapped 2026 est prêt",
+      "cta": "Déballer 2026"
+    },
+    "actions": {
+      "start": "Déballer",
+      "next": "Suivant",
+      "back": "Retour",
+      "previous": "Diapositive précédente",
+      "revealAnswer": "Révéler la réponse",
+      "replay": "Revoir",
+      "copyImage": "Copier l'image",
+      "savePng": "Enregistrer PNG",
+      "goToSlide": "Aller à la diapositive {{number}}"
+    },
+    "shareStatus": {
+      "copied": "Copié dans le presse-papiers",
+      "saved": "PNG enregistré",
+      "failed": "Impossible de partager l'image"
+    },
+    "guesses": {
+      "sourdough": "\"levain\"",
+      "circleBack": "\"on se recale\"",
+      "synergy": "\"synergie\"",
+      "literally": "\"littéralement\"",
+      "perMyLastEmail": "\"comme indiqué\"",
+      "touchBase": "\"point rapide\""
+    },
+    "slides": {
+      "cover": {
+        "eyebrow": "Rétrospective 2026",
+        "question": "Votre 2026\nWrapped.",
+        "sub": "On a analysé tout ce que vous avez dicté cette année."
+      },
+      "topWord": {
+        "eyebrow": "Question 01",
+        "question": "Quel a été votre mot le plus dicté en 2026 ?",
+        "serverResultLabel": "Résultat serveur",
+        "guessLabel": "Au hasard (toujours faux)",
+        "unknownValue": "?????",
+        "takeGuess": "Tenter au hasard",
+        "guessAgain": "Retenter",
+        "answerHeadline": "Franchement,\naucune idée.",
+        "sub": "Nous ne lisons pas vos transcriptions. Pour autant qu'on le sache, vous avez passé 2026 à chuchoter « levain » sur Slack."
+      },
+      "peakHour": {
+        "eyebrow": "Question 02",
+        "question": "Quelle était votre heure de dictée la plus chaotique ?",
+        "chartLabel": "JOURNAL DE PROFILAGE PUB",
+        "answerHeadline": "3h14 ? Midi ?\nPas nos affaires.",
+        "sub": "Nous ne profilons ni vos idées géniales nocturnes ni le message Slack effacé avant l'envoi."
+      },
+      "aura": {
+        "eyebrow": "Question 03",
+        "question": "Quelle était votre personnalité vocale en 2026 ?",
+        "badgeStat": "TOP 0,00 %",
+        "answerHeadline": "Le Fantôme.",
+        "sub": "Zéro profil de personnalité. Zéro dossier publicitaire. Pour tout le monde, vous n'êtes qu'une rumeur."
+      },
+      "plotTwist": {
+        "eyebrow": "Rebondissement",
+        "question": "Attendez — y a-t-il un chiffre qu'on connaît vraiment ?",
+        "bigStat": "0 Ko",
+        "answerHeadline": "Zéro octet.",
+        "sub": "De votre voix, vos transcriptions ou vos réunions vendu, partagé ou utilisé pour entraîner des modèles d'IA en 2026."
+      },
+      "summary": {
+        "eyebrow": "Mon OpenWhispr Wrapped 2026",
+        "question": "Rien à voir\nici. Littéralement.",
+        "sub": "Dictée vocale privée et notes de réunion qui n'appartiennent qu'à vous."
+      },
+      "meetingTopic": {
+        "eyebrow": "Question 04",
+        "question": "Quel est le sujet le plus étrange dont vous avez parlé en réunion ?",
+        "decryptCta": "Tenter un déchiffrement cloud",
+        "accessDenied": "ACCÈS REFUSÉ · RIEN QUE POUR VOUS ({{count}}x)",
+        "answerHeadline": "Votre secret est\nbien gardé... chez vous.",
+        "sub": "Digressions folles, apartés ou prises de position audacieuses : nous ne lisons pas vos réunions, et l'audio des réunions n'est jamais conservé."
+      },
+      "twin": {
+        "eyebrow": "Question 05",
+        "question": "Qui est votre jumeau OpenWhispr 2026 ?",
+        "answerHeadline": "Littéralement\ntout le monde.",
+        "sub": "On ne sait strictement rien sur personne : techniquement, vous matchez à 100 % avec chaque utilisateur d'OpenWhispr.",
+        "youLabel": "Vous",
+        "matchBadge": "100 % MATCH",
+        "rerollCta": "Voir un autre jumeau"
+      }
+    },
+    "shareCard": {
+      "badge": "2026 Wrapped",
+      "headlineLine1": "Mon OpenWhispr Wrapped",
+      "headlineLine2": "2026 est vide.",
+      "statWordLabel": "Mot le plus dicté",
+      "statWordValue": "Aucune idée",
+      "statWordSub": "Transcriptions privées",
+      "statAuraLabel": "Aura vocale 2026",
+      "statAuraValue": "Le Fantôme",
+      "statAuraSub": "Top 0,00 % le plus privé",
+      "statCloudLabel": "Données vendues / entraînées",
+      "statCloudValue": "0 octet",
+      "footerLeft": "OpenWhispr · Dictée privée et notes",
+      "statTwinLabel": "Jumeau OpenWhispr",
+      "statTwinValue": "Tout le monde",
+      "statTwinSub": "100 % match, 0 % données"
+    },
+    "twins": {
+      "everyone": "Tout le monde",
+      "someoneOnMute": "En muet",
+      "strangerInTokyo": "À Tokyo",
+      "yourNeighbor": "Votre voisin",
+      "anotherGhost": "Un fantôme"
+    }
+  },
   "annotate": {
     "overlay": {
       "hint": "Marquez ce que vous voulez montrer en parlant · Enter pour envoyer · Esc pour annuler",
-      "notePlaceholder": "Ajoutez ou modifiez une note à envoyer avec votre capture…",
+      "notePlaceholder": "Ajoutez une note supplémentaire à envoyer avec votre capture…",
       "muteMic": "Couper le micro (M)",
       "unmuteMic": "Activer le micro (M)",
       "muted": "Coupé",
-      "cropRegion": "Recadrer autour des cercles (C)",
-      "cropFull": "Plein écran avec les cercles (C)",
+      "cropRegion": "Recadrer autour des annotations (C)",
+      "cropFull": "Plein écran avec annotations (C)",
       "toggleNote": "Ajouter une note écrite",
       "undo": "Annuler le tracé ({{shortcut}})",
       "clear": "Effacer les tracés",
@@ -7861,7 +7981,7 @@
       "desktopIde": "IDE de bureau",
       "desktopApp": "App de bureau",
       "openUrl": "Ouvrir {{url}}",
-      "notRunning": "Non lancée · Copier le lot",
+      "notRunning": "Non lancée · Copier l’image",
       "copyOnly": "Copier uniquement",
       "copyShort": "Copier",
       "copySublabel": "Enregistrer le PNG et copier dans le presse-papiers",

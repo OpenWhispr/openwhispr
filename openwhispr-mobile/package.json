@@ -28,6 +28,7 @@
     "test:keyboard-options": "sh scripts/test-keyboard-options.sh",
     "test:keyboard-direct": "sh scripts/test-keyboard-direct.sh",
     "test:local-models-swift": "sh scripts/test-local-models-swift.sh",
+    "test:ogg-opus-swift": "sh modules/audio-tools/tests/run-ogg-opus-decoder-tests.sh",
     "postinstall": "patch-package --error-on-fail && npm run test:security && npm run download:brand-fonts",
     "eas-build-pre-install": "bundle install"
   },

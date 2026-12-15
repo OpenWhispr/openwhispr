@@ -1199,7 +1199,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private let accentPopup = AccentPopupView()
   private weak var accentKey: KeyButton?
   /// Letter keys with a finger still on them, in the order they went down (`commitHeldLetters`).
-  private var heldLetters: [(key: KeyButton, committed: Bool)] = []
+  private var heldLetters: [(key: KeyButton, committed: Bool, point: CGPoint?)] = []
   /// Key feedback; tests swap in a counter, since a simulator has nothing to feel.
   var keyFeedback: KeyFeedbackGenerating = SystemKeyFeedback()
   private let numberPadStack = UIStackView()
@@ -1477,8 +1477,13 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     guard size != geometrySize, let geometry = laidOutKeyGeometry() else { return engine }
     geometrySize = size
     engine.corrector.geometry = geometry
+    engine.session.clearTapPoints()
+    for index in heldLetters.indices { heldLetters[index].point = nil }
     hitTargets = HitTargetModel(lexicon: engine.lexicon, geometry: geometry)
-    swipeDecoder = SwipeDecoder(lexicon: engine.lexicon, geometry: geometry)
+    let decoder = SwipeDecoder(lexicon: engine.lexicon, geometry: geometry)
+    decoder.setLearnedWords(engine.learnedWords.words)
+    decoder.setContactWords(engine.systemWords.words.values)
+    swipeDecoder = decoder
     return engine
   }
 
@@ -1654,24 +1659,25 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   @objc private func handleCharacterKeyTapped(_ sender: KeyButton) {
     guard let index = heldLetters.firstIndex(where: { $0.key === sender }) else {
       // Typed with no touch going down first (VoiceOver): the feedback comes now.
-      typeCharacterKey(sender, playsFeedback: true)
+      typeCharacterKey(sender, playsFeedback: true, tapPoint: nil)
       return
     }
     let committed = heldLetters[index].committed
+    let point = heldLetters[index].point
     heldLetters.remove(at: index)
     // It went in when the next key went down.
     if committed { return }
-    typeCharacterKey(sender, playsFeedback: false)
+    typeCharacterKey(sender, playsFeedback: false, tapPoint: point)
   }
 
   /// `playsFeedback`: false when the click and haptic came as the key was touched.
-  private func typeCharacterKey(_ sender: KeyButton, playsFeedback: Bool) {
+  private func typeCharacterKey(_ sender: KeyButton, playsFeedback: Bool, tapPoint: CGPoint? = nil) {
     guard let output = sender.output else { return }
     if playsFeedback { playKeyClick() }
 
     let insertion = layoutMode == .letters && isShiftEnabled ? output.uppercased() : output
     let text = smartQuoteSubstitution(for: insertion) ?? insertion
-    typeText(text)
+    typeText(text, at: layoutMode == .letters ? tapPoint : nil)
     if layoutMode != .letters {
       // Apple's apostrophe returns to letters at once ("rock 'n' roll", "'90s").
       if output == "'" { returnToLetters() } else { typedOnSymbolPage = true }
@@ -1690,9 +1696,12 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     refreshAfterEdit()
   }
 
-  @objc private func handleCharacterKeyDown(_ sender: KeyButton) {
+  @objc private func handleCharacterKeyDown(_ sender: KeyButton, forEvent event: UIEvent? = nil) {
     commitHeldLetters()
-    heldLetters.append((key: sender, committed: false))
+    let point = layoutMode == .letters
+      ? event?.touches(for: sender)?.first?.location(in: keyboardRowsStack)
+      : nil
+    heldLetters.append((key: sender, committed: false, point: point))
     // As on Apple's keyboard, the click and haptic come as a key is touched, so they keep an
     // even beat however the fingers overlap. Typing it later plays nothing more.
     playKeyClick()
@@ -1719,7 +1728,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private func commitHeldLetters() {
     for index in heldLetters.indices where !heldLetters[index].committed && heldLetters[index].key !== accentKey {
       heldLetters[index].committed = true
-      typeCharacterKey(heldLetters[index].key, playsFeedback: false)
+      typeCharacterKey(heldLetters[index].key, playsFeedback: false, tapPoint: heldLetters[index].point)
     }
   }
 
@@ -2749,7 +2758,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   }
 
   /// A key's text: through the typing session, which may correct the word it ends.
-  private func typeText(_ text: String) {
+  private func typeText(_ text: String, at tapPoint: CGPoint? = nil) {
     if isEmojiSearching {
       endShiftDoubleTap()
       // The letter keys type the emoji search, not the document.
@@ -2765,7 +2774,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     // A nonreporting host can withhold every callback. Recheck before a boundary can
     // learn or replace the word, even if no field-change notification arrived.
     if let first = text.first, !TypingSession.isWordCharacter(first) { session.policy = fieldPolicy }
-    performEdit(session.insert(text))
+    performEdit(session.insert(text, at: tapPoint))
   }
 
   /// The proxy removes a selection as one operation. Applying a word-sized sequence of
@@ -2897,12 +2906,18 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       else { return nil }
       return self.emojiPreferences?.preferred(for: emoji) ?? emoji.string
     }
+    engine.session.onWordLearned = { [weak self] word in
+      self?.swipeDecoder?.addLearnedWord(word)
+    }
     // iOS text replacements and contact names. Asked once per keyboard; the answer comes
     // later on the main queue. Not in the test harness, which has no system lexicon.
     if Self.typingResourcesOverride == nil {
-      requestSupplementaryLexicon { [weak engine] lexicon in
+      requestSupplementaryLexicon { [weak self, weak engine] lexicon in
         let entries = lexicon.entries.map { (input: $0.userInput, replacement: $0.documentText) }
-        DispatchQueue.main.async { engine?.setSystemEntries(entries) }
+        DispatchQueue.main.async {
+          engine?.setSystemEntries(entries)
+          if let engine { self?.swipeDecoder?.setContactWords(engine.systemWords.words.values) }
+        }
       }
     }
     // The rows were laid out before the engine existed: build the swipe decoder and the
@@ -2918,10 +2933,12 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     else { return }
     if requested == defaults.string(forKey: "keyboard_learned_words_cleared_applied_ms") {
       typingEngine?.reloadLearnedWords()
+      if let engine = typingEngine { swipeDecoder?.setLearnedWords(engine.learnedWords.words) }
     } else {
       guard let storage = KeyboardHandoffProvider.shared.containerURL() else { return }
       if let engine = loadedTypingEngine() {
         guard engine.clearLearnedWords(storage: storage) else { return }
+        swipeDecoder?.setLearnedWords(engine.learnedWords.words)
       } else {
         for language in TypingLanguage.allCases {
           let store = LearnedWordStore(url: TypingEngine.learnedWordsURL(in: storage, language: language))
@@ -3399,6 +3416,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private func refreshAgentButton() {
     let meetingRecording = KeyboardHandoffProvider.shared.isMeetingRecording()
     agentDrawnForMeeting = meetingRecording
+    let recordsInPlace = canRecordInPlace(logStale: false)
+    agentDrawnInPlace = recordsInPlace
     // isAgentEnabled() already fails closed on a dead App Group; stating it
     // makes the intent greppable rather than incidental.
     guard hasFullAccess else {
@@ -3419,10 +3438,6 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     let applicable = provider.isAgentApplicable()
     agentButton.alpha = applicable ? 1.0 : 0.4
 
-    let recordsInPlace = provider.isBackgroundSessionReady()
-      || hostIsOwnApp
-      || provider.isContainingAppForeground()
-    agentDrawnInPlace = recordsInPlace
     // With the app gone, the keyboard can run the assistant itself for Cloud users, as it
     // dictates: the tap records here and nothing opens.
     let needsSetup = !recordsInPlace && (directDictation?.assistantNeedsSetup == true)
@@ -3563,7 +3578,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
         let code = key.output?.utf16.first, letterButtonsByCode[code] === key
       {
         // The touch that became this short swipe already played the feedback.
-        typeCharacterKey(key, playsFeedback: false)
+        typeCharacterKey(key, playsFeedback: false, tapPoint: start)
       }
       return
     }
@@ -4436,7 +4451,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       default: break
       }
       button.addTarget(self, action: #selector(handleCharacterKeyTapped(_:)), for: .touchUpInside)
-      button.addTarget(self, action: #selector(handleCharacterKeyDown(_:)), for: .touchDown)
+      button.addTarget(self, action: #selector(handleCharacterKeyDown(_:forEvent:)), for: .touchDown)
       button.addTarget(
         self,
         action: #selector(handleCharacterKeyReleased(_:)),
@@ -5114,6 +5129,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     // detection, not the App Group, so it can be true here and would otherwise
     // offer "Tap to speak" into a dead recorder.
     guard hasFullAccess else {
+      micDrawnForMeeting = false
+      micDrawnInPlace = canRecordInPlace(logStale: false)
       directDictation?.cancelPreparedCapture()
       dictationLinkHosting?.view.isUserInteractionEnabled = false
       applyRecordButtonStyle(
@@ -5260,21 +5277,32 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     )
   }
 
+  private func canRecordInPlace(logStale: Bool = true) -> Bool {
+    let provider = KeyboardHandoffProvider.shared
+    return provider.isBackgroundSessionReady(logStale: logStale)
+      || hostIsOwnApp
+      || provider.isContainingAppForeground()
+  }
+
   /// Called by the poll: a meeting started or ended, or the app's warm background session came
   /// or went while the keyboard sat open. Only a resting pill is redrawn; a take, a pending start
   /// or a timed state redraws when it ends.
   private func syncMicWithMeetingLease() {
+    guard hasFullAccess else { return }
     let provider = KeyboardHandoffProvider.shared
     let meetingRecording = provider.isMeetingRecording()
-    let recordsInPlace = provider.isBackgroundSessionReady(logStale: false)
-      || hostIsOwnApp
-      || provider.isContainingAppForeground()
+    let recordsInPlace = canRecordInPlace(logStale: false)
     if (meetingRecording != micDrawnForMeeting || recordsInPlace != micDrawnInPlace), isRecordButtonAtRest {
       refreshRecordButton()
     } else if meetingRecording != agentDrawnForMeeting || recordsInPlace != agentDrawnInPlace {
       refreshAgentButton()
       // The review card's follow-up wake link opens the app to record, so it follows too.
       if isAgentReviewShown { refreshAgentReviewControls() }
+    } else if isAgentReviewShown, !isDirectReview,
+              let regenLink = agentReviewRegenerateWakeLink,
+              regenLink.view.isUserInteractionEnabled == provider.isAppHeartbeatFresh() {
+      // Regenerate tracks app heartbeat freshness even after ready=0 already dropped recordsInPlace.
+      refreshAgentReviewControls()
     }
   }
 
@@ -5523,9 +5551,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
     playKeyClick()
 
-    let recordsInPlace = provider.isBackgroundSessionReady()
-      || hostIsOwnApp
-      || provider.isContainingAppForeground()
+    let recordsInPlace = canRecordInPlace()
 
     if !recordsInPlace, directDictation?.assistantNeedsSetup == true {
       openKeyboardSettings()
@@ -5549,7 +5575,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
 
     // The keyboard's own route: the handoff link is off, so this tap is all there is. No request
     // is written for the app, or its next recording would be taken for this instruction.
-    if !recordsInPlace, agentDrawnDirect {
+    // Also recover directly if the warm session expired before the 120 ms poll refreshed the wand.
+    let linkArmed = agentLinkHosting?.view.isUserInteractionEnabled == true
+    if !recordsInPlace, agentDrawnDirect || (!linkArmed && directDictation?.canAssistHere == true) {
       guard let direct = directDictation, direct.canAssistHere else {
         // Other audio (when pausing isn't enabled) or a call started since the wand was drawn:
         // the next tap opens the app.
@@ -5572,7 +5600,6 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     // When the app isn't alive, only write the handoff request if the SwiftUI Link was actually
     // enabled at touch-down; otherwise refresh so the next tap opens the app without poisoning
     // keyboard_agent_request or isAgentRecordingActive.
-    let linkArmed = agentLinkHosting?.view.isUserInteractionEnabled == true
     guard recordsInPlace || linkArmed else {
       logRecordMarker("handleAgentButtonTapped.handoffLinkDisarmed")
       refreshAgentButton()
@@ -5606,6 +5633,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// the agent header because isAgentRecordingActive is set. `caption` overrides
   /// the recording-canvas header (a follow-up passes "Describe your changes").
   private func startAgentRecordingInPlace(caption: String? = nil) {
+    isAgentRecordingActive = true
     agentRecordingHeaderText = caption
     clearRecordButtonTargets()
     directDictation?.cancelPreparedCapture()
@@ -5732,8 +5760,9 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       // A dead app can't ack the start: after a force-quit the heartbeat
       // freezes and goes stale within seconds, and an interruption drops the
       // ready flag. Bail to the handoff fallback then, instead of stranding
-      // the user on "Starting" for the full timeout.
-      if darwinStartPendingTicks >= 4, !provider.isBackgroundSessionReady() {
+      // the user on "Starting" for the full timeout. Use canRecordInPlace() so
+      // a self-hosted foreground cold start (ready=0 while warming) gets the full wait.
+      if darwinStartPendingTicks >= 4, !canRecordInPlace() {
         logRecordMarker("poll.pendingAbortNotReady", extra: "ticks=\(darwinStartPendingTicks)")
         handleDarwinStartFallback()
         return
@@ -5749,11 +5778,19 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     let active = provider.isRecordingActive()
 
     if active && !isRemoteRecordingActive {
-      if isDirectTakeActive {
-        // A late Darwin start finished in the app after we already fell back to direct dictation:
-        // cancel the runaway app recording rather than adopting it over the active direct take.
-        logRecordMarker("poll.cancelRemoteDuringDirect")
+      let activeJobId = provider.currentRecordingJobId()
+      let isCancelledJob =
+        cancelledProcessingJobId != nil && activeJobId == cancelledProcessingJobId
+      if isDirectTakeActive || isCancelledJob {
+        // A late Darwin start finished in the app after we already fell back or timed out:
+        // cancel the runaway app recording rather than adopting it.
+        logRecordMarker(
+          isDirectTakeActive ? "poll.cancelRemoteDuringDirect" : "poll.cancelRemoteAfterFallback"
+        )
+        cancelledProcessingJobId = activeJobId
+        provider.clearBackgroundSessionReady()
         provider.requestCancel()
+        provider.forceClearActiveFlag()
         return
       }
       isRemoteRecordingActive = true
@@ -6281,7 +6318,6 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     directDictation?.cancelPreparedCapture()
   }
 
-  @discardableResult
   private func startDirectDictationIfEligible() -> Bool {
     guard let direct = directDictation, direct.canRecordHere else { return false }
     clearRecordButtonTargets()
@@ -6306,9 +6342,6 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       directDictation?.cancelPreparedCapture()
       return
     }
-    recordButton.removeTarget(self, action: #selector(handleDirectRecordTouchDown), for: .touchDown)
-    recordButton.removeTarget(self, action: #selector(handleDirectRecordTouchCancel), for: Self.directPrewarmCancelEvents)
-    recordButton.removeTarget(self, action: #selector(handleDirectRecordTapped), for: .touchUpInside)
     logRecordMarker("handleDirectRecordTapped")
     // A meeting may have started since the pill was drawn.
     if micBlockedByMeeting() {
@@ -6332,13 +6365,12 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     }
 
     let provider = KeyboardHandoffProvider.shared
-    let recordsInPlace = provider.isBackgroundSessionReady()
-      || hostIsOwnApp
-      || provider.isContainingAppForeground()
-    if !recordsInPlace {
+    if !canRecordInPlace() {
       logRecordMarker("handleDarwinRecordTapped.notInPlace")
       if !startDirectDictationIfEligible() {
         refreshRecordButton()
+        clearRecordButtonTargets()
+        showIssueState(title: "Tap to open app", opensApp: true)
       }
       return
     }
@@ -6376,10 +6408,11 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     // Invalidate a native start still waiting for local startup, so it cannot record after this timeout.
     let provider = KeyboardHandoffProvider.shared
     let wasAgentSession = isAgentRecordingActive || isAgentActionInFlight
+    cancelledProcessingJobId = provider.currentRecordingJobId()
     provider.cancelProcessingJob()
     provider.clearBackgroundSessionReady()
+    provider.clearAgentRequest()
     if wasAgentSession {
-      provider.clearAgentRequest()
       agentRecordingHeaderText = nil
       agentRecordingHint = nil
     }
@@ -6392,7 +6425,11 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       isAgentActionInFlight = false
       isAgentRecordingActive = false
       restoreAgentReviewCard()
-      flashAgentReviewNote(selfHosted ? "Try again" : "Tap to open app")
+      flashAgentReviewNote(
+        meetingRecording
+          ? MeetingCaptureLease.unavailableHint
+          : (selfHosted ? "Try again" : "Tap to open app")
+      )
       logRecordMarker("handleDarwinStartFallback.restoreCard")
       return
     }
@@ -6410,9 +6447,13 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       return
     }
     refreshRecordButton()
-    let canOpenApp = !selfHosted
-    if canOpenApp { clearRecordButtonTargets() }
-    showIssueState(title: selfHosted ? "Try again" : "Tap to open app", opensApp: canOpenApp)
+    // For a failed dictation start outside OpenWhispr, make the issue pill open the app for dictation.
+    // For a failed agent start, keep the dictation wake link off (the wand button's own agent wake
+    // link is already armed by refreshRecordButton() above) so tapping the pill does not silently
+    // convert an Agent request into plain Dictation.
+    let canOpenApp = !selfHosted && !wasAgentRecording
+    if canOpenApp || wasAgentRecording { clearRecordButtonTargets() }
+    showIssueState(title: canOpenApp ? "Tap to open app" : "Try again", opensApp: canOpenApp)
     logRecordMarker("handleDarwinStartFallback")
   }
 
@@ -6735,13 +6776,14 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     // A card the keyboard wrote itself asks for its changes here too: the app never saw that
     // session, so neither link opens it.
     let appAlive = isDirectReview || KeyboardHandoffProvider.shared.isAppHeartbeatFresh()
+    let canRecordFollowUp = isDirectReview || canRecordInPlace(logStale: false)
     agentReviewRegenerateWakeLink?.view.isUserInteractionEnabled = !appAlive
     // The follow-up wake opens the app to record; never over a meeting (the regenerate wake
     // records nothing). The app's heartbeat reads stale for the whole meeting (holding the
     // capture lease stops it), so without this the wake link would take the tap; with it off,
     // the button's own handler shows the meeting hint.
     agentReviewFollowUpWakeLink?.view.isUserInteractionEnabled =
-      !appAlive && !KeyboardHandoffProvider.shared.isMeetingRecording()
+      !canRecordFollowUp && !KeyboardHandoffProvider.shared.isMeetingRecording()
   }
 
   /// Fades the card out. Fully dismisses (clearState: true) after insert/dismiss;
@@ -6905,7 +6947,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       if isDirectTakeActive { hideAgentReviewCard() }
       return
     }
-    guard provider.isAppHeartbeatFresh() else {
+    guard canRecordInPlace() else {
       refreshAgentReviewControls()
       return
     }
@@ -7158,8 +7200,15 @@ private struct KeyboardHandoffProvider {
     return trimmed.isEmpty ? nil : trimmed
   }
 
+  private static var cachedSharedDefaults: UserDefaults?
+
   /// The App Group's defaults; nil without Full Access.
-  func sharedDefaults() -> UserDefaults? { UserDefaults(suiteName: appGroupId) }
+  func sharedDefaults() -> UserDefaults? {
+    if let cached = Self.cachedSharedDefaults { return cached }
+    guard let suite = UserDefaults(suiteName: appGroupId) else { return nil }
+    Self.cachedSharedDefaults = suite
+    return suite
+  }
 
   /// The app is recording a meeting: its capture-lease heartbeat is fresh. Nothing in the
   /// keyboard may start audio then (see MeetingCaptureLease).
@@ -7245,7 +7294,7 @@ private struct KeyboardHandoffProvider {
 
   /// The dictation agent is off entirely unless the app has mirrored enabled=1.
   func isAgentEnabled() -> Bool {
-    UserDefaults(suiteName: appGroupId)?.string(forKey: agentEnabledKey) == "1"
+    sharedDefaults()?.string(forKey: agentEnabledKey) == "1"
   }
 
   /// Applicable = the voice assistant can run: an account for Cloud, or its own
@@ -7282,7 +7331,7 @@ private struct KeyboardHandoffProvider {
   /// used for recording-active). While the agent is generating, a stale/missing
   /// heartbeat means the app process died mid-job and no result is coming.
   func isAppHeartbeatFresh() -> Bool {
-    guard let defaults = UserDefaults(suiteName: appGroupId),
+    guard let defaults = sharedDefaults(),
           let raw = defaults.string(forKey: backgroundSessionHeartbeatKey),
           let heartbeatMs = Double(raw) else { return false }
     return Date().timeIntervalSince1970 * 1000 - heartbeatMs <= 5_000
@@ -7445,7 +7494,7 @@ private struct KeyboardHandoffProvider {
   }
 
   func isRecordingActive() -> Bool {
-    guard let defaults = UserDefaults(suiteName: appGroupId) else { return false }
+    guard let defaults = sharedDefaults() else { return false }
     guard defaults.string(forKey: recordingActiveKey) == "1" else { return false }
 
     // The host app writes a heartbeat every 1s while alive. If it's missing
@@ -7467,12 +7516,13 @@ private struct KeyboardHandoffProvider {
   }
 
   func forceClearActiveFlag() {
-    guard let defaults = UserDefaults(suiteName: appGroupId) else { return }
+    guard let defaults = sharedDefaults() else { return }
     defaults.set("0", forKey: recordingActiveKey)
+    defaults.synchronize()
   }
 
   func clearBackgroundSessionReady() {
-    guard let defaults = UserDefaults(suiteName: appGroupId) else { return }
+    guard let defaults = sharedDefaults() else { return }
     defaults.set("0", forKey: backgroundSessionReadyKey)
     defaults.synchronize()
   }
@@ -7501,22 +7551,26 @@ private struct KeyboardHandoffProvider {
   }
 
   func requestCancel() {
-    guard let defaults = UserDefaults(suiteName: appGroupId) else { return }
+    guard let defaults = sharedDefaults() else { return }
+    let stoppedAt = String(Int64(Date().timeIntervalSince1970 * 1000))
     defaults.removeObject(forKey: startRequestedAtMsKey)
     defaults.set("1", forKey: cancelRequestedKey)
-    requestStop()
+    defaults.set(stoppedAt, forKey: stopRequestedAtMsKey)
+    defaults.set("1", forKey: stopRequestedKey)
+    defaults.synchronize()
+    postDarwinNotification(Self.darwinStopNotificationName)
     KeyboardLog.echo("MARKER provider.requestCancel")
   }
 
   func currentRecordingJobId() -> String? {
-    UserDefaults(suiteName: appGroupId)?.string(forKey: recordingJobIdKey)
+    sharedDefaults()?.string(forKey: recordingJobIdKey)
   }
 
   /// Cancel during the transcription phase (recording already stopped). Raises
   /// the cancel flag the app polls at its checkpoints and clears any transcript
   /// already written for this job, leaving the status idle.
   func cancelProcessingJob() {
-    guard let defaults = UserDefaults(suiteName: appGroupId) else { return }
+    guard let defaults = sharedDefaults() else { return }
     defaults.removeObject(forKey: startRequestedAtMsKey)
     defaults.set("1", forKey: cancelRequestedKey)
     defaults.removeObject(forKey: pendingTranscriptKey)
@@ -7614,7 +7668,7 @@ private struct KeyboardHandoffProvider {
   }
 
   func isBackgroundSessionReady(logStale: Bool = true) -> Bool {
-    guard let defaults = UserDefaults(suiteName: appGroupId) else { return false }
+    guard let defaults = sharedDefaults() else { return false }
     guard defaults.string(forKey: backgroundSessionReadyKey) == "1" else { return false }
 
     guard let rawHeartbeat = defaults.string(forKey: backgroundSessionHeartbeatKey),
@@ -7642,7 +7696,7 @@ private struct KeyboardHandoffProvider {
   /// fails the freshness check, so another host app never reads a false positive.
   /// Private-API host bundle-id detection is unreliable, so this is the signal.
   func isContainingAppForeground() -> Bool {
-    guard let defaults = UserDefaults(suiteName: appGroupId) else { return false }
+    guard let defaults = sharedDefaults() else { return false }
     guard let raw = defaults.string(forKey: "containing_app_foreground_at_ms"),
           let atMs = Double(raw) else { return false }
     let ageMs = Date().timeIntervalSince1970 * 1000 - atMs

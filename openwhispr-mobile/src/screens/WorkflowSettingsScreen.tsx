@@ -55,7 +55,8 @@ import {
   workflowSwitchedOff,
 } from '@/lib/aiWorkflows';
 import { isLocalModelKey } from '@/lib/localModelCatalog';
-import { isLocalCleanupOptionKey } from '@/lib/localCleanupCatalog';
+import { isLocalCleanupGgufEnabled, isLocalCleanupOptionKey } from '@/lib/localCleanupCatalog';
+import { formatBytes, modelDownloadHref } from '@/lib/modelDownloadLink';
 import { LocalCleanupModelService } from '@/services/reasoning/LocalCleanupModelService';
 import { getDictationAgentName } from '@/lib/dictationAgent';
 import { safeHaptics } from '@/lib/utils';
@@ -355,6 +356,23 @@ function WorkflowSettings({ scope }: { scope: MobileInferenceScope }): React.JSX
     };
   }, [speechScope]);
   const cleanupHasLocalGguf = scope === 'cleanup' && LocalCleanupModelService.isAvailable();
+  const [legacyCleanupBytes, setLegacyCleanupBytes] = useState(0);
+  const refreshLegacyCleanupBytes = useCallback(() => {
+    if (scope !== 'cleanup' || isLocalCleanupGgufEnabled()) {
+      setLegacyCleanupBytes(0);
+      return undefined;
+    }
+    let cancelled = false;
+    LocalCleanupModelService.getLegacyCleanupStorageBytes()
+      .then((bytes) => {
+        if (!cancelled) setLegacyCleanupBytes(bytes);
+      })
+      .catch(() => undefined);
+    return (): void => {
+      cancelled = true;
+    };
+  }, [scope]);
+  useFocusEffect(refreshLegacyCleanupBytes);
   const appleIntelligenceEligible = canRunLocalReasoning(appleIntelligence);
   const pollAppleIntelligence = !speechScope && (!cleanupHasLocalGguf || appleIntelligenceEligible);
   const onDeviceUnsupported =
@@ -1041,6 +1059,18 @@ function WorkflowSettings({ scope }: { scope: MobileInferenceScope }): React.JSX
             {scope === 'notes' ? <NoteTitleSettings /> : null}
           </>
         )}
+        {scope === 'cleanup' && !isLocalCleanupGgufEnabled() && legacyCleanupBytes > 0 ? (
+          <SettingsSection title="Storage">
+            <SettingsRow
+              iconStyle="line"
+              icon="trash"
+              mdIcon="Trash2"
+              title="Unused Cleanup Models"
+              description={`${formatBytes(legacyCleanupBytes)} on device · Delete to free up storage.`}
+              onPress={() => router.push(modelDownloadHref('cleanup'))}
+            />
+          </SettingsSection>
+        ) : null}
       </SettingsScreen>
       <Toast {...toast} topOffset={headerHeight + 8} />
     </View>
