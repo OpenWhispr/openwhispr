@@ -81,7 +81,13 @@ export const WRAPPED_FAKE_TWINS = [
 ] as const;
 
 export const WRAPPED_SHARE_MESSAGE =
-  "Just opened my 2026 OpenWhispr Wrapped and it's completely empty—0 bytes sold or trained on, top word: [no idea], OpenWhispr twin: literally everyone.";
+  "Just opened my 2026 OpenWhispr Wrapped and it's completely empty — 0 bytes sold or trained on, top word: no idea, OpenWhispr twin: literally everyone.";
+
+export function formatWrappedShareMessage(referralLink?: string | null): string {
+  const trimmedLink = referralLink?.trim();
+  if (!trimmedLink) return WRAPPED_SHARE_MESSAGE;
+  return `${WRAPPED_SHARE_MESSAGE}\n\nTry OpenWhispr: ${trimmedLink}`;
+}
 
 export const WRAPPED_SUMMARY_STATS = [
   { label: 'Most Dictated Word', value: 'No idea', mint: false },

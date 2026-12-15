@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { Animated, Easing, Pressable, StyleSheet, View } from 'react-native';
+import { Animated, Easing, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Svg, { Circle, Path } from 'react-native-svg';
 import { Text } from '@/components/ui/Text';
@@ -115,64 +115,67 @@ export function WrappedBanner({ onOpen, onDismiss, paused = false }: WrappedBann
 
   return (
     <View style={styles.shadowWrapper} className="mx-4 mt-3" testID="wrapped-banner">
-      <LinearGradient
-        colors={['#121318', '#1B2142', '#2056DF']}
-        start={{ x: 0, y: 0 }}
-        end={{ x: 1, y: 1 }}
-        style={styles.card}
+      <TouchableOpacity
+        activeOpacity={0.9}
+        onPress={() => {
+          safeHaptics('selection');
+          onOpen();
+        }}
+        accessibilityRole="button"
+        accessibilityLabel="2026 Wrapped. Your 2026 OpenWhispr Wrapped is ready. Unwrap 2026"
+        testID="wrapped-banner-cta"
       >
-        <Animated.View pointerEvents="none" style={[styles.starburst, starburstStyle]}>
-          <Svg width={68} height={68} viewBox="0 0 64 64">
-            <Path
-              d="M32 2L38 24L60 22L42 36L52 56L32 44L12 56L22 36L4 22L26 24L32 2Z"
-              fill="#D8FF4E"
-            />
-          </Svg>
-        </Animated.View>
-
-        <Pressable
-          onPress={() => {
-            safeHaptics('light');
-            onDismiss();
-          }}
-          accessibilityRole="button"
-          accessibilityLabel="Dismiss 2026 Wrapped banner"
-          testID="wrapped-banner-dismiss"
-          hitSlop={DISMISS_HIT_SLOP}
-          style={({ pressed }) => [styles.dismissButton, pressed && styles.dismissButtonPressed]}
+        <LinearGradient
+          colors={['#121318', '#1B2142', '#2056DF']}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={styles.card}
         >
-          <SystemIcon name="xmark" mdName="X" size={13} color="#FFFFFF" />
-        </Pressable>
-
-        <View className="flex-row items-center gap-3 pr-6">
-          <Animated.View style={floatStyle}>
-            <WrappedBrandTile size={40} />
+          <Animated.View pointerEvents="none" style={[styles.starburst, starburstStyle]}>
+            <Svg width={68} height={68} viewBox="0 0 64 64">
+              <Path
+                d="M32 2L38 24L60 22L42 36L52 56L32 44L12 56L22 36L4 22L26 24L32 2Z"
+                fill="#D8FF4E"
+              />
+            </Svg>
           </Animated.View>
-          <View className="min-w-0 flex-1">
-            <View style={styles.badge}>
-              <View style={styles.badgeDot} />
-              <Text style={styles.badgeText}>2026 WRAPPED</Text>
-            </View>
-            <Text style={styles.title} numberOfLines={2}>
-              Your 2026 OpenWhispr Wrapped is ready
-            </Text>
-          </View>
-        </View>
 
-        <Pressable
-          onPress={() => {
-            safeHaptics('selection');
-            onOpen();
-          }}
-          accessibilityRole="button"
-          accessibilityLabel="Unwrap 2026"
-          testID="wrapped-banner-cta"
-          style={({ pressed }) => [styles.ctaButton, pressed && styles.ctaButtonPressed]}
-        >
-          <Text style={styles.ctaText}>Unwrap 2026</Text>
-          <SystemIcon name="arrow.right" mdName="ArrowRight" size={14} color="#111115" />
-        </Pressable>
-      </LinearGradient>
+          <View className="flex-row items-center gap-3 pr-10">
+            <Animated.View style={floatStyle}>
+              <WrappedBrandTile size={40} />
+            </Animated.View>
+            <View className="min-w-0 flex-1">
+              <View style={styles.badge}>
+                <View style={styles.badgeDot} />
+                <Text style={styles.badgeText}>2026 WRAPPED</Text>
+              </View>
+              <Text style={styles.title} numberOfLines={2}>
+                Your 2026 OpenWhispr Wrapped is ready
+              </Text>
+            </View>
+          </View>
+
+          <View style={styles.ctaButton}>
+            <Text style={styles.ctaText}>Unwrap 2026</Text>
+            <SystemIcon name="arrow.right" mdName="ArrowRight" size={14} color="#111115" />
+          </View>
+        </LinearGradient>
+      </TouchableOpacity>
+
+      <TouchableOpacity
+        activeOpacity={0.7}
+        onPress={() => {
+          safeHaptics('light');
+          onDismiss();
+        }}
+        accessibilityRole="button"
+        accessibilityLabel="Dismiss 2026 Wrapped banner"
+        testID="wrapped-banner-dismiss"
+        hitSlop={DISMISS_HIT_SLOP}
+        style={styles.dismissButton}
+      >
+        <SystemIcon name="xmark" mdName="X" size={13} color="#FFFFFF" />
+      </TouchableOpacity>
     </View>
   );
 }
@@ -180,6 +183,7 @@ export function WrappedBanner({ onOpen, onDismiss, paused = false }: WrappedBann
 const styles = StyleSheet.create({
   shadowWrapper: {
     borderRadius: 18,
+    backgroundColor: '#121318',
     shadowColor: '#000000',
     shadowOpacity: 0.18,
     shadowRadius: 12,
@@ -209,18 +213,15 @@ const styles = StyleSheet.create({
   },
   dismissButton: {
     position: 'absolute',
-    top: 8,
-    right: 8,
-    zIndex: 10,
-    width: 26,
-    height: 26,
-    borderRadius: 13,
+    top: 10,
+    right: 10,
+    zIndex: 20,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255, 255, 255, 0.14)',
     alignItems: 'center',
     justifyContent: 'center',
-    opacity: 0.75,
-  },
-  dismissButtonPressed: {
-    opacity: 0.55,
   },
   badge: {
     alignSelf: 'flex-start',
@@ -261,10 +262,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-  },
-  ctaButtonPressed: {
-    opacity: 0.9,
-    transform: [{ scale: 0.98 }],
   },
   ctaText: {
     color: '#111115',
