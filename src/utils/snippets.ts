@@ -337,6 +337,67 @@ export function preservesSnippetExpansions(
   );
 }
 
+/**
+ * Reuse only what was already inserted in History. The text around the
+ * triggers is unchanged by expansion, so it delimits the recorded values.
+ * Never interpret those values as templates or feed them back to cleanup.
+ */
+export function restoreSavedSnippetExpansions(
+  spoken: string,
+  saved: string,
+  cleaned: string,
+  snippets?: Snippet[] | null
+): string | null {
+  // A trigger added since dictation must not expand retroactively.
+  const source = spoken.normalize("NFC");
+  if (source === saved || spoken === saved) return cleaned;
+  const result = cleaned.normalize("NFC");
+  const before = findSnippetTriggerRanges(source, snippets);
+  const after = findSnippetTriggerRanges(result, snippets);
+  if (!before.length || before.length !== after.length) return null;
+
+  const trigger = (text: string, range: SnippetTriggerRange) =>
+    foldCapitalIDot(text.slice(range.start, range.end)).toLowerCase();
+  if (before.some((range, i) => trigger(source, range) !== trigger(result, after[i]))) return null;
+
+  const last = before.length - 1;
+  const prefix = source.slice(0, before[0].start);
+  const suffix = source.slice(before[last].end);
+  if (!saved.startsWith(prefix) || !saved.endsWith(suffix)) return null;
+  const body = saved.slice(prefix.length, saved.length - suffix.length);
+  if (!body) return null;
+
+  // Locate separators from both ends. A separator can also occur inside a
+  // clipboard value. Keep ambiguous neighbors together when their intervening
+  // text is unchanged, otherwise leave the row untouched.
+  const gaps = before.slice(1).map((range, i) => source.slice(before[i].end, range.start));
+  const rightmost: number[] = [];
+  let right = body.length;
+  for (let i = gaps.length - 1; i >= 0; i--) {
+    if (right < gaps[i].length) return null;
+    right = body.lastIndexOf(gaps[i], right - gaps[i].length);
+    if (right < 0) return null;
+    rightmost[i] = right;
+  }
+
+  let output = result.slice(0, after[0].start);
+  let cursor = 0;
+  let start = 0;
+  for (const [i, gap] of gaps.entries()) {
+    const at = body.indexOf(gap, cursor);
+    const rewritten = result.slice(after[i].end, after[i + 1].start);
+    if (at < 0 || at > rightmost[i]) return null;
+    cursor = at + gap.length;
+    if (at === rightmost[i]) {
+      output += body.slice(start, at) + rewritten;
+      start = cursor;
+    } else if (gap !== rewritten) {
+      return null;
+    }
+  }
+  return output + body.slice(start) + result.slice(after[last].end);
+}
+
 interface DictionaryHintSettings {
   customDictionary?: string[] | null;
   snippets?: Snippet[] | null;

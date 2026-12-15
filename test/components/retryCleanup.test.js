@@ -9,7 +9,7 @@ test("cleanup retry uses the saved raw text without audio, transcription or past
     client_transcription_id: "first",
     status: "completed",
     has_audio: 0,
-    text: "raw fallback",
+    text: "original",
     raw_text: "original",
     error_code: "CLEANUP_FAILED",
   };
@@ -55,7 +55,7 @@ test("cleanup retry uses the saved raw text without audio, transcription or past
   });
   assert.equal(canRetryCleanup({ ...row, route_kind: "translation" }), false);
   assert.equal(canRetryCleanup({ ...row, raw_text: " " }), false);
-  assert.equal(canRetryCleanup({ ...row, error_code: null }), false);
+  assert.equal(canRetryCleanup({ ...row, error_code: null, text: "edited" }), false);
   assert.equal(canRetryCleanup({ ...row, error_code: null, text: row.raw_text }), true);
   globalThis.__retryCleanup = () => {
     throw new Error("provider unavailable");
@@ -124,19 +124,38 @@ test("cleanup retry uses the saved raw text without audio, transcription or past
   assert.equal((await retrySavedCleanup(row)).text, "Best regards.");
   assert.deepEqual(writes[1].slice(0, 3), [7, "Best regards.", "my signature"]);
 
-  // Runtime variables can await clipboard IPC. An account change during
-  // expansion must still retire the retry before its History write.
-  useSettingsStore.setState({
-    snippets: [{ trigger: "my signature", replacement: "{{clipboard}}" }],
+  // Recreate the original expansion with synthetic inputs. Only the spoken
+  // words may go to the model. No runtime variable should be read on retry.
+  const { expandSnippets } = await vite.ssrLoadModule("/utils/snippets.ts");
+  const snippets = [
+    { trigger: "insert details", replacement: "{{date_iso}} / {{clipboard}} / {{name}}" },
+  ];
+  useSettingsStore.setState({ snippets });
+  row.raw_text = "please send insert details tomorrow";
+  row.text = expandSnippets(row.raw_text, snippets, {
+    now: new Date(2001, 1, 3, 12),
+    clipboard: "first clipboard",
+    userName: "First User",
   });
+  assert.equal(row.text, "please send 2001-02-03 / first clipboard / First User tomorrow");
   let reads = 0;
   globalThis.window.electronAPI.readClipboard = async () => {
     reads++;
-    switchAndReturn();
-    return "Do not save";
+    return "unrelated clipboard";
   };
+  globalThis.__retryCleanup = (text) => {
+    assert.equal(text, "please send insert details tomorrow");
+    return "Please send insert details tomorrow.";
+  };
+  const retried = await retrySavedCleanup(row);
+  assert.equal(reads, 0);
+  assert.equal(retried.text, "Please send 2001-02-03 / first clipboard / First User tomorrow.");
+  assert.equal(writes[2][2], row.raw_text);
+  assert.equal(writes[2][3].text, row.text);
+
+  // A reply that drops the trigger must leave the fallback and marker alone.
+  globalThis.__retryCleanup = () => "Please send tomorrow.";
   assert.equal(await retrySavedCleanup(row), undefined);
-  assert.equal(reads, 1);
-  assert.equal(writes.length, 2);
+  assert.equal(writes.length, 3);
   assert.equal(listeners.size, 0);
 });

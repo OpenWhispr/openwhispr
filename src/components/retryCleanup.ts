@@ -5,7 +5,7 @@ import {
   isRequestCancelled,
   trackRequest,
 } from "../services/ai/requestCancellation";
-import { expandSnippetsWithRuntimeContext } from "../utils/snippetRuntimeContext";
+import { restoreSavedSnippetExpansions } from "../utils/snippets";
 import { captureInferenceOwner } from "../stores/enterpriseIdentityStore";
 import { getSettings, getEffectiveCleanupModel } from "../stores/settingsStore";
 import { getAgentName } from "../utils/agentName";
@@ -106,12 +106,20 @@ async function runCleanup(item: TranscriptionItem, requestId: string) {
     ? await applyChineseScriptAfterCleanup(text, target)
     : await applyChineseScript(text, target);
   if (!sameOwner() || !hasTextContent(scripted)) return;
-  const finalText = await expandSnippetsWithRuntimeContext(
-    scripted,
-    settings.snippets,
-    settings.uiLanguage
-  );
-  if (!sameOwner() || !hasTextContent(finalText)) return;
+  let finalText = scripted;
+  if (row.text !== row.raw_text) {
+    // Reconstruct the pre-expansion fallback locally. The provider only gets
+    // raw_text, never the saved values (which can include clipboard contents).
+    const spoken = row.raw_text.trim();
+    const original = await applyChineseScript(
+      spoken,
+      resolveChineseScriptTarget(language, preference, spoken)
+    );
+    if (!sameOwner()) return;
+    const restored = restoreSavedSnippetExpansions(original, row.text, scripted, settings.snippets);
+    if (!restored || !hasTextContent(restored)) return;
+    finalText = restored;
+  }
 
   const updated = await window.electronAPI.updateTranscriptionText(
     row.id,

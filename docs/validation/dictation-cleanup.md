@@ -8,7 +8,7 @@ Use a test profile with local History enabled. Select a self-hosted cleanup mode
 4. Restore the endpoint and retry. The current cleanup model receives the saved raw text. Only that History entry changes. Verify that there was no second transcription request or paste and that the saved raw text is unchanged.
 5. Repeat with a delayed response and delete the entry before it returns. The entry must stay deleted.
 6. Turn cleanup off with a failed entry in History. The failure label remains visible while the retry button disappears.
-7. With cleanup back on, retry a fallback containing a spoken snippet. The cleaned text should contain its expansion, and the raw text should retain the trigger.
+7. With cleanup back on, set a snippet to `{{date_iso}} / {{clipboard}}`. Copy a synthetic value, dictate its trigger and force cleanup to fail. Copy a different synthetic value, change the template and retry in the same account. The original date and clipboard text must remain in History. Check that only the spoken trigger reached the provider and that the retry did not read the clipboard. If cleanup drops the trigger, the saved entry and its failure label must remain unchanged.
 8. Switch test accounts during a pending retry, then switch back. The old request must stay cancelled. Check that no transcript reaches the second account's provider and that History is unchanged.
 
 Older entries with identical saved and raw text can use **More actions → Retry cleanup**. This does not identify them as failures. Translation entries keep their existing retry behavior.
