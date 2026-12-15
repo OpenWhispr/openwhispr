@@ -208,10 +208,15 @@ test.before(async () => {
             language_supported_score: 0.995,
           })
         );
+        const pipeline = socket.protocol === "orukeet.pipeline.v2";
+        if (pipeline) {
+          socket.send(JSON.stringify({ type: "transcript", text: "raw words" }));
+        }
         socket.send(
           JSON.stringify({
             type: "final",
             text: `Recorded ${bytes} bytes`,
+            ...(pipeline ? { raw_text: "raw words", cleanup_status: "complete" } : {}),
             model: "orukeet-v0.1.0",
             language: "en",
             language_confidence: 0.99,
@@ -420,7 +425,7 @@ test("cloud reason sends shared words in sharedDictionary, and omits it when the
   assert.doesNotMatch(bodies[1], /sharedDictionary/);
 });
 
-test("pipeline minting forwards shared words in cleanupOptions", async () => {
+test("the pipeline forwards shared words and signals cleanup before the single final", async () => {
   await handlers.get("dictation-realtime-stop")();
   const calls = [];
   backendResponse = async (url, request) => {
@@ -438,6 +443,17 @@ test("pipeline minting forwards shared words in cleanupOptions", async () => {
   const pipelineOptions = { customDictionary: ["Piha"], sharedDictionary: ["Acme"] };
   await handlers.get("dictation-realtime-start")(event, { ...managedOptions, pipelineOptions });
   assert.deepEqual(calls[0].cleanupOptions, pipelineOptions);
+  const start = messages.length;
+  handlers.get("dictation-realtime-send")(event, Buffer.alloc(640));
+  const final = await handlers.get("dictation-realtime-finalize")();
+  assert.equal(final.cleanupText, "Recorded 640 bytes");
+  assert.deepEqual(
+    messages.slice(start).filter(([channel]) => channel !== "dictation-realtime-language"),
+    [
+      ["dictation-realtime-cleanup-start", undefined],
+      ["dictation-realtime-final", "raw words"],
+    ]
+  );
   await handlers.get("dictation-realtime-stop")();
 });
 

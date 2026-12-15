@@ -157,5 +157,22 @@ test("cleanup retry uses the saved raw text without audio, transcription or past
   globalThis.__retryCleanup = () => "Please send tomorrow.";
   assert.equal(await retrySavedCleanup(row), undefined);
   assert.equal(writes.length, 3);
+
+  // The original fallback was converted to Simplified without any snippets.
+  useSettingsStore.setState({
+    preferredLanguage: "auto",
+    chineseScriptPreference: "traditional",
+    snippets: [],
+  });
+  row.raw_text = "這是一個關於漢語的測試";
+  row.text = "这是一个关于汉语的测试";
+  globalThis.__retryCleanup = (text) => {
+    assert.equal(text, row.raw_text);
+    return text + "。";
+  };
+  const converted = await retrySavedCleanup(row);
+  assert.equal(converted?.text, row.raw_text + "。");
+  assert.equal(converted.error_code, null);
+  assert.equal(reads, 0);
   assert.equal(listeners.size, 0);
 });

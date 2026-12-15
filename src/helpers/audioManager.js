@@ -3910,8 +3910,8 @@ class AudioManager {
 
   // Runs wherever a dictation's route is decided, with the reachability that
   // decision used. The notice reaches the user through the result extras.
-  _noteCleanupRoute(settings, { kind, cleanupReachable }) {
-    if (kind === "cleanup") this.onCleanupStart?.();
+  _noteCleanupRoute(settings, { kind, cleanupReachable }, cleanupStarted = false) {
+    if (kind === "cleanup" && !cleanupStarted) this.onCleanupStart?.();
     if (
       settings.useCleanupModel &&
       !cleanupReachable &&
@@ -7180,17 +7180,29 @@ class AudioManager {
 
     // Sarvam's session.end can take up to 15 seconds. Closing its socket settles
     // the pending final immediately, including when the user cancels processing.
+    let cleanupStarted = false;
     const finalizeAcknowledgedStream = async () => {
       if (providerName === "sarvam" || providerName === "gemini")
         this._cancelPendingStreamingFinal = () => {
           this._cancelPendingStreamingFinal = null;
           cancelledSocketStop = provider.stop().catch(() => {});
         };
+      // Hosted STT can finish ASR long before its combined final arrives.
+      // Only signal progress here. The final remains the sole delivery path.
+      let unsubscribe;
       try {
+        if (providerName === HOSTED_STT_PROVIDER) {
+          unsubscribe = window.electronAPI?.onDictationRealtimeCleanupStart?.(() => {
+            if (cleanupStarted || wasCancelled()) return;
+            cleanupStarted = true;
+            this.onCleanupStart?.();
+          });
+        }
         return await provider.finalize();
       } catch (error) {
         return { success: false, error: error.message };
       } finally {
+        unsubscribe?.();
         this._cancelPendingStreamingFinal = null;
       }
     };
@@ -7545,7 +7557,7 @@ class AudioManager {
       if (this.translationRequested && route.kind !== "translation") {
         this.notifyTranslationFallback("unreachable");
       }
-      this._noteCleanupRoute(stSettings, route);
+      this._noteCleanupRoute(stSettings, route, cleanupStarted);
       const isCloudCleanup = isCloudCleanupMode();
       const toneStyle = route.kind === "cleanup" ? await this.consumeToneStyle() : null;
 

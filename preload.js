@@ -1220,6 +1220,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
     "dictation-realtime-final",
     (callback) => (_event, data) => callback(data)
   ),
+  onDictationRealtimeCleanupStart: registerListener(
+    "dictation-realtime-cleanup-start",
+    (callback) => () => callback()
+  ),
   onDictationRealtimeLanguage: registerListener(
     "dictation-realtime-language",
     (callback) => (_event, data) => callback(data)

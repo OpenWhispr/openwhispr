@@ -76,13 +76,15 @@ function getMatcher(snippets?: Snippet[] | null): SnippetMatcher | null {
 // so a match is not proof of a replacement: "[ıI]mza" matches a plain "imza",
 // which is no key at all. Both callers resolve through here, so a reported range
 // always means an expansion — wake-word suppression depends on it.
-function resolveReplacement(match: string, replacements: Map<string, string>): string | undefined {
+function resolveTriggerKey(match: string, replacements: Map<string, string>): string {
   const folded = foldCapitalIDot(match);
-  return (
-    replacements.get(folded.toLowerCase()) ??
-    // An uppercase I can be capital dotless ı as well as English i.
-    replacements.get(folded.replace(/I/g, "ı").toLowerCase())
-  );
+  const key = folded.toLowerCase();
+  // An uppercase I can be capital dotless ı as well as English i.
+  return replacements.has(key) ? key : folded.replace(/I/g, "ı").toLowerCase();
+}
+
+function resolveReplacement(match: string, replacements: Map<string, string>): string | undefined {
+  return replacements.get(resolveTriggerKey(match, replacements));
 }
 
 /**
@@ -351,13 +353,15 @@ export function restoreSavedSnippetExpansions(
   // A trigger added since dictation must not expand retroactively.
   const source = spoken.normalize("NFC");
   if (source === saved || spoken === saved) return cleaned;
+  const matcher = getMatcher(snippets);
+  if (!matcher) return null;
   const result = cleaned.normalize("NFC");
   const before = findSnippetTriggerRanges(source, snippets);
   const after = findSnippetTriggerRanges(result, snippets);
   if (!before.length || before.length !== after.length) return null;
 
   const trigger = (text: string, range: SnippetTriggerRange) =>
-    foldCapitalIDot(text.slice(range.start, range.end)).toLowerCase();
+    resolveTriggerKey(text.slice(range.start, range.end), matcher.replacements);
   if (before.some((range, i) => trigger(source, range) !== trigger(result, after[i]))) return null;
 
   const last = before.length - 1;

@@ -4,6 +4,7 @@ import { wrapCleanupTranscript } from "../../../config/prompts";
 import logger from "../../../utils/logger";
 import { errorFromIpcResult } from "../../../helpers/ipcErrorFields";
 import * as settingsStore from "../../../stores/settingsStore";
+import { isRequestCancelled, requestCancelledError } from "../requestCancellation";
 
 export const anthropicProvider: InferenceProvider = {
   id: "anthropic",
@@ -27,6 +28,8 @@ export const anthropicProvider: InferenceProvider = {
     // Claude models from Opus 4.7 onward reject `temperature` with a 400, so
     // unknown models default to omitting it, which every model accepts.
     const supportsTemperature = getCloudModel(model)?.supportsTemperature ?? false;
+    // The account can change while the new key is being published.
+    if (isRequestCancelled(config.requestId)) throw requestCancelledError();
     const result = await window.electronAPI.processAnthropicReasoning(
       userContent,
       model,

@@ -15792,6 +15792,9 @@ class IPCHandlers {
       streaming.onLanguage = (metadata) => {
         if (canNotify()) event.sender.send("dictation-realtime-language", metadata);
       };
+      streaming.onCleanupStart = () => {
+        if (canNotify()) event.sender.send("dictation-realtime-cleanup-start");
+      };
       streaming.onError = (err) => {
         if (!canNotify()) return;
         const error =

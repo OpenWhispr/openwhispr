@@ -571,6 +571,15 @@ test("History restores recorded values without evaluating changed snippet templa
   );
 });
 
+test("History uses the same Turkish trigger key as expansion, including dotless I", () => {
+  const snippets = [{ trigger: "ışık", replacement: "LIGHT" }];
+  assert.equal(expandSnippets("Işık.", snippets), "LIGHT.");
+  assert.equal(restoreSavedSnippetExpansions("ışık", "LIGHT", "Işık.", snippets), "LIGHT.");
+  // A distinct, explicit dotted trigger takes precedence, even with the same template.
+  snippets.push({ trigger: "işık", replacement: "LIGHT" });
+  assert.equal(restoreSavedSnippetExpansions("ışık", "LIGHT", "Işık.", [...snippets]), null);
+});
+
 test("History declines a rewrite if it cannot safely identify the original expansions", () => {
   const snippets = [
     { trigger: "stamp", replacement: "a" },

@@ -17,6 +17,48 @@ async function loadReasoningService(t, cachePrefix) {
   return reasoningService;
 }
 
+test("cancelling during Anthropic credential publication prevents IPC dispatch", async (t) => {
+  let calls = 0;
+  installBrowserGlobals(t, {
+    window: {
+      electronAPI: {
+        processAnthropicReasoning: async () => {
+          calls++;
+          return { success: true, text: "Cleaned." };
+        },
+      },
+    },
+  });
+  const vite = await createRendererServer(t, {
+    mockModules: {
+      "/stores/settingsStore":
+        "export const waitForSecretPublication = () => globalThis.__publication;",
+    },
+  });
+  const { anthropicProvider } = await vite.ssrLoadModule(
+    "/services/ai/inferenceProviders/anthropic.ts"
+  );
+  const { trackRequest, cancelRequest } = await vite.ssrLoadModule(
+    "/services/ai/requestCancellation.ts"
+  );
+  const requestId = "retry-anthropic";
+  t.after(trackRequest(requestId));
+  const { promise, resolve } = Promise.withResolvers();
+  globalThis.__publication = promise;
+  t.after(() => {
+    delete globalThis.__publication;
+  });
+  const pending = anthropicProvider.call({
+    text: "saved transcript",
+    model: "claude-sonnet-4-5",
+    config: { requestId, systemPrompt: "Clean up" },
+  });
+  cancelRequest(requestId);
+  resolve();
+  await assert.rejects(pending, /Request cancelled/);
+  assert.equal(calls, 0);
+});
+
 function mockFetch(t, behavior) {
   const calls = [];
   const originalFetch = globalThis.fetch;
