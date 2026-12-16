@@ -124,6 +124,7 @@
       "cause": "Meist fehlt dem OpenWhispr-Ordner eine Berechtigung, die Windows für Apps in einer Sandbox benötigt.",
       "repairHint": "Die Reparatur fügt dem Ordner diese Berechtigung hinzu und startet OpenWhispr neu.",
       "reinstallHint": "Eine Neuinstallation von OpenWhispr fügt diese Berechtigung hinzu.",
+      "programFilesHint": "OpenWhispr ist im Ordner Program Files installiert. Dort ist die Berechtigung, die Windows für Apps in einer Sandbox benötigt, bereits vorhanden, also hat etwas anderes die Sandbox-Prozesse von OpenWhispr beendet. Auf der Hilfeseite erfahren Sie, was Sie prüfen können und wie Sie das Problem melden.",
       "codeIntegrityHint": "Die intelligente App-Steuerung oder eine App-Control-Richtlinie hat einen Teil von OpenWhispr blockiert.",
       "processes": "Beendete Prozesse:",
       "processLine": "{{process}}: {{reason}}, Exitcode {{exitCode}}",

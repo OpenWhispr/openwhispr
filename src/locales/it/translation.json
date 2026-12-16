@@ -124,6 +124,7 @@
       "cause": "Di solito significa che alla cartella di OpenWhispr manca un'autorizzazione necessaria alle app Windows in sandbox.",
       "repairHint": "La riparazione aggiunge questa autorizzazione alla cartella e riavvia OpenWhispr.",
       "reinstallHint": "La reinstallazione di OpenWhispr aggiunge questa autorizzazione.",
+      "programFilesHint": "OpenWhispr è installato in Program Files, dove l'autorizzazione necessaria alle app Windows in sandbox è già presente, quindi è stato qualcos'altro ad arrestare i processi in sandbox di OpenWhispr. La pagina di assistenza spiega cosa controllare e come segnalare il problema.",
       "codeIntegrityHint": "Smart App Control o un criterio di App Control ha bloccato parte di OpenWhispr.",
       "processes": "Processi arrestati:",
       "processLine": "{{process}}: {{reason}}, codice di uscita {{exitCode}}",

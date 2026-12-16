@@ -124,6 +124,7 @@
       "cause": "Esto suele significar que a la carpeta de OpenWhispr le falta un permiso que necesitan las apps aisladas de Windows.",
       "repairHint": "Reparar añade ese permiso a la carpeta y reinicia OpenWhispr.",
       "reinstallHint": "Reinstalar OpenWhispr añade ese permiso.",
+      "programFilesHint": "OpenWhispr está instalado en Program Files, que ya da a las apps aisladas de Windows el permiso que necesitan, así que otra cosa detuvo los procesos aislados de OpenWhispr. La página de ayuda explica qué comprobar y cómo reportar el problema.",
       "codeIntegrityHint": "El Control inteligente de aplicaciones o una política de App Control bloqueó parte de OpenWhispr.",
       "processes": "Procesos que se detuvieron:",
       "processLine": "{{process}}: {{reason}}, código de salida {{exitCode}}",

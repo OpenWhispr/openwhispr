@@ -307,6 +307,7 @@ function buildSandboxFailureDialog({
   canRepair,
   afterRepair,
   codeIntegrity,
+  programFiles,
   env = process.env,
 }) {
   const explanation = codeIntegrity
@@ -316,12 +317,16 @@ function buildSandboxFailureDialog({
       ].filter(Boolean)
     : afterRepair
       ? [t("startup.sandboxError.afterRepair.detail")]
-      : [
-          t("startup.sandboxError.cause"),
-          canRepair
-            ? t("startup.sandboxError.repairHint")
-            : t("startup.sandboxError.reinstallHint"),
-        ];
+      : programFiles
+        ? // Program Files already grants the SID, so neither the folder nor a
+          // reinstall is the fix.
+          [t("startup.sandboxError.programFilesHint")]
+        : [
+            t("startup.sandboxError.cause"),
+            canRepair
+              ? t("startup.sandboxError.repairHint")
+              : t("startup.sandboxError.reinstallHint"),
+          ];
   const processLines = exits.length
     ? [
         t("startup.sandboxError.processes"),
@@ -387,6 +392,7 @@ function runSandboxFailureFlow({
   canRepair,
   afterRepair,
   codeIntegrity,
+  programFiles,
   installDir,
   env = process.env,
   showMessageBoxSync,
@@ -413,6 +419,7 @@ function runSandboxFailureFlow({
           canRepair,
           afterRepair,
           codeIntegrity,
+          programFiles,
           env,
         });
     const action = actions[showMessageBoxSync(options)];

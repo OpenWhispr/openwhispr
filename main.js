@@ -2631,11 +2631,8 @@ async function reportStartupFailure(error, { isShuttingDown = () => false } = {}
     const installDir = path.dirname(process.execPath);
     const afterRepair = process.argv.includes(windowsSandboxStartup.SANDBOX_REPAIRED_FLAG);
     const codeIntegrity = windowsSandboxStartup.hasCodeIntegrityExit(sandboxFailure.exits);
-    const canRepair =
-      app.isPackaged &&
-      !afterRepair &&
-      !codeIntegrity &&
-      !windowsSandboxStartup.isUnderProgramFiles(installDir);
+    const programFiles = windowsSandboxStartup.isUnderProgramFiles(installDir);
+    const canRepair = app.isPackaged && !afterRepair && !codeIntegrity && !programFiles;
     const { clipboard } = require("electron");
     const { execFileSync } = require("child_process");
     const { openExternalUrl } = require("./src/helpers/externalUrlOpener");
@@ -2647,6 +2644,7 @@ async function reportStartupFailure(error, { isShuttingDown = () => false } = {}
       canRepair,
       afterRepair,
       codeIntegrity,
+      programFiles,
       installDir,
       // Synchronous, so nothing on the main thread can act on a child's crash
       // and end the app while the dialog is open.

@@ -124,6 +124,7 @@
       "cause": "这通常是因为 OpenWhispr 文件夹缺少 Windows 沙盒应用所需的权限。",
       "repairHint": "修复会为该文件夹添加此权限并重启 OpenWhispr。",
       "reinstallHint": "重新安装 OpenWhispr 会添加此权限。",
+      "programFilesHint": "OpenWhispr 安装在 Program Files 中，该文件夹已具备 Windows 沙盒应用所需的权限，因此这些进程是因其他原因被终止的。帮助页面说明了需要检查哪些内容，以及如何反馈此问题。",
       "codeIntegrityHint": "智能应用控制或 App Control 策略阻止了 OpenWhispr 的部分组件。",
       "processes": "已停止的进程：",
       "processLine": "{{process}}：{{reason}}，退出代码 {{exitCode}}",
