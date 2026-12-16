@@ -65,6 +65,7 @@ function createLocalSpeechPrewarm({ parakeetManager, whisperManager, startWhispe
       const isRecording = state === DICTATION_LIFECYCLE.RECORDING;
       if (active === isRecording) return;
       active = isRecording;
+      whisperManager?.serverManager?.setIdleHold?.("dictation", isRecording);
       maybeWarm();
     },
   };

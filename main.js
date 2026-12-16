@@ -1735,6 +1735,9 @@ async function startApp() {
     ipcHandlers.dictationCleanupPrewarm.setLifecycleState(state, voiceAgentRequested);
     trayManager?.updateTrayMenu();
   };
+  windowManager.onAgentVoiceStateChanged = (state) => {
+    whisperManager?.serverManager?.setIdleHold?.("agent-voice", state !== "idle");
+  };
 
   // Create windows FIRST so the user sees UI as soon as possible.
   // A login launch goes to the tray whatever the preference says: the user asked
@@ -1911,6 +1914,7 @@ async function startApp() {
   });
 
   // Non-blocking server pre-warming; GPU backend resolved by the manager
+  whisperManager.serverManager.setUnloadWhenIdle(process.env.WHISPER_UNLOAD_WHEN_IDLE === "true");
   const whisperSettings = {
     localTranscriptionProvider: process.env.LOCAL_TRANSCRIPTION_PROVIDER || "",
     whisperModel: process.env.LOCAL_WHISPER_MODEL,

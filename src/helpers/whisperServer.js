@@ -401,7 +401,11 @@ class WhisperServerManager extends EventEmitter {
     // Off by default: the model stays resident between dictations (#766).
     this.unloadWhenIdle = false;
     this.idleTimer = null;
+    this.idleSince = null;
     this._activeTranscriptions = 0;
+    this._idleHolds = new Set();
+    this.stopPromise = null;
+    this._startingRequest = null;
     // GPU setups (getGpuProofKey) that started, and that completed a
     // transcription, since launch. A later failure at the same stage is passing
     // (sleep, a driver reset), not a GPU that can never work, so the fallback
@@ -566,6 +570,10 @@ class WhisperServerManager extends EventEmitter {
       throw new Error(`Remote whisper-server unreachable at ${hostname}:${port}`);
     }
 
+    this.clearIdleTimer();
+    if (this.stopPromise) {
+      await this.stopPromise;
+    }
     if (this.process) {
       await this.stop();
     }
@@ -575,6 +583,7 @@ class WhisperServerManager extends EventEmitter {
     this.ready = true;
     this.isRemote = true;
     this.canConvert = !!this.getFFmpegPath();
+    this.clearIdleTimer();
 
     this.startHealthCheck();
 
@@ -596,7 +605,38 @@ class WhisperServerManager extends EventEmitter {
   }
 
   async _policyAllowedStart(modelPath, options = {}) {
-    if (this.startupPromise) return this.startupPromise;
+    const threadResolution = resolveWhisperThreads(options);
+    const nextThreadSignature = getThreadSignature(threadResolution);
+    const nextVadSignature = getVadSignature(options);
+    const nextGpuSignature = getGpuSignature(options);
+    const request = {
+      modelPath,
+      vadSignature: nextVadSignature,
+      threadSignature: nextThreadSignature,
+      gpuSignature: nextGpuSignature,
+    };
+
+    for (;;) {
+      if (this.stopPromise) {
+        await this.stopPromise;
+        continue;
+      }
+      if (this.startupPromise) {
+        const starting = this._startingRequest;
+        if (
+          starting &&
+          starting.modelPath === request.modelPath &&
+          starting.vadSignature === request.vadSignature &&
+          starting.threadSignature === request.threadSignature &&
+          starting.gpuSignature === request.gpuSignature
+        ) {
+          return this.startupPromise;
+        }
+        await this.startupPromise.catch(() => {});
+        continue;
+      }
+      break;
+    }
 
     // Remember the options so a wake re-warm can reload with the same VAD/thread
     // signature and survive start()'s no-op guard on the next dictation. See #766.
@@ -605,10 +645,6 @@ class WhisperServerManager extends EventEmitter {
     // Belongs to this one fallback: a later start judges its GPU afresh
     delete this.lastStartOptions.cascadeProven;
 
-    const threadResolution = resolveWhisperThreads(options);
-    const nextThreadSignature = getThreadSignature(threadResolution);
-    const nextVadSignature = getVadSignature(options);
-    const nextGpuSignature = getGpuSignature(options);
     // gpuFallbackActive pins a fallback session to its working CPU server: a
     // later request that still resolves to a GPU backend must not tear the
     // session down for a GPU cold start mid-dictation. stop() clears the pin,
@@ -626,19 +662,24 @@ class WhisperServerManager extends EventEmitter {
       return;
     }
 
-    if (this.process || this.isRemote) {
-      await this.stop();
-    }
-
-    this.isRemote = false;
-    this.hostname = "127.0.0.1";
-    this.vadSignature = nextVadSignature;
-    this.threadSignature = nextThreadSignature;
-    this.startupPromise = this._doStart(modelPath, { ...options, threadResolution });
+    this._startingRequest = request;
+    // Assigned before any await so concurrent callers cannot both spawn a server.
+    this.startupPromise = (async () => {
+      if (this.process || this.isRemote) {
+        await this.stop();
+      }
+      this._stopRequested = false;
+      this.isRemote = false;
+      this.hostname = "127.0.0.1";
+      this.vadSignature = nextVadSignature;
+      this.threadSignature = nextThreadSignature;
+      await this._doStart(modelPath, { ...options, threadResolution });
+    })();
     try {
       await this.startupPromise;
     } finally {
       this.startupPromise = null;
+      this._startingRequest = null;
     }
     this.resetIdleTimer();
   }
@@ -653,21 +694,57 @@ class WhisperServerManager extends EventEmitter {
     else if (!this.startupPromise) this.resetIdleTimer();
   }
 
+  setIdleHold(key, active) {
+    if (!key) return;
+    if (active) {
+      this._idleHolds.add(key);
+      this.clearIdleTimer();
+      return;
+    }
+    if (this._idleHolds.delete(key) && this._idleHolds.size === 0 && !this.startupPromise) {
+      this.resetIdleTimer();
+    }
+  }
+
   clearIdleTimer() {
     if (this.idleTimer) {
       clearTimeout(this.idleTimer);
       this.idleTimer = null;
     }
+    this.idleSince = null;
+  }
+
+  isIdleExpired(now = Date.now()) {
+    return (
+      this.unloadWhenIdle &&
+      this.idleSince !== null &&
+      now - this.idleSince >= IDLE_UNLOAD_TIMEOUT_MS
+    );
+  }
+
+  _canIdleStop() {
+    return (
+      this.unloadWhenIdle &&
+      !this.isRemote &&
+      this.ready &&
+      Boolean(this.process) &&
+      !this._stopRequested &&
+      !this.stopPromise &&
+      !this.startupPromise &&
+      this._activeTranscriptions === 0 &&
+      this._idleHolds.size === 0
+    );
   }
 
   resetIdleTimer() {
     this.clearIdleTimer();
-    if (!this.unloadWhenIdle || this.isRemote || !this.process || this._activeTranscriptions > 0)
-      return;
+    if (!this._canIdleStop()) return;
+    this.idleSince = Date.now();
     const timer = setTimeout(() => {
       if (this.idleTimer !== timer) return;
       this.idleTimer = null;
-      if (this._activeTranscriptions > 0 || this.startupPromise) return;
+      this.idleSince = null;
+      if (!this._canIdleStop()) return;
       debugLogger.info("whisper-server idle timeout reached, stopping to free GPU/RAM", {
         timeoutMs: IDLE_UNLOAD_TIMEOUT_MS,
         model: this.modelPath ? path.basename(this.modelPath) : null,
@@ -821,6 +898,7 @@ class WhisperServerManager extends EventEmitter {
           this.ready = false;
           this.process = null;
           this.activeGpuBackend = null;
+          this.clearIdleTimer();
           this.stopHealthCheck();
           sidecarPidFile.clear("whisper");
         }
@@ -1502,7 +1580,18 @@ class WhisperServerManager extends EventEmitter {
   }
 
   async stop() {
+    if (this.stopPromise) return this.stopPromise;
+    this.stopPromise = this._stop();
+    try {
+      await this.stopPromise;
+    } finally {
+      this.stopPromise = null;
+    }
+  }
+
+  async _stop() {
     this._stopRequested = true;
+    this.ready = false;
     this.clearIdleTimer();
     this.gpuFallbackActive = false;
     this.activeGpuBackend = null;
@@ -1510,7 +1599,6 @@ class WhisperServerManager extends EventEmitter {
 
     if (this.isRemote) {
       debugLogger.debug("Disconnecting from remote whisper-server");
-      this.ready = false;
       this.isRemote = false;
       this.hostname = "127.0.0.1";
       this.port = null;
@@ -1518,7 +1606,6 @@ class WhisperServerManager extends EventEmitter {
     }
 
     if (!this.process) {
-      this.ready = false;
       return;
     }
 
@@ -1548,7 +1635,7 @@ class WhisperServerManager extends EventEmitter {
       }
     }
 
-    if (this.process === proc) {
+    if (this.process === proc || this.process === null) {
       this.process = null;
       this.ready = false;
       this.port = null;
@@ -1556,6 +1643,7 @@ class WhisperServerManager extends EventEmitter {
       this.activeGpuBackend = null;
       sidecarPidFile.clear("whisper");
     }
+    this.clearIdleTimer();
   }
 
   getStatus() {

@@ -62,6 +62,45 @@ test("localSpeechPrewarm starts a cold downloaded server when recording begins w
   assert.equal(starts.length, 2);
 });
 
+test("localSpeechPrewarm holds whisper idle-unload across recording and processing until idle", () => {
+  const holds = [];
+  const starts = [];
+  let whisperStatus = { running: false };
+
+  const prewarm = createLocalSpeechPrewarm({
+    parakeetManager: {},
+    whisperManager: {
+      isModelDownloaded: () => true,
+      isRewarmingAfterWake: () => false,
+      getServerStatus: () => whisperStatus,
+      serverManager: {
+        setIdleHold: (key, active) => holds.push({ key, active }),
+      },
+    },
+    startWhisper: async (model) => {
+      starts.push(model);
+      whisperStatus = { running: true };
+    },
+  });
+
+  prewarm.setRoute({ engine: "whisper", model: "turbo" });
+  prewarm.setLifecycleState("recording");
+  assert.deepEqual(holds, [{ key: "dictation", active: true }]);
+  assert.deepEqual(starts, ["turbo"]);
+
+  // Processing keeps the hold active without releasing or restarting.
+  prewarm.setLifecycleState("processing");
+  assert.deepEqual(holds, [{ key: "dictation", active: true }]);
+  assert.deepEqual(starts, ["turbo"]);
+
+  // Returning to idle releases the hold so the 5-minute timer can arm again.
+  prewarm.setLifecycleState("idle");
+  assert.deepEqual(holds, [
+    { key: "dictation", active: true },
+    { key: "dictation", active: false },
+  ]);
+});
+
 test("CohereOnnxServer.setKeepResident suppresses and restores the idle unload timer without resetting on no-ops", () => {
   const server = new CohereOnnxServer({ availabilityCheck: () => true });
   server.ready = true;

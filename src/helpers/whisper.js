@@ -348,6 +348,11 @@ class WhisperManager extends EventEmitter {
   }
 
   async _preWarmServer(settings) {
+    if (this.serverManager.unloadWhenIdle) {
+      debugLogger.debug("Skipping server pre-warm: unload when idle enabled");
+      return;
+    }
+
     // Pre-warm whisper-server if local mode enabled (eliminates 2-5s cold-start delay)
     const { localTranscriptionProvider, whisperModel } = settings;
     const gpuOptions = this.resolveGpuStartOptions();
@@ -538,28 +543,33 @@ class WhisperManager extends EventEmitter {
     this.currentServerModel = null;
   }
 
-  // A dictation that starts while the server is down (idle unload, a failed or
-  // skipped pre-warm) starts it in the background, so the cold start runs while
-  // the user speaks rather than after the recording stops. The last start options
-  // (VAD, threads) are replayed so the transcription's own start is a no-op; GPU
-  // flags are re-resolved like any start. A running or starting server is left alone.
-  async warmForDictation(modelName) {
-    const sm = this.serverManager;
-    if (!modelName || sm.isRemote || sm.ready || sm.startupPromise) {
-      return { success: true, skipped: true };
-    }
-    debugLogger.info("Warming whisper-server for a starting dictation", { model: modelName });
-    return this.startServer(modelName, {
-      ...sm.lastStartOptions,
-      ...this.resolveGpuStartOptions(),
-    });
-  }
-
   async onWakeFromSleep() {
     const sm = this.serverManager;
     const modelName = this.currentServerModel;
     const gpu = this.resolveGpuStartOptions();
     this.cancelWakeGpuRetry();
+    // On Linux and macOS, setTimeout pauses during suspend. If wall-clock idle
+    // time already elapsed while asleep, unload instead of reloading onto the GPU.
+    if (
+      sm.unloadWhenIdle &&
+      !sm.isRemote &&
+      this._activeTranscriptions === 0 &&
+      sm._idleHolds?.size === 0 &&
+      sm.isIdleExpired?.()
+    ) {
+      debugLogger.info(
+        "whisper-server idle timeout elapsed during sleep, stopping instead of re-warming",
+        {
+          model: modelName,
+        }
+      );
+      await this.stopServer();
+      if (this._sessionGpuFailures.size > 0) {
+        this.forgetSessionGpuFailures();
+        this.emit("gpu-status-changed");
+      }
+      return false;
+    }
     if (
       !shouldRewarmOnWake({
         isRemote: sm.isRemote,

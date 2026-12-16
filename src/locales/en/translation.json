@@ -1029,7 +1029,7 @@
   "transcription": {
     "unloadWhenIdle": {
       "label": "Unload model when idle",
-      "help": "Frees GPU memory and RAM after 5 idle minutes so a laptop GPU can power down. The next dictation reloads the model, which takes a few seconds."
+      "help": "Frees RAM and GPU memory after 5 idle minutes so a laptop GPU can sleep. The next transcription reloads the model. Applies to all features using local Whisper."
     },
     "modelCard": "Model card",
     "deleteModel": {
