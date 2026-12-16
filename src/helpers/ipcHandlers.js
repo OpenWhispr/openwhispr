@@ -411,6 +411,7 @@ const {
   createMeetingHallucinationGuard,
 } = require("./meetingFragmentFilter");
 const {
+  bufferEntriesDurationMs,
   localBufferEntry,
   describeLocalChunk,
   takeReadyLocalChunk,
@@ -11929,6 +11930,7 @@ class IPCHandlers {
     const STREAMING_RISKY_MIC_SEGMENT_HOLDBACK_MS = 3000;
     const LOCAL_MEETING_CHUNK_INTERVAL_MS = 5000;
     const LOCAL_MEETING_CHUNK_POLL_MS = 500;
+    const LOCAL_MEETING_BACKLOG_WARNING_MS = 45_000;
     // Must outlast one max local transcription cycle (5.6 s) so a straddling
     // remote utterance's next-cycle system transcript can confirm buffered echo.
     const LOCAL_RISKY_MIC_SEGMENT_HOLDBACK_MS = LOCAL_MEETING_CHUNK_INTERVAL_MS + 1500;
@@ -14898,8 +14900,12 @@ class IPCHandlers {
         typeof LOCAL_MEETING_CHUNK_INTERVAL_MS === "number"
           ? LOCAL_MEETING_CHUNK_INTERVAL_MS
           : 5000;
+      const sourceIdle = meetingLocalBuffers.idleState?.[source];
       const idleForce =
-        periodic && (meetingLocalBuffers.idleState?.[source]?.idleMs ?? 0) >= idleLimitMs;
+        periodic &&
+        sourceIdle != null &&
+        sourceIdle.idleMs >= idleLimitMs &&
+        sourceIdle.tail === allEntries.at(-1);
       if (periodic && !idleForce && typeof takeReadyLocalChunk === "function") {
         const taken = takeReadyLocalChunk(allEntries);
         if (!taken) return false;
@@ -14917,10 +14923,11 @@ class IPCHandlers {
           const flushed = takeReadyLocalChunk(allEntries, { force: true });
           chunk = flushed ? flushed.chunk : null;
           consumedEntries = flushed ? flushed.consumedEntries : [];
+          meetingLocalBuffers[source] = flushed ? flushed.remainingEntries : [];
         } else {
           chunk = describeLocalChunk(allEntries);
+          meetingLocalBuffers[source] = [];
         }
-        meetingLocalBuffers[source] = [];
       }
       if (!chunk) return false;
       const lease = this._activeLocalMeetingLease;
@@ -15113,13 +15120,14 @@ class IPCHandlers {
               averageResidual: micSuppression.averageResidual?.toFixed(3),
             });
             if (micSuppression.suppress) {
+              lastTextBySource[source] = "";
               debugLogger.debug("Suppressing contaminated local mic segment", {
                 reason: micSuppression.reason,
                 averageCorrelation: micSuppression.averageCorrelation?.toFixed(3),
                 averageResidual: micSuppression.averageResidual?.toFixed(3),
                 text: text.slice(0, 80),
               });
-              return;
+              return true;
             }
 
             if (
@@ -15130,13 +15138,14 @@ class IPCHandlers {
                 chunk.speechEndAt
               )
             ) {
+              lastTextBySource[source] = "";
               this?._meetingPartialEchoTracker?.recordConfirmedTextEcho?.();
               debugLogger.debug("Skipping duplicate local mic segment that matches system audio", {
                 text: text.slice(0, 80),
                 averageCorrelation: micSuppression.averageCorrelation?.toFixed(3),
                 averageResidual: micSuppression.averageResidual?.toFixed(3),
               });
-              return;
+              return true;
             }
           } else {
             debugLogger.debug("Local meeting transcription candidate", {
@@ -15231,6 +15240,8 @@ class IPCHandlers {
             send: sendLocalSegment,
             includeInLocalTranscript: true,
           });
+        } else if (meetingLocalBuffers?.lastText) {
+          meetingLocalBuffers.lastText[source] = "";
         }
         return true;
       } catch (error) {
@@ -15240,13 +15251,20 @@ class IPCHandlers {
           ...(selfHosted ? { code: error.code, details: error.technicalDetails } : {}),
         });
         // The revocation that cut it off has already stopped the meeting, with its reason.
-        if (lease?.signal.aborted || this._meetingAdmission?.activeRefusal()) return;
+        if (lease?.signal.aborted || this._meetingAdmission?.activeRefusal()) {
+          meetingLocalBuffers.drainAborted = true;
+          return false;
+        }
         if (selfHosted) {
           // A stop or a policy change ended the session and reports its own reason.
-          if (selfHosted.abort.signal.aborted) return;
+          if (selfHosted.abort.signal.aborted) {
+            meetingLocalBuffers.drainAborted = true;
+            return false;
+          }
           if (error?.code === "DEVICE_POLICY_BLOCKED") {
+            meetingLocalBuffers.drainAborted = true;
             this._stopMeetingForPolicy?.("policyRestricted");
-            return;
+            return false;
           }
           // A server that stalls or restarts gets this audio once more, with the next chunk.
           if (isTransientSelfHostedMeetingError(error) && selfHosted === meetingSelfHostedConfig) {
@@ -15257,7 +15275,7 @@ class IPCHandlers {
             );
           }
           // A server that stays down would otherwise raise the same toast every few seconds.
-          if (selfHosted.reportedCode === error?.code) return;
+          if (selfHosted.reportedCode === error?.code) return "error";
           selfHosted.reportedCode = error?.code;
         }
         if (meetingLocalWin && !meetingLocalWin.isDestroyed()) {
@@ -15266,16 +15284,58 @@ class IPCHandlers {
             isLocalModelPolicyRefusal(error) ? error.code : error.message
           );
         }
-        if (isLocalModelPolicyRefusal(error)) this._stopMeetingForPolicy?.(error.code);
+        if (isLocalModelPolicyRefusal(error)) {
+          meetingLocalBuffers.drainAborted = true;
+          this._stopMeetingForPolicy?.(error.code);
+        }
       }
-      return false;
+      return "error";
     };
 
     const oldestPendingLocalSystemAudio = () =>
       decodingSystemAudioStart ?? meetingLocalBuffers.system[0]?.startAt;
 
     const transcribeAllLocalBuffers = ({ periodic = false } = {}) => {
-      if (this._audioFeaturePolicy.activeFailure("meeting")) return Promise.resolve();
+      const shouldStopLocalDrain = () =>
+        Boolean(
+          meetingLocalBuffers.drainAborted ||
+          this._audioFeaturePolicy.activeFailure("meeting") ||
+          this._meetingAdmission?.activeRefusal() ||
+          this._activeLocalMeetingLease?.signal?.aborted ||
+          (meetingLocalProvider === "self-hosted" &&
+            typeof meetingSelfHostedConfig !== "undefined" &&
+            meetingSelfHostedConfig?.abort.signal.aborted)
+        );
+      if (shouldStopLocalDrain()) return Promise.resolve();
+      if (
+        periodic &&
+        meetingLocalProvider !== "self-hosted" &&
+        !meetingLocalBuffers.backlogWarned &&
+        typeof bufferEntriesDurationMs === "function"
+      ) {
+        const backlogWarnMs =
+          typeof LOCAL_MEETING_BACKLOG_WARNING_MS === "number"
+            ? LOCAL_MEETING_BACKLOG_WARNING_MS
+            : 45_000;
+        const backlogMs = Math.max(
+          bufferEntriesDurationMs(meetingLocalBuffers.system),
+          bufferEntriesDurationMs(meetingLocalBuffers.mic)
+        );
+        if (backlogMs >= backlogWarnMs) {
+          meetingLocalBuffers.backlogWarned = true;
+          const backlogSeconds = Math.round(backlogMs / 1000);
+          debugLogger.warn?.("Local meeting transcription is falling behind", {
+            provider: meetingLocalProvider,
+            model: meetingLocalModel,
+            backlogSeconds,
+          });
+          if (meetingLocalWin && !meetingLocalWin.isDestroyed()) {
+            meetingLocalWin.webContents.send("meeting-local-transcription-lagging", {
+              backlogSeconds,
+            });
+          }
+        }
+      }
       if (meetingLocalTranscribePromise) return meetingLocalTranscribePromise;
       if (periodic && typeof takeReadyLocalChunk === "function") {
         const pollMs =
@@ -15319,16 +15379,25 @@ class IPCHandlers {
       }
       meetingLocalTranscribePromise = (async () => {
         try {
+          let drainSystem = true;
+          let drainMic = true;
           do {
-            decodingSystemAudioStart = meetingLocalBuffers.system[0]?.startAt ?? null;
-            const didSystem = await transcribeLocalMeetingChunk("system", { periodic });
-            decodingSystemAudioStart = null;
-            let didMic = false;
-            if (!this._audioFeaturePolicy.activeFailure("meeting")) {
-              didMic = await transcribeLocalMeetingChunk("mic", { periodic });
+            let didSystem = false;
+            if (drainSystem) {
+              decodingSystemAudioStart = meetingLocalBuffers.system[0]?.startAt ?? null;
+              const systemResult = await transcribeLocalMeetingChunk("system", { periodic });
+              decodingSystemAudioStart = null;
+              didSystem = systemResult === true;
+              if (systemResult === "error" || (!periodic && !didSystem)) drainSystem = false;
             }
-            if (!periodic || (!didSystem && !didMic)) break;
-          } while (!this._audioFeaturePolicy.activeFailure("meeting"));
+            let didMic = false;
+            if (drainMic && !shouldStopLocalDrain()) {
+              const micResult = await transcribeLocalMeetingChunk("mic", { periodic });
+              didMic = micResult === true;
+              if (micResult === "error" || (!periodic && !didMic)) drainMic = false;
+            }
+            if (!didSystem && !didMic) break;
+          } while (!shouldStopLocalDrain());
         } finally {
           decodingSystemAudioStart = null;
           meetingLocalTranscribePromise = null;
@@ -15802,6 +15871,7 @@ class IPCHandlers {
       await stopMeetingAec();
       await stopLiveSpeakerIdentification().catch(() => {});
       // Late finals from either path must land before the reset clears them.
+      meetingLocalBuffers.drainAborted = true;
       if (meetingLocalProvider === "self-hosted") meetingSelfHostedConfig?.abort.abort();
       await settleLocalMeetingTranscription();
       await disconnectMeetingStreaming().catch(() => {});
@@ -17151,13 +17221,20 @@ class IPCHandlers {
         const diarizationWin = meetingLocalWin || this.windowManager.controlPanelWindow;
 
         if (meetingLocalMode) {
-          if (meetingLocalProvider === "self-hosted" && !replayQueued) {
-            meetingSelfHostedConfig?.abort.abort();
+          if (!replayQueued) {
+            meetingLocalBuffers.drainAborted = true;
+            if (meetingLocalProvider === "self-hosted") {
+              meetingSelfHostedConfig?.abort.abort();
+            }
           }
           try {
             await settleLocalMeetingTranscription();
             if (
+              replayQueued &&
+              !meetingLocalBuffers.drainAborted &&
               !this._audioFeaturePolicy.activeFailure("meeting") &&
+              !this._meetingAdmission?.activeRefusal() &&
+              !this._activeLocalMeetingLease?.signal?.aborted &&
               !(
                 meetingLocalProvider === "self-hosted" &&
                 meetingSelfHostedConfig?.abort.signal.aborted
@@ -17291,7 +17368,10 @@ class IPCHandlers {
 
     const meetingTranscriptionLifecycle = createMeetingTranscriptionLifecycle({
       onOwnerLost: (sessionId) => {
-        if (policyMeetingStop?.sessionId === sessionId) stopMeetingReconnect();
+        if (policyMeetingStop?.sessionId === sessionId) {
+          stopMeetingReconnect();
+          meetingLocalBuffers.drainAborted = true;
+        }
       },
       start: async ({
         sessionId,

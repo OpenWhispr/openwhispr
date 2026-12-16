@@ -8,7 +8,16 @@ const {
   fragmentFilterLanguages,
   isWrongScriptFragment,
 } = require("../../src/helpers/meetingFragmentFilter");
-const { localBufferEntry, describeLocalChunk } = require("../../src/helpers/meetingLocalChunk");
+const {
+  MAX_BACKLOG_CHUNK_MS,
+  OVERLAP_PREFIX_MS,
+  bufferDurationMs,
+  bufferEntriesDurationMs,
+  localBufferEntry,
+  describeLocalChunk,
+  takeReadyLocalChunk,
+  deduplicateChunkSeam,
+} = require("../../src/helpers/meetingLocalChunk");
 const { createMeetingUsageMeter } = require("../../src/helpers/meetingUsageMeter");
 const { makeSine, toInt16Buffer } = require("./harness/pcmFixtures");
 
@@ -230,7 +239,7 @@ function harness({
       timerTick: () => transcribeAllLocalBuffers(),
       oldestPendingLocalSystemAudio,
       queueSystemAudio(startAt) { meetingLocalBuffers.system.push({ startAt }); },
-      stop: (sessionId) => stopMeetingTranscription(sessionId),
+      stop: (sessionId, reason) => stopMeetingTranscription(sessionId, reason),
       rollback: () => rollbackMeetingTranscriptionStart(),
       prepare: (options) => prepareMeetingTranscription({ sender: {} }, options).catch(toPolicyFailure),
       start: (options) => startMeetingTranscription({ sender: {} }, options),
@@ -810,4 +819,375 @@ test("speaker evidence follows the oldest decoding or queued system audio", asyn
   mic.resolve();
   await decoding;
   assert.equal(api.oldestPendingLocalSystemAudio(), T + 5000);
+});
+
+// Runs the real transcribeLocalMeetingChunk + transcribeAllLocalBuffers +
+// takeReadyLocalChunk pipeline to verify bounded backlog draining, stop-drain
+// interleaving, echo-suppression continuation, and the falling-behind warning.
+function backlogDrainHarness({
+  provider = "whisper",
+  onDecode,
+  suppressMic = () => false,
+  duplicateMic = () => false,
+  backlogWarnMs = 45_000,
+} = {}) {
+  const sent = [];
+  const finals = [];
+  const decodedCalls = [];
+  const win = {
+    isDestroyed: () => false,
+    webContents: { send: (channel, payload) => sent.push({ channel, payload }) },
+  };
+  const context = {
+    _audioFeaturePolicy: { activeFailure: () => null },
+    _meetingAdmission: { activeRefusal: () => null },
+    _resolveWhisperVadOptions: () => ({}),
+    whisperManager: {
+      transcribeLocalWhisper: async (wav) => {
+        const pcmBytes = wav.length;
+        decodedCalls.push({ pcmBytes });
+        if (onDecode) return onDecode(wav, decodedCalls.length);
+        return { success: true, text: `chunk ${decodedCalls.length}` };
+      },
+    },
+    parakeetManager: {
+      transcribeLocalParakeet: async (wav) => {
+        const pcmBytes = wav.length;
+        decodedCalls.push({ pcmBytes });
+        if (onDecode) return onDecode(wav, decodedCalls.length);
+        return { success: true, text: `chunk ${decodedCalls.length}` };
+      },
+    },
+    Buffer,
+    bufferEntriesDurationMs,
+    localBufferEntry,
+    describeLocalChunk,
+    takeReadyLocalChunk,
+    deduplicateChunkSeam,
+    debugLogger: { debug() {}, warn() {}, error() {} },
+    isLocalModelPolicyRefusal: (error) => error?.code?.startsWith("POLICY_"),
+    fragmentFilterLanguages,
+    isWrongScriptFragment,
+    LOCAL_MEETING_CHUNK_INTERVAL_MS: 5000,
+    LOCAL_MEETING_CHUNK_POLL_MS: 500,
+    LOCAL_MEETING_BACKLOG_WARNING_MS: backlogWarnMs,
+    sent,
+    finals,
+    decodedCalls,
+    win,
+    suppressMic,
+    duplicateMic,
+  };
+  vm.createContext(context);
+  vm.runInContext(
+    `
+    const meetingConnectionOptions = { language: "en" };
+    let meetingLocalBuffers = { mic: [], system: [] };
+    const meetingLocalWin = win;
+    const meetingLocalProvider = ${JSON.stringify(provider)};
+    const meetingLocalModel = "turbo";
+    const meetingLocalLanguage = "en";
+    let meetingLocalTranscribePromise = null;
+    let decodingSystemAudioStart = null;
+    const meetingEchoLeakDetector = { isSystemSpeaking: () => false };
+    const downsample24kTo16k = (pcm) => pcm;
+    const computeChunkStats = () => ({ rms: 0.2, peak: 0.5, sampleCount: 1600 });
+    const resolveMicChunkAction = () => ({ action: "send" });
+    const pcm16ToWav = (pcm) => pcm;
+    const assertMeetingAllowed = () => {};
+    const isSherpaLocalProvider = () => false;
+    const removePendingMicFinalsFor = () => [];
+    const removeRacingMicEntriesFor = () => [];
+    const hasRiskyMicDuplicateProfile = () => false;
+    const sendMeetingFinalSegment = (segment) => finals.push(segment);
+    const shouldSuppressMicTranscriptSegment = (startAt, endAt) => ({
+      suppress: Boolean(suppressMic(startAt, endAt)),
+      reason: "bleed",
+    });
+    const shouldSkipDuplicateMicSegment = (text, startAt, suppression, endAt) =>
+      Boolean(duplicateMic(text, startAt, suppression, endAt));
+
+    ${sliceBetween("const transcribeLocalMeetingChunk =", "const settleLocalMeetingTranscription =")}
+
+    globalThis.api = {
+      push(source, pcm, capturedAt) {
+        meetingLocalBuffers[source].push(localBufferEntry(pcm, { capturedAt }));
+      },
+      tick: () => transcribeAllLocalBuffers({ periodic: true }),
+      stopFlush: () => transcribeAllLocalBuffers(),
+      pendingCount: (source) => meetingLocalBuffers[source].length,
+      resetBuffers() {
+        meetingLocalBuffers = { mic: [], system: [] };
+      },
+    };
+    `,
+    context
+  );
+  return { api: context.api, context, sent, finals, decodedCalls };
+}
+
+test("periodic drain splits a 60s backlog into bounded interleaved chunks and warns once past 45s", async () => {
+  const firstGate = deferred();
+  let callIndex = 0;
+  const maxBytes = ((MAX_BACKLOG_CHUNK_MS + OVERLAP_PREFIX_MS) / 1000) * 24000 * 2;
+  const { api, sent, finals, decodedCalls } = backlogDrainHarness({
+    onDecode: async (_wav, n) => {
+      callIndex = n;
+      if (n === 1) await firstGate.promise;
+      return { success: true, text: `segment ${n}` };
+    },
+  });
+
+  // Start a first normal chunk (3.5s speech + 0.5s pause) and stall its decode.
+  api.push("system", toInt16Buffer(concatTracks(tone(3500), silence(500))), T);
+  const firstPass = api.tick();
+  await settle();
+  assert.equal(callIndex, 1);
+
+  // While the first decode is stalled, 60s of audio arrives on both channels.
+  api.push("system", toInt16Buffer(tone(60_000)), T + 4000);
+  api.push("mic", toInt16Buffer(tone(60_000)), T + 4000);
+
+  // Periodic timer ticks while in flight should emit the lag warning once.
+  void api.tick();
+  void api.tick();
+  const lagEvents = sent.filter((e) => e.channel === "meeting-local-transcription-lagging");
+  assert.equal(lagEvents.length, 1);
+  assert.ok(lagEvents[0].payload.backlogSeconds >= 60);
+
+  // Release the stalled call and let the periodic loop drain the backlog.
+  firstGate.resolve();
+  await firstPass;
+
+  assert.ok(
+    decodedCalls.length >= 7,
+    `expected bounded multi-chunk drain, got ${decodedCalls.length}`
+  );
+  for (const call of decodedCalls) {
+    assert.ok(
+      call.pcmBytes <= maxBytes,
+      `chunk exceeded 24s+overlap cap: ${bufferDurationMs(Buffer.alloc(call.pcmBytes))}ms`
+    );
+  }
+  // System and mic chunks should interleave rather than draining all of one channel first.
+  const sources = finals.map((f) => f.source);
+  assert.equal(sources[0], "system");
+  assert.equal(sources[1], "mic");
+  assert.equal(sources[2], "system");
+  assert.equal(sources[3], "mic");
+});
+
+test("stop flush drains a 60s backlog in bounded chunks and stops immediately on policy revocation", async () => {
+  const maxBytes = ((MAX_BACKLOG_CHUNK_MS + OVERLAP_PREFIX_MS) / 1000) * 24000 * 2;
+  const { api, decodedCalls } = backlogDrainHarness();
+  api.push("system", toInt16Buffer(tone(60_000)), T);
+  api.push("mic", toInt16Buffer(tone(30_000)), T);
+
+  await api.stopFlush();
+
+  assert.equal(api.pendingCount("system"), 0);
+  assert.equal(api.pendingCount("mic"), 0);
+  assert.ok(decodedCalls.length >= 5, `expected bounded stop chunks, got ${decodedCalls.length}`);
+  for (const call of decodedCalls) {
+    assert.ok(call.pcmBytes <= maxBytes);
+  }
+
+  // Revocation mid-drain must halt remaining chunks immediately.
+  const revoked = backlogDrainHarness({
+    onDecode: async (_wav, n) => {
+      if (n === 1) {
+        revoked.context._audioFeaturePolicy.activeFailure = () => ({
+          code: "POLICY_MEETING_RECORDING_DISABLED",
+        });
+      }
+      return { success: true, text: `chunk ${n}` };
+    },
+  });
+  revoked.api.push("system", toInt16Buffer(tone(60_000)), T);
+  revoked.api.push("mic", toInt16Buffer(tone(60_000)), T);
+  await revoked.api.stopFlush();
+  assert.equal(revoked.decodedCalls.length, 1);
+  assert.equal(revoked.finals.length, 0);
+});
+
+test("suppressed echo on an earlier mic chunk does not abort draining remaining mic chunks on stop", async () => {
+  let micSeen = 0;
+  const { api, finals } = backlogDrainHarness({
+    suppressMic: () => {
+      micSeen += 1;
+      return micSeen === 1;
+    },
+  });
+  api.push("mic", toInt16Buffer(tone(60_000)), T);
+
+  await api.stopFlush();
+
+  assert.equal(api.pendingCount("mic"), 0);
+  assert.ok(micSeen >= 3, `expected all mic chunks to be evaluated, got ${micSeen}`);
+  assert.equal(finals.length, micSeen - 1);
+});
+
+test("duplicate mic skip on an earlier chunk does not abort draining remaining mic chunks", async () => {
+  let dupChecks = 0;
+  const { api, finals } = backlogDrainHarness({
+    duplicateMic: () => {
+      dupChecks += 1;
+      return dupChecks === 1;
+    },
+  });
+  api.push("mic", toInt16Buffer(tone(60_000)), T);
+
+  await api.stopFlush();
+
+  assert.equal(api.pendingCount("mic"), 0);
+  assert.ok(dupChecks >= 3, `expected all mic chunks to be checked, got ${dupChecks}`);
+  assert.equal(finals.length, dupChecks - 1);
+});
+
+test("normal < 45s buffers never emit the local lag warning", async () => {
+  const { api, sent } = backlogDrainHarness();
+  api.push("system", toInt16Buffer(tone(5000)), T);
+  await api.tick();
+  assert.equal(
+    sent.some((e) => e.channel === "meeting-local-transcription-lagging"),
+    false
+  );
+});
+
+test("self-hosted provider never emits the local lag warning", async () => {
+  const { api, sent } = backlogDrainHarness({ provider: "self-hosted" });
+  api.push("system", toInt16Buffer(tone(60_000)), T);
+  // Abort self-hosted immediately so we only check the pre-loop lag warning path.
+  await api.tick().catch(() => {});
+  assert.equal(
+    sent.some((e) => e.channel === "meeting-local-transcription-lagging"),
+    false
+  );
+});
+
+test("lease abort and admission refusal halt local backlog draining immediately", async () => {
+  for (const mode of ["lease", "admission"]) {
+    const h = backlogDrainHarness({
+      onDecode: async (_wav, n) => {
+        if (n === 1) {
+          if (mode === "lease") {
+            h.context._activeLocalMeetingLease = { signal: { aborted: true } };
+          } else {
+            h.context._meetingAdmission.activeRefusal = () => "POLICY_EXTERNAL_ATTENDEES";
+          }
+        }
+        return { success: true, text: `chunk ${n}` };
+      },
+    });
+    h.api.push("system", toInt16Buffer(tone(60_000)), T);
+    h.api.push("mic", toInt16Buffer(tone(60_000)), T);
+    await h.api.stopFlush();
+    assert.equal(h.decodedCalls.length, 1, mode);
+  }
+});
+
+test("non-user stop (window-lost) skips final local flush and aborts backlog drain", async () => {
+  const { api, events, holdChunk } = harness();
+  api.beginLocalSession();
+  const inFlight = holdChunk("in-flight");
+
+  void api.timerTick();
+  const stopping = api.stop("session-1", "window-lost");
+  await settle();
+  const queuedAfter = holdChunk("should-not-flush");
+  inFlight.resolve();
+  await settle();
+  queuedAfter.resolve();
+  const result = await stopping;
+
+  assert.equal(result.success, true);
+  assert.deepEqual(events, ["chunk-done:system", "flush", "capture", "reset"]);
+});
+
+test("channel error during periodic drain stops re-entering that channel in the same pass", async () => {
+  let systemAttempts = 0;
+  let micAttempts = 0;
+  const h = backlogDrainHarness({
+    onDecode: async (_wav, n) => {
+      // First call is system (fails), subsequent calls are mic (succeed).
+      if (n === 1) {
+        systemAttempts += 1;
+        throw new Error("transient failure");
+      }
+      micAttempts += 1;
+      return { success: true, text: `mic ${micAttempts}` };
+    },
+  });
+  // Push 60s on both channels so system still has remaining entries after chunk 1 fails.
+  h.api.push("system", toInt16Buffer(tone(60_000)), T);
+  h.api.push("mic", toInt16Buffer(tone(60_000)), T);
+
+  await h.api.tick();
+
+  assert.equal(systemAttempts, 1, "failed channel must not be re-entered in the same drain pass");
+  assert.ok(micAttempts >= 3, "healthy peer channel still drains its backlog");
+});
+
+test("suppressed mic chunk clears lastText so a later overlapped chunk does not strip opening words", async () => {
+  let call = 0;
+  const phrases = [
+    "We should ship the release",
+    "remote echo from speaker",
+    "release notes look great today",
+  ];
+  const { api, finals } = backlogDrainHarness({
+    onDecode: async () => {
+      const text = phrases[call] ?? "extra";
+      call += 1;
+      return { success: true, text };
+    },
+    suppressMic: () => call === 2,
+  });
+  api.push("mic", toInt16Buffer(tone(60_000)), T);
+
+  await api.stopFlush();
+
+  assert.equal(finals.length, 2);
+  assert.equal(finals[0].text, "We should ship the release");
+  assert.equal(finals[1].text, "release notes look great today");
+});
+
+test("idleForce does not cut fresh mic speech that arrived during an in-flight system decode", async () => {
+  const sysGate = deferred();
+  let call = 0;
+  const { api, decodedCalls } = backlogDrainHarness({
+    onDecode: async (_wav, n) => {
+      call = n;
+      if (n === 1) await sysGate.promise;
+      return { success: true, text: `seg ${n}` };
+    },
+  });
+  // Queue a small 1s mic tail, advance idleState to 5s via periodic ticks, then queue system.
+  api.push("mic", toInt16Buffer(tone(1000)), T);
+  for (let i = 0; i < 9; i += 1) {
+    await api.tick();
+  }
+  assert.equal(decodedCalls.length, 0);
+  // Queue system ready chunk so the 10th tick starts system decode while mic hits idleLimitMs.
+  api.push("system", toInt16Buffer(concatTracks(tone(3500), silence(500))), T);
+  const pending = api.tick();
+  await settle();
+  assert.equal(call, 1);
+
+  // User starts speaking on mic while system is still decoding (+1s fresh audio = 2s total, < 3.2s).
+  api.push("mic", toInt16Buffer(tone(1000)), T + 1000);
+  sysGate.resolve();
+  await pending;
+
+  // Mic must NOT have been force-cut mid-utterance since its tail changed during system decode.
+  assert.equal(decodedCalls.length, 1);
+  assert.equal(api.pendingCount("mic"), 2);
+});
+
+test("preload exposes onMeetingLocalTranscriptionLagging for main's lag channel", () => {
+  const preloadSource = fs.readFileSync(path.join(__dirname, "../../preload.js"), "utf8");
+  assert.match(
+    preloadSource,
+    /onMeetingLocalTranscriptionLagging:\s*registerListener\(\s*"meeting-local-transcription-lagging"/
+  );
 });
