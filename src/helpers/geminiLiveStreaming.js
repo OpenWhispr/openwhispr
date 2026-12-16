@@ -38,6 +38,20 @@ const MAX_MEETING_COMPLETED_SEGMENTS = 300;
 const MAX_WARM_SOCKET_AGE_MS = 3 * 60 * 1000;
 const SESSION_ROTATE_AGE_MS = 8.5 * 60 * 1000;
 const SESSION_FORCE_ROTATE_AGE_MS = 9.5 * 60 * 1000;
+// Google closes a direct Live session that gets no realtimeInput for two
+// minutes after setup (close 1008, no goAway first; WebSocket pings don't
+// count). A warm socket has sent only its setup, so it is reused while 30
+// seconds of that budget remain for the start's first audio frame (#3850).
+const LIVE_CLIENT_INACTIVITY_TIMEOUT_MS = 120 * 1000;
+const DIRECT_WARM_SOCKET_IDLE_MS = LIVE_CLIENT_INACTIVITY_TIMEOUT_MS - 30 * 1000;
+// A goAway that leaves no pause to rotate on forces the rotation this long
+// before its timeLeft runs out, which covers finalizing the turn.
+const GO_AWAY_FORCE_ROTATE_LEAD_MS = 5000;
+// Reconnects a BYOK dictation makes after its socket drops, per recording.
+const MAX_DROPPED_SESSION_RECOVERIES = 3;
+// Audio held while a dictation rotates or reconnects: finalizing the old turn
+// alone can take the disconnect budget before the new handshake starts.
+const ROTATION_BUFFER_SECONDS = 15;
 // Cloud Run enforces a 60-minute max WebSocket request lifetime even though the
 // gateway rotates Vertex sockets every 8 minutes internally; pre-empt at 55 min.
 const GATEWAY_MEETING_PREEMPT_MS = 55 * 60 * 1000;
@@ -81,6 +95,13 @@ function decodeGatewaySpeakerEmbedding(raw) {
 function encodeGatewaySpeakerEmbedding(vec) {
   if (!(vec instanceof Float32Array) || vec.length !== EMBEDDING_DIM) return null;
   return Buffer.from(vec.buffer, vec.byteOffset, vec.byteLength).toString("base64");
+}
+
+// goAway.timeLeft is a protobuf Duration in its JSON form ("50s", "1.5s").
+function parseDurationMs(value) {
+  if (typeof value !== "string") return null;
+  const match = /^(\d+(?:\.\d+)?)s$/.exec(value.trim());
+  return match ? Math.round(Number(match[1]) * 1000) : null;
 }
 
 function isAllowedGeminiGatewayUrl(rawUrl) {
@@ -258,6 +279,9 @@ class GeminiLiveStreaming {
     this._finalizedSnapshot = null;
     this._disconnectPromise = null;
     this._connectGeneration = 0;
+    this._lastClientMessageAt = null;
+    this._goAwayDeadline = null;
+    this._droppedSessionRecoveries = 0;
   }
 
   // Starts buffering audio before the socket exists, covering the token fetch
@@ -272,7 +296,8 @@ class GeminiLiveStreaming {
   }
 
   _coldStartBufferMax() {
-    return COLD_START_BUFFER_SECONDS * this.inputSampleRate * 2;
+    const seconds = this.isRotating ? ROTATION_BUFFER_SECONDS : COLD_START_BUFFER_SECONDS;
+    return seconds * this.inputSampleRate * 2;
   }
 
   // Hands back buffered audio that never reached the wire so reconnect replay
@@ -286,9 +311,28 @@ class GeminiLiveStreaming {
     return unsent;
   }
 
+  // The regional gateway keeps its upstream session alive itself, so only its
+  // age limits reuse; a direct Google socket also has the inactivity timeout.
+  warmReuseDeadline(maxAgeMs = MAX_WARM_SOCKET_AGE_MS) {
+    if (!this.isConnected || this.connectedAt === null) return null;
+    const ageDeadline = this.connectedAt + maxAgeMs;
+    if (this._isGatewaySession) return ageDeadline;
+    const lastClientMessageAt = this._lastClientMessageAt ?? this.connectedAt;
+    return Math.min(ageDeadline, lastClientMessageAt + DIRECT_WARM_SOCKET_IDLE_MS);
+  }
+
   isWarmReusable(maxAgeMs = MAX_WARM_SOCKET_AGE_MS) {
-    if (!this.isConnected || this.connectedAt === null) return false;
-    return this._now() - this.connectedAt < maxAgeMs;
+    if (this._goAwayDeadline !== null) return false;
+    const deadline = this.warmReuseDeadline(maxAgeMs);
+    return deadline !== null && this._now() < deadline;
+  }
+
+  // How long an idle warm socket is still worth keeping; null when there is none.
+  warmReuseRemainingMs() {
+    const deadline = this.warmReuseDeadline();
+    if (deadline === null) return null;
+    if (this._goAwayDeadline !== null) return 0;
+    return Math.max(0, deadline - this._now());
   }
 
   // A turn the server never finalized (it can go silent after audioStreamEnd)
@@ -448,6 +492,7 @@ class GeminiLiveStreaming {
       this.openTurnPartial = "";
       this.audioBytesSent = 0;
       this._hasRotated = false;
+      this._droppedSessionRecoveries = 0;
       this.sessionStartedAt = null;
       this._gatewaySpeakerEmbeddings.clear();
       this.captureClock = this.meetingMode
@@ -482,6 +527,8 @@ class GeminiLiveStreaming {
         : SESSION_ROTATE_AGE_MS);
     this._connectionLossNotified = false;
     this._sessionExpired = false;
+    this._lastClientMessageAt = null;
+    this._goAwayDeadline = null;
     this._turnSpeechStartAt = null;
     this._turnSpeechEndAt = null;
     this._resetTurnSentenceAnchors();
@@ -665,6 +712,7 @@ class GeminiLiveStreaming {
         // Audio sent before setupComplete is discarded by the server, so the
         // setup message is the only thing that goes out on open.
         socket.send(JSON.stringify(this._buildSetupMessage(options)));
+        this._lastClientMessageAt = this._now();
       });
 
       socket.on("message", (data) => {
@@ -680,6 +728,10 @@ class GeminiLiveStreaming {
         this.cleanup();
         this._rejectPending(taggedError);
         if (wasActive && !this.isDisconnecting && !this.isRotating) {
+          if (this._shouldRecoverDroppedSession()) {
+            this._recoverDroppedSession({ error: taggedError?.message });
+            return;
+          }
           this._notifyConnectionLost(taggedError);
         } else if (!this.isDisconnecting && !this.isRotating) {
           this.onError?.(taggedError);
@@ -689,9 +741,10 @@ class GeminiLiveStreaming {
       socket.on("close", (code, reason) => {
         if (this.ws !== socket) return;
         const wasActive = this.isConnected;
+        const reasonText = reason?.toString() || "";
         debugLogger.debug("Gemini Live WebSocket closed", {
           code,
-          reason: reason?.toString() || "",
+          reason: reasonText,
           wasActive,
         });
         this._resolveTurnEnd();
@@ -699,16 +752,25 @@ class GeminiLiveStreaming {
         this.cleanup();
         if (!wasActive) {
           this._rejectPending(
-            closeFrameError(code, reason?.toString() || "", {
+            closeFrameError(code, reasonText, {
               isByok: options.mode === "byok",
               isGateway: this._isGatewaySession,
             })
           );
         } else if (!this.isDisconnecting && !this.isRotating) {
+          if (this._shouldRecoverDroppedSession()) {
+            this._recoverDroppedSession({ code, reason: reasonText });
+            return;
+          }
+          debugLogger.warn(
+            "Gemini Live connection lost",
+            this._logContext({ code, reason: reasonText, meetingMode: this.meetingMode })
+          );
           if (this.meetingMode) this._emitOpenTurnTail();
-          // A session killed mid-dictation (the ~10 minute cap, a dead network)
-          // still hands over what it transcribed; there is no resumption handle
-          // to reconnect with, so the caller finalizes with this text.
+          // A session killed mid-recording still hands over what it
+          // transcribed. Meetings reconnect through ipcHandlers, a managed
+          // dictation uploads its capture to Cloud, and a BYOK dictation gets
+          // here once its reconnects are spent; the caller finalizes with this.
           this.onSessionEnd?.({ text: this.getFullTranscript() });
           this._notifyConnectionLost(new Error(`Connection lost (code: ${code})`));
         }
@@ -748,6 +810,8 @@ class GeminiLiveStreaming {
         }
         this._markConnected();
       }
+
+      if (message.goAway) this._handleGoAway(message.goAway);
 
       const serverContent = message.serverContent;
       if (!serverContent) return;
@@ -987,6 +1051,52 @@ class GeminiLiveStreaming {
     this.onSessionExpired?.({ proactive: true });
   }
 
+  // Google announces a planned disconnect (the session cap, maintenance) with a
+  // goAway. The regional gateway renews its upstream sessions itself, so only a
+  // direct socket acts on one: a dictation rotates at its next pause, and a
+  // meeting asks ipcHandlers for its overlapping reconnect.
+  _handleGoAway(goAway) {
+    if (this._isGatewaySession) return;
+    const timeLeftMs = parseDurationMs(goAway?.timeLeft);
+    const deadline = this._now() + (timeLeftMs ?? 0);
+    this._goAwayDeadline =
+      this._goAwayDeadline === null ? deadline : Math.min(this._goAwayDeadline, deadline);
+    debugLogger.info(
+      "Gemini Live server announced a disconnect",
+      this._logContext({ timeLeftMs, meetingMode: this.meetingMode })
+    );
+    if (this.meetingMode) this._emitProactiveSessionExpired();
+  }
+
+  // Only a BYOK dictation reconnects in place: a meeting reconnects through
+  // ipcHandlers with its own audio replay, and a managed dictation keeps its
+  // whole capture for the Cloud batch upload (failsOverStreamingSession). A
+  // socket with no audio yet is an idle warm one, and a stop already under way
+  // (audioStreamEnd sent, or its text already taken from a closing socket)
+  // just hands over its text.
+  _shouldRecoverDroppedSession() {
+    return (
+      !this.meetingMode &&
+      this._connectOptions?.mode === "byok" &&
+      this._audioStreamEndSentAt === null &&
+      this._finalizedSnapshot === null &&
+      (this.audioBytesSent > 0 || this.coldStartBufferSize > 0) &&
+      this._droppedSessionRecoveries < MAX_DROPPED_SESSION_RECOVERIES
+    );
+  }
+
+  // The dropped socket is already cleaned up; the rotation path keeps the text
+  // (its open turn becomes a completed segment), buffers the audio spoken
+  // meanwhile and opens a new session with the same key.
+  _recoverDroppedSession(details) {
+    this._droppedSessionRecoveries += 1;
+    debugLogger.warn(
+      "Gemini Live session dropped mid-dictation, reconnecting",
+      this._logContext({ ...details, attempt: this._droppedSessionRecoveries })
+    );
+    void this._rotateBeforeSessionCap({ reason: "dropped" });
+  }
+
   _rejectPending(error) {
     if (!this.pendingReject) return;
     this.pendingReject(error);
@@ -1061,7 +1171,7 @@ class GeminiLiveStreaming {
     return this._rotateBeforeSessionCap();
   }
 
-  _rotateBeforeSessionCap() {
+  _rotateBeforeSessionCap({ reason = "session-cap" } = {}) {
     if (this.isRotating || this.isDisconnecting || !this._connectOptions) {
       return this._rotationPromise;
     }
@@ -1133,7 +1243,11 @@ class GeminiLiveStreaming {
         });
       } catch (err) {
         if (!this.isDisconnecting) {
-          debugLogger.warn("Gemini Live proactive session rotation failed", { error: err.message });
+          debugLogger.warn("Gemini Live session rotation failed", {
+            error: err.message,
+            reason,
+          });
+          if (!this.meetingMode) this.onSessionEnd?.({ text: this.getFullTranscript() });
           this._notifyConnectionLost(err);
         }
       } finally {
@@ -1157,6 +1271,7 @@ class GeminiLiveStreaming {
         },
       })
     );
+    this._lastClientMessageAt = this._now();
   }
 
   _sendAudioFrame(pcmBuffer, capturedAt = null) {
@@ -1240,14 +1355,19 @@ class GeminiLiveStreaming {
       }
     } else {
       // Rotate on a natural pause past 8.5 min, or force-rotate at 9.5 min before
-      // Google/gateway's ~10 minute hard cap disconnects mid-dictation.
-      const socketAgeMs = this.connectedAt !== null ? this._now() - this.connectedAt : 0;
+      // Google/gateway's ~10 minute hard cap disconnects mid-dictation. A goAway
+      // moves both earlier: the next pause, or just before its timeLeft ends.
+      const now = this._now();
+      const socketAgeMs = this.connectedAt !== null ? now - this.connectedAt : 0;
+      const goAwayPending = this._goAwayDeadline !== null;
       const shouldRotateOnPause =
-        socketAgeMs >= SESSION_ROTATE_AGE_MS &&
+        (socketAgeMs >= SESSION_ROTATE_AGE_MS || goAwayPending) &&
         this._turnEnded &&
         !this.openTurnPartial &&
         computePcm16Rms(pcmBuffer) < TURN_REOPEN_RMS;
-      const shouldForceRotate = socketAgeMs >= SESSION_FORCE_ROTATE_AGE_MS;
+      const shouldForceRotate =
+        socketAgeMs >= SESSION_FORCE_ROTATE_AGE_MS ||
+        (goAwayPending && now >= this._goAwayDeadline - GO_AWAY_FORCE_ROTATE_LEAD_MS);
       if (shouldRotateOnPause || shouldForceRotate) {
         if (this.coldStartBufferSize < this._coldStartBufferMax()) {
           const copy = Buffer.from(pcmBuffer);
@@ -1523,5 +1643,10 @@ module.exports = {
   SESSION_ROTATE_AGE_MS,
   SESSION_FORCE_ROTATE_AGE_MS,
   GATEWAY_MEETING_PREEMPT_MS,
+  LIVE_CLIENT_INACTIVITY_TIMEOUT_MS,
+  DIRECT_WARM_SOCKET_IDLE_MS,
+  GO_AWAY_FORCE_ROTATE_LEAD_MS,
+  MAX_DROPPED_SESSION_RECOVERIES,
+  ROTATION_BUFFER_SECONDS,
   resolveGeminiLiveModel,
 };

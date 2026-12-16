@@ -20287,8 +20287,15 @@ class IPCHandlers {
     const startGeminiIdleTimer = (timeoutMs) => {
       clearGeminiIdleTimer();
       if (geminiRecordingActive) return;
-      const effectiveTimeout = timeoutMs === undefined ? DICTATION_IDLE_TIMEOUT_MS : timeoutMs;
-      if (effectiveTimeout === null || effectiveTimeout <= 0) return;
+      const requestedTimeout = timeoutMs === undefined ? DICTATION_IDLE_TIMEOUT_MS : timeoutMs;
+      // Past its reuse window a warm socket is never reused (Google closes a
+      // direct session two minutes after its last input), so it closes then.
+      const reuseRemainingMs = this.geminiStreaming?.warmReuseRemainingMs?.();
+      const timeouts = [];
+      if (requestedTimeout !== null && requestedTimeout > 0) timeouts.push(requestedTimeout);
+      if (Number.isFinite(reuseRemainingMs)) timeouts.push(reuseRemainingMs);
+      if (timeouts.length === 0) return;
+      const effectiveTimeout = Math.min(...timeouts);
       this._geminiIdleTimer = setTimeout(() => {
         this._geminiIdleTimer = null;
         if (geminiRecordingActive || !this.geminiStreaming?.isConnected) return;

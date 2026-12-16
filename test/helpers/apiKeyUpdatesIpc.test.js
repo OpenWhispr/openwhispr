@@ -1103,6 +1103,22 @@ test("gemini: idle warm connection closes on timeout and active start cancels th
   assert.equal(target.geminiStreaming.isConnected, false);
 });
 
+test("gemini: a warm socket closes when its reuse window ends, not after the 5-minute idle timeout (#3850)", async (t) => {
+  FakeStreaming.prototype.warmReuseRemainingMs = function () {
+    return this.isConnected ? 30 : null;
+  };
+  t.after(() => {
+    delete FakeStreaming.prototype.warmReuseRemainingMs;
+  });
+  target.geminiStreaming = null;
+  invoke("save-gemini-key", "A");
+
+  await invoke("gemini-streaming-warmup", { mode: "byok" });
+  assert.equal(target.geminiStreaming.isConnected, true);
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  assert.equal(target.geminiStreaming.isConnected, false);
+});
+
 test("gemini: a warm socket never crosses between managed and BYOK", async (t) => {
   withManagedApi(t);
   target.geminiStreaming = null;
