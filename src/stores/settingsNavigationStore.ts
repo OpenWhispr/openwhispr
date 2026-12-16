@@ -90,7 +90,7 @@ interface NavigationState {
   // Views the control panel owns, registered by it while mounted.
   openTeamspace: ((localSpaceId: number) => void) | null;
   openIntegrations: ((section: string) => void) | null;
-  openVocabulary: ((tab: "dictionary" | "snippets") => void) | null;
+  openVocabulary: ((tab: "dictionary" | "snippets" | "transforms" | "toneStyle") => void) | null;
   openUpgradePrompt: (() => void) | null;
 }
 

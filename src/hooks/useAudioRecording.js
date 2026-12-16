@@ -17,6 +17,13 @@ import { expandSnippetsWithRuntimeContext } from "../utils/snippetRuntimeContext
 import { getRecordingErrorTitle, getRecordingErrorDescription } from "../utils/recordingErrors";
 import { providerErrorActions, providerErrorToastProps } from "../utils/describeProviderError";
 import {
+  POLISH_TRANSFORM_ID,
+  PROMPT_ENGINEER_TRANSFORM_ID,
+  findTransformById,
+  mapTransformCaptureFailure,
+} from "../helpers/transforms";
+import { runTransformOnText } from "../services/runTransform";
+import {
   isAccessibilitySkipped,
   isPastePermissionNoticeDismissed,
   dismissPastePermissionNotice,
@@ -151,6 +158,8 @@ export const useAudioRecording = (toast, options = {}) => {
   const [partialTranscript, setPartialTranscript] = useState("");
   const audioManagerRef = useRef(null);
   const startLockRef = useRef(false);
+  const transformAbortRef = useRef(null);
+  const activeTransformSessionRef = useRef(null);
   // The agent window holds the microphone while it records. Starts from the
   // pill or its menu never pass main's hotkey guard, so they check this.
   const agentRecordingRef = useRef(false);
@@ -636,6 +645,7 @@ export const useAudioRecording = (toast, options = {}) => {
       settingsLaunchFailed = false,
       clipboardFallback = false,
       onRetry,
+      retryable = true,
       settingsTarget,
       technicalDetails,
       offerTranscript = true,
@@ -744,14 +754,15 @@ export const useAudioRecording = (toast, options = {}) => {
           retrying = false;
         }
       };
-      const actions = [
-        {
+      const actions = [];
+      if (retryable || onRetry) {
+        actions.push({
           label: t("common.retry"),
           icon: "retry",
           dismissOnClick: false,
           onClick: onRetry ? retry : () => performStartRecording(lastStartOptionsRef.current),
-        },
-      ];
+        });
+      }
 
       actions.push(...providerErrorActions({ settingsTarget, technicalDetails }, t, isCurrent));
 
@@ -1576,6 +1587,208 @@ export const useAudioRecording = (toast, options = {}) => {
       onToggle?.();
     });
 
+    const resolveTransformTitle = (transformId, customTransforms) => {
+      if (transformId === POLISH_TRANSFORM_ID) return t("transforms.builtIn.polish.name");
+      if (transformId === PROMPT_ENGINEER_TRANSFORM_ID) {
+        return t("transforms.builtIn.promptEngineer.name");
+      }
+      const match = findTransformById(transformId, customTransforms);
+      return match?.name || t("transforms.title");
+    };
+
+    const handleRunTransform = async (payload) => {
+      const transformId = payload?.transformId;
+      if (!transformId || !audioManagerRef.current) return;
+      if (startLockRef.current || transformAbortRef.current) return;
+      const currentState = audioManagerRef.current.getState();
+      if (
+        currentState.isRecording ||
+        currentState.isProcessing ||
+        currentState.isPreparing ||
+        currentState.isStreaming
+      ) {
+        return;
+      }
+
+      const settings = getSettings();
+      const transform = findTransformById(transformId, settings.customTransforms);
+      if (!transform) return;
+      const transformName = resolveTransformTitle(transformId, settings.customTransforms);
+
+      const controller = new AbortController();
+      transformAbortRef.current = controller;
+      activeTransformSessionRef.current = null;
+
+      dismissDictationError?.();
+      setIsProcessing(true);
+      reportLifecycle("processing");
+      window.electronAPI?.registerCancelHotkey?.("Escape");
+
+      try {
+        const capture = await window.electronAPI?.captureSelectedText?.();
+        if (controller.signal.aborted) {
+          if (capture?.sessionId) {
+            void window.electronAPI?.cancelSelectionEdit?.(capture.sessionId);
+          }
+          return;
+        }
+        if (!capture || capture.status !== "selected") {
+          const failure = mapTransformCaptureFailure(capture);
+          const errorCopy = {
+            empty_selection: {
+              title: t("transforms.errors.didntRunTitle", { name: transformName }),
+              description: t("transforms.errors.selectTextFirst"),
+            },
+            too_large: {
+              title: t("transforms.errors.didntRunTitle", { name: transformName }),
+              description: t("transforms.errors.selectionTooLarge", {
+                max: failure.maxCharacters ?? 6000,
+              }),
+            },
+            target_changed: {
+              title: t("transforms.errors.didntRunTitle", { name: transformName }),
+              description: t("transforms.errors.targetChanged"),
+            },
+            terminal_unsupported: {
+              title: t("transforms.errors.didntRunTitle", { name: transformName }),
+              description: t("transforms.errors.terminalUnsupported"),
+            },
+            accessibility_unavailable: {
+              title: t("transforms.errors.didntRunTitle", { name: transformName }),
+              description: t("transforms.errors.accessibilityUnavailable"),
+            },
+            modifiers_held: {
+              title: t("transforms.errors.didntRunTitle", { name: transformName }),
+              description: t("transforms.errors.modifiersHeld"),
+            },
+            capture_failed: {
+              title: t("transforms.errors.didntRunTitle", { name: transformName }),
+              description: t("transforms.errors.captureFailed"),
+            },
+          }[failure.kind];
+          showDictationError({
+            title: errorCopy.title,
+            description: errorCopy.description,
+            code:
+              failure.kind === "accessibility_unavailable"
+                ? "ACCESSIBILITY_PERMISSION_REQUIRED"
+                : undefined,
+            retryable: false,
+            offerTranscript: false,
+          });
+          return;
+        }
+
+        activeTransformSessionRef.current = capture.sessionId;
+        let appCategory = null;
+        if (transform.respectToneStyle && settings.toneStyleEnabled) {
+          try {
+            appCategory = (await window.electronAPI?.captureDictationAppCategory?.()) ?? null;
+          } catch {
+            appCategory = null;
+          }
+        }
+        if (controller.signal.aborted) return;
+
+        const replacement = await runTransformOnText({
+          transformId,
+          selectedText: capture.text,
+          appCategory,
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted) return;
+
+        const keepInClipboard = getSettings().keepTranscriptionInClipboard === true;
+        const replaceResult = await window.electronAPI?.replaceSelectedText?.(
+          capture.sessionId,
+          replacement,
+          { restoreClipboard: !keepInClipboard }
+        );
+        activeTransformSessionRef.current = null;
+        if (controller.signal.aborted || replaceResult?.code === "cancelled") return;
+
+        if (!replaceResult?.success) {
+          if (keepInClipboard) {
+            try {
+              await window.electronAPI?.writeClipboard?.(replacement);
+            } catch {
+              // Fall back to the pill's View / Copy action.
+            }
+          }
+          const isHeldKeys = replaceResult?.code === "held_keys";
+          const isTargetChanged =
+            replaceResult?.code === "target_changed" || replaceResult?.code === "selection_changed";
+          showDictationError({
+            title: t("transforms.errors.replaceFailedTitle", { name: transformName }),
+            description: isHeldKeys
+              ? t("transforms.errors.heldKeys")
+              : isTargetChanged
+                ? t("transforms.errors.targetChanged")
+                : keepInClipboard
+                  ? t("transforms.errors.copiedToClipboard")
+                  : t("transforms.errors.replaceFailed"),
+            transcript: replacement,
+            retryable: isHeldKeys,
+            onRetry: isHeldKeys
+              ? async () => {
+                  const pasted = await window.electronAPI?.pasteText?.(replacement, {
+                    restoreClipboard: !keepInClipboard,
+                  });
+                  return pasted !== false && pasted?.pasted !== false;
+                }
+              : undefined,
+          });
+        }
+      } catch (error) {
+        if (
+          controller.signal.aborted ||
+          error?.code === "REQUEST_CANCELLED" ||
+          error?.name === "AbortError"
+        ) {
+          return;
+        }
+        if (activeTransformSessionRef.current) {
+          void window.electronAPI?.cancelSelectionEdit?.(activeTransformSessionRef.current);
+          activeTransformSessionRef.current = null;
+        }
+        if (error?.code === "TRANSFORM_NO_MODEL") {
+          showDictationError({
+            title: t("transforms.errors.didntRunTitle", { name: transformName }),
+            description: t("transforms.errors.noModel"),
+            settingsTarget: "llms",
+            retryable: false,
+            offerTranscript: false,
+          });
+          return;
+        }
+        const providerProps = providerErrorToastProps(error, t);
+        showDictationError({
+          title: t("transforms.errors.failedTitle", { name: transformName }),
+          description:
+            providerProps.description || error?.message || t("transforms.errors.failedGeneric"),
+          settingsTarget: providerProps.settingsTarget,
+          technicalDetails: providerProps.technicalDetails,
+          retryable: false,
+          offerTranscript: false,
+        });
+      } finally {
+        if (activeTransformSessionRef.current) {
+          void window.electronAPI?.cancelSelectionEdit?.(activeTransformSessionRef.current);
+          activeTransformSessionRef.current = null;
+        }
+        if (transformAbortRef.current === controller) {
+          transformAbortRef.current = null;
+        }
+        window.electronAPI?.unregisterCancelHotkey?.();
+        setIsProcessing(false);
+        reportLifecycle("idle");
+      }
+    };
+
+    const disposeRunTransform = window.electronAPI.onRunTransform?.((payload) => {
+      void handleRunTransform(payload);
+    });
+
     const disposeStart = window.electronAPI.onStartDictation?.(() => {
       handleStart();
       onToggle?.();
@@ -1648,6 +1861,11 @@ export const useAudioRecording = (toast, options = {}) => {
       disposeToggle?.();
       disposeVoiceAgentToggle?.();
       disposeTranslationToggle?.();
+      disposeRunTransform?.();
+      if (transformAbortRef.current) {
+        transformAbortRef.current.abort();
+        transformAbortRef.current = null;
+      }
       disposeStart?.();
       disposePrepare?.();
       disposeCancelPreparation?.();
@@ -1707,11 +1925,23 @@ export const useAudioRecording = (toast, options = {}) => {
   }, [endMediaPauseSession, reportManagerLifecycle]);
 
   const cancelProcessing = useCallback(() => {
+    if (transformAbortRef.current) {
+      transformAbortRef.current.abort();
+      transformAbortRef.current = null;
+      if (activeTransformSessionRef.current) {
+        void window.electronAPI?.cancelSelectionEdit?.(activeTransformSessionRef.current);
+        activeTransformSessionRef.current = null;
+      }
+      window.electronAPI?.unregisterCancelHotkey?.();
+      setIsProcessing(false);
+      reportLifecycle("idle");
+      return true;
+    }
     if (audioManagerRef.current) {
       return audioManagerRef.current.cancelProcessing();
     }
     return false;
-  }, []);
+  }, [reportLifecycle]);
 
   const getAudioLevel = useCallback(
     () => audioManagerRef.current?.getRecordingAudioLevel() ?? null,

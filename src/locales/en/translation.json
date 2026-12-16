@@ -4033,7 +4033,8 @@
     "accountMenu": "Account: {{name}}",
     "chat": "Chat",
     "collapse": "Collapse sidebar",
-    "expand": "Expand sidebar"
+    "expand": "Expand sidebar",
+    "writing": "Writing"
   },
   "insights": {
     "title": "Insights",
@@ -7883,6 +7884,77 @@
       "strangerInTokyo": "In Tokyo",
       "yourNeighbor": "Neighbor",
       "anotherGhost": "A ghost"
+    }
+  },
+  "writing": {
+    "tabs": {
+      "transforms": "Transforms",
+      "toneStyle": "Tone & Style"
+    }
+  },
+  "transforms": {
+    "title": "Transforms",
+    "description": "Select text in any app and press a shortcut to rewrite it in place with AI.",
+    "noModelNotice": "Set up a Dictation Cleanup model to run transforms.",
+    "configureModel": "Choose model",
+    "builtInBadge": "Built-in",
+    "customBadge": "Custom",
+    "usesToneStyle": "Uses Tone & Style",
+    "shortcutLabel": "Shortcut",
+    "shortcutAriaLabel": "{{name}} shortcut",
+    "newTransform": "New transform",
+    "newTransformDescription": "Create your own reusable rewrite prompt and assign a shortcut.",
+    "editAction": "Edit {{name}}",
+    "deleteAction": "Delete {{name}}",
+    "modelFootnote": "Runs on your Dictation Cleanup model, even when automatic dictation cleanup is off.",
+    "openModelSettings": "Model settings",
+    "cleanupOffModelNotice": "Automatic dictation cleanup is off, but this model is still used by your Transforms shortcuts.",
+    "builtIn": {
+      "polish": {
+        "name": "Polish",
+        "description": "Tighten phrasing, fix grammar and punctuation, and remove filler while keeping your meaning."
+      },
+      "promptEngineer": {
+        "name": "Prompt Engineer",
+        "description": "Turn rough thoughts or a short request into a structured, clear prompt for an AI assistant."
+      }
+    },
+    "editor": {
+      "createTitle": "New transform",
+      "editTitle": "Edit transform",
+      "description": "Define how selected text should be rewritten when you trigger this transform.",
+      "nameLabel": "Name",
+      "namePlaceholder": "e.g. Executive Summary",
+      "instructionsLabel": "Instructions",
+      "instructionsPlaceholder": "Rewrite the selected text into concise bullet points with clear action items at the end.",
+      "respectToneStyle": "Apply Tone & Style",
+      "respectToneStyleDescription": "Match your configured Tone & Style for the app you're writing in."
+    },
+    "deleteDialog": {
+      "title": "Delete “{{name}}”?",
+      "description": "This custom transform and its shortcut will be removed."
+    },
+    "toasts": {
+      "created": "Created transform “{{name}}”",
+      "updated": "Updated transform “{{name}}”",
+      "deleted": "Deleted transform “{{name}}”"
+    },
+    "errors": {
+      "didntRunTitle": "{{name}} didn't run",
+      "selectTextFirst": "Select some text first, then press the shortcut again.",
+      "selectionTooLarge": "Selected text is too long (maximum {{max}} characters).",
+      "targetChanged": "Focus or selection changed before the rewrite could be applied.",
+      "terminalUnsupported": "Transforms can't read selections directly from terminal apps.",
+      "accessibilityUnavailable": "Grant Accessibility permission so OpenWhispr can read and replace selected text.",
+      "modifiersHeld": "Release held shortcut keys before running the transform.",
+      "captureFailed": "Couldn't read the selected text from this app.",
+      "noModel": "Choose a Dictation Cleanup model in Settings to run transforms.",
+      "failedTitle": "{{name}} failed",
+      "failedGeneric": "The transform couldn't finish. Please try again.",
+      "replaceFailedTitle": "Couldn't replace selection",
+      "heldKeys": "Release held keys and click Retry to paste the rewritten text.",
+      "copiedToClipboard": "The rewritten text was copied to your clipboard instead.",
+      "replaceFailed": "Couldn't paste over the selection. You can view and copy the rewrite below."
     }
   }
 }

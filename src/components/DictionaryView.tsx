@@ -1,4 +1,6 @@
 import {
+  Suspense,
+  lazy,
   useCallback,
   useEffect,
   useMemo,
@@ -16,7 +18,9 @@ import {
   PanelRight,
   Plus,
   Sparkles,
+  SquareSparkle,
   Upload,
+  Wand2,
 } from "./icons";
 import { Textarea } from "./ui/textarea";
 import { Button } from "./ui/button";
@@ -34,6 +38,9 @@ import { useToast } from "./ui/useToast";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "./ui/tabs";
 import SnippetsView from "./SnippetsView";
 import DictionaryEmptyIllustration from "./DictionaryEmptyIllustration";
+
+const TransformsView = lazy(() => import("./TransformsView"));
+const ToneStyleSection = lazy(() => import("./settings/ToneStyleSection"));
 import { DictionaryListPicker } from "./dictionary/DictionaryListPicker";
 import { DictionaryToolbar } from "./dictionary/DictionaryToolbar";
 import { SnippetsToolbar } from "./dictionary/SnippetsToolbar";
@@ -174,10 +181,13 @@ const isSharedList = (list: ListKey): boolean => list !== "all" && list !== "per
 const sameWord = (left: string, right: string): boolean =>
   dictionaryWordKey(left) === dictionaryWordKey(right);
 
+export type WritingTab = "dictionary" | "snippets" | "transforms" | "toneStyle";
+
 interface DictionaryViewProps {
   // Opens Plans & Billing from a Shared list's upsell.
   onUpgrade: () => void;
-  requestedTab?: { id: number; tab: "dictionary" | "snippets" } | null;
+  onOpenCleanupSettings?: () => void;
+  requestedTab?: { id: number; tab: WritingTab } | null;
 }
 
 // Remounted when the personal lists start belonging to another account, which
@@ -185,6 +195,7 @@ interface DictionaryViewProps {
 // its owner and is refused.
 export default function DictionaryView({
   onUpgrade,
+  onOpenCleanupSettings,
   requestedTab,
 }: DictionaryViewProps): ReactElement {
   const listsOwner = useListsOwnerRevision();
@@ -193,6 +204,7 @@ export default function DictionaryView({
       key={listsOwner}
       listsOwner={listsOwner}
       onUpgrade={onUpgrade}
+      onOpenCleanupSettings={onOpenCleanupSettings}
       requestedTab={requestedTab}
     />
   );
@@ -200,6 +212,7 @@ export default function DictionaryView({
 
 function DictionaryPage({
   onUpgrade,
+  onOpenCleanupSettings,
   requestedTab,
   listsOwner,
 }: DictionaryViewProps & { listsOwner: number }): ReactElement {
@@ -237,6 +250,7 @@ function DictionaryPage({
   const [search, setSearch] = useState("");
   const [snippetSearch, setSnippetSearch] = useState("");
   const [createSnippetRequest, setCreateSnippetRequest] = useState(0);
+  const [createTransformRequest, setCreateTransformRequest] = useState(0);
   const [sort, setSort] = useState<SortKey>(readSort);
   const [rememberedTarget, setRememberedTarget] = useState<RememberedTarget | undefined>(
     readRememberedTarget
@@ -915,10 +929,10 @@ function DictionaryPage({
       <div
         className={cn(
           PAGE_CONTENT_WIDTH_CLASS,
-          "flex flex-col items-stretch justify-between gap-3 px-6 pt-6 @[640px]/dictionary:flex-row @[640px]/dictionary:items-center"
+          "flex flex-col items-stretch justify-between gap-3 px-6 pt-6 @[880px]/dictionary:flex-row @[880px]/dictionary:items-center"
         )}
       >
-        <TabsList variant="pill" className="shrink-0 self-start">
+        <TabsList variant="pill" className="shrink-0 self-start overflow-x-auto max-w-full">
           <TabsTrigger value="dictionary" variant="pill">
             <NotebookPen size={17} />
             {t("dictionary.tabDictionary")}
@@ -926,6 +940,14 @@ function DictionaryPage({
           <TabsTrigger value="snippets" variant="pill">
             <PanelRight size={17} />
             {t("dictionary.tabSnippets")}
+          </TabsTrigger>
+          <TabsTrigger value="transforms" variant="pill">
+            <Wand2 size={16} />
+            {t("writing.tabs.transforms")}
+          </TabsTrigger>
+          <TabsTrigger value="toneStyle" variant="pill">
+            <SquareSparkle size={16} />
+            {t("writing.tabs.toneStyle")}
           </TabsTrigger>
         </TabsList>
         {tab === "dictionary" && (
@@ -958,6 +980,18 @@ function DictionaryPage({
             onSearchChange={setSnippetSearch}
             onNewSnippet={() => setCreateSnippetRequest((count) => count + 1)}
           />
+        )}
+        {tab === "transforms" && (
+          <div className="flex min-w-0 items-center justify-end">
+            <Button
+              size="sm"
+              onClick={() => setCreateTransformRequest((count) => count + 1)}
+              className="h-8 gap-1.5 px-3.5 text-xs"
+            >
+              <Plus size={14} />
+              {t("transforms.newTransform")}
+            </Button>
+          </div>
         )}
       </div>
 
@@ -1140,6 +1174,27 @@ function DictionaryPage({
 
       <TabsContent value="snippets" className="flex-1 min-h-0 mt-0 overflow-y-auto">
         <SnippetsView search={snippetSearch} createRequest={createSnippetRequest} />
+      </TabsContent>
+
+      <TabsContent value="transforms" className="flex-1 min-h-0 mt-0 overflow-y-auto">
+        {tab === "transforms" && (
+          <Suspense fallback={null}>
+            <TransformsView
+              onOpenCleanupSettings={() => onOpenCleanupSettings?.()}
+              createRequest={createTransformRequest}
+            />
+          </Suspense>
+        )}
+      </TabsContent>
+
+      <TabsContent value="toneStyle" className="flex-1 min-h-0 mt-0 overflow-y-auto">
+        {tab === "toneStyle" && (
+          <Suspense fallback={null}>
+            <div className={cn(PAGE_CONTENT_WIDTH_CLASS, "px-6 py-5")}>
+              <ToneStyleSection onOpenCleanupSettings={() => onOpenCleanupSettings?.()} />
+            </div>
+          </Suspense>
+        )}
       </TabsContent>
     </Tabs>
   );

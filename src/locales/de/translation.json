@@ -4169,7 +4169,8 @@
     "accountMenu": "Konto: {{name}}",
     "chat": "Chat",
     "collapse": "Seitenleiste einklappen",
-    "expand": "Seitenleiste ausklappen"
+    "expand": "Seitenleiste ausklappen",
+    "writing": "Schreiben"
   },
   "workspaces": {
     "defaultName": "Workspace von {{name}}",
@@ -7883,6 +7884,77 @@
       "strangerInTokyo": "In Tokio",
       "yourNeighbor": "Nachbar",
       "anotherGhost": "Ein Geist"
+    }
+  },
+  "writing": {
+    "tabs": {
+      "transforms": "Transforms",
+      "toneStyle": "Ton & Stil"
+    }
+  },
+  "transforms": {
+    "title": "Transforms",
+    "description": "Markiere Text in einer beliebigen App und drücke ein Tastenkürzel, um ihn direkt mit KI umzuschreiben.",
+    "noModelNotice": "Richte ein Modell für die Diktatbereinigung ein, um Transforms auszuführen.",
+    "configureModel": "Modell wählen",
+    "builtInBadge": "Integriert",
+    "customBadge": "Eigen",
+    "usesToneStyle": "Nutzt Ton & Stil",
+    "shortcutLabel": "Tastenkürzel",
+    "shortcutAriaLabel": "Tastenkürzel für {{name}}",
+    "newTransform": "Neuer Transform",
+    "newTransformDescription": "Erstelle eine eigene Umschreibungsanweisung mit Tastenkürzel.",
+    "editAction": "{{name}} bearbeiten",
+    "deleteAction": "{{name}} löschen",
+    "modelFootnote": "Läuft über dein Diktatbereinigungs-Modell, auch wenn automatische Bereinigung aus ist.",
+    "openModelSettings": "Modelleinstellungen",
+    "cleanupOffModelNotice": "Automatische Diktatbereinigung ist aus, dieses Modell wird aber weiterhin für deine Transforms verwendet.",
+    "builtIn": {
+      "polish": {
+        "name": "Feinschliff",
+        "description": "Straffe Formulierungen, korrigiere Grammatik und Zeichensetzung und entferne Füllwörter, ohne den Sinn zu verändern."
+      },
+      "promptEngineer": {
+        "name": "Prompt Engineer",
+        "description": "Verwandle grobe Ideen oder kurze Anfragen in einen klar strukturierten Prompt für einen KI-Assistenten."
+      }
+    },
+    "editor": {
+      "createTitle": "Neuer Transform",
+      "editTitle": "Transform bearbeiten",
+      "description": "Lege fest, wie markierter Text umgeschrieben werden soll.",
+      "nameLabel": "Name",
+      "namePlaceholder": "z. B. Kurzfassung",
+      "instructionsLabel": "Anweisungen",
+      "instructionsPlaceholder": "Fasse den markierten Text in präzise Stichpunkte mit klaren Aufgaben am Ende zusammen.",
+      "respectToneStyle": "Ton & Stil anwenden",
+      "respectToneStyleDescription": "Übernimmt deinen konfigurierten Ton & Stil für die aktuelle App."
+    },
+    "deleteDialog": {
+      "title": "„{{name}}“ löschen?",
+      "description": "Dieser eigene Transform und sein Tastenkürzel werden entfernt."
+    },
+    "toasts": {
+      "created": "Transform „{{name}}“ erstellt",
+      "updated": "Transform „{{name}}“ aktualisiert",
+      "deleted": "Transform „{{name}}“ gelöscht"
+    },
+    "errors": {
+      "didntRunTitle": "{{name}} wurde nicht ausgeführt",
+      "selectTextFirst": "Markiere zuerst Text und drücke das Tastenkürzel erneut.",
+      "selectionTooLarge": "Der markierte Text ist zu lang (maximal {{max}} Zeichen).",
+      "targetChanged": "Fokus oder Auswahl haben sich geändert, bevor der Text ersetzt werden konnte.",
+      "terminalUnsupported": "Transforms können Textauswahlen in Terminal-Apps nicht direkt lesen.",
+      "accessibilityUnavailable": "Erteile die Bedienungshilfen-Berechtigung, damit OpenWhispr markierten Text lesen und ersetzen kann.",
+      "modifiersHeld": "Lasse gedrückte Tasten los, bevor du den Transform startest.",
+      "captureFailed": "Der markierte Text konnte aus dieser App nicht gelesen werden.",
+      "noModel": "Wähle in den Einstellungen ein Diktatbereinigungs-Modell für Transforms aus.",
+      "failedTitle": "{{name}} fehlgeschlagen",
+      "failedGeneric": "Der Transform konnte nicht abgeschlossen werden. Bitte versuche es erneut.",
+      "replaceFailedTitle": "Auswahl konnte nicht ersetzt werden",
+      "heldKeys": "Lasse gedrückte Tasten los und klicke auf Wiederholen, um den Text einzufügen.",
+      "copiedToClipboard": "Der umgeschriebene Text wurde stattdessen in die Zwischenablage kopiert.",
+      "replaceFailed": "Konnte die Auswahl nicht ersetzen. Du kannst das Ergebnis unten ansehen und kopieren."
     }
   }
 }

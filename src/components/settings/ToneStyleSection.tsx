@@ -80,8 +80,11 @@ export default function ToneStyleSection({ onOpenCleanupSettings }: ToneStyleSec
 
       {/* A custom cleanup prompt takes no tone. */}
       {toneStyleEnabled && useCleanupModel && hasCustomCleanupPrompt && (
-        <InfoBox variant="warning" className="mb-6 p-3">
+        <InfoBox variant="warning" className="mb-6 flex items-center justify-between gap-4 p-3">
           <p className="text-[13px] text-primary">{t("toneStyle.settings.customPrompt")}</p>
+          <Button variant="outline" size="sm" className="shrink-0" onClick={onOpenCleanupSettings}>
+            {t("transforms.openModelSettings")}
+          </Button>
         </InfoBox>
       )}
 

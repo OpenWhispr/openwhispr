@@ -111,6 +111,11 @@ import {
   type Snippet,
 } from "../utils/snippets";
 import {
+  createCustomTransformId,
+  normalizeCustomTransforms,
+  normalizeTransformHotkeys,
+} from "../helpers/transforms";
+import {
   EMPTY_SHARED_HINTS,
   isTermLikeSharedWord,
   type ScopedSharedHintWords,
@@ -544,6 +549,13 @@ function parseIgnoredApps(stored: string | null): MeetingDetectionApp[] {
 type MicrophoneSelectionMode = "system" | "built-in" | "specific";
 
 // `message` is main's translated reason, when it gave one.
+export interface CustomTransform {
+  id: string;
+  name: string;
+  instructions: string;
+  respectToneStyle?: boolean;
+}
+
 export type HotkeyRegistrationResult = { success: boolean; message?: string };
 
 function migrateMicrophoneSelectionMode() {
@@ -1638,6 +1650,17 @@ export interface SettingsState
   setVoiceAgentKey: (key: string) => Promise<HotkeyRegistrationResult>;
   translationKey: string;
   setTranslationKey: (key: string) => Promise<HotkeyRegistrationResult>;
+  customTransforms: CustomTransform[];
+  transformHotkeys: Record<string, string>;
+  setCustomTransforms: (transforms: CustomTransform[]) => void;
+  addCustomTransform: (transform: Omit<CustomTransform, "id"> & { id?: string }) => CustomTransform;
+  updateCustomTransform: (id: string, patch: Partial<Omit<CustomTransform, "id">>) => void;
+  deleteCustomTransform: (id: string) => Promise<void>;
+  setTransformHotkey: (
+    transformId: string,
+    hotkey: string,
+    label?: string
+  ) => Promise<HotkeyRegistrationResult>;
   setMeetingHotkeyLayoutMode: (mode: "side-panel" | "full-width") => void;
   setOnboardingUseCases: (useCases: string[]) => void;
   setOnboardingUseCaseNote: (note: string) => void;
@@ -2105,6 +2128,20 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   meetingKey: readString("meetingKey", ""),
   voiceAgentKey: readString("voiceAgentKey", ""),
   translationKey: readString("translationKey", ""),
+  customTransforms: (() => {
+    try {
+      return normalizeCustomTransforms(JSON.parse(readString("customTransforms", "[]")));
+    } catch {
+      return [];
+    }
+  })(),
+  transformHotkeys: (() => {
+    try {
+      return normalizeTransformHotkeys(JSON.parse(readString("transformHotkeys", "{}")));
+    } catch {
+      return {};
+    }
+  })(),
   onboardingUseCases: readStringArray("onboardingUseCases", []),
   onboardingUseCaseNote: readString("onboardingUseCaseNote", ""),
   spokenLanguages: readStringArray("spokenLanguages", []),
@@ -2865,6 +2902,85 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     "translation hotkey",
     () => window.electronAPI?.updateTranslationHotkey
   ),
+  setCustomTransforms: (transforms: CustomTransform[]) => {
+    const normalized = normalizeCustomTransforms(transforms);
+    if (isBrowser) localStorage.setItem("customTransforms", JSON.stringify(normalized));
+    set({ customTransforms: normalized });
+  },
+  addCustomTransform: (transform) => {
+    const id = transform.id?.trim() || createCustomTransformId();
+    const candidate: CustomTransform = {
+      id,
+      name: transform.name.trim(),
+      instructions: transform.instructions.trim(),
+      respectToneStyle: transform.respectToneStyle === true,
+    };
+    const next = normalizeCustomTransforms([...get().customTransforms, candidate]);
+    if (isBrowser) localStorage.setItem("customTransforms", JSON.stringify(next));
+    set({ customTransforms: next });
+    return next.find((item) => item.id === id) ?? candidate;
+  },
+  updateCustomTransform: (id, patch) => {
+    const next = normalizeCustomTransforms(
+      get().customTransforms.map((item) =>
+        item.id === id
+          ? {
+              ...item,
+              ...(patch.name !== undefined ? { name: patch.name } : {}),
+              ...(patch.instructions !== undefined ? { instructions: patch.instructions } : {}),
+              ...(patch.respectToneStyle !== undefined
+                ? { respectToneStyle: patch.respectToneStyle }
+                : {}),
+            }
+          : item
+      )
+    );
+    if (isBrowser) localStorage.setItem("customTransforms", JSON.stringify(next));
+    set({ customTransforms: next });
+  },
+  deleteCustomTransform: async (id) => {
+    const existingHotkey = get().transformHotkeys[id];
+    if (existingHotkey) {
+      await get().setTransformHotkey(id, "");
+    }
+    const next = get().customTransforms.filter((item) => item.id !== id);
+    if (isBrowser) localStorage.setItem("customTransforms", JSON.stringify(next));
+    set({ customTransforms: next });
+  },
+  setTransformHotkey: async (
+    transformId: string,
+    hotkey: string,
+    label?: string
+  ): Promise<HotkeyRegistrationResult> => {
+    const trimmed = hotkey.trim();
+    if (!isBrowser || !window.electronAPI?.updateTransformHotkey) {
+      const next = { ...get().transformHotkeys };
+      if (trimmed) next[transformId] = trimmed;
+      else delete next[transformId];
+      if (isBrowser) localStorage.setItem("transformHotkeys", JSON.stringify(next));
+      set({ transformHotkeys: next });
+      return { success: true };
+    }
+    try {
+      const result = await window.electronAPI.updateTransformHotkey(transformId, trimmed, label);
+      if (result?.success) {
+        const next = { ...get().transformHotkeys };
+        if (trimmed) next[transformId] = trimmed;
+        else delete next[transformId];
+        localStorage.setItem("transformHotkeys", JSON.stringify(next));
+        set({ transformHotkeys: next });
+        return { success: true };
+      }
+      return { success: false, message: result?.message };
+    } catch (error) {
+      logger.warn(
+        "Failed to register transform hotkey",
+        { transformId, error: (error as Error).message },
+        "settings"
+      );
+      return { success: false, message: (error as Error).message };
+    }
+  },
 
   setMeetingHotkeyLayoutMode: (mode: "side-panel" | "full-width") => {
     if (isBrowser) localStorage.setItem("meetingHotkeyLayoutMode", mode);
@@ -4816,6 +4932,26 @@ export async function initializeSettings(): Promise<void> {
       );
     }
 
+    // Sync transform hotkeys from main process
+    try {
+      const envTransformHotkeys = await window.electronAPI.getTransformHotkeys?.();
+      if (envTransformHotkeys && typeof envTransformHotkeys === "object") {
+        const normalized = normalizeTransformHotkeys(envTransformHotkeys);
+        const currentJson = JSON.stringify(state.transformHotkeys);
+        const nextJson = JSON.stringify(normalized);
+        if (nextJson !== currentJson) {
+          if (isBrowser) localStorage.setItem("transformHotkeys", nextJson);
+          useSettingsStore.setState({ transformHotkeys: normalized });
+        }
+      }
+    } catch (err) {
+      logger.warn(
+        "Failed to sync transform hotkeys on startup",
+        { error: (err as Error).message },
+        "settings"
+      );
+    }
+
     const migratedLang = isBrowser ? localStorage.getItem("preferredLanguage") : null;
     if (migratedLang && migratedLang !== state.preferredLanguage) {
       useSettingsStore.setState({ preferredLanguage: migratedLang });
@@ -5028,6 +5164,28 @@ export async function initializeSettings(): Promise<void> {
       useSettingsStore.setState((s) => ({
         customPrompts: { ...s.customPrompts, [kind]: newValue },
       }));
+      return;
+    }
+
+    if (key === "customTransforms") {
+      try {
+        useSettingsStore.setState({
+          customTransforms: normalizeCustomTransforms(JSON.parse(newValue)),
+        });
+      } catch {
+        useSettingsStore.setState({ customTransforms: [] });
+      }
+      return;
+    }
+
+    if (key === "transformHotkeys") {
+      try {
+        useSettingsStore.setState({
+          transformHotkeys: normalizeTransformHotkeys(JSON.parse(newValue)),
+        });
+      } catch {
+        useSettingsStore.setState({ transformHotkeys: {} });
+      }
       return;
     }
 

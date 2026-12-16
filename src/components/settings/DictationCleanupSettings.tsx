@@ -62,13 +62,14 @@ export default function DictationCleanupSettings({
   const { t } = useTranslation();
   const policy = usePolicySnapshot();
   const included = useAssemblyAiDictationCleanup();
-  const { mode, model, customized } = useSettingsStore(
+  const { mode, model, customized, hasTransformHotkeys } = useSettingsStore(
     useShallow((state) => {
       const settings = selectPolicyEffectiveSettings(state, policy);
       return {
         mode: settings.cleanupMode,
         model: settings.cleanupModel,
         customized: settings.toneStyleEnabled || Boolean(settings.customPrompts?.cleanup),
+        hasTransformHotkeys: Object.values(state.transformHotkeys).some(Boolean),
       };
     })
   );
@@ -177,6 +178,12 @@ export default function DictationCleanupSettings({
         ) : (
           editor
         ))}
+      {!enabled && hasTransformHotkeys && (
+        <div className="space-y-2">
+          <p className="text-xs text-secondary">{t("transforms.cleanupOffModelNotice")}</p>
+          {editor}
+        </div>
+      )}
     </div>
   );
 }

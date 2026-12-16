@@ -5305,7 +5305,8 @@
     "accountMenu": "アカウント：{{name}}",
     "chat": "チャット",
     "collapse": "サイドバーを折りたたむ",
-    "expand": "サイドバーを展開"
+    "expand": "サイドバーを展開",
+    "writing": "ライティング"
   },
   "chat": {
     "answering": "回答中…",
@@ -7883,6 +7884,77 @@
       "strangerInTokyo": "東京の誰か",
       "yourNeighbor": "お隣さん",
       "anotherGhost": "ゴースト"
+    }
+  },
+  "writing": {
+    "tabs": {
+      "transforms": "トランスフォーム",
+      "toneStyle": "トーンとスタイル"
+    }
+  },
+  "transforms": {
+    "title": "トランスフォーム",
+    "description": "任意のアプリでテキストを選択してショートカットを押すと、その場でAIが書き換えます。",
+    "noModelNotice": "トランスフォームを実行するには、ディクテーション整形モデルを設定してください。",
+    "configureModel": "モデルを選択",
+    "builtInBadge": "組み込み",
+    "customBadge": "カスタム",
+    "usesToneStyle": "トーンとスタイルを使用",
+    "shortcutLabel": "ショートカット",
+    "shortcutAriaLabel": "{{name}} のショートカット",
+    "newTransform": "新しいトランスフォーム",
+    "newTransformDescription": "再利用できる書き換えプロンプトを作成してショートカットを割り当てます。",
+    "editAction": "{{name}} を編集",
+    "deleteAction": "{{name}} を削除",
+    "modelFootnote": "自動整形がオフでも、ディクテーション整形モデルを使用して実行されます。",
+    "openModelSettings": "モデル設定",
+    "cleanupOffModelNotice": "自動ディクテーション整形はオフですが、このモデルはトランスフォームのショートカットで使用されます。",
+    "builtIn": {
+      "polish": {
+        "name": "ブラッシュアップ",
+        "description": "意図を保ちながら、表現を整え、文法・句読点を修正し、冗長な表現を取り除きます。"
+      },
+      "promptEngineer": {
+        "name": "Prompt Engineer",
+        "description": "メモや短い要望を、AIアシスタント向けの構造化された明確なプロンプトに書き換えます。"
+      }
+    },
+    "editor": {
+      "createTitle": "新しいトランスフォーム",
+      "editTitle": "トランスフォームを編集",
+      "description": "このトランスフォームを実行したときに選択テキストをどう書き換えるか定義します。",
+      "nameLabel": "名前",
+      "namePlaceholder": "例: エグゼクティブサマリー",
+      "instructionsLabel": "指示",
+      "instructionsPlaceholder": "選択したテキストを簡潔な箇条書きにまとめ、最後に具体的なアクション項目を記載してください。",
+      "respectToneStyle": "トーンとスタイルを適用",
+      "respectToneStyleDescription": "入力中のアプリに設定されたトーンとスタイルに合わせます。"
+    },
+    "deleteDialog": {
+      "title": "「{{name}}」を削除しますか？",
+      "description": "このカスタムトランスフォームとショートカットが削除されます。"
+    },
+    "toasts": {
+      "created": "トランスフォーム「{{name}}」を作成しました",
+      "updated": "トランスフォーム「{{name}}」を更新しました",
+      "deleted": "トランスフォーム「{{name}}」を削除しました"
+    },
+    "errors": {
+      "didntRunTitle": "{{name}} を実行できませんでした",
+      "selectTextFirst": "先にテキストを選択してから、もう一度ショートカットを押してください。",
+      "selectionTooLarge": "選択されたテキストが長すぎます（最大 {{max}} 文字）。",
+      "targetChanged": "書き換えを適用する前にフォーカスまたは選択が変更されました。",
+      "terminalUnsupported": "ターミナルアプリでは選択テキストを直接読み取れません。",
+      "accessibilityUnavailable": "選択テキストを読み取り・置換できるよう、アクセシビリティ権限を許可してください。",
+      "modifiersHeld": "ショートカットキーを離してから実行してください。",
+      "captureFailed": "このアプリから選択テキストを読み取れませんでした。",
+      "noModel": "設定でディクテーション整形モデルを選択してください。",
+      "failedTitle": "{{name}} に失敗しました",
+      "failedGeneric": "トランスフォームを完了できませんでした。もう一度お試しください。",
+      "replaceFailedTitle": "選択テキストを置換できませんでした",
+      "heldKeys": "キーを離してから「再試行」をクリックして貼り付けてください。",
+      "copiedToClipboard": "書き換えたテキストをクリップボードにコピーしました。",
+      "replaceFailed": "選択範囲に貼り付けられませんでした。以下から結果を確認・コピーできます。"
     }
   }
 }

@@ -2103,6 +2103,7 @@ declare global {
       onToggleDictation: (callback: () => void) => () => void;
       onToggleVoiceAgent?: (callback: () => void) => () => void;
       onToggleTranslation?: (callback: () => void) => () => void;
+      onRunTransform?: (callback: (payload: { transformId: string }) => void) => () => void;
       onMeetingStartRefused?: (callback: (code: string) => void) => () => void;
       onMeetingRecordingSwitched?: (callback: (stoppedTitle: string) => void) => () => void;
       onStartDictation?: (callback: () => void) => () => void;
@@ -3938,6 +3939,12 @@ declare global {
       getVoiceAgentKey?: () => Promise<string>;
       updateTranslationHotkey?: (hotkey: string) => Promise<{ success: boolean; message?: string }>;
       getTranslationKey?: () => Promise<string>;
+      updateTransformHotkey?: (
+        transformId: string,
+        hotkey: string,
+        label?: string
+      ) => Promise<{ success: boolean; message?: string }>;
+      getTransformHotkeys?: () => Promise<Record<string, string>>;
       createAgentConversation?: (
         title: string,
         noteId?: number | null,

@@ -6,7 +6,8 @@ import { useHotkeyModeInfo } from "../../hooks/useHotkeyModeInfo";
 import { useSettingsStore, type HotkeyRegistrationResult } from "../../stores/settingsStore";
 import { usePolicyStore } from "../../stores/policyStore";
 import { isAgentAllowed } from "../../stores/policyRules";
-import { validateHotkeyForSlot } from "../../utils/hotkeyValidation";
+import { validateHotkeyForSlot, type LabeledHotkeySlot } from "../../utils/hotkeyValidation";
+import { POLISH_TRANSFORM_ID, PROMPT_ENGINEER_TRANSFORM_ID } from "../../helpers/transforms";
 import { getCachedPlatform } from "../../utils/platform";
 import { formatHotkeyLabel } from "../../utils/hotkeys";
 import logger from "../../utils/logger";
@@ -44,6 +45,8 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) 
     setVoiceAgentKey,
     translationKey,
     setTranslationKey,
+    transformHotkeys,
+    customTransforms,
     activationMode,
     setActivationMode,
     meetingHotkeyLayoutMode,
@@ -58,6 +61,8 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) 
       setVoiceAgentKey: settings.setVoiceAgentKey,
       translationKey: settings.translationKey,
       setTranslationKey: settings.setTranslationKey,
+      transformHotkeys: settings.transformHotkeys,
+      customTransforms: settings.customTransforms,
       activationMode: settings.activationMode,
       setActivationMode: settings.setActivationMode,
       meetingHotkeyLayoutMode: settings.meetingHotkeyLayoutMode,
@@ -107,6 +112,18 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) 
     }
   };
 
+  const transformConflictSlots: LabeledHotkeySlot[] = Object.entries(transformHotkeys)
+    .filter(([, hotkey]) => Boolean(hotkey))
+    .map(([id, hotkey]) => {
+      const label =
+        id === POLISH_TRANSFORM_ID
+          ? t("transforms.builtIn.polish.name")
+          : id === PROMPT_ENGINEER_TRANSFORM_ID
+            ? t("transforms.builtIn.promptEngineer.name")
+            : customTransforms.find((item) => item.id === id)?.name || t("transforms.title");
+      return { label, hotkey };
+    });
+
   const validateDictationHotkey = (hotkey: string) =>
     validateHotkeyForSlot(
       hotkey,
@@ -115,7 +132,8 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) 
         "settingsPage.general.voiceAgentHotkey.title": voiceAgentKey,
         "settingsPage.general.translationHotkey.title": translationKey,
       },
-      t
+      t,
+      transformConflictSlots
     );
 
   const validateMeetingHotkey = (hotkey: string) =>
@@ -126,7 +144,8 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) 
         "settingsPage.general.voiceAgentHotkey.title": voiceAgentKey,
         "settingsPage.general.translationHotkey.title": translationKey,
       },
-      t
+      t,
+      transformConflictSlots
     );
 
   const validateVoiceAgentHotkey = (hotkey: string) =>
@@ -137,7 +156,8 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) 
         "settingsPage.general.meetingHotkey.title": meetingKey,
         "settingsPage.general.translationHotkey.title": translationKey,
       },
-      t
+      t,
+      transformConflictSlots
     );
 
   const validateTranslationHotkey = (hotkey: string) =>
@@ -148,7 +168,8 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) 
         "settingsPage.general.meetingHotkey.title": meetingKey,
         "settingsPage.general.voiceAgentHotkey.title": voiceAgentKey,
       },
-      t
+      t,
+      transformConflictSlots
     );
 
   const {

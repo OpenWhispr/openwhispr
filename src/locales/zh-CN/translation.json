@@ -5305,7 +5305,8 @@
     "accountMenu": "账户：{{name}}",
     "chat": "聊天",
     "collapse": "折叠侧边栏",
-    "expand": "展开侧边栏"
+    "expand": "展开侧边栏",
+    "writing": "写作"
   },
   "chat": {
     "answering": "正在回答…",
@@ -7883,6 +7884,77 @@
       "strangerInTokyo": "在东京",
       "yourNeighbor": "你邻居",
       "anotherGhost": "幽灵"
+    }
+  },
+  "writing": {
+    "tabs": {
+      "transforms": "文本变换",
+      "toneStyle": "语气与风格"
+    }
+  },
+  "transforms": {
+    "title": "文本变换",
+    "description": "在任意应用中选中文本并按下快捷键，即可就地使用 AI 改写。",
+    "noModelNotice": "请先配置听写整理模型以运行文本变换。",
+    "configureModel": "选择模型",
+    "builtInBadge": "内置",
+    "customBadge": "自定义",
+    "usesToneStyle": "应用语气与风格",
+    "shortcutLabel": "快捷键",
+    "shortcutAriaLabel": "{{name}} 快捷键",
+    "newTransform": "新建变换",
+    "newTransformDescription": "创建可复用的自定义改写提示词并绑定快捷键。",
+    "editAction": "编辑 {{name}}",
+    "deleteAction": "删除 {{name}}",
+    "modelFootnote": "使用你的听写整理模型运行，即使关闭了自动听写整理也可用。",
+    "openModelSettings": "模型设置",
+    "cleanupOffModelNotice": "自动听写整理已关闭，但你的文本变换快捷键仍会使用此模型。",
+    "builtIn": {
+      "polish": {
+        "name": "润色",
+        "description": "在保留原意的基础上精简表达、修正语法与标点，并去除赘词。"
+      },
+      "promptEngineer": {
+        "name": "Prompt Engineer",
+        "description": "将零散想法或简短需求改写为清晰、结构化的 AI 助手提示词。"
+      }
+    },
+    "editor": {
+      "createTitle": "新建变换",
+      "editTitle": "编辑变换",
+      "description": "定义触发此变换时如何改写选中的文本。",
+      "nameLabel": "名称",
+      "namePlaceholder": "例如：要点总结",
+      "instructionsLabel": "指令",
+      "instructionsPlaceholder": "将选中的文本改写为简洁的要点列表，并在末尾列出明确的行动项。",
+      "respectToneStyle": "应用语气与风格",
+      "respectToneStyleDescription": "根据当前所在应用匹配你的语气与风格设置。"
+    },
+    "deleteDialog": {
+      "title": "删除“{{name}}”？",
+      "description": "此自定义变换及其快捷键将被移除。"
+    },
+    "toasts": {
+      "created": "已创建变换“{{name}}”",
+      "updated": "已更新变换“{{name}}”",
+      "deleted": "已删除变换“{{name}}”"
+    },
+    "errors": {
+      "didntRunTitle": "无法运行{{name}}",
+      "selectTextFirst": "请先选中一段文本，然后再次按下快捷键。",
+      "selectionTooLarge": "选中的文本过长（最多 {{max}} 个字符）。",
+      "targetChanged": "在应用改写前，焦点或选区已发生变化。",
+      "terminalUnsupported": "文本变换无法直接读取终端应用中的选中文本。",
+      "accessibilityUnavailable": "请授予辅助功能权限，以便 OpenWhispr 读取并替换选中文本。",
+      "modifiersHeld": "请先松开按住的快捷键再运行变换。",
+      "captureFailed": "无法从此应用读取选中的文本。",
+      "noModel": "请在设置中选择一个听写整理模型以运行文本变换。",
+      "failedTitle": "{{name}} 失败",
+      "failedGeneric": "文本变换未能完成，请重试。",
+      "replaceFailedTitle": "无法替换选中文本",
+      "heldKeys": "请松开按键并点击“重试”以粘贴改写结果。",
+      "copiedToClipboard": "改写后的文本已复制到剪贴板。",
+      "replaceFailed": "无法粘贴覆盖选区。你可以在下方查看并复制改写结果。"
     }
   }
 }

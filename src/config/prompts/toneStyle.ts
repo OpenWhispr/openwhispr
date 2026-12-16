@@ -129,3 +129,10 @@ export function buildWritingStyleBlock(
 export function selectionEditToneSentence(toneStyle: DictationToneStyle): string {
   return `If the instruction asks you to rewrite, reword or draft the text and names no tone, write it in the user's ${WRITING_KINDS[toneStyle.appCategory].style} style: ${TONE_RULES[toneStyle.tone]} ${KEEP_NAMES} ${KEEP_CODE}`;
 }
+
+// For in-place transforms that opt into Tone & Style (such as Polish): applies
+// unconditionally and takes priority over default capitalization/punctuation rules.
+export function transformToneSentence(toneStyle: DictationToneStyle): string {
+  const kind = WRITING_KINDS[toneStyle.appCategory];
+  return `Write the result in the user's ${kind.style} style: ${TONE_RULES[toneStyle.tone]} This tone takes priority over generic capitalization or punctuation rules while keeping meaning and intent intact. ${KEEP_NAMES} ${KEEP_CODE}`;
+}

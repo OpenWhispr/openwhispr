@@ -5329,7 +5329,8 @@
     "accountMenu": "Account: {{name}}",
     "chat": "Chat",
     "collapse": "Comprimi barra laterale",
-    "expand": "Espandi barra laterale"
+    "expand": "Espandi barra laterale",
+    "writing": "Scrittura"
   },
   "chat": {
     "answering": "Risposta in corso…",
@@ -7907,6 +7908,77 @@
       "strangerInTokyo": "A Tokyo",
       "yourNeighbor": "Il vicino",
       "anotherGhost": "Un fantasma"
+    }
+  },
+  "writing": {
+    "tabs": {
+      "transforms": "Trasformazioni",
+      "toneStyle": "Tono e stile"
+    }
+  },
+  "transforms": {
+    "title": "Trasformazioni",
+    "description": "Seleziona del testo in qualsiasi app e premi una scorciatoia per riscriverlo sul posto con l'IA.",
+    "noModelNotice": "Configura un modello di pulizia della dettatura per eseguire le trasformazioni.",
+    "configureModel": "Scegli modello",
+    "builtInBadge": "Integrata",
+    "customBadge": "Personalizzata",
+    "usesToneStyle": "Usa Tono e stile",
+    "shortcutLabel": "Scorciatoia",
+    "shortcutAriaLabel": "Scorciatoia per {{name}}",
+    "newTransform": "Nuova trasformazione",
+    "newTransformDescription": "Crea le tue istruzioni di riscrittura riutilizzabili con una scorciatoia.",
+    "editAction": "Modifica {{name}}",
+    "deleteAction": "Elimina {{name}}",
+    "modelFootnote": "Usa il modello di pulizia della dettatura, anche quando la pulizia automatica è disattivata.",
+    "openModelSettings": "Impostazioni modello",
+    "cleanupOffModelNotice": "La pulizia automatica è disattivata, ma questo modello viene comunque usato dalle trasformazioni.",
+    "builtIn": {
+      "polish": {
+        "name": "Rifinisci",
+        "description": "Rendi il testo più chiaro e scorrevole, correggi grammatica e punteggiatura mantenendo il tuo intento."
+      },
+      "promptEngineer": {
+        "name": "Prompt Engineer",
+        "description": "Trasforma appunti sparsi o una richiesta breve in un prompt chiaro e strutturato per un assistente IA."
+      }
+    },
+    "editor": {
+      "createTitle": "Nuova trasformazione",
+      "editTitle": "Modifica trasformazione",
+      "description": "Definisci come riscrivere il testo selezionato quando attivi questa trasformazione.",
+      "nameLabel": "Nome",
+      "namePlaceholder": "es. Riepilogo esecutivo",
+      "instructionsLabel": "Istruzioni",
+      "instructionsPlaceholder": "Riscrivi il testo selezionato in punti elenco concisi con le azioni da fare alla fine.",
+      "respectToneStyle": "Applica Tono e stile",
+      "respectToneStyleDescription": "Usa il tono configurato per l'app in cui stai scrivendo."
+    },
+    "deleteDialog": {
+      "title": "Eliminare «{{name}}»?",
+      "description": "Questa trasformazione personalizzata e la sua scorciatoia verranno rimosse."
+    },
+    "toasts": {
+      "created": "Trasformazione «{{name}}» creata",
+      "updated": "Trasformazione «{{name}}» aggiornata",
+      "deleted": "Trasformazione «{{name}}» eliminata"
+    },
+    "errors": {
+      "didntRunTitle": "{{name}} non è stata eseguita",
+      "selectTextFirst": "Seleziona prima del testo e premi di nuovo la scorciatoia.",
+      "selectionTooLarge": "Il testo selezionato è troppo lungo (massimo {{max}} caratteri).",
+      "targetChanged": "Il focus o la selezione sono cambiati prima di applicare la riscrittura.",
+      "terminalUnsupported": "Le trasformazioni non possono leggere direttamente selezioni nei terminali.",
+      "accessibilityUnavailable": "Concedi il permesso di Accessibilità affinché OpenWhispr possa leggere e sostituire il testo selezionato.",
+      "modifiersHeld": "Rilascia i tasti premuti prima di eseguire la trasformazione.",
+      "captureFailed": "Impossibile leggere il testo selezionato da questa app.",
+      "noModel": "Scegli un modello di pulizia della dettatura nelle Impostazioni per usare le trasformazioni.",
+      "failedTitle": "{{name}} non riuscita",
+      "failedGeneric": "Impossibile completare la trasformazione. Riprova.",
+      "replaceFailedTitle": "Impossibile sostituire la selezione",
+      "heldKeys": "Rilascia i tasti premuti e fai clic su Riprova per incollare il testo riscritto.",
+      "copiedToClipboard": "Il testo riscritto è stato copiato negli appunti.",
+      "replaceFailed": "Impossibile incollare sulla selezione. Puoi vedere e copiare il risultato qui sotto."
     }
   }
 }

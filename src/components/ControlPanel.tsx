@@ -147,6 +147,7 @@ import {
   consumePendingInvitationToken,
   clearPendingInvitationToken,
 } from "../utils/pendingInvitationToken";
+import type { WritingTab } from "./DictionaryView";
 import type { SkillChatRequest, SkillChatStart, SkillOpenRequest } from "../types/skills";
 import type { SourceNote } from "./chat/useSourceNote";
 import type { MeetingStartSource } from "../types/electron";
@@ -204,7 +205,7 @@ export default function ControlPanel({
   );
   const [vocabularyTabRequest, setVocabularyTabRequest] = useState<{
     id: number;
-    tab: "dictionary" | "snippets";
+    tab: WritingTab;
   } | null>(null);
   const openCalendarIntegrations = useCallback(() => {
     setIntegrationsSection("calendars");
@@ -707,7 +708,7 @@ export default function ControlPanel({
     setIntegrationsSection(section as IntegrationsSection);
     setActiveView("integrations");
   }, []);
-  const openVocabulary = useCallback((tab: "dictionary" | "snippets") => {
+  const openVocabulary = useCallback((tab: WritingTab) => {
     setVocabularyTabRequest({ id: Date.now(), tab });
     setActiveView("dictionary");
   }, []);
@@ -1586,6 +1587,7 @@ export default function ControlPanel({
                 <Suspense fallback={null}>
                   <DictionaryView
                     onUpgrade={() => openSettings("plansBilling")}
+                    onOpenCleanupSettings={() => openSettings("llms", "dictationCleanup")}
                     requestedTab={vocabularyTabRequest}
                   />
                 </Suspense>

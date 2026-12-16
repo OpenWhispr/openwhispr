@@ -10,6 +10,7 @@ const { getLinuxSessionInfo } = require("./linuxSession");
 const { i18nMain } = require("./i18nMain");
 const { parseHotkeyList } = require("./hotkeyList");
 const { createHotkeyRepeatGate } = require("./hotkeyRepeatGate");
+const { isTransformSlot } = require("./transformSlots");
 
 // Delay to ensure localStorage is accessible after window load
 const HOTKEY_REGISTRATION_DELAY_MS = 1000;
@@ -22,6 +23,9 @@ const DEFAULT_HOTKEY = "Control+Super";
 
 // Dictation has a dedicated native path because it also supports push-to-talk.
 const LINUX_NATIVE_TAP_SLOTS = new Set(["meeting", "voiceAgent", "translation"]);
+function isLinuxNativeTapSlot(slotName) {
+  return LINUX_NATIVE_TAP_SLOTS.has(slotName) || isTransformSlot(slotName);
+}
 
 // Settings titles that name each slot in a conflict message, as the renderer does.
 const SLOT_LABEL_KEYS = {
@@ -304,8 +308,7 @@ class HotkeyManager extends EventEmitter {
     }
     if (
       hotkeys.length > 1 &&
-      (((this.useGnome || this.useHyprland || this.useCosmic) &&
-        LINUX_NATIVE_TAP_SLOTS.has(slotName)) ||
+      (((this.useGnome || this.useHyprland || this.useCosmic) && isLinuxNativeTapSlot(slotName)) ||
         (this.useKDE && slotName !== "cancel"))
     ) {
       debugLogger.log(
@@ -314,7 +317,10 @@ class HotkeyManager extends EventEmitter {
     }
 
     // On GNOME (X11 or Wayland), route named slots through native gsettings
-    if (this.useGnome && this.gnomeManager && LINUX_NATIVE_TAP_SLOTS.has(slotName)) {
+    if (this.useGnome && this.gnomeManager && isLinuxNativeTapSlot(slotName)) {
+      const conflict = this._findSlotConflict(slotName, hotkey);
+      if (conflict) return conflict;
+
       const gnomeHotkey = GnomeShortcutManager.convertToGnomeFormat(hotkey);
       if (!gnomeHotkey) {
         debugLogger.log(
@@ -332,6 +338,8 @@ class HotkeyManager extends EventEmitter {
         this.gnomeManager.setVoiceAgentCallback(callback);
       } else if (slotName === "translation") {
         this.gnomeManager.setTranslationCallback(callback);
+      } else {
+        this.gnomeManager.setSlotCallback(slotName, callback);
       }
 
       const result = await this.gnomeManager.registerKeybinding(gnomeHotkey, slotName);
@@ -351,6 +359,7 @@ class HotkeyManager extends EventEmitter {
       slot.hotkeys = [hotkey];
       slot.callback = callback;
       slot.accelerators = [];
+      if (options?.label) slot.label = options.label;
       this.slots.set(slotName, slot);
 
       debugLogger.log(
@@ -363,6 +372,9 @@ class HotkeyManager extends EventEmitter {
     // Temporary slots like "cancel" stay on globalShortcut to avoid stale
     // KGlobalAccel registrations after crash (Escape would stop working system-wide).
     if (this.useKDE && this.kdeManager && slotName !== "cancel") {
+      const conflict = this._findSlotConflict(slotName, hotkey);
+      if (conflict) return conflict;
+
       await this.unregisterSlot(slotName);
 
       const result = await this.kdeManager.registerKeybinding(
@@ -386,13 +398,14 @@ class HotkeyManager extends EventEmitter {
       slot.hotkeys = [hotkey];
       slot.callback = callback;
       slot.accelerators = [];
+      if (options?.label) slot.label = options.label;
       this.slots.set(slotName, slot);
 
       debugLogger.log(`[HotkeyManager] KDE slot "${slotName}" set to "${hotkey}"`);
       return { success: true, hotkey };
     }
 
-    if (this.useCosmic && this.cosmicManager && LINUX_NATIVE_TAP_SLOTS.has(slotName)) {
+    if (this.useCosmic && this.cosmicManager && isLinuxNativeTapSlot(slotName)) {
       const conflict = this._findSlotConflict(slotName, hotkey);
       if (conflict) return conflict;
 
@@ -410,12 +423,13 @@ class HotkeyManager extends EventEmitter {
       slot.hotkeys = [hotkey];
       slot.callback = callback;
       slot.accelerators = [];
+      if (options?.label) slot.label = options.label;
       this.slots.set(slotName, slot);
       debugLogger.log(`[HotkeyManager] COSMIC slot "${slotName}" set to "${hotkey}"`);
       return { success: true, hotkey };
     }
 
-    if (LINUX_NATIVE_TAP_SLOTS.has(slotName) && this.useHyprland && this.hyprlandManager) {
+    if (isLinuxNativeTapSlot(slotName) && this.useHyprland && this.hyprlandManager) {
       const conflict = this._findSlotConflict(slotName, hotkey);
       if (conflict) return conflict;
 
@@ -431,12 +445,13 @@ class HotkeyManager extends EventEmitter {
       slot.hotkeys = [hotkey];
       slot.callback = callback;
       slot.accelerators = [];
+      if (options?.label) slot.label = options.label;
       this.slots.set(slotName, slot);
       debugLogger.log(`[HotkeyManager] Hyprland slot "${slotName}" set to "${hotkey}"`);
       return { success: true, hotkey };
     }
 
-    if (LINUX_NATIVE_TAP_SLOTS.has(slotName) && this.hyprlandInitializationAttempted) {
+    if (isLinuxNativeTapSlot(slotName) && this.hyprlandInitializationAttempted) {
       return {
         success: false,
         error: i18nMain.t("hotkey.errors.registrationFailed", { hotkey }),
@@ -447,6 +462,7 @@ class HotkeyManager extends EventEmitter {
     if (result.success) {
       const slot = this._ensureSlot(slotName);
       slot.callback = callback;
+      if (options?.label) slot.label = options.label;
       this.slots.set(slotName, slot);
     }
     // On GNOME Wayland the X11 grab misses Escape while a Wayland app has focus,
@@ -542,6 +558,10 @@ class HotkeyManager extends EventEmitter {
   slotHasHotkey(slotName, key) {
     if (!key) return false;
     return (this.slots.get(slotName)?.hotkeys ?? []).includes(key);
+  }
+
+  getTransformSlotNames() {
+    return [...this.slots.keys()].filter((slotName) => isTransformSlot(slotName));
   }
 
   // Debug-log line for a press or release of a bound hotkey: where it came from,
@@ -1159,13 +1179,17 @@ class HotkeyManager extends EventEmitter {
         debugLogger.warn(
           `[HotkeyManager] Hotkey "${hotkey}" conflicts with slot "${otherSlotName}"`
         );
+        const conflictLabel = SLOT_LABEL_KEYS[otherSlotName]
+          ? i18nMain.t(SLOT_LABEL_KEYS[otherSlotName])
+          : otherSlot.label ||
+            (isTransformSlot(otherSlotName)
+              ? i18nMain.t("transforms.title", { defaultValue: "Transforms" })
+              : otherSlotName);
         return {
           success: false,
           error: i18nMain.t("hotkey.errors.slotConflict", {
-            slot: SLOT_LABEL_KEYS[otherSlotName]
-              ? i18nMain.t(SLOT_LABEL_KEYS[otherSlotName])
-              : otherSlotName,
-            defaultValue: `This hotkey is already used for ${otherSlotName}`,
+            slot: conflictLabel,
+            defaultValue: `This hotkey is already used for ${conflictLabel}`,
           }),
           reason: "slot_conflict",
           conflictSlot: otherSlotName,

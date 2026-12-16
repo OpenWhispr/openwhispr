@@ -94,6 +94,7 @@ function fixture(
     "./i18nMain": { i18nMain: { t: (key) => key } },
     "./hotkeyList": require("../../src/helpers/hotkeyList"),
     "./hotkeyRepeatGate": require("../../src/helpers/hotkeyRepeatGate"),
+    "./transformSlots": require("../../src/helpers/transformSlots"),
   };
   const context = {
     module: { exports: {} },

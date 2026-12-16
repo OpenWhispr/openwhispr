@@ -5335,7 +5335,8 @@
     "accountMenu": "Conta: {{name}}",
     "chat": "Chat",
     "collapse": "Recolher barra lateral",
-    "expand": "Expandir barra lateral"
+    "expand": "Expandir barra lateral",
+    "writing": "Escrita"
   },
   "chat": {
     "answering": "Respondendo…",
@@ -7913,6 +7914,77 @@
       "strangerInTokyo": "Em Tóquio",
       "yourNeighbor": "Vizinho",
       "anotherGhost": "Um fantasma"
+    }
+  },
+  "writing": {
+    "tabs": {
+      "transforms": "Transformações",
+      "toneStyle": "Tom e estilo"
+    }
+  },
+  "transforms": {
+    "title": "Transformações",
+    "description": "Selecione texto em qualquer app e pressione um atalho para reescrevê-lo no lugar com IA.",
+    "noModelNotice": "Configure um modelo de limpeza de ditado para executar transformações.",
+    "configureModel": "Escolher modelo",
+    "builtInBadge": "Integrada",
+    "customBadge": "Personalizada",
+    "usesToneStyle": "Usa Tom e estilo",
+    "shortcutLabel": "Atalho",
+    "shortcutAriaLabel": "Atalho de {{name}}",
+    "newTransform": "Nova transformação",
+    "newTransformDescription": "Crie suas próprias instruções de reescrita e defina um atalho.",
+    "editAction": "Editar {{name}}",
+    "deleteAction": "Excluir {{name}}",
+    "modelFootnote": "Usa seu modelo de limpeza de ditado, mesmo quando a limpeza automática está desativada.",
+    "openModelSettings": "Configurações do modelo",
+    "cleanupOffModelNotice": "A limpeza automática está desativada, mas este modelo continua sendo usado pelas transformações.",
+    "builtIn": {
+      "polish": {
+        "name": "Polir",
+        "description": "Aprimore a clareza, corrija gramática e pontuação e remova vícios mantendo sua intenção."
+      },
+      "promptEngineer": {
+        "name": "Prompt Engineer",
+        "description": "Transforme ideias soltas ou um pedido curto em um prompt claro e estruturado para um assistente de IA."
+      }
+    },
+    "editor": {
+      "createTitle": "Nova transformação",
+      "editTitle": "Editar transformação",
+      "description": "Defina como o texto selecionado deve ser reescrito ao acionar esta transformação.",
+      "nameLabel": "Nome",
+      "namePlaceholder": "ex. Resumo executivo",
+      "instructionsLabel": "Instruções",
+      "instructionsPlaceholder": "Reescreva o texto selecionado em tópicos concisos com itens de ação claros no final.",
+      "respectToneStyle": "Aplicar Tom e estilo",
+      "respectToneStyleDescription": "Segue o Tom e estilo configurado para o aplicativo em que você está escrevendo."
+    },
+    "deleteDialog": {
+      "title": "Excluir “{{name}}”?",
+      "description": "Esta transformação personalizada e seu atalho serão removidos."
+    },
+    "toasts": {
+      "created": "Transformação “{{name}}” criada",
+      "updated": "Transformação “{{name}}” atualizada",
+      "deleted": "Transformação “{{name}}” excluída"
+    },
+    "errors": {
+      "didntRunTitle": "{{name}} não foi executada",
+      "selectTextFirst": "Selecione algum texto primeiro e pressione o atalho novamente.",
+      "selectionTooLarge": "O texto selecionado é muito longo (máximo de {{max}} caracteres).",
+      "targetChanged": "O foco ou a seleção mudou antes de aplicar a reescrita.",
+      "terminalUnsupported": "Transformações não conseguem ler seleções diretamente em terminais.",
+      "accessibilityUnavailable": "Conceda permissão de Acessibilidade para o OpenWhispr ler e substituir o texto selecionado.",
+      "modifiersHeld": "Solte as teclas pressionadas antes de executar a transformação.",
+      "captureFailed": "Não foi possível ler o texto selecionado neste aplicativo.",
+      "noModel": "Escolha um modelo de limpeza de ditado nas Configurações para executar transformações.",
+      "failedTitle": "{{name}} falhou",
+      "failedGeneric": "Não foi possível concluir a transformação. Tente novamente.",
+      "replaceFailedTitle": "Não foi possível substituir a seleção",
+      "heldKeys": "Solte as teclas e clique em Tentar novamente para colar o texto reescrito.",
+      "copiedToClipboard": "O texto reescrito foi copiado para a área de transferência.",
+      "replaceFailed": "Não foi possível colar sobre a seleção. Você pode ver e copiar o resultado abaixo."
     }
   }
 }

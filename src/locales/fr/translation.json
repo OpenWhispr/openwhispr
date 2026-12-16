@@ -4177,7 +4177,8 @@
     "accountMenu": "Compte : {{name}}",
     "chat": "Chat",
     "collapse": "Réduire la barre latérale",
-    "expand": "Développer la barre latérale"
+    "expand": "Développer la barre latérale",
+    "writing": "Écriture"
   },
   "workspaces": {
     "defaultName": "Espace de travail de {{name}}",
@@ -7913,6 +7914,77 @@
       "strangerInTokyo": "À Tokyo",
       "yourNeighbor": "Votre voisin",
       "anotherGhost": "Un fantôme"
+    }
+  },
+  "writing": {
+    "tabs": {
+      "transforms": "Transformations",
+      "toneStyle": "Ton et style"
+    }
+  },
+  "transforms": {
+    "title": "Transformations",
+    "description": "Sélectionnez du texte dans n'importe quelle app et appuyez sur un raccourci pour le réécrire sur place avec l'IA.",
+    "noModelNotice": "Configurez un modèle de nettoyage de dictée pour exécuter des transformations.",
+    "configureModel": "Choisir un modèle",
+    "builtInBadge": "Intégrée",
+    "customBadge": "Personnalisée",
+    "usesToneStyle": "Utilise Ton et style",
+    "shortcutLabel": "Raccourci",
+    "shortcutAriaLabel": "Raccourci de {{name}}",
+    "newTransform": "Nouvelle transformation",
+    "newTransformDescription": "Créez vos propres instructions de réécriture avec un raccourci.",
+    "editAction": "Modifier {{name}}",
+    "deleteAction": "Supprimer {{name}}",
+    "modelFootnote": "Utilise votre modèle de nettoyage de dictée, même si le nettoyage automatique est désactivé.",
+    "openModelSettings": "Paramètres du modèle",
+    "cleanupOffModelNotice": "Le nettoyage automatique est désactivé, mais ce modèle reste utilisé par vos raccourcis de transformation.",
+    "builtIn": {
+      "polish": {
+        "name": "Peaufiner",
+        "description": "Affinez la formulation, corrigez la grammaire et la ponctuation et retirez les hésitations tout en gardant votre sens."
+      },
+      "promptEngineer": {
+        "name": "Prompt Engineer",
+        "description": "Transformez des idées brutes ou une demande courte en un prompt structuré et clair pour un assistant IA."
+      }
+    },
+    "editor": {
+      "createTitle": "Nouvelle transformation",
+      "editTitle": "Modifier la transformation",
+      "description": "Définissez comment réécrire le texte sélectionné lors de l'activation.",
+      "nameLabel": "Nom",
+      "namePlaceholder": "ex. Résumé exécutif",
+      "instructionsLabel": "Instructions",
+      "instructionsPlaceholder": "Réécris le texte sélectionné en puces concises avec les actions à mener à la fin.",
+      "respectToneStyle": "Appliquer Ton et style",
+      "respectToneStyleDescription": "Adapte le ton selon vos réglages Ton et style pour l'application active."
+    },
+    "deleteDialog": {
+      "title": "Supprimer « {{name}} » ?",
+      "description": "Cette transformation personnalisée et son raccourci seront supprimés."
+    },
+    "toasts": {
+      "created": "Transformation « {{name}} » créée",
+      "updated": "Transformation « {{name}} » mise à jour",
+      "deleted": "Transformation « {{name}} » supprimée"
+    },
+    "errors": {
+      "didntRunTitle": "{{name}} n'a pas pu s'exécuter",
+      "selectTextFirst": "Sélectionnez d'abord du texte, puis réessayez le raccourci.",
+      "selectionTooLarge": "Le texte sélectionné est trop long (maximum {{max}} caractères).",
+      "targetChanged": "Le focus ou la sélection a changé avant l'application du texte.",
+      "terminalUnsupported": "Les transformations ne peuvent pas lire directement la sélection dans un terminal.",
+      "accessibilityUnavailable": "Accordez l'autorisation Accessibilité pour permettre à OpenWhispr de lire et remplacer le texte sélectionné.",
+      "modifiersHeld": "Relâchez les touches maintenues avant de lancer la transformation.",
+      "captureFailed": "Impossible de lire le texte sélectionné dans cette application.",
+      "noModel": "Choisissez un modèle de nettoyage de dictée dans les Paramètres pour exécuter des transformations.",
+      "failedTitle": "Échec de {{name}}",
+      "failedGeneric": "La transformation n'a pas pu aboutir. Veuillez réessayer.",
+      "replaceFailedTitle": "Impossible de remplacer la sélection",
+      "heldKeys": "Relâchez les touches et cliquez sur Réessayer pour coller le texte réécrit.",
+      "copiedToClipboard": "Le texte réécrit a été copié dans votre presse-papiers.",
+      "replaceFailed": "Impossible de coller sur la sélection. Vous pouvez voir et copier le texte ci-dessous."
     }
   }
 }
