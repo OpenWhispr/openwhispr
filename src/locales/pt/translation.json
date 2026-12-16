@@ -256,6 +256,7 @@
       "cause": "Isso geralmente significa que falta na pasta do OpenWhispr uma permissão de que os apps em sandbox do Windows precisam.",
       "repairHint": "O reparo adiciona essa permissão à pasta e reinicia o OpenWhispr.",
       "reinstallHint": "Reinstalar o OpenWhispr adiciona essa permissão.",
+      "programFilesHint": "O OpenWhispr está instalado em Program Files, que já dá aos apps em sandbox do Windows a permissão de que precisam, então foi outra coisa que os interrompeu. A página de ajuda explica o que verificar e como reportar o problema.",
       "codeIntegrityHint": "O Controle Inteligente de Aplicativos ou uma política do App Control bloqueou parte do OpenWhispr.",
       "processes": "Processos interrompidos:",
       "processLine": "{{process}}: {{reason}}, código de saída {{exitCode}}",

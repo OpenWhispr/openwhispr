@@ -256,6 +256,7 @@
       "cause": "這通常表示 OpenWhispr 資料夾缺少 Windows 沙箱應用程式所需的權限。",
       "repairHint": "修復會為該資料夾新增此權限並重新啟動 OpenWhispr。",
       "reinstallHint": "重新安裝 OpenWhispr 會新增此權限。",
+      "programFilesHint": "OpenWhispr 安裝在 Program Files 中，該資料夾已具備 Windows 沙箱應用程式所需的權限，因此這些處理程序是因其他原因被終止的。說明頁面介紹了需要檢查哪些項目，以及如何回報此問題。",
       "codeIntegrityHint": "智慧型應用程式控制或 App Control 原則封鎖了 OpenWhispr 的部分元件。",
       "processes": "已停止的處理程序：",
       "processLine": "{{process}}：{{reason}}，結束代碼 {{exitCode}}",

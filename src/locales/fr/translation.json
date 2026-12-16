@@ -256,6 +256,7 @@
       "cause": "Cela signifie généralement qu'il manque au dossier d'OpenWhispr une autorisation dont les applications en bac à sable de Windows ont besoin.",
       "repairHint": "Réparer ajoute cette autorisation au dossier et redémarre OpenWhispr.",
       "reinstallHint": "Réinstaller OpenWhispr ajoute cette autorisation.",
+      "programFilesHint": "OpenWhispr est installé dans Program Files, qui donne déjà aux applications en bac à sable de Windows l'autorisation dont elles ont besoin. C'est donc autre chose qui a arrêté les processus en bac à sable d'OpenWhispr. La page d'aide explique ce qu'il faut vérifier et comment signaler le problème.",
       "codeIntegrityHint": "Le Contrôle intelligent des applications ou une politique App Control a bloqué une partie d'OpenWhispr.",
       "processes": "Processus arrêtés :",
       "processLine": "{{process}} : {{reason}}, code de sortie {{exitCode}}",

@@ -277,12 +277,36 @@ test("the dialog explains the failure, lists the processes and offers the repair
 test("without the repair, the dialog says what else helps", () => {
   const base = { t, error: loadError(), exits: [], logPath: null, env: ENV };
 
-  const programFiles = sandbox.buildSandboxFailureDialog({ ...base, canRepair: false });
+  const unrepairable = sandbox.buildSandboxFailureDialog({ ...base, canRepair: false });
+  assert.deepEqual(unrepairable.actions, ["help", "quit"]);
+  assert.equal(unrepairable.options.cancelId, 1);
+  assert.match(
+    unrepairable.options.detail,
+    /startup\.sandboxError\.cause startup\.sandboxError\.reinstallHint/
+  );
+  assert.match(unrepairable.options.detail, /startup\.sandboxError\.noProcesses/);
+  assert.doesNotMatch(unrepairable.options.detail, /logPath/);
+
+  // Program Files already grants the permission, so neither the folder nor a
+  // reinstall is offered as the cause or the fix.
+  const programFiles = sandbox.buildSandboxFailureDialog({
+    ...base,
+    canRepair: false,
+    programFiles: true,
+  });
   assert.deepEqual(programFiles.actions, ["help", "quit"]);
-  assert.equal(programFiles.options.cancelId, 1);
-  assert.match(programFiles.options.detail, /startup\.sandboxError\.reinstallHint/);
-  assert.match(programFiles.options.detail, /startup\.sandboxError\.noProcesses/);
-  assert.doesNotMatch(programFiles.options.detail, /logPath/);
+  assert.match(programFiles.options.detail, /^startup\.sandboxError\.programFilesHint\n\n/);
+  assert.doesNotMatch(programFiles.options.detail, /cause|reinstallHint|repairHint/);
+
+  // Smart App Control is the more specific explanation, wherever it's installed.
+  const blockedInProgramFiles = sandbox.buildSandboxFailureDialog({
+    ...base,
+    canRepair: false,
+    programFiles: true,
+    codeIntegrity: true,
+  });
+  assert.match(blockedInProgramFiles.options.detail, /^startup\.sandboxError\.codeIntegrityHint/);
+  assert.doesNotMatch(blockedInProgramFiles.options.detail, /programFilesHint/);
 
   const repaired = sandbox.buildSandboxFailureDialog({
     ...base,
@@ -564,6 +588,10 @@ test("without the repair the flow only offers help and quit", () => {
     "startup.sandboxError.buttons.quit",
   ]);
   assert.deepEqual(effects, ["help"]);
+
+  const programFiles = scriptedFlow([1], { canRepair: false, programFiles: true });
+  assert.equal(programFiles.outcome, "quit");
+  assert.match(programFiles.shown[0].detail, /^startup\.sandboxError\.programFilesHint/);
 });
 
 test("the help link points at the troubleshooting section", () => {

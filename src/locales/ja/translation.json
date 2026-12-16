@@ -256,6 +256,7 @@
       "cause": "通常は、Windows のサンドボックス化されたアプリに必要な権限が OpenWhispr のフォルダーにないことが原因です。",
       "repairHint": "修復すると、この権限をフォルダーに追加して OpenWhispr を再起動します。",
       "reinstallHint": "OpenWhispr を再インストールすると、この権限が追加されます。",
+      "programFilesHint": "OpenWhispr がインストールされている Program Files には、Windows のサンドボックス化されたアプリに必要な権限がすでにあるため、プロセスは別の原因で停止しました。確認すべき点と報告方法については、ヘルプページをご覧ください。",
       "codeIntegrityHint": "スマート アプリ コントロールまたは App Control ポリシーが OpenWhispr の一部をブロックしました。",
       "processes": "停止したプロセス:",
       "processLine": "{{process}}: {{reason}}、終了コード {{exitCode}}",

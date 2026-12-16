@@ -258,6 +258,7 @@
       "cause": "Обычно это значит, что у папки OpenWhispr нет разрешения, которое нужно приложениям Windows в песочнице.",
       "repairHint": "Восстановление добавит это разрешение папке и перезапустит OpenWhispr.",
       "reinstallHint": "Переустановка OpenWhispr добавит это разрешение.",
+      "programFilesHint": "OpenWhispr установлен в папку Program Files, которая уже даёт приложениям Windows в песочнице нужное им разрешение, поэтому их остановило что-то другое. На странице справки описано, что проверить и как сообщить о проблеме.",
       "codeIntegrityHint": "Smart App Control или политика App Control заблокировали часть OpenWhispr.",
       "processes": "Остановленные процессы:",
       "processLine": "{{process}}: {{reason}}, код выхода {{exitCode}}",

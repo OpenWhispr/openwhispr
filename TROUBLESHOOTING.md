@@ -232,6 +232,8 @@ Until then, release the main key first: for Ctrl+Shift+D, lift D while Ctrl and 
 
 3. Or install the latest version over the current one. The installer adds the permission on every install and update. A copy that can't start can't update itself, so download the installer from [the releases page](https://github.com/OpenWhispr/openwhispr/releases/latest).
 
+If OpenWhispr is installed in Program Files, the folder already has this permission: Windows gives it to Program Files, and the installer adds it too. No repair is offered, and reinstalling won't help. Report it with the log below.
+
 If the dialog says Smart App Control or an App Control policy blocked part of OpenWhispr, the folder's permissions aren't the cause and no repair is offered. Check Windows Security → App & browser control → Smart App Control, or ask your IT team about App Control policies, and report it with the log below.
 
 **Still failing?** OpenWhispr always keeps the sandbox on, so there is no option to start without it. Attach `%APPDATA%\open-whispr\logs\startup-failure.log`, your Windows version and build, and where OpenWhispr is installed to [issue #2555](https://github.com/OpenWhispr/openwhispr/issues/2555). The log records which processes stopped and their exit codes, and it is written at every log level.

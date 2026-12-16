@@ -7311,6 +7311,7 @@
       "cause": "يعني هذا عادةً أن مجلد OpenWhispr يفتقد إذنًا تحتاجه تطبيقات Windows المعزولة.",
       "repairHint": "يضيف الإصلاح هذا الإذن إلى المجلد ويعيد تشغيل OpenWhispr.",
       "reinstallHint": "تؤدي إعادة تثبيت OpenWhispr إلى إضافة هذا الإذن.",
+      "programFilesHint": "OpenWhispr مثبت في مجلد Program Files، الذي يمنح بالفعل تطبيقات Windows المعزولة الإذن الذي تحتاجه، لذا فإن شيئًا آخر هو ما أوقفها. توضح صفحة المساعدة ما يمكن التحقق منه وكيفية الإبلاغ عن المشكلة.",
       "codeIntegrityHint": "حظر التحكم الذكي في التطبيقات أو سياسة App Control جزءًا من OpenWhispr.",
       "processes": "العمليات التي توقفت:",
       "processLine": "{{process}}: {{reason}}، رمز الخروج {{exitCode}}",
