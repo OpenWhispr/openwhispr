@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Calendar,
@@ -146,6 +146,7 @@ function SnippetVariablePicker({
   const { t } = useTranslation();
   const [internalOpen, setInternalOpen] = useState(false);
   const [search, setSearch] = useState("");
+  const insertedOnCloseRef = useRef(false);
   const open = popoverOpen ?? internalOpen;
   const setOpen = (next: boolean) => {
     if (onPopoverOpenChange) onPopoverOpenChange(next);
@@ -168,6 +169,7 @@ function SnippetVariablePicker({
     const insertStart = replaceSlash ? start - 1 : start;
     onChange(value.slice(0, insertStart) + token + value.slice(end));
     const caret = insertStart + token.length;
+    insertedOnCloseRef.current = true;
     setOpen(false);
     requestAnimationFrame(() => {
       textarea?.focus();
@@ -204,6 +206,11 @@ function SnippetVariablePicker({
       <PopoverContent
         align="end"
         side="top"
+        onCloseAutoFocus={(event) => {
+          if (!insertedOnCloseRef.current) return;
+          insertedOnCloseRef.current = false;
+          event.preventDefault();
+        }}
         className="flex max-h-[var(--radix-popover-content-available-height)] w-72 flex-col overflow-hidden rounded-xl border border-default/80 bg-surface-primary p-0 shadow-lg sm:w-80"
       >
         <div className="shrink-0 border-b border-default/60 p-2">
@@ -320,6 +327,11 @@ function SnippetEditorDialog({
   onSave,
 }: SnippetEditorDialogProps) {
   const { t } = useTranslation();
+  const tabBaseId = useId();
+  const writeTabId = `${tabBaseId}-write-tab`;
+  const previewTabId = `${tabBaseId}-preview-tab`;
+  const writePanelId = `${tabBaseId}-write-panel`;
+  const previewPanelId = `${tabBaseId}-preview-panel`;
   const [trigger, setTrigger] = useState("");
   const [replacement, setReplacement] = useState("");
   const [varPickerOpen, setVarPickerOpen] = useState(false);
@@ -333,9 +345,9 @@ function SnippetEditorDialog({
     if (open) {
       setTrigger(snippet?.trigger ?? "");
       setReplacement(snippet?.replacement ?? "");
-      setVarPickerOpen(false);
-      setEditorTab("write");
     }
+    setVarPickerOpen(false);
+    setEditorTab("write");
   }, [open, snippet]);
 
   const referencedVariables = useMemo(() => findTemplateVariables(replacement), [replacement]);
@@ -373,10 +385,11 @@ function SnippetEditorDialog({
     onSave({ trigger: trimmedTrigger, replacement: replacement.trim() });
   }
 
-  function handleFormKeyDown(e: React.KeyboardEvent<HTMLFormElement>) {
+  function handleDialogKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
     if (
       e.key === "Enter" &&
       (e.metaKey || e.ctrlKey) &&
+      !e.repeat &&
       !e.nativeEvent.isComposing &&
       !varPickerOpen &&
       canSave
@@ -389,6 +402,7 @@ function SnippetEditorDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
+        onKeyDown={handleDialogKeyDown}
         className={cn(
           "flex w-[calc(100%-2rem)] flex-col gap-0 overflow-hidden p-0 transition-[max-width]",
           expanded
@@ -430,11 +444,7 @@ function SnippetEditorDialog({
           </div>
         )}
 
-        <form
-          onSubmit={handleSubmit}
-          onKeyDown={handleFormKeyDown}
-          className="flex min-h-0 flex-1 flex-col"
-        >
+        <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
           <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 py-5">
             <div className="shrink-0 space-y-1.5">
               <Label
@@ -459,21 +469,18 @@ function SnippetEditorDialog({
               )}
             </div>
 
-            <div className="flex min-h-0 flex-1 flex-col space-y-1.5">
+            <div className="flex flex-1 flex-col space-y-1.5">
               <div className="flex min-h-7 shrink-0 items-center justify-between gap-2">
-                <Label htmlFor="snippet-replacement" className="text-xs font-medium text-secondary">
+                <Label
+                  htmlFor={showingPreview ? undefined : "snippet-replacement"}
+                  className="text-xs font-medium text-secondary"
+                >
                   {t("dictionary.snippets.insertTextLabel")}
                 </Label>
                 {hasVariables && (
                   <Tabs
                     value={showingPreview ? "preview" : "write"}
-                    onValueChange={(next) => {
-                      const tab = next === "preview" ? "preview" : "write";
-                      setEditorTab(tab);
-                      if (tab === "write") {
-                        requestAnimationFrame(() => replacementRef.current?.focus());
-                      }
-                    }}
+                    onValueChange={(next) => setEditorTab(next === "preview" ? "preview" : "write")}
                   >
                     <TabsList
                       aria-label={t("dictionary.snippets.insertTextLabel")}
@@ -481,12 +488,16 @@ function SnippetEditorDialog({
                     >
                       <TabsTrigger
                         value="write"
+                        id={writeTabId}
+                        aria-controls={writePanelId}
                         className="h-auto px-2 py-0.5 text-[11px] data-[state=active]:shadow-2xs"
                       >
                         {t("dictionary.snippets.writeTab")}
                       </TabsTrigger>
                       <TabsTrigger
                         value="preview"
+                        id={previewTabId}
+                        aria-controls={previewPanelId}
                         aria-label={`${t("dictionary.snippets.previewTab")} (${t("dictionary.snippets.variablesCount", { count: referencedVariables.size })})`}
                         className="h-auto gap-1 px-2 py-0.5 text-[11px] data-[state=active]:shadow-2xs"
                       >
@@ -504,43 +515,57 @@ function SnippetEditorDialog({
                 )}
               </div>
 
-              <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-default bg-surface-primary shadow-sm transition-colors duration-200 hover:border-hover focus-within:border-focus focus-within:ring-2 focus-within:ring-focus/20">
+              <div className="flex min-h-[120px] flex-1 flex-col overflow-hidden rounded-xl border border-default bg-surface-primary shadow-sm transition-colors duration-200 hover:border-hover focus-within:border-focus focus-within:ring-2 focus-within:ring-focus/20">
                 <div className="relative flex min-h-0 flex-auto flex-col">
-                  <Textarea
-                    dir="auto"
-                    id="snippet-replacement"
-                    ref={replacementRef}
-                    autoFocus={isEditing}
+                  <div
+                    id={hasVariables ? writePanelId : undefined}
+                    role={hasVariables ? "tabpanel" : undefined}
+                    aria-labelledby={hasVariables ? writeTabId : undefined}
                     aria-hidden={showingPreview || undefined}
-                    tabIndex={showingPreview ? -1 : undefined}
-                    value={replacement}
-                    onChange={(e) => {
-                      setReplacement(e.target.value);
-                      if (typedSlashTrigger(e.target.value, e.target.selectionStart)) {
-                        setVarPickerOpen(true);
-                      }
-                    }}
-                    placeholder={t("dictionary.snippets.replacementPlaceholder")}
                     className={cn(
-                      "input-inline flex-auto resize-none overflow-y-auto overscroll-contain rounded-none border-0 bg-transparent leading-relaxed shadow-none focus:ring-0",
-                      expanded
-                        ? "min-h-0"
-                        : "field-sizing-content min-h-[clamp(56px,calc(82vh-465px),140px)]",
+                      "flex min-h-0 flex-auto flex-col",
                       showingPreview && "invisible pointer-events-none"
                     )}
-                  />
-                  {showingPreview && (
+                  >
+                    <Textarea
+                      dir="auto"
+                      id="snippet-replacement"
+                      ref={replacementRef}
+                      autoFocus={isEditing}
+                      tabIndex={showingPreview ? -1 : undefined}
+                      value={replacement}
+                      onChange={(e) => {
+                        setReplacement(e.target.value);
+                        if (typedSlashTrigger(e.target.value, e.target.selectionStart)) {
+                          setVarPickerOpen(true);
+                        }
+                      }}
+                      placeholder={t("dictionary.snippets.replacementPlaceholder")}
+                      className={cn(
+                        "input-inline flex-auto resize-none overflow-y-auto overscroll-contain rounded-none border-0 bg-transparent leading-relaxed shadow-none focus:ring-0",
+                        expanded
+                          ? "min-h-0"
+                          : "field-sizing-content min-h-[clamp(56px,calc(82vh-465px),140px)]"
+                      )}
+                    />
+                  </div>
+                  {hasVariables && (
                     <div
+                      id={previewPanelId}
                       role="tabpanel"
-                      aria-label={t("dictionary.snippets.previewTab")}
-                      className="absolute inset-0 overflow-y-auto overscroll-contain bg-surface-secondary/20 px-3.5 py-3"
+                      aria-labelledby={previewTabId}
+                      hidden={!showingPreview}
+                      tabIndex={showingPreview ? 0 : undefined}
+                      className="absolute inset-0 overflow-y-auto overscroll-contain bg-surface-secondary/20 px-3.5 py-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus"
                     >
-                      <p
-                        dir="auto"
-                        className="whitespace-pre-wrap break-words text-sm leading-relaxed text-primary/90"
-                      >
-                        {resolvedPreview}
-                      </p>
+                      {showingPreview && (
+                        <p
+                          dir="auto"
+                          className="whitespace-pre-wrap break-words text-sm leading-relaxed text-primary/90"
+                        >
+                          {resolvedPreview}
+                        </p>
+                      )}
                     </div>
                   )}
                 </div>
@@ -586,7 +611,7 @@ function SnippetEditorDialog({
           aria-pressed={expanded}
           aria-label={expandLabel}
           title={expandLabel}
-          className="absolute end-[52px] top-4 rounded-full p-1.5 opacity-50 ring-offset-surface-primary transition-[opacity,background-color] hover:bg-surface-secondary/50 hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 dark:hover:bg-surface-tertiary"
+          className="absolute end-[52px] top-4 inline-flex h-7 w-7 items-center justify-center rounded-full opacity-50 ring-offset-surface-primary transition-[opacity,background-color] hover:bg-surface-secondary/50 hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 dark:hover:bg-surface-tertiary"
         >
           {expanded ? (
             <Minimize size={15} className="text-secondary" />

@@ -24,7 +24,7 @@ test.before(async (t) => {
       "/stores/settingsStore": `
         export const useSettingsStore = (selector) =>
           selector({
-            snippets: [],
+            snippets: globalThis.__mockSnippets ?? [],
             setSnippets: (next) => {
               globalThis.__recordedSnippets = next;
             },
@@ -127,18 +127,6 @@ test("selecting a variable inserts its token into the replacement field", async 
 
 const EXPANDED_STORAGE_KEY = "openwhispr:snippet-editor-expanded";
 
-async function setInputValue(el, value) {
-  const proto =
-    el instanceof happyWindow.HTMLTextAreaElement
-      ? happyWindow.HTMLTextAreaElement.prototype
-      : happyWindow.HTMLInputElement.prototype;
-  const setter = Object.getOwnPropertyDescriptor(proto, "value").set;
-  await ui.act(() => {
-    setter.call(el, value);
-    el.dispatchEvent(new happyWindow.Event("input", { bubbles: true }));
-  });
-}
-
 test("the snippet editor toggles expanded layout and restores preference across remounts", async (t) => {
   happyWindow.localStorage.removeItem(EXPANDED_STORAGE_KEY);
   t.after(() => happyWindow.localStorage.removeItem(EXPANDED_STORAGE_KEY));
@@ -178,7 +166,7 @@ test("the snippet editor toggles expanded layout and restores preference across 
   assert.equal(happyWindow.localStorage.getItem(EXPANDED_STORAGE_KEY), "0");
 });
 
-test("Write/Preview tabs resolve variables, preserve textarea state, and support Cmd+Enter save", async (t) => {
+test("Write/Preview tabs wire ARIA panels, preserve focus on arrow nav, and support Cmd+Enter from Preview", async (t) => {
   globalThis.__recordedSnippets = null;
   t.after(() => {
     globalThis.__recordedSnippets = null;
@@ -189,8 +177,8 @@ test("Write/Preview tabs resolve variables, preserve textarea state, and support
 
   const triggerInput = doc().querySelector("#snippet-trigger");
   const textarea = doc().querySelector("#snippet-replacement");
-  await setInputValue(triggerInput, "daily note");
-  await setInputValue(textarea, "Today: {{date}} — end");
+  await ui.type(triggerInput, "daily note");
+  await ui.typeText(textarea, "Today: {{date}} — end");
   textarea.setSelectionRange(0, 0);
 
   const tablist = doc().querySelector('[role="tablist"]');
@@ -204,15 +192,20 @@ test("Write/Preview tabs resolve variables, preserve textarea state, and support
   );
   assert.ok(previewTab && writeTab, "both Write and Preview tabs are rendered");
 
-  // Radix Tabs activates via pointerdown/mousedown + click.
-  await ui.act(() => {
-    previewTab.dispatchEvent(new happyWindow.MouseEvent("mousedown", { bubbles: true, button: 0 }));
-    previewTab.click();
-  });
+  // Both aria-controls IDREFs resolve to real tabpanel elements with matching aria-labelledby.
+  const writePanel = doc().getElementById(writeTab.getAttribute("aria-controls"));
+  const previewPanel = doc().getElementById(previewTab.getAttribute("aria-controls"));
+  assert.ok(writePanel && previewPanel, "both tabs reference existing tabpanel elements");
+  assert.equal(writePanel.getAttribute("role"), "tabpanel");
+  assert.equal(writePanel.getAttribute("aria-labelledby"), writeTab.id);
+  assert.equal(previewPanel.getAttribute("role"), "tabpanel");
+  assert.equal(previewPanel.getAttribute("aria-labelledby"), previewTab.id);
+
+  await ui.pressTab(previewTab);
 
   assert.equal(previewTab.getAttribute("aria-selected"), "true");
-  const previewPanel = doc().querySelector('[role="tabpanel"]');
-  assert.ok(previewPanel, "Preview tabpanel is rendered");
+  assert.equal(previewPanel.hidden, false, "Preview panel is visible");
+  assert.equal(previewPanel.tabIndex, 0, "Preview panel is keyboard-focusable for scrolling");
   assert.equal(
     previewPanel.textContent.includes("{{date}}"),
     false,
@@ -223,18 +216,48 @@ test("Write/Preview tabs resolve variables, preserve textarea state, and support
     doc().querySelector('[role="dialog"]').textContent.includes("1 variable"),
     "footer displays resolved variable count in Preview"
   );
+  assert.equal(
+    doc().querySelector('label[for="snippet-replacement"]'),
+    null,
+    "label does not target the hidden textarea while previewing"
+  );
 
   // Textarea stays mounted (same DOM node & preserved selection) while previewing.
   const sameTextarea = doc().querySelector("#snippet-replacement");
   assert.equal(sameTextarea, textarea, "textarea DOM node stays mounted across Write/Preview");
   assert.equal(sameTextarea.selectionStart, 0, "selection position is preserved while previewing");
-  assert.equal(sameTextarea.getAttribute("aria-hidden"), "true");
+  assert.equal(writePanel.getAttribute("aria-hidden"), "true");
   assert.equal(sameTextarea.tabIndex, -1);
 
-  // Cmd+Enter saves even while inspecting the Preview tab.
-  const form = doc().querySelector('[role="dialog"] form');
+  // Switching back to Write via keyboard ArrowLeft keeps focus on the Write tab.
+  await ui.act(() => previewTab.focus());
+  await ui.press(previewTab, "ArrowLeft");
+  await ui.act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+  assert.equal(writeTab.getAttribute("aria-selected"), "true", "ArrowLeft activates Write tab");
+  assert.equal(
+    doc().activeElement,
+    writeTab,
+    "ArrowLeft keeps keyboard focus in the tablist rather than yanking it to the textarea"
+  );
+
+  // Switch back to Preview and dispatch Cmd+Enter from DialogContent (outside <form>).
+  await ui.pressTab(previewTab);
+  const dialog = doc().querySelector('[role="dialog"]');
   await ui.act(() =>
-    form.dispatchEvent(
+    dialog.dispatchEvent(
+      new happyWindow.KeyboardEvent("keydown", {
+        key: "Enter",
+        metaKey: true,
+        repeat: true,
+        bubbles: true,
+        cancelable: true,
+      })
+    )
+  );
+  assert.equal(globalThis.__recordedSnippets, null, "repeated Cmd+Enter keydown is ignored");
+
+  await ui.act(() =>
+    previewPanel.dispatchEvent(
       new happyWindow.KeyboardEvent("keydown", {
         key: "Enter",
         metaKey: true,
@@ -246,40 +269,84 @@ test("Write/Preview tabs resolve variables, preserve textarea state, and support
   assert.deepEqual(
     globalThis.__recordedSnippets,
     [{ trigger: "daily note", replacement: "Today: {{date}} — end" }],
-    "Cmd+Enter saves snippet from the Preview tab"
+    "Cmd+Enter saves snippet when dispatched from the Preview panel"
   );
 });
 
-test("opening Insert variable from Preview returns to Write and inserts at preserved cursor", async (t) => {
+test("opening Insert variable from Preview inserts at preserved cursor and restores textarea focus", async (t) => {
   await openNewSnippetDialog(t);
 
   const textarea = doc().querySelector("#snippet-replacement");
-  await setInputValue(textarea, "Hi {{date}}");
+  await ui.typeText(textarea, "Hi {{date}}");
   textarea.setSelectionRange(0, 0);
 
   const previewTab = Array.from(doc().querySelectorAll('[role="tab"]')).find((tab) =>
     tab.textContent?.includes("Preview")
   );
-  await ui.act(() => {
-    previewTab.dispatchEvent(new happyWindow.MouseEvent("mousedown", { bubbles: true, button: 0 }));
-    previewTab.click();
-  });
+  await ui.pressTab(previewTab);
   assert.equal(previewTab.getAttribute("aria-selected"), "true");
 
+  const previewPanel = doc().getElementById(previewTab.getAttribute("aria-controls"));
   await ui.click(doc().querySelector('button[aria-label="Insert variable"]'));
-  assert.equal(
-    doc().querySelector('[role="tabpanel"]'),
-    null,
-    "opening variable picker switches back to Write"
-  );
+  assert.equal(previewPanel.hidden, true, "opening variable picker switches back to Write");
   await ui.click(doc().querySelector('[data-snippet-variable="time"]'));
+  await ui.act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+
   assert.equal(
     textarea.value,
     "{{time}}Hi {{date}}",
     "inserted variable lands at the preserved cursor position instead of appending at end"
   );
+  assert.equal(
+    doc().activeElement,
+    textarea,
+    "focus returns to the textarea after inserting a variable"
+  );
+  assert.equal(textarea.selectionStart, "{{time}}".length, "caret advances past inserted token");
 
   // Removing all variables hides the Write/Preview tabs.
-  await setInputValue(textarea, "Plain text only");
+  await ui.typeText(textarea, "Plain text only");
   assert.equal(doc().querySelector('[role="tablist"]'), null, "tabs hide when variables removed");
+});
+
+test("reopening Edit mode after closing from Preview starts in Write mode", async (t) => {
+  globalThis.__mockSnippets = [
+    { trigger: "recap", replacement: "Date: {{date}}" },
+    { trigger: "signoff", replacement: "Thanks,\nAlex" },
+  ];
+  t.after(() => {
+    globalThis.__mockSnippets = [];
+  });
+
+  const container = doc().createElement("div");
+  doc().body.appendChild(container);
+  const root = createRoot(container);
+  t.after(async () => {
+    await ui.act(() => root.unmount());
+    container.remove();
+  });
+
+  await ui.act(() => root.render(h(SnippetsView, { createRequest: 0 })));
+  await ui.click(doc().querySelector('button[aria-label="Edit recap"]'));
+
+  const previewTab = Array.from(doc().querySelectorAll('[role="tab"]')).find((tab) =>
+    tab.textContent?.includes("Preview")
+  );
+  await ui.pressTab(previewTab);
+  assert.equal(previewTab.getAttribute("aria-selected"), "true");
+
+  const cancelButton = Array.from(doc().querySelectorAll('[role="dialog"] button')).find(
+    (btn) => btn.textContent?.trim() === "Cancel"
+  );
+  await ui.click(cancelButton);
+
+  await ui.click(doc().querySelector('button[aria-label="Edit signoff"]'));
+  const textarea = doc().querySelector("#snippet-replacement");
+  assert.ok(textarea, "replacement textarea is rendered on reopen");
+  assert.equal(textarea.value, "Thanks,\nAlex");
+  assert.notEqual(
+    textarea.tabIndex,
+    -1,
+    "reopened Edit dialog is in Write mode, not stale Preview"
+  );
 });
