@@ -13,12 +13,7 @@ import { resolveRetiredCloudModel } from "../config/retiredCloudModelPolicy.js";
 import logger from "../utils/logger";
 import { assertValidCleanupOutput } from "../utils/cleanupOutput";
 import { shouldRetryWithoutScreenContext } from "../utils/screenContextFallback";
-import {
-  getSettings,
-  isCloudCleanupMode,
-  isCloudTranslationMode,
-  waitForSecretPublication,
-} from "../stores/settingsStore";
+import { getSettings, isCloudCleanupMode, waitForSecretPublication } from "../stores/settingsStore";
 import {
   CLAIM_CHECK_NOTE,
   STEP_LIMIT_NOTE,
@@ -1980,7 +1975,7 @@ class ReasoningService extends BaseReasoningService {
         return true;
       }
 
-      if (isCloudCleanupMode() || isCloudTranslationMode()) {
+      if (isCloudCleanupMode()) {
         logger.logReasoning("API_KEY_CHECK", { cloudCleanupMode: true });
         return true;
       }

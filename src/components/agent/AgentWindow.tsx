@@ -812,12 +812,9 @@ export default function AgentWindow() {
               hasEnabledAppRules(toneSettings.appDictationRules)
             ) {
               const matchers = toMainProcessRuleMatchers(toneSettings.appDictationRules);
-              const resolved = window.electronAPI?.resolveDictationTarget
-                ? await window.electronAPI.resolveDictationTarget(matchers).catch(() => null)
-                : await window.electronAPI
-                    ?.captureDictationAppCategory?.()
-                    .then((appCategory) => ({ appCategory, matchedRuleId: null }))
-                    .catch(() => null);
+              const resolved = await window.electronAPI
+                ?.resolveDictationTarget?.(matchers)
+                .catch(() => null);
               if (isCurrent() && resolved) {
                 target.appCategory = resolved.appCategory ?? null;
                 target.matchedRuleId = resolved.matchedRuleId ?? null;

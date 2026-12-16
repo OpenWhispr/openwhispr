@@ -61,6 +61,16 @@ test("saveTranscription with routeKind translation round-trips route_kind", (t) 
   assert.equal(row.route_kind, "translation");
 });
 
+test("saveTranscription keeps the app rule a dictation ran with", (t) => {
+  const db = createDb(t);
+  if (!db) return;
+
+  const { id } = db.saveTranscription("Ciao", "Hello", { appRuleId: "r-slack" });
+  assert.equal(db.getTranscriptionById(id).app_rule_id, "r-slack");
+  const plain = db.saveTranscription("plain text");
+  assert.equal(db.getTranscriptionById(plain.id).app_rule_id, null);
+});
+
 test("saveTranscription without routeKind stores route_kind null", (t) => {
   const db = createDb(t);
   if (!db) return;

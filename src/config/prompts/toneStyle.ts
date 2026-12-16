@@ -27,8 +27,14 @@ const TONE_RULES: Record<DictationTone, string> = {
 const toneInstruction = (tone: DictationTone) =>
   `Apply this tone: ${TONE_RULES[tone]} Restyle only; do not add or remove information.`;
 
+// A style is often typed without a final stop, and would run into the next sentence.
+const asSentence = (instruction: string) => {
+  const text = instruction.trim();
+  return /[.!?。！？؟।…:;]["'”’»)\]]*$/u.test(text) ? text : `${text}.`;
+};
+
 const customStyleInstruction = (instruction: string) =>
-  `Apply this style: ${instruction.trim()} Restyle only; do not add or remove information.`;
+  `Apply this style: ${asSentence(instruction)} Restyle only; do not add or remove information.`;
 
 const APP_CATEGORY_INSTRUCTIONS: Partial<Record<ToneAppCategory, string>> = {
   personal: "The text is a personal chat message.",
@@ -48,9 +54,12 @@ export function appendToneStyleSuffix(prompt: string, toneStyle?: DictationToneS
   if (!toneStyle) return prompt;
   if (toneStyle.customStyle?.trim()) {
     const instruction = [
+      APP_CATEGORY_INSTRUCTIONS[toneStyle.appCategory],
       customStyleInstruction(toneStyle.customStyle),
       CUSTOM_STYLE_PRIORITY_INSTRUCTION,
-    ].join(" ");
+    ]
+      .filter(Boolean)
+      .join(" ");
     return `${prompt}\n\n${instruction}`;
   }
   if (!toneStyle.tone) return prompt;
@@ -146,7 +155,7 @@ export function selectionEditToneSentence(
 ): string {
   if (!toneStyle) return "";
   if (toneStyle.customStyle?.trim()) {
-    return `If the instruction asks you to rewrite, reword or draft the text and names no tone, follow this style: ${toneStyle.customStyle.trim()} ${KEEP_NAMES} ${KEEP_CODE}`;
+    return `If the instruction asks you to rewrite, reword or draft the text and names no tone, follow this style: ${asSentence(toneStyle.customStyle)} ${KEEP_NAMES} ${KEEP_CODE}`;
   }
   if (!toneStyle.tone) return "";
   return `If the instruction asks you to rewrite, reword or draft the text and names no tone, write it in the user's ${WRITING_KINDS[toneStyle.appCategory].style} style: ${TONE_RULES[toneStyle.tone]} ${KEEP_NAMES} ${KEEP_CODE}`;
@@ -156,6 +165,8 @@ export function selectionEditToneSentence(
  * Resolves the `customPrompt` and `{ appCategory, tone }` fields sent to
  * OpenWhispr Cloud `/api/reason` so per-app custom styles layer onto the full
  * default cleanup prompt and per-app preset tones override a global custom prompt.
+ * `usesSavedPrompt` says the prompt is the user's own, whose output is theirs to
+ * shape: any other cleanup reply is still checked for a repeated transcript.
  */
 export function resolveCloudCleanupTonePayload(
   toneStyle: DictationToneStyle | null | undefined,
@@ -163,28 +174,33 @@ export function resolveCloudCleanupTonePayload(
   uiLanguage?: string
 ): {
   customPrompt: string | undefined;
+  usesSavedPrompt: boolean;
   toneFields: { appCategory?: ToneAppCategory; tone?: DictationToneStyle["tone"] };
 } {
   if (toneStyle?.customStyle?.trim()) {
     return {
       customPrompt: appendToneStyleSuffix(getDefaultPromptText("cleanup", uiLanguage), toneStyle),
+      usesSavedPrompt: false,
       toneFields: {},
     };
   }
   if (toneStyle?.fromAppRule && toneStyle.tone) {
     return {
       customPrompt: undefined,
+      usesSavedPrompt: false,
       toneFields: { appCategory: toneStyle.appCategory, tone: toneStyle.tone },
     };
   }
   if (globalCustomPrompt) {
     return {
       customPrompt: globalCustomPrompt,
+      usesSavedPrompt: true,
       toneFields: {},
     };
   }
   return {
     customPrompt: undefined,
+    usesSavedPrompt: false,
     toneFields: toneStyle?.tone ? { appCategory: toneStyle.appCategory, tone: toneStyle.tone } : {},
   };
 }

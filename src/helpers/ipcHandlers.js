@@ -455,7 +455,7 @@ const {
 const { downsample24kTo16k, pcm16ToWav } = require("../utils/audioUtils");
 const postMigrationDetector = require("./postMigrationDetector");
 const screenContextCapture = require("./screenContextCapture");
-const { classifyToneAppCategory, resolveDictationTarget } = require("./toneAppCategories");
+const { resolveDictationTarget } = require("./toneAppCategories");
 const { listDictationTargetApps } = require("./installedApps");
 const {
   DEFAULT_EXPECTED_SPEAKER_COUNT,
@@ -3253,21 +3253,8 @@ class IPCHandlers {
       return { success: true, pid };
     });
 
-    // Tone & Style: which kind of app the dictation is going into. Runs while
-    // the user speaks; only the category reaches the renderer.
-    ipcMain.handle("capture-dictation-app-category", async () => {
-      const context = await this.selectionManager?.getTargetAppContext?.();
-      const category = classifyToneAppCategory(context);
-      debugLogger.debug("Dictation app category", {
-        category,
-        hasWindowTitle: !!context?.windowTitle,
-        hasUrlHost: !!context?.urlHost,
-      });
-      return category;
-    });
-
-    // Resolves both the app category and any matching user app/website rule inside
-    // the main process so raw window titles and URLs never leave main.
+    // Which kind of app the dictation is going into, and the user's rule for it.
+    // Runs while the user speaks; window titles and URLs never leave main.
     ipcMain.handle("resolve-dictation-target", async (_event, matchers = []) => {
       const context = await this.selectionManager?.getTargetAppContext?.();
       const resolution = resolveDictationTarget(context, Array.isArray(matchers) ? matchers : []);

@@ -1457,6 +1457,12 @@ class DatabaseManager {
       } catch (err) {
         if (!err.message.includes("duplicate column")) throw err;
       }
+      // The app rule a dictation ran with, for the same reason. Local only.
+      try {
+        this.db.exec("ALTER TABLE transcriptions ADD COLUMN app_rule_id TEXT");
+      } catch (err) {
+        if (!err.message.includes("duplicate column")) throw err;
+      }
 
       this.db.exec(`
         CREATE TABLE IF NOT EXISTS custom_dictionary (
@@ -3092,6 +3098,7 @@ class DatabaseManager {
       errorMessage = null,
       errorCode = null,
       routeKind = null,
+      appRuleId = null,
       clientTranscriptionId = randomUUID(),
       analyticsOccurredAt = null,
     } = {}
@@ -3111,9 +3118,9 @@ class DatabaseManager {
       const spokenUnder = this._accountSpokenUnder(analyticsOccurredAt);
       const stmt = this.db.prepare(
         `INSERT INTO transcriptions (
-           text, raw_text, status, error_message, error_code, route_kind,
+           text, raw_text, status, error_message, error_code, route_kind, app_rule_id,
            client_transcription_id, timestamp, account_id
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP), ?)`
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP), ?)`
       );
       const result = stmt.run(
         text,
@@ -3122,6 +3129,7 @@ class DatabaseManager {
         errorMessage,
         errorCode,
         routeKind,
+        appRuleId,
         clientTranscriptionId,
         occurredAt,
         spokenUnder

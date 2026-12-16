@@ -9,7 +9,7 @@ import {
 } from "../stores/enterpriseIdentityStore";
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useTranslation } from "react-i18next";
-import { hasEnabledAppRules, hasSttRoutingOverrideRule } from "../config/toneStyle";
+import { hasEnabledAppRules } from "../config/toneStyle";
 import AudioManager from "../helpers/audioManager";
 import logger from "../utils/logger";
 import { playStartCue, playStopCue } from "../utils/dictationCues";
@@ -446,10 +446,7 @@ export const useAudioRecording = (toast, options = {}) => {
         }
         if (!current()) return false;
 
-        // When any rule overrides STT language (or forces translation off while the
-        // Translation hotkey is active), wait up to the bounded start budget before
-        // deciding streaming vs batch (e.g. Hosted STT 25-language routing).
-        if (hasSttRoutingOverrideRule(toneSettings.appDictationRules, translationRequested)) {
+        if (hasRules && manager.appRuleMayChangeStreaming()) {
           const remainingMs = Math.max(0, manager.toneStyleStartDeadline - performance.now());
           await manager.resolveActiveDictationTarget(remainingMs);
           if (!current()) return false;
@@ -1040,6 +1037,7 @@ export const useAudioRecording = (toast, options = {}) => {
             const persisted = await audioManagerRef.current
               .saveTranscription(result.text, result.rawText ?? result.text, {
                 clientTranscriptionId: result.clientTranscriptionId,
+                ...(result.historyRoute ? { historyRoute: result.historyRoute } : {}),
                 ...(result.analyticsOccurredAt
                   ? { analyticsOccurredAt: result.analyticsOccurredAt }
                   : {}),
@@ -1181,6 +1179,7 @@ export const useAudioRecording = (toast, options = {}) => {
           const persistencePromise = audioManagerRef.current
             .saveTranscription(result.text, result.rawText ?? result.text, {
               clientTranscriptionId: result.clientTranscriptionId,
+              ...(result.historyRoute ? { historyRoute: result.historyRoute } : {}),
               // Spread rather than set: a result with no analytics timestamp
               // must not gain the key as undefined, matching how audioManager
               // carries this field and keeping the options object exactly what

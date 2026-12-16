@@ -210,7 +210,7 @@ test("normalizeSiteHost and normalizeAppRules sanitize persisted rules", async (
     normalizeSiteHost,
     normalizeAppRules,
     resolveDictationToneStyle,
-    hasSttRoutingOverrideRule,
+    appRuleSttLanguages,
     DEFAULT_TONE_STYLES,
   } = toneStyle;
 
@@ -256,14 +256,14 @@ test("normalizeSiteHost and normalizeAppRules sanitize persisted rules", async (
   // Punycode and Unicode IDNs normalize cleanly.
   assert.equal(normalizeSiteHost("https://example.xn--p1ai/path"), "example.xn--p1ai");
   assert.equal(normalizeSiteHost("https://münchen.de/docs"), "xn--mnchen-3ya.de");
-  assert.equal(hasSttRoutingOverrideRule(rules, false), true);
-  assert.equal(hasSttRoutingOverrideRule([rules[1]], false), false);
+  assert.deepEqual(appRuleSttLanguages(rules, false, "de"), ["en"]);
+  assert.deepEqual(appRuleSttLanguages([{ ...rules[0], enabled: false }], false, "de"), []);
   const translateOffRule = {
     ...rules[1],
     overrides: { translationTarget: "off" },
   };
-  assert.equal(hasSttRoutingOverrideRule([translateOffRule], false), false);
-  assert.equal(hasSttRoutingOverrideRule([translateOffRule], true), true);
+  assert.deepEqual(appRuleSttLanguages([translateOffRule], false, "de"), []);
+  assert.deepEqual(appRuleSttLanguages([translateOffRule], true, "de"), ["de"]);
 });
 
 test("resolveCloudCleanupTonePayload omits toneFields for non-app-rule tone when global custom prompt exists", async (t) => {

@@ -43,7 +43,11 @@ test("dictation cleanup carries the tone for the app it was captured in", async 
     return { success: true, text: RAW };
   };
   let capturedCategory;
-  window.electronAPI.captureDictationAppCategory = async () => capturedCategory;
+  let matchedRuleId = null;
+  window.electronAPI.resolveDictationTarget = async () => ({
+    appCategory: await capturedCategory,
+    matchedRuleId,
+  });
   const reasonRequests = [];
   window.electronAPI.cloudReason = async (_text, options) => {
     reasonRequests.push(options);
@@ -61,6 +65,11 @@ test("dictation cleanup carries the tone for the app it was captured in", async 
       finalizeChineseScript: async (text) => text,
     });
   const lastRequest = () => reasonRequests[reasonRequests.length - 1];
+  // A batch dictation as processAudio runs it: the app's rule settles first.
+  const transcribe = async (manager) => {
+    await manager._settleSttLanguage();
+    return manager.processWithOpenWhisprCloud(new Blob(["synthetic audio"]));
+  };
 
   await t.test("Cloud batch cleanup sends the captured app's tone", async () => {
     capturedCategory = "personal";
@@ -195,14 +204,12 @@ test("dictation cleanup carries the tone for the app it was captured in", async 
           },
         ],
       });
-      window.electronAPI.resolveDictationTarget = async () => ({
-        appCategory: "other",
-        matchedRuleId: "r-term",
-      });
+      capturedCategory = "other";
+      matchedRuleId = "r-term";
       try {
         const manager = createManager();
         manager.beginToneStyleCapture();
-        const res = await manager.processWithOpenWhisprCloud(new Blob(["synthetic audio"]));
+        const res = await transcribe(manager);
         assert.equal(res.text, RAW);
         assert.equal(reasonRequests.length, prevCount, "raw rule must skip Cloud cleanup");
         assert.equal(
@@ -214,7 +221,7 @@ test("dictation cleanup carries the tone for the app it was captured in", async 
           autoPaste: false,
         });
       } finally {
-        delete window.electronAPI.resolveDictationTarget;
+        matchedRuleId = null;
         useSettingsStore.setState({ toneStyleEnabled: true, appDictationRules: [] });
       }
     }
@@ -236,10 +243,8 @@ test("dictation cleanup carries the tone for the app it was captured in", async 
           },
         ],
       });
-      window.electronAPI.resolveDictationTarget = async () => ({
-        appCategory: "other",
-        matchedRuleId: "r-gh",
-      });
+      capturedCategory = "other";
+      matchedRuleId = "r-gh";
       try {
         const manager = createManager();
         manager.beginToneStyleCapture();
@@ -247,8 +252,10 @@ test("dictation cleanup carries the tone for the app it was captured in", async 
         assert.equal("tone" in lastRequest(), false);
         assert.ok(lastRequest().customPrompt.includes("Use markdown bullets."));
         assert.doesNotMatch(lastRequest().customPrompt, /Global custom prompt/);
+        manager.beginToneStyleCapture();
+        assert.equal(await manager.consumeToneStyle("Um, so..."), null, "nothing to restyle");
       } finally {
-        delete window.electronAPI.resolveDictationTarget;
+        matchedRuleId = null;
         useSettingsStore.setState({
           toneStyleEnabled: true,
           customPrompts: { cleanup: "" },
@@ -285,6 +292,7 @@ test("dictation cleanup carries the tone for the app it was captured in", async 
       const first = deferred();
       const second = deferred();
       let call = 0;
+      const { resolveDictationTarget } = window.electronAPI;
       window.electronAPI.resolveDictationTarget = () =>
         ++call === 1 ? first.promise : second.promise;
       try {
@@ -310,9 +318,121 @@ test("dictation cleanup carries the tone for the app it was captured in", async 
         manager._clearDictationTargetState();
         assert.equal(manager.activeRuleLanguageOverride, null);
       } finally {
-        delete window.electronAPI.resolveDictationTarget;
+        window.electronAPI.resolveDictationTarget = resolveDictationTarget;
         useSettingsStore.setState({ appDictationRules: [] });
       }
     }
+  );
+
+  const languageRule = {
+    id: "r-ja",
+    enabled: true,
+    name: "LINE",
+    match: { kind: "app", appName: "LINE" },
+    style: { mode: "inherit" },
+    overrides: { language: "ja" },
+  };
+  const withRule = async (rule, run) => {
+    useSettingsStore.setState({ appDictationRules: [rule] });
+    capturedCategory = "personal";
+    matchedRuleId = rule.id;
+    try {
+      await run(
+        Object.assign(createManager(), {
+          getEffectiveSttLanguage: AudioManager.prototype.getEffectiveSttLanguage,
+        })
+      );
+    } finally {
+      matchedRuleId = null;
+      useSettingsStore.setState({ appDictationRules: [], toneStyleEnabled: true });
+    }
+  };
+
+  await t.test("a rule's language reaches both transcription and cleanup", () =>
+    withRule(languageRule, async (manager) => {
+      manager.beginToneStyleCapture();
+      await transcribe(manager);
+      assert.equal(transcribeOpts.at(-1).language, "ja");
+      assert.equal(lastRequest().language, "ja");
+    })
+  );
+
+  await t.test("a rule found after the audio was sent leaves the cleanup language alone", (st) =>
+    withRule(languageRule, async (manager) => {
+      const app = deferred();
+      capturedCategory = app.promise;
+      st.mock.method(window.electronAPI, "cloudTranscribe", async (_audio, opts) => {
+        transcribeOpts.push(opts);
+        app.resolve("personal");
+        return { success: true, text: RAW };
+      });
+      manager.beginToneStyleCapture();
+      await transcribe(manager);
+      assert.equal(transcribeOpts.at(-1).language, "en");
+      assert.equal(lastRequest().language, "en");
+      assert.equal(lastRequest().tone, "very_casual", "its other settings still apply");
+    })
+  );
+
+  await t.test("one dictation waits for its app once, then reads it as another app", async (st) => {
+    st.mock.timers.enable({ apis: ["setTimeout"] });
+    let now = 0;
+    st.mock.method(performance, "now", () => now);
+    capturedCategory = new Promise(() => {});
+    const manager = createManager();
+    manager.setVoiceAgentRequested(false);
+    manager.beginToneStyleCapture();
+    const waiting = manager.consumeToneStyle();
+    now = 1500;
+    st.mock.timers.tick(1500);
+    assert.deepEqual(await waiting, { appCategory: "other", tone: "formal" });
+
+    const again = manager.consumeToneStyle();
+    st.mock.timers.tick(1);
+    assert.deepEqual(await again, { appCategory: "other", tone: "formal" });
+  });
+
+  await t.test("a cancelled dictation that settles late keeps the next one's app", async () => {
+    capturedCategory = "work";
+    const manager = createManager();
+    manager.isProcessing = true;
+    manager.beginToneStyleCapture();
+    manager.cancelProcessing();
+    manager.setVoiceAgentRequested(false);
+    manager.beginToneStyleCapture();
+    manager._settleProcessingPipeline();
+    assert.deepEqual(await manager.consumeToneStyle(), { appCategory: "work", tone: "casual" });
+  });
+
+  await t.test("History keeps the rule, and whether the rule had it translated", async () => {
+    const french = { ...languageRule, id: "r-fr", overrides: { translationTarget: "fr" } };
+    await withRule(french, async (manager) => {
+      manager.beginToneStyleCapture();
+      await manager.resolveActiveDictationTarget();
+      assert.deepEqual(manager._takePendingResultExtras().historyRoute, {
+        routeKind: "translation",
+        appRuleId: "r-fr",
+      });
+    });
+    const off = { ...languageRule, id: "r-off", overrides: { translationTarget: "off" } };
+    await withRule(off, async (manager) => {
+      manager.translationRequested = true;
+      manager.beginToneStyleCapture();
+      await manager.resolveActiveDictationTarget();
+      assert.deepEqual(manager._takePendingResultExtras().historyRoute, {
+        routeKind: null,
+        appRuleId: "r-off",
+      });
+    });
+  });
+
+  await t.test("the start waits for the app only when its language changes the route", () =>
+    withRule(languageRule, async (manager) => {
+      manager.beginToneStyleCapture();
+      manager.shouldUseStreaming = (_signedIn, language = "en") => language === "en";
+      assert.equal(manager.appRuleMayChangeStreaming(), true);
+      manager.shouldUseStreaming = () => true;
+      assert.equal(manager.appRuleMayChangeStreaming(), false);
+    })
   );
 });

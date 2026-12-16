@@ -246,30 +246,59 @@ export function hasEnabledAppRules(rules: readonly AppDictationRule[] | undefine
   return Array.isArray(rules) && rules.some((rule) => rule.enabled);
 }
 
-export function hasLanguageOverrideRule(
-  rules: readonly AppDictationRule[] | undefined | null
-): boolean {
-  return (
-    Array.isArray(rules) && rules.some((rule) => rule.enabled && Boolean(rule.overrides?.language))
-  );
+interface RuleOverridableSettings {
+  useCleanupModel: boolean;
+  preferredLanguage: string;
+  useDictationTranslation: boolean;
+  translationSourceLanguage: string;
+  translationTargetLanguage: string;
+}
+
+/** The settings and translation choice one dictation runs with once its app's rule applies. */
+export function applyAppRuleOverrides<S extends RuleOverridableSettings>(
+  settings: S,
+  rule: AppDictationRule | null | undefined,
+  translationRequested: boolean,
+  voiceAgentRequested = false
+): { settings: S; translationRequested: boolean; skipCleanup: boolean } {
+  if (!rule) return { settings, translationRequested, skipCleanup: false };
+
+  const { language, translationTarget } = rule.overrides ?? {};
+  const skipCleanup = rule.style.mode === "raw";
+  const effective = { ...settings };
+  if (language) {
+    effective.preferredLanguage = language;
+    effective.translationSourceLanguage = language;
+  }
+  if (skipCleanup) effective.useCleanupModel = false;
+  if (voiceAgentRequested || translationTarget === "off") {
+    return { settings: effective, translationRequested: false, skipCleanup };
+  }
+  if (!translationTarget) return { settings: effective, translationRequested, skipCleanup };
+
+  effective.useDictationTranslation = true;
+  effective.translationTargetLanguage = translationTarget;
+  // A translation only the rule asked for is spoken in the dictation language.
+  if (!translationRequested) effective.translationSourceLanguage = effective.preferredLanguage;
+  return { settings: effective, translationRequested: true, skipCleanup };
 }
 
 /**
- * Whether an active rule can change STT language or streaming-vs-batch routing
- * before recording starts (explicit language override, or forcing translation
- * off when the Translation hotkey is active).
+ * The languages an active rule could have this dictation transcribed in: its own,
+ * or the dictation language when it turns the Translation hotkey's translation off.
  */
-export function hasSttRoutingOverrideRule(
+export function appRuleSttLanguages(
   rules: readonly AppDictationRule[] | undefined | null,
-  translationRequested = false
-): boolean {
-  if (!Array.isArray(rules)) return false;
-  return rules.some(
-    (rule) =>
-      rule.enabled &&
-      (Boolean(rule.overrides?.language) ||
-        (translationRequested && rule.overrides?.translationTarget === "off"))
-  );
+  translationRequested: boolean,
+  preferredLanguage: string
+): string[] {
+  return (rules ?? []).flatMap(({ enabled, overrides }) => {
+    if (!enabled) return [];
+    if (overrides?.language) return [overrides.language];
+    return translationRequested && overrides?.translationTarget === "off"
+      ? [preferredLanguage]
+      : [];
+  });
 }
 
 export function ruleTargetKey(match: AppRuleMatch): string {

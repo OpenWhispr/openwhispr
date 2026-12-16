@@ -454,6 +454,8 @@ export interface TranscriptionItem {
   error_message: string | null;
   error_code: TranscriptionErrorCode;
   route_kind?: string | null;
+  /** The app rule this dictation ran with, so a Retry applies it again. */
+  app_rule_id?: string | null;
   client_transcription_id: string;
   account_id?: string | null;
   cloud_id: string | null;
@@ -2104,7 +2106,6 @@ declare global {
           | `plansBilling:workspace:${string}`
       ) => Promise<{ success: boolean }>;
       captureDictationTarget?: () => Promise<{ success: boolean; pid: number | null }>;
-      captureDictationAppCategory?: () => Promise<ToneAppCategory>;
       resolveDictationTarget?: (
         matchers: AppRuleMatcherDescriptor[]
       ) => Promise<DictationTargetResolution>;
@@ -2162,6 +2163,8 @@ declare global {
           status?: TranscriptionStatus;
           errorMessage?: string | null;
           errorCode?: TranscriptionErrorCode;
+          routeKind?: string | null;
+          appRuleId?: string;
           clientTranscriptionId?: string;
           analyticsOccurredAt?: string;
         }
