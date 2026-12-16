@@ -361,8 +361,13 @@ const WindowsLoopbackAudioManager = require("./src/helpers/windowsLoopbackAudioM
 const MeetingAecManager = require("./src/helpers/meetingAecManager");
 const MeetingDetectionEngine = require("./src/helpers/meetingDetectionEngine");
 const { createManagedMeetingPolicy } = require("./src/helpers/managedMeetingPolicy");
-const { createManagedDevicePolicy } = require("./src/helpers/managedDevicePolicy");
+const {
+  createManagedDevicePolicy,
+  normalizeDeviceValues,
+  readDeviceValues,
+} = require("./src/helpers/managedDevicePolicy");
 const { createMeetingAuditLog } = require("./src/helpers/meetingAuditLog");
+const { wipeLocalDataOnLaunch } = require("./src/helpers/localDataWipe");
 const { installManagedNetworkGuard } = require("./src/helpers/devicePolicyNetwork");
 const { applyOpenWhisprOriginHeader } = require("./src/helpers/sessionHeaders");
 const { i18nMain, changeLanguage } = require("./src/helpers/i18nMain");
@@ -385,6 +390,9 @@ let diarizationManager = null;
 let trayManager = null;
 let updateManager = null;
 let managedDevicePolicy = null;
+// Reused by managedDevicePolicy's initial snapshot so startup runs the native
+// policy reader only once.
+let launchDeviceRead = null;
 let meetingAuditLog = null;
 let globeKeyManager = null;
 let windowsKeyManager = null;
@@ -706,7 +714,13 @@ function initializeCoreManagers() {
   );
   appleCalendarManager = new AppleCalendarManager(databaseManager, calendarReminderScheduler);
   const meetingProcessDetector = new MeetingProcessDetector();
-  managedDevicePolicy = createManagedDevicePolicy();
+  managedDevicePolicy = createManagedDevicePolicy({
+    read: () => {
+      const read = launchDeviceRead ?? readDeviceValues();
+      launchDeviceRead = null;
+      return read;
+    },
+  });
   const managedMeetingPolicy = createManagedMeetingPolicy({
     getSnapshot: () => managedDevicePolicy.getSnapshot(),
   });
@@ -1585,6 +1599,53 @@ async function startApp() {
   // Await so a stale sidecar is confirmed dead before new ones can spawn and
   // contend for its port or storage lock.
   await reapStaleSidecars();
+
+  // Offboarding wipe (#3323) runs before logger, catalog, database, or sidecars
+  // open any file it removes, then relaunches as a fresh install. If anything
+  // cannot be removed, stay closed so the next launch retries.
+  const uiLanguage = process.env.UI_LANGUAGE || app.getLocale();
+  launchDeviceRead = readDeviceValues();
+  launchDeviceRead.catch(() => {});
+  let wiped;
+  try {
+    wiped = await wipeLocalDataOnLaunch({
+      userDataPath: app.getPath("userData"),
+      appVersion: app.getVersion(),
+      readDevicePolicy: async () => {
+        const values = await launchDeviceRead;
+        try {
+          return normalizeDeviceValues(values);
+        } catch {
+          const auditLogPath = values?.AuditLogPath;
+          return {
+            status: "invalid",
+            managed: true,
+            auditLogPath:
+              typeof auditLogPath === "string" && auditLogPath.trim() ? auditLogPath : null,
+          };
+        }
+      },
+      clearBrowserData: () =>
+        Promise.all([
+          session.defaultSession.clearStorageData(),
+          session.defaultSession.clearCache(),
+        ]),
+    });
+  } catch (error) {
+    changeLanguage(uiLanguage);
+    const details = error.errors?.length ? error.errors.join("\n") : error.message;
+    dialog.showErrorBox(
+      i18nMain.t("startup.localDataWipe.title"),
+      [i18nMain.t("startup.localDataWipe.message"), details].filter(Boolean).join("\n\n")
+    );
+    app.exit(1);
+    return;
+  }
+  if (wiped) {
+    if (process.env.NODE_ENV !== "development") autoStart.scheduleRelaunch(OAUTH_PROTOCOL);
+    app.exit(0);
+    return;
+  }
 
   // The registry loader reports cache problems before core managers exist, so the
   // logger starts first. Requiring it again in initializeCoreManagers is a no-op.
@@ -2598,6 +2659,7 @@ if (gotSingleInstanceLock) {
 
       startApp().catch((error) => {
         console.error("Failed to start app:", error);
+        if (isShuttingDown) return;
         dialog.showErrorBox(
           i18nMain.t("startup.error.title"),
           i18nMain.t("startup.error.message", { error: error.message })

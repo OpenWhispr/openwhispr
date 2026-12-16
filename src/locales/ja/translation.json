@@ -122,6 +122,10 @@
         "devHint": "`npm run compile:globe` を実行し、アプリを再ビルドしてリスナーバイナリを再生成してください。",
         "reinstallHint": "OpenWhispr を再インストールするか、問題が解決しない場合はサポートにお問い合わせください。"
       }
+    },
+    "localDataWipe": {
+      "title": "OpenWhispr のデータをすべて削除できませんでした",
+      "message": "組織の指示で OpenWhispr はこのデバイスからデータを削除しようとしましたが、一部を削除できなかったため、OpenWhispr を開けません。コンピュータを再起動してから、もう一度 OpenWhispr を開いてやり直してください。繰り返し起きる場合は、IT 担当者にお問い合わせください。"
     }
   },
   "hotkey": {
@@ -5501,6 +5505,10 @@
       "cleanupFailed": {
         "title": "クリーンアップに失敗しました",
         "description": "ディクテーションは AI クリーンアップなしで貼り付けられました。"
+      },
+      "localDataWiped": {
+        "title": "組織によってこのデバイスの OpenWhispr データが削除されました",
+        "description": "組織のワークスペースから削除されたため、OpenWhispr はこのデバイスに保存していたデータを削除し、最初からやり直しました。"
       }
     },
     "mic": {
@@ -7398,7 +7406,9 @@
       "failedTitle_one": "{{count}} 人のメンバーを削除できませんでした",
       "failedTitle_other": "{{count}} 人のメンバーを削除できませんでした",
       "transferDone_one": "コンテンツと Teamspace 管理者権限を {{name}} に引き継ぎました。{{count}} 人のメンバーを削除しました。",
-      "transferDone_other": "コンテンツと Teamspace 管理者権限を {{name}} に引き継ぎました。{{count}} 人のメンバーを削除しました。"
+      "transferDone_other": "コンテンツと Teamspace 管理者権限を {{name}} に引き継ぎました。{{count}} 人のメンバーを削除しました。",
+      "wipeDevices": "メンバーのデバイスから OpenWhispr のデータを消去する",
+      "wipeDevicesHint": "このワークスペースがメンバー用に管理するデバイスで次に OpenWhispr が接続すると、そのデバイス上のすべてのノート、録音、設定が削除されます。他のアカウントのデータも含まれます。"
     },
     "cancelInvitation": {
       "title": "{{email}} への招待を取り消しますか？",

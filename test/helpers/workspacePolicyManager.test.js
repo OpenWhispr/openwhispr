@@ -1594,3 +1594,354 @@ for (const status of [404, 501]) {
     }
   }
 }
+
+test("workspace removal via 401 wipes only when the removing workspace managed this device", async (t) => {
+  const removals = [];
+  let mode = "managed";
+  let seenCapabilities = "";
+  const context = setup(
+    async (_url, init) => {
+      seenCapabilities = init.headers["x-openwhispr-capabilities"];
+      if (mode === "managed") {
+        const body = validPolicy();
+        body.data.managedBy = ["ws-managed"];
+        return response(200, body);
+      }
+      if (mode === "other-workspace-401") {
+        return response(401, {
+          code: "WORKSPACE_MEMBER_REMOVED",
+          workspaceId: "ws-other",
+          removedAt: "2026-11-20T00:00:00.000Z",
+        });
+      }
+      return response(401, {
+        code: "WORKSPACE_MEMBER_REMOVED",
+        workspaceRemovals: [
+          { workspaceId: "ws-other", removedAt: "2026-11-20T00:00:00.000Z" },
+          { workspaceId: "ws-managed", removedAt: "2026-11-20T00:01:00.000Z" },
+        ],
+      });
+    },
+    {
+      getValidatedAccountId: () => "account-a",
+      onWorkspaceRemoval: (r) => {
+        removals.push(r);
+        return true;
+      },
+    }
+  );
+  t.after(context.cleanup);
+
+  await context.manager.getPolicy({ accountId: "account-a", expectedAuthGeneration: 1 });
+  assert.ok(seenCapabilities.includes("workspace-removal-v1"));
+
+  mode = "other-workspace-401";
+  await context.manager.getPolicy({
+    accountId: "account-a",
+    expectedAuthGeneration: 1,
+    refresh: true,
+  });
+  assert.deepEqual(removals, []);
+
+  mode = "managed-401";
+  await context.manager.getPolicy({
+    accountId: "account-a",
+    expectedAuthGeneration: 1,
+    refresh: true,
+  });
+  assert.deepEqual(removals, [
+    {
+      accountId: "account-a",
+      workspaceId: "ws-managed",
+      removedAt: "2026-11-20T00:01:00.000Z",
+    },
+  ]);
+});
+
+test("delayed 401 removal after an account switch does not trigger a wipe", async (t) => {
+  const removals = [];
+  let mode = "managed";
+  let resolve401Body;
+  const context = setup(
+    async () => {
+      if (mode === "managed") {
+        const body = validPolicy();
+        body.data.managedBy = ["ws-managed"];
+        return response(200, body);
+      }
+      return {
+        ok: false,
+        status: 401,
+        json: () =>
+          new Promise((resolve) => {
+            resolve401Body = resolve;
+          }),
+      };
+    },
+    {
+      getValidatedAccountId: () => "account-a",
+      onWorkspaceRemoval: (r) => {
+        removals.push(r);
+        return true;
+      },
+    }
+  );
+  t.after(context.cleanup);
+
+  await context.manager.getPolicy({ accountId: "account-a", expectedAuthGeneration: 1 });
+  mode = "slow-401";
+  const pending = context.manager.getPolicy({
+    accountId: "account-a",
+    expectedAuthGeneration: 1,
+    refresh: true,
+  });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  // Switch account before the 401 JSON body resolves.
+  context.tokenState.token = "token-b";
+  context.tokenState.generation = 2;
+  resolve401Body({
+    code: "WORKSPACE_MEMBER_REMOVED",
+    workspaceId: "ws-managed",
+    removedAt: "2026-11-20T00:00:00.000Z",
+  });
+  await pending;
+  assert.deepEqual(removals, []);
+});
+
+test("200 workspaceRemovals wipes before overwriting cache and ignores unmanaged accounts", async (t) => {
+  const removals = [];
+  let mode = "managed";
+  let recordOk = false;
+  const context = setup(
+    async () => {
+      if (mode === "managed") {
+        const body = validPolicy();
+        body.data.managedBy = ["ws-managed"];
+        return response(200, body);
+      }
+      return response(200, {
+        data: {
+          managed: false,
+          policy: null,
+          policyUpdatedAt: null,
+          workspaceRemovals: [{ workspaceId: "ws-managed", removedAt: "2026-11-20T00:05:00.000Z" }],
+        },
+      });
+    },
+    {
+      getValidatedAccountId: () => "account-a",
+      onWorkspaceRemoval: (r) => {
+        if (!recordOk) return false;
+        removals.push(r);
+        return true;
+      },
+    }
+  );
+  t.after(context.cleanup);
+
+  await context.manager.getPolicy({ accountId: "account-a", expectedAuthGeneration: 1 });
+  mode = "removed";
+
+  // Failed recording must keep cached verdict so the next lookup still triggers.
+  await context.manager.getPolicy({
+    accountId: "account-a",
+    expectedAuthGeneration: 1,
+    refresh: true,
+  });
+  assert.deepEqual(removals, []);
+
+  recordOk = true;
+  await context.manager.getPolicy({
+    accountId: "account-a",
+    expectedAuthGeneration: 1,
+    refresh: true,
+  });
+  assert.equal(removals.length, 1);
+  assert.equal(removals[0].workspaceId, "ws-managed");
+});
+
+test("anti-downgrade keeps newly-joined managedBy workspace IDs so later removal still wipes", async (t) => {
+  const removals = [];
+  let step = 0;
+  const context = setup(
+    async () => {
+      step += 1;
+      if (step === 1) {
+        const body = validPolicy("2026-11-10T00:00:00.000Z");
+        body.data.managedBy = ["ws-newer"];
+        return response(200, body);
+      }
+      if (step === 2) {
+        const body = validPolicy("2026-11-01T00:00:00.000Z");
+        body.data.managedBy = ["ws-older"];
+        return response(200, body);
+      }
+      return response(200, {
+        data: {
+          managed: false,
+          policy: null,
+          policyUpdatedAt: null,
+          workspaceRemovals: [{ workspaceId: "ws-older", removedAt: "2026-11-20T00:00:00.000Z" }],
+        },
+      });
+    },
+    {
+      getValidatedAccountId: () => "account-a",
+      onWorkspaceRemoval: (r) => {
+        removals.push(r);
+        return true;
+      },
+    }
+  );
+  t.after(context.cleanup);
+
+  await context.manager.getPolicy({ accountId: "account-a", expectedAuthGeneration: 1 });
+  await context.manager.getPolicy({
+    accountId: "account-a",
+    expectedAuthGeneration: 1,
+    refresh: true,
+  });
+  await context.manager.getPolicy({
+    accountId: "account-a",
+    expectedAuthGeneration: 1,
+    refresh: true,
+  });
+  assert.equal(removals.length, 1);
+  assert.equal(removals[0].workspaceId, "ws-older");
+});
+
+test("in-flight and throttled refresh requests schedule one follow-up that delivers removal", async (t) => {
+  const removals = [];
+  let calls = 0;
+  let releaseFirst;
+  const context = setup(
+    async () => {
+      calls += 1;
+      if (calls === 1) {
+        await new Promise((resolve) => {
+          releaseFirst = resolve;
+        });
+        const body = validPolicy();
+        body.data.managedBy = ["ws-managed"];
+        return response(200, body);
+      }
+      return response(401, {
+        code: "WORKSPACE_MEMBER_REMOVED",
+        workspaceId: "ws-managed",
+        removedAt: "2026-11-20T00:00:00.000Z",
+      });
+    },
+    {
+      getValidatedAccountId: () => "account-a",
+      minimumAttemptIntervalMs: 20,
+      successfulRefreshMs: 60_000,
+      onWorkspaceRemoval: (r) => {
+        removals.push(r);
+        return true;
+      },
+    }
+  );
+  t.after(context.cleanup);
+
+  const first = context.manager.getPolicy({ accountId: "account-a", expectedAuthGeneration: 1 });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  // Multiple refresh calls arrive while the initial lookup is in flight.
+  const join1 = context.manager.getPolicy({
+    accountId: "account-a",
+    expectedAuthGeneration: 1,
+    refresh: true,
+  });
+  const join2 = context.manager.getPolicy({
+    accountId: "account-a",
+    expectedAuthGeneration: 1,
+    refresh: true,
+  });
+  releaseFirst();
+  await Promise.all([first, join1, join2]);
+
+  // Wait for the single scheduled follow-up past minimumAttemptIntervalMs.
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.equal(calls, 2);
+  assert.equal(removals.length, 1);
+  assert.equal(removals[0].workspaceId, "ws-managed");
+});
+
+test("rotated bearer remaining managed by another workspace acts on pending removal once bound", async (t) => {
+  const removals = [];
+  let validatedAccountId = "account-a";
+  let step = 0;
+  const context = setup(
+    async () => {
+      step += 1;
+      if (step === 1) {
+        const body = validPolicy();
+        body.data.managedBy = ["ws-1", "ws-2"];
+        return response(200, body);
+      }
+      const body = validPolicy("2026-11-15T00:00:00.000Z");
+      body.data.managedBy = ["ws-2"];
+      body.data.workspaceRemovals = [
+        { workspaceId: "ws-1", removedAt: "2026-11-20T00:00:00.000Z" },
+      ];
+      return response(200, body);
+    },
+    {
+      getValidatedAccountId: () => validatedAccountId,
+      successfulRefreshMs: 60_000,
+      onWorkspaceRemoval: (r) => {
+        removals.push(r);
+        return true;
+      },
+    }
+  );
+  t.after(context.cleanup);
+
+  await context.manager.getPolicy({ accountId: "account-a", expectedAuthGeneration: 1 });
+
+  // Rotate token before binding completes; policy lookup sees removal from ws-1 while still managed by ws-2.
+  validatedAccountId = null;
+  context.tokenState.token = "token-b";
+  context.tokenState.generation = 2;
+  await context.manager.getPolicy({ accountId: "account-a", expectedAuthGeneration: 2 });
+  assert.deepEqual(removals, []);
+
+  // Once bound, the next TTL-served getPolicy must report the pending ws-1 removal immediately.
+  validatedAccountId = "account-a";
+  await context.manager.getPolicy({ accountId: "account-a", expectedAuthGeneration: 2 });
+  assert.equal(removals.length, 1);
+  assert.equal(removals[0].workspaceId, "ws-1");
+});
+
+test("rejoin guard ignores a removal for a workspace still listed in managedBy", async (t) => {
+  const removals = [];
+  let step = 0;
+  const context = setup(
+    async () => {
+      step += 1;
+      const body = validPolicy();
+      body.data.managedBy = ["ws-managed"];
+      if (step === 2) {
+        body.data.workspaceRemovals = [
+          { workspaceId: "ws-managed", removedAt: "2026-11-20T00:00:00.000Z" },
+        ];
+      }
+      return response(200, body);
+    },
+    {
+      getValidatedAccountId: () => "account-a",
+      onWorkspaceRemoval: (r) => {
+        removals.push(r);
+        return true;
+      },
+    }
+  );
+  t.after(context.cleanup);
+
+  await context.manager.getPolicy({ accountId: "account-a", expectedAuthGeneration: 1 });
+  await context.manager.getPolicy({
+    accountId: "account-a",
+    expectedAuthGeneration: 1,
+    refresh: true,
+  });
+  assert.deepEqual(removals, []);
+});

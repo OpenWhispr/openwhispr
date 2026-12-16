@@ -122,6 +122,10 @@
         "devHint": "Execute `npm run compile:globe` e reconstrua o app para regenerar o binário.",
         "reinstallHint": "Reinstale o OpenWhispr ou contate o suporte se o problema persistir."
       }
+    },
+    "localDataWipe": {
+      "title": "O OpenWhispr não conseguiu remover todos os dados",
+      "message": "Sua organização pediu ao OpenWhispr que removesse os dados dele deste dispositivo, e uma parte não pôde ser apagada, então o OpenWhispr não vai abrir. Reinicie o computador e abra o OpenWhispr de novo para tentar outra vez. Se isso continuar acontecendo, fale com a equipe de TI."
     }
   },
   "hotkey": {
@@ -5531,6 +5535,10 @@
       "cleanupFailed": {
         "title": "Falha na limpeza",
         "description": "Seu ditado foi colado sem limpeza por IA."
+      },
+      "localDataWiped": {
+        "title": "Sua organização removeu os dados do OpenWhispr deste dispositivo",
+        "description": "Você foi removido do espaço de trabalho da sua organização, então o OpenWhispr apagou o que guardava neste dispositivo e recomeçou do zero."
       }
     },
     "mic": {
@@ -7428,7 +7436,9 @@
       "failedTitle_one": "Não foi possível remover {{count}} membro",
       "failedTitle_other": "Não foi possível remover {{count}} membros",
       "transferDone_one": "Conteúdo e acesso de admin de teamspace reatribuídos a {{name}}. {{count}} membro removido.",
-      "transferDone_other": "Conteúdo e acesso de admin de teamspace reatribuídos a {{name}}. {{count}} membros removidos."
+      "transferDone_other": "Conteúdo e acesso de admin de teamspace reatribuídos a {{name}}. {{count}} membros removidos.",
+      "wipeDevices": "Apagar os dados do OpenWhispr dos dispositivos afetados",
+      "wipeDevicesHint": "Na próxima vez que o OpenWhispr se conectar em um desses dispositivos gerenciados por este espaço de trabalho, ele vai apagar ali todas as notas, gravações e configurações, inclusive os dados de outras contas."
     },
     "cancelInvitation": {
       "title": "Cancelar o convite para {{email}}?",

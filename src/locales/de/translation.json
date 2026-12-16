@@ -122,6 +122,10 @@
         "devHint": "Führen Sie `npm run compile:globe` aus und bauen Sie die App neu, um die Binary neu zu erzeugen.",
         "reinstallHint": "Installieren Sie OpenWhispr neu oder kontaktieren Sie den Support, wenn das Problem bestehen bleibt."
       }
+    },
+    "localDataWipe": {
+      "title": "OpenWhispr konnte nicht alle Daten entfernen",
+      "message": "Ihre Organisation hat OpenWhispr angewiesen, seine Daten von diesem Gerät zu entfernen, und ein Teil davon konnte nicht gelöscht werden. Deshalb öffnet sich OpenWhispr nicht. Starten Sie den Computer neu und öffnen Sie OpenWhispr erneut, um es noch einmal zu versuchen. Wenn das weiterhin passiert, wenden Sie sich an Ihr IT-Team."
     }
   },
   "hotkey": {
@@ -4390,7 +4394,9 @@
       "failedTitle_one": "{{count}} Mitglied konnte nicht entfernt werden",
       "failedTitle_other": "{{count}} Mitglieder konnten nicht entfernt werden",
       "transferDone_one": "Inhalte und Teamspace-Admin-Zugriff wurden {{name}} zugewiesen. {{count}} Mitglied entfernt.",
-      "transferDone_other": "Inhalte und Teamspace-Admin-Zugriff wurden {{name}} zugewiesen. {{count}} Mitglieder entfernt."
+      "transferDone_other": "Inhalte und Teamspace-Admin-Zugriff wurden {{name}} zugewiesen. {{count}} Mitglieder entfernt.",
+      "wipeDevices": "OpenWhispr-Daten auf den betroffenen Geräten löschen",
+      "wipeDevicesHint": "Sobald sich OpenWhispr das nächste Mal auf einem dieser Geräte verbindet, die dieser Workspace verwaltet, löscht es dort alle Notizen, Aufnahmen und Einstellungen, auch die anderer Konten."
     },
     "cancelInvitation": {
       "title": "Einladung für {{email}} zurückziehen?",
@@ -5869,6 +5875,10 @@
       "cleanupFailed": {
         "title": "Bereinigung fehlgeschlagen",
         "description": "Dein Diktat wurde ohne KI-Bereinigung eingefügt."
+      },
+      "localDataWiped": {
+        "title": "Ihre Organisation hat die OpenWhispr-Daten auf diesem Gerät entfernt",
+        "description": "Sie wurden aus dem Workspace Ihrer Organisation entfernt. Deshalb hat OpenWhispr alles gelöscht, was es auf diesem Gerät gespeichert hatte, und von vorn begonnen."
       }
     },
     "mic": {
