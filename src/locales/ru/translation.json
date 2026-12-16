@@ -5071,7 +5071,11 @@
         "quickLinkPrefix": "Посмотри:"
       },
       "search": "Поиск сниппетов",
-      "searchPlaceholder": "Поиск сниппетов…"
+      "searchPlaceholder": "Поиск сниппетов…",
+      "expandEditor": "Развернуть редактор",
+      "collapseEditor": "Свернуть редактор",
+      "writeTab": "Редактор",
+      "previewTab": "Предпросмотр"
     },
     "emptyTitle": "Добавьте слова в словарь",
     "emptyDescription": "Добавьте слова, которые {{agentName}} всегда должен распознавать: имена, инструменты, аббревиатуры.",

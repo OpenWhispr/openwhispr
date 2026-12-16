@@ -49,7 +49,7 @@ test.after(async () => {
 const h = React.createElement;
 const doc = () => happyWindow.document;
 
-async function mountNewSnippetDialog(t) {
+async function openNewSnippetDialog(t) {
   const container = doc().createElement("div");
   doc().body.appendChild(container);
   const root = createRoot(container);
@@ -60,6 +60,12 @@ async function mountNewSnippetDialog(t) {
 
   await ui.act(() => root.render(h(SnippetsView, { createRequest: 0 })));
   await ui.act(() => root.render(h(SnippetsView, { createRequest: 1 })));
+
+  return { root };
+}
+
+async function mountNewSnippetDialog(t) {
+  await openNewSnippetDialog(t);
 
   const variableTrigger = doc().querySelector('button[aria-label="Insert variable"]');
   assert.ok(variableTrigger, "the Insert variable button exists in the new snippet dialog");
@@ -115,4 +121,77 @@ test("selecting a variable inserts its token into the replacement field", async 
 
   const textarea = doc().querySelector("#snippet-replacement");
   assert.equal(textarea.value, "{{date}}");
+});
+
+test("the snippet editor uses a single scroll container and toggles expanded layout with persistence", async (t) => {
+  happyWindow.localStorage.removeItem("openwhispr:snippet-editor-expanded");
+  await openNewSnippetDialog(t);
+
+  const dialog = doc().querySelector('[role="dialog"]');
+  assert.ok(dialog, "snippet editor dialog is rendered");
+  assert.ok(dialog.classList.contains("overflow-hidden"), "dialog shell clips rounded corners");
+  assert.ok(dialog.classList.contains("max-w-xl"), "starts at compact max-w-xl width");
+
+  const textarea = doc().querySelector("#snippet-replacement");
+  assert.ok(textarea, "replacement textarea is rendered");
+  assert.ok(textarea.classList.contains("field-sizing-content"), "auto-grows in compact mode");
+  assert.ok(textarea.classList.contains("overflow-y-auto"), "textarea itself is the scroller");
+  assert.ok(textarea.classList.contains("overscroll-contain"), "prevents scroll chaining");
+  assert.equal(
+    textarea.parentElement.closest(".overflow-y-auto"),
+    null,
+    "no outer modal scroll container wraps the textarea"
+  );
+
+  const expandButton = doc().querySelector('button[aria-label="Expand editor"]');
+  assert.ok(expandButton, "Expand editor toggle is rendered in dialog header");
+  assert.equal(expandButton.getAttribute("aria-pressed"), "false");
+
+  await ui.click(expandButton);
+
+  assert.ok(dialog.classList.contains("max-w-3xl"), "expanded mode widens dialog to max-w-3xl");
+  assert.equal(
+    textarea.classList.contains("field-sizing-content"),
+    false,
+    "expanded mode fills modal height via flex instead of content sizing"
+  );
+  assert.equal(
+    happyWindow.localStorage.getItem("openwhispr:snippet-editor-expanded"),
+    "1",
+    "expanded preference persists to localStorage"
+  );
+
+  const collapseButton = doc().querySelector('button[aria-label="Collapse editor"]');
+  assert.ok(collapseButton, "toggle updates label to Collapse editor when expanded");
+  assert.equal(collapseButton.getAttribute("aria-pressed"), "true");
+
+  await ui.click(collapseButton);
+  assert.ok(dialog.classList.contains("max-w-xl"), "collapses cleanly back to max-w-xl");
+  assert.equal(happyWindow.localStorage.getItem("openwhispr:snippet-editor-expanded"), "0");
+});
+
+test("Write/Preview tabs appear when variables exist and inserting a variable returns to Write", async (t) => {
+  await openNewSnippetDialog(t);
+
+  assert.equal(doc().querySelector('[role="tablist"]'), null, "tabs hidden without variables");
+
+  const variableTrigger = doc().querySelector('button[aria-label="Insert variable"]');
+  await ui.click(variableTrigger);
+  await ui.click(doc().querySelector('[data-snippet-variable="date"]'));
+
+  const tablist = doc().querySelector('[role="tablist"]');
+  assert.ok(tablist, "Write/Preview tabs appear once a variable is present");
+
+  const previewTab = Array.from(tablist.querySelectorAll('[role="tab"]')).find((tab) =>
+    tab.textContent?.includes("Preview")
+  );
+  assert.ok(previewTab, "Preview tab is rendered");
+  await ui.click(previewTab);
+
+  assert.equal(previewTab.getAttribute("aria-selected"), "true");
+  assert.equal(doc().querySelector("#snippet-replacement"), null, "Preview replaces the textarea");
+
+  // Clicking Insert variable while in Preview switches back to Write seamlessly.
+  await ui.click(doc().querySelector('button[aria-label="Insert variable"]'));
+  assert.ok(doc().querySelector("#snippet-replacement"), "switches back to Write on picker open");
 });

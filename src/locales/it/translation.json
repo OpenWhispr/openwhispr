@@ -4953,7 +4953,11 @@
       },
       "variablesCount_many": "{{count}} variabili",
       "search": "Cerca snippet",
-      "searchPlaceholder": "Cerca snippet…"
+      "searchPlaceholder": "Cerca snippet…",
+      "expandEditor": "Espandi editor",
+      "collapseEditor": "Riduci editor",
+      "writeTab": "Scrivi",
+      "previewTab": "Anteprima"
     },
     "emptyTitle": "Aggiungi parole al tuo dizionario",
     "emptyDescription": "Aggiungi le parole che {{agentName}} deve sempre riconoscere: nomi, strumenti, acronimi.",

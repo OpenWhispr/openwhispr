@@ -5533,7 +5533,11 @@
         "quickLinkPrefix": "Schau dir das mal an:"
       },
       "search": "Snippets durchsuchen",
-      "searchPlaceholder": "Snippets durchsuchen…"
+      "searchPlaceholder": "Snippets durchsuchen…",
+      "expandEditor": "Editor vergrößern",
+      "collapseEditor": "Editor verkleinern",
+      "writeTab": "Schreiben",
+      "previewTab": "Vorschau"
     },
     "emptyTitle": "Füge Wörter zu deinem Wörterbuch hinzu",
     "emptyDescription": "Füge Wörter hinzu, die {{agentName}} immer richtig erkennen soll: Namen, Tools, Abkürzungen.",

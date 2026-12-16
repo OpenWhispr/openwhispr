@@ -4959,7 +4959,11 @@
       },
       "variablesCount_many": "{{count}} variáveis",
       "search": "Buscar snippets",
-      "searchPlaceholder": "Buscar snippets…"
+      "searchPlaceholder": "Buscar snippets…",
+      "expandEditor": "Expandir editor",
+      "collapseEditor": "Recolher editor",
+      "writeTab": "Escrever",
+      "previewTab": "Pré-visualizar"
     },
     "emptyTitle": "Adicione palavras ao seu dicionário",
     "emptyDescription": "Adicione palavras que {{agentName}} deve sempre acertar: nomes, ferramentas, siglas.",

@@ -5005,7 +5005,11 @@
       },
       "variablesCount_many": "{{count}} variables",
       "search": "Buscar snippets",
-      "searchPlaceholder": "Buscar snippets…"
+      "searchPlaceholder": "Buscar snippets…",
+      "expandEditor": "Ampliar editor",
+      "collapseEditor": "Contraer editor",
+      "writeTab": "Escribir",
+      "previewTab": "Vista previa"
     },
     "emptyTitle": "Añade palabras a tu diccionario",
     "emptyDescription": "Añade palabras que {{agentName}} siempre debe reconocer: nombres, herramientas, siglas.",
