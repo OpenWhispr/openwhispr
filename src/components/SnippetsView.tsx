@@ -367,7 +367,7 @@ function SnippetEditorDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-lg gap-0 overflow-hidden p-0">
+      <DialogContent className="max-h-[90vh] max-w-lg gap-0 overflow-y-auto p-0">
         <DialogHeader className="border-b border-default/60 px-6 pb-4 pt-5 pe-12">
           <DialogTitle className="text-base">
             {isEditing ? t("dictionary.snippets.editTitle") : t("dictionary.snippets.new")}
@@ -452,7 +452,7 @@ function SnippetEditorDialog({
                     }
                   }}
                   placeholder={t("dictionary.snippets.replacementPlaceholder")}
-                  className="min-h-[92px] resize-none rounded-none border-0! bg-transparent! px-3.5 pb-1 pt-3 text-sm shadow-none! ring-0! hover:border-0! focus:border-0! focus:ring-0! focus-visible:border-0! focus-visible:ring-0!"
+                  className="min-h-[92px] max-h-[50vh] resize-y rounded-none border-0! bg-transparent! px-3.5 pb-1 pt-3 text-sm shadow-none! ring-0! hover:border-0! focus:border-0! focus:ring-0! focus-visible:border-0! focus-visible:ring-0!"
                 />
                 <div className="flex items-center justify-between gap-2 px-3 pb-2 pt-1">
                   <span className="hidden text-[11px] text-secondary/70 sm:inline">
