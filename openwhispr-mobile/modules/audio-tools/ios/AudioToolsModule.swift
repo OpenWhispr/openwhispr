@@ -379,9 +379,60 @@ private enum AudioTranscoder {
     return url
   }
 
-  private static func makeTempUrl(suffix: String, fileExtension: String) -> URL {
+  private static let staleTempSweepLock = NSLock()
+  private static var lastStaleTempSweepAt: Date?
+  private static let staleTempMaxAge: TimeInterval = 24 * 60 * 60
+
+  // Write temp files into Caches/audiotools rather than NSTemporaryDirectory(): expo-file-system's
+  // scoped directories include Caches/Documents/Application Support/App Groups, whereas
+  // NSTemporaryDirectory falls through to an unstandardized `.../file.wav/..` write check that
+  // fails FileSystem.moveAsync.
+  static func makeTempUrl(suffix: String, fileExtension: String) -> URL {
+    let baseDir: URL
+    if let cachesDir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first {
+      let audioToolsDir = cachesDir.appendingPathComponent("audiotools", isDirectory: true)
+      do {
+        try FileManager.default.createDirectory(at: audioToolsDir, withIntermediateDirectories: true)
+        sweepStaleTempFilesIfNeeded(in: audioToolsDir)
+        baseDir = audioToolsDir
+      } catch {
+        baseDir = URL(fileURLWithPath: NSTemporaryDirectory())
+      }
+    } else {
+      baseDir = URL(fileURLWithPath: NSTemporaryDirectory())
+    }
     let name = "audiotools_\(suffix).\(fileExtension)"
-    return URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(name)
+    return baseDir.appendingPathComponent(name)
+  }
+
+  private static func sweepStaleTempFilesIfNeeded(in directory: URL) {
+    let now = Date()
+    staleTempSweepLock.lock()
+    if let last = lastStaleTempSweepAt, now.timeIntervalSince(last) < staleTempMaxAge {
+      staleTempSweepLock.unlock()
+      return
+    }
+    lastStaleTempSweepAt = now
+    staleTempSweepLock.unlock()
+
+    let cutoff = now.addingTimeInterval(-staleTempMaxAge)
+    guard
+      let entries = try? FileManager.default.contentsOfDirectory(
+        at: directory,
+        includingPropertiesForKeys: [.contentModificationDateKey],
+        options: [.skipsHiddenFiles]
+      )
+    else {
+      return
+    }
+    for entry in entries where entry.lastPathComponent.hasPrefix("audiotools_") {
+      if let values = try? entry.resourceValues(forKeys: [.contentModificationDateKey]),
+        let modified = values.contentModificationDate,
+        modified < cutoff
+      {
+        try? FileManager.default.removeItem(at: entry)
+      }
+    }
   }
 
   private static func writeInt16Pcm(
@@ -559,8 +610,10 @@ private enum OggSplitter {
             )
           )
         }
-        let chunkUrl = URL(fileURLWithPath: NSTemporaryDirectory())
-          .appendingPathComponent("audiotools_\(batchId)_opus-\(String(format: "%03d", groupIndex)).ogg")
+        let chunkUrl = AudioTranscoder.makeTempUrl(
+          suffix: "\(batchId)_opus-\(String(format: "%03d", groupIndex))",
+          fileExtension: "ogg"
+        )
         chunkUris.append(chunkUrl.absoluteString)
         try Data(out).write(to: chunkUrl)
       }

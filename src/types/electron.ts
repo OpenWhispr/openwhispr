@@ -1708,6 +1708,8 @@ export interface LlamaServerStatus {
   modelName: string | null;
   backend: GpuBackend;
   gpuAccelerated: boolean;
+  gpuFailed: boolean;
+  gpuFailReason: string | null;
 }
 
 export interface VulkanGpuResult {
@@ -1745,6 +1747,7 @@ export interface LocalSetupSpace {
 export interface LlamaVulkanStatus {
   supported: boolean;
   downloaded: boolean;
+  needsUpdate?: boolean;
   downloading?: boolean;
   error?: string;
 }
@@ -3055,7 +3058,7 @@ declare global {
       /** Stops the llamaServerStart tagged `requestId` from waiting, and from swapping its model in. */
       llamaServerCancelStart: (requestId: string) => Promise<void>;
       llamaServerStatus: () => Promise<LlamaServerStatus>;
-      llamaGpuReset: () => Promise<{ success: boolean; error?: string }>;
+      llamaGpuReset: () => Promise<{ success: boolean; willRestart?: boolean; error?: string }>;
       detectVulkanGpu?: () => Promise<VulkanGpuResult>;
       getComputerProfile: () => Promise<ComputerProfile>;
       getLocalSetupSpace: () => Promise<LocalSetupSpace>;
@@ -3070,6 +3073,7 @@ declare global {
         success: boolean;
         deletedCount?: number;
         error?: string;
+        path?: string;
       }>;
       onLlamaVulkanDownloadProgress?: (
         callback: (data: LlamaVulkanDownloadProgress) => void

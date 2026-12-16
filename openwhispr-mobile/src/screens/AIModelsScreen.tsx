@@ -17,9 +17,17 @@ import {
   workflowSelection,
   workflowSummary,
 } from '@/lib/aiWorkflows';
-import { isLocalCleanupOptionKey, type LocalCleanupChoice } from '@/lib/localCleanupCatalog';
+import {
+  isLocalCleanupGgufEnabled,
+  isLocalCleanupOptionKey,
+  type LocalCleanupChoice,
+} from '@/lib/localCleanupCatalog';
+import { formatBytes, modelDownloadHref } from '@/lib/modelDownloadLink';
 import type { InferenceSelection, MobileInferenceScope } from '@/lib/mobileProviders';
-import { resolveLocalCleanupChoice } from '@/services/reasoning/LocalCleanupModelService';
+import {
+  LocalCleanupModelService,
+  resolveLocalCleanupChoice,
+} from '@/services/reasoning/LocalCleanupModelService';
 import {
   clearProviderCredentials,
   getProviderCredentialReference,
@@ -89,6 +97,7 @@ export default function AIModelsScreen(): React.JSX.Element {
   const cloudAccess = useAuthStore((state) => cloudAccessFor(state.user));
   const [localReadiness, setLocalReadiness] = useState<LocalReasoningReadiness | null>(null);
   const [cleanupChoice, setCleanupChoice] = useState<LocalCleanupChoice | null>(null);
+  const [legacyCleanupBytes, setLegacyCleanupBytes] = useState(0);
   const completedCount = useModelDownloadStore((state) => state.completedCount);
   const localIntelligenceEnabled = config?.appleLocalIntelligenceEnabled ?? true;
   const handleToggleLocalIntelligence = useConfigToggle('appleLocalIntelligenceEnabled');
@@ -142,6 +151,15 @@ export default function AIModelsScreen(): React.JSX.Element {
             }
           })
           .catch(() => undefined);
+        if (!isLocalCleanupGgufEnabled()) {
+          LocalCleanupModelService.getLegacyCleanupStorageBytes()
+            .then((bytes) => {
+              if (!cancelled) setLegacyCleanupBytes(bytes);
+            })
+            .catch(() => undefined);
+        } else {
+          setLegacyCleanupBytes(0);
+        }
       };
       check();
       // Apple Intelligence is turned on, or finishes its model, outside the app.
@@ -223,6 +241,16 @@ export default function AIModelsScreen(): React.JSX.Element {
             description="Required for meeting transcription."
             onPress={() => router.push('/(account)/diarization-model')}
           />
+          {legacyCleanupBytes > 0 ? (
+            <SettingsRow
+              iconStyle="line"
+              icon="trash"
+              mdIcon="Trash2"
+              title="Unused Cleanup Models"
+              description={`${formatBytes(legacyCleanupBytes)} on device · Delete to free up storage.`}
+              onPress={() => router.push(modelDownloadHref('cleanup'))}
+            />
+          ) : null}
         </SettingsSection>
         {Platform.OS === 'ios' ? (
           <SettingsSection>

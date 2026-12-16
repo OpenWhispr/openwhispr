@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Easing, Pressable, StyleSheet, View } from 'react-native';
+import { Animated, Easing, Pressable, StyleSheet, TouchableOpacity, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { Text } from '@/components/ui/Text';
 import { SystemIcon } from '@/components/ui/SystemIcon';
@@ -8,6 +8,8 @@ import { safeHaptics } from '@/lib/utils';
 const PEAK_BAR_HEIGHTS = [42, 68, 86, 54, 78, 92, 62, 74, 96, 60, 82, 48] as const;
 const SPARK_ANGLES = [0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330] as const;
 const EQ_BAR_COUNT = 5;
+const PILL_HIT_SLOP = { top: 6, bottom: 6, left: 10, right: 10 };
+const noop = () => undefined;
 
 export function ShockwaveSparks({
   accent,
@@ -189,12 +191,13 @@ export function DrumrollStage({
   const orbBg = darkText ? styles.orbBgLight : styles.orbBgDark;
 
   return (
-    <Pressable
+    <TouchableOpacity
+      activeOpacity={0.9}
       onPress={onReveal}
       testID="wrapped-reveal-button"
       accessibilityRole="button"
       accessibilityLabel="Reveal Answer"
-      style={({ pressed }) => [styles.drumrollContainer, pressed && styles.drumrollPressed]}
+      style={styles.drumrollContainer}
     >
       <View testID="wrapped-drumroll" className="items-center justify-center gap-6">
         <View className="h-24 w-24 items-center justify-center">
@@ -229,7 +232,7 @@ export function DrumrollStage({
           <SystemIcon name="arrow.right" mdName="ArrowRight" size={15} color={inkColor} />
         </View>
 
-        <View className="flex-row items-center gap-2 opacity-75">
+        <View className="flex-row items-center gap-2 opacity-90">
           <View className="h-3.5 flex-row items-end gap-0.5">
             {eqValues.map((val, idx) => (
               <Animated.View
@@ -249,7 +252,7 @@ export function DrumrollStage({
           </Text>
         </View>
       </View>
-    </Pressable>
+    </TouchableOpacity>
   );
 }
 
@@ -508,8 +511,13 @@ export function TwinVennVisual({
   }, [leftX, matchScale, reducedMotion, rightX, twinIndex]);
 
   return (
-    <View style={[styles.surfaceCard, { backgroundColor: cardBg, borderColor: cardBorder }]}>
-      <View className="h-26 flex-row items-center justify-center">
+    <Pressable
+      accessible={false}
+      focusable={false}
+      onPress={noop}
+      style={[styles.surfaceCard, { backgroundColor: cardBg, borderColor: cardBorder }]}
+    >
+      <View style={styles.twinVennRow}>
         <Animated.View
           style={[styles.twinCircle, styles.twinLeftCircle, { transform: [{ translateX: leftX }] }]}
         >
@@ -534,16 +542,18 @@ export function TwinVennVisual({
           <Text className="text-[11px] font-black tracking-wider text-[#D8FF4E]">100% MATCH</Text>
         </Animated.View>
       </View>
-      <Pressable
+      <TouchableOpacity
+        activeOpacity={0.82}
         onPress={onReroll}
+        hitSlop={PILL_HIT_SLOP}
         testID="wrapped-twin-reroll"
         accessibilityRole="button"
         accessibilityLabel="Meet another twin"
-        style={({ pressed }) => [styles.darkActionPill, pressed && styles.pillPressed]}
+        style={styles.darkActionPill}
       >
-        <Text className="text-xs font-bold text-white">Meet another twin</Text>
-      </Pressable>
-    </View>
+        <Text style={styles.darkActionText}>Meet another twin</Text>
+      </TouchableOpacity>
+    </Pressable>
   );
 }
 
@@ -576,9 +586,6 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  drumrollPressed: {
-    opacity: 0.92,
   },
   orbBgLight: {
     backgroundColor: 'rgba(0, 0, 0, 0.08)',
@@ -695,6 +702,12 @@ const styles = StyleSheet.create({
     borderRadius: 2,
     backgroundColor: '#FFFFFF',
   },
+  twinVennRow: {
+    height: 104,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   twinCircle: {
     width: 86,
     height: 86,
@@ -726,10 +739,12 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     borderRadius: 999,
     backgroundColor: '#111115',
-    paddingHorizontal: 16,
-    paddingVertical: 8,
+    paddingHorizontal: 18,
+    paddingVertical: 10,
   },
-  pillPressed: {
-    transform: [{ scale: 0.96 }],
+  darkActionText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#FFFFFF',
   },
 });

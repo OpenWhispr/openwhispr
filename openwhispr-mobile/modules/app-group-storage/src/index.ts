@@ -31,6 +31,7 @@ interface AppGroupStorageModule {
   getAppGroupContainerPath?(): string | null;
   wrapPcmAsWav?(pcmPath: string, wavPath: string): boolean;
   supportsKeyboardDirectPauseAudio?: boolean;
+  supportsKeyboardAppleCleanup?: boolean;
 }
 
 export interface SpeechActivityAnalysis {
@@ -89,6 +90,7 @@ const NativeModuleEvents = NativeModule
 export const AppGroupStorage = {
   supportsKeyboardDirectDictation: typeof NativeModule?.setKeyboardSessionCredential === 'function',
   supportsKeyboardDirectPauseAudio: Boolean(NativeModule?.supportsKeyboardDirectPauseAudio),
+  supportsKeyboardAppleCleanup: Boolean(NativeModule?.supportsKeyboardAppleCleanup),
 
   setItem(key: string, value: string): boolean {
     if (!NativeModule) return false;

@@ -20,6 +20,7 @@ const LOCALES = {
   ja: "ja",
   pt: "pt",
   ru: "ru",
+  uk: "uk",
   "zh-CN": "zh",
   "zh-TW": "zh-hant",
 };

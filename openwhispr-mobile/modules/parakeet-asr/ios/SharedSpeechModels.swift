@@ -138,6 +138,22 @@ enum SharedSpeechModels {
     return dir
   }
 
+  /// Read-only lookup for `Application Support/CleanupModels`; returns nil without creating the
+  /// directory when no cleanup models have ever been stored there.
+  static func existingCleanupModelsDirectory() -> URL? {
+    let fm = FileManager.default
+    guard
+      let appSupport = try? fm.url(
+        for: .applicationSupportDirectory,
+        in: .userDomainMask,
+        appropriateFor: nil,
+        create: false
+      )
+    else { return nil }
+    let dir = appSupport.appendingPathComponent("CleanupModels", isDirectory: true)
+    return fm.fileExists(atPath: dir.path) ? dir : nil
+  }
+
   // MARK: - Helpers
 
   private static func staging(of directory: URL) -> URL {
