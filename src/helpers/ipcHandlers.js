@@ -1084,8 +1084,8 @@ class IPCHandlers {
     this.dictationSpeechPrewarm = createLocalSpeechPrewarm({
       parakeetManager: this.parakeetManager,
       whisperManager: this.whisperManager,
-      startWhisper: (model) => {
-        const vadOptions = this._resolveWhisperVadOptions("dictation");
+      startWhisper: (model, vadContext = "dictation") => {
+        const vadOptions = this._resolveWhisperVadOptions(vadContext);
         const vadEnabled = vadOptions.vadEnabled === true;
         return this.whisperManager.startServer(model, {
           ...this.whisperManager.resolveGpuStartOptions(),

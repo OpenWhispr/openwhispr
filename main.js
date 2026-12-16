@@ -1736,7 +1736,7 @@ async function startApp() {
     trayManager?.updateTrayMenu();
   };
   windowManager.onAgentVoiceStateChanged = (state) => {
-    whisperManager?.serverManager?.setIdleHold?.("agent-voice", state !== "idle");
+    ipcHandlers.dictationSpeechPrewarm.setAgentVoiceState(state);
   };
 
   // Create windows FIRST so the user sees UI as soon as possible.

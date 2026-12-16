@@ -402,11 +402,10 @@ class WhisperServerManager extends EventEmitter {
     // Off by default: the model stays resident between dictations (#766).
     this.unloadWhenIdle = false;
     this.idleTimer = null;
-    this.idleSince = null;
     this._activeTranscriptions = 0;
     this._idleHolds = new Set();
     this.stopPromise = null;
-    this._startingRequest = null;
+    this._startingModelPath = null;
     // GPU setups (getGpuProofKey) that started, and that completed a
     // transcription, since launch. A later failure at the same stage is passing
     // (sleep, a driver reset), not a GPU that can never work, so the fallback
@@ -606,34 +605,27 @@ class WhisperServerManager extends EventEmitter {
   }
 
   async _policyAllowedStart(modelPath, options = {}) {
+    const stopGen = this.stopGeneration;
     const threadResolution = resolveWhisperThreads(options);
     const nextThreadSignature = getThreadSignature(threadResolution);
     const nextVadSignature = getVadSignature(options);
     const nextGpuSignature = getGpuSignature(options);
-    const request = {
-      modelPath,
-      vadSignature: nextVadSignature,
-      threadSignature: nextThreadSignature,
-      gpuSignature: nextGpuSignature,
-    };
 
     for (;;) {
       if (this.stopPromise) {
         await this.stopPromise;
+        if (this.stopGeneration !== stopGen) throw startupStoppedError();
         continue;
       }
       if (this.startupPromise) {
-        const starting = this._startingRequest;
-        if (
-          starting &&
-          starting.modelPath === request.modelPath &&
-          starting.vadSignature === request.vadSignature &&
-          starting.threadSignature === request.threadSignature &&
-          starting.gpuSignature === request.gpuSignature
-        ) {
+        // Share an in-flight load for the same model so overlapping callers with
+        // differing VAD/options do not restart the server before the first caller
+        // uses it. Different-model callers wait and abort if stop() lands meanwhile.
+        if (!this._startingModelPath || this._startingModelPath === modelPath) {
           return this.startupPromise;
         }
         await this.startupPromise.catch(() => {});
+        if (this.stopGeneration !== stopGen) throw startupStoppedError();
         continue;
       }
       break;
@@ -665,13 +657,11 @@ class WhisperServerManager extends EventEmitter {
       return;
     }
 
-    const stopGen = this.stopGeneration;
-    this._startingRequest = request;
+    this._startingModelPath = modelPath;
     // Assigned before any await so concurrent callers cannot both spawn a server.
     this.startupPromise = (async () => {
       if (this.process || this.isRemote) {
-        await this.stop({ internal: true });
-        if (this.stopGeneration !== stopGen) throw startupStoppedError();
+        await this._stopForRestart(stopGen);
       }
       this._stopRequested = false;
       this.isRemote = false;
@@ -690,9 +680,14 @@ class WhisperServerManager extends EventEmitter {
       await this.startupPromise;
     } finally {
       this.startupPromise = null;
-      this._startingRequest = null;
+      this._startingModelPath = null;
     }
     this.resetIdleTimer();
+  }
+
+  async _stopForRestart(stopGen) {
+    await this.stop({ internal: true });
+    if (this.stopGeneration !== stopGen) throw startupStoppedError();
   }
 
   // The "Unload transcription model when idle" setting. Every window resends it,
@@ -725,15 +720,6 @@ class WhisperServerManager extends EventEmitter {
       clearTimeout(this.idleTimer);
       this.idleTimer = null;
     }
-    this.idleSince = null;
-  }
-
-  isIdleExpired(now = Date.now()) {
-    return (
-      this.unloadWhenIdle &&
-      this.idleSince !== null &&
-      now - this.idleSince >= IDLE_UNLOAD_TIMEOUT_MS
-    );
   }
 
   _canIdleStop() {
@@ -741,7 +727,6 @@ class WhisperServerManager extends EventEmitter {
       this.unloadWhenIdle &&
       !this.isRemote &&
       Boolean(this.process) &&
-      !this._stopRequested &&
       !this.stopPromise &&
       !this.startupPromise &&
       this._activeTranscriptions === 0 &&
@@ -752,11 +737,9 @@ class WhisperServerManager extends EventEmitter {
   resetIdleTimer() {
     this.clearIdleTimer();
     if (!this._canIdleStop()) return;
-    this.idleSince = Date.now();
     const timer = setTimeout(() => {
       if (this.idleTimer !== timer) return;
       this.idleTimer = null;
-      this.idleSince = null;
       if (!this._canIdleStop()) return;
       debugLogger.info("whisper-server idle timeout reached, stopping to free GPU/RAM", {
         timeoutMs: IDLE_UNLOAD_TIMEOUT_MS,
@@ -979,8 +962,7 @@ class WhisperServerManager extends EventEmitter {
         if (fallbackToVulkan) {
           this.emit("cuda-fallback", { reason, fallbackBackend: "vulkan", proven });
         }
-        await this.stop({ internal: true });
-        if (this.stopGeneration !== stopGen) throw startupStoppedError();
+        await this._stopForRestart(stopGen);
         this.gpuFallbackActive = !fallbackToVulkan;
         const fallbackOptions = { ...options, useCuda: false, useVulkan: fallbackToVulkan };
         delete fallbackOptions.fallbackToVulkan;
@@ -1016,8 +998,7 @@ class WhisperServerManager extends EventEmitter {
           availableParallelism: threadResolution.availableParallelism,
           stderr: stderrBuffer.slice(0, 200),
         });
-        await this.stop({ internal: true });
-        if (this.stopGeneration !== stopGen) throw startupStoppedError();
+        await this._stopForRestart(stopGen);
         this.threadSignature = getThreadSignature(threadResolution);
         return this._doStart(modelPath, {
           ...options,
@@ -1039,8 +1020,7 @@ class WhisperServerManager extends EventEmitter {
         index: pinAction.index,
       });
       this.emit("vulkan-device-pinned", { index: pinAction.index });
-      await this.stop({ internal: true });
-      if (this.stopGeneration !== stopGen) throw startupStoppedError();
+      await this._stopForRestart(stopGen);
       return this._doStart(modelPath, {
         ...options,
         vulkanDeviceIndex: pinAction.index,
@@ -1052,8 +1032,7 @@ class WhisperServerManager extends EventEmitter {
         appliedPin: vulkanDeviceIndex,
       });
       this.emit("vulkan-device-pin-cleared");
-      await this.stop({ internal: true });
-      if (this.stopGeneration !== stopGen) throw startupStoppedError();
+      await this._stopForRestart(stopGen);
       return this._doStart(modelPath, {
         ...options,
         vulkanDeviceIndex: -1,

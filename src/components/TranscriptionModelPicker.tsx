@@ -2608,26 +2608,28 @@ export default function TranscriptionModelPicker({
             {usesParakeetManager(internalLocalProvider) && renderParakeetModels()}
           </div>
 
-          {afterLocalModels}
+          {afterLocalModels && <div className="pt-2">{afterLocalModels}</div>}
 
           {internalLocalProvider === "whisper" &&
             Object.keys(WHISPER_MODEL_INFO).some((id) =>
               isLocalModelAllowedByPolicy(policyState, "transcription", id)
             ) && (
-              <SettingsPanel>
-                <SettingsPanelRow>
-                  <SettingsRow
-                    label={t("transcription.unloadWhenIdle.label")}
-                    description={t("transcription.unloadWhenIdle.help")}
-                  >
-                    <Toggle
-                      checked={unloadTranscriptionModelWhenIdle}
-                      onChange={setUnloadTranscriptionModelWhenIdle}
-                      ariaLabel={t("transcription.unloadWhenIdle.label")}
-                    />
-                  </SettingsRow>
-                </SettingsPanelRow>
-              </SettingsPanel>
+              <div className="pt-2">
+                <SettingsPanel>
+                  <SettingsPanelRow>
+                    <SettingsRow
+                      label={t("transcription.unloadWhenIdle.label")}
+                      description={t("transcription.unloadWhenIdle.help")}
+                    >
+                      <Toggle
+                        checked={unloadTranscriptionModelWhenIdle}
+                        onChange={setUnloadTranscriptionModelWhenIdle}
+                        ariaLabel={t("transcription.unloadWhenIdle.label")}
+                      />
+                    </SettingsRow>
+                  </SettingsPanelRow>
+                </SettingsPanel>
+              </div>
             )}
         </>
       )}

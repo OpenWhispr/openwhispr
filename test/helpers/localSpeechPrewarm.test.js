@@ -101,6 +101,45 @@ test("localSpeechPrewarm holds whisper idle-unload across recording and processi
   ]);
 });
 
+test("localSpeechPrewarm warms cold whisper with noteRecording VAD and holds idle-unload for voice assistant", () => {
+  const holds = [];
+  const starts = [];
+  let whisperStatus = { running: false };
+
+  const prewarm = createLocalSpeechPrewarm({
+    parakeetManager: {},
+    whisperManager: {
+      isModelDownloaded: () => true,
+      isRewarmingAfterWake: () => false,
+      getServerStatus: () => whisperStatus,
+      serverManager: {
+        setIdleHold: (key, active) => holds.push({ key, active }),
+      },
+    },
+    startWhisper: async (model, vadContext) => {
+      starts.push({ model, vadContext });
+      whisperStatus = { running: true };
+    },
+  });
+
+  prewarm.setRoute({ engine: "whisper", model: "turbo" });
+  prewarm.setAgentVoiceState("recording");
+  assert.deepEqual(holds, [{ key: "agent-voice", active: true }]);
+  assert.deepEqual(starts, [{ model: "turbo", vadContext: "noteRecording" }]);
+
+  // Transcribing keeps the hold active without re-warming.
+  prewarm.setAgentVoiceState("transcribing");
+  assert.deepEqual(holds, [{ key: "agent-voice", active: true }]);
+  assert.equal(starts.length, 1);
+
+  // Returning to idle releases the hold.
+  prewarm.setAgentVoiceState("idle");
+  assert.deepEqual(holds, [
+    { key: "agent-voice", active: true },
+    { key: "agent-voice", active: false },
+  ]);
+});
+
 test("CohereOnnxServer.setKeepResident suppresses and restores the idle unload timer without resetting on no-ops", () => {
   const server = new CohereOnnxServer({ availabilityCheck: () => true });
   server.ready = true;

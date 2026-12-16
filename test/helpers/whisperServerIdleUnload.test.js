@@ -283,46 +283,128 @@ test("a zombie timer cannot disconnect a remote server after a local server disa
   assert.equal(manager.ready, true);
 });
 
-test("_policyAllowedStart does not join an in-flight startup with a different VAD signature", async () => {
+test("overlapping same-model requests with different VAD share the load so neither fails", async () => {
   const manager = new WhisperServerManager();
   const firstStart = createDeferred();
   const starts = [];
 
   manager._doStart = async (modelPath, options) => {
     starts.push({ modelPath, vadEnabled: Boolean(options.vadEnabled) });
-    if (starts.length === 1) {
-      await firstStart.promise;
-    }
+    await firstStart.promise;
     manager.process = createFakeProcess();
     manager.ready = true;
     manager.modelPath = modelPath;
     manager.gpuSignature = WhisperServerManager.getGpuSignature(options);
   };
-  manager.stop = async () => {
-    manager._stopRequested = true;
-    manager.ready = false;
-    manager.process = null;
+  manager._transcribeTracked = async () => {
+    assert.equal(manager.ready, true, "server must stay ready for both overlapping callers");
+    return { text: "ok" };
   };
 
-  // First caller starts with VAD enabled (e.g., meeting); matching caller shares it.
-  const p1 = manager._policyAllowedStart("/models/ggml-turbo.bin", {
-    vadEnabled: true,
-    vadModelPath: "/vad.bin",
-  });
-  const p1Same = manager._policyAllowedStart("/models/ggml-turbo.bin", {
-    vadEnabled: true,
-    vadModelPath: "/vad.bin",
-  });
-  // Dictation caller wants VAD disabled while first start is still booting.
-  const p2 = manager._policyAllowedStart("/models/ggml-turbo.bin", { vadEnabled: false });
+  // Upload/meeting starts loading with VAD on; dictation arrives mid-load with VAD off.
+  const uploadFlow = (async () => {
+    await manager._policyAllowedStart("/models/ggml-turbo.bin", {
+      vadEnabled: true,
+      vadModelPath: "/vad.bin",
+    });
+    return manager.transcribe(Buffer.alloc(0));
+  })();
+  const dictationFlow = (async () => {
+    await manager._policyAllowedStart("/models/ggml-turbo.bin", { vadEnabled: false });
+    return manager.transcribe(Buffer.alloc(0));
+  })();
 
   firstStart.resolve();
-  await Promise.all([p1, p1Same, p2]);
+  const [uploadResult, dictationResult] = await Promise.all([uploadFlow, dictationFlow]);
 
-  assert.equal(starts.length, 2, "mismatched VAD caller restarts once first start finishes");
-  assert.equal(starts[0].vadEnabled, true);
-  assert.equal(starts[1].vadEnabled, false);
-  assert.equal(manager.vadSignature, "vad:off");
+  assert.equal(starts.length, 1, "same-model callers share the in-flight load");
+  assert.deepEqual(uploadResult, { text: "ok" });
+  assert.deepEqual(dictationResult, { text: "ok" });
+});
+
+test("different-model request waits for the first load, and an external stop() cancels waiting callers", async () => {
+  const manager = new WhisperServerManager();
+  const firstStart = createDeferred();
+  const starts = [];
+
+  manager._doStart = async (modelPath) => {
+    starts.push(modelPath);
+    if (starts.length === 1) {
+      await firstStart.promise;
+      if (manager._stopRequested) {
+        const err = new Error("whisper-server stopped during startup");
+        err.isStopped = true;
+        throw err;
+      }
+    }
+    manager.process = createFakeProcess();
+    manager.ready = true;
+    manager.modelPath = modelPath;
+  };
+
+  // First load (base) is in progress while a second caller asks for turbo.
+  const baseLoad = manager._policyAllowedStart("/models/ggml-base.bin", {});
+  const turboWaiter = manager._policyAllowedStart("/models/ggml-turbo.bin", {});
+
+  // External stop() arrives while turboWaiter is waiting in the loop.
+  const stopping = manager.stop();
+  firstStart.resolve();
+
+  await stopping;
+  await assert.rejects(baseLoad, (err) => err.isStopped === true);
+  await assert.rejects(turboWaiter, (err) => err.isStopped === true);
+  assert.deepEqual(
+    starts,
+    ["/models/ggml-base.bin"],
+    "waiting caller must not resurrect a stopped server"
+  );
+  assert.equal(manager.process, null);
+});
+
+test("a caller waiting on stopPromise aborts if another external stop() lands before it starts", async () => {
+  const manager = new WhisperServerManager();
+  const proc = createFakeProcess();
+  let spawns = 0;
+
+  manager._doStart = async (modelPath) => {
+    spawns += 1;
+    manager.process = createFakeProcess();
+    manager.ready = true;
+    manager.modelPath = modelPath;
+  };
+
+  manager.process = proc;
+  manager.ready = true;
+  manager.modelPath = "/models/ggml-base.bin";
+
+  const firstStop = manager.stop();
+  const waitingStart = manager._policyAllowedStart("/models/ggml-turbo.bin", {});
+  await Promise.resolve();
+
+  // Second external stop() lands while waitingStart is suspended on stopPromise.
+  const secondStop = manager.stop();
+  proc.exitCode = 0;
+  proc.emit("close", 0, null);
+
+  await Promise.all([firstStop, secondStop]);
+  await assert.rejects(waitingStart, (err) => err.isStopped === true);
+  assert.equal(spawns, 0, "waiting caller must not start after an external stop()");
+});
+
+test("_stopForRestart aborts whenever stopGeneration advances during teardown", async () => {
+  const manager = new WhisperServerManager();
+  const proc = createFakeProcess();
+  manager.process = proc;
+  manager.ready = true;
+
+  const stopGen = manager.stopGeneration;
+  const internalTeardown = manager._stopForRestart(stopGen);
+  const externalStop = manager.stop();
+  proc.exitCode = 0;
+  proc.emit("close", 0, null);
+
+  await externalStop;
+  await assert.rejects(internalTeardown, (err) => err.isStopped === true);
 });
 
 test("a concurrent GPU caller waiting on a CPU fallback startup reuses the pinned CPU server", async () => {
@@ -433,9 +515,9 @@ test("an idle unload stops the wake re-warm until the next dictation", async (t)
   );
 });
 
-// On Linux and macOS, setTimeout pauses during suspend. Wall-clock idle time
-// must still unload the server on wake instead of reloading it onto the GPU.
-test("onWakeFromSleep unloads instead of re-warming when wall-clock idle elapsed during sleep", async (t) => {
+// With unload-when-idle on, waking from sleep never reloads onto the GPU with
+// nobody dictating — even if idle for less than 15 minutes or if the child died during sleep.
+test("onWakeFromSleep always unloads when unloadWhenIdle is on unless an active hold exists", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
   const whisper = new WhisperManager();
   const { manager, stops, start } = makeManager(whisper.serverManager);
@@ -448,16 +530,62 @@ test("onWakeFromSleep unloads instead of re-warming when wall-clock idle elapsed
     return true;
   };
 
+  // Case 1: idle for only 1 minute before sleep — still unloads on wake.
   await start();
   whisper.currentServerModel = "turbo-q5";
-  // Simulate 4 hours of system suspend where setTimeout stayed paused.
-  manager.idleSince = Date.now() - 4 * 60 * MINUTE;
-
-  const rewarmed = await whisper.onWakeFromSleep();
-  assert.equal(rewarmed, false);
-  assert.equal(rewarmAttempts, 0, "must not reload onto GPU after sleeping past timeout");
+  t.mock.timers.tick(1 * MINUTE);
+  assert.equal(await whisper.onWakeFromSleep(), false);
+  assert.equal(rewarmAttempts, 0);
   assert.equal(stops.length, 1);
   assert.equal(whisper.currentServerModel, null);
+
+  // Case 2: child process died during sleep leaving currentServerModel set — still clears instead of re-warming.
+  await start();
+  whisper.currentServerModel = "turbo-q5";
+  manager.process = null;
+  manager.ready = false;
+  assert.equal(await whisper.onWakeFromSleep(), false);
+  assert.equal(rewarmAttempts, 0);
+  assert.equal(whisper.currentServerModel, null);
+
+  // Case 3: an active hold prevents wake from tearing down the live session.
+  await start();
+  whisper.currentServerModel = "turbo-q5";
+  manager.setIdleHold("dictation", true);
+  assert.equal(await whisper.onWakeFromSleep(), true);
+  assert.equal(rewarmAttempts, 1);
+  manager.setIdleHold("dictation", false);
+});
+
+test("main.js and ipcHandlers.js wire startup env, agent-voice prewarm, and meeting idle holds", () => {
+  const root = path.resolve(__dirname, "..", "..");
+  const mainSrc = fs.readFileSync(path.join(root, "main.js"), "utf8");
+  const ipcSrc = fs.readFileSync(path.join(root, "src/helpers/ipcHandlers.js"), "utf8");
+  const serverSrc = fs.readFileSync(path.join(root, "src/helpers/whisperServer.js"), "utf8");
+
+  const envInitIdx = mainSrc.indexOf(
+    'whisperManager.serverManager.setUnloadWhenIdle(process.env.WHISPER_UNLOAD_WHEN_IDLE === "true")'
+  );
+  const prewarmInitIdx = mainSrc.indexOf("whisperManager.initializeAtStartup(");
+  assert.ok(envInitIdx > 0 && prewarmInitIdx > envInitIdx, "boot env flag applies before startup init");
+
+  assert.ok(
+    mainSrc.includes("ipcHandlers.dictationSpeechPrewarm.setAgentVoiceState(state)"),
+    "agent voice state drives prewarm and idle hold"
+  );
+
+  assert.ok(
+    ipcSrc.includes('this.whisperManager?.serverManager?.setIdleHold?.("meeting", true)'),
+    "local Whisper meeting acquires meeting idle hold"
+  );
+  assert.ok(
+    ipcSrc.includes('this.whisperManager?.serverManager?.setIdleHold?.("meeting", false)'),
+    "meeting reset releases meeting idle hold"
+  );
+
+  // Every internal restart teardown in WhisperServerManager routes through _stopForRestart(stopGen).
+  const restartStops = serverSrc.match(/await this\._stopForRestart\(stopGen\)/g) || [];
+  assert.equal(restartStops.length, 5, "all 5 internal restart sites guard stopGeneration");
 });
 
 test("startup pre-warm is skipped when unloadWhenIdle is already enabled from env", async (t) => {

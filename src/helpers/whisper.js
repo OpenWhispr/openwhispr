@@ -548,17 +548,18 @@ class WhisperManager extends EventEmitter {
     const modelName = this.currentServerModel;
     const gpu = this.resolveGpuStartOptions();
     this.cancelWakeGpuRetry();
-    // On Linux and macOS, setTimeout pauses during suspend. If wall-clock idle
-    // time already elapsed while asleep, unload instead of reloading onto the GPU.
+    // With unload-when-idle on, never reload onto the GPU on wake with nobody
+    // dictating — stop and clear currentServerModel instead so the next
+    // dictation warms it on demand.
     if (
       sm.unloadWhenIdle &&
       !sm.isRemote &&
       this._activeTranscriptions === 0 &&
       !sm.hasIdleHolds?.() &&
-      sm.isIdleExpired?.()
+      (modelName || sm.process)
     ) {
       debugLogger.info(
-        "whisper-server idle timeout elapsed during sleep, stopping instead of re-warming",
+        "whisper-server unload-when-idle enabled, stopping on wake instead of re-warming",
         {
           model: modelName,
         }

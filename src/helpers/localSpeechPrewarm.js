@@ -5,11 +5,12 @@ const { DICTATION_LIFECYCLE } = require("./dictationLifecycle");
 // overlaps with speech capture (e.g. after Cohere ONNX idle unload or an engine switch),
 // without interrupting a server already serving or starting another model.
 function createLocalSpeechPrewarm({ parakeetManager, whisperManager, startWhisper }) {
-  let active = false;
+  let dictationActive = false;
+  let agentVoiceActive = false;
   let route = null;
 
-  function maybeWarm() {
-    if (!active || !route) return;
+  function maybeWarm(vadContext = "dictation") {
+    if ((!dictationActive && !agentVoiceActive) || !route) return;
     const current = route;
     const manager = current.engine === "parakeet" ? parakeetManager : whisperManager;
     let downloaded = false;
@@ -29,7 +30,7 @@ function createLocalSpeechPrewarm({ parakeetManager, whisperManager, startWhispe
       current.engine === "parakeet"
         ? manager.startServer(current.model, current.language)
         : startWhisper
-          ? startWhisper(current.model)
+          ? startWhisper(current.model, vadContext)
           : manager.startServer(current.model);
     promise?.catch((error) => {
       debugLogger.debug("Local speech dictation pre-warm failed", {
@@ -58,15 +59,22 @@ function createLocalSpeechPrewarm({ parakeetManager, whisperManager, startWhispe
         return;
       }
       route = normalized;
-      maybeWarm();
+      maybeWarm(dictationActive ? "dictation" : "noteRecording");
     },
     setLifecycleState(state) {
       if (state !== DICTATION_LIFECYCLE.RECORDING && state !== DICTATION_LIFECYCLE.IDLE) return;
       const isRecording = state === DICTATION_LIFECYCLE.RECORDING;
-      if (active === isRecording) return;
-      active = isRecording;
+      if (dictationActive === isRecording) return;
+      dictationActive = isRecording;
       whisperManager?.serverManager?.setIdleHold?.("dictation", isRecording);
-      maybeWarm();
+      if (isRecording) maybeWarm("dictation");
+    },
+    setAgentVoiceState(state) {
+      const isActive = state !== "idle";
+      if (agentVoiceActive === isActive) return;
+      agentVoiceActive = isActive;
+      whisperManager?.serverManager?.setIdleHold?.("agent-voice", isActive);
+      if (state === "recording") maybeWarm("noteRecording");
     },
   };
 }

@@ -52,7 +52,7 @@ async function setupPicker(t) {
 }
 
 test("Unload model when idle toggle renders only for local Whisper with an accessible label, toggles settings, and hides under policy denial", async (t) => {
-  const { container, renderPicker, usePolicyStore, useSettingsStore } = await setupPicker(t);
+  const { dom, container, renderPicker, usePolicyStore, useSettingsStore } = await setupPicker(t);
   const label = en.transcription.unloadWhenIdle.label;
   const help = en.transcription.unloadWhenIdle.help;
 
@@ -75,9 +75,10 @@ test("Unload model when idle toggle renders only for local Whisper with an acces
   assert.ok(previewSlot, "renders afterLocalModels slot");
   assert.ok(toggle, "switch renders with accessible aria-label");
   assert.ok(
-    Boolean(previewSlot.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING),
+    Boolean(previewSlot.compareDocumentPosition(toggle) & dom.Node.DOCUMENT_POSITION_FOLLOWING),
     "idle-unload switch appears below Live Transcription Preview"
   );
+  assert.match(previewSlot.parentElement.className, /\bpt-2\b/, "preserves 16px top spacing");
   assert.equal(toggle.getAttribute("aria-checked"), "false");
   assert.ok(container.textContent.includes(help), "renders help description");
 
