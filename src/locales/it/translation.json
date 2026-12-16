@@ -82,11 +82,15 @@
     "learnMore": "Scopri di più",
     "sendFeedback": "Invia feedback...",
     "file": "File",
-    "closeWindow": "Chiudi finestra"
+    "closeWindow": "Chiudi finestra",
+    "edit": "Modifica",
+    "view": "Vista",
+    "window": "Finestra"
   },
   "window": {
     "voiceRecorderTitle": "Registratore vocale",
-    "controlPanelTitle": "Pannello di controllo"
+    "controlPanelTitle": "Pannello di controllo",
+    "unavailable": "Finestra non disponibile"
   },
   "dialog": {
     "openLink": {
@@ -140,8 +144,11 @@
       "updateFailedCheckFormat": "Impossibile aggiornare la scorciatoia a \"{{hotkey}}\". Verifica che il formato sia valido.",
       "trySuggestions": "Prova: {{suggestions}}",
       "slotConflict": "Questa scorciatoia è già utilizzata per {{slot}}.",
-      "cosmicConfigReadOnly": "OpenWhispr non ha potuto salvare la scorciatoia nella configurazione di COSMIC. Verifica che ~/.config/cosmic sia scrivibile."
-    }
+      "cosmicConfigReadOnly": "OpenWhispr non ha potuto salvare la scorciatoia nella configurazione di COSMIC. Verifica che ~/.config/cosmic sia scrivibile.",
+      "updateFailed": "Impossibile aggiornare la scorciatoia: {{error}}"
+    },
+    "updated": "Scorciatoia aggiornata a: {{hotkey}}",
+    "updatedVia": "Scorciatoia aggiornata a: {{hotkey}} (tramite {{backend}})"
   },
   "systemSettings": {
     "microphone": "Apri le impostazioni di sistema per configurare i permessi del microfono.",
@@ -4910,7 +4917,6 @@
       "whenISay": "Quando dico",
       "insertTextLabel": "Inserisci testo",
       "slashHint": "Digita / per inserire una variabile",
-      "previewLabel": "Anteprima dal vivo",
       "variablesCount_one": "{{count}} variabile",
       "variablesCount_other": "{{count}} variabili",
       "variables": {
@@ -4953,7 +4959,11 @@
       },
       "variablesCount_many": "{{count}} variabili",
       "search": "Cerca snippet",
-      "searchPlaceholder": "Cerca snippet…"
+      "searchPlaceholder": "Cerca snippet…",
+      "expandEditor": "Espandi editor",
+      "collapseEditor": "Riduci editor",
+      "writeTab": "Scrivi",
+      "previewTab": "Anteprima"
     },
     "emptyTitle": "Aggiungi parole al tuo dizionario",
     "emptyDescription": "Aggiungi le parole che {{agentName}} deve sempre riconoscere: nomi, strumenti, acronimi.",
