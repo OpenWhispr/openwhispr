@@ -112,7 +112,7 @@ async function setup(t) {
       "/ui/dialog": `export const ConfirmDialog = () => null;`,
       "/hooks/useDialogs": `const noop = () => {}; const dialogs = {confirmDialog: {open: false}, showConfirmDialog: noop, hideConfirmDialog: noop}; export const useDialogs = () => dialogs;`,
       "/ui/useToast": `const value = {toast() {}}; export const useToast = () => value;`,
-      "/hooks/usePolicy": `const policy = {status: "unmanaged", policy: null}; export const usePolicySnapshot = () => policy; export const useAssemblyAiDictationCleanup = () => false; export const useByokTranscriptionModelAllowed = () => () => true;`,
+      "/hooks/usePolicy": `const policy = {status: "unmanaged", policy: null}; export const usePolicySnapshot = () => policy; export const useAssemblyAiDictationCleanup = () => false; export const useGeminiSmartModeAllowed = () => true; export const useByokTranscriptionModelAllowed = () => () => true;`,
       "/i18n": `export const normalizeUiLanguage = value => value || "en"; export default {language: "en", changeLanguage: async () => {}};`,
       "/stores/settingsStore": `export * from "/stores/settingsStore.ts";`,
     },
