@@ -475,9 +475,11 @@ test("startup checks the registered hotkey when no desktop backend delays it", a
 
 test("startup checks Hold before the control panel opens and the hotkey registers", () => {
   const main = readSource("main.js");
-  const created = main.indexOf("  await windowManager.createMainWindow();\n");
+  const createLine =
+    "  await windowManager.createMainWindow({ reportInitialLoadFailure: false });\n";
+  const created = main.indexOf(createLine);
   assert.notEqual(created, -1);
-  const next = created + "  await windowManager.createMainWindow();\n".length;
+  const next = created + createLine.length;
   assert.ok(main.startsWith("  await checkStartupHold();\n", next));
 });
 

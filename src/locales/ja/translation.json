@@ -118,6 +118,41 @@
       "title": "OpenWhispr 起動エラー",
       "message": "アプリケーションの起動に失敗しました:\n\n{{error}}\n\nこの問題を報告してください。"
     },
+    "sandboxError": {
+      "title": "OpenWhispr を起動できません",
+      "message": "Windows が OpenWhispr のサンドボックス化されたプロセスを停止したため、ウィンドウを開けませんでした。",
+      "cause": "通常は、Windows のサンドボックス化されたアプリに必要な権限が OpenWhispr のフォルダーにないことが原因です。",
+      "repairHint": "修復すると、この権限をフォルダーに追加して OpenWhispr を再起動します。",
+      "reinstallHint": "OpenWhispr を再インストールすると、この権限が追加されます。",
+      "codeIntegrityHint": "スマート アプリ コントロールまたは App Control ポリシーが OpenWhispr の一部をブロックしました。",
+      "processes": "停止したプロセス:",
+      "processLine": "{{process}}: {{reason}}、終了コード {{exitCode}}",
+      "noProcesses": "停止の理由を報告したプロセスはありません。",
+      "error": "エラー: {{error}}",
+      "logPath": "詳細は {{path}} に保存されました",
+      "afterRepair": {
+        "message": "権限を修復しても OpenWhispr を起動できません。",
+        "detail": "フォルダーの権限は追加されましたが、Windows は引き続き OpenWhispr のサンドボックス化されたプロセスを停止しています。ほかに確認すべき点と報告方法については、ヘルプページをご覧ください。"
+      },
+      "repairFailed": {
+        "message": "OpenWhispr はフォルダーの権限を修復できませんでした。",
+        "detail": "コマンド プロンプトで次のコマンドを実行してから、OpenWhispr を再度起動してください。OpenWhispr がすべてのユーザー向けにインストールされている場合は、管理者として実行してください:",
+        "reinstall": "OpenWhispr を再インストールしても、この権限が追加されます。",
+        "reason": "理由: {{reason}}",
+        "reasons": {
+          "timedOut": "icacls が時間内に完了しませんでした。",
+          "couldNotRun": "icacls を実行できませんでした（{{code}}）。",
+          "accessDenied": "Windows がフォルダーへのアクセスを拒否しました。",
+          "exitCode": "icacls が終了コード {{exitCode}} で停止しました。"
+        }
+      },
+      "buttons": {
+        "repair": "権限を修復して再起動",
+        "help": "ヘルプを見る",
+        "copyCommand": "コマンドをコピー",
+        "quit": "終了"
+      }
+    },
     "globeHotkey": {
       "title": "Globe ホットキーが使用できません",
       "message": "OpenWhispr は Globe キーのホットキーを有効にできませんでした。",

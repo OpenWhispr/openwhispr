@@ -118,6 +118,41 @@
       "title": "OpenWhispr 启动错误",
       "message": "应用启动失败：\n\n{{error}}\n\n请反馈此问题。"
     },
+    "sandboxError": {
+      "title": "OpenWhispr 无法启动",
+      "message": "Windows 终止了 OpenWhispr 的沙盒进程，因此无法打开其窗口。",
+      "cause": "这通常是因为 OpenWhispr 文件夹缺少 Windows 沙盒应用所需的权限。",
+      "repairHint": "修复会为该文件夹添加此权限并重启 OpenWhispr。",
+      "reinstallHint": "重新安装 OpenWhispr 会添加此权限。",
+      "codeIntegrityHint": "智能应用控制或 App Control 策略阻止了 OpenWhispr 的部分组件。",
+      "processes": "已停止的进程：",
+      "processLine": "{{process}}：{{reason}}，退出代码 {{exitCode}}",
+      "noProcesses": "没有进程报告停止原因。",
+      "error": "错误：{{error}}",
+      "logPath": "详细信息已保存到 {{path}}",
+      "afterRepair": {
+        "message": "修复权限后 OpenWhispr 仍无法启动。",
+        "detail": "已添加文件夹权限，但 Windows 仍终止了 OpenWhispr 的沙盒进程。帮助页面说明了还需检查哪些内容，以及如何反馈此问题。"
+      },
+      "repairFailed": {
+        "message": "OpenWhispr 无法修复文件夹权限。",
+        "detail": "请在命令提示符中运行以下命令（如果 OpenWhispr 为所有用户安装，请以管理员身份运行），然后重新启动 OpenWhispr：",
+        "reinstall": "重新安装 OpenWhispr 也会添加此权限。",
+        "reason": "原因：{{reason}}",
+        "reasons": {
+          "timedOut": "icacls 未能及时完成。",
+          "couldNotRun": "icacls 无法运行（{{code}}）。",
+          "accessDenied": "Windows 拒绝访问该文件夹。",
+          "exitCode": "icacls 已停止，退出代码 {{exitCode}}。"
+        }
+      },
+      "buttons": {
+        "repair": "修复权限并重启",
+        "help": "获取帮助",
+        "copyCommand": "复制命令",
+        "quit": "退出"
+      }
+    },
     "globeHotkey": {
       "title": "Globe 快捷键不可用",
       "message": "OpenWhispr 无法激活 Globe 键快捷键。",

@@ -7146,6 +7146,41 @@
       "title": "خطأ في بدء تشغيل OpenWhispr",
       "message": "فشل في بدء تشغيل التطبيق:\n\n{{error}}\n\nيرجى الإبلاغ عن هذه المشكلة."
     },
+    "sandboxError": {
+      "title": "تعذر بدء تشغيل OpenWhispr",
+      "message": "أوقف Windows عمليات OpenWhispr المعزولة، لذا تعذر فتح نافذته.",
+      "cause": "يعني هذا عادةً أن مجلد OpenWhispr يفتقد إذنًا تحتاجه تطبيقات Windows المعزولة.",
+      "repairHint": "يضيف الإصلاح هذا الإذن إلى المجلد ويعيد تشغيل OpenWhispr.",
+      "reinstallHint": "تؤدي إعادة تثبيت OpenWhispr إلى إضافة هذا الإذن.",
+      "codeIntegrityHint": "حظر التحكم الذكي في التطبيقات أو سياسة App Control جزءًا من OpenWhispr.",
+      "processes": "العمليات التي توقفت:",
+      "processLine": "{{process}}: {{reason}}، رمز الخروج {{exitCode}}",
+      "noProcesses": "لم تُبلغ أي عملية عن سبب توقفها.",
+      "error": "خطأ: {{error}}",
+      "logPath": "حُفظت التفاصيل في {{path}}",
+      "afterRepair": {
+        "message": "لا يزال يتعذر بدء تشغيل OpenWhispr بعد إصلاح الأذونات.",
+        "detail": "أُضيف إذن المجلد، لكن Windows لا يزال يوقف عمليات OpenWhispr المعزولة. توضح صفحة المساعدة ما يمكن التحقق منه أيضًا وكيفية الإبلاغ عن المشكلة."
+      },
+      "repairFailed": {
+        "message": "تعذر على OpenWhispr إصلاح أذونات المجلد.",
+        "detail": "شغّل هذا الأمر في موجه الأوامر، كمسؤول إذا كان OpenWhispr مثبتًا لجميع المستخدمين، ثم شغّل OpenWhispr مرة أخرى:",
+        "reinstall": "تؤدي إعادة تثبيت OpenWhispr أيضًا إلى إضافة هذا الإذن.",
+        "reason": "السبب: {{reason}}",
+        "reasons": {
+          "timedOut": "لم يكتمل icacls في الوقت المحدد.",
+          "couldNotRun": "تعذر تشغيل icacls ({{code}}).",
+          "accessDenied": "رفض Windows الوصول إلى المجلد.",
+          "exitCode": "توقف icacls برمز الخروج {{exitCode}}."
+        }
+      },
+      "buttons": {
+        "repair": "إصلاح الأذونات وإعادة التشغيل",
+        "help": "الحصول على المساعدة",
+        "copyCommand": "نسخ الأمر",
+        "quit": "إنهاء"
+      }
+    },
     "globeHotkey": {
       "title": "مفتاح اختصار Globe غير متوفر",
       "message": "لم يتمكن OpenWhispr من تفعيل مفتاح اختصار Globe.",

@@ -118,6 +118,41 @@
       "title": "Erreur de démarrage OpenWhispr",
       "message": "Échec du démarrage de l'application :\n\n{{error}}\n\nVeuillez signaler ce problème."
     },
+    "sandboxError": {
+      "title": "OpenWhispr ne peut pas démarrer",
+      "message": "Windows a arrêté les processus en bac à sable d'OpenWhispr, sa fenêtre n'a donc pas pu s'ouvrir.",
+      "cause": "Cela signifie généralement qu'il manque au dossier d'OpenWhispr une autorisation dont les applications en bac à sable de Windows ont besoin.",
+      "repairHint": "Réparer ajoute cette autorisation au dossier et redémarre OpenWhispr.",
+      "reinstallHint": "Réinstaller OpenWhispr ajoute cette autorisation.",
+      "codeIntegrityHint": "Le Contrôle intelligent des applications ou une politique App Control a bloqué une partie d'OpenWhispr.",
+      "processes": "Processus arrêtés :",
+      "processLine": "{{process}} : {{reason}}, code de sortie {{exitCode}}",
+      "noProcesses": "Aucun processus n'a indiqué la raison de son arrêt.",
+      "error": "Erreur : {{error}}",
+      "logPath": "Les détails ont été enregistrés dans {{path}}",
+      "afterRepair": {
+        "message": "OpenWhispr ne peut toujours pas démarrer après la réparation des autorisations.",
+        "detail": "L'autorisation a été ajoutée au dossier, mais Windows arrête toujours les processus en bac à sable d'OpenWhispr. La page d'aide explique ce qu'il faut vérifier d'autre et comment signaler le problème."
+      },
+      "repairFailed": {
+        "message": "OpenWhispr n'a pas pu réparer les autorisations du dossier.",
+        "detail": "Exécutez cette commande dans l'Invite de commandes, en tant qu'administrateur si OpenWhispr est installé pour tous les utilisateurs, puis redémarrez OpenWhispr :",
+        "reinstall": "Réinstaller OpenWhispr ajoute aussi cette autorisation.",
+        "reason": "Raison : {{reason}}",
+        "reasons": {
+          "timedOut": "icacls ne s'est pas terminé à temps.",
+          "couldNotRun": "icacls n'a pas pu s'exécuter ({{code}}).",
+          "accessDenied": "Windows a refusé l'accès au dossier.",
+          "exitCode": "icacls s'est arrêté avec le code de sortie {{exitCode}}."
+        }
+      },
+      "buttons": {
+        "repair": "Réparer les autorisations et redémarrer",
+        "help": "Obtenir de l'aide",
+        "copyCommand": "Copier la commande",
+        "quit": "Quitter"
+      }
+    },
     "globeHotkey": {
       "title": "Raccourci Globe indisponible",
       "message": "OpenWhispr n'a pas pu activer la touche Globe.",

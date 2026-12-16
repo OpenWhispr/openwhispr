@@ -118,6 +118,41 @@
       "title": "Error de inicio de OpenWhispr",
       "message": "No se pudo iniciar la aplicación:\n\n{{error}}\n\nPor favor, reporta este problema."
     },
+    "sandboxError": {
+      "title": "OpenWhispr no puede iniciarse",
+      "message": "Windows detuvo los procesos aislados de OpenWhispr, así que su ventana no pudo abrirse.",
+      "cause": "Esto suele significar que a la carpeta de OpenWhispr le falta un permiso que necesitan las apps aisladas de Windows.",
+      "repairHint": "Reparar añade ese permiso a la carpeta y reinicia OpenWhispr.",
+      "reinstallHint": "Reinstalar OpenWhispr añade ese permiso.",
+      "codeIntegrityHint": "El Control inteligente de aplicaciones o una política de App Control bloqueó parte de OpenWhispr.",
+      "processes": "Procesos que se detuvieron:",
+      "processLine": "{{process}}: {{reason}}, código de salida {{exitCode}}",
+      "noProcesses": "Ningún proceso informó por qué se detuvo.",
+      "error": "Error: {{error}}",
+      "logPath": "Los detalles se guardaron en {{path}}",
+      "afterRepair": {
+        "message": "OpenWhispr sigue sin poder iniciarse después de reparar los permisos.",
+        "detail": "Se añadió el permiso a la carpeta, pero Windows sigue deteniendo los procesos aislados de OpenWhispr. La página de ayuda explica qué más comprobar y cómo reportar el problema."
+      },
+      "repairFailed": {
+        "message": "OpenWhispr no pudo reparar los permisos de la carpeta.",
+        "detail": "Ejecuta este comando en el Símbolo del sistema, como administrador si OpenWhispr está instalado para todos los usuarios, y luego vuelve a iniciar OpenWhispr:",
+        "reinstall": "Reinstalar OpenWhispr también añade este permiso.",
+        "reason": "Motivo: {{reason}}",
+        "reasons": {
+          "timedOut": "icacls no terminó a tiempo.",
+          "couldNotRun": "icacls no pudo ejecutarse ({{code}}).",
+          "accessDenied": "Windows denegó el acceso a la carpeta.",
+          "exitCode": "icacls se detuvo con el código de salida {{exitCode}}."
+        }
+      },
+      "buttons": {
+        "repair": "Reparar permisos y reiniciar",
+        "help": "Obtener ayuda",
+        "copyCommand": "Copiar comando",
+        "quit": "Salir"
+      }
+    },
     "globeHotkey": {
       "title": "Atajo Globe no disponible",
       "message": "OpenWhispr no pudo activar el atajo de la tecla Globe.",
