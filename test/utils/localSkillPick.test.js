@@ -71,7 +71,7 @@ test("a request that only names a skill's topic picks nothing", () => {
   }
 });
 
-test("function words in German, Russian and Arabic don't count", () => {
+test("function words in German, Russian, Ukrainian and Arabic don't count", () => {
   const reply = summary({
     name: "reply-in-my-voice",
     displayName: "In meinem Stil antworten",
@@ -81,11 +81,13 @@ test("function words in German, Russian and Arabic don't count", () => {
   const recap = summary({
     name: "weekly-recap",
     displayName: "ملخص أسبوعي",
-    description: "يكتب ملخصي الأسبوعي من ملاحظات هذا الأسبوع. Что это за неделя для меня.",
+    description:
+      "يكتب ملخصي الأسبوعي من ملاحظات هذا الأسبوع. Что это за неделя для меня. Що це за тиждень для мене коли цей про.",
   });
 
   assert.equal(pickName("ich bin nicht in meinem Büro", [reply]), null);
   assert.equal(pickName("что это для меня", [recap]), null);
+  assert.equal(pickName("що це для мене коли цей про", [recap]), null);
   assert.equal(pickName("ما هو الطقس في هذا الأسبوع", [recap]), null);
   assert.equal(pickName("اكتب ملخص أسبوعي", [recap]), "weekly-recap");
 });

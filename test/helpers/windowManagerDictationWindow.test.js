@@ -100,7 +100,9 @@ Module._load = function loadWindowManagerWithStubs(request, parent, isMain) {
         return { success: true };
       }
     };
-  if (request === "./menuManager") return {};
+  if (request === "./menuManager") {
+    return { setupMainMenu() {}, setupControlPanelMenu() {} };
+  }
   if (request === "./devServerManager")
     return {
       DEV_SERVER_PORT: 5173,
@@ -774,3 +776,37 @@ for (const { hotkey, down, up } of MAC_NATIVE_HOTKEYS) {
     assert.equal(monitor.lastTargetPid, BROWSER_PID);
   });
 }
+
+test("refreshing the UI language refreshes dictation, control panel, and assistant windows", () => {
+  const manager = new WindowManager();
+  let refreshes = 0;
+  const titles = { main: null, controlPanel: null };
+  manager.agentWindow = { refreshLocalizedUi: () => refreshes++ };
+  manager.mainWindow = {
+    isDestroyed: () => false,
+    setTitle: (title) => {
+      titles.main = title;
+    },
+  };
+  manager.controlPanelWindow = {
+    isDestroyed: () => false,
+    setTitle: (title) => {
+      titles.controlPanel = title;
+    },
+  };
+  manager.refreshLocalizedUi();
+  assert.equal(refreshes, 1);
+  assert.equal(titles.main, "window.voiceRecorderTitle");
+  assert.equal(titles.controlPanel, "window.controlPanelTitle");
+});
+
+test("unavailable dictation and control panel windows return a localized message", async () => {
+  const manager = new WindowManager();
+  manager.mainWindow = null;
+  manager.controlPanelWindow = null;
+  const expected = { success: false, message: "window.unavailable" };
+  assert.deepEqual(manager.resizeMainWindow("BASE"), expected);
+  assert.deepEqual(manager.resizeAssistantWindowToContent(100), expected);
+  assert.deepEqual(manager.resizeDictationErrorWindowToContent(100), expected);
+  assert.deepEqual(await manager.startControlPanelDrag(), expected);
+});
