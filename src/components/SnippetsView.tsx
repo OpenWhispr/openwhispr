@@ -30,6 +30,7 @@ import {
   DialogFooter,
 } from "./ui/dialog";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
+import { Tabs, TabsList, TabsTrigger } from "./ui/tabs";
 import { Button } from "./ui/button";
 import { PAGE_CONTENT_WIDTH_CLASS } from "./ui/pageWidth";
 import { cn } from "./lib/utils";
@@ -324,7 +325,6 @@ function SnippetEditorDialog({
   const [varPickerOpen, setVarPickerOpen] = useState(false);
   const [editorTab, setEditorTab] = useState<"write" | "preview">("write");
   const [expanded, setExpanded] = useState<boolean>(readExpandedPreference);
-  const triggerRef = useRef<HTMLInputElement>(null);
   const replacementRef = useRef<HTMLTextAreaElement>(null);
   const previewContext = useSnippetPreviewContext(open);
   const isEditing = snippet !== null;
@@ -349,13 +349,14 @@ function SnippetEditorDialog({
   const trimmedTrigger = trigger.trim();
   const duplicate = !!trimmedTrigger && triggerExists(trimmedTrigger, snippet?.trigger);
   const canSave = !!trimmedTrigger && !!replacement.trim() && !duplicate;
+  const expandLabel = expanded
+    ? t("dictionary.snippets.collapseEditor")
+    : t("dictionary.snippets.expandEditor");
 
   function toggleExpanded() {
-    setExpanded((prev) => {
-      const next = !prev;
-      writeExpandedPreference(next);
-      return next;
-    });
+    const next = !expanded;
+    setExpanded(next);
+    writeExpandedPreference(next);
   }
 
   function applyPreset(preset: SnippetPreset) {
@@ -372,17 +373,30 @@ function SnippetEditorDialog({
     onSave({ trigger: trimmedTrigger, replacement: replacement.trim() });
   }
 
+  function handleFormKeyDown(e: React.KeyboardEvent<HTMLFormElement>) {
+    if (
+      e.key === "Enter" &&
+      (e.metaKey || e.ctrlKey) &&
+      !e.nativeEvent.isComposing &&
+      !varPickerOpen &&
+      canSave
+    ) {
+      e.preventDefault();
+      onSave({ trigger: trimmedTrigger, replacement: replacement.trim() });
+    }
+  }
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         className={cn(
-          "flex w-[calc(100%-2rem)] flex-col gap-0 overflow-hidden p-0 transition-[max-width] duration-150",
+          "flex w-[calc(100%-2rem)] flex-col gap-0 overflow-hidden p-0 transition-[max-width]",
           expanded
-            ? "h-[calc(100vh-3rem)] max-h-[calc(100vh-3rem)] max-w-3xl"
+            ? "h-[calc(100vh-3rem)] max-w-3xl"
             : "max-h-[min(82vh,calc(100vh-3rem))] max-w-xl"
         )}
       >
-        <DialogHeader className="shrink-0 border-b border-default/60 px-6 pb-4 pt-5 pe-20">
+        <DialogHeader className="shrink-0 border-b border-default/60 px-6 pb-4 pt-5 pe-22 text-start">
           <DialogTitle className="text-base">
             {isEditing ? t("dictionary.snippets.editTitle") : t("dictionary.snippets.new")}
           </DialogTitle>
@@ -390,29 +404,6 @@ function SnippetEditorDialog({
             {t("dictionary.snippets.dialogDescription")}
           </DialogDescription>
         </DialogHeader>
-
-        <button
-          type="button"
-          onClick={toggleExpanded}
-          aria-pressed={expanded}
-          aria-label={
-            expanded
-              ? t("dictionary.snippets.collapseEditor")
-              : t("dictionary.snippets.expandEditor")
-          }
-          title={
-            expanded
-              ? t("dictionary.snippets.collapseEditor")
-              : t("dictionary.snippets.expandEditor")
-          }
-          className="absolute end-12 top-4 rounded-full p-1.5 opacity-50 ring-offset-surface-primary transition-[opacity,background-color] hover:bg-surface-secondary/50 hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 dark:hover:bg-surface-tertiary"
-        >
-          {expanded ? (
-            <Minimize className="h-4 w-4 text-secondary" />
-          ) : (
-            <Maximize className="h-4 w-4 text-secondary" />
-          )}
-        </button>
 
         {!isEditing && presets.length > 0 && (
           <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-default/60 bg-surface-secondary/50 px-6 py-3">
@@ -439,8 +430,12 @@ function SnippetEditorDialog({
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
-          <div className="flex min-h-0 flex-1 flex-col gap-4 px-6 py-5">
+        <form
+          onSubmit={handleSubmit}
+          onKeyDown={handleFormKeyDown}
+          className="flex min-h-0 flex-1 flex-col"
+        >
+          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 py-5">
             <div className="shrink-0 space-y-1.5">
               <Label
                 htmlFor="snippet-trigger"
@@ -452,7 +447,6 @@ function SnippetEditorDialog({
               <Input
                 dir="auto"
                 id="snippet-trigger"
-                ref={triggerRef}
                 autoFocus={!isEditing}
                 value={trigger}
                 onChange={(e) => setTrigger(e.target.value)}
@@ -466,70 +460,59 @@ function SnippetEditorDialog({
             </div>
 
             <div className="flex min-h-0 flex-1 flex-col space-y-1.5">
-              <div className="flex shrink-0 items-center justify-between gap-2">
+              <div className="flex min-h-7 shrink-0 items-center justify-between gap-2">
                 <Label htmlFor="snippet-replacement" className="text-xs font-medium text-secondary">
                   {t("dictionary.snippets.insertTextLabel")}
                 </Label>
                 {hasVariables && (
-                  <div
-                    role="tablist"
-                    className="inline-flex items-center rounded-lg border border-default/70 bg-surface-secondary/50 p-0.5 text-[11px]"
-                  >
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={!showingPreview}
-                      onClick={() => {
-                        setEditorTab("write");
+                  <Tabs
+                    value={showingPreview ? "preview" : "write"}
+                    onValueChange={(next) => {
+                      const tab = next === "preview" ? "preview" : "write";
+                      setEditorTab(tab);
+                      if (tab === "write") {
                         requestAnimationFrame(() => replacementRef.current?.focus());
-                      }}
-                      className={cn(
-                        "rounded-md px-2 py-0.5 font-medium transition-colors",
-                        !showingPreview
-                          ? "bg-surface-primary text-primary shadow-2xs"
-                          : "text-secondary hover:text-primary"
-                      )}
+                      }
+                    }}
+                  >
+                    <TabsList
+                      aria-label={t("dictionary.snippets.insertTextLabel")}
+                      className="h-auto rounded-lg border border-default/70 bg-surface-secondary/50 p-0.5 text-[11px]"
                     >
-                      {t("dictionary.snippets.writeTab")}
-                    </button>
-                    <button
-                      type="button"
-                      role="tab"
-                      aria-selected={showingPreview}
-                      onClick={() => setEditorTab("preview")}
-                      className={cn(
-                        "inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition-colors",
-                        showingPreview
-                          ? "bg-surface-primary text-primary shadow-2xs"
-                          : "text-secondary hover:text-primary"
-                      )}
-                    >
-                      <Eye size={11} className="text-brand-solid/80" />
-                      <span>{t("dictionary.snippets.previewTab")}</span>
-                      <span className="rounded bg-surface-secondary px-1 text-[10px] tabular-nums text-secondary">
-                        {referencedVariables.size}
-                      </span>
-                    </button>
-                  </div>
+                      <TabsTrigger
+                        value="write"
+                        className="h-auto px-2 py-0.5 text-[11px] data-[state=active]:shadow-2xs"
+                      >
+                        {t("dictionary.snippets.writeTab")}
+                      </TabsTrigger>
+                      <TabsTrigger
+                        value="preview"
+                        aria-label={`${t("dictionary.snippets.previewTab")} (${t("dictionary.snippets.variablesCount", { count: referencedVariables.size })})`}
+                        className="h-auto gap-1 px-2 py-0.5 text-[11px] data-[state=active]:shadow-2xs"
+                      >
+                        <Eye size={11} className="text-brand-solid/80" />
+                        <span>{t("dictionary.snippets.previewTab")}</span>
+                        <span
+                          aria-hidden="true"
+                          className="rounded bg-surface-secondary px-1 text-[10px] tabular-nums text-secondary"
+                        >
+                          {referencedVariables.size}
+                        </span>
+                      </TabsTrigger>
+                    </TabsList>
+                  </Tabs>
                 )}
               </div>
 
               <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-default bg-surface-primary shadow-sm transition-colors duration-200 hover:border-hover focus-within:border-focus focus-within:ring-2 focus-within:ring-focus/20">
-                {showingPreview ? (
-                  <div className="min-h-[min(140px,24vh)] flex-auto overflow-y-auto overscroll-contain bg-surface-secondary/20 px-3.5 py-3">
-                    <p
-                      dir="auto"
-                      className="whitespace-pre-wrap break-words text-sm leading-relaxed text-primary/90"
-                    >
-                      {resolvedPreview}
-                    </p>
-                  </div>
-                ) : (
+                <div className="relative flex min-h-0 flex-auto flex-col">
                   <Textarea
                     dir="auto"
                     id="snippet-replacement"
                     ref={replacementRef}
                     autoFocus={isEditing}
+                    aria-hidden={showingPreview || undefined}
+                    tabIndex={showingPreview ? -1 : undefined}
                     value={replacement}
                     onChange={(e) => {
                       setReplacement(e.target.value);
@@ -537,19 +520,30 @@ function SnippetEditorDialog({
                         setVarPickerOpen(true);
                       }
                     }}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && canSave) {
-                        e.preventDefault();
-                        onSave({ trigger: trimmedTrigger, replacement: replacement.trim() });
-                      }
-                    }}
                     placeholder={t("dictionary.snippets.replacementPlaceholder")}
                     className={cn(
-                      "input-inline min-h-[min(140px,24vh)] flex-auto resize-none overflow-y-auto overscroll-contain rounded-none border-0 bg-transparent px-3.5 pb-3 pt-3 text-sm leading-relaxed shadow-none ring-0 hover:border-0 focus:border-0 focus:ring-0 focus-visible:border-0 focus-visible:ring-0",
-                      !expanded && "field-sizing-content"
+                      "input-inline flex-auto resize-none overflow-y-auto overscroll-contain rounded-none border-0 bg-transparent leading-relaxed shadow-none focus:ring-0",
+                      expanded
+                        ? "min-h-0"
+                        : "field-sizing-content min-h-[clamp(56px,calc(82vh-465px),140px)]",
+                      showingPreview && "invisible pointer-events-none"
                     )}
                   />
-                )}
+                  {showingPreview && (
+                    <div
+                      role="tabpanel"
+                      aria-label={t("dictionary.snippets.previewTab")}
+                      className="absolute inset-0 overflow-y-auto overscroll-contain bg-surface-secondary/20 px-3.5 py-3"
+                    >
+                      <p
+                        dir="auto"
+                        className="whitespace-pre-wrap break-words text-sm leading-relaxed text-primary/90"
+                      >
+                        {resolvedPreview}
+                      </p>
+                    </div>
+                  )}
+                </div>
                 <div className="flex shrink-0 items-center justify-between gap-2 border-t border-default/50 bg-surface-secondary/25 px-3 py-2">
                   <span className="hidden text-[11px] text-secondary/70 sm:inline">
                     {showingPreview
@@ -585,6 +579,21 @@ function SnippetEditorDialog({
             </Button>
           </DialogFooter>
         </form>
+
+        <button
+          type="button"
+          onClick={toggleExpanded}
+          aria-pressed={expanded}
+          aria-label={expandLabel}
+          title={expandLabel}
+          className="absolute end-[52px] top-4 rounded-full p-1.5 opacity-50 ring-offset-surface-primary transition-[opacity,background-color] hover:bg-surface-secondary/50 hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 dark:hover:bg-surface-tertiary"
+        >
+          {expanded ? (
+            <Minimize size={15} className="text-secondary" />
+          ) : (
+            <Maximize size={15} className="text-secondary" />
+          )}
+        </button>
       </DialogContent>
     </Dialog>
   );

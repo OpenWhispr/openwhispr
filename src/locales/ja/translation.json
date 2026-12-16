@@ -4835,7 +4835,6 @@
       "whenISay": "こう話したとき",
       "insertTextLabel": "挿入するテキスト",
       "slashHint": "/ を入力して変数を挿入",
-      "previewLabel": "ライブプレビュー",
       "variablesCount_other": "{{count}} 個の変数",
       "variables": {
         "buttonLabel": "変数",

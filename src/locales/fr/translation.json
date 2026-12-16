@@ -5500,7 +5500,6 @@
       "whenISay": "Quand je dis",
       "insertTextLabel": "Insérer le texte",
       "slashHint": "Tapez / pour insérer une variable",
-      "previewLabel": "Aperçu en direct",
       "variablesCount_one": "{{count}} variable",
       "variablesCount_other": "{{count}} variables",
       "variables": {
@@ -5544,8 +5543,8 @@
       "variablesCount_many": "{{count}} variables",
       "search": "Rechercher des snippets",
       "searchPlaceholder": "Rechercher des snippets…",
-      "expandEditor": "Agrandir l’éditeur",
-      "collapseEditor": "Réduire l’éditeur",
+      "expandEditor": "Agrandir l'éditeur",
+      "collapseEditor": "Réduire l'éditeur",
       "writeTab": "Écrire",
       "previewTab": "Aperçu"
     },

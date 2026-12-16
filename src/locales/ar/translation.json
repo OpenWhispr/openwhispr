@@ -2392,7 +2392,6 @@
       "whenISay": "عندما أقول",
       "insertTextLabel": "أدرج النص",
       "slashHint": "اكتب / لإدراج متغير",
-      "previewLabel": "معاينة مباشرة",
       "variablesCount_zero": "{{count}} متغير",
       "variablesCount_one": "متغير واحد ({{count}})",
       "variablesCount_two": "متغيران ({{count}})",

@@ -5491,7 +5491,6 @@
       "whenISay": "When I say",
       "insertTextLabel": "Insert text",
       "slashHint": "Type / to insert a variable",
-      "previewLabel": "Live preview",
       "variablesCount_one": "{{count}} variable",
       "variablesCount_other": "{{count}} variables",
       "variables": {

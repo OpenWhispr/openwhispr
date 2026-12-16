@@ -4962,7 +4962,6 @@
       "whenISay": "Cuando diga",
       "insertTextLabel": "Insertar texto",
       "slashHint": "Escribe / para insertar una variable",
-      "previewLabel": "Vista previa",
       "variablesCount_one": "{{count}} variable",
       "variablesCount_other": "{{count}} variables",
       "variables": {

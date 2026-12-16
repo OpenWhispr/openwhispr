@@ -4910,7 +4910,6 @@
       "whenISay": "Quando dico",
       "insertTextLabel": "Inserisci testo",
       "slashHint": "Digita / per inserire una variabile",
-      "previewLabel": "Anteprima dal vivo",
       "variablesCount_one": "{{count}} variabile",
       "variablesCount_other": "{{count}} variabili",
       "variables": {

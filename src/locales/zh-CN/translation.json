@@ -4907,7 +4907,6 @@
       "whenISay": "当我说出",
       "insertTextLabel": "插入文本",
       "slashHint": "输入 / 插入变量",
-      "previewLabel": "实时预览",
       "variablesCount_other": "{{count}} 个变量",
       "variables": {
         "buttonLabel": "变量",
