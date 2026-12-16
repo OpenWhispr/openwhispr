@@ -85,9 +85,7 @@ export function useAssemblyAiDictationCleanup(): boolean {
 /** Whether enterprise policy and managed-cleanup scope allow selecting Gemini Smart mode. */
 export function useGeminiSmartModeAllowed(): boolean {
   const policy = usePolicySnapshot();
-  const cleanupSetup = useSettingsStore(
-    (state) => selectPolicyEffectiveSettings(state, policy).enterpriseSetupMode
-  );
+  const cleanupSetup = useSettingsStore((state) => state.enterpriseSetupMode);
   const cleanup = useManagedScopeResolution("dictationCleanup", cleanupSetup);
   return isGeminiSmartCleanupAllowedByPolicy(policy) && cleanup.kind === "manual";
 }

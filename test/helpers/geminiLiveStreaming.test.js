@@ -2440,6 +2440,26 @@ test("smart mode: turnComplete settles Smart turns, ignores trailing duplicate a
       streaming.handleMessage(JSON.stringify({ serverContent: { turnComplete: true } }));
       assert.equal(streaming._turnEnded, false);
 
+      // Once that single trailing turnComplete is consumed, a subsequent textless Turn 2
+      // closing on turnComplete must still settle cleanly.
+      streaming.handleMessage(JSON.stringify({ serverContent: { turnComplete: true } }));
+      assert.equal(streaming._turnEnded, true);
+
+      // When generationComplete and turnComplete arrive in the same frame, a subsequent
+      // textless turn closing with turnComplete must also settle cleanly.
+      streaming.handleMessage(
+        JSON.stringify({
+          serverContent: {
+            inputTranscription: { text: "Combined frame." },
+            generationComplete: true,
+            turnComplete: true,
+          },
+        })
+      );
+      streaming._turnEnded = false;
+      streaming.handleMessage(JSON.stringify({ serverContent: { turnComplete: true } }));
+      assert.equal(streaming._turnEnded, true);
+
       // Non-string text must not throw or prevent turnComplete in the same frame from settling.
       streaming.handleMessage(
         JSON.stringify({

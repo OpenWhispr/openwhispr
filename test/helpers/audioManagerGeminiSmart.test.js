@@ -142,6 +142,28 @@ test("Gemini Smart batch dictation forwards geminiMode and forces verbatim for a
   assert.equal(payloads.length, 4);
   assert.equal(payloads[3].geminiMode, undefined);
   assert.equal(capturedOptions.geminiSmart, undefined);
+
+  // Failover with pinned metadata.geminiMode="smart" still re-checks policy on batch fallback.
+  const { usePolicyStore } = await loaded.vite.ssrLoadModule("/stores/policyStore.ts");
+  const { managedPolicy } = require("./harness/policyFixtures");
+  loaded.setSettings(baseSettings);
+  usePolicyStore.setState({
+    status: "managed",
+    policy: managedPolicy({
+      transcription: { allowedModes: ["providers"], allowedByokProviders: ["gemini"] },
+      llm: { allowedModes: ["local"] },
+    }),
+  });
+  try {
+    await manager.processWithOpenAIAPI(new Blob([new ArrayBuffer(8)], { type: "audio/webm" }), {
+      geminiMode: "smart",
+    });
+    assert.equal(payloads.length, 5);
+    assert.equal(payloads[4].geminiMode, undefined);
+    assert.equal(capturedOptions.geminiSmart, undefined);
+  } finally {
+    usePolicyStore.setState({ status: "unmanaged", policy: null });
+  }
 });
 
 test("Gemini Smart stands in for standard cleanup unless custom prompt or Tone & Style is active", async (t) => {

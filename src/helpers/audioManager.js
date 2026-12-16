@@ -4702,6 +4702,7 @@ class AudioManager {
         const audioBuffer = await optimizedAudio.arrayBuffer();
         requestController.signal.throwIfAborted();
         const priorityDictionary = this.getCustomDictionaryPromptTiers().flat().join(", ") || null;
+        const geminiSmartAllowed = canUseGeminiSmartCleanup();
         const proxyArgs = {
           audioBuffer,
           durationSeconds,
@@ -4714,13 +4715,16 @@ class AudioManager {
           sarvamMode: metadata.sarvamMode,
           sarvamCaptureId: metadata.sarvamCaptureId,
           geminiMode:
-            metadata.geminiMode ??
-            resolveEffectiveGeminiMode(apiSettings, {
-              voiceAgentRequested: this.voiceAgentRequested,
-              translationRequested: this.translationRequested,
-              providerLlmAllowed: canUseGeminiSmartCleanup(),
-              cleanupReachable: Boolean(getEffectiveCleanupModel() || isCloudCleanupMode()),
-            }),
+            metadata.geminiMode !== undefined
+              ? metadata.geminiMode === "smart" && geminiSmartAllowed
+                ? "smart"
+                : "verbatim"
+              : resolveEffectiveGeminiMode(apiSettings, {
+                  voiceAgentRequested: this.voiceAgentRequested,
+                  translationRequested: this.translationRequested,
+                  providerLlmAllowed: geminiSmartAllowed,
+                  cleanupReachable: Boolean(getEffectiveCleanupModel() || isCloudCleanupMode()),
+                }),
           priorityDictionaryPrompt: this.getWhisperPrompt(apiSettings, priorityDictionary),
           keyterms: limitBatchKeyterms(this.getKeyterms()),
         };

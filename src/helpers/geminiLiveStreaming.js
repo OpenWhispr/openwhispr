@@ -980,16 +980,25 @@ class GeminiLiveStreaming {
 
       // The server closes a turn on trailing silence, often before the hotkey is
       // released; that generationComplete already answers the final. In SMART mode,
-      // some turns end with turnComplete instead; ignore a trailing turnComplete
-      // after generationComplete so it cannot close a newly reopened turn.
+      // some turns end with turnComplete instead; ignore a single trailing
+      // turnComplete after generationComplete so it cannot close a reopened turn.
+      const isTrailingDuplicateTurnComplete =
+        this._smartMode &&
+        !this.meetingMode &&
+        !serverContent.generationComplete &&
+        Boolean(serverContent.turnComplete) &&
+        this._generationCompletedThisTurn;
+      if (isTrailingDuplicateTurnComplete) {
+        this._generationCompletedThisTurn = false;
+      }
       const isSmartTurnComplete =
         this._smartMode &&
         !this.meetingMode &&
         Boolean(serverContent.turnComplete) &&
-        !this._generationCompletedThisTurn;
+        !isTrailingDuplicateTurnComplete;
       if (serverContent.generationComplete || isSmartTurnComplete) {
         if (serverContent.generationComplete) {
-          this._generationCompletedThisTurn = true;
+          this._generationCompletedThisTurn = !serverContent.turnComplete;
         }
         if (this._audioStreamEndSentAt !== null && this._asrFinalMs === null) {
           this._asrFinalMs = Math.max(0, this._now() - this._audioStreamEndSentAt);
