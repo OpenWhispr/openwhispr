@@ -63,10 +63,21 @@ test("Unload model when idle toggle renders only for local Whisper with an acces
     useLocalWhisper: true,
     onLocalModelSelect: noop,
     onModeChange: noop,
+    afterLocalModels: React.createElement(
+      "div",
+      { "data-testid": "live-preview-slot" },
+      "Live Transcription Preview"
+    ),
   });
 
+  const previewSlot = container.querySelector('[data-testid="live-preview-slot"]');
   const toggle = container.querySelector(`button[role="switch"][aria-label="${label}"]`);
+  assert.ok(previewSlot, "renders afterLocalModels slot");
   assert.ok(toggle, "switch renders with accessible aria-label");
+  assert.ok(
+    Boolean(previewSlot.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING),
+    "idle-unload switch appears below Live Transcription Preview"
+  );
   assert.equal(toggle.getAttribute("aria-checked"), "false");
   assert.ok(container.textContent.includes(help), "renders help description");
 

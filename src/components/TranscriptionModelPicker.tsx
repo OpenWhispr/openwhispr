@@ -12,7 +12,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 import { Download, Trash2, Cloud, Lock, X, Zap, Check, CircleAlert } from "./icons";
 import { ProviderIcon } from "./ui/ProviderIcon";
 import { Toggle } from "./ui/toggle";
-import { SettingsRow } from "./ui/SettingsSection";
+import { SettingsPanel, SettingsPanelRow, SettingsRow } from "./ui/SettingsSection";
 import { LocalModelPolicyNotice } from "./ui/LocalModelPolicyNotice";
 import { ProviderTabs } from "./ui/ProviderTabs";
 import ModelCardList from "./ui/ModelCardList";
@@ -411,6 +411,7 @@ interface TranscriptionModelPickerProps {
   variant?: "onboarding" | "settings";
   mode?: "cloud" | "local";
   streamingOnly?: boolean;
+  afterLocalModels?: ReactNode;
 }
 
 const CLOUD_PROVIDER_TABS = [
@@ -674,6 +675,7 @@ export default function TranscriptionModelPicker({
   variant = "settings",
   mode,
   streamingOnly = false,
+  afterLocalModels,
 }: TranscriptionModelPickerProps) {
   const registryVersion = useRegistryVersion();
   const { t, i18n } = useTranslation();
@@ -2606,21 +2608,26 @@ export default function TranscriptionModelPicker({
             {usesParakeetManager(internalLocalProvider) && renderParakeetModels()}
           </div>
 
+          {afterLocalModels}
+
           {internalLocalProvider === "whisper" &&
             Object.keys(WHISPER_MODEL_INFO).some((id) =>
               isLocalModelAllowedByPolicy(policyState, "transcription", id)
             ) && (
-              <SettingsRow
-                label={t("transcription.unloadWhenIdle.label")}
-                description={t("transcription.unloadWhenIdle.help")}
-                className="pt-1"
-              >
-                <Toggle
-                  checked={unloadTranscriptionModelWhenIdle}
-                  onChange={setUnloadTranscriptionModelWhenIdle}
-                  ariaLabel={t("transcription.unloadWhenIdle.label")}
-                />
-              </SettingsRow>
+              <SettingsPanel>
+                <SettingsPanelRow>
+                  <SettingsRow
+                    label={t("transcription.unloadWhenIdle.label")}
+                    description={t("transcription.unloadWhenIdle.help")}
+                  >
+                    <Toggle
+                      checked={unloadTranscriptionModelWhenIdle}
+                      onChange={setUnloadTranscriptionModelWhenIdle}
+                      ariaLabel={t("transcription.unloadWhenIdle.label")}
+                    />
+                  </SettingsRow>
+                </SettingsPanelRow>
+              </SettingsPanel>
             )}
         </>
       )}

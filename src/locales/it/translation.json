@@ -1029,7 +1029,7 @@
   "transcription": {
     "unloadWhenIdle": {
       "label": "Rimuovi il modello quando inattivo",
-      "help": "Libera la RAM e la memoria della GPU dopo 5 minuti di inattività, così la GPU di un portatile può andare in sospensione. La trascrizione successiva ricarica il modello. Si applica a tutte le funzioni che usano Whisper locale."
+      "help": "Libera la RAM e la memoria della GPU dopo 5 minuti di inattività, così la GPU di un portatile può andare in sospensione. La prima trascrizione dopo una pausa sarà più lenta mentre il modello viene ricaricato. Si applica a tutte le funzioni che usano Whisper locale."
     },
     "modelCard": "Scheda del modello",
     "deleteModel": {
