@@ -149,6 +149,7 @@ function SnippetVariablePicker({
   const insertedOnCloseRef = useRef(false);
   const open = popoverOpen ?? internalOpen;
   const setOpen = (next: boolean) => {
+    if (next) insertedOnCloseRef.current = false;
     if (onPopoverOpenChange) onPopoverOpenChange(next);
     else setInternalOpen(next);
     if (!next) setSearch("");
