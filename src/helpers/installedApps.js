@@ -149,7 +149,9 @@ async function listWindowsInstalledApps() {
                 $rawExe = if ($Matches[1]) { $Matches[1] } else { $Matches[2] }
                 $exe = [System.IO.Path]::GetFileName($rawExe)
               }
-              if ($exe -notmatch 'unins|setup|update|install') {
+              # A browser's installed web app starts through its proxy but runs in the
+              # browser, so only a website rule can tell it apart.
+              if ($exe -notmatch 'unins|setup|update|install|_proxy\\.exe$') {
                 $items += [PSCustomObject]@{ name = $_.BaseName; appId = $exe }
               }
             }

@@ -314,19 +314,16 @@ const MAX_RULE_MATCHERS = 100;
 const SITE_HOST_PATTERN =
   /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{2,59})$/i;
 
-// Well-known browser tab title brand suffixes for sites whose page title differs
-// from their bare host label (used when urlHost isn't exposed, e.g. Windows/Linux).
+// Site names page titles end with that the host doesn't carry, for browsers that
+// don't expose the URL (Windows, Linux). SITE_TITLES covers the ones it does.
 const RULE_SITE_TITLE_ALIASES = {
   "docs.google.com": ["google docs", "google sheets", "google slides"],
   "mail.google.com": ["gmail"],
-  "mail.proton.me": ["proton mail"],
+  "teams.live.com": ["microsoft teams"],
+  "icloud.com": ["icloud", "icloud mail"],
   "atlassian.net": ["jira", "confluence", "atlassian"],
-  "x.com": ["x", "twitter"],
+  "x.com": ["twitter"],
   "twitter.com": ["x", "twitter"],
-  "linear.app": ["linear"],
-  "github.com": ["github"],
-  "slack.com": ["slack"],
-  "whatsapp.com": ["whatsapp", "whatsapp business"],
 };
 
 const GENERIC_SUBDOMAIN_LABELS = new Set([
@@ -353,8 +350,12 @@ const GENERIC_SUBDOMAIN_LABELS = new Set([
 // Only multi-tenant workspace hosts inherit parent title aliases on subdomains
 // (e.g. "acme.atlassian.net" -> Jira/Confluence); distinct services like
 // "gist.github.com" must not inherit "github.com" title aliases.
-const MULTI_TENANT_ALIAS_DOMAINS = new Set(["atlassian.net", "slack.com"]);
+const MULTI_TENANT_ALIAS_DOMAINS = ["atlassian.net", "slack.com"];
 const GENERIC_WEB_PREFIX_LABELS = new Set(["www", "app", "web", "m", "mobile"]);
+const GITHUB_THREAD_TITLE = /^(?:pull request|issue|discussion) #\d+$/;
+const GITHUB_REPO_TITLE = /^[^/\s]+\/[^/\s:]+(?::|$)/;
+// Linux cuts a process name to this many characters.
+const LINUX_PROCESS_NAME_LENGTH = 15;
 
 function normalizeRuleHost(raw) {
   if (typeof raw !== "string") return "";
@@ -412,15 +413,15 @@ function containsExactSpaceToken(haystack, needle) {
 }
 
 function getSiteTitleAliases(host) {
-  if (Object.hasOwn(RULE_SITE_TITLE_ALIASES, host)) {
-    return RULE_SITE_TITLE_ALIASES[host];
-  }
-  for (const domain of MULTI_TENANT_ALIAS_DOMAINS) {
-    if (host.endsWith(`.${domain}`) && Object.hasOwn(RULE_SITE_TITLE_ALIASES, domain)) {
-      return RULE_SITE_TITLE_ALIASES[domain];
-    }
-  }
-  return [];
+  const listedIn = (site) => CATEGORIES.find((category) => SITE_HOSTS[category].includes(site));
+  const [prefix, ...parent] = host.split(".");
+  const site =
+    MULTI_TENANT_ALIAS_DOMAINS.find((domain) => host.endsWith(`.${domain}`)) ??
+    (!listedIn(host) && GENERIC_WEB_PREFIX_LABELS.has(prefix) ? parent.join(".") : host);
+  return [
+    ...(RULE_SITE_TITLE_ALIASES[site] ?? []),
+    ...(SITE_TITLES[listedIn(site)] ?? []).filter((title) => hostCarriesSite(site, title)),
+  ];
 }
 
 function deriveSiteBrandLabel(host) {
@@ -459,15 +460,17 @@ function matchesSiteRule(context, signature, targetHost) {
   const candidates = extractTitleCandidates(context.windowTitle);
   if (candidates.length === 0) return false;
 
-  // GitHub PR/Issue/Repo pages often format as "Title · Pull Request #12 · org/repo"
-  // or "GitHub - org/repo: desc".
-  if (cleanTarget === "github.com") {
-    if (
-      (segments[0] === "github" && /^[^/\s]+\/[^/\s]+/.test(segments[1] || "")) ||
-      segments.some((s) => /^(?:pull request|issue|discussion) #\d+$/i.test(s))
-    ) {
-      return true;
-    }
+  // GitHub ends many titles with the repository instead of its own name:
+  // "Title · Pull Request #12 · org/repo" or "GitHub - org/repo: desc".
+  if (
+    cleanTarget === "github.com" &&
+    segments.some(
+      (segment, index) =>
+        (GITHUB_THREAD_TITLE.test(segment) || (index === 0 && segment === "github")) &&
+        GITHUB_REPO_TITLE.test(segments[index + 1] ?? "")
+    )
+  ) {
+    return true;
   }
 
   const aliases = getSiteTitleAliases(cleanTarget);
@@ -476,6 +479,16 @@ function matchesSiteRule(context, signature, targetHost) {
     (segment) =>
       segment === cleanTarget || aliases.includes(segment) || (brandLabel && segment === brandLabel)
   );
+}
+
+// GNOME on Wayland only tells the process: "nautilus" for org.gnome.Nautilus,
+// "telegram-deskto" for org.telegram.desktop.
+function matchesProcessName(signature, appId, appName) {
+  if (/\s/.test(signature)) return false;
+  const labels = appId.split(".");
+  const isDesktopId = labels.length > 2;
+  const processName = (isDesktopId ? labels.at(-1) : appId).slice(0, LINUX_PROCESS_NAME_LENGTH);
+  return signature === processName || (isDesktopId && containsWholeToken(signature, appName));
 }
 
 function matchesAppRule(context, signature, match) {
@@ -488,6 +501,7 @@ function matchesAppRule(context, signature, match) {
 
   if (appId) {
     if (containsExactSpaceToken(signature, appId)) return true;
+    if (matchesProcessName(signature, appId, appName)) return true;
     // When an explicit appId (bundle ID, Windows .exe, or Linux WM_CLASS/binary)
     // is stored, avoid falling through to generic appName tokens on native apps
     // (e.g. "Code" must not match "code-insiders", and Apple Mail must not match
@@ -544,9 +558,23 @@ function sanitizeRuleMatchers(matchers) {
   return safe;
 }
 
+// Of several matching sites, a known URL takes the most specific host. A title
+// names the site but not whose workspace it is ("Board - Jira" on either of two
+// atlassian.net rules), so there only a rule that covers all of them is safe.
+function pickSiteRule(entries, hostKnown) {
+  const within = (host, site) => host === site || host.endsWith(`.${site}`);
+  return entries.find(({ match }) =>
+    entries.every((other) =>
+      hostKnown
+        ? within(match.urlHost, other.match.urlHost)
+        : within(other.match.urlHost, match.urlHost)
+    )
+  );
+}
+
 /**
  * Matches the focused app/window context against enabled user rules.
- * Precedence: most-specific matching site rule (longest host) > matching app rule (list order).
+ * Precedence: the site rule (see pickSiteRule) > matching app rule (list order).
  * Runs inside the main process so raw window titles and URLs never leave main.
  *
  * @param {{ appSignature?: string, windowTitle?: string, urlHost?: string } | null} context
@@ -559,17 +587,14 @@ function matchAppDictationRule(context, matchers) {
   if (safeMatchers.length === 0) return null;
   const signature = normalizeSignature(context.appSignature);
 
-  // 1. Site rules take precedence over browser app rules; longest matching host wins.
-  let bestSiteMatch = null;
-  for (const entry of safeMatchers) {
-    if (entry.match.kind !== "site") continue;
-    if (matchesSiteRule(context, signature, entry.match.urlHost)) {
-      if (!bestSiteMatch || entry.match.urlHost.length > bestSiteMatch.hostLen) {
-        bestSiteMatch = { id: entry.id, hostLen: entry.match.urlHost.length };
-      }
-    }
-  }
-  if (bestSiteMatch) return bestSiteMatch.id;
+  // 1. Site rules take precedence over browser app rules.
+  const siteRule = pickSiteRule(
+    safeMatchers.filter(
+      ({ match }) => match.kind === "site" && matchesSiteRule(context, signature, match.urlHost)
+    ),
+    Boolean(context.urlHost)
+  );
+  if (siteRule) return siteRule.id;
 
   // 2. Desktop app rules match in list order.
   for (const entry of safeMatchers) {

@@ -493,3 +493,48 @@ test("browser title fallback avoids false positives on search/video/subdomain pa
   assert.equal(matchAppDictationRule({ appSignature: "claude-code" }, linuxMatchers), null);
   assert.equal(matchAppDictationRule({ appSignature: "code" }, linuxMatchers), "r-code");
 });
+
+const inChrome = (title, ...hosts) =>
+  matchAppDictationRule(
+    { appSignature: "chrome.exe Chrome_WidgetWin_1", windowTitle: `${title} - Google Chrome` },
+    hosts.map((urlHost) => ({ id: urlHost, match: { kind: "site", urlHost } }))
+  );
+
+test("a GitHub thread title counts only beside its repository", () => {
+  const github = "github.com";
+  assert.equal(inChrome("Fix by sam · Pull Request #12 · acme/app", github), github);
+  assert.equal(inChrome("GitHub - acme/app: A tool", github), github);
+  assert.equal(inChrome("Fix login · Issue #12 · GitHub import · Settings · GitLab", github), null);
+});
+
+test("a title shared by two workspaces applies neither one's rule", () => {
+  const [acme, other, all] = ["acme.atlassian.net", "other.atlassian.net", "atlassian.net"];
+  assert.equal(inChrome("Board - Jira", acme), acme);
+  assert.equal(inChrome("Board - Jira", acme, other), null);
+  assert.equal(inChrome("Board - Jira", acme, all), all, "a rule for every workspace still holds");
+});
+
+test("sites the tone classifier knows match a rule by their title too", () => {
+  for (const [title, host] of [
+    ["Mail - Sam - Outlook", "outlook.office.com"],
+    ["Chat | Microsoft Teams", "teams.microsoft.com"],
+    ["Inbox - Yahoo Mail", "mail.yahoo.com"],
+    ["Telegram Web", "web.telegram.org"],
+    ["general - Acme - Slack", "app.slack.com"],
+  ]) {
+    assert.equal(inChrome(title, host), host);
+  }
+  assert.equal(inChrome("Sam - Google Chat", "docs.google.com"), null);
+});
+
+test("installed apps match the identity each platform reports", () => {
+  const matches = (appSignature, appId, appName) =>
+    matchAppDictationRule({ appSignature }, [{ id: "r", match: { kind: "app", appId, appName } }]);
+  assert.equal(matches("WindowsTerminal.exe CASCADIA", "WindowsTerminal.exe", "Terminal"), "r");
+  assert.equal(matches("olk.exe Olk Host", "olk.exe", "Outlook (new)"), "r");
+  // GNOME on Wayland reports the process name, cut to 15 characters.
+  assert.equal(matches("nautilus", "org.gnome.Nautilus", "Files"), "r");
+  assert.equal(matches("gnome-text-edit", "gnome-text-editor", "Text Editor"), "r");
+  assert.equal(matches("telegram-deskto", "org.telegram.desktop", "Telegram"), "r");
+  assert.equal(matches("Proton Mail ch.protonmail.desktop", "com.apple.mail", "Mail"), null);
+});
