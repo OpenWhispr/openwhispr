@@ -1,7 +1,12 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-const { parseOfflineMessage, parseOnlineMessages } = require("../../src/helpers/parakeetWsResult");
+const {
+  parseOfflineMessage,
+  parseOfflineResult,
+  buildSentenceTimingsFromTokens,
+  parseOnlineMessages,
+} = require("../../src/helpers/parakeetWsResult");
 
 test("offline sherpa message extracts JSON text", () => {
   assert.equal(parseOfflineMessage(JSON.stringify({ text: "hello world" })), "hello world");
@@ -105,5 +110,42 @@ test("online sherpa parser suppresses a partial for an already-finalized segment
       JSON.stringify({ text: "late partial", is_final: false, segment: 0 }),
     ]),
     "done"
+  );
+});
+
+test("parseOfflineResult and buildSentenceTimingsFromTokens map multi-sentence subword tokens to millisecond spans", () => {
+  const raw = JSON.stringify({
+    text: "Where did that come from? That came from Marco Rubio.",
+    tokens: [
+      " Where",
+      " did",
+      " that",
+      " come",
+      " from",
+      "?",
+      " That",
+      " came",
+      " from",
+      " Marco",
+      " Rubio",
+      ".",
+    ],
+    timestamps: [0.12, 0.36, 0.56, 0.76, 0.96, 1.16, 1.84, 2.08, 2.32, 2.56, 2.92, 3.36],
+    durations: [0.2, 0.16, 0.16, 0.16, 0.18, 0.08, 0.2, 0.2, 0.2, 0.32, 0.4, 0.08],
+  });
+  const parsed = parseOfflineResult(raw, "nemo_transducer");
+  assert.equal(parsed.text, "Where did that come from? That came from Marco Rubio.");
+  assert.equal(parsed.tokenTimings.length, 12);
+
+  const spans = buildSentenceTimingsFromTokens(parsed.text, parsed.tokenTimings);
+  assert.deepEqual(spans, [
+    { text: "Where did that come from?", startOffsetMs: 120, endOffsetMs: 1240 },
+    { text: "That came from Marco Rubio.", startOffsetMs: 1840, endOffsetMs: 3440 },
+  ]);
+
+  assert.equal(
+    buildSentenceTimingsFromTokens("Single sentence only.", parsed.tokenTimings),
+    null,
+    "single-sentence chunks skip timing metadata"
   );
 });

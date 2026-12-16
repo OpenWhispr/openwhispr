@@ -44,7 +44,7 @@ for (const durationSeconds of [3, 3.05]) {
         const pcm = execFileSync(
           getFFmpegPath(),
           ["-v", "error", "-i", "pipe:0", "-ar", "16000", "-ac", "1", "-f", "s16le", "pipe:1"],
-          { input: buffer, windowsHide: true }
+          { input: buffer, windowsHide: true, maxBuffer: 10 * 1024 * 1024 }
         );
         assert.ok(pcm.length >= 3200, `Azure rejects a ${pcm.length / 32000}s clip`);
         decoded.push(pcm);
@@ -435,5 +435,44 @@ test("when every chunk fails, the job reports the provider's error instead of a 
     (error) => error === refusal
   );
   assert.ok(calls >= 3);
+  assert.deepEqual(temporaryFiles(), before);
+});
+
+test("long managed uploads snap chunk boundaries to natural silence without exceeding maxUploadBytes", async () => {
+  const before = temporaryFiles();
+  const maxUploadBytes = 1040000; // rawSegmentDuration = floor((1040000 - 65536) / 16000) = 60s (>= 60s)
+  const source = audio(66);
+  // Tone everywhere except a natural 0.8s silence gap at [42.0s .. 42.8s] (inside [30s .. 60s] window)
+  const totalSamples = (source.length - 44) / 2;
+  for (let frame = 0; frame < totalSamples; frame++) {
+    const sec = frame / 24000;
+    if (sec >= 42.0 && sec <= 42.8) continue;
+    source.writeInt16LE(
+      Math.round(10000 * Math.sin((2 * Math.PI * 440 * frame) / 24000)),
+      44 + frame * 2
+    );
+  }
+  const chunkDurations = [];
+  const result = await transcribeManagedAudioFile({
+    audioBuffer: source,
+    fileName: "meeting-long.wav",
+    maxUploadBytes,
+    transcribe: async (buffer) => {
+      assert.ok(buffer.length <= maxUploadBytes);
+      const pcm = execFileSync(
+        getFFmpegPath(),
+        ["-v", "error", "-i", "pipe:0", "-ar", "16000", "-ac", "1", "-f", "s16le", "pipe:1"],
+        { input: buffer, windowsHide: true, maxBuffer: 10 * 1024 * 1024 }
+      );
+      chunkDurations.push(pcm.length / 32000);
+      return `chunk-${chunkDurations.length}`;
+    },
+  });
+  assert.equal(chunkDurations.length, 2);
+  assert.ok(
+    chunkDurations[0] > 41.5 && chunkDurations[0] < 43.3,
+    `expected first chunk to snap into the 42.0-42.8s pause, got ${chunkDurations[0].toFixed(2)}s`
+  );
+  assert.equal(result.text, "chunk-1 chunk-2");
   assert.deepEqual(temporaryFiles(), before);
 });

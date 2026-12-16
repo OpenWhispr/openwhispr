@@ -4,7 +4,7 @@ require("./src/helpers/authSessionUrl").captureShellEnv(process.env);
 
 // Chromium picks the display backend before JS runs, so appendSwitch is too
 // late — the flag has to come from a relaunch.
-const { XWAYLAND_FLAG, shouldForceXWayland } = require("./src/helpers/xwayland");
+const { shouldForceXWayland, xwaylandLaunchFlags } = require("./src/helpers/xwayland");
 const { createHotkeyRepeatGate } = require("./src/helpers/hotkeyRepeatGate");
 const { shouldDisableGpuCompositing } = require("./src/helpers/linuxGpuCompositing");
 const {
@@ -17,7 +17,7 @@ const initialLinuxControl =
 
 if (!initialLinuxControl && shouldForceXWayland(process.argv)) {
   const { spawn } = require("child_process");
-  spawn(process.execPath, [...process.argv.slice(1), XWAYLAND_FLAG], {
+  spawn(process.execPath, [...process.argv.slice(1), ...xwaylandLaunchFlags(process.argv)], {
     stdio: "inherit",
     detached: true,
   }).unref();
@@ -169,6 +169,7 @@ function getOAuthProtocol() {
 const OAUTH_PROTOCOL = getOAuthProtocol();
 
 const { registerLinuxUrlSchemeHandler } = require("./src/helpers/linuxUrlSchemeHandler");
+const { resolveProtocolAppPath } = require("./src/helpers/protocolAppPath");
 
 function shouldRegisterProtocolWithAppArg() {
   return Boolean(process.defaultApp) || isElectronBinaryExec();
@@ -228,7 +229,7 @@ function isOAuthSchemeRegistered() {
 // can launch the project app instead of opening bare Electron.
 function getProtocolAppArgs() {
   if (!shouldRegisterProtocolWithAppArg()) return [];
-  return [process.argv[1] ? path.resolve(process.argv[1]) : path.resolve(".")];
+  return [resolveProtocolAppPath(process.argv)];
 }
 
 // Register custom protocol for OAuth callbacks.
@@ -640,9 +641,11 @@ function initializeCoreManagers() {
     // deletes it, #2168) was no loss: drop its flag as a delete would, so no
     // notice names it, even after an upgrade clears the remembered failure.
     const failedBackends = WhisperManager.resolveFailedGpuBackends(process.env.WHISPER_GPU_FAILED);
+    const llamaGpuFailed = process.env.LLAMA_GPU_FAILED === "true";
     for (const { manager, enabledEnvVar, backend } of gpuPacks) {
+      const packFailed = backend ? failedBackends.includes(backend) : llamaGpuFailed;
       if (
-        failedBackends.includes(backend) &&
+        packFailed &&
         process.env[enabledEnvVar] === "true" &&
         !manager.isDownloaded() &&
         !manager.needsUpdate()
@@ -660,21 +663,28 @@ function initializeCoreManagers() {
     if (orphanedPacks.length > 0) {
       require("./src/helpers/gpuPackMigrationNotice").recordOnce(orphanedPacks);
     }
-    // A pack an older release installed that this version can't use (#2424)
+    // A pack an older release installed that this version can't use (#2424, #3822)
     // otherwise looks like a pack that was never downloaded: say so once per
     // app version, even to a user who already saw the orphan notice for it.
-    // Only whisper packs can be outdated, so only a user on local whisper
-    // (the only mode whose Settings shows the pack) is told.
+    // Only notify for packs whose engine is actually configured locally.
     const outdatedPacks = detectOutdatedGpuPacks(gpuPacks);
     if (outdatedPacks.length > 0) {
       const whisperInUse = !!process.env.LOCAL_WHISPER_MODEL;
+      const localLlmInUse = Boolean(
+        process.env.LOCAL_CLEANUP_MODEL ||
+        process.env.LOCAL_REASONING_MODEL ||
+        process.env.LOCAL_DICTATION_AGENT_MODEL
+      );
+      const relevantOutdatedPacks = outdatedPacks.filter((packName) =>
+        packName === llamaVulkanManager.config.name ? localLlmInUse : whisperInUse
+      );
       debugLogger.info("GPU packs from an older release need re-downloading", {
         packs: outdatedPacks,
-        notified: whisperInUse,
+        notified: relevantOutdatedPacks.length > 0,
       });
-      if (whisperInUse) {
+      if (relevantOutdatedPacks.length > 0) {
         require("./src/helpers/gpuPackMigrationNotice").recordOnce(
-          outdatedPacks,
+          relevantOutdatedPacks,
           `outdated-${app.getVersion()}`
         );
       }
@@ -1626,8 +1636,11 @@ async function startApp() {
   if (managedDevicePolicy.getSnapshot().localOnly) await effectivePolicyReady;
   await environmentManager.init();
   // After any upgrade the GPU gets one fresh attempt: clear the remembered
-  // failure before the whisper pre-warm below resolves its GPU backend.
-  resetWhisperGpuFailureOnUpgrade(environmentManager);
+  // failure before pre-warm resolves GPU backends, including the already-
+  // constructed LlamaServerManager singleton.
+  if (resetWhisperGpuFailureOnUpgrade(environmentManager)) {
+    require("./src/helpers/modelManagerBridge").default.serverManager.clearGpuFailure();
+  }
   registerSidecars();
   startAuthBridgeServer();
 
@@ -1995,8 +2008,6 @@ async function startApp() {
         if (mainWindowLive && windowManager.isDictationProcessing()) {
           debugLogger?.debug("[Globe] Ignored — dictation processing");
         } else if (mainWindowLive) {
-          // Capture target app PID BEFORE showing the overlay
-          const targetPidPromise = textEditMonitor?.captureTargetPid?.();
           const activationMode = windowManager.getActivationMode();
           if (activationMode === "push") {
             const now = Date.now();
@@ -2004,6 +2015,8 @@ async function startApp() {
               debugLogger?.debug("[Globe] Ignored — cooldown active");
               return;
             }
+            // Capture target app PID BEFORE showing the overlay
+            const targetPidPromise = textEditMonitor?.captureTargetPid?.();
             windowManager.showDictationPanel({ reposition: true, targetPidPromise });
             windowManager.sendPrepareDictation();
             const pressTime = now;
@@ -2125,11 +2138,11 @@ async function startApp() {
       if (windowManager.isDictationProcessing()) return;
 
       const activationMode = windowManager.getActivationMode();
-      const targetPidPromise = textEditMonitor?.captureTargetPid?.();
       if (activationMode === "push") {
         if (rightModActiveKey && rightModActiveKey !== modifier) return;
         const now = Date.now();
         if (now - rightModLastStopTime < POST_STOP_COOLDOWN_MS) return;
+        const targetPidPromise = textEditMonitor?.captureTargetPid?.();
         windowManager.showDictationPanel({ reposition: true, targetPidPromise });
         windowManager.sendPrepareDictation();
         const pressTime = now;
@@ -2215,12 +2228,12 @@ async function startApp() {
       if (windowManager.isDictationProcessing()) return;
 
       const activationMode = windowManager.getActivationMode();
-      const targetPidPromise = textEditMonitor?.captureTargetPid?.();
 
       if (activationMode === "push") {
         if (mouseButtonActiveButton && mouseButtonActiveButton !== button) return;
         const now = Date.now();
         if (now - mouseButtonLastStopTime < POST_STOP_COOLDOWN_MS) return;
+        const targetPidPromise = textEditMonitor?.captureTargetPid?.();
         windowManager.showDictationPanel({ reposition: true, targetPidPromise });
         windowManager.sendPrepareDictation();
         const pressTime = now;
@@ -2729,6 +2742,7 @@ function performSyncTeardown() {
   if (linuxPortalAudioManager) linuxPortalAudioManager.stop().catch(() => {});
   if (windowsLoopbackAudioManager) windowsLoopbackAudioManager.stop().catch(() => {});
   if (meetingAecManager) meetingAecManager.stop().catch(() => {});
+  require("./src/helpers/mediaPlayer").close();
   if (ipcHandlers) ipcHandlers._cleanupTextEditMonitor();
   if (textEditMonitor) textEditMonitor.stopMonitoring();
   if (updateManager) updateManager.cleanup();

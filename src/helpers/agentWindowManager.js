@@ -87,7 +87,7 @@ class AgentWindowManager {
     const win = this._ensureWindow();
     const external = !(win.isVisible() && win.isFocused());
     let targetPidPromise;
-    if (external) {
+    if (external && !this.isRecording()) {
       targetPidPromise = windowManager.textEditMonitor?.captureTargetPid?.();
       void windowManager.selectionManager?.captureTarget?.({ force: true });
       this._readSlackTitle(targetPidPromise);

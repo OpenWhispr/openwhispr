@@ -160,6 +160,7 @@ export const useAudioRecording = (toast, options = {}) => {
   const pushForceStoppedRef = useRef(false);
   const stopLockRef = useRef(false);
   const preparationGenerationRef = useRef(0);
+  const mediaSessionIdRef = useRef(null);
   const dictationErrorGenerationRef = useRef(0);
   const wasRecordingRef = useRef(false);
   const pastesInFlightRef = useRef(0);
@@ -237,6 +238,20 @@ export const useAudioRecording = (toast, options = {}) => {
       });
     if (state === "idle") recordingAttemptRef.current = null;
     return reply;
+  }, []);
+
+  const startMediaPauseSession = useCallback(() => {
+    if (mediaSessionIdRef.current || !getSettings().pauseMediaOnDictation) return;
+    const sessionId = crypto.randomUUID();
+    mediaSessionIdRef.current = sessionId;
+    window.electronAPI?.pauseMediaPlayback?.(sessionId);
+  }, []);
+
+  const endMediaPauseSession = useCallback(() => {
+    const sessionId = mediaSessionIdRef.current;
+    if (!sessionId) return;
+    mediaSessionIdRef.current = null;
+    window.electronAPI?.resumeMediaPlayback?.(sessionId, getSettings().pauseMediaOnDictation);
   }, []);
 
   const reserveRecording = useCallback(() => {
@@ -481,6 +496,7 @@ export const useAudioRecording = (toast, options = {}) => {
         // until the next hotkey press. Honor it now that we started.
         if (didStart && stopRequestedDuringStartRef.current && manager.getState().isRecording) {
           window.electronAPI?.unregisterCancelHotkey?.();
+          endMediaPauseSession();
           // Cue semantics mirror performStopRecording: unconditional for
           // streaming, gated on the stop landing for batch.
           if (audioManagerRef.current.getState().isStreaming) {
@@ -499,9 +515,7 @@ export const useAudioRecording = (toast, options = {}) => {
           didStart &&
           audioManagerRef.current.getState().isRecording
         ) {
-          if (getSettings().pauseMediaOnDictation) {
-            window.electronAPI?.pauseMediaPlayback?.();
-          }
+          startMediaPauseSession();
           window.electronAPI?.registerCancelHotkey?.("Escape");
           void playStartCue();
         }
@@ -524,7 +538,16 @@ export const useAudioRecording = (toast, options = {}) => {
         if (manager) reportManagerLifecycle(manager, attempt ?? recordingAttemptRef.current);
       }
     },
-    [t, toast, dismissDictationError, reserveRecording, reportManagerLifecycle, showCloudLimitPill]
+    [
+      t,
+      toast,
+      dismissDictationError,
+      reserveRecording,
+      reportManagerLifecycle,
+      showCloudLimitPill,
+      startMediaPauseSession,
+      endMediaPauseSession,
+    ]
   );
 
   const performStopRecording = useCallback(async () => {
@@ -541,6 +564,7 @@ export const useAudioRecording = (toast, options = {}) => {
         (activeProvider === "sarvam" || activeProvider === "gemini")
       ) {
         if (!state.isRecording) return manager.cancelStreamingRecording();
+        endMediaPauseSession();
         void playStopCue();
         return manager.stopStreamingRecording();
       }
@@ -563,6 +587,7 @@ export const useAudioRecording = (toast, options = {}) => {
       setIsStopping(true);
       // The thinking state paints alongside finalization rather than ahead of
       // it, so a busy GPU never holds up the transcript.
+      endMediaPauseSession();
 
       if (currentState.isStreaming || currentState.isStreamingStartInProgress) {
         void playStopCue();
@@ -580,7 +605,7 @@ export const useAudioRecording = (toast, options = {}) => {
       stopLockRef.current = false;
       setIsStopping(false);
     }
-  }, []);
+  }, [endMediaPauseSession]);
 
   useEffect(() => {
     audioManagerRef.current = new AudioManager();
@@ -860,9 +885,7 @@ export const useAudioRecording = (toast, options = {}) => {
           startEffectsOnReportRef.current &&
           !stopRequestedDuringStartRef.current
         ) {
-          if (getSettings().pauseMediaOnDictation) {
-            window.electronAPI?.pauseMediaPlayback?.();
-          }
+          startMediaPauseSession();
           window.electronAPI?.registerCancelHotkey?.("Escape");
           if (startCuePendingRef.current) {
             startCuePendingRef.current = false;
@@ -876,10 +899,8 @@ export const useAudioRecording = (toast, options = {}) => {
         }
         if (!isRecording) {
           window.electronAPI?.unregisterCancelHotkey?.();
-          // Resume media the instant recording ends, not after transcription.
-          if (wasRecordingRef.current && getSettings().pauseMediaOnDictation) {
-            window.electronAPI?.resumeMediaPlayback?.();
-          }
+          // End the media session the instant recording ends, not after transcription.
+          if (wasRecordingRef.current) endMediaPauseSession();
         }
         wasRecordingRef.current = isRecording;
         setIsRecording(isRecording);
@@ -951,9 +972,7 @@ export const useAudioRecording = (toast, options = {}) => {
             technicalDetails: error?.technicalDetails,
           });
         }
-        if (getSettings().pauseMediaOnDictation) {
-          window.electronAPI?.resumeMediaPlayback?.();
-        }
+        endMediaPauseSession();
       },
       onNoAudio: () => {
         setIsPreparing(false);
@@ -964,9 +983,7 @@ export const useAudioRecording = (toast, options = {}) => {
           message: t("hooks.audioRecording.noAudio.title"),
         });
         window.electronAPI?.hideDictationPreview?.();
-        if (getSettings().pauseMediaOnDictation) {
-          window.electronAPI?.resumeMediaPlayback?.();
-        }
+        endMediaPauseSession();
         showDictationError({
           title: t("hooks.audioRecording.noAudio.title"),
           description: t("hooks.audioRecording.noAudio.description"),
@@ -1636,21 +1653,18 @@ export const useAudioRecording = (toast, options = {}) => {
       disposeCancelPreparation?.();
       disposeStop?.();
       disposeForceStopped?.();
+      // cleanup() ends recording without a state report, so release these here.
+      if (wasRecordingRef.current) {
+        wasRecordingRef.current = false;
+        window.electronAPI?.unregisterCancelHotkey?.();
+      }
+      endMediaPauseSession();
       if (audioManagerRef.current) {
         audioManagerRef.current.cleanup();
         if (!startLockRef.current && !audioManagerRef.current.getState().isPreparing) {
           reportLifecycle("idle");
         } else {
           reportManagerLifecycle(audioManagerRef.current);
-        }
-      }
-      // cleanup() ends a recording without reporting it, so nothing else releases
-      // these, and the next start would read as a repeat of this recording.
-      if (wasRecordingRef.current) {
-        wasRecordingRef.current = false;
-        window.electronAPI?.unregisterCancelHotkey?.();
-        if (getSettings().pauseMediaOnDictation) {
-          window.electronAPI?.resumeMediaPlayback?.();
         }
       }
     };
@@ -1665,6 +1679,8 @@ export const useAudioRecording = (toast, options = {}) => {
     reportManagerLifecycle,
     reserveRecording,
     showCloudLimitPill,
+    startMediaPauseSession,
+    endMediaPauseSession,
     t,
   ]);
 
@@ -1677,9 +1693,7 @@ export const useAudioRecording = (toast, options = {}) => {
       audioManagerRef.current.cancelPreparedMicCapture?.();
       window.electronAPI?.unregisterCancelHotkey?.();
       const state = audioManagerRef.current.getState();
-      if (getSettings().pauseMediaOnDictation) {
-        window.electronAPI?.resumeMediaPlayback?.();
-      }
+      endMediaPauseSession();
       // A streaming start in its mic-open phase is not yet `isStreaming`;
       // only the streaming cancel knows how to abandon it.
       if (state.isStreaming || state.isStreamingStartInProgress) {
@@ -1690,7 +1704,7 @@ export const useAudioRecording = (toast, options = {}) => {
       return cancelled;
     }
     return false;
-  }, [reportManagerLifecycle]);
+  }, [endMediaPauseSession, reportManagerLifecycle]);
 
   const cancelProcessing = useCallback(() => {
     if (audioManagerRef.current) {

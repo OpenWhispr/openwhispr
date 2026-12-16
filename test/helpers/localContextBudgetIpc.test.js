@@ -2,6 +2,7 @@ const { withDevicePolicy } = require("./harness/devicePolicy");
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const Module = require("node:module");
+const path = require("node:path");
 
 // The renderer decides whether to summarise a note in parts from this one
 // number (#2142 part 3), so the handler must hand back the same ceiling
@@ -107,7 +108,7 @@ test("returns the ceiling and display name for a bundled model", async () => {
     modelName: "Qwen3.5 9B",
   });
   assert.deepEqual(ceilingCalls, [
-    { modelId: "qwen3.5-9b-q4_k_m", modelPath: "/models/qwen.gguf" },
+    { modelId: "qwen3.5-9b-q4_k_m", modelPath: path.join("/models", "qwen.gguf") },
   ]);
 });
 

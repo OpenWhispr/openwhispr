@@ -4,6 +4,7 @@ import {
   reconcileSelfHostedSttHeaders,
   serializeSelfHostedSttHeaders,
 } from "../helpers/selfHostedSttHeaders.js";
+import { migrateLegacyCohereModelId } from "../helpers/cohereModelId.js";
 import { RETIRED_TINFOIL_MODEL_NAMES } from "../config/retiredCloudModelPolicy.js";
 import { create } from "zustand";
 import { resolveSarvamMode, type SarvamMode } from "../utils/sarvam.js";
@@ -38,6 +39,7 @@ import {
   inheritsFallbackEndpoint,
 } from "../helpers/reasoningRouting";
 import { findStaleLocalModelKeys } from "../helpers/localModelSelections";
+import { CHROMIUM_ALIAS_DEVICE_IDS } from "../helpers/micDeviceSelection";
 import {
   INFERENCE_SCOPES,
   type InferenceScope,
@@ -546,17 +548,21 @@ export type HotkeyRegistrationResult = { success: boolean; message?: string };
 
 function migrateMicrophoneSelectionMode() {
   if (!isBrowser) return;
-  const current = localStorage.getItem("microphoneSelectionMode");
-  if (current === "system" || current === "built-in" || current === "specific") return;
-
   const selectedDeviceId = localStorage.getItem("selectedMicDeviceId") || "";
+  const hasSpecificDevice =
+    Boolean(selectedDeviceId) && !CHROMIUM_ALIAS_DEVICE_IDS.has(selectedDeviceId);
+  const current = localStorage.getItem("microphoneSelectionMode");
+  if (current === "system" || current === "built-in") return;
+  if (current === "specific") {
+    if (!hasSpecificDevice) {
+      localStorage.setItem("microphoneSelectionMode", "system");
+    }
+    return;
+  }
+
   const legacyBuiltIn = localStorage.getItem("preferBuiltInMic");
   const mode: MicrophoneSelectionMode =
-    legacyBuiltIn === "true"
-      ? "built-in"
-      : selectedDeviceId && selectedDeviceId !== "default"
-        ? "specific"
-        : "system";
+    legacyBuiltIn === "true" ? "built-in" : hasSpecificDevice ? "specific" : "system";
   localStorage.setItem("microphoneSelectionMode", mode);
 }
 
@@ -1222,6 +1228,60 @@ function migrateRetiredCloudModels() {
 }
 
 migrateRetiredCloudModels();
+
+// 1.12.6 shipped BYOK Cohere under unprefixed catalog IDs ("transcribe-2.0",
+// "transcribe-2.0-nano"). Repoint saved Cohere selections and per-provider
+// memory to Cohere's API model names silently (same model, just fixed ID).
+function migrateCohereByokModelIds() {
+  if (!isBrowser) return;
+  try {
+    if (localStorage.getItem("_cohereByokModelIdsMigrated") === "1") return;
+
+    const baseProvider = localStorage.getItem("cloudTranscriptionProvider");
+    const scopes: ReadonlyArray<[string, string, boolean]> = [
+      ["cloudTranscriptionProvider", "cloudTranscriptionModel", false],
+      ["uploadCloudTranscriptionProvider", "uploadCloudTranscriptionModel", true],
+      ["meetingCloudTranscriptionProvider", "meetingCloudTranscriptionModel", true],
+    ];
+    for (const [providerKey, modelKey, inheritsBase] of scopes) {
+      const provider = localStorage.getItem(providerKey) || (inheritsBase ? baseProvider : null);
+      if (provider !== "cohere") continue;
+      const stored = localStorage.getItem(modelKey);
+      if (!stored) continue;
+      const next = migrateLegacyCohereModelId(stored);
+      if (next !== stored) localStorage.setItem(modelKey, next);
+    }
+
+    const rawMemory = localStorage.getItem("transcriptionModelByProvider");
+    if (rawMemory) {
+      try {
+        const memory = JSON.parse(rawMemory);
+        if (memory && typeof memory === "object" && !Array.isArray(memory)) {
+          let changed = false;
+          for (const [key, value] of Object.entries(memory)) {
+            if (!key.endsWith(":cohere") || typeof value !== "string") continue;
+            const next = migrateLegacyCohereModelId(value);
+            if (next !== value) {
+              memory[key] = next;
+              changed = true;
+            }
+          }
+          if (changed) {
+            localStorage.setItem("transcriptionModelByProvider", JSON.stringify(memory));
+          }
+        }
+      } catch {
+        // Malformed JSON falls back to {} when readModelMemory runs.
+      }
+    }
+
+    localStorage.setItem("_cohereByokModelIdsMigrated", "1");
+  } catch {
+    // A storage failure leaves the sentinel unset so the next launch retries.
+  }
+}
+
+migrateCohereByokModelIds();
 
 export type SelfHostedSttHeader = { name: string; value: string };
 // Dictation, uploads, and meetings can each point to a self-hosted server (#2049).

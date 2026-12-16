@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { View, Modal, ScrollView, Pressable, Share, Alert } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Text } from '@/components/ui/Text';
@@ -18,13 +18,17 @@ interface TranscriptModalProps {
 export function TranscriptModal({ transcript, visible, onClose }: TranscriptModalProps) {
   const [activeTab, setActiveTab] = useState<'cleaned' | 'original'>('cleaned');
 
+  useEffect(() => {
+    setActiveTab('cleaned');
+  }, [transcript?.id]);
+
   if (!transcript) return null;
 
-  const hasReasonedText = !!(
-    transcript.reasonedText && transcript.reasonedText !== transcript.text
+  const hasOriginalComparison = Boolean(
+    transcript.originalText && transcript.originalText !== transcript.text,
   );
   const displayText =
-    hasReasonedText && activeTab === 'original'
+    hasOriginalComparison && activeTab === 'original'
       ? (transcript.originalText ?? transcript.text)
       : transcript.text;
 
@@ -75,7 +79,7 @@ export function TranscriptModal({ transcript, visible, onClose }: TranscriptModa
           <Text className="mx-6 mb-2 text-sm text-secondaryLabel">{transcript.cleanupWarning}</Text>
         ) : null}
 
-        {hasReasonedText && (
+        {hasOriginalComparison && (
           <View className="mx-6 mb-2 flex-row bg-tertiarySystemFill rounded-lg p-0.5">
             <Pressable
               onPress={() => setActiveTab('cleaned')}

@@ -5,22 +5,26 @@
 const { app } = require("electron");
 const linuxAutostart = require("./linuxAutostart");
 const {
-  getLoginItemArgs,
+  getLoginItemOptions,
   resolveAutoStartState,
   needsHiddenFlagMigration,
+  getUserLaunchItemNames,
+  getNonCanonicalUserLaunchItemNames,
+  getDuplicateMigratedLaunchItemNames,
   wasLaunchedHidden,
 } = require("./autoStartPolicy");
 
 const isLinux = () => process.platform === "linux";
 
 function readLoginItemSettings() {
-  return app.getLoginItemSettings({ args: getLoginItemArgs(process.platform) });
+  return app.getLoginItemSettings(getLoginItemOptions(process.platform, process.execPath));
 }
 
-function writeLoginItem(enabled) {
+function writeLoginItem(enabled, name) {
   app.setLoginItemSettings({
     openAtLogin: enabled,
-    args: getLoginItemArgs(process.platform),
+    ...getLoginItemOptions(process.platform, process.execPath),
+    ...(name ? { name } : {}),
   });
 }
 
@@ -40,6 +44,21 @@ function setAutoStartEnabled(enabled) {
     linuxAutostart.setAutostartEnabled(enabled);
     return;
   }
+  if (process.platform === "win32") {
+    if (!enabled) {
+      const existing = readLoginItemSettings();
+      writeLoginItem(false);
+      for (const name of getUserLaunchItemNames(existing)) {
+        writeLoginItem(false, name);
+      }
+      return;
+    }
+    writeLoginItem(true);
+    for (const name of getNonCanonicalUserLaunchItemNames(readLoginItemSettings())) {
+      writeLoginItem(false, name);
+    }
+    return;
+  }
   writeLoginItem(enabled);
 }
 
@@ -56,10 +75,20 @@ function wasLaunchedAtLoginHidden() {
 function syncAutoStartEntry() {
   if (isLinux()) return linuxAutostart.syncAutostartEntry();
 
-  const loginItemSettings = readLoginItemSettings();
-  if (!needsHiddenFlagMigration({ platform: process.platform, loginItemSettings })) return false;
+  const beforeSettings = readLoginItemSettings();
+  if (
+    !needsHiddenFlagMigration({ platform: process.platform, loginItemSettings: beforeSettings })
+  ) {
+    return false;
+  }
 
   writeLoginItem(true);
+  if (process.platform === "win32") {
+    const afterSettings = readLoginItemSettings();
+    for (const name of getDuplicateMigratedLaunchItemNames({ beforeSettings, afterSettings })) {
+      writeLoginItem(false, name);
+    }
+  }
   return true;
 }
 

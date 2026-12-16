@@ -66,10 +66,19 @@ test("ignores non-input devices when remapping", async () => {
   });
 });
 
-test("treats an empty saved ID as the system default", async () => {
+test("treats an empty or Chromium alias saved ID as the system default", async () => {
   const { resolveMicDeviceSelection } = await load();
+  const inputs = [
+    mic("default", "Default - Studio Mic"),
+    mic("communications", "Communications - Studio Mic"),
+    mic("mic", "Studio Mic"),
+  ];
 
-  assert.deepEqual(resolveMicDeviceSelection([mic("mic", "Studio Mic")], "", ""), {
+  assert.deepEqual(resolveMicDeviceSelection(inputs, "", ""), {
+    device: null,
+    status: "default",
+  });
+  assert.deepEqual(resolveMicDeviceSelection(inputs, "communications", "Studio Mic"), {
     device: null,
     status: "default",
   });

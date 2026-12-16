@@ -9,7 +9,8 @@ final class TypingEngine {
   let corrector: Autocorrector
   let session: TypingSession
   let learnedWords: LearnedWordStore
-  private var systemWords: SupplementaryWords
+  /// Names from Contacts (`setSystemEntries`).
+  private(set) var systemWords: SupplementaryWords
 
   /// `resources` holds lexicon-<language>.bin. `storage` is the App Group container, where
   /// learned words stay; nil keeps them in memory (no Full Access, tests).

@@ -208,7 +208,10 @@ async function streamAcrossModeSwitch(t, AudioManager, { providerName, startMode
     return { success: true };
   };
   const events = [];
-  globalThis.window.dispatchEvent = (event) => events.push(event.type);
+  globalThis.window.electronAPI.emitSyncEvent = async (name) => {
+    events.push(name);
+    return { success: true };
+  };
 
   assert.equal(await manager.startStreamingRecording(), true);
   globalThis.__streamingFinalizationSettings = {

@@ -216,6 +216,7 @@ static int map_key_name(const char *name) {
         case '\\': return KEY_BACKSLASH; case ';': return KEY_SEMICOLON;
         case '\'': return KEY_APOSTROPHE; case ',': return KEY_COMMA;
         case '.': return KEY_DOT;    case '/': return KEY_SLASH;
+        case '<': return KEY_102ND;
         }
     }
 

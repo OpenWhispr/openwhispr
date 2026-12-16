@@ -1706,6 +1706,8 @@ export interface LlamaServerStatus {
   modelName: string | null;
   backend: GpuBackend;
   gpuAccelerated: boolean;
+  gpuFailed: boolean;
+  gpuFailReason: string | null;
 }
 
 export interface VulkanGpuResult {
@@ -1724,7 +1726,8 @@ export interface ComputerProfile {
   appleChip: { generation: number; tier: "" | "Pro" | "Max" | "Ultra" } | null;
   memoryGb: number; // installed GB: a Mac's own figure, Windows' modules, else snapped from usable; 0 = unread
   graphicsName: string | null; // null on Apple chips (UI shows "Built into chip")
-  nvidia: { name: string; vramMb: number | null } | null;
+  // Highest-VRAM Vulkan-vendor GPU read from the OS (may be a low-VRAM iGPU on Windows); gate on vramMb, not presence
+  gpu: { name: string; vramMb: number | null } | null;
   parakeetSupported: boolean; // getParakeetCapability().supported (macOS 15.5 rule)
   systemLanguages: string[]; // preferred system languages, as tags, e.g. ["pt-BR", "en-US"]
 }
@@ -1742,6 +1745,7 @@ export interface LocalSetupSpace {
 export interface LlamaVulkanStatus {
   supported: boolean;
   downloaded: boolean;
+  needsUpdate?: boolean;
   downloading?: boolean;
   error?: string;
 }
@@ -3050,7 +3054,7 @@ declare global {
       /** Stops the llamaServerStart tagged `requestId` from waiting, and from swapping its model in. */
       llamaServerCancelStart: (requestId: string) => Promise<void>;
       llamaServerStatus: () => Promise<LlamaServerStatus>;
-      llamaGpuReset: () => Promise<{ success: boolean; error?: string }>;
+      llamaGpuReset: () => Promise<{ success: boolean; willRestart?: boolean; error?: string }>;
       detectVulkanGpu?: () => Promise<VulkanGpuResult>;
       getComputerProfile: () => Promise<ComputerProfile>;
       getLocalSetupSpace: () => Promise<LocalSetupSpace>;
@@ -3065,6 +3069,7 @@ declare global {
         success: boolean;
         deletedCount?: number;
         error?: string;
+        path?: string;
       }>;
       onLlamaVulkanDownloadProgress?: (
         callback: (data: LlamaVulkanDownloadProgress) => void
@@ -3548,8 +3553,8 @@ declare global {
       }) => Promise<ScreenContextImage | null>;
       setScreenContextEnabled?: (enabled: boolean) => Promise<{ success: boolean }>;
       toggleMediaPlayback?: () => Promise<boolean>;
-      pauseMediaPlayback?: () => Promise<boolean>;
-      resumeMediaPlayback?: () => Promise<boolean>;
+      pauseMediaPlayback?: (sessionId: string) => Promise<boolean>;
+      resumeMediaPlayback?: (sessionId: string, restore: boolean) => Promise<boolean>;
       getModelCacheRoot?: () => Promise<string>;
       openWhisperModelsFolder?: () => Promise<{ success: boolean; error?: string }>;
 
@@ -3661,6 +3666,7 @@ declare global {
         cleanupApplied?: boolean;
         error?: string;
         code?: string;
+        status?: number;
       }>;
       cancelCloudReason?: () => void;
       cloudStreamingUsage?: (
@@ -4560,6 +4566,21 @@ declare global {
         email?: string | null,
         profileId?: number | null
       ) => Promise<{ success: boolean; profileId: number | null }>;
+      lockLiveMeetingSegment?: (
+        noteId: number,
+        segmentId: string,
+        displayName: string,
+        profileId?: number | null,
+        email?: string | null,
+        meta?: {
+          speakerId?: string;
+          startTime?: number;
+          endTime?: number;
+          text?: string;
+          source?: "mic" | "system";
+          isYou?: boolean;
+        }
+      ) => Promise<{ success: boolean; speakerId?: string | null; profileId?: number | null }>;
       removeSpeakerMapping?: (noteId: number, speakerId: string) => Promise<{ success: boolean }>;
       getSpeakerProfiles?: () => Promise<
         Array<{

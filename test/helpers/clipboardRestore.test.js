@@ -80,6 +80,7 @@ const originalLoad = Module._load;
 function loadClipboardManager({
   spawn,
   spawnSync,
+  fsOverrides,
   cosmicAppId,
   accessibility = true,
   postEventAccess,
@@ -105,6 +106,9 @@ function loadClipboardManager({
     }
     if (request === "child_process" && (spawn || spawnSync)) {
       return { ...childProcess, ...(spawn && { spawn }), ...(spawnSync && { spawnSync }) };
+    }
+    if (request === "fs" && fsOverrides) {
+      return { ...fs, ...fsOverrides };
     }
     return originalLoad.call(this, request, parent, isMain);
   };
@@ -202,6 +206,15 @@ async function withWaylandEnvironment(desktop, callback) {
       else process.env[key] = value;
     }
   }
+}
+
+function withX11Environment(callback) {
+  return withWaylandEnvironment("", () => {
+    process.env.XDG_SESSION_TYPE = "x11";
+    delete process.env.WAYLAND_DISPLAY;
+    process.env.DISPLAY = ":0";
+    return callback();
+  });
 }
 
 function resetClipboard({
@@ -408,7 +421,7 @@ for (const startedPosting of [false, true]) {
     const clipboardManager = new Manager();
     clipboardManager.resolveLinuxFastPasteBinary = () => "/mock/linux-paste";
     clipboardManager.commandExists = () => false;
-    clipboardManager._detectKdeWindowClass = () => "gedit";
+    clipboardManager._detectKdeWindowInfo = () => ({ windowClass: "gedit", pid: null });
     clipboardManager._readPortalToken = () => null;
     clipboardManager._canAccessUinput = () => false;
     clipboardManager._writeClipboardWayland = (text) => {
@@ -1063,10 +1076,7 @@ for (const [appId, expected] of [
     "com.mitchellh.ghostty",
     { command: "/tmp/linux-fast-paste", args: ["--uinput", "--shift-insert"] },
   ],
-  [
-    "dev.warp.warp",
-    { command: "/tmp/linux-fast-paste", args: ["--uinput", "--terminal"] },
-  ],
+  ["dev.warp.warp", { command: "/tmp/linux-fast-paste", args: ["--uinput", "--terminal"] }],
   [
     "com.system76.cosmicedit",
     { command: "/tmp/linux-fast-paste", args: ["--uinput", "--shift-insert"] },
@@ -1093,9 +1103,13 @@ for (const [appId, expected] of [
 // focus, and COSMIC gives no PID to spot an Electron app hosting a TUI.
 test("COSMIC ignores xdotool and keeps Shift+Insert for a window that is not a terminal", async () => {
   const spawnCalls = [];
+  const spawnSyncCalls = [];
   const TestClipboardManager = loadClipboardManager({
     spawn: createSpawn(spawnCalls, [1, 0]),
-    spawnSync: () => ({ status: 0, stdout: Buffer.from("4194322\n") }),
+    spawnSync: (command, args) => {
+      spawnSyncCalls.push({ command, args });
+      return { status: 0, stdout: Buffer.from("4194322\n") };
+    },
     cosmicAppId: "code",
   });
   const manager = new TestClipboardManager();
@@ -1111,6 +1125,7 @@ test("COSMIC ignores xdotool and keeps Shift+Insert for a window that is not a t
     spawnCalls.map((call) => call.args),
     [["--uinput", "--shift-insert"], ["--shift-insert"]]
   );
+  assert.deepEqual(spawnSyncCalls, []);
 });
 
 // COSMIC never uses or recommends wtype because cosmic-comp ignores virtual-keyboard modifiers.
@@ -1410,6 +1425,127 @@ test("KDE tries portal before uinput", async () => {
   );
 });
 
+test("KDE portal paste does not probe xdotool on XWayland", async () => {
+  const spawnCalls = [];
+  const spawnSyncCalls = [];
+  const TestClipboardManager = loadClipboardManager({
+    spawn: createSuccessfulSpawn(spawnCalls),
+    spawnSync(command, args) {
+      spawnSyncCalls.push({ command, args });
+      return { status: 1, stdout: Buffer.from("") };
+    },
+  });
+  const manager = new TestClipboardManager();
+  manager.commandExists = (command) => command === "xdotool";
+  manager.resolveLinuxFastPasteBinary = () => "/tmp/linux-fast-paste";
+  manager._readPortalToken = () => null;
+
+  await withWaylandEnvironment("KDE", async () => {
+    process.env.DISPLAY = ":0";
+    await manager.pasteLinux(null);
+  });
+
+  assert.deepEqual(spawnCalls, [
+    { command: "/tmp/linux-fast-paste", args: ["--portal", "--shift-insert"] },
+  ]);
+  assert.deepEqual(spawnSyncCalls, []);
+});
+
+test("KDE detects Cursor through kdotool and uses Shift+Insert even at the XTest fallback", async () => {
+  const spawnCalls = [];
+  const spawnSyncCalls = [];
+  const TestClipboardManager = loadClipboardManager({
+    spawn: createSpawn(spawnCalls, [1, 1, 0]),
+    spawnSync(command, args) {
+      spawnSyncCalls.push({ command, args });
+      if (args[0] === "getactivewindow") return { status: 0, stdout: Buffer.from("cursor-id\n") };
+      if (args[0] === "getwindowclassname") return { status: 0, stdout: Buffer.from("cursor\n") };
+      if (args[0] === "getwindowpid") return { status: 0, stdout: Buffer.from("4242\n") };
+      return { status: 1, stdout: Buffer.from("") };
+    },
+    fsOverrides: {
+      readlinkSync: () => "/opt/Cursor/cursor",
+      existsSync: (filePath) => filePath === "/opt/Cursor/resources/app",
+    },
+  });
+  const manager = new TestClipboardManager();
+  manager.commandExists = (command) => command === "kdotool";
+  manager.resolveLinuxFastPasteBinary = () => "/tmp/linux-fast-paste";
+  manager._readPortalToken = () => null;
+
+  const result = await withWaylandEnvironment("KDE", () => {
+    process.env.DISPLAY = ":0";
+    return manager.pasteLinux(null);
+  });
+
+  assert.equal(result.method, "xtest-xwayland");
+  assert.deepEqual(spawnCalls, [
+    { command: "/tmp/linux-fast-paste", args: ["--portal", "--shift-insert"] },
+    { command: "/tmp/linux-fast-paste", args: ["--uinput", "--shift-insert"] },
+    { command: "/tmp/linux-fast-paste", args: ["--shift-insert"] },
+  ]);
+  assert.deepEqual(spawnSyncCalls, [
+    { command: "kdotool", args: ["getactivewindow"] },
+    { command: "kdotool", args: ["getwindowclassname", "cursor-id"] },
+    { command: "kdotool", args: ["getwindowpid", "cursor-id"] },
+  ]);
+});
+
+for (const qdbus of ["qdbus6", "qdbus"]) {
+  test(`KDE detects Cursor through ${qdbus} when kdotool is unavailable and uses Shift+Insert`, async () => {
+    const spawnCalls = [];
+    const spawnSyncCalls = [];
+    const executableReads = [];
+    let kwinScript;
+    const TestClipboardManager = loadClipboardManager({
+      spawn: createSuccessfulSpawn(spawnCalls),
+      spawnSync(command, args) {
+        spawnSyncCalls.push({ command, args });
+        if (command === qdbus && args[2] === "loadScript") {
+          return { status: 0, stdout: Buffer.from("7\n") };
+        }
+        if (command === "journalctl") {
+          const info = JSON.stringify({ windowClass: "Cursor", pid: 4242 });
+          const marker = `OW_CLASS_${process.pid}:`;
+          return { status: 0, stdout: Buffer.from(`${marker}${info}\n${marker}invalid\n`) };
+        }
+        return { status: 0, stdout: Buffer.from("") };
+      },
+      fsOverrides: {
+        writeFileSync: (_filePath, script) => {
+          kwinScript = script;
+        },
+        readlinkSync: (filePath) => {
+          executableReads.push(filePath);
+          return "/opt/Cursor/cursor";
+        },
+        existsSync: (filePath) => filePath === "/opt/Cursor/resources/app.asar",
+      },
+    });
+    const manager = new TestClipboardManager();
+    manager.commandExists = (command) => command === qdbus || command === "xdotool";
+    manager.resolveLinuxFastPasteBinary = () => "/tmp/linux-fast-paste";
+    manager._readPortalToken = () => null;
+
+    await withWaylandEnvironment("KDE", async () => {
+      process.env.DISPLAY = ":0";
+      await manager.pasteLinux(null);
+    });
+
+    assert.deepEqual(spawnCalls, [
+      { command: "/tmp/linux-fast-paste", args: ["--portal", "--shift-insert"] },
+    ]);
+    assert.deepEqual(executableReads, ["/proc/4242/exe"]);
+    assert.match(kwinScript, /windowClass: w \? w\.resourceClass/);
+    assert.match(kwinScript, /pid: w \? w\.pid/);
+    assert.deepEqual(
+      spawnSyncCalls.map((call) => call.command),
+      [qdbus, qdbus, "sleep", "journalctl", qdbus]
+    );
+    assert.deepEqual(spawnSyncCalls.at(-1).args, ["org.kde.KWin", "/Scripting/Script7", "stop"]);
+  });
+}
+
 for (const legacy of [false, true]) {
   test(`KDE uses a running ydotoold before ephemeral uinput (${legacy ? "legacy" : "current"})`, async () => {
     const calls = [];
@@ -1520,7 +1656,7 @@ for (const [windowClass, expectedFlag] of [
       manager.commandExists = (command) => desktop === "Hyprland" && command === "wtype";
       manager.resolveLinuxFastPasteBinary = () => "/tmp/linux-fast-paste";
       manager._readPortalToken = () => null;
-      manager._detectKdeWindowClass = () => windowClass;
+      manager._detectKdeWindowInfo = () => (windowClass ? { windowClass, pid: null } : null);
       manager._detectHyprlandWindowClass = () => windowClass;
 
       await withWaylandEnvironment(desktop, () => manager.pasteLinux(null));
@@ -1594,6 +1730,7 @@ for (const [windowClass, modeFlags] of [
       spawn: createSpawn(calls, [1, 1, 0]),
       spawnSync: (command, args) => {
         assert.equal(command, "xdotool");
+        calls.push({ command, args });
         const values = {
           getactivewindow: "123",
           getwindowclassname: windowClass,
@@ -1617,6 +1754,9 @@ for (const [windowClass, modeFlags] of [
     assert.deepEqual(calls, [
       { command: "/tmp/linux-fast-paste", args: ["--portal", "--shift-insert"] },
       { command: "/tmp/linux-fast-paste", args: ["--uinput", "--shift-insert"] },
+      { command: "xdotool", args: ["getactivewindow"] },
+      { command: "xdotool", args: ["getwindowclassname", "123"] },
+      { command: "xdotool", args: ["getwindowpid", "123"] },
       { command: "/tmp/linux-fast-paste", args: ["--window", "123", ...modeFlags] },
     ]);
   });
@@ -1624,7 +1764,6 @@ for (const [windowClass, modeFlags] of [
 
 for (const usePortal of [true, false]) {
   test(`VS Code uses Shift+Insert via ${usePortal ? "portal" : "xdotool"} when /proc metadata is unreadable`, async (t) => {
-    const fs = require("node:fs");
     const readFileSync = fs.readFileSync;
     const readlinkSync = fs.readlinkSync;
     t.mock.method(fs, "readFileSync", function (file, ...args) {
@@ -1653,6 +1792,7 @@ for (const usePortal of [true, false]) {
     manager.commandExists = (command) => command === "xdotool";
     manager.resolveLinuxFastPasteBinary = () => (usePortal ? "/tmp/linux-fast-paste" : null);
     manager._readPortalToken = () => null;
+    if (usePortal) manager._detectKdeWindowInfo = () => ({ windowClass: "code", pid: 424242 });
 
     await withWaylandEnvironment("KDE", () => {
       process.env.DISPLAY = ":99";
@@ -1688,7 +1828,14 @@ test(
             return { status: 1 };
           }
         }
-        return { status: 0, stdout: Buffer.from(command === "journalctl" ? marker + "kate" : "1") };
+        return {
+          status: 0,
+          stdout: Buffer.from(
+            command === "journalctl"
+              ? marker + JSON.stringify({ windowClass: "kate", pid: 1 })
+              : "1"
+          ),
+        };
       },
     });
     const manager = new Manager();
@@ -1729,7 +1876,7 @@ for (const windowClass of ["chromium", "kitty"]) {
     manager.commandExists = () => false;
     manager.resolveLinuxFastPasteBinary = () => "/tmp/linux-fast-paste";
     manager._readPortalToken = () => null;
-    manager._detectKdeWindowClass = () => windowClass;
+    manager._detectKdeWindowInfo = () => ({ windowClass, pid: null });
 
     await withWaylandEnvironment("KDE", () => manager.pasteLinux(null));
 
@@ -1750,7 +1897,7 @@ test("KDE portal sends Ctrl+Shift+V to a detected Warp window", async () => {
   manager.commandExists = () => false;
   manager.resolveLinuxFastPasteBinary = () => "/tmp/linux-fast-paste";
   manager._readPortalToken = () => null;
-  manager._detectKdeWindowClass = () => "dev.warp.warp";
+  manager._detectKdeWindowInfo = () => ({ windowClass: "dev.warp.warp", pid: null });
 
   await withWaylandEnvironment("KDE", () => manager.pasteLinux(null));
 
@@ -1760,13 +1907,15 @@ test("KDE portal sends Ctrl+Shift+V to a detected Warp window", async () => {
   );
 });
 
-// The Shift+Insert switch for #2055 is KWin-specific: a detected GNOME window
-// keeps Ctrl+V through the portal.
-test("GNOME portal sends Ctrl+V to a detected window", async () => {
+// GNOME has no compositor-native target detection here. Even a successful XWayland
+// probe can name a different window, so the portal keeps the unknown-target chord.
+test("GNOME portal uses Shift+Insert without probing an XWayland window", async () => {
   const spawnCalls = [];
+  const spawnSyncCalls = [];
   const TestClipboardManager = loadClipboardManager({
     spawn: createSpawn(spawnCalls, [0]),
     spawnSync: (command, args) => {
+      spawnSyncCalls.push({ command, args });
       if (command === "xdotool" && args.includes("getwindowclassname")) {
         return { status: 0, stdout: Buffer.from("firefox\n") };
       }
@@ -1789,9 +1938,50 @@ test("GNOME portal sends Ctrl+V to a detected window", async () => {
 
   assert.deepEqual(
     spawnCalls.map((call) => call.args),
-    [["--portal", "--restore-token", "restore-token"]]
+    [["--portal", "--shift-insert", "--restore-token", "restore-token"]]
   );
+  assert.deepEqual(spawnSyncCalls, []);
 });
+
+for (const [desktop, tool, expected] of [
+  ["Sway", "wtype", { command: "wtype", args: ["-M", "shift", "-k", "Insert", "-m", "shift"] }],
+  [
+    "Hyprland",
+    "hyprctl",
+    {
+      command: "hyprctl",
+      args: [
+        "dispatch",
+        'hl.dsp.send_shortcut({ mods = "CTRL SHIFT", key = "V", window = "activewindow" })',
+      ],
+    },
+  ],
+  ["Unknown", null, { command: "/tmp/linux-fast-paste", args: ["--uinput", "--shift-insert"] }],
+]) {
+  test(`${desktop} native paste does not probe xdotool on XWayland`, async () => {
+    const spawnCalls = [];
+    const spawnSyncCalls = [];
+    const TestClipboardManager = loadClipboardManager({
+      spawn: createSpawn(spawnCalls, [0], { stdout: ["ok\n"] }),
+      spawnSync(command, args) {
+        spawnSyncCalls.push({ command, args });
+        return { status: 0, stdout: Buffer.from("42\n") };
+      },
+    });
+    const manager = new TestClipboardManager();
+    manager.commandExists = (command) => command === "xdotool" || command === tool;
+    manager.resolveLinuxFastPasteBinary = () => "/tmp/linux-fast-paste";
+    manager._detectHyprlandWindowClass = () => "kitty";
+
+    await withWaylandEnvironment(desktop, () => {
+      process.env.DISPLAY = ":0";
+      return manager.pasteLinux(null);
+    });
+
+    assert.deepEqual(spawnCalls, [expected]);
+    assert.deepEqual(spawnSyncCalls, []);
+  });
+}
 
 test("portal exit zero succeeds with or without a restore token", async () => {
   const calls = [];
@@ -1865,22 +2055,28 @@ test("portal exit six reports unavailable symbolic input", async () => {
   );
 });
 
-test("Wayland ydotool uses raw Shift+Insert keycodes", async () => {
+test("Wayland ydotool uses raw Shift+Insert keycodes without probing xdotool", async () => {
   const spawnCalls = [];
+  const spawnSyncCalls = [];
   const TestClipboardManager = loadClipboardManager({
     spawn: createSuccessfulSpawn(spawnCalls),
+    spawnSync: createSpawnSync(spawnSyncCalls),
   });
   const manager = new TestClipboardManager();
-  manager.commandExists = (command) => command === "ydotool";
+  manager.commandExists = (command) => command === "ydotool" || command === "xdotool";
   manager._isYdotoolDaemonRunning = () => true;
   manager._isYdotoolLegacy = () => false;
   manager.resolveLinuxFastPasteBinary = () => null;
 
-  await withWaylandEnvironment("Unknown", () => manager.pasteLinux(null));
+  await withWaylandEnvironment("Unknown", () => {
+    process.env.DISPLAY = ":0";
+    return manager.pasteLinux(null);
+  });
 
   assert.deepEqual(spawnCalls, [
     { command: "ydotool", args: ["key", "42:1", "110:1", "110:0", "42:0"] },
   ]);
+  assert.deepEqual(spawnSyncCalls, []);
 });
 
 test("successful Wayland dispatch starts clipboard restoration", async () => {
@@ -1903,25 +2099,138 @@ test("successful Wayland dispatch starts clipboard restoration", async () => {
   assert.equal(restoreCalled, true);
 });
 
-test("XWayland fallback remains reachable after native Wayland failure", async () => {
-  const spawnCalls = [];
+for (const hasXdotool of [false, true]) {
+  test(`XWayland fallback remains reachable after native Wayland failure with xdotool=${hasXdotool}`, async () => {
+    const calls = [];
+    const TestClipboardManager = loadClipboardManager({
+      spawn: createSpawn(calls, [1, 0]),
+      spawnSync(command, args) {
+        calls.push({ command, args });
+        return { status: 0, stdout: Buffer.from(args[0] === "getactivewindow" ? "42\n" : "") };
+      },
+    });
+    const manager = new TestClipboardManager();
+    manager.commandExists = (command) => hasXdotool && command === "xdotool";
+    manager.resolveLinuxFastPasteBinary = () => "/tmp/linux-fast-paste";
+
+    const result = await withWaylandEnvironment("Unknown", () => {
+      process.env.DISPLAY = ":0";
+      return manager.pasteLinux(null);
+    });
+
+    assert.equal(result.method, "xtest-xwayland");
+    assert.deepEqual(calls, [
+      { command: "/tmp/linux-fast-paste", args: ["--uinput", "--shift-insert"] },
+      ...(hasXdotool
+        ? [
+            { command: "xdotool", args: ["getactivewindow"] },
+            { command: "xdotool", args: ["getwindowclassname", "42"] },
+            { command: "xdotool", args: ["getwindowpid", "42"] },
+          ]
+        : []),
+      {
+        command: "/tmp/linux-fast-paste",
+        args: hasXdotool ? ["--window", "42", "--shift-insert"] : ["--shift-insert"],
+      },
+    ]);
+  });
+}
+
+test("Wayland probes xdotool only after ydotool fails without the native binary", async () => {
+  const calls = [];
   const TestClipboardManager = loadClipboardManager({
-    spawn: createSpawn(spawnCalls, [1, 0]),
+    spawn: createSpawn(calls, [1, 0]),
+    spawnSync(command, args) {
+      calls.push({ command, args });
+      const output = { getactivewindow: "42", getwindowclassname: "kitty" };
+      return { status: 0, stdout: Buffer.from(output[args[0]] ?? "") };
+    },
   });
   const manager = new TestClipboardManager();
-  manager.commandExists = () => false;
-  manager.resolveLinuxFastPasteBinary = () => "/tmp/linux-fast-paste";
+  manager.commandExists = (command) => command === "ydotool" || command === "xdotool";
+  manager._isYdotoolDaemonRunning = () => true;
+  manager._isYdotoolLegacy = () => false;
+  manager.resolveLinuxFastPasteBinary = () => null;
 
-  await withWaylandEnvironment("Unknown", async () => {
+  const result = await withWaylandEnvironment("Unknown", () => {
     process.env.DISPLAY = ":0";
-    await manager.pasteLinux(null);
+    return manager.pasteLinux(null);
   });
 
-  assert.deepEqual(
-    spawnCalls.map((call) => call.args),
-    [["--uinput", "--shift-insert"], ["--shift-insert"]]
-  );
+  assert.equal(result.method, "xdotool");
+  assert.deepEqual(calls, [
+    { command: "ydotool", args: ["key", "42:1", "110:1", "110:0", "42:0"] },
+    { command: "xdotool", args: ["getactivewindow"] },
+    { command: "xdotool", args: ["getwindowclassname", "42"] },
+    { command: "xdotool", args: ["getwindowpid", "42"] },
+    { command: "xdotool", args: ["windowactivate", "--sync", "42", "key", "ctrl+shift+v"] },
+  ]);
 });
+
+for (const [app, windowClass, comm, electron, expected] of [
+  [
+    "Firefox",
+    "firefox",
+    "firefox",
+    false,
+    { command: "/tmp/linux-fast-paste", args: ["--window", "42"] },
+  ],
+  [
+    "kitty",
+    "kitty",
+    "kitty",
+    false,
+    { command: "/tmp/linux-fast-paste", args: ["--window", "42", "--terminal"] },
+  ],
+  [
+    "Cursor",
+    "cursor",
+    "cursor",
+    true,
+    { command: "/tmp/linux-fast-paste", args: ["--window", "42", "--shift-insert"] },
+  ],
+  [
+    "Konsole without WM_CLASS",
+    "",
+    "konsole",
+    false,
+    { command: "xdotool", args: ["windowactivate", "--sync", "42", "key", "shift+Insert"] },
+  ],
+]) {
+  test(`X11 still probes the target and chooses the paste chord for ${app}`, async () => {
+    const calls = [];
+    const TestClipboardManager = loadClipboardManager({
+      spawn: createSuccessfulSpawn(calls),
+      spawnSync(command, args) {
+        calls.push({ command, args });
+        const output = {
+          getactivewindow: "42",
+          getwindowclassname: windowClass,
+          getwindowpid: "4242",
+        };
+        return { status: 0, stdout: Buffer.from(output[args[0]] ?? "") };
+      },
+      fsOverrides: {
+        readFileSync: (filePath, ...args) =>
+          filePath === "/proc/4242/comm" ? comm : fs.readFileSync(filePath, ...args),
+        readlinkSync: () => "/opt/Cursor/cursor",
+        existsSync: (filePath) => electron && filePath === "/opt/Cursor/resources/app.asar",
+      },
+    });
+    const manager = new TestClipboardManager();
+    manager.commandExists = (command) => command === "xdotool";
+    manager.resolveLinuxFastPasteBinary = () => "/tmp/linux-fast-paste";
+
+    await withX11Environment(() => manager.pasteLinux(null));
+
+    assert.deepEqual(calls, [
+      { command: "xdotool", args: ["getactivewindow"] },
+      { command: "xdotool", args: ["getwindowclassname", "42"] },
+      { command: "xdotool", args: ["getwindowpid", "42"] },
+      expected,
+    ]);
+  });
+}
 
 const MODIFIER_WAIT_CALL = {
   command: "/tmp/linux-fast-paste",
@@ -3494,29 +3803,50 @@ test("a guarded portal refuses helpers that cannot wait for target approval", as
   assert.deepEqual(calls, []);
 });
 
-for (const native of [false, true]) {
-  test(`guarded ${native ? "native XTest" : "xdotool"} paste cannot reactivate a stale detected window`, async (t) => {
-    const platform = Object.getOwnPropertyDescriptor(process, "platform");
-    Object.defineProperty(process, "platform", { value: "linux" });
-    t.after(() => Object.defineProperty(process, "platform", platform));
-    const calls = [];
-    const Manager = loadClipboardManager({
-      spawn: createSuccessfulSpawn(calls),
-      spawnSync: (_command, args) => ({
-        status: 0,
-        stdout: Buffer.from(args[0] === "getactivewindow" ? "99" : "editor"),
+for (const [session, withEnvironment] of [
+  ["X11", withX11Environment],
+  [
+    "XWayland",
+    (callback) =>
+      withWaylandEnvironment("Unknown", () => {
+        process.env.DISPLAY = ":0";
+        return callback();
       }),
+  ],
+]) {
+  for (const native of [false, true]) {
+    test(`guarded ${session} ${native ? "XTest" : "xdotool"} paste cannot reactivate a stale window`, async () => {
+      const calls = [];
+      const probes = [];
+      const Manager = loadClipboardManager({
+        spawn: createSuccessfulSpawn(calls),
+        spawnSync: (_command, args) => {
+          probes.push(args);
+          return {
+            status: 0,
+            stdout: Buffer.from(args[0] === "getactivewindow" ? "99" : "editor"),
+          };
+        },
+      });
+      const manager = new Manager();
+      manager.commandExists = (command) => command === "xdotool";
+      manager.resolveLinuxFastPasteBinary = () => (native ? "/mock/linux-paste" : null);
+      manager.uinputTimedOut = true; // Force the XWayland fallback when using the native helper.
+
+      const result = await withEnvironment(() =>
+        manager.pasteLinux(null, { validateTarget: async () => true })
+      );
+
+      assert.equal(
+        result.method,
+        native ? (session === "X11" ? "xtest" : "xtest-xwayland") : "xdotool"
+      );
+      if (session === "XWayland") assert.deepEqual(probes, []);
+      assert.equal(calls.length, 1);
+      assert.equal(calls[0].args.includes("--window"), false);
+      assert.equal(calls[0].args.includes("windowactivate"), false);
     });
-    const manager = new Manager();
-    manager.commandExists = (command) => command === "xdotool";
-    manager.resolveLinuxFastPasteBinary = () => (native ? "/mock/linux-paste" : null);
-    // Window 99 was briefly foreground during detection; validation has since
-    // confirmed the captured editor is foreground again. No command may restore 99.
-    await manager.pasteLinux(null, { validateTarget: async () => true });
-    assert.equal(calls.length, 1);
-    assert.equal(calls[0].args.includes("--window"), false);
-    assert.equal(calls[0].args.includes("windowactivate"), false);
-  });
+  }
 }
 
 test("a portal whose helper closes during validation never receives a late approval", async () => {
@@ -3557,4 +3887,59 @@ test("a portal whose helper closes during validation never receives a late appro
   await rejected;
   finishValidation(true);
   await new Promise((resolve) => setImmediate(resolve));
+});
+
+test("Hyprland detects Cursor through hyprctl pid and uses Shift+Insert without probing xdotool", async (t) => {
+  const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform");
+  Object.defineProperty(process, "platform", { value: "linux" });
+  t.after(() => Object.defineProperty(process, "platform", originalPlatform));
+
+  const calls = [];
+  const Manager = loadClipboardManager({
+    spawn: createSuccessfulSpawn(calls),
+    spawnSync(command, args) {
+      calls.push({ command, args });
+      if (command === "hyprctl" && args[0] === "activewindow") {
+        return {
+          status: 0,
+          stdout: Buffer.from(JSON.stringify({ class: "cursor", pid: 4242 })),
+        };
+      }
+      return { status: 0, stdout: Buffer.from("") };
+    },
+    fsOverrides: {
+      readFileSync: (filePath, ...args) =>
+        filePath === "/proc/4242/comm" ? "cursor\n" : fs.readFileSync(filePath, ...args),
+      readlinkSync: () => "/opt/Cursor/cursor",
+      existsSync: (filePath) => filePath === "/opt/Cursor/resources/app.asar",
+    },
+  });
+  const manager = new Manager();
+  manager.commandExists = (command) => ["hyprctl", "wtype", "xdotool"].includes(command);
+  manager.resolveLinuxFastPasteBinary = () => null;
+
+  await withWaylandEnvironment("Hyprland", async () => {
+    process.env.HYPRLAND_INSTANCE_SIGNATURE = "test-sig";
+    process.env.DISPLAY = ":0";
+    try {
+      const result = await manager.pasteLinux(null);
+      assert.equal(result.method, "wtype");
+    } finally {
+      delete process.env.HYPRLAND_INSTANCE_SIGNATURE;
+    }
+  });
+
+  assert.equal(
+    calls.some((call) => call.command === "xdotool"),
+    false,
+    "xdotool must not be probed preemptively on Hyprland Wayland"
+  );
+  assert.deepEqual(calls.find((call) => call.command === "wtype")?.args, [
+    "-M",
+    "shift",
+    "-k",
+    "Insert",
+    "-m",
+    "shift",
+  ]);
 });

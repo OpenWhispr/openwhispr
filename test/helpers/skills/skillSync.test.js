@@ -52,8 +52,9 @@ for (const deleted of [false, true]) {
     applyFromCloud(ctx.library, entry);
     const folder = path.join(ctx.skillsDir, "linked");
     const target = path.join(path.dirname(ctx.skillsDir), "linked-target");
+    const { dirLinkType } = require("../harness/symlinks");
     fs.renameSync(folder, target);
-    fs.symlinkSync(target, folder, process.platform === "win32" ? "junction" : "dir");
+    fs.symlinkSync(target, folder, dirLinkType);
     ctx.library.scan();
 
     assert.equal(
@@ -205,9 +206,10 @@ test("a skill folder that is a link is never exported", (t) => {
   if (!ctx) return;
   const outside = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-outside-"));
   t.after(() => fs.rmSync(outside, { recursive: true, force: true }));
+  const { dirLinkType } = require("../harness/symlinks");
   fs.writeFileSync(path.join(outside, "SKILL.md"), skillText("linked"));
   fs.mkdirSync(ctx.skillsDir, { recursive: true });
-  fs.symlinkSync(outside, path.join(ctx.skillsDir, "linked"), "dir");
+  fs.symlinkSync(outside, path.join(ctx.skillsDir, "linked"), dirLinkType);
 
   assert.equal(ctx.library.exportForCloud("linked"), null);
 });
@@ -418,9 +420,10 @@ test("a skill waiting to be put back after a replace keeps its state", (t) => {
 test("a skill whose files can't be read is never replaced or removed from the cloud", (t) => {
   const ctx = setup(t);
   if (!ctx) return;
+  const { dirLinkType } = require("../harness/symlinks");
   applyFromCloud(ctx.library, cloudSkill("recap", [utf8("SKILL.md", skillText("recap"))]));
   writeFolder(ctx.skillsDir, "recap", { "notes/mine.md": "Mine.\n" });
-  fs.symlinkSync(os.tmpdir(), path.join(ctx.skillsDir, "recap", "linked"));
+  fs.symlinkSync(os.tmpdir(), path.join(ctx.skillsDir, "recap", "linked"), dirLinkType);
   ctx.library.scan();
   t.mock.method(debugLogger, "warn", () => {});
 

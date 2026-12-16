@@ -5,6 +5,7 @@ const os = require("node:os");
 const path = require("node:path");
 const vm = require("node:vm");
 const { createRequire } = require("node:module");
+const { dirLinkType } = require("./harness/symlinks");
 
 // System tar follows a link it finds on disk, so an extraction must never start
 // from what an earlier attempt left in the extract directory.
@@ -95,7 +96,7 @@ function plantLeftover(modelsDir, outside) {
   const leftover = path.join(modelsDir, `temp-extract-${MODEL}`);
   const keep = path.join(leftover, "keep");
   fs.mkdirSync(keep, { recursive: true });
-  fs.symlinkSync(outside, path.join(keep, "home"));
+  fs.symlinkSync(outside, path.join(keep, "home"), dirLinkType);
   fs.chmodSync(keep, 0o555);
   return leftover;
 }
@@ -182,7 +183,7 @@ test("the JavaScript fallback starts from an empty directory, not from what tar 
   fs.mkdirSync(extractDir);
   manager._runSystemTar = async (_archivePath, dir) => {
     fs.writeFileSync(path.join(dir, "partial.bin"), "from tar");
-    fs.symlinkSync(outside, path.join(dir, "root"));
+    fs.symlinkSync(outside, path.join(dir, "root"), dirLinkType);
     throw new Error("tar failed part way");
   };
 

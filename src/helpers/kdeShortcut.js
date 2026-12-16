@@ -115,6 +115,7 @@ const QT_KEYS = {
   "\\": 0x5c,
   "[": 0x5b,
   "]": 0x5d,
+  "<": 0x3c,
   plus: 0x2b,
   print: 0x01000009,
   scrolllock: 0x01000026,

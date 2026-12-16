@@ -173,6 +173,7 @@ import { selectionEditToneSentence } from "../config/prompts/toneStyle";
 import { syncService } from "../services/SyncService.js";
 import { evaluateFinishedRecording, withSalvageWarning } from "./recordingValidation";
 import { isEmptyRecording } from "./recordingGuard";
+import { shouldRetryWithoutScreenContext } from "../utils/screenContextFallback";
 import { startRecordingSpool, takeInterruptedRecordings } from "./recordingSpool";
 import {
   analyzeDictionaryPromptFragment,
@@ -871,6 +872,12 @@ const SELECTION_EDIT_FAILURE_COPY = {
 // local-mode user's audio to a cloud provider.
 const isUnknownLocalModelError = (error) =>
   /Invalid (model name|Parakeet model):/.test(error?.message ?? "");
+
+function notifyUsageChanged() {
+  window.electronAPI?.emitSyncEvent?.("usage-changed")?.catch((error) => {
+    logger.error("Failed to notify usage changed", { error: error.message });
+  });
+}
 
 class AudioManager {
   constructor() {
@@ -2783,7 +2790,7 @@ class AudioManager {
       pipeline.resultHandled = this.onTranscriptionComplete?.(result, pipeline.sameOwner);
 
       if (result?.source === "openwhispr") {
-        window.dispatchEvent(new Event("usage-changed"));
+        notifyUsageChanged();
       }
 
       const roundTripDurationMs = Math.round(performance.now() - pipelineStart);
@@ -3474,14 +3481,15 @@ class AudioManager {
         stack: error.stack,
       });
 
-      // A screenshot the model or transport rejects must not cost the user
-      // their command — rerun it text-only, swapping in the pre-built prompt
+      // Only retry a rejected screenshot. A timeout or lost response may
+      // mean the command already ran. Swap in the pre-built prompt
       // that never had the screen-context suffix. Rebuilding from scratch
       // would drop the selection-edit instructions and completion marker.
       // rawScreenContext/selectionEditReachable are routing-only keys (see
       // processAgentCommand) — keep the retry config clean of them too.
       if (config?.screenContext) {
         throwIfRecordingCancelled(wasCancelled);
+        if (!shouldRetryWithoutScreenContext(error)) throw error;
         const {
           screenContext,
           rawScreenContext,
@@ -7943,11 +7951,11 @@ class AudioManager {
           } catch (err) {
             logger.error("Failed to report streaming usage", { error: err.message }, "streaming");
           }
-          window.dispatchEvent(new Event("usage-changed"));
+          notifyUsageChanged();
         })();
       } else if (batchFallbackResult?.source === "openwhispr") {
         // /api/transcribe recorded the Cloud upload's words.
-        window.dispatchEvent(new Event("usage-changed"));
+        notifyUsageChanged();
       }
 
       logger.info(

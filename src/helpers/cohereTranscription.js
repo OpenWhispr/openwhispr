@@ -8,11 +8,11 @@ const {
   providerError,
   redactProviderBody,
 } = require("./providerHttpErrors");
+const { resolveCohereApiModel } = require("./cohereModelId.js");
 
 // Cohere Transcribe 2 uses /v2/audio/transcriptions on api.cohere.com and is
 // proxied through main so the renderer never holds the key or hits CORS.
 const COHERE_STT_URL = "https://api.cohere.com/v2/audio/transcriptions";
-const DEFAULT_MODEL = "transcribe-2.0";
 
 // Cohere validates the uploaded file extension and rejects containers like webm/m4a.
 const COHERE_SUPPORTED_EXTENSIONS = new Set(["flac", "mp3", "mpeg", "mpga", "ogg", "wav"]);
@@ -98,7 +98,7 @@ async function transcribeWithCohere(
     });
   }
 
-  const resolvedModel = model || DEFAULT_MODEL;
+  const resolvedModel = resolveCohereApiModel(model);
   const resolvedLanguage = resolveCohereLanguage(language);
   const rawBuffer = Buffer.isBuffer(audioBuffer) ? audioBuffer : Buffer.from(audioBuffer);
   let uploadBuffer = rawBuffer;

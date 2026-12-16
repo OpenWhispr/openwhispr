@@ -95,13 +95,16 @@ test("invalid completed cleanup keeps raw text across dictation routes", async (
               usageOptions = options;
               return { success: true };
             };
-            const dispatchEvent = window.dispatchEvent;
-            window.dispatchEvent = (event) => usageEvents.push(event.type);
+            const emitSyncEvent = window.electronAPI.emitSyncEvent;
+            window.electronAPI.emitSyncEvent = async (name) => {
+              usageEvents.push(name);
+              return { success: true };
+            };
             try {
               await manager._finalizeStreamingRecording(null);
               await new Promise(setImmediate);
             } finally {
-              window.dispatchEvent = dispatchEvent;
+              window.electronAPI.emitSyncEvent = emitSyncEvent;
             }
             assert.equal(result.rawText, RAW);
             if (route === "streaming") {

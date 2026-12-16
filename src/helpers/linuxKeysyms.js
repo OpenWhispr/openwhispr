@@ -43,6 +43,7 @@ const ELECTRON_TO_XKB_KEY_MAP = {
   "[": "bracketleft",
   "]": "bracketright",
   "\\": "backslash",
+  "<": "less",
   plus: "plus",
   "+": "plus",
   mediaplaypause: "XF86AudioPlay",
@@ -78,6 +79,7 @@ const SHIFTED_PUNCTUATION_TO_XKB_KEY_MAP = {
   "'": "quotedbl",
   ",": "less",
   ".": "greater",
+  "<": "greater",
   "/": "question",
 };
 

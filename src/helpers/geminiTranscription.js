@@ -6,6 +6,7 @@ const {
   providerError,
   redactProviderBody,
 } = require("./providerHttpErrors");
+const { joinTranscriptSegments } = require("../utils/transcriptJoiner");
 
 // Gemini batch transcription models (gemini-transcribe-1, gemini-3.5-transcribe)
 // are served by the Interactions API; Live models only exist on WebSockets.
@@ -30,11 +31,11 @@ function extractText(data) {
   if (typeof outputText === "string" && outputText.trim()) {
     return outputText;
   }
-  return (data?.steps || [])
+  const parts = (data?.steps || [])
     .flatMap((step) => step?.content || [])
     .filter((part) => part?.type === "text" && typeof part.text === "string")
-    .map((part) => part.text)
-    .join(" ");
+    .map((part) => part.text);
+  return joinTranscriptSegments(parts);
 }
 
 const MAX_CUSTOM_VOCABULARY = 100;

@@ -16,7 +16,7 @@ const mac = (o) => ({
   appleChip: { generation: 5, tier: "Pro" },
   memoryGb: 48,
   graphicsName: null,
-  nvidia: null,
+  gpu: null,
   parakeetSupported: true,
   systemLanguages: ["en"],
   ...o,
@@ -30,12 +30,14 @@ const pc = (o) => ({
   appleChip: null,
   memoryGb: 16,
   graphicsName: "Intel Iris Xe",
-  nvidia: null,
+  gpu: null,
   parakeetSupported: true,
   systemLanguages: ["en"],
   ...o,
 });
 const rtx = { name: "NVIDIA GeForce RTX 4060", vramMb: 8188 };
+const rx9070 = { name: "AMD Radeon RX 9070", vramMb: 16384 };
+const arc = { name: "Intel Arc B580 Graphics", vramMb: 12288 };
 
 const UNMANAGED = { status: "unmanaged", policy: null, appVersion: null };
 const managed = ({
@@ -99,15 +101,22 @@ test("classifies the §8 machine types", async () => {
   // a tier the table doesn't know
   assert.equal(c(mac({ appleChip: { generation: 4, tier: "Nano" } })), "mac-16-plus");
   assert.equal(c(mac({ appleChip: { generation: 1, tier: "" }, memoryGb: 8 })), "mac-under-16");
-  // Intel Mac
+  // Intel Mac (never classified as pc-gpu even with discrete VRAM)
   assert.equal(c(mac({ arch: "x64", appleChip: null, memoryGb: 16 })), "pc-16-plus");
+  assert.equal(c(mac({ arch: "x64", appleChip: null, memoryGb: 16, gpu: rx9070 })), "pc-16-plus");
   assert.equal(c(pc({ memoryGb: 8 })), "pc-under-16");
-  assert.equal(c(pc({ nvidia: rtx })), "pc-nvidia");
-  assert.equal(c(pc({ nvidia: { name: "NVIDIA GeForce MX450", vramMb: 2048 } })), "pc-16-plus");
+  assert.equal(c(pc({ gpu: rtx })), "pc-gpu");
+  assert.equal(c(pc({ memoryGb: 32, gpu: rx9070 })), "pc-gpu");
+  assert.equal(c(pc({ gpu: arc })), "pc-gpu");
+  // An arch with no Vulkan graphics pack stays CPU-classified
+  assert.equal(c(pc({ arch: "arm64", gpu: rx9070 })), "pc-16-plus");
+  assert.equal(c(pc({ gpu: { name: "NVIDIA GeForce MX450", vramMb: 2048 } })), "pc-16-plus");
+  assert.equal(c(pc({ gpu: { name: "AMD Radeon Graphics", vramMb: 512 } })), "pc-16-plus");
   const gtx = { name: "NVIDIA GeForce GTX 1650", vramMb: null };
-  assert.equal(c(pc({ memoryGb: 8, nvidia: gtx })), "pc-under-16");
-  const linux = pc({ platform: "linux", nvidia: { name: "RTX 3080", vramMb: 10240 } });
-  assert.equal(c(linux), "pc-nvidia");
+  assert.equal(c(pc({ memoryGb: 8, gpu: gtx })), "pc-under-16");
+  const linux = pc({ platform: "linux", gpu: { name: "RTX 3080", vramMb: 10240 } });
+  assert.equal(c(linux), "pc-gpu");
+  assert.equal(c(pc({ platform: "linux", gpu: rx9070 })), "pc-gpu");
 });
 
 test("language pick follows design §6.2 and call 4", async () => {
@@ -172,7 +181,8 @@ test("each table machine gets its table labels", async () => {
     // Too slow as well, but too little memory is the reason the user can act on.
     [pc({ memoryGb: 8 }), "pc-under-16", ["fast", "slower", "unavailable"], "memory"],
     [pc({}), "pc-16-plus", ["fast", "slower", "unavailable"], "tooSlow"],
-    [pc({ nvidia: rtx }), "pc-nvidia", ["fast", "fast", "slower"], undefined],
+    [pc({ gpu: rtx }), "pc-gpu", ["fast", "fast", "slower"], undefined],
+    [pc({ memoryGb: 32, gpu: rx9070 }), "pc-gpu", ["fast", "fast", "slower"], undefined],
     [mac({ memoryGb: 8 }), "mac-under-16", ["fast", "unavailable", "unavailable"], "memory"],
     [mac({ appleChip: null }), "mac-16-plus", ["fast", "slower", "unavailable"], "tooSlow"],
     [mac({}), "mac-m5-pro", ["fast", "fast", "slower"], undefined],
@@ -190,14 +200,19 @@ test("each table machine gets its table labels", async () => {
     assert.equal(p.machineType, machineType);
     assert.deepEqual(labels(p), expected, machineType);
     if (assistantReason) assert.equal(row(p, "assistant").reason, assistantReason, machineType);
-    if (machineType !== "pc-nvidia") assert.equal(p.graphicsPack, null, machineType);
+    if (machineType !== "pc-gpu") assert.equal(p.graphicsPack, null, machineType);
   }
-  assert.deepEqual((await plan(pc({ nvidia: rtx }))).graphicsPack, {
+  assert.deepEqual((await plan(pc({ gpu: rtx }))).graphicsPack, {
     kind: "llamaVulkan",
     id: "llama-vulkan",
     bytes: table.graphicsPackBytes["win32-x64"],
   });
-  const linux = await plan(pc({ platform: "linux", nvidia: rtx }));
+  assert.deepEqual((await plan(pc({ memoryGb: 32, gpu: rx9070 }))).graphicsPack, {
+    kind: "llamaVulkan",
+    id: "llama-vulkan",
+    bytes: table.graphicsPackBytes["win32-x64"],
+  });
+  const linux = await plan(pc({ platform: "linux", gpu: rtx }));
   assert.equal(linux.graphicsPack.bytes, table.graphicsPackBytes["linux-x64"]);
 });
 
@@ -231,11 +246,11 @@ test("rows follow memory needs on top of the table, per platform", async () => {
   const pc8 = await plan(pc({ memoryGb: 8 }));
   assert.equal(row(pc8, "cleanup").label, "slower");
 
-  const nvidia8 = await plan(pc({ memoryGb: 8, nvidia: rtx }));
-  assert.equal(nvidia8.machineType, "pc-nvidia");
-  assert.equal(row(nvidia8, "assistant").label, "unavailable");
-  assert.equal(row(nvidia8, "assistant").reason, "memory");
-  assert.equal(row(nvidia8, "assistant").line.neededGb, 16);
+  const gpu8 = await plan(pc({ memoryGb: 8, gpu: rtx }));
+  assert.equal(gpu8.machineType, "pc-gpu");
+  assert.equal(row(gpu8, "assistant").label, "unavailable");
+  assert.equal(row(gpu8, "assistant").reason, "memory");
+  assert.equal(row(gpu8, "assistant").line.neededGb, 16);
 
   const pc6 = await plan(pc({ memoryGb: 6 }));
   assert.equal(row(pc6, "cleanup").reason, "memory");
@@ -268,7 +283,8 @@ test("rows quote no seconds: only an organisation or memory reason gets a line",
     mac({ appleChip: { generation: 1, tier: "" } }),
     mac({ parakeetSupported: false }),
     pc({}),
-    pc({ nvidia: rtx }),
+    pc({ gpu: rtx }),
+    pc({ memoryGb: 32, gpu: rx9070 }),
   ];
   for (const profile of machines) {
     for (const r of (await plan(profile)).rows) {
@@ -284,7 +300,11 @@ test("cleanup starts off on processor-only PCs and on everywhere else", async ()
   const starts = async (profile) => (await plan(profile)).startingSwitches;
   assert.deepEqual(await starts(pc({})), { cleanup: false, assistant: true });
   assert.deepEqual(await starts(pc({ memoryGb: 8 })), { cleanup: false, assistant: true });
-  assert.deepEqual(await starts(pc({ nvidia: rtx })), { cleanup: true, assistant: true });
+  assert.deepEqual(await starts(pc({ gpu: rtx })), { cleanup: true, assistant: true });
+  assert.deepEqual(await starts(pc({ memoryGb: 32, gpu: rx9070 })), {
+    cleanup: true,
+    assistant: true,
+  });
   assert.deepEqual(await starts(mac({})), { cleanup: true, assistant: true });
   assert.deepEqual(await starts(mac({ appleChip: { generation: 2, tier: "" } })), {
     cleanup: true,
@@ -476,7 +496,7 @@ test("the Local card's minimum is dictation alone, since the rest trims to fit",
   assert.equal(gb, Math.max(1, Math.ceil(installedBytes / 1e9)));
   assert.equal(gb, 1, "about 0.5–0.6 GB on disk for English dictation, rounded up to 1 GB");
   // A PC's pack rides on a text row, so it doesn't count either.
-  assert.equal(localSetupMinimumSpaceGb(await plan(pc({ nvidia: rtx }))), 1);
+  assert.equal(localSetupMinimumSpaceGb(await plan(pc({ gpu: rtx }))), 1);
   // No dictation to download (the organization's models can't run here): no figure, not 0 GB.
   const blocked = await plan(mac({}), { policy: managed({ speechModels: [] }) });
   assert.equal(localSetupMinimumSpaceGb(blocked), undefined);
@@ -555,7 +575,7 @@ test("sizes match what Settings shows", async () => {
   assert.equal(await size(mac({}), ["ja"]), "482 MB");
   assert.equal(await size(mac({}), ["nb"]), "466 MB");
   assert.equal(await size(mac({}), ["hi"]), "650 MB");
-  const p = await plan(pc({ nvidia: rtx }));
+  const p = await plan(pc({ gpu: rtx }));
   assert.equal(rowSizeLabel(row(p, "cleanup"), null), "1.3 GB");
   assert.equal(rowSizeLabel(row(p, "assistant"), null), "2.7 GB");
   assert.equal(rowSizeLabel(row(p, "cleanup"), p.graphicsPack), "1.2 GB");
@@ -577,7 +597,7 @@ test("speech download reservations use the expected archive bytes", async () => 
 
 test("enabledDownloads folds the graphics pack into the first switched-on text row", async () => {
   const { enabledDownloads } = await load();
-  const p = await plan(pc({ nvidia: rtx }));
+  const p = await plan(pc({ gpu: rtx }));
   const ids = (d) => d.map(({ rowId, items }) => [rowId, items.map((i) => i.id)]);
   const parakeet = ["dictation", ["openwhispr-ribbon-1"]];
   assert.deepEqual(ids(enabledDownloads(p, { cleanup: true, assistant: true })), [
@@ -628,7 +648,7 @@ test("the table is complete and reachable", async () => {
 
   for (const [key, machine] of Object.entries(table.machines)) {
     assert.ok(
-      /^(pc-under-16|pc-16-plus|pc-nvidia|mac-under-16|mac-16-plus|mac-m\d+(-(pro|max))?)$/.test(
+      /^(pc-under-16|pc-16-plus|pc-gpu|mac-under-16|mac-16-plus|mac-m\d+(-(pro|max))?)$/.test(
         key
       ),
       `${key} is reachable`
@@ -646,7 +666,7 @@ test("the table is complete and reachable", async () => {
       assert.ok(table.classification.memoryBandGb <= neededGb, `${key} ${rowId} memory need`);
     }
   }
-  for (const key of ["pc-under-16", "pc-16-plus", "pc-nvidia", "mac-under-16", "mac-16-plus"]) {
+  for (const key of ["pc-under-16", "pc-16-plus", "pc-gpu", "mac-under-16", "mac-16-plus"]) {
     assert.ok(table.machines[key], key);
   }
   for (const rowId of ["cleanup", "assistant"]) {
@@ -660,18 +680,18 @@ test("the table is complete and reachable", async () => {
   assert.notEqual(table.olderMacDictation.label, "unavailable", "older Mac dictation");
   assert.deepEqual(Object.keys(table.graphicsPackBytes).sort(), ["linux-x64", "win32-x64"]);
   // The machine-type cut-offs live here too, never in code.
-  assert.ok(Number.isInteger(table.classification.nvidiaMinVramMb), "nvidiaMinVramMb");
-  assert.ok(table.classification.nvidiaMinVramMb > 0, "nvidiaMinVramMb");
+  assert.ok(Number.isInteger(table.classification.gpuMinVramMb), "gpuMinVramMb");
+  assert.ok(table.classification.gpuMinVramMb > 0, "gpuMinVramMb");
   assert.ok(Number.isInteger(table.classification.memoryBandGb), "memoryBandGb");
   assert.ok(table.classification.memoryBandGb > 0, "memoryBandGb");
 });
 
 test("the machine-type cut-offs come from the table", async () => {
   const { classifyMachine } = await load();
-  const { memoryBandGb, nvidiaMinVramMb } = table.classification;
-  const card = (vramMb) => ({ name: "NVIDIA GeForce RTX", vramMb });
-  assert.equal(classifyMachine(pc({ nvidia: card(nvidiaMinVramMb) })), "pc-nvidia");
-  assert.equal(classifyMachine(pc({ nvidia: card(nvidiaMinVramMb - 1) })), "pc-16-plus");
+  const { memoryBandGb, gpuMinVramMb } = table.classification;
+  const card = (vramMb) => ({ name: "AMD Radeon RX", vramMb });
+  assert.equal(classifyMachine(pc({ gpu: card(gpuMinVramMb) })), "pc-gpu");
+  assert.equal(classifyMachine(pc({ gpu: card(gpuMinVramMb - 1) })), "pc-16-plus");
   assert.equal(classifyMachine(pc({ memoryGb: memoryBandGb })), "pc-16-plus");
   assert.equal(classifyMachine(pc({ memoryGb: memoryBandGb - 1 })), "pc-under-16");
 });
@@ -706,10 +726,12 @@ test("required bytes apply each download's reserve factor", async () => {
   assert.ok(Math.abs(localSetupRequiredBytes(items, factors) - total) < 1);
   assert.ok(Math.abs(total / GB - 6.25) < 0.01);
 
-  const nv = await plan(pc({ nvidia: rtx }));
-  const nvItems = enabledDownloads(nv, { cleanup: true, assistant: false }).flatMap((r) => r.items);
-  const nvNeed = DICTATION_NEED + CLEANUP_NEED + table.graphicsPackBytes["win32-x64"] * 1.5;
-  assert.ok(Math.abs(localSetupRequiredBytes(nvItems, factors) - nvNeed) < 1);
+  const gpuPlan = await plan(pc({ gpu: rtx }));
+  const gpuItems = enabledDownloads(gpuPlan, { cleanup: true, assistant: false }).flatMap(
+    (r) => r.items
+  );
+  const gpuNeed = DICTATION_NEED + CLEANUP_NEED + table.graphicsPackBytes["win32-x64"] * 1.5;
+  assert.ok(Math.abs(localSetupRequiredBytes(gpuItems, factors) - gpuNeed) < 1);
   assert.equal(localSetupRequiredBytes([], factors), 0);
 });
 
@@ -821,13 +843,17 @@ test("items already on disk cost nothing and their rows are never trimmed", asyn
   assert.notEqual(noRoom.state, "noSpace");
   assert.deepEqual(noRoom.autoOff, ["assistant", "cleanup"]);
 
-  // On NVIDIA a cleanup model on disk still needs its pack, so it can still be trimmed.
-  const nv = await plan(pc({ nvidia: rtx }));
-  const modelOnly = has(row(nv, "dictation").modelId, row(nv, "cleanup").modelId);
-  const nvTight = fitLocalSetupToSpace(nv, {}, space(0.01), modelOnly);
-  assert.deepEqual(nvTight.autoOff, ["assistant", "cleanup"]);
-  const withPack = has(row(nv, "dictation").modelId, row(nv, "cleanup").modelId, "llama-vulkan");
-  assert.deepEqual(fitLocalSetupToSpace(nv, {}, space(0.01), withPack).autoOff, ["assistant"]);
+  // On a GPU PC a cleanup model on disk still needs its pack, so it can still be trimmed.
+  const gpuPlan = await plan(pc({ gpu: rtx }));
+  const modelOnly = has(row(gpuPlan, "dictation").modelId, row(gpuPlan, "cleanup").modelId);
+  const gpuTight = fitLocalSetupToSpace(gpuPlan, {}, space(0.01), modelOnly);
+  assert.deepEqual(gpuTight.autoOff, ["assistant", "cleanup"]);
+  const withPack = has(
+    row(gpuPlan, "dictation").modelId,
+    row(gpuPlan, "cleanup").modelId,
+    "llama-vulkan"
+  );
+  assert.deepEqual(fitLocalSetupToSpace(gpuPlan, {}, space(0.01), withPack).autoOff, ["assistant"]);
 });
 
 async function updateCatalog(t, update) {

@@ -34,13 +34,76 @@ enum DirectLocalLanguage {
 protocol DirectLocalTranscriber: AnyObject {
   /// The model loaded and ready to transcribe, if any.
   var readyModel: DirectLocalModel? { get }
-  /// Loads `model` in the background when it isn't ready (or loading) already.
-  func prepare(_ model: DirectLocalModel)
+  /// True when `model` is ready or can be loaded on this device (files present, Neural Engine
+  /// available, headroom available, not cooling down), so recording can start while it loads.
+  func canLoad(_ model: DirectLocalModel) -> Bool
+  /// Loads `model` in the background when it isn't ready (or loading) already. Returns true when
+  /// `model` is ready or loading, false if loading was refused or another load/transcription holds it.
+  @discardableResult
+  func prepare(_ model: DirectLocalModel) -> Bool
+  /// Invokes `completion(true)` once `model` is ready, or `completion(false)` if loading fails
+  /// or is cancelled by release/swap.
+  func waitUntilReady(_ model: DirectLocalModel, completion: @escaping (Bool) -> Void) -> DirectCancellable
   /// Lets go of the loaded model, or of a load under way, unless a transcription holds it.
   func release()
   func transcribe(
     wavURL: URL, languageHint: String?, completion: @escaping (Result<String, Error>) -> Void
   ) -> DirectCancellable
+}
+
+extension DirectLocalTranscriber {
+  func canLoad(_ model: DirectLocalModel) -> Bool { readyModel == model }
+
+  func waitUntilReady(_ model: DirectLocalModel, completion: @escaping (Bool) -> Void) -> DirectCancellable {
+    let ready = readyModel == model
+    var cancelled = false
+    DispatchQueue.main.async {
+      if !cancelled { completion(ready) }
+    }
+    return ClosureCancellable { cancelled = true }
+  }
+}
+
+/// Tracks callers waiting for a Local model load, tagged by load generation so a stale load
+/// finishing after a release never resolves waiters belonging to a newer load.
+struct ParakeetReadyWaiters {
+  private struct Entry {
+    let model: DirectLocalModel
+    let generation: Int
+    let completion: (Bool) -> Void
+  }
+
+  private var entries: [UUID: Entry] = [:]
+
+  var isEmpty: Bool { entries.isEmpty }
+
+  mutating func add(
+    model: DirectLocalModel, generation: Int, completion: @escaping (Bool) -> Void
+  ) -> UUID {
+    let id = UUID()
+    entries[id] = Entry(model: model, generation: generation, completion: completion)
+    return id
+  }
+
+  mutating func remove(_ id: UUID) {
+    entries.removeValue(forKey: id)
+  }
+
+  /// Pops completions waiting on `model` for `generation`. Stale generations match nothing.
+  mutating func take(model: DirectLocalModel, generation: Int) -> [(Bool) -> Void] {
+    let matching = entries.filter { $0.value.model == model && $0.value.generation == generation }
+    for (id, _) in matching { entries.removeValue(forKey: id) }
+    return matching.values.map(\.completion)
+  }
+
+  /// Pops all pending completions (e.g. on release/swap), leaving the map empty before any
+  /// callback runs.
+  mutating func takeAll() -> [(Bool) -> Void] {
+    guard !entries.isEmpty else { return [] }
+    let completions = Array(entries.values.map(\.completion))
+    entries.removeAll()
+    return completions
+  }
 }
 
 /// Wraps the keyboard's 16 kHz mono Int16 PCM in a WAV header, which is what the transcriber

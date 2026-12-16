@@ -54,7 +54,9 @@ final class WebAudioCapture: NSObject {
   private var heartbeat: Timer?
 
   private static let prewarmTimeoutSeconds: TimeInterval = 2.0
-  private static let releaseTimeoutSeconds: TimeInterval = 1.5
+  // Bounded to match DirectAudioRoute.resumeOtherAudioDelay (0.5 s) so a missing JS `released`
+  // ack cannot mask newly resumed audio after `AudioSessionResumer.resume()` fires.
+  private static let releaseTimeoutSeconds: TimeInterval = 0.5
   private static let teardownReleaseSeconds: TimeInterval = 0.5
   private static let maxPrewarmAudioChunks = 25
 
@@ -232,9 +234,9 @@ final class WebAudioCapture: NSObject {
     onEnded?(reason)
   }
 
-  private func teardownWebView(wasCapturingJS: Bool = false) {
-    let shouldHoldReleaseWindow = (wasCapturingJS || hasDispatchedJSCapture || isReleasingAudio) && webView != nil
-    hasDispatchedJSCapture = false
+  private func teardownWebView(wasCapturingJS: Bool) {
+    guard let webView else { return }
+    let shouldHoldReleaseWindow = wasCapturingJS || isReleasingAudio
     if shouldHoldReleaseWindow {
       // The script message handler is removed below, so `released` cannot arrive; hold a short
       // bounded window while WebKit's GPU process asynchronously releases its audio session.
@@ -242,7 +244,6 @@ final class WebAudioCapture: NSObject {
     } else {
       clearReleasingAudio()
     }
-    guard let webView else { return }
     webView.evaluateJavaScript("if (window.stopCapture) stopCapture(); 0", completionHandler: nil)
     webView.stopLoading()
     webView.configuration.userContentController.removeScriptMessageHandler(forName: "capture")

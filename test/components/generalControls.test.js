@@ -338,7 +338,7 @@ test("ProviderTabs preserves its indicator geometry when ResizeObserver fires wh
     cachePrefix: "openwhispr-provider-tabs-hidden-",
     noExternal: ["react-i18next"],
     mockModules: {
-      "react-i18next": `export const useTranslation = () => ({ t: (key) => key });`,
+      "react-i18next": `const t = (key) => key; export const useTranslation = () => ({ t });`,
       "./ProviderIcon": `export const ProviderIcon = () => null;`,
     },
   });
@@ -369,4 +369,111 @@ test("ProviderTabs preserves its indicator geometry when ResizeObserver fires wh
   assert.equal(indicator.style.height, "28px");
   assert.equal(indicator.style.transform, "translate(4px, 2px)");
   assert.equal(indicator.style.opacity, "1");
+});
+
+test("MicrophoneSettings unlocks empty-ID devices via native permission, filters aliases, and keeps selection stable", async (t) => {
+  const { dom, container, root } = await mountAuditDom(t);
+  let enumerateCalls = 0;
+  let nativeRequests = 0;
+  let getUserMediaCalls = 0;
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: {
+      mediaDevices: {
+        async enumerateDevices() {
+          enumerateCalls++;
+          if (enumerateCalls === 1) {
+            return [{ kind: "audioinput", deviceId: "", label: "Shure MV7" }];
+          }
+          return [
+            { kind: "audioinput", deviceId: "default", label: "Default - Shure MV7" },
+            { kind: "audioinput", deviceId: "communications", label: "Communications - Shure MV7" },
+            { kind: "audioinput", deviceId: "", label: "" },
+            { kind: "audioinput", deviceId: "shure-mv7", label: "Shure MV7" },
+          ];
+        },
+        async getUserMedia() {
+          getUserMediaCalls++;
+          return { getTracks: () => [{ stop() {} }] };
+        },
+        addEventListener() {},
+        removeEventListener() {},
+      },
+    },
+  });
+  let nativeGranted = false;
+  dom.electronAPI = {
+    async requestMicrophoneAccess() {
+      nativeRequests++;
+      return { granted: nativeGranted };
+    },
+    async getSystemDefaultMicrophone() {
+      return null;
+    },
+  };
+  const vite = await createRendererServer(t, {
+    cachePrefix: "openwhispr-mic-tcc-alias-",
+    noExternal: ["react-i18next"],
+    mockModules: {
+      "react-i18next": `const t = (key) => key; export const useTranslation = () => ({ t });`,
+      "../icons": `export const RefreshCw = () => null; export const Mic = () => null;`,
+      "/stores/settingsStore": `export const MIC_WARM_HOLD_CHOICES = [0, 10, 60, 900];`,
+    },
+  });
+  const { MicrophoneSettings } = await vite.ssrLoadModule("/components/ui/MicrophoneSettings.tsx");
+  let state = {
+    microphoneSelectionMode: "specific",
+    selectedMicDeviceId: "default",
+    selectedMicDeviceLabel: "",
+    micWarmHoldSeconds: 0,
+  };
+  const rerender = () =>
+    React.act(async () =>
+      root.render(
+        React.createElement(MicrophoneSettings, {
+          ...state,
+          onSelectionModeChange: (mode) => {
+            state = { ...state, microphoneSelectionMode: mode };
+          },
+          onDeviceSelect: (id, label) => {
+            state = { ...state, selectedMicDeviceId: id, selectedMicDeviceLabel: label };
+          },
+          onMicWarmHoldSecondsChange() {},
+        })
+      )
+    );
+
+  await rerender();
+  assert.equal(nativeRequests, 1);
+  assert.equal(getUserMediaCalls, 0, "denied native TCC access skips getUserMedia");
+  assert.match(container.textContent, /microphoneSettings\.errors\.unableToAccess/);
+
+  nativeGranted = true;
+  enumerateCalls = 0;
+  await React.act(async () =>
+    container.querySelector('button[aria-label="common.refresh"]').click()
+  );
+  assert.equal(nativeRequests, 2);
+  assert.equal(getUserMediaCalls, 1);
+  assert.equal(enumerateCalls, 2);
+
+  const select = container.querySelector("select[aria-labelledby]");
+  assert.deepEqual(
+    [...select.options].map((o) => o.value),
+    ["__system__", "__built-in__", "shure-mv7"],
+    "alias and empty device IDs are never rendered as options"
+  );
+  assert.equal(
+    select.value,
+    "__system__",
+    "an alias specific ID falls back to System Default instead of a disabled option"
+  );
+
+  await React.act(async () => {
+    select.value = "shure-mv7";
+    select.dispatchEvent(new dom.Event("change", { bubbles: true }));
+  });
+  await rerender();
+  assert.equal(enumerateCalls, 2, "updating selection props does not re-enumerate devices");
+  assert.equal(select.value, "shure-mv7");
 });

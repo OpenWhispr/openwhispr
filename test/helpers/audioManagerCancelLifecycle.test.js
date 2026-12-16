@@ -441,9 +441,8 @@ async function loadCancelGuardManagerClass(t) {
     writable: true,
     configurable: true,
   });
-  // The harness's window stub has no EventTarget surface; the batch-fallback
-  // success path fires a plain usage-changed notification off it.
   window.dispatchEvent = () => {};
+  window.electronAPI.emitSyncEvent = async () => ({ success: true });
   return { AudioManager, window };
 }
 

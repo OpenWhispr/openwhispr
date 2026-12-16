@@ -1,4 +1,5 @@
 import { useState, useEffect, useId, useCallback, useMemo, useRef, type ReactNode } from "react";
+import { migrateLegacyCohereModelId } from "../helpers/cohereModelId.js";
 import { SARVAM_MODES } from "../utils/sarvam.js";
 import { useRegistryVersion } from "../hooks/useRegistryVersion";
 import { isAwaitingCatalog } from "../models/modelLifecycle.js";
@@ -82,7 +83,7 @@ import {
 import { getRemoteProviderIcon } from "../utils/providerIcons";
 import { createExternalLinkHandler } from "../utils/externalLinks";
 import { API_ENDPOINTS, normalizeBaseUrl } from "../config/constants";
-import { isAzureOpenAIEndpoint } from "../utils/urlUtils";
+import { isAzureOpenAIEndpoint, withHttpsScheme } from "../utils/urlUtils";
 import { GetApiKeyLink } from "./ui/GetApiKeyLink";
 import { ConnectionCheckAnnouncer } from "./ui/ConnectionCheckAnnouncer";
 import { ProviderCheckField } from "./ui/ProviderCheckField";
@@ -1059,12 +1060,16 @@ export default function TranscriptionModelPicker({
     const knownProviderUrls = new Set(
       getTranscriptionProviders().map((provider) => normalizeBaseUrl(provider.baseUrl))
     );
-    const normalizedBaseUrl = normalizeBaseUrl(cloudTranscriptionBaseUrl);
+    const normalizedBaseUrl = normalizeBaseUrl(withHttpsScheme(cloudTranscriptionBaseUrl || ""));
     const hasCustomUrl = Boolean(
       normalizedBaseUrl &&
       normalizedBaseUrl !== normalizeBaseUrl(API_ENDPOINTS.TRANSCRIPTION_BASE) &&
       !knownProviderUrls.has(normalizedBaseUrl)
     );
+    const normalizedCommittedModel =
+      committedCloudProvider === "cohere"
+        ? migrateLegacyCohereModelId(committedCloudModel)
+        : committedCloudModel;
     // Reconcile null means the input needs no correction — echo the browsed
     // input, not the committed pair, or browsing to the Custom tab (always
     // reconciled as valid) would never display it.
@@ -1073,20 +1078,20 @@ export default function TranscriptionModelPicker({
     if (
       !browsedCloudProvider &&
       cloudProviders.some((provider) => provider.id === committedCloudProvider) &&
-      isAwaitingCatalog("transcriptionProviders", committedCloudModel)
+      isAwaitingCatalog("transcriptionProviders", normalizedCommittedModel)
     ) {
-      return { provider: committedCloudProvider, model: committedCloudModel };
+      return { provider: committedCloudProvider, model: normalizedCommittedModel };
     }
     return (
       reconcileCloudProviderSelection({
         selectedProvider: browsedCloudProvider ?? committedCloudProvider,
-        selectedModel: committedCloudModel,
+        selectedModel: normalizedCommittedModel,
         allowedProviders: cloudProviders,
         customAllowed: !streamingOnly && providerAllowed("custom"),
         hasCustomUrl,
       }) ?? {
         provider: browsedCloudProvider ?? committedCloudProvider,
-        model: committedCloudModel,
+        model: normalizedCommittedModel,
       }
     );
   }, [
@@ -1631,12 +1636,12 @@ export default function TranscriptionModelPicker({
   );
 
   const handleBaseUrlBlur = useCallback(() => {
-    if (!setCloudTranscriptionBaseUrl || selectedCloudProvider !== "custom") return;
+    if (!setCloudTranscriptionBaseUrl || displayedCloudProvider !== "custom") return;
 
     const trimmed = (cloudTranscriptionBaseUrl || "").trim();
     if (!trimmed) return;
 
-    const normalized = normalizeBaseUrl(trimmed);
+    const normalized = normalizeBaseUrl(withHttpsScheme(trimmed));
 
     if (normalized && normalized !== cloudTranscriptionBaseUrl) {
       setCloudTranscriptionBaseUrl(normalized);
@@ -1649,13 +1654,14 @@ export default function TranscriptionModelPicker({
         const providerNormalized = normalizeBaseUrl(provider.baseUrl);
         if (normalized === providerNormalized) {
           switchCloudTranscriptionProvider(transcriptionContext, provider.id);
+          setBrowsedCloudProvider(null);
           break;
         }
       }
     }
   }, [
     cloudTranscriptionBaseUrl,
-    selectedCloudProvider,
+    displayedCloudProvider,
     setCloudTranscriptionBaseUrl,
     switchCloudTranscriptionProvider,
     transcriptionContext,

@@ -1,4 +1,5 @@
 import { ZoomScribeLanguageSelect } from "../ui/ZoomScribeLanguageSelect";
+import { migrateLegacyCohereModelId } from "../../helpers/cohereModelId.js";
 import { isZoomScribeSingleLanguageModel } from "../../helpers/zoomScribeProtocol.js";
 import { useRegistryVersion } from "../../hooks/useRegistryVersion";
 import {
@@ -284,10 +285,14 @@ export function ByokProviderStep({
     const selfHostedWanted =
       hasDraft || !saved ? selfHostedRequested : Boolean(saved.draft.baseUrl);
     const selfHosted = selfHostedWanted && selfHostedAllowed;
+    const draftModel =
+      providerData?.id === "cohere"
+        ? migrateLegacyCohereModelId(draft?.selectedModel)
+        : draft?.selectedModel;
     return {
       provider: providerData?.id ?? "",
-      model: providerData?.models?.some((model) => model.id === draft?.selectedModel)
-        ? (draft?.selectedModel ?? "")
+      model: providerData?.models?.some((model) => model.id === draftModel)
+        ? (draftModel ?? "")
         : pickDefaultModelId(providerData),
       baseUrl: draft?.baseUrl ?? "",
       customModel: draft?.customModel ?? "",

@@ -6,11 +6,35 @@
 // autostart entry's Exec line; macOS reports it through wasOpenedAtLogin.
 
 const HIDDEN_LAUNCH_FLAG = "--hidden";
+const BASE_WINDOWS_APP_ID = "com.gizmolabs.openwhispr";
+
+function isCanonicalWindowsLaunchItemName(name, canonicalName) {
+  if (!name) return false;
+  if (canonicalName) return name === canonicalName;
+  return name === BASE_WINDOWS_APP_ID || name.startsWith(`${BASE_WINDOWS_APP_ID}.`);
+}
 
 // getLoginItemSettings compares the registry value against `"exe" args` verbatim,
 // so reads have to pass exactly what writes did or openAtLogin is always false.
 function getLoginItemArgs(platform) {
   return platform === "win32" ? [HIDDEN_LAUNCH_FLAG] : [];
+}
+
+// Electron 43's GetLoginItemSettingsHelper parses options.path (or process.execPath
+// when omitted) with CommandLine::FromString().GetProgram(), which splits an unquoted
+// path such as `C:\Program Files\OpenWhispr\OpenWhispr.exe` at the space (`C:\Program`)
+// and false-matches unrelated unquoted Program Files Run entries (#3763). Surrounding
+// quotes preserve the full path there and are stripped by FormatCommandLineString.
+function quoteWindowsExecPath(execPath) {
+  if (!execPath) return undefined;
+  return execPath.startsWith('"') && execPath.endsWith('"') ? execPath : `"${execPath}"`;
+}
+
+function getLoginItemOptions(platform, execPath) {
+  const args = getLoginItemArgs(platform);
+  if (platform !== "win32") return { args };
+  const quotedPath = quoteWindowsExecPath(execPath);
+  return quotedPath ? { path: quotedPath, args } : { args };
 }
 
 // For the platforms setLoginItemSettings covers: win32 and darwin.
@@ -36,7 +60,59 @@ function resolveAutoStartState({ platform, loginItemSettings }) {
 // entry rather than adding a second one.
 function needsHiddenFlagMigration({ platform, loginItemSettings }) {
   if (platform !== "win32") return false;
-  return !!loginItemSettings.executableWillLaunchAtLogin && !loginItemSettings.openAtLogin;
+  if (!loginItemSettings.executableWillLaunchAtLogin || loginItemSettings.openAtLogin) {
+    return false;
+  }
+  // Machine-wide (HKLM) Run entries cannot be rewritten through HKCU; migrating
+  // when no user-scope entry is enabled would create a duplicate HKCU entry.
+  if (Array.isArray(loginItemSettings.launchItems)) {
+    return loginItemSettings.launchItems.some((item) => item?.scope === "user" && item.enabled);
+  }
+  return true;
+}
+
+function getUserLaunchItemNames(loginItemSettings) {
+  if (!Array.isArray(loginItemSettings?.launchItems)) return [];
+  return [
+    ...new Set(
+      loginItemSettings.launchItems
+        .filter((item) => item?.scope === "user" && item.name)
+        .map((item) => item.name)
+    ),
+  ];
+}
+
+function getNonCanonicalUserLaunchItemNames(loginItemSettings, canonicalName) {
+  return getUserLaunchItemNames(loginItemSettings).filter(
+    (name) => !isCanonicalWindowsLaunchItemName(name, canonicalName)
+  );
+}
+
+// User-scope Run entries left under a legacy value name (anything other than the
+// AppUserModelId entry writeLoginItem(true) just wrote).
+function getDuplicateMigratedLaunchItemNames({ beforeSettings, afterSettings, canonicalName }) {
+  if (!afterSettings?.openAtLogin) return [];
+  const afterUserItems = (afterSettings?.launchItems || []).filter(
+    (item) => item?.scope === "user" && item.name
+  );
+  if (afterUserItems.length <= 1) return [];
+  const hasHiddenFlag = (item) =>
+    Array.isArray(item?.args) && item.args.includes(HIDDEN_LAUNCH_FLAG);
+  const nonCanonicalFromBefore = (beforeSettings?.launchItems || [])
+    .filter(
+      (item) =>
+        item?.scope === "user" &&
+        item.name &&
+        !isCanonicalWindowsLaunchItemName(item.name, canonicalName) &&
+        hasHiddenFlag(item)
+    )
+    .map((item) => item.name);
+  const nonCanonicalFromAfter = afterUserItems
+    .filter(
+      (item) => !isCanonicalWindowsLaunchItemName(item.name, canonicalName) && !hasHiddenFlag(item)
+    )
+    .map((item) => item.name);
+  return [...new Set([...nonCanonicalFromBefore, ...nonCanonicalFromAfter])];
 }
 
 // Whether the session started this process rather than the user.
@@ -75,8 +151,12 @@ function getRelaunchWaiter({ launcherPath, args, pid }) {
 module.exports = {
   HIDDEN_LAUNCH_FLAG,
   getLoginItemArgs,
+  getLoginItemOptions,
   resolveAutoStartState,
   needsHiddenFlagMigration,
+  getUserLaunchItemNames,
+  getNonCanonicalUserLaunchItemNames,
+  getDuplicateMigratedLaunchItemNames,
   wasLaunchedHidden,
   getRelaunchOptions,
   getRelaunchWaiter,

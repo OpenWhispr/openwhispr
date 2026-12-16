@@ -12,11 +12,11 @@ TLS. No inbound ports.
 Contacted by every install using OpenWhispr Cloud (the default after
 onboarding).
 
-| Host                                          | Protocol | Port | Purpose                                                                            |
-| --------------------------------------------- | -------- | ---- | ---------------------------------------------------------------------------------- |
-| `api.openwhispr.com`                          | HTTPS    | 443  | Cloud API: transcription, sync, agent reasoning, settings, usage.                  |
-| `auth.openwhispr.com`                         | HTTPS    | 443  | Account sign-in and session refresh (Better Auth).                                 |
-| `github.com`, `objects.githubusercontent.com` | HTTPS    | 443  | Application auto-update (release artifacts via electron-updater, GitHub provider). |
+| Host                                                                                  | Protocol | Port | Purpose                                                                            |
+| ------------------------------------------------------------------------------------- | -------- | ---- | ---------------------------------------------------------------------------------- |
+| `api.openwhispr.com`                                                                  | HTTPS    | 443  | Cloud API: transcription, sync, agent reasoning, settings, usage.                  |
+| `auth.openwhispr.com`                                                                 | HTTPS    | 443  | Account sign-in and session refresh (Better Auth).                                 |
+| `github.com`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com` | HTTPS    | 443  | Application auto-update (release artifacts via electron-updater, GitHub provider). |
 
 ## Model catalog updates (on by default)
 
@@ -34,14 +34,14 @@ OpenWhispr Cloud routes live dictation and meeting streaming sessions through
 its hosted gateways and partner providers. Allowlist all rows below unless a
 specific provider is pinned in configuration.
 
-| Host                                        | Protocol   | Port | Purpose                                                                                 |
-| ------------------------------------------- | ---------- | ---- | --------------------------------------------------------------------------------------- |
-| `*.gizmovoice.ai`, `orukeet.openwhispr.com` | WSS, HTTPS | 443  | OpenWhispr Hosted STT and regional streaming gateways.                                  |
-| `openwhispr-gemini-stt-*.run.app`           | WSS        | 443  | OpenWhispr regional Gemini Live streaming gateway.                                      |
-| `api.deepgram.com`                          | WSS        | 443  | Deepgram streaming transcription.                                                       |
-| `api.openai.com`                            | WSS, HTTPS | 443  | OpenAI Realtime streaming transcription.                                                |
-| `streaming.assemblyai.com`                  | WSS, HTTPS | 443  | AssemblyAI streaming transcription. Token endpoint is HTTPS; live session is WSS.       |
-| `generativelanguage.googleapis.com`         | WSS, HTTPS | 443  | Gemini Live streaming transcription. Live session is WSS; batch transcription is HTTPS. |
+| Host                                        | Protocol   | Port | Purpose                                                                                     |
+| ------------------------------------------- | ---------- | ---- | ------------------------------------------------------------------------------------------- |
+| `*.gizmovoice.ai`, `orukeet.openwhispr.com` | WSS, HTTPS | 443  | OpenWhispr Hosted STT and regional streaming gateways.                                      |
+| `openwhispr-gemini-stt-*.run.app`           | WSS        | 443  | OpenWhispr regional Gemini Live streaming and ephemeral online speaker-diarization gateway. |
+| `api.deepgram.com`                          | WSS        | 443  | Deepgram streaming transcription.                                                           |
+| `api.openai.com`                            | WSS, HTTPS | 443  | OpenAI Realtime streaming transcription.                                                    |
+| `streaming.assemblyai.com`                  | WSS, HTTPS | 443  | AssemblyAI streaming transcription. Token endpoint is HTTPS; live session is WSS.           |
+| `generativelanguage.googleapis.com`         | WSS, HTTPS | 443  | Gemini Live streaming transcription. Live session is WSS; batch transcription is HTTPS.     |
 
 ## Required for local model downloads
 
@@ -50,11 +50,11 @@ Parakeet, Cohere Transcribe, Orukeet, or Fourier) or a local GGUF language
 model (such as OpenWhispr Text Edit or Qwen). Not required for cloud-only
 installs.
 
-| Host                                                    | Protocol | Port | Purpose                                                                                                                                                |
-| ------------------------------------------------------- | -------- | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `huggingface.co`                                        | HTTPS    | 443  | Ribbon 1 (ONNX and Core ML), OpenWhispr Text Edit (GGUF), Whisper GGML, Parakeet, Cohere Transcribe 2 and 2 Nano, Fourier, GGUF, and embedding models. |
-| `cdn-lfs.huggingface.co`, `cdn-lfs-us-1.huggingface.co` | HTTPS    | 443  | HuggingFace large-file CDN (LFS-backed model files).                                                                                                   |
-| `github.com`, `objects.githubusercontent.com`           | HTTPS    | 443  | sherpa-onnx, llama.cpp, whisper.cpp, and Qdrant binaries (GitHub releases).                                                                            |
+| Host                                                                                  | Protocol | Port | Purpose                                                                                                                                                |
+| ------------------------------------------------------------------------------------- | -------- | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `huggingface.co`                                                                      | HTTPS    | 443  | Ribbon 1 (ONNX and Core ML), OpenWhispr Text Edit (GGUF), Whisper GGML, Parakeet, Cohere Transcribe 2 and 2 Nano, Fourier, GGUF, and embedding models. |
+| `cdn-lfs.huggingface.co`, `cdn-lfs-us-1.huggingface.co`                               | HTTPS    | 443  | HuggingFace large-file CDN (LFS-backed model files).                                                                                                   |
+| `github.com`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com` | HTTPS    | 443  | sherpa-onnx, llama.cpp, whisper.cpp, CUDA/Vulkan GPU packs, and Qdrant binaries (GitHub releases).                                                     |
 
 ## Required for Google Calendar (optional feature)
 

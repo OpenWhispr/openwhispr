@@ -282,6 +282,8 @@ class MarkdownMirror {
       .replace(/[/\\?%*:|"<>]/g, "-")
       .trim()
       .replace(/\s+/g, "-")
+      // After the whitespace rules, so tabs and line breaks keep their slugs.
+      .replace(/[\u0000-\u001f]/g, "-")
       .toLowerCase();
     let cut = "";
     for (const character of Array.from(slug).slice(0, 60)) {

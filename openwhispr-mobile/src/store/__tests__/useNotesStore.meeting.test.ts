@@ -39,6 +39,7 @@ jest.mock('@/lib/permissions', () => ({
 const mockProcessMeeting = jest.fn();
 const mockGetDiarizer = jest.fn();
 const mockLocalTranscribe = jest.fn();
+const mockLocalCleanup = jest.fn(async () => undefined);
 const mockGenerateNoteTitle = jest.fn();
 const mockDeriveLocalTitle = jest.fn();
 const mockPromptLocalReasoningFallback = jest.fn();
@@ -152,6 +153,7 @@ jest.mock('@/lib/diarization/getDiarizer', () => ({
 jest.mock('@/services/transcription/LocalTranscriptionService', () => ({
   LocalTranscriptionService: {
     transcribe: mockLocalTranscribe,
+    cleanup: mockLocalCleanup,
     isAvailable: jest.fn(() => true),
     isReadyForLanguage: jest.fn(async () => true),
   },
@@ -2609,7 +2611,11 @@ describe('runMeetingPipeline', () => {
     });
     expect(mockProcessMeeting).toHaveBeenCalledWith(
       { noteId: 7, wavUri: 'file://meeting.wav', expectedSpeakerCount: 2, language: undefined },
-      expect.objectContaining({ repo: notesRepository }),
+      expect.objectContaining({
+        repo: expect.objectContaining({
+          setTranscriptionStatus: expect.any(Function),
+        }),
+      }),
     );
     expect(notesRepository.updateSpeaker).toHaveBeenCalledWith(
       10,
@@ -2626,6 +2632,60 @@ describe('runMeetingPipeline', () => {
     await useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2);
 
     expect(useNotesStore.getState().transcriptRevision).toBe(0);
+  });
+
+  it('releases local ASR models before running speaker diarization', async () => {
+    const callOrder: string[] = [];
+    mockLocalCleanup.mockImplementationOnce(async () => {
+      callOrder.push('asr-cleanup');
+    });
+    const mockDiarize = jest.fn(async () => {
+      callOrder.push('diarize');
+      return { segments: [], embeddings: {} };
+    });
+    mockGetDiarizer.mockReturnValue({
+      isAvailable: () => true,
+      diarize: mockDiarize,
+      isModelDownloaded: jest.fn(async () => true),
+      downloadModel: jest.fn(async () => undefined),
+      deleteModel: jest.fn(async () => undefined),
+    });
+    mockProcessMeeting.mockImplementationOnce(async (_input, deps) => {
+      await deps.diarizer.diarize('file://meeting.wav', 2);
+      return { speakerEmbeddingsByLabel: {} };
+    });
+
+    await useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2);
+
+    expect(callOrder).toEqual(['asr-cleanup', 'diarize']);
+  });
+
+  it('still runs speaker diarization when local ASR cleanup rejects', async () => {
+    mockLocalCleanup.mockRejectedValueOnce(new Error('cleanup failed'));
+    const mockDiarize = jest.fn(async () => ({ segments: [], embeddings: {} }));
+    mockGetDiarizer.mockReturnValue({
+      isAvailable: () => true,
+      diarize: mockDiarize,
+      isModelDownloaded: jest.fn(async () => true),
+      downloadModel: jest.fn(async () => undefined),
+      deleteModel: jest.fn(async () => undefined),
+    });
+    mockProcessMeeting.mockImplementationOnce(async (_input, deps) => {
+      await deps.diarizer.diarize('file://meeting.wav', 2);
+      return { speakerEmbeddingsByLabel: {} };
+    });
+
+    await useNotesStore.getState().runMeetingPipeline(7, 'file://meeting.wav', 2);
+
+    expect(mockDiarize).toHaveBeenCalledWith('file://meeting.wav', 2);
+  });
+
+  it('releases local ASR models after processMeeting when skipDiarization is true', async () => {
+    await useNotesStore
+      .getState()
+      .runMeetingPipeline(7, 'file://meeting.wav', 2, { skipDiarization: true });
+
+    expect(mockLocalCleanup).toHaveBeenCalledTimes(1);
   });
 
   it('retries a failed meeting from its retained source file', async () => {
@@ -2651,8 +2711,13 @@ describe('runMeetingPipeline', () => {
         wavUri: 'file:///app/documents/meeting-7.wav',
         expectedSpeakerCount: 3,
         language: undefined,
+        shouldAbort: expect.any(Function),
       },
-      expect.objectContaining({ repo: notesRepository }),
+      expect.objectContaining({
+        repo: expect.objectContaining({
+          setTranscriptionStatus: expect.any(Function),
+        }),
+      }),
     );
     expect(mockLogTranscriptionCompleted).toHaveBeenCalledWith({
       source: 'meeting',
