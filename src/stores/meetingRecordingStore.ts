@@ -180,6 +180,7 @@ interface MeetingRecordingState {
   completedDiarization: { noteId: number; segments: TranscriptSegment[] } | null;
   sessionDiarizationEnabled: boolean;
   sessionExpectedCount: number;
+  sessionSharedMic: boolean;
   userTouchedStepper: boolean;
   /** A live identification has arrived on this session's system stream. */
   liveSpeakerDetectionActive: boolean;
@@ -701,6 +702,7 @@ export const useMeetingRecordingStore = create<MeetingRecordingState>()(() => ({
   sessionDiarizationEnabled:
     (getSettings() as { speakerDiarizationEnabled?: boolean }).speakerDiarizationEnabled ?? true,
   sessionExpectedCount: DEFAULT_EXPECTED_SPEAKER_COUNT,
+  sessionSharedMic: false,
   userTouchedStepper: false,
   liveSpeakerDetectionActive: false,
   error: null,
@@ -998,7 +1000,12 @@ export function dismissMicInput2Suggestion(): void {
 
 export const getActiveRecordingSessionId = (): string | null => activeRecordingSessionId;
 
-function pushConfig(enabled: boolean, expectedCount: number, countIsExplicit: boolean) {
+function pushConfig(
+  enabled: boolean,
+  expectedCount: number,
+  countIsExplicit: boolean,
+  sharedMic?: boolean
+) {
   if (pushConfigTimeout) clearTimeout(pushConfigTimeout);
   pushConfigTimeout = setTimeout(() => {
     (
@@ -1007,9 +1014,15 @@ function pushConfig(enabled: boolean, expectedCount: number, countIsExplicit: bo
           enabled: boolean;
           expectedCount: number;
           countIsExplicit: boolean;
+          sharedMic?: boolean;
         }) => void;
       }
-    )?.setMeetingSessionSpeakerConfig?.({ enabled, expectedCount, countIsExplicit });
+    )?.setMeetingSessionSpeakerConfig?.({
+      enabled,
+      expectedCount,
+      countIsExplicit,
+      ...(sharedMic !== undefined && { sharedMic }),
+    });
   }, 150);
 }
 
@@ -1018,11 +1031,27 @@ export function setSessionDiarizationEnabled(enabled: boolean): void {
   // The toggle only carries the count along — it is explicit solely when the
   // user has actually touched the stepper, so roster refreshes stay possible.
   const state = useMeetingRecordingStore.getState();
-  pushConfig(enabled, state.sessionExpectedCount, state.userTouchedStepper);
+  pushConfig(
+    enabled,
+    state.sessionExpectedCount,
+    state.userTouchedStepper,
+    state.sessionSharedMic ? true : undefined
+  );
   const noteId = useMeetingRecordingStore.getState().recordingNoteId;
   if (noteId != null) {
     window.electronAPI?.updateNote?.(noteId, { diarization_enabled: enabled ? 1 : 0 });
   }
+}
+
+export function setSessionSharedMic(sharedMic: boolean): void {
+  useMeetingRecordingStore.setState({ sessionSharedMic: sharedMic });
+  const state = useMeetingRecordingStore.getState();
+  pushConfig(
+    state.sessionDiarizationEnabled,
+    state.sessionExpectedCount,
+    state.userTouchedStepper,
+    sharedMic
+  );
 }
 
 export function setSessionExpectedCount(count: number): void {
@@ -1031,7 +1060,13 @@ export function setSessionExpectedCount(count: number): void {
     sessionExpectedCount: clamped,
     userTouchedStepper: true,
   });
-  pushConfig(useMeetingRecordingStore.getState().sessionDiarizationEnabled, clamped, true);
+  const state = useMeetingRecordingStore.getState();
+  pushConfig(
+    state.sessionDiarizationEnabled,
+    clamped,
+    true,
+    state.sessionSharedMic ? true : undefined
+  );
   const noteId = useMeetingRecordingStore.getState().recordingNoteId;
   if (noteId != null) {
     window.electronAPI?.updateNote?.(noteId, { expected_speaker_count: clamped });
@@ -1908,6 +1943,7 @@ async function startRecordingAttempt(
         recordingStartedAt: Date.now(),
         sessionDiarizationEnabled: initialEnabled,
         sessionExpectedCount: initialCount,
+        sessionSharedMic: false,
         userTouchedStepper: resolveInitialSpeakerCountOverride(
           args.expectedCount,
           args.expectedCountIsExplicit

@@ -5353,14 +5353,14 @@
       },
       "pill": {
         "identifying": "Identifying speakers",
-        "notLabeled": "Speakers not labeled",
         "finalizing": "Finalizing speakers…",
         "justYou": "Just you",
         "assumedHint": "assuming 2 — adjust if more",
         "assumedHintAuto": "assuming 2 — more are detected automatically",
         "speakersLabel": "Speakers",
-        "labelToggle": "Label speakers",
-        "toggleAria": "Toggle speaker identification for this recording",
+        "sharedMic": "Shared mic",
+        "sharedMicAria": "Identify multiple speakers sharing your microphone for this recording",
+        "sharedMicTooltip": "Turn on when multiple people in the room share your microphone during a call",
         "incAria": "Increase expected speaker count",
         "decAria": "Decrease expected speaker count"
       },

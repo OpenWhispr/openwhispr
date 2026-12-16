@@ -552,7 +552,7 @@ class DiarizationManager {
   mergeWithTranscript(
     transcriptSegments,
     diarizationSegments,
-    { diarizedSource = "system", speakerIndexBase = 0 } = {}
+    { diarizedSource = "system", speakerIndexBase = 0, preserveUnmatchedMicAsYou = false } = {}
   ) {
     if (!transcriptSegments || transcriptSegments.length === 0) return [];
     if (!diarizationSegments || diarizationSegments.length === 0) {
@@ -632,6 +632,11 @@ class DiarizationManager {
         if (bestSpeaker) {
           applyConfirmedSpeaker(enriched, {
             speaker: speakerMap.get(bestSpeaker) || bestSpeaker,
+            speakerIsPlaceholder: false,
+          });
+        } else if (preserveUnmatchedMicAsYou && seg.source === "mic") {
+          applyConfirmedSpeaker(enriched, {
+            speaker: "you",
             speakerIsPlaceholder: false,
           });
         } else if (!isSpeakerLocked(enriched)) {

@@ -93,6 +93,7 @@ const RECORDING_STORE = `
     diarizationSessionId: null,
     sessionDiarizationEnabled: true,
     sessionExpectedCount: 2,
+    sessionSharedMic: false,
     userTouchedStepper: false,
     transcript: "",
   }));
@@ -101,7 +102,7 @@ const RECORDING_STORE = `
   export const startRecording = async () => true;
   export const stopRecording = async () => ({ stopped: false });
   export const lockSpeaker = () => {};
-  export const setSessionDiarizationEnabled = () => {};
+  export const setSessionSharedMic = () => {};
   export const setSessionExpectedCount = () => {};
   export const markRecordingNoteDeletedByUser = (id) => {
     globalThis.__recordingDeletes.push(["marked", id]);

@@ -4823,14 +4823,14 @@
       "cancel": "Cancelar",
       "pill": {
         "identifying": "Identificando participantes",
-        "notLabeled": "Participantes sin etiquetar",
         "finalizing": "Finalizando participantes…",
         "justYou": "Solo tú",
         "assumedHint": "se asumen 2 — ajústalo si hay más",
         "assumedHintAuto": "se asumen 2 — los demás se detectan automáticamente",
         "speakersLabel": "Participantes",
-        "labelToggle": "Etiquetar participantes",
-        "toggleAria": "Alternar identificación de participantes para esta grabación",
+        "sharedMic": "Micrófono compartido",
+        "sharedMicAria": "Identificar a varias personas que comparten tu micrófono en esta grabación",
+        "sharedMicTooltip": "Actívalo cuando varias personas en la sala compartan tu micrófono durante una llamada",
         "incAria": "Aumentar número de participantes esperados",
         "decAria": "Disminuir número de participantes esperados"
       },

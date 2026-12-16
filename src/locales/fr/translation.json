@@ -5361,14 +5361,14 @@
       },
       "pill": {
         "identifying": "Identification des intervenants",
-        "notLabeled": "Intervenants non étiquetés",
         "finalizing": "Finalisation des intervenants…",
         "justYou": "Juste vous",
         "assumedHint": "2 par défaut — ajustez si plus",
         "assumedHintAuto": "2 par défaut — les autres sont détectés automatiquement",
         "speakersLabel": "Intervenants",
-        "labelToggle": "Étiqueter les intervenants",
-        "toggleAria": "Activer l'identification des intervenants pour cet enregistrement",
+        "sharedMic": "Micro partagé",
+        "sharedMicAria": "Identifier plusieurs personnes partageant votre micro pour cet enregistrement",
+        "sharedMicTooltip": "Activez cette option lorsque plusieurs personnes dans la pièce partagent votre micro pendant un appel",
         "incAria": "Augmenter le nombre d'intervenants attendus",
         "decAria": "Diminuer le nombre d'intervenants attendus"
       },

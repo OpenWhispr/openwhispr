@@ -601,6 +601,41 @@ test.describe("automatic speaker mode", () => {
     assert.deepEqual(limits.at(-1), { maxSpeakers: 7, gated: true });
   });
 
+  test("toggling sharedMic keeps automatic mode and drops mic capture when turned off", () => {
+    let disabledCalls = 0;
+    self._onMeetingSharedMicDisabled = () => {
+      disabledCalls += 1;
+    };
+    self.activeMeetingSpeakerConfig = { enabled: true, expectedCount: 2, auto: true };
+    call("_setSessionSpeakerConfig", {
+      enabled: true,
+      expectedCount: 2,
+      countIsExplicit: false,
+      sharedMic: true,
+    });
+    assert.deepEqual(self.activeMeetingSpeakerConfig, {
+      enabled: true,
+      expectedCount: 2,
+      auto: true,
+      sharedMic: true,
+    });
+    assert.equal(disabledCalls, 0);
+
+    call("_setSessionSpeakerConfig", {
+      enabled: true,
+      expectedCount: 2,
+      countIsExplicit: false,
+      sharedMic: false,
+    });
+    assert.deepEqual(self.activeMeetingSpeakerConfig, {
+      enabled: true,
+      expectedCount: 2,
+      auto: true,
+    });
+    assert.equal(disabledCalls, 1);
+    delete self._onMeetingSharedMicDisabled;
+  });
+
   test("a stepper press ends automatic mode with an exact count, even below the speakers found", () => {
     confirmed = 4;
     call("_setSessionSpeakerConfig", { enabled: true, expectedCount: 3, countIsExplicit: true });
