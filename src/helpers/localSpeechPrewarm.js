@@ -9,6 +9,14 @@ function createLocalSpeechPrewarm({ parakeetManager, whisperManager, startWhispe
   let agentVoiceActive = false;
   let route = null;
 
+  // Only speech that uses Whisper keeps its model loaded
+  function updateWhisperHolds() {
+    const usesWhisper = route?.engine === "whisper";
+    const server = whisperManager?.serverManager;
+    server?.setIdleHold?.("dictation", usesWhisper && dictationActive);
+    server?.setIdleHold?.("agent-voice", usesWhisper && agentVoiceActive);
+  }
+
   function maybeWarm(vadContext = "dictation") {
     if ((!dictationActive && !agentVoiceActive) || !route) return;
     const current = route;
@@ -59,6 +67,7 @@ function createLocalSpeechPrewarm({ parakeetManager, whisperManager, startWhispe
         return;
       }
       route = normalized;
+      updateWhisperHolds();
       maybeWarm(dictationActive ? "dictation" : "noteRecording");
     },
     setLifecycleState(state) {
@@ -66,14 +75,14 @@ function createLocalSpeechPrewarm({ parakeetManager, whisperManager, startWhispe
       const isRecording = state === DICTATION_LIFECYCLE.RECORDING;
       if (dictationActive === isRecording) return;
       dictationActive = isRecording;
-      whisperManager?.serverManager?.setIdleHold?.("dictation", isRecording);
+      updateWhisperHolds();
       if (isRecording) maybeWarm("dictation");
     },
     setAgentVoiceState(state) {
       const isActive = state !== "idle";
       if (agentVoiceActive === isActive) return;
       agentVoiceActive = isActive;
-      whisperManager?.serverManager?.setIdleHold?.("agent-voice", isActive);
+      updateWhisperHolds();
       if (state === "recording") maybeWarm("noteRecording");
     },
   };

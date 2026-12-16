@@ -625,6 +625,20 @@ class WhisperServerManager extends EventEmitter {
           return this.startupPromise;
         }
         await this.startupPromise.catch(() => {});
+        // Let the caller that loaded this model send its request first
+        await new Promise((resolve) => setImmediate(resolve));
+        if (this.stopGeneration !== stopGen) throw startupStoppedError();
+        continue;
+      }
+      // Never replace a model while it is serving a request. A GPU fallback
+      // restarts from inside its own request, so it can't wait for that to end.
+      if (
+        !this.isRemote &&
+        this._activeTranscriptions > 0 &&
+        this.modelPath !== modelPath &&
+        options.pinGpuFallback === undefined
+      ) {
+        await new Promise((resolve) => this.once("transcriptions-settled", resolve));
         if (this.stopGeneration !== stopGen) throw startupStoppedError();
         continue;
       }
@@ -1214,6 +1228,7 @@ class WhisperServerManager extends EventEmitter {
     } finally {
       this._activeTranscriptions -= 1;
       this.resetIdleTimer();
+      if (this._activeTranscriptions === 0) this.emit("transcriptions-settled");
     }
   }
 

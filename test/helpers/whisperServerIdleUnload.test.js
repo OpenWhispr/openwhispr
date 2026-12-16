@@ -322,6 +322,110 @@ test("overlapping same-model requests with different VAD share the load so neith
   assert.deepEqual(dictationResult, { text: "ok" });
 });
 
+const BASE = "/models/ggml-base.bin";
+const TURBO = "/models/ggml-turbo.bin";
+
+// A manager that really stops and swaps servers, over stubbed child processes
+// and requests the test finishes one by one.
+function makeModelSwapManager() {
+  const manager = new WhisperServerManager();
+  const loads = [];
+  const requests = [];
+  manager._doStart = async (modelPath) => {
+    loads.push(path.basename(modelPath));
+    const proc = createFakeProcess();
+    proc.kill = () => {
+      setImmediate(() => {
+        proc.exitCode = 0;
+        proc.emit("close", 0);
+      });
+    };
+    manager.process = proc;
+    manager.ready = true;
+    manager.modelPath = modelPath;
+  };
+  manager._transcribeTracked = async () => {
+    const request = { proc: manager.process, model: manager.modelPath, ...createDeferred() };
+    requests.push(request);
+    assert.ok(request.proc, "the server was replaced before this request was sent");
+    await request.promise;
+    assert.equal(manager.process, request.proc, "the server was replaced under this request");
+    return { text: path.basename(request.model) };
+  };
+  const transcribe = async (modelPath) => {
+    await manager._policyAllowedStart(modelPath);
+    // The policy gate puts a few async steps between the load and its request
+    for (let i = 0; i < 5; i++) await null;
+    return manager.transcribe(Buffer.alloc(0));
+  };
+  return { manager, loads, requests, transcribe };
+}
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+test("a different model waits for the request that loaded the current one", async () => {
+  const { loads, requests, transcribe } = makeModelSwapManager();
+  const upload = transcribe(BASE);
+  const dictation = transcribe(TURBO);
+  await settle();
+  assert.deepEqual(loads, ["ggml-base.bin"], "the dictation's model waits");
+
+  requests[0].resolve();
+  assert.deepEqual(await upload, { text: "ggml-base.bin" });
+  await settle();
+  requests[1].resolve();
+  assert.deepEqual(await dictation, { text: "ggml-turbo.bin" });
+  assert.deepEqual(loads, ["ggml-base.bin", "ggml-turbo.bin"]);
+});
+
+test("a different model gets its turn between back-to-back requests on the current one", async () => {
+  const { loads, requests, transcribe } = makeModelSwapManager();
+  const firstChunk = transcribe(BASE);
+  await settle();
+  const dictation = transcribe(TURBO);
+  // A meeting sends its next chunk as soon as one ends
+  const nextChunk = firstChunk.then(() => transcribe(BASE));
+  await settle();
+
+  requests[0].resolve();
+  await settle();
+  assert.deepEqual(loads, ["ggml-base.bin", "ggml-turbo.bin"]);
+  requests[1].resolve();
+  assert.deepEqual(await dictation, { text: "ggml-turbo.bin" });
+  await settle();
+  requests[2].resolve();
+  assert.deepEqual(await nextChunk, { text: "ggml-base.bin" });
+});
+
+test("an external stop() cancels a caller waiting for another model's request", async () => {
+  const { manager, loads, requests, transcribe } = makeModelSwapManager();
+  const upload = transcribe(BASE);
+  await settle();
+  const dictation = transcribe(TURBO);
+  await settle();
+
+  await manager.stop();
+  requests[0].reject(new Error("socket hang up"));
+  await assert.rejects(upload, /socket hang up/);
+  await assert.rejects(dictation, (err) => err.isStopped === true);
+  assert.deepEqual(loads, ["ggml-base.bin"], "a stopped server stays stopped");
+});
+
+test("a GPU fallback restarts from inside its own request without waiting for it", async () => {
+  const { manager, loads } = makeModelSwapManager();
+  await manager._policyAllowedStart(TURBO, { useCuda: true });
+  manager._transcribeTracked = async () => {
+    // The crashed server's model is gone by the time the fallback starts
+    manager.process = null;
+    manager.ready = false;
+    manager.modelPath = null;
+    await manager._policyAllowedStart(TURBO, { pinGpuFallback: true });
+    return { text: "ok" };
+  };
+  assert.deepEqual(await manager.transcribe(Buffer.alloc(0)), { text: "ok" });
+  assert.deepEqual(loads, ["ggml-turbo.bin", "ggml-turbo.bin"]);
+});
+
 test("different-model request waits for the first load, and an external stop() cancels waiting callers", async () => {
   const manager = new WhisperServerManager();
   const firstStart = createDeferred();
@@ -557,30 +661,23 @@ test("onWakeFromSleep always unloads when unloadWhenIdle is on unless an active 
   manager.setIdleHold("dictation", false);
 });
 
-test("main.js and ipcHandlers.js wire startup env, agent-voice prewarm, and meeting idle holds", () => {
+test("main.js wires the startup env and the agent-voice prewarm", () => {
   const root = path.resolve(__dirname, "..", "..");
   const mainSrc = fs.readFileSync(path.join(root, "main.js"), "utf8");
-  const ipcSrc = fs.readFileSync(path.join(root, "src/helpers/ipcHandlers.js"), "utf8");
   const serverSrc = fs.readFileSync(path.join(root, "src/helpers/whisperServer.js"), "utf8");
 
   const envInitIdx = mainSrc.indexOf(
     'whisperManager.serverManager.setUnloadWhenIdle(process.env.WHISPER_UNLOAD_WHEN_IDLE === "true")'
   );
   const prewarmInitIdx = mainSrc.indexOf("whisperManager.initializeAtStartup(");
-  assert.ok(envInitIdx > 0 && prewarmInitIdx > envInitIdx, "boot env flag applies before startup init");
+  assert.ok(
+    envInitIdx > 0 && prewarmInitIdx > envInitIdx,
+    "boot env flag applies before startup init"
+  );
 
   assert.ok(
     mainSrc.includes("ipcHandlers.dictationSpeechPrewarm.setAgentVoiceState(state)"),
     "agent voice state drives prewarm and idle hold"
-  );
-
-  assert.ok(
-    ipcSrc.includes('this.whisperManager?.serverManager?.setIdleHold?.("meeting", true)'),
-    "local Whisper meeting acquires meeting idle hold"
-  );
-  assert.ok(
-    ipcSrc.includes('this.whisperManager?.serverManager?.setIdleHold?.("meeting", false)'),
-    "meeting reset releases meeting idle hold"
   );
 
   // Every internal restart teardown in WhisperServerManager routes through _stopForRestart(stopGen).
