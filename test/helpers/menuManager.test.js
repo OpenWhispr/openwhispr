@@ -78,20 +78,38 @@ test("setupControlPanelMenu binds both Shift+= and plain = for zoomIn across pla
   }
 });
 
-test("control panel menus use the Ukrainian dictionary on every platform", () => {
-  const { menu } = require("../../src/locales/uk/translation.json");
-  const translate = (key) => menu[key.slice("menu.".length)];
+test("main and control panel menus use the Ukrainian dictionary on every platform", () => {
+  const { i18nMain } = require("../../src/helpers/i18nMain");
+  const translate = (key, opts) => i18nMain.t(key, { ...opts, lng: "uk" });
   for (const platform of ["darwin", "win32", "linux"]) {
     runWithPlatform(platform, () => {
       const { MenuManager, getAppMenu } = loadMenuManager(translate);
+      MenuManager.setupMainMenu(() => {});
+      if (platform === "darwin") {
+        const mainMenu = getAppMenu();
+        assert.ok(mainMenu, "expected main menu on darwin");
+        const appSubmenuLabels = mainMenu.template[0].submenu
+          .map((item) => item.label)
+          .filter(Boolean);
+        assert.ok(appSubmenuLabels.includes("Налаштування…"));
+        assert.ok(appSubmenuLabels.includes("Вийти з OpenWhispr"));
+      }
+
       let windowMenu = null;
-      MenuManager.setupControlPanelMenu({
-        setMenu(menu) {
-          windowMenu = menu;
+      MenuManager.setupControlPanelMenu(
+        {
+          setMenu(menu) {
+            windowMenu = menu;
+          },
         },
-      });
+        () => {}
+      );
       const activeMenu = platform === "darwin" ? getAppMenu() : windowMenu;
       const labels = activeMenu.template.map((item) => item.label);
+      assert.ok(
+        labels.every((label) => typeof label === "string" && label.trim().length > 0),
+        platform
+      );
       assert.ok(labels.includes("Редагування"), platform);
       assert.ok(labels.includes("Вигляд"), platform);
       if (platform === "darwin") assert.ok(labels.includes("Вікно"));

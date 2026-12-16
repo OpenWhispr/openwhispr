@@ -145,10 +145,10 @@
       "trySuggestions": "Essayez : {{suggestions}}",
       "slotConflict": "Ce raccourci est déjà utilisé pour {{slot}}.",
       "cosmicConfigReadOnly": "OpenWhispr n'a pas pu enregistrer votre raccourci dans la configuration COSMIC. Vérifiez que ~/.config/cosmic est accessible en écriture.",
-      "updateFailed": "Impossible de modifier le raccourci clavier : {{error}}"
+      "updateFailed": "Impossible de modifier le raccourci : {{error}}"
     },
-    "updated": "Raccourci clavier modifié : {{hotkey}}",
-    "updatedVia": "Raccourci clavier modifié : {{hotkey}} (via {{backend}})"
+    "updated": "Raccourci modifié : {{hotkey}}",
+    "updatedVia": "Raccourci modifié : {{hotkey}} (via {{backend}})"
   },
   "systemSettings": {
     "microphone": "Veuillez ouvrir les paramètres système pour configurer les permissions du microphone.",

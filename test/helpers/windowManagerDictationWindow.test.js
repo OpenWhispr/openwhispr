@@ -777,12 +777,27 @@ for (const { hotkey, down, up } of MAC_NATIVE_HOTKEYS) {
   });
 }
 
-test("refreshing the UI language also refreshes the assistant window", () => {
+test("refreshing the UI language refreshes dictation, control panel, and assistant windows", () => {
   const manager = new WindowManager();
   let refreshes = 0;
+  const titles = { main: null, controlPanel: null };
   manager.agentWindow = { refreshLocalizedUi: () => refreshes++ };
+  manager.mainWindow = {
+    isDestroyed: () => false,
+    setTitle: (title) => {
+      titles.main = title;
+    },
+  };
+  manager.controlPanelWindow = {
+    isDestroyed: () => false,
+    setTitle: (title) => {
+      titles.controlPanel = title;
+    },
+  };
   manager.refreshLocalizedUi();
   assert.equal(refreshes, 1);
+  assert.equal(titles.main, "window.voiceRecorderTitle");
+  assert.equal(titles.controlPanel, "window.controlPanelTitle");
 });
 
 test("unavailable dictation and control panel windows return a localized message", async () => {

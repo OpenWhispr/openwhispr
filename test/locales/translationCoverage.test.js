@@ -514,6 +514,7 @@ const OLD_TEAM_NOUN = {
   pt: /grupos?/i,
   it: /grupp[oi]/i,
   ru: /групп/i,
+  uk: /груп/i,
   "zh-CN": /群组|组/,
   "zh-TW": /群組/,
   ja: /グループ/,

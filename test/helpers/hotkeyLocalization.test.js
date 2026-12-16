@@ -1,18 +1,47 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const Module = require("node:module");
 
-require.cache[require.resolve("electron")] = {
-  exports: {
-    globalShortcut: { unregisterAll() {} },
-    BrowserWindow: class {},
-  },
-};
-
-const HotkeyManager = require("../../src/helpers/hotkeyManager");
 const { i18nMain, changeLanguage } = require("../../src/helpers/i18nMain");
 
+function loadHotkeyManager() {
+  const originalLoad = Module._load;
+  const managerPath = require.resolve("../../src/helpers/hotkeyManager");
+  delete require.cache[managerPath];
+
+  Module._load = function (request, parent, isMain) {
+    if (request === "electron") {
+      return {
+        app: { isReady: () => false, isPackaged: false },
+        globalShortcut: { unregisterAll() {} },
+        BrowserWindow: class {},
+      };
+    }
+    if (request === "./debugLogger") {
+      return {
+        log() {},
+        info() {},
+        warn() {},
+        error() {},
+        debug() {},
+        isEnabled: () => false,
+      };
+    }
+    return originalLoad.call(this, request, parent, isMain);
+  };
+
+  try {
+    return require(managerPath);
+  } finally {
+    Module._load = originalLoad;
+    delete require.cache[managerPath];
+  }
+}
+
+const HotkeyManager = loadHotkeyManager();
+
 function mockManager(backend) {
-  const manager = Object.create(HotkeyManager.prototype);
+  const manager = new HotkeyManager();
   Object.assign(manager, {
     activationMode: "tap",
     _findSlotConflict: () => null,

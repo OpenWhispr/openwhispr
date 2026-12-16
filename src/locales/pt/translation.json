@@ -145,10 +145,10 @@
       "trySuggestions": "Tente: {{suggestions}}",
       "slotConflict": "Este atalho já está sendo usado para {{slot}}.",
       "cosmicConfigReadOnly": "O OpenWhispr não conseguiu salvar seu atalho na configuração do COSMIC. Verifique se ~/.config/cosmic tem permissão de gravação.",
-      "updateFailed": "Não foi possível atualizar o atalho de teclado: {{error}}"
+      "updateFailed": "Não foi possível atualizar o atalho: {{error}}"
     },
-    "updated": "Atalho de teclado atualizado para: {{hotkey}}",
-    "updatedVia": "Atalho de teclado atualizado para: {{hotkey}} (via {{backend}})"
+    "updated": "Atalho atualizado para: {{hotkey}}",
+    "updatedVia": "Atalho atualizado para: {{hotkey}} (via {{backend}})"
   },
   "systemSettings": {
     "microphone": "Abra as configurações do sistema para configurar as permissões de microfone.",

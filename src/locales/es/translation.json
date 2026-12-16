@@ -145,10 +145,10 @@
       "trySuggestions": "Prueba: {{suggestions}}",
       "slotConflict": "Este atajo ya está asignado a {{slot}}.",
       "cosmicConfigReadOnly": "OpenWhispr no pudo guardar tu atajo en la configuración de COSMIC. Comprueba que ~/.config/cosmic tenga permisos de escritura.",
-      "updateFailed": "No se pudo actualizar el atajo de teclado: {{error}}"
+      "updateFailed": "No se pudo actualizar el atajo: {{error}}"
     },
-    "updated": "Atajo de teclado actualizado a: {{hotkey}}",
-    "updatedVia": "Atajo de teclado actualizado a: {{hotkey}} (mediante {{backend}})"
+    "updated": "Atajo actualizado a: {{hotkey}}",
+    "updatedVia": "Atajo actualizado a: {{hotkey}} (mediante {{backend}})"
   },
   "systemSettings": {
     "microphone": "Abre la configuración del sistema para permisos de micrófono.",

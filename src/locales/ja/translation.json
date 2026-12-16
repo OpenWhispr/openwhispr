@@ -85,12 +85,12 @@
     "closeWindow": "ウィンドウを閉じる",
     "edit": "編集",
     "view": "表示",
-    "window": "ウインドウ"
+    "window": "ウィンドウ"
   },
   "window": {
     "voiceRecorderTitle": "ボイスレコーダー",
     "controlPanelTitle": "コントロールパネル",
-    "unavailable": "ウインドウを利用できません"
+    "unavailable": "ウィンドウを利用できません"
   },
   "dialog": {
     "openLink": {

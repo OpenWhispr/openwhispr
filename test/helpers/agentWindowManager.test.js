@@ -1015,6 +1015,9 @@ test("a Slack window title that can't be read is no title, and nothing is left u
 test("assistant window title and copy menu follow the selected UI language", () => {
   const manager = new AgentWindowManager(createWindowManager(), { platform: "win32" });
   try {
+    // Safe no-op before a window is created.
+    manager.refreshLocalizedUi();
+
     uiLanguage = "uk";
     manager.prewarm();
     const win = manager.window;
@@ -1029,6 +1032,11 @@ test("assistant window title and copy menu follow the selected UI language", () 
     assert.equal(win.title, "Assistant");
     win.contentsListeners.get("context-menu")({}, { selectionText: "text" });
     assert.deepEqual(localizedMenus.at(-1), [{ role: "copy", label: "Copy" }]);
+
+    // Safe no-op once the window is destroyed.
+    win.destroyed = true;
+    manager.refreshLocalizedUi();
+    assert.equal(win.title, "Assistant");
   } finally {
     uiLanguage = "en";
     localizedMenus.length = 0;
