@@ -167,19 +167,18 @@ import {
 } from "./dictationAgentInference";
 import { providerSupportsImages } from "../services/ai/inferenceProviders";
 import { resolveDictationTranslationInference } from "./dictationTranslationInference";
-import {
-  resolvePrompt,
-  appendScreenContextSuffix,
-  resolveCloudCleanupTonePayload,
-} from "../config/prompts";
+import { resolvePrompt, appendScreenContextSuffix } from "../config/prompts";
 import {
   findAppRuleById,
   hasEnabledAppRules,
-  hasLanguageOverrideRule,
+  hasSttRoutingOverrideRule,
   resolveDictationToneStyle,
   toMainProcessRuleMatchers,
 } from "../config/toneStyle";
-import { selectionEditToneSentence } from "../config/prompts/toneStyle";
+import {
+  resolveCloudCleanupTonePayload,
+  selectionEditToneSentence,
+} from "../config/prompts/toneStyle";
 import { syncService } from "../services/SyncService.js";
 import { evaluateFinishedRecording, withSalvageWarning } from "./recordingValidation";
 import { isEmptyRecording } from "./recordingGuard";
@@ -1069,6 +1068,7 @@ class AudioManager {
     this.resolvedDictationTarget = null;
     this.activeRuleLanguageOverride = null;
     this.pendingDeliveryOverrides = null;
+    this._toneStyleCaptureGeneration = 0;
     this.lastToneAppCategory = null;
     this.toneStyleStartDeadline = 0;
     this.selectionCapturePromise = null;
@@ -1366,10 +1366,7 @@ class AudioManager {
     // cancelled voice-agent recording, even after the setting was turned
     // off). A live voice-agent start re-captures right after this call.
     this.screenContextPromise = null;
-    this.toneStylePromise = null;
-    this.resolvedDictationTarget = null;
-    this.activeRuleLanguageOverride = null;
-    this.pendingDeliveryOverrides = null;
+    this._clearDictationTargetState();
     // Same for a prefetched selection: bounded to one recording, so a read taken
     // in an earlier app can never be edited in place by this command.
     this.selectionCapturePromise = null;
@@ -1381,6 +1378,7 @@ class AudioManager {
   }
 
   _clearDictationTargetState() {
+    this._toneStyleCaptureGeneration = (this._toneStyleCaptureGeneration || 0) + 1;
     this.toneStylePromise = null;
     this.resolvedDictationTarget = null;
     this.activeRuleLanguageOverride = null;
@@ -1461,7 +1459,7 @@ class AudioManager {
   }
 
   async resolveActiveDictationTarget(timeoutMs = 1500) {
-    if (this.resolvedDictationTarget !== null) return this.resolvedDictationTarget;
+    if (this.resolvedDictationTarget != null) return this.resolvedDictationTarget;
     const pending = this.toneStylePromise;
     const settings = getSettings();
     if (
@@ -1471,6 +1469,7 @@ class AudioManager {
       return null;
     }
 
+    const generation = this._toneStyleCaptureGeneration || 0;
     const sentinel = Symbol("timeout");
     const raw = await Promise.race([
       pending,
@@ -1478,6 +1477,8 @@ class AudioManager {
     ]);
     if (raw === sentinel) return null;
     // Guard against a cancelled/previous recording's late IPC resolution clobbering a new recording.
+    if (generation !== (this._toneStyleCaptureGeneration || 0)) return null;
+    if (this.resolvedDictationTarget != null) return this.resolvedDictationTarget;
     if (this.toneStylePromise !== pending) return null;
 
     this.toneStylePromise = null;
@@ -2220,6 +2221,7 @@ class AudioManager {
         return this.startRecording(true, sameOwner);
       }
 
+      this._clearDictationTargetState();
       this.onError?.(
         describeMicStartError(error) ?? {
           title: "Recording Error",
@@ -2793,7 +2795,7 @@ class AudioManager {
         }
         settings = getSettings();
       }
-      if (hasLanguageOverrideRule(settings.appDictationRules) && this.toneStylePromise) {
+      if (this.toneStylePromise && this.resolvedDictationTarget == null) {
         await this.resolveActiveDictationTarget(300);
       }
       const useLocalWhisper = settings.useLocalWhisper;
@@ -4188,6 +4190,9 @@ class AudioManager {
     // stand in for the cleanup step. Voice-assistant commands and translation
     // still take the verbatim transcript below.
     const providerCleanedText = typeof cleanedText === "string" ? cleanedText.trim() : "";
+    const hasAppRuleStyle =
+      activeTarget?.matchedRule?.style?.mode === "preset" ||
+      activeTarget?.matchedRule?.style?.mode === "custom";
     if (
       providerCleanedText &&
       !this.voiceAgentRequested &&
@@ -4195,6 +4200,7 @@ class AudioManager {
       providerCleanupStandsIn(settings, {
         cleanupReachable,
         providerLlmAllowed: canUseAssemblyAiRewrite(),
+        hasAppRuleStyle,
       })
     ) {
       try {
@@ -4219,6 +4225,9 @@ class AudioManager {
       logger.logReasoning("REASONING_SKIPPED", {
         reason: "No cleanup or dictation-agent model available",
       });
+      if (effectiveTranslationRequested) {
+        this.notifyTranslationFallback("unreachable");
+      }
       this._noteCleanupRoute(settings, { kind: "skip", cleanupReachable }, { skipCleanup });
       return normalizedText;
     }
@@ -4522,6 +4531,9 @@ class AudioManager {
 
     const timings = {};
     const settings = getSettings();
+    if (this.toneStylePromise && this.resolvedDictationTarget == null) {
+      await this.resolveActiveDictationTarget(300);
+    }
     const isCloudCleanup = isCloudCleanupMode();
     const language = getCloudTranscriptionLanguageHint(this.getEffectiveSttLanguage(settings));
 
@@ -4654,7 +4666,7 @@ class AudioManager {
             effectiveSettings.uiLanguage || "en"
           );
           const context = getCleanupLanguageContext(
-            route.cleanupConfig?.language ?? effectiveSettings.preferredLanguage,
+            effectiveSettings.preferredLanguage,
             effectiveSettings.chineseScriptPreference
           );
           const reasonResult = await withSessionRefresh(async () => {
@@ -6753,14 +6765,13 @@ class AudioManager {
           hasEnabledAppRules(pipelineSettings.appDictationRules)) &&
         this.getPipelineCleanupOptions(pipelineSettings);
       const needsLanguageWait =
-        hasLanguageOverrideRule(pipelineSettings.appDictationRules) &&
+        hasSttRoutingOverrideRule(pipelineSettings.appDictationRules, this.translationRequested) &&
         Boolean(this.toneStylePromise);
       let earlyTarget = null;
       if (needsPipelineToneWait || needsLanguageWait) {
         heldFrames ??= [];
         const waitMs = Math.max(0, this.toneStyleStartDeadline - performance.now());
         earlyTarget = await this.resolveActiveDictationTarget(waitMs);
-        this.lastToneAppCategory = earlyTarget?.appCategory ?? null;
       }
       if (providerName === "sarvam" && this._activeStreamingConfig) {
         this._activeStreamingConfig.sarvamInputLanguage = resolveSarvamInputLanguage(
@@ -6772,6 +6783,9 @@ class AudioManager {
         // releases the capture; minting a session now would only waste one.
         this._settleStreamingStart();
         return false;
+      }
+      if (needsPipelineToneWait || needsLanguageWait) {
+        this.lastToneAppCategory = earlyTarget?.appCategory ?? null;
       }
       const earlyTranslation = earlyTarget?.matchedRule?.overrides?.translationTarget;
       const ruleDisablesCombinedCleanup =
@@ -7016,6 +7030,7 @@ class AudioManager {
         this.isProcessing = false;
       }
       await this.cleanupStreaming();
+      this._clearDictationTargetState();
       this.isRecording = false;
       this.isProcessing = false;
       this.recordingStartTime = null;
@@ -7222,10 +7237,7 @@ class AudioManager {
     this.pendingAssistantConversation = null;
     this.pendingCleanupFailure = null;
     this.screenContextPromise = null;
-    this.toneStylePromise = null;
-    this.resolvedDictationTarget = null;
-    this.activeRuleLanguageOverride = null;
-    this.pendingDeliveryOverrides = null;
+    this._clearDictationTargetState();
     this.selectionCapturePromise = null;
   }
 
@@ -7837,9 +7849,7 @@ class AudioManager {
             effectiveStSettings.uiLanguage || "en"
           );
           const context = getCleanupLanguageContext(
-            route.cleanupConfig?.language ??
-              transcriptLanguage ??
-              effectiveStSettings.preferredLanguage,
+            transcriptLanguage ?? effectiveStSettings.preferredLanguage,
             effectiveStSettings.chineseScriptPreference
           );
           // ASR finished but the combined cleanup didn't: paste the raw text, as

@@ -428,4 +428,68 @@ test("sanitizeRuleMatchers enforces host validity and array cap", () => {
     match: { kind: "app", appName: `App${i}` },
   }));
   assert.equal(sanitizeRuleMatchers(many).length, 100);
+  // Unicode IDNs normalize to punycode hosts cleanly.
+  assert.deepEqual(
+    sanitizeRuleMatchers([{ id: "idn", match: { kind: "site", urlHost: "münchen.de" } }]),
+    [{ id: "idn", match: { kind: "site", urlHost: "xn--mnchen-3ya.de" } }]
+  );
+});
+
+test("browser title fallback avoids false positives on search/video/subdomain pages and Linux hyphen collisions", () => {
+  const siteMatchers = [
+    { id: "r-gh", match: { kind: "site", urlHost: "github.com" } },
+    { id: "r-gist", match: { kind: "site", urlHost: "gist.github.com" } },
+    { id: "r-docs", match: { kind: "site", urlHost: "docs.google.com" } },
+    { id: "r-gmail", match: { kind: "site", urlHost: "mail.google.com" } },
+  ];
+  const chrome = "chrome.exe Chrome_WidgetWin_1";
+
+  // Unrelated pages mentioning GitHub must not trigger a github.com rule.
+  assert.equal(
+    matchAppDictationRule(
+      {
+        appSignature: chrome,
+        windowTitle: "OpenWhispr - GitHub pricing - Google Search - Google Chrome",
+      },
+      siteMatchers
+    ),
+    null
+  );
+  assert.equal(
+    matchAppDictationRule(
+      { appSignature: chrome, windowTitle: "Tutorial - GitHub Actions - YouTube - Google Chrome" },
+      siteMatchers
+    ),
+    null
+  );
+  assert.equal(
+    matchAppDictationRule(
+      { appSignature: chrome, windowTitle: "GitHub - Google Search - Google Chrome" },
+      siteMatchers
+    ),
+    null
+  );
+  // Service subdomains (docs.google.com, mail.google.com) must not match generic "- Google" tabs.
+  assert.equal(
+    matchAppDictationRule(
+      { appSignature: chrome, windowTitle: "Weather today - Google - Google Chrome" },
+      siteMatchers
+    ),
+    null
+  );
+  // gist.github.com must not inherit github.com title aliases on generic GitHub tabs.
+  assert.equal(
+    matchAppDictationRule(
+      { appSignature: chrome, windowTitle: "PR #12 - GitHub - Google Chrome" },
+      [{ id: "r-gist", match: { kind: "site", urlHost: "gist.github.com" } }]
+    ),
+    null
+  );
+  // Linux non-dotted StartupWMClass "Code" must not collide with hyphenated variants.
+  const linuxMatchers = [
+    { id: "r-code", match: { kind: "app", appId: "Code", appName: "Visual Studio Code" } },
+  ];
+  assert.equal(matchAppDictationRule({ appSignature: "code-insiders" }, linuxMatchers), null);
+  assert.equal(matchAppDictationRule({ appSignature: "claude-code" }, linuxMatchers), null);
+  assert.equal(matchAppDictationRule({ appSignature: "code" }, linuxMatchers), "r-code");
 });

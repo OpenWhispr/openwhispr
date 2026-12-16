@@ -206,8 +206,13 @@ test("Cloud cleanup composes default cleanup + custom style for app rules", asyn
 
 test("normalizeSiteHost and normalizeAppRules sanitize persisted rules", async (t) => {
   const { toneStyle } = await loadModules(t);
-  const { normalizeSiteHost, normalizeAppRules, resolveDictationToneStyle, DEFAULT_TONE_STYLES } =
-    toneStyle;
+  const {
+    normalizeSiteHost,
+    normalizeAppRules,
+    resolveDictationToneStyle,
+    hasSttRoutingOverrideRule,
+    DEFAULT_TONE_STYLES,
+  } = toneStyle;
 
   assert.equal(normalizeSiteHost("https://www.GitHub.com/OpenWhispr/openwhispr"), "github.com");
   assert.equal(normalizeSiteHost("not a host"), "");
@@ -248,8 +253,17 @@ test("normalizeSiteHost and normalizeAppRules sanitize persisted rules", async (
     fromAppRule: true,
   });
   assert.equal(resolveDictationToneStyle(DEFAULT_TONE_STYLES, "other", null, false), null);
-  // Punycode IDN TLDs normalize cleanly.
+  // Punycode and Unicode IDNs normalize cleanly.
   assert.equal(normalizeSiteHost("https://example.xn--p1ai/path"), "example.xn--p1ai");
+  assert.equal(normalizeSiteHost("https://münchen.de/docs"), "xn--mnchen-3ya.de");
+  assert.equal(hasSttRoutingOverrideRule(rules, false), true);
+  assert.equal(hasSttRoutingOverrideRule([rules[1]], false), false);
+  const translateOffRule = {
+    ...rules[1],
+    overrides: { translationTarget: "off" },
+  };
+  assert.equal(hasSttRoutingOverrideRule([translateOffRule], false), false);
+  assert.equal(hasSttRoutingOverrideRule([translateOffRule], true), true);
 });
 
 test("resolveCloudCleanupTonePayload omits toneFields for non-app-rule tone when global custom prompt exists", async (t) => {
@@ -285,5 +299,13 @@ test("hasEffectiveCustomCleanupPrompt handles custom style vs app-rule preset vs
       "Global custom prompt"
     ),
     true
+  );
+  // Explicit empty cleanupPrompt selects the shipped default prompt, not the global custom prompt.
+  assert.equal(
+    prompts.hasEffectiveCustomCleanupPrompt(
+      { cleanupPrompt: "", toneStyle: { appCategory: "work", tone: "casual" } },
+      "Global custom prompt"
+    ),
+    false
   );
 });

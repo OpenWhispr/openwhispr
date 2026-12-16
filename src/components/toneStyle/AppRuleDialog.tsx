@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../ui/dialog";
@@ -7,6 +7,7 @@ import { Checkbox } from "../ui/checkbox";
 import { InfoBox } from "../ui/InfoBox";
 import { Textarea } from "../ui/textarea";
 import { BidiInterpolatedText, BIDI_VALUE_TOKEN } from "../ui/BidiInterpolatedText";
+import { escapeClearsTarget } from "../ui/escapeClears";
 import LanguageSelector, { type LanguageOption } from "../ui/LanguageSelector";
 import { ChevronDown, Globe, Monitor, X } from "../icons";
 import { cn } from "../lib/utils";
@@ -87,6 +88,7 @@ export default function AppRuleDialog({
   const [keepInClipboard, setKeepInClipboard] = useState(false);
 
   const pickerContainerRef = useRef<HTMLDivElement>(null);
+  const comboboxBoxRef = useRef<HTMLDivElement>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const dialogContentRef = useRef<HTMLDivElement | null>(null);
@@ -144,10 +146,14 @@ export default function AppRuleDialog({
   // Load installed desktop apps when dialog opens.
   useEffect(() => {
     if (!open) return;
+    const listApps = window.electronAPI?.listDictationTargetApps;
+    if (!listApps) {
+      setAppsLoading(false);
+      return;
+    }
     let active = true;
     setAppsLoading(true);
-    window.electronAPI
-      ?.listDictationTargetApps?.()
+    listApps()
       .then((res) => {
         if (!active || !res) return;
         setInstalledApps(Array.isArray(res.installedApps) ? res.installedApps : []);
@@ -166,8 +172,9 @@ export default function AppRuleDialog({
 
   // Position portaled dropdown relative to dialog container so scrollable body never clips it.
   const updateDropdownPosition = useCallback(() => {
-    if (!inputRef.current || !portalTarget) return;
-    const inputRect = inputRef.current.getBoundingClientRect();
+    const anchor = comboboxBoxRef.current ?? inputRef.current;
+    if (!anchor || !portalTarget) return;
+    const inputRect = anchor.getBoundingClientRect();
     const dialogRect = portalTarget.getBoundingClientRect();
     setDropdownPos({
       top: inputRect.bottom - dialogRect.top + 4,
@@ -176,9 +183,13 @@ export default function AppRuleDialog({
     });
   }, [portalTarget]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!dropdownOpen) return;
     updateDropdownPosition();
+  }, [dropdownOpen, updateDropdownPosition]);
+
+  useEffect(() => {
+    if (!dropdownOpen) return;
     const handlePointerDown = (event: MouseEvent) => {
       const target = event.target as Node;
       if (
@@ -244,7 +255,7 @@ export default function AppRuleDialog({
     for (const host of filteredWebsites) {
       items.push({ key: `site-${host}`, section: "websites", host });
     }
-    if (trimmedQuery && !hasExactAppMatch) {
+    if (trimmedQuery && !hasExactAppMatch && !/^https?:\/\//i.test(trimmedQuery)) {
       items.push({ key: `manual-app-${trimmedQuery}`, section: "manualApp", name: trimmedQuery });
     }
     return items;
@@ -253,6 +264,12 @@ export default function AppRuleDialog({
   useEffect(() => {
     setHighlightedIndex(0);
   }, [query, options.length]);
+
+  useEffect(() => {
+    if (!dropdownOpen) return;
+    const activeEl = document.getElementById(`${listboxId}-opt-${highlightedIndex}`);
+    activeEl?.scrollIntoView?.({ block: "nearest" });
+  }, [dropdownOpen, highlightedIndex, listboxId]);
 
   const languageOptions: LanguageOption[] = useMemo(
     () => [
@@ -397,7 +414,10 @@ export default function AppRuleDialog({
           dialogContentRef.current?.focus();
         }}
         onEscapeKeyDown={(event) => {
-          if (document.querySelector('[data-language-selector-open="true"]')) {
+          if (
+            escapeClearsTarget(event) ||
+            document.querySelector('[data-language-selector-open="true"]')
+          ) {
             event.preventDefault();
             return;
           }
@@ -422,7 +442,7 @@ export default function AppRuleDialog({
         <div
           className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 pb-5"
           onScroll={() => {
-            if (dropdownOpen) updateDropdownPosition();
+            if (dropdownOpen) setDropdownOpen(false);
           }}
         >
           {/* Unified App or Website Combobox */}
@@ -465,7 +485,10 @@ export default function AppRuleDialog({
                 </button>
               </div>
             ) : (
-              <div className="relative">
+              <div
+                ref={comboboxBoxRef}
+                className="relative flex h-9 items-center gap-2 rounded-lg border border-default bg-surface-primary px-3 transition-colors focus-within:border-focus"
+              >
                 <input
                   ref={inputRef}
                   id={targetInputId}
@@ -487,6 +510,17 @@ export default function AppRuleDialog({
                     setQuery(event.target.value);
                     setDropdownOpen(true);
                   }}
+                  onBlur={(event) => {
+                    const nextTarget = event.relatedTarget as Node | null;
+                    if (
+                      nextTarget &&
+                      (pickerContainerRef.current?.contains(nextTarget) ||
+                        dropdownRef.current?.contains(nextTarget))
+                    ) {
+                      return;
+                    }
+                    setDropdownOpen(false);
+                  }}
                   onKeyDown={(event) => {
                     if (event.key === "ArrowDown") {
                       event.preventDefault();
@@ -500,6 +534,8 @@ export default function AppRuleDialog({
                       if (dropdownOpen && options.length > 0) {
                         setHighlightedIndex((idx) => (idx - 1 + options.length) % options.length);
                       }
+                    } else if (event.key === "Tab") {
+                      setDropdownOpen(false);
                     } else if (event.key === "Enter") {
                       if (dropdownOpen && options[highlightedIndex]) {
                         event.preventDefault();
@@ -514,11 +550,11 @@ export default function AppRuleDialog({
                     }
                   }}
                   placeholder={t("toneStyle.rules.dialog.targetPlaceholder")}
-                  className="h-9 w-full rounded-lg border border-default bg-surface-primary ps-3 pe-8 text-xs text-primary placeholder:text-tertiary outline-none transition-colors focus:border-focus"
+                  className="h-full min-w-0 flex-1 bg-transparent text-xs text-primary placeholder:text-tertiary outline-none"
                 />
                 <ChevronDown
                   aria-hidden="true"
-                  className="pointer-events-none absolute end-2.5 top-1/2 size-3.5 -translate-y-1/2 text-secondary"
+                  className="pointer-events-none size-3.5 shrink-0 text-secondary"
                 />
 
                 {dropdownOpen &&
@@ -540,8 +576,10 @@ export default function AppRuleDialog({
                         <button
                           id={`${listboxId}-opt-${indexOfOption(typedSiteOption)}`}
                           role="option"
+                          tabIndex={-1}
                           aria-selected={highlightedIndex === indexOfOption(typedSiteOption)}
                           type="button"
+                          onMouseDown={(event) => event.preventDefault()}
                           onMouseEnter={() => setHighlightedIndex(indexOfOption(typedSiteOption))}
                           onClick={() => selectOption(typedSiteOption)}
                           className={cn(
@@ -558,8 +596,8 @@ export default function AppRuleDialog({
                                 text={t("toneStyle.rules.dialog.matchWebsite", {
                                   host: BIDI_VALUE_TOKEN,
                                 })}
-                                value={<span dir="ltr">{typedSiteOption.host}</span>}
-                                dir="auto"
+                                value={typedSiteOption.host}
+                                dir="ltr"
                               />
                             </span>
                           </span>
@@ -585,8 +623,10 @@ export default function AppRuleDialog({
                                 key={opt.key}
                                 id={`${listboxId}-opt-${idx}`}
                                 role="option"
+                                tabIndex={-1}
                                 aria-selected={highlightedIndex === idx}
                                 type="button"
+                                onMouseDown={(event) => event.preventDefault()}
                                 onMouseEnter={() => setHighlightedIndex(idx)}
                                 onClick={() => selectOption(opt)}
                                 className={cn(
@@ -618,8 +658,10 @@ export default function AppRuleDialog({
                                 key={opt.key}
                                 id={`${listboxId}-opt-${idx}`}
                                 role="option"
+                                tabIndex={-1}
                                 aria-selected={highlightedIndex === idx}
                                 type="button"
+                                onMouseDown={(event) => event.preventDefault()}
                                 onMouseEnter={() => setHighlightedIndex(idx)}
                                 onClick={() => selectOption(opt)}
                                 className={cn(
@@ -643,8 +685,10 @@ export default function AppRuleDialog({
                         <button
                           id={`${listboxId}-opt-${indexOfOption(manualAppOption)}`}
                           role="option"
+                          tabIndex={-1}
                           aria-selected={highlightedIndex === indexOfOption(manualAppOption)}
                           type="button"
+                          onMouseDown={(event) => event.preventDefault()}
                           onMouseEnter={() => setHighlightedIndex(indexOfOption(manualAppOption))}
                           onClick={() => selectOption(manualAppOption)}
                           className={cn(
@@ -660,7 +704,7 @@ export default function AppRuleDialog({
                               text={t("toneStyle.rules.dialog.matchCustomApp", {
                                 name: BIDI_VALUE_TOKEN,
                               })}
-                              value={<span dir="auto">{manualAppOption.name}</span>}
+                              value={manualAppOption.name}
                               dir="auto"
                             />
                           </span>
@@ -684,7 +728,13 @@ export default function AppRuleDialog({
                 className="mt-2 flex items-center justify-between gap-3 p-2.5"
               >
                 <p className="text-xs text-primary">
-                  {t("toneStyle.rules.dialog.duplicateTarget", { name: duplicateRule.name })}
+                  <BidiInterpolatedText
+                    text={t("toneStyle.rules.dialog.duplicateTarget", {
+                      name: BIDI_VALUE_TOKEN,
+                    })}
+                    value={duplicateRule.name}
+                    dir={duplicateRule.match.kind === "site" ? "ltr" : "auto"}
+                  />
                 </p>
                 {onEditExisting && (
                   <Button
@@ -749,7 +799,7 @@ export default function AppRuleDialog({
             )}
 
             {styleMode === "preset" && (
-              <div className="grid grid-cols-2 gap-2 pt-1 sm:grid-cols-4">
+              <div className="grid grid-cols-2 gap-2 pt-1">
                 {ALL_DICTATION_TONES.map((tone) => {
                   const selected = presetTone === tone;
                   return (

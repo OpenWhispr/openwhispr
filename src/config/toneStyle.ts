@@ -103,7 +103,7 @@ const SITE_HOST_PATTERN =
   /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{2,59})$/i;
 
 export function normalizeSiteHost(raw: string): string {
-  const cleaned = String(raw || "")
+  const stripped = String(raw || "")
     .trim()
     .toLowerCase()
     .replace(/^https?:\/\//, "")
@@ -111,7 +111,16 @@ export function normalizeSiteHost(raw: string): string {
     .replace(/[/?#].*$/, "")
     .replace(/:\d+$/, "")
     .replace(/\.+$/, "");
-  return SITE_HOST_PATTERN.test(cleaned) ? cleaned : "";
+  if (!stripped) return "";
+  let candidate = stripped;
+  if (/[^\x00-\x7f]/.test(candidate)) {
+    try {
+      candidate = new URL(`https://${candidate}`).hostname.toLowerCase().replace(/^www\./, "");
+    } catch {
+      return "";
+    }
+  }
+  return SITE_HOST_PATTERN.test(candidate) ? candidate : "";
 }
 
 function normalizeRuleMatch(raw: unknown): AppRuleMatch | null {
@@ -242,6 +251,24 @@ export function hasLanguageOverrideRule(
 ): boolean {
   return (
     Array.isArray(rules) && rules.some((rule) => rule.enabled && Boolean(rule.overrides?.language))
+  );
+}
+
+/**
+ * Whether an active rule can change STT language or streaming-vs-batch routing
+ * before recording starts (explicit language override, or forcing translation
+ * off when the Translation hotkey is active).
+ */
+export function hasSttRoutingOverrideRule(
+  rules: readonly AppDictationRule[] | undefined | null,
+  translationRequested = false
+): boolean {
+  if (!Array.isArray(rules)) return false;
+  return rules.some(
+    (rule) =>
+      rule.enabled &&
+      (Boolean(rule.overrides?.language) ||
+        (translationRequested && rule.overrides?.translationTarget === "off"))
   );
 }
 

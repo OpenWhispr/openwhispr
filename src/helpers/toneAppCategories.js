@@ -350,9 +350,15 @@ const GENERIC_SUBDOMAIN_LABELS = new Set([
   "gov",
 ]);
 
+// Only multi-tenant workspace hosts inherit parent title aliases on subdomains
+// (e.g. "acme.atlassian.net" -> Jira/Confluence); distinct services like
+// "gist.github.com" must not inherit "github.com" title aliases.
+const MULTI_TENANT_ALIAS_DOMAINS = new Set(["atlassian.net", "slack.com"]);
+const GENERIC_WEB_PREFIX_LABELS = new Set(["www", "app", "web", "m", "mobile"]);
+
 function normalizeRuleHost(raw) {
   if (typeof raw !== "string") return "";
-  const cleaned = raw
+  const stripped = raw
     .trim()
     .toLowerCase()
     .replace(/^https?:\/\//, "")
@@ -360,7 +366,16 @@ function normalizeRuleHost(raw) {
     .replace(/[/?#].*$/, "")
     .replace(/:\d+$/, "")
     .replace(/\.+$/, "");
-  return SITE_HOST_PATTERN.test(cleaned) ? cleaned : "";
+  if (!stripped) return "";
+  let candidate = stripped;
+  if (/[^\x00-\x7f]/.test(candidate)) {
+    try {
+      candidate = new URL(`https://${candidate}`).hostname.toLowerCase().replace(/^www\./, "");
+    } catch {
+      return "";
+    }
+  }
+  return SITE_HOST_PATTERN.test(candidate) ? candidate : "";
 }
 
 function isWordChar(ch) {
@@ -397,8 +412,13 @@ function containsExactSpaceToken(haystack, needle) {
 }
 
 function getSiteTitleAliases(host) {
-  for (const [domain, aliases] of Object.entries(RULE_SITE_TITLE_ALIASES)) {
-    if (host === domain || host.endsWith(`.${domain}`)) return aliases;
+  if (Object.hasOwn(RULE_SITE_TITLE_ALIASES, host)) {
+    return RULE_SITE_TITLE_ALIASES[host];
+  }
+  for (const domain of MULTI_TENANT_ALIAS_DOMAINS) {
+    if (host.endsWith(`.${domain}`) && Object.hasOwn(RULE_SITE_TITLE_ALIASES, domain)) {
+      return RULE_SITE_TITLE_ALIASES[domain];
+    }
   }
   return [];
 }
@@ -406,13 +426,18 @@ function getSiteTitleAliases(host) {
 function deriveSiteBrandLabel(host) {
   const labels = host.split(".");
   if (labels.length < 2) return "";
-  // Pick the registrable domain label (skipping second-level public suffixes like co.uk).
-  const candidate =
+  const hasTwoPartSuffix =
     labels.length >= 3 &&
     labels[labels.length - 2].length <= 3 &&
-    labels[labels.length - 1].length === 2
-      ? labels[labels.length - 3]
-      : labels[labels.length - 2];
+    labels[labels.length - 1].length === 2;
+  const registrableCount = hasTwoPartSuffix ? 3 : 2;
+  // Service-specific subdomains (e.g. docs.google.com, gist.github.com) must not
+  // fall back to matching the root brand label ("google", "github").
+  if (labels.length > registrableCount) {
+    const subLabels = labels.slice(0, labels.length - registrableCount);
+    if (!subLabels.every((label) => GENERIC_WEB_PREFIX_LABELS.has(label))) return "";
+  }
+  const candidate = labels[labels.length - registrableCount];
   if (!candidate || candidate.length < 3 || GENERIC_SUBDOMAIN_LABELS.has(candidate)) return "";
   return candidate;
 }
@@ -437,27 +462,20 @@ function matchesSiteRule(context, signature, targetHost) {
   // GitHub PR/Issue/Repo pages often format as "Title · Pull Request #12 · org/repo"
   // or "GitHub - org/repo: desc".
   if (cleanTarget === "github.com") {
-    const rawLower = String(context.windowTitle || "").toLowerCase();
     if (
-      segments[0] === "github" ||
-      segments.some((s) => /^(?:pull request|issue|discussion) #\d+$/i.test(s)) ||
-      rawLower.includes("· github") ||
-      rawLower.includes("- github")
+      (segments[0] === "github" && /^[^/\s]+\/[^/\s]+/.test(segments[1] || "")) ||
+      segments.some((s) => /^(?:pull request|issue|discussion) #\d+$/i.test(s))
     ) {
       return true;
     }
   }
 
   const aliases = getSiteTitleAliases(cleanTarget);
-  const brandLabel = deriveSiteBrandLabel(cleanTarget);
+  const brandLabel = aliases.length === 0 ? deriveSiteBrandLabel(cleanTarget) : "";
   return candidates.some(
     (segment) =>
       segment === cleanTarget || aliases.includes(segment) || (brandLabel && segment === brandLabel)
   );
-}
-
-function looksLikeStructuredAppId(appId) {
-  return appId.includes(".") || appId.endsWith(".exe");
 }
 
 function matchesAppRule(context, signature, match) {
@@ -470,18 +488,15 @@ function matchesAppRule(context, signature, match) {
 
   if (appId) {
     if (containsExactSpaceToken(signature, appId)) return true;
-    // Non-dotted IDs (e.g. Linux WM_CLASS or binary names) may be bounded by non-word chars.
-    if (!looksLikeStructuredAppId(appId) && containsWholeToken(signature, appId)) return true;
-    // When a structured appId (macOS bundle ID or Windows .exe) is stored, avoid
-    // falling through to generic appName tokens on native apps (e.g. Apple Mail
-    // must not match Proton Mail), while still allowing Windows UWP frame titles.
-    if (looksLikeStructuredAppId(appId)) {
-      return Boolean(
-        appName &&
-        containsWholeToken(signature, "applicationframehost") &&
-        extractTitleCandidates(context.windowTitle).includes(appName)
-      );
-    }
+    // When an explicit appId (bundle ID, Windows .exe, or Linux WM_CLASS/binary)
+    // is stored, avoid falling through to generic appName tokens on native apps
+    // (e.g. "Code" must not match "code-insiders", and Apple Mail must not match
+    // Proton Mail), while still allowing Windows UWP frame titles.
+    return Boolean(
+      appName &&
+      containsWholeToken(signature, "applicationframehost") &&
+      extractTitleCandidates(context.windowTitle).includes(appName)
+    );
   }
 
   if (appName) {
@@ -500,8 +515,10 @@ function matchesAppRule(context, signature, match) {
 function sanitizeRuleMatchers(matchers) {
   if (!Array.isArray(matchers) || matchers.length === 0) return [];
   const safe = [];
-  for (const entry of matchers) {
+  const maxInspect = Math.min(matchers.length, MAX_RULE_MATCHERS * 2);
+  for (let i = 0; i < maxInspect; i++) {
     if (safe.length >= MAX_RULE_MATCHERS) break;
+    const entry = matchers[i];
     if (!entry || typeof entry !== "object") continue;
     const id = typeof entry.id === "string" ? entry.id.trim().slice(0, 80) : "";
     const match = entry.match;

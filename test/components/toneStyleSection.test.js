@@ -182,3 +182,59 @@ test("turning cleanup on without a usable model opens its settings", async (t) =
   assert.equal(store.getState().useCleanupModel, true);
   assert.equal(opened, 1);
 });
+
+test("app & website rules remain usable when category tones are off and enforce rule limit", async (t) => {
+  const sampleRules = [
+    {
+      id: "rule-gh",
+      enabled: true,
+      name: "github.com",
+      match: { kind: "site", urlHost: "github.com" },
+      style: { mode: "custom", instruction: "Use markdown bullets." },
+    },
+  ];
+  const { container, store } = await renderSection(t, {
+    useCleanupModel: true,
+    toneStyleEnabled: false,
+    toneStyles: DEFAULTS,
+    appDictationRules: sampleRules,
+  });
+
+  // Category tones are disabled, but Add rule and rule row controls stay enabled.
+  assert.equal(picksEnabled(container), false);
+  const addBtn = button(container, "toneStyle.rules.addRule");
+  assert.equal(isDisabled(addBtn), false);
+  assert.ok(hasText(container, "github.com"));
+
+  // Toggling a rule persists directly to the store even with category tones off.
+  const ruleToggle = findElement(
+    container,
+    (el) => el.getAttribute?.("aria-label") === "toneStyle.rules.toggleRule"
+  );
+  assert.ok(ruleToggle, "rule toggle switch is rendered");
+  await React.act(async () => click(ruleToggle));
+  assert.equal(store.getState().appDictationRules[0].enabled, false);
+
+  // With both a global custom prompt and app rules, the section notes that app rules still win.
+  await React.act(async () => {
+    store.setState({
+      toneStyleEnabled: true,
+      customPrompts: { cleanup: "Custom prompt" },
+    });
+  });
+  assert.ok(hasText(container, "toneStyle.settings.customPromptWithRules"));
+
+  // Reaching MAX_APP_RULES disables Add rule and surfaces the limit hint.
+  const maxed = Array.from({ length: 100 }, (_, i) => ({
+    id: `r-${i}`,
+    enabled: true,
+    name: `App ${i}`,
+    match: { kind: "app", appName: `App ${i}` },
+    style: { mode: "raw" },
+  }));
+  await React.act(async () => {
+    store.setState({ appDictationRules: maxed });
+  });
+  assert.equal(isDisabled(button(container, "toneStyle.rules.addRule")), true);
+  assert.ok(hasText(container, "toneStyle.rules.limitReached"));
+});

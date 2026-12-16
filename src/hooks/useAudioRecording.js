@@ -9,7 +9,7 @@ import {
 } from "../stores/enterpriseIdentityStore";
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useTranslation } from "react-i18next";
-import { hasEnabledAppRules, hasLanguageOverrideRule } from "../config/toneStyle";
+import { hasEnabledAppRules, hasSttRoutingOverrideRule } from "../config/toneStyle";
 import AudioManager from "../helpers/audioManager";
 import logger from "../utils/logger";
 import { playStartCue, playStopCue } from "../utils/dictationCues";
@@ -446,9 +446,10 @@ export const useAudioRecording = (toast, options = {}) => {
         }
         if (!current()) return false;
 
-        // When any rule overrides STT language, wait up to the bounded start budget
-        // before deciding streaming vs batch (e.g. Hosted STT 25-language routing).
-        if (hasLanguageOverrideRule(toneSettings.appDictationRules) && !translationRequested) {
+        // When any rule overrides STT language (or forces translation off while the
+        // Translation hotkey is active), wait up to the bounded start budget before
+        // deciding streaming vs batch (e.g. Hosted STT 25-language routing).
+        if (hasSttRoutingOverrideRule(toneSettings.appDictationRules, translationRequested)) {
           const remainingMs = Math.max(0, manager.toneStyleStartDeadline - performance.now());
           await manager.resolveActiveDictationTarget(remainingMs);
           if (!current()) return false;
@@ -546,6 +547,7 @@ export const useAudioRecording = (toast, options = {}) => {
           setIsPreparing(false);
           setIsAssistantVoice(false);
           manager?.cancelPreparedMicCapture?.();
+          manager?._clearDictationTargetState?.();
         }
         if (manager) reportManagerLifecycle(manager, attempt ?? recordingAttemptRef.current);
       }

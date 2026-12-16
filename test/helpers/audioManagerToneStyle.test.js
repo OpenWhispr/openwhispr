@@ -37,7 +37,11 @@ test("dictation cleanup carries the tone for the app it was captured in", async 
     toneStyleEnabled: true,
     toneStyles: { personal: "very_casual", work: "casual", email: "excited", other: "formal" },
   });
-  window.electronAPI.cloudTranscribe = async () => ({ success: true, text: RAW });
+  const transcribeOpts = [];
+  window.electronAPI.cloudTranscribe = async (_audio, opts) => {
+    transcribeOpts.push(opts);
+    return { success: true, text: RAW };
+  };
   let capturedCategory;
   window.electronAPI.captureDictationAppCategory = async () => capturedCategory;
   const reasonRequests = [];
@@ -201,6 +205,11 @@ test("dictation cleanup carries the tone for the app it was captured in", async 
         const res = await manager.processWithOpenWhisprCloud(new Blob(["synthetic audio"]));
         assert.equal(res.text, RAW);
         assert.equal(reasonRequests.length, prevCount, "raw rule must skip Cloud cleanup");
+        assert.equal(
+          transcribeOpts.at(-1)?.sendLogs,
+          undefined,
+          "raw rule must not suppress STT logging on /api/transcribe"
+        );
         assert.deepEqual(manager._takePendingResultExtras().deliveryOverrides, {
           autoPaste: false,
         });
@@ -289,9 +298,13 @@ test("dictation cleanup carries the tone for the app it was captured in", async 
         first.resolve({ appCategory: "personal", matchedRuleId: "r-first" });
         assert.equal(await staleResolve, null);
 
+        // Concurrent resolves for the active recording both receive the resolved target.
+        const concurrentA = manager.resolveActiveDictationTarget();
+        const concurrentB = manager.resolveActiveDictationTarget();
         second.resolve({ appCategory: "other", matchedRuleId: "r-second" });
-        const resolved = await manager.resolveActiveDictationTarget();
-        assert.equal(resolved.matchedRule.id, "r-second");
+        const [resolvedA, resolvedB] = await Promise.all([concurrentA, concurrentB]);
+        assert.equal(resolvedA.matchedRule.id, "r-second");
+        assert.equal(resolvedB.matchedRule.id, "r-second");
         assert.equal(manager.getEffectiveSttLanguage(useSettingsStore.getState()), "en");
 
         manager._clearDictationTargetState();

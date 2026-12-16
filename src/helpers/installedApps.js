@@ -81,7 +81,6 @@ async function listMacInstalledApps() {
     const dirs = [
       "/Applications",
       "/System/Applications",
-      "/System/Applications/Utilities",
       home + "/Applications",
     ];
     const unwrapStr = (val) => {
@@ -107,7 +106,7 @@ async function listMacInstalledApps() {
             (info && !info.isNil() && (unwrapStr(info.objectForKey("CFBundleDisplayName")) || unwrapStr(info.objectForKey("CFBundleName")))) ||
             fallbackName;
           const bundleId = bundle && !bundle.isNil() ? unwrapStr(bundle.bundleIdentifier) : "";
-          out.push({ name: name || fallbackName, appId: bundleId || fallbackName });
+          out.push({ name: name || fallbackName, appId: bundleId });
         } else if (depth < 1) {
           const isDir = Ref();
           if (fm.fileExistsAtPathIsDirectory(full, isDir) && isDir[0]) {
@@ -146,8 +145,9 @@ async function listWindowsInstalledApps() {
             $target = $lnk.TargetPath
             if ($target -and $target.ToLower().EndsWith('.exe')) {
               $exe = [System.IO.Path]::GetFileName($target)
-              if ($exe -ieq 'Update.exe' -and $lnk.Arguments -match '--processStart\\s+"?([^"\\s]+\\.exe)"?') {
-                $exe = $Matches[1]
+              if ($exe -ieq 'Update.exe' -and $lnk.Arguments -match '--processStart(?:\\s+|=)(?:"([^"]+\\.exe)"|([^\\s"]+\\.exe))') {
+                $rawExe = if ($Matches[1]) { $Matches[1] } else { $Matches[2] }
+                $exe = [System.IO.Path]::GetFileName($rawExe)
               }
               if ($exe -notmatch 'unins|setup|update|install') {
                 $items += [PSCustomObject]@{ name = $_.BaseName; appId = $exe }
@@ -158,10 +158,30 @@ async function listWindowsInstalledApps() {
       }
     }
     try {
-      Get-StartApps | ForEach-Object {
-        if ($_.Name -and $_.AppID -and $_.AppID -match '!' -and $_.Name -notmatch 'Uninstall') {
-          $items += [PSCustomObject]@{ name = $_.Name; appId = '' }
+      $startApps = @(Get-StartApps | Where-Object { $_.Name -and $_.AppID -and $_.AppID -match '!' -and $_.Name -notmatch 'Uninstall' })
+      $familyNames = @{}
+      foreach ($sa in $startApps) {
+        $familyNames[$sa.AppID.Split('!')[0]] = $true
+      }
+      $appExes = @{}
+      if ($familyNames.Count -gt 0) {
+        Get-AppxPackage -ErrorAction SilentlyContinue | Where-Object { $familyNames.ContainsKey($_.PackageFamilyName) -and $_.InstallLocation } | ForEach-Object {
+          try {
+            $manifestPath = Join-Path $_.InstallLocation 'AppxManifest.xml'
+            if (Test-Path $manifestPath) {
+              [xml]$xml = Get-Content -LiteralPath $manifestPath -Raw -ErrorAction Stop
+              foreach ($app in $xml.Package.Applications.Application) {
+                if ($app.Id -and $app.Executable -and $app.Executable.ToLower().EndsWith('.exe')) {
+                  $appExes["$($_.PackageFamilyName)!$($app.Id)"] = [System.IO.Path]::GetFileName($app.Executable)
+                }
+              }
+            }
+          } catch {}
         }
+      }
+      foreach ($sa in $startApps) {
+        $resolvedExe = if ($appExes.ContainsKey($sa.AppID)) { $appExes[$sa.AppID] } else { '' }
+        $items += [PSCustomObject]@{ name = $sa.Name; appId = $resolvedExe }
       }
     } catch {}
     $items | ConvertTo-Json -Compress
@@ -185,22 +205,61 @@ function extractExecBinary(execLine) {
   const trimmed = String(execLine || "").trim();
   if (!trimmed) return "";
   const tokens = trimmed.match(/(?:"[^"]*"|'[^']*'|\S)+/g) || [];
+  let inEnv = false;
+  let skipNextEnvArg = false;
+
   for (let i = 0; i < tokens.length; i++) {
     const unquoted = tokens[i].replace(/^["']|["']$/g, "");
-    if (i === 0 && unquoted === "env") continue;
-    if (unquoted.includes("=") && !unquoted.includes("/")) continue;
-    return path.basename(unquoted);
+    if (!unquoted) continue;
+
+    if (skipNextEnvArg) {
+      skipNextEnvArg = false;
+      continue;
+    }
+
+    const base = path.basename(unquoted);
+    if (i === 0 && base === "env") {
+      inEnv = true;
+      continue;
+    }
+    if (inEnv) {
+      if (
+        unquoted === "-u" ||
+        unquoted === "--unset" ||
+        unquoted === "-C" ||
+        unquoted === "--chdir"
+      ) {
+        skipNextEnvArg = true;
+        continue;
+      }
+      if (unquoted === "--") {
+        inEnv = false;
+        continue;
+      }
+      if (unquoted.startsWith("-") && !unquoted.includes("/")) continue;
+      if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(unquoted)) continue;
+      inEnv = false;
+    }
+
+    if (base === "flatpak") {
+      for (let j = i + 1; j < tokens.length; j++) {
+        const arg = tokens[j].replace(/^["']|["']$/g, "");
+        if (arg.startsWith("--command=")) {
+          return path.basename(arg.slice("--command=".length));
+        }
+        if (arg === "--command" && j + 1 < tokens.length) {
+          return path.basename(tokens[j + 1].replace(/^["']|["']$/g, ""));
+        }
+      }
+      return "";
+    }
+
+    return base;
   }
   return "";
 }
 
-function parseDesktopFile(filePath) {
-  let content;
-  try {
-    content = fs.readFileSync(filePath, "utf8");
-  } catch {
-    return null;
-  }
+function parseDesktopContent(content, filePath) {
   const lines = content.split(/\r?\n/);
   let inDesktopEntry = false;
   let type = "";
@@ -239,34 +298,54 @@ function parseDesktopFile(filePath) {
   };
 }
 
+function parseDesktopFile(filePath) {
+  try {
+    return parseDesktopContent(fs.readFileSync(filePath, "utf8"), filePath);
+  } catch {
+    return null;
+  }
+}
+
 function getLinuxApplicationDirs() {
+  const xdgDataHome = process.env.XDG_DATA_HOME || path.join(os.homedir(), ".local", "share");
   const xdgDirs = (process.env.XDG_DATA_DIRS || "/usr/local/share:/usr/share")
     .split(":")
     .filter(Boolean)
     .map((dir) => path.join(dir, "applications"));
+  // User directories come first per XDG Base Directory Specification override order.
   return Array.from(
     new Set([
+      path.join(xdgDataHome, "applications"),
+      path.join(os.homedir(), ".local", "share", "flatpak", "exports", "share", "applications"),
       ...xdgDirs,
       "/var/lib/flatpak/exports/share/applications",
       "/var/lib/snapd/desktop/applications",
-      path.join(os.homedir(), ".local", "share", "applications"),
-      path.join(os.homedir(), ".local", "share", "flatpak", "exports", "share", "applications"),
     ])
   );
 }
 
-function listLinuxInstalledApps() {
+async function listLinuxInstalledApps() {
   const apps = [];
   for (const dir of getLinuxApplicationDirs()) {
     let entries;
     try {
-      entries = fs.readdirSync(dir);
+      entries = await fs.promises.readdir(dir);
     } catch {
       continue;
     }
-    for (const file of entries) {
-      if (!file.endsWith(".desktop")) continue;
-      const parsed = parseDesktopFile(path.join(dir, file));
+    const desktopFiles = entries.filter((file) => file.endsWith(".desktop"));
+    const results = await Promise.all(
+      desktopFiles.map(async (file) => {
+        const fullPath = path.join(dir, file);
+        try {
+          const content = await fs.promises.readFile(fullPath, "utf8");
+          return parseDesktopContent(content, fullPath);
+        } catch {
+          return null;
+        }
+      })
+    );
+    for (const parsed of results) {
       if (parsed) apps.push(parsed);
     }
   }
@@ -290,7 +369,7 @@ async function getInstalledAppsCached(platform) {
     let raw = [];
     if (platform === "darwin") raw = await listMacInstalledApps();
     else if (platform === "win32") raw = await listWindowsInstalledApps();
-    else if (platform === "linux") raw = listLinuxInstalledApps();
+    else if (platform === "linux") raw = await listLinuxInstalledApps();
     const cleaned = dedupeAndSortInstalledApps(raw);
     if (cleaned.length > 0) {
       installedAppsCache = { platform, apps: cleaned, cachedAt: Date.now() };

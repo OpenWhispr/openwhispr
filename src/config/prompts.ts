@@ -20,6 +20,7 @@ export {
   wrapCleanupTranscript,
 } from "./prompts/index";
 export { PROMPT_KINDS, PROMPT_KIND_LIST, type PromptKind } from "./prompts/registry";
+export { resolveCloudCleanupTonePayload } from "./prompts/toneStyle";
 export function getCleanupSystemPrompt(
   agentName: string | null,
   customDictionary?: string[],
@@ -43,10 +44,12 @@ export function getCleanupSystemPrompt(
   // A global custom cleanup prompt is the user's own instruction, which a
   // category tone's priority sentence would override; an explicit per-app rule
   // takes precedence over the global custom prompt while keeping default cleanup.
-  if (
-    promptTemplate ||
-    (!overrideGlobalCustomPrompt && useSettingsStore.getState().customPrompts.cleanup)
-  ) {
+  // An explicit empty promptTemplate ("") selects the shipped default prompt.
+  const usesCustomPrompt =
+    promptTemplate !== undefined
+      ? Boolean(promptTemplate)
+      : !overrideGlobalCustomPrompt && Boolean(useSettingsStore.getState().customPrompts.cleanup);
+  if (usesCustomPrompt) {
     return prompt;
   }
   return appendToneStyleSuffix(prompt, toneStyle);
@@ -61,47 +64,12 @@ export function hasEffectiveCustomCleanupPrompt(
   config: { cleanupPrompt?: string; toneStyle?: DictationToneStyle | null },
   globalCustomPrompt: string | undefined
 ): boolean {
-  if (config.cleanupPrompt) return true;
+  if (config.cleanupPrompt !== undefined) {
+    return Boolean(config.cleanupPrompt) || Boolean(config.toneStyle?.customStyle?.trim());
+  }
   if (config.toneStyle?.customStyle?.trim()) return true;
   if (config.toneStyle?.fromAppRule) return false;
   return Boolean(globalCustomPrompt);
-}
-
-/**
- * Resolves the `customPrompt` and `{ appCategory, tone }` fields sent to
- * OpenWhispr Cloud `/api/reason` so per-app custom styles layer onto the full
- * default cleanup prompt and per-app preset tones override a global custom prompt.
- */
-export function resolveCloudCleanupTonePayload(
-  toneStyle: DictationToneStyle | null | undefined,
-  globalCustomPrompt: string | undefined,
-  uiLanguage?: string
-): {
-  customPrompt: string | undefined;
-  toneFields: { appCategory?: ToneAppCategory; tone?: DictationToneStyle["tone"] };
-} {
-  if (toneStyle?.customStyle?.trim()) {
-    return {
-      customPrompt: appendToneStyleSuffix(getDefaultPromptText("cleanup", uiLanguage), toneStyle),
-      toneFields: {},
-    };
-  }
-  if (toneStyle?.fromAppRule && toneStyle.tone) {
-    return {
-      customPrompt: undefined,
-      toneFields: { appCategory: toneStyle.appCategory, tone: toneStyle.tone },
-    };
-  }
-  if (globalCustomPrompt) {
-    return {
-      customPrompt: globalCustomPrompt,
-      toneFields: {},
-    };
-  }
-  return {
-    customPrompt: undefined,
-    toneFields: toneStyle?.tone ? { appCategory: toneStyle.appCategory, tone: toneStyle.tone } : {},
-  };
 }
 
 export interface CleanupSuffixOptions {

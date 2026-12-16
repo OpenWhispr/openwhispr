@@ -13,6 +13,7 @@ import {
   MAX_APP_RULES,
   TONE_APP_CATEGORIES,
   TONE_OPTIONS,
+  ruleTargetKey,
   type AppDictationRule,
   type ToneStyles,
 } from "../../config/toneStyle";
@@ -96,6 +97,7 @@ export default function ToneStyleSection({ onOpenCleanupSettings }: ToneStyleSec
     useSettingsStore.getState().setAppDictationRules(updated);
     toast({
       title: t("toneStyle.rules.deleted"),
+      duration: 6000,
       ...(removed
         ? {
             actions: [
@@ -103,7 +105,15 @@ export default function ToneStyleSection({ onOpenCleanupSettings }: ToneStyleSec
                 label: t("toneStyle.rules.undo"),
                 onClick: () => {
                   const current = useSettingsStore.getState().appDictationRules;
-                  if (current.some((r) => r.id === removed.id)) return;
+                  const removedKey = ruleTargetKey(removed.match);
+                  if (
+                    current.length >= MAX_APP_RULES ||
+                    current.some(
+                      (r) => r.id === removed.id || ruleTargetKey(r.match) === removedKey
+                    )
+                  ) {
+                    return;
+                  }
                   const restored = [...current];
                   restored.splice(Math.min(removedIndex, restored.length), 0, removed);
                   useSettingsStore.getState().setAppDictationRules(restored);
@@ -322,8 +332,8 @@ export default function ToneStyleSection({ onOpenCleanupSettings }: ToneStyleSec
                       )}
                     </span>
                     <div className="min-w-0 flex-1">
-                      <span dir="auto" className="block truncate text-xs font-medium text-primary">
-                        {rule.name}
+                      <span className="block truncate text-xs font-medium text-primary">
+                        <bdi dir={rule.match.kind === "site" ? "ltr" : "auto"}>{rule.name}</bdi>
                       </span>
                       <span className="mt-0.5 block truncate text-xs text-secondary">
                         {summarizeRule(rule)}

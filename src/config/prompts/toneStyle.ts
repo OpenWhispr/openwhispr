@@ -5,6 +5,7 @@ import {
   type ToneAppCategory,
   type ToneStyles,
 } from "../toneStyle";
+import { getDefaultPromptText } from "./index";
 
 // What each tone does. Cleanup wraps it into the exact TONE_INSTRUCTIONS
 // sentences of openwhispr-api's lib/prompts.ts (with APP_CATEGORY_INSTRUCTIONS
@@ -149,4 +150,41 @@ export function selectionEditToneSentence(
   }
   if (!toneStyle.tone) return "";
   return `If the instruction asks you to rewrite, reword or draft the text and names no tone, write it in the user's ${WRITING_KINDS[toneStyle.appCategory].style} style: ${TONE_RULES[toneStyle.tone]} ${KEEP_NAMES} ${KEEP_CODE}`;
+}
+
+/**
+ * Resolves the `customPrompt` and `{ appCategory, tone }` fields sent to
+ * OpenWhispr Cloud `/api/reason` so per-app custom styles layer onto the full
+ * default cleanup prompt and per-app preset tones override a global custom prompt.
+ */
+export function resolveCloudCleanupTonePayload(
+  toneStyle: DictationToneStyle | null | undefined,
+  globalCustomPrompt: string | undefined,
+  uiLanguage?: string
+): {
+  customPrompt: string | undefined;
+  toneFields: { appCategory?: ToneAppCategory; tone?: DictationToneStyle["tone"] };
+} {
+  if (toneStyle?.customStyle?.trim()) {
+    return {
+      customPrompt: appendToneStyleSuffix(getDefaultPromptText("cleanup", uiLanguage), toneStyle),
+      toneFields: {},
+    };
+  }
+  if (toneStyle?.fromAppRule && toneStyle.tone) {
+    return {
+      customPrompt: undefined,
+      toneFields: { appCategory: toneStyle.appCategory, tone: toneStyle.tone },
+    };
+  }
+  if (globalCustomPrompt) {
+    return {
+      customPrompt: globalCustomPrompt,
+      toneFields: {},
+    };
+  }
+  return {
+    customPrompt: undefined,
+    toneFields: toneStyle?.tone ? { appCategory: toneStyle.appCategory, tone: toneStyle.tone } : {},
+  };
 }

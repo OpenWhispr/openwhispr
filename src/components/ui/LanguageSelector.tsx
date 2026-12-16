@@ -1,7 +1,8 @@
-import React, { useState, useRef, useEffect, useCallback } from "react";
+import React, { useState, useRef, useEffect, useLayoutEffect, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { createPortal } from "react-dom";
 import { ChevronDown, Search, X, Check } from "../icons";
+import { ESCAPE_CLEARS_ATTRIBUTE } from "./escapeClears";
 import registry from "../../config/languageRegistry.json";
 import { LIST_SEARCH_THRESHOLD } from "../../config/constants";
 
@@ -76,45 +77,76 @@ export default function LanguageSelector({
     setPortalTarget((dialog as HTMLElement) ?? document.body);
   }, []);
 
-  useEffect(() => {
-    if (isOpen && triggerRef.current && portalTarget) {
-      const triggerRect = triggerRef.current.getBoundingClientRect();
-      const target = portalTarget;
-      // When portaled into a transformed ancestor (e.g. Radix Dialog),
-      // fixed positioning is relative to that ancestor, not the viewport.
-      const offsetX = target === document.body ? 0 : target.getBoundingClientRect().left;
-      const offsetY = target === document.body ? 0 : target.getBoundingClientRect().top;
-      const containerHeight =
-        target === document.body ? window.innerHeight : target.getBoundingClientRect().height;
-      const menuWidth = Math.max(triggerRect.width, 240);
-      const containerRight =
-        (target === document.body ? window.innerWidth : target.getBoundingClientRect().right) -
-        offsetX;
-      let left = triggerRect.left - offsetX;
-      if (left + menuWidth > containerRight - 8) {
-        left = Math.max(8, triggerRect.right - offsetX - menuWidth);
-      }
-      const estimatedMenuHeight = showSearch ? 244 : 200;
-      const spaceBelow = window.innerHeight - triggerRect.bottom - 8;
-      const spaceAbove = triggerRect.top - 8;
-      if (spaceBelow < estimatedMenuHeight && spaceAbove > spaceBelow) {
-        setDropdownPosition({
-          bottom: containerHeight - (triggerRect.top - offsetY) + 4,
-          left,
-          width: menuWidth,
-        });
-      } else {
-        setDropdownPosition({
-          top: triggerRect.bottom + 4 - offsetY,
-          left,
-          width: menuWidth,
-        });
-      }
-      requestAnimationFrame(() => {
-        searchInputRef.current?.focus();
+  const updateDropdownPosition = useCallback(() => {
+    if (!triggerRef.current || !portalTarget) return;
+    const triggerRect = triggerRef.current.getBoundingClientRect();
+    const target = portalTarget;
+    // When portaled into a transformed ancestor (e.g. Radix Dialog),
+    // fixed positioning is relative to that ancestor, not the viewport.
+    const offsetX = target === document.body ? 0 : target.getBoundingClientRect().left;
+    const offsetY = target === document.body ? 0 : target.getBoundingClientRect().top;
+    const containerHeight =
+      target === document.body ? window.innerHeight : target.getBoundingClientRect().height;
+    const menuWidth = Math.max(triggerRect.width, 240);
+    const containerRight =
+      (target === document.body ? window.innerWidth : target.getBoundingClientRect().right) -
+      offsetX;
+    let left = triggerRect.left - offsetX;
+    if (left + menuWidth > containerRight - 8) {
+      left = Math.max(8, triggerRect.right - offsetX - menuWidth);
+    }
+    const estimatedMenuHeight = showSearch ? 244 : 200;
+    const spaceBelow = window.innerHeight - triggerRect.bottom - 8;
+    const spaceAbove = triggerRect.top - 8;
+    if (spaceBelow < estimatedMenuHeight && spaceAbove > spaceBelow) {
+      setDropdownPosition({
+        bottom: containerHeight - (triggerRect.top - offsetY) + 4,
+        left,
+        width: menuWidth,
+      });
+    } else {
+      setDropdownPosition({
+        top: triggerRect.bottom + 4 - offsetY,
+        left,
+        width: menuWidth,
       });
     }
-  }, [isOpen, portalTarget, showSearch]);
+  }, [portalTarget, showSearch]);
+
+  useLayoutEffect(() => {
+    if (!isOpen) return;
+    updateDropdownPosition();
+  }, [isOpen, updateDropdownPosition]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    requestAnimationFrame(() => {
+      searchInputRef.current?.focus();
+    });
+    const handleScroll = (event: Event) => {
+      if (
+        dropdownRef.current &&
+        event.target instanceof Node &&
+        dropdownRef.current.contains(event.target)
+      ) {
+        return;
+      }
+      setIsOpen(false);
+      setSearchQuery("");
+    };
+    window.addEventListener("resize", updateDropdownPosition);
+    document.addEventListener("scroll", handleScroll, true);
+    return () => {
+      window.removeEventListener("resize", updateDropdownPosition);
+      document.removeEventListener("scroll", handleScroll, true);
+    };
+  }, [isOpen, updateDropdownPosition]);
+
+  useEffect(() => {
+    if (!isOpen || !dropdownRef.current) return;
+    const optionsList = dropdownRef.current.querySelectorAll<HTMLElement>('[role="option"]');
+    optionsList[highlightedIndex]?.scrollIntoView?.({ block: "nearest" });
+  }, [isOpen, highlightedIndex]);
   useEffect(() => {
     if (!isOpen) return;
     const handleEscape = (event: KeyboardEvent) => {
@@ -198,6 +230,7 @@ export default function LanguageSelector({
       <button
         ref={triggerRef}
         type="button"
+        {...(isOpen ? { [ESCAPE_CLEARS_ATTRIBUTE]: "" } : {})}
         onClick={() => setIsOpen(!isOpen)}
         onKeyDown={handleKeyDown}
         className={`
@@ -241,6 +274,7 @@ export default function LanguageSelector({
           <div
             ref={dropdownRef}
             data-language-selector-open="true"
+            {...{ [ESCAPE_CLEARS_ATTRIBUTE]: "" }}
             style={{
               position: "fixed",
               ...(dropdownPosition.bottom !== undefined
