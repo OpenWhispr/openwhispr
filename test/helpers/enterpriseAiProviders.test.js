@@ -1,5 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const { createRequire } = require("node:module");
 const {
   getEnterpriseAIModel,
   toAzureOpenAIBaseUrl,
@@ -8,8 +9,40 @@ const { bedrockRegion, vertexLocation } = require("../../src/helpers/cloudRegion
 const { mapEnterpriseError } = require("../../src/helpers/enterpriseProviderErrors.js");
 
 const bedrockPrompt = [{ role: "user", content: [{ type: "text", text: "Hello" }] }];
+const staticBedrock = {
+  bedrockRegion: "us-west-2",
+  bedrockAccessKeyId: "AKIAEXAMPLE",
+  bedrockSecretAccessKey: "example-secret",
+};
 
-function stubBedrockTransport(t) {
+function bedrockStreamBytes(events) {
+  const bedrockRequire = createRequire(require.resolve("@ai-sdk/amazon-bedrock"));
+  const { EventStreamCodec } = bedrockRequire("@smithy/eventstream-codec");
+  const { toUtf8, fromUtf8 } = bedrockRequire("@smithy/util-utf8");
+  const codec = new EventStreamCodec(toUtf8, fromUtf8);
+  return Buffer.concat(
+    events.map(([eventType, payload]) =>
+      codec.encode({
+        headers: {
+          ":message-type": { type: "string", value: "event" },
+          ":event-type": { type: "string", value: eventType },
+        },
+        body: fromUtf8(JSON.stringify(payload)),
+      })
+    )
+  );
+}
+
+function defaultBedrockResponse() {
+  return Response.json({
+    output: { message: { role: "assistant", content: [{ text: "Hello" }] } },
+    stopReason: "end_turn",
+    usage: { inputTokens: 4, outputTokens: 1, totalTokens: 5 },
+    metrics: { latencyMs: 1 },
+  });
+}
+
+function stubBedrockTransport(t, respond = defaultBedrockResponse) {
   const environmentKeys = [
     "AWS_ENDPOINT_URL",
     "AWS_ENDPOINT_URL_BEDROCK_RUNTIME",
@@ -20,17 +53,14 @@ function stubBedrockTransport(t) {
   const requests = [];
   for (const key of environmentKeys) delete process.env[key];
   global.fetch = async (url, init) => {
-    requests.push({
+    const request = {
       url: String(url),
       headers: Object.fromEntries(new Headers(init.headers)),
       body: JSON.parse(init.body),
-    });
-    return Response.json({
-      output: { message: { role: "assistant", content: [{ text: "Hello" }] } },
-      stopReason: "end_turn",
-      usage: { inputTokens: 4, outputTokens: 1, totalTokens: 5 },
-      metrics: { latencyMs: 1 },
-    });
+      signal: init.signal,
+    };
+    requests.push(request);
+    return respond(request);
   };
   t.after(() => {
     global.fetch = originalFetch;
@@ -117,11 +147,7 @@ async function captureBedrockGenerationError(model) {
 }
 
 test("Bedrock chat streams preserve text, reasoning signatures, tools, and abort signals", async (t) => {
-  stubBedrockTransport(t);
-  const { EventStreamCodec } = require("@smithy/eventstream-codec");
-  const { toUtf8, fromUtf8 } = require("@smithy/util-utf8");
-  const codec = new EventStreamCodec(toUtf8, fromUtf8);
-  const events = [
+  const bytes = bedrockStreamBytes([
     ["contentBlockDelta", { contentBlockIndex: 0, delta: { text: "Checking." } }],
     ["contentBlockStop", { contentBlockIndex: 0 }],
     ["contentBlockDelta", { contentBlockIndex: 1, delta: { reasoningContent: { text: "Think" } } }],
@@ -144,30 +170,15 @@ test("Bedrock chat streams preserve text, reasoning signatures, tools, and abort
       "metadata",
       { usage: { inputTokens: 4, outputTokens: 7, totalTokens: 11 }, metrics: { latencyMs: 1 } },
     ],
-  ];
-  const bytes = Buffer.concat(
-    events.map(([eventType, payload]) =>
-      codec.encode({
-        headers: {
-          ":message-type": { type: "string", value: "event" },
-          ":event-type": { type: "string", value: eventType },
-        },
-        body: fromUtf8(JSON.stringify(payload)),
+  ]);
+  const requests = stubBedrockTransport(
+    t,
+    () =>
+      new Response(bytes, {
+        headers: { "Content-Type": "application/vnd.amazon.eventstream" },
       })
-    )
   );
-  let request;
-  global.fetch = async (url, init) => {
-    request = { url: String(url), body: JSON.parse(init.body), signal: init.signal };
-    return new Response(bytes, {
-      headers: { "Content-Type": "application/vnd.amazon.eventstream" },
-    });
-  };
-  const model = await getEnterpriseAIModel("bedrock", "anthropic.claude-haiku", "", {
-    bedrockRegion: "us-west-2",
-    bedrockAccessKeyId: "AKIAEXAMPLE",
-    bedrockSecretAccessKey: "example-secret",
-  });
+  const model = await getEnterpriseAIModel("bedrock", "anthropic.claude-haiku", "", staticBedrock);
   const signal = new AbortController().signal;
   const { stream } = await model.doStream({
     prompt: bedrockPrompt,
@@ -187,6 +198,7 @@ test("Bedrock chat streams preserve text, reasoning signatures, tools, and abort
   });
   const parts = [];
   for await (const part of stream) parts.push(part);
+  const request = requests[0];
   assert.match(request.url, /\/converse-stream$/);
   assert.equal(request.signal, signal);
   assert.equal(request.body.toolConfig.tools[0].toolSpec.name, "lookup");
@@ -854,4 +866,169 @@ test("Vertex refuses a location that isn't one", async () => {
     assert.equal(vertexLocation(location), location);
   }
   assert.equal(vertexLocation(undefined), "us-central1");
+});
+
+test("explicit Bedrock credentials ignore AWS_BEARER_TOKEN_BEDROCK in the environment", async (t) => {
+  const requests = stubBedrockTransport(t);
+  process.env.AWS_BEARER_TOKEN_BEDROCK = "leaked-env-bearer-token";
+
+  for (const enterprise of [
+    staticBedrock,
+    {
+      bedrockRegion: "us-west-2",
+      managedCredentialProvider: async () => ({
+        accessKeyId: "AKIAEXAMPLE",
+        secretAccessKey: "example-secret",
+        sessionToken: "example-session-token",
+      }),
+    },
+  ]) {
+    const model = await getEnterpriseAIModel("bedrock", "anthropic.claude-haiku", "", enterprise);
+    await model.doGenerate({ prompt: bedrockPrompt });
+    const authHeader = requests.at(-1).headers.authorization;
+    assert.match(authHeader, /^AWS4-HMAC-SHA256 /);
+    assert.ok(!authHeader.includes("leaked-env-bearer-token"));
+  }
+});
+
+test("Bedrock OpenAI GPT-5.x replies with encrypted reasoning parse in cleanup", async (t) => {
+  const { generateText } = require("ai");
+  const requests = stubBedrockTransport(t, () =>
+    Response.json({
+      output: {
+        message: {
+          role: "assistant",
+          content: [
+            { reasoningContent: { redactedContent: "ZW5jcnlwdGVkLXJlYXNvbmluZw==" } },
+            { text: "Cleaned transcript." },
+          ],
+        },
+      },
+      stopReason: "end_turn",
+      usage: { inputTokens: 4, outputTokens: 3, totalTokens: 7 },
+      metrics: { latencyMs: 1 },
+    })
+  );
+  const model = await getEnterpriseAIModel("bedrock", "us.openai.gpt-5.6-luna", "", staticBedrock);
+  const result = await generateText({ model, prompt: "clean this", maxRetries: 0 });
+  assert.equal(result.text, "Cleaned transcript.");
+  assert.equal(new URL(requests[0].url).origin, "https://bedrock-runtime.us-west-2.amazonaws.com");
+  assert.match(requests[0].headers.authorization, /^AWS4-HMAC-SHA256 /);
+});
+
+test("Bedrock OpenAI models stream encrypted and plain reasoning for chat", async (t) => {
+  const { streamText } = require("ai");
+  const redactedStream = bedrockStreamBytes([
+    ["messageStart", { role: "assistant" }],
+    [
+      "contentBlockDelta",
+      {
+        contentBlockIndex: 0,
+        delta: { reasoningContent: { redactedContent: "ZW5jcnlwdGVkLXJlYXNvbmluZw==" } },
+      },
+    ],
+    ["contentBlockStop", { contentBlockIndex: 0 }],
+    ["contentBlockDelta", { contentBlockIndex: 1, delta: { text: "Streamed answer." } }],
+    ["contentBlockStop", { contentBlockIndex: 1 }],
+    ["messageStop", { stopReason: "end_turn" }],
+    ["metadata", { usage: { inputTokens: 4, outputTokens: 5, totalTokens: 9 }, metrics: {} }],
+  ]);
+  const plainReasoningStream = bedrockStreamBytes([
+    ["messageStart", { role: "assistant" }],
+    ["contentBlockDelta", { contentBlockIndex: 0, delta: { reasoningContent: { text: "Hmm" } } }],
+    ["contentBlockStop", { contentBlockIndex: 0 }],
+    ["contentBlockDelta", { contentBlockIndex: 1, delta: { text: "Hello there." } }],
+    ["contentBlockStop", { contentBlockIndex: 1 }],
+    ["messageStop", { stopReason: "end_turn" }],
+    ["metadata", { usage: { inputTokens: 4, outputTokens: 5, totalTokens: 9 }, metrics: {} }],
+  ]);
+  const streamBodies = [redactedStream, redactedStream, plainReasoningStream];
+  const requests = stubBedrockTransport(
+    t,
+    () =>
+      new Response(streamBodies.shift(), {
+        headers: { "Content-Type": "application/vnd.amazon.eventstream" },
+      })
+  );
+
+  const gpt5 = await getEnterpriseAIModel("bedrock", "us.openai.gpt-5.6-luna", "", staticBedrock);
+  const { stream: gpt5Stream } = await gpt5.doStream({ prompt: bedrockPrompt });
+  const gpt5Parts = await Array.fromAsync(gpt5Stream);
+  assert.ok(!gpt5Parts.some((part) => part.type === "error"), JSON.stringify(gpt5Parts));
+  assert.equal(
+    gpt5Parts.find((part) => part.type === "reasoning-end").providerMetadata.bedrock
+      .redactedContent,
+    "ZW5jcnlwdGVkLXJlYXNvbmluZw=="
+  );
+  assert.equal(gpt5Parts.find((part) => part.type === "text-delta").delta, "Streamed answer.");
+
+  const gpt5Chat = streamText({ model: gpt5, prompt: "hi", maxRetries: 0 });
+  assert.equal(await gpt5Chat.text, "Streamed answer.");
+  const replayedReasoning = (await gpt5Chat.response).messages[0].content.find(
+    (part) => part.type === "reasoning"
+  );
+  assert.equal(
+    replayedReasoning.providerOptions.bedrock.redactedContent,
+    "ZW5jcnlwdGVkLXJlYXNvbmluZw=="
+  );
+
+  const gptOss = await getEnterpriseAIModel(
+    "bedrock",
+    "openai.gpt-oss-120b-1:0",
+    "",
+    staticBedrock
+  );
+  const { stream: gptOssStream } = await gptOss.doStream({ prompt: bedrockPrompt });
+  const gptOssParts = await Array.fromAsync(gptOssStream);
+  assert.ok(!gptOssParts.some((part) => part.type === "error"), JSON.stringify(gptOssParts));
+  assert.equal(gptOssParts.find((part) => part.type === "reasoning-delta").delta, "Hmm");
+  assert.equal(gptOssParts.find((part) => part.type === "text-delta").delta, "Hello there.");
+  assert.deepEqual(gptOssParts.at(-1).finishReason, { unified: "stop", raw: "end_turn" });
+  assert.equal(requests.length, 3);
+});
+
+test("Bedrock CRIS OpenAI model IDs send reasoning effort in additionalModelRequestFields", async (t) => {
+  const requests = stubBedrockTransport(t);
+  const gpt5 = await getEnterpriseAIModel("bedrock", "us.openai.gpt-5.6-luna", "", staticBedrock);
+  await gpt5.doGenerate({
+    prompt: bedrockPrompt,
+    providerOptions: { bedrock: { reasoningConfig: { maxReasoningEffort: "high" } } },
+  });
+  assert.deepEqual(requests.at(-1).body.additionalModelRequestFields, {
+    reasoning: { effort: "high" },
+  });
+
+  const gptOss = await getEnterpriseAIModel(
+    "bedrock",
+    "us.openai.gpt-oss-120b-1:0",
+    "",
+    staticBedrock
+  );
+  await gptOss.doGenerate({
+    prompt: bedrockPrompt,
+    providerOptions: { bedrock: { reasoningConfig: { maxReasoningEffort: "high" } } },
+  });
+  assert.deepEqual(requests.at(-1).body.additionalModelRequestFields, {
+    reasoning_effort: "high",
+  });
+});
+
+test("Bedrock Amazon Ergo omits unsupported sampling parameters in generate and stream", async (t) => {
+  const requests = stubBedrockTransport(t);
+  const model = await getEnterpriseAIModel("bedrock", "us.amazon.ergo-1.0", "", staticBedrock);
+  const options = {
+    prompt: bedrockPrompt,
+    temperature: 0.3,
+    topP: 0.9,
+    stopSequences: ["END"],
+  };
+  await model.doGenerate(options);
+  const { stream } = await model.doStream(options);
+  await stream.cancel();
+
+  for (const request of requests.slice(-2)) {
+    assert.equal(request.body.inferenceConfig?.temperature, undefined);
+    assert.equal(request.body.inferenceConfig?.topP, undefined);
+    assert.equal(request.body.inferenceConfig?.stopSequences, undefined);
+  }
 });

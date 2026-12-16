@@ -82,11 +82,15 @@
     "learnMore": "Узнать больше",
     "sendFeedback": "Отправить отзыв…",
     "file": "Файл",
-    "closeWindow": "Закрыть окно"
+    "closeWindow": "Закрыть окно",
+    "edit": "Правка",
+    "view": "Вид",
+    "window": "Окно"
   },
   "window": {
     "voiceRecorderTitle": "Диктофон",
-    "controlPanelTitle": "Панель управления"
+    "controlPanelTitle": "Панель управления",
+    "unavailable": "Окно недоступно"
   },
   "dialog": {
     "openLink": {
@@ -140,8 +144,11 @@
       "updateFailedCheckFormat": "Не удалось обновить горячую клавишу на «{{hotkey}}». Проверьте правильность формата.",
       "trySuggestions": "Попробуйте: {{suggestions}}",
       "slotConflict": "Эта горячая клавиша уже используется для {{slot}}.",
-      "cosmicConfigReadOnly": "OpenWhispr не удалось сохранить сочетание клавиш в настройках COSMIC. Проверьте права на запись в ~/.config/cosmic."
-    }
+      "cosmicConfigReadOnly": "OpenWhispr не удалось сохранить сочетание клавиш в настройках COSMIC. Проверьте права на запись в ~/.config/cosmic.",
+      "updateFailed": "Не удалось изменить горячую клавишу: {{error}}"
+    },
+    "updated": "Горячая клавиша изменена на {{hotkey}}",
+    "updatedVia": "Горячая клавиша изменена на {{hotkey}} (через {{backend}})"
   },
   "systemSettings": {
     "microphone": "Откройте системные настройки для настройки разрешений микрофона.",
@@ -5027,7 +5034,6 @@
       "whenISay": "Когда я говорю",
       "insertTextLabel": "Вставить текст",
       "slashHint": "Введите / для вставки переменной",
-      "previewLabel": "Предпросмотр",
       "variablesCount_one": "{{count}} переменная",
       "variablesCount_few": "{{count}} переменные",
       "variablesCount_many": "{{count}} переменных",
@@ -5071,7 +5077,11 @@
         "quickLinkPrefix": "Посмотри:"
       },
       "search": "Поиск сниппетов",
-      "searchPlaceholder": "Поиск сниппетов…"
+      "searchPlaceholder": "Поиск сниппетов…",
+      "expandEditor": "Развернуть редактор",
+      "collapseEditor": "Свернуть редактор",
+      "writeTab": "Текст",
+      "previewTab": "Предпросмотр"
     },
     "emptyTitle": "Добавьте слова в словарь",
     "emptyDescription": "Добавьте слова, которые {{agentName}} всегда должен распознавать: имена, инструменты, аббревиатуры.",

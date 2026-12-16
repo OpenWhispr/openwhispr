@@ -82,11 +82,15 @@
     "learnMore": "瞭解更多",
     "sendFeedback": "傳送意見回饋...",
     "file": "檔案",
-    "closeWindow": "關閉視窗"
+    "closeWindow": "關閉視窗",
+    "edit": "編輯",
+    "view": "檢視",
+    "window": "視窗"
   },
   "window": {
     "voiceRecorderTitle": "錄音器",
-    "controlPanelTitle": "控制面板"
+    "controlPanelTitle": "控制面板",
+    "unavailable": "視窗無法使用"
   },
   "dialog": {
     "openLink": {
@@ -140,8 +144,11 @@
       "updateFailedCheckFormat": "無法將快速鍵更新為「{{hotkey}}」。請檢查格式是否有效。",
       "trySuggestions": "試試看：{{suggestions}}",
       "slotConflict": "此快捷鍵已用於{{slot}}。",
-      "cosmicConfigReadOnly": "OpenWhispr 無法將快捷鍵儲存至 COSMIC 設定檔。請確認 ~/.config/cosmic 具有寫入權限。"
-    }
+      "cosmicConfigReadOnly": "OpenWhispr 無法將快捷鍵儲存至 COSMIC 設定檔。請確認 ~/.config/cosmic 具有寫入權限。",
+      "updateFailed": "無法更新快捷鍵：{{error}}"
+    },
+    "updated": "快捷鍵已更新為：{{hotkey}}",
+    "updatedVia": "快捷鍵已更新為：{{hotkey}}（透過 {{backend}}）"
   },
   "systemSettings": {
     "microphone": "請開啟系統設定來配置麥克風權限。",
@@ -4907,7 +4914,6 @@
       "whenISay": "當我說出",
       "insertTextLabel": "插入文字",
       "slashHint": "輸入 / 插入變數",
-      "previewLabel": "即時預覽",
       "variablesCount_other": "{{count}} 個變數",
       "variables": {
         "buttonLabel": "變數",
@@ -4949,7 +4955,11 @@
       },
       "search": "搜尋片段",
       "searchPlaceholder": "搜尋片段…",
-      "variablesCount_one": "{{count}} 個變數"
+      "variablesCount_one": "{{count}} 個變數",
+      "expandEditor": "展開編輯器",
+      "collapseEditor": "收合編輯器",
+      "writeTab": "編輯",
+      "previewTab": "預覽"
     },
     "emptyTitle": "將詞語加入字典",
     "emptyDescription": "新增希望{{agentName}}始終辨識正確的詞：名字、工具、縮寫。",
