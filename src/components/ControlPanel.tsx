@@ -48,6 +48,7 @@ import { useEnsureDefaultWorkspace } from "../hooks/useWorkspace";
 import type { EnterpriseAudioTestLink } from "../types/enterpriseAudio";
 import { useMeetingAutoTranscriptionCheck } from "../hooks/usePolicy";
 import {
+  getDictionaryHintWords,
   getEffectiveDictionaryWords,
   getKeytermDictionaryWords,
   limitBatchKeyterms,
@@ -958,7 +959,16 @@ export default function ControlPanel({
               if (!sameOwner()) return;
               const settings = getEffectiveSettings();
               const agentName = getAgentName();
-              const route = resolveReasoningRoute(rawText, settings, agentName, false, true);
+              const route = resolveReasoningRoute(
+                rawText,
+                settings,
+                agentName,
+                false,
+                true,
+                null,
+                undefined,
+                transcriptLanguage
+              );
               if (route.kind === "translation") {
                 if (settings.useCleanupModel && !route.cleanupReachable) {
                   const managedCleanup = getManagedScopeResolution(
@@ -987,8 +997,8 @@ export default function ControlPanel({
                         ...route.cleanupConfig,
                         ...getCleanupLanguageContext(
                           transcriptLanguage,
-                          s.chineseScriptPreference,
-                          s.englishVariantPreference
+                          settings.chineseScriptPreference,
+                          settings.englishVariantPreference
                         ),
                       },
                       markScriptHandled
@@ -1113,8 +1123,8 @@ export default function ControlPanel({
                       {
                         ...getCleanupLanguageContext(
                           transcriptLanguage,
-                          s.chineseScriptPreference,
-                          s.englishVariantPreference
+                          currentSettings.chineseScriptPreference,
+                          currentSettings.englishVariantPreference
                         ),
                         disableThinking: currentSettings.cleanupDisableThinking,
                         reasoningEffort: currentSettings.cleanupReasoningEffort,
@@ -1171,10 +1181,7 @@ export default function ControlPanel({
             );
             const normalized = englishTarget
               ? applyEnglishSpelling(scripted, englishTarget, {
-                  preserveWords: [
-                    ...getEffectiveDictionaryWords(s),
-                    ...(s.snippets ?? []).map((snippet) => snippet.trigger),
-                  ],
+                  preserveWords: getDictionaryHintWords(s),
                 })
               : scripted;
             if (normalized !== finalTranscription.text) {

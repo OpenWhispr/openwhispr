@@ -37,7 +37,11 @@ import {
   resolveChineseScriptTarget,
   getCleanupLanguageContext,
 } from "../utils/chineseScript";
-import { applyEnglishSpelling, resolveEnglishVariantTarget } from "../utils/englishSpelling";
+import {
+  applyEnglishSpelling,
+  resolveDetectedEnglishOutputLanguage,
+  resolveEnglishVariantTarget,
+} from "../utils/englishSpelling";
 import {
   createLocalSpeechGateState,
   getLocalSpeechGateDecision,
@@ -209,6 +213,7 @@ import {
   getKeytermDictionaryWords,
   limitBatchKeyterms,
   getCloudLlmDictionaryFields,
+  getDictionaryHintWords,
   getKeywordDictionaryWords,
   getLlmDictionaryWords,
   MAX_SHARED_KEYTERMS,
@@ -1182,16 +1187,24 @@ class AudioManager {
       : applyChineseScript(text, target);
   }
 
-  finalizeEnglishSpelling(text, settings = getSettings(), { transcriptLanguage } = {}) {
+  finalizeEnglishSpelling(
+    text,
+    settings = getSettings(),
+    { transcriptLanguage, detectedLanguage } = {}
+  ) {
     if (this.pendingSelectionEdit) return text;
-    const target = resolveEnglishVariantTarget(
+    const outputLanguage = resolveDetectedEnglishOutputLanguage(
       this.getEffectiveOutputLanguage(settings, transcriptLanguage),
+      detectedLanguage
+    );
+    const target = resolveEnglishVariantTarget(
+      outputLanguage,
       settings.englishVariantPreference,
       text
     );
     if (!target) return text;
     return applyEnglishSpelling(text, target, {
-      preserveWords: getLlmDictionaryWords(settings, { includeTriggers: true }),
+      preserveWords: getDictionaryHintWords(settings),
     });
   }
 
@@ -4582,7 +4595,7 @@ class AudioManager {
     return {
       success: true,
       text: this.finalizeEnglishSpelling(scriptedText, settings, {
-        transcriptLanguage: result.sttLanguage,
+        detectedLanguage: result.sttLanguage,
       }),
       rawText,
       source: "openwhispr",

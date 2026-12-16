@@ -34,7 +34,8 @@ const LANGUAGE_INSTRUCTION_BY_LOWER: Record<string, string> = Object.fromEntries
 );
 
 export const LANGUAGE_SEARCH_ALIASES: Record<string, string> = {
-  "en-GB": "british uk english australian new zealand commonwealth irish scottish england",
+  "en-GB":
+    "british uk english australian new zealand nz commonwealth irish scottish england great britain",
   "en-US": "american us english",
   hi: "hind hindustani",
 };

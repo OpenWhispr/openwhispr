@@ -5081,6 +5081,8 @@ export async function initializeSettings(): Promise<void> {
       value = normalizeEmailDraftTarget(newValue);
     } else if (key === "toneStyles") {
       value = normalizeToneStyles(newValue);
+    } else if (key === "englishVariantPreference") {
+      value = normalizeEnglishVariantPreference(newValue);
     } else {
       value = newValue;
     }

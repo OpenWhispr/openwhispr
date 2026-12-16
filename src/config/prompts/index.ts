@@ -145,7 +145,8 @@ export function appendLanguageAndDictionary(
   >
 ): string {
   let langInstruction: string;
-  const isAuto = !opts.language || opts.language === "auto";
+  const normalizedLanguage = opts.language?.trim().toLowerCase();
+  const isAuto = !normalizedLanguage || normalizedLanguage === "auto";
   if (isAuto && (opts.cleanupScript || opts.cleanupEnglishVariant)) {
     const parts: string[] = [];
     if (opts.cleanupScript) parts.push(cleanupScriptInstruction(opts.cleanupScript));
@@ -153,7 +154,7 @@ export function appendLanguageAndDictionary(
       parts.push(cleanupEnglishVariantInstruction(opts.cleanupEnglishVariant, !opts.cleanupScript));
     }
     langInstruction = parts.join(" ");
-  } else if (opts.language === "en" && opts.cleanupEnglishVariant) {
+  } else if (normalizedLanguage === "en" && opts.cleanupEnglishVariant) {
     langInstruction = getLanguageInstruction(opts.cleanupEnglishVariant);
   } else {
     langInstruction = getLanguageInstruction(opts.language);

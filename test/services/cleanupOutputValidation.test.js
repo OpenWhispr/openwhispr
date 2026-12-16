@@ -179,6 +179,8 @@ test("cleanup validates completed provider output using the request's prompt set
       DICTATION_INFERENCE_SCOPES: enterpriseIdentityModule.DICTATION_INFERENCE_SCOPES,
       getManagedScopeResolution: enterpriseIdentityModule.getManagedScopeResolution,
       getEffectiveDictionaryWords,
+      getDictionaryHintWords: (await vite.ssrLoadModule("/utils/snippets.ts"))
+        .getDictionaryHintWords,
       getKeytermDictionaryWords,
       user: { id: "account-a" },
       ...(await vite.ssrLoadModule("/helpers/fourierPilotSelection.js")),

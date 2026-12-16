@@ -16,14 +16,32 @@
 const VALID_PREFERENCES = new Set(["as-transcribed", "en-GB", "en-US"]);
 
 const ASCII_LETTER_RE = /[A-Za-z]/;
-const NON_ENGLISH_DIACRITIC_RE = /[äöüßÄÖÜéèêëàâçùûîïôœñáíóú¿¡ãõåøæąćęłńóśźż]/;
+const NON_ENGLISH_DIACRITIC_RE = /[äöüßÄÖÜéèêëàâçùûîïôœñáíóú¿¡ãõåøæąćęłńóśźżčřšžěůýğışİșțăőű]/;
 const UNICODE_WORD_OR_HYPHEN_RE =
   /(?<![\p{L}\p{M}\d_])[A-Za-z]+(?:-[A-Za-z]+)*(?![\p{L}\p{M}\d_])/gu;
+const PLAIN_ASCII_WORD_RE = /^[A-Za-z]+(?:-[A-Za-z]+)*$/;
+const WORD_CHAR_START_RE = /^[\p{L}\p{M}\d_]/u;
+const WORD_CHAR_END_RE = /[\p{L}\p{M}\d_]$/u;
 
 // Common English loanwords with diacritics so phrases like "Naïve color choice"
-// are not mistaken for a non-English language in auto mode.
+// or "Café color" are not mistaken for a non-English language in auto mode.
 const ENGLISH_LOANWORD_DIACRITICS_RE =
-  /\b(?:caf[eé]s?|na[iï]vel?y?|r[eé]sum[eé]s?|fianc[eé]e?s?|clich[eé]d?s?|fa[cç]ades?|jalape[nñ]os?|entr[eé]es?|d[eé]cor|touch[eé]|prot[eé]g[eé]s?|soign[eé]|co[oö]perate[ds]?|co[oö]perating)\b/giu;
+  /(?<![\p{L}\p{M}\d_])(?:caf[eé]s?|na[iï]vel?y?|r[eé]sum[eé]s?|fianc[eé]e?s?|clich[eé]d?s?|fa[cç]ades?|jalape[nñ]os?|entr[eé]es?|d[eé]cor|touch[eé]|prot[eé]g[eé]s?|soign[eé]|co[oö]perate[ds]?|co[oö]perating)(?![\p{L}\p{M}\d_])/giu;
+
+// Common English place names / phrases containing Spanish/Latin function words.
+const ENGLISH_PLACE_NAMES_RE =
+  /\b(?:los\s+angeles|las\s+vegas|san\s+jose|el\s+paso|de\s+facto)\b/gi;
+
+// English weekday abbreviation "Mon" in lists/ranges ("Mon, Tue", "Mon-Fri").
+const ENGLISH_WEEKDAY_ABBREV_RE = /\bMon(?=[,/\-\s]+(?:Tue|Wed|Thu|Fri|Sat|Sun)\b|\s*[,/\-])/g;
+
+// English hyphenated prefixes that can look like Romance stopwords once split ("non-colored", "de-emphasize").
+const ENGLISH_HYPHEN_PREFIX_RE =
+  /(?<![A-Za-z\u00c0-\u024f])(?:non|co|de|re|un|sub|pre|post|bi|tri|inter|multi|anti|auto|semi|mini|micro|macro|neo|over|under|out|mis|dis|counter|cross)-/gi;
+
+// English contractions/interjections that resemble French/Italian elisions.
+const ENGLISH_APOSTROPHE_EXCLUSIONS_RE =
+  /(?<![A-Za-z\u00c0-\u024f])(?:c'mon|d'oh|s'mores?|m'lady|t'was)(?![A-Za-z\u00c0-\u024f])/gi;
 
 const ENGLISH_STOPWORDS = new Set([
   "the",
@@ -136,7 +154,8 @@ const ENGLISH_STOPWORDS = new Set([
   "shouldn't",
 ]);
 
-// Strictly non-English Latin stopwords (excludes English words like per/pour/met/die/van/con).
+// Strictly non-English Latin stopwords (excludes English words/abbreviations like
+// per/pour/met/die/van/con/son/ton/sin/med/com/dos/mi).
 const NON_ENGLISH_LATIN_STOPWORDS = new Set([
   // German
   "der",
@@ -173,19 +192,14 @@ const NON_ENGLISH_LATIN_STOPWORDS = new Set([
   "schon",
   // French
   "le",
-  "la",
   "les",
   "des",
-  "un",
   "une",
   "je",
   "mon",
-  "ton",
-  "son",
   "du",
   "au",
   "aux",
-  "est",
   "avec",
   "dans",
   "sur",
@@ -203,12 +217,20 @@ const NON_ENGLISH_LATIN_STOPWORDS = new Set([
   "tous",
   "cette",
   "ce",
+  "bonjour",
+  "merci",
+  "ou",
+  "et",
+  "optique",
+  "rapide",
+  "difficile",
+  "moyen",
+  "gratuit",
+  "histoire",
   // Spanish
   "el",
-  "los",
-  "las",
+  "de",
   "una",
-  "mi",
   "tu",
   "su",
   "por",
@@ -219,7 +241,6 @@ const NON_ENGLISH_LATIN_STOPWORDS = new Set([
   "muy",
   "que",
   "del",
-  "sin",
   "buen",
   "bueno",
   "este",
@@ -228,7 +249,15 @@ const NON_ENGLISH_LATIN_STOPWORDS = new Set([
   "estas",
   "también",
   "uno",
-  "dos",
+  "rojo",
+  "negro",
+  "falso",
+  "agua",
+  "enviar",
+  "favorito",
+  "benigno",
+  "maligno",
+  "y",
   // Dutch
   "het",
   "een",
@@ -241,8 +270,13 @@ const NON_ENGLISH_LATIN_STOPWORDS = new Set([
   "deze",
   "ook",
   "maar",
+  "kleur",
+  "zij",
+  "gaan",
+  "naar",
+  "ik",
+  "en",
   // Italian
-  "il",
   "gli",
   "della",
   "che",
@@ -256,13 +290,27 @@ const NON_ENGLISH_LATIN_STOPWORDS = new Set([
   // Portuguese
   "uma",
   "não",
-  "com",
-  "dos",
   "muito",
   "sem",
   "isso",
   "mais",
   "mas",
+  "cor",
+  "sabor",
+  "bom",
+  "boa",
+  "pelo",
+  "pela",
+  // Polish
+  "jest",
+  "bardzo",
+  "dobry",
+  "dobra",
+  "nie",
+  "tak",
+  "walor",
+  "lub",
+  "oraz",
   // Nordic
   "och",
   "att",
@@ -270,8 +318,14 @@ const NON_ENGLISH_LATIN_STOPWORDS = new Set([
   "som",
   "är",
   "inte",
-  "med",
+  "bra",
 ]);
+
+// Non-English stopwords that collide with ALL-CAPS English abbreviations (EST, IL, LA, UN).
+const ALL_CAPS_EXCLUDED_NON_ENGLISH_STOPWORDS = new Set(["est", "il", "la", "un"]);
+
+// Non-English stopwords that collide with capitalized English place words (Los, Las).
+const LOWERCASE_ONLY_NON_ENGLISH_STOPWORDS = new Set(["los", "las"]);
 
 // Standard prose hyphen prefixes: allows "multi-colored" -> "multi-coloured"
 // without touching CSS/code tokens like "background-color" or "text-center".
@@ -366,13 +420,17 @@ const GRAY_HYPHEN_PREFIXES = new Set([
   "warm",
 ]);
 
+// Tailwind / CSS utility tokens whose prefixes overlap PROSE_HYPHEN_PREFIXES.
+const CSS_KEBAB_EXCEPTIONS = new Set(["self-center", "auto-color", "auto-center"]);
+
 // Protected spans that must never be rewritten:
 // 1. Fenced code blocks, 2. Inline code, 3. URLs (allowing balanced parens),
-// 4. Emails, 5. File paths (leading ~/, ./, ../, /, C:\, multi-slash paths, or
-//    1-slash paths ending in a file extension),
-// 6. Identifiers with underscores, dots, or internal capitals.
+// 4. Emails, 5. CLI flags (--color=always, --color, -color),
+// 6. File paths (leading ~/, ./, ../, /, C:\, multi-slash or multi-backslash
+//    paths, or 1-slash / 1-backslash paths ending in a file extension),
+// 7. Identifiers with underscores, dots, or internal capitals.
 const PROTECTED_SPAN_RE =
-  /```[\s\S]*?```|`[^`\n]+`|https?:\/\/(?:[^\s<>()]+|\([^\s<>()]*\))+|www\.(?:[^\s<>()]+|\([^\s<>()]*\))+|\b[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}\b|(?:~\/|\.\.?\/|\/[\w.-]+\/|[A-Za-z]:\\)[^\s<>()]+|(?:^|(?<=[\s(["']))(?:[\w.-]+\/){2,}[\w.-]+|(?:^|(?<=[\s(["']))[\w.-]+\/[\w.-]+\.[A-Za-z0-9]{1,8}\b|\b[A-Za-z]+(?:_[A-Za-z0-9]+)+\b|\b[A-Za-z][\w]*(?:\.[A-Za-z][\w]*)+\b|\b[a-z]+[A-Z][A-Za-z0-9]*\b|\b[A-Z][a-z]+[A-Z][A-Za-z0-9]*\b/g;
+  /```[\s\S]*?```|`[^`\n]+`|https?:\/\/(?:[^\s<>()]+|\([^\s<>()]*\))+|www\.(?:[^\s<>()]+|\([^\s<>()]*\))+|\b[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}\b|(?:^|(?<=[\s(["']))--?[A-Za-z][\w-]*(?:=[^\s<>()]+)?|(?:~\/|\.\.?\/|\/[\w.-]+\/|[A-Za-z]:\\)[^\s<>()]+|(?:^|(?<=[\s(["']))(?:[\w.-]+\/){2,}[\w.-]+|(?:^|(?<=[\s(["']))[\w.-]+\/[\w.-]+\.[A-Za-z0-9]{1,8}\b|(?:^|(?<=[\s(["']))(?:[\w.-]+\\){2,}[\w.-]+|(?:^|(?<=[\s(["']))[\w.-]+\\[\w.-]+\.[A-Za-z0-9]{1,8}\b|\b[A-Za-z]+(?:_[A-Za-z0-9]+)+\b|\b[A-Za-z][\w]*(?:\.[A-Za-z][\w]*)+\b|\b[a-z]+[A-Z][A-Za-z0-9]*\b|\b[A-Z][a-z]+[A-Z][A-Za-z0-9]*\b/g;
 
 // Fixed multi-word phrases whose spelling never changes between US and UK English.
 const FIXED_PRESERVED_PHRASES = ["rigor mortis"];
@@ -700,8 +758,6 @@ const BIDIRECTIONAL_PAIRS = [
   ["diarrhea", "diarrhoea"],
   ["esophagus", "oesophagus"],
   ["estrogen", "oestrogen"],
-  ["fetus", "foetus"],
-  ["fetuses", "foetuses"],
   ["gynecology", "gynaecology"],
   ["gynecological", "gynaecological"],
   ["gynecologist", "gynaecologist"],
@@ -779,8 +835,6 @@ const BIDIRECTIONAL_PAIRS = [
   ["smoldered", "smouldered"],
   ["smoldering", "smouldering"],
   ["smolders", "smoulders"],
-  ["specialty", "speciality"],
-  ["specialties", "specialities"],
 ];
 
 // One-way US -> UK pairs where the UK form is ALSO standard/valid in US English
@@ -1060,9 +1114,34 @@ function normalizeLanguageTag(language) {
   const lower = trimmed.toLowerCase();
   if (lower === "en-gb") return "en-GB";
   if (lower === "en-us") return "en-US";
-  if (lower === "en") return "en";
+  if (lower === "en" || lower === "english") return "en";
   if (lower === "auto") return "auto";
   return trimmed;
+}
+
+/**
+ * Combine the app's effective output language with a provider-reported
+ * detected language (e.g. OpenWhispr Cloud's `sttLanguage`).
+ *
+ * Explicit non-auto output languages (such as "en-GB" or "en-US") always win
+ * so a provider returning bare "en" or "en-US" never weakens or overrides the
+ * user's explicit language selection. Under "auto", a detected English tag
+ * narrows output to "en" so the English variant preference applies reliably,
+ * while a non-English tag passes through to suppress English conversion.
+ *
+ * @param {string | null | undefined} effectiveOutputLanguage
+ * @param {string | null | undefined} detectedLanguage
+ * @returns {string}
+ */
+export function resolveDetectedEnglishOutputLanguage(effectiveOutputLanguage, detectedLanguage) {
+  const effective = normalizeLanguageTag(effectiveOutputLanguage);
+  if (effective && effective !== "auto") return effective;
+
+  const detected = normalizeLanguageTag(detectedLanguage);
+  if (!detected || detected === "auto") return effective || "auto";
+  const detectedLower = detected.toLowerCase();
+  if (detectedLower === "en" || detectedLower.startsWith("en-")) return "en";
+  return detected;
 }
 
 /**
@@ -1093,28 +1172,46 @@ export function inferEnglishVariantFromLanguages(spokenLanguages) {
 export function isLikelyEnglishForSpelling(text) {
   if (!text || !ASCII_LETTER_RE.test(text)) return false;
 
-  const normalized = text.toLowerCase().replaceAll("\u2019", "'");
-  // Split French/Italian elisions (c'est, j'utilise, d'un, l'eau, qu'il) and
-  // count each elision prefix as a non-English cue.
+  const cleaned = text
+    .replaceAll("\u2019", "'")
+    .replace(PROTECTED_SPAN_RE, " ")
+    .replace(ENGLISH_PLACE_NAMES_RE, " ")
+    .replace(ENGLISH_WEEKDAY_ABBREV_RE, " ")
+    .replace(ENGLISH_HYPHEN_PREFIX_RE, " ")
+    .replace(ENGLISH_APOSTROPHE_EXCLUSIONS_RE, " ");
+
+  // Split French/Italian elisions (c'est, j'utilise, d'un, l'eau, qu'il) on
+  // original-cased text so English names/possessives (D'Angelo, L'Oreal,
+  // T's, C's, J's) are never mistaken for Romance elisions.
   let nonEnglishHits = 0;
-  const withoutElisions = normalized.replace(
-    /(?<![a-z\u00c0-\u024f])(?:qu|[cdjlmnst])'(?=[a-z\u00c0-\u024f])/g,
+  const withoutElisions = cleaned.replace(
+    /(?<![A-Za-z\u00c0-\u024f])(?:[Qq]u|[CcDdJjLlMmNnSsTt])'(?=[a-z\u00e0-\u00ff])(?!s(?![a-z\u00e0-\u00ff]))/g,
     () => {
       nonEnglishHits++;
       return " ";
     }
   );
-  const words = withoutElisions.match(/[a-z\u00c0-\u024f]+(?:'[a-z]+)?/g);
+  const words = withoutElisions.match(/[A-Za-z\u00c0-\u024f]+(?:'[A-Za-z]+)?/g);
   if (!words || words.length === 0) return false;
 
   let englishHits = 0;
   for (const word of words) {
-    if (ENGLISH_STOPWORDS.has(word)) englishHits++;
-    if (NON_ENGLISH_LATIN_STOPWORDS.has(word)) nonEnglishHits++;
+    const lower = word.toLowerCase();
+    if (ENGLISH_STOPWORDS.has(lower)) englishHits++;
+    if (NON_ENGLISH_LATIN_STOPWORDS.has(lower)) {
+      nonEnglishHits++;
+    } else if (
+      ALL_CAPS_EXCLUDED_NON_ENGLISH_STOPWORDS.has(lower) &&
+      !(word.length >= 2 && word === word.toUpperCase())
+    ) {
+      nonEnglishHits++;
+    } else if (LOWERCASE_ONLY_NON_ENGLISH_STOPWORDS.has(word)) {
+      nonEnglishHits++;
+    }
   }
 
   if (nonEnglishHits > englishHits) return false;
-  const strippedLoanwords = text.replace(ENGLISH_LOANWORD_DIACRITICS_RE, "");
+  const strippedLoanwords = cleaned.replace(ENGLISH_LOANWORD_DIACRITICS_RE, "");
   if (NON_ENGLISH_DIACRITIC_RE.test(strippedLoanwords) && englishHits === 0) return false;
   return true;
 }
@@ -1151,7 +1248,7 @@ export function resolveEnglishVariantTarget(preferredLanguage, englishVariantPre
 function matchCasing(source, replacement) {
   if (source === source.toLowerCase()) return replacement;
   if (source === source.toUpperCase()) return replacement.toUpperCase();
-  if (source[0] === source[0].toUpperCase() && source.slice(1) === source.slice(1).toLowerCase()) {
+  if (source[0] === source[0].toUpperCase()) {
     return replacement[0].toUpperCase() + replacement.slice(1);
   }
   return replacement;
@@ -1175,6 +1272,8 @@ function convertSegment(segment, target, preservedSingleLower) {
       const mapped = table.get(lowerToken);
       return mapped ? matchCasing(token, mapped) : token;
     }
+
+    if (CSS_KEBAB_EXCEPTIONS.has(lowerToken)) return token;
 
     const parts = token.split("-");
     if (parts.length !== 2) return token;
@@ -1206,7 +1305,7 @@ function convertSegment(segment, target, preservedSingleLower) {
   });
 }
 
-function collectProtectedSpans(text, multiWordPhrases) {
+function collectProtectedSpans(text, preservedPhrases) {
   /** @type {Array<[number, number]>} */
   const spans = [];
 
@@ -1214,14 +1313,16 @@ function collectProtectedSpans(text, multiWordPhrases) {
     spans.push([match.index, match.index + match[0].length]);
   }
 
-  if (multiWordPhrases.length > 0) {
-    const pattern = multiWordPhrases
-      .map((phrase) => escapeRegExp(phrase).replace(/\s+/g, "\\s+"))
+  if (preservedPhrases.length > 0) {
+    const pattern = preservedPhrases
+      .map((phrase) => {
+        const escaped = escapeRegExp(phrase).replace(/\s+/g, "\\s+");
+        const prefix = WORD_CHAR_START_RE.test(phrase) ? "(?<![\\p{L}\\p{M}\\d_])" : "";
+        const suffix = WORD_CHAR_END_RE.test(phrase) ? "(?![\\p{L}\\p{M}\\d_])" : "";
+        return `${prefix}${escaped}${suffix}`;
+      })
       .join("|");
-    const phraseRe = new RegExp(
-      `(?<![\\p{L}\\p{M}\\d_])(?:${pattern})(?![\\p{L}\\p{M}\\d_])`,
-      "giu"
-    );
+    const phraseRe = new RegExp(`(?:${pattern})`, "giu");
     for (const match of text.matchAll(phraseRe)) {
       spans.push([match.index, match.index + match[0].length]);
     }
@@ -1259,27 +1360,27 @@ export function applyEnglishSpelling(text, target, options = {}) {
 
   const preservedSingleLower = new Set();
   /** @type {string[]} */
-  const multiWordPhrases = [...FIXED_PRESERVED_PHRASES];
+  const preservedPhrases = [...FIXED_PRESERVED_PHRASES];
   const seenPhrases = new Set(FIXED_PRESERVED_PHRASES);
   if (Array.isArray(options.preserveWords)) {
     for (const word of options.preserveWords) {
       if (typeof word !== "string") continue;
       const trimmed = word.trim();
       if (!trimmed) continue;
-      if (/\s/.test(trimmed)) {
+      if (PLAIN_ASCII_WORD_RE.test(trimmed)) {
+        preservedSingleLower.add(trimmed.toLowerCase());
+      } else {
         const key = trimmed.toLowerCase().replace(/\s+/g, " ");
         if (!seenPhrases.has(key)) {
           seenPhrases.add(key);
-          multiWordPhrases.push(trimmed);
+          preservedPhrases.push(trimmed);
         }
-      } else {
-        preservedSingleLower.add(trimmed.toLowerCase());
       }
     }
-    multiWordPhrases.sort((a, b) => b.length - a.length);
+    preservedPhrases.sort((a, b) => b.length - a.length);
   }
 
-  const protectedSpans = collectProtectedSpans(text, multiWordPhrases);
+  const protectedSpans = collectProtectedSpans(text, preservedPhrases);
   if (protectedSpans.length === 0) {
     return convertSegment(text, target, preservedSingleLower);
   }

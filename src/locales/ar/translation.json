@@ -7059,7 +7059,7 @@
       "uiDescription": "اختر اللغة المستخدمة في واجهة OpenWhispr",
       "transcriptionLabel": "لغة التفريغ الصوتي",
       "transcriptionDescription": "اختر اللغة التي تتحدث بها للحصول على تفريغ صوتي أكثر دقة",
-      "englishVariantLabel": "إملاء اللغة الإنجليزية (الإملاء)",
+      "englishVariantLabel": "التهجئة الإنجليزية (الإملاء)",
       "englishVariantDescription": "عند اكتشاف اللغة الإنجليزية، استخدم قواعد الإملاء الإنجليزية البريطانية أو الأمريكية للنصوص المُملاة.",
       "englishVariantAsTranscribed": "الإبقاء على النص كما تم تفريغه",
       "englishVariantBritish": "الإنجليزية البريطانية (UK)",

@@ -57,7 +57,24 @@ test("resolveEnglishVariantTarget respects explicit languages, bare en, and auto
     "Met my neighbor downtown",
     "Die cast aluminum",
     "Naïve color choice",
+    "Café color",
+    "Résumé color",
+    "Fiancé color",
+    "Cliché humor",
+    "Touché humor",
+    "Protégé honor",
+    "Soigné color",
     "Gray van outside",
+    "D'Angelo's favorite color",
+    "C'mon, organize color",
+    "T's and C's: color, center",
+    "Non-colored fiber",
+    "Check example.com color",
+    "3 PM EST, finalize color",
+    "Los Angeles theater",
+    "1 ton aluminum",
+    "UN peacekeeping armor",
+    "Mon, Tue: organize color",
   ]) {
     assert.equal(resolveEnglishVariantTarget("auto", "en-GB", english), "en-GB", english);
   }
@@ -65,20 +82,45 @@ test("resolveEnglishVariantTarget respects explicit languages, bare en, and auto
   for (const nonEnglish of [
     "Der Dialog ist sehr gut",
     "El color es muy bonito",
+    "Color rojo",
+    "Favor de enviar",
+    "Honor y valor",
     "Het theater is open",
+    "Kleur en theater",
     "Le catalog est disponible pour vous",
     "C'est un centre commercial",
     "J'utilise Python",
     "Un litre d'eau",
     "Mon catalogue",
+    "Fibre optique",
     "Un color bonito",
     "Mi color favorito",
     "Mein Labor",
     "Im Theater",
+    "To jest bardzo dobry humor",
+    "Český humor",
   ]) {
     assert.equal(resolveEnglishVariantTarget("auto", "en-GB", nonEnglish), null, nonEnglish);
     assert.equal(resolveEnglishVariantTarget("auto", "en-US", nonEnglish), null, nonEnglish);
   }
+});
+
+test("resolveDetectedEnglishOutputLanguage never lets detected language override explicit language", async () => {
+  const { resolveDetectedEnglishOutputLanguage } = await loadSpelling();
+  // Explicit non-auto output languages always win
+  assert.equal(resolveDetectedEnglishOutputLanguage("en-GB", "en"), "en-GB");
+  assert.equal(resolveDetectedEnglishOutputLanguage("en-GB", "en-US"), "en-GB");
+  assert.equal(resolveDetectedEnglishOutputLanguage("en-US", "en"), "en-US");
+  assert.equal(resolveDetectedEnglishOutputLanguage("fr", "en"), "fr");
+
+  // Under auto, detected English narrows to bare "en"; non-English passes through
+  assert.equal(resolveDetectedEnglishOutputLanguage("auto", "en"), "en");
+  assert.equal(resolveDetectedEnglishOutputLanguage("auto", "english"), "en");
+  assert.equal(resolveDetectedEnglishOutputLanguage("auto", "en-US"), "en");
+  assert.equal(resolveDetectedEnglishOutputLanguage("auto", "en_GB"), "en");
+  assert.equal(resolveDetectedEnglishOutputLanguage("auto", "es"), "es");
+  assert.equal(resolveDetectedEnglishOutputLanguage("auto", "auto"), "auto");
+  assert.equal(resolveDetectedEnglishOutputLanguage("auto", undefined), "auto");
 });
 
 test("applyEnglishSpelling converts US to UK across major spelling families", async () => {
@@ -137,7 +179,10 @@ test("applyEnglishSpelling UK to US preserves standard US nouns and preferred US
 
 test("applyEnglishSpelling preserves casing, accented words, and is idempotent", async () => {
   const { applyEnglishSpelling } = await loadSpelling();
-  assert.equal(applyEnglishSpelling("Color COLOR color", "en-GB"), "Colour COLOUR colour");
+  assert.equal(
+    applyEnglishSpelling("Color COLOR color COlor", "en-GB"),
+    "Colour COLOUR colour Colour"
+  );
   assert.equal(applyEnglishSpelling("Organize ORGANIZE", "en-GB"), "Organise ORGANISE");
 
   // Unicode word boundaries must not split inside accented words
@@ -159,39 +204,51 @@ test("applyEnglishSpelling preserves casing, accented words, and is idempotent",
   assert.equal(applyEnglishSpelling(usSample, "en-US"), usSample);
 });
 
-test("applyEnglishSpelling protects code, URLs, paths, CSS, compounds, and multi-word dictionary/triggers", async () => {
+test("applyEnglishSpelling protects code, URLs, paths, CLI flags, CSS, compounds, and punctuated triggers", async () => {
   const { applyEnglishSpelling } = await loadSpelling();
   const input = [
     "Visit https://en.wikipedia.org/wiki/Art_(color) or email color@center.org.",
-    "Edit src/color/theme.ts and color/theme.ts and `backgroundColor` and bg_color and style.color.",
+    "Edit src/color/theme.ts and color/theme.ts and src\\color\\theme.ts and color\\theme.ts and `backgroundColor` and bg_color and style.color.",
+    "Run git diff --color=always --color -color and color.",
     "Use color/flavor in prose.",
-    "CSS uses background-color, text-center, and bg-gray, while prose uses multi-colored, well-organized, color-coded, labor-intensive, and dark-gray.",
+    "CSS uses background-color, text-center, self-center, auto-color, auto-center, and bg-gray, while prose uses multi-colored, well-organized, color-coded, labor-intensive, and dark-gray.",
     "Proper name Gray and Prolog stay intact, while gray skies and prolog prose convert.",
-    "Custom single word favorite and phrases World Trade Center and React Fiber and trigger my favorite color stay intact, while another color converts.",
+    "Custom single word favorite, phrases World Trade Center and React Fiber, and triggers /color :color: ;favorite #color color++ my favorite color stay intact, while another color converts.",
     "```css\n.box { color: red; text-align: center; }\n```",
   ].join("\n");
 
   const result = applyEnglishSpelling(input, "en-GB", {
-    preserveWords: ["favorite", "World Trade Center", "React Fiber", "my favorite color"],
+    preserveWords: [
+      "favorite",
+      "World Trade Center",
+      "React Fiber",
+      "/color",
+      ":color:",
+      ";favorite",
+      "#color",
+      "color++",
+      "my favorite color",
+    ],
   });
   assert.equal(
     result,
     [
       "Visit https://en.wikipedia.org/wiki/Art_(color) or email color@center.org.",
-      "Edit src/color/theme.ts and color/theme.ts and `backgroundColor` and bg_color and style.color.",
+      "Edit src/color/theme.ts and color/theme.ts and src\\color\\theme.ts and color\\theme.ts and `backgroundColor` and bg_color and style.color.",
+      "Run git diff --color=always --color -color and colour.",
       "Use colour/flavour in prose.",
-      "CSS uses background-color, text-center, and bg-gray, while prose uses multi-coloured, well-organised, colour-coded, labour-intensive, and dark-grey.",
+      "CSS uses background-color, text-center, self-center, auto-color, auto-center, and bg-gray, while prose uses multi-coloured, well-organised, colour-coded, labour-intensive, and dark-grey.",
       "Proper name Gray and Prolog stay intact, while grey skies and prologue prose convert.",
-      "Custom single word favorite and phrases World Trade Center and React Fiber and trigger my favorite color stay intact, while another colour converts.",
+      "Custom single word favorite, phrases World Trade Center and React Fiber, and triggers /color :color: ;favorite #color color++ my favorite color stay intact, while another colour converts.",
       "```css\n.box { color: red; text-align: center; }\n```",
     ].join("\n")
   );
 });
 
-test("applyEnglishSpelling avoids false positives, tech terms, and ambiguous words", async () => {
+test("applyEnglishSpelling avoids false positives, NHS clinical terms, tech terms, and ambiguous words", async () => {
   const { applyEnglishSpelling } = await loadSpelling();
   const safe =
-    "The humorous, vigorous, glamorous doctor checked build artifacts in the dialog box, the micrometer gauge, rigor mortis, patient rigors, and the honorary program, practice, license, tire, and parking meter.";
+    "The humorous, vigorous, glamorous doctor checked fetus specialty and specialties, build artifacts in the dialog box, the micrometer gauge, rigor mortis, patient rigors, and the honorary program, practice, license, tire, and parking meter.";
   assert.equal(applyEnglishSpelling(safe, "en-GB"), safe);
 });
 
