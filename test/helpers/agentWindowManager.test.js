@@ -15,6 +15,8 @@ const plasmaCorrections = new Map();
 let plasmaRefreshes = 0;
 const screenListeners = new Map();
 const created = [];
+let uiLanguage = "en";
+const localizedMenus = [];
 
 const contains = (area, point) =>
   point.x >= area.x &&
@@ -47,6 +49,9 @@ class FakeBrowserWindow {
   }
   on(event, listener) {
     this.listeners.set(event, listener);
+  }
+  setTitle(title) {
+    this.title = title;
   }
   setContentProtection(value) {
     this.calls.push(["setContentProtection", value]);
@@ -104,7 +109,12 @@ Module._load = function loadWithStubs(request, parent, isMain) {
   if (request === "electron") {
     return {
       BrowserWindow: FakeBrowserWindow,
-      Menu: { buildFromTemplate: () => ({ popup() {} }) },
+      Menu: {
+        buildFromTemplate: (template) => {
+          localizedMenus.push(template);
+          return { popup() {} };
+        },
+      },
       screen: {
         getAllDisplays: () => displays,
         getCursorScreenPoint: () => cursor,
@@ -115,6 +125,15 @@ Module._load = function loadWithStubs(request, parent, isMain) {
     };
   }
   if (request === "./debugLogger") return { warn() {}, debug() {}, info() {} };
+  if (request === "./i18nMain") {
+    const en = require("../../src/locales/en/translation.json");
+    const uk = require("../../src/locales/uk/translation.json");
+    return {
+      i18nMain: {
+        t: (key) => key.split(".").reduce((value, part) => value[part], uiLanguage === "uk" ? uk : en),
+      },
+    };
+  }
   if (request === "./plasmaWorkAreas") {
     return {
       plasmaWorkAreas: {
@@ -991,4 +1010,36 @@ test("a Slack window title that can't be read is no title, and nothing is left u
   assert.equal(await manager.slackWindowTitle(fromAgent(win)), null);
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(unhandled, []);
+});
+
+test("assistant window title and copy menu follow the selected UI language", () => {
+  const manager = new AgentWindowManager(createWindowManager(), { platform: "win32" });
+  try {
+    // Safe no-op before a window is created.
+    manager.refreshLocalizedUi();
+
+    uiLanguage = "uk";
+    manager.prewarm();
+    const win = manager.window;
+    assert.equal(win.options.title, "Асистент");
+    win.contentsListeners.get("did-finish-load")();
+    assert.equal(win.title, "Асистент");
+    win.contentsListeners.get("context-menu")({}, { selectionText: "текст" });
+    assert.deepEqual(localizedMenus.at(-1), [{ role: "copy", label: "Копіювати" }]);
+
+    uiLanguage = "en";
+    manager.refreshLocalizedUi();
+    assert.equal(win.title, "Assistant");
+    win.contentsListeners.get("context-menu")({}, { selectionText: "text" });
+    assert.deepEqual(localizedMenus.at(-1), [{ role: "copy", label: "Copy" }]);
+
+    // Safe no-op once the window is destroyed.
+    win.destroyed = true;
+    uiLanguage = "uk";
+    manager.refreshLocalizedUi();
+    assert.equal(win.title, "Assistant");
+  } finally {
+    uiLanguage = "en";
+    localizedMenus.length = 0;
+  }
 });

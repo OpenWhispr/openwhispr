@@ -82,11 +82,15 @@
     "learnMore": "Learn More",
     "sendFeedback": "Send Feedback...",
     "file": "File",
-    "closeWindow": "Close Window"
+    "closeWindow": "Close Window",
+    "edit": "Edit",
+    "view": "View",
+    "window": "Window"
   },
   "window": {
     "voiceRecorderTitle": "Voice Recorder",
-    "controlPanelTitle": "Control Panel"
+    "controlPanelTitle": "Control Panel",
+    "unavailable": "Window not available"
   },
   "dialog": {
     "openLink": {
@@ -140,8 +144,11 @@
       "updateFailedCheckFormat": "Failed to update hotkey to \"{{hotkey}}\". Check the format is valid.",
       "trySuggestions": "Try: {{suggestions}}",
       "slotConflict": "This hotkey is already used for {{slot}}.",
-      "cosmicConfigReadOnly": "OpenWhispr couldn't save your shortcut to COSMIC's shortcut config. Check that ~/.config/cosmic is writable."
-    }
+      "cosmicConfigReadOnly": "OpenWhispr couldn't save your shortcut to COSMIC's shortcut config. Check that ~/.config/cosmic is writable.",
+      "updateFailed": "Failed to update hotkey: {{error}}"
+    },
+    "updated": "Hotkey updated to: {{hotkey}}",
+    "updatedVia": "Hotkey updated to: {{hotkey}} (via {{backend}})"
   },
   "systemSettings": {
     "microphone": "Please open your system settings to configure microphone permissions.",

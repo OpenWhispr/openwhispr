@@ -12,6 +12,7 @@ export const SUPPORTED_UI_LANGUAGES = [
   "pt",
   "it",
   "ru",
+  "uk",
   "ja",
   "zh-CN",
   "zh-TW",
