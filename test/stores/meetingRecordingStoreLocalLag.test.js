@@ -3,8 +3,8 @@ const assert = require("node:assert/strict");
 const { createRendererServer, installBrowserGlobals } = require("../lib/rendererTestHarness");
 
 // Drives the real startRecording/stopRecording flow through the renderer
-// harness and pins the meeting-local-transcription-lagging warning: latched
-// once per recording, cleared on stop, and ignored if delivered after stop.
+// harness and pins the meeting-local-transcription-lagging warning: raised while
+// transcription lags, cleared once it catches up or the recording stops.
 
 const START_ARGS = {
   noteId: null,
@@ -14,7 +14,7 @@ const START_ARGS = {
 };
 
 function createElectronAPI() {
-  const listeners = { localLagging: null };
+  const listeners = { localLagging: null, localCaughtUp: null };
   const noopListener = () => () => {};
   const api = {
     checkSystemAudioAccess: async () => ({
@@ -44,6 +44,12 @@ function createElectronAPI() {
         if (listeners.localLagging === callback) listeners.localLagging = null;
       };
     },
+    onMeetingLocalTranscriptionCaughtUp: (callback) => {
+      listeners.localCaughtUp = callback;
+      return () => {
+        if (listeners.localCaughtUp === callback) listeners.localCaughtUp = null;
+      };
+    },
   };
   return { api, listeners };
 }
@@ -58,7 +64,7 @@ async function loadStore(t, api) {
   return vite.ssrLoadModule("/stores/meetingRecordingStore.ts");
 }
 
-test("local lag event latches the warning once per recording and resets on stop", async (t) => {
+test("local lag warning follows main's lagging and caught-up events and resets on stop", async (t) => {
   const { api, listeners } = createElectronAPI();
   const store = await loadStore(t, api);
 
@@ -79,6 +85,11 @@ test("local lag event latches the warning once per recording and resets on stop"
   assert.equal(notifications, 0);
   assert.equal(store.useMeetingRecordingStore.getState().localTranscriptionLaggingWarning, true);
 
+  listeners.localCaughtUp();
+  assert.equal(store.useMeetingRecordingStore.getState().localTranscriptionLaggingWarning, false);
+  listeners.localLagging({ backlogSeconds: 50 });
+  assert.equal(store.useMeetingRecordingStore.getState().localTranscriptionLaggingWarning, true);
+
   await store.stopRecording();
   assert.equal(store.useMeetingRecordingStore.getState().isRecording, false);
   assert.equal(store.useMeetingRecordingStore.getState().localTranscriptionLaggingWarning, false);
@@ -87,6 +98,7 @@ test("local lag event latches the warning once per recording and resets on stop"
     false
   );
   assert.equal(listeners.localLagging, null, "IPC listener is unsubscribed on stop");
+  assert.equal(listeners.localCaughtUp, null);
 });
 
 test("a local lag event arriving after stop or from a stale session is ignored", async (t) => {

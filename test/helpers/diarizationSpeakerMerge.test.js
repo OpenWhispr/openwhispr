@@ -20,7 +20,12 @@ require.cache[require.resolve("electron")] = {
 
 const DiarizationManager = require("../../src/helpers/diarization.js");
 const DeepgramStreaming = require("../../src/helpers/deepgramStreaming.js");
-const { localBufferEntry, describeLocalChunk } = require("../../src/helpers/meetingLocalChunk.js");
+const {
+  MAX_FRESH_CHUNK_MS,
+  bufferEntriesDurationMs,
+  localBufferEntry,
+  describeLocalChunk,
+} = require("../../src/helpers/meetingLocalChunk.js");
 const { isSystemEchoCandidate } = require("../../src/helpers/meetingMicHoldback");
 const {
   fragmentFilterLanguages,
@@ -317,6 +322,8 @@ function meetingRowsHarness({ holdMic = false } = {}) {
     parakeetManager: {
       transcribeLocalParakeet: async () => ({ success: true, text: decodedText }),
     },
+    MAX_FRESH_CHUNK_MS,
+    bufferEntriesDurationMs,
     describeLocalChunk,
     downsample24kTo16k: (buffer) => buffer,
     pcm16ToWav: (buffer) => buffer,

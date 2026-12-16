@@ -13,7 +13,9 @@ const DEFAULT_FRAME_MS = 100;
 const SLICE_FRAME_MS = 20;
 const MIN_FRESH_CHUNK_MS = 3200;
 const MAX_FRESH_CHUNK_MS = 5600;
-const MAX_BACKLOG_CHUNK_MS = 24000;
+// Whisper costs about the same for any audio inside one 30 s window, so a backlog
+// chunk fills it, leaving room for the overlap prefix.
+const MAX_BACKLOG_CHUNK_MS = 29000;
 const PAUSE_SILENCE_MS = 240;
 const VALLEY_WINDOW_MS = 100;
 const VALLEY_SEARCH_MS = 2000;
@@ -116,6 +118,33 @@ function describeLocalChunk(
     speechEndAt: speechEndAt ?? endAt,
     audibleRms,
   };
+}
+
+// An echo check keeps or drops everything it covers, so one verdict over a long
+// backlog chunk would take the user's replies out with the echo around them. Judges
+// windows as long as a real-time chunk instead and silences only the echo.
+// `checkEcho(startAt, endAt)` returns the detector's verdict for a window.
+function silenceEchoWindows(entries, checkEcho) {
+  const kept = [];
+  const result = [];
+  let window = [];
+  const closeWindow = () => {
+    const last = window.at(-1);
+    const verdict = checkEcho(window[0].startAt, last.startAt + bufferDurationMs(last.buffer));
+    if (!verdict.suppress) kept.push(verdict);
+    for (const entry of window) {
+      result.push(
+        verdict.suppress ? { ...entry, buffer: Buffer.alloc(entry.buffer.length) } : entry
+      );
+    }
+    window = [];
+  };
+  for (const entry of entries) {
+    window.push(entry);
+    if (bufferEntriesDurationMs(window) >= MIN_FRESH_CHUNK_MS) closeWindow();
+  }
+  if (window.length > 0) closeWindow();
+  return { entries: result, kept };
 }
 
 function splitEntriesAtByteOffset(entries, cutBytes, sampleRate) {
@@ -227,10 +256,7 @@ function takeReadyLocalChunk(
   const freshBytes = freshEntries.reduce((sum, e) => sum + e.buffer.length, 0);
   const bytesPerMs = (sampleRate * BYTES_PER_SAMPLE) / 1000;
   const freshMs = freshBytes / bytesPerMs;
-  const effectiveMaxChunkMs = Math.max(SLICE_FRAME_MS, maxFreshMs, maxChunkMs);
-  const maxChunkBytes = Number.isFinite(effectiveMaxChunkMs)
-    ? alignEvenBytes(Math.round(effectiveMaxChunkMs * bytesPerMs))
-    : Infinity;
+  const maxChunkBytes = alignEvenBytes(Math.round(Math.max(maxFreshMs, maxChunkMs) * bytesPerMs));
 
   if (force && freshBytes <= maxChunkBytes) {
     const freshChunk = describeLocalChunk(freshEntries, { sampleRate });
@@ -283,7 +309,7 @@ function takeReadyLocalChunk(
 
   // Pure silence: wait until maxFreshMs, then drain without carrying stale speech overlap.
   if (!anyFreshAudible) {
-    if (!force && freshMs < maxFreshMs) return null;
+    if (freshMs < maxFreshMs) return null;
     if (freshBytes <= maxChunkBytes) {
       return {
         chunk: describeLocalChunk(freshEntries, { sampleRate }),
@@ -331,11 +357,11 @@ function takeReadyLocalChunk(
   }
 
   if (latestPauseMidFrame !== null) {
-    const cutBytes = Math.min(
-      freshPcm.length,
-      Math.max(frameBytes, latestPauseMidFrame * frameBytes)
+    const { head, tail } = splitEntriesAtByteOffset(
+      freshEntries,
+      latestPauseMidFrame * frameBytes,
+      sampleRate
     );
-    const { head, tail } = splitEntriesAtByteOffset(freshEntries, cutBytes, sampleRate);
     const chunkEntries = hasAudibleFrame(frameAudible, latestPauseMidFrame)
       ? [...overlapEntries, ...head]
       : head;
@@ -347,7 +373,7 @@ function takeReadyLocalChunk(
   }
 
   // 2. No natural pause yet: wait up to maxFreshMs before cutting through active speech.
-  if (!force && freshMs < maxFreshMs) return null;
+  if (freshMs < maxFreshMs) return null;
 
   // 3. Continuous or overlapping multi-speaker speech: find the quietest 100 ms valley
   // in the trailing search window, cut slightly past the dip, and carry an overlap prefix.
@@ -379,11 +405,12 @@ function takeReadyLocalChunk(
   const cutFrame = valleyAllSilent
     ? valleyMidFrame
     : Math.min(totalFrames, valleyMidFrame + padFrames);
-  const cutBytes = Math.min(freshPcm.length, Math.max(frameBytes, cutFrame * frameBytes));
-  const { head, tail, cutWallTime } = splitEntriesAtByteOffset(freshEntries, cutBytes, sampleRate);
-  const chunkEntries = hasAudibleFrame(frameAudible, cutFrame)
-    ? [...overlapEntries, ...head]
-    : head;
+  const { head, tail, cutWallTime } = splitEntriesAtByteOffset(
+    freshEntries,
+    cutFrame * frameBytes,
+    sampleRate
+  );
+  const chunkEntries = [...overlapEntries, ...head];
   const hasGapAfterCut =
     tail.length > 0 && Math.abs(tail[0].startAt - cutWallTime) > CAPTURE_GAP_MS;
 
@@ -535,6 +562,7 @@ module.exports = {
   bufferEntriesDurationMs,
   localBufferEntry,
   describeLocalChunk,
+  silenceEchoWindows,
   takeReadyLocalChunk,
   deduplicateChunkSeam,
 };

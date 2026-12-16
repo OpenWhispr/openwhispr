@@ -5061,7 +5061,7 @@
       },
       "localTranscriptionLagging": {
         "title": "Local transcription is falling behind",
-        "description": "Audio is still being recorded and transcribed in chunks, but live lines may appear delayed. If this keeps happening, try a faster local model in Settings."
+        "description": "Audio is still being recorded and transcribed in chunks, but live lines may appear delayed. If this keeps happening, choose a faster local model in Settings for your next recording."
       },
       "micInput2": {
         "title": "Your microphone may be on Input 2",

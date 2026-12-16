@@ -4485,7 +4485,7 @@
       },
       "localTranscriptionLagging": {
         "title": "A transcrição local está ficando para trás",
-        "description": "O áudio continua sendo gravado e transcrito em blocos, mas as linhas ao vivo podem aparecer com atraso. Se isso continuar acontecendo, tente um modelo local mais rápido nas Configurações."
+        "description": "O áudio continua sendo gravado e transcrito em blocos, mas as linhas ao vivo podem aparecer com atraso. Se isso continuar acontecendo, escolha nas Configurações um modelo local mais rápido para a próxima gravação."
       },
       "micInput2": {
         "title": "Seu microfone pode estar na Entrada 2",

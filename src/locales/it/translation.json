@@ -4479,7 +4479,7 @@
       },
       "localTranscriptionLagging": {
         "title": "La trascrizione locale sta rimanendo indietro",
-        "description": "L'audio continua a essere registrato e trascritto a blocchi, ma le righe in diretta potrebbero apparire in ritardo. Se il problema persiste, prova un modello locale più veloce nelle Impostazioni."
+        "description": "L'audio continua a essere registrato e trascritto a blocchi, ma le righe in diretta potrebbero apparire in ritardo. Se il problema persiste, scegli nelle Impostazioni un modello locale più veloce per la prossima registrazione."
       },
       "micInput2": {
         "title": "Il microfono potrebbe essere sull’ingresso 2",

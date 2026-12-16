@@ -4531,7 +4531,7 @@
       },
       "localTranscriptionLagging": {
         "title": "La transcripción local se está retrasando",
-        "description": "El audio sigue grabándose y transcribiéndose por fragmentos, pero las líneas en vivo pueden aparecer con retraso. Si continúa ocurriendo, prueba un modelo local más rápido en Ajustes."
+        "description": "El audio sigue grabándose y transcribiéndose por fragmentos, pero las líneas en vivo pueden aparecer con retraso. Si continúa ocurriendo, elige en Ajustes un modelo local más rápido para tu próxima grabación."
       },
       "micInput2": {
         "title": "Puede que tu micrófono esté en la Entrada 2",

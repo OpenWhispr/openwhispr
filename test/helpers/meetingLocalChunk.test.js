@@ -181,6 +181,10 @@ test("bufferEntriesDurationMs measures only fresh audio and excludes leading ove
   assert.equal(bufferEntriesDurationMs([overlap, ...fresh]), 5000);
 });
 
+test("a backlog chunk and its overlap fit one 30s Whisper window", () => {
+  assert.ok(MAX_BACKLOG_CHUNK_MS + OVERLAP_PREFIX_MS <= 30_000);
+});
+
 test("takeReadyLocalChunk caps a 60s pause-rich backlog to <= MAX_BACKLOG_CHUNK_MS per slice", () => {
   // 12 utterances of 4.6s speech + 400ms silence = 60s total.
   const parts = [];
@@ -255,9 +259,12 @@ test("takeReadyLocalChunk drains leading silence from a large backlog without dr
   assert.equal(audibleChunks.at(-1).speechEndAt, T + 50_000);
 });
 
-test("takeReadyLocalChunk drops stale overlap when a pause cut after a 24s valley lands in pure silence", () => {
-  // Speech followed by silence straddling the 24s cap (only 60ms silent inside first 24s).
-  const entries = entriesFrom(Buffer.concat([tone(23_940), silence(5_000), tone(10_000)]), T);
+test("takeReadyLocalChunk drops stale overlap when a pause cut after a valley at the cap lands in pure silence", () => {
+  // Speech followed by silence straddling the cap (only 60ms silent before it).
+  const entries = entriesFrom(
+    Buffer.concat([tone(MAX_BACKLOG_CHUNK_MS - 60), silence(5_000), tone(10_000)]),
+    T
+  );
   const first = takeReadyLocalChunk(entries);
   assert.ok(first);
   assert.equal(first.remainingEntries[0]?.isOverlapPrefix, true);
@@ -275,7 +282,9 @@ test("takeReadyLocalChunk drops stale overlap when a pause cut after a 24s valle
 });
 
 test("takeReadyLocalChunk never bridges overlap across a capture gap (> 50ms)", () => {
-  const loudA = fx.toInt16Buffer(fx.makeSine({ durationMs: 23_900, amplitude: 0.4 }));
+  const loudA = fx.toInt16Buffer(
+    fx.makeSine({ durationMs: MAX_BACKLOG_CHUNK_MS - 100, amplitude: 0.4 })
+  );
   const quieter = fx.toInt16Buffer(fx.makeSine({ durationMs: 100, amplitude: 0.08 }));
   const entryA = localBufferEntry(Buffer.concat([loudA, quieter]), { capturedAt: T });
   const entryB = localBufferEntry(tone(10_000), { capturedAt: T + 60_000 });
@@ -285,7 +294,7 @@ test("takeReadyLocalChunk never bridges overlap across a capture gap (> 50ms)", 
   assert.equal(
     first.remainingEntries.some((e) => e.isOverlapPrefix),
     false,
-    "valley cut right before a 36s capture gap must not attach an overlap prefix"
+    "valley cut right before a capture gap must not attach an overlap prefix"
   );
 
   // Also guard against a pre-existing overlap entry followed by a later capture gap.
@@ -317,7 +326,7 @@ test("takeReadyLocalChunk force: true drops stale overlap on oversized pure sile
   }
   assert.equal(chunks.length, 2);
   assert.equal(bufferDurationMs(chunks[0].pcm), MAX_BACKLOG_CHUNK_MS);
-  assert.equal(bufferDurationMs(chunks[1].pcm), 6_000);
+  assert.equal(bufferDurationMs(chunks[1].pcm), 30_000 - MAX_BACKLOG_CHUNK_MS);
   for (const chunk of chunks) {
     assert.equal(chunk.overlapMs, 0);
     assert.equal(chunk.audibleRms, null);

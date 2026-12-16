@@ -414,8 +414,10 @@ const {
   bufferEntriesDurationMs,
   localBufferEntry,
   describeLocalChunk,
+  silenceEchoWindows,
   takeReadyLocalChunk,
   deduplicateChunkSeam,
+  MAX_FRESH_CHUNK_MS,
 } = require("./meetingLocalChunk");
 const {
   computeChunkStats,
@@ -11931,8 +11933,11 @@ class IPCHandlers {
     const LOCAL_MEETING_CHUNK_INTERVAL_MS = 5000;
     const LOCAL_MEETING_CHUNK_POLL_MS = 500;
     const LOCAL_MEETING_BACKLOG_WARNING_MS = 45_000;
-    // Must outlast one max local transcription cycle (5.6 s) so a straddling
+    const LOCAL_MEETING_CAUGHT_UP_MS = 10_000;
+    const LOCAL_MEETING_STOP_DRAIN_ERROR_LIMIT = 2;
+    // Must outlast one max real-time transcription cycle (5.6 s) so a straddling
     // remote utterance's next-cycle system transcript can confirm buffered echo.
+    // A backlog cycle can run longer; its late system final retracts the mic row.
     const LOCAL_RISKY_MIC_SEGMENT_HOLDBACK_MS = LOCAL_MEETING_CHUNK_INTERVAL_MS + 1500;
     const RACING_MIC_RETRACT_WINDOW_MS = 4000;
 
@@ -13727,7 +13732,9 @@ class IPCHandlers {
     });
     let meetingStartedAt = null;
     let meetingSendCounts = { mic: 0, system: 0 };
-    const meetingEchoLeakDetector = new MeetingEchoLeakDetector();
+    const meetingEchoLeakDetector = new MeetingEchoLeakDetector({
+      oldestPendingAudioAt: () => oldestPendingLocalAudio(),
+    });
     this._meetingHallucinationGuard = createMeetingHallucinationGuard();
     this._meetingPartialEchoTracker = createMeetingPartialEchoTracker({
       getRecentSystemSegments: () =>
@@ -13808,7 +13815,7 @@ class IPCHandlers {
     // await it: a pass that finished after the reset would push its finals into
     // the next session and send them to no window.
     let meetingLocalTranscribePromise = null;
-    let decodingSystemAudioStart = null;
+    const decodingLocalAudioStart = { mic: null, system: null };
     let meetingPendingMicChunks = [];
     let meetingPendingAnalysisMicChunks = [];
     let meetingPendingMicFinals = [];
@@ -14930,6 +14937,17 @@ class IPCHandlers {
         }
       }
       if (!chunk) return false;
+      let backlogMicEvidence = null;
+      if (source === "mic" && bufferEntriesDurationMs(consumedEntries) > 2 * MAX_FRESH_CHUNK_MS) {
+        const { entries, kept } = silenceEchoWindows(
+          consumedEntries,
+          shouldSuppressMicTranscriptSegment
+        );
+        const overlapEntries =
+          chunk.overlapMs > 0 ? allEntries.filter((entry) => entry.isOverlapPrefix) : [];
+        chunk = describeLocalChunk([...overlapEntries, ...entries]);
+        backlogMicEvidence = kept.find((verdict) => verdict.hasBleedEvidence) ?? kept[0];
+      }
       const lease = this._activeLocalMeetingLease;
       const selfHosted = meetingLocalProvider === "self-hosted" ? meetingSelfHostedConfig : null;
 
@@ -15056,6 +15074,7 @@ class IPCHandlers {
         )
           return false;
         assertMeetingAllowed();
+        meetingLocalBuffers.startupBacklogMs ??= localBacklogMs();
         // The server answered, so its next failure is news again.
         if (selfHosted) selfHosted.reportedCode = null;
 
@@ -15106,7 +15125,8 @@ class IPCHandlers {
               : null;
           let micSuppression = null;
           if (source === "mic") {
-            micSuppression = shouldSuppressMicTranscriptSegment(chunk.startAt, chunk.endAt);
+            micSuppression =
+              backlogMicEvidence ?? shouldSuppressMicTranscriptSegment(chunk.startAt, chunk.endAt);
             if (micSuppression && this?._meetingPartialEchoTracker?.hasRecentTextEcho?.()) {
               micSuppression = { ...micSuppression, recentTextEcho: true };
             }
@@ -15296,8 +15316,51 @@ class IPCHandlers {
       return "error";
     };
 
+    const localBacklogMs = () =>
+      Math.max(
+        bufferEntriesDurationMs(meetingLocalBuffers.system),
+        bufferEntriesDurationMs(meetingLocalBuffers.mic)
+      );
+
+    // Audio that queued up while the model was loading isn't a slow model, so the
+    // warning waits for the first decode and counts from the backlog that left.
+    const reportLocalBacklog = () => {
+      if (meetingLocalProvider === "self-hosted" || meetingLocalBuffers.startupBacklogMs == null) {
+        return;
+      }
+      const backlogMs = localBacklogMs();
+      const warnAtMs = Math.max(
+        LOCAL_MEETING_BACKLOG_WARNING_MS,
+        meetingLocalBuffers.startupBacklogMs + LOCAL_MEETING_CAUGHT_UP_MS
+      );
+      const wasLagging = Boolean(meetingLocalBuffers.lagging);
+      const lagging = backlogMs >= (wasLagging ? LOCAL_MEETING_CAUGHT_UP_MS : warnAtMs);
+      if (lagging === wasLagging) return;
+      meetingLocalBuffers.lagging = lagging;
+      const backlogSeconds = Math.round(backlogMs / 1000);
+      if (lagging) {
+        debugLogger.warn("Local meeting transcription is falling behind", {
+          provider: meetingLocalProvider,
+          model: meetingLocalModel,
+          backlogSeconds,
+        });
+      }
+      if (meetingLocalWin && !meetingLocalWin.isDestroyed()) {
+        meetingLocalWin.webContents.send(
+          lagging ? "meeting-local-transcription-lagging" : "meeting-local-transcription-caught-up",
+          { backlogSeconds }
+        );
+      }
+    };
+
     const oldestPendingLocalSystemAudio = () =>
-      decodingSystemAudioStart ?? meetingLocalBuffers.system[0]?.startAt;
+      decodingLocalAudioStart.system ?? meetingLocalBuffers.system[0]?.startAt;
+
+    const oldestPendingLocalAudio = () =>
+      Math.min(
+        oldestPendingLocalSystemAudio() ?? Infinity,
+        decodingLocalAudioStart.mic ?? meetingLocalBuffers.mic[0]?.startAt ?? Infinity
+      );
 
     const transcribeAllLocalBuffers = ({ periodic = false } = {}) => {
       const shouldStopLocalDrain = () =>
@@ -15306,40 +15369,10 @@ class IPCHandlers {
           this._audioFeaturePolicy.activeFailure("meeting") ||
           this._meetingAdmission?.activeRefusal() ||
           this._activeLocalMeetingLease?.signal?.aborted ||
-          (meetingLocalProvider === "self-hosted" &&
-            typeof meetingSelfHostedConfig !== "undefined" &&
-            meetingSelfHostedConfig?.abort.signal.aborted)
+          (meetingLocalProvider === "self-hosted" && meetingSelfHostedConfig?.abort.signal.aborted)
         );
       if (shouldStopLocalDrain()) return Promise.resolve();
-      if (
-        periodic &&
-        meetingLocalProvider !== "self-hosted" &&
-        !meetingLocalBuffers.backlogWarned &&
-        typeof bufferEntriesDurationMs === "function"
-      ) {
-        const backlogWarnMs =
-          typeof LOCAL_MEETING_BACKLOG_WARNING_MS === "number"
-            ? LOCAL_MEETING_BACKLOG_WARNING_MS
-            : 45_000;
-        const backlogMs = Math.max(
-          bufferEntriesDurationMs(meetingLocalBuffers.system),
-          bufferEntriesDurationMs(meetingLocalBuffers.mic)
-        );
-        if (backlogMs >= backlogWarnMs) {
-          meetingLocalBuffers.backlogWarned = true;
-          const backlogSeconds = Math.round(backlogMs / 1000);
-          debugLogger.warn?.("Local meeting transcription is falling behind", {
-            provider: meetingLocalProvider,
-            model: meetingLocalModel,
-            backlogSeconds,
-          });
-          if (meetingLocalWin && !meetingLocalWin.isDestroyed()) {
-            meetingLocalWin.webContents.send("meeting-local-transcription-lagging", {
-              backlogSeconds,
-            });
-          }
-        }
-      }
+      if (periodic) reportLocalBacklog();
       if (meetingLocalTranscribePromise) return meetingLocalTranscribePromise;
       if (periodic && typeof takeReadyLocalChunk === "function") {
         const pollMs =
@@ -15383,27 +15416,27 @@ class IPCHandlers {
       }
       meetingLocalTranscribePromise = (async () => {
         try {
-          let drainSystem = true;
-          let drainMic = true;
+          const errorStreak = { mic: 0, system: 0 };
+          // True while the channel may have more to give. The next tick retries a
+          // failed channel; after Stop there is none, so the flush tries again here.
+          const drainChunk = async (source) => {
+            if (!periodic && errorStreak[source] >= LOCAL_MEETING_STOP_DRAIN_ERROR_LIMIT) {
+              return false;
+            }
+            decodingLocalAudioStart[source] = meetingLocalBuffers[source][0]?.startAt ?? null;
+            const result = await transcribeLocalMeetingChunk(source, { periodic });
+            decodingLocalAudioStart[source] = null;
+            errorStreak[source] = result === "error" ? errorStreak[source] + 1 : 0;
+            return result === true || (result === "error" && !periodic);
+          };
           do {
-            let didSystem = false;
-            if (drainSystem) {
-              decodingSystemAudioStart = meetingLocalBuffers.system[0]?.startAt ?? null;
-              const systemResult = await transcribeLocalMeetingChunk("system", { periodic });
-              decodingSystemAudioStart = null;
-              didSystem = systemResult === true;
-              if (systemResult === "error" || (!periodic && !didSystem)) drainSystem = false;
-            }
-            let didMic = false;
-            if (drainMic && !shouldStopLocalDrain()) {
-              const micResult = await transcribeLocalMeetingChunk("mic", { periodic });
-              didMic = micResult === true;
-              if (micResult === "error" || (!periodic && !didMic)) drainMic = false;
-            }
+            const didSystem = await drainChunk("system");
+            const didMic = !shouldStopLocalDrain() && (await drainChunk("mic"));
             if (!didSystem && !didMic) break;
           } while (!shouldStopLocalDrain());
         } finally {
-          decodingSystemAudioStart = null;
+          decodingLocalAudioStart.mic = null;
+          decodingLocalAudioStart.system = null;
           meetingLocalTranscribePromise = null;
         }
       })();
@@ -15416,6 +15449,29 @@ class IPCHandlers {
         meetingLocalTimer = null;
       }
       await meetingLocalTranscribePromise?.catch(() => {});
+    };
+
+    // Whether a stop drops the local audio still waiting for a decode. Signing out
+    // promises to keep it, and a reloaded window can still save it by note ID.
+    const abandonsLocalBacklog = (reason) => {
+      if (reason == null || reason === "user" || reason === "auto-end") return false;
+      if (meetingLocalProvider === "self-hosted") return true;
+      if (reason === "account-change") return false;
+      if (reason !== "window-lost") return true;
+      return (
+        !meetingLocalWin ||
+        meetingLocalWin.isDestroyed() ||
+        meetingLocalWin.webContents.isDestroyed()
+      );
+    };
+
+    const abortLocalDrain = () => {
+      meetingLocalBuffers.drainAborted = true;
+      if (meetingLocalTimer) {
+        clearInterval(meetingLocalTimer);
+        meetingLocalTimer = null;
+      }
+      if (meetingLocalProvider === "self-hosted") meetingSelfHostedConfig?.abort.abort();
     };
 
     const dropMeetingMicDiarizationCapture = () => {
@@ -15861,12 +15917,7 @@ class IPCHandlers {
     const rollbackMeetingTranscriptionStart = async () => {
       if (typeof clearMeetingPreparedIdleTimer === "function") clearMeetingPreparedIdleTimer();
       stopMeetingReconnect();
-      meetingLocalBuffers.drainAborted = true;
-      if (meetingLocalTimer) {
-        clearInterval(meetingLocalTimer);
-        meetingLocalTimer = null;
-      }
-      if (meetingLocalProvider === "self-hosted") meetingSelfHostedConfig?.abort.abort();
+      abortLocalDrain();
       clearMeetingSystemAudioSilenceTimer();
       stopMeetingSystemAudioWatchdog();
       if (this.audioTapManager) {
@@ -17173,12 +17224,7 @@ class IPCHandlers {
           stream.disconnect({ commit: false }).catch(() => {});
         }
       }
-      meetingLocalBuffers.drainAborted = true;
-      if (meetingLocalTimer) {
-        clearInterval(meetingLocalTimer);
-        meetingLocalTimer = null;
-      }
-      if (meetingLocalProvider === "self-hosted") meetingSelfHostedConfig?.abort.abort();
+      abortLocalDrain();
       // An attendee-policy stop has already been sent to the owning renderer by session ID.
       if (wasActive && !expectedSessionId)
         broadcastToWindows("meeting-transcription-error", reason);
@@ -17207,15 +17253,8 @@ class IPCHandlers {
       this.meetingDetectionEngine?.setUserRecording(false);
       if (typeof clearMeetingPreparedIdleTimer === "function") clearMeetingPreparedIdleTimer();
       const replayQueued = reason == null || reason === "user" || reason === "auto-end";
-      if (!replayQueued) {
-        stopMeetingReconnect();
-        meetingLocalBuffers.drainAborted = true;
-        if (meetingLocalTimer) {
-          clearInterval(meetingLocalTimer);
-          meetingLocalTimer = null;
-        }
-        if (meetingLocalProvider === "self-hosted") meetingSelfHostedConfig?.abort.abort();
-      }
+      if (!replayQueued) stopMeetingReconnect();
+      if (abandonsLocalBacklog(reason)) abortLocalDrain();
       clearMeetingSystemAudioSilenceTimer();
       stopMeetingSystemAudioWatchdog();
       try {
@@ -17238,26 +17277,9 @@ class IPCHandlers {
         const diarizationWin = meetingLocalWin || this.windowManager.controlPanelWindow;
 
         if (meetingLocalMode) {
-          if (!replayQueued) {
-            meetingLocalBuffers.drainAborted = true;
-            if (meetingLocalProvider === "self-hosted") {
-              meetingSelfHostedConfig?.abort.abort();
-            }
-          }
           try {
             await settleLocalMeetingTranscription();
-            if (
-              replayQueued &&
-              !meetingLocalBuffers.drainAborted &&
-              !this._audioFeaturePolicy.activeFailure("meeting") &&
-              !this._meetingAdmission?.activeRefusal() &&
-              !this._activeLocalMeetingLease?.signal?.aborted &&
-              !(
-                meetingLocalProvider === "self-hosted" &&
-                meetingSelfHostedConfig?.abort.signal.aborted
-              )
-            )
-              await transcribeAllLocalBuffers();
+            await transcribeAllLocalBuffers();
           } catch (err) {
             debugLogger.error("Local meeting final transcription failed", { error: err.message });
           }
@@ -17347,8 +17369,7 @@ class IPCHandlers {
           ...(partialTranscript && { partialTranscript: true }),
         };
       } catch (error) {
-        meetingLocalBuffers.drainAborted = true;
-        if (meetingLocalProvider === "self-hosted") meetingSelfHostedConfig?.abort.abort();
+        abortLocalDrain();
         await settleLocalMeetingTranscription().catch(() => {});
         await disconnectMeetingStreaming().catch(() => {});
         resetMeetingLocalState();
@@ -17390,8 +17411,7 @@ class IPCHandlers {
       onOwnerLost: (sessionId) => {
         if (policyMeetingStop?.sessionId === sessionId) {
           stopMeetingReconnect();
-          meetingLocalBuffers.drainAborted = true;
-          if (meetingLocalProvider === "self-hosted") meetingSelfHostedConfig?.abort.abort();
+          if (abandonsLocalBacklog("window-lost")) abortLocalDrain();
         }
       },
       start: async ({

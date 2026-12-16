@@ -5069,7 +5069,7 @@
       },
       "localTranscriptionLagging": {
         "title": "La transcription locale prend du retard",
-        "description": "L'audio continue d'être enregistré et transcrit par segments, mais les lignes en direct peuvent apparaître avec du retard. Si cela persiste, essayez un modèle local plus rapide dans les Paramètres."
+        "description": "L'audio continue d'être enregistré et transcrit par segments, mais les lignes en direct peuvent apparaître avec du retard. Si cela persiste, choisissez dans les Paramètres un modèle local plus rapide pour votre prochain enregistrement."
       },
       "micInput2": {
         "title": "Votre microphone est peut-être sur l’entrée 2",

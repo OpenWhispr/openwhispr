@@ -59,6 +59,12 @@ async function setup(t) {
         if (listeners.localLagging === callback) listeners.localLagging = null;
       };
     },
+    onMeetingLocalTranscriptionCaughtUp(callback) {
+      listeners.localCaughtUp = callback;
+      return () => {
+        if (listeners.localCaughtUp === callback) listeners.localCaughtUp = null;
+      };
+    },
   };
   installBrowserGlobals(t, { window: { electronAPI: api } });
   installMicCaptureGlobals(t);
@@ -112,6 +118,7 @@ async function setup(t) {
   assert.equal(store.useMeetingRecordingStore.getState().isRecording, true);
   const triggerLag = async (backlogSeconds = 48) =>
     React.act(async () => listeners.localLagging({ backlogSeconds }));
+  const triggerCaughtUp = async () => React.act(async () => listeners.localCaughtUp());
   const triggerInterrupt = async () =>
     React.act(async () =>
       listeners.interrupted({
@@ -127,6 +134,7 @@ async function setup(t) {
     setFocused,
     reveal,
     triggerLag,
+    triggerCaughtUp,
     triggerInterrupt,
     openedSettings,
     toasts: globalThis.__lagToasts,
@@ -186,6 +194,36 @@ test("an unseen lag warning is discarded if recording stops before the window re
   await React.act(async () => app.store.stopRecording());
   await app.setFocused(true);
   assert.equal(app.toasts.length, 0);
+});
+
+test("an unseen lag warning is discarded once transcription catches up", async (t) => {
+  const app = await setup(t);
+  app.blur();
+  await app.triggerLag(50);
+  await app.triggerCaughtUp();
+  await app.setFocused(true);
+  assert.equal(app.toasts.length, 0);
+
+  await app.triggerLag(50);
+  assert.equal(app.toasts.length, 1, "a later lag can still warn");
+});
+
+test("a shown lag warning closes once transcription catches up and is not repeated", async (t) => {
+  const app = await setup(t);
+  await app.triggerLag(50);
+  await app.triggerCaughtUp();
+  assert.deepEqual(app.dismissals, ["1"]);
+
+  await app.triggerLag(50);
+  assert.equal(app.toasts.length, 1);
+});
+
+test("a lag toast the user already closed is not dismissed again on stop", async (t) => {
+  const app = await setup(t);
+  await app.triggerLag(50);
+  app.toasts[0].onSettled();
+  await React.act(async () => app.store.stopRecording());
+  assert.deepEqual(app.dismissals, []);
 });
 
 test("lag warning does not replay across remounts, StrictMode, or language changes, and re-arms on a new session", async (t) => {

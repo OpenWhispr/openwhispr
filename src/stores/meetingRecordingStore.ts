@@ -188,9 +188,9 @@ interface MeetingRecordingState {
   errorNonce: number;
   /** Latched once per recording when main reports the system-audio tap has produced only silence. */
   systemAudioSilentWarning: boolean;
-  /** Latched once per recording when local meeting transcription falls far behind real time. */
+  /** True while local meeting transcription is far behind real time; clears once it catches up. */
   localTranscriptionLaggingWarning: boolean;
-  /** True once the lag toast has been shown for the active recording; survives component remounts. */
+  /** Limits the lag toast to one per recording, across later lags and component remounts. */
   localTranscriptionLaggingWarningDelivered: boolean;
   /** Most recent interruption; quiet warnings clear when audible system audio resumes. */
   systemAudioInterrupted: { recovering: boolean; reason: string } | null;
@@ -2168,11 +2168,16 @@ async function startRecordingAttempt(
           useMeetingRecordingStore.setState({ localTranscriptionLaggingWarning: true });
         }
       );
+      const localCaughtUpCleanup = window.electronAPI?.onMeetingLocalTranscriptionCaughtUp?.(() => {
+        if (activeRecordingSessionId !== sessionId || !isRecordingFlag) return;
+        useMeetingRecordingStore.setState({ localTranscriptionLaggingWarning: false });
+      });
       ipcCleanups.push(() => {
         pendingSystemAudioInterruption = null;
         interruptedCleanup?.();
         resumedCleanup?.();
         localLaggingCleanup?.();
+        localCaughtUpCleanup?.();
       });
 
       const startTime = performance.now();

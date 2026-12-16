@@ -4486,6 +4486,7 @@ declare global {
       onMeetingLocalTranscriptionLagging?: (
         callback: (data: { backlogSeconds: number }) => void
       ) => () => void;
+      onMeetingLocalTranscriptionCaughtUp?: (callback: () => void) => () => void;
       onMeetingSystemAudioDegraded?: (callback: () => void) => () => void;
       onMeetingSystemAudioInterrupted?: (
         callback: (data: MeetingSystemAudioInterruption) => void
