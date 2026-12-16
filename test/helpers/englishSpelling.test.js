@@ -75,29 +75,53 @@ test("resolveEnglishVariantTarget respects explicit languages, bare en, and auto
     "1 ton aluminum",
     "UN peacekeeping armor",
     "Mon, Tue: organize color",
+    "Mon: organize color",
+    "MON, TUE: organize color",
+    "3 PM ET, finalize color",
+    "MIT fiber optics",
+    "ONS labor statistics",
+    "Aux input color",
+    "Y axis color",
+    "Set en-GB color",
+    "Im sorry, wrong color",
+    "Sports bra color",
+    "Jest test color",
+    "Non profit organization",
   ]) {
     assert.equal(resolveEnglishVariantTarget("auto", "en-GB", english), "en-GB", english);
   }
 
   for (const nonEnglish of [
     "Der Dialog ist sehr gut",
+    "Was für Humor",
     "El color es muy bonito",
     "Color rojo",
     "Favor de enviar",
     "Honor y valor",
+    "He oído ese rumor",
+    "Has visto el color",
+    "He visto color",
     "Het theater is open",
+    "Het was theater",
     "Kleur en theater",
+    "Kleur of tumor",
+    "Een liter of twee",
     "Le catalog est disponible pour vous",
     "C'est un centre commercial",
+    "C'EST UN CENTRE",
     "J'utilise Python",
     "Un litre d'eau",
+    "UN LITRE D'EAU",
     "Mon catalogue",
     "Fibre optique",
     "Un color bonito",
     "Mi color favorito",
     "Mein Labor",
     "Im Theater",
+    "Cor do tumor",
+    "O sabor do favor",
     "To jest bardzo dobry humor",
+    "Idę do teatru, dobry humor",
     "Český humor",
   ]) {
     assert.equal(resolveEnglishVariantTarget("auto", "en-GB", nonEnglish), null, nonEnglish);
@@ -155,14 +179,14 @@ test("applyEnglishSpelling converts US to UK across major spelling families", as
   );
   assert.equal(
     applyEnglishSpelling(
-      "The councilor refueled, containerized, tokenized, and relabeled the centerpiece.",
+      "The councilor refueled, containerized, tokenized, virtualized, parallelized, modularized, and relabeled the uninitialized centerpiece despite disorganization.",
       "en-GB"
     ),
-    "The councillor refuelled, containerised, tokenised, and relabelled the centrepiece."
+    "The councillor refuelled, containerised, tokenised, virtualised, parallelised, modularised, and relabelled the uninitialised centrepiece despite disorganisation."
   );
 });
 
-test("applyEnglishSpelling UK to US preserves standard US nouns and preferred US spellings", async () => {
+test("applyEnglishSpelling UK to US preserves standard US nouns, proper names, and preferred US spellings", async () => {
   const { applyEnglishSpelling } = await loadSpelling();
   assert.equal(
     applyEnglishSpelling(
@@ -171,9 +195,9 @@ test("applyEnglishSpelling UK to US preserves standard US nouns and preferred US
     ),
     "Our favorite color at the theater was organized, analyzed, and tranquilized by the traveler."
   );
-  // Plural nouns and standard preferred US forms must NEVER be degraded under en-US
+  // Plural nouns, proper names, grey consistency, and preferred US forms stay intact under en-US
   const standardUs =
-    "The statistical analyses, facial paralyses, and enzymatic catalyses in the prologue, epilogue, dialogue, monologue, archaeology, and glamour stayed intact.";
+    "The MITRE Sabre Spectre grey greying statistical analyses, facial paralyses, and enzymatic catalyses in the prologue, epilogue, dialogue, monologue, archaeology, and glamour stayed intact.";
   assert.equal(applyEnglishSpelling(standardUs, "en-US"), standardUs);
 });
 
@@ -204,22 +228,25 @@ test("applyEnglishSpelling preserves casing, accented words, and is idempotent",
   assert.equal(applyEnglishSpelling(usSample, "en-US"), usSample);
 });
 
-test("applyEnglishSpelling protects code, URLs, paths, CLI flags, CSS, compounds, and punctuated triggers", async () => {
+test("applyEnglishSpelling protects code, URLs, paths, CLI flags, CSS, compounds, overlapping and punctuated triggers", async () => {
   const { applyEnglishSpelling } = await loadSpelling();
   const input = [
-    "Visit https://en.wikipedia.org/wiki/Art_(color) or email color@center.org.",
-    "Edit src/color/theme.ts and color/theme.ts and src\\color\\theme.ts and color\\theme.ts and `backgroundColor` and bg_color and style.color.",
-    "Run git diff --color=always --color -color and color.",
-    "Use color/flavor in prose.",
-    "CSS uses background-color, text-center, self-center, auto-color, auto-center, and bg-gray, while prose uses multi-colored, well-organized, color-coded, labor-intensive, and dark-gray.",
+    "Visit https://en.wikipedia.org/wiki/Art_(color) or example.com/color or email color@center.org.",
+    "Edit src/color/theme.ts, color/theme.ts, src/color/, /color/, src\\color\\theme.ts, color\\theme.ts, src\\color\\, \\\\server\\share\\color, `backgroundColor`, bg_color, and style.color.",
+    "Run git diff --color=always --color and -Color is great.",
+    "Pick a color/flavor/odor in prose.",
+    "CSS uses background-color, text-center, self-center, auto-color, auto-center, auto-capitalize, and bg-gray, while prose uses multi-colored, well-organized, color-coded, labor-intensive, dark-gray, and gray-scale.",
     "Proper name Gray and Prolog stay intact, while gray skies and prolog prose convert.",
-    "Custom single word favorite, phrases World Trade Center and React Fiber, and triggers /color :color: ;favorite #color color++ my favorite color stay intact, while another color converts.",
+    "Visit the Trade Center for Color, favorite, World Trade Center, React Fiber, and triggers /color :color: ;favorite #color color++ my favorite color, while another color converts.",
     "```css\n.box { color: red; text-align: center; }\n```",
   ].join("\n");
 
   const result = applyEnglishSpelling(input, "en-GB", {
     preserveWords: [
+      "-",
       "favorite",
+      "Trade Center",
+      "Center for Color",
       "World Trade Center",
       "React Fiber",
       "/color",
@@ -233,13 +260,13 @@ test("applyEnglishSpelling protects code, URLs, paths, CLI flags, CSS, compounds
   assert.equal(
     result,
     [
-      "Visit https://en.wikipedia.org/wiki/Art_(color) or email color@center.org.",
-      "Edit src/color/theme.ts and color/theme.ts and src\\color\\theme.ts and color\\theme.ts and `backgroundColor` and bg_color and style.color.",
-      "Run git diff --color=always --color -color and colour.",
-      "Use colour/flavour in prose.",
-      "CSS uses background-color, text-center, self-center, auto-color, auto-center, and bg-gray, while prose uses multi-coloured, well-organised, colour-coded, labour-intensive, and dark-grey.",
+      "Visit https://en.wikipedia.org/wiki/Art_(color) or example.com/color or email color@center.org.",
+      "Edit src/color/theme.ts, color/theme.ts, src/color/, /color/, src\\color\\theme.ts, color\\theme.ts, src\\color\\, \\\\server\\share\\color, `backgroundColor`, bg_color, and style.color.",
+      "Run git diff --color=always --color and -Colour is great.",
+      "Pick a colour/flavour/odour in prose.",
+      "CSS uses background-color, text-center, self-center, auto-color, auto-center, auto-capitalize, and bg-gray, while prose uses multi-coloured, well-organised, colour-coded, labour-intensive, dark-grey, and grey-scale.",
       "Proper name Gray and Prolog stay intact, while grey skies and prologue prose convert.",
-      "Custom single word favorite, phrases World Trade Center and React Fiber, and triggers /color :color: ;favorite #color color++ my favorite color stay intact, while another colour converts.",
+      "Visit the Trade Center for Color, favorite, World Trade Center, React Fiber, and triggers /color :color: ;favorite #color color++ my favorite color, while another colour converts.",
       "```css\n.box { color: red; text-align: center; }\n```",
     ].join("\n")
   );
@@ -248,7 +275,7 @@ test("applyEnglishSpelling protects code, URLs, paths, CLI flags, CSS, compounds
 test("applyEnglishSpelling avoids false positives, NHS clinical terms, tech terms, and ambiguous words", async () => {
   const { applyEnglishSpelling } = await loadSpelling();
   const safe =
-    "The humorous, vigorous, glamorous doctor checked fetus specialty and specialties, build artifacts in the dialog box, the micrometer gauge, rigor mortis, patient rigors, and the honorary program, practice, license, tire, and parking meter.";
+    "The humorous, vigorous, glamorous doctor checked Airplane mode, fetus specialty and specialties, build artifacts in the dialog box, the micrometer gauge, rigor mortis, patient rigors, and the honorary program, practice, license, tire, and parking meter.";
   assert.equal(applyEnglishSpelling(safe, "en-GB"), safe);
 });
 

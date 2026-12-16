@@ -11610,6 +11610,7 @@ class IPCHandlers {
                     text: responseData.text,
                     source: "openwhispr",
                     model: "cloud",
+                    ...(responseData.sttLanguage ? { sttLanguage: responseData.sttLanguage } : {}),
                   };
                 }
               }
@@ -11886,6 +11887,7 @@ class IPCHandlers {
           transcription: updated,
           ...(result.warning ? { warning: result.warning } : {}),
           ...(result.cleanedText ? { cleanedText: result.cleanedText } : {}),
+          ...(result.sttLanguage ? { sttLanguage: result.sttLanguage } : {}),
         };
       } catch (rawError) {
         const error = providerErrorContext

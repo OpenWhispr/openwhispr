@@ -129,7 +129,11 @@ import {
   getCleanupLanguageContext,
   resolveChineseScriptTarget,
 } from "../utils/chineseScript";
-import { applyEnglishSpelling, resolveEnglishVariantTarget } from "../utils/englishSpelling";
+import {
+  applyEnglishSpelling,
+  resolveDetectedEnglishOutputLanguage,
+  resolveEnglishVariantTarget,
+} from "../utils/englishSpelling";
 import { getAgentName } from "../utils/agentName";
 import HistoryView from "./HistoryView";
 import BackgroundActionToastListener from "./notes/BackgroundActionToastListener";
@@ -1165,23 +1169,28 @@ export default function ControlPanel({
           // translate step moves the text into the target language, so anything else
           // still has to be scripted as the language that was dictated.
           try {
+            const latestSettings = getSettings();
             const target = resolveChineseScriptTarget(
               outputLanguage,
-              s.chineseScriptPreference,
+              latestSettings.chineseScriptPreference,
               finalTranscription.text
             );
             const scripted =
               finalTranscription.text === scriptHandledText
                 ? await applyChineseScriptAfterCleanup(finalTranscription.text, target)
                 : await applyChineseScript(finalTranscription.text, target);
-            const englishTarget = resolveEnglishVariantTarget(
+            const englishOutputLanguage = resolveDetectedEnglishOutputLanguage(
               outputLanguage,
-              s.englishVariantPreference,
+              result.sttLanguage
+            );
+            const englishTarget = resolveEnglishVariantTarget(
+              englishOutputLanguage,
+              latestSettings.englishVariantPreference,
               scripted
             );
             const normalized = englishTarget
               ? applyEnglishSpelling(scripted, englishTarget, {
-                  preserveWords: getDictionaryHintWords(s),
+                  preserveWords: getDictionaryHintWords(latestSettings),
                 })
               : scripted;
             if (normalized !== finalTranscription.text) {

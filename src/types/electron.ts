@@ -2259,6 +2259,7 @@ declare global {
         warning?: string;
         // The transcript as the provider rewrote it (AssemblyAI Dictation).
         cleanedText?: string;
+        sttLanguage?: string;
         error?: string;
         code?: string;
         messageKey?: string;
