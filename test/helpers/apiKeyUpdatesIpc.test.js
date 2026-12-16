@@ -1951,6 +1951,38 @@ for (const options of [{ provider: "local" }, { provider: "deepgram-realtime", m
   });
 }
 
+// Only a meeting Whisper itself transcribes keeps its model loaded, so a quiet
+// stretch can't unload it, and only until the meeting stops.
+for (const [name, options, held] of [
+  ["a local Whisper", { provider: "local", localProvider: "whisper", localModel: "turbo" }, true],
+  ["a local Parakeet", { provider: "local", localProvider: "nvidia" }, false],
+  ["a cloud", { provider: "deepgram-realtime", mode: "byok" }, false],
+]) {
+  test(`${name} meeting ${held ? "holds" : "doesn't hold"} the Whisper model until it stops`, async (t) => {
+    resetMeeting(t);
+    invoke("save-deepgram-key", "A");
+    const holds = new Set();
+    target.whisperManager = {
+      isModelDownloaded: () => true,
+      serverManager: {
+        setIdleHold: (key, active) => (active ? holds.add(key) : holds.delete(key)),
+      },
+    };
+    target.parakeetManager = { isModelDownloaded: () => true };
+    target._startOrSkipDiarization = () => {};
+    t.after(() => {
+      delete target.whisperManager;
+      delete target.parakeetManager;
+      delete target._startOrSkipDiarization;
+    });
+
+    assert.equal((await invoke("meeting-transcription-start", options)).success, true);
+    assert.deepEqual([...holds], held ? ["meeting"] : []);
+    assert.equal((await invoke("meeting-transcription-stop")).success, true);
+    assert.deepEqual([...holds], []);
+  });
+}
+
 // Session start is what turns automatic mode on: a note with no speaker count
 // uses the full remote-speaker limit. A known count limits the available slots.
 // A promoted voice replays its earlier windows as retroactive identifications.
