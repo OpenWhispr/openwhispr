@@ -413,13 +413,14 @@ test("cleanup validates completed provider output using the request's prompt set
     assert.deepEqual(writes, []);
     assert.deepEqual(toasts, []);
 
-    // British English retry converts leftover US spellings while preserving custom dictionary words.
-    const usRaw = "My favorite ColorOS color is at the center.";
+    // British English retry converts leftover US spellings while preserving custom dictionary phrases and triggers.
+    const usRaw = "My favorite color is at World Trade Center near the center.";
     useSettingsStore.setState({
       useDictationTranslation: false,
       preferredLanguage: "en-GB",
       englishVariantPreference: "as-transcribed",
-      customDictionary: ["ColorOS"],
+      customDictionary: ["World Trade Center"],
+      snippets: [{ trigger: "my favorite color", replacement: "blue" }],
       sharedDictionaryHints: { space: [], workspace: [] },
     });
     window.electronAPI.retryTranscription = async () => ({
@@ -432,6 +433,6 @@ test("cleanup validates completed provider output using the request's prompt set
       transcription: { ...row, text, raw_text: rawText },
     });
     await retry(row.id);
-    assert.equal(displayedRow.text, "My favourite ColorOS colour is at the centre.");
+    assert.equal(displayedRow.text, "My favorite color is at World Trade Center near the centre.");
   });
 });

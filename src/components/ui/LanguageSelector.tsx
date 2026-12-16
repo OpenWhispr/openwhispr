@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { ChevronDown, Search, X, Check } from "../icons";
 import registry from "../../config/languageRegistry.json";
 import { LIST_SEARCH_THRESHOLD } from "../../config/constants";
+import { LANGUAGE_SEARCH_ALIASES } from "../../utils/languageSupport";
 
 export interface LanguageOption {
   value: string;
@@ -49,11 +50,13 @@ export default function LanguageSelector({
   const triggerRef = useRef<HTMLButtonElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
+  const normalizedSearch = searchQuery.trim().toLowerCase();
   const filteredLanguages = showSearch
     ? items.filter(
         (lang) =>
-          lang.label.toLowerCase().includes(searchQuery.toLowerCase()) ||
-          lang.value.toLowerCase().includes(searchQuery.toLowerCase())
+          lang.label.toLowerCase().includes(normalizedSearch) ||
+          lang.value.toLowerCase().includes(normalizedSearch) ||
+          (LANGUAGE_SEARCH_ALIASES[lang.value]?.toLowerCase().includes(normalizedSearch) ?? false)
       )
     : items;
 

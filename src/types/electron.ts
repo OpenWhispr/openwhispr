@@ -69,6 +69,7 @@ import type {
 } from "./sharedDictionary";
 import type { ScopedSharedHintWords, SharedHintWords } from "../utils/sharedDictionaryHints";
 import type { ChineseScriptTarget } from "../utils/chineseScript";
+import type { EnglishVariantTarget } from "../utils/englishSpelling";
 
 export type { SharedDictionarySnapshot } from "./sharedDictionary";
 
@@ -131,7 +132,6 @@ export interface MainWindowInputRegion {
 
 export type ChineseScriptPreference = "simplified" | "traditional" | "as-transcribed";
 export type EnglishVariantPreference = "as-transcribed" | "en-GB" | "en-US";
-export type EnglishVariantTarget = "en-GB" | "en-US";
 
 export type InferenceMode = "openwhispr" | "providers" | "local" | "self-hosted" | "enterprise";
 

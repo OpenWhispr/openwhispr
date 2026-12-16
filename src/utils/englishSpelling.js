@@ -2,11 +2,10 @@
  * English spelling variant helpers (British vs. American English).
  *
  * Mirrors chineseScript.js (#975): explicit en-GB / en-US always wins; under
- * "auto" the preference applies to English passages without rewriting other
- * languages. Whisper accepts only base "en", so explicit en-GB gets a short
- * prompt bias, cleanup receives a spelling instruction, and delivery runs a
- * deterministic spelling pass for unambiguous words (covering raw dictation
- * when AI cleanup is off as well as small models that miss a spelling).
+ * "auto" or bare "en", the preference applies to English passages without
+ * rewriting other languages. Cleanup receives a spelling instruction, and
+ * delivery runs a deterministic pass for unambiguous words (covering raw
+ * dictation when AI cleanup is off as well as small models that miss a spelling).
  *
  * See #889.
  */
@@ -18,6 +17,13 @@ const VALID_PREFERENCES = new Set(["as-transcribed", "en-GB", "en-US"]);
 
 const ASCII_LETTER_RE = /[A-Za-z]/;
 const NON_ENGLISH_DIACRITIC_RE = /[äöüßÄÖÜéèêëàâçùûîïôœñáíóú¿¡ãõåøæąćęłńóśźż]/;
+const UNICODE_WORD_OR_HYPHEN_RE =
+  /(?<![\p{L}\p{M}\d_])[A-Za-z]+(?:-[A-Za-z]+)*(?![\p{L}\p{M}\d_])/gu;
+
+// Common English loanwords with diacritics so phrases like "Naïve color choice"
+// are not mistaken for a non-English language in auto mode.
+const ENGLISH_LOANWORD_DIACRITICS_RE =
+  /\b(?:caf[eé]s?|na[iï]vel?y?|r[eé]sum[eé]s?|fianc[eé]e?s?|clich[eé]d?s?|fa[cç]ades?|jalape[nñ]os?|entr[eé]es?|d[eé]cor|touch[eé]|prot[eé]g[eé]s?|soign[eé]|co[oö]perate[ds]?|co[oö]perating)\b/giu;
 
 const ENGLISH_STOPWORDS = new Set([
   "the",
@@ -63,6 +69,7 @@ const ENGLISH_STOPWORDS = new Set([
   "we",
   "it",
   "of",
+  "my",
   "she",
   "he",
   "his",
@@ -72,6 +79,44 @@ const ENGLISH_STOPWORDS = new Set([
   "do",
   "does",
   "did",
+  "two",
+  "three",
+  "four",
+  "five",
+  "cost",
+  "hour",
+  "hours",
+  "very",
+  "good",
+  "great",
+  "new",
+  "big",
+  "small",
+  "some",
+  "any",
+  "all",
+  "more",
+  "most",
+  "much",
+  "many",
+  "here",
+  "now",
+  "out",
+  "up",
+  "down",
+  "over",
+  "after",
+  "before",
+  "only",
+  "also",
+  "because",
+  "really",
+  "actually",
+  "going",
+  "getting",
+  "looking",
+  "working",
+  "using",
   "don't",
   "it's",
   "we're",
@@ -79,12 +124,22 @@ const ENGLISH_STOPWORDS = new Set([
   "let's",
   "can't",
   "won't",
+  "didn't",
+  "doesn't",
+  "isn't",
+  "wasn't",
+  "aren't",
+  "haven't",
+  "hasn't",
+  "wouldn't",
+  "couldn't",
+  "shouldn't",
 ]);
 
+// Strictly non-English Latin stopwords (excludes English words like per/pour/met/die/van/con).
 const NON_ENGLISH_LATIN_STOPWORDS = new Set([
   // German
   "der",
-  "die",
   "das",
   "und",
   "nicht",
@@ -100,14 +155,37 @@ const NON_ENGLISH_LATIN_STOPWORDS = new Set([
   "sie",
   "auch",
   "sehr",
+  "mein",
+  "meine",
+  "dein",
+  "im",
+  "zum",
+  "zur",
+  "zwei",
+  "drei",
+  "neuer",
+  "neue",
+  "guter",
+  "gute",
+  "oder",
+  "aber",
+  "noch",
+  "schon",
   // French
   "le",
   "la",
   "les",
   "des",
+  "un",
   "une",
+  "je",
+  "mon",
+  "ton",
+  "son",
+  "du",
+  "au",
+  "aux",
   "est",
-  "pour",
   "avec",
   "dans",
   "sur",
@@ -117,28 +195,52 @@ const NON_ENGLISH_LATIN_STOPWORDS = new Set([
   "très",
   "mais",
   "sont",
+  "deux",
+  "trois",
+  "chez",
+  "sans",
+  "tout",
+  "tous",
+  "cette",
+  "ce",
   // Spanish
   "el",
   "los",
   "las",
   "una",
+  "mi",
+  "tu",
+  "su",
   "por",
   "para",
-  "con",
   "pero",
   "como",
   "está",
   "muy",
   "que",
   "del",
+  "sin",
+  "buen",
+  "bueno",
+  "este",
+  "esta",
+  "estos",
+  "estas",
+  "también",
+  "uno",
+  "dos",
   // Dutch
   "het",
   "een",
-  "van",
   "voor",
-  "met",
   "niet",
   "zijn",
+  "mijn",
+  "geen",
+  "ons",
+  "deze",
+  "ook",
+  "maar",
   // Italian
   "il",
   "gli",
@@ -146,14 +248,21 @@ const NON_ENGLISH_LATIN_STOPWORDS = new Set([
   "che",
   "non",
   "sono",
-  "per",
   "molto",
+  "questo",
+  "questa",
+  "anche",
+  "tutto",
   // Portuguese
   "uma",
   "não",
   "com",
   "dos",
   "muito",
+  "sem",
+  "isso",
+  "mais",
+  "mas",
   // Nordic
   "och",
   "att",
@@ -202,20 +311,80 @@ const PROSE_HYPHEN_PREFIXES = new Set([
   "well",
 ]);
 
-// Matches protected spans that must never be rewritten:
-// 1. Fenced code blocks, 2. Inline code, 3. URLs, 4. Emails,
-// 5. Unix/Windows file paths, 6. Identifiers containing underscores, dots, or internal capitals.
+// Standard prose hyphen suffixes for left-hand mapped words (e.g. "color-coded", "labor-intensive").
+const PROSE_HYPHEN_SUFFIXES = new Set([
+  "based",
+  "blind",
+  "coded",
+  "driven",
+  "field",
+  "focused",
+  "free",
+  "friendly",
+  "heavy",
+  "intensive",
+  "level",
+  "light",
+  "like",
+  "line",
+  "matched",
+  "most",
+  "oriented",
+  "piece",
+  "point",
+  "proof",
+  "rich",
+  "safe",
+  "scale",
+  "side",
+  "specific",
+  "stage",
+  "style",
+  "themed",
+  "toned",
+  "wide",
+  "wise",
+]);
+
+// Colour modifiers that allow converting hyphenated "-gray" -> "-grey" in prose
+// without touching CSS tokens like "bg-gray" or "text-gray".
+const GRAY_HYPHEN_PREFIXES = new Set([
+  "ash",
+  "blue",
+  "charcoal",
+  "cool",
+  "dark",
+  "green",
+  "light",
+  "mid",
+  "non",
+  "off",
+  "pale",
+  "silver",
+  "slate",
+  "soft",
+  "warm",
+]);
+
+// Protected spans that must never be rewritten:
+// 1. Fenced code blocks, 2. Inline code, 3. URLs (allowing balanced parens),
+// 4. Emails, 5. File paths (leading ~/, ./, ../, /, C:\, multi-slash paths, or
+//    1-slash paths ending in a file extension),
+// 6. Identifiers with underscores, dots, or internal capitals.
 const PROTECTED_SPAN_RE =
-  /```[\s\S]*?```|`[^`\n]+`|https?:\/\/[^\s<>()]+|www\.[^\s<>()]+|\b[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}\b|(?:~\/|\.\.?\/|\/[\w.-]+\/|[A-Za-z]:\\)[^\s<>()]+|\b[A-Za-z]+(?:_[A-Za-z0-9]+)+\b|\b[A-Za-z][\w]*(?:\.[A-Za-z][\w]*)+\b|\b[a-z]+[A-Z][A-Za-z0-9]*\b|\b[A-Z][a-z]+[A-Z][A-Za-z0-9]*\b/g;
+  /```[\s\S]*?```|`[^`\n]+`|https?:\/\/(?:[^\s<>()]+|\([^\s<>()]*\))+|www\.(?:[^\s<>()]+|\([^\s<>()]*\))+|\b[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}\b|(?:~\/|\.\.?\/|\/[\w.-]+\/|[A-Za-z]:\\)[^\s<>()]+|(?:^|(?<=[\s(["']))(?:[\w.-]+\/){2,}[\w.-]+|(?:^|(?<=[\s(["']))[\w.-]+\/[\w.-]+\.[A-Za-z0-9]{1,8}\b|\b[A-Za-z]+(?:_[A-Za-z0-9]+)+\b|\b[A-Za-z][\w]*(?:\.[A-Za-z][\w]*)+\b|\b[a-z]+[A-Z][A-Za-z0-9]*\b|\b[A-Z][a-z]+[A-Z][A-Za-z0-9]*\b/g;
+
+// Fixed multi-word phrases whose spelling never changes between US and UK English.
+const FIXED_PRESERVED_PHRASES = ["rigor mortis"];
 
 // --- Curated unambiguous US <-> UK spelling pairs ---
 // Context-sensitive words (program/programme, check/cheque, practice/practise,
-// license/licence, tire/tyre, curb/kerb, draft/draught, story/storey, bare meter/metre)
-// are intentionally excluded from deterministic conversion so prose/code/verbs are
-// never corrupted; the LLM cleanup prompt handles those in context.
+// license/licence, tire/tyre, curb/kerb, draft/draught, story/storey, bare meter/metre,
+// micrometer, dialog, artifact, rigors) are intentionally excluded so prose/code/verbs
+// are never corrupted; the LLM cleanup prompt handles those in context.
 
 /** @type {Array<[string, string]>} */
-const BASE_PAIRS = [
+const BIDIRECTIONAL_PAIRS = [
   // -or / -our (explicit forms so humorous/vigorous/glamorous/rigorous/honorary stay intact)
   ["armor", "armour"],
   ["armored", "armoured"],
@@ -240,6 +409,7 @@ const BASE_PAIRS = [
   ["coloring", "colouring"],
   ["colorings", "colourings"],
   ["colors", "colours"],
+  ["colorblind", "colourblind"],
   ["colorful", "colourful"],
   ["colorfully", "colourfully"],
   ["colorfulness", "colourfulness"],
@@ -250,6 +420,7 @@ const BASE_PAIRS = [
   ["discolored", "discoloured"],
   ["discoloring", "discolouring"],
   ["discolors", "discolours"],
+  ["multicolored", "multicoloured"],
   ["recolor", "recolour"],
   ["recolored", "recoloured"],
   ["recoloring", "recolouring"],
@@ -282,7 +453,6 @@ const BASE_PAIRS = [
   ["flavors", "flavours"],
   ["flavorful", "flavourful"],
   ["flavorless", "flavourless"],
-  ["glamor", "glamour"],
   ["harbor", "harbour"],
   ["harbored", "harboured"],
   ["harboring", "harbouring"],
@@ -326,7 +496,6 @@ const BASE_PAIRS = [
   ["parlors", "parlours"],
   ["rancor", "rancour"],
   ["rigor", "rigour"],
-  ["rigors", "rigours"],
   ["rumor", "rumour"],
   ["rumored", "rumoured"],
   ["rumoring", "rumouring"],
@@ -355,6 +524,8 @@ const BASE_PAIRS = [
   ["centered", "centred"],
   ["centering", "centring"],
   ["centers", "centres"],
+  ["centerpiece", "centrepiece"],
+  ["centerpieces", "centrepieces"],
   ["epicenter", "epicentre"],
   ["epicenters", "epicentres"],
   ["recenter", "recentre"],
@@ -369,9 +540,9 @@ const BASE_PAIRS = [
   ["maneuvering", "manoeuvring"],
   ["maneuvers", "manoeuvres"],
   ["maneuverable", "manoeuvrable"],
+  ["maneuverability", "manoeuvrability"],
   ["meager", "meagre"],
   ["miter", "mitre"],
-  ["ocher", "ochre"],
   ["saber", "sabre"],
   ["sabers", "sabres"],
   ["scepter", "sceptre"],
@@ -390,8 +561,6 @@ const BASE_PAIRS = [
   ["centimeters", "centimetres"],
   ["millimeter", "millimetre"],
   ["millimeters", "millimetres"],
-  ["micrometer", "micrometre"],
-  ["micrometers", "micrometres"],
   ["nanometer", "nanometre"],
   ["nanometers", "nanometres"],
   ["liter", "litre"],
@@ -412,24 +581,6 @@ const BASE_PAIRS = [
   ["pretense", "pretence"],
   ["pretenses", "pretences"],
 
-  // -og / -ogue
-  ["analog", "analogue"],
-  ["analogs", "analogues"],
-  ["catalog", "catalogue"],
-  ["catalogs", "catalogues"],
-  ["cataloged", "catalogued"],
-  ["cataloging", "cataloguing"],
-  ["dialog", "dialogue"],
-  ["dialogs", "dialogues"],
-  ["epilog", "epilogue"],
-  ["epilogs", "epilogues"],
-  ["monolog", "monologue"],
-  ["monologs", "monologues"],
-  ["prolog", "prologue"],
-  ["prologs", "prologues"],
-  ["travelog", "travelogue"],
-  ["travelogs", "travelogues"],
-
   // Doubled -l- and -ll / -l
   ["appall", "appal"],
   ["appalls", "appals"],
@@ -437,6 +588,8 @@ const BASE_PAIRS = [
   ["canceling", "cancelling"],
   ["channeled", "channelled"],
   ["channeling", "channelling"],
+  ["councilor", "councillor"],
+  ["councilors", "councillors"],
   ["counseled", "counselled"],
   ["counseling", "counselling"],
   ["counselor", "counsellor"],
@@ -455,6 +608,8 @@ const BASE_PAIRS = [
   ["equaling", "equalling"],
   ["fueled", "fuelled"],
   ["fueling", "fuelling"],
+  ["refueled", "refuelled"],
+  ["refueling", "refuelling"],
   ["fulfill", "fulfil"],
   ["fulfills", "fulfils"],
   ["fulfillment", "fulfilment"],
@@ -472,12 +627,18 @@ const BASE_PAIRS = [
   ["jewelry", "jewellery"],
   ["labeled", "labelled"],
   ["labeling", "labelling"],
+  ["mislabeled", "mislabelled"],
+  ["mislabeling", "mislabelling"],
+  ["relabeled", "relabelled"],
+  ["relabeling", "relabelling"],
   ["leveled", "levelled"],
   ["leveling", "levelling"],
   ["marshaled", "marshalled"],
   ["marshaling", "marshalling"],
   ["marveled", "marvelled"],
   ["marveling", "marvelling"],
+  ["marvelous", "marvellous"],
+  ["marvelously", "marvellously"],
   ["modeled", "modelled"],
   ["modeling", "modelling"],
   ["modeler", "modeller"],
@@ -502,6 +663,12 @@ const BASE_PAIRS = [
   ["spiraling", "spiralling"],
   ["totaled", "totalled"],
   ["totaling", "totalling"],
+  ["tranquilize", "tranquillise"],
+  ["tranquilizes", "tranquillises"],
+  ["tranquilized", "tranquillised"],
+  ["tranquilizing", "tranquillising"],
+  ["tranquilizer", "tranquilliser"],
+  ["tranquilizers", "tranquillisers"],
   ["traveled", "travelled"],
   ["traveling", "travelling"],
   ["traveler", "traveller"],
@@ -527,13 +694,9 @@ const BASE_PAIRS = [
   ["anesthetist", "anaesthetist"],
   ["anesthetists", "anaesthetists"],
   ["anesthetize", "anaesthetise"],
+  ["anesthetizes", "anaesthetises"],
   ["anesthetized", "anaesthetised"],
-  ["archeology", "archaeology"],
-  ["archeological", "archaeological"],
-  ["archeologist", "archaeologist"],
-  ["archeologists", "archaeologists"],
-  ["artifact", "artefact"],
-  ["artifacts", "artefacts"],
+  ["anesthetizing", "anaesthetising"],
   ["diarrhea", "diarrhoea"],
   ["esophagus", "oesophagus"],
   ["estrogen", "oestrogen"],
@@ -557,10 +720,9 @@ const BASE_PAIRS = [
   ["pediatricians", "paediatricians"],
   ["pediatrics", "paediatrics"],
 
-  // -yze / -yse
+  // -yze / -yse (excluding plural-noun collisions analyses/catalyses/paralyses -> US_TO_UK_ONLY)
   ["analyze", "analyse"],
   ["analyzed", "analysed"],
-  ["analyzes", "analyses"],
   ["analyzing", "analysing"],
   ["analyzer", "analyser"],
   ["analyzers", "analysers"],
@@ -569,12 +731,15 @@ const BASE_PAIRS = [
   ["reanalyzing", "reanalysing"],
   ["catalyze", "catalyse"],
   ["catalyzed", "catalysed"],
-  ["catalyzes", "catalyses"],
   ["catalyzing", "catalysing"],
   ["paralyze", "paralyse"],
   ["paralyzed", "paralysed"],
-  ["paralyzes", "paralyses"],
   ["paralyzing", "paralysing"],
+
+  // Organization derivatives & extra -ise forms
+  ["disorganized", "disorganised"],
+  ["organizational", "organisational"],
+  ["organizationally", "organisationally"],
 
   // Miscellaneous unambiguous pairs
   ["aging", "ageing"],
@@ -592,6 +757,11 @@ const BASE_PAIRS = [
   ["graying", "greying"],
   ["grayish", "greyish"],
   ["grayscale", "greyscale"],
+  ["mold", "mould"],
+  ["molded", "moulded"],
+  ["molding", "moulding"],
+  ["molds", "moulds"],
+  ["moldy", "mouldy"],
   ["mustache", "moustache"],
   ["mustaches", "moustaches"],
   ["pajama", "pyjama"],
@@ -605,8 +775,40 @@ const BASE_PAIRS = [
   ["skeptical", "sceptical"],
   ["skeptically", "sceptically"],
   ["skepticism", "scepticism"],
+  ["smolder", "smoulder"],
+  ["smoldered", "smouldered"],
+  ["smoldering", "smouldering"],
+  ["smolders", "smoulders"],
   ["specialty", "speciality"],
   ["specialties", "specialities"],
+];
+
+// One-way US -> UK pairs where the UK form is ALSO standard/valid in US English
+// (e.g. plural nouns analyses/paralyses/catalyses, preferred US dialogue/monologue/glamour/archaeology).
+/** @type {Array<[string, string]>} */
+const US_TO_UK_ONLY_PAIRS = [
+  ["analyzes", "analyses"],
+  ["catalyzes", "catalyses"],
+  ["paralyzes", "paralyses"],
+  ["analog", "analogue"],
+  ["analogs", "analogues"],
+  ["catalog", "catalogue"],
+  ["catalogs", "catalogues"],
+  ["cataloged", "catalogued"],
+  ["cataloging", "cataloguing"],
+  ["epilog", "epilogue"],
+  ["epilogs", "epilogues"],
+  ["monolog", "monologue"],
+  ["monologs", "monologues"],
+  ["prologs", "prologues"],
+  ["travelog", "travelogue"],
+  ["travelogs", "travelogues"],
+  ["glamor", "glamour"],
+  ["ocher", "ochre"],
+  ["archeology", "archaeology"],
+  ["archeological", "archaeological"],
+  ["archeologist", "archaeologist"],
+  ["archeologists", "archaeologists"],
 ];
 
 // Productive -ize / -ise verbs (expanded to -ize/-izes/-ized/-izing/-izer/-izers/-ization/-izations/-izable).
@@ -631,27 +833,32 @@ const IZE_ROOTS = [
   "central",
   "character",
   "civil",
+  "colon",
   "commercial",
   "compartmental",
   "computer",
   "conceptual",
+  "container",
   "contextual",
   "criminal",
   "critic",
   "crystall",
   "custom",
   "decentral",
+  "decolon",
   "dehuman",
   "democrat",
   "demon",
   "demoral",
   "deput",
   "desensit",
+  "deserial",
   "destabil",
   "digit",
   "dramat",
   "econom",
   "editorial",
+  "empath",
   "emphas",
   "energ",
   "equal",
@@ -702,6 +909,7 @@ const IZE_ROOTS = [
   "memor",
   "mesmer",
   "metabol",
+  "militar",
   "minim",
   "mobil",
   "modern",
@@ -716,7 +924,9 @@ const IZE_ROOTS = [
   "optim",
   "organ",
   "ostrac",
+  "overemphas",
   "oxid",
+  "parameter",
   "pasteur",
   "patron",
   "penal",
@@ -739,6 +949,7 @@ const IZE_ROOTS = [
   "real",
   "recogn",
   "reorgan",
+  "repriorit",
   "revital",
   "revolution",
   "romantic",
@@ -767,10 +978,12 @@ const IZE_ROOTS = [
   "tempor",
   "terror",
   "theor",
-  "tranquil",
+  "token",
   "traumat",
   "trivial",
   "unauthor",
+  "underutil",
+  "union",
   "unorgan",
   "unrecogn",
   "urban",
@@ -803,22 +1016,28 @@ const US_TO_UK = new Map();
 /** @type {Map<string, string>} */
 const UK_TO_US = new Map();
 
-function registerPair(us, uk) {
+for (const [us, uk] of BIDIRECTIONAL_PAIRS) {
   US_TO_UK.set(us, uk);
   UK_TO_US.set(uk, us);
 }
-
-for (const [us, uk] of BASE_PAIRS) {
-  registerPair(us, uk);
+for (const [us, uk] of US_TO_UK_ONLY_PAIRS) {
+  US_TO_UK.set(us, uk);
 }
 for (const root of IZE_ROOTS) {
   for (const [usSuffix, ukSuffix] of IZE_SUFFIXES) {
-    registerPair(root + usSuffix, root + ukSuffix);
+    const us = root + usSuffix;
+    const uk = root + ukSuffix;
+    US_TO_UK.set(us, uk);
+    UK_TO_US.set(uk, us);
   }
 }
 
-// Lowercase-only US -> UK pairs (avoids rewriting surnames like "Gray").
-const LOWERCASE_ONLY_US_TO_UK = new Map([["gray", "grey"]]);
+// Lowercase-only US -> UK pairs (avoids rewriting surnames like "Gray" or the language "Prolog").
+const LOWERCASE_ONLY_US_TO_UK = new Map([
+  ["gray", "grey"],
+  ["grays", "greys"],
+  ["prolog", "prologue"],
+]);
 
 /**
  * @param {string | null | undefined} value
@@ -830,6 +1049,23 @@ export function normalizeEnglishVariantPreference(value) {
 }
 
 /**
+ * Normalize an explicit English regional tag (e.g. "en-gb" / "en_GB" -> "en-GB").
+ *
+ * @param {string | null | undefined} language
+ * @returns {string}
+ */
+function normalizeLanguageTag(language) {
+  if (typeof language !== "string") return "";
+  const trimmed = language.trim().replace(/_/g, "-");
+  const lower = trimmed.toLowerCase();
+  if (lower === "en-gb") return "en-GB";
+  if (lower === "en-us") return "en-US";
+  if (lower === "en") return "en";
+  if (lower === "auto") return "auto";
+  return trimmed;
+}
+
+/**
  * Infer an English variant preference from a user's spoken language list when
  * exactly one English regional variant is selected.
  *
@@ -838,8 +1074,9 @@ export function normalizeEnglishVariantPreference(value) {
  */
 export function inferEnglishVariantFromLanguages(spokenLanguages) {
   if (!Array.isArray(spokenLanguages) || spokenLanguages.length === 0) return null;
-  const hasGb = spokenLanguages.includes("en-GB");
-  const hasUs = spokenLanguages.includes("en-US");
+  const normalized = spokenLanguages.map(normalizeLanguageTag);
+  const hasGb = normalized.includes("en-GB");
+  const hasUs = normalized.includes("en-US");
   if (hasGb && !hasUs) return "en-GB";
   if (hasUs && !hasGb) return "en-US";
   return null;
@@ -847,8 +1084,8 @@ export function inferEnglishVariantFromLanguages(spokenLanguages) {
 
 /**
  * Conservative heuristic for "auto" mode so non-English Latin sentences
- * (e.g. German "Der Dialog ist gut" or Spanish "El color es azul") are never
- * rewritten by an English spelling preference.
+ * (e.g. German "Der Dialog ist gut", French "C'est un centre commercial",
+ * Spanish "Mi color favorito") are never rewritten by an English spelling preference.
  *
  * @param {string | null | undefined} text
  * @returns {boolean}
@@ -856,26 +1093,37 @@ export function inferEnglishVariantFromLanguages(spokenLanguages) {
 export function isLikelyEnglishForSpelling(text) {
   if (!text || !ASCII_LETTER_RE.test(text)) return false;
 
-  const words = text.toLowerCase().match(/[a-z\u00c0-\u024f]+(?:'[a-z]+)?/g);
+  const normalized = text.toLowerCase().replaceAll("\u2019", "'");
+  // Split French/Italian elisions (c'est, j'utilise, d'un, l'eau, qu'il) and
+  // count each elision prefix as a non-English cue.
+  let nonEnglishHits = 0;
+  const withoutElisions = normalized.replace(
+    /(?<![a-z\u00c0-\u024f])(?:qu|[cdjlmnst])'(?=[a-z\u00c0-\u024f])/g,
+    () => {
+      nonEnglishHits++;
+      return " ";
+    }
+  );
+  const words = withoutElisions.match(/[a-z\u00c0-\u024f]+(?:'[a-z]+)?/g);
   if (!words || words.length === 0) return false;
 
   let englishHits = 0;
-  let nonEnglishHits = 0;
   for (const word of words) {
     if (ENGLISH_STOPWORDS.has(word)) englishHits++;
     if (NON_ENGLISH_LATIN_STOPWORDS.has(word)) nonEnglishHits++;
   }
 
   if (nonEnglishHits > englishHits) return false;
-  if (NON_ENGLISH_DIACRITIC_RE.test(text) && englishHits === 0) return false;
+  const strippedLoanwords = text.replace(ENGLISH_LOANWORD_DIACRITICS_RE, "");
+  if (NON_ENGLISH_DIACRITIC_RE.test(strippedLoanwords) && englishHits === 0) return false;
   return true;
 }
 
 /**
  * Resolve the English spelling target from preferred language + auto-detect preference.
  *
- * Explicit en-GB / en-US always win. Under "auto", omit `text` when building a
- * Whisper prompt (never bias auto-detection) and pass `text` at delivery.
+ * Explicit en-GB / en-US always win. Bare "en" applies the variant preference directly.
+ * Under "auto", omit `text` when no transcript exists yet and pass `text` at delivery.
  *
  * @param {string | null | undefined} preferredLanguage
  * @param {string | null | undefined} englishVariantPreference
@@ -883,31 +1131,20 @@ export function isLikelyEnglishForSpelling(text) {
  * @returns {EnglishVariantTarget | null}
  */
 export function resolveEnglishVariantTarget(preferredLanguage, englishVariantPreference, text) {
-  if (preferredLanguage === "en-GB") return "en-GB";
-  if (preferredLanguage === "en-US") return "en-US";
+  const lang = normalizeLanguageTag(preferredLanguage);
+  if (lang === "en-GB") return "en-GB";
+  if (lang === "en-US") return "en-US";
 
-  if (!preferredLanguage || preferredLanguage === "auto") {
+  const preference = normalizeEnglishVariantPreference(englishVariantPreference);
+  if (preference !== "en-GB" && preference !== "en-US") return null;
+
+  if (lang === "en") return preference;
+
+  if (!lang || lang === "auto") {
     if (text === undefined) return null;
-    const preference = normalizeEnglishVariantPreference(englishVariantPreference);
-    if ((preference === "en-GB" || preference === "en-US") && isLikelyEnglishForSpelling(text)) {
-      return preference;
-    }
+    return isLikelyEnglishForSpelling(text) ? preference : null;
   }
 
-  return null;
-}
-
-/**
- * Short Whisper prompt bias for explicit British English. US English is already
- * Whisper's default, so it needs no bias.
- *
- * @param {EnglishVariantTarget | null} target
- * @returns {string | null}
- */
-export function getEnglishVariantPromptBias(target) {
-  if (target === "en-GB") {
-    return "British English: colour, organise, centre, defence, travelled.";
-  }
   return null;
 }
 
@@ -920,13 +1157,16 @@ function matchCasing(source, replacement) {
   return replacement;
 }
 
-function convertSegment(segment, target, preservedLower) {
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function convertSegment(segment, target, preservedSingleLower) {
   const table = target === "en-GB" ? US_TO_UK : UK_TO_US;
 
-  // Match plain words and hyphenated compounds so we can guard non-prose CSS/code kebab tokens.
-  return segment.replace(/\b[A-Za-z]+(?:-[A-Za-z]+)*\b/g, (token) => {
+  return segment.replace(UNICODE_WORD_OR_HYPHEN_RE, (token) => {
     const lowerToken = token.toLowerCase();
-    if (preservedLower.has(lowerToken)) return token;
+    if (preservedSingleLower.has(lowerToken)) return token;
 
     if (!token.includes("-")) {
       if (target === "en-GB" && LOWERCASE_ONLY_US_TO_UK.has(token)) {
@@ -941,17 +1181,73 @@ function convertSegment(segment, target, preservedLower) {
     const [left, right] = parts;
     const leftLower = left.toLowerCase();
     const rightLower = right.toLowerCase();
-    if (!PROSE_HYPHEN_PREFIXES.has(leftLower)) return token;
-    if (preservedLower.has(rightLower)) return token;
 
-    const mappedRight = table.get(rightLower);
-    return mappedRight ? `${left}-${matchCasing(right, mappedRight)}` : token;
+    let nextLeft = left;
+    let nextRight = right;
+
+    if (PROSE_HYPHEN_PREFIXES.has(leftLower) && !preservedSingleLower.has(rightLower)) {
+      const mappedRight = table.get(rightLower);
+      if (mappedRight) nextRight = matchCasing(right, mappedRight);
+    }
+    if (
+      target === "en-GB" &&
+      right === "gray" &&
+      GRAY_HYPHEN_PREFIXES.has(leftLower) &&
+      !preservedSingleLower.has(rightLower)
+    ) {
+      nextRight = "grey";
+    }
+    if (PROSE_HYPHEN_SUFFIXES.has(rightLower) && !preservedSingleLower.has(leftLower)) {
+      const mappedLeft = table.get(leftLower);
+      if (mappedLeft) nextLeft = matchCasing(left, mappedLeft);
+    }
+
+    return nextLeft === left && nextRight === right ? token : `${nextLeft}-${nextRight}`;
   });
+}
+
+function collectProtectedSpans(text, multiWordPhrases) {
+  /** @type {Array<[number, number]>} */
+  const spans = [];
+
+  for (const match of text.matchAll(PROTECTED_SPAN_RE)) {
+    spans.push([match.index, match.index + match[0].length]);
+  }
+
+  if (multiWordPhrases.length > 0) {
+    const pattern = multiWordPhrases
+      .map((phrase) => escapeRegExp(phrase).replace(/\s+/g, "\\s+"))
+      .join("|");
+    const phraseRe = new RegExp(
+      `(?<![\\p{L}\\p{M}\\d_])(?:${pattern})(?![\\p{L}\\p{M}\\d_])`,
+      "giu"
+    );
+    for (const match of text.matchAll(phraseRe)) {
+      spans.push([match.index, match.index + match[0].length]);
+    }
+  }
+
+  if (spans.length <= 1) return spans;
+  spans.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
+
+  /** @type {Array<[number, number]>} */
+  const merged = [spans[0]];
+  for (let i = 1; i < spans.length; i++) {
+    const prev = merged[merged.length - 1];
+    const curr = spans[i];
+    if (curr[0] <= prev[1]) {
+      if (curr[1] > prev[1]) prev[1] = curr[1];
+    } else {
+      merged.push(curr);
+    }
+  }
+  return merged;
 }
 
 /**
  * Apply deterministic US <-> UK spelling conversion for unambiguous words.
- * Preserves casing, code/URLs/emails/paths/identifiers, and Custom Dictionary entries.
+ * Preserves casing, code/URLs/emails/paths/identifiers, and Custom Dictionary entries
+ * (including multi-word phrases and snippet triggers).
  *
  * @param {string | null | undefined} text
  * @param {EnglishVariantTarget | null} target
@@ -961,30 +1257,45 @@ function convertSegment(segment, target, preservedLower) {
 export function applyEnglishSpelling(text, target, options = {}) {
   if (!text || !target || !ASCII_LETTER_RE.test(text)) return text || "";
 
-  const preservedLower = new Set();
+  const preservedSingleLower = new Set();
+  /** @type {string[]} */
+  const multiWordPhrases = [...FIXED_PRESERVED_PHRASES];
+  const seenPhrases = new Set(FIXED_PRESERVED_PHRASES);
   if (Array.isArray(options.preserveWords)) {
     for (const word of options.preserveWords) {
-      if (typeof word === "string" && word.trim()) {
-        preservedLower.add(word.trim().toLowerCase());
+      if (typeof word !== "string") continue;
+      const trimmed = word.trim();
+      if (!trimmed) continue;
+      if (/\s/.test(trimmed)) {
+        const key = trimmed.toLowerCase().replace(/\s+/g, " ");
+        if (!seenPhrases.has(key)) {
+          seenPhrases.add(key);
+          multiWordPhrases.push(trimmed);
+        }
+      } else {
+        preservedSingleLower.add(trimmed.toLowerCase());
       }
     }
+    multiWordPhrases.sort((a, b) => b.length - a.length);
+  }
+
+  const protectedSpans = collectProtectedSpans(text, multiWordPhrases);
+  if (protectedSpans.length === 0) {
+    return convertSegment(text, target, preservedSingleLower);
   }
 
   let output = "";
   let lastIndex = 0;
-  PROTECTED_SPAN_RE.lastIndex = 0;
-
-  let match;
-  while ((match = PROTECTED_SPAN_RE.exec(text)) !== null) {
-    if (match.index > lastIndex) {
-      output += convertSegment(text.slice(lastIndex, match.index), target, preservedLower);
+  for (const [start, end] of protectedSpans) {
+    if (start > lastIndex) {
+      output += convertSegment(text.slice(lastIndex, start), target, preservedSingleLower);
     }
-    output += match[0];
-    lastIndex = match.index + match[0].length;
+    output += text.slice(start, end);
+    lastIndex = end;
   }
 
   if (lastIndex < text.length) {
-    output += convertSegment(text.slice(lastIndex), target, preservedLower);
+    output += convertSegment(text.slice(lastIndex), target, preservedSingleLower);
   }
 
   return output;

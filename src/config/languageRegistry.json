@@ -189,7 +189,7 @@
       "whisper": true,
       "parakeet": true,
       "assemblyai": true,
-      "instruction": "LANGUAGE CONTEXT: The user's preferred language is British English. You MUST use British English spelling conventions throughout your output (e.g., \"colour\" not \"color\", \"organise\" not \"organize\", \"centre\" not \"center\", \"defence\" not \"defense\", \"analyse\" not \"analyze\", \"travelled\" not \"traveled\"). Treat spoken \"full stop\" as a period, and follow British English conventions for dates, currency, and vocabulary."
+      "instruction": "LANGUAGE CONTEXT: The user's preferred language is British English. You MUST use British English spelling conventions throughout your output (e.g., \"colour\" not \"color\", \"organise\" not \"organize\", \"centre\" not \"center\", \"defence\" not \"defense\", \"analyse\" not \"analyze\", \"travelled\" not \"traveled\"). Treat spoken \"full stop\" as a period, and follow British English conventions for dates (e.g., \"15 January 2026\") and spoken currency (e.g., pounds/quid -> £; never convert other currencies). Preserve the speaker's own wording and vocabulary."
     },
     {
       "code": "et",

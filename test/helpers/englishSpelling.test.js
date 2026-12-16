@@ -9,8 +9,8 @@ async function loadChinese() {
   return import("../../src/utils/chineseScript.js");
 }
 
-async function loadEchoFilter() {
-  return import("../../src/utils/dictionaryEchoFilter.js");
+async function loadLanguageSupport() {
+  return import("../../src/utils/languageSupport.ts");
 }
 
 test("normalizeEnglishVariantPreference defaults unknown values", async () => {
@@ -25,34 +25,60 @@ test("normalizeEnglishVariantPreference defaults unknown values", async () => {
 test("inferEnglishVariantFromLanguages infers unambiguous regional English", async () => {
   const { inferEnglishVariantFromLanguages } = await loadSpelling();
   assert.equal(inferEnglishVariantFromLanguages(["en-GB", "fr"]), "en-GB");
+  assert.equal(inferEnglishVariantFromLanguages(["en_gb", "fr"]), "en-GB");
   assert.equal(inferEnglishVariantFromLanguages(["en-US", "es"]), "en-US");
   assert.equal(inferEnglishVariantFromLanguages(["en-GB", "en-US"]), null);
   assert.equal(inferEnglishVariantFromLanguages(["fr", "de"]), null);
   assert.equal(inferEnglishVariantFromLanguages([]), null);
 });
 
-test("resolveEnglishVariantTarget respects explicit languages and auto guards", async () => {
+test("resolveEnglishVariantTarget respects explicit languages, bare en, and auto guards", async () => {
   const { resolveEnglishVariantTarget } = await loadSpelling();
-  // Explicit en-GB / en-US always win, even without text (for Whisper prompt bias)
+  // Explicit en-GB / en-US (case/separator normalized) always win
   assert.equal(resolveEnglishVariantTarget("en-GB", "en-US"), "en-GB");
+  assert.equal(resolveEnglishVariantTarget("en_gb", "en-US"), "en-GB");
   assert.equal(resolveEnglishVariantTarget("en-US", "en-GB"), "en-US");
   assert.equal(resolveEnglishVariantTarget("fr", "en-GB", "The color is nice"), null);
 
-  // Under auto, omit text => null so Whisper auto-detection is never biased
-  assert.equal(resolveEnglishVariantTarget("auto", "en-GB"), null);
-  assert.equal(resolveEnglishVariantTarget("auto", "en-US"), null);
+  // Bare "en" (e.g. Sarvam translate) applies preference directly
+  assert.equal(resolveEnglishVariantTarget("en", "en-GB"), "en-GB");
+  assert.equal(resolveEnglishVariantTarget("en", "as-transcribed"), null);
 
-  // Under auto with text, applies to English and skips non-English Latin sentences
-  assert.equal(resolveEnglishVariantTarget("auto", "en-GB", "The color is great"), "en-GB");
-  assert.equal(resolveEnglishVariantTarget("auto", "en-GB", "color"), "en-GB");
+  // Under auto, omit text => null; with text, applies to English and skips non-English
+  assert.equal(resolveEnglishVariantTarget("auto", "en-GB"), null);
   assert.equal(resolveEnglishVariantTarget("auto", "as-transcribed", "The color is great"), null);
-  assert.equal(resolveEnglishVariantTarget("auto", "en-GB", "Der Dialog ist sehr gut"), null);
-  assert.equal(resolveEnglishVariantTarget("auto", "en-GB", "El color es muy bonito"), null);
-  assert.equal(resolveEnglishVariantTarget("auto", "en-GB", "Het theater is open"), null);
-  assert.equal(
-    resolveEnglishVariantTarget("auto", "en-GB", "Le catalog est disponible pour vous"),
-    null
-  );
+
+  for (const english of [
+    "The color is great",
+    "color",
+    "50 kilometers per hour",
+    "Cost per liter",
+    "Pour two liters",
+    "Met my neighbor downtown",
+    "Die cast aluminum",
+    "Naïve color choice",
+    "Gray van outside",
+  ]) {
+    assert.equal(resolveEnglishVariantTarget("auto", "en-GB", english), "en-GB", english);
+  }
+
+  for (const nonEnglish of [
+    "Der Dialog ist sehr gut",
+    "El color es muy bonito",
+    "Het theater is open",
+    "Le catalog est disponible pour vous",
+    "C'est un centre commercial",
+    "J'utilise Python",
+    "Un litre d'eau",
+    "Mon catalogue",
+    "Un color bonito",
+    "Mi color favorito",
+    "Mein Labor",
+    "Im Theater",
+  ]) {
+    assert.equal(resolveEnglishVariantTarget("auto", "en-GB", nonEnglish), null, nonEnglish);
+    assert.equal(resolveEnglishVariantTarget("auto", "en-US", nonEnglish), null, nonEnglish);
+  }
 });
 
 test("applyEnglishSpelling converts US to UK across major spelling families", async () => {
@@ -66,10 +92,10 @@ test("applyEnglishSpelling converts US to UK across major spelling families", as
   );
   assert.equal(
     applyEnglishSpelling(
-      "She traveled five kilometers to the theater to cancel or fulfill the catalog dialog.",
+      "She traveled five kilometers to the theater to cancel or fulfill the catalog.",
       "en-GB"
     ),
-    "She travelled five kilometres to the theatre to cancel or fulfil the catalogue dialogue."
+    "She travelled five kilometres to the theatre to cancel or fulfil the catalogue."
   );
   assert.equal(
     applyEnglishSpelling(
@@ -80,74 +106,103 @@ test("applyEnglishSpelling converts US to UK across major spelling families", as
   );
   assert.equal(
     applyEnglishSpelling(
-      "I am skeptical about the behavioral optimization and localization.",
+      "I am skeptical about the behavioral optimization, organizational mold, and marvelous tranquilizer.",
       "en-GB"
     ),
-    "I am sceptical about the behavioural optimisation and localisation."
+    "I am sceptical about the behavioural optimisation, organisational mould, and marvellous tranquilliser."
+  );
+  assert.equal(
+    applyEnglishSpelling(
+      "The councilor refueled, containerized, tokenized, and relabeled the centerpiece.",
+      "en-GB"
+    ),
+    "The councillor refuelled, containerised, tokenised, and relabelled the centrepiece."
   );
 });
 
-test("applyEnglishSpelling converts UK to US when en-US is targeted", async () => {
+test("applyEnglishSpelling UK to US preserves standard US nouns and preferred US spellings", async () => {
   const { applyEnglishSpelling } = await loadSpelling();
   assert.equal(
     applyEnglishSpelling(
-      "Our favourite colour at the theatre was organised and analysed by the traveller.",
+      "Our favourite colour at the theatre was organised, analysed, and tranquillised by the traveller.",
       "en-US"
     ),
-    "Our favorite color at the theater was organized and analyzed by the traveler."
+    "Our favorite color at the theater was organized, analyzed, and tranquilized by the traveler."
   );
+  // Plural nouns and standard preferred US forms must NEVER be degraded under en-US
+  const standardUs =
+    "The statistical analyses, facial paralyses, and enzymatic catalyses in the prologue, epilogue, dialogue, monologue, archaeology, and glamour stayed intact.";
+  assert.equal(applyEnglishSpelling(standardUs, "en-US"), standardUs);
 });
 
-test("applyEnglishSpelling preserves casing and is idempotent", async () => {
+test("applyEnglishSpelling preserves casing, accented words, and is idempotent", async () => {
   const { applyEnglishSpelling } = await loadSpelling();
   assert.equal(applyEnglishSpelling("Color COLOR color", "en-GB"), "Colour COLOUR colour");
   assert.equal(applyEnglishSpelling("Organize ORGANIZE", "en-GB"), "Organise ORGANISE");
 
-  const sample =
+  // Unicode word boundaries must not split inside accented words
+  assert.equal(
+    applyEnglishSpelling("Honoré de Balzac wrote about coloré fabrics.", "en-GB"),
+    "Honoré de Balzac wrote about coloré fabrics."
+  );
+  assert.equal(
+    applyEnglishSpelling("Il faut réorganiser et prévisualiser et décentraliser.", "en-US"),
+    "Il faut réorganiser et prévisualiser et décentraliser."
+  );
+
+  const ukSample =
     "Our favourite colour at the centre was organised and analysed while travelling five kilometres.";
-  assert.equal(applyEnglishSpelling(sample, "en-GB"), sample);
+  assert.equal(applyEnglishSpelling(ukSample, "en-GB"), ukSample);
 
   const usSample =
     "Our favorite color at the center was organized and analyzed while traveling five kilometers.";
   assert.equal(applyEnglishSpelling(usSample, "en-US"), usSample);
 });
 
-test("applyEnglishSpelling protects code, URLs, emails, identifiers, CSS, and custom dictionary", async () => {
+test("applyEnglishSpelling protects code, URLs, paths, CSS, compounds, and multi-word dictionary/triggers", async () => {
   const { applyEnglishSpelling } = await loadSpelling();
   const input = [
-    "Visit https://example.com/color-center or email color@center.org.",
-    "Edit src/theme/color.ts and check `backgroundColor` and bg_color and style.color.",
-    "CSS uses background-color and text-center, while prose uses multi-colored and well-organized.",
-    "Proper name Gray stays Gray, while gray skies become grey.",
-    "Custom term ColorOS stays ColorOS.",
+    "Visit https://en.wikipedia.org/wiki/Art_(color) or email color@center.org.",
+    "Edit src/color/theme.ts and color/theme.ts and `backgroundColor` and bg_color and style.color.",
+    "Use color/flavor in prose.",
+    "CSS uses background-color, text-center, and bg-gray, while prose uses multi-colored, well-organized, color-coded, labor-intensive, and dark-gray.",
+    "Proper name Gray and Prolog stay intact, while gray skies and prolog prose convert.",
+    "Custom single word favorite and phrases World Trade Center and React Fiber and trigger my favorite color stay intact, while another color converts.",
     "```css\n.box { color: red; text-align: center; }\n```",
   ].join("\n");
 
-  const result = applyEnglishSpelling(input, "en-GB", { preserveWords: ["ColorOS"] });
+  const result = applyEnglishSpelling(input, "en-GB", {
+    preserveWords: ["favorite", "World Trade Center", "React Fiber", "my favorite color"],
+  });
   assert.equal(
     result,
     [
-      "Visit https://example.com/color-center or email color@center.org.",
-      "Edit src/theme/color.ts and check `backgroundColor` and bg_color and style.color.",
-      "CSS uses background-color and text-center, while prose uses multi-coloured and well-organised.",
-      "Proper name Gray stays Gray, while grey skies become grey.",
-      "Custom term ColorOS stays ColorOS.",
+      "Visit https://en.wikipedia.org/wiki/Art_(color) or email color@center.org.",
+      "Edit src/color/theme.ts and color/theme.ts and `backgroundColor` and bg_color and style.color.",
+      "Use colour/flavour in prose.",
+      "CSS uses background-color, text-center, and bg-gray, while prose uses multi-coloured, well-organised, colour-coded, labour-intensive, and dark-grey.",
+      "Proper name Gray and Prolog stay intact, while grey skies and prologue prose convert.",
+      "Custom single word favorite and phrases World Trade Center and React Fiber and trigger my favorite color stay intact, while another colour converts.",
       "```css\n.box { color: red; text-align: center; }\n```",
     ].join("\n")
   );
 });
 
-test("applyEnglishSpelling avoids false positives and ambiguous words", async () => {
+test("applyEnglishSpelling avoids false positives, tech terms, and ambiguous words", async () => {
   const { applyEnglishSpelling } = await loadSpelling();
   const safe =
-    "The humorous, vigorous, glamorous doctor checked the honorary program, practice, license, tire, and parking meter.";
+    "The humorous, vigorous, glamorous doctor checked build artifacts in the dialog box, the micrometer gauge, rigor mortis, patient rigors, and the honorary program, practice, license, tire, and parking meter.";
   assert.equal(applyEnglishSpelling(safe, "en-GB"), safe);
 });
 
-test("getCleanupLanguageContext integrates englishVariantPreference in auto mode", async () => {
+test("getCleanupLanguageContext integrates englishVariantPreference in auto and bare en modes", async () => {
   const { getCleanupLanguageContext } = await loadChinese();
   assert.deepEqual(getCleanupLanguageContext("auto", "as-transcribed", "en-GB"), {
     language: "auto",
+    cleanupEnglishVariant: "en-GB",
+  });
+  assert.deepEqual(getCleanupLanguageContext("en", "as-transcribed", "en-GB"), {
+    language: "en",
     cleanupEnglishVariant: "en-GB",
   });
   assert.deepEqual(getCleanupLanguageContext("auto", "simplified", "en-GB"), {
@@ -155,7 +210,6 @@ test("getCleanupLanguageContext integrates englishVariantPreference in auto mode
     cleanupScript: "simplified",
     cleanupEnglishVariant: "en-GB",
   });
-  // Explicit language carries its own instruction without adding cleanupEnglishVariant
   assert.deepEqual(getCleanupLanguageContext("en-GB", "as-transcribed", "en-US"), {
     language: "en-GB",
   });
@@ -164,27 +218,13 @@ test("getCleanupLanguageContext integrates englishVariantPreference in auto mode
   });
 });
 
-test("Whisper prompt bias and echo filter handle en-GB cleanly", async () => {
-  const { mergeWhisperPrompt } = await loadChinese();
-  const { getEnglishVariantPromptBias } = await loadSpelling();
-  const { stripTrailingDictionaryEcho } = await loadEchoFilter();
-
-  const bias = getEnglishVariantPromptBias("en-GB");
-  assert.ok(bias);
-  assert.equal(getEnglishVariantPromptBias("en-US"), null);
-  assert.equal(mergeWhisperPrompt("OpenWhispr, Piha", null, "en-GB"), `${bias} OpenWhispr, Piha`);
-  assert.equal(mergeWhisperPrompt(null, null, "en-GB"), bias);
-
-  const stripped = stripTrailingDictionaryEcho(
-    "Hello world. OpenWhispr, Piha.",
-    `${bias} OpenWhispr, Piha`,
-    ["OpenWhispr", "Piha"]
-  );
-  assert.equal(stripped, "Hello world.");
-});
-
-test("appendLanguageAndDictionary emits British English instructions for explicit en-GB and auto variant", async () => {
+test("language instructions normalize regional tags and deduplicate combined auto instructions", async () => {
+  const { getLanguageInstruction } = await loadLanguageSupport();
   const { appendLanguageAndDictionary } = await import("../../src/config/prompts/index.ts");
+
+  assert.equal(getLanguageInstruction("en-gb"), getLanguageInstruction("en-GB"));
+  assert.equal(getLanguageInstruction("en_GB"), getLanguageInstruction("en-GB"));
+  assert.match(getLanguageInstruction("en-GB"), /Preserve the speaker's own wording/);
 
   const explicitGb = appendLanguageAndDictionary("Clean up.", {
     language: "en-GB",
@@ -192,6 +232,13 @@ test("appendLanguageAndDictionary emits British English instructions for explici
   });
   assert.match(explicitGb, /British English/);
   assert.match(explicitGb, /full stop/);
+
+  const bareEnGb = appendLanguageAndDictionary("Clean up.", {
+    language: "en",
+    cleanupEnglishVariant: "en-GB",
+    uiLanguage: "en",
+  });
+  assert.match(bareEnGb, /preferred language is British English/);
 
   const autoGb = appendLanguageAndDictionary("Clean up.", {
     language: "auto",
@@ -201,6 +248,12 @@ test("appendLanguageAndDictionary emits British English instructions for explici
   assert.match(autoGb, /British English spelling conventions for English passages/);
   assert.match(autoGb, /Keep each passage in its original language/);
 
+  const autoUndefinedGb = appendLanguageAndDictionary("Clean up.", {
+    cleanupEnglishVariant: "en-GB",
+    uiLanguage: "en",
+  });
+  assert.match(autoUndefinedGb, /British English spelling conventions for English passages/);
+
   const autoBoth = appendLanguageAndDictionary("Clean up.", {
     language: "auto",
     cleanupScript: "traditional",
@@ -209,4 +262,5 @@ test("appendLanguageAndDictionary emits British English instructions for explici
   });
   assert.match(autoBoth, /Traditional characters for Chinese passages/);
   assert.match(autoBoth, /British English spelling conventions for English passages/);
+  assert.equal((autoBoth.match(/Keep each passage in its original language/g) || []).length, 1);
 });

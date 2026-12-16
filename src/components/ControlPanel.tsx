@@ -1171,7 +1171,10 @@ export default function ControlPanel({
             );
             const normalized = englishTarget
               ? applyEnglishSpelling(scripted, englishTarget, {
-                  preserveWords: getEffectiveDictionaryWords(s),
+                  preserveWords: [
+                    ...getEffectiveDictionaryWords(s),
+                    ...(s.snippets ?? []).map((snippet) => snippet.trigger),
+                  ],
                 })
               : scripted;
             if (normalized !== finalTranscription.text) {

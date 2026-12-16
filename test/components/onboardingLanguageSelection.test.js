@@ -21,11 +21,16 @@ test("onboarding languages use the reference priority without auto-detect", asyn
 
 test("search recognizes British and UK aliases for English (UK)", async () => {
   const { getOnboardingLanguageOptions } = await load();
-  for (const query of ["british", "uk", "australia"]) {
+  const { LANGUAGE_SEARCH_ALIASES } = await import("../../src/utils/languageSupport.ts");
+  for (const query of ["british", "uk", "australia", "australian", "irish"]) {
     const options = getOnboardingLanguageOptions(query, []);
     assert.ok(
       options.some(({ code }) => code === "en-GB"),
       `expected en-GB for query "${query}"`
+    );
+    assert.ok(
+      LANGUAGE_SEARCH_ALIASES["en-GB"].includes(query),
+      `expected shared Settings LanguageSelector alias for "${query}"`
     );
   }
 });

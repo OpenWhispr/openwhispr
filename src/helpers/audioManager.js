@@ -1143,14 +1143,15 @@ class AudioManager {
     return transcriptLanguage ?? this.getEffectiveSttLanguage(settings);
   }
 
-  // Whisper only accepts base language codes ("zh", "en"); script/variant bias is applied here.
-  // No transcript exists yet, so only an explicit language (zh-CN/zh-TW/en-GB) may bias the prompt.
+  // Whisper only accepts language "zh"; script (简体/繁體) is applied here. See #975.
+  // No transcript exists yet, so only an explicit zh-CN/zh-TW may bias the prompt.
   getWhisperPrompt(settings = getSettings(), dictionaryPrompt = this.getCustomDictionaryPrompt()) {
-    const sttLanguage = this.getEffectiveSttLanguage(settings);
     return mergeWhisperPrompt(
       dictionaryPrompt,
-      resolveChineseScriptTarget(sttLanguage, settings.chineseScriptPreference),
-      resolveEnglishVariantTarget(sttLanguage, settings.englishVariantPreference)
+      resolveChineseScriptTarget(
+        this.getEffectiveSttLanguage(settings),
+        settings.chineseScriptPreference
+      )
     );
   }
 
@@ -4580,7 +4581,9 @@ class AudioManager {
     });
     return {
       success: true,
-      text: this.finalizeEnglishSpelling(scriptedText, settings),
+      text: this.finalizeEnglishSpelling(scriptedText, settings, {
+        transcriptLanguage: result.sttLanguage,
+      }),
       rawText,
       source: "openwhispr",
       timings,

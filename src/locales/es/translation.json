@@ -9,7 +9,7 @@
       "transcriptionDescription": "Elige el idioma que hablas para mejorar la precisión",
       "englishVariantLabel": "Ortografía en inglés (dictado)",
       "englishVariantDescription": "Cuando se detecte inglés, usar la ortografía del inglés británico o estadounidense en las transcripciones dictadas.",
-      "englishVariantAsTranscribed": "Mantener tal como se transcribió",
+      "englishVariantAsTranscribed": "Mantener como se transcribió",
       "englishVariantBritish": "Inglés británico (UK)",
       "englishVariantAmerican": "Inglés estadounidense (US)",
       "chineseScriptLabel": "Escritura china (dictado)",

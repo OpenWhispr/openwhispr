@@ -1,5 +1,4 @@
 import { getChineseScriptPromptBias } from "./chineseScript.js";
-import { getEnglishVariantPromptBias } from "./englishSpelling.js";
 
 const normalize = (s) =>
   s
@@ -181,10 +180,7 @@ const SENTENCE_BREAK_RE = /[.!?]\s+|[。！？]\s*/g;
 const NON_TERMINAL_PERIOD_RE =
   /(?:(?:^|[\s(])(?:etc|vs|mrs?|ms|dr|st|jr|sra?|prof|incl|esp|approx|ca|cf|al|no|nr|ex|ej|vgl|bzw|usw|\p{L}|\d{1,2})|\p{L}\.\p{L})$|\.$/iu;
 // mergeWhisperPrompt sends `${bias} ${dictionary}`; the bias is not a term list.
-const SCRIPT_PROMPT_BIASES = [
-  ...["simplified", "traditional"].map(getChineseScriptPromptBias),
-  getEnglishVariantPromptBias("en-GB"),
-].filter(Boolean);
+const SCRIPT_PROMPT_BIASES = ["simplified", "traditional"].map(getChineseScriptPromptBias);
 
 const withoutScriptBias = (prompt) => {
   const bias = SCRIPT_PROMPT_BIASES.find((candidate) => prompt.startsWith(candidate));

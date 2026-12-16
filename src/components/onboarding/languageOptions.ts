@@ -1,4 +1,5 @@
 import registry from "../../config/languageRegistry.json";
+import { LANGUAGE_SEARCH_ALIASES } from "../../utils/languageSupport";
 
 const NATIVE_LABELS: Record<string, string> = {
   ar: "العربية",
@@ -21,12 +22,6 @@ const LANGUAGE_LABELS: Record<string, string> = {
   ar: "Arabic",
   "zh-CN": "Chinese - Simplified",
   "zh-TW": "Chinese - Traditional",
-};
-
-const SEARCH_ALIASES: Record<string, string> = {
-  "en-GB": "british uk english australia new zealand commonwealth",
-  "en-US": "american us english",
-  hi: "hind hindustani",
 };
 
 const PRIMARY_LANGUAGE_CODES = ["en-US", "en-GB", "zh-CN", "es", "ar", "af"];
@@ -63,7 +58,7 @@ export function getOnboardingLanguageOptions(query: string, selected: string[]) 
       language.label,
       displayOnboardingLanguageLabel(language),
       NATIVE_LABELS[language.code],
-      SEARCH_ALIASES[language.code],
+      LANGUAGE_SEARCH_ALIASES[language.code],
     ]
       .filter(Boolean)
       .some((value) => value?.toLocaleLowerCase().includes(normalized))

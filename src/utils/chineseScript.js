@@ -15,10 +15,7 @@
  * See #975.
  */
 
-import {
-  getEnglishVariantPromptBias,
-  normalizeEnglishVariantPreference,
-} from "./englishSpelling.js";
+import { normalizeEnglishVariantPreference } from "./englishSpelling.js";
 
 const HAN_RE = /\p{Script=Han}/u;
 // Kana and Hangul never appear in Chinese, so either one rules the text out.
@@ -146,7 +143,9 @@ export function getCleanupLanguageContext(preferredLanguage, preference, english
       ? normalizeChineseScriptPreference(preference)
       : resolveChineseScriptTarget(language, preference);
   const englishTarget =
-    language === "auto" ? normalizeEnglishVariantPreference(englishVariantPreference) : null;
+    language === "auto" || language === "en"
+      ? normalizeEnglishVariantPreference(englishVariantPreference)
+      : null;
   return {
     language,
     ...(target === "simplified" || target === "traditional" ? { cleanupScript: target } : {}),
@@ -209,15 +208,14 @@ export async function applyChineseScriptAfterCleanup(text, target) {
 }
 
 /**
- * Merge dictionary words with an optional Chinese script or English variant bias for Whisper prompts.
+ * Merge dictionary words with an optional Chinese script bias for Whisper prompts.
  *
  * @param {string | null | undefined} dictionaryPrompt
  * @param {ChineseScriptTarget | null} target
- * @param {import("./englishSpelling.js").EnglishVariantTarget | null} [englishTarget]
  * @returns {string | null}
  */
-export function mergeWhisperPrompt(dictionaryPrompt, target, englishTarget = null) {
-  const bias = getChineseScriptPromptBias(target) || getEnglishVariantPromptBias(englishTarget);
+export function mergeWhisperPrompt(dictionaryPrompt, target) {
+  const bias = getChineseScriptPromptBias(target);
   const dict = typeof dictionaryPrompt === "string" ? dictionaryPrompt.trim() : "";
   if (bias && dict) return `${bias} ${dict}`;
   if (bias) return bias;

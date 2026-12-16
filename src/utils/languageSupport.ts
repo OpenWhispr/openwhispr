@@ -26,6 +26,19 @@ const LANGUAGE_INSTRUCTIONS: Record<string, string> = Object.fromEntries(
     .map((l) => [l.code, l.instruction])
 );
 
+const LANGUAGE_INSTRUCTION_BY_LOWER: Record<string, string> = Object.fromEntries(
+  Object.entries(LANGUAGE_INSTRUCTIONS).map(([code, instruction]) => [
+    code.toLowerCase(),
+    instruction,
+  ])
+);
+
+export const LANGUAGE_SEARCH_ALIASES: Record<string, string> = {
+  "en-GB": "british uk english australian new zealand commonwealth irish scottish england",
+  "en-US": "american us english",
+  hi: "hind hindustani",
+};
+
 export function getBaseLanguageCode(language: string | null | undefined): string | undefined {
   if (typeof language !== "string") return undefined;
   const base = language.trim().replace(/_/g, "-").split("-")[0].toLowerCase();
@@ -81,7 +94,13 @@ export function getCloudTranscriptionLanguageHint(
 
 export function getLanguageInstruction(language: string | undefined): string {
   if (!language) return "";
-  return LANGUAGE_INSTRUCTIONS[language] || buildGenericInstruction(language);
+  const normalized = language.trim().replace(/_/g, "-");
+  if (!normalized) return "";
+  return (
+    LANGUAGE_INSTRUCTIONS[normalized] ||
+    LANGUAGE_INSTRUCTION_BY_LOWER[normalized.toLowerCase()] ||
+    buildGenericInstruction(normalized)
+  );
 }
 
 function buildGenericInstruction(langCode: string): string {

@@ -75,10 +75,21 @@ function cleanupScriptInstruction(script: ChineseScriptTarget): string {
   return `Use ${script === "simplified" ? "Simplified" : "Traditional"} characters for Chinese passages. Preserve the speaker's wording and regional vocabulary. Keep each passage in its original language, including English and Japanese.`;
 }
 
-function cleanupEnglishVariantInstruction(variant: EnglishVariantTarget): string {
-  return variant === "en-GB"
-    ? 'Use British English spelling conventions for English passages (e.g., "colour" not "color", "organise" not "organize", "centre" not "center", "defence" not "defense", "analyse" not "analyze", "travelled" not "traveled") and treat spoken "full stop" as a period. Keep each passage in its original language.'
-    : 'Use American English spelling conventions for English passages (e.g., "color" not "colour", "organize" not "organise", "center" not "centre", "defense" not "defence", "analyze" not "analyse"). Keep each passage in its original language.';
+// Auto-detect with an English variant preference: spelling conventions for
+// English passages only, never a single output language, so mixed speech isn't
+// translated. English in every locale. A verbatim copy of openwhispr-api's
+// cleanupEnglishVariantInstruction (lib/prompts.ts); change both together.
+function cleanupEnglishVariantInstruction(
+  variant: EnglishVariantTarget,
+  includeOriginalLanguageGuard = true
+): string {
+  const core =
+    variant === "en-GB"
+      ? 'Use British English spelling conventions for English passages (e.g., "colour" not "color", "organise" not "organize", "centre" not "center", "defence" not "defense", "analyse" not "analyze", "travelled" not "traveled") and treat spoken "full stop" as a period.'
+      : 'Use American English spelling conventions for English passages (e.g., "color" not "colour", "organize" not "organise", "center" not "centre", "defense" not "defence", "analyze" not "analyse").';
+  return includeOriginalLanguageGuard
+    ? `${core} Keep each passage in its original language.`
+    : core;
 }
 
 // Teammates' words are data another person controls, so they never join the
@@ -134,13 +145,16 @@ export function appendLanguageAndDictionary(
   >
 ): string {
   let langInstruction: string;
-  if (opts.language === "auto" && (opts.cleanupScript || opts.cleanupEnglishVariant)) {
+  const isAuto = !opts.language || opts.language === "auto";
+  if (isAuto && (opts.cleanupScript || opts.cleanupEnglishVariant)) {
     const parts: string[] = [];
     if (opts.cleanupScript) parts.push(cleanupScriptInstruction(opts.cleanupScript));
     if (opts.cleanupEnglishVariant) {
-      parts.push(cleanupEnglishVariantInstruction(opts.cleanupEnglishVariant));
+      parts.push(cleanupEnglishVariantInstruction(opts.cleanupEnglishVariant, !opts.cleanupScript));
     }
     langInstruction = parts.join(" ");
+  } else if (opts.language === "en" && opts.cleanupEnglishVariant) {
+    langInstruction = getLanguageInstruction(opts.cleanupEnglishVariant);
   } else {
     langInstruction = getLanguageInstruction(opts.language);
   }

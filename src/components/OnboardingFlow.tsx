@@ -914,12 +914,13 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
       settings.setPreferredLanguage(
         settings.spokenLanguages.length === 1 ? settings.spokenLanguages[0] : "auto"
       );
-      if (settings.spokenLanguages.length > 1) {
-        const inferredEnglish = inferEnglishVariantFromLanguages(settings.spokenLanguages);
-        if (inferredEnglish) {
-          settings.setEnglishVariantPreference(inferredEnglish);
-        }
-      }
+      const inferredEnglish = inferEnglishVariantFromLanguages(settings.spokenLanguages);
+      // Persist en-GB as the auto-detect fallback when British English is chosen
+      // (single or multilingual) and reset if the user navigates back and removes it.
+      // US English stays "as-transcribed" so bilingual US users do not rewrite other languages.
+      settings.setEnglishVariantPreference(
+        inferredEnglish === "en-GB" ? "en-GB" : "as-transcribed"
+      );
     } else if (currentStepId === "use-cases") {
       syncUseCases();
     } else if (currentStepId === "dictation-hotkey") {

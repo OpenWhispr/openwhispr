@@ -53,11 +53,7 @@ import {
   normalizeChineseScriptPreference,
   resolveChineseScriptTarget,
 } from "../utils/chineseScript";
-import {
-  getEnglishVariantPromptBias,
-  normalizeEnglishVariantPreference,
-  resolveEnglishVariantTarget,
-} from "../utils/englishSpelling";
+import { normalizeEnglishVariantPreference } from "../utils/englishSpelling";
 import { adjustBedrockModelForRegion } from "../utils/bedrockRegions";
 import {
   getRetiredModel,
@@ -411,7 +407,6 @@ interface PromptDictionarySettings {
   sharedDictionaryHints: ScopedSharedHintWords;
   preferredLanguage: string;
   chineseScriptPreference: string;
-  englishVariantPreference?: string;
 }
 
 // The shared words that reach the transcription prompt beside the personal
@@ -424,13 +419,9 @@ interface PromptDictionarySettings {
 // word kept here reaches every prompt. A team word cut from either is learned
 // into Personal, where it is always sent.
 function sharedWordsReachingPrompt(settings: PromptDictionarySettings): SharedHintWords {
-  const scriptBias =
-    getChineseScriptPromptBias(
-      resolveChineseScriptTarget(settings.preferredLanguage, settings.chineseScriptPreference)
-    ) ||
-    getEnglishVariantPromptBias(
-      resolveEnglishVariantTarget(settings.preferredLanguage, settings.englishVariantPreference)
-    );
+  const scriptBias = getChineseScriptPromptBias(
+    resolveChineseScriptTarget(settings.preferredLanguage, settings.chineseScriptPreference)
+  );
   const [, space = [], workspace = []] = selectDictionaryPromptTiers(
     getDictionaryHintTiers(settings),
     Infinity,
@@ -3354,8 +3345,7 @@ if (isBrowser) {
       state.customDictionary !== previous.customDictionary ||
       state.snippets !== previous.snippets ||
       state.preferredLanguage !== previous.preferredLanguage ||
-      state.chineseScriptPreference !== previous.chineseScriptPreference ||
-      state.englishVariantPreference !== previous.englishVariantPreference
+      state.chineseScriptPreference !== previous.chineseScriptPreference
     ) {
       sendSharedHintsToMain(state);
     }
