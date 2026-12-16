@@ -15054,7 +15054,7 @@ class IPCHandlers {
           this._audioFeaturePolicy.activeFailure("meeting") ||
           this._meetingAdmission?.activeRefusal()
         )
-          return;
+          return false;
         assertMeetingAllowed();
         // The server answered, so its next failure is news again.
         if (selfHosted) selfHosted.reportedCode = null;
@@ -15069,6 +15069,7 @@ class IPCHandlers {
                 })
               : { text: result.text.trim(), sentenceTimings: result.sentenceTimings };
           if (!deduped.text) {
+            lastTextBySource[source] = "";
             return true;
           }
           const rawLocalText = deduped.text;
@@ -15245,6 +15246,9 @@ class IPCHandlers {
         }
         return true;
       } catch (error) {
+        if (meetingLocalBuffers?.lastText) {
+          meetingLocalBuffers.lastText[source] = "";
+        }
         debugLogger.error("Local meeting transcription chunk failed", {
           source,
           error: error.message,
@@ -15857,6 +15861,12 @@ class IPCHandlers {
     const rollbackMeetingTranscriptionStart = async () => {
       if (typeof clearMeetingPreparedIdleTimer === "function") clearMeetingPreparedIdleTimer();
       stopMeetingReconnect();
+      meetingLocalBuffers.drainAborted = true;
+      if (meetingLocalTimer) {
+        clearInterval(meetingLocalTimer);
+        meetingLocalTimer = null;
+      }
+      if (meetingLocalProvider === "self-hosted") meetingSelfHostedConfig?.abort.abort();
       clearMeetingSystemAudioSilenceTimer();
       stopMeetingSystemAudioWatchdog();
       if (this.audioTapManager) {
@@ -15871,8 +15881,6 @@ class IPCHandlers {
       await stopMeetingAec();
       await stopLiveSpeakerIdentification().catch(() => {});
       // Late finals from either path must land before the reset clears them.
-      meetingLocalBuffers.drainAborted = true;
-      if (meetingLocalProvider === "self-hosted") meetingSelfHostedConfig?.abort.abort();
       await settleLocalMeetingTranscription();
       await disconnectMeetingStreaming().catch(() => {});
       resetMeetingLocalState();
@@ -17165,6 +17173,7 @@ class IPCHandlers {
           stream.disconnect({ commit: false }).catch(() => {});
         }
       }
+      meetingLocalBuffers.drainAborted = true;
       if (meetingLocalTimer) {
         clearInterval(meetingLocalTimer);
         meetingLocalTimer = null;
@@ -17198,7 +17207,15 @@ class IPCHandlers {
       this.meetingDetectionEngine?.setUserRecording(false);
       if (typeof clearMeetingPreparedIdleTimer === "function") clearMeetingPreparedIdleTimer();
       const replayQueued = reason == null || reason === "user" || reason === "auto-end";
-      if (!replayQueued) stopMeetingReconnect();
+      if (!replayQueued) {
+        stopMeetingReconnect();
+        meetingLocalBuffers.drainAborted = true;
+        if (meetingLocalTimer) {
+          clearInterval(meetingLocalTimer);
+          meetingLocalTimer = null;
+        }
+        if (meetingLocalProvider === "self-hosted") meetingSelfHostedConfig?.abort.abort();
+      }
       clearMeetingSystemAudioSilenceTimer();
       stopMeetingSystemAudioWatchdog();
       try {
@@ -17330,6 +17347,9 @@ class IPCHandlers {
           ...(partialTranscript && { partialTranscript: true }),
         };
       } catch (error) {
+        meetingLocalBuffers.drainAborted = true;
+        if (meetingLocalProvider === "self-hosted") meetingSelfHostedConfig?.abort.abort();
+        await settleLocalMeetingTranscription().catch(() => {});
         await disconnectMeetingStreaming().catch(() => {});
         resetMeetingLocalState();
         this.activeMeetingSpeakerConfig = null;
@@ -17371,6 +17391,7 @@ class IPCHandlers {
         if (policyMeetingStop?.sessionId === sessionId) {
           stopMeetingReconnect();
           meetingLocalBuffers.drainAborted = true;
+          if (meetingLocalProvider === "self-hosted") meetingSelfHostedConfig?.abort.abort();
         }
       },
       start: async ({

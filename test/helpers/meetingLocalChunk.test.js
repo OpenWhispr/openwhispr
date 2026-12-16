@@ -295,6 +295,14 @@ test("takeReadyLocalChunk never bridges overlap across a capture gap (> 50ms)", 
   assert.ok(resumed);
   assert.equal(resumed.chunk.overlapMs, 0);
   assert.equal(resumed.chunk.startAt, T + 10_000);
+
+  const forcedAfterGap = takeReadyLocalChunk(
+    [staleOverlap, ...entriesFrom(tone(2000), T + 10_000)],
+    { force: true }
+  );
+  assert.ok(forcedAfterGap);
+  assert.equal(forcedAfterGap.chunk.overlapMs, 0);
+  assert.equal(forcedAfterGap.chunk.startAt, T + 10_000);
 });
 
 test("takeReadyLocalChunk force: true drops stale overlap on oversized pure silence", () => {
@@ -320,10 +328,12 @@ test("takeReadyLocalChunk force: true still bounds oversized backlogs and splits
   // Single 60s Buffer entry simulates a coalesced backlog flushed on stop.
   let entries = [localBufferEntry(tone(60_000), { capturedAt: T })];
   const chunks = [];
+  let consumedBytes = 0;
   while (entries.length > 0) {
     const taken = takeReadyLocalChunk(entries, { force: true });
     assert.ok(taken);
     chunks.push(taken.chunk);
+    consumedBytes += taken.consumedEntries.reduce((sum, e) => sum + e.buffer.length, 0);
     entries = taken.remainingEntries;
   }
   assert.ok(chunks.length >= 3, `expected >= 3 bounded stop chunks, got ${chunks.length}`);
@@ -334,5 +344,9 @@ test("takeReadyLocalChunk force: true still bounds oversized backlogs and splits
     );
   }
   assert.equal(chunks[0].startAt, T);
-  assert.ok(chunks.at(-1).endAt >= T + 59_900 && chunks.at(-1).endAt <= T + 60_100);
+  assert.equal(chunks.at(-1).endAt, T + 60_000);
+  assert.equal(consumedBytes, 60_000 * 48);
+  for (let i = 1; i < chunks.length; i += 1) {
+    assert.equal(chunks[i].contentStartAt, chunks[i - 1].endAt);
+  }
 });

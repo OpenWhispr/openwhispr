@@ -17,8 +17,13 @@ async function setup(t) {
     delete globalThis.__lagDismissals;
   });
   const listeners = {};
+  const openedSettings = [];
   const noop = () => () => {};
   const api = {
+    openSettingsSection: async (section) => {
+      openedSettings.push(section);
+      return { success: true };
+    },
     checkSystemAudioAccess: async () => ({
       granted: true,
       status: "granted",
@@ -40,7 +45,12 @@ async function setup(t) {
     onMeetingTranscriptionError: noop,
     onMeetingTranscriptionFatalError: noop,
     onMeetingSystemAudioSilent: noop,
-    onMeetingSystemAudioInterrupted: noop,
+    onMeetingSystemAudioInterrupted(callback) {
+      listeners.interrupted = callback;
+      return () => {
+        if (listeners.interrupted === callback) listeners.interrupted = null;
+      };
+    },
     onMeetingSystemAudioResumed: noop,
     onMeetingAutoEndRequested: noop,
     onMeetingLocalTranscriptionLagging(callback) {
@@ -102,6 +112,14 @@ async function setup(t) {
   assert.equal(store.useMeetingRecordingStore.getState().isRecording, true);
   const triggerLag = async (backlogSeconds = 48) =>
     React.act(async () => listeners.localLagging({ backlogSeconds }));
+  const triggerInterrupt = async () =>
+    React.act(async () =>
+      listeners.interrupted({
+        systemAudioStrategy: "native",
+        reason: "no_audio_delivered",
+        recovering: false,
+      })
+    );
   return {
     store,
     i18n,
@@ -109,6 +127,8 @@ async function setup(t) {
     setFocused,
     reveal,
     triggerLag,
+    triggerInterrupt,
+    openedSettings,
     toasts: globalThis.__lagToasts,
     dismissals: globalThis.__lagDismissals,
     hide() {
@@ -135,7 +155,10 @@ test("lag warning waits for a visible focused window, includes a Settings action
   await app.setFocused(true);
   assert.equal(app.toasts.length, 1);
   assert.equal(app.toasts[0].title, "Local transcription is falling behind");
+  assert.equal(app.toasts[0].duration, 8000);
   assert.equal(app.toasts[0].actions?.length, 1);
+  await app.toasts[0].actions[0].onClick();
+  assert.deepEqual(app.openedSettings, ["noteRecording"]);
   assert.equal(
     app.store.useMeetingRecordingStore.getState().localTranscriptionLaggingWarningDelivered,
     true
@@ -165,13 +188,47 @@ test("an unseen lag warning is discarded if recording stops before the window re
   assert.equal(app.toasts.length, 0);
 });
 
-test("lag warning does not replay across remounts, StrictMode, or language changes", async (t) => {
+test("lag warning does not replay across remounts, StrictMode, or language changes, and re-arms on a new session", async (t) => {
   const app = await setup(t);
   await app.triggerLag(48);
   assert.equal(app.toasts.length, 1);
 
   await app.render(false);
   await app.render(true, true);
-  await React.act(async () => app.i18n.changeLanguage("de"));
-  assert.equal(app.toasts.length, 1);
+  try {
+    await React.act(async () => app.i18n.changeLanguage("de"));
+    assert.equal(app.toasts.length, 1);
+  } finally {
+    await React.act(async () => app.i18n.changeLanguage("en"));
+  }
+
+  // Stopping even while unmounted dismisses the toast, and a new recording can warn again.
+  await app.render(false);
+  await React.act(async () => app.store.stopRecording());
+  assert.deepEqual(app.dismissals, ["1"]);
+
+  await app.render(true);
+  await React.act(async () =>
+    app.store.startRecording({
+      noteId: null,
+      noteTitle: null,
+      folderId: null,
+      autoEndEligible: false,
+    })
+  );
+  await app.triggerLag(55);
+  assert.equal(app.toasts.length, 2);
+});
+
+test("co-delivers both system-audio interruption and local lag warning when returning to focus", async (t) => {
+  const app = await setup(t);
+  app.blur();
+
+  await app.triggerInterrupt();
+  await app.triggerLag(49);
+  assert.equal(app.toasts.length, 0);
+
+  await app.setFocused(true);
+  assert.equal(app.toasts.length, 2);
+  assert.ok(app.toasts.some((item) => item.title === "Local transcription is falling behind"));
 });

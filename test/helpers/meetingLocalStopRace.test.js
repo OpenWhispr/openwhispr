@@ -887,6 +887,10 @@ function backlogDrainHarness({
     const meetingLocalProvider = ${JSON.stringify(provider)};
     const meetingLocalModel = "turbo";
     const meetingLocalLanguage = "en";
+    const meetingSelfHostedConfig =
+      meetingLocalProvider === "self-hosted"
+        ? { abort: { signal: { aborted: true } }, retried: new WeakSet(), reportedCode: null }
+        : null;
     let meetingLocalTranscribePromise = null;
     let decodingSystemAudioStart = null;
     const meetingEchoLeakDetector = { isSystemSpeaking: () => false };
@@ -915,6 +919,9 @@ function backlogDrainHarness({
       },
       tick: () => transcribeAllLocalBuffers({ periodic: true }),
       stopFlush: () => transcribeAllLocalBuffers(),
+      abortDrain() {
+        meetingLocalBuffers.drainAborted = true;
+      },
       pendingCount: (source) => meetingLocalBuffers[source].length,
       resetBuffers() {
         meetingLocalBuffers = { mic: [], system: [] };
@@ -1055,14 +1062,38 @@ test("normal < 45s buffers never emit the local lag warning", async () => {
 });
 
 test("self-hosted provider never emits the local lag warning", async () => {
-  const { api, sent } = backlogDrainHarness({ provider: "self-hosted" });
+  const { api, sent, decodedCalls } = backlogDrainHarness({ provider: "self-hosted" });
   api.push("system", toInt16Buffer(tone(60_000)), T);
-  // Abort self-hosted immediately so we only check the pre-loop lag warning path.
-  await api.tick().catch(() => {});
+  await api.tick();
+  assert.equal(decodedCalls.length, 0);
   assert.equal(
     sent.some((e) => e.channel === "meeting-local-transcription-lagging"),
     false
   );
+});
+
+test("setting drainAborted halts an active multi-chunk backlog drain after the in-flight chunk", async () => {
+  const firstGate = deferred();
+  const h = backlogDrainHarness({
+    onDecode: async (_wav, n) => {
+      if (n === 1) await firstGate.promise;
+      return { success: true, text: `chunk ${n}` };
+    },
+  });
+  h.api.push("system", toInt16Buffer(tone(60_000)), T);
+  h.api.push("mic", toInt16Buffer(tone(60_000)), T);
+
+  const draining = h.api.stopFlush();
+  await settle();
+  assert.equal(h.decodedCalls.length, 1);
+
+  h.api.abortDrain();
+  firstGate.resolve();
+  await draining;
+
+  assert.equal(h.decodedCalls.length, 1, "must not start chunk 2 after drainAborted is set");
+  assert.ok(h.api.pendingCount("system") > 0);
+  assert.ok(h.api.pendingCount("mic") > 0);
 });
 
 test("lease abort and admission refusal halt local backlog draining immediately", async () => {
@@ -1182,6 +1213,44 @@ test("idleForce does not cut fresh mic speech that arrived during an in-flight s
   // Mic must NOT have been force-cut mid-utterance since its tail changed during system decode.
   assert.equal(decodedCalls.length, 1);
   assert.equal(api.pendingCount("mic"), 2);
+});
+
+test("empty seam dedup and decode errors clear lastText so later overlapped chunks keep opening words", async () => {
+  // Case 1: chunk 2 decodes only the overlap words -> deduped.text === "" -> clears lastText.
+  let call = 0;
+  const dedupPhrases = [
+    "We should ship the release",
+    "the release",
+    "release notes look great today",
+  ];
+  const dedupHarness = backlogDrainHarness({
+    onDecode: async () => {
+      const text = dedupPhrases[call] ?? "extra";
+      call += 1;
+      return { success: true, text };
+    },
+  });
+  dedupHarness.api.push("system", toInt16Buffer(tone(60_000)), T);
+  await dedupHarness.api.stopFlush();
+  assert.equal(dedupHarness.finals.length, 2);
+  assert.equal(dedupHarness.finals[0].text, "We should ship the release");
+  assert.equal(dedupHarness.finals[1].text, "release notes look great today");
+
+  // Case 2: chunk 2 throws a decode error -> clears lastText before chunk 3 runs on next tick.
+  let errCall = 0;
+  const errHarness = backlogDrainHarness({
+    onDecode: async () => {
+      errCall += 1;
+      if (errCall === 1) return { success: true, text: "We should ship the release" };
+      if (errCall === 2) throw new Error("decode failed");
+      return { success: true, text: "release notes look great today" };
+    },
+  });
+  errHarness.api.push("system", toInt16Buffer(tone(60_000)), T);
+  await errHarness.api.tick();
+  await errHarness.api.stopFlush();
+  assert.equal(errHarness.finals.length, 2);
+  assert.equal(errHarness.finals[1].text, "release notes look great today");
 });
 
 test("preload exposes onMeetingLocalTranscriptionLagging for main's lag channel", () => {

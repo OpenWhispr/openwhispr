@@ -19,6 +19,7 @@ const VALLEY_WINDOW_MS = 100;
 const VALLEY_SEARCH_MS = 2000;
 const POST_VALLEY_PAD_MS = 60;
 const OVERLAP_PREFIX_MS = 480;
+const CAPTURE_GAP_MS = 50;
 const SEAM_EDGE_PUNCT_RE = /^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu;
 
 function bufferDurationMs(buffer, sampleRate = DEFAULT_SAMPLE_RATE) {
@@ -31,6 +32,13 @@ function firstFreshEntryIndex(entries) {
     index += 1;
   }
   return index;
+}
+
+function hasAudibleFrame(frameAudible, endFrame) {
+  for (let i = 0; i < endFrame; i += 1) {
+    if (frameAudible[i]) return true;
+  }
+  return false;
 }
 
 function bufferEntriesDurationMs(entries, sampleRate = DEFAULT_SAMPLE_RATE) {
@@ -157,7 +165,7 @@ function buildOverlapPrefixEntry(entriesBeforeCut, overlapBytes, sampleRate) {
     const entry = entriesBeforeCut[i];
     const entryEndAt = entry.startAt + bufferDurationMs(entry.buffer, sampleRate);
     // Stop walking backward across a capture gap so the prefix stays contiguous audio.
-    if (nextStartAt !== null && Math.abs(nextStartAt - entryEndAt) > 50) {
+    if (nextStartAt !== null && Math.abs(nextStartAt - entryEndAt) > CAPTURE_GAP_MS) {
       break;
     }
     const take = Math.min(entry.buffer.length, alignEvenBytes(needed));
@@ -211,7 +219,7 @@ function takeReadyLocalChunk(
     const lastOverlap = overlapEntries[overlapEntries.length - 1];
     const overlapEndAt = lastOverlap.startAt + bufferDurationMs(lastOverlap.buffer, sampleRate);
     // Drop stale overlap prefix when a capture gap separates it from the next fresh entry.
-    if (Math.abs(freshEntries[0].startAt - overlapEndAt) > 50) {
+    if (Math.abs(freshEntries[0].startAt - overlapEndAt) > CAPTURE_GAP_MS) {
       overlapEntries = [];
     }
   }
@@ -225,13 +233,13 @@ function takeReadyLocalChunk(
     : Infinity;
 
   if (force && freshBytes <= maxChunkBytes) {
-    const freshProbe = describeLocalChunk(freshEntries, { sampleRate });
-    const chosen =
-      freshProbe?.audibleRms == null || overlapEntries.length === 0
-        ? freshEntries
-        : [...overlapEntries, ...freshEntries];
+    const freshChunk = describeLocalChunk(freshEntries, { sampleRate });
+    const chunk =
+      overlapEntries.length > 0 && freshChunk?.audibleRms != null
+        ? describeLocalChunk([...overlapEntries, ...freshEntries], { sampleRate })
+        : freshChunk;
     return {
-      chunk: describeLocalChunk(chosen, { sampleRate }),
+      chunk,
       consumedEntries: freshEntries,
       remainingEntries: [],
     };
@@ -328,14 +336,9 @@ function takeReadyLocalChunk(
       Math.max(frameBytes, latestPauseMidFrame * frameBytes)
     );
     const { head, tail } = splitEntriesAtByteOffset(freshEntries, cutBytes, sampleRate);
-    let headHasAudible = false;
-    for (let i = 0; i < latestPauseMidFrame; i += 1) {
-      if (frameAudible[i]) {
-        headHasAudible = true;
-        break;
-      }
-    }
-    const chunkEntries = headHasAudible ? [...overlapEntries, ...head] : head;
+    const chunkEntries = hasAudibleFrame(frameAudible, latestPauseMidFrame)
+      ? [...overlapEntries, ...head]
+      : head;
     return {
       chunk: describeLocalChunk(chunkEntries, { sampleRate }),
       consumedEntries: head,
@@ -378,8 +381,11 @@ function takeReadyLocalChunk(
     : Math.min(totalFrames, valleyMidFrame + padFrames);
   const cutBytes = Math.min(freshPcm.length, Math.max(frameBytes, cutFrame * frameBytes));
   const { head, tail, cutWallTime } = splitEntriesAtByteOffset(freshEntries, cutBytes, sampleRate);
-  const chunkEntries = [...overlapEntries, ...head];
-  const hasGapAfterCut = tail.length > 0 && Math.abs(tail[0].startAt - cutWallTime) > 50;
+  const chunkEntries = hasAudibleFrame(frameAudible, cutFrame)
+    ? [...overlapEntries, ...head]
+    : head;
+  const hasGapAfterCut =
+    tail.length > 0 && Math.abs(tail[0].startAt - cutWallTime) > CAPTURE_GAP_MS;
 
   const overlapEntry =
     valleyAllSilent || hasGapAfterCut

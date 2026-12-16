@@ -82,16 +82,45 @@ test("local lag event latches the warning once per recording and resets on stop"
   await store.stopRecording();
   assert.equal(store.useMeetingRecordingStore.getState().isRecording, false);
   assert.equal(store.useMeetingRecordingStore.getState().localTranscriptionLaggingWarning, false);
+  assert.equal(
+    store.useMeetingRecordingStore.getState().localTranscriptionLaggingWarningDelivered,
+    false
+  );
+  assert.equal(listeners.localLagging, null, "IPC listener is unsubscribed on stop");
 });
 
-test("a local lag event arriving after stop is ignored", async (t) => {
+test("a local lag event arriving after stop or from a stale session is ignored", async (t) => {
   const { api, listeners } = createElectronAPI();
   const store = await loadStore(t, api);
 
   assert.equal(await store.startRecording(START_ARGS), true);
-  const lateCallback = listeners.localLagging;
+  const session1Callback = listeners.localLagging;
   await store.stopRecording();
 
-  lateCallback({ backlogSeconds: 50 });
+  session1Callback({ backlogSeconds: 50 });
   assert.equal(store.useMeetingRecordingStore.getState().localTranscriptionLaggingWarning, false);
+
+  // Starting a second session must ignore a stale session-1 callback.
+  assert.equal(await store.startRecording(START_ARGS), true);
+  session1Callback({ backlogSeconds: 55 });
+  assert.equal(store.useMeetingRecordingStore.getState().localTranscriptionLaggingWarning, false);
+  await store.stopRecording();
+});
+
+test("startup failure clears any lag warning latched before teardown", async (t) => {
+  const { api, listeners } = createElectronAPI();
+  api.meetingTranscriptionStart = async () => {
+    listeners.localLagging?.({ backlogSeconds: 46 });
+    return { success: false, error: "failed to start" };
+  };
+  const store = await loadStore(t, api);
+
+  await store.startRecording(START_ARGS);
+  assert.equal(store.useMeetingRecordingStore.getState().isRecording, false);
+  assert.equal(store.useMeetingRecordingStore.getState().localTranscriptionLaggingWarning, false);
+  assert.equal(
+    store.useMeetingRecordingStore.getState().localTranscriptionLaggingWarningDelivered,
+    false
+  );
+  assert.equal(listeners.localLagging, null);
 });

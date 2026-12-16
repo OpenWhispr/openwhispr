@@ -315,16 +315,18 @@ export default function MeetingRecordingMount(): ReactElement | null {
       }
       if (document.visibilityState !== "visible" || !document.hasFocus()) return;
 
+      let unsubscribe: (() => void) | undefined;
       const toastId = toast({
         title: t("notes.meeting.localTranscriptionLagging.title"),
         description: t("notes.meeting.localTranscriptionLagging.description"),
         duration: 8000,
         actions: providerErrorActions({ settingsTarget: "noteRecording" }, t),
+        onSettled: () => unsubscribe?.(),
       });
-      const unsubscribe = useMeetingRecordingStore.subscribe((next) => {
+      unsubscribe = useMeetingRecordingStore.subscribe((next) => {
         if (!next.isRecording || !next.localTranscriptionLaggingWarning) {
+          unsubscribe?.();
           dismiss(toastId);
-          unsubscribe();
         }
       });
       useMeetingRecordingStore.setState({ localTranscriptionLaggingWarningDelivered: true });
