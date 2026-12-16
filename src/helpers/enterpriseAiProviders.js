@@ -129,14 +129,14 @@ async function createBedrockModel(model, enterprise) {
 
   return createAmazonBedrock({
     region,
-    // Pin the regional endpoint: since 4.0.1xx the SDK also honours
-    // AWS_ENDPOINT_URL(_BEDROCK_RUNTIME), which would send signed requests
-    // carrying the user's credentials to whatever host the environment names.
-    // bedrockRegion() only admits the aws and aws-us-gov partitions, both on
-    // amazonaws.com.
+    // Pin the regional endpoint so AWS_ENDPOINT_URL(_BEDROCK_RUNTIME) cannot
+    // redirect signed requests away from the configured region. bedrockRegion()
+    // only admits the aws and aws-us-gov partitions, both on amazonaws.com.
     baseURL: `https://bedrock-runtime.${region}.amazonaws.com`,
     ...(credentials
       ? {
+          // Prevent AWS_BEARER_TOKEN_BEDROCK from overriding explicit SigV4 credentials.
+          apiKey: "",
           accessKeyId: credentials.accessKeyId,
           secretAccessKey: credentials.secretAccessKey,
           sessionToken: credentials.sessionToken,
