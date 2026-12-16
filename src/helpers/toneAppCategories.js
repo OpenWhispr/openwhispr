@@ -299,4 +299,126 @@ function isBrowserSignature(appSignature) {
   return BROWSER_PATTERNS.some((pattern) => pattern.test(signature));
 }
 
-module.exports = { classifyToneAppCategory, isBrowserSignature };
+// Well-known browser tab title brand suffixes for sites whose page title differs
+// from their bare host label (used when urlHost isn't exposed, e.g. Windows/Linux).
+const RULE_SITE_TITLE_ALIASES = {
+  "docs.google.com": ["google docs", "google sheets", "google slides"],
+  "mail.google.com": ["gmail"],
+  "atlassian.net": ["jira", "confluence", "atlassian"],
+  "x.com": ["x", "twitter"],
+  "twitter.com": ["x", "twitter"],
+  "linear.app": ["linear"],
+  "github.com": ["github"],
+};
+
+function extractTitleCandidates(windowTitle) {
+  if (!windowTitle) return [];
+  const title = String(windowTitle).toLowerCase().replace(ZERO_WIDTH, "");
+  return withoutBrowserName(title.split(TITLE_SEPARATOR).map((segment) => segment.trim()))
+    .slice(title.endsWith("microsoft edge") ? -2 : -1)
+    .map((segment) =>
+      segment
+        .replace(/^\(\d+\+?\)\s*/, "")
+        .replace(/\sand \d+ more (?:pages?|tabs?)$/, "")
+        .trim()
+    )
+    .filter(Boolean);
+}
+
+function normalizeRuleHost(raw) {
+  return String(raw || "")
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, "")
+    .replace(/^www\./, "")
+    .replace(/[/?#].*$/, "")
+    .replace(/:\d+$/, "")
+    .replace(/\.+$/, "");
+}
+
+function matchesSiteRule(context, signature, targetHost) {
+  const cleanTarget = normalizeRuleHost(targetHost);
+  if (!cleanTarget) return false;
+  if (!TITLE_JUDGED_PATTERNS.some((pattern) => pattern.test(signature))) return false;
+
+  if (context.urlHost) {
+    const actualHost = normalizeRuleHost(context.urlHost);
+    return actualHost === cleanTarget || actualHost.endsWith(`.${cleanTarget}`);
+  }
+
+  // Fallback when urlHost isn't available (Windows / Linux / browsers without URL access).
+  const candidates = extractTitleCandidates(context.windowTitle);
+  if (candidates.length === 0) return false;
+  const aliases = RULE_SITE_TITLE_ALIASES[cleanTarget] || [];
+  const primaryLabel = cleanTarget.split(".")[0];
+  return candidates.some(
+    (segment) =>
+      segment === cleanTarget ||
+      (primaryLabel.length >= 2 && segment === primaryLabel) ||
+      aliases.includes(segment)
+  );
+}
+
+function matchesAppRule(context, signature, match) {
+  const appId = String(match.appId || "")
+    .trim()
+    .toLowerCase();
+  const appName = String(match.appName || "")
+    .trim()
+    .toLowerCase();
+
+  if (appId) {
+    if (tokenPattern(appId).test(signature)) return true;
+    const strippedExe = appId.replace(/\.exe$/, "");
+    if (strippedExe !== appId && tokenPattern(strippedExe).test(signature)) return true;
+  }
+
+  if (appName) {
+    if (tokenPattern(appName).test(signature)) return true;
+    // Windows UWP apps live inside ApplicationFrameHost and expose their app name as window title.
+    if (
+      tokenPattern("applicationframehost").test(signature) &&
+      extractTitleCandidates(context.windowTitle).includes(appName)
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Matches the focused app/window context against enabled user rules in list order.
+ * Runs inside the main process so raw window titles and URLs never leave main.
+ *
+ * @param {{ appSignature?: string, windowTitle?: string, urlHost?: string } | null} context
+ * @param {Array<{ id: string, match: { kind: "app" | "site", appId?: string, appName?: string, urlHost?: string } }>} matchers
+ * @returns {string | null}
+ */
+function matchAppDictationRule(context, matchers) {
+  if (!context || !Array.isArray(matchers) || matchers.length === 0) return null;
+  const signature = normalizeSignature(context.appSignature);
+  for (const entry of matchers) {
+    if (!entry || typeof entry.id !== "string" || !entry.match) continue;
+    if (entry.match.kind === "site") {
+      if (matchesSiteRule(context, signature, entry.match.urlHost)) return entry.id;
+    } else if (entry.match.kind === "app") {
+      if (matchesAppRule(context, signature, entry.match)) return entry.id;
+    }
+  }
+  return null;
+}
+
+function resolveDictationTarget(context, matchers) {
+  return {
+    appCategory: classifyToneAppCategory(context),
+    matchedRuleId: matchAppDictationRule(context, matchers),
+  };
+}
+
+module.exports = {
+  classifyToneAppCategory,
+  isBrowserSignature,
+  matchAppDictationRule,
+  resolveDictationTarget,
+};

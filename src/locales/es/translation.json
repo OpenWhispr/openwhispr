@@ -7670,6 +7670,79 @@
       "turnOnCleanup": "Activar corrección de texto",
       "enabled": "Tonos y voces activados",
       "enabledDescription": "La corrección de texto, el asistente y los chats usan tu tono para cada tipo de app. Si está desactivado, usan el tono estándar."
+    },
+    "rules": {
+      "title": "Reglas de apps y sitios web",
+      "description": "Anula el estilo de escritura, idioma, traducción o comportamiento de pegado para apps y sitios específicos.",
+      "addRule": "Añadir regla",
+      "emptyTitle": "Aún no hay reglas de apps o sitios",
+      "emptyDescription": "Añade una regla para apps como Cursor o Terminal, o sitios como github.com, para personalizar el estilo, omitir la limpieza o cambiar la entrega.",
+      "saved": "Regla guardada",
+      "deleted": "Regla eliminada",
+      "toggleRule": "Activar o desactivar regla para {{name}}",
+      "kind": {
+        "app": "App",
+        "site": "Sitio web"
+      },
+      "summary": {
+        "customStyle": "Estilo personalizado",
+        "raw": "Sin procesar",
+        "defaultStyle": "Tono de categoría",
+        "translationOff": "Traducción desactivada",
+        "translateTo": "Traducir a {{language}}",
+        "copyOnly": "Solo copiar",
+        "autoPaste": "Pegado automático",
+        "keepInClipboard": "Mantener en portapapeles"
+      },
+      "styleModes": {
+        "inherit": "Predeterminado",
+        "inheritSub": "Categoría",
+        "preset": "Preajuste",
+        "presetSub": "Tono",
+        "custom": "Personalizado",
+        "customSub": "Nota de estilo",
+        "raw": "Sin cambios",
+        "rawSub": "Sin limpieza"
+      },
+      "examples": {
+        "technical": "Técnico",
+        "bullets": "Viñetas",
+        "concise": "Conciso"
+      },
+      "overrides": {
+        "title": "Más ajustes",
+        "summary": "Idioma, traducción, pegado",
+        "language": "Idioma",
+        "translation": "Traducción",
+        "delivery": "Entrega",
+        "deliveryDefault": "Predeterminado",
+        "deliveryPaste": "Pegar",
+        "deliveryCopyOnly": "Solo copiar",
+        "keepInClipboard": "Mantener texto en el portapapeles tras pegar",
+        "globalDefault": "Predeterminado global",
+        "forceOff": "Forzar desactivado"
+      },
+      "dialog": {
+        "addTitle": "Añadir regla",
+        "editTitle": "Editar regla",
+        "subtitle": "Personaliza el estilo de escritura y comportamiento para una app o sitio específico.",
+        "targetLabel": "App o sitio web",
+        "targetPlaceholder": "Busca una app o escribe un sitio (ej. github.com)",
+        "clearTarget": "Borrar selección",
+        "openNow": "Abiertas ahora",
+        "websites": "Sitios web",
+        "installed": "Instaladas",
+        "matchWebsite": "Aplicar al sitio {{host}}",
+        "matchCustomApp": "Aplicar a la app \"{{name}}\"",
+        "noMatches": "No hay apps coincidentes — escribe un dominio como github.com",
+        "websiteHint": "Coincide con pestañas en Chrome, Safari, Arc, Brave, Edge y Firefox (incluidos subdominios).",
+        "writingStyle": "Estilo de escritura",
+        "customPlaceholder": "Describe cómo debe estilizar el texto la limpieza (se aplica sobre la limpieza estándar)...",
+        "examplesLabel": "Ejemplos:",
+        "rawDescription": "Omite la limpieza con IA y entrega la transcripción literalmente.",
+        "saveRule": "Guardar regla"
+      },
+      "edit": "Editar"
     }
   },
   "productHelp": {

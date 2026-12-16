@@ -1,7 +1,11 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 
-const { classifyToneAppCategory } = require("../../src/helpers/toneAppCategories");
+const {
+  classifyToneAppCategory,
+  matchAppDictationRule,
+  resolveDictationTarget,
+} = require("../../src/helpers/toneAppCategories");
 
 const categoryOf = (appSignature, extra = {}) =>
   classifyToneAppCategory({ appSignature, ...extra });
@@ -177,4 +181,104 @@ test("a native app's title never changes its category", () => {
     "other"
   );
   assert.equal(categoryOf("Slack com.tinyspeck.slackmacgap", { windowTitle: "Gmail" }), "work");
+});
+
+test("app dictation rules match desktop apps by bundle id, exe, wm_class, and UWP title", () => {
+  const matchers = [
+    {
+      id: "r-cursor",
+      match: { kind: "app", appId: "com.todesktop.230313mzl4w4u92", appName: "Cursor" },
+    },
+    { id: "r-term", match: { kind: "app", appId: "com.apple.Terminal", appName: "Terminal" } },
+    { id: "r-code", match: { kind: "app", appId: "Code.exe", appName: "Visual Studio Code" } },
+    { id: "r-wa", match: { kind: "app", appName: "WhatsApp" } },
+  ];
+
+  assert.equal(
+    matchAppDictationRule({ appSignature: "Cursor com.todesktop.230313mzl4w4u92" }, matchers),
+    "r-cursor"
+  );
+  assert.equal(
+    matchAppDictationRule({ appSignature: "Terminal com.apple.Terminal" }, matchers),
+    "r-term"
+  );
+  assert.equal(
+    matchAppDictationRule({ appSignature: "Code.exe Chrome_WidgetWin_1" }, matchers),
+    "r-code"
+  );
+  assert.equal(
+    matchAppDictationRule(
+      { appSignature: "ApplicationFrameHost.exe ApplicationFrameWindow", windowTitle: "WhatsApp" },
+      matchers
+    ),
+    "r-wa"
+  );
+  assert.equal(matchAppDictationRule({ appSignature: "Notes com.apple.Notes" }, matchers), null);
+});
+
+test("website dictation rules match browsers by host, subdomain, and title fallback", () => {
+  const matchers = [
+    { id: "r-gh", match: { kind: "site", urlHost: "github.com" } },
+    { id: "r-jira", match: { kind: "site", urlHost: "atlassian.net" } },
+    { id: "r-docs", match: { kind: "site", urlHost: "docs.google.com" } },
+  ];
+
+  const chrome = "Google Chrome com.google.Chrome";
+  assert.equal(
+    matchAppDictationRule({ appSignature: chrome, urlHost: "github.com" }, matchers),
+    "r-gh"
+  );
+  assert.equal(
+    matchAppDictationRule({ appSignature: chrome, urlHost: "gist.github.com" }, matchers),
+    "r-gh"
+  );
+  assert.equal(
+    matchAppDictationRule({ appSignature: chrome, urlHost: "openwhispr.atlassian.net" }, matchers),
+    "r-jira"
+  );
+  // Title fallback when urlHost isn't exposed (Windows / Linux)
+  assert.equal(
+    matchAppDictationRule(
+      {
+        appSignature: "chrome.exe Chrome_WidgetWin_1",
+        windowTitle: "PR #12 - GitHub - Google Chrome",
+      },
+      matchers
+    ),
+    "r-gh"
+  );
+  assert.equal(
+    matchAppDictationRule(
+      { appSignature: "firefox", windowTitle: "Q4 Plan - Google Docs — Mozilla Firefox" },
+      matchers
+    ),
+    "r-docs"
+  );
+  assert.equal(
+    matchAppDictationRule(
+      { appSignature: "firefox", windowTitle: "OW-42 Fix bug - Jira — Mozilla Firefox" },
+      matchers
+    ),
+    "r-jira"
+  );
+  // Non-browser app never matches a site rule even if title contains GitHub
+  assert.equal(
+    matchAppDictationRule(
+      { appSignature: "Terminal com.apple.Terminal", windowTitle: "github.com - GitHub" },
+      matchers
+    ),
+    null
+  );
+});
+
+test("resolveDictationTarget returns both category and matchedRuleId", () => {
+  const matchers = [{ id: "r-slack", match: { kind: "app", appId: "com.tinyspeck.slackmacgap" } }];
+  assert.deepEqual(
+    resolveDictationTarget({ appSignature: "Slack com.tinyspeck.slackmacgap" }, matchers),
+    { appCategory: "work", matchedRuleId: "r-slack" }
+  );
+  assert.deepEqual(resolveDictationTarget({ appSignature: "Mail com.apple.mail" }, matchers), {
+    appCategory: "email",
+    matchedRuleId: null,
+  });
 });

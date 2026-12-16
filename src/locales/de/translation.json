@@ -7646,6 +7646,79 @@
       "turnOnCleanup": "Textbereinigung aktivieren",
       "enabled": "Ton & Stimme aktiviert",
       "enabledDescription": "Die Textbereinigung, der Assistent und Chats verwenden Ihren Ton für jede Art von App. Wenn deaktiviert, gilt der Standardton."
+    },
+    "rules": {
+      "title": "App- & Website-Regeln",
+      "description": "Schreibstil, Sprache, Übersetzung oder Einfügeverhalten für bestimmte Apps und Websites überschreiben.",
+      "addRule": "Regel hinzufügen",
+      "emptyTitle": "Noch keine App- oder Website-Regeln",
+      "emptyDescription": "Füge eine Regel für Apps wie Cursor oder Terminal oder Websites wie github.com hinzu, um Stil, Bereinigung oder Ausgabe anzupassen.",
+      "saved": "Regel gespeichert",
+      "deleted": "Regel gelöscht",
+      "toggleRule": "Regel für {{name}} umschalten",
+      "kind": {
+        "app": "App",
+        "site": "Website"
+      },
+      "summary": {
+        "customStyle": "Eigener Stil",
+        "raw": "Roh (keine Bereinigung)",
+        "defaultStyle": "Kategorie-Ton",
+        "translationOff": "Übersetzung aus",
+        "translateTo": "Übersetzen nach {{language}}",
+        "copyOnly": "Nur kopieren",
+        "autoPaste": "Auto-Einfügen",
+        "keepInClipboard": "In Zwischenablage behalten"
+      },
+      "styleModes": {
+        "inherit": "Standard",
+        "inheritSub": "Kategorie",
+        "preset": "Vorlage",
+        "presetSub": "Ton",
+        "custom": "Eigener",
+        "customSub": "Stilhinweis",
+        "raw": "Roh",
+        "rawSub": "Ohne Bereinigung"
+      },
+      "examples": {
+        "technical": "Technisch",
+        "bullets": "Stichpunkte",
+        "concise": "Prägnant"
+      },
+      "overrides": {
+        "title": "Weitere Überschreibungen",
+        "summary": "Sprache, Übersetzung, Einfügen",
+        "language": "Sprache",
+        "translation": "Übersetzung",
+        "delivery": "Ausgabe",
+        "deliveryDefault": "Standard",
+        "deliveryPaste": "Einfügen",
+        "deliveryCopyOnly": "Nur kopieren",
+        "keepInClipboard": "Text nach dem Einfügen in der Zwischenablage behalten",
+        "globalDefault": "Globaler Standard",
+        "forceOff": "Immer aus"
+      },
+      "dialog": {
+        "addTitle": "Regel hinzufügen",
+        "editTitle": "Regel bearbeiten",
+        "subtitle": "Schreibstil und Verhalten für eine bestimmte App oder Website anpassen.",
+        "targetLabel": "App oder Website",
+        "targetPlaceholder": "App suchen oder Website eingeben (z. B. github.com)",
+        "clearTarget": "Auswahl löschen",
+        "openNow": "Geöffnet",
+        "websites": "Websites",
+        "installed": "Installiert",
+        "matchWebsite": "Website {{host}} zuordnen",
+        "matchCustomApp": "App \"{{name}}\" zuordnen",
+        "noMatches": "Keine passende App — gib eine Domain wie github.com ein",
+        "websiteHint": "Funktioniert in Chrome, Safari, Arc, Brave, Edge und Firefox (inkl. Subdomains).",
+        "writingStyle": "Schreibstil",
+        "customPlaceholder": "Beschreibe den gewünschten Stil (wird zusätzlich zur Standard-Bereinigung angewendet)...",
+        "examplesLabel": "Beispiele:",
+        "rawDescription": "Überspringt die KI-Bereinigung und gibt die Transkription unverändert aus.",
+        "saveRule": "Regel speichern"
+      },
+      "edit": "Bearbeiten"
     }
   },
   "productHelp": {

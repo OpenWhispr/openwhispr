@@ -118,3 +118,127 @@ test("stored tones keep only the options each category offers", async (t) => {
     { ...DEFAULT_TONE_STYLES, personal: "very_casual", email: "excited" }
   );
 });
+
+test("app rule custom style appends onto full default cleanup prompt and overrides global custom prompt", async (t) => {
+  const { prompts, settings } = await loadModules(t);
+  const base = prompts.getCleanupSystemPrompt(null, ["OpenWhispr"], "en", "en");
+
+  // Even when the user has a global custom cleanup prompt, an explicit app rule wins
+  // and keeps the full default cleanup rules intact beneath the custom style suffix.
+  settings.useSettingsStore.getState().setCustomPrompt("cleanup", "Global custom prompt.");
+
+  const customRulePrompt = prompts.getCleanupSystemPrompt(null, ["OpenWhispr"], "en", "en", {
+    appCategory: "other",
+    customStyle: "Format as concise markdown bullet points.",
+    fromAppRule: true,
+  });
+  assert.ok(customRulePrompt.startsWith(base), "custom style layers on top of default cleanup");
+  assert.match(customRulePrompt, /Apply this style: Format as concise markdown bullet points\./);
+  assert.match(customRulePrompt, /Every other cleanup rule still applies\./);
+  assert.doesNotMatch(customRulePrompt, /Global custom prompt\./);
+
+  const presetRulePrompt = prompts.getCleanupSystemPrompt(null, ["OpenWhispr"], "en", "en", {
+    appCategory: "work",
+    tone: "excited",
+    fromAppRule: true,
+  });
+  assert.ok(presetRulePrompt.startsWith(base));
+  assert.match(presetRulePrompt, /Apply this tone: upbeat and enthusiastic\./);
+});
+
+test("Cloud cleanup composes default cleanup + custom style for app rules", async (t) => {
+  const { window, openwhispr, settings } = await loadModules(t);
+  const requests = [];
+  window.electronAPI.cloudReason = async (_text, options) => {
+    requests.push(options);
+    return { success: true, text: "ok" };
+  };
+  const ctx = {
+    getCustomDictionary: () => [],
+    getPreferredLanguage: () => "en",
+    getUiLanguage: () => "en",
+  };
+  settings.useSettingsStore.getState().setCustomPrompt("cleanup", "Global custom prompt.");
+
+  await openwhispr.call({
+    text: "hey",
+    model: "",
+    agentName: null,
+    config: {
+      inferenceScope: "dictationCleanup",
+      toneStyle: {
+        appCategory: "other",
+        customStyle: "Write concise technical prose.",
+        fromAppRule: true,
+      },
+    },
+    ctx,
+  });
+
+  assert.equal("tone" in requests[0], false);
+  assert.equal("appCategory" in requests[0], false);
+  assert.ok(requests[0].customPrompt.includes("Write concise technical prose."));
+  assert.ok(
+    requests[0].customPrompt.length > 200,
+    "sends full default cleanup prompt + style suffix, not bare 1-sentence instruction"
+  );
+  assert.doesNotMatch(requests[0].customPrompt, /Global custom prompt\./);
+
+  await openwhispr.call({
+    text: "hey",
+    model: "",
+    agentName: null,
+    config: {
+      inferenceScope: "dictationCleanup",
+      toneStyle: {
+        appCategory: "work",
+        tone: "casual",
+        fromAppRule: true,
+      },
+    },
+    ctx,
+  });
+
+  assert.equal(requests[1].customPrompt, undefined);
+  assert.equal(requests[1].tone, "casual");
+  assert.equal(requests[1].appCategory, "work");
+});
+
+test("normalizeSiteHost and normalizeAppRules sanitize persisted rules", async (t) => {
+  const { toneStyle } = await loadModules(t);
+  const { normalizeSiteHost, normalizeAppRules, resolveDictationToneStyle, DEFAULT_TONE_STYLES } =
+    toneStyle;
+
+  assert.equal(normalizeSiteHost("https://www.GitHub.com/OpenWhispr/openwhispr"), "github.com");
+  assert.equal(normalizeSiteHost("not a host"), "");
+
+  const rules = normalizeAppRules(
+    JSON.stringify([
+      {
+        id: "r1",
+        enabled: true,
+        name: "GitHub",
+        match: { kind: "site", urlHost: "https://www.github.com/pulls" },
+        style: { mode: "custom", instruction: "Use markdown bullets." },
+        overrides: { language: "en", autoPaste: false },
+      },
+      {
+        id: "r2",
+        enabled: true,
+        name: "Terminal",
+        match: { kind: "app", appId: "com.apple.Terminal", appName: "Terminal" },
+        style: { mode: "raw" },
+      },
+      { id: "bad", match: { kind: "site", urlHost: "invalid" } },
+    ])
+  );
+
+  assert.equal(rules.length, 2);
+  assert.equal(rules[0].match.urlHost, "github.com");
+  assert.deepEqual(resolveDictationToneStyle(DEFAULT_TONE_STYLES, "other", rules[0]), {
+    appCategory: "other",
+    customStyle: "Use markdown bullets.",
+    fromAppRule: true,
+  });
+  assert.equal(resolveDictationToneStyle(DEFAULT_TONE_STYLES, "other", rules[1]), null);
+});

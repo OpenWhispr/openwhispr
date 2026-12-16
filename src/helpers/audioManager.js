@@ -167,8 +167,17 @@ import {
 } from "./dictationAgentInference";
 import { providerSupportsImages } from "../services/ai/inferenceProviders";
 import { resolveDictationTranslationInference } from "./dictationTranslationInference";
-import { resolvePrompt, appendScreenContextSuffix } from "../config/prompts";
-import { resolveDictationToneStyle } from "../config/toneStyle";
+import {
+  resolvePrompt,
+  appendScreenContextSuffix,
+  resolveCloudCleanupTonePayload,
+} from "../config/prompts";
+import {
+  findAppRuleById,
+  hasLanguageOverrideRule,
+  resolveDictationToneStyle,
+  toMainProcessRuleMatchers,
+} from "../config/toneStyle";
 import { selectionEditToneSentence } from "../config/prompts/toneStyle";
 import { syncService } from "../services/SyncService.js";
 import { evaluateFinishedRecording, withSalvageWarning } from "./recordingValidation";
@@ -425,6 +434,33 @@ function translationChainReachable(settings) {
   return resolveDictationTranslationInference(settings, {
     isCloudTranslation: isCloudTranslationMode(),
   }).reachable;
+}
+
+function applyAppRuleOverrides(settings, matchedRule, baseTranslationRequested) {
+  if (!matchedRule) {
+    return { settings, translationRequested: baseTranslationRequested, skipCleanup: false };
+  }
+  const effectiveSettings = { ...settings };
+  if (matchedRule.overrides?.language) {
+    effectiveSettings.preferredLanguage = matchedRule.overrides.language;
+  }
+  let effectiveTranslationRequested = baseTranslationRequested;
+  if (matchedRule.overrides?.translationTarget === "off") {
+    effectiveTranslationRequested = false;
+  } else if (matchedRule.overrides?.translationTarget) {
+    effectiveTranslationRequested = true;
+    effectiveSettings.useDictationTranslation = true;
+    effectiveSettings.translationTargetLanguage = matchedRule.overrides.translationTarget;
+  }
+  const skipCleanup = matchedRule.style?.mode === "raw";
+  if (skipCleanup) {
+    effectiveSettings.useCleanupModel = false;
+  }
+  return {
+    settings: effectiveSettings,
+    translationRequested: effectiveTranslationRequested,
+    skipCleanup,
+  };
 }
 
 function resolveReasoningRoute(
@@ -1017,6 +1053,9 @@ class AudioManager {
     this._activeProcessingPipeline = null;
     this.screenContextPromise = null;
     this.toneStylePromise = null;
+    this.resolvedDictationTarget = null;
+    this.activeRuleLanguageOverride = null;
+    this.pendingDeliveryOverrides = null;
     this.lastToneAppCategory = null;
     this.toneStyleStartDeadline = 0;
     this.selectionCapturePromise = null;
@@ -1307,6 +1346,9 @@ class AudioManager {
     // off). A live voice-agent start re-captures right after this call.
     this.screenContextPromise = null;
     this.toneStylePromise = null;
+    this.resolvedDictationTarget = null;
+    this.activeRuleLanguageOverride = null;
+    this.pendingDeliveryOverrides = null;
     // Same for a prefetched selection: bounded to one recording, so a read taken
     // in an earlier app can never be edited in place by this command.
     this.selectionCapturePromise = null;
@@ -1322,6 +1364,9 @@ class AudioManager {
   getEffectiveSttLanguage(settings) {
     if (this.translationRequested) {
       return settings.translationSourceLanguage || "auto";
+    }
+    if (this.activeRuleLanguageOverride) {
+      return this.activeRuleLanguageOverride;
     }
     return settings.preferredLanguage;
   }
@@ -1368,30 +1413,80 @@ class AudioManager {
 
   // Kicked off at dictation start while Tone & Style is on, so the target app
   // is classified while the user speaks. Only a dictation that captured its
-  // app gets a tone: a retried or re-run transcription has no target.
+  // app gets a tone or app rule: a retried or re-run transcription has no target.
   beginToneStyleCapture() {
-    this.toneStylePromise =
-      window.electronAPI?.captureDictationAppCategory?.()?.catch(() => null) ?? null;
-    // A Hosted STT start waits at most 250 ms from here for the app, so the wait
-    // overlaps the mic opening instead of delaying the start cue after it.
+    this.resolvedDictationTarget = null;
+    this.activeRuleLanguageOverride = null;
+    this.pendingDeliveryOverrides = null;
+    const matchers = toMainProcessRuleMatchers(getSettings().appDictationRules);
+    const resolveCall = window.electronAPI?.resolveDictationTarget
+      ? window.electronAPI.resolveDictationTarget(matchers)
+      : window.electronAPI?.captureDictationAppCategory?.().then((appCategory) => ({
+          appCategory,
+          matchedRuleId: null,
+        }));
+    this.toneStylePromise = resolveCall?.catch(() => null) ?? null;
+    // A Hosted STT or language-override start waits at most 250 ms from here for
+    // the app, so the wait overlaps the mic opening instead of delaying the cue.
     this.toneStyleStartDeadline = performance.now() + 250;
+  }
+
+  async resolveActiveDictationTarget(timeoutMs = 1500) {
+    if (this.resolvedDictationTarget !== null) return this.resolvedDictationTarget;
+    const pending = this.toneStylePromise;
+    const settings = getSettings();
+    if (!pending || !settings.toneStyleEnabled) return null;
+
+    const sentinel = Symbol("timeout");
+    const raw = await Promise.race([
+      pending,
+      new Promise((resolve) => setTimeout(() => resolve(sentinel), Math.max(0, timeoutMs))),
+    ]);
+    if (raw === sentinel) return null;
+
+    this.toneStylePromise = null;
+    const appCategory =
+      typeof raw === "string"
+        ? raw
+        : raw && typeof raw.appCategory === "string"
+          ? raw.appCategory
+          : null;
+    const matchedRule = findAppRuleById(settings.appDictationRules, raw?.matchedRuleId);
+    const resolved = { appCategory, matchedRule };
+    this.resolvedDictationTarget = resolved;
+
+    if (matchedRule?.overrides?.language) {
+      this.activeRuleLanguageOverride = matchedRule.overrides.language;
+    }
+    if (
+      matchedRule?.overrides &&
+      (typeof matchedRule.overrides.autoPaste === "boolean" ||
+        typeof matchedRule.overrides.keepInClipboard === "boolean")
+    ) {
+      this.pendingDeliveryOverrides = {
+        ...(typeof matchedRule.overrides.autoPaste === "boolean"
+          ? { autoPaste: matchedRule.overrides.autoPaste }
+          : {}),
+        ...(typeof matchedRule.overrides.keepInClipboard === "boolean"
+          ? { keepInClipboard: matchedRule.overrides.keepInClipboard }
+          : {}),
+      };
+    }
+
+    return resolved;
   }
 
   // Consumed by the cleanup route, and by an agent command's rewrite of the
   // selection. Translation keeps its source's tone.
   async consumeToneStyle() {
-    const pending = this.toneStylePromise;
-    this.toneStylePromise = null;
+    const target = await this.resolveActiveDictationTarget();
     const settings = getSettings();
-    if (!pending || !settings.toneStyleEnabled) return null;
-    // Classification lands while the user speaks (a Wayland AT-SPI target takes
-    // about a second); the race only guards the paste path if the IPC ever
-    // hangs, and an unknown app reads as other.
-    const appCategory = await Promise.race([
-      pending,
-      new Promise((resolve) => setTimeout(() => resolve(null), 1500)),
-    ]);
-    const toneStyle = resolveDictationToneStyle(settings.toneStyles, appCategory);
+    if (!target || !settings.toneStyleEnabled) return null;
+    const toneStyle = resolveDictationToneStyle(
+      settings.toneStyles,
+      target.appCategory,
+      target.matchedRule
+    );
     logger.logReasoning("TONE_STYLE", toneStyle);
     return toneStyle;
   }
@@ -2652,6 +2747,13 @@ class AudioManager {
         }
         settings = getSettings();
       }
+      if (
+        settings.toneStyleEnabled &&
+        hasLanguageOverrideRule(settings.appDictationRules) &&
+        this.toneStylePromise
+      ) {
+        await this.resolveActiveDictationTarget(300);
+      }
       const useLocalWhisper = settings.useLocalWhisper;
       const localProvider = settings.localTranscriptionProvider;
       const whisperModel = settings.whisperModel;
@@ -2756,6 +2858,9 @@ class AudioManager {
       // the whole recording.
       result = withSalvageWarning(result, metadata.salvagedRecording && !result?.decodedRawWav);
 
+      if (this.toneStylePromise && !this.resolvedDictationTarget) {
+        await this.resolveActiveDictationTarget(300);
+      }
       result = {
         ...result,
         // Every lane's recording names its capture, as OpenWhispr Cloud's
@@ -3529,10 +3634,14 @@ class AudioManager {
         : {}),
       ...(this.pendingSelectionEdit ? { selectionEdit: this.pendingSelectionEdit } : {}),
       ...(this.pendingCleanupFailure ? { cleanupFailure: this.pendingCleanupFailure } : {}),
+      ...(this.pendingDeliveryOverrides
+        ? { deliveryOverrides: this.pendingDeliveryOverrides }
+        : {}),
     };
     this.pendingAssistantConversation = null;
     this.pendingSelectionEdit = null;
     this.pendingCleanupFailure = null;
+    this.pendingDeliveryOverrides = null;
     return extras;
   }
 
@@ -3716,12 +3825,12 @@ class AudioManager {
     });
   }
 
-  async isReasoningAvailable() {
+  async isReasoningAvailable(settingsOverride = null) {
     if (typeof window === "undefined") {
       return false;
     }
 
-    const s = getSettings();
+    const s = settingsOverride || getSettings();
     const useReasoning =
       !!s.useCleanupModel || dictationAgentReachable(s) || translationChainReachable(s);
     const now = Date.now();
@@ -3731,11 +3840,12 @@ class AudioManager {
       return managed.kind === "managed" ? `managed:${managed.provider}` : managed.kind;
     }).join("|");
     const cacheValid =
+      !settingsOverride &&
       this.reasoningAvailabilityCache &&
       now < this.reasoningAvailabilityCache.expiresAt &&
       this.cachedReasoningPreference === useReasoning &&
       this.cachedReasoningManagedKey === managedKey;
-    this.cachedReasoningManagedKey = managedKey;
+    if (!settingsOverride) this.cachedReasoningManagedKey = managedKey;
 
     if (cacheValid) {
       return this.reasoningAvailabilityCache.value;
@@ -3998,7 +4108,13 @@ class AudioManager {
 
     const cleanupModel = getEffectiveCleanupModel();
     const isCloud = isCloudCleanupMode();
-    const settings = getSettings();
+    const baseSettings = getSettings();
+    const activeTarget = !wasCancelled() ? await this.resolveActiveDictationTarget() : null;
+    const { settings, translationRequested: effectiveTranslationRequested } = applyAppRuleOverrides(
+      baseSettings,
+      activeTarget?.matchedRule,
+      this.translationRequested
+    );
     const cleanupProvider = settings.cleanupProvider || "auto";
     const cleanupReachable = !!settings.useCleanupModel && (!!cleanupModel || isCloud);
     const agentName =
@@ -4011,7 +4127,7 @@ class AudioManager {
     if (
       providerCleanedText &&
       !this.voiceAgentRequested &&
-      !this.translationRequested &&
+      !effectiveTranslationRequested &&
       providerCleanupStandsIn(settings, {
         cleanupReachable,
         providerLlmAllowed: canUseAssemblyAiRewrite(),
@@ -4031,7 +4147,7 @@ class AudioManager {
     }
     if (
       !cleanupReachable &&
-      !(this.translationRequested && translationChainReachable(settings)) &&
+      !(effectiveTranslationRequested && translationChainReachable(settings)) &&
       // A voice-assistant command always routes: standalone commands go to the
       // assistant, which reports a missing model in-conversation.
       !this.voiceAgentRequested
@@ -4043,7 +4159,9 @@ class AudioManager {
       return normalizedText;
     }
 
-    const useReasoning = this.voiceAgentRequested || (await this.isReasoningAvailable());
+    const useReasoning =
+      this.voiceAgentRequested ||
+      (await this.isReasoningAvailable(activeTarget?.matchedRule ? settings : null));
     if (wasCancelled()) return normalizedText;
 
     logger.logReasoning("REASONING_CHECK", {
@@ -4068,12 +4186,12 @@ class AudioManager {
           settings,
           agentName,
           this.voiceAgentRequested,
-          this.translationRequested,
+          effectiveTranslationRequested,
           screenContext,
           undefined,
           transcriptLanguage
         );
-        if (this.translationRequested && route.kind !== "translation") {
+        if (effectiveTranslationRequested && route.kind !== "translation") {
           this.notifyTranslationFallback("unreachable");
         }
         this._noteCleanupRoute(settings, route);
@@ -4410,19 +4528,22 @@ class AudioManager {
       const agentName = getAgentName();
       const screenContext = this.voiceAgentRequested ? await this.consumeScreenContext() : null;
       throwIfRecordingCancelled(wasCancelled, rawText);
+      const activeTarget = !wasCancelled() ? await this.resolveActiveDictationTarget() : null;
+      const { settings: effectiveSettings, translationRequested: effectiveTranslationRequested } =
+        applyAppRuleOverrides(settings, activeTarget?.matchedRule, this.translationRequested);
       const route = resolveReasoningRoute(
         processedText,
-        settings,
+        effectiveSettings,
         agentName,
         this.voiceAgentRequested,
-        this.translationRequested,
+        effectiveTranslationRequested,
         screenContext,
         result.sttLanguage
       );
-      if (this.translationRequested && route.kind !== "translation") {
+      if (effectiveTranslationRequested && route.kind !== "translation") {
         this.notifyTranslationFallback("unreachable");
       }
-      this._noteCleanupRoute(settings, route);
+      this._noteCleanupRoute(effectiveSettings, route);
       // A cancelled upload can still resolve after the next dictation started;
       // reading the tone then would take that dictation's app.
       const toneStyle =
@@ -4442,19 +4563,23 @@ class AudioManager {
           );
           if (hasTextContent(reasoned)) processedText = reasoned;
         } else if (route.kind === "cleanup" && isCloudCleanup) {
-          const customPrompt = this.getCustomPrompt();
-          const context = this.getEffectiveCleanupLanguageContext(settings);
+          const { customPrompt, toneFields } = resolveCloudCleanupTonePayload(
+            toneStyle,
+            this.getCustomPrompt(),
+            effectiveSettings.uiLanguage || "en"
+          );
+          const context = this.getEffectiveCleanupLanguageContext(effectiveSettings);
           const reasonResult = await withSessionRefresh(async () => {
             throwIfRecordingCancelled(wasCancelled);
             const res = await window.electronAPI.cloudReason(processedText, {
               agentName,
               promptMode: "cleanup",
               purpose: "cleanup",
-              ...getCloudLlmDictionaryFields(settings),
+              ...getCloudLlmDictionaryFields(effectiveSettings),
               customPrompt,
-              ...toneStyle,
+              ...toneFields,
               ...context,
-              locale: settings.uiLanguage || "en",
+              locale: effectiveSettings.uiLanguage || "en",
               streamingFallbackReason,
               hostedSttLanguageRouting: metadata.hostedSttLanguageRouting,
               hostedSttCleanup: metadata.hostedSttCleanup,
@@ -4502,7 +4627,7 @@ class AudioManager {
         } else if (route.kind === "translation") {
           const chainResult = await this.runTranslationChain({
             text: processedText,
-            settings,
+            settings: effectiveSettings,
             agentName,
             route,
             wasCancelled,
@@ -5835,6 +5960,7 @@ class AudioManager {
       voiceAgentRequested = this.voiceAgentRequested,
       translationRequested = this.translationRequested,
       appCategory = null,
+      matchedRule = null,
     } = {}
   ) {
     const hasPipeline =
@@ -5855,10 +5981,18 @@ class AudioManager {
     return {
       agentName: getAgentName() || "",
       ...getCloudLlmDictionaryFields(settings),
-      customPrompt: this.getCustomPrompt(),
-      ...(this.cleanupTakesTone(settings)
-        ? resolveDictationToneStyle(settings.toneStyles, appCategory)
-        : {}),
+      ...(() => {
+        const toneStyle =
+          matchedRule || this.cleanupTakesTone(settings)
+            ? resolveDictationToneStyle(settings.toneStyles, appCategory, matchedRule)
+            : null;
+        const { customPrompt, toneFields } = resolveCloudCleanupTonePayload(
+          toneStyle,
+          this.getCustomPrompt(),
+          settings.uiLanguage || "en"
+        );
+        return { customPrompt, ...toneFields };
+      })(),
       ...this.getEffectiveCleanupLanguageContext(settings),
       locale: settings.uiLanguage || "en",
     };
@@ -6518,17 +6652,23 @@ class AudioManager {
       // then (a Wayland AT-SPI target takes about a second) gets no combined
       // cleanup: /api/reason cleans up in its tone at stop.
       const pipelineSettings = getSettings();
-      if (
+      const needsPipelineToneWait =
         (providerName === HOSTED_STT_PROVIDER || providerName === "gemini") &&
-        this.cleanupTakesTone(pipelineSettings) &&
-        this.getPipelineCleanupOptions(pipelineSettings)
-      ) {
+        (this.cleanupTakesTone(pipelineSettings) ||
+          (pipelineSettings.toneStyleEnabled &&
+            Array.isArray(pipelineSettings.appDictationRules) &&
+            pipelineSettings.appDictationRules.some((r) => r.enabled))) &&
+        this.getPipelineCleanupOptions(pipelineSettings);
+      const needsLanguageWait =
+        pipelineSettings.toneStyleEnabled &&
+        hasLanguageOverrideRule(pipelineSettings.appDictationRules) &&
+        Boolean(this.toneStylePromise);
+      let earlyTarget = null;
+      if (needsPipelineToneWait || needsLanguageWait) {
         heldFrames ??= [];
         const waitMs = Math.max(0, this.toneStyleStartDeadline - performance.now());
-        this.lastToneAppCategory = await Promise.race([
-          this.toneStylePromise,
-          new Promise((resolve) => setTimeout(() => resolve(null), waitMs)),
-        ]);
+        earlyTarget = await this.resolveActiveDictationTarget(waitMs);
+        this.lastToneAppCategory = earlyTarget?.appCategory ?? null;
       }
       if (startWasCancelled()) {
         // cancelStreamingRecording waits for this settlement before it
@@ -6536,11 +6676,20 @@ class AudioManager {
         this._settleStreamingStart();
         return false;
       }
+      const ruleDisablesCombinedCleanup =
+        earlyTarget?.matchedRule?.style?.mode === "raw" ||
+        earlyTarget?.matchedRule?.style?.mode === "custom" ||
+        Boolean(earlyTarget?.matchedRule?.overrides?.translationTarget);
       this._activePipelineOptions =
-        this.cleanupTakesTone(pipelineSettings) && !this.lastToneAppCategory
+        ruleDisablesCombinedCleanup ||
+        ((this.cleanupTakesTone(pipelineSettings) ||
+          (pipelineSettings.toneStyleEnabled &&
+            pipelineSettings.appDictationRules?.some((r) => r.enabled))) &&
+          !this.lastToneAppCategory)
           ? undefined
           : this.getPipelineCleanupOptions(pipelineSettings, {
               appCategory: this.lastToneAppCategory,
+              matchedRule: earlyTarget?.matchedRule ?? null,
             });
 
       // 4. Connect WebSocket.
@@ -6977,6 +7126,9 @@ class AudioManager {
     this.pendingCleanupFailure = null;
     this.screenContextPromise = null;
     this.toneStylePromise = null;
+    this.resolvedDictationTarget = null;
+    this.activeRuleLanguageOverride = null;
+    this.pendingDeliveryOverrides = null;
     this.selectionCapturePromise = null;
   }
 
@@ -7527,20 +7679,23 @@ class AudioManager {
       const agentName = getAgentName();
       const screenContext = this.voiceAgentRequested ? await this.consumeScreenContext() : null;
       if (wasCancelled()) return keepFencedTranscript();
+      const activeTarget = await this.resolveActiveDictationTarget();
+      const { settings: effectiveStSettings, translationRequested: effectiveTranslationRequested } =
+        applyAppRuleOverrides(stSettings, activeTarget?.matchedRule, this.translationRequested);
       const route = resolveReasoningRoute(
         finalText,
-        stSettings,
+        effectiveStSettings,
         agentName,
         this.voiceAgentRequested,
-        this.translationRequested,
+        effectiveTranslationRequested,
         screenContext,
         streamingSttLanguage,
         transcriptLanguage
       );
-      if (this.translationRequested && route.kind !== "translation") {
+      if (effectiveTranslationRequested && route.kind !== "translation") {
         this.notifyTranslationFallback("unreachable");
       }
-      this._noteCleanupRoute(stSettings, route);
+      this._noteCleanupRoute(effectiveStSettings, route);
       const isCloudCleanup = isCloudCleanupMode();
       const toneStyle = route.kind === "cleanup" ? await this.consumeToneStyle() : null;
 
@@ -7563,8 +7718,15 @@ class AudioManager {
             "streaming"
           );
         } else if (route.kind === "cleanup" && isCloudCleanup) {
-          const customPrompt = this.getCustomPrompt();
-          const context = this.getEffectiveCleanupLanguageContext(stSettings, transcriptLanguage);
+          const { customPrompt, toneFields } = resolveCloudCleanupTonePayload(
+            toneStyle,
+            this.getCustomPrompt(),
+            effectiveStSettings.uiLanguage || "en"
+          );
+          const context = this.getEffectiveCleanupLanguageContext(
+            effectiveStSettings,
+            transcriptLanguage
+          );
           // ASR finished but the combined cleanup didn't: paste the raw text, as
           // any other failed cleanup does. Graceful status:"fallback" still falls
           // through to /api/reason below.
@@ -7575,6 +7737,7 @@ class AudioManager {
             );
           }
           combinedCleanup =
+            !activeTarget?.matchedRule?.style?.mode?.match?.(/^(raw|custom)$/) &&
             pipelineFinal?.cleanupStatus === "complete" &&
             pipelineFinal.cleanupOptions?.cleanupScript === context.cleanupScript &&
             JSON.stringify(pipelineFinal.cleanupOptions) ===
@@ -7591,11 +7754,11 @@ class AudioManager {
                   agentName,
                   promptMode: "cleanup",
                   purpose: "cleanup",
-                  ...getCloudLlmDictionaryFields(stSettings),
+                  ...getCloudLlmDictionaryFields(effectiveStSettings),
                   customPrompt,
-                  ...toneStyle,
+                  ...toneFields,
                   ...context,
-                  locale: stSettings.uiLanguage || "en",
+                  locale: effectiveStSettings.uiLanguage || "en",
                   sttProvider: providerName,
                   sttModel: streamingSttModel,
                   sttProcessingMs: streamingSttProcessingMs,
@@ -7656,7 +7819,7 @@ class AudioManager {
         } else if (route.kind === "translation") {
           const chainResult = await this.runTranslationChain({
             text: finalText,
-            settings: stSettings,
+            settings: effectiveStSettings,
             agentName,
             route,
             wasCancelled,
@@ -7876,6 +8039,9 @@ class AudioManager {
         clientTranscriptionId,
         analyticsOccurredAt: resultAnalyticsOccurredAt,
       });
+      if (this.toneStylePromise && !this.resolvedDictationTarget) {
+        await this.resolveActiveDictationTarget(300);
+      }
       delivery.resultHandled = this.onTranscriptionComplete?.(
         {
           success: true,

@@ -7646,6 +7646,79 @@
       "turnOnCleanup": "テキスト補正をオンにする",
       "enabled": "トーンとボイスを有効化",
       "enabledDescription": "テキスト補正、アシスタント、チャットがアプリの種類ごとにあなたのトーンを使います。オフのときは標準のトーンになります。"
+    },
+    "rules": {
+      "title": "アプリ・Webサイト別ルール",
+      "description": "特定のアプリやWebサイトごとに、文体・言語・翻訳・貼り付け動作を上書きします。",
+      "addRule": "ルールを追加",
+      "emptyTitle": "アプリやWebサイトのルールはまだありません",
+      "emptyDescription": "CursorやTerminalなどのアプリ、またはgithub.comなどのサイトにルールを追加して、文体や貼り付け動作をカスタマイズできます。",
+      "saved": "ルールを保存しました",
+      "deleted": "ルールを削除しました",
+      "toggleRule": "{{name}}のルールを切り替え",
+      "kind": {
+        "app": "アプリ",
+        "site": "Webサイト"
+      },
+      "summary": {
+        "customStyle": "カスタムスタイル",
+        "raw": "そのまま（整形なし）",
+        "defaultStyle": "カテゴリのトーン",
+        "translationOff": "翻訳オフ",
+        "translateTo": "{{language}}に翻訳",
+        "copyOnly": "コピーのみ",
+        "autoPaste": "自動貼り付け",
+        "keepInClipboard": "クリップボードに保持"
+      },
+      "styleModes": {
+        "inherit": "デフォルト",
+        "inheritSub": "カテゴリ",
+        "preset": "プリセット",
+        "presetSub": "トーン",
+        "custom": "カスタム",
+        "customSub": "スタイル指示",
+        "raw": "そのまま",
+        "rawSub": "整形なし"
+      },
+      "examples": {
+        "technical": "技術向け",
+        "bullets": "箇条書き",
+        "concise": "簡潔"
+      },
+      "overrides": {
+        "title": "詳細オーバーライド",
+        "summary": "言語・翻訳・貼り付け",
+        "language": "言語",
+        "translation": "翻訳",
+        "delivery": "出力方法",
+        "deliveryDefault": "デフォルト",
+        "deliveryPaste": "貼り付け",
+        "deliveryCopyOnly": "コピーのみ",
+        "keepInClipboard": "貼り付け後もクリップボードにテキストを保持する",
+        "globalDefault": "グローバル設定",
+        "forceOff": "強制オフ"
+      },
+      "dialog": {
+        "addTitle": "ルールを追加",
+        "editTitle": "ルールを編集",
+        "subtitle": "特定のアプリやWebサイト向けの文体と動作を設定します。",
+        "targetLabel": "アプリまたはWebサイト",
+        "targetPlaceholder": "アプリを検索、またはドメインを入力（例: github.com）",
+        "clearTarget": "選択をクリア",
+        "openNow": "起動中",
+        "websites": "Webサイト",
+        "installed": "インストール済み",
+        "matchWebsite": "Webサイト {{host}} を対象にする",
+        "matchCustomApp": "アプリ「{{name}}」を対象にする",
+        "noMatches": "一致するアプリがありません — github.com のようにドメインを入力してください",
+        "websiteHint": "Chrome、Safari、Arc、Brave、Edge、Firefoxのタブ（サブドメイン含む）に一致します。",
+        "writingStyle": "文体・スタイル",
+        "customPlaceholder": "このアプリでのスタイル指示を入力（通常の整形ルールに加えて適用されます）...",
+        "examplesLabel": "例:",
+        "rawDescription": "AI整形をスキップし、文字起こし結果をそのまま出力します。",
+        "saveRule": "ルールを保存"
+      },
+      "edit": "編集"
     }
   },
   "productHelp": {

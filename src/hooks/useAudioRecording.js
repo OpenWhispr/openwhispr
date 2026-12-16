@@ -421,8 +421,12 @@ export const useAudioRecording = (toast, options = {}) => {
         }
 
         // Tone & Style names the app being dictated into while the user speaks,
-        // for cleanup and for a selection the assistant edits in place there.
-        if (getSettings().toneStyleEnabled && !translationRequested) {
+        // for cleanup, app/website rules, and in-place selection edits.
+        const toneSettings = getSettings();
+        const hasEnabledRules =
+          Array.isArray(toneSettings.appDictationRules) &&
+          toneSettings.appDictationRules.some((r) => r.enabled);
+        if (toneSettings.toneStyleEnabled && (!translationRequested || hasEnabledRules)) {
           audioManagerRef.current.beginToneStyleCapture();
         }
 
@@ -1141,7 +1145,22 @@ export const useAudioRecording = (toast, options = {}) => {
           }
 
           const isStreaming = result.source?.includes("streaming");
-          const { autoPasteEnabled, keepTranscriptionInClipboard } = getSettings();
+          const {
+            autoPasteEnabled: globalAutoPasteEnabled,
+            keepTranscriptionInClipboard: globalKeepTranscriptionInClipboard,
+          } = getSettings();
+          const deliveryOverrides = result.deliveryOverrides;
+          const autoPasteEnabled =
+            typeof deliveryOverrides?.autoPaste === "boolean"
+              ? deliveryOverrides.autoPaste
+              : globalAutoPasteEnabled;
+          // Copy-only rules always write to clipboard even when global keep-in-clipboard is off.
+          const keepTranscriptionInClipboard =
+            deliveryOverrides?.autoPaste === false
+              ? true
+              : typeof deliveryOverrides?.keepInClipboard === "boolean"
+                ? deliveryOverrides.keepInClipboard
+                : globalKeepTranscriptionInClipboard;
 
           const persistencePromise = audioManagerRef.current
             .saveTranscription(result.text, result.rawText ?? result.text, {

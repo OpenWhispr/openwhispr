@@ -8232,6 +8232,79 @@
       "turnOnCleanup": "تشغيل تنظيف النص",
       "enabled": "النبرات والأصوات مفعّلة",
       "enabledDescription": "يستخدم تنظيف النص والمساعد والمحادثات نبرتك لكل نوع من التطبيقات. عند الإيقاف، تُستخدم النبرة القياسية."
+    },
+    "rules": {
+      "title": "قواعد التطبيقات والمواقع",
+      "description": "تخصيص أسلوب الكتابة أو اللغة أو الترجمة أو سلوك اللصق لتطبيقات ومواقع محددة.",
+      "addRule": "إضافة قاعدة",
+      "emptyTitle": "لا توجد قواعد للتطبيقات أو المواقع بعد",
+      "emptyDescription": "أضف قاعدة لتطبيقات مثل Cursor أو Terminal، أو مواقع مثل github.com، لتخصيص الأسلوب أو تخطي التنظيف أو تغيير التسليم.",
+      "saved": "تم حفظ القاعدة",
+      "deleted": "تم حذف القاعدة",
+      "toggleRule": "تبديل القاعدة لـ {{name}}",
+      "kind": {
+        "app": "تطبيق",
+        "site": "موقع"
+      },
+      "summary": {
+        "customStyle": "أسلوب مخصص",
+        "raw": "نص خام (بدون تنظيف)",
+        "defaultStyle": "نبرة الفئة",
+        "translationOff": "الترجمة متوقفة",
+        "translateTo": "الترجمة إلى {{language}}",
+        "copyOnly": "نسخ فقط",
+        "autoPaste": "لصق تلقائي",
+        "keepInClipboard": "الاحتفاظ في الحافظة"
+      },
+      "styleModes": {
+        "inherit": "افتراضي",
+        "inheritSub": "الفئة",
+        "preset": "معد مسبقاً",
+        "presetSub": "نبرة",
+        "custom": "مخصص",
+        "customSub": "ملاحظة أسلوب",
+        "raw": "خام",
+        "rawSub": "بدون تنظيف"
+      },
+      "examples": {
+        "technical": "تقني",
+        "bullets": "نقاط",
+        "concise": "موجز"
+      },
+      "overrides": {
+        "title": "تجاوزات إضافية",
+        "summary": "اللغة والترجمة واللصق",
+        "language": "اللغة",
+        "translation": "الترجمة",
+        "delivery": "التسليم",
+        "deliveryDefault": "افتراضي",
+        "deliveryPaste": "لصق",
+        "deliveryCopyOnly": "نسخ فقط",
+        "keepInClipboard": "الاحتفاظ بالنص في الحافظة بعد اللصق",
+        "globalDefault": "الافتراضي العام",
+        "forceOff": "إيقاف إجباري"
+      },
+      "dialog": {
+        "addTitle": "إضافة قاعدة",
+        "editTitle": "تعديل القاعدة",
+        "subtitle": "خصص أسلوب الكتابة والسلوك لتطبيق أو موقع محدد.",
+        "targetLabel": "التطبيق أو الموقع",
+        "targetPlaceholder": "ابحث عن تطبيق أو أدخل موقعاً (مثل github.com)",
+        "clearTarget": "مسح الاختيار",
+        "openNow": "مفتوح الآن",
+        "websites": "المواقع",
+        "installed": "مثبت",
+        "matchWebsite": "مطابقة الموقع {{host}}",
+        "matchCustomApp": "مطابقة التطبيق \"{{name}}\"",
+        "noMatches": "لا يوجد تطبيق مطابق — اكتب نطاقاً مثل github.com",
+        "websiteHint": "يطابق علامات التبويب في Chrome وSafari وArc وBrave وEdge وFirefox (بما في ذلك النطاقات الفرعية).",
+        "writingStyle": "أسلوب الكتابة",
+        "customPlaceholder": "صف كيف يجب أن ينسق التنظيف النص هنا (يُطبّق فوق التنظيف القياسي)...",
+        "examplesLabel": "أمثلة:",
+        "rawDescription": "يتخطى تنظيف الذكاء الاصطناعي ويسلم النص المنطوق حرفياً.",
+        "saveRule": "حفظ القاعدة"
+      },
+      "edit": "تعديل"
     }
   },
   "productHelp": {

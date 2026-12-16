@@ -26,6 +26,9 @@ const TONE_RULES: Record<DictationTone, string> = {
 const toneInstruction = (tone: DictationTone) =>
   `Apply this tone: ${TONE_RULES[tone]} Restyle only; do not add or remove information.`;
 
+const customStyleInstruction = (instruction: string) =>
+  `Apply this style: ${instruction.trim()} Restyle only; do not add or remove information.`;
+
 const APP_CATEGORY_INSTRUCTIONS: Partial<Record<ToneAppCategory, string>> = {
   personal: "The text is a personal chat message.",
   work: "The text is a work chat message.",
@@ -36,9 +39,20 @@ const APP_CATEGORY_INSTRUCTIONS: Partial<Record<ToneAppCategory, string>> = {
 const TONE_PRIORITY_INSTRUCTION =
   "This tone overrides any instruction to keep the speaker's tone, voice, style, wording or formality, and it sets capitalization and punctuation; names, acronyms and dictionary terms keep their exact spelling and capitalization. It never changes meaning or intent. Every other cleanup rule still applies.";
 
+const CUSTOM_STYLE_PRIORITY_INSTRUCTION =
+  "This style overrides any instruction to keep the speaker's tone, voice, style, wording or formality, and sets formatting, capitalization and punctuation; names, acronyms and dictionary terms keep their exact spelling and capitalization. It never changes meaning or intent. Every other cleanup rule still applies.";
+
 // Appended last, after the language and dictionary suffixes, as the server does.
 export function appendToneStyleSuffix(prompt: string, toneStyle?: DictationToneStyle | null) {
   if (!toneStyle) return prompt;
+  if (toneStyle.customStyle?.trim()) {
+    const instruction = [
+      customStyleInstruction(toneStyle.customStyle),
+      CUSTOM_STYLE_PRIORITY_INSTRUCTION,
+    ].join(" ");
+    return `${prompt}\n\n${instruction}`;
+  }
+  if (!toneStyle.tone) return prompt;
   const instruction = [
     APP_CATEGORY_INSTRUCTIONS[toneStyle.appCategory],
     toneInstruction(toneStyle.tone),
@@ -126,6 +140,13 @@ export function buildWritingStyleBlock(
 
 // For an in-place edit of selected text: only a rewrite the user asked for
 // without a tone takes the style of the app the selection is in.
-export function selectionEditToneSentence(toneStyle: DictationToneStyle): string {
+export function selectionEditToneSentence(
+  toneStyle: DictationToneStyle | null | undefined
+): string {
+  if (!toneStyle) return "";
+  if (toneStyle.customStyle?.trim()) {
+    return `If the instruction asks you to rewrite, reword or draft the text and names no tone, follow this style: ${toneStyle.customStyle.trim()} ${KEEP_NAMES} ${KEEP_CODE}`;
+  }
+  if (!toneStyle.tone) return "";
   return `If the instruction asks you to rewrite, reword or draft the text and names no tone, write it in the user's ${WRITING_KINDS[toneStyle.appCategory].style} style: ${TONE_RULES[toneStyle.tone]} ${KEEP_NAMES} ${KEEP_CODE}`;
 }

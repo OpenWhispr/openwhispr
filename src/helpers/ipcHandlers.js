@@ -455,7 +455,8 @@ const {
 const { downsample24kTo16k, pcm16ToWav } = require("../utils/audioUtils");
 const postMigrationDetector = require("./postMigrationDetector");
 const screenContextCapture = require("./screenContextCapture");
-const { classifyToneAppCategory } = require("./toneAppCategories");
+const { classifyToneAppCategory, resolveDictationTarget } = require("./toneAppCategories");
+const { listDictationTargetApps } = require("./installedApps");
 const {
   DEFAULT_EXPECTED_SPEAKER_COUNT,
   EMBEDDING_DIM,
@@ -3263,6 +3264,29 @@ class IPCHandlers {
         hasUrlHost: !!context?.urlHost,
       });
       return category;
+    });
+
+    // Resolves both the app category and any matching user app/website rule inside
+    // the main process so raw window titles and URLs never leave main.
+    ipcMain.handle("resolve-dictation-target", async (_event, matchers = []) => {
+      const context = await this.selectionManager?.getTargetAppContext?.();
+      const resolution = resolveDictationTarget(context, Array.isArray(matchers) ? matchers : []);
+      debugLogger.debug("Dictation target resolved", {
+        appCategory: resolution.appCategory,
+        matchedRuleId: resolution.matchedRuleId,
+        hasWindowTitle: !!context?.windowTitle,
+        hasUrlHost: !!context?.urlHost,
+      });
+      return resolution;
+    });
+
+    ipcMain.handle("list-dictation-target-apps", async () => {
+      try {
+        return await listDictationTargetApps();
+      } catch (error) {
+        debugLogger.warn("Failed to list dictation target apps", { error: error?.message });
+        return { openApps: [], installedApps: [] };
+      }
     });
 
     ipcMain.handle("force-stop-dictation", () => {

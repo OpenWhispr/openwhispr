@@ -7646,6 +7646,79 @@
       "turnOnCleanup": "开启文本整理",
       "enabled": "启用语气与声音",
       "enabledDescription": "文本整理、助手和聊天会为每类应用使用你的语气。关闭时使用标准语气。"
+    },
+    "rules": {
+      "title": "应用与网站规则",
+      "description": "为特定应用和网站自定义写作风格、语言、翻译或粘贴行为。",
+      "addRule": "添加规则",
+      "emptyTitle": "暂无应用或网站规则",
+      "emptyDescription": "为 Cursor、Terminal 等应用或 github.com 等网站添加规则，自定义风格、跳过润色或更改输出方式。",
+      "saved": "规则已保存",
+      "deleted": "规则已删除",
+      "toggleRule": "切换 {{name}} 的规则",
+      "kind": {
+        "app": "应用",
+        "site": "网站"
+      },
+      "summary": {
+        "customStyle": "自定义风格",
+        "raw": "原文（不润色）",
+        "defaultStyle": "分类语气",
+        "translationOff": "关闭翻译",
+        "translateTo": "翻译为 {{language}}",
+        "copyOnly": "仅复制",
+        "autoPaste": "自动粘贴",
+        "keepInClipboard": "保留在剪贴板"
+      },
+      "styleModes": {
+        "inherit": "默认",
+        "inheritSub": "分类",
+        "preset": "预设",
+        "presetSub": "语气",
+        "custom": "自定义",
+        "customSub": "风格说明",
+        "raw": "原文",
+        "rawSub": "不润色"
+      },
+      "examples": {
+        "technical": "技术文档",
+        "bullets": "要点列表",
+        "concise": "简洁直接"
+      },
+      "overrides": {
+        "title": "更多覆盖项",
+        "summary": "语言、翻译、粘贴",
+        "language": "语言",
+        "translation": "翻译",
+        "delivery": "输出方式",
+        "deliveryDefault": "默认",
+        "deliveryPaste": "粘贴",
+        "deliveryCopyOnly": "仅复制",
+        "keepInClipboard": "粘贴后保留在剪贴板中",
+        "globalDefault": "全局默认",
+        "forceOff": "强制关闭"
+      },
+      "dialog": {
+        "addTitle": "添加规则",
+        "editTitle": "编辑规则",
+        "subtitle": "为特定应用或网站自定义写作风格与行为。",
+        "targetLabel": "应用或网站",
+        "targetPlaceholder": "搜索应用或输入网站域名（如 github.com）",
+        "clearTarget": "清除选择",
+        "openNow": "当前打开",
+        "websites": "网站",
+        "installed": "已安装",
+        "matchWebsite": "匹配网站 {{host}}",
+        "matchCustomApp": "匹配应用“{{name}}”",
+        "noMatches": "未找到匹配应用 — 可输入域名如 github.com",
+        "websiteHint": "支持 Chrome、Safari、Arc、Brave、Edge 和 Firefox 标签页（含子域名）。",
+        "writingStyle": "写作风格",
+        "customPlaceholder": "描述在此处的排版或风格要求（在标准润色基础上叠加生效）...",
+        "examplesLabel": "示例：",
+        "rawDescription": "跳过 AI 润色，直接输出原始转写文本。",
+        "saveRule": "保存规则"
+      },
+      "edit": "编辑"
     }
   },
   "productHelp": {
