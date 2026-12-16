@@ -2237,6 +2237,7 @@ declare global {
           preferredLanguage?: string;
           translationSourceLanguage?: string;
           sarvamMode?: SarvamMode;
+          geminiTranscriptionMode?: GeminiTranscriptionMode;
           keyterms?: string[];
           transcriptionMode?: InferenceMode;
           remoteTranscriptionType?: SelfHostedType;
@@ -2255,6 +2256,8 @@ declare global {
         warning?: string;
         // The transcript as the provider rewrote it (AssemblyAI Dictation).
         cleanedText?: string;
+        // True when Gemini Smart mode handled cleanup in the transcription pass.
+        geminiSmart?: boolean;
         error?: string;
         code?: string;
         messageKey?: string;

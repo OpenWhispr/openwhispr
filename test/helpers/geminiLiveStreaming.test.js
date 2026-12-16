@@ -2371,3 +2371,45 @@ test("smart mode: socket rotation preserves pre-rotation transcript segments", a
     }
   );
 });
+
+test("smart mode: _openTurnText preserves literal partial without stripping committed Smart prefix", async () => {
+  const sockets = [];
+  await withServer(
+    async ({ streaming }) => {
+      await streaming.connect({
+        token: "t",
+        mode: "byok",
+        model: "gemini-transcribe-live-1",
+        geminiMode: "smart",
+      });
+
+      const socket = sockets[0];
+      socket.send(
+        JSON.stringify({
+          serverContent: {
+            inputTranscription: { text: "Hello" },
+            generationComplete: true,
+          },
+        })
+      );
+      socket.send(
+        JSON.stringify({
+          serverContent: {
+            interimInputTranscription: { text: "Hello again" },
+          },
+        })
+      );
+      await new Promise((resolve) => setTimeout(resolve, 30));
+
+      assert.equal(streaming._openTurnText(), "Hello again");
+      assert.equal(streaming.getFullTranscript(), "Hello Hello again");
+      await streaming.disconnect({ commit: false });
+    },
+    (socket, message) => {
+      if (message.setup) {
+        sockets.push(socket);
+        socket.send(JSON.stringify({ setupComplete: {} }));
+      }
+    }
+  );
+});

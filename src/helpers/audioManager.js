@@ -6438,18 +6438,16 @@ class AudioManager {
         if (!ownsSession()) return;
         // text = accumulated final text from streaming provider.
         // Extract just the new segment (delta from previous accumulated final),
-        // or notify on any non-prefix revision (e.g. Gemini Smart rewriting/clearing text).
+        // or notify on any non-prefix revision or cleared partial (e.g. Gemini Smart
+        // rewriting, clearing, or trimming a filler-only turn).
         const prevText = this.streamingFinalText;
+        const hadPartial = Boolean(this.streamingPartialText);
         this.streamingFinalText = text;
         this.streamingPartialText = "";
         this.streamingTextBump?.();
-        if (text.startsWith(prevText)) {
-          const newSegment = text.slice(prevText.length);
-          if (newSegment) {
-            this.onStreamingCommit?.(newSegment);
-          }
-        } else if (text !== prevText) {
-          this.onStreamingCommit?.(text);
+        const newSegment = text.startsWith(prevText) ? text.slice(prevText.length) : text;
+        if (newSegment || text !== prevText || hadPartial) {
+          this.onStreamingCommit?.(newSegment);
         }
       });
 

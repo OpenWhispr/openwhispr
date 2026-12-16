@@ -315,6 +315,11 @@ class GeminiLiveStreaming {
   // so any contiguous suffix of completedSegments up to the latest turn is stripped.
   _openTurnText() {
     let text = this.openTurnPartial;
+    if (this._smartMode) {
+      // SMART mode finalizes rewritten text while interim partials remain literal
+      // per-turn speech, so verbatim prefix stripping against completedSegments does not apply.
+      return text.trim();
+    }
     if (!this.meetingMode) {
       for (const segment of this.completedSegments) {
         const rest = text.trimStart();

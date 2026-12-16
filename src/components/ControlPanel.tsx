@@ -69,6 +69,7 @@ import {
 import {
   allowsPersonalDictationCleanup,
   canUseAssemblyAiRewrite,
+  canUseGeminiSmartCleanup,
   getManagedTranscriptionResolution,
 } from "../services/managedTranscription";
 import {
@@ -904,6 +905,7 @@ export default function ControlPanel({
           cloudTranscriptionModel: s.cloudTranscriptionModel,
           cloudTranscriptionBaseUrl: s.cloudTranscriptionBaseUrl,
           sarvamMode: s.sarvamMode,
+          geminiTranscriptionMode: s.geminiTranscriptionMode,
           cortiEnvironment: s.cortiEnvironment,
           cortiTenant: s.cortiTenant,
           parakeetModel: s.parakeetModel,
@@ -1097,8 +1099,14 @@ export default function ControlPanel({
                   })
                     ? result.cleanedText.trim()
                     : "";
+                const geminiSmartStandsIn =
+                  Boolean(result.geminiSmart) &&
+                  providerCleanupStandsIn(currentSettings, {
+                    cleanupReachable: !!model || isCloud,
+                    providerLlmAllowed: canUseGeminiSmartCleanup(),
+                  });
                 if (providerCleanedText) assertValidCleanupOutput(rawText, providerCleanedText);
-                if (providerCleanedText || model || isCloud) {
+                if (!geminiSmartStandsIn && (providerCleanedText || model || isCloud)) {
                   const reasonedText =
                     providerCleanedText ||
                     (await ReasoningService.processText(

@@ -11616,15 +11616,25 @@ class IPCHandlers {
           if (route.sizeCapBytes && buffer.byteLength > route.sizeCapBytes) {
             throw new Error(byokSizeCapError(route.sizeCapBytes));
           }
+          const geminiMode =
+            recording.route_kind !== "translation" && settings?.geminiTranscriptionMode === "smart"
+              ? "smart"
+              : "verbatim";
           const { text } = await transcribeWithGemini({
             signal,
             audioBuffer: buffer,
             model: route.model,
             contentType: "audio/webm",
             language: route.language,
+            geminiMode,
             apiKey: this.environmentManager.getGeminiKey(),
           });
-          result = { text, source: "gemini", model: route.model };
+          result = {
+            text,
+            source: "gemini",
+            model: route.model,
+            ...(geminiMode === "smart" ? { geminiSmart: true } : {}),
+          };
         } else if (route.transport === "proxied" && route.provider === "assemblyai") {
           const { text, cleanedText } = await transcribeAssemblyAiDictation(event, {
             signal,
@@ -11829,6 +11839,7 @@ class IPCHandlers {
           transcription: updated,
           ...(result.warning ? { warning: result.warning } : {}),
           ...(result.cleanedText ? { cleanedText: result.cleanedText } : {}),
+          ...(result.geminiSmart ? { geminiSmart: true } : {}),
         };
       } catch (rawError) {
         const error = providerErrorContext
