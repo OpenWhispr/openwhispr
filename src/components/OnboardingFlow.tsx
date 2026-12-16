@@ -53,6 +53,7 @@ import {
 import { getValidationMessage } from "../utils/hotkeyValidator";
 import { validateHotkeyForSlot } from "../utils/hotkeyValidation";
 import { getPlatform } from "../utils/platform";
+import { inferEnglishVariantFromLanguages } from "../utils/englishSpelling";
 import {
   ACCESSIBILITY_SKIPPED_KEY,
   areRequiredPermissionsMet,
@@ -150,6 +151,7 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
       setOnboardingUseCaseNote: state.setOnboardingUseCaseNote,
       setSpokenLanguages: state.setSpokenLanguages,
       setPreferredLanguage: state.setPreferredLanguage,
+      setEnglishVariantPreference: state.setEnglishVariantPreference,
       setVoiceAgentScreenContext: state.setVoiceAgentScreenContext,
       setCloudReasoningForAllScopes: state.setCloudReasoningForAllScopes,
       setCloudTranscriptionForAllScopes: state.setCloudTranscriptionForAllScopes,
@@ -912,6 +914,12 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
       settings.setPreferredLanguage(
         settings.spokenLanguages.length === 1 ? settings.spokenLanguages[0] : "auto"
       );
+      if (settings.spokenLanguages.length > 1) {
+        const inferredEnglish = inferEnglishVariantFromLanguages(settings.spokenLanguages);
+        if (inferredEnglish) {
+          settings.setEnglishVariantPreference(inferredEnglish);
+        }
+      }
     } else if (currentStepId === "use-cases") {
       syncUseCases();
     } else if (currentStepId === "dictation-hotkey") {

@@ -4,6 +4,7 @@ import { en as enPrompts } from "../../locales/prompts";
 import { getLanguageInstruction } from "../../utils/languageSupport";
 import { splitSharedDictionaryWords } from "../../utils/snippets";
 import type { ChineseScriptTarget } from "../../utils/chineseScript";
+import type { EnglishVariantTarget } from "../../utils/englishSpelling";
 import {
   PROMPT_KINDS,
   PLAIN_TEXT_RESPONSE_SUFFIX,
@@ -18,6 +19,7 @@ export interface ResolvePromptOptions {
   uiLanguage?: string;
   language?: string;
   cleanupScript?: ChineseScriptTarget;
+  cleanupEnglishVariant?: EnglishVariantTarget;
   customDictionary?: string[];
   targetLanguageLabel?: string;
   /** Request-local template; an empty string selects the shipped default. */
@@ -73,6 +75,12 @@ function cleanupScriptInstruction(script: ChineseScriptTarget): string {
   return `Use ${script === "simplified" ? "Simplified" : "Traditional"} characters for Chinese passages. Preserve the speaker's wording and regional vocabulary. Keep each passage in its original language, including English and Japanese.`;
 }
 
+function cleanupEnglishVariantInstruction(variant: EnglishVariantTarget): string {
+  return variant === "en-GB"
+    ? 'Use British English spelling conventions for English passages (e.g., "colour" not "color", "organise" not "organize", "centre" not "center", "defence" not "defense", "analyse" not "analyze", "travelled" not "traveled") and treat spoken "full stop" as a period. Keep each passage in its original language.'
+    : 'Use American English spelling conventions for English passages (e.g., "color" not "colour", "organize" not "organise", "center" not "centre", "defense" not "defence", "analyze" not "analyse"). Keep each passage in its original language.';
+}
+
 // Teammates' words are data another person controls, so they never join the
 // user's own list: they go in a JSON array labelled as hints, the way selection
 // edits quote the whole dictionary. English in every locale, like the Tone &
@@ -120,12 +128,22 @@ function applySubstitutions(template: string, opts: ResolvePromptOptions): strin
 // them. Tuned cleanup models get the same lines after their own base line.
 export function appendLanguageAndDictionary(
   prompt: string,
-  opts: Pick<ResolvePromptOptions, "language" | "cleanupScript" | "customDictionary" | "uiLanguage">
+  opts: Pick<
+    ResolvePromptOptions,
+    "language" | "cleanupScript" | "cleanupEnglishVariant" | "customDictionary" | "uiLanguage"
+  >
 ): string {
-  const langInstruction =
-    opts.language === "auto" && opts.cleanupScript
-      ? cleanupScriptInstruction(opts.cleanupScript)
-      : getLanguageInstruction(opts.language);
+  let langInstruction: string;
+  if (opts.language === "auto" && (opts.cleanupScript || opts.cleanupEnglishVariant)) {
+    const parts: string[] = [];
+    if (opts.cleanupScript) parts.push(cleanupScriptInstruction(opts.cleanupScript));
+    if (opts.cleanupEnglishVariant) {
+      parts.push(cleanupEnglishVariantInstruction(opts.cleanupEnglishVariant));
+    }
+    langInstruction = parts.join(" ");
+  } else {
+    langInstruction = getLanguageInstruction(opts.language);
+  }
   const withLanguage = langInstruction ? `${prompt}\n\n${langInstruction}` : prompt;
   return appendDictionarySuffix(withLanguage, opts.customDictionary, opts.uiLanguage);
 }

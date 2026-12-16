@@ -130,6 +130,8 @@ export interface MainWindowInputRegion {
 }
 
 export type ChineseScriptPreference = "simplified" | "traditional" | "as-transcribed";
+export type EnglishVariantPreference = "as-transcribed" | "en-GB" | "en-US";
+export type EnglishVariantTarget = "en-GB" | "en-US";
 
 export type InferenceMode = "openwhispr" | "providers" | "local" | "self-hosted" | "enterprise";
 
@@ -195,6 +197,7 @@ export interface DictationRealtimeSessionOptions {
     language?: string;
     locale?: string;
     cleanupScript?: ChineseScriptTarget;
+    cleanupEnglishVariant?: EnglishVariantTarget;
   };
   provider: string;
   baseUrl?: string;
@@ -3650,6 +3653,7 @@ declare global {
           language?: string;
           locale?: string;
           cleanupScript?: ChineseScriptTarget;
+          cleanupEnglishVariant?: EnglishVariantTarget;
           streamingFallbackReason?: string;
         } & SttDetectedLanguageFields &
           HostedSttTelemetry

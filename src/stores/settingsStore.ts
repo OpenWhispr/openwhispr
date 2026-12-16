@@ -18,6 +18,7 @@ import logger from "../utils/logger";
 import whisperVadConstants from "../constants/whisperVad.json";
 import type {
   ChineseScriptPreference,
+  EnglishVariantPreference,
   LocalTranscriptionProvider,
   InferenceMode,
   LocalServerPrefs,
@@ -52,6 +53,11 @@ import {
   normalizeChineseScriptPreference,
   resolveChineseScriptTarget,
 } from "../utils/chineseScript";
+import {
+  getEnglishVariantPromptBias,
+  normalizeEnglishVariantPreference,
+  resolveEnglishVariantTarget,
+} from "../utils/englishSpelling";
 import { adjustBedrockModelForRegion } from "../utils/bedrockRegions";
 import {
   getRetiredModel,
@@ -405,6 +411,7 @@ interface PromptDictionarySettings {
   sharedDictionaryHints: ScopedSharedHintWords;
   preferredLanguage: string;
   chineseScriptPreference: string;
+  englishVariantPreference?: string;
 }
 
 // The shared words that reach the transcription prompt beside the personal
@@ -417,9 +424,13 @@ interface PromptDictionarySettings {
 // word kept here reaches every prompt. A team word cut from either is learned
 // into Personal, where it is always sent.
 function sharedWordsReachingPrompt(settings: PromptDictionarySettings): SharedHintWords {
-  const scriptBias = getChineseScriptPromptBias(
-    resolveChineseScriptTarget(settings.preferredLanguage, settings.chineseScriptPreference)
-  );
+  const scriptBias =
+    getChineseScriptPromptBias(
+      resolveChineseScriptTarget(settings.preferredLanguage, settings.chineseScriptPreference)
+    ) ||
+    getEnglishVariantPromptBias(
+      resolveEnglishVariantTarget(settings.preferredLanguage, settings.englishVariantPreference)
+    );
   const [, space = [], workspace = []] = selectDictionaryPromptTiers(
     getDictionaryHintTiers(settings),
     Infinity,
@@ -1534,6 +1545,7 @@ export interface SettingsState
   setFallbackWhisperModel: (value: string) => void;
   setPreferredLanguage: (value: string) => void;
   setChineseScriptPreference: (value: ChineseScriptPreference) => void;
+  setEnglishVariantPreference: (value: EnglishVariantPreference) => void;
   setCloudTranscriptionProvider: (value: string) => void;
   setCloudTranscriptionModel: (value: string) => void;
   setCloudTranscriptionBaseUrl: (value: string) => void;
@@ -2013,6 +2025,9 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   preferredLanguage: readString("preferredLanguage", "auto"),
   chineseScriptPreference: normalizeChineseScriptPreference(
     readString("chineseScriptPreference", "as-transcribed")
+  ),
+  englishVariantPreference: normalizeEnglishVariantPreference(
+    readString("englishVariantPreference", "as-transcribed")
   ),
   cloudTranscriptionProvider: readString(
     "cloudTranscriptionProvider",
@@ -2528,6 +2543,8 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   setPreferredLanguage: createStringSetter("preferredLanguage"),
   setChineseScriptPreference: (value: ChineseScriptPreference) =>
     createStringSetter("chineseScriptPreference")(normalizeChineseScriptPreference(value)),
+  setEnglishVariantPreference: (value: EnglishVariantPreference) =>
+    createStringSetter("englishVariantPreference")(normalizeEnglishVariantPreference(value)),
   setCloudTranscriptionProvider: (providerId) => {
     const s = get();
     const meetingProviders = MEETING_TRANSCRIPTION_POLICY_CATALOG.byokProviders;
@@ -3135,6 +3152,8 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
       s.setPreferredLanguage(settings.preferredLanguage);
     if (settings.chineseScriptPreference !== undefined)
       s.setChineseScriptPreference(settings.chineseScriptPreference);
+    if (settings.englishVariantPreference !== undefined)
+      s.setEnglishVariantPreference(settings.englishVariantPreference);
     if (settings.cloudTranscriptionProvider !== undefined)
       s.setCloudTranscriptionProvider(settings.cloudTranscriptionProvider);
     if (settings.cloudTranscriptionModel !== undefined)
@@ -3335,7 +3354,8 @@ if (isBrowser) {
       state.customDictionary !== previous.customDictionary ||
       state.snippets !== previous.snippets ||
       state.preferredLanguage !== previous.preferredLanguage ||
-      state.chineseScriptPreference !== previous.chineseScriptPreference
+      state.chineseScriptPreference !== previous.chineseScriptPreference ||
+      state.englishVariantPreference !== previous.englishVariantPreference
     ) {
       sendSharedHintsToMain(state);
     }

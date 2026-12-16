@@ -3,7 +3,7 @@ import registry from "../../config/languageRegistry.json";
 const NATIVE_LABELS: Record<string, string> = {
   ar: "العربية",
   de: "Deutsch",
-  "en-US": "English",
+  "en-US": "English (US)",
   "en-GB": "English (UK)",
   es: "Español",
   fr: "Français",
@@ -18,17 +18,18 @@ const NATIVE_LABELS: Record<string, string> = {
 };
 
 const LANGUAGE_LABELS: Record<string, string> = {
-  "en-US": "English",
   ar: "Arabic",
   "zh-CN": "Chinese - Simplified",
   "zh-TW": "Chinese - Traditional",
 };
 
 const SEARCH_ALIASES: Record<string, string> = {
+  "en-GB": "british uk english australia new zealand commonwealth",
+  "en-US": "american us english",
   hi: "hind hindustani",
 };
 
-const PRIMARY_LANGUAGE_CODES = ["en-US", "zh-CN", "es", "ar", "af"];
+const PRIMARY_LANGUAGE_CODES = ["en-US", "en-GB", "zh-CN", "es", "ar", "af"];
 
 export type OnboardingLanguage = (typeof registry.languages)[number];
 

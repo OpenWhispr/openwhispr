@@ -4,17 +4,30 @@ const test = require("node:test");
 const load = () => import("../../src/components/onboarding/languageOptions.ts");
 
 test("onboarding languages use the reference priority without auto-detect", async () => {
-  const { getOnboardingLanguageOptions } = await load();
+  const { getOnboardingLanguageOptions, displayOnboardingLanguageLabel } = await load();
   const options = getOnboardingLanguageOptions("", []);
 
   assert.deepEqual(
-    options.slice(0, 5).map(({ code }) => code),
-    ["en-US", "zh-CN", "es", "ar", "af"]
+    options.slice(0, 6).map(({ code }) => code),
+    ["en-US", "en-GB", "zh-CN", "es", "ar", "af"]
   );
+  assert.equal(displayOnboardingLanguageLabel(options[0]), "English (US)");
+  assert.equal(displayOnboardingLanguageLabel(options[1]), "English (UK)");
   assert.equal(
     options.some(({ code }) => code === "auto"),
     false
   );
+});
+
+test("search recognizes British and UK aliases for English (UK)", async () => {
+  const { getOnboardingLanguageOptions } = await load();
+  for (const query of ["british", "uk", "australia"]) {
+    const options = getOnboardingLanguageOptions(query, []);
+    assert.ok(
+      options.some(({ code }) => code === "en-GB"),
+      `expected en-GB for query "${query}"`
+    );
+  }
 });
 
 test("search keeps existing selections visible and recognizes Hindustani as Hindi", async () => {

@@ -18012,6 +18012,7 @@ class IPCHandlers {
               promptMode: opts.promptMode,
               purpose: opts.purpose,
               cleanupScript: opts.cleanupScript,
+              cleanupEnglishVariant: opts.cleanupEnglishVariant,
               ...(usePreuploadedId
                 ? { screenContextId: usePreuploadedId }
                 : { screenContext: opts.screenContext }),

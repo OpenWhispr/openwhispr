@@ -128,6 +128,7 @@ import {
   getCleanupLanguageContext,
   resolveChineseScriptTarget,
 } from "../utils/chineseScript";
+import { applyEnglishSpelling, resolveEnglishVariantTarget } from "../utils/englishSpelling";
 import { getAgentName } from "../utils/agentName";
 import HistoryView from "./HistoryView";
 import BackgroundActionToastListener from "./notes/BackgroundActionToastListener";
@@ -984,7 +985,11 @@ export default function ControlPanel({
                       agentName,
                       {
                         ...route.cleanupConfig,
-                        ...getCleanupLanguageContext(transcriptLanguage, s.chineseScriptPreference),
+                        ...getCleanupLanguageContext(
+                          transcriptLanguage,
+                          s.chineseScriptPreference,
+                          s.englishVariantPreference
+                        ),
                       },
                       markScriptHandled
                     );
@@ -1106,7 +1111,11 @@ export default function ControlPanel({
                       model,
                       getAgentName(),
                       {
-                        ...getCleanupLanguageContext(transcriptLanguage, s.chineseScriptPreference),
+                        ...getCleanupLanguageContext(
+                          transcriptLanguage,
+                          s.chineseScriptPreference,
+                          s.englishVariantPreference
+                        ),
                         disableThinking: currentSettings.cleanupDisableThinking,
                         reasoningEffort: currentSettings.cleanupReasoningEffort,
                         requireCompleteOutput: true,
@@ -1155,10 +1164,20 @@ export default function ControlPanel({
               finalTranscription.text === scriptHandledText
                 ? await applyChineseScriptAfterCleanup(finalTranscription.text, target)
                 : await applyChineseScript(finalTranscription.text, target);
-            if (scripted !== finalTranscription.text) {
+            const englishTarget = resolveEnglishVariantTarget(
+              outputLanguage,
+              s.englishVariantPreference,
+              scripted
+            );
+            const normalized = englishTarget
+              ? applyEnglishSpelling(scripted, englishTarget, {
+                  preserveWords: getEffectiveDictionaryWords(s),
+                })
+              : scripted;
+            if (normalized !== finalTranscription.text) {
               const updated = await window.electronAPI.updateTranscriptionText(
                 id,
-                scripted,
+                normalized,
                 rawText
               );
               if (updated.success && updated.transcription) {

@@ -196,6 +196,7 @@ test("cleanup validates completed provider output using the request's prompt set
       logger: { warn() {} },
       hasTextContent: (text) => typeof text === "string" && text.trim().length > 0,
       ...(await vite.ssrLoadModule("/utils/chineseScript.js")),
+      ...(await vite.ssrLoadModule("/utils/englishSpelling.js")),
       updateInStore: (value) => {
         displayedRow = value;
       },
@@ -411,5 +412,26 @@ test("cleanup validates completed provider output using the request's prompt set
     );
     assert.deepEqual(writes, []);
     assert.deepEqual(toasts, []);
+
+    // British English retry converts leftover US spellings while preserving custom dictionary words.
+    const usRaw = "My favorite ColorOS color is at the center.";
+    useSettingsStore.setState({
+      useDictationTranslation: false,
+      preferredLanguage: "en-GB",
+      englishVariantPreference: "as-transcribed",
+      customDictionary: ["ColorOS"],
+      sharedDictionaryHints: { space: [], workspace: [] },
+    });
+    window.electronAPI.retryTranscription = async () => ({
+      success: true,
+      transcription: { ...row, text: usRaw, raw_text: usRaw, route_kind: "cleanup" },
+    });
+    window.electronAPI.processLocalReasoning = async () => ({ success: true, text: usRaw });
+    window.electronAPI.updateTranscriptionText = async (_id, text, rawText) => ({
+      success: true,
+      transcription: { ...row, text, raw_text: rawText },
+    });
+    await retry(row.id);
+    assert.equal(displayedRow.text, "My favourite ColorOS colour is at the centre.");
   });
 });

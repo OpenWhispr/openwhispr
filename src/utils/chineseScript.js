@@ -15,6 +15,11 @@
  * See #975.
  */
 
+import {
+  getEnglishVariantPromptBias,
+  normalizeEnglishVariantPreference,
+} from "./englishSpelling.js";
+
 const HAN_RE = /\p{Script=Han}/u;
 // Kana and Hangul never appear in Chinese, so either one rules the text out.
 const KANA_RE = /[\u3040-\u30ff\u31f0-\u31ff\uff66-\uff9f]/;
@@ -127,19 +132,28 @@ export function resolveCleanupLanguage(preferredLanguage) {
  * detector cannot. Explicit Chinese languages already carry a script instruction.
  * A returned `cleanupScript` means an accepted reply is finalized with
  * applyChineseScriptAfterCleanup instead of a full conversion.
+ * When language is auto, an English variant preference also rides along so cleanup
+ * formats English passages without forcing a single output language.
  * @param {string | null | undefined} preferredLanguage
  * @param {string | null | undefined} preference
- * @returns {{language: string, cleanupScript?: ChineseScriptTarget}}
+ * @param {string | null | undefined} [englishVariantPreference]
+ * @returns {{language: string, cleanupScript?: ChineseScriptTarget, cleanupEnglishVariant?: import("./englishSpelling.js").EnglishVariantTarget}}
  */
-export function getCleanupLanguageContext(preferredLanguage, preference) {
+export function getCleanupLanguageContext(preferredLanguage, preference, englishVariantPreference) {
   const language = resolveCleanupLanguage(preferredLanguage);
   const target =
     language === "auto"
       ? normalizeChineseScriptPreference(preference)
       : resolveChineseScriptTarget(language, preference);
-  return target === "simplified" || target === "traditional"
-    ? { language, cleanupScript: target }
-    : { language };
+  const englishTarget =
+    language === "auto" ? normalizeEnglishVariantPreference(englishVariantPreference) : null;
+  return {
+    language,
+    ...(target === "simplified" || target === "traditional" ? { cleanupScript: target } : {}),
+    ...(englishTarget === "en-GB" || englishTarget === "en-US"
+      ? { cleanupEnglishVariant: englishTarget }
+      : {}),
+  };
 }
 
 /**
@@ -195,14 +209,15 @@ export async function applyChineseScriptAfterCleanup(text, target) {
 }
 
 /**
- * Merge dictionary words with an optional Chinese script bias for Whisper prompts.
+ * Merge dictionary words with an optional Chinese script or English variant bias for Whisper prompts.
  *
  * @param {string | null | undefined} dictionaryPrompt
  * @param {ChineseScriptTarget | null} target
+ * @param {import("./englishSpelling.js").EnglishVariantTarget | null} [englishTarget]
  * @returns {string | null}
  */
-export function mergeWhisperPrompt(dictionaryPrompt, target) {
-  const bias = getChineseScriptPromptBias(target);
+export function mergeWhisperPrompt(dictionaryPrompt, target, englishTarget = null) {
+  const bias = getChineseScriptPromptBias(target) || getEnglishVariantPromptBias(englishTarget);
   const dict = typeof dictionaryPrompt === "string" ? dictionaryPrompt.trim() : "";
   if (bias && dict) return `${bias} ${dict}`;
   if (bias) return bias;

@@ -37,6 +37,7 @@ import {
   resolveChineseScriptTarget,
   getCleanupLanguageContext,
 } from "../utils/chineseScript";
+import { applyEnglishSpelling, resolveEnglishVariantTarget } from "../utils/englishSpelling";
 import {
   createLocalSpeechGateState,
   getLocalSpeechGateDecision,
@@ -487,7 +488,8 @@ function resolveReasoningRoute(
     ...getCleanupLanguageContext(
       transcriptLanguage ??
         (translationRequested ? settings.translationSourceLanguage : settings.preferredLanguage),
-      settings.chineseScriptPreference
+      settings.chineseScriptPreference,
+      settings.englishVariantPreference
     ),
     inferenceScope: /** @type {const} */ ("dictationCleanup"),
     disableThinking: settings.cleanupDisableThinking,
@@ -1141,15 +1143,14 @@ class AudioManager {
     return transcriptLanguage ?? this.getEffectiveSttLanguage(settings);
   }
 
-  // Whisper only accepts language "zh"; script (简体/繁體) is applied here. See #975.
-  // No transcript exists yet, so only an explicit zh-CN/zh-TW may bias the prompt.
+  // Whisper only accepts base language codes ("zh", "en"); script/variant bias is applied here.
+  // No transcript exists yet, so only an explicit language (zh-CN/zh-TW/en-GB) may bias the prompt.
   getWhisperPrompt(settings = getSettings(), dictionaryPrompt = this.getCustomDictionaryPrompt()) {
+    const sttLanguage = this.getEffectiveSttLanguage(settings);
     return mergeWhisperPrompt(
       dictionaryPrompt,
-      resolveChineseScriptTarget(
-        this.getEffectiveSttLanguage(settings),
-        settings.chineseScriptPreference
-      )
+      resolveChineseScriptTarget(sttLanguage, settings.chineseScriptPreference),
+      resolveEnglishVariantTarget(sttLanguage, settings.englishVariantPreference)
     );
   }
 
@@ -1157,7 +1158,8 @@ class AudioManager {
   getEffectiveCleanupLanguageContext(settings, transcriptLanguage) {
     return getCleanupLanguageContext(
       transcriptLanguage ?? this.getEffectiveSttLanguage(settings),
-      settings.chineseScriptPreference
+      settings.chineseScriptPreference,
+      settings.englishVariantPreference
     );
   }
 
@@ -1177,6 +1179,19 @@ class AudioManager {
     return afterCleanup
       ? applyChineseScriptAfterCleanup(text, target)
       : applyChineseScript(text, target);
+  }
+
+  finalizeEnglishSpelling(text, settings = getSettings(), { transcriptLanguage } = {}) {
+    if (this.pendingSelectionEdit) return text;
+    const target = resolveEnglishVariantTarget(
+      this.getEffectiveOutputLanguage(settings, transcriptLanguage),
+      settings.englishVariantPreference,
+      text
+    );
+    if (!target) return text;
+    return applyEnglishSpelling(text, target, {
+      preserveWords: getLlmDictionaryWords(settings, { includeTriggers: true }),
+    });
   }
 
   // Check the dictionary on its own as well as the full prompt: the echo filter needs
@@ -3962,8 +3977,12 @@ class AudioManager {
         },
       });
       if (wasCancelled()) return result;
-      return this.finalizeChineseScript(result, getSettings(), {
+      const latestSettings = getSettings();
+      const scripted = await this.finalizeChineseScript(result, latestSettings, {
         afterCleanup: scriptHandled,
+        transcriptLanguage: options.transcriptLanguage,
+      });
+      return this.finalizeEnglishSpelling(scripted, latestSettings, {
         transcriptLanguage: options.transcriptLanguage,
       });
     } catch (error) {
@@ -4556,11 +4575,12 @@ class AudioManager {
       timings.reasoningProcessingDurationMs = Math.round(performance.now() - reasoningStart);
     }
 
+    const scriptedText = await this.finalizeChineseScript(processedText, settings, {
+      afterCleanup: scriptHandled,
+    });
     return {
       success: true,
-      text: await this.finalizeChineseScript(processedText, settings, {
-        afterCleanup: scriptHandled,
-      }),
+      text: this.finalizeEnglishSpelling(scriptedText, settings),
       rawText,
       source: "openwhispr",
       timings,
@@ -7577,6 +7597,7 @@ class AudioManager {
           combinedCleanup =
             pipelineFinal?.cleanupStatus === "complete" &&
             pipelineFinal.cleanupOptions?.cleanupScript === context.cleanupScript &&
+            pipelineFinal.cleanupOptions?.cleanupEnglishVariant === context.cleanupEnglishVariant &&
             JSON.stringify(pipelineFinal.cleanupOptions) ===
               JSON.stringify(this._activePipelineOptions) &&
             typeof pipelineFinal.cleanupText === "string" &&
@@ -7845,6 +7866,9 @@ class AudioManager {
       if (!usedBatchFallback) {
         finalText = await this.finalizeChineseScript(finalText, stSettings, {
           afterCleanup: scriptHandled,
+          transcriptLanguage,
+        });
+        finalText = this.finalizeEnglishSpelling(finalText, stSettings, {
           transcriptLanguage,
         });
         if (wasCancelled()) return keepFencedTranscript();

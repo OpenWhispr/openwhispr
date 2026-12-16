@@ -2,6 +2,7 @@ import { resolvePrompt, appendLanguageAndDictionary } from "./prompts/index";
 import { appendToneStyleSuffix, buildWritingStyleBlock } from "./prompts/toneStyle";
 import type { DictationToneStyle, ToneStyles, ToneAppCategory } from "./toneStyle";
 import type { ChineseScriptTarget } from "../utils/chineseScript";
+import type { EnglishVariantTarget } from "../utils/englishSpelling";
 import { SOURCE_FIDELITY_RULE } from "../helpers/sourceFidelity.js";
 import {
   CONNECTOR_NAMES,
@@ -27,12 +28,14 @@ export function getCleanupSystemPrompt(
   uiLanguage?: string,
   toneStyle?: DictationToneStyle | null,
   cleanupScript?: ChineseScriptTarget,
-  promptTemplate?: string
+  promptTemplate?: string,
+  cleanupEnglishVariant?: EnglishVariantTarget
 ): string {
   const prompt = resolvePrompt("cleanup", {
     agentName,
     language,
     cleanupScript,
+    cleanupEnglishVariant,
     customDictionary,
     uiLanguage,
     promptTemplate,
@@ -49,6 +52,7 @@ export interface CleanupSuffixOptions {
   uiLanguage?: string;
   toneStyle?: DictationToneStyle | null;
   cleanupScript?: ChineseScriptTarget;
+  cleanupEnglishVariant?: EnglishVariantTarget;
 }
 
 /**
