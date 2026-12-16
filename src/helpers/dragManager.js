@@ -2,6 +2,7 @@ const { screen } = require("electron");
 const { WindowPositionUtil } = require("./windowConfig");
 const { plasmaWorkAreas } = require("./plasmaWorkAreas");
 const debugLogger = require("./debugLogger");
+const { i18nMain } = require("./i18nMain");
 
 class DragManager {
   constructor({ constrainBounds = null, startThresholdPx = 0 } = {}) {
@@ -33,7 +34,7 @@ class DragManager {
   async startWindowDrag(windowOverride = null) {
     const win = windowOverride || this.targetWindow;
     if (!win || win.isDestroyed()) {
-      return { success: false, message: "Window not available" };
+      return { success: false, message: i18nMain.t("window.unavailable") };
     }
 
     try {

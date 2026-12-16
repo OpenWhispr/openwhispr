@@ -203,6 +203,7 @@ const UI_LANGUAGE_OPTIONS: import("./ui/LanguageSelector").LanguageOption[] = [
   { value: "pt", label: "Português", flag: "🇵🇹" },
   { value: "it", label: "Italiano", flag: "🇮🇹" },
   { value: "ru", label: "Русский", flag: "🇷🇺" },
+  { value: "uk", label: "Українська", flag: "🇺🇦" },
   { value: "ja", label: "日本語", flag: "🇯🇵" },
   { value: "zh-CN", label: "简体中文", flag: "🇨🇳" },
   { value: "zh-TW", label: "繁體中文", flag: "🇹🇼" },

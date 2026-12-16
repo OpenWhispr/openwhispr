@@ -7109,11 +7109,15 @@
     "learnMore": "معرفة المزيد",
     "sendFeedback": "إرسال ملاحظات...",
     "file": "ملف",
-    "closeWindow": "إغلاق النافذة"
+    "closeWindow": "إغلاق النافذة",
+    "edit": "تحرير",
+    "view": "عرض",
+    "window": "نافذة"
   },
   "window": {
     "voiceRecorderTitle": "مسجل الصوت",
-    "controlPanelTitle": "لوحة التحكم"
+    "controlPanelTitle": "لوحة التحكم",
+    "unavailable": "النافذة غير متاحة"
   },
   "dialog": {
     "openLink": {
@@ -7167,8 +7171,11 @@
       "updateFailedCheckFormat": "فشل تحديث الاختصار إلى \"{{hotkey}}\". تأكد من أن التنسيق صالح.",
       "trySuggestions": "جرّب: {{suggestions}}",
       "slotConflict": "هذا الاختصار مستخدم بالفعل لـ {{slot}}.",
-      "cosmicConfigReadOnly": "تعذّر على OpenWhispr حفظ الاختصار في إعدادات COSMIC. تحقّق من إمكانية الكتابة في ~/.config/cosmic."
-    }
+      "cosmicConfigReadOnly": "تعذّر على OpenWhispr حفظ الاختصار في إعدادات COSMIC. تحقّق من إمكانية الكتابة في ~/.config/cosmic.",
+      "updateFailed": "تعذر تحديث اختصار لوحة المفاتيح: {{error}}"
+    },
+    "updated": "تم تحديث اختصار لوحة المفاتيح إلى: {{hotkey}}",
+    "updatedVia": "تم تحديث اختصار لوحة المفاتيح إلى: {{hotkey}} (عبر {{backend}})"
   },
   "systemSettings": {
     "microphone": "يرجى فتح إعدادات النظام لديك لضبط أذونات الميكروفون.",

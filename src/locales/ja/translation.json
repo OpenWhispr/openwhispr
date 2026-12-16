@@ -82,11 +82,15 @@
     "learnMore": "詳細を見る",
     "sendFeedback": "フィードバックを送信...",
     "file": "ファイル",
-    "closeWindow": "ウィンドウを閉じる"
+    "closeWindow": "ウィンドウを閉じる",
+    "edit": "編集",
+    "view": "表示",
+    "window": "ウィンドウ"
   },
   "window": {
     "voiceRecorderTitle": "ボイスレコーダー",
-    "controlPanelTitle": "コントロールパネル"
+    "controlPanelTitle": "コントロールパネル",
+    "unavailable": "ウィンドウを利用できません"
   },
   "dialog": {
     "openLink": {
@@ -140,8 +144,11 @@
       "updateFailedCheckFormat": "「{{hotkey}}」へのホットキーの更新に失敗しました。形式が正しいか確認してください。",
       "trySuggestions": "お試しください: {{suggestions}}",
       "slotConflict": "このホットキーは既に{{slot}}で使用されています。",
-      "cosmicConfigReadOnly": "OpenWhispr は COSMIC のショートカット設定を保存できませんでした。~/.config/cosmic に書き込み権限があるか確認してください。"
-    }
+      "cosmicConfigReadOnly": "OpenWhispr は COSMIC のショートカット設定を保存できませんでした。~/.config/cosmic に書き込み権限があるか確認してください。",
+      "updateFailed": "ショートカットを更新できませんでした: {{error}}"
+    },
+    "updated": "ショートカットを {{hotkey}} に更新しました",
+    "updatedVia": "ショートカットを {{hotkey}} に更新しました（{{backend}} 経由）"
   },
   "systemSettings": {
     "microphone": "システム設定を開いてマイクの権限を設定してください。",

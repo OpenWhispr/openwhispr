@@ -13,6 +13,7 @@ const NATIVE_LABELS: Record<string, string> = {
   ko: "한국어",
   pt: "Português",
   ru: "Русский",
+  uk: "Українська",
   "zh-CN": "简体中文",
   "zh-TW": "繁體中文",
 };
