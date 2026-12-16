@@ -257,6 +257,32 @@ test("a live recording with no note id still blocks a second manual meeting", as
   assert.deepEqual(noteNavigations, []);
 });
 
+test("stopping the live recording asks its renderer to stop that session", () => {
+  const { engine } = createEngine();
+  const renderer = stoppingRenderer(engine);
+  engine._recordingSession = { sessionId: "s3", noteId: 7, ownerWebContents: renderer };
+
+  assert.equal(engine.hasActiveRecording(), true);
+  assert.equal(engine.stopActiveRecording(), true);
+
+  assert.deepEqual(renderer.requests, [["meeting-stop-requested", { sessionId: "s3" }]]);
+});
+
+test("stopping with no live recording, or with its window gone, does nothing", () => {
+  const { engine } = createEngine();
+  assert.equal(engine.hasActiveRecording(), false);
+  assert.equal(engine.stopActiveRecording(), false);
+
+  const requests = [];
+  engine._recordingSession = {
+    sessionId: "s4",
+    noteId: 8,
+    ownerWebContents: { isDestroyed: () => true, send: (...args) => requests.push(args) },
+  };
+  assert.equal(engine.stopActiveRecording(), false);
+  assert.deepEqual(requests, []);
+});
+
 // Join & transcribe resumes only a note the user owns for the event: a
 // teammate's synced note for the same invite never comes back from the lookup,
 // so the join must create the user's own note rather than record into theirs.

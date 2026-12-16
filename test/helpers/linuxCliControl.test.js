@@ -56,6 +56,14 @@ test("parseLinuxControlArgv and dispatchLinuxControlAction cover all control fla
       actions.push(`meeting:${opts.activate}:${opts.startSource}`);
       return Promise.resolve();
     },
+    toggleManualMeeting: (opts) => {
+      actions.push(`toggle-recording:${opts.activate}:${opts.startSource}`);
+      return Promise.resolve();
+    },
+    stopManualMeeting: () => {
+      actions.push("stop-meeting");
+      return true;
+    },
   };
 
   for (const flag of [
@@ -66,6 +74,9 @@ test("parseLinuxControlArgv and dispatchLinuxControlAction cover all control fla
     "--toggle-voice-agent",
     "--toggle-translation",
     "--toggle-meeting",
+    "--toggle-meeting-recording",
+    "--start-meeting",
+    "--stop-meeting",
   ]) {
     const parsed = parseLinuxControlArgv([flag]);
     assert.equal(dispatchLinuxControlAction(parsed.action, fakeWm), true);
@@ -79,6 +90,9 @@ test("parseLinuxControlArgv and dispatchLinuxControlAction cover all control fla
     "toggle-voice-agent",
     "toggle-translation",
     "meeting:false:hotkey",
+    "toggle-recording:false:hotkey",
+    "meeting:false:hotkey",
+    "stop-meeting",
   ]);
   assert.equal(actions.includes("FOCUS_STOLEN"), false);
 
@@ -198,6 +212,10 @@ test("CliBridge exposes local /v1/dictation/* and mode toggle routes", async (t)
     startManualMeeting: async () => {
       calls.push("meeting");
     },
+    stopManualMeeting: () => {
+      calls.push("stop-meeting");
+      return true;
+    },
   };
 
   const bridge = new CliBridge({
@@ -248,6 +266,9 @@ test("CliBridge exposes local /v1/dictation/* and mode toggle routes", async (t)
   assert.deepEqual(await request("POST", "/v1/meeting/toggle"), {
     data: { action: "toggle", target: "meeting" },
   });
+  assert.deepEqual(await request("POST", "/v1/meeting/stop"), {
+    data: { action: "stop", target: "meeting", stopped: true },
+  });
   assert.deepEqual(calls, [
     "toggle",
     "stop",
@@ -256,5 +277,6 @@ test("CliBridge exposes local /v1/dictation/* and mode toggle routes", async (t)
     "voice-agent",
     "translation",
     "meeting",
+    "stop-meeting",
   ]);
 });

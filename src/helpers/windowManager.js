@@ -1051,6 +1051,17 @@ class WindowManager {
     }
   }
 
+  // Stopping is always allowed: a policy that blocks new meetings must not
+  // keep a running one from ending.
+  stopManualMeeting() {
+    return Boolean(this.meetingDetectionEngine?.stopActiveRecording());
+  }
+
+  async toggleManualMeeting(options) {
+    if (this.meetingDetectionEngine?.hasActiveRecording?.()) return this.stopManualMeeting();
+    return this.startManualMeeting(options);
+  }
+
   // The assistant is listening: the microphone is its until the take ends.
   _shouldBlockDictationInput() {
     return Boolean(this.agentWindow?.isRecording());

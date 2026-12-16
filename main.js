@@ -776,6 +776,13 @@ function initializeCoreManagers() {
       startDictation: () => windowManager.startDictationExternal(),
       stopDictation: () => windowManager.stopDictationExternal(),
       cancelDictation: () => windowManager.cancelDictationExternal(),
+      startMeeting: () => {
+        void windowManager.startManualMeeting({ activate: false, startSource: "hotkey" });
+      },
+      stopMeeting: () => windowManager.stopManualMeeting(),
+      toggleMeetingRecording: () => {
+        void windowManager.toggleManualMeeting({ activate: false, startSource: "hotkey" });
+      },
       getStatus: () => windowManager.getDictationLifecycleState(),
     });
     linuxDbus.setDefaultSlotCallback("voiceAgent", () => windowManager.sendToggleVoiceAgent());
