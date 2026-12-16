@@ -29,7 +29,6 @@ import {
   ALL_DICTATION_TONES,
   MAX_CUSTOM_STYLE_LENGTH,
   POPULAR_RULE_WEBSITES,
-  normalizeSiteHost,
   ruleTargetKey,
   type AppDictationRule,
   type AppRuleMatch,
@@ -37,6 +36,7 @@ import {
   type AppRuleStyle,
   type DictationTone,
 } from "../../config/toneStyle";
+import { normalizeSiteHost } from "../../utils/siteHost.js";
 
 const MAX_DEFAULT_ITEMS_PER_SECTION = 4;
 

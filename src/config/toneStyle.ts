@@ -2,6 +2,8 @@
 // Category and tone values are the ones openwhispr-api's /api/reason accepts
 // (`appCategory`, `tone`); main's toneAppCategories.js returns the same categories.
 
+import { normalizeSiteHost } from "../utils/siteHost.js";
+
 export const TONE_APP_CATEGORIES = ["personal", "work", "email", "other"] as const;
 export type ToneAppCategory = (typeof TONE_APP_CATEGORIES)[number];
 
@@ -99,37 +101,11 @@ export interface DictationToneStyle {
   fromAppRule?: boolean;
 }
 
-const SITE_HOST_PATTERN =
-  /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{2,59})$/i;
-
-export function normalizeSiteHost(raw: string): string {
-  const stripped = String(raw || "")
-    .trim()
-    .toLowerCase()
-    .replace(/^https?:\/\//, "")
-    .replace(/^www\./, "")
-    .replace(/[/?#].*$/, "")
-    .replace(/:\d+$/, "")
-    .replace(/\.+$/, "");
-  if (!stripped) return "";
-  let candidate = stripped;
-  if (/[^\x00-\x7f]/.test(candidate)) {
-    try {
-      candidate = new URL(`https://${candidate}`).hostname.toLowerCase().replace(/^www\./, "");
-    } catch {
-      return "";
-    }
-  }
-  return SITE_HOST_PATTERN.test(candidate) ? candidate : "";
-}
-
 function normalizeRuleMatch(raw: unknown): AppRuleMatch | null {
   if (!raw || typeof raw !== "object") return null;
   const candidate = raw as Record<string, unknown>;
   if (candidate.kind === "site") {
-    const urlHost = normalizeSiteHost(
-      typeof candidate.urlHost === "string" ? candidate.urlHost : ""
-    );
+    const urlHost = normalizeSiteHost(candidate.urlHost);
     if (!urlHost) return null;
     return { kind: "site", urlHost };
   }
@@ -302,7 +278,7 @@ export function appRuleSttLanguages(
 }
 
 export function ruleTargetKey(match: AppRuleMatch): string {
-  if (match.kind === "site") return `site:${normalizeSiteHost(match.urlHost || "")}`;
+  if (match.kind === "site") return `site:${normalizeSiteHost(match.urlHost)}`;
   const key = (match.appId || match.appName || "").trim().toLowerCase();
   return `app:${key}`;
 }

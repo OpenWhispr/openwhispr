@@ -206,13 +206,9 @@ test("Cloud cleanup composes default cleanup + custom style for app rules", asyn
 
 test("normalizeSiteHost and normalizeAppRules sanitize persisted rules", async (t) => {
   const { toneStyle } = await loadModules(t);
-  const {
-    normalizeSiteHost,
-    normalizeAppRules,
-    resolveDictationToneStyle,
-    appRuleSttLanguages,
-    DEFAULT_TONE_STYLES,
-  } = toneStyle;
+  const { normalizeSiteHost } = await import("../../src/utils/siteHost.js");
+  const { normalizeAppRules, resolveDictationToneStyle, appRuleSttLanguages, DEFAULT_TONE_STYLES } =
+    toneStyle;
 
   assert.equal(normalizeSiteHost("https://www.GitHub.com/OpenWhispr/openwhispr"), "github.com");
   assert.equal(normalizeSiteHost("not a host"), "");

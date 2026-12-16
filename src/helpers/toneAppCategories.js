@@ -13,6 +13,8 @@
 // exposes the page URL and it's a listed site, otherwise the site name its
 // window title ends with ("Inbox (3) - me@gmail.com - Gmail - Google Chrome").
 
+const { normalizeSiteHost } = require("../utils/siteHost.js");
+
 const APP_SIGNATURES = {
   personal: [
     "whatsapp",
@@ -311,8 +313,6 @@ function isBrowserSignature(appSignature) {
 }
 
 const MAX_RULE_MATCHERS = 100;
-const SITE_HOST_PATTERN =
-  /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{2,59})$/i;
 
 // Site names page titles end with that the host doesn't carry, for browsers that
 // don't expose the URL (Windows, Linux). SITE_TITLES covers the ones it does.
@@ -356,28 +356,6 @@ const GITHUB_THREAD_TITLE = /^(?:pull request|issue|discussion) #\d+$/;
 const GITHUB_REPO_TITLE = /^[^/\s]+\/[^/\s:]+(?::|$)/;
 // Linux cuts a process name to this many characters.
 const LINUX_PROCESS_NAME_LENGTH = 15;
-
-function normalizeRuleHost(raw) {
-  if (typeof raw !== "string") return "";
-  const stripped = raw
-    .trim()
-    .toLowerCase()
-    .replace(/^https?:\/\//, "")
-    .replace(/^www\./, "")
-    .replace(/[/?#].*$/, "")
-    .replace(/:\d+$/, "")
-    .replace(/\.+$/, "");
-  if (!stripped) return "";
-  let candidate = stripped;
-  if (/[^\x00-\x7f]/.test(candidate)) {
-    try {
-      candidate = new URL(`https://${candidate}`).hostname.toLowerCase().replace(/^www\./, "");
-    } catch {
-      return "";
-    }
-  }
-  return SITE_HOST_PATTERN.test(candidate) ? candidate : "";
-}
 
 function isWordChar(ch) {
   return Boolean(ch) && /[\p{L}\p{N}]/u.test(ch);
@@ -444,12 +422,12 @@ function deriveSiteBrandLabel(host) {
 }
 
 function matchesSiteRule(context, signature, targetHost) {
-  const cleanTarget = normalizeRuleHost(targetHost);
+  const cleanTarget = normalizeSiteHost(targetHost);
   if (!cleanTarget) return false;
   if (!BROWSER_PATTERNS.some((pattern) => pattern.test(signature))) return false;
 
   if (context.urlHost) {
-    const actualHost = normalizeRuleHost(context.urlHost);
+    const actualHost = normalizeSiteHost(context.urlHost);
     return (
       Boolean(actualHost) && (actualHost === cleanTarget || actualHost.endsWith(`.${cleanTarget}`))
     );
@@ -538,7 +516,7 @@ function sanitizeRuleMatchers(matchers) {
     const match = entry.match;
     if (!id || !match || typeof match !== "object") continue;
     if (match.kind === "site") {
-      const urlHost = normalizeRuleHost(match.urlHost);
+      const urlHost = normalizeSiteHost(match.urlHost);
       if (!urlHost) continue;
       safe.push({ id, match: { kind: "site", urlHost } });
     } else if (match.kind === "app") {
