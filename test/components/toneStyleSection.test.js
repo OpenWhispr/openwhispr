@@ -206,6 +206,15 @@ test("app & website rules remain usable when category tones are off and enforce 
   assert.equal(isDisabled(addBtn), false);
   assert.ok(hasText(container, "github.com"));
 
+  // With tones off, the rules say for themselves why their styles don't apply.
+  assert.equal(hasText(container, "toneStyle.rules.cleanupOff"), false);
+  await React.act(async () => store.setState({ useCleanupModel: false }));
+  assert.ok(hasText(container, "toneStyle.rules.cleanupOff"));
+  await React.act(async () =>
+    store.setState({ useCleanupModel: true, customPrompts: { cleanup: "Custom prompt" } })
+  );
+  assert.ok(hasText(container, "toneStyle.rules.customPrompt"));
+
   // Toggling a rule persists directly to the store even with category tones off.
   const ruleToggle = findElement(
     container,

@@ -7709,7 +7709,9 @@
         "deliveryCopyOnly": "Copy only",
         "keepInClipboard": "Keep text in clipboard after pasting",
         "globalDefault": "Global default",
-        "forceOff": "Force off"
+        "forceOff": "Force off",
+        "translationRunsOn": "Translation runs on: {{provider}}",
+        "translationUnavailable": "Translation isn't set up, so dictation here stays in its original language. Set it up in Settings → AI Models → Translation."
       },
       "dialog": {
         "addTitle": "Add rule",
@@ -7731,7 +7733,13 @@
         "duplicateTarget": "A rule for {{name}} already exists.",
         "cleanupOffHint": "AI cleanup is currently off — preset and custom styles take effect once AI cleanup is enabled. Language, translation, and delivery overrides still apply.",
         "customEmptyHint": "Add a style note or switch to Default to save overrides only.",
-        "inheritNeedsOverrideHint": "Pick a style or add an override below to save this rule."
+        "inheritNeedsOverrideHint": "Pick a style or add an override below to save this rule.",
+        "targetNeededHint": "Pick an app or website to save this rule.",
+        "customNeededHint": "Describe a style to save this rule.",
+        "discardTitle": "You have unsaved changes",
+        "discardDescription": "Opening the existing rule discards what you entered here.",
+        "discard": "Discard",
+        "keepEditing": "Keep editing"
       },
       "undo": "Undo",
       "limitReached": "Maximum of {{max}} rules reached. Delete an existing rule to add another.",
@@ -7739,7 +7747,9 @@
         "technical": "Write concise technical prose. Preserve code identifiers, file paths, and CLI flags verbatim.",
         "bullets": "Format as clean markdown bullet points. Keep each point short and actionable.",
         "concise": "Short, direct, no filler words or pleasantries."
-      }
+      },
+      "cleanupOff": "AI cleanup is off, so your rules' writing styles aren't applied. Language, translation and delivery still are.",
+      "customPrompt": "Rules with a writing style use it instead of your custom cleanup prompt."
     }
   },
   "productHelp": {

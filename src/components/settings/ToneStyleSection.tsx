@@ -58,6 +58,10 @@ export default function ToneStyleSection({ onOpenCleanupSettings }: ToneStyleSec
     toneStyleEnabled &&
     TONE_APP_CATEGORIES.some((category) => draft[category] !== savedStyles[category]);
 
+  const hasRuleStyles = appRules.some(
+    ({ enabled, style }) => enabled && (style.mode === "preset" || style.mode === "custom")
+  );
+
   const atRuleLimit = appRules.length >= MAX_APP_RULES;
 
   const save = () => {
@@ -304,6 +308,21 @@ export default function ToneStyleSection({ onOpenCleanupSettings }: ToneStyleSec
           <p className="mb-3 text-xs text-secondary">
             {t("toneStyle.rules.limitReached", { max: MAX_APP_RULES })}
           </p>
+        )}
+
+        {/* With tones on, the notices above say this for both. */}
+        {!toneStyleEnabled && hasRuleStyles && !useCleanupModel && (
+          <InfoBox variant="warning" className="mb-3 flex items-center justify-between gap-4 p-3">
+            <p className="text-xs text-primary">{t("toneStyle.rules.cleanupOff")}</p>
+            <Button variant="outline" size="sm" className="shrink-0" onClick={turnOnCleanup}>
+              {t("toneStyle.settings.turnOnCleanup")}
+            </Button>
+          </InfoBox>
+        )}
+        {!toneStyleEnabled && hasRuleStyles && useCleanupModel && hasCustomCleanupPrompt && (
+          <InfoBox variant="warning" className="mb-3 p-3">
+            <p className="text-xs text-primary">{t("toneStyle.rules.customPrompt")}</p>
+          </InfoBox>
         )}
 
         {appRules.length === 0 ? (

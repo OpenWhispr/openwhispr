@@ -7656,14 +7656,14 @@
       "turnOnCleanup": "開啟文字整理",
       "enabled": "啟用語氣與聲音",
       "enabledDescription": "文字整理、助理和聊天會為每類應用程式使用你的語氣。關閉時使用標準語氣。",
-      "customPromptWithRules": "你正在使用自訂潤飾提示詞，因此分類語氣不會生效；下方的應用程式與網站規則仍會優先套用。"
+      "customPromptWithRules": "你正在為文字整理使用自訂提示詞，因此分類語氣不會套用到你的聽寫。下方的應用程式與網站規則仍會優先套用。"
     },
     "rules": {
       "title": "應用程式與網站規則",
       "description": "為特定應用程式與網站自訂寫作風格、語言、翻譯或貼上行為。",
       "addRule": "新增規則",
       "emptyTitle": "尚無應用程式或網站規則",
-      "emptyDescription": "為 Cursor、Terminal 等應用程式或 github.com 等網站新增規則，自訂風格、略過潤飾或更改輸出方式。",
+      "emptyDescription": "為 Cursor、Terminal 等應用程式或 github.com 等網站新增規則，自訂風格、略過文字整理或更改輸出方式。",
       "saved": "規則已儲存",
       "deleted": "規則已刪除",
       "toggleRule": "切換 {{name}} 的規則",
@@ -7673,7 +7673,7 @@
       },
       "summary": {
         "customStyle": "自訂風格",
-        "raw": "原文（不潤飾）",
+        "raw": "原文（不整理）",
         "defaultStyle": "分類語氣",
         "translationOff": "關閉翻譯",
         "translateTo": "翻譯為 {{language}}",
@@ -7690,7 +7690,7 @@
         "custom": "自訂",
         "customSub": "風格說明",
         "raw": "原文",
-        "rawSub": "不潤飾"
+        "rawSub": "不整理"
       },
       "examples": {
         "technical": "技術文件",
@@ -7708,7 +7708,9 @@
         "deliveryCopyOnly": "僅複製",
         "keepInClipboard": "貼上後保留於剪貼簿中",
         "globalDefault": "全域預設",
-        "forceOff": "強制關閉"
+        "forceOff": "強制關閉",
+        "translationRunsOn": "翻譯執行位置：{{provider}}",
+        "translationUnavailable": "尚未設定翻譯，因此這裡的聽寫會保留原語言。請在 設定 → AI 模型 → 翻譯 中設定。"
       },
       "dialog": {
         "addTitle": "新增規則",
@@ -7719,18 +7721,24 @@
         "clearTarget": "清除選擇",
         "websites": "網站",
         "installed": "已安裝",
-        "matchWebsite": "符合網站 {{host}}",
+        "matchWebsite": "套用至網站 {{host}}",
         "matchCustomApp": "符合應用程式「{{name}}」",
         "websiteHint": "在 macOS 上依網域比對瀏覽器分頁，在 Windows 與 Linux 上依網頁標題比對。",
         "writingStyle": "寫作風格",
-        "customPlaceholder": "描述在此處的排版或風格要求（於標準潤飾基礎上套用）...",
+        "customPlaceholder": "描述在此處的排版或風格要求（於標準文字整理基礎上套用）...",
         "examplesLabel": "範例：",
-        "rawDescription": "略過 AI 潤飾，直接輸出原始轉寫文字。",
+        "rawDescription": "略過文字整理，直接輸出原始轉寫文字。",
         "saveRule": "儲存規則",
         "duplicateTarget": "已存在針對 {{name}} 的規則。",
-        "cleanupOffHint": "AI 潤飾目前已關閉——開啟 AI 潤飾後預設集與自訂風格才會生效。語言、翻譯與輸出方式覆寫仍會正常套用。",
+        "cleanupOffHint": "文字整理目前已關閉——開啟後預設集與自訂風格才會生效。語言、翻譯與輸出方式覆寫仍會正常套用。",
         "customEmptyHint": "請輸入風格說明，或切換為「預設」以僅儲存覆寫項目。",
-        "inheritNeedsOverrideHint": "請選擇一種寫作風格，或在下方設定至少一項覆寫。"
+        "inheritNeedsOverrideHint": "請選擇一種寫作風格，或在下方設定至少一項覆寫。",
+        "targetNeededHint": "請選擇應用程式或網站以儲存此規則。",
+        "customNeededHint": "請描述風格以儲存此規則。",
+        "discardTitle": "您有未儲存的變更",
+        "discardDescription": "開啟現有規則會捨棄你在此輸入的內容。",
+        "discard": "捨棄",
+        "keepEditing": "繼續編輯"
       },
       "edit": "編輯",
       "undo": "復原",
@@ -7739,7 +7747,9 @@
         "technical": "使用簡潔的技術文字風格。原樣保留程式碼識別字、檔案路徑與命令列參數。",
         "bullets": "整理為清楚的 Markdown 條列清單，每項簡短且具體。",
         "concise": "簡短直接，去除贅詞與客套話。"
-      }
+      },
+      "cleanupOff": "文字整理已關閉，因此規則的寫作風格不會套用。語言、翻譯與輸出方式仍會套用。",
+      "customPrompt": "設有寫作風格的規則會使用該風格，而不是你的自訂文字整理提示詞。"
     }
   },
   "productHelp": {

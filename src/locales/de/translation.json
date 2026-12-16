@@ -7656,14 +7656,14 @@
       "turnOnCleanup": "Textbereinigung aktivieren",
       "enabled": "Ton & Stimme aktiviert",
       "enabledDescription": "Die Textbereinigung, der Assistent und Chats verwenden Ihren Ton für jede Art von App. Wenn deaktiviert, gilt der Standardton.",
-      "customPromptWithRules": "Du nutzt einen eigenen Bereinigungs-Prompt, daher greifen Kategorie-Töne nicht. Spezifische App- & Website-Regeln unten haben weiterhin Vorrang."
+      "customPromptWithRules": "Sie verwenden einen benutzerdefinierten Prompt für die Textbereinigung, daher werden die Töne der Kategorien nicht auf Ihre Diktate angewendet. Die App- & Website-Regeln unten haben weiterhin Vorrang."
     },
     "rules": {
       "title": "App- & Website-Regeln",
       "description": "Schreibstil, Sprache, Übersetzung oder Einfügeverhalten für bestimmte Apps und Websites überschreiben.",
       "addRule": "Regel hinzufügen",
       "emptyTitle": "Noch keine App- oder Website-Regeln",
-      "emptyDescription": "Füge eine Regel für Apps wie Cursor oder Terminal oder Websites wie github.com hinzu, um Stil, Bereinigung oder Ausgabe anzupassen.",
+      "emptyDescription": "Fügen Sie eine Regel für Apps wie Cursor oder Terminal oder Websites wie github.com hinzu, um den Stil anzupassen, die Textbereinigung zu überspringen oder die Ausgabe zu ändern.",
       "saved": "Regel gespeichert",
       "deleted": "Regel gelöscht",
       "toggleRule": "Regel für {{name}} umschalten",
@@ -7673,7 +7673,7 @@
       },
       "summary": {
         "customStyle": "Eigener Stil",
-        "raw": "Roh (keine Bereinigung)",
+        "raw": "Roh (keine Textbereinigung)",
         "defaultStyle": "Kategorie-Ton",
         "translationOff": "Übersetzung aus",
         "translateTo": "Übersetzen nach {{language}}",
@@ -7708,7 +7708,9 @@
         "deliveryCopyOnly": "Nur kopieren",
         "keepInClipboard": "Text nach dem Einfügen in der Zwischenablage behalten",
         "globalDefault": "Globaler Standard",
-        "forceOff": "Immer aus"
+        "forceOff": "Immer aus",
+        "translationRunsOn": "Übersetzung läuft über: {{provider}}",
+        "translationUnavailable": "Die Übersetzung ist nicht eingerichtet, daher bleiben Diktate hier in der Originalsprache. Richten Sie sie unter Einstellungen → KI-Modelle → Übersetzung ein."
       },
       "dialog": {
         "addTitle": "Regel hinzufügen",
@@ -7723,14 +7725,20 @@
         "matchCustomApp": "App \"{{name}}\" zuordnen",
         "websiteHint": "Erkennt Browser-Tabs per Domain unter macOS und per Seitentitel unter Windows und Linux.",
         "writingStyle": "Schreibstil",
-        "customPlaceholder": "Beschreibe den gewünschten Stil (wird zusätzlich zur Standard-Bereinigung angewendet)...",
+        "customPlaceholder": "Beschreiben Sie den gewünschten Stil (wird zusätzlich zur Standard-Textbereinigung angewendet)...",
         "examplesLabel": "Beispiele:",
-        "rawDescription": "Überspringt die KI-Bereinigung und gibt die Transkription unverändert aus.",
+        "rawDescription": "Überspringt die Textbereinigung und gibt die Transkription unverändert aus.",
         "saveRule": "Regel speichern",
         "duplicateTarget": "Für {{name}} existiert bereits eine Regel.",
-        "cleanupOffHint": "KI-Bereinigung ist derzeit aus – Vorlagen und eigene Stile greifen, sobald sie aktiviert ist. Sprach-, Übersetzungs- und Ausgabe-Regeln gelten weiterhin.",
-        "customEmptyHint": "Füge einen Stilhinweis hinzu oder wechsle auf Standard, um nur Überschreibungen zu speichern.",
-        "inheritNeedsOverrideHint": "Wähle einen Stil oder füge unten eine Überschreibung hinzu."
+        "cleanupOffHint": "Die Textbereinigung ist derzeit deaktiviert – Vorlagen und eigene Stile greifen, sobald sie aktiviert ist. Sprache, Übersetzung und Ausgabe gelten weiterhin.",
+        "customEmptyHint": "Fügen Sie einen Stilhinweis hinzu oder wechseln Sie zu „Standard“, um nur die Überschreibungen zu speichern.",
+        "inheritNeedsOverrideHint": "Wählen Sie einen Stil oder fügen Sie unten eine Überschreibung hinzu, um diese Regel zu speichern.",
+        "targetNeededHint": "Wählen Sie eine App oder Website aus, um diese Regel zu speichern.",
+        "customNeededHint": "Beschreiben Sie einen Stil, um diese Regel zu speichern.",
+        "discardTitle": "Sie haben ungespeicherte Änderungen",
+        "discardDescription": "Wenn Sie die vorhandene Regel öffnen, gehen Ihre Eingaben hier verloren.",
+        "discard": "Verwerfen",
+        "keepEditing": "Weiter bearbeiten"
       },
       "edit": "Bearbeiten",
       "undo": "Rückgängig",
@@ -7739,7 +7747,9 @@
         "technical": "Schreibe prägnante technische Prosa. Behalte Code-Bezeichner, Dateipfade und CLI-Flags exakt bei.",
         "bullets": "Als saubere Markdown-Aufzählung formatieren. Jeden Punkt kurz und klar halten.",
         "concise": "Kurz, direkt, ohne Füllwörter oder Floskeln."
-      }
+      },
+      "cleanupOff": "Die Textbereinigung ist deaktiviert, daher werden die Schreibstile Ihrer Regeln nicht angewendet. Sprache, Übersetzung und Ausgabe gelten weiterhin.",
+      "customPrompt": "Regeln mit einem Schreibstil verwenden diesen anstelle Ihres benutzerdefinierten Prompts für die Textbereinigung."
     }
   },
   "productHelp": {

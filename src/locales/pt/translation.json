@@ -7686,7 +7686,7 @@
       "turnOnCleanup": "Ativar limpeza de texto",
       "enabled": "Tons e vozes ativados",
       "enabledDescription": "A limpeza de texto, o assistente e os chats usam seu tom para cada tipo de app. Desativado, usam o tom padrão.",
-      "customPromptWithRules": "Você está usando um prompt de limpeza personalizado, então os tons de categoria não se aplicam. As regras de apps e sites abaixo ainda têm prioridade."
+      "customPromptWithRules": "Você está usando um prompt personalizado para a limpeza de texto, então os tons de categoria não são aplicados ao seu ditado. As regras de apps e sites abaixo ainda têm prioridade."
     },
     "rules": {
       "title": "Regras de apps e sites",
@@ -7738,7 +7738,9 @@
         "deliveryCopyOnly": "Só copiar",
         "keepInClipboard": "Manter texto na área de transferência após colar",
         "globalDefault": "Padrão global",
-        "forceOff": "Forçar desativado"
+        "forceOff": "Forçar desativado",
+        "translationRunsOn": "A tradução é feita com: {{provider}}",
+        "translationUnavailable": "A tradução não está configurada, então o ditado aqui fica no idioma original. Configure em Configurações → Modelos de IA → Tradução."
       },
       "dialog": {
         "addTitle": "Adicionar regra",
@@ -7755,12 +7757,18 @@
         "writingStyle": "Estilo de escrita",
         "customPlaceholder": "Descreva como estilizar o texto aqui (aplicado sobre a limpeza padrão)...",
         "examplesLabel": "Exemplos:",
-        "rawDescription": "Pula a limpeza com IA e entrega a transcrição literalmente.",
+        "rawDescription": "Pula a limpeza de texto e entrega a transcrição literalmente.",
         "saveRule": "Salvar regra",
         "duplicateTarget": "Já existe uma regra para {{name}}.",
-        "cleanupOffHint": "A limpeza com IA está desativada — estilos predefinidos e personalizados passam a valer quando ativada. Idioma, tradução e entrega continuam ativos.",
+        "cleanupOffHint": "A limpeza de texto está desativada — estilos predefinidos e personalizados passam a valer quando ela for ativada. Idioma, tradução e entrega continuam ativos.",
         "customEmptyHint": "Adicione uma nota de estilo ou mude para Padrão para salvar apenas as substituições.",
-        "inheritNeedsOverrideHint": "Escolha um estilo ou adicione uma substituição abaixo para salvar."
+        "inheritNeedsOverrideHint": "Escolha um estilo ou adicione uma substituição abaixo para salvar.",
+        "targetNeededHint": "Escolha um app ou site para salvar esta regra.",
+        "customNeededHint": "Descreva um estilo para salvar esta regra.",
+        "discardTitle": "Você tem alterações não salvas",
+        "discardDescription": "Abrir a regra existente descarta o que você inseriu aqui.",
+        "discard": "Descartar",
+        "keepEditing": "Continuar editando"
       },
       "edit": "Editar",
       "undo": "Desfazer",
@@ -7769,7 +7777,9 @@
         "technical": "Escreva prosa técnica concisa. Preserve identificadores de código, caminhos de arquivo e flags de CLI exatamente como ditados.",
         "bullets": "Formate como lista Markdown limpa. Mantenha cada item curto e objetivo.",
         "concise": "Curto e direto, sem palavras de preenchimento ou formalidades."
-      }
+      },
+      "cleanupOff": "A limpeza de texto está desativada, então os estilos de escrita das suas regras não são aplicados. Idioma, tradução e entrega continuam valendo.",
+      "customPrompt": "Regras com um estilo de escrita usam esse estilo no lugar do seu prompt personalizado de limpeza de texto."
     }
   },
   "productHelp": {
