@@ -2350,6 +2350,7 @@ async function startRecordingAttempt(
           });
           return micResult;
         });
+      let sentSharedMicInStart = false;
       const mainStartPromise = (async () => {
         // Main connects before requesting native capture. An automatic start
         // must first request mic/display capture, where consent is still live.
@@ -2395,6 +2396,8 @@ async function startRecordingAttempt(
         );
         if (progressCleanup) ipcCleanups.push(progressCleanup);
         startOperation.markMainStartAttempted();
+        const initialSharedMic = useMeetingRecordingStore.getState().sessionSharedMic;
+        sentSharedMicInStart = initialSharedMic;
         const initialResult = await window.electronAPI?.meetingTranscriptionStart?.({
           ...meetingTranscriptionOptions,
           noteId: args.noteId ?? null,
@@ -2402,7 +2405,7 @@ async function startRecordingAttempt(
           autoEndEligible: args.autoEndEligible,
           aecEnabled: getSettings().meetingAecEnabled,
           speakerIndexBase: sessionSpeakerIndexBase,
-          ...(useMeetingRecordingStore.getState().sessionSharedMic && { sharedMic: true }),
+          ...(initialSharedMic && { sharedMic: true }),
           startSource: args.startSource,
         });
         if (
@@ -2432,6 +2435,8 @@ async function startRecordingAttempt(
           const fallbackOptions = getMeetingTranscriptionOptions(true, args.attendeeNames);
           if (fallbackOptions.provider !== "gemini-realtime") {
             fallbackStartAttempted = true;
+            const fallbackSharedMic = useMeetingRecordingStore.getState().sessionSharedMic;
+            sentSharedMicInStart = fallbackSharedMic;
             return window.electronAPI?.meetingTranscriptionStart?.({
               ...fallbackOptions,
               noteId: args.noteId ?? null,
@@ -2439,7 +2444,7 @@ async function startRecordingAttempt(
               autoEndEligible: args.autoEndEligible,
               aecEnabled: getSettings().meetingAecEnabled,
               speakerIndexBase: sessionSpeakerIndexBase,
-              ...(useMeetingRecordingStore.getState().sessionSharedMic && { sharedMic: true }),
+              ...(fallbackSharedMic && { sharedMic: true }),
               startSource: args.startSource,
             });
           }
@@ -3050,13 +3055,13 @@ async function startRecordingAttempt(
       }
 
       const postStartState = useMeetingRecordingStore.getState();
-      if (postStartState.sessionSharedMic) {
+      if (postStartState.sessionSharedMic || sentSharedMicInStart) {
         void Promise.resolve(
           sendSpeakerConfigNow({
             enabled: postStartState.sessionDiarizationEnabled,
             expectedCount: postStartState.sessionExpectedCount,
             countIsExplicit: postStartState.userTouchedStepper,
-            sharedMic: true,
+            sharedMic: postStartState.sessionSharedMic,
           })
         ).catch(() => undefined);
       }

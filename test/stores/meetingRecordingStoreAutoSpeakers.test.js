@@ -442,3 +442,62 @@ test("Shared mic toggled ON during startup is forwarded to main once start resol
   assert.equal(mod.useMeetingRecordingStore.getState().sessionSharedMic, false);
   void state;
 });
+
+test("Shared mic toggled ON before main start and OFF before start resolves syncs false to main", async (t) => {
+  const { api } = createElectronAPI();
+  let resolveMic;
+  let notifyMicRequested;
+  const micRequested = new Promise((resolve) => {
+    notifyMicRequested = resolve;
+  });
+  let resolveStart;
+  let notifyStartRequested;
+  const startRequested = new Promise((resolve) => {
+    notifyStartRequested = resolve;
+  });
+  const startCalls = [];
+  api.meetingTranscriptionStart = (options) => {
+    startCalls.push(options);
+    notifyStartRequested();
+    return new Promise((resolve) => {
+      resolveStart = () =>
+        resolve({
+          success: true,
+          systemAudioMode: "native",
+          systemAudioStrategy: "native",
+          speakerIndexBase: options.speakerIndexBase,
+        });
+    });
+  };
+  let mod = null;
+  t.after(() => mod?.stopRecording());
+  installMicCaptureGlobals(t);
+  const originalGetUserMedia = globalThis.navigator.mediaDevices.getUserMedia;
+  globalThis.navigator.mediaDevices.getUserMedia = (...args) => {
+    notifyMicRequested();
+    return new Promise((resolve, reject) => {
+      resolveMic = () => Promise.resolve(originalGetUserMedia(...args)).then(resolve, reject);
+    });
+  };
+  installBrowserGlobals(t, {
+    window: { electronAPI: api, setTimeout: (fn, ms) => setTimeout(fn, ms) },
+  });
+  const vite = await createRendererServer(t, {
+    cachePrefix: "openwhispr-meeting-auto-speakers-test-",
+  });
+  mod = await vite.ssrLoadModule("/stores/meetingRecordingStore.ts");
+
+  const startPromise = mod.startRecording({ ...START_ARGS, canAutoStart: () => true });
+  await micRequested;
+  // Toggle ON before meetingTranscriptionStart is invoked so options.sharedMic === true.
+  mod.setSessionSharedMic(true);
+  resolveMic();
+  await startRequested;
+  assert.equal(startCalls[0].sharedMic, true);
+  // Toggle OFF before meetingTranscriptionStart resolves.
+  mod.setSessionSharedMic(false);
+  resolveStart();
+  assert.equal(await startPromise, true);
+  assert.equal(mod.useMeetingRecordingStore.getState().sessionSharedMic, false);
+  assert.equal(api.pushedConfigs.at(-1)?.sharedMic, false);
+});

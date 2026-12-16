@@ -50,7 +50,7 @@ function resolveSpanTimingSeconds(timing, segStart, segEnd) {
       ? Number(timing.endOffsetMs) / 1000
       : null;
 
-  if (!hasExplicitSeconds && hasOffsetMs && segStart > 0.5) {
+  if (!hasExplicitSeconds && hasOffsetMs && Math.abs(segStart) > 0.5) {
     const turnDuration = segEnd - segStart;
     const rawStart = start ?? 0;
     const rawEnd = end ?? turnDuration;

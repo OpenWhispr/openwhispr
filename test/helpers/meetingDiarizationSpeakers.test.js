@@ -1763,3 +1763,154 @@ test("gateway hybrid without gateway embeddings omits reconciledLiveSpeakerIds a
   assert.equal(payload.reconciledLiveSpeakerIds, undefined);
   assert.equal(handlers._diarizationSpeakerReservations.get("gw-noemb-reserve")?.ceiling, 3);
 });
+
+test("unreferenced bleed cluster is pruned before mergeClustersByVoice so it cannot merge with or lower threshold for real in-room voices", async () => {
+  embeddingModelAvailable = true;
+  // Two distinct in-room voices with cosine similarity 0.6 (< 0.7 high-certainty bar, >= 0.5 over-cap bar),
+  // plus a heavy unreferenced bleed cluster that would otherwise push groups.length (3) > micCap (2).
+  voices = new Map([
+    ["speaker_00", [1, 0, 0]],
+    ["speaker_10", [0, 0, 1]], // unreferenced bleed
+    ["speaker_11", [0, 1, 0]], // real in-room Alice
+    ["speaker_12", [0, 0.6, 0.8]], // real in-room Bob (cos=0.6 with Alice, cos=0.8 with bleed!)
+  ]);
+
+  const systemPcmPath = path.join(tmpDir, "pre-merge-bleed-sys.pcm");
+  const micPcmPath = path.join(tmpDir, "pre-merge-bleed-mic.pcm");
+  fs.writeFileSync(systemPcmPath, Buffer.alloc(1024));
+  fs.writeFileSync(micPcmPath, Buffer.alloc(1024));
+
+  const diarizationManager = Object.assign(new DiarizationManager(), {
+    isAvailable: () => true,
+    convertRawPcmToWav: async (pcmPath) => {
+      const wavPath = path.join(
+        tmpDir,
+        `${path.basename(pcmPath, ".pcm")}-${Date.now()}-${Math.random()}.wav`
+      );
+      fs.writeFileSync(wavPath, Buffer.alloc(32000 * 120));
+      return wavPath;
+    },
+    diarize: async (wavPath) =>
+      wavPath.includes("pre-merge-bleed-mic")
+        ? [
+            { start: 0, end: 40, speaker: "speaker_10" },
+            { start: 50, end: 65, speaker: "speaker_11" },
+            { start: 70, end: 85, speaker: "speaker_12" },
+          ]
+        : [{ start: 0, end: 40, speaker: "speaker_00" }],
+  });
+
+  const handlers = Object.assign(Object.create(IPCHandlers.prototype), {
+    diarizationManager,
+    speakerDiarizationEnabled: true,
+    databaseManager: {
+      getNote: () => null,
+      getGoogleAccounts: () => [],
+      getSpeakerProfiles: () => [],
+    },
+    _diarizationSpeakerReservations: new Map(),
+  });
+
+  const transcript = [
+    { id: "sys-0", text: "remote talking", source: "system", timestamp: START_MS + 1000 },
+    { id: "mic-a", text: "alice in room", source: "mic", timestamp: START_MS + 52_000 },
+    { id: "mic-b", text: "bob in room", source: "mic", timestamp: START_MS + 72_000 },
+  ];
+
+  const payload = await new Promise((resolve) => {
+    handlers._startOrSkipDiarization(
+      "hybrid-bleed-pre-merge",
+      systemPcmPath,
+      START_MS,
+      transcript,
+      { isDestroyed: () => false, webContents: { send: (_channel, p) => resolve(p) } },
+      null,
+      { enabled: true, expectedCount: 3, explicit: true, sharedMic: true },
+      84,
+      "system",
+      0,
+      [],
+      null,
+      null,
+      { pcmPath: micPcmPath, startedAt: START_MS, captureClock: null }
+    );
+  });
+
+  const byId = Object.fromEntries(payload.segments.map((s) => [s.id, s.speaker]));
+  assert.equal(byId["sys-0"], "speaker_0");
+  assert.equal(byId["mic-a"], "speaker_1");
+  assert.equal(byId["mic-b"], "speaker_2");
+});
+
+test("gateway hybrid still delivers results if saveNoteSpeakerEmbeddings throws", async () => {
+  embeddingModelAvailable = true;
+  voices = new Map([
+    ["speaker_10", [0, 1, 0]],
+    ["speaker_11", [0, 0, 1]],
+  ]);
+
+  const micPcmPath = path.join(tmpDir, "gw-save-err-mic.pcm");
+  fs.writeFileSync(micPcmPath, Buffer.alloc(1024));
+
+  const diarizationManager = Object.assign(new DiarizationManager(), {
+    isAvailable: () => true,
+    convertRawPcmToWav: async () => {
+      const wavPath = path.join(tmpDir, `gw-save-err-mic-${Date.now()}-${Math.random()}.wav`);
+      fs.writeFileSync(wavPath, Buffer.alloc(32000 * 60));
+      return wavPath;
+    },
+    diarize: async () => [
+      { start: 0, end: 8, speaker: "speaker_10" },
+      { start: 10, end: 18, speaker: "speaker_11" },
+    ],
+  });
+
+  const handlers = Object.assign(Object.create(IPCHandlers.prototype), {
+    diarizationManager,
+    speakerDiarizationEnabled: true,
+    databaseManager: {
+      getNote: () => null,
+      getGoogleAccounts: () => [],
+      getSpeakerProfiles: () => [],
+      getSpeakerMappings: () => [],
+      saveNoteSpeakerEmbeddings: () => {
+        throw new Error("SQLITE_BUSY");
+      },
+    },
+    _diarizationSpeakerReservations: new Map(),
+  });
+
+  const transcript = [
+    { id: "sys-0", text: "remote line", source: "system", timestamp: START_MS + 1000 },
+    { id: "mic-0", text: "room one", source: "mic", timestamp: START_MS + 2000 },
+    { id: "mic-1", text: "room two", source: "mic", timestamp: START_MS + 12_000 },
+  ];
+
+  const payload = await new Promise((resolve) => {
+    handlers._startOrSkipDiarization(
+      "gw-save-err",
+      null,
+      START_MS,
+      transcript,
+      { isDestroyed: () => false, webContents: { send: (_channel, p) => resolve(p) } },
+      null,
+      { enabled: true, expectedCount: 2, auto: true, sharedMic: true },
+      85,
+      "system",
+      0,
+      [],
+      null,
+      {
+        turns: [{ speaker: "speaker_0", startMs: START_MS + 500, endMs: START_MS + 4000 }],
+        speakerEmbeddings: { speaker_0: [1, 0, 0] },
+        speakerDurations: { speaker_0: 3.5 },
+      },
+      { pcmPath: micPcmPath, startedAt: START_MS, captureClock: null }
+    );
+  });
+
+  const byId = Object.fromEntries(payload.segments.map((s) => [s.id, s.speaker]));
+  assert.equal(byId["sys-0"], "speaker_0");
+  assert.equal(byId["mic-0"], "speaker_1");
+  assert.equal(byId["mic-1"], "speaker_2");
+});

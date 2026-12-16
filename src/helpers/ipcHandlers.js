@@ -22456,16 +22456,6 @@ class IPCHandlers {
         remoteSpeakerCount: remoteSpeakers.size,
       });
 
-      // Keep distinct in-room voices apart by using the high-certainty merge floor
-      // up to the cap while still merging drifted clusters from the same speaker.
-      micDiarizationSegments = mergeClustersByVoice(
-        micDiarizationSegments,
-        micCentroids,
-        sim,
-        micCap ?? MAX_SPEAKER_COUNT,
-        { profileVoices }
-      );
-
       const micStartMs = Number.isFinite(secondaryMic.startedAt) ? secondaryMic.startedAt : startMs;
       const micOffsetSec = isEpochMs && micStartMs > 1e9 ? (micStartMs - startMs) / 1000 : 0;
       const micClock = secondaryMic.captureClock;
@@ -22481,8 +22471,8 @@ class IPCHandlers {
         }));
 
       // Drop unreferenced mic clusters (e.g. remote loudspeaker bleed whose mic text
-      // was already stripped by splitMicEchoDuplicates) BEFORE share, collapse, and
-      // cap calculations so remote bleed never distorts or crowds out in-room speakers.
+      // was already stripped by splitMicEchoDuplicates) BEFORE voice merging, share,
+      // collapse, and cap calculations so bleed never distorts or merges into room voices.
       const probeUnreferenced = (rawSegs) => {
         const rawSpeakers = new Set(rawSegs.map((d) => d.speaker));
         if (rawSpeakers.size <= 1) return rawSegs;
@@ -22527,6 +22517,16 @@ class IPCHandlers {
         setFinalReservation(micSpeakerIndexBase);
         return { enrichedSegments, speakerEmbeddingsMap };
       }
+
+      // Keep distinct in-room voices apart by using the high-certainty merge floor
+      // up to the cap while still merging drifted clusters from the same speaker.
+      micDiarizationSegments = mergeClustersByVoice(
+        micDiarizationSegments,
+        micCentroids,
+        sim,
+        micCap ?? MAX_SPEAKER_COUNT,
+        { profileVoices }
+      );
 
       let confirmedProfileClusters = null;
       if (micCap == null && profileVoices.length > 0 && micCentroids.size > 0) {
@@ -22831,18 +22831,25 @@ class IPCHandlers {
           );
         }
 
-        if (noteId != null) {
-          let maxNumeric = speakerIndexBase;
-          for (const spkId of Object.keys(speakerEmbeddingsMap || {})) {
-            const m = /^speaker_(\d+)$/.exec(spkId);
-            if (m) maxNumeric = Math.max(maxNumeric, Number(m[1]) + 1);
-          }
-          if (speakerEmbeddingsMap || secondaryMicDiarization?.pcmPath) {
-            this._diarizationSpeakerReservations.set(sessionId, {
-              noteId,
-              ceiling: maxNumeric + (secondaryMicDiarization?.pcmPath ? MAX_SPEAKER_COUNT : 0),
-            });
-          }
+        let gatewayMaxNumeric = speakerIndexBase;
+        for (const seg of enrichedSegments) {
+          const m = /^speaker_(\d+)$/.exec(seg.speaker || "");
+          if (m) gatewayMaxNumeric = Math.max(gatewayMaxNumeric, Number(m[1]) + 1);
+        }
+        for (const spkId of Object.keys(speakerEmbeddingsMap || {})) {
+          const m = /^speaker_(\d+)$/.exec(spkId);
+          if (m) gatewayMaxNumeric = Math.max(gatewayMaxNumeric, Number(m[1]) + 1);
+        }
+        if (
+          noteId != null &&
+          (speakerEmbeddingsMap ||
+            gatewayMaxNumeric > speakerIndexBase ||
+            secondaryMicDiarization?.pcmPath)
+        ) {
+          this._diarizationSpeakerReservations.set(sessionId, {
+            noteId,
+            ceiling: gatewayMaxNumeric + (secondaryMicDiarization?.pcmPath ? MAX_SPEAKER_COUNT : 0),
+          });
         }
 
         const namedVoices = this._reconcileLiveSpeakerState(
@@ -22862,11 +22869,17 @@ class IPCHandlers {
             finalEmbeddings &&
             typeof this.databaseManager?.saveNoteSpeakerEmbeddings === "function"
           ) {
-            const buffers = {};
-            for (const [speakerId, arr] of Object.entries(finalEmbeddings)) {
-              buffers[speakerId] = Buffer.from(new Float32Array(arr).buffer);
+            try {
+              const buffers = {};
+              for (const [speakerId, arr] of Object.entries(finalEmbeddings)) {
+                buffers[speakerId] = Buffer.from(new Float32Array(arr).buffer);
+              }
+              this.databaseManager.saveNoteSpeakerEmbeddings(noteId, buffers);
+            } catch (err) {
+              debugLogger.warn("Failed to persist gateway speaker embeddings", {
+                error: err.message,
+              });
             }
-            this.databaseManager.saveNoteSpeakerEmbeddings(noteId, buffers);
           }
 
           if (finalEmbeddings) {
@@ -22918,6 +22931,12 @@ class IPCHandlers {
                 });
               finishGatewayDiarization(hybridSegments, hybridEmbeddings, profileVoices);
             } catch (err) {
+              if (noteId != null) {
+                this._diarizationSpeakerReservations.set(sessionId, {
+                  noteId,
+                  ceiling: gatewayMaxNumeric,
+                });
+              }
               debugLogger.warn("Gateway hybrid mic diarization failed", { error: err.message });
               finishGatewayDiarization(enrichedSegments, speakerEmbeddingsMap, profileVoices);
             }
@@ -22927,6 +22946,7 @@ class IPCHandlers {
 
         finishGatewayDiarization(enrichedSegments, speakerEmbeddingsMap);
       } catch (err) {
+        this._diarizationSpeakerReservations.delete(sessionId);
         if (secondaryMicDiarization?.pcmPath) {
           void removeTemporaryAudio(secondaryMicDiarization.pcmPath);
         }
