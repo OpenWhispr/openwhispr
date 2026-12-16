@@ -122,7 +122,7 @@ import {
   getManagedTranscriptionResolution,
   isManagedTranscriptionActive,
 } from "../services/managedTranscription.ts";
-import { resolveGeminiTranscriptionMode } from "../utils/gemini.js";
+import { resolveEffectiveGeminiMode } from "../utils/gemini.js";
 import { getTranscriptionApiKey } from "../services/fileTranscription";
 import { shouldSkipTranscriptionApiKey } from "./transcriptionAuth";
 import { supportsWhisperSegments } from "./uploadTimestamps";
@@ -4714,9 +4714,13 @@ class AudioManager {
           sarvamMode: metadata.sarvamMode,
           sarvamCaptureId: metadata.sarvamCaptureId,
           geminiMode:
-            !this.voiceAgentRequested && !this.translationRequested
-              ? resolveGeminiTranscriptionMode(apiSettings.geminiTranscriptionMode)
-              : "verbatim",
+            metadata.geminiMode ??
+            resolveEffectiveGeminiMode(apiSettings, {
+              voiceAgentRequested: this.voiceAgentRequested,
+              translationRequested: this.translationRequested,
+              providerLlmAllowed: canUseGeminiSmartCleanup(),
+              cleanupReachable: Boolean(getEffectiveCleanupModel() || isCloudCleanupMode()),
+            }),
           priorityDictionaryPrompt: this.getWhisperPrompt(apiSettings, priorityDictionary),
           keyterms: limitBatchKeyterms(this.getKeyterms()),
         };
@@ -5909,7 +5913,10 @@ class AudioManager {
             settings,
             language: settings.preferredLanguage,
             keyterms: this.getKeyterms(),
-            voiceAgentRequested: this.voiceAgentRequested,
+            voiceAgentRequested: false,
+            translationRequested: false,
+            geminiSmartAllowed: canUseGeminiSmartCleanup(),
+            cleanupReachable: Boolean(getEffectiveCleanupModel() || isCloudCleanupMode()),
             // Warmup runs while idle, so the socket is for an ordinary
             // dictation into the app the last start learned in time (Tone &
             // Style). With no app known, a start whose cleanup takes a tone
@@ -6586,6 +6593,8 @@ class AudioManager {
           keyterms: this.getKeyterms(),
           voiceAgentRequested: this.voiceAgentRequested,
           translationRequested: this.translationRequested,
+          geminiSmartAllowed: canUseGeminiSmartCleanup(),
+          cleanupReachable: Boolean(getEffectiveCleanupModel() || isCloudCleanupMode()),
           pipelineOptions: this._activePipelineOptions,
         });
         // Decided from the credentials this session opens with, so a mode
@@ -7863,6 +7872,9 @@ class AudioManager {
                       sarvamInputLanguage: streamingInputLanguage,
                       sarvamCaptureId: this._activeStreamingConfig?.sarvamCaptureId,
                     }),
+                    ...(providerName === "gemini" && {
+                      geminiMode: this._activeStreamingConfig?.geminiMode,
+                    }),
                   },
                   wasCancelled
                 );
@@ -8028,19 +8040,8 @@ class AudioManager {
 
   shouldShowPreviewCleanupState() {
     const settings = getSettings();
-    const cleanupReachable =
-      !!settings.useCleanupModel && (!!getEffectiveCleanupModel() || isCloudCleanupMode());
-    const geminiSmartStandsIn =
-      this.getActiveStreamingProviderName() === "gemini" &&
-      this._activeStreamingConfig?.geminiMode === "smart" &&
-      !this.voiceAgentRequested &&
-      !this.translationRequested &&
-      providerCleanupStandsIn(settings, {
-        cleanupReachable,
-        providerLlmAllowed: canUseGeminiSmartCleanup(),
-      });
     return (
-      (!!settings.useCleanupModel && !geminiSmartStandsIn) ||
+      !!settings.useCleanupModel ||
       !!settings.useDictationAgent ||
       (this.translationRequested && !!settings.useDictationTranslation)
     );

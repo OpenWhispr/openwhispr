@@ -34,7 +34,12 @@ import {
   clearTranscriptions as clearStore,
 } from "../stores/transcriptionStore";
 import { clearInsightsCache } from "../lib/insightsCache";
-import { getSettings, useSettingsStore } from "../stores/settingsStore";
+import {
+  getEffectiveCleanupModel,
+  getSettings,
+  isCloudCleanupMode,
+  useSettingsStore,
+} from "../stores/settingsStore";
 import {
   startNewChat,
   subscribeChatAccountScope,
@@ -53,6 +58,7 @@ import {
   limitBatchKeyterms,
 } from "../utils/snippets";
 import { sarvamTranscriptLanguage } from "../utils/sarvam";
+import { resolveEffectiveGeminiMode } from "../utils/gemini";
 import { refreshFourierOffer, savedAudioFourierAccount } from "../helpers/fourierPilotSelection";
 import { providerCleanupStandsIn } from "../helpers/dictationRouting";
 import { handleMeetingRecordingRequest } from "../helpers/meetingRecordingRequest";
@@ -905,7 +911,10 @@ export default function ControlPanel({
           cloudTranscriptionModel: s.cloudTranscriptionModel,
           cloudTranscriptionBaseUrl: s.cloudTranscriptionBaseUrl,
           sarvamMode: s.sarvamMode,
-          geminiTranscriptionMode: s.geminiTranscriptionMode,
+          geminiTranscriptionMode: resolveEffectiveGeminiMode(s, {
+            providerLlmAllowed: canUseGeminiSmartCleanup(),
+            cleanupReachable: Boolean(getEffectiveCleanupModel() || isCloudCleanupMode()),
+          }),
           cortiEnvironment: s.cortiEnvironment,
           cortiTenant: s.cortiTenant,
           parakeetModel: s.parakeetModel,

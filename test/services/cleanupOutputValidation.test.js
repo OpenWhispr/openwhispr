@@ -158,6 +158,7 @@ test("cleanup validates completed provider output using the request's prompt set
     const { providerCleanupStandsIn } = await vite.ssrLoadModule("/helpers/dictationRouting.js");
     const { allowsPersonalDictationCleanup, canUseAssemblyAiRewrite, canUseGeminiSmartCleanup } =
       await vite.ssrLoadModule("/services/managedTranscription.ts");
+    const { resolveEffectiveGeminiMode } = await vite.ssrLoadModule("/utils/gemini.js");
     const { providerErrorToastProps } = await vite.ssrLoadModule("/utils/describeProviderError.ts");
     const audioManagerModule = await vite.ssrLoadModule("/helpers/audioManager.js");
     const enterpriseIdentityModule = await vite.ssrLoadModule("/stores/enterpriseIdentityStore.ts");
@@ -184,6 +185,9 @@ test("cleanup validates completed provider output using the request's prompt set
       limitBatchKeyterms,
       sarvamTranscriptLanguage: (await vite.ssrLoadModule("/utils/sarvam.js"))
         .sarvamTranscriptLanguage,
+      resolveEffectiveGeminiMode,
+      getEffectiveCleanupModel: settingsModule.getEffectiveCleanupModel,
+      isCloudCleanupMode: settingsModule.isCloudCleanupMode,
       getSettings: settingsModule.getSettings,
       getManagedTranscriptionResolution: () => null,
       isTranscriptionContextAllowed: () => true,
@@ -445,6 +449,7 @@ test("cleanup validates completed provider output using the request's prompt set
 
     useSettingsStore.setState({ customPrompts: { cleanup: "Use bullet points." } });
     await retry(row.id);
+    assert.equal(retrySettings.geminiTranscriptionMode, "verbatim");
     assert.equal(geminiCleanupCalls, 1);
     assert.deepEqual(writes, [[CLEAN, RAW]]);
 
@@ -457,6 +462,7 @@ test("cleanup validates completed provider output using the request's prompt set
     });
     writes.length = 0;
     await retry(row.id);
+    assert.equal(retrySettings.geminiTranscriptionMode, "verbatim");
     assert.equal(geminiCleanupCalls, 2);
     assert.deepEqual(writes, [[CLEAN, RAW]]);
     usePolicyStore.setState({ status: "unmanaged", policy: null });

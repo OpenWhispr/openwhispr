@@ -6,7 +6,7 @@
 // allowlist rejected undefined). Pure module, mirrors meetingTranscriptionRouting.
 import { getEffectiveDictionaryWords } from "../utils/snippets.ts";
 import { resolveSarvamMode, sarvamKeyterms } from "../utils/sarvam.js";
-import { resolveGeminiTranscriptionMode } from "../utils/gemini.js";
+import { resolveEffectiveGeminiMode } from "../utils/gemini.js";
 import { getProviderLanguageHint } from "../utils/languageSupport.ts";
 import { isHostedSttStreaming, isSelfHostedTranscription } from "./selfHostedTranscription.js";
 import { isStreamingOnlySelection, resolveByokModel } from "./transcriptionRoute.ts";
@@ -303,6 +303,8 @@ export function buildStreamingSessionOptions({
   keyterms,
   voiceAgentRequested = false,
   translationRequested = false,
+  geminiSmartAllowed = true,
+  cleanupReachable = false,
   pipelineOptions,
 }) {
   const options = {
@@ -332,10 +334,12 @@ export function buildStreamingSessionOptions({
   }
   if (providerName === "gemini") {
     if (options.mode === "byok") {
-      options.geminiMode =
-        !voiceAgentRequested && !translationRequested
-          ? resolveGeminiTranscriptionMode(settings.geminiTranscriptionMode)
-          : "verbatim";
+      options.geminiMode = resolveEffectiveGeminiMode(settings, {
+        voiceAgentRequested,
+        translationRequested,
+        providerLlmAllowed: geminiSmartAllowed,
+        cleanupReachable,
+      });
     } else if (pipelineOptions) {
       options.pipelineOptions = pipelineOptions;
     }

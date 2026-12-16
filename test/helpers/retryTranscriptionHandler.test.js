@@ -3871,12 +3871,15 @@ test("retry: gemini forwards smart mode for dictation and forces verbatim for tr
     };
 
     fetches.length = 0;
-    const smart = await invoke({ ...baseSettings, geminiTranscriptionMode: "smart" }, 7);
+    const smart = await invoke(
+      { ...baseSettings, geminiTranscriptionMode: "smart", keyterms: ["OpenWhispr"] },
+      7
+    );
     assert.equal(smart.success, true);
     assert.equal(smart.geminiSmart, true);
     assert.equal(fetches.length, 1);
     assert.deepEqual(JSON.parse(fetches[0].init.body).generation_config, {
-      transcription_config: { mode: "smart" },
+      transcription_config: { mode: "smart", custom_vocabulary: ["OpenWhispr"] },
     });
 
     fetches.length = 0;
@@ -3890,6 +3893,29 @@ test("retry: gemini forwards smart mode for dictation and forces verbatim for tr
     assert.equal(translation.success, true);
     assert.equal(translation.geminiSmart, undefined);
     assert.equal("generation_config" in JSON.parse(fetches[0].init.body), false);
+
+    // Policy blocking Gemini LLM forces verbatim even if the caller passes smart.
+    const prevPolicy = policySnapshot;
+    const { managedPolicy } = require("./harness/policyFixtures");
+    policySnapshot = {
+      success: true,
+      managed: true,
+      policy: managedPolicy({
+        transcription: { allowedModes: ["providers"], allowedByokProviders: ["gemini"] },
+        llm: { allowedModes: ["local"] },
+      }),
+    };
+    await fakeThis.refreshEffectivePolicy();
+    try {
+      fetches.length = 0;
+      const blocked = await invoke({ ...baseSettings, geminiTranscriptionMode: "smart" }, 7);
+      assert.equal(blocked.success, true);
+      assert.equal(blocked.geminiSmart, undefined);
+      assert.equal("generation_config" in JSON.parse(fetches[0].init.body), false);
+    } finally {
+      policySnapshot = prevPolicy;
+      await fakeThis.refreshEffectivePolicy();
+    }
   } finally {
     fetchResponse = prevResponse;
   }

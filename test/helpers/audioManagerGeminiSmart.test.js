@@ -58,12 +58,23 @@ async function loadCleanupHarness(t) {
   };
 }
 
-test("Gemini Smart batch dictation forwards geminiMode and skips redundant standard cleanup", async (t) => {
+test("Gemini Smart batch dictation forwards geminiMode and forces verbatim for assistant, translation, and custom cleanup", async (t) => {
   const loaded = await loadAudioManager(t, {
     cachePrefix: "openwhispr-gemini-smart-proxy-",
     settingsKey: "__geminiSmartProxySettings",
+    mockModules: {
+      "/stores/settingsStore": `
+        export const getSettings = () => globalThis.__geminiSmartProxySettings;
+        export const useSettingsStore = { subscribe: () => () => {} };
+        export const getEffectiveCleanupModel = () => globalThis.__geminiSmartProxySettings?.cleanupModel || null;
+        export const selectResolvedLLMConfig = () => ({ model: null, provider: null });
+        export const isCloudCleanupMode = () => false;
+        export const isCloudDictationAgentMode = () => false;
+        export const isCloudTranslationMode = () => false;
+      `,
+    },
   });
-  loaded.setSettings({
+  const baseSettings = {
     useLocalWhisper: false,
     allowLocalFallback: false,
     cloudTranscriptionMode: "byok",
@@ -72,10 +83,17 @@ test("Gemini Smart batch dictation forwards geminiMode and skips redundant stand
     geminiTranscriptionMode: "smart",
     transcriptionMode: "providers",
     geminiApiKey: "gem-key",
+    useCleanupModel: true,
+    cleanupMode: "local",
+    cleanupProvider: "local",
+    cleanupModel: "test-model",
+    customPrompts: { cleanup: "" },
+    toneStyleEnabled: false,
     customDictionary: ["OpenWhispr"],
     snippets: [],
     sharedDictionaryHints: { space: [], workspace: [] },
-  });
+  };
+  loaded.setSettings(baseSettings);
   const payloads = [];
   loaded.window.electronAPI.proxyGeminiTranscription = async (payload) => {
     payloads.push(payload);
@@ -107,6 +125,22 @@ test("Gemini Smart batch dictation forwards geminiMode and skips redundant stand
   await manager.processWithOpenAIAPI(new Blob([new ArrayBuffer(8)], { type: "audio/webm" }));
   assert.equal(payloads.length, 2);
   assert.equal(payloads[1].geminiMode, undefined);
+  assert.equal(capturedOptions.geminiSmart, undefined);
+  manager.voiceAgentRequested = false;
+
+  // Translation requests also force verbatim and omit geminiSmart.
+  manager.translationRequested = true;
+  await manager.processWithOpenAIAPI(new Blob([new ArrayBuffer(8)], { type: "audio/webm" }));
+  assert.equal(payloads.length, 3);
+  assert.equal(payloads[2].geminiMode, undefined);
+  assert.equal(capturedOptions.geminiSmart, undefined);
+  manager.translationRequested = false;
+
+  // Custom cleanup prompt with a reachable cleanup model downgrades to verbatim to avoid double rewrite.
+  loaded.setSettings({ ...baseSettings, customPrompts: { cleanup: "Use bullet points." } });
+  await manager.processWithOpenAIAPI(new Blob([new ArrayBuffer(8)], { type: "audio/webm" }));
+  assert.equal(payloads.length, 4);
+  assert.equal(payloads[3].geminiMode, undefined);
   assert.equal(capturedOptions.geminiSmart, undefined);
 });
 
@@ -150,21 +184,4 @@ test("settingsStore persists and normalizes geminiTranscriptionMode", async (t) 
   useSettingsStore.getState().setGeminiTranscriptionMode("unexpected");
   assert.equal(useSettingsStore.getState().geminiTranscriptionMode, "verbatim");
   assert.equal(localStorage.getItem("geminiTranscriptionMode"), "verbatim");
-});
-
-test("shouldShowPreviewCleanupState skips cleanup spinner when Gemini Smart stands in", async (t) => {
-  const { manager, setSettings } = await loadCleanupHarness(t);
-  manager.getActiveStreamingProviderName = () => "gemini";
-  manager._activeStreamingConfig = { geminiMode: "smart" };
-
-  assert.equal(manager.shouldShowPreviewCleanupState(), false);
-
-  // Custom cleanup prompt still requires a separate cleanup pass.
-  setSettings({ customPrompts: { cleanup: "Bullet points only." } });
-  assert.equal(manager.shouldShowPreviewCleanupState(), true);
-
-  // Verbatim Gemini still runs standard cleanup when enabled.
-  setSettings({ customPrompts: { cleanup: "" } });
-  manager._activeStreamingConfig = { geminiMode: "verbatim" };
-  assert.equal(manager.shouldShowPreviewCleanupState(), true);
 });

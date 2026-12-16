@@ -2413,3 +2413,82 @@ test("smart mode: _openTurnText preserves literal partial without stripping comm
     }
   );
 });
+
+test("smart mode: turnComplete settles Smart turns, ignores trailing duplicate after generationComplete, and tolerates non-string text", async () => {
+  let socketRef;
+  await withServer(
+    async ({ streaming }) => {
+      await streaming.connect({
+        token: "t",
+        mode: "byok",
+        model: "gemini-transcribe-live-1",
+        geminiMode: "smart",
+      });
+
+      // Turn 1 ends with generationComplete; a loud frame reopens Turn 2 before Turn 1's
+      // delayed turnComplete arrives — the delayed turnComplete must not re-close Turn 2.
+      streaming.handleMessage(
+        JSON.stringify({
+          serverContent: {
+            inputTranscription: { text: "First turn." },
+            generationComplete: true,
+          },
+        })
+      );
+      assert.equal(streaming._turnEnded, true);
+      streaming._turnEnded = false;
+      streaming.handleMessage(JSON.stringify({ serverContent: { turnComplete: true } }));
+      assert.equal(streaming._turnEnded, false);
+
+      // Non-string text must not throw or prevent turnComplete in the same frame from settling.
+      streaming.handleMessage(
+        JSON.stringify({
+          serverContent: {
+            inputTranscription: { text: 123 },
+            turnComplete: true,
+          },
+        })
+      );
+      assert.equal(streaming._turnEnded, true);
+      assert.equal(streaming.getFullTranscript(), "");
+
+      // Standalone turnComplete resolves finalizeAndWait after audioStreamEnd.
+      streaming.sendAudio(Buffer.alloc(1600, 0x20));
+      const result = await streaming.finalizeAndWait();
+      assert.equal(result.text, "Settled via turnComplete.");
+      await streaming.disconnect({ commit: false });
+    },
+    (socket, message) => {
+      if (message.setup) {
+        socketRef = socket;
+        socket.send(JSON.stringify({ setupComplete: {} }));
+        return;
+      }
+      if (message.realtimeInput?.audioStreamEnd) {
+        socketRef.send(
+          JSON.stringify({
+            serverContent: {
+              inputTranscription: { text: "Settled via turnComplete." },
+              turnComplete: true,
+            },
+          })
+        );
+      }
+    }
+  );
+});
+
+test("meeting mode: ignores turnComplete so Turn 2 sentence anchors and timestamps stay intact", () => {
+  const streaming = new GeminiLiveStreaming();
+  streaming.meetingMode = true;
+  streaming._smartMode = false;
+  streaming.handleMessage(
+    JSON.stringify({
+      serverContent: { interimInputTranscription: { text: "Second turn started." } },
+    })
+  );
+  assert.ok(streaming._turnSpeechStartAt !== null);
+  streaming.handleMessage(JSON.stringify({ serverContent: { turnComplete: true } }));
+  assert.equal(streaming._turnEnded, false);
+  assert.ok(streaming._turnSpeechStartAt !== null);
+});

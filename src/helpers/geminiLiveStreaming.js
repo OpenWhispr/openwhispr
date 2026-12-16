@@ -253,6 +253,7 @@ class GeminiLiveStreaming {
     this._audioStreamEndSentAt = null;
     this._asrFinalMs = null;
     this._turnEnded = false;
+    this._generationCompletedThisTurn = false;
     this._hasCompletedTurn = false;
     this._reopenedWithoutPartial = false;
     this._reopenedLoudFrames = 0;
@@ -526,6 +527,7 @@ class GeminiLiveStreaming {
     this._audioStreamEndSentAt = null;
     this._asrFinalMs = null;
     this._turnEnded = false;
+    this._generationCompletedThisTurn = false;
     this._hasCompletedTurn = false;
     this._reopenedWithoutPartial = false;
     this._reopenedLoudFrames = 0;
@@ -770,8 +772,8 @@ class GeminiLiveStreaming {
 
   // The complete server vocabulary is `setupComplete` plus
   // `serverContent.{speechState, interimInputTranscription, inputTranscription,
-  // generationComplete}` (plus `serverContent.cleanup`, `speakerIdentification`,
-  // and `speakerSummary` on our regional gateway).
+  // generationComplete, turnComplete}` (plus `serverContent.cleanup`,
+  // `speakerIdentification`, and `speakerSummary` on our regional gateway).
   handleMessage(data) {
     try {
       const message = JSON.parse(data.toString());
@@ -793,6 +795,7 @@ class GeminiLiveStreaming {
       const partial = serverContent.interimInputTranscription?.text;
       if (partial) {
         this._turnEnded = false;
+        this._generationCompletedThisTurn = false;
         this._reopenedWithoutPartial = false;
         this._reopenedLoudFrames = 0;
         if (this._turnSpeechStartAt === null) {
@@ -815,14 +818,16 @@ class GeminiLiveStreaming {
       const hasInputTranscription =
         serverContent.inputTranscription != null &&
         typeof serverContent.inputTranscription === "object";
-      const final = hasInputTranscription
-        ? (serverContent.inputTranscription.text || "").trim()
-        : "";
+      const final =
+        hasInputTranscription && typeof serverContent.inputTranscription.text === "string"
+          ? serverContent.inputTranscription.text.trim()
+          : "";
       // In SMART mode, inputTranscription carries the complete cumulative session
       // transcript (replacing prior turns on this socket), and an unset/empty text
       // clears the current socket's buffer (e.g. after a "Delete everything" edit).
       const isSmartFinal = this._smartMode && !this.meetingMode;
       if (isSmartFinal ? hasInputTranscription : Boolean(final)) {
+        this._generationCompletedThisTurn = false;
         this._reopenedWithoutPartial = false;
         this._reopenedLoudFrames = 0;
         const speechStartOffsetMs = serverContent.inputTranscription?.speechStartOffsetMs;
@@ -974,9 +979,18 @@ class GeminiLiveStreaming {
       }
 
       // The server closes a turn on trailing silence, often before the hotkey is
-      // released; that generationComplete already answers the final. Speech
-      // (a loud frame or a new partial) reopens a turn, so a later stop waits again.
-      if (serverContent.generationComplete || serverContent.turnComplete) {
+      // released; that generationComplete already answers the final. In SMART mode,
+      // some turns end with turnComplete instead; ignore a trailing turnComplete
+      // after generationComplete so it cannot close a newly reopened turn.
+      const isSmartTurnComplete =
+        this._smartMode &&
+        !this.meetingMode &&
+        Boolean(serverContent.turnComplete) &&
+        !this._generationCompletedThisTurn;
+      if (serverContent.generationComplete || isSmartTurnComplete) {
+        if (serverContent.generationComplete) {
+          this._generationCompletedThisTurn = true;
+        }
         if (this._audioStreamEndSentAt !== null && this._asrFinalMs === null) {
           this._asrFinalMs = Math.max(0, this._now() - this._audioStreamEndSentAt);
         }
@@ -1342,6 +1356,7 @@ class GeminiLiveStreaming {
       this._sendPcm16kWireFrame(this._resampler.flush());
     }
     this._audioStreamEndSentAt = this._now();
+    this._generationCompletedThisTurn = false;
     if (this._turnEnded && !this.openTurnPartial) {
       this._asrFinalMs = 0;
     }

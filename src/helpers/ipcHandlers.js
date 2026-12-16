@@ -11388,9 +11388,13 @@ class IPCHandlers {
         const { convertBufferToWav, isWavFormat } = require("./ffmpegUtils");
         // Renderer pre-flight owns policy; retry re-routes stored audio through
         // whatever is selected NOW.
+        const retryPolicy = productPolicyState(
+          this.effectivePolicyManager.getCurrent(),
+          app.getVersion()
+        );
         const route = resolveTranscriptionRoute({
           settings: { ...settings, preferredLanguage },
-          policy: productPolicyState(this.effectivePolicyManager.getCurrent(), app.getVersion()),
+          policy: retryPolicy,
           providers: transcriptionProviderBaseUrls(),
           managed: settings?.managed,
         });
@@ -11616,8 +11620,11 @@ class IPCHandlers {
           if (route.sizeCapBytes && buffer.byteLength > route.sizeCapBytes) {
             throw new Error(byokSizeCapError(route.sizeCapBytes));
           }
+          const { isGeminiSmartCleanupAllowedByPolicy } = await import("../stores/policyRules.ts");
           const geminiMode =
-            recording.route_kind !== "translation" && settings?.geminiTranscriptionMode === "smart"
+            recording.route_kind !== "translation" &&
+            settings?.geminiTranscriptionMode === "smart" &&
+            isGeminiSmartCleanupAllowedByPolicy(retryPolicy)
               ? "smart"
               : "verbatim";
           const { text } = await transcribeWithGemini({
@@ -11626,6 +11633,7 @@ class IPCHandlers {
             model: route.model,
             contentType: "audio/webm",
             language: route.language,
+            keyterms: settings?.keyterms,
             geminiMode,
             apiKey: this.environmentManager.getGeminiKey(),
           });
@@ -17807,7 +17815,7 @@ class IPCHandlers {
           return { success: true };
         }
         const trimmed = text.trim();
-        if (!trimmed && !options?.openSession) {
+        if (!trimmed && !options?.openSession && !dictationPreviewSessionActive) {
           return { success: true };
         }
         if (!dictationPreviewSessionActive) {

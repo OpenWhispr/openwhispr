@@ -88,7 +88,12 @@ async function transcribeWithGemini(
 
   debugLogger.debug(
     "Gemini batch transcription starting",
-    { model: resolvedModel, language, audioBytes: audioBuffer.byteLength },
+    {
+      model: resolvedModel,
+      language,
+      geminiMode: transcriptionConfig.mode || "verbatim",
+      audioBytes: audioBuffer.byteLength,
+    },
     "transcription"
   );
 

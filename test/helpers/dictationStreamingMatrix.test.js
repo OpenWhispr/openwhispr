@@ -608,4 +608,41 @@ test("options: BYOK gemini forwards geminiMode for dictation and forces verbatim
     language: "zh",
   });
   assert.equal(managed.geminiMode, undefined);
+
+  const policyBlocked = buildStreamingSessionOptions({
+    providerName: "gemini",
+    settings: smartSettings,
+    language: "zh",
+    geminiSmartAllowed: false,
+  });
+  assert.equal(policyBlocked.geminiMode, "verbatim");
+
+  const customCleanup = buildStreamingSessionOptions({
+    providerName: "gemini",
+    settings: {
+      ...smartSettings,
+      useCleanupModel: true,
+      customPrompts: { cleanup: "Bullet points only." },
+    },
+    language: "zh",
+    cleanupReachable: true,
+  });
+  assert.equal(customCleanup.geminiMode, "verbatim");
+
+  const toneCleanup = buildStreamingSessionOptions({
+    providerName: "gemini",
+    settings: { ...smartSettings, useCleanupModel: true, toneStyleEnabled: true },
+    language: "zh",
+    cleanupReachable: true,
+  });
+  assert.equal(toneCleanup.geminiMode, "verbatim");
+
+  // When no separate cleanup model is reachable, Smart mode still runs even with Tone & Style toggled.
+  const unreachableOwnCleanup = buildStreamingSessionOptions({
+    providerName: "gemini",
+    settings: { ...smartSettings, useCleanupModel: true, toneStyleEnabled: true },
+    language: "zh",
+    cleanupReachable: false,
+  });
+  assert.equal(unreachableOwnCleanup.geminiMode, "smart");
 });

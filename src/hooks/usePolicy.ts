@@ -82,6 +82,16 @@ export function useAssemblyAiDictationCleanup(): boolean {
   return batch && stt.kind === "manual" && cleanup.kind === "manual";
 }
 
+/** Whether enterprise policy and managed-cleanup scope allow selecting Gemini Smart mode. */
+export function useGeminiSmartModeAllowed(): boolean {
+  const policy = usePolicySnapshot();
+  const cleanupSetup = useSettingsStore(
+    (state) => selectPolicyEffectiveSettings(state, policy).enterpriseSetupMode
+  );
+  const cleanup = useManagedScopeResolution("dictationCleanup", cleanupSetup);
+  return isGeminiSmartCleanupAllowedByPolicy(policy) && cleanup.kind === "manual";
+}
+
 /** Whether the selected dictation route uses Gemini Smart mode to stand in for standard cleanup. */
 export function useGeminiSmartDictationCleanup(): boolean {
   useRegistryVersion();

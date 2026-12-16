@@ -66,6 +66,7 @@ import { isByokTranscriptionModelAllowed } from "../services/managedTranscriptio
 import {
   useAssemblyAiDictationCleanup,
   useByokTranscriptionModelAllowed,
+  useGeminiSmartModeAllowed,
   usePolicySnapshot,
 } from "../hooks/usePolicy";
 import {
@@ -857,6 +858,7 @@ export default function TranscriptionModelPicker({
   const styles = MODEL_PICKER_COLORS[colorScheme];
   const policyState = usePolicySnapshot();
   const assemblyAiCleanup = useAssemblyAiDictationCleanup();
+  const geminiSmartAllowed = useGeminiSmartModeAllowed();
   const cleanupEnabled = useSettingsStore((state) => state.useCleanupModel);
   const modelAllowed = useByokTranscriptionModelAllowed(policyState);
   const providerAllowed = useCallback(
@@ -2371,33 +2373,35 @@ export default function TranscriptionModelPicker({
                     </div>
                   )}
 
-                  {displayedCloudProvider === "gemini" && transcriptionContext === "dictation" && (
-                    <div className="space-y-1.5">
-                      <label className="text-xs font-medium text-primary" htmlFor={geminiModeId}>
-                        {t("transcription.gemini.mode")}
-                      </label>
-                      <Select
-                        value={geminiTranscriptionMode}
-                        onValueChange={setGeminiTranscriptionMode}
-                      >
-                        <SelectTrigger className="h-8 text-sm" id={geminiModeId}>
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {GEMINI_TRANSCRIPTION_MODES.map((mode) => (
-                            <SelectItem key={mode} value={mode}>
-                              {t(`transcription.gemini.${mode}`)}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                      {geminiTranscriptionMode === "smart" && (
-                        <p className="text-xs text-secondary/70">
-                          {t("transcription.gemini.smartDescription")}
-                        </p>
-                      )}
-                    </div>
-                  )}
+                  {displayedCloudProvider === "gemini" &&
+                    transcriptionContext === "dictation" &&
+                    geminiSmartAllowed && (
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-medium text-primary" htmlFor={geminiModeId}>
+                          {t("transcription.gemini.mode")}
+                        </label>
+                        <Select
+                          value={geminiTranscriptionMode}
+                          onValueChange={setGeminiTranscriptionMode}
+                        >
+                          <SelectTrigger className="h-8 text-sm" id={geminiModeId}>
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {GEMINI_TRANSCRIPTION_MODES.map((mode) => (
+                              <SelectItem key={mode} value={mode}>
+                                {t(`transcription.gemini.${mode}`)}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                        {geminiTranscriptionMode === "smart" && (
+                          <p className="text-xs text-secondary/70">
+                            {t("transcription.gemini.smartDescription")}
+                          </p>
+                        )}
+                      </div>
+                    )}
 
                   <div className="space-y-1.5">
                     <label className="text-xs font-medium text-primary">{t("common.model")}</label>

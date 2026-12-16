@@ -67,6 +67,7 @@ export default function DictationCleanupSettings({
   const policy = usePolicySnapshot();
   const included = useAssemblyAiDictationCleanup();
   const geminiSmartIncluded = useGeminiSmartDictationCleanup();
+  const providerIncluded = included || geminiSmartIncluded;
   const { mode, model, customized } = useSettingsStore(
     useShallow((state) => {
       const settings = selectPolicyEffectiveSettings(state, policy);
@@ -79,14 +80,14 @@ export default function DictationCleanupSettings({
   );
   const visible = usePanelVisible();
   const missing = useMissingLocalModel(
-    included && enabled && visible && customized && mode === "local",
+    providerIncluded && enabled && visible && customized && mode === "local",
     model
   );
   const [open, setExpanded] = useState(false);
   useEffect(() => {
     if (missing) setExpanded(true);
-    else if (!enabled || !included) setExpanded(false);
-  }, [missing, enabled, included]);
+    else if (!enabled || !providerIncluded) setExpanded(false);
+  }, [missing, enabled, providerIncluded]);
   const panelId = useId();
   const localPicker = useRef<HTMLDivElement>(null);
   const editor = (
@@ -94,8 +95,8 @@ export default function DictationCleanupSettings({
       <InferenceConfigEditor
         scope="dictationCleanup"
         onModeChange={onModeChange}
-        selectedLabel={included ? t(`${copy}.saved`) : undefined}
-        localPickerRef={included ? localPicker : undefined}
+        selectedLabel={providerIncluded ? t(`${copy}.saved`) : undefined}
+        localPickerRef={providerIncluded ? localPicker : undefined}
       />
       {children}
     </>
@@ -126,7 +127,7 @@ export default function DictationCleanupSettings({
             </SettingsRow>
           </SettingsPanelRow>
         )}
-        {!included && geminiSmartIncluded && enabled && (
+        {geminiSmartIncluded && (
           <SettingsPanelRow>
             <SettingsRow
               label={t("transcription.gemini.cleanupTitle")}
@@ -139,7 +140,7 @@ export default function DictationCleanupSettings({
       </SettingsPanel>
 
       {enabled &&
-        (included ? (
+        (providerIncluded ? (
           <SettingsPanel>
             <SettingsPanelRow>
               <button
@@ -168,7 +169,11 @@ export default function DictationCleanupSettings({
                     {missing ? (
                       <div className="space-y-2 rounded-lg border border-amber-solid/30 bg-amber-solid/5 p-3">
                         <p className="text-xs font-medium">{t(`${copy}.modelNeeded`)}</p>
-                        <p className="text-xs text-secondary">{t(`${copy}.modelHelp`)}</p>
+                        <p className="text-xs text-secondary">
+                          {included
+                            ? t(`${copy}.modelHelp`)
+                            : t("transcription.gemini.cleanupDescription")}
+                        </p>
                         <Button
                           type="button"
                           variant="outline"
@@ -181,7 +186,11 @@ export default function DictationCleanupSettings({
                         </Button>
                       </div>
                     ) : (
-                      <p className="text-xs text-secondary">{t(`${copy}.advancedHelp`)}</p>
+                      <p className="text-xs text-secondary">
+                        {included
+                          ? t(`${copy}.advancedHelp`)
+                          : t("transcription.gemini.cleanupDescription")}
+                      </p>
                     )}
                     {editor}
                   </div>
