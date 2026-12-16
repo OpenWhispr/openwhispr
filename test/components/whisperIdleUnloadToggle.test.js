@@ -15,7 +15,10 @@ async function setupPicker(t) {
     {
       getPlatform: () => "darwin",
       getModelDownloadState: async () => null,
-      listWhisperModels: async () => ({ success: true, models: [] }),
+      listWhisperModels: async () => ({
+        success: true,
+        models: [{ model: "turbo", downloaded: true }],
+      }),
       listParakeetModels: async () => ({ success: true, models: [] }),
       whisperGpuStatus: async () => ({ cuda: {}, vulkan: {} }),
     },
@@ -118,6 +121,10 @@ test("Unload model when idle toggle renders only for local Whisper with an acces
     onLocalModelSelect: noop,
     onModeChange: noop,
   });
+  const activeWhisperTab = container.querySelector(
+    'button[data-tab-id="whisper"][aria-pressed="true"]'
+  );
+  assert.ok(activeWhisperTab, "Whisper tab stays active because an installed model is present");
   assert.equal(
     container.querySelector(`button[role="switch"][aria-label="${label}"]`),
     null,

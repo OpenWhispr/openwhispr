@@ -1028,7 +1028,7 @@
   },
   "transcription": {
     "unloadWhenIdle": {
-      "label": "Descargar el modelo en reposo",
+      "label": "Liberar el modelo en inactividad",
       "help": "Libera la RAM y la memoria de la GPU tras 5 minutos de inactividad para que la GPU de un portátil pueda entrar en reposo. La siguiente transcripción vuelve a cargar el modelo. Se aplica a todas las funciones que usan Whisper local."
     },
     "modelCard": "Ficha del modelo",

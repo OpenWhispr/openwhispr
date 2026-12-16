@@ -1029,7 +1029,7 @@
   "transcription": {
     "unloadWhenIdle": {
       "label": "Modell im Leerlauf entladen",
-      "help": "Gibt RAM und GPU-Speicher nach 5 Minuten im Leerlauf frei, damit sich eine Laptop-GPU schlafen legen kann. Die nächste Transkription lädt das Modell neu. Gilt für alle Funktionen mit lokalem Whisper."
+      "help": "Gibt RAM und GPU-Speicher nach 5 Minuten im Leerlauf frei, damit eine Laptop-GPU in den Ruhezustand wechseln kann. Die nächste Transkription lädt das Modell neu. Gilt für alle Funktionen mit lokalem Whisper."
     },
     "modelCard": "Modellkarte",
     "deleteModel": {

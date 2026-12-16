@@ -389,6 +389,7 @@ class WhisperServerManager extends EventEmitter {
     this.useVulkan = false;
     this.activeGpuBackend = null;
     this.startGeneration = 0;
+    this.stopGeneration = 0;
     this._stopRequested = false;
     this.vadSignature = "vad:off";
     this.threadSignature = "threads:default";
@@ -644,6 +645,8 @@ class WhisperServerManager extends EventEmitter {
     delete this.lastStartOptions.policyMemoryOnly;
     // Belongs to this one fallback: a later start judges its GPU afresh
     delete this.lastStartOptions.cascadeProven;
+    delete this.lastStartOptions.pinGpuFallback;
+    delete this.lastStartOptions.stopGen;
 
     // gpuFallbackActive pins a fallback session to its working CPU server: a
     // later request that still resolves to a GPU backend must not tear the
@@ -662,18 +665,26 @@ class WhisperServerManager extends EventEmitter {
       return;
     }
 
+    const stopGen = this.stopGeneration;
     this._startingRequest = request;
     // Assigned before any await so concurrent callers cannot both spawn a server.
     this.startupPromise = (async () => {
       if (this.process || this.isRemote) {
-        await this.stop();
+        await this.stop({ internal: true });
+        if (this.stopGeneration !== stopGen) throw startupStoppedError();
       }
       this._stopRequested = false;
       this.isRemote = false;
       this.hostname = "127.0.0.1";
       this.vadSignature = nextVadSignature;
       this.threadSignature = nextThreadSignature;
-      await this._doStart(modelPath, { ...options, threadResolution });
+      await this._doStart(modelPath, { ...options, threadResolution, stopGen });
+      // Set the CPU fallback pin before startupPromise resolves so callers
+      // waiting on a mismatched GPU signature hit the fast-path instead of
+      // tearing down the new fallback server.
+      if (options.pinGpuFallback === true && !this.useVulkan) {
+        this.gpuFallbackActive = true;
+      }
     })();
     try {
       await this.startupPromise;
@@ -690,8 +701,7 @@ class WhisperServerManager extends EventEmitter {
     if (this.unloadWhenIdle === enabled) return;
     this.unloadWhenIdle = enabled;
     if (!enabled) this.clearIdleTimer();
-    // A start in progress arms the timer itself once the server is ready.
-    else if (!this.startupPromise) this.resetIdleTimer();
+    else this.resetIdleTimer();
   }
 
   setIdleHold(key, active) {
@@ -701,9 +711,13 @@ class WhisperServerManager extends EventEmitter {
       this.clearIdleTimer();
       return;
     }
-    if (this._idleHolds.delete(key) && this._idleHolds.size === 0 && !this.startupPromise) {
+    if (this._idleHolds.delete(key) && this._idleHolds.size === 0) {
       this.resetIdleTimer();
     }
+  }
+
+  hasIdleHolds() {
+    return this._idleHolds.size > 0;
   }
 
   clearIdleTimer() {
@@ -726,7 +740,6 @@ class WhisperServerManager extends EventEmitter {
     return (
       this.unloadWhenIdle &&
       !this.isRemote &&
-      this.ready &&
       Boolean(this.process) &&
       !this._stopRequested &&
       !this.stopPromise &&
@@ -760,6 +773,7 @@ class WhisperServerManager extends EventEmitter {
   }
 
   async _doStart(modelPath, options = {}) {
+    const stopGen = options.stopGen ?? this.stopGeneration;
     this.startGeneration += 1;
     this._stopRequested = false;
     const usingCuda = options.useCuda || false;
@@ -931,7 +945,7 @@ class WhisperServerManager extends EventEmitter {
       if (err.isStopped) throw err;
       // Changing backends or thread counts cannot resolve a port failure.
       if (err.portConflict) {
-        await this.stop();
+        await this.stop({ internal: true });
         throw err;
       }
       if (usingCuda || usingVulkan) {
@@ -965,7 +979,8 @@ class WhisperServerManager extends EventEmitter {
         if (fallbackToVulkan) {
           this.emit("cuda-fallback", { reason, fallbackBackend: "vulkan", proven });
         }
-        await this.stop();
+        await this.stop({ internal: true });
+        if (this.stopGeneration !== stopGen) throw startupStoppedError();
         this.gpuFallbackActive = !fallbackToVulkan;
         const fallbackOptions = { ...options, useCuda: false, useVulkan: fallbackToVulkan };
         delete fallbackOptions.fallbackToVulkan;
@@ -1001,7 +1016,8 @@ class WhisperServerManager extends EventEmitter {
           availableParallelism: threadResolution.availableParallelism,
           stderr: stderrBuffer.slice(0, 200),
         });
-        await this.stop();
+        await this.stop({ internal: true });
+        if (this.stopGeneration !== stopGen) throw startupStoppedError();
         this.threadSignature = getThreadSignature(threadResolution);
         return this._doStart(modelPath, {
           ...options,
@@ -1009,7 +1025,7 @@ class WhisperServerManager extends EventEmitter {
         });
       }
       // A final CPU startup timeout can leave a live child with no health monitor.
-      if (isLiveChild(this.process)) await this.stop();
+      if (isLiveChild(this.process)) await this.stop({ internal: true });
       throw err;
     }
 
@@ -1023,7 +1039,8 @@ class WhisperServerManager extends EventEmitter {
         index: pinAction.index,
       });
       this.emit("vulkan-device-pinned", { index: pinAction.index });
-      await this.stop();
+      await this.stop({ internal: true });
+      if (this.stopGeneration !== stopGen) throw startupStoppedError();
       return this._doStart(modelPath, {
         ...options,
         vulkanDeviceIndex: pinAction.index,
@@ -1035,7 +1052,8 @@ class WhisperServerManager extends EventEmitter {
         appliedPin: vulkanDeviceIndex,
       });
       this.emit("vulkan-device-pin-cleared");
-      await this.stop();
+      await this.stop({ internal: true });
+      if (this.stopGeneration !== stopGen) throw startupStoppedError();
       return this._doStart(modelPath, {
         ...options,
         vulkanDeviceIndex: -1,
@@ -1532,6 +1550,7 @@ class WhisperServerManager extends EventEmitter {
       ...this.lastStartOptions,
       useCuda: false,
       useVulkan: fallbackToVulkan,
+      pinGpuFallback: !fallbackToVulkan,
     };
     delete fallbackOptions.fallbackToVulkan;
     if (fallbackToVulkan) fallbackOptions.cascadeProven = proven;
@@ -1579,7 +1598,8 @@ class WhisperServerManager extends EventEmitter {
     }
   }
 
-  async stop() {
+  async stop({ internal = false } = {}) {
+    if (!internal) this.stopGeneration += 1;
     if (this.stopPromise) return this.stopPromise;
     this.stopPromise = this._stop();
     try {

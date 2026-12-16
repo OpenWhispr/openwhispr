@@ -218,11 +218,16 @@ test("Unload transcription model when idle reaches the whisper-server and persis
     target._syncStartupEnv = origSyncEnv;
   });
 
-  await sync({ loaded: MODEL, unloadTranscriptionModelWhenIdle: true });
+  await sync({
+    loaded: MODEL,
+    signedIn: true,
+    policySettled: false,
+    unloadTranscriptionModelWhenIdle: true,
+  });
   assert.equal(whisperServer.unloadWhenIdle, true);
   assert.equal(envSyncs.at(-1).setVars.WHISPER_UNLOAD_WHEN_IDLE, "true");
 
-  await sync({ loaded: MODEL });
+  await sync({ loaded: MODEL, signedIn: true, policySettled: false });
   assert.equal(whisperServer.unloadWhenIdle, false, "missing means off");
   assert.ok(envSyncs.at(-1).clearVars.includes("WHISPER_UNLOAD_WHEN_IDLE"));
 });

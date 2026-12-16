@@ -554,7 +554,7 @@ class WhisperManager extends EventEmitter {
       sm.unloadWhenIdle &&
       !sm.isRemote &&
       this._activeTranscriptions === 0 &&
-      sm._idleHolds?.size === 0 &&
+      !sm.hasIdleHolds?.() &&
       sm.isIdleExpired?.()
     ) {
       debugLogger.info(

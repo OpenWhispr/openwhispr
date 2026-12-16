@@ -325,6 +325,87 @@ test("_policyAllowedStart does not join an in-flight startup with a different VA
   assert.equal(manager.vadSignature, "vad:off");
 });
 
+test("a concurrent GPU caller waiting on a CPU fallback startup reuses the pinned CPU server", async () => {
+  const manager = new WhisperServerManager();
+  const cpuStart = createDeferred();
+  const starts = [];
+
+  manager._doStart = async (modelPath, options) => {
+    starts.push({ modelPath, useCuda: Boolean(options.useCuda) });
+    if (starts.length === 1) {
+      await cpuStart.promise;
+    }
+    manager.process = createFakeProcess();
+    manager.ready = true;
+    manager.modelPath = modelPath;
+    manager.useCuda = Boolean(options.useCuda);
+    manager.useVulkan = Boolean(options.useVulkan);
+    manager.gpuSignature = WhisperServerManager.getGpuSignature(options);
+  };
+
+  // Fallback starts CPU with pinGpuFallback while a second caller requests CUDA.
+  const fallbackStart = manager._policyAllowedStart("/models/ggml-turbo.bin", {
+    useCuda: false,
+    useVulkan: false,
+    pinGpuFallback: true,
+  });
+  const concurrentCudaCaller = manager._policyAllowedStart("/models/ggml-turbo.bin", {
+    useCuda: true,
+    useVulkan: false,
+  });
+
+  cpuStart.resolve();
+  await Promise.all([fallbackStart, concurrentCudaCaller]);
+
+  assert.equal(starts.length, 1, "concurrent caller must reuse pinned CPU fallback");
+  assert.equal(manager.gpuFallbackActive, true);
+  assert.equal(manager.useCuda, false);
+});
+
+test("an external stop() during an internal restart teardown aborts the restart", async () => {
+  const manager = new WhisperServerManager();
+  const proc1 = createFakeProcess();
+  let spawns = 0;
+
+  manager._doStart = async (modelPath) => {
+    spawns += 1;
+    manager.process = spawns === 1 ? proc1 : createFakeProcess();
+    manager.ready = true;
+    manager.modelPath = modelPath;
+  };
+
+  await manager._policyAllowedStart("/models/ggml-base.bin", {});
+  assert.equal(spawns, 1);
+
+  // Switch model: _policyAllowedStart begins awaiting internal stop of proc1.
+  const restart = manager._policyAllowedStart("/models/ggml-turbo.bin", {});
+  await Promise.resolve();
+  assert.ok(manager.stopPromise, "internal teardown is in progress");
+
+  // External stop() arrives while proc1 is still closing.
+  const externalStop = manager.stop();
+  proc1.exitCode = 0;
+  proc1.emit("close", 0, null);
+
+  await externalStop;
+  await assert.rejects(restart, (err) => err.isStopped === true);
+  assert.equal(spawns, 1, "must not spawn replacement after external stop()");
+  assert.equal(manager.process, null);
+});
+
+test("a live server whose health check failed still unloads when idle", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const { manager, stops, start } = makeManager();
+  manager.setUnloadWhenIdle(true);
+
+  await start();
+  // Simulate a failed health probe leaving process alive with ready === false.
+  manager.ready = false;
+
+  t.mock.timers.tick(IDLE_UNLOAD_TIMEOUT_MS);
+  assert.equal(stops.length, 1, "wedged live process must still be idle-stopped");
+});
+
 // Without this, a wake from sleep would load the unloaded model back onto the GPU.
 test("an idle unload stops the wake re-warm until the next dictation", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
@@ -354,7 +435,8 @@ test("an idle unload stops the wake re-warm until the next dictation", async (t)
 
 // On Linux and macOS, setTimeout pauses during suspend. Wall-clock idle time
 // must still unload the server on wake instead of reloading it onto the GPU.
-test("onWakeFromSleep unloads instead of re-warming when wall-clock idle elapsed during sleep", async () => {
+test("onWakeFromSleep unloads instead of re-warming when wall-clock idle elapsed during sleep", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
   const whisper = new WhisperManager();
   const { manager, stops, start } = makeManager(whisper.serverManager);
   manager.useCuda = true;
