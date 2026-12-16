@@ -52,7 +52,7 @@ const PROCESS_EXIT_WAIT_MS = 2000;
 const PROCESS_EXIT_POLL_INTERVAL_MS = 50;
 // With "unload when idle" on, a local server with no request for this long is
 // stopped so its model leaves VRAM/RAM and a laptop dGPU can power down.
-const IDLE_UNLOAD_TIMEOUT_MS = 5 * 60 * 1000;
+const IDLE_UNLOAD_TIMEOUT_MS = 15 * 60 * 1000;
 // How long a startup failure waits for an exited child's stdio to drain
 const CHILD_CLOSE_WAIT_MS = 1000;
 const DEFAULT_WHISPER_THREADS = 4;

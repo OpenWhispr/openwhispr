@@ -93,7 +93,7 @@ test("localSpeechPrewarm holds whisper idle-unload across recording and processi
   assert.deepEqual(holds, [{ key: "dictation", active: true }]);
   assert.deepEqual(starts, ["turbo"]);
 
-  // Returning to idle releases the hold so the 5-minute timer can arm again.
+  // Returning to idle releases the hold so the 15-minute timer can arm again.
   prewarm.setLifecycleState("idle");
   assert.deepEqual(holds, [
     { key: "dictation", active: true },

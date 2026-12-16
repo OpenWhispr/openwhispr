@@ -57,8 +57,8 @@ function makeManager(serverManager = new WhisperServerManager()) {
   return { manager: serverManager, stops, start };
 }
 
-test("the idle unload is five minutes", () => {
-  assert.equal(IDLE_UNLOAD_TIMEOUT_MS, 5 * MINUTE);
+test("the idle unload is fifteen minutes", () => {
+  assert.equal(IDLE_UNLOAD_TIMEOUT_MS, 15 * MINUTE);
 });
 
 // #766: by default the transcription model stays resident between dictations.
@@ -75,7 +75,7 @@ test("by default a pre-warmed server is never unloaded", async (t) => {
 
 // The reported case: the app pre-warms the CUDA server at launch and nobody
 // dictates, so the timer must already run from the start, not only after a request.
-test("with unload on, a server that only pre-warmed stops after five idle minutes", async (t) => {
+test("with unload on, a server that only pre-warmed stops after fifteen idle minutes", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
   const { manager, stops, start } = makeManager();
   manager.setUnloadWhenIdle(true);
@@ -99,10 +99,10 @@ test("each dictation postpones the idle unload", async (t) => {
   manager.setUnloadWhenIdle(true);
 
   await start();
-  t.mock.timers.tick(4 * MINUTE);
+  t.mock.timers.tick(14 * MINUTE);
   await start(); // a dictation reuses the running server…
   await manager.transcribe(Buffer.alloc(0)); // …and transcribes on it
-  t.mock.timers.tick(4 * MINUTE);
+  t.mock.timers.tick(14 * MINUTE);
   assert.equal(stops.length, 0, "an active server must not idle out");
 
   t.mock.timers.tick(1 * MINUTE);
@@ -136,14 +136,14 @@ test("active idle holds prevent unloading during long dictations or meetings", a
   manager.setUnloadWhenIdle(true);
 
   await start();
-  t.mock.timers.tick(4 * MINUTE);
+  t.mock.timers.tick(14 * MINUTE);
   manager.setIdleHold("dictation", true);
   manager.setIdleHold("meeting", true);
   t.mock.timers.tick(20 * MINUTE);
   assert.equal(stops.length, 0, "holds keep the server alive");
 
   manager.setIdleHold("dictation", false);
-  t.mock.timers.tick(10 * MINUTE);
+  t.mock.timers.tick(20 * MINUTE);
   assert.equal(stops.length, 0, "remaining hold still protects the server");
 
   manager.setIdleHold("meeting", false);
@@ -175,7 +175,7 @@ test("resending the same setting does not restart a pending timer", async (t) =>
   manager.setUnloadWhenIdle(true);
 
   await start();
-  t.mock.timers.tick(4 * MINUTE);
+  t.mock.timers.tick(14 * MINUTE);
   manager.setUnloadWhenIdle(true); // every window resends its preferences
   t.mock.timers.tick(1 * MINUTE);
   assert.equal(stops.length, 1);

@@ -993,7 +993,7 @@
   "transcription": {
     "unloadWhenIdle": {
       "label": "Descarregar o modelo em inatividade",
-      "help": "Libera a RAM e a memória da GPU após 5 minutos de inatividade para que a GPU de um notebook possa entrar em suspensão. A primeira transcrição após uma pausa será mais lenta enquanto o modelo recarrega. Aplica-se a todos os recursos que usam Whisper local."
+      "help": "Libera a RAM e a memória da GPU após 15 minutos de inatividade para que a GPU de um notebook possa entrar em suspensão. A primeira transcrição após uma pausa será mais lenta enquanto o modelo recarrega. Aplica-se a todos os recursos que usam Whisper local."
     },
     "modelCard": "Ficha do modelo",
     "deleteModel": {
