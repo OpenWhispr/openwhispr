@@ -33,6 +33,7 @@ jest.mock('@/store/useConfigStore', () => ({
 import { Platform } from 'react-native';
 import * as FileSystem from 'expo-file-system/legacy';
 import { LocalWhisperService } from '@/services/transcription/LocalWhisperService';
+import { isLocalCleanupGgufEnabled } from '@/lib/localCleanupCatalog';
 import { LocalParakeetService } from '@/services/transcription/LocalParakeetService';
 import { LocalCleanupModelService } from '@/services/reasoning/LocalCleanupModelService';
 import { useModelDownloadStore } from '../useModelDownloadStore';
@@ -340,15 +341,29 @@ describe('useModelDownloadStore', () => {
     expect(row()).toBe('completed');
   });
 
-  it('uses platform-specific rebuild instructions when cleanup native module is missing', async () => {
+  it('keeps Android rebuild instructions when native module is missing and reports unavailable on gated iOS', async () => {
     const originalOS = Platform.OS;
-    Platform.OS = 'android';
     mockCleanup.isAvailable.mockReturnValue(false);
     try {
+      Platform.OS = 'android';
       await useModelDownloadStore.getState().startDownload('openwhispr-text-edit-2b-v1-q4_k_m');
-      expect(
-        useModelDownloadStore.getState().downloads['openwhispr-text-edit-2b-v1-q4_k_m'].error,
-      ).toContain('npx expo run:android');
+      const androidEntry =
+        useModelDownloadStore.getState().downloads['openwhispr-text-edit-2b-v1-q4_k_m'];
+      expect(androidEntry.status).toBe('error');
+      expect(mockCleanup.downloadModel).not.toHaveBeenCalled();
+      expect(isLocalCleanupGgufEnabled()).toBe(true);
+      expect(androidEntry.error).toContain('npx expo run:android');
+
+      Platform.OS = 'ios';
+      await useModelDownloadStore.getState().startDownload('openwhispr-text-edit-2b-v1-q4_k_m');
+      const iosEntry =
+        useModelDownloadStore.getState().downloads['openwhispr-text-edit-2b-v1-q4_k_m'];
+      expect(iosEntry.status).toBe('error');
+      if (isLocalCleanupGgufEnabled()) {
+        expect(iosEntry.error).toContain('npx expo run:ios');
+      } else {
+        expect(iosEntry.error).toBe('On-device cleanup models are currently unavailable.');
+      }
     } finally {
       Platform.OS = originalOS;
     }

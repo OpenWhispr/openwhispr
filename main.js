@@ -641,9 +641,11 @@ function initializeCoreManagers() {
     // deletes it, #2168) was no loss: drop its flag as a delete would, so no
     // notice names it, even after an upgrade clears the remembered failure.
     const failedBackends = WhisperManager.resolveFailedGpuBackends(process.env.WHISPER_GPU_FAILED);
+    const llamaGpuFailed = process.env.LLAMA_GPU_FAILED === "true";
     for (const { manager, enabledEnvVar, backend } of gpuPacks) {
+      const packFailed = backend ? failedBackends.includes(backend) : llamaGpuFailed;
       if (
-        failedBackends.includes(backend) &&
+        packFailed &&
         process.env[enabledEnvVar] === "true" &&
         !manager.isDownloaded() &&
         !manager.needsUpdate()
@@ -661,21 +663,28 @@ function initializeCoreManagers() {
     if (orphanedPacks.length > 0) {
       require("./src/helpers/gpuPackMigrationNotice").recordOnce(orphanedPacks);
     }
-    // A pack an older release installed that this version can't use (#2424)
+    // A pack an older release installed that this version can't use (#2424, #3822)
     // otherwise looks like a pack that was never downloaded: say so once per
     // app version, even to a user who already saw the orphan notice for it.
-    // Only whisper packs can be outdated, so only a user on local whisper
-    // (the only mode whose Settings shows the pack) is told.
+    // Only notify for packs whose engine is actually configured locally.
     const outdatedPacks = detectOutdatedGpuPacks(gpuPacks);
     if (outdatedPacks.length > 0) {
       const whisperInUse = !!process.env.LOCAL_WHISPER_MODEL;
+      const localLlmInUse = Boolean(
+        process.env.LOCAL_CLEANUP_MODEL ||
+        process.env.LOCAL_REASONING_MODEL ||
+        process.env.LOCAL_DICTATION_AGENT_MODEL
+      );
+      const relevantOutdatedPacks = outdatedPacks.filter((packName) =>
+        packName === llamaVulkanManager.config.name ? localLlmInUse : whisperInUse
+      );
       debugLogger.info("GPU packs from an older release need re-downloading", {
         packs: outdatedPacks,
-        notified: whisperInUse,
+        notified: relevantOutdatedPacks.length > 0,
       });
-      if (whisperInUse) {
+      if (relevantOutdatedPacks.length > 0) {
         require("./src/helpers/gpuPackMigrationNotice").recordOnce(
-          outdatedPacks,
+          relevantOutdatedPacks,
           `outdated-${app.getVersion()}`
         );
       }
@@ -1627,8 +1636,11 @@ async function startApp() {
   if (managedDevicePolicy.getSnapshot().localOnly) await effectivePolicyReady;
   await environmentManager.init();
   // After any upgrade the GPU gets one fresh attempt: clear the remembered
-  // failure before the whisper pre-warm below resolves its GPU backend.
-  resetWhisperGpuFailureOnUpgrade(environmentManager);
+  // failure before pre-warm resolves GPU backends, including the already-
+  // constructed LlamaServerManager singleton.
+  if (resetWhisperGpuFailureOnUpgrade(environmentManager)) {
+    require("./src/helpers/modelManagerBridge").default.serverManager.clearGpuFailure();
+  }
   registerSidecars();
   startAuthBridgeServer();
 

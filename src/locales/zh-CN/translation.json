@@ -7761,5 +7761,125 @@
     "unavailable": "无法检查此链接。请重试，或清空输入框以继续。",
     "privacy": "当前跟踪设置不支持创作者链接。请清空输入框以继续。",
     "review": "您的链接已保存，等待审核。"
+  },
+  "wrapped": {
+    "dialogTitle": "2026 OpenWhispr Wrapped",
+    "dialogDescription": "你的 OpenWhispr 年度回顾。",
+    "headerLabel": "OpenWhispr Wrapped",
+    "drumroll": "激动人心的时刻……",
+    "banner": {
+      "badge": "2026 Wrapped",
+      "title": "你的 2026 OpenWhispr Wrapped 来了",
+      "cta": "拆开 2026"
+    },
+    "actions": {
+      "start": "拆开",
+      "next": "下一页",
+      "back": "返回",
+      "previous": "上一页",
+      "revealAnswer": "揭晓答案",
+      "replay": "再看一遍",
+      "copyImage": "复制图片",
+      "savePng": "保存 PNG",
+      "goToSlide": "前往第 {{number}} 页"
+    },
+    "shareStatus": {
+      "copied": "已复制到剪贴板",
+      "saved": "PNG 已保存",
+      "failed": "无法分享图片"
+    },
+    "guesses": {
+      "sourdough": "“酸面包”",
+      "circleBack": "“回头对齐”",
+      "synergy": "“协同效应”",
+      "literally": "“真的就是”",
+      "perMyLastEmail": "“如上封邮件”",
+      "touchBase": "“快速同步”"
+    },
+    "slides": {
+      "cover": {
+        "eyebrow": "2026 年度回顾",
+        "question": "你的 2026\nWrapped。",
+        "sub": "我们统计了你今年语音输入的所有内容。"
+      },
+      "topWord": {
+        "eyebrow": "问题 01",
+        "question": "2026 年你语音输入最多的词是什么？",
+        "serverResultLabel": "服务器结果",
+        "guessLabel": "纯属瞎猜（依然不对）",
+        "unknownValue": "?????",
+        "takeGuess": "随便猜一个",
+        "guessAgain": "再猜一次",
+        "answerHeadline": "我们真的\n一无所知。",
+        "sub": "我们不阅读你的转写内容。就算你一整年都在 Slack 里默念“酸面包”，我们也无从得知。"
+      },
+      "peakHour": {
+        "eyebrow": "问题 02",
+        "question": "你最上头的语音输入时段是几点？",
+        "chartLabel": "广告画像活动日志",
+        "answerHeadline": "凌晨 3:14？中午？\n不关我们的事。",
+        "sub": "我们不会为你深夜灵光一现的想法建档，也不会追踪你发前删掉的 Slack 消息。"
+      },
+      "aura": {
+        "eyebrow": "问题 03",
+        "question": "你的 2026 语音人格是什么？",
+        "badgeStat": "前 0.00%",
+        "answerHeadline": "幽灵。",
+        "sub": "零性格画像，零广告定向档案。在任何人眼里，你只是个传说。"
+      },
+      "plotTwist": {
+        "eyebrow": "反转",
+        "question": "等等 — 有一个数字我们确实知道",
+        "bigStat": "0 KB",
+        "answerHeadline": "零字节。",
+        "sub": "2026 年被出售、共享或用于训练 AI 模型的你的语音、转写与会议数据总量。"
+      },
+      "summary": {
+        "eyebrow": "我的 2026 OpenWhispr Wrapped",
+        "question": "这里真的\n什么都没有。",
+        "sub": "只属于你的私密语音输入与会议笔记。"
+      },
+      "meetingTopic": {
+        "eyebrow": "问题 04",
+        "question": "你在会议里聊过最离谱的话题是什么？",
+        "decryptCta": "尝试云端解密",
+        "accessDenied": "拒绝访问 · 仅你可见（{{count}} 次）",
+        "answerHeadline": "你的秘密，\n只有你自己知道。",
+        "sub": "天马行空的跑题、私下吐槽，还是大胆发言——我们不阅读你的会议内容，也从不存储会议音频。"
+      },
+      "twin": {
+        "eyebrow": "问题 05",
+        "question": "谁是你的 2026 OpenWhispr 灵魂双胞胎？",
+        "answerHeadline": "字面意义上，\n所有人。",
+        "sub": "我们对每个人都一无所知——所以从技术上讲，你与地球上每一位 OpenWhispr 用户都是 100% 匹配。",
+        "youLabel": "你",
+        "matchBadge": "100% 匹配",
+        "rerollCta": "换一位双胞胎"
+      }
+    },
+    "shareCard": {
+      "badge": "2026 Wrapped",
+      "headlineLine1": "我的 2026 OpenWhispr",
+      "headlineLine2": "Wrapped 一片空白。",
+      "statWordLabel": "年度高频词",
+      "statWordValue": "完全不知",
+      "statWordSub": "转写内容保持私密",
+      "statAuraLabel": "2026 语音气质",
+      "statAuraValue": "幽灵",
+      "statAuraSub": "前 0.00% 极致私密",
+      "statCloudLabel": "出售或训练数据",
+      "statCloudValue": "0 字节",
+      "footerLeft": "OpenWhispr · 私密语音输入与会议笔记",
+      "statTwinLabel": "OpenWhispr 双胞胎",
+      "statTwinValue": "所有人",
+      "statTwinSub": "100% 匹配，0% 数据"
+    },
+    "twins": {
+      "everyone": "所有人",
+      "someoneOnMute": "静音中",
+      "strangerInTokyo": "在东京",
+      "yourNeighbor": "你邻居",
+      "anotherGhost": "幽灵"
+    }
   }
 }

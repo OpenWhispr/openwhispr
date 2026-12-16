@@ -2,6 +2,11 @@ import { Stack } from 'expo-router';
 import { customHeaderStackOptions, glassStackOptions } from '@/config/navigation';
 import { useHorizontalSafeAreaStyle } from '@/components/ui/horizontalSafeArea';
 
+// Ensures deep-linked notes (e.g. from OpenWhisprShare) always have Folders underneath for Back.
+export const unstable_settings = {
+  initialRouteName: 'index',
+};
+
 export default function NotesLayout() {
   const contentStyle = useHorizontalSafeAreaStyle();
   return (

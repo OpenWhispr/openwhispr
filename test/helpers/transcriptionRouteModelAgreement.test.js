@@ -192,8 +192,15 @@ test("a model belonging to another provider degrades to the provider default", a
   assert.equal(resolveByokModel("deepgram", "whisper-1"), "nova-3");
   assert.equal(resolveByokModel("assemblyai", "nova-3"), "universal-3-6-pro");
   assert.equal(resolveByokModel("elevenlabs", "whisper-1"), "scribe_v3");
-  assert.equal(resolveByokModel("cohere", "whisper-1"), "transcribe-2.0");
-  assert.equal(resolveByokModel("cohere", "transcribe-2.0-nano"), "transcribe-2.0-nano");
+  assert.equal(resolveByokModel("cohere", "whisper-1"), "cohere-transcribe-2.0");
+  assert.equal(
+    resolveByokModel("cohere", "cohere-transcribe-2.0-nano"),
+    "cohere-transcribe-2.0-nano"
+  );
+  assert.equal(resolveByokModel("cohere", "transcribe-2.0"), "cohere-transcribe-2.0");
+  assert.equal(resolveByokModel("cohere", "transcribe-2.0-nano"), "cohere-transcribe-2.0-nano");
+  assert.equal(resolveByokModel("cohere", "cohere-transcribe-3.0"), "cohere-transcribe-3.0");
+  assert.equal(resolveByokModel("cohere", "toString"), "cohere-transcribe-2.0");
   assert.equal(
     resolveByokModel("elevenlabs", "scribe_v2"),
     "scribe_v2",

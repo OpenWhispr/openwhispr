@@ -7761,5 +7761,125 @@
     "unavailable": "Dein Link konnte nicht geprüft werden. Versuche es erneut oder leere das Feld, um fortzufahren.",
     "privacy": "Creator-Links sind mit deinen aktuellen Tracking-Einstellungen nicht verfügbar. Leere das Feld, um fortzufahren.",
     "review": "Dein Link ist zur Prüfung gespeichert."
+  },
+  "wrapped": {
+    "dialogTitle": "2026 OpenWhispr Wrapped",
+    "dialogDescription": "Dein OpenWhispr Jahresrückblick.",
+    "headerLabel": "OpenWhispr Wrapped",
+    "drumroll": "Trommelwirbel bitte...",
+    "banner": {
+      "badge": "2026 Wrapped",
+      "title": "Dein 2026 OpenWhispr Wrapped ist da",
+      "cta": "2026 auspacken"
+    },
+    "actions": {
+      "start": "Auspacken",
+      "next": "Weiter",
+      "back": "Zurück",
+      "previous": "Vorherige Folie",
+      "revealAnswer": "Antwort enthüllen",
+      "replay": "Nochmal",
+      "copyImage": "Bild kopieren",
+      "savePng": "PNG speichern",
+      "goToSlide": "Zu Folie {{number}} gehen"
+    },
+    "shareStatus": {
+      "copied": "In Zwischenablage kopiert",
+      "saved": "PNG gespeichert",
+      "failed": "Bild konnte nicht geteilt werden"
+    },
+    "guesses": {
+      "sourdough": "\"Sauerteig\"",
+      "circleBack": "\"abstimmen\"",
+      "synergy": "\"Synergie\"",
+      "literally": "\"buchstäblich\"",
+      "perMyLastEmail": "\"wie besprochen\"",
+      "touchBase": "\"kurzer Sync\""
+    },
+    "slides": {
+      "cover": {
+        "eyebrow": "Jahresrückblick 2026",
+        "question": "Dein 2026\nWrapped.",
+        "sub": "Wir haben alles ausgewertet, was du dieses Jahr diktiert hast."
+      },
+      "topWord": {
+        "eyebrow": "Frage 01",
+        "question": "Was war dein meistdiktiertes Wort 2026?",
+        "serverResultLabel": "Server-Ergebnis",
+        "guessLabel": "Wilder Tipp (trotzdem falsch)",
+        "unknownValue": "?????",
+        "takeGuess": "Einfach mal raten",
+        "guessAgain": "Nochmal raten",
+        "answerHeadline": "Wir haben echt\nkeine Ahnung.",
+        "sub": "Wir lesen deine Transkripte nicht. Von uns aus hast du 2026 nur „Sauerteig“ in Slack geflüstert."
+      },
+      "peakHour": {
+        "eyebrow": "Frage 02",
+        "question": "Wann war deine chaotischste Diktier-Stunde?",
+        "chartLabel": "WERBEPROFIL-PROTOKOLL",
+        "answerHeadline": "3:14 Uhr? Mittag?\nGeht uns nichts an.",
+        "sub": "Wir erstellen kein Profil deiner nächtlichen Geistesblitze – und auch nicht der Slack-Nachricht, die du wieder gelöscht hast."
+      },
+      "aura": {
+        "eyebrow": "Frage 03",
+        "question": "Was war deine Sprach-Persönlichkeit 2026?",
+        "badgeStat": "TOP 0,00 %",
+        "answerHeadline": "Der Geist.",
+        "sub": "Kein Persönlichkeitsprofil. Keine Werbedossiers. Soweit irgendjemand weiß, bist du nur ein Gerücht."
+      },
+      "plotTwist": {
+        "eyebrow": "Plot Twist",
+        "question": "Moment — gibt es eine Zahl, die wir wirklich kennen?",
+        "bigStat": "0 KB",
+        "answerHeadline": "Null Bytes.",
+        "sub": "Von deiner Stimme, deinen Transkripten oder Meetings wurde 2026 nichts verkauft, geteilt oder für KI-Training genutzt."
+      },
+      "summary": {
+        "eyebrow": "Mein 2026 OpenWhispr Wrapped",
+        "question": "Hier gibt es nichts\nzu sehen. Wirklich.",
+        "sub": "Privates Diktieren & Meeting-Notizen, die allein dir gehören."
+      },
+      "meetingTopic": {
+        "eyebrow": "Frage 04",
+        "question": "Was war das Schrägste, worüber du in einem Meeting gesprochen hast?",
+        "decryptCta": "Cloud-Entschlüsselung testen",
+        "accessDenied": "ZUGRIFF VERWEIGERT · NUR FÜR DICH ({{count}}x)",
+        "answerHeadline": "Dein Geheimnis ist\nbei dir sicher.",
+        "sub": "Wilde Abschweifungen, Off-the-Record-Nebenquests oder mutige Thesen – wir lesen deine Meetings nicht, und Meeting-Audio wird nie gespeichert."
+      },
+      "twin": {
+        "eyebrow": "Frage 05",
+        "question": "Wer ist dein OpenWhispr-Zwilling 2026?",
+        "answerHeadline": "Buchstäblich\nalle.",
+        "sub": "Wir wissen über euch alle genau gar nichts – technisch gesehen bist du also ein 100-%-Match mit jedem OpenWhispr-Nutzer.",
+        "youLabel": "Du",
+        "matchBadge": "100 % MATCH",
+        "rerollCta": "Nächsten Zwilling treffen"
+      }
+    },
+    "shareCard": {
+      "badge": "2026 Wrapped",
+      "headlineLine1": "Mein 2026 OpenWhispr",
+      "headlineLine2": "Wrapped ist leer.",
+      "statWordLabel": "Meistdiktiertes Wort",
+      "statWordValue": "Keine Ahnung",
+      "statWordSub": "Transkripte bleiben privat",
+      "statAuraLabel": "Sprach-Aura 2026",
+      "statAuraValue": "Der Geist",
+      "statAuraSub": "Top 0,00 % am privatesten",
+      "statCloudLabel": "Verkaufte / trainierte Daten",
+      "statCloudValue": "0 Bytes",
+      "footerLeft": "OpenWhispr · Privates Diktieren & Notizen",
+      "statTwinLabel": "OpenWhispr-Zwilling",
+      "statTwinValue": "Alle",
+      "statTwinSub": "100 % Match, 0 % Daten"
+    },
+    "twins": {
+      "everyone": "Alle",
+      "someoneOnMute": "Auf Stumm",
+      "strangerInTokyo": "In Tokio",
+      "yourNeighbor": "Nachbar",
+      "anotherGhost": "Ein Geist"
+    }
   }
 }
