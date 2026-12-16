@@ -250,6 +250,41 @@
       "title": "OpenWhispr Startup Error",
       "message": "Failed to start the application:\n\n{{error}}\n\nPlease report this issue."
     },
+    "sandboxError": {
+      "title": "OpenWhispr can't start",
+      "message": "Windows stopped OpenWhispr's sandboxed processes, so its window couldn't open.",
+      "cause": "This usually means the OpenWhispr folder is missing a permission that Windows sandboxed apps need.",
+      "repairHint": "Repair adds that permission to the folder and restarts OpenWhispr.",
+      "reinstallHint": "Reinstalling OpenWhispr adds that permission.",
+      "codeIntegrityHint": "Smart App Control or an App Control policy blocked part of OpenWhispr.",
+      "processes": "Processes that stopped:",
+      "processLine": "{{process}}: {{reason}}, exit code {{exitCode}}",
+      "noProcesses": "No process reported why it stopped.",
+      "error": "Error: {{error}}",
+      "logPath": "Details were saved to {{path}}",
+      "afterRepair": {
+        "message": "OpenWhispr still can't start after repairing permissions.",
+        "detail": "The folder permission was added, but Windows still stopped OpenWhispr's sandboxed processes. The help page explains what else to check and how to report it."
+      },
+      "repairFailed": {
+        "message": "OpenWhispr couldn't repair the folder permissions.",
+        "detail": "Run this command in Command Prompt, as administrator if OpenWhispr is installed for all users, then start OpenWhispr again:",
+        "reinstall": "Reinstalling OpenWhispr also adds this permission.",
+        "reason": "Reason: {{reason}}",
+        "reasons": {
+          "timedOut": "icacls didn't finish in time.",
+          "couldNotRun": "icacls couldn't run ({{code}}).",
+          "accessDenied": "Windows denied access to the folder.",
+          "exitCode": "icacls stopped with exit code {{exitCode}}."
+        }
+      },
+      "buttons": {
+        "repair": "Repair permissions and restart",
+        "help": "Get help",
+        "copyCommand": "Copy command",
+        "quit": "Quit"
+      }
+    },
     "globeHotkey": {
       "title": "Globe Shortcut Unavailable",
       "message": "OpenWhispr could not activate the Globe key shortcut.",
