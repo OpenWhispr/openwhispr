@@ -1047,12 +1047,13 @@ export const useAudioRecording = (toast, options = {}) => {
           // legitimate replacement that happens to contain a snippet trigger.
           let pasteExactly = false;
           if (!result.selectionEdit?.sessionId && !outlivedAccount) {
-            const standaloneTrigger = standaloneSnippetTrigger(result.text, getSettings().snippets);
+            const { snippets, uiLanguage } = getSettings();
+            const standaloneTrigger = standaloneSnippetTrigger(result.text, snippets);
             pasteExactly = standaloneTrigger !== null;
             result.text = await expandSnippetsWithRuntimeContext(
               standaloneTrigger ?? result.text,
-              getSettings().snippets,
-              getSettings().uiLanguage
+              snippets,
+              uiLanguage
             );
           }
 

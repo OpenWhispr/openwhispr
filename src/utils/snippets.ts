@@ -290,8 +290,8 @@ export function resolveSnippetVariables(
 }
 
 // Speech models end every utterance with a full stop, even a lone trigger. "?"
-// and "!" carry meaning, so they are kept.
-const TRAILING_FULL_STOP = /[.。．]+$/u;
+// and "!" (and ellipses) carry meaning, so they are kept.
+const TRAILING_FULL_STOP = /[.。．｡︒।۔]$/u;
 
 /**
  * The trigger when it is all that was dictated, without the full stop the speech
@@ -299,11 +299,20 @@ const TRAILING_FULL_STOP = /[.。．]+$/u;
  * dictated on its own must then land exactly as saved (#3494).
  */
 export function standaloneSnippetTrigger(text: string, snippets?: Snippet[] | null): string | null {
-  const spoken = text.trim();
+  if (!text) return null;
+  const matcher = getMatcher(snippets);
+  if (!matcher) return null;
+  const spoken = text.trim().normalize("NFC");
+  if (!spoken) return null;
   // A trigger may itself end in a full stop, so the text is tried as given first.
-  for (const candidate of [spoken, spoken.replace(TRAILING_FULL_STOP, "").trimEnd()]) {
-    const [first] = findSnippetTriggerRanges(candidate, snippets);
-    if (first?.start === 0 && first.end === candidate.length) return candidate;
+  if (resolveReplacement(spoken, matcher.replacements) !== undefined) return spoken;
+  const withoutStop = spoken.replace(TRAILING_FULL_STOP, "").trimEnd();
+  if (
+    withoutStop &&
+    withoutStop !== spoken &&
+    resolveReplacement(withoutStop, matcher.replacements) !== undefined
+  ) {
+    return withoutStop;
   }
   return null;
 }
