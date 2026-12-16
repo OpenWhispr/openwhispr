@@ -94,6 +94,9 @@ async function startMeeting(t, startArgs = {}) {
     configUpdated: (config) => state.configCallback(config),
     lockSpeaker: store.lockSpeaker,
     setSessionExpectedCount: store.setSessionExpectedCount,
+    setSessionSharedMic: store.setSessionSharedMic,
+    stopRecording: store.stopRecording,
+    startRecording: store.startRecording,
     store: () => store.useMeetingRecordingStore.getState(),
     rows: () => store.useMeetingRecordingStore.getState().segments,
   };
@@ -357,4 +360,85 @@ test("the automatic hint waits for a real speaker identification on an active ta
   assert.equal(store().liveSpeakerDetectionActive, false);
   identify(A(T, T + 5000));
   assert.equal(store().liveSpeakerDetectionActive, true);
+});
+
+test("setSessionSharedMic pushes immediately, preserves auto mode, and is not dropped by a rapid stepper press", async (t) => {
+  const { api, setSessionSharedMic, setSessionExpectedCount, store } = await startMeeting(t);
+  assert.equal(store().sessionSharedMic, false);
+
+  setSessionSharedMic(true);
+  assert.equal(store().sessionSharedMic, true);
+  assert.deepEqual(api.pushedConfigs.at(-1), {
+    enabled: true,
+    expectedCount: 2,
+    countIsExplicit: false,
+    sharedMic: true,
+  });
+
+  // Turning shared mic OFF sends immediately, so pressing the stepper within 150ms cannot revert it.
+  setSessionSharedMic(false);
+  setSessionExpectedCount(5);
+  assert.deepEqual(api.pushedConfigs.at(-1), {
+    enabled: true,
+    expectedCount: 2,
+    countIsExplicit: false,
+    sharedMic: false,
+  });
+  await flushPushConfig();
+  assert.deepEqual(api.pushedConfigs.at(-1), {
+    enabled: true,
+    expectedCount: 5,
+    countIsExplicit: true,
+  });
+});
+
+test("Shared mic toggled ON during startup is forwarded to main once start resolves and resets on the next recording", async (t) => {
+  const { api, state } = createElectronAPI();
+  let resolveStart;
+  const startCalls = [];
+  api.meetingTranscriptionStart = (options) => {
+    startCalls.push(options);
+    return new Promise((resolve) => {
+      resolveStart = () =>
+        resolve({
+          success: true,
+          systemAudioMode: "native",
+          systemAudioStrategy: "native",
+          speakerIndexBase: options.speakerIndexBase,
+        });
+    });
+  };
+  let mod = null;
+  t.after(() => mod?.stopRecording());
+  installMicCaptureGlobals(t);
+  installBrowserGlobals(t, {
+    window: { electronAPI: api, setTimeout: (fn, ms) => setTimeout(fn, ms) },
+  });
+  const vite = await createRendererServer(t, {
+    cachePrefix: "openwhispr-meeting-auto-speakers-test-",
+  });
+  mod = await vite.ssrLoadModule("/stores/meetingRecordingStore.ts");
+
+  const startPromise = mod.startRecording(START_ARGS);
+  while (startCalls.length === 0) {
+    await new Promise((r) => setTimeout(r, 10));
+  }
+  // Toggle Shared mic ON while meetingTranscriptionStart is still pending.
+  mod.setSessionSharedMic(true);
+  resolveStart();
+  assert.equal(await startPromise, true);
+  assert.equal(mod.useMeetingRecordingStore.getState().sessionSharedMic, true);
+  assert.equal(api.pushedConfigs.at(-1)?.sharedMic, true);
+
+  // Next recording resets sessionSharedMic back to false.
+  await mod.stopRecording();
+  api.meetingTranscriptionStart = async (options) => ({
+    success: true,
+    systemAudioMode: "native",
+    systemAudioStrategy: "native",
+    speakerIndexBase: options.speakerIndexBase,
+  });
+  assert.equal(await mod.startRecording(START_ARGS), true);
+  assert.equal(mod.useMeetingRecordingStore.getState().sessionSharedMic, false);
+  void state;
 });

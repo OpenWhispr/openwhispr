@@ -1958,10 +1958,7 @@ class IPCHandlers {
         note = null;
       }
     }
-    const enabled =
-      (note?.diarization_enabled == null
-        ? this.speakerDiarizationEnabled
-        : note.diarization_enabled !== 0) !== false;
+    const enabled = this.speakerDiarizationEnabled !== false;
     const noteCount = this._noteExpectedSpeakerCountOrNull(note);
     return {
       enabled,
@@ -12393,6 +12390,7 @@ class IPCHandlers {
         system: meetingClockByPcm.get(meetingDiarizationStream),
       };
       const systemAudioHeard = meetingSystemAudioHeard;
+      const sharedMic = Boolean(this?.activeMeetingSpeakerConfig?.sharedMic);
       const diarizationSegments = meetingDiarizationSegments;
       const retractedSegments = meetingRetractedMicSegments;
       const gatewayOnlineDiarization =
@@ -12438,7 +12436,6 @@ class IPCHandlers {
       if (typeof resetGatewayOnlineDiarizationState === "function") {
         resetGatewayOnlineDiarizationState();
       }
-      const sharedMic = Boolean(this?.activeMeetingSpeakerConfig?.sharedMic);
       const { pcmPath, startedAt, diarizedSource, secondaryMicInput, cleanupPcmPaths } =
         resolveDiarizationInput({
           systemPcmPath,
@@ -16508,6 +16505,12 @@ class IPCHandlers {
         if (!this.activeMeetingSpeakerConfig) {
           this.activeMeetingSpeakerConfig = this._resolveInitialMeetingSpeakerConfig(meetingNoteId);
         }
+        if (options?.sharedMic === true && this.activeMeetingSpeakerConfig) {
+          this.activeMeetingSpeakerConfig = {
+            ...this.activeMeetingSpeakerConfig,
+            sharedMic: true,
+          };
+        }
 
         if (systemAudioMode === "unsupported" && this._meetingSystemStreaming?.isConnected) {
           await this._meetingSystemStreaming.disconnect().catch(() => ({ text: "" }));
@@ -16794,7 +16797,8 @@ class IPCHandlers {
             !meetingMicDiarizationStream &&
             meetingMicDiarizationStartedAt == null &&
             !meetingMicDiarizationOpenFailed &&
-            (typeof resolveDiarizationEnabled !== "function" || resolveDiarizationEnabled())
+            (typeof resolveDiarizationEnabled !== "function" || resolveDiarizationEnabled()) &&
+            (!this.diarizationManager || this.diarizationManager.isAvailable())
           ) {
             // Startup audio the renderer held through the connect arrives in a
             // burst; its capture time, not its arrival, starts the timeline.
@@ -22328,6 +22332,32 @@ class IPCHandlers {
     return null;
   }
 
+  _recordDiarizationClusterDurations(noteId, clusterSpeechSeconds) {
+    if (noteId == null || !clusterSpeechSeconds) return;
+    const entries =
+      clusterSpeechSeconds instanceof Map
+        ? Array.from(clusterSpeechSeconds.entries())
+        : Object.entries(clusterSpeechSeconds);
+    const positive = entries.filter(([, secs]) => Number(secs) > 0);
+    if (positive.length === 0) return;
+
+    if (!this._diarizationClusterDurationsByNote) {
+      this._diarizationClusterDurationsByNote = new Map();
+    }
+    const existingDurations = this._diarizationClusterDurationsByNote.get(noteId) || new Map();
+    for (const [spkId, secs] of positive) {
+      existingDurations.set(spkId, (existingDurations.get(spkId) || 0) + Number(secs));
+    }
+    if (
+      !this._diarizationClusterDurationsByNote.has(noteId) &&
+      this._diarizationClusterDurationsByNote.size >= 32
+    ) {
+      const oldestNoteId = this._diarizationClusterDurationsByNote.keys().next().value;
+      this._diarizationClusterDurationsByNote.delete(oldestNoteId);
+    }
+    this._diarizationClusterDurationsByNote.set(noteId, existingDurations);
+  }
+
   _resolveSecondaryMicSpeakerCap({ sessionConfig, remoteSpeakerCount = 0 } = {}) {
     if (sessionConfig?.explicit && sessionConfig.expectedCount) {
       const total = Math.min(sessionConfig.expectedCount, MAX_SPEAKER_COUNT);
@@ -22351,16 +22381,37 @@ class IPCHandlers {
     profileVoices = [],
     similarity,
   }) {
+    const computeBaseSpeakerIndex = () => {
+      let base = speakerIndexBase;
+      for (const seg of enrichedSegments) {
+        const m = /^speaker_(\d+)$/.exec(seg.speaker || "");
+        if (m) base = Math.max(base, Number(m[1]) + 1);
+      }
+      for (const spkId of Object.keys(speakerEmbeddingsMap || {})) {
+        const m = /^speaker_(\d+)$/.exec(spkId);
+        if (m) base = Math.max(base, Number(m[1]) + 1);
+      }
+      return base;
+    };
+
+    const setFinalReservation = (ceiling) => {
+      if (noteId != null) {
+        this._diarizationSpeakerReservations?.set(sessionId, { noteId, ceiling });
+      }
+    };
+
     if (!secondaryMic?.pcmPath) {
       return { enrichedSegments, speakerEmbeddingsMap };
     }
 
+    const micSpeakerIndexBase = computeBaseSpeakerIndex();
     let tmpMicWav = null;
     try {
       if (
         !this.diarizationManager?.isAvailable() ||
         !enrichedSegments.some((seg) => seg.source === "mic")
       ) {
+        setFinalReservation(micSpeakerIndexBase);
         return { enrichedSegments, speakerEmbeddingsMap };
       }
 
@@ -22382,6 +22433,7 @@ class IPCHandlers {
         threshold: resolveClusterThreshold(durationSeconds),
       });
       if (!micDiarizationSegments?.length) {
+        setFinalReservation(micSpeakerIndexBase);
         return { enrichedSegments, speakerEmbeddingsMap };
       }
 
@@ -22393,17 +22445,10 @@ class IPCHandlers {
       }
 
       const remoteSpeakers = new Set();
-      let micSpeakerIndexBase = speakerIndexBase;
       for (const seg of enrichedSegments) {
         if (seg.source === "system" && seg.speaker && seg.speaker !== "you") {
           remoteSpeakers.add(seg.speaker);
         }
-        const m = /^speaker_(\d+)$/.exec(seg.speaker || "");
-        if (m) micSpeakerIndexBase = Math.max(micSpeakerIndexBase, Number(m[1]) + 1);
-      }
-      for (const spkId of Object.keys(speakerEmbeddingsMap || {})) {
-        const m = /^speaker_(\d+)$/.exec(spkId);
-        if (m) micSpeakerIndexBase = Math.max(micSpeakerIndexBase, Number(m[1]) + 1);
       }
 
       const micCap = this._resolveSecondaryMicSpeakerCap({
@@ -22420,6 +22465,68 @@ class IPCHandlers {
         micCap ?? MAX_SPEAKER_COUNT,
         { profileVoices }
       );
+
+      const micStartMs = Number.isFinite(secondaryMic.startedAt) ? secondaryMic.startedAt : startMs;
+      const micOffsetSec = isEpochMs && micStartMs > 1e9 ? (micStartMs - startMs) / 1000 : 0;
+      const micClock = secondaryMic.captureClock;
+      const alignMicSegments = (rawSegs) =>
+        rawSegs.map((segment) => ({
+          ...segment,
+          start:
+            micOffsetSec +
+            (micClock ? micClock.elapsedMs(segment.start * 1000) / 1000 : segment.start),
+          end:
+            micOffsetSec +
+            (micClock ? micClock.elapsedMs(segment.end * 1000, true) / 1000 : segment.end),
+        }));
+
+      // Drop unreferenced mic clusters (e.g. remote loudspeaker bleed whose mic text
+      // was already stripped by splitMicEchoDuplicates) BEFORE share, collapse, and
+      // cap calculations so remote bleed never distorts or crowds out in-room speakers.
+      const probeUnreferenced = (rawSegs) => {
+        const rawSpeakers = new Set(rawSegs.map((d) => d.speaker));
+        if (rawSpeakers.size <= 1) return rawSegs;
+        const probeRenumber = buildSpeakerRenumber(rawSpeakers, 0);
+        const reverseProbe = new Map(
+          Array.from(probeRenumber.entries(), ([raw, mapped]) => [mapped, raw])
+        );
+        // Strip speaker locks on shallow copies so a manually locked mic row cannot
+        // falsely claim cluster 0 or drop a real in-room speaker from the probe.
+        const micRows = enrichedSegments
+          .filter((seg) => seg.source === "mic")
+          .map(
+            ({
+              speaker: _speaker,
+              speakerLocked: _locked,
+              speakerLockSource: _lockSource,
+              speakerStatus: _status,
+              ...rest
+            }) => rest
+          );
+        const probed = this.diarizationManager.mergeWithTranscript(
+          micRows,
+          alignMicSegments(rawSegs),
+          {
+            diarizedSource: "mic",
+            speakerIndexBase: 0,
+            diarizationStartSec: micOffsetSec,
+          }
+        );
+        const referencedRaw = new Set(
+          probed.map((seg) => reverseProbe.get(seg.speaker)).filter(Boolean)
+        );
+        if (referencedRaw.size === 0) return [];
+        if (referencedRaw.size < rawSpeakers.size) {
+          return rawSegs.filter((d) => referencedRaw.has(d.speaker));
+        }
+        return rawSegs;
+      };
+
+      micDiarizationSegments = probeUnreferenced(micDiarizationSegments);
+      if (micDiarizationSegments.length === 0) {
+        setFinalReservation(micSpeakerIndexBase);
+        return { enrichedSegments, speakerEmbeddingsMap };
+      }
 
       let confirmedProfileClusters = null;
       if (micCap == null && profileVoices.length > 0 && micCentroids.size > 0) {
@@ -22458,68 +22565,35 @@ class IPCHandlers {
         sim
       );
 
-      const micStartMs = Number.isFinite(secondaryMic.startedAt) ? secondaryMic.startedAt : startMs;
-      const micOffsetSec = isEpochMs && micStartMs > 1e9 ? (micStartMs - startMs) / 1000 : 0;
-      const micClock = secondaryMic.captureClock;
-      let alignedMicSegments = micDiarizationSegments.map((segment) => ({
-        ...segment,
-        start:
-          micOffsetSec +
-          (micClock ? micClock.elapsedMs(segment.start * 1000) / 1000 : segment.start),
-        end:
-          micOffsetSec +
-          (micClock ? micClock.elapsedMs(segment.end * 1000, true) / 1000 : segment.end),
-      }));
-
-      // Drop unreferenced mic clusters (e.g. remote loudspeaker bleed whose mic text
-      // was already stripped by splitMicEchoDuplicates) so they never create numbering
-      // gaps, phantom voiceprints, or block single-speaker softening.
-      const rawMicSpeakers = new Set(alignedMicSegments.map((d) => d.speaker));
-      if (rawMicSpeakers.size > 1) {
-        const probeRenumber = buildSpeakerRenumber(rawMicSpeakers, 0);
-        const reverseProbe = new Map(
-          Array.from(probeRenumber.entries(), ([raw, mapped]) => [mapped, raw])
-        );
-        const micRows = enrichedSegments.filter((seg) => seg.source === "mic");
-        const probed = this.diarizationManager.mergeWithTranscript(micRows, alignedMicSegments, {
-          diarizedSource: "mic",
-          speakerIndexBase: 0,
-        });
-        const referencedRaw = new Set(
-          probed.map((seg) => reverseProbe.get(seg.speaker)).filter(Boolean)
-        );
-        if (referencedRaw.size === 0) {
-          return { enrichedSegments, speakerEmbeddingsMap };
-        }
-        if (referencedRaw.size < rawMicSpeakers.size) {
-          alignedMicSegments = alignedMicSegments.filter((d) => referencedRaw.has(d.speaker));
-        }
+      // Re-verify referenced clusters after capping so numbering stays contiguous.
+      micDiarizationSegments = probeUnreferenced(micDiarizationSegments);
+      if (micDiarizationSegments.length === 0) {
+        setFinalReservation(micSpeakerIndexBase);
+        return { enrichedSegments, speakerEmbeddingsMap };
       }
 
+      const alignedMicSegments = alignMicSegments(micDiarizationSegments);
       const nextSegments = this.diarizationManager.mergeWithTranscript(
         enrichedSegments,
         alignedMicSegments,
         {
           diarizedSource: "mic",
           speakerIndexBase: micSpeakerIndexBase,
+          diarizationStartSec: micOffsetSec,
           preserveUnmatchedMicAsYou: true,
         }
       );
 
-      const micSpeakerSet = new Set(alignedMicSegments.map((d) => d.speaker));
+      const micSpeakerSet = new Set(micDiarizationSegments.map((d) => d.speaker));
       const micSpeakerRenumber = buildSpeakerRenumber(micSpeakerSet, micSpeakerIndexBase);
       const micSingleClusterSoftened = micSpeakerSet.size === 1;
 
+      setFinalReservation(
+        micSpeakerIndexBase + (micSingleClusterSoftened ? 0 : micSpeakerRenumber.size)
+      );
+
       let nextEmbeddings = speakerEmbeddingsMap;
       if (!micSingleClusterSoftened) {
-        if (noteId != null) {
-          const existingCeiling =
-            this._diarizationSpeakerReservations?.get(sessionId)?.ceiling ?? 0;
-          this._diarizationSpeakerReservations?.set(sessionId, {
-            noteId,
-            ceiling: Math.max(existingCeiling, micSpeakerIndexBase + micSpeakerRenumber.size),
-          });
-        }
         if (speakerEmb.isAvailable() && micCentroids.size > 0) {
           const mergedEmbeddings = { ...(speakerEmbeddingsMap || {}) };
           let added = false;
@@ -22536,7 +22610,7 @@ class IPCHandlers {
         }
         if (noteId != null && nextEmbeddings) {
           const clusterSpeechSeconds = new Map();
-          for (const seg of alignedMicSegments) {
+          for (const seg of micDiarizationSegments) {
             const mappedId = micSpeakerRenumber.get(seg.speaker) || seg.speaker;
             const duration = Math.max(0, (Number(seg.end) || 0) - (Number(seg.start) || 0));
             if (duration > 0) {
@@ -22546,22 +22620,13 @@ class IPCHandlers {
               );
             }
           }
-          if (clusterSpeechSeconds.size > 0) {
-            if (!this._diarizationClusterDurationsByNote) {
-              this._diarizationClusterDurationsByNote = new Map();
-            }
-            const existingDurations =
-              this._diarizationClusterDurationsByNote.get(noteId) || new Map();
-            for (const [spkId, secs] of clusterSpeechSeconds.entries()) {
-              existingDurations.set(spkId, (existingDurations.get(spkId) || 0) + secs);
-            }
-            this._diarizationClusterDurationsByNote.set(noteId, existingDurations);
-          }
+          this._recordDiarizationClusterDurations(noteId, clusterSpeechSeconds);
         }
       }
 
       return { enrichedSegments: nextSegments, speakerEmbeddingsMap: nextEmbeddings };
     } catch (err) {
+      setFinalReservation(micSpeakerIndexBase);
       debugLogger.warn("Secondary mic diarization failed", { error: err.message });
       return { enrichedSegments, speakerEmbeddingsMap };
     } finally {
@@ -22624,9 +22689,13 @@ class IPCHandlers {
                     return timeVal > 1e9 ? toSeconds(timeVal) : timeVal;
                   }
                   if (offsetMsVal != null && Number.isFinite(offsetMsVal)) {
-                    if (captureClock && typeof captureClock.elapsedMs === "function" && isEpochMs) {
-                      const origin = captureClock.firstSampleAt ?? startMs;
-                      return toSeconds(origin + captureClock.elapsedMs(offsetMsVal));
+                    const rowClock =
+                      seg.source === "mic"
+                        ? (secondaryMicDiarization?.captureClock ?? captureClock)
+                        : captureClock;
+                    if (rowClock && typeof rowClock.elapsedMs === "function" && isEpochMs) {
+                      const origin = rowClock.firstSampleAt ?? startMs;
+                      return toSeconds(origin + rowClock.elapsedMs(offsetMsVal));
                     }
                     return offsetMsVal / 1000;
                   }
@@ -22756,36 +22825,24 @@ class IPCHandlers {
         const speakerEmbeddingsMap = Object.keys(rawEmbeddings).length > 0 ? rawEmbeddings : null;
 
         if (noteId != null && speakerEmbeddingsMap) {
-          const durations = gatewayOnlineDiarization.speakerDurations || {};
-          if (!this._diarizationClusterDurationsByNote) {
-            this._diarizationClusterDurationsByNote = new Map();
-          }
-          const existingDurations =
-            this._diarizationClusterDurationsByNote.get(noteId) || new Map();
-          for (const [spkId, secs] of Object.entries(durations)) {
-            if (Number(secs) > 0) {
-              existingDurations.set(spkId, (existingDurations.get(spkId) || 0) + Number(secs));
-            }
-          }
-          this._diarizationClusterDurationsByNote.set(noteId, existingDurations);
+          this._recordDiarizationClusterDurations(
+            noteId,
+            gatewayOnlineDiarization.speakerDurations
+          );
+        }
 
-          if (typeof this.databaseManager?.saveNoteSpeakerEmbeddings === "function") {
-            const buffers = {};
-            for (const [speakerId, arr] of Object.entries(speakerEmbeddingsMap)) {
-              buffers[speakerId] = Buffer.from(new Float32Array(arr).buffer);
-            }
-            this.databaseManager.saveNoteSpeakerEmbeddings(noteId, buffers);
-          }
-
+        if (noteId != null) {
           let maxNumeric = speakerIndexBase;
-          for (const spkId of Object.keys(speakerEmbeddingsMap)) {
+          for (const spkId of Object.keys(speakerEmbeddingsMap || {})) {
             const m = /^speaker_(\d+)$/.exec(spkId);
             if (m) maxNumeric = Math.max(maxNumeric, Number(m[1]) + 1);
           }
-          this._diarizationSpeakerReservations.set(sessionId, {
-            noteId,
-            ceiling: maxNumeric,
-          });
+          if (speakerEmbeddingsMap || secondaryMicDiarization?.pcmPath) {
+            this._diarizationSpeakerReservations.set(sessionId, {
+              noteId,
+              ceiling: maxNumeric + (secondaryMicDiarization?.pcmPath ? MAX_SPEAKER_COUNT : 0),
+            });
+          }
         }
 
         const namedVoices = this._reconcileLiveSpeakerState(
@@ -22795,11 +22852,14 @@ class IPCHandlers {
           noteId
         );
 
-        const finishGatewayDiarization = (finalSegments, finalEmbeddings) => {
+        const finishGatewayDiarization = (
+          finalSegments,
+          finalEmbeddings,
+          loadedProfileVoices = null
+        ) => {
           if (
             noteId != null &&
             finalEmbeddings &&
-            finalEmbeddings !== speakerEmbeddingsMap &&
             typeof this.databaseManager?.saveNoteSpeakerEmbeddings === "function"
           ) {
             const buffers = {};
@@ -22811,7 +22871,7 @@ class IPCHandlers {
 
           if (finalEmbeddings) {
             try {
-              const profileVoices = this._speakerProfileVoices(noteId);
+              const profileVoices = loadedProfileVoices ?? this._speakerProfileVoices(noteId);
               this._applyPostCallProfileMatches({
                 noteId,
                 speakerEmbeddingsMap: finalEmbeddings,
@@ -22827,7 +22887,7 @@ class IPCHandlers {
           send({
             segments: finalSegments,
             speakerEmbeddings: finalEmbeddings,
-            ...(finalEmbeddings && {
+            ...(speakerEmbeddingsMap && {
               reconciledLiveSpeakerIds: Object.fromEntries(
                 Array.from(namedVoices, ([liveId, match]) => [liveId, match.speaker])
               ),
@@ -22837,8 +22897,8 @@ class IPCHandlers {
 
         if (secondaryMicDiarization?.pcmPath) {
           (async () => {
+            let profileVoices = [];
             try {
-              let profileVoices = [];
               try {
                 profileVoices = this._speakerProfileVoices(noteId) || [];
               } catch (_) {}
@@ -22856,10 +22916,10 @@ class IPCHandlers {
                   profileVoices,
                   similarity,
                 });
-              finishGatewayDiarization(hybridSegments, hybridEmbeddings);
+              finishGatewayDiarization(hybridSegments, hybridEmbeddings, profileVoices);
             } catch (err) {
               debugLogger.warn("Gateway hybrid mic diarization failed", { error: err.message });
-              finishGatewayDiarization(enrichedSegments, speakerEmbeddingsMap);
+              finishGatewayDiarization(enrichedSegments, speakerEmbeddingsMap, profileVoices);
             }
           })();
           return;
@@ -22890,6 +22950,12 @@ class IPCHandlers {
     }
 
     if (!rawPcmPath && secondaryMicDiarization?.pcmPath) {
+      if (noteId != null) {
+        this._diarizationSpeakerReservations.set(sessionId, {
+          noteId,
+          ceiling: speakerIndexBase + MAX_SPEAKER_COUNT,
+        });
+      }
       (async () => {
         try {
           const speakerEmb = require("./speakerEmbeddings");
@@ -22930,8 +22996,11 @@ class IPCHandlers {
             speakerEmbeddings: micEmbeddings,
           });
         } catch (err) {
+          this._diarizationSpeakerReservations.delete(sessionId);
           debugLogger.warn("Secondary mic diarization failed", { error: err.message });
           sendUndiarized();
+        } finally {
+          void removeTemporaryAudio(secondaryMicDiarization.pcmPath);
         }
       })();
       return;
@@ -22946,10 +23015,11 @@ class IPCHandlers {
     // Reserved before the async work so a "record more" started while this runs
     // numbers its speakers past every cluster the result can name. With no count
     // the cap is settled after clustering, and it never exceeds MAX_SPEAKER_COUNT - 1.
+    const secondaryMicReserve = secondaryMicDiarization?.pcmPath ? MAX_SPEAKER_COUNT : 0;
     if (noteId != null) {
       this._diarizationSpeakerReservations.set(sessionId, {
         noteId,
-        ceiling: speakerIndexBase + (speakerCap ?? MAX_SPEAKER_COUNT - 1),
+        ceiling: speakerIndexBase + (speakerCap ?? MAX_SPEAKER_COUNT - 1) + secondaryMicReserve,
       });
     }
 
@@ -23084,11 +23154,12 @@ class IPCHandlers {
         const speakerSet = new Set(diarizationSegments.map((d) => d.speaker));
         const speakerRenumber = buildSpeakerRenumber(speakerSet, speakerIndexBase);
         // Narrowed to the ids the result actually names; kept until quit, since the
-        // renderer persists them only after this send.
+        // renderer persists them only after this send. Preserve space for secondary
+        // mic speakers until _diarizeSecondaryMicChannel settles the final count.
         if (noteId != null) {
           this._diarizationSpeakerReservations.set(sessionId, {
             noteId,
-            ceiling: speakerIndexBase + speakerRenumber.size,
+            ceiling: speakerIndexBase + speakerRenumber.size + secondaryMicReserve,
           });
         }
 
@@ -23125,24 +23196,7 @@ class IPCHandlers {
               );
             }
           }
-          if (clusterSpeechSeconds.size > 0) {
-            if (!this._diarizationClusterDurationsByNote) {
-              this._diarizationClusterDurationsByNote = new Map();
-            }
-            const existingDurations =
-              this._diarizationClusterDurationsByNote.get(noteId) || new Map();
-            for (const [spkId, secs] of clusterSpeechSeconds.entries()) {
-              existingDurations.set(spkId, (existingDurations.get(spkId) || 0) + secs);
-            }
-            if (
-              !this._diarizationClusterDurationsByNote.has(noteId) &&
-              this._diarizationClusterDurationsByNote.size >= 32
-            ) {
-              const oldestNoteId = this._diarizationClusterDurationsByNote.keys().next().value;
-              this._diarizationClusterDurationsByNote.delete(oldestNoteId);
-            }
-            this._diarizationClusterDurationsByNote.set(noteId, existingDurations);
-          }
+          this._recordDiarizationClusterDurations(noteId, clusterSpeechSeconds);
         }
 
         // Clear live names/suggestions when offline voices split live speakers or any

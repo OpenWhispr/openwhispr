@@ -4357,6 +4357,7 @@ declare global {
         autoEndEligible: boolean;
         aecEnabled?: boolean;
         speakerIndexBase?: number;
+        sharedMic?: boolean;
         startSource?: MeetingStartSource;
       }) => Promise<
         {

@@ -1140,7 +1140,7 @@ export function MeetingTranscriptChat({
   const rowMeta = useMemo(
     () =>
       segments.map((segment) => ({
-        key: `${getEffectiveSpeakerKey(segment, speakerMappings)}:${segment.recorderName ?? ""}`,
+        key: `${getEffectiveSpeakerKey(segment, speakerMappings, youLabel)}:${segment.recorderName ?? ""}`,
         activeName: resolveSegmentSpeakerName(segment, speakerMappings),
         isNameFromMapping: !!resolveMappedSpeakerName(segment, speakerMappings),
         selfSide: isSelfSideSegment(segment, speakerMappings, youLabel),
@@ -1212,11 +1212,10 @@ export function MeetingTranscriptChat({
     </span>
   );
 
-  const showSpeakerBar = Boolean((isRecording || isDiarizing) && sessionDiarizationEnabled);
+  const showSpeakerBar = Boolean(isDiarizing || (isRecording && sessionDiarizationEnabled));
 
   const showAssumedHint =
     !isDiarizing &&
-    sessionDiarizationEnabled &&
     sessionExpectedCount === 2 &&
     !(participants && participants.length > 0) &&
     !userTouchedStepper;
@@ -1282,15 +1281,13 @@ export function MeetingTranscriptChat({
             className="flex items-center gap-1.5"
             title={t("notes.speaker.pill.sharedMicTooltip")}
           >
-            <button
-              type="button"
+            <span
               onClick={() => onSetSessionSharedMic?.(!sessionSharedMic)}
-              className="inline-flex items-center gap-1 text-secondary hover:text-primary active:scale-[0.98] cursor-pointer transition-colors focus-visible:outline-none focus-visible:underline"
-              aria-label={t("notes.speaker.pill.sharedMicAria")}
+              className="inline-flex items-center gap-1 text-secondary hover:text-primary active:scale-[0.98] cursor-pointer select-none transition-colors"
             >
               <Users size={11} className="shrink-0" />
               <span>{t("notes.speaker.pill.sharedMic")}</span>
-            </button>
+            </span>
             <div className="scale-75 -my-1">
               <Toggle
                 ariaLabel={t("notes.speaker.pill.sharedMicAria")}
@@ -1321,6 +1318,11 @@ export function MeetingTranscriptChat({
   return (
     <div className="h-full flex flex-col">
       {speakerBar}
+      {!showSpeakerBar && micMutedStatus && (
+        <div className={cn("shrink-0 px-4 pt-2 mb-1.5 flex", contentClassName)}>
+          {micMutedStatus}
+        </div>
+      )}
       {shouldRenderRoster && (
         <MeetingSpeakerRosterBar
           entries={roster.entries}

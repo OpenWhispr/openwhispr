@@ -1407,3 +1407,359 @@ test("hybrid shared mic works with Cloud gateway online diarization and keeps pr
     keys: ["speaker_0", "speaker_1", "speaker_2"],
   });
 });
+
+test("hybrid shared mic handles negative micOffsetSec when mic starts before system audio", async () => {
+  embeddingModelAvailable = true;
+  voices = new Map([
+    ["speaker_00", [1, 0, 0]],
+    ["speaker_10", [0, 1, 0]],
+    ["speaker_11", [0, 0, 1]],
+  ]);
+
+  const systemPcmPath = path.join(tmpDir, "neg-offset-sys.pcm");
+  const micPcmPath = path.join(tmpDir, "neg-offset-mic.pcm");
+  fs.writeFileSync(systemPcmPath, Buffer.alloc(1024));
+  fs.writeFileSync(micPcmPath, Buffer.alloc(1024));
+
+  const diarizationManager = Object.assign(new DiarizationManager(), {
+    isAvailable: () => true,
+    convertRawPcmToWav: async (pcmPath) => {
+      const wavPath = path.join(
+        tmpDir,
+        `${path.basename(pcmPath, ".pcm")}-${Date.now()}-${Math.random()}.wav`
+      );
+      fs.writeFileSync(wavPath, Buffer.alloc(32000 * 60));
+      return wavPath;
+    },
+    diarize: async (wavPath) =>
+      wavPath.includes("neg-offset-mic")
+        ? [
+            // Relative to micStartedAt (START_MS - 15_000): 1..6s => -14..-9s, 7..12s => -8..-3s
+            { start: 1, end: 6, speaker: "speaker_10" },
+            { start: 7, end: 12, speaker: "speaker_11" },
+          ]
+        : [{ start: 0, end: 8, speaker: "speaker_00" }],
+  });
+
+  const handlers = Object.assign(Object.create(IPCHandlers.prototype), {
+    diarizationManager,
+    speakerDiarizationEnabled: true,
+    databaseManager: {
+      getNote: () => null,
+      getGoogleAccounts: () => [],
+      getSpeakerProfiles: () => [],
+    },
+    _diarizationSpeakerReservations: new Map(),
+  });
+
+  const transcript = [
+    // Both in-room speakers talked BEFORE systemStartedAt (START_MS).
+    {
+      id: "mic-pre-sys-a",
+      text: "room intro one",
+      source: "mic",
+      timestamp: START_MS - 13_000,
+      endTimestamp: START_MS - 10_000,
+    },
+    {
+      id: "mic-pre-sys-b",
+      text: "room intro two",
+      source: "mic",
+      timestamp: START_MS - 7_000,
+      endTimestamp: START_MS - 4_000,
+    },
+    { id: "sys-0", text: "remote joined", source: "system", timestamp: START_MS + 1000 },
+  ];
+
+  const payload = await new Promise((resolve) => {
+    handlers._startOrSkipDiarization(
+      "hybrid-neg-offset",
+      systemPcmPath,
+      START_MS,
+      transcript,
+      { isDestroyed: () => false, webContents: { send: (_channel, p) => resolve(p) } },
+      null,
+      { enabled: true, expectedCount: 2, auto: true, sharedMic: true },
+      80,
+      "system",
+      0,
+      [],
+      null,
+      null,
+      { pcmPath: micPcmPath, startedAt: START_MS - 15_000, captureClock: null }
+    );
+  });
+
+  const byId = Object.fromEntries(payload.segments.map((s) => [s.id, s.speaker]));
+  assert.equal(byId["sys-0"], "speaker_0");
+  assert.equal(byId["mic-pre-sys-a"], "speaker_1");
+  assert.equal(byId["mic-pre-sys-b"], "speaker_2");
+});
+
+test("hybrid shared mic never snaps near-boundary or Deepgram pre-toggle mic rows to post-toggle speakers", async () => {
+  embeddingModelAvailable = true;
+  voices = new Map([
+    ["speaker_00", [1, 0, 0]],
+    ["speaker_10", [0, 1, 0]],
+    ["speaker_11", [0, 0, 1]],
+  ]);
+
+  const systemPcmPath = path.join(tmpDir, "pos-offset-sys.pcm");
+  const micPcmPath = path.join(tmpDir, "pos-offset-mic.pcm");
+  fs.writeFileSync(systemPcmPath, Buffer.alloc(1024));
+  fs.writeFileSync(micPcmPath, Buffer.alloc(1024));
+
+  const diarizationManager = Object.assign(new DiarizationManager(), {
+    isAvailable: () => true,
+    convertRawPcmToWav: async (pcmPath) => {
+      const wavPath = path.join(
+        tmpDir,
+        `${path.basename(pcmPath, ".pcm")}-${Date.now()}-${Math.random()}.wav`
+      );
+      fs.writeFileSync(wavPath, Buffer.alloc(32000 * 60));
+      return wavPath;
+    },
+    diarize: async (wavPath) =>
+      wavPath.includes("pos-offset-mic")
+        ? [
+            // Relative to micStartedAt (START_MS + 30_000): 0..8s => 30..38s, 10..18s => 40..48s
+            { start: 0, end: 8, speaker: "speaker_10" },
+            { start: 10, end: 18, speaker: "speaker_11" },
+          ]
+        : [{ start: 0, end: 8, speaker: "speaker_00" }],
+  });
+
+  const handlers = Object.assign(Object.create(IPCHandlers.prototype), {
+    diarizationManager,
+    speakerDiarizationEnabled: true,
+    databaseManager: {
+      getNote: () => null,
+      getGoogleAccounts: () => [],
+      getSpeakerProfiles: () => [],
+    },
+    _diarizationSpeakerReservations: new Map(),
+  });
+
+  const transcript = [
+    { id: "sys-0", text: "remote line", source: "system", timestamp: START_MS + 1000 },
+    // Ends 1s before micStartedAt (inside the 5s nearest-speaker window).
+    {
+      id: "mic-near-boundary",
+      text: "just before toggle",
+      source: "mic",
+      timestamp: START_MS + 28_000,
+      endTimestamp: START_MS + 29_000,
+    },
+    // Non-ranged Deepgram row before toggle whose nextStart is after toggle.
+    {
+      id: "mic-deepgram-pre",
+      text: "deepgram before toggle",
+      source: "mic",
+      timestamp: START_MS + 25_000,
+      timestampIsSpeechStart: false,
+    },
+    { id: "mic-after-a", text: "post toggle one", source: "mic", timestamp: START_MS + 31_000 },
+    { id: "mic-after-b", text: "post toggle two", source: "mic", timestamp: START_MS + 41_000 },
+  ];
+
+  const payload = await new Promise((resolve) => {
+    handlers._startOrSkipDiarization(
+      "hybrid-pos-offset",
+      systemPcmPath,
+      START_MS,
+      transcript,
+      { isDestroyed: () => false, webContents: { send: (_channel, p) => resolve(p) } },
+      null,
+      { enabled: true, expectedCount: 2, auto: true, sharedMic: true },
+      81,
+      "system",
+      0,
+      [],
+      null,
+      null,
+      { pcmPath: micPcmPath, startedAt: START_MS + 30_000, captureClock: null }
+    );
+  });
+
+  const byId = Object.fromEntries(payload.segments.map((s) => [s.id, s.speaker]));
+  assert.equal(byId["mic-near-boundary"], "you");
+  assert.equal(byId["mic-deepgram-pre"], "you");
+  assert.equal(byId["mic-after-a"], "speaker_1");
+  assert.equal(byId["mic-after-b"], "speaker_2");
+});
+
+test("heavy remote loudspeaker bleed in mic PCM is filtered before cap/collapse and locked rows cannot keep bleed clusters", async () => {
+  embeddingModelAvailable = true;
+  voices = new Map([
+    ["speaker_00", [1, 0, 0, 0]],
+    ["speaker_10", [0, 1, 0, 0]], // massive remote bleed
+    ["speaker_11", [0, 0, 1, 0]], // real in-room Alice
+    ["speaker_12", [0, 0, 0, 1]], // real in-room Bob
+  ]);
+
+  const systemPcmPath = path.join(tmpDir, "heavy-bleed-sys.pcm");
+  const micPcmPath = path.join(tmpDir, "heavy-bleed-mic.pcm");
+  fs.writeFileSync(systemPcmPath, Buffer.alloc(1024));
+  fs.writeFileSync(micPcmPath, Buffer.alloc(1024));
+
+  const diarizationManager = Object.assign(new DiarizationManager(), {
+    isAvailable: () => true,
+    convertRawPcmToWav: async (pcmPath) => {
+      const wavPath = path.join(
+        tmpDir,
+        `${path.basename(pcmPath, ".pcm")}-${Date.now()}-${Math.random()}.wav`
+      );
+      fs.writeFileSync(wavPath, Buffer.alloc(32000 * 240));
+      return wavPath;
+    },
+    diarize: async (wavPath) =>
+      wavPath.includes("heavy-bleed-mic")
+        ? [
+            // 180s of remote bleed dominating the mic WAV, plus two real in-room speakers (20s & 10s).
+            { start: 0, end: 180, speaker: "speaker_10" },
+            { start: 190, end: 210, speaker: "speaker_11" },
+            { start: 215, end: 225, speaker: "speaker_12" },
+          ]
+        : [{ start: 0, end: 180, speaker: "speaker_00" }],
+  });
+
+  const handlers = Object.assign(Object.create(IPCHandlers.prototype), {
+    diarizationManager,
+    speakerDiarizationEnabled: true,
+    databaseManager: {
+      getNote: () => null,
+      getGoogleAccounts: () => [],
+      getSpeakerProfiles: () => [],
+    },
+    _diarizationSpeakerReservations: new Map(),
+  });
+
+  const transcript = [
+    { id: "sys-0", text: "long remote presentation", source: "system", timestamp: START_MS + 1000 },
+    {
+      id: "mic-alice",
+      text: "in room alice question",
+      source: "mic",
+      timestamp: START_MS + 195_000,
+      // Even if a mic row was locked to speaker_0, probe must ignore locks.
+      speaker: "speaker_0",
+      speakerLocked: true,
+    },
+    {
+      id: "mic-alice-2",
+      text: "in room alice follow up",
+      source: "mic",
+      timestamp: START_MS + 200_000,
+    },
+    { id: "mic-bob", text: "in room bob answer", source: "mic", timestamp: START_MS + 217_000 },
+  ];
+
+  // Explicit expectedCount: 3 (1 remote + 2 in-room => micCap = 2). If bleed wasn't dropped
+  // before capping, capSpeakerClustersByVoice(2) would drop Bob!
+  const payload = await new Promise((resolve) => {
+    handlers._startOrSkipDiarization(
+      "hybrid-heavy-bleed",
+      systemPcmPath,
+      START_MS,
+      transcript,
+      { isDestroyed: () => false, webContents: { send: (_channel, p) => resolve(p) } },
+      null,
+      { enabled: true, expectedCount: 3, explicit: true, sharedMic: true },
+      82,
+      "system",
+      0,
+      [],
+      null,
+      null,
+      { pcmPath: micPcmPath, startedAt: START_MS, captureClock: null }
+    );
+  });
+
+  const byId = Object.fromEntries(payload.segments.map((s) => [s.id, s.speaker]));
+  assert.equal(byId["sys-0"], "speaker_0");
+  assert.equal(byId["mic-alice-2"], "speaker_1");
+  assert.equal(byId["mic-bob"], "speaker_2");
+});
+
+test("gateway hybrid without gateway embeddings omits reconciledLiveSpeakerIds and reserves speaker ceiling while async mic runs", async () => {
+  embeddingModelAvailable = true;
+  voices = new Map([
+    ["speaker_10", [1, 0]],
+    ["speaker_11", [0, 1]],
+  ]);
+
+  const micPcmPath = path.join(tmpDir, "gw-noemb-mic.pcm");
+  fs.writeFileSync(micPcmPath, Buffer.alloc(1024));
+
+  let releaseMicDiarize;
+  const micDiarizeGate = new Promise((resolve) => {
+    releaseMicDiarize = resolve;
+  });
+
+  const diarizationManager = Object.assign(new DiarizationManager(), {
+    isAvailable: () => true,
+    convertRawPcmToWav: async () => {
+      const wavPath = path.join(tmpDir, `gw-noemb-mic-${Date.now()}-${Math.random()}.wav`);
+      fs.writeFileSync(wavPath, Buffer.alloc(32000 * 60));
+      return wavPath;
+    },
+    diarize: async () => {
+      await micDiarizeGate;
+      return [
+        { start: 0, end: 8, speaker: "speaker_10" },
+        { start: 10, end: 18, speaker: "speaker_11" },
+      ];
+    },
+  });
+
+  const handlers = Object.assign(Object.create(IPCHandlers.prototype), {
+    diarizationManager,
+    speakerDiarizationEnabled: true,
+    databaseManager: {
+      getNote: () => null,
+      getGoogleAccounts: () => [],
+      getSpeakerProfiles: () => [],
+      getSpeakerMappings: () => [],
+    },
+    _diarizationSpeakerReservations: new Map(),
+  });
+
+  const transcript = [
+    { id: "sys-0", text: "remote line", source: "system", timestamp: START_MS + 1000 },
+    { id: "mic-0", text: "room one", source: "mic", timestamp: START_MS + 2000 },
+    { id: "mic-1", text: "room two", source: "mic", timestamp: START_MS + 12_000 },
+  ];
+
+  const payloadPromise = new Promise((resolve) => {
+    handlers._startOrSkipDiarization(
+      "gw-noemb-reserve",
+      null,
+      START_MS,
+      transcript,
+      { isDestroyed: () => false, webContents: { send: (_channel, p) => resolve(p) } },
+      null,
+      { enabled: true, expectedCount: 2, auto: true, sharedMic: true },
+      83,
+      "system",
+      0,
+      [],
+      null,
+      {
+        turns: [{ speaker: "speaker_0", startMs: START_MS + 500, endMs: START_MS + 4000 }],
+        speakerEmbeddings: {},
+        speakerDurations: {},
+      },
+      { pcmPath: micPcmPath, startedAt: START_MS, captureClock: null }
+    );
+  });
+
+  // While async mic diarization is still in flight, reservation must already include MAX_SPEAKER_COUNT.
+  const inflightCeiling = handlers._diarizationSpeakerReservations.get("gw-noemb-reserve")?.ceiling;
+  assert.ok(inflightCeiling >= 8, `expected upfront reservation >= 8, got ${inflightCeiling}`);
+
+  releaseMicDiarize();
+  const payload = await payloadPromise;
+
+  assert.equal(payload.reconciledLiveSpeakerIds, undefined);
+  assert.equal(handlers._diarizationSpeakerReservations.get("gw-noemb-reserve")?.ceiling, 3);
+});

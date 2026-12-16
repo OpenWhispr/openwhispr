@@ -318,4 +318,18 @@ test("live speaker bar shows the Shared mic toggle instead of Label speakers and
   const disabled = await renderChat({ isRecording: true, sessionDiarizationEnabled: false });
   assert.ok(!disabled.includes("Shared mic"));
   assert.ok(!disabled.includes("Identifying speakers"));
+
+  const disabledMuted = await renderChat({
+    isRecording: true,
+    sessionDiarizationEnabled: false,
+    micMuted: true,
+  });
+  assert.match(disabledMuted, /role="status"[^>]*>.*?Microphone muted<\/span>/);
+
+  const finalizingWhileDisabled = await renderChat({
+    isRecording: false,
+    isDiarizing: true,
+    sessionDiarizationEnabled: false,
+  });
+  assert.ok(finalizingWhileDisabled.includes("Finalizing speakers"));
 });

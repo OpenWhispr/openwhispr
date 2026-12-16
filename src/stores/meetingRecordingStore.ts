@@ -1000,58 +1000,64 @@ export function dismissMicInput2Suggestion(): void {
 
 export const getActiveRecordingSessionId = (): string | null => activeRecordingSessionId;
 
+type SpeakerConfigPayload = {
+  enabled: boolean;
+  expectedCount: number;
+  countIsExplicit: boolean;
+  sharedMic?: boolean;
+};
+
+let pendingPushConfig: SpeakerConfigPayload | null = null;
+
+function sendSpeakerConfigNow(payload: SpeakerConfigPayload) {
+  if (pushConfigTimeout) {
+    clearTimeout(pushConfigTimeout);
+    pushConfigTimeout = null;
+  }
+  pendingPushConfig = null;
+  return window.electronAPI?.setMeetingSessionSpeakerConfig?.(payload);
+}
+
+async function flushPendingSpeakerConfig() {
+  if (!pendingPushConfig) return;
+  const payload = pendingPushConfig;
+  await Promise.resolve(sendSpeakerConfigNow(payload)).catch(() => undefined);
+}
+
 function pushConfig(
   enabled: boolean,
   expectedCount: number,
   countIsExplicit: boolean,
   sharedMic?: boolean
 ) {
+  const payload: SpeakerConfigPayload = {
+    enabled,
+    expectedCount,
+    countIsExplicit,
+    ...(sharedMic !== undefined && { sharedMic }),
+  };
+  pendingPushConfig = payload;
   if (pushConfigTimeout) clearTimeout(pushConfigTimeout);
   pushConfigTimeout = setTimeout(() => {
-    (
-      window.electronAPI as unknown as {
-        setMeetingSessionSpeakerConfig?: (config: {
-          enabled: boolean;
-          expectedCount: number;
-          countIsExplicit: boolean;
-          sharedMic?: boolean;
-        }) => void;
-      }
-    )?.setMeetingSessionSpeakerConfig?.({
-      enabled,
-      expectedCount,
-      countIsExplicit,
-      ...(sharedMic !== undefined && { sharedMic }),
-    });
+    pushConfigTimeout = null;
+    if (!pendingPushConfig) return;
+    const next = pendingPushConfig;
+    pendingPushConfig = null;
+    void window.electronAPI?.setMeetingSessionSpeakerConfig?.(next);
   }, 150);
-}
-
-export function setSessionDiarizationEnabled(enabled: boolean): void {
-  useMeetingRecordingStore.setState({ sessionDiarizationEnabled: enabled });
-  // The toggle only carries the count along — it is explicit solely when the
-  // user has actually touched the stepper, so roster refreshes stay possible.
-  const state = useMeetingRecordingStore.getState();
-  pushConfig(
-    enabled,
-    state.sessionExpectedCount,
-    state.userTouchedStepper,
-    state.sessionSharedMic ? true : undefined
-  );
-  const noteId = useMeetingRecordingStore.getState().recordingNoteId;
-  if (noteId != null) {
-    window.electronAPI?.updateNote?.(noteId, { diarization_enabled: enabled ? 1 : 0 });
-  }
 }
 
 export function setSessionSharedMic(sharedMic: boolean): void {
   useMeetingRecordingStore.setState({ sessionSharedMic: sharedMic });
   const state = useMeetingRecordingStore.getState();
-  pushConfig(
-    state.sessionDiarizationEnabled,
-    state.sessionExpectedCount,
-    state.userTouchedStepper,
-    sharedMic
-  );
+  // Send immediately so toggling on right as call audio starts (or toggling off
+  // before a stepper press or stop) never races with a 150 ms debounce timer.
+  void sendSpeakerConfigNow({
+    enabled: state.sessionDiarizationEnabled,
+    expectedCount: state.sessionExpectedCount,
+    countIsExplicit: state.userTouchedStepper,
+    sharedMic,
+  });
 }
 
 export function setSessionExpectedCount(count: number): void {
@@ -1401,6 +1407,7 @@ async function cleanup(): Promise<void> {
     clearTimeout(pushConfigTimeout);
     pushConfigTimeout = null;
   }
+  pendingPushConfig = null;
   prepareRequestGeneration += 1;
   isPrepared = false;
   preparedOptionsKey = null;
@@ -2395,6 +2402,7 @@ async function startRecordingAttempt(
           autoEndEligible: args.autoEndEligible,
           aecEnabled: getSettings().meetingAecEnabled,
           speakerIndexBase: sessionSpeakerIndexBase,
+          ...(useMeetingRecordingStore.getState().sessionSharedMic && { sharedMic: true }),
           startSource: args.startSource,
         });
         if (
@@ -2431,6 +2439,7 @@ async function startRecordingAttempt(
               autoEndEligible: args.autoEndEligible,
               aecEnabled: getSettings().meetingAecEnabled,
               speakerIndexBase: sessionSpeakerIndexBase,
+              ...(useMeetingRecordingStore.getState().sessionSharedMic && { sharedMic: true }),
               startSource: args.startSource,
             });
           }
@@ -3040,6 +3049,18 @@ async function startRecordingAttempt(
           .catch(() => undefined);
       }
 
+      const postStartState = useMeetingRecordingStore.getState();
+      if (postStartState.sessionSharedMic) {
+        void Promise.resolve(
+          sendSpeakerConfigNow({
+            enabled: postStartState.sessionDiarizationEnabled,
+            expectedCount: postStartState.sessionExpectedCount,
+            countIsExplicit: postStartState.userTouchedStepper,
+            sharedMic: true,
+          })
+        ).catch(() => undefined);
+      }
+
       startOperation.markCommitted();
       releaseNoteAfterStart = false;
       useMeetingRecordingStore.setState({ connectionStartStatus: null });
@@ -3537,6 +3558,7 @@ export async function stopRecording(
           let stoppedDiarizationSessionId: string | null = null;
           stoppingSessionId = sessionId;
           try {
+            await flushPendingSpeakerConfig();
             await cleanup();
 
             const result = await window.electronAPI?.meetingTranscriptionStop?.(
