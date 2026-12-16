@@ -5,6 +5,7 @@ const {
   classifyToneAppCategory,
   matchAppDictationRule,
   resolveDictationTarget,
+  sanitizeRuleMatchers,
 } = require("../../src/helpers/toneAppCategories");
 
 const categoryOf = (appSignature, extra = {}) =>
@@ -281,4 +282,150 @@ test("resolveDictationTarget returns both category and matchedRuleId", () => {
     appCategory: "email",
     matchedRuleId: null,
   });
+});
+
+test("rule specificity: site rules beat browser app rules and deeper subdomains win", () => {
+  const matchers = [
+    {
+      id: "r-chrome",
+      match: { kind: "app", appId: "com.google.Chrome", appName: "Google Chrome" },
+    },
+    { id: "r-google", match: { kind: "site", urlHost: "google.com" } },
+    { id: "r-docs", match: { kind: "site", urlHost: "docs.google.com" } },
+  ];
+  const chrome = "Google Chrome com.google.Chrome";
+  assert.equal(
+    matchAppDictationRule({ appSignature: chrome, urlHost: "docs.google.com" }, matchers),
+    "r-docs"
+  );
+  assert.equal(
+    matchAppDictationRule({ appSignature: chrome, urlHost: "search.google.com" }, matchers),
+    "r-google"
+  );
+  assert.equal(
+    matchAppDictationRule({ appSignature: chrome, urlHost: "example.org" }, matchers),
+    "r-chrome"
+  );
+});
+
+test("site rules never match UWP desktop apps and avoid generic subdomain false positives", () => {
+  const matchers = [
+    { id: "r-wa", match: { kind: "site", urlHost: "whatsapp.com" } },
+    { id: "r-docs", match: { kind: "site", urlHost: "docs.google.com" } },
+    { id: "r-gh", match: { kind: "site", urlHost: "github.com" } },
+    { id: "r-jira", match: { kind: "site", urlHost: "myorg.atlassian.net" } },
+    { id: "r-wiki", match: { kind: "site", urlHost: "en.wikipedia.org" } },
+  ];
+
+  // Windows UWP WhatsApp must not match a website rule.
+  assert.equal(
+    matchAppDictationRule(
+      { appSignature: "ApplicationFrameHost.exe ApplicationFrameWindow", windowTitle: "WhatsApp" },
+      matchers
+    ),
+    null
+  );
+  // Generic "- Docs" or "- en" must not falsely match docs.google.com or en.wikipedia.org.
+  assert.equal(
+    matchAppDictationRule(
+      {
+        appSignature: "chrome.exe Chrome_WidgetWin_1",
+        windowTitle: "API Reference - Docs - Google Chrome",
+      },
+      matchers
+    ),
+    null
+  );
+  assert.equal(
+    matchAppDictationRule(
+      { appSignature: "chrome.exe Chrome_WidgetWin_1", windowTitle: "Home - en - Google Chrome" },
+      matchers
+    ),
+    null
+  );
+  // Real GitHub PR and repo page titles without urlHost still match github.com.
+  assert.equal(
+    matchAppDictationRule(
+      {
+        appSignature: "chrome.exe Chrome_WidgetWin_1",
+        windowTitle: "Add app rules · Pull Request #3858 · OpenWhispr/openwhispr - Google Chrome",
+      },
+      matchers
+    ),
+    "r-gh"
+  );
+  assert.equal(
+    matchAppDictationRule(
+      {
+        appSignature: "firefox",
+        windowTitle: "GitHub - OpenWhispr/openwhispr: Voice dictation — Mozilla Firefox",
+      },
+      matchers
+    ),
+    "r-gh"
+  );
+  // Subdomain atlassian.net rule inherits Jira/Confluence title aliases.
+  assert.equal(
+    matchAppDictationRule(
+      { appSignature: "firefox", windowTitle: "ENG-42 Fix bug - Jira — Mozilla Firefox" },
+      matchers
+    ),
+    "r-jira"
+  );
+});
+
+test("app rules avoid bundle/exe prefix collisions, loose appName fallthrough, and non-ASCII substrings", () => {
+  const matchers = [
+    { id: "r-mail", match: { kind: "app", appId: "com.apple.mail", appName: "Mail" } },
+    {
+      id: "r-chrome",
+      match: { kind: "app", appId: "com.google.Chrome", appName: "Google Chrome" },
+    },
+    { id: "r-code", match: { kind: "app", appId: "Code.exe", appName: "Visual Studio Code" } },
+    { id: "r-wechat", match: { kind: "app", appName: "微信" } },
+  ];
+
+  // Apple Mail must not match Proton Mail via generic "Mail" token.
+  assert.equal(
+    matchAppDictationRule({ appSignature: "Proton Mail ch.protonmail.desktop" }, matchers),
+    null
+  );
+  // Chrome must not match Chrome Canary or a Chrome PWA bundle id.
+  assert.equal(
+    matchAppDictationRule({ appSignature: "Chrome Canary com.google.Chrome.canary" }, matchers),
+    null
+  );
+  assert.equal(
+    matchAppDictationRule({ appSignature: "Linear com.google.Chrome.app.abc123" }, matchers),
+    null
+  );
+  // Code.exe must not match code-insiders.exe or claude-code.exe.
+  assert.equal(
+    matchAppDictationRule({ appSignature: "code-insiders.exe Chrome_WidgetWin_1" }, matchers),
+    null
+  );
+  // Non-ASCII whole-token match: 微信 must not match 企业微信.
+  assert.equal(
+    matchAppDictationRule({ appSignature: "企业微信 com.tencent.WeWorkMac" }, matchers),
+    null
+  );
+  assert.equal(
+    matchAppDictationRule({ appSignature: "微信 com.tencent.xinWeChat" }, matchers),
+    "r-wechat"
+  );
+});
+
+test("sanitizeRuleMatchers enforces host validity and array cap", () => {
+  const bad = [
+    { id: "bare-tld", match: { kind: "site", urlHost: "com" } },
+    { id: "ok", match: { kind: "site", urlHost: "example.xn--p1ai" } },
+  ];
+  assert.deepEqual(sanitizeRuleMatchers(bad), [
+    { id: "ok", match: { kind: "site", urlHost: "example.xn--p1ai" } },
+  ]);
+  const many = Array.from({ length: 150 }, (_, i) => ({
+    id: `r-${i}`,
+    match: { kind: "app", appName: `App${i}` },
+  }));
+  assert.equal(sanitizeRuleMatchers(many).length, 100);
 });

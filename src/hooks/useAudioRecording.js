@@ -9,6 +9,7 @@ import {
 } from "../stores/enterpriseIdentityStore";
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useTranslation } from "react-i18next";
+import { hasEnabledAppRules, hasLanguageOverrideRule } from "../config/toneStyle";
 import AudioManager from "../helpers/audioManager";
 import logger from "../utils/logger";
 import { playStartCue, playStopCue } from "../utils/dictationCues";
@@ -420,13 +421,11 @@ export const useAudioRecording = (toast, options = {}) => {
           audioManagerRef.current.beginSelectionCapture();
         }
 
-        // Tone & Style names the app being dictated into while the user speaks,
-        // for cleanup, app/website rules, and in-place selection edits.
+        // Tone & Style / app rules identify the focused app while the user speaks,
+        // for cleanup, per-app overrides, and in-place selection edits.
         const toneSettings = getSettings();
-        const hasEnabledRules =
-          Array.isArray(toneSettings.appDictationRules) &&
-          toneSettings.appDictationRules.some((r) => r.enabled);
-        if (toneSettings.toneStyleEnabled && (!translationRequested || hasEnabledRules)) {
+        const hasRules = hasEnabledAppRules(toneSettings.appDictationRules);
+        if ((toneSettings.toneStyleEnabled && !translationRequested) || hasRules) {
           audioManagerRef.current.beginToneStyleCapture();
         }
 
@@ -445,6 +444,14 @@ export const useAudioRecording = (toast, options = {}) => {
           }
         }
         if (!current()) return false;
+
+        // When any rule overrides STT language, wait up to the bounded start budget
+        // before deciding streaming vs batch (e.g. Hosted STT 25-language routing).
+        if (hasLanguageOverrideRule(toneSettings.appDictationRules) && !translationRequested) {
+          const remainingMs = Math.max(0, manager.toneStyleStartDeadline - performance.now());
+          await manager.resolveActiveDictationTarget(remainingMs);
+          if (!current()) return false;
+        }
 
         const usesStreaming = manager.shouldUseStreaming();
         // At the weekly limit a streaming start is refused before the user speaks,
@@ -1149,7 +1156,9 @@ export const useAudioRecording = (toast, options = {}) => {
             autoPasteEnabled: globalAutoPasteEnabled,
             keepTranscriptionInClipboard: globalKeepTranscriptionInClipboard,
           } = getSettings();
-          const deliveryOverrides = result.deliveryOverrides;
+          const deliveryOverrides = result.selectionEdit?.sessionId
+            ? undefined
+            : result.deliveryOverrides;
           const autoPasteEnabled =
             typeof deliveryOverrides?.autoPaste === "boolean"
               ? deliveryOverrides.autoPaste

@@ -99,7 +99,8 @@ export interface DictationToneStyle {
   fromAppRule?: boolean;
 }
 
-const SITE_HOST_PATTERN = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
+const SITE_HOST_PATTERN =
+  /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:[a-z]{2,63}|xn--[a-z0-9-]{2,59})$/i;
 
 export function normalizeSiteHost(raw: string): string {
   const cleaned = String(raw || "")
@@ -232,12 +233,22 @@ export function findAppRuleById(
   return rules.find((rule) => rule.id === id && rule.enabled) ?? null;
 }
 
+export function hasEnabledAppRules(rules: readonly AppDictationRule[] | undefined | null): boolean {
+  return Array.isArray(rules) && rules.some((rule) => rule.enabled);
+}
+
 export function hasLanguageOverrideRule(
   rules: readonly AppDictationRule[] | undefined | null
 ): boolean {
   return (
     Array.isArray(rules) && rules.some((rule) => rule.enabled && Boolean(rule.overrides?.language))
   );
+}
+
+export function ruleTargetKey(match: AppRuleMatch): string {
+  if (match.kind === "site") return `site:${normalizeSiteHost(match.urlHost || "")}`;
+  const key = (match.appId || match.appName || "").trim().toLowerCase();
+  return `app:${key}`;
 }
 
 /** Reads the stored JSON, keeping only tones offered for each category. */
@@ -265,7 +276,8 @@ export function normalizeToneStyles(value: string): ToneStyles {
 export function resolveDictationToneStyle(
   toneStyles: ToneStyles,
   appCategory: ToneAppCategory | null,
-  matchedRule?: AppDictationRule | null
+  matchedRule?: AppDictationRule | null,
+  toneStyleEnabled = true
 ): DictationToneStyle | null {
   const category = appCategory ?? "other";
   if (matchedRule) {
@@ -281,5 +293,6 @@ export function resolveDictationToneStyle(
       };
     }
   }
+  if (!toneStyleEnabled) return null;
   return { appCategory: category, tone: toneStyles[category] };
 }

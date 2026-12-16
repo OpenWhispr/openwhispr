@@ -40,7 +40,12 @@ export default function LanguageSelector({
   const [isOpen, setIsOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [highlightedIndex, setHighlightedIndex] = useState(0);
-  const [dropdownPosition, setDropdownPosition] = useState({ top: 0, left: 0, width: 0 });
+  const [dropdownPosition, setDropdownPosition] = useState<{
+    top?: number;
+    bottom?: number;
+    left: number;
+    width: number;
+  }>({ top: 0, left: 0, width: 0 });
   const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(
     typeof document === "undefined" ? null : document.body
   );
@@ -79,6 +84,8 @@ export default function LanguageSelector({
       // fixed positioning is relative to that ancestor, not the viewport.
       const offsetX = target === document.body ? 0 : target.getBoundingClientRect().left;
       const offsetY = target === document.body ? 0 : target.getBoundingClientRect().top;
+      const containerHeight =
+        target === document.body ? window.innerHeight : target.getBoundingClientRect().height;
       const menuWidth = Math.max(triggerRect.width, 240);
       const containerRight =
         (target === document.body ? window.innerWidth : target.getBoundingClientRect().right) -
@@ -87,16 +94,39 @@ export default function LanguageSelector({
       if (left + menuWidth > containerRight - 8) {
         left = Math.max(8, triggerRect.right - offsetX - menuWidth);
       }
-      setDropdownPosition({
-        top: triggerRect.bottom + 4 - offsetY,
-        left,
-        width: menuWidth,
-      });
+      const estimatedMenuHeight = showSearch ? 244 : 200;
+      const spaceBelow = window.innerHeight - triggerRect.bottom - 8;
+      const spaceAbove = triggerRect.top - 8;
+      if (spaceBelow < estimatedMenuHeight && spaceAbove > spaceBelow) {
+        setDropdownPosition({
+          bottom: containerHeight - (triggerRect.top - offsetY) + 4,
+          left,
+          width: menuWidth,
+        });
+      } else {
+        setDropdownPosition({
+          top: triggerRect.bottom + 4 - offsetY,
+          left,
+          width: menuWidth,
+        });
+      }
       requestAnimationFrame(() => {
         searchInputRef.current?.focus();
       });
     }
-  }, [isOpen, portalTarget]);
+  }, [isOpen, portalTarget, showSearch]);
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      setIsOpen(false);
+      handleSearchQueryChange("");
+      triggerRef.current?.focus();
+    };
+    document.addEventListener("keydown", handleEscape);
+    return () => document.removeEventListener("keydown", handleEscape);
+  }, [isOpen]);
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
       const target = event.target as Node;
@@ -192,7 +222,9 @@ export default function LanguageSelector({
         aria-expanded={isOpen}
       >
         <span className={`truncate ${selected ? "text-primary" : "text-secondary"}`}>
-          <span className="me-1.5">{selected?.flag ?? "\uD83C\uDF10"}</span>
+          {(selected ? selected.flag : "\uD83C\uDF10") && (
+            <span className="me-1.5">{selected ? selected.flag : "\uD83C\uDF10"}</span>
+          )}
           {selectedLabel}
         </span>
         <ChevronDown
@@ -208,9 +240,12 @@ export default function LanguageSelector({
         createPortal(
           <div
             ref={dropdownRef}
+            data-language-selector-open="true"
             style={{
               position: "fixed",
-              top: `${dropdownPosition.top}px`,
+              ...(dropdownPosition.bottom !== undefined
+                ? { bottom: `${dropdownPosition.bottom}px` }
+                : { top: `${dropdownPosition.top ?? 0}px` }),
               left: `${dropdownPosition.left}px`,
               width: `${dropdownPosition.width}px`,
             }}
@@ -277,7 +312,7 @@ export default function LanguageSelector({
                         aria-selected={isSelected}
                       >
                         <span className="truncate">
-                          <span className="me-1.5">{language.flag}</span>
+                          {language.flag && <span className="me-1.5">{language.flag}</span>}
                           {language.label}
                         </span>
                         {isSelected && <Check className="w-3 h-3 shrink-0" />}

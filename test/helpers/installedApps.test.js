@@ -4,33 +4,40 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 
-const { dedupeAndSortApps, parseDesktopFile } = require("../../src/helpers/installedApps");
+const {
+  dedupeAndSortInstalledApps,
+  extractExecBinary,
+  isSelfApp,
+  listDictationTargetApps,
+  parseDesktopFile,
+  _resetInstalledAppsCacheForTests,
+} = require("../../src/helpers/installedApps");
 
-test("dedupeAndSortApps removes OpenWhispr, prefers open apps, and sorts alphabetically", () => {
-  const { openApps, installedApps } = dedupeAndSortApps(
-    [
-      { name: "Terminal", appId: "com.apple.Terminal" },
-      { name: "OpenWhispr", appId: "com.openwhispr.app" },
-      { name: "Cursor", appId: "com.todesktop.230313mzl4w4u92" },
-    ],
-    [
-      { name: "Cursor", appId: "com.todesktop.230313mzl4w4u92" },
-      { name: "Obsidian", appId: "md.obsidian" },
-      { name: "Linear", appId: "com.linear" },
-      { name: "Electron", appId: "com.github.electron" },
-    ]
-  );
+test("dedupeAndSortInstalledApps removes OpenWhispr, strips bidi marks, dedupes, and sorts", () => {
+  const apps = dedupeAndSortInstalledApps([
+    { name: "Terminal", appId: "com.apple.Terminal" },
+    { name: "OpenWhispr", appId: "com.openwhispr.app" },
+    { name: "open-whispr", appId: "open-whispr" },
+    { name: "\u200eWhatsApp", appId: "net.whatsapp.WhatsApp" },
+    { name: "Cursor", appId: "com.todesktop.230313mzl4w4u92" },
+    { name: "Cursor", appId: "com.todesktop.230313mzl4w4u92" },
+    { name: "Electron", appId: "com.github.electron" },
+    { name: "Obsidian", appId: "md.obsidian" },
+  ]);
 
   assert.deepEqual(
-    openApps.map((a) => a.name),
-    ["Cursor", "Terminal"]
+    apps.map((a) => a.name),
+    ["Cursor", "Obsidian", "Terminal", "WhatsApp"]
   );
-  assert.deepEqual(
-    installedApps.map((a) => a.name),
-    ["Linear", "Obsidian"]
-  );
-  assert.ok(openApps.every((a) => a.isOpen === true));
-  assert.ok(installedApps.every((a) => a.isOpen === false));
+  assert.equal(isSelfApp("open-whispr", ""), true);
+  assert.equal(isSelfApp("OpenWhispr", ""), true);
+  assert.equal(isSelfApp("Cursor", "com.todesktop.230313mzl4w4u92"), false);
+});
+
+test("extractExecBinary handles quoted paths and env prefixes", () => {
+  assert.equal(extractExecBinary('"/opt/My App/my-app" %U'), "my-app");
+  assert.equal(extractExecBinary("env FOO=1 /usr/bin/code --new-window"), "code");
+  assert.equal(extractExecBinary(""), "");
 });
 
 test("parseDesktopFile extracts Linux application entries and skips hidden ones", () => {
@@ -46,6 +53,16 @@ test("parseDesktopFile extracts Linux application entries and skips hidden ones"
       appId: "Code",
     });
 
+    const binaryFallbackPath = path.join(tmpDir, "org.example.Editor.desktop");
+    fs.writeFileSync(
+      binaryFallbackPath,
+      '[Desktop Entry]\nType=Application\nName=Example Editor\nExec="/opt/Example/example-editor" %F\n'
+    );
+    assert.deepEqual(parseDesktopFile(binaryFallbackPath), {
+      name: "Example Editor",
+      appId: "example-editor",
+    });
+
     const hiddenPath = path.join(tmpDir, "helper.desktop");
     fs.writeFileSync(
       hiddenPath,
@@ -55,4 +72,10 @@ test("parseDesktopFile extracts Linux application entries and skips hidden ones"
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test("listDictationTargetApps returns empty array gracefully for unsupported platform", async () => {
+  _resetInstalledAppsCacheForTests();
+  const res = await listDictationTargetApps("freebsd");
+  assert.deepEqual(res, { installedApps: [] });
 });

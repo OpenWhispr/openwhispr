@@ -7645,7 +7645,8 @@
       "customPrompt": "テキスト補正にカスタムプロンプトを使用しているため、これらのトーンは音声入力に反映されません。アシスタントとチャットでは引き続き使われます。",
       "turnOnCleanup": "テキスト補正をオンにする",
       "enabled": "トーンとボイスを有効化",
-      "enabledDescription": "テキスト補正、アシスタント、チャットがアプリの種類ごとにあなたのトーンを使います。オフのときは標準のトーンになります。"
+      "enabledDescription": "テキスト補正、アシスタント、チャットがアプリの種類ごとにあなたのトーンを使います。オフのときは標準のトーンになります。",
+      "customPromptWithRules": "カスタム整形プロンプトを使用中のためカテゴリのトーンは適用されませんが、下のアプリ・Webサイト別ルールは引き続き優先されます。"
     },
     "rules": {
       "title": "アプリ・Webサイト別ルール",
@@ -7668,7 +7669,8 @@
         "translateTo": "{{language}}に翻訳",
         "copyOnly": "コピーのみ",
         "autoPaste": "自動貼り付け",
-        "keepInClipboard": "クリップボードに保持"
+        "keepInClipboard": "クリップボードに保持",
+        "autoLanguage": "自動検出"
       },
       "styleModes": {
         "inherit": "デフォルト",
@@ -7705,20 +7707,29 @@
         "targetLabel": "アプリまたはWebサイト",
         "targetPlaceholder": "アプリを検索、またはドメインを入力（例: github.com）",
         "clearTarget": "選択をクリア",
-        "openNow": "起動中",
         "websites": "Webサイト",
         "installed": "インストール済み",
         "matchWebsite": "Webサイト {{host}} を対象にする",
         "matchCustomApp": "アプリ「{{name}}」を対象にする",
-        "noMatches": "一致するアプリがありません — github.com のようにドメインを入力してください",
-        "websiteHint": "Chrome、Safari、Arc、Brave、Edge、Firefoxのタブ（サブドメイン含む）に一致します。",
+        "websiteHint": "macOSではドメイン名、Windows/Linuxではページタイトルでブラウザタブを一致させます。",
         "writingStyle": "文体・スタイル",
         "customPlaceholder": "このアプリでのスタイル指示を入力（通常の整形ルールに加えて適用されます）...",
         "examplesLabel": "例:",
         "rawDescription": "AI整形をスキップし、文字起こし結果をそのまま出力します。",
-        "saveRule": "ルールを保存"
+        "saveRule": "ルールを保存",
+        "duplicateTarget": "{{name}} のルールは既に存在します。",
+        "cleanupOffHint": "AI整形が現在オフのため、プリセットとカスタムスタイルはAI整形をオンにすると有効になります。言語・翻訳・出力設定はそのまま適用されます。",
+        "customEmptyHint": "スタイル指示を入力するか、「デフォルト」に切り替えて詳細設定のみを保存してください。",
+        "inheritNeedsOverrideHint": "スタイルを選択するか、下の詳細オーバーライドを1つ以上設定してください。"
       },
-      "edit": "編集"
+      "edit": "編集",
+      "undo": "元に戻す",
+      "limitReached": "ルールの最大数（{{max}}件）に達しました。追加するには既存のルールを削除してください。",
+      "examplePrompts": {
+        "technical": "簡潔な技術文書として整形してください。コード識別子、ファイルパス、CLIフラグはそのまま維持してください。",
+        "bullets": "見やすいMarkdownの箇条書きで整形し、各項目を短く具体的にしてください。",
+        "concise": "短く簡潔に、余計な言い回しや挨拶を省いてください。"
+      }
     }
   },
   "productHelp": {

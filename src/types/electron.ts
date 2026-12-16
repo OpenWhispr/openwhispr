@@ -2109,8 +2109,7 @@ declare global {
         matchers: AppRuleMatcherDescriptor[]
       ) => Promise<DictationTargetResolution>;
       listDictationTargetApps?: () => Promise<{
-        openApps: Array<{ name: string; appId: string; isOpen: boolean }>;
-        installedApps: Array<{ name: string; appId: string; isOpen: boolean }>;
+        installedApps: Array<{ name: string; appId?: string }>;
       }>;
       onToggleDictation: (callback: () => void) => () => void;
       onToggleVoiceAgent?: (callback: () => void) => () => void;

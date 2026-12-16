@@ -5,91 +5,72 @@ const path = require("path");
 
 const INSTALLED_CACHE_TTL_MS = 60_000;
 const SELF_APP_TOKENS = new Set(["openwhispr", "electron"]);
+const INVISIBLE_BIDI_CHARS = /[\u200b-\u200f\u202a-\u202e\ufeff]/g;
 
-let installedAppsCache = null;
-let installedAppsCachedAt = 0;
+let installedAppsCache = null; // { platform, apps, cachedAt }
+let inFlightDiscovery = null; // { platform, promise }
 
 function runExecFile(command, args, timeout = 3000) {
   return new Promise((resolve) => {
-    execFile(command, args, { timeout, maxBuffer: 2 * 1024 * 1024 }, (error, stdout) => {
-      if (error) {
-        resolve(null);
-        return;
+    execFile(
+      command,
+      args,
+      { timeout, maxBuffer: 2 * 1024 * 1024, windowsHide: true },
+      (error, stdout) => {
+        if (error) {
+          resolve(null);
+          return;
+        }
+        resolve(stdout || "");
       }
-      resolve(stdout || "");
-    });
+    );
   });
 }
 
+function cleanAppLabel(value) {
+  return String(value || "")
+    .replace(INVISIBLE_BIDI_CHARS, "")
+    .trim();
+}
+
 function isSelfApp(name, appId) {
-  const lowerName = String(name || "")
-    .trim()
-    .toLowerCase();
-  const lowerId = String(appId || "")
-    .trim()
-    .toLowerCase();
-  if (SELF_APP_TOKENS.has(lowerName)) return true;
-  if (lowerId.includes("openwhispr") || lowerId === "com.github.electron") return true;
+  const normalizedName = cleanAppLabel(name)
+    .toLowerCase()
+    .replace(/[-_\s]+/g, "");
+  const normalizedId = cleanAppLabel(appId)
+    .toLowerCase()
+    .replace(/[-_\s]+/g, "");
+  if (SELF_APP_TOKENS.has(normalizedName)) return true;
+  if (normalizedId.includes("openwhispr") || normalizedId === "com.github.electron") return true;
   return false;
 }
 
-function dedupeAndSortApps(openApps, installedApps) {
+function dedupeAndSortInstalledApps(installedApps) {
   const seenKeys = new Set();
   const seenNames = new Set();
-  const cleanOpen = [];
-  const cleanInstalled = [];
+  const clean = [];
 
-  const pushUnique = (target, entry, isOpen) => {
-    const name = String(entry?.name || "").trim();
-    const appId = String(entry?.appId || "").trim();
-    if (!name && !appId) return;
+  for (const entry of installedApps) {
+    const name = cleanAppLabel(entry?.name);
+    const appId = cleanAppLabel(entry?.appId);
+    if (!name && !appId) continue;
     const displayName = name || appId;
-    if (isSelfApp(displayName, appId)) return;
+    if (isSelfApp(displayName, appId)) continue;
 
     const idKey = appId ? appId.toLowerCase() : "";
     const nameKey = displayName.toLowerCase();
-    if ((idKey && seenKeys.has(idKey)) || seenNames.has(nameKey)) return;
+    if ((idKey && seenKeys.has(idKey)) || seenNames.has(nameKey)) continue;
     if (idKey) seenKeys.add(idKey);
     seenNames.add(nameKey);
 
-    target.push({
+    clean.push({
       name: displayName,
-      appId: appId || displayName,
-      isOpen,
+      ...(appId ? { appId } : {}),
     });
-  };
-
-  for (const app of openApps) pushUnique(cleanOpen, app, true);
-  for (const app of installedApps) pushUnique(cleanInstalled, app, false);
-
-  cleanOpen.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
-  cleanInstalled.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
-
-  return { openApps: cleanOpen, installedApps: cleanInstalled };
-}
-
-async function listMacOpenApps() {
-  const script = `
-    ObjC.import("AppKit");
-    const apps = $.NSWorkspace.sharedWorkspace.runningApplications;
-    const out = [];
-    for (let i = 0; i < apps.count; i++) {
-      const app = apps.objectAtIndex(i);
-      if (app.activationPolicy !== 0) continue;
-      const name = app.localizedName ? ObjC.unwrap(app.localizedName) : "";
-      const bundleId = app.bundleIdentifier ? ObjC.unwrap(app.bundleIdentifier) : "";
-      if (name || bundleId) out.push({ name: name || bundleId, appId: bundleId || name });
-    }
-    JSON.stringify(out);
-  `;
-  const stdout = await runExecFile("osascript", ["-l", "JavaScript", "-e", script], 2500);
-  if (!stdout) return [];
-  try {
-    const parsed = JSON.parse(stdout.trim());
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
   }
+
+  clean.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+  return clean;
 }
 
 async function listMacInstalledApps() {
@@ -103,23 +84,30 @@ async function listMacInstalledApps() {
       "/System/Applications/Utilities",
       home + "/Applications",
     ];
+    const unwrapStr = (val) => {
+      if (!val || val.isNil()) return "";
+      const unwrapped = ObjC.unwrap(val);
+      return typeof unwrapped === "string" ? unwrapped : "";
+    };
     const out = [];
     const scanDir = (dirPath, depth) => {
       const items = fm.contentsOfDirectoryAtPathError(dirPath, null);
-      if (!items) return;
+      if (!items || items.isNil()) return;
       for (let i = 0; i < items.count; i++) {
-        const entry = ObjC.unwrap(items.objectAtIndex(i));
+        const entry = unwrapStr(items.objectAtIndex(i));
         if (!entry || entry.startsWith(".")) continue;
         const full = dirPath + "/" + entry;
         if (entry.endsWith(".app")) {
           const bundle = $.NSBundle.bundleWithPath(full);
-          const info = bundle ? bundle.infoDictionary : null;
-          const displayName = info
-            ? (info.objectForKey("CFBundleDisplayName") || info.objectForKey("CFBundleName"))
-            : null;
-          const name = displayName ? ObjC.unwrap(displayName) : entry.slice(0, -4);
-          const bundleId = bundle && bundle.bundleIdentifier ? ObjC.unwrap(bundle.bundleIdentifier) : "";
-          out.push({ name: name || entry.slice(0, -4), appId: bundleId || entry.slice(0, -4) });
+          const locInfo = bundle && !bundle.isNil() ? bundle.localizedInfoDictionary : null;
+          const info = bundle && !bundle.isNil() ? bundle.infoDictionary : null;
+          const fallbackName = entry.slice(0, -4);
+          const name =
+            (locInfo && !locInfo.isNil() && (unwrapStr(locInfo.objectForKey("CFBundleDisplayName")) || unwrapStr(locInfo.objectForKey("CFBundleName")))) ||
+            (info && !info.isNil() && (unwrapStr(info.objectForKey("CFBundleDisplayName")) || unwrapStr(info.objectForKey("CFBundleName")))) ||
+            fallbackName;
+          const bundleId = bundle && !bundle.isNil() ? unwrapStr(bundle.bundleIdentifier) : "";
+          out.push({ name: name || fallbackName, appId: bundleId || fallbackName });
         } else if (depth < 1) {
           const isDir = Ref();
           if (fm.fileExistsAtPathIsDirectory(full, isDir) && isDir[0]) {
@@ -131,7 +119,7 @@ async function listMacInstalledApps() {
     for (const d of dirs) scanDir(d, 0);
     JSON.stringify(out);
   `;
-  const stdout = await runExecFile("osascript", ["-l", "JavaScript", "-e", script], 4000);
+  const stdout = await runExecFile("osascript", ["-l", "JavaScript", "-e", script], 5000);
   if (!stdout) return [];
   try {
     const parsed = JSON.parse(stdout.trim());
@@ -141,38 +129,16 @@ async function listMacInstalledApps() {
   }
 }
 
-async function listWindowsOpenApps() {
-  const ps =
-    "Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle } | " +
-    "Select-Object -Unique ProcessName, Description | ConvertTo-Json -Compress";
-  const stdout = await runExecFile(
-    "powershell.exe",
-    ["-NoProfile", "-NonInteractive", "-Command", ps],
-    3000
-  );
-  if (!stdout) return [];
-  try {
-    const parsed = JSON.parse(stdout.trim());
-    const rows = Array.isArray(parsed) ? parsed : [parsed];
-    return rows
-      .filter((row) => row && row.ProcessName)
-      .map((row) => ({
-        name: String(row.Description || row.ProcessName).trim(),
-        appId: `${String(row.ProcessName).trim()}.exe`,
-      }));
-  } catch {
-    return [];
-  }
-}
-
 async function listWindowsInstalledApps() {
   const ps = `
+    [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
     $shell = New-Object -ComObject WScript.Shell
     $roots = @(
       "$env:ProgramData\\Microsoft\\Windows\\Start Menu\\Programs",
       "$env:AppData\\Microsoft\\Windows\\Start Menu\\Programs"
     )
-    $items = foreach ($root in $roots) {
+    $items = @()
+    foreach ($root in $roots) {
       if (Test-Path $root) {
         Get-ChildItem -Path $root -Filter *.lnk -Recurse -ErrorAction SilentlyContinue | ForEach-Object {
           try {
@@ -180,29 +146,52 @@ async function listWindowsInstalledApps() {
             $target = $lnk.TargetPath
             if ($target -and $target.ToLower().EndsWith('.exe')) {
               $exe = [System.IO.Path]::GetFileName($target)
+              if ($exe -ieq 'Update.exe' -and $lnk.Arguments -match '--processStart\\s+"?([^"\\s]+\\.exe)"?') {
+                $exe = $Matches[1]
+              }
               if ($exe -notmatch 'unins|setup|update|install') {
-                [PSCustomObject]@{ name = $_.BaseName; appId = $exe }
+                $items += [PSCustomObject]@{ name = $_.BaseName; appId = $exe }
               }
             }
           } catch {}
         }
       }
     }
+    try {
+      Get-StartApps | ForEach-Object {
+        if ($_.Name -and $_.AppID -and $_.AppID -match '!' -and $_.Name -notmatch 'Uninstall') {
+          $items += [PSCustomObject]@{ name = $_.Name; appId = '' }
+        }
+      }
+    } catch {}
     $items | ConvertTo-Json -Compress
   `;
   const stdout = await runExecFile(
     "powershell.exe",
     ["-NoProfile", "-NonInteractive", "-Command", ps],
-    4500
+    6000
   );
   if (!stdout) return [];
   try {
     const parsed = JSON.parse(stdout.trim());
     const rows = Array.isArray(parsed) ? parsed : [parsed];
-    return rows.filter((row) => row && row.name && row.appId);
+    return rows.filter((row) => row && row.name);
   } catch {
     return [];
   }
+}
+
+function extractExecBinary(execLine) {
+  const trimmed = String(execLine || "").trim();
+  if (!trimmed) return "";
+  const tokens = trimmed.match(/(?:"[^"]*"|'[^']*'|\S)+/g) || [];
+  for (let i = 0; i < tokens.length; i++) {
+    const unquoted = tokens[i].replace(/^["']|["']$/g, "");
+    if (i === 0 && unquoted === "env") continue;
+    if (unquoted.includes("=") && !unquoted.includes("/")) continue;
+    return path.basename(unquoted);
+  }
+  return "";
 }
 
 function parseDesktopFile(filePath) {
@@ -242,41 +231,33 @@ function parseDesktopFile(filePath) {
   }
 
   if (hidden || type !== "Application" || !name) return null;
-  const execToken = execLine
-    .replace(/^env\s+/, "")
-    .split(/\s+/)
-    .find((part) => part && !part.includes("="));
-  const binary = execToken ? path.basename(execToken.replace(/^["']|["']$/g, "")) : "";
+  const binary = extractExecBinary(execLine);
   const desktopId = path.basename(filePath, ".desktop");
   return {
     name,
-    appId: wmClass || desktopId || binary || name,
+    appId: wmClass || binary || desktopId || name,
   };
 }
 
-async function listLinuxOpenApps() {
-  const stdout = await runExecFile("wmctrl", ["-lx"], 1500);
-  if (!stdout) return [];
-  const apps = [];
-  for (const line of stdout.split(/\r?\n/)) {
-    const parts = line.trim().split(/\s+/);
-    if (parts.length < 3) continue;
-    const wmClass = parts[2];
-    const dot = wmClass.lastIndexOf(".");
-    const cls = dot >= 0 ? wmClass.slice(dot + 1) : wmClass;
-    if (cls) apps.push({ name: cls, appId: cls });
-  }
-  return apps;
+function getLinuxApplicationDirs() {
+  const xdgDirs = (process.env.XDG_DATA_DIRS || "/usr/local/share:/usr/share")
+    .split(":")
+    .filter(Boolean)
+    .map((dir) => path.join(dir, "applications"));
+  return Array.from(
+    new Set([
+      ...xdgDirs,
+      "/var/lib/flatpak/exports/share/applications",
+      "/var/lib/snapd/desktop/applications",
+      path.join(os.homedir(), ".local", "share", "applications"),
+      path.join(os.homedir(), ".local", "share", "flatpak", "exports", "share", "applications"),
+    ])
+  );
 }
 
 function listLinuxInstalledApps() {
-  const dirs = [
-    "/usr/share/applications",
-    "/usr/local/share/applications",
-    path.join(os.homedir(), ".local", "share", "applications"),
-  ];
   const apps = [];
-  for (const dir of dirs) {
+  for (const dir of getLinuxApplicationDirs()) {
     let entries;
     try {
       entries = fs.readdirSync(dir);
@@ -294,38 +275,50 @@ function listLinuxInstalledApps() {
 
 async function getInstalledAppsCached(platform) {
   const now = Date.now();
-  if (installedAppsCache && now - installedAppsCachedAt < INSTALLED_CACHE_TTL_MS) {
-    return installedAppsCache;
+  if (
+    installedAppsCache &&
+    installedAppsCache.platform === platform &&
+    now - installedAppsCache.cachedAt < INSTALLED_CACHE_TTL_MS
+  ) {
+    return installedAppsCache.apps;
   }
-  let apps = [];
-  if (platform === "darwin") apps = await listMacInstalledApps();
-  else if (platform === "win32") apps = await listWindowsInstalledApps();
-  else if (platform === "linux") apps = listLinuxInstalledApps();
-  installedAppsCache = apps;
-  installedAppsCachedAt = now;
-  return apps;
+  if (inFlightDiscovery && inFlightDiscovery.platform === platform) {
+    return inFlightDiscovery.promise;
+  }
+
+  const promise = (async () => {
+    let raw = [];
+    if (platform === "darwin") raw = await listMacInstalledApps();
+    else if (platform === "win32") raw = await listWindowsInstalledApps();
+    else if (platform === "linux") raw = listLinuxInstalledApps();
+    const cleaned = dedupeAndSortInstalledApps(raw);
+    if (cleaned.length > 0) {
+      installedAppsCache = { platform, apps: cleaned, cachedAt: Date.now() };
+    }
+    return cleaned;
+  })().finally(() => {
+    if (inFlightDiscovery?.promise === promise) inFlightDiscovery = null;
+  });
+
+  inFlightDiscovery = { platform, promise };
+  return promise;
 }
 
 async function listDictationTargetApps(platform = process.platform) {
-  const openPromise =
-    platform === "darwin"
-      ? listMacOpenApps()
-      : platform === "win32"
-        ? listWindowsOpenApps()
-        : platform === "linux"
-          ? listLinuxOpenApps()
-          : Promise.resolve([]);
+  const installedApps = await getInstalledAppsCached(platform).catch(() => []);
+  return { installedApps };
+}
 
-  const [openApps, installedApps] = await Promise.all([
-    openPromise.catch(() => []),
-    getInstalledAppsCached(platform).catch(() => []),
-  ]);
-
-  return dedupeAndSortApps(openApps, installedApps);
+function _resetInstalledAppsCacheForTests() {
+  installedAppsCache = null;
+  inFlightDiscovery = null;
 }
 
 module.exports = {
   listDictationTargetApps,
-  dedupeAndSortApps,
+  dedupeAndSortInstalledApps,
   parseDesktopFile,
+  isSelfApp,
+  extractExecBinary,
+  _resetInstalledAppsCacheForTests,
 };

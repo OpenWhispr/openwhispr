@@ -173,4 +173,133 @@ test("dictation cleanup carries the tone for the app it was captured in", async 
     assert.deepEqual(configs[0].toneStyle, { appCategory: "email", tone: "excited" });
     assert.equal(configs[0].inferenceScope, "dictationCleanup");
   });
+
+  await t.test(
+    "raw app rule skips Cloud cleanup and banks copy-only delivery overrides",
+    async () => {
+      const prevCount = reasonRequests.length;
+      useSettingsStore.setState({
+        toneStyleEnabled: false,
+        appDictationRules: [
+          {
+            id: "r-term",
+            enabled: true,
+            name: "Terminal",
+            match: { kind: "app", appId: "com.apple.Terminal", appName: "Terminal" },
+            style: { mode: "raw" },
+            overrides: { autoPaste: false },
+          },
+        ],
+      });
+      window.electronAPI.resolveDictationTarget = async () => ({
+        appCategory: "other",
+        matchedRuleId: "r-term",
+      });
+      try {
+        const manager = createManager();
+        manager.beginToneStyleCapture();
+        const res = await manager.processWithOpenWhisprCloud(new Blob(["synthetic audio"]));
+        assert.equal(res.text, RAW);
+        assert.equal(reasonRequests.length, prevCount, "raw rule must skip Cloud cleanup");
+        assert.deepEqual(manager._takePendingResultExtras().deliveryOverrides, {
+          autoPaste: false,
+        });
+      } finally {
+        delete window.electronAPI.resolveDictationTarget;
+        useSettingsStore.setState({ toneStyleEnabled: true, appDictationRules: [] });
+      }
+    }
+  );
+
+  await t.test(
+    "custom style app rule applies even when category tones are off and global custom prompt is set",
+    async () => {
+      useSettingsStore.setState({
+        toneStyleEnabled: false,
+        customPrompts: { cleanup: "Global custom prompt" },
+        appDictationRules: [
+          {
+            id: "r-gh",
+            enabled: true,
+            name: "github.com",
+            match: { kind: "site", urlHost: "github.com" },
+            style: { mode: "custom", instruction: "Use markdown bullets." },
+          },
+        ],
+      });
+      window.electronAPI.resolveDictationTarget = async () => ({
+        appCategory: "other",
+        matchedRuleId: "r-gh",
+      });
+      try {
+        const manager = createManager();
+        manager.beginToneStyleCapture();
+        await manager.processWithOpenWhisprCloud(new Blob(["synthetic audio"]));
+        assert.equal("tone" in lastRequest(), false);
+        assert.ok(lastRequest().customPrompt.includes("Use markdown bullets."));
+        assert.doesNotMatch(lastRequest().customPrompt, /Global custom prompt/);
+      } finally {
+        delete window.electronAPI.resolveDictationTarget;
+        useSettingsStore.setState({
+          toneStyleEnabled: true,
+          customPrompts: { cleanup: "" },
+          appDictationRules: [],
+        });
+      }
+    }
+  );
+
+  await t.test(
+    "late-resolving target from a previous recording cannot clobber a newer recording",
+    async () => {
+      useSettingsStore.setState({
+        toneStyleEnabled: true,
+        appDictationRules: [
+          {
+            id: "r-first",
+            enabled: true,
+            name: "WhatsApp",
+            match: { kind: "app", appName: "WhatsApp" },
+            style: { mode: "preset", tone: "very_casual" },
+            overrides: { language: "es" },
+          },
+          {
+            id: "r-second",
+            enabled: true,
+            name: "Cursor",
+            match: { kind: "app", appName: "Cursor" },
+            style: { mode: "preset", tone: "formal" },
+            overrides: { language: "en" },
+          },
+        ],
+      });
+      const first = deferred();
+      const second = deferred();
+      let call = 0;
+      window.electronAPI.resolveDictationTarget = () =>
+        ++call === 1 ? first.promise : second.promise;
+      try {
+        const manager = Object.assign(createManager(), {
+          getEffectiveSttLanguage: AudioManager.prototype.getEffectiveSttLanguage,
+        });
+        manager.beginToneStyleCapture();
+        const staleResolve = manager.resolveActiveDictationTarget();
+        // Start recording #2 before recording #1's IPC resolves.
+        manager.beginToneStyleCapture();
+        first.resolve({ appCategory: "personal", matchedRuleId: "r-first" });
+        assert.equal(await staleResolve, null);
+
+        second.resolve({ appCategory: "other", matchedRuleId: "r-second" });
+        const resolved = await manager.resolveActiveDictationTarget();
+        assert.equal(resolved.matchedRule.id, "r-second");
+        assert.equal(manager.getEffectiveSttLanguage(useSettingsStore.getState()), "en");
+
+        manager._clearDictationTargetState();
+        assert.equal(manager.activeRuleLanguageOverride, null);
+      } finally {
+        delete window.electronAPI.resolveDictationTarget;
+        useSettingsStore.setState({ appDictationRules: [] });
+      }
+    }
+  );
 });

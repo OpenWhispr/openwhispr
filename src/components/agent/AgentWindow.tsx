@@ -31,7 +31,11 @@ import { spokenCardReply } from "../../utils/spokenCardReply";
 import { editSelectedText } from "../../services/editSelectedText";
 import { getSelectionCaptureDisposition } from "../../helpers/selectionEditing";
 import { markdownToPlainText } from "../../helpers/markdownToPlainText";
-import type { ToneAppCategory } from "../../config/toneStyle";
+import {
+  hasEnabledAppRules,
+  toMainProcessRuleMatchers,
+  type ToneAppCategory,
+} from "../../config/toneStyle";
 import { useSkillApprovalStore } from "../../stores/skillApprovalStore";
 import { useNoteApprovalStore } from "../../stores/noteApprovalStore";
 import { INTERACTION_TOOL_NAMES } from "../../services/tools/interactionTools";
@@ -93,7 +97,13 @@ interface RequestExtras {
 }
 
 type SelectionEditTarget =
-  | { kind: "external"; sessionId: string; text: string; appCategory: ToneAppCategory | null }
+  | {
+      kind: "external";
+      sessionId: string;
+      text: string;
+      appCategory: ToneAppCategory | null;
+      matchedRuleId?: string | null;
+    }
   | {
       kind: "approval";
       key: string;
@@ -637,6 +647,7 @@ export default function AgentWindow() {
         const replacement = await editSelectedText(text, target.text, {
           attachment: extras.attachment,
           appCategory: target.appCategory,
+          matchedRuleId: target.kind === "external" ? target.matchedRuleId : null,
           signal: controller.signal,
         });
         if (!current()) return;
@@ -788,17 +799,29 @@ export default function AgentWindow() {
               sessionId: capture.sessionId,
               text: capture.text,
               appCategory: null,
+              matchedRuleId: null,
             };
             editTargetRef.current = target;
             dispatch({
               type: "setContext",
               context: { text: capture.text, sourceMessageId: "", source: "external" },
             });
-            if (getSettings().toneStyleEnabled) {
-              const category = await window.electronAPI
-                ?.captureDictationAppCategory?.()
-                .catch(() => null);
-              if (isCurrent()) target.appCategory = category ?? null;
+            const toneSettings = getSettings();
+            if (
+              toneSettings.toneStyleEnabled ||
+              hasEnabledAppRules(toneSettings.appDictationRules)
+            ) {
+              const matchers = toMainProcessRuleMatchers(toneSettings.appDictationRules);
+              const resolved = window.electronAPI?.resolveDictationTarget
+                ? await window.electronAPI.resolveDictationTarget(matchers).catch(() => null)
+                : await window.electronAPI
+                    ?.captureDictationAppCategory?.()
+                    .then((appCategory) => ({ appCategory, matchedRuleId: null }))
+                    .catch(() => null);
+              if (isCurrent() && resolved) {
+                target.appCategory = resolved.appCategory ?? null;
+                target.matchedRuleId = resolved.matchedRuleId ?? null;
+              }
             }
           } else if (capture?.status === "editable") {
             if (isCurrent()) caretRef.current = { press, sessionId: capture.sessionId };

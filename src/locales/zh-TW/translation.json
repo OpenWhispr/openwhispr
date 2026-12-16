@@ -7645,7 +7645,8 @@
       "customPrompt": "你正在為文字整理使用自訂提示詞，因此這些語氣不會套用到你的聽寫。助理和聊天仍會使用它們。",
       "turnOnCleanup": "開啟文字整理",
       "enabled": "啟用語氣與聲音",
-      "enabledDescription": "文字整理、助理和聊天會為每類應用程式使用你的語氣。關閉時使用標準語氣。"
+      "enabledDescription": "文字整理、助理和聊天會為每類應用程式使用你的語氣。關閉時使用標準語氣。",
+      "customPromptWithRules": "你正在使用自訂潤飾提示詞，因此分類語氣不會生效；下方的應用程式與網站規則仍會優先套用。"
     },
     "rules": {
       "title": "應用程式與網站規則",
@@ -7668,7 +7669,8 @@
         "translateTo": "翻譯為 {{language}}",
         "copyOnly": "僅複製",
         "autoPaste": "自動貼上",
-        "keepInClipboard": "保留於剪貼簿"
+        "keepInClipboard": "保留於剪貼簿",
+        "autoLanguage": "自動偵測"
       },
       "styleModes": {
         "inherit": "預設",
@@ -7705,20 +7707,29 @@
         "targetLabel": "應用程式或網站",
         "targetPlaceholder": "搜尋應用程式或輸入網站網域（如 github.com）",
         "clearTarget": "清除選擇",
-        "openNow": "目前開啟",
         "websites": "網站",
         "installed": "已安裝",
         "matchWebsite": "符合網站 {{host}}",
         "matchCustomApp": "符合應用程式「{{name}}」",
-        "noMatches": "找不到相符的應用程式 — 可輸入網域如 github.com",
-        "websiteHint": "支援 Chrome、Safari、Arc、Brave、Edge 與 Firefox 分頁（含子網域）。",
+        "websiteHint": "在 macOS 上依網域比對瀏覽器分頁，在 Windows 與 Linux 上依網頁標題比對。",
         "writingStyle": "寫作風格",
         "customPlaceholder": "描述在此處的排版或風格要求（於標準潤飾基礎上套用）...",
         "examplesLabel": "範例：",
         "rawDescription": "略過 AI 潤飾，直接輸出原始轉寫文字。",
-        "saveRule": "儲存規則"
+        "saveRule": "儲存規則",
+        "duplicateTarget": "已存在針對 {{name}} 的規則。",
+        "cleanupOffHint": "AI 潤飾目前已關閉——開啟 AI 潤飾後預設集與自訂風格才會生效。語言、翻譯與輸出方式覆寫仍會正常套用。",
+        "customEmptyHint": "請輸入風格說明，或切換為「預設」以僅儲存覆寫項目。",
+        "inheritNeedsOverrideHint": "請選擇一種寫作風格，或在下方設定至少一項覆寫。"
       },
-      "edit": "編輯"
+      "edit": "編輯",
+      "undo": "復原",
+      "limitReached": "已達最多 {{max}} 條規則上限。請先刪除現有規則再新增。",
+      "examplePrompts": {
+        "technical": "使用簡潔的技術文字風格。原樣保留程式碼識別字、檔案路徑與命令列參數。",
+        "bullets": "整理為清楚的 Markdown 條列清單，每項簡短且具體。",
+        "concise": "簡短直接，去除贅詞與客套話。"
+      }
     }
   },
   "productHelp": {

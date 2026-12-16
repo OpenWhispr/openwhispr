@@ -7669,7 +7669,8 @@
       "customPrompt": "Estás usando un prompt personalizado para la corrección de texto, así que estos tonos no se aplican a tu dictado. El asistente y los chats sí los usan.",
       "turnOnCleanup": "Activar corrección de texto",
       "enabled": "Tonos y voces activados",
-      "enabledDescription": "La corrección de texto, el asistente y los chats usan tu tono para cada tipo de app. Si está desactivado, usan el tono estándar."
+      "enabledDescription": "La corrección de texto, el asistente y los chats usan tu tono para cada tipo de app. Si está desactivado, usan el tono estándar.",
+      "customPromptWithRules": "Usas un prompt de limpieza personalizado, así que los tonos de categoría no se aplican. Las reglas de apps y sitios web abajo siguen teniendo prioridad."
     },
     "rules": {
       "title": "Reglas de apps y sitios web",
@@ -7692,7 +7693,8 @@
         "translateTo": "Traducir a {{language}}",
         "copyOnly": "Solo copiar",
         "autoPaste": "Pegado automático",
-        "keepInClipboard": "Mantener en portapapeles"
+        "keepInClipboard": "Mantener en portapapeles",
+        "autoLanguage": "Detección automática"
       },
       "styleModes": {
         "inherit": "Predeterminado",
@@ -7729,20 +7731,29 @@
         "targetLabel": "App o sitio web",
         "targetPlaceholder": "Busca una app o escribe un sitio (ej. github.com)",
         "clearTarget": "Borrar selección",
-        "openNow": "Abiertas ahora",
         "websites": "Sitios web",
         "installed": "Instaladas",
         "matchWebsite": "Aplicar al sitio {{host}}",
         "matchCustomApp": "Aplicar a la app \"{{name}}\"",
-        "noMatches": "No hay apps coincidentes — escribe un dominio como github.com",
-        "websiteHint": "Coincide con pestañas en Chrome, Safari, Arc, Brave, Edge y Firefox (incluidos subdominios).",
+        "websiteHint": "Coincide con pestañas del navegador por dominio en macOS y por título del sitio en Windows y Linux.",
         "writingStyle": "Estilo de escritura",
         "customPlaceholder": "Describe cómo debe estilizar el texto la limpieza (se aplica sobre la limpieza estándar)...",
         "examplesLabel": "Ejemplos:",
         "rawDescription": "Omite la limpieza con IA y entrega la transcripción literalmente.",
-        "saveRule": "Guardar regla"
+        "saveRule": "Guardar regla",
+        "duplicateTarget": "Ya existe una regla para {{name}}.",
+        "cleanupOffHint": "La limpieza con IA está desactivada: los estilos predefinidos y personalizados se aplicarán al activarla. Los ajustes de idioma, traducción y entrega siguen funcionando.",
+        "customEmptyHint": "Añade una nota de estilo o cambia a Predeterminado para guardar solo los ajustes.",
+        "inheritNeedsOverrideHint": "Elige un estilo o añade un ajuste abajo para guardar esta regla."
       },
-      "edit": "Editar"
+      "edit": "Editar",
+      "undo": "Deshacer",
+      "limitReached": "Se alcanzó el máximo de {{max}} reglas. Elimina una existente para añadir otra.",
+      "examplePrompts": {
+        "technical": "Escribe prosa técnica concisa. Conserva literalmente identificadores de código, rutas de archivos y flags de CLI.",
+        "bullets": "Formatea como lista Markdown limpia. Mantén cada punto breve y accionable.",
+        "concise": "Breve y directo, sin muletillas ni formalidades innecesarias."
+      }
     }
   },
   "productHelp": {

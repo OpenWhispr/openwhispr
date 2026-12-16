@@ -53,6 +53,21 @@ export function getCleanupSystemPrompt(
 }
 
 /**
+ * Whether cleanup is governed by a custom prompt / custom style rather than
+ * standard built-in cleanup (used consistently across local profiles, validation,
+ * and Cloud cleanup). Explicit per-app preset rules override a global custom prompt.
+ */
+export function hasEffectiveCustomCleanupPrompt(
+  config: { cleanupPrompt?: string; toneStyle?: DictationToneStyle | null },
+  globalCustomPrompt: string | undefined
+): boolean {
+  if (config.cleanupPrompt) return true;
+  if (config.toneStyle?.customStyle?.trim()) return true;
+  if (config.toneStyle?.fromAppRule) return false;
+  return Boolean(globalCustomPrompt);
+}
+
+/**
  * Resolves the `customPrompt` and `{ appCategory, tone }` fields sent to
  * OpenWhispr Cloud `/api/reason` so per-app custom styles layer onto the full
  * default cleanup prompt and per-app preset tones override a global custom prompt.
@@ -77,8 +92,14 @@ export function resolveCloudCleanupTonePayload(
       toneFields: { appCategory: toneStyle.appCategory, tone: toneStyle.tone },
     };
   }
+  if (globalCustomPrompt) {
+    return {
+      customPrompt: globalCustomPrompt,
+      toneFields: {},
+    };
+  }
   return {
-    customPrompt: globalCustomPrompt || undefined,
+    customPrompt: undefined,
     toneFields: toneStyle?.tone ? { appCategory: toneStyle.appCategory, tone: toneStyle.tone } : {},
   };
 }

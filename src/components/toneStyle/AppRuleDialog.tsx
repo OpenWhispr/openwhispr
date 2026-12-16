@@ -1,9 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../ui/dialog";
 import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
+import { InfoBox } from "../ui/InfoBox";
 import { Textarea } from "../ui/textarea";
+import { BidiInterpolatedText, BIDI_VALUE_TOKEN } from "../ui/BidiInterpolatedText";
 import LanguageSelector, { type LanguageOption } from "../ui/LanguageSelector";
 import { ChevronDown, Globe, Monitor, X } from "../icons";
 import { cn } from "../lib/utils";
@@ -13,6 +16,7 @@ import {
   MAX_CUSTOM_STYLE_LENGTH,
   POPULAR_RULE_WEBSITES,
   normalizeSiteHost,
+  ruleTargetKey,
   type AppDictationRule,
   type AppRuleMatch,
   type AppRuleStyle,
@@ -21,42 +25,44 @@ import {
 
 const MAX_DEFAULT_ITEMS_PER_SECTION = 4;
 
-type TargetAppEntry = { name: string; appId: string; isOpen: boolean };
+type InstalledAppEntry = { name: string; appId?: string };
 
 interface AppRuleDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   rule: AppDictationRule | null;
+  existingRules: readonly AppDictationRule[];
+  useCleanupModel: boolean;
   onSave: (rule: AppDictationRule) => void;
+  onEditExisting?: (rule: AppDictationRule) => void;
   onDelete?: (ruleId: string) => void;
 }
 
 type StyleMode = AppRuleStyle["mode"];
 type PasteChoice = "default" | "autopaste" | "clipboard";
 
-const STYLE_EXAMPLES = [
-  {
-    key: "technical",
-    text: "Write concise technical prose. Preserve code identifiers, file paths, and CLI flags verbatim.",
-  },
-  {
-    key: "bullets",
-    text: "Format as clean markdown bullet points. Keep each point short and actionable.",
-  },
-  {
-    key: "concise",
-    text: "Short, direct, no filler words or pleasantries.",
-  },
-] as const;
+type ComboboxOption =
+  | { key: string; section: "typedSite"; host: string }
+  | { key: string; section: "installed"; app: InstalledAppEntry }
+  | { key: string; section: "websites"; host: string }
+  | { key: string; section: "manualApp"; name: string };
+
+const STYLE_EXAMPLE_KEYS = ["technical", "bullets", "concise"] as const;
 
 export default function AppRuleDialog({
   open,
   onOpenChange,
   rule,
+  existingRules,
+  useCleanupModel,
   onSave,
+  onEditExisting,
   onDelete,
 }: AppRuleDialogProps) {
   const { t } = useTranslation();
+  const listboxId = useId();
+  const targetInputId = useId();
+  const customStyleId = useId();
 
   const [selectedTarget, setSelectedTarget] = useState<{
     name: string;
@@ -64,9 +70,11 @@ export default function AppRuleDialog({
   } | null>(null);
   const [query, setQuery] = useState("");
   const [dropdownOpen, setDropdownOpen] = useState(false);
-  const [openApps, setOpenApps] = useState<TargetAppEntry[]>([]);
-  const [installedApps, setInstalledApps] = useState<TargetAppEntry[]>([]);
+  const [highlightedIndex, setHighlightedIndex] = useState(0);
+  const [installedApps, setInstalledApps] = useState<InstalledAppEntry[]>([]);
   const [appsLoading, setAppsLoading] = useState(false);
+  const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null);
+  const [dropdownPos, setDropdownPos] = useState({ top: 0, left: 0, width: 0 });
 
   const [styleMode, setStyleMode] = useState<StyleMode>("custom");
   const [presetTone, setPresetTone] = useState<DictationTone>("formal");
@@ -79,7 +87,14 @@ export default function AppRuleDialog({
   const [keepInClipboard, setKeepInClipboard] = useState(false);
 
   const pickerContainerRef = useRef<HTMLDivElement>(null);
+  const dropdownRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const dialogContentRef = useRef<HTMLDivElement | null>(null);
+
+  const setDialogNode = useCallback((node: HTMLDivElement | null) => {
+    dialogContentRef.current = node;
+    setPortalTarget(node);
+  }, []);
 
   // Sync draft fields whenever dialog opens or switches rule.
   useEffect(() => {
@@ -88,6 +103,7 @@ export default function AppRuleDialog({
       setSelectedTarget({ name: rule.name, match: rule.match });
       setQuery("");
       setDropdownOpen(false);
+      setHighlightedIndex(0);
       setStyleMode(rule.style.mode);
       setPresetTone(rule.style.mode === "preset" ? rule.style.tone : "formal");
       setCustomInstruction(rule.style.mode === "custom" ? rule.style.instruction : "");
@@ -113,6 +129,7 @@ export default function AppRuleDialog({
       setSelectedTarget(null);
       setQuery("");
       setDropdownOpen(false);
+      setHighlightedIndex(0);
       setStyleMode("custom");
       setPresetTone("formal");
       setCustomInstruction("");
@@ -124,7 +141,7 @@ export default function AppRuleDialog({
     }
   }, [open, rule]);
 
-  // Load running and installed desktop apps when dialog opens.
+  // Load installed desktop apps when dialog opens.
   useEffect(() => {
     if (!open) return;
     let active = true;
@@ -133,12 +150,10 @@ export default function AppRuleDialog({
       ?.listDictationTargetApps?.()
       .then((res) => {
         if (!active || !res) return;
-        setOpenApps(Array.isArray(res.openApps) ? res.openApps : []);
         setInstalledApps(Array.isArray(res.installedApps) ? res.installedApps : []);
       })
       .catch(() => {
         if (!active) return;
-        setOpenApps([]);
         setInstalledApps([]);
       })
       .finally(() => {
@@ -149,53 +164,95 @@ export default function AppRuleDialog({
     };
   }, [open]);
 
-  // Dismiss dropdown on outside pointer down inside the dialog.
+  // Position portaled dropdown relative to dialog container so scrollable body never clips it.
+  const updateDropdownPosition = useCallback(() => {
+    if (!inputRef.current || !portalTarget) return;
+    const inputRect = inputRef.current.getBoundingClientRect();
+    const dialogRect = portalTarget.getBoundingClientRect();
+    setDropdownPos({
+      top: inputRect.bottom - dialogRect.top + 4,
+      left: inputRect.left - dialogRect.left,
+      width: inputRect.width,
+    });
+  }, [portalTarget]);
+
   useEffect(() => {
     if (!dropdownOpen) return;
+    updateDropdownPosition();
     const handlePointerDown = (event: MouseEvent) => {
+      const target = event.target as Node;
       if (
         pickerContainerRef.current &&
-        !pickerContainerRef.current.contains(event.target as Node)
+        !pickerContainerRef.current.contains(target) &&
+        (!dropdownRef.current || !dropdownRef.current.contains(target))
       ) {
         setDropdownOpen(false);
       }
     };
+    window.addEventListener("resize", updateDropdownPosition);
     document.addEventListener("mousedown", handlePointerDown);
-    return () => document.removeEventListener("mousedown", handlePointerDown);
-  }, [dropdownOpen]);
+    return () => {
+      window.removeEventListener("resize", updateDropdownPosition);
+      document.removeEventListener("mousedown", handlePointerDown);
+    };
+  }, [dropdownOpen, updateDropdownPosition]);
 
   const trimmedQuery = query.trim();
   const normalizedQuery = trimmedQuery.toLowerCase();
   const typedDomain = useMemo(() => normalizeSiteHost(trimmedQuery), [trimmedQuery]);
-
-  const filteredOpenApps = useMemo(() => {
-    const matches = normalizedQuery
-      ? openApps.filter(
-          (app) =>
-            app.name.toLowerCase().includes(normalizedQuery) ||
-            app.appId.toLowerCase().includes(normalizedQuery)
-        )
-      : openApps;
-    return normalizedQuery ? matches : matches.slice(0, MAX_DEFAULT_ITEMS_PER_SECTION);
-  }, [openApps, normalizedQuery]);
-
-  const filteredWebsites = useMemo(() => {
-    const matches = normalizedQuery
-      ? POPULAR_RULE_WEBSITES.filter((host) => host.includes(normalizedQuery))
-      : [...POPULAR_RULE_WEBSITES];
-    return normalizedQuery ? matches : matches.slice(0, MAX_DEFAULT_ITEMS_PER_SECTION);
-  }, [normalizedQuery]);
 
   const filteredInstalledApps = useMemo(() => {
     const matches = normalizedQuery
       ? installedApps.filter(
           (app) =>
             app.name.toLowerCase().includes(normalizedQuery) ||
-            app.appId.toLowerCase().includes(normalizedQuery)
+            (app.appId || "").toLowerCase().includes(normalizedQuery)
         )
       : installedApps;
     return normalizedQuery ? matches : matches.slice(0, MAX_DEFAULT_ITEMS_PER_SECTION);
   }, [installedApps, normalizedQuery]);
+
+  const filteredWebsites = useMemo(() => {
+    const matches = normalizedQuery
+      ? POPULAR_RULE_WEBSITES.filter(
+          (host) => host.includes(normalizedQuery) && host !== typedDomain
+        )
+      : [...POPULAR_RULE_WEBSITES];
+    return normalizedQuery ? matches : matches.slice(0, MAX_DEFAULT_ITEMS_PER_SECTION);
+  }, [normalizedQuery, typedDomain]);
+
+  const hasExactAppMatch = useMemo(
+    () =>
+      Boolean(normalizedQuery) &&
+      filteredInstalledApps.some((app) => app.name.toLowerCase() === normalizedQuery),
+    [filteredInstalledApps, normalizedQuery]
+  );
+
+  // Unified flat list for deterministic ArrowDown / ArrowUp / Enter keyboard navigation.
+  const options: ComboboxOption[] = useMemo(() => {
+    const items: ComboboxOption[] = [];
+    if (typedDomain) {
+      items.push({ key: `typed-site-${typedDomain}`, section: "typedSite", host: typedDomain });
+    }
+    for (const app of filteredInstalledApps) {
+      items.push({
+        key: `installed-${app.appId || app.name}-${app.name}`,
+        section: "installed",
+        app,
+      });
+    }
+    for (const host of filteredWebsites) {
+      items.push({ key: `site-${host}`, section: "websites", host });
+    }
+    if (trimmedQuery && !hasExactAppMatch) {
+      items.push({ key: `manual-app-${trimmedQuery}`, section: "manualApp", name: trimmedQuery });
+    }
+    return items;
+  }, [typedDomain, filteredInstalledApps, filteredWebsites, trimmedQuery, hasExactAppMatch]);
+
+  useEffect(() => {
+    setHighlightedIndex(0);
+  }, [query, options.length]);
 
   const languageOptions: LanguageOption[] = useMemo(
     () => [
@@ -222,10 +279,23 @@ export default function AppRuleDialog({
     (pasteChoice !== "default" ? 1 : 0) +
     (pasteChoice !== "clipboard" && keepInClipboard ? 1 : 0);
 
-  const selectApp = (app: TargetAppEntry) => {
+  const duplicateRule = useMemo(() => {
+    if (!selectedTarget) return null;
+    const key = ruleTargetKey(selectedTarget.match);
+    return (
+      existingRules.find((item) => item.id !== rule?.id && ruleTargetKey(item.match) === key) ??
+      null
+    );
+  }, [selectedTarget, existingRules, rule?.id]);
+
+  const selectApp = (app: InstalledAppEntry) => {
     setSelectedTarget({
       name: app.name,
-      match: { kind: "app", appId: app.appId, appName: app.name },
+      match: {
+        kind: "app",
+        ...(app.appId ? { appId: app.appId } : {}),
+        appName: app.name,
+      },
     });
     setQuery("");
     setDropdownOpen(false);
@@ -253,15 +323,30 @@ export default function AppRuleDialog({
     setDropdownOpen(false);
   };
 
+  const selectOption = (option: ComboboxOption) => {
+    if (option.section === "typedSite" || option.section === "websites") {
+      selectSite(option.host);
+    } else if (option.section === "installed") {
+      selectApp(option.app);
+    } else {
+      selectManualApp(option.name);
+    }
+  };
+
   const clearTarget = () => {
     setSelectedTarget(null);
     setQuery("");
     setDropdownOpen(true);
-    setTimeout(() => inputRef.current?.focus(), 0);
+    requestAnimationFrame(() => inputRef.current?.focus());
   };
 
-  const canSave =
-    Boolean(selectedTarget) && (styleMode !== "custom" || customInstruction.trim().length > 0);
+  const hasEffect =
+    styleMode === "raw" ||
+    styleMode === "preset" ||
+    (styleMode === "custom" && customInstruction.trim().length > 0) ||
+    (styleMode === "inherit" && activeOverrideCount > 0);
+
+  const canSave = Boolean(selectedTarget) && !duplicateRule && hasEffect;
 
   const handleSave = () => {
     if (!selectedTarget || !canSave) return;
@@ -293,16 +378,38 @@ export default function AppRuleDialog({
     onOpenChange(false);
   };
 
-  const hasExactAppMatch =
-    Boolean(normalizedQuery) &&
-    [...filteredOpenApps, ...filteredInstalledApps].some(
-      (app) => app.name.toLowerCase() === normalizedQuery
-    );
+  const showCleanupOffStyleWarning =
+    !useCleanupModel && (styleMode === "preset" || styleMode === "custom");
+
+  const installedOptions = options.filter((o) => o.section === "installed");
+  const websiteOptions = options.filter((o) => o.section === "websites");
+  const typedSiteOption = options.find((o) => o.section === "typedSite");
+  const manualAppOption = options.find((o) => o.section === "manualApp");
+  const indexOfOption = (opt: ComboboxOption) => options.indexOf(opt);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-[480px] gap-0 p-0">
-        <div className="px-5 pt-5 pb-4">
+      <DialogContent
+        ref={setDialogNode}
+        onOpenAutoFocus={(event) => {
+          // Keep dropdown closed on open (Add) and avoid focusing the Clear X button (Edit).
+          event.preventDefault();
+          dialogContentRef.current?.focus();
+        }}
+        onEscapeKeyDown={(event) => {
+          if (document.querySelector('[data-language-selector-open="true"]')) {
+            event.preventDefault();
+            return;
+          }
+          if (dropdownOpen) {
+            event.preventDefault();
+            setDropdownOpen(false);
+          }
+        }}
+        className="flex max-h-[calc(100vh-32px)] max-w-[500px] flex-col gap-0 p-0"
+      >
+        {/* Fixed Header */}
+        <div className="shrink-0 px-5 pt-5 pb-4 pe-12">
           <DialogTitle className="text-[15px] font-medium! tracking-normal! text-primary">
             {rule ? t("toneStyle.rules.dialog.editTitle") : t("toneStyle.rules.dialog.addTitle")}
           </DialogTitle>
@@ -311,15 +418,24 @@ export default function AppRuleDialog({
           </DialogDescription>
         </div>
 
-        <div className="space-y-5 px-5 pb-5">
-          {/* Option 1: Single smart App or website combobox */}
-          <div ref={pickerContainerRef} className="relative space-y-1.5">
-            <label
-              htmlFor="app-rule-target-input"
-              className="block text-xs font-medium text-primary"
-            >
-              {t("toneStyle.rules.dialog.targetLabel")}
-            </label>
+        {/* Scrollable Body */}
+        <div
+          className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 pb-5"
+          onScroll={() => {
+            if (dropdownOpen) updateDropdownPosition();
+          }}
+        >
+          {/* Unified App or Website Combobox */}
+          <div ref={pickerContainerRef} className="space-y-1.5">
+            {selectedTarget ? (
+              <span className="block text-xs font-medium text-primary">
+                {t("toneStyle.rules.dialog.targetLabel")}
+              </span>
+            ) : (
+              <label htmlFor={targetInputId} className="block text-xs font-medium text-primary">
+                {t("toneStyle.rules.dialog.targetLabel")}
+              </label>
+            )}
 
             {selectedTarget ? (
               <div className="flex h-9 items-center justify-between gap-2 rounded-lg border border-default bg-surface-secondary/50 px-3 text-xs">
@@ -329,7 +445,9 @@ export default function AppRuleDialog({
                   ) : (
                     <Monitor className="size-3.5 shrink-0 text-secondary" />
                   )}
-                  <span className="truncate font-medium text-primary">{selectedTarget.name}</span>
+                  <span dir="auto" className="truncate font-medium text-primary">
+                    {selectedTarget.name}
+                  </span>
                   <span className="shrink-0 text-secondary">
                     ·{" "}
                     {selectedTarget.match.kind === "site"
@@ -341,7 +459,7 @@ export default function AppRuleDialog({
                   type="button"
                   onClick={clearTarget}
                   aria-label={t("toneStyle.rules.dialog.clearTarget")}
-                  className="rounded p-0.5 text-secondary hover:bg-state-hover hover:text-primary"
+                  className="rounded p-0.5 text-secondary outline-none hover:bg-state-hover hover:text-primary focus-visible:ring-2 focus-visible:ring-focus/30"
                 >
                   <X className="size-3.5" />
                 </button>
@@ -350,146 +468,207 @@ export default function AppRuleDialog({
               <div className="relative">
                 <input
                   ref={inputRef}
-                  id="app-rule-target-input"
+                  id={targetInputId}
                   type="text"
+                  dir="auto"
+                  role="combobox"
+                  aria-expanded={dropdownOpen}
+                  aria-controls={listboxId}
+                  aria-autocomplete="list"
+                  aria-activedescendant={
+                    dropdownOpen && options[highlightedIndex]
+                      ? `${listboxId}-opt-${highlightedIndex}`
+                      : undefined
+                  }
                   autoComplete="off"
                   value={query}
-                  onFocus={() => setDropdownOpen(true)}
+                  onClick={() => setDropdownOpen(true)}
                   onChange={(event) => {
                     setQuery(event.target.value);
                     setDropdownOpen(true);
                   }}
                   onKeyDown={(event) => {
-                    if (event.key === "Enter") {
-                      if (typedDomain) {
+                    if (event.key === "ArrowDown") {
+                      event.preventDefault();
+                      if (!dropdownOpen) {
+                        setDropdownOpen(true);
+                      } else if (options.length > 0) {
+                        setHighlightedIndex((idx) => (idx + 1) % options.length);
+                      }
+                    } else if (event.key === "ArrowUp") {
+                      event.preventDefault();
+                      if (dropdownOpen && options.length > 0) {
+                        setHighlightedIndex((idx) => (idx - 1 + options.length) % options.length);
+                      }
+                    } else if (event.key === "Enter") {
+                      if (dropdownOpen && options[highlightedIndex]) {
+                        event.preventDefault();
+                        selectOption(options[highlightedIndex]);
+                      } else if (typedDomain) {
                         event.preventDefault();
                         selectSite(typedDomain);
-                      } else if (
-                        filteredOpenApps.length === 1 &&
-                        filteredInstalledApps.length === 0
-                      ) {
+                      } else if (trimmedQuery) {
                         event.preventDefault();
-                        selectApp(filteredOpenApps[0]);
-                      } else if (
-                        filteredInstalledApps.length === 1 &&
-                        filteredOpenApps.length === 0
-                      ) {
-                        event.preventDefault();
-                        selectApp(filteredInstalledApps[0]);
+                        selectManualApp(trimmedQuery);
                       }
-                    } else if (event.key === "Escape" && dropdownOpen) {
-                      event.stopPropagation();
-                      setDropdownOpen(false);
                     }
                   }}
                   placeholder={t("toneStyle.rules.dialog.targetPlaceholder")}
-                  className="h-9 w-full rounded-lg border border-default bg-surface-primary pl-3 pr-8 text-xs text-primary placeholder:text-tertiary outline-none transition-colors focus:border-focus"
+                  className="h-9 w-full rounded-lg border border-default bg-surface-primary ps-3 pe-8 text-xs text-primary placeholder:text-tertiary outline-none transition-colors focus:border-focus"
                 />
                 <ChevronDown
                   aria-hidden="true"
-                  className="pointer-events-none absolute right-2.5 top-1/2 size-3.5 -translate-y-1/2 text-secondary"
+                  className="pointer-events-none absolute end-2.5 top-1/2 size-3.5 -translate-y-1/2 text-secondary"
                 />
 
-                {dropdownOpen && (
-                  <div className="absolute left-0 right-0 top-10 z-40 max-h-60 overflow-y-auto rounded-xl border border-default bg-surface-primary py-1 shadow-lg">
-                    {typedDomain && (
-                      <button
-                        type="button"
-                        onClick={() => selectSite(typedDomain)}
-                        className="flex w-full items-center justify-between gap-2 bg-brand-solid/10 px-3 py-2 text-start text-xs text-brand hover:bg-brand-solid/15"
-                      >
-                        <span className="flex min-w-0 items-center gap-2 font-medium">
-                          <Globe className="size-3.5 shrink-0" />
-                          <span className="truncate">
-                            {t("toneStyle.rules.dialog.matchWebsite", { host: typedDomain })}
+                {dropdownOpen &&
+                  portalTarget &&
+                  createPortal(
+                    <div
+                      ref={dropdownRef}
+                      id={listboxId}
+                      role="listbox"
+                      style={{
+                        position: "fixed",
+                        top: `${dropdownPos.top}px`,
+                        left: `${dropdownPos.left}px`,
+                        width: `${dropdownPos.width}px`,
+                      }}
+                      className="z-50 max-h-60 overflow-y-auto rounded-xl border border-default bg-surface-primary py-1 shadow-xl"
+                    >
+                      {typedSiteOption && (
+                        <button
+                          id={`${listboxId}-opt-${indexOfOption(typedSiteOption)}`}
+                          role="option"
+                          aria-selected={highlightedIndex === indexOfOption(typedSiteOption)}
+                          type="button"
+                          onMouseEnter={() => setHighlightedIndex(indexOfOption(typedSiteOption))}
+                          onClick={() => selectOption(typedSiteOption)}
+                          className={cn(
+                            "flex w-full items-center justify-between gap-2 px-3 py-2 text-start text-xs text-brand outline-none",
+                            highlightedIndex === indexOfOption(typedSiteOption)
+                              ? "bg-brand-solid/15"
+                              : "bg-brand-solid/8 hover:bg-brand-solid/15"
+                          )}
+                        >
+                          <span className="flex min-w-0 items-center gap-2 font-medium">
+                            <Globe className="size-3.5 shrink-0" />
+                            <span className="truncate">
+                              <BidiInterpolatedText
+                                text={t("toneStyle.rules.dialog.matchWebsite", {
+                                  host: BIDI_VALUE_TOKEN,
+                                })}
+                                value={<span dir="ltr">{typedSiteOption.host}</span>}
+                                dir="auto"
+                              />
+                            </span>
                           </span>
-                        </span>
-                        <span className="shrink-0 text-[11px]">↵</span>
-                      </button>
-                    )}
+                          <span className="shrink-0 text-[11px]">↵</span>
+                        </button>
+                      )}
 
-                    {filteredOpenApps.length > 0 && (
-                      <div>
-                        <div className="px-3 pt-1.5 pb-1 text-[11px] font-medium text-secondary">
-                          {t("toneStyle.rules.dialog.openNow")}
-                        </div>
-                        {filteredOpenApps.map((app) => (
-                          <button
-                            key={`open-${app.appId}-${app.name}`}
-                            type="button"
-                            onClick={() => selectApp(app)}
-                            className="flex w-full items-center gap-2.5 px-3 py-1.5 text-start text-xs text-primary hover:bg-state-hover"
-                          >
-                            <Monitor className="size-3.5 shrink-0 text-secondary" />
-                            <span className="truncate font-medium">{app.name}</span>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-
-                    {filteredWebsites.length > 0 && (
-                      <div>
-                        <div className="px-3 pt-2 pb-1 text-[11px] font-medium text-secondary">
-                          {t("toneStyle.rules.dialog.websites")}
-                        </div>
-                        {filteredWebsites.map((host) => (
-                          <button
-                            key={host}
-                            type="button"
-                            onClick={() => selectSite(host)}
-                            className="flex w-full items-center gap-2.5 px-3 py-1.5 text-start text-xs text-primary hover:bg-state-hover"
-                          >
-                            <Globe className="size-3.5 shrink-0 text-secondary" />
-                            <span className="truncate">{host}</span>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-
-                    {filteredInstalledApps.length > 0 && (
-                      <div>
-                        <div className="px-3 pt-2 pb-1 text-[11px] font-medium text-secondary">
-                          {t("toneStyle.rules.dialog.installed")}
-                        </div>
-                        {filteredInstalledApps.map((app) => (
-                          <button
-                            key={`installed-${app.appId}-${app.name}`}
-                            type="button"
-                            onClick={() => selectApp(app)}
-                            className="flex w-full items-center gap-2.5 px-3 py-1.5 text-start text-xs text-primary hover:bg-state-hover"
-                          >
-                            <Monitor className="size-3.5 shrink-0 text-secondary" />
-                            <span className="truncate">{app.name}</span>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-
-                    {trimmedQuery && !typedDomain && !hasExactAppMatch && (
-                      <button
-                        type="button"
-                        onClick={() => selectManualApp(trimmedQuery)}
-                        className="mt-1 flex w-full items-center gap-2.5 border-t border-default/60 px-3 py-2 text-start text-xs text-primary hover:bg-state-hover"
-                      >
-                        <Monitor className="size-3.5 shrink-0 text-secondary" />
-                        <span className="truncate">
-                          {t("toneStyle.rules.dialog.matchCustomApp", { name: trimmedQuery })}
-                        </span>
-                      </button>
-                    )}
-
-                    {!appsLoading &&
-                      !typedDomain &&
-                      !trimmedQuery &&
-                      filteredOpenApps.length === 0 &&
-                      filteredInstalledApps.length === 0 &&
-                      filteredWebsites.length === 0 && (
-                        <div className="px-3 py-3 text-center text-xs text-secondary">
-                          {t("toneStyle.rules.dialog.noMatches")}
+                      {appsLoading && installedApps.length === 0 && !normalizedQuery && (
+                        <div className="px-3 py-2 text-xs text-secondary">
+                          {t("common.loading")}
                         </div>
                       )}
-                  </div>
-                )}
+
+                      {installedOptions.length > 0 && (
+                        <div>
+                          <div className="px-3 pt-1.5 pb-1 text-[11px] font-medium text-secondary">
+                            {t("toneStyle.rules.dialog.installed")}
+                          </div>
+                          {installedOptions.map((opt) => {
+                            const idx = indexOfOption(opt);
+                            return (
+                              <button
+                                key={opt.key}
+                                id={`${listboxId}-opt-${idx}`}
+                                role="option"
+                                aria-selected={highlightedIndex === idx}
+                                type="button"
+                                onMouseEnter={() => setHighlightedIndex(idx)}
+                                onClick={() => selectOption(opt)}
+                                className={cn(
+                                  "flex w-full items-center gap-2.5 px-3 py-1.5 text-start text-xs text-primary outline-none",
+                                  highlightedIndex === idx
+                                    ? "bg-state-hover"
+                                    : "hover:bg-state-hover"
+                                )}
+                              >
+                                <Monitor className="size-3.5 shrink-0 text-secondary" />
+                                <span dir="auto" className="truncate">
+                                  {opt.app.name}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {websiteOptions.length > 0 && (
+                        <div>
+                          <div className="px-3 pt-2 pb-1 text-[11px] font-medium text-secondary">
+                            {t("toneStyle.rules.dialog.websites")}
+                          </div>
+                          {websiteOptions.map((opt) => {
+                            const idx = indexOfOption(opt);
+                            return (
+                              <button
+                                key={opt.key}
+                                id={`${listboxId}-opt-${idx}`}
+                                role="option"
+                                aria-selected={highlightedIndex === idx}
+                                type="button"
+                                onMouseEnter={() => setHighlightedIndex(idx)}
+                                onClick={() => selectOption(opt)}
+                                className={cn(
+                                  "flex w-full items-center gap-2.5 px-3 py-1.5 text-start text-xs text-primary outline-none",
+                                  highlightedIndex === idx
+                                    ? "bg-state-hover"
+                                    : "hover:bg-state-hover"
+                                )}
+                              >
+                                <Globe className="size-3.5 shrink-0 text-secondary" />
+                                <span dir="ltr" className="truncate">
+                                  {opt.host}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {manualAppOption && (
+                        <button
+                          id={`${listboxId}-opt-${indexOfOption(manualAppOption)}`}
+                          role="option"
+                          aria-selected={highlightedIndex === indexOfOption(manualAppOption)}
+                          type="button"
+                          onMouseEnter={() => setHighlightedIndex(indexOfOption(manualAppOption))}
+                          onClick={() => selectOption(manualAppOption)}
+                          className={cn(
+                            "mt-1 flex w-full items-center gap-2.5 border-t border-default/60 px-3 py-2 text-start text-xs text-primary outline-none",
+                            highlightedIndex === indexOfOption(manualAppOption)
+                              ? "bg-state-hover"
+                              : "hover:bg-state-hover"
+                          )}
+                        >
+                          <Monitor className="size-3.5 shrink-0 text-secondary" />
+                          <span className="truncate">
+                            <BidiInterpolatedText
+                              text={t("toneStyle.rules.dialog.matchCustomApp", {
+                                name: BIDI_VALUE_TOKEN,
+                              })}
+                              value={<span dir="auto">{manualAppOption.name}</span>}
+                              dir="auto"
+                            />
+                          </span>
+                        </button>
+                      )}
+                    </div>,
+                    portalTarget
+                  )}
               </div>
             )}
 
@@ -497,6 +676,28 @@ export default function AppRuleDialog({
               <p className="pt-0.5 text-xs text-secondary">
                 {t("toneStyle.rules.dialog.websiteHint")}
               </p>
+            )}
+
+            {duplicateRule && (
+              <InfoBox
+                variant="warning"
+                className="mt-2 flex items-center justify-between gap-3 p-2.5"
+              >
+                <p className="text-xs text-primary">
+                  {t("toneStyle.rules.dialog.duplicateTarget", { name: duplicateRule.name })}
+                </p>
+                {onEditExisting && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => onEditExisting(duplicateRule)}
+                    className="h-7 shrink-0 px-2.5 text-xs"
+                  >
+                    {t("toneStyle.rules.edit")}
+                  </Button>
+                )}
+              </InfoBox>
             )}
           </div>
 
@@ -507,7 +708,7 @@ export default function AppRuleDialog({
             <span className="block text-xs font-medium text-primary">
               {t("toneStyle.rules.dialog.writingStyle")}
             </span>
-            <div className="grid grid-cols-4 gap-2">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
               {(
                 [
                   { id: "inherit", label: "inherit", sub: "inheritSub" },
@@ -524,22 +725,28 @@ export default function AppRuleDialog({
                     aria-pressed={active}
                     onClick={() => setStyleMode(option.id)}
                     className={cn(
-                      "flex flex-col items-start rounded-xl border px-2.5 py-2 text-start transition-colors outline-none focus-visible:ring-2 focus-visible:ring-focus/30",
+                      "flex min-w-0 flex-col items-start rounded-xl border px-2.5 py-2 text-start transition-colors outline-none focus-visible:ring-2 focus-visible:ring-focus/30",
                       active
                         ? "border-brand-solid bg-brand-solid/10 dark:bg-brand-solid/15"
                         : "border-default bg-surface-secondary/40 hover:bg-surface-secondary/70"
                     )}
                   >
-                    <span className="text-xs font-medium text-primary">
+                    <span className="w-full truncate text-xs font-medium text-primary">
                       {t(`toneStyle.rules.styleModes.${option.label}`)}
                     </span>
-                    <span className="mt-0.5 text-[11px] text-secondary">
+                    <span className="mt-0.5 w-full truncate text-[11px] text-secondary">
                       {t(`toneStyle.rules.styleModes.${option.sub}`)}
                     </span>
                   </button>
                 );
               })}
             </div>
+
+            {showCleanupOffStyleWarning && (
+              <InfoBox variant="warning" className="p-2.5">
+                <p className="text-xs text-primary">{t("toneStyle.rules.dialog.cleanupOffHint")}</p>
+              </InfoBox>
+            )}
 
             {styleMode === "preset" && (
               <div className="grid grid-cols-2 gap-2 pt-1 sm:grid-cols-4">
@@ -552,7 +759,7 @@ export default function AppRuleDialog({
                       aria-pressed={selected}
                       onClick={() => setPresetTone(tone)}
                       className={cn(
-                        "flex h-8 items-center gap-2 rounded-lg border px-2.5 text-start text-xs text-primary transition-colors",
+                        "flex h-8 min-w-0 items-center gap-2 rounded-lg border px-2.5 text-start text-xs text-primary transition-colors outline-none focus-visible:ring-2 focus-visible:ring-focus/30",
                         selected
                           ? "border-transparent bg-brand-solid/12 dark:bg-brand-solid/15"
                           : "border-default hover:bg-surface-secondary/50"
@@ -577,34 +784,59 @@ export default function AppRuleDialog({
             {styleMode === "custom" && (
               <div className="space-y-2 pt-1">
                 <Textarea
+                  id={customStyleId}
+                  dir="auto"
                   rows={3}
                   maxLength={MAX_CUSTOM_STYLE_LENGTH}
+                  aria-label={t("toneStyle.rules.dialog.writingStyle")}
                   value={customInstruction}
                   onChange={(event) => setCustomInstruction(event.target.value)}
                   placeholder={t("toneStyle.rules.dialog.customPlaceholder")}
                   className="min-h-[72px] resize-none text-xs"
                 />
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-xs text-secondary">
-                    {t("toneStyle.rules.dialog.examplesLabel")}
-                  </span>
-                  {STYLE_EXAMPLES.map((example) => (
-                    <button
-                      key={example.key}
-                      type="button"
-                      onClick={() => setCustomInstruction(example.text)}
-                      className="rounded-md border border-default bg-surface-secondary/50 px-2 py-0.5 text-xs text-secondary transition-colors hover:border-hover hover:text-primary"
-                    >
-                      {t(`toneStyle.rules.examples.${example.key}`)}
-                    </button>
-                  ))}
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-xs text-secondary">
+                      {t("toneStyle.rules.dialog.examplesLabel")}
+                    </span>
+                    {STYLE_EXAMPLE_KEYS.map((key) => (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() =>
+                          setCustomInstruction(t(`toneStyle.rules.examplePrompts.${key}`))
+                        }
+                        className="rounded-md border border-default bg-surface-secondary/50 px-2 py-0.5 text-xs text-secondary transition-colors outline-none hover:border-hover hover:text-primary focus-visible:ring-2 focus-visible:ring-focus/30"
+                      >
+                        {t(`toneStyle.rules.examples.${key}`)}
+                      </button>
+                    ))}
+                  </div>
+                  {customInstruction.length > MAX_CUSTOM_STYLE_LENGTH - 80 && (
+                    <span className="text-[11px] text-secondary tabular-nums">
+                      {customInstruction.length}/{MAX_CUSTOM_STYLE_LENGTH}
+                    </span>
+                  )}
                 </div>
+                {selectedTarget &&
+                  customInstruction.trim().length === 0 &&
+                  activeOverrideCount > 0 && (
+                    <p className="text-xs text-secondary">
+                      {t("toneStyle.rules.dialog.customEmptyHint")}
+                    </p>
+                  )}
               </div>
             )}
 
             {styleMode === "raw" && (
               <p className="rounded-xl bg-surface-secondary/60 px-3 py-2 text-xs text-secondary">
                 {t("toneStyle.rules.dialog.rawDescription")}
+              </p>
+            )}
+
+            {styleMode === "inherit" && selectedTarget && activeOverrideCount === 0 && (
+              <p className="text-xs text-secondary">
+                {t("toneStyle.rules.dialog.inheritNeedsOverrideHint")}
               </p>
             )}
           </div>
@@ -615,7 +847,7 @@ export default function AppRuleDialog({
               type="button"
               aria-expanded={overridesOpen}
               onClick={() => setOverridesOpen((openState) => !openState)}
-              className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-start text-xs transition-colors hover:bg-state-hover"
+              className="flex w-full items-center justify-between gap-2 px-3.5 py-2.5 text-start text-xs transition-colors outline-none hover:bg-state-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus/30"
             >
               <span className="flex min-w-0 items-center gap-2">
                 <span className="font-medium text-primary">
@@ -670,11 +902,15 @@ export default function AppRuleDialog({
                 </div>
 
                 <div className="space-y-2 pt-0.5">
-                  <div className="flex items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-xs text-primary">
                       {t("toneStyle.rules.overrides.delivery")}
                     </span>
-                    <div className="inline-grid grid-cols-3 rounded-lg border border-default bg-surface-primary p-0.5">
+                    <div
+                      role="group"
+                      aria-label={t("toneStyle.rules.overrides.delivery")}
+                      className="inline-flex rounded-lg border border-default bg-surface-primary p-0.5"
+                    >
                       {(
                         [
                           { id: "default", key: "deliveryDefault" },
@@ -687,9 +923,10 @@ export default function AppRuleDialog({
                           <button
                             key={opt.id}
                             type="button"
+                            aria-pressed={active}
                             onClick={() => setPasteChoice(opt.id)}
                             className={cn(
-                              "rounded-md px-2.5 py-1 text-xs transition-colors",
+                              "rounded-md px-2.5 py-1 text-xs transition-colors outline-none focus-visible:ring-2 focus-visible:ring-focus/30",
                               active
                                 ? "bg-brand-solid/15 font-medium text-brand"
                                 : "text-secondary hover:text-primary"
@@ -715,45 +952,45 @@ export default function AppRuleDialog({
               </div>
             )}
           </div>
+        </div>
 
-          {/* Footer */}
-          <div className="flex items-center justify-between gap-2 pt-1">
-            {rule && onDelete ? (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  onDelete(rule.id);
-                  onOpenChange(false);
-                }}
-                className="text-xs text-red hover:bg-red-surface hover:text-red"
-              >
-                {t("common.delete")}
-              </Button>
-            ) : (
-              <span />
-            )}
-            <div className="flex items-center gap-2">
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                onClick={() => onOpenChange(false)}
-                className="h-8 px-3.5 text-xs"
-              >
-                {t("common.cancel")}
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                disabled={!canSave}
-                onClick={handleSave}
-                className="h-8 px-4 text-xs"
-              >
-                {t("toneStyle.rules.dialog.saveRule")}
-              </Button>
-            </div>
+        {/* Fixed Footer */}
+        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-default/60 px-5 py-3.5">
+          {rule && onDelete ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                onDelete(rule.id);
+                onOpenChange(false);
+              }}
+              className="text-xs text-red hover:bg-red-surface hover:text-red"
+            >
+              {t("common.delete")}
+            </Button>
+          ) : (
+            <span />
+          )}
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => onOpenChange(false)}
+              className="h-8 px-3.5 text-xs"
+            >
+              {t("common.cancel")}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              disabled={!canSave}
+              onClick={handleSave}
+              className="h-8 px-4 text-xs"
+            >
+              {t("toneStyle.rules.dialog.saveRule")}
+            </Button>
           </div>
         </div>
       </DialogContent>

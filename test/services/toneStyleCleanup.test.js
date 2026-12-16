@@ -241,4 +241,49 @@ test("normalizeSiteHost and normalizeAppRules sanitize persisted rules", async (
     fromAppRule: true,
   });
   assert.equal(resolveDictationToneStyle(DEFAULT_TONE_STYLES, "other", rules[1]), null);
+  // Explicit app rule still resolves when category tones (toneStyleEnabled) are off.
+  assert.deepEqual(resolveDictationToneStyle(DEFAULT_TONE_STYLES, "other", rules[0], false), {
+    appCategory: "other",
+    customStyle: "Use markdown bullets.",
+    fromAppRule: true,
+  });
+  assert.equal(resolveDictationToneStyle(DEFAULT_TONE_STYLES, "other", null, false), null);
+  // Punycode IDN TLDs normalize cleanly.
+  assert.equal(normalizeSiteHost("https://example.xn--p1ai/path"), "example.xn--p1ai");
+});
+
+test("resolveCloudCleanupTonePayload omits toneFields for non-app-rule tone when global custom prompt exists", async (t) => {
+  const { prompts } = await loadModules(t);
+  const res = prompts.resolveCloudCleanupTonePayload(
+    { appCategory: "work", tone: "formal" },
+    "My global custom prompt",
+    "en"
+  );
+  assert.equal(res.customPrompt, "My global custom prompt");
+  assert.deepEqual(res.toneFields, {});
+});
+
+test("hasEffectiveCustomCleanupPrompt handles custom style vs app-rule preset vs global custom prompt", async (t) => {
+  const { prompts } = await loadModules(t);
+  assert.equal(
+    prompts.hasEffectiveCustomCleanupPrompt(
+      { toneStyle: { appCategory: "other", customStyle: "Use bullets.", fromAppRule: true } },
+      undefined
+    ),
+    true
+  );
+  assert.equal(
+    prompts.hasEffectiveCustomCleanupPrompt(
+      { toneStyle: { appCategory: "work", tone: "casual", fromAppRule: true } },
+      "Global custom prompt"
+    ),
+    false
+  );
+  assert.equal(
+    prompts.hasEffectiveCustomCleanupPrompt(
+      { toneStyle: { appCategory: "work", tone: "casual" } },
+      "Global custom prompt"
+    ),
+    true
+  );
 });

@@ -7645,7 +7645,8 @@
       "customPrompt": "Sie verwenden einen benutzerdefinierten Prompt für die Textbereinigung, daher werden diese Einstellungen nicht auf Ihre Diktate angewendet. Der Assistent und Chats verwenden sie weiterhin.",
       "turnOnCleanup": "Textbereinigung aktivieren",
       "enabled": "Ton & Stimme aktiviert",
-      "enabledDescription": "Die Textbereinigung, der Assistent und Chats verwenden Ihren Ton für jede Art von App. Wenn deaktiviert, gilt der Standardton."
+      "enabledDescription": "Die Textbereinigung, der Assistent und Chats verwenden Ihren Ton für jede Art von App. Wenn deaktiviert, gilt der Standardton.",
+      "customPromptWithRules": "Du nutzt einen eigenen Bereinigungs-Prompt, daher greifen Kategorie-Töne nicht. Spezifische App- & Website-Regeln unten haben weiterhin Vorrang."
     },
     "rules": {
       "title": "App- & Website-Regeln",
@@ -7668,7 +7669,8 @@
         "translateTo": "Übersetzen nach {{language}}",
         "copyOnly": "Nur kopieren",
         "autoPaste": "Auto-Einfügen",
-        "keepInClipboard": "In Zwischenablage behalten"
+        "keepInClipboard": "In Zwischenablage behalten",
+        "autoLanguage": "Automatisch"
       },
       "styleModes": {
         "inherit": "Standard",
@@ -7705,20 +7707,29 @@
         "targetLabel": "App oder Website",
         "targetPlaceholder": "App suchen oder Website eingeben (z. B. github.com)",
         "clearTarget": "Auswahl löschen",
-        "openNow": "Geöffnet",
         "websites": "Websites",
         "installed": "Installiert",
         "matchWebsite": "Website {{host}} zuordnen",
         "matchCustomApp": "App \"{{name}}\" zuordnen",
-        "noMatches": "Keine passende App — gib eine Domain wie github.com ein",
-        "websiteHint": "Funktioniert in Chrome, Safari, Arc, Brave, Edge und Firefox (inkl. Subdomains).",
+        "websiteHint": "Erkennt Browser-Tabs per Domain unter macOS und per Seitentitel unter Windows und Linux.",
         "writingStyle": "Schreibstil",
         "customPlaceholder": "Beschreibe den gewünschten Stil (wird zusätzlich zur Standard-Bereinigung angewendet)...",
         "examplesLabel": "Beispiele:",
         "rawDescription": "Überspringt die KI-Bereinigung und gibt die Transkription unverändert aus.",
-        "saveRule": "Regel speichern"
+        "saveRule": "Regel speichern",
+        "duplicateTarget": "Für {{name}} existiert bereits eine Regel.",
+        "cleanupOffHint": "KI-Bereinigung ist derzeit aus – Vorlagen und eigene Stile greifen, sobald sie aktiviert ist. Sprach-, Übersetzungs- und Ausgabe-Regeln gelten weiterhin.",
+        "customEmptyHint": "Füge einen Stilhinweis hinzu oder wechsle auf Standard, um nur Überschreibungen zu speichern.",
+        "inheritNeedsOverrideHint": "Wähle einen Stil oder füge unten eine Überschreibung hinzu."
       },
-      "edit": "Bearbeiten"
+      "edit": "Bearbeiten",
+      "undo": "Rückgängig",
+      "limitReached": "Maximal {{max}} Regeln erreicht. Lösche eine Regel, um eine neue hinzuzufügen.",
+      "examplePrompts": {
+        "technical": "Schreibe prägnante technische Prosa. Behalte Code-Bezeichner, Dateipfade und CLI-Flags exakt bei.",
+        "bullets": "Als saubere Markdown-Aufzählung formatieren. Jeden Punkt kurz und klar halten.",
+        "concise": "Kurz, direkt, ohne Füllwörter oder Floskeln."
+      }
     }
   },
   "productHelp": {

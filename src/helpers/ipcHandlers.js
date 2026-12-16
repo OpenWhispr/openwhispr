@@ -3285,7 +3285,7 @@ class IPCHandlers {
         return await listDictationTargetApps();
       } catch (error) {
         debugLogger.warn("Failed to list dictation target apps", { error: error?.message });
-        return { openApps: [], installedApps: [] };
+        return { installedApps: [] };
       }
     });
 

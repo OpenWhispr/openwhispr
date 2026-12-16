@@ -1,5 +1,9 @@
 import type { InferenceProvider } from "./types";
-import { appendCleanupSuffixes, wrapCleanupTranscript } from "../../../config/prompts";
+import {
+  appendCleanupSuffixes,
+  hasEffectiveCustomCleanupPrompt,
+  wrapCleanupTranscript,
+} from "../../../config/prompts";
 import { getCleanupPromptProfile, runProfiledCleanup } from "../../../config/cleanupPromptProfiles";
 import { useSettingsStore } from "../../../stores/settingsStore";
 import logger from "../../../utils/logger";
@@ -19,17 +23,26 @@ export const localProvider: InferenceProvider = {
 
     // A fine-tune with its own request shape replaces the shared cleanup prompt
     // and wrapper for default dictation cleanup; see cleanupPromptProfiles.ts.
-    const profile = getCleanupPromptProfile(model, {
+    const candidateProfile = getCleanupPromptProfile(model, {
       ...config,
-      hasCustomCleanupPrompt: !!(
-        config.cleanupPrompt ?? useSettingsStore.getState().customPrompts.cleanup
+      hasCustomCleanupPrompt: hasEffectiveCustomCleanupPrompt(
+        config,
+        useSettingsStore.getState().customPrompts.cleanup
       ),
     });
+    const hasActiveToneOrStyle = Boolean(
+      config.toneStyle?.tone || config.toneStyle?.customStyle?.trim()
+    );
+    // Profiles that do not append cleanup suffixes (e.g. s1-mini) cannot apply a tone/style.
+    const profile =
+      candidateProfile && (!hasActiveToneOrStyle || candidateProfile.appendsCleanupSuffixes)
+        ? candidateProfile
+        : null;
     if (profile) {
       const systemPrompt = profile.appendsCleanupSuffixes
         ? appendCleanupSuffixes(profile.systemPrompt, {
             customDictionary: ctx.getCustomDictionary(),
-            language: ctx.getPreferredLanguage(),
+            language: config.language ?? ctx.getPreferredLanguage(),
             uiLanguage: ctx.getUiLanguage(),
             toneStyle: config.toneStyle,
             cleanupScript: config.cleanupScript,

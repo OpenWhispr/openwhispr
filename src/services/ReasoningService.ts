@@ -13,8 +13,18 @@ import { resolveRetiredCloudModel } from "../config/retiredCloudModelPolicy.js";
 import logger from "../utils/logger";
 import { assertValidCleanupOutput } from "../utils/cleanupOutput";
 import { shouldRetryWithoutScreenContext } from "../utils/screenContextFallback";
-import { getSettings, isCloudCleanupMode, waitForSecretPublication } from "../stores/settingsStore";
-import { CLAIM_CHECK_NOTE, STEP_LIMIT_NOTE, wrapCleanupTranscript } from "../config/prompts";
+import {
+  getSettings,
+  isCloudCleanupMode,
+  isCloudTranslationMode,
+  waitForSecretPublication,
+} from "../stores/settingsStore";
+import {
+  CLAIM_CHECK_NOTE,
+  STEP_LIMIT_NOTE,
+  hasEffectiveCustomCleanupPrompt,
+  wrapCleanupTranscript,
+} from "../config/prompts";
 import { stripThinkingTags } from "../helpers/stripThinking.js";
 import {
   getLlmRequestTimeoutSeconds,
@@ -635,7 +645,7 @@ class ReasoningService extends BaseReasoningService {
       config.inferenceScope === "dictationCleanup" &&
       !config.systemPrompt &&
       !config.requiresAgent &&
-      !(config.cleanupPrompt ?? settings.customPrompts.cleanup);
+      !hasEffectiveCustomCleanupPrompt(config, settings.customPrompts.cleanup);
     const isImplicitCleanup =
       config.provider === undefined && config.baseUrl === undefined && config.lanUrl === undefined;
     const implicitProvider =
@@ -1970,7 +1980,7 @@ class ReasoningService extends BaseReasoningService {
         return true;
       }
 
-      if (isCloudCleanupMode()) {
+      if (isCloudCleanupMode() || isCloudTranslationMode()) {
         logger.logReasoning("API_KEY_CHECK", { cloudCleanupMode: true });
         return true;
       }

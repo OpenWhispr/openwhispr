@@ -5025,6 +5025,14 @@ export async function initializeSettings(): Promise<void> {
       return;
     }
     if (
+      event.storageArea === localStorage &&
+      event.key === "appDictationRules" &&
+      event.newValue === null
+    ) {
+      useSettingsStore.setState({ appDictationRules: [] });
+      return;
+    }
+    if (
       !event.key ||
       event.key === "agentName" ||
       event.storageArea !== localStorage ||
