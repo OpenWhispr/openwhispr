@@ -669,7 +669,7 @@ export default function AppRuleDialog({
                       }
                     }}
                     placeholder={t("toneStyle.rules.dialog.targetPlaceholder")}
-                    className="h-full min-w-0 flex-1 bg-transparent text-xs text-primary placeholder:text-tertiary outline-none"
+                    className="input-inline h-full min-w-0 flex-1 bg-transparent text-xs text-primary placeholder:text-tertiary outline-none"
                   />
                   <ChevronDown
                     aria-hidden="true"
@@ -790,16 +790,16 @@ export default function AppRuleDialog({
                       aria-pressed={active}
                       onClick={() => setStyleMode(option.id)}
                       className={cn(
-                        "flex min-w-0 flex-col items-start rounded-xl border px-2.5 py-2 text-start transition-colors outline-none focus-visible:ring-2 focus-visible:ring-focus/30",
+                        "flex min-w-0 flex-col items-start rounded-xl border p-2 text-start transition-colors outline-none focus-visible:ring-2 focus-visible:ring-focus/30",
                         active
                           ? "border-brand-solid bg-brand-solid/10 dark:bg-brand-solid/15"
                           : "border-default bg-surface-secondary/40 hover:bg-surface-secondary/70"
                       )}
                     >
-                      <span className="w-full truncate text-xs font-medium text-primary">
+                      <span className="w-full text-xs font-medium text-primary">
                         {t(`toneStyle.rules.styleModes.${option.label}`)}
                       </span>
-                      <span className="mt-0.5 w-full truncate text-[11px] text-secondary">
+                      <span className="mt-0.5 w-full text-[11px] text-secondary">
                         {t(`toneStyle.rules.styleModes.${option.sub}`)}
                       </span>
                     </button>
