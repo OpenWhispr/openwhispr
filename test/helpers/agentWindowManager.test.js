@@ -1035,6 +1035,7 @@ test("assistant window title and copy menu follow the selected UI language", () 
 
     // Safe no-op once the window is destroyed.
     win.destroyed = true;
+    uiLanguage = "uk";
     manager.refreshLocalizedUi();
     assert.equal(win.title, "Assistant");
   } finally {
