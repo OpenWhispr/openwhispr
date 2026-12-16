@@ -4842,7 +4842,6 @@
       "whenISay": "こう話したとき",
       "insertTextLabel": "挿入するテキスト",
       "slashHint": "/ を入力して変数を挿入",
-      "previewLabel": "ライブプレビュー",
       "variablesCount_other": "{{count}} 個の変数",
       "variables": {
         "buttonLabel": "変数",
@@ -4884,7 +4883,11 @@
       },
       "search": "スニペットを検索",
       "searchPlaceholder": "スニペットを検索…",
-      "variablesCount_one": "{{count}} 個の変数"
+      "variablesCount_one": "{{count}} 個の変数",
+      "expandEditor": "エディターを拡大",
+      "collapseEditor": "エディターを縮小",
+      "writeTab": "編集",
+      "previewTab": "プレビュー"
     },
     "emptyTitle": "辞書に単語を追加しましょう",
     "emptyDescription": "{{agentName}}に正しく認識してほしい言葉を追加しましょう。名前、ツール、略語など。",

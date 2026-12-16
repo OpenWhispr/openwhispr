@@ -5498,7 +5498,6 @@
       "whenISay": "When I say",
       "insertTextLabel": "Insert text",
       "slashHint": "Type / to insert a variable",
-      "previewLabel": "Live preview",
       "variablesCount_one": "{{count}} variable",
       "variablesCount_other": "{{count}} variables",
       "variables": {
@@ -5540,7 +5539,11 @@
         "quickLinkPrefix": "Check this out:"
       },
       "search": "Search snippets",
-      "searchPlaceholder": "Search snippets…"
+      "searchPlaceholder": "Search snippets…",
+      "expandEditor": "Expand editor",
+      "collapseEditor": "Collapse editor",
+      "writeTab": "Write",
+      "previewTab": "Preview"
     },
     "emptyTitle": "Add words to your dictionary",
     "emptyDescription": "Add words for {{agentName}} to always get right: names, tools, acronyms.",

@@ -5698,7 +5698,6 @@
       "whenISay": "Коли я кажу",
       "insertTextLabel": "Вставити текст",
       "slashHint": "Введіть /, щоб вставити змінну",
-      "previewLabel": "Попередній перегляд у реальному часі",
       "variablesCount_one": "{{count}} змінна",
       "variablesCount_few": "{{count}} змінні",
       "variablesCount_many": "{{count}} змінних",
@@ -5742,7 +5741,11 @@
         "quickLinkPrefix": "Перегляньте це:"
       },
       "search": "Шукати шаблони",
-      "searchPlaceholder": "Пошук шаблонів…"
+      "searchPlaceholder": "Пошук шаблонів…",
+      "expandEditor": "Розгорнути редактор",
+      "collapseEditor": "Згорнути редактор",
+      "writeTab": "Текст",
+      "previewTab": "Перегляд"
     },
     "emptyTitle": "Додайте слова до словника",
     "emptyDescription": "Додайте слова, які {{agentName}} має завжди правильно розпізнавати: імена, назви інструментів, абревіатури.",

@@ -4969,7 +4969,6 @@
       "whenISay": "Cuando diga",
       "insertTextLabel": "Insertar texto",
       "slashHint": "Escribe / para insertar una variable",
-      "previewLabel": "Vista previa",
       "variablesCount_one": "{{count}} variable",
       "variablesCount_other": "{{count}} variables",
       "variables": {
@@ -5012,7 +5011,11 @@
       },
       "variablesCount_many": "{{count}} variables",
       "search": "Buscar snippets",
-      "searchPlaceholder": "Buscar snippets…"
+      "searchPlaceholder": "Buscar snippets…",
+      "expandEditor": "Ampliar editor",
+      "collapseEditor": "Contraer editor",
+      "writeTab": "Escribir",
+      "previewTab": "Vista previa"
     },
     "emptyTitle": "Añade palabras a tu diccionario",
     "emptyDescription": "Añade palabras que {{agentName}} siempre debe reconocer: nombres, herramientas, siglas.",

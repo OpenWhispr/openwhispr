@@ -4914,7 +4914,6 @@
       "whenISay": "当我说出",
       "insertTextLabel": "插入文本",
       "slashHint": "输入 / 插入变量",
-      "previewLabel": "实时预览",
       "variablesCount_other": "{{count}} 个变量",
       "variables": {
         "buttonLabel": "变量",
@@ -4956,7 +4955,11 @@
       },
       "search": "搜索片段",
       "searchPlaceholder": "搜索片段…",
-      "variablesCount_one": "{{count}} 个变量"
+      "variablesCount_one": "{{count}} 个变量",
+      "expandEditor": "展开编辑器",
+      "collapseEditor": "收起编辑器",
+      "writeTab": "编辑",
+      "previewTab": "预览"
     },
     "emptyTitle": "向词典添加词语",
     "emptyDescription": "添加希望{{agentName}}始终识别正确的词：名字、工具、缩写。",

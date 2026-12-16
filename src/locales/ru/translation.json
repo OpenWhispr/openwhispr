@@ -5034,7 +5034,6 @@
       "whenISay": "Когда я говорю",
       "insertTextLabel": "Вставить текст",
       "slashHint": "Введите / для вставки переменной",
-      "previewLabel": "Предпросмотр",
       "variablesCount_one": "{{count}} переменная",
       "variablesCount_few": "{{count}} переменные",
       "variablesCount_many": "{{count}} переменных",
@@ -5078,7 +5077,11 @@
         "quickLinkPrefix": "Посмотри:"
       },
       "search": "Поиск сниппетов",
-      "searchPlaceholder": "Поиск сниппетов…"
+      "searchPlaceholder": "Поиск сниппетов…",
+      "expandEditor": "Развернуть редактор",
+      "collapseEditor": "Свернуть редактор",
+      "writeTab": "Текст",
+      "previewTab": "Предпросмотр"
     },
     "emptyTitle": "Добавьте слова в словарь",
     "emptyDescription": "Добавьте слова, которые {{agentName}} всегда должен распознавать: имена, инструменты, аббревиатуры.",

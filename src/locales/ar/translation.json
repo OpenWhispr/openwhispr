@@ -2392,7 +2392,6 @@
       "whenISay": "عندما أقول",
       "insertTextLabel": "أدرج النص",
       "slashHint": "اكتب / لإدراج متغير",
-      "previewLabel": "معاينة مباشرة",
       "variablesCount_zero": "{{count}} متغير",
       "variablesCount_one": "متغير واحد ({{count}})",
       "variablesCount_two": "متغيران ({{count}})",
@@ -2438,7 +2437,11 @@
         "quickLinkPrefix": "اطّلع على هذا:"
       },
       "search": "البحث في المقتطفات",
-      "searchPlaceholder": "ابحث في المقتطفات…"
+      "searchPlaceholder": "ابحث في المقتطفات…",
+      "expandEditor": "توسيع المحرر",
+      "collapseEditor": "تصغير المحرر",
+      "writeTab": "كتابة",
+      "previewTab": "معاينة"
     },
     "emptyTitle": "أضف كلمات إلى قاموسك",
     "emptyDescription": "أضف الكلمات التي يجب أن يكتبها {{agentName}} بشكل صحيح دائمًا: الأسماء، الأدوات، الاختصارات.",

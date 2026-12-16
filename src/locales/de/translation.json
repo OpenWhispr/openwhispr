@@ -5498,7 +5498,6 @@
       "whenISay": "Wenn ich sage",
       "insertTextLabel": "Text einfügen",
       "slashHint": "Tippe / für eine Variable",
-      "previewLabel": "Live-Vorschau",
       "variablesCount_one": "{{count}} Variable",
       "variablesCount_other": "{{count}} Variablen",
       "variables": {
@@ -5540,7 +5539,11 @@
         "quickLinkPrefix": "Schau dir das mal an:"
       },
       "search": "Snippets durchsuchen",
-      "searchPlaceholder": "Snippets durchsuchen…"
+      "searchPlaceholder": "Snippets durchsuchen…",
+      "expandEditor": "Editor vergrößern",
+      "collapseEditor": "Editor verkleinern",
+      "writeTab": "Schreiben",
+      "previewTab": "Vorschau"
     },
     "emptyTitle": "Füge Wörter zu deinem Wörterbuch hinzu",
     "emptyDescription": "Füge Wörter hinzu, die {{agentName}} immer richtig erkennen soll: Namen, Tools, Abkürzungen.",
