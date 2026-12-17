@@ -4787,14 +4787,14 @@
       "cancel": "Annulla",
       "pill": {
         "identifying": "Identificazione dei partecipanti",
-        "notLabeled": "Partecipanti non etichettati",
         "finalizing": "Finalizzazione dei partecipanti…",
         "justYou": "Solo tu",
         "assumedHint": "si presumono 2 — modifica se sono di più",
         "assumedHintAuto": "si presumono 2 — gli altri vengono rilevati automaticamente",
         "speakersLabel": "Partecipanti",
-        "labelToggle": "Etichetta i partecipanti",
-        "toggleAria": "Attiva/disattiva l'identificazione dei partecipanti per questa registrazione",
+        "sharedMic": "Microfono condiviso",
+        "sharedMicAria": "Identifica più persone che condividono il microfono per questa registrazione",
+        "sharedMicTooltip": "Per due o più persone nella stessa stanza: separa le loro voci al termine della registrazione",
         "incAria": "Aumenta il numero di partecipanti previsti",
         "decAria": "Diminuisci il numero di partecipanti previsti"
       },

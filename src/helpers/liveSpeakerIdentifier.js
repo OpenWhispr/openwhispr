@@ -616,6 +616,15 @@ class LiveSpeakerIdentifier {
     return true;
   }
 
+  // Drops a name nobody confirmed: a voice match leaves a profile and the user a note, and
+  // those stay. Returns whether the speaker is left without a name.
+  clearAssumedName(liveId) {
+    if (this.transientProfileIds.has(liveId) || this.transientNoteIds.has(liveId)) return false;
+    this.transientDisplayNames.delete(liveId);
+    this.speakerProfiles.delete(liveId);
+    return true;
+  }
+
   _appendToRingBuffer(samples) {
     if (!samples?.length) return;
     if (!this.ringBuffer) {
