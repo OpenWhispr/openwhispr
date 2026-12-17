@@ -4737,6 +4737,7 @@ declare global {
         expectedCount: number;
         countIsExplicit?: boolean;
         sharedMic?: boolean;
+        sessionId?: string | null;
       }) => Promise<{ success: boolean; error?: string }>;
       getWhisperVadConfig?: () => Promise<{
         success: boolean;

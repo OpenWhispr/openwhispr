@@ -1957,7 +1957,10 @@ async function labelSharedMicCall({
         source,
         text: `${id} line`,
         timestamp: START_MS + start * 1000,
-        endTimestamp: START_MS + end * 1000,
+        // Deepgram only says where a line's audio starts.
+        ...(end == null
+          ? { timestampIsSpeechStart: false }
+          : { endTimestamp: START_MS + end * 1000 }),
       })),
       { isDestroyed: () => false, webContents: { send: (_channel, p) => resolve(p) } },
       liveSpeakerState,
@@ -2012,6 +2015,51 @@ for (const [label, sessionConfig] of [
     });
   });
 }
+
+test("a line with no end time isn't given to the echo of the remote turn after it", async () => {
+  voices = echoCallVoices();
+  const labels = await labelSharedMicCall({
+    systemTurns: [{ start: 4, end: 60, speaker: "speaker_00" }],
+    micTurns: [
+      { start: 0, end: 3, speaker: "speaker_10" },
+      { start: 4, end: 60, speaker: "speaker_12" },
+      { start: 61, end: 66, speaker: "speaker_11" },
+      { start: 70, end: 76, speaker: "speaker_10" },
+    ],
+    rows: [
+      ["owner", "mic", 0],
+      ["remote", "system", 4],
+      ["guest", "mic", 61],
+      ["owner again", "mic", 70],
+    ],
+  });
+  assert.deepEqual(labels, {
+    owner: "speaker_1",
+    remote: "speaker_0",
+    guest: "speaker_2",
+    "owner again": "speaker_1",
+  });
+});
+
+test("a sound with no readable voice never takes a place in the room from a person", async () => {
+  voices = echoCallVoices();
+  const { owner, guest, remote } = await labelSharedMicCall({
+    systemTurns: ECHO_CALL.systemTurns,
+    micTurns: [
+      { start: 0, end: 20, speaker: "speaker_10" },
+      { start: 22, end: 30, speaker: "speaker_11" },
+      { start: 31, end: 45, speaker: "speaker_13" },
+    ],
+    rows: [
+      ["owner", "mic", 0, 20],
+      ["guest", "mic", 22, 30],
+      ["noise", "mic", 31, 45],
+      ["remote", "system", 50, 90],
+    ],
+    sessionConfig: { enabled: true, expectedCount: 3, explicit: true },
+  });
+  assert.deepEqual([owner, guest, remote], ["speaker_1", "speaker_2", "speaker_0"]);
+});
 
 test("someone alone in the room stays You when they reply over the loudspeaker", async () => {
   voices = echoCallVoices();

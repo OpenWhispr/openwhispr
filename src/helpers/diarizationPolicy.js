@@ -444,6 +444,57 @@ function capSpeakerClustersByVoice(segments, cap, centroids, similarity) {
   );
 }
 
+// Drops phantom clusters, then folds the rest down to `speakerCap` voices. The
+// count is what tells a quiet participant from a phantom. With none, a
+// one-on-one is the likeliest call, so only the largest cluster is safe from
+// the phantom rule unless a cluster's voice confirms a stored profile.
+function settleSpeakerClusters(
+  segments,
+  centroids,
+  similarity,
+  { speakerCap, maxSpeakers, profileVoices, dropVoiceless }
+) {
+  if (speakerCap != null) {
+    const voiced = dropNegligibleClusters(segments, { voiced: centroids });
+    return capSpeakerClustersByVoice(
+      dropVoiceless ? dropVoicelessClustersOverCap(voiced, speakerCap, centroids) : voiced,
+      speakerCap,
+      centroids,
+      similarity
+    );
+  }
+
+  const confirmed = new Set(
+    [...centroids.keys()].filter(
+      (speaker) => matchVoiceToProfile(centroids.get(speaker), profileVoices, similarity)?.confirmed
+    )
+  );
+  const heard = dropNegligibleClusters(segments, { protectedCount: 1, voiced: confirmed });
+  // With no count, one voice holding nearly all the speech beside short slivers
+  // is one person: the slivers are the same voice. (An upload that collapses
+  // like this loses its labels instead, since it expects several voices.) A
+  // cluster without a voice can't be told from sherpa's split of one voice, so
+  // it's dropped and its lines go to the speaker nearest in time. With no voice
+  // at all, the cap stays at one.
+  const voiced = heard.filter((s) => centroids.has(s.speaker));
+  return voiced.length === 0 || isCollapsedDiarization(heard)
+    ? capSpeakerClustersByVoice(heard, 1, centroids, similarity)
+    : capSpeakerClustersByVoice(voiced, maxSpeakers, centroids, similarity);
+}
+
+// Each cluster's voice and speech seconds, under the id its speaker ends up with.
+function describeSpeakers(segments, centroids, speakerIds) {
+  const voices = {};
+  const speechSeconds = new Map();
+  for (const [speaker, { total }] of summarizeClusters(segments).clusters) {
+    const id = speakerIds.get(speaker);
+    speechSeconds.set(id, total);
+    const voice = centroids.get(speaker);
+    if (voice) voices[id] = Array.from(voice);
+  }
+  return { voices, speechSeconds };
+}
+
 module.exports = {
   DEFAULT_CLUSTER_THRESHOLD,
   LONG_AUDIO_CLUSTER_THRESHOLD,
@@ -461,4 +512,6 @@ module.exports = {
   assignProfilesToVoices,
   dropVoicelessClustersOverCap,
   capSpeakerClustersByVoice,
+  settleSpeakerClusters,
+  describeSpeakers,
 };

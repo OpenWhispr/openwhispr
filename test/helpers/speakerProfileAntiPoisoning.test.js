@@ -455,6 +455,18 @@ test("bindOneOnOneAttendeeToSpeaker enrolls an unenrolled 1-on-1 attendee even w
     context
   );
 
+  // Shared mic: the attendee may be in the room, so the remote voice isn't theirs to enroll.
+  context.activeMeetingSpeakerConfig.sharedMic = true;
+  for (const start of [0, 10, 20]) {
+    context.bindOneOnOne("speaker_0", {
+      finalized: true,
+      speechStartTime: start,
+      speechEndTime: start + 9,
+    });
+  }
+  assert.equal(upserted.length, 0);
+  context.activeMeetingSpeakerConfig.sharedMic = false;
+
   // Turn 1 (5s): below min turns / min seconds threshold -> not yet enrolled
   context.bindOneOnOne("speaker_0", { finalized: true, speechStartTime: 0, speechEndTime: 5 });
   assert.equal(upserted.length, 0);

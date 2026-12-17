@@ -726,13 +726,15 @@ export function setNoteDiarizing(noteId: number, active: boolean): void {
     clearTimeout(existingTimer);
     diarizationTimeoutsByNoteId.delete(key);
   }
-  const current = useMeetingRecordingStore.getState().diarizingNoteIds;
+  const { diarizingNoteIds: current, sessionSharedMic } = useMeetingRecordingStore.getState();
   if (active) {
     if (!current[key]) {
       useMeetingRecordingStore.setState({
         diarizingNoteIds: { ...current, [key]: true },
       });
     }
+    // Shared mic labels the microphone in a second pass, after the call's own.
+    const passes = sessionSharedMic ? 2 : 1;
     const timer = setTimeout(() => {
       diarizationTimeoutsByNoteId.delete(key);
       const latest = useMeetingRecordingStore.getState().diarizingNoteIds;
@@ -740,7 +742,7 @@ export function setNoteDiarizing(noteId: number, active: boolean): void {
       const next = { ...latest };
       delete next[key];
       useMeetingRecordingStore.setState({ diarizingNoteIds: next });
-    }, DIARIZATION_SAFETY_TIMEOUT_MS);
+    }, DIARIZATION_SAFETY_TIMEOUT_MS * passes);
     if (
       typeof timer === "object" &&
       timer &&
@@ -1004,10 +1006,18 @@ type SpeakerConfigPayload = {
   enabled: boolean;
   expectedCount: number;
   countIsExplicit: boolean;
-  sharedMic?: boolean;
+  sharedMic: boolean;
 };
 
 let pendingPushConfig: SpeakerConfigPayload | null = null;
+
+// Named for its recording, so one left by a cancelled start never reaches the next.
+function sendSpeakerConfig(payload: SpeakerConfigPayload) {
+  return window.electronAPI?.setMeetingSessionSpeakerConfig?.({
+    ...payload,
+    sessionId: activeRecordingSessionId,
+  });
+}
 
 function sendSpeakerConfigNow(payload: SpeakerConfigPayload) {
   if (pushConfigTimeout) {
@@ -1015,7 +1025,7 @@ function sendSpeakerConfigNow(payload: SpeakerConfigPayload) {
     pushConfigTimeout = null;
   }
   pendingPushConfig = null;
-  return window.electronAPI?.setMeetingSessionSpeakerConfig?.(payload);
+  return sendSpeakerConfig(payload);
 }
 
 async function flushPendingSpeakerConfig() {
@@ -1024,18 +1034,7 @@ async function flushPendingSpeakerConfig() {
   await Promise.resolve(sendSpeakerConfigNow(payload)).catch(() => undefined);
 }
 
-function pushConfig(
-  enabled: boolean,
-  expectedCount: number,
-  countIsExplicit: boolean,
-  sharedMic?: boolean
-) {
-  const payload: SpeakerConfigPayload = {
-    enabled,
-    expectedCount,
-    countIsExplicit,
-    ...(sharedMic !== undefined && { sharedMic }),
-  };
+function pushConfig(payload: SpeakerConfigPayload) {
   pendingPushConfig = payload;
   if (pushConfigTimeout) clearTimeout(pushConfigTimeout);
   pushConfigTimeout = setTimeout(() => {
@@ -1043,7 +1042,7 @@ function pushConfig(
     if (!pendingPushConfig) return;
     const next = pendingPushConfig;
     pendingPushConfig = null;
-    void window.electronAPI?.setMeetingSessionSpeakerConfig?.(next);
+    void sendSpeakerConfig(next);
   }, 150);
 }
 
@@ -1067,12 +1066,12 @@ export function setSessionExpectedCount(count: number): void {
     userTouchedStepper: true,
   });
   const state = useMeetingRecordingStore.getState();
-  pushConfig(
-    state.sessionDiarizationEnabled,
-    clamped,
-    true,
-    state.sessionSharedMic ? true : undefined
-  );
+  pushConfig({
+    enabled: state.sessionDiarizationEnabled,
+    expectedCount: clamped,
+    countIsExplicit: true,
+    sharedMic: state.sessionSharedMic,
+  });
   const noteId = useMeetingRecordingStore.getState().recordingNoteId;
   if (noteId != null) {
     window.electronAPI?.updateNote?.(noteId, { expected_speaker_count: clamped });

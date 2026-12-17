@@ -3104,6 +3104,52 @@ for (const { label, atStart, midCall, micChunks } of [
   });
 }
 
+// A press while connecting reaches main before the recording starts, or after it
+// was cancelled, when no recording is left to clear it.
+for (const { label, pushedBy, expected } of [
+  {
+    label: "a cancelled recording is dropped",
+    pushedBy: "cancelled",
+    expected: { enabled: true, expectedCount: 2, auto: true },
+  },
+  {
+    label: "the connecting recording is kept",
+    pushedBy: "next",
+    expected: { enabled: true, expectedCount: 4, explicit: true, sharedMic: true },
+  },
+]) {
+  test(`a speaker count and Shared mic set for ${label}`, async (t) => {
+    resetMeeting(t);
+    invoke("save-deepgram-key", "A");
+    useNoteSpeakerConfig(t, {});
+    t.mock.method(liveSpeakerIdentifier, "isAvailable", () => false);
+    target._setSessionSpeakerConfig = require(modulePath).prototype._setSessionSpeakerConfig;
+    target._applyLiveSpeakerLimit = () => {};
+    t.after(() => {
+      delete target._setSessionSpeakerConfig;
+      delete target._applyLiveSpeakerLimit;
+      delete target._meetingSpeakerConfigSessionId;
+    });
+
+    await invoke("meeting-set-session-speaker-config", {
+      enabled: true,
+      expectedCount: 4,
+      countIsExplicit: true,
+      sharedMic: true,
+      sessionId: pushedBy,
+    });
+    const started = await invoke("meeting-transcription-start", {
+      provider: "deepgram-realtime",
+      mode: "byok",
+      noteId: 41,
+      sessionId: "next",
+    });
+    assert.equal(started.success, true);
+    assert.deepEqual(target.activeMeetingSpeakerConfig, expected);
+    assert.equal((await invoke("meeting-transcription-stop", "next")).success, true);
+  });
+}
+
 test("screen context pre-uploads in parallel, sends screenContextId, and falls back inline on 409", async (t) => {
   const previousApiUrl = process.env.OPENWHISPR_API_URL;
   process.env.OPENWHISPR_API_URL = "https://api.openwhispr.test";

@@ -97,6 +97,7 @@ async function startMeeting(t, startArgs = {}) {
     setSessionSharedMic: store.setSessionSharedMic,
     stopRecording: store.stopRecording,
     startRecording: store.startRecording,
+    getActiveRecordingSessionId: store.getActiveRecordingSessionId,
     store: () => store.useMeetingRecordingStore.getState(),
     rows: () => store.useMeetingRecordingStore.getState().segments,
   };
@@ -270,7 +271,8 @@ test("a count update is ignored once the stepper was pressed", async (t) => {
 });
 
 test("a press starts from the followed count and is sent as explicit", async (t) => {
-  const { api, configUpdated, setSessionExpectedCount, store } = await startMeeting(t);
+  const { api, configUpdated, setSessionExpectedCount, store, getActiveRecordingSessionId } =
+    await startMeeting(t);
   configUpdated({ enabled: true, expectedCount: 4, auto: true });
   setSessionExpectedCount(store().sessionExpectedCount + 1);
   await flushPushConfig();
@@ -278,6 +280,8 @@ test("a press starts from the followed count and is sent as explicit", async (t)
     enabled: true,
     expectedCount: 5,
     countIsExplicit: true,
+    sharedMic: false,
+    sessionId: getActiveRecordingSessionId(),
   });
 });
 
@@ -363,7 +367,8 @@ test("the automatic hint waits for a real speaker identification on an active ta
 });
 
 test("setSessionSharedMic pushes immediately, preserves auto mode, and is not dropped by a rapid stepper press", async (t) => {
-  const { api, setSessionSharedMic, setSessionExpectedCount, store } = await startMeeting(t);
+  const { api, setSessionSharedMic, setSessionExpectedCount, store, getActiveRecordingSessionId } =
+    await startMeeting(t);
   assert.equal(store().sessionSharedMic, false);
 
   setSessionSharedMic(true);
@@ -373,6 +378,7 @@ test("setSessionSharedMic pushes immediately, preserves auto mode, and is not dr
     expectedCount: 2,
     countIsExplicit: false,
     sharedMic: true,
+    sessionId: getActiveRecordingSessionId(),
   });
 
   // Turning shared mic OFF sends immediately, so pressing the stepper within 150ms cannot revert it.
@@ -383,12 +389,15 @@ test("setSessionSharedMic pushes immediately, preserves auto mode, and is not dr
     expectedCount: 2,
     countIsExplicit: false,
     sharedMic: false,
+    sessionId: getActiveRecordingSessionId(),
   });
   await flushPushConfig();
   assert.deepEqual(api.pushedConfigs.at(-1), {
     enabled: true,
     expectedCount: 5,
     countIsExplicit: true,
+    sharedMic: false,
+    sessionId: getActiveRecordingSessionId(),
   });
 });
 
@@ -429,6 +438,8 @@ test("Shared mic toggled ON during startup is forwarded to main once start resol
   assert.equal(await startPromise, true);
   assert.equal(mod.useMeetingRecordingStore.getState().sessionSharedMic, true);
   assert.equal(api.pushedConfigs.at(-1)?.sharedMic, true);
+  assert.ok(startCalls[0].sessionId);
+  assert.equal(api.pushedConfigs.at(-1).sessionId, startCalls[0].sessionId);
 
   // Next recording resets sessionSharedMic back to false.
   await mod.stopRecording();

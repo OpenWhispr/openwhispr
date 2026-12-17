@@ -267,6 +267,42 @@ test("saving an expanded one-on-one never binds additional voices to the origina
   assert.deepEqual(mappings, []);
 });
 
+test("the invitee isn't assumed to be the remote voice when someone else is in the room", async () => {
+  const { IPCHandlers } = loadHandlers();
+  const label = async (micSpeaker) => {
+    const mappings = [];
+    const upserts = [];
+    const note = {
+      participants: JSON.stringify([{ displayName: "Ann", email: "ann@example.com" }]),
+      transcript: JSON.stringify([
+        { source: "mic", speaker: micSpeaker, text: "welcome" },
+        { source: "system", speaker: "speaker_0", text: "hello", timestamp: 0, endTimestamp: 30 },
+      ]),
+    };
+    const fake = Object.assign(Object.create(IPCHandlers.prototype), {
+      databaseManager: {
+        getNote: () => note,
+        getGoogleAccounts: () => [],
+        getNoteSpeakerEmbeddings: () => [
+          { speaker_id: "speaker_0", embedding: Buffer.alloc(16, 1) },
+        ],
+        getSpeakerMappings: () => [],
+        upsertSpeakerProfile: (...args) => {
+          upserts.push(args);
+          return { id: 7, display_name: "Ann" };
+        },
+        setSpeakerMapping: (...args) => mappings.push(args),
+        updateNote: () => {},
+      },
+    });
+    fake._tryAutoLabelOneOnOne(NOTE_ID, new Map([["speaker_0", 30]]));
+    await new Promise((resolve) => setImmediate(resolve));
+    return [mappings.length, upserts.length];
+  };
+  assert.deepEqual(await label("you"), [1, 1]);
+  assert.deepEqual(await label("speaker_1"), [0, 0]);
+});
+
 test("auto-labeling skips voiceprint enrollment for brief <10s clusters or multiple unmapped clusters", async () => {
   const { IPCHandlers } = loadHandlers();
   const mappings = [];
@@ -852,6 +888,35 @@ test("a count set by hand is not raised to the live speakers", () => {
     }),
     2,
     "live identification never hears an in-person recording"
+  );
+});
+
+test("a count set with Shared mic on leaves room for two people in the room", () => {
+  const { IPCHandlers } = loadHandlers();
+  const resolve = makeCapResolver();
+  for (const [expectedCount, remote] of [
+    [3, 1],
+    [4, 2],
+    [2, 1],
+  ]) {
+    const sessionConfig = { expectedCount, explicit: true, sharedMic: true };
+    assert.equal(resolve({ sessionConfig }), remote);
+    assert.equal(
+      IPCHandlers.prototype._resolveSecondaryMicSpeakerCap({
+        sessionConfig,
+        remoteSpeakerCount: remote,
+      }),
+      2
+    );
+  }
+  assert.equal(
+    resolve({
+      sessionConfig: { expectedCount: 3, auto: false, sharedMic: true },
+      noteId: NOTE_ID,
+      note: { participants: JSON.stringify([{ email: "a@x.com" }, { email: "b@x.com" }]) },
+    }),
+    2,
+    "invitees are only an estimate, and people in the room may not be among them"
   );
 });
 
