@@ -2,6 +2,7 @@ import { DOCS_ORIGIN } from "../helpers/productHelpFallback";
 import type { ConnectionTarget } from "../types/agentInteractions";
 import type { CalendarProvider } from "../utils/calendarConnect";
 import { getCachedPlatform } from "../utils/platform";
+import { ACCOUNTS_ENABLED } from "./accounts";
 
 /**
  * What the assistant can't do in this conversation, and why. Named in the
@@ -11,9 +12,9 @@ import { getCachedPlatform } from "../utils/platform";
 
 export type UnavailableReason =
   | "signedOut"
+  | "notInThisBuild"
   | "policyOff"
   | "policyLoading"
-  | "planRequired"
   | "notConnected"
   | "needsReconnect"
   | "modelTooSmall";
@@ -32,7 +33,6 @@ export interface UnavailableCapability {
 /** Where each fix lives, as the UI labels it (localized by the caller). */
 export interface CapabilityLocations {
   account: string;
-  plans: string;
   calendars: string;
   connectors: string;
   models: string;
@@ -52,7 +52,6 @@ export interface UnavailableCapabilityInput {
   calendarConnected: boolean;
   /** Omitted on surfaces that never offer connectors (container chat, onboarding demo). */
   connectors?: {
-    hasPlan: boolean;
     allowed: boolean;
     blockedByOrg: boolean;
     statuses: Readonly<Record<string, ConnectorAvailability>>;
@@ -119,7 +118,12 @@ export function resolveUnavailableCapabilities(
     input.connectionTargets?.includes(target) ? { connectTarget: target } : {};
 
   if (!input.isSignedIn) {
-    unavailable.push({ name: "Web search", reason: "signedOut", where: locations.account });
+    // Web search runs on OpenWhispr's servers; a build without accounts can't sign in to reach it.
+    unavailable.push(
+      ACCOUNTS_ENABLED
+        ? { name: "Web search", reason: "signedOut", where: locations.account }
+        : { name: "Web search", reason: "notInThisBuild" }
+    );
   } else if (!input.webSearch.allowed) {
     unavailable.push({
       name: "Web search",
@@ -155,13 +159,9 @@ export function resolveUnavailableCapabilities(
     });
   };
 
-  if (!input.isSignedIn) {
-    unavailableConnector(CONNECTORS_NAME, "signedOut", locations.account);
-  } else if (connectors.blockedByOrg) {
-    // Before the plan: paying wouldn't help while the organization keeps them off.
+  // Connectors need no OpenWhispr account or plan: only a policy keeps them off.
+  if (connectors.blockedByOrg) {
     unavailableConnector(CONNECTORS_NAME, "policyOff");
-  } else if (!connectors.hasPlan) {
-    unavailableConnector(CONNECTORS_NAME, "planRequired", locations.plans);
   } else if (!connectors.allowed) {
     unavailableConnector(CONNECTORS_NAME, "policyLoading");
   } else {
@@ -191,12 +191,12 @@ function describeOne({ name, reason, where }: UnavailableCapability): string {
   switch (reason) {
     case "signedOut":
       return `${name}: needs the user to sign in to OpenWhispr${at}.`;
+    case "notInThisBuild":
+      return `${name}: not available in this version of the app.`;
     case "policyOff":
       return `${name}: turned off by the user's organization; only their admin can turn it back on.`;
     case "policyLoading":
       return `${name}: not available right now; the user can try again in a moment.`;
-    case "planRequired":
-      return `${name}: needs a paid OpenWhispr plan${at}.`;
     case "notConnected":
       return `${name}: not connected; the user can connect it${at}.`;
     case "needsReconnect":
@@ -237,7 +237,7 @@ export function describeUnavailable(unavailable: ReadonlyArray<UnavailableCapabi
   }
   if (delivering.length > 0) {
     // Writing the text never needed a connector: only sending it does. Connecting helps only a
-    // connector that isn't connected; one that needs a paid plan or a sign-in can't be connected yet.
+    // connector that isn't connected; one the policy keeps off can't be connected yet.
     const canConnect = delivering.every(
       (item) => item.reason === "notConnected" || item.reason === "needsReconnect"
     );
@@ -249,8 +249,8 @@ export function describeUnavailable(unavailable: ReadonlyArray<UnavailableCapabi
           ? 'on how they can have you send it for them (for example: "Connect Slack and I can ' +
             'post this for you.")'
           : "on what sending it needs, as its line below says, never on connecting it, which " +
-            "they can't do yet (on a free plan, for example: \"Sending Slack messages needs a " +
-            "paid OpenWhispr plan, so I've written it here for you to copy.\")") +
+            "they can't do yet (for example: \"Sending Slack messages isn't available right " +
+            "now, so I've written it here for you to copy.\")") +
         "; leave that sentence out when only their admin can turn it on. For anything else, " +
         "briefly tell them how to enable it:\n" +
         describeList(delivering)

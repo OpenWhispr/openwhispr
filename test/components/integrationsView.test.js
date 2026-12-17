@@ -138,7 +138,7 @@ async function renderView(
     section = "connectors",
     statuses = {},
     gcalAccounts = [],
-    connectorAccess = { isPaid, blockedByOrg: false, connectorsAllowed: true },
+    connectorAccess = { blockedByOrg: false, connectorsAllowed: true },
     skillsProps = {},
     updateMode = "user_choice",
   } = {}
@@ -208,30 +208,30 @@ async function renderView(
   return { container, upgrades, openedUrls, setApiAccess, setPolicy, managedPolicy };
 }
 
-test("sectionMeta shows counts on a paid plan and plan badges on a free one", async (t) => {
+test("sectionMeta shows counts, and plan badges only on the OpenWhispr API sections", async (t) => {
   const vite = await createRendererServer(t, {
     cachePrefix: "openwhispr-integrations-sections-test-",
   });
   const { sectionMeta } = await vite.ssrLoadModule(
     "/components/integrations/integrationsSections.ts"
   );
-  const connectors = (isPaid, ready, blockedByOrg = false) => ({ isPaid, blockedByOrg, ready });
+  const connectors = (ready, blockedByOrg = false) => ({ blockedByOrg, ready });
   const paid = {
     apiAccessRestricted: false,
     isPaid: true,
-    connectors: connectors(true, 2),
+    connectors: connectors(2),
     connectedCalendars: 1,
   };
   const free = {
     apiAccessRestricted: false,
     isPaid: false,
-    connectors: connectors(false, 0),
+    connectors: connectors(0),
     connectedCalendars: 1,
   };
   const empty = {
     apiAccessRestricted: false,
     isPaid: true,
-    connectors: connectors(true, 0),
+    connectors: connectors(0),
     connectedCalendars: 0,
   };
 
@@ -241,7 +241,12 @@ test("sectionMeta shows counts on a paid plan and plan badges on a free one", as
   assert.equal(sectionMeta("mcp", paid), null);
   assert.equal(sectionMeta("cli", paid), null);
 
-  assert.deepEqual(sectionMeta("connectors", free), { kind: "badge", badge: "pro" });
+  // Connectors need no plan: a free plan with nothing connected shows nothing.
+  assert.equal(sectionMeta("connectors", free), null);
+  assert.deepEqual(sectionMeta("connectors", { ...free, connectors: connectors(3) }), {
+    kind: "count",
+    value: 3,
+  });
   assert.deepEqual(sectionMeta("calendars", free), { kind: "count", value: 1 });
   assert.deepEqual(sectionMeta("api", free), { kind: "badge", badge: "pro" });
   assert.deepEqual(sectionMeta("mcp", free), { kind: "badge", badge: "pro" });
@@ -256,9 +261,9 @@ test("sectionMeta shows counts on a paid plan and plan badges on a free one", as
   assert.equal(sectionMeta("mcp", restricted), null);
   assert.deepEqual(sectionMeta("cli", restricted), { kind: "badge", badge: "free" });
 
-  // The organization turned connectors off: no plan badge and no count, on any plan.
+  // The organization turned connectors off: no count, on any plan.
   for (const isPaid of [true, false]) {
-    const blocked = { ...paid, isPaid, connectors: connectors(isPaid, 2, true) };
+    const blocked = { ...paid, isPaid, connectors: connectors(2, true) };
     assert.equal(sectionMeta("connectors", blocked), null);
   }
 });
@@ -274,7 +279,7 @@ test("Skills has no nav tag on any plan", async (t) => {
     const input = {
       isPaid,
       apiAccessRestricted: false,
-      connectors: { isPaid, blockedByOrg: false, ready: 2 },
+      connectors: { blockedByOrg: false, ready: 2 },
       connectedCalendars: 1,
     };
     assert.equal(sectionMeta("skills", input), null);
@@ -428,28 +433,19 @@ test("a paid plan sees how many connectors and calendars are connected", async (
   assert.equal(label(navButton(container, "api")), "integrations.nav.sections.api");
 });
 
-test("the Connectors tag follows the plan check the Connectors pane uses", async (t) => {
-  // Usage still loading: the page counts as paid, while connectors fall back to
-  // the saved subscription flag, as the pane does.
+test("the Connectors tag never asks for a plan, even on a free plan", async (t) => {
   const { container } = await renderView(t, {
-    isPaid: true,
-    connectorAccess: { isPaid: false, blockedByOrg: false, connectorsAllowed: false },
+    isPaid: false,
+    connectorAccess: { blockedByOrg: false, connectorsAllowed: true },
   });
 
-  assert.equal(
-    label(navButton(container, "connectors")),
-    "integrations.nav.sections.connectorsintegrations.plan.pro"
-  );
-  assert.equal(label(navButton(container, "api")), "integrations.nav.sections.api");
+  assert.equal(label(navButton(container, "connectors")), "integrations.nav.sections.connectors");
 });
 
 test("a free plan sees plan badges, the API upsell, and no key list", async (t) => {
   const { container, upgrades } = await renderView(t, { isPaid: false, section: "api" });
 
-  assert.equal(
-    label(navButton(container, "connectors")),
-    "integrations.nav.sections.connectorsintegrations.plan.pro"
-  );
+  assert.equal(label(navButton(container, "connectors")), "integrations.nav.sections.connectors");
   assert.equal(
     label(navButton(container, "mcp")),
     "integrations.nav.sections.mcpintegrations.plan.pro"

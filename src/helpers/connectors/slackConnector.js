@@ -5,7 +5,6 @@ const { createSlackApi } = require("./slackApi");
 const { createSlackAuth } = require("./slackAuth");
 const { createSlackDirectory } = require("./slackDirectory");
 const { slackTitleNames } = require("./slackWindowTitle");
-const { connectorResultPage } = require("./oauthResultPage");
 
 // markdown_text's documented limit, applied to what Slack receives.
 const SLACK_MESSAGE_LIMIT = 12000;
@@ -730,6 +729,8 @@ function createSlackConnector({ api, auth, directory, credentials }) {
     },
 
     authorize: (options) => auth.authorize(options),
+    // Connect takes a pasted user token rather than a browser sign-in.
+    takesToken: true,
     revoke: (credential) => auth.revoke(credential),
     // Which Slack user, in which workspace, a login belongs to.
     loginKey: (credential) => `${credential?.teamId}:${credential?.userId}`,
@@ -744,10 +745,6 @@ function buildSlackConnector(deps) {
   const auth = createSlackAuth({
     api,
     credentials: deps.credentials,
-    getClientId: () => deps.env.SLACK_CLIENT_ID,
-    runOAuthLoopbackFlow: deps.runOAuthLoopbackFlow,
-    OAuthFlowError: deps.OAuthFlowError,
-    renderResultPage: connectorResultPage(deps, "slack"),
     logger: deps.logger,
   });
   return createSlackConnector({

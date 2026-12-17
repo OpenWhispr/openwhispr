@@ -351,10 +351,14 @@ type ConnectOutcome =
   | { status: "failed"; errorCode: string }
   | { status: "unavailable"; reason: string };
 
-/** The real connect flow for one service; connected only once main's status says so. */
+/**
+ * The real connect flow for one service; connected only once main's status
+ * says so. `token` is what the user pasted for Slack or Linear.
+ */
 export async function connectTarget(
   target: Exclude<ConnectionTarget, "calendar">,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  token?: string
 ): Promise<ConnectOutcome> {
   if (target === "google" || target === "microsoft" || target === "apple") {
     const { connectCalendar } = await import("../utils/calendarConnect");
@@ -368,7 +372,7 @@ export async function connectTarget(
   }
   let result;
   try {
-    result = await window.electronAPI?.connectorConnect?.(target);
+    result = await window.electronAPI?.connectorConnect?.(target, token ? { token } : undefined);
   } catch {
     result = undefined;
   }
@@ -389,7 +393,11 @@ export async function connectTarget(
  * Runs the real connect flow for a connection card. A failure keeps the card
  * open with its error so the user can try again or dismiss it.
  */
-export async function connectInteraction(key: string, provider?: CalendarProvider): Promise<void> {
+export async function connectInteraction(
+  key: string,
+  provider?: CalendarProvider,
+  token?: string
+): Promise<void> {
   const entry = entryFor(key);
   if (entry?.state !== "pending" || entry.payload.kind !== "connection") return;
   const target = entry.payload.target === "calendar" ? provider : entry.payload.target;
@@ -400,7 +408,7 @@ export async function connectInteraction(key: string, provider?: CalendarProvide
     waiter.cancelConnect = () => controller.abort();
   }
   patchEntry(key, { state: "working", error: undefined });
-  const outcome = await connectTarget(target, controller.signal);
+  const outcome = await connectTarget(target, controller.signal, token);
   if (waiter) waiter.cancelConnect = undefined;
   if (!isOpen(key)) return;
   if (outcome.status === "connected") settle(key, { status: "connected", target });

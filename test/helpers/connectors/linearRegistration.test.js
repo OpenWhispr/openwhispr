@@ -36,47 +36,23 @@ function connectorDeps(overrides = {}) {
   return { deps, fetched, flows };
 }
 
-test("buildLinearConnector reads the client id at each use, not once at startup", async () => {
+test("buildLinearConnector needs no client id: the row shows and takes a pasted key", async () => {
   const { buildLinearConnector } =
     await import("../../../src/helpers/connectors/linearConnector.js");
-  const { deps } = connectorDeps();
+  const { deps, flows } = connectorDeps();
   const connector = buildLinearConnector(deps);
 
   assert.equal(connector.id, "linear");
-  assert.equal((await connector.getStatus()).configured, false);
-  deps.env.LINEAR_CLIENT_ID = "client-1";
+  assert.equal(connector.takesToken, true);
   assert.equal((await connector.getStatus()).configured, true);
-});
-
-test("buildLinearConnector signs in through the loopback flow and ends on Linear's own page", async () => {
-  const { buildLinearConnector } =
-    await import("../../../src/helpers/connectors/linearConnector.js");
-  const { deps, flows } = connectorDeps({ env: { LINEAR_CLIENT_ID: "client-1" } });
-  const connector = buildLinearConnector(deps);
-
-  void connector.authorize({ signal: new AbortController().signal });
-  await new Promise((resolve) => setImmediate(resolve));
-
-  assert.equal(flows.length, 1);
-  assert.equal(flows[0].errorParam, "linear_error");
-  const authUrl = new URL(flows[0].buildAuthUrl("http://127.0.0.1:5000/linear/callback", "s", "c"));
-  assert.equal(authUrl.searchParams.get("client_id"), "client-1");
-  // main.js passes no page renderer, so this is the shared result page.
-  const connected = flows[0].renderResultPage({ ok: true });
-  const failed = flows[0].renderResultPage({ ok: false });
-  assert.match(connected, /data-ok="true"/);
-  assert.match(connected, /t:connectors\.linear\.browser\.connectedTitle/);
-  assert.match(connected, /t:connectors\.linear\.browser\.connectedBody/);
-  assert.match(failed, /data-ok="false"/);
-  assert.match(failed, /t:connectors\.linear\.browser\.failedTitle/);
-  assert.match(failed, /t:connectors\.linear\.browser\.failedBody/);
+  await assert.rejects(connector.authorize({}), { code: "token_missing" });
+  assert.equal(flows.length, 0, "no browser opens");
 });
 
 test("buildLinearConnector sends Linear's requests through the shared fetch", async () => {
   const { buildLinearConnector } =
     await import("../../../src/helpers/connectors/linearConnector.js");
   const { deps, fetched } = connectorDeps({
-    env: { LINEAR_CLIENT_ID: "client-1" },
     credentials: memoryCredentials(CONNECTED, { connectorId: "linear" }),
   });
   const connector = buildLinearConnector(deps);

@@ -15,8 +15,18 @@ import {
 import { clearOfflineAccountProfile } from "./offlineAccountProfile";
 import { refreshEffectivePolicy, usePolicyStore } from "../stores/policyStore";
 import i18n from "../i18n";
+import { ACCOUNTS_ENABLED } from "../config/accounts";
+
+// A build without OpenWhispr accounts (src/config/accounts.ts) never talks to the
+// auth server: every request the auth client would make fails here first.
+function accountsDisabledError(): Error {
+  return Object.assign(new Error(i18n.t("auth.errors.accountsDisabled")), {
+    code: "ACCOUNTS_DISABLED",
+  });
+}
 
 async function deviceAwareAuthFetch(...args: Parameters<typeof fetch>): Promise<Response> {
+  if (!ACCOUNTS_ENABLED) throw accountsDisabledError();
   if (window.electronAPI?.getEffectivePolicy && !usePolicyStore.getState().deviceReady)
     await refreshEffectivePolicy();
   const policy = usePolicyStore.getState();
@@ -282,6 +292,7 @@ async function desktopSignInUrl(provider: SocialProvider | "sso"): Promise<URL> 
 
 export async function signInWithSocial(provider: SocialProvider): Promise<{ error?: Error }> {
   try {
+    if (!ACCOUNTS_ENABLED) throw accountsDisabledError();
     if (usePolicyStore.getState().localOnly)
       throw new Error(i18n.t("auth.errors.signInDisabledByDevice"));
     const isElectron = Boolean((window as any).electronAPI);
@@ -308,6 +319,7 @@ export async function signInWithSocial(provider: SocialProvider): Promise<{ erro
 
 export async function signInWithSSO(email: string): Promise<{ error?: Error }> {
   try {
+    if (!ACCOUNTS_ENABLED) throw accountsDisabledError();
     if (usePolicyStore.getState().localOnly)
       throw new Error(i18n.t("auth.errors.signInDisabledByDevice"));
     const isElectron = Boolean((window as any).electronAPI);
@@ -398,7 +410,7 @@ export const ADMIN_URL = import.meta.env.VITE_ADMIN_URL || "https://admin.openwh
  * reason, fall back to the bare console URL and let the user sign in there.
  */
 export async function openAdminConsole(): Promise<void> {
-  if (usePolicyStore.getState().localOnly) return;
+  if (!ACCOUNTS_ENABLED || usePolicyStore.getState().localOnly) return;
   let url = ADMIN_URL;
   try {
     // The generated $fetch types don't discriminate on `throw`, and the

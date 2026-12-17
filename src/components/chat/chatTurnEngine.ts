@@ -45,9 +45,6 @@ import {
   wroteNoteOrFolder,
 } from "./noteCardRecord";
 import { useNoteApprovalStore } from "../../stores/noteApprovalStore";
-import { getUsageState } from "../../lib/usageStore";
-import { readIsSubscribed } from "../../lib/subscriptionFlag";
-import { hasConnectorPlan } from "../../utils/connectorEligibility";
 import { gmailSendStatus, resolveEmailDraftTarget } from "../../utils/emailDraftTarget";
 import {
   ensureConnectorStatus,
@@ -790,9 +787,8 @@ export function createChatTurnEngine(
       // Policy rules already gate hosted web search (including Anthropic-only
       // workspaces via keepsTextOffHostedProcessing) and connectors.
       const webSearchEnabled = isWebSearchAllowed(policy);
-      const connectorPlan = hasConnectorPlan(getUsageState(), readIsSubscribed());
-      const connectorsAvailable =
-        allowConnectors && settings.isSignedIn && connectorPlan && isConnectorsAllowed(policy);
+      // Connectors need no OpenWhispr plan or account, only the policy's leave.
+      const connectorsAvailable = allowConnectors && isConnectorsAllowed(policy);
       let registry: ToolRegistry | null = null;
       let connectorsOffered = false;
       let draftsSendFromGmail = false;
@@ -899,7 +895,6 @@ export function createChatTurnEngine(
         calendarConnected,
         connectors: allowConnectors
           ? {
-              hasPlan: connectorPlan,
               allowed: isConnectorsAllowed(policy),
               blockedByOrg: isConnectorsBlockedByOrg(policy),
               statuses: useConnectorStatusStore.getState().statuses,
@@ -907,7 +902,6 @@ export function createChatTurnEngine(
           : undefined,
         locations: {
           account: `${t("sidebar.settings")} → ${t("settingsModal.sections.account.label")}`,
-          plans: `${t("sidebar.settings")} → ${t("settingsModal.sections.plansBilling.label")}`,
           calendars: `${t("sidebar.integrations")} → ${t("integrations.nav.sections.calendars")}`,
           connectors: `${t("sidebar.integrations")} → ${t("integrations.nav.sections.connectors")}`,
           models: `${t("sidebar.settings")} → ${t("settingsModal.sections.llms.label")}`,

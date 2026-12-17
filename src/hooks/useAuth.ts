@@ -41,6 +41,7 @@ import { useSettingsStore } from "../stores/settingsStore";
 import { refreshEffectivePolicy, usePolicyStore } from "../stores/policyStore";
 import { useEnterpriseIdentityStore } from "../stores/enterpriseIdentityStore";
 import { useLeaderboardParticipationStore } from "../stores/leaderboardParticipationStore";
+import { ACCOUNTS_ENABLED } from "../config/accounts";
 
 // The offline account whose cached policy and managed config were last loaded.
 // Every useAuth consumer presents it, but its caches load once.
@@ -100,11 +101,13 @@ async function refreshManagedEnterpriseIdentity(
 
 export function useAuth() {
   useEffect(startAffiliateAttribution, []);
-  const localOnly = useSyncExternalStore(
+  const deviceLocalOnly = useSyncExternalStore(
     (listener) => usePolicyStore.subscribe?.(listener) ?? (() => {}),
     () => usePolicyStore.getState().localOnly === true,
     () => false
   );
+  // A build without OpenWhispr accounts is signed out the way a local-only device is.
+  const localOnly = deviceLocalOnly || !ACCOUNTS_ENABLED;
   const useSession = authClient?.useSession ?? useStaticSession;
   const { data: ambientSession, isPending, error: sessionError, refetch } = useSession();
   const accountRevision = useSyncExternalStore(

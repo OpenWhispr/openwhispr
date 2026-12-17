@@ -1,9 +1,10 @@
-import { useState, type ReactElement, type ReactNode } from "react";
+import { useRef, useState, type ReactElement, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, X } from "../../icons";
 import { LogoTile } from "../../ui/LogoTile";
 import { cn } from "../../lib/utils";
 import { GithubDeviceCode } from "../../connectors/GithubDeviceCode";
+import { TOKEN_CONNECTORS, connectsWithToken } from "../../connectors/connectorTokens";
 import {
   cancelInteraction,
   connectInteraction,
@@ -20,7 +21,8 @@ import googleCalendarMark from "../../../assets/icons/google-calendar.svg";
 import microsoftCalendarMark from "../../../assets/icons/microsoft-calendar.svg";
 import appleCalendarMark from "../../../assets/icons/apple-calendar.svg";
 import salesforceMark from "../../../assets/icons/salesforce.svg";
-import { PILL_BUTTON, ROUND_BUTTON } from "./cardStyles";
+import { CARD_FIELD, PILL_BUTTON, ROUND_BUTTON } from "./cardStyles";
+import { SubmitArrowButton } from "./SubmitArrowButton";
 
 // Each service's brand mark; Linear's and GitHub's are one colour and follow the theme.
 const TARGET_LOGOS: Partial<Record<ConnectionTarget, { src: string; monochrome?: boolean }>> = {
@@ -42,8 +44,11 @@ interface ConnectRowProps {
   working: boolean;
   /** Why the last connect failed (an error code); the row stays to try again. */
   error?: string;
-  /** Absent when the row offers its own choices instead (a calendar to pick). */
-  onConnect?: () => void;
+  /**
+   * Absent when the row offers its own choices instead (a calendar to pick).
+   * Slack and Linear connect with a token the user pastes into the row.
+   */
+  onConnect?: (token?: string) => void;
   onDismiss: () => void;
   children?: ReactNode;
 }
@@ -64,6 +69,11 @@ export function ConnectRow({
 }: ConnectRowProps): ReactElement {
   const { t, i18n } = useTranslation();
   const logo = TARGET_LOGOS[target];
+  // The pasted token lives only in the field (uncontrolled, never in state or
+  // a store) until ↑ hands it to the connect.
+  const takesToken = connectsWithToken(target);
+  const tokenInput = useRef<HTMLInputElement>(null);
+  const [hasToken, setHasToken] = useState(false);
   const dismissLabel = t(
     working ? "agentMode.interactions.cancel" : "agentMode.interactions.notNow"
   );
@@ -101,8 +111,12 @@ export function ConnectRow({
             </p>
           )}
         </div>
-        {onConnect && !working && (
-          <button type="button" onClick={onConnect} className={cn(PILL_BUTTON, "text-brand")}>
+        {onConnect && !working && !takesToken && (
+          <button
+            type="button"
+            onClick={() => onConnect()}
+            className={cn(PILL_BUTTON, "text-brand")}
+          >
             <Check size={14} />
             {t("agentMode.interactions.connection.yes")}
           </button>
@@ -118,11 +132,57 @@ export function ConnectRow({
         </button>
       </div>
       {children}
+      {onConnect && !working && takesToken && (
+        <form
+          className="mt-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const input = tokenInput.current;
+            const token = input?.value.trim();
+            if (!input || !token) return;
+            input.value = "";
+            setHasToken(false);
+            onConnect(token);
+          }}
+        >
+          <div className="flex items-center gap-2">
+            <input
+              ref={tokenInput}
+              dir="ltr"
+              type="password"
+              autoComplete="off"
+              spellCheck={false}
+              placeholder={t(`connectors.${target}.token.placeholder`)}
+              aria-label={t(`connectors.${target}.token.label`)}
+              onChange={(event) => setHasToken(event.target.value.trim() !== "")}
+              className={CARD_FIELD}
+            />
+            <SubmitArrowButton label={t(`connectors.${target}.connect`)} disabled={!hasToken} />
+          </div>
+          <p className="mt-1.5 text-xs text-secondary agent:text-[13px]">
+            {t(`connectors.${target}.token.hint`)}{" "}
+            <button
+              type="button"
+              onClick={() =>
+                void window.electronAPI?.openExternal?.(TOKEN_CONNECTORS[target].createUrl)
+              }
+              className="text-brand hover:underline"
+            >
+              {t(`connectors.${target}.token.open`)}
+            </button>
+          </p>
+        </form>
+      )}
       {working && target === "github" && <GithubDeviceCode connectorId="github" />}
       <div role="status" className="text-xs agent:text-[13px]">
-        {/* Apple Calendar asks for macOS permission; the others finish in the browser. */}
+        {/* Apple Calendar asks for macOS permission; a pasted token is checked
+            in place; the others finish in the browser. */}
         {working && target !== "apple" && (
-          <p className="mt-2 text-secondary">{t("agentMode.interactions.connection.connecting")}</p>
+          <p className="mt-2 text-secondary">
+            {takesToken
+              ? t(`connectors.${target}.connecting`)
+              : t("agentMode.interactions.connection.connecting")}
+          </p>
         )}
         {errorText && <p className="mt-2 text-red">{errorText}</p>}
       </div>
@@ -156,9 +216,9 @@ export function ConnectionCard({
   const [provider, setProvider] = useState<CalendarProvider>();
   const { target, reason } = payload;
   const working = entry.state === "working";
-  const connect = (picked?: CalendarProvider) => {
+  const connect = (picked?: CalendarProvider, token?: string) => {
     setProvider(picked);
-    void connectInteraction(entry.key, picked);
+    void connectInteraction(entry.key, picked, token);
   };
   return (
     <ConnectRow
@@ -171,7 +231,7 @@ export function ConnectionCard({
       reason={reason || t(DEFAULT_REASONS[target])}
       working={working}
       error={entry.error}
-      onConnect={target === "calendar" ? undefined : () => connect()}
+      onConnect={target === "calendar" ? undefined : (token) => connect(undefined, token)}
       onDismiss={() => cancelInteraction(entry.key)}
     >
       {target === "calendar" && !working && (

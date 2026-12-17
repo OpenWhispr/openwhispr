@@ -1399,7 +1399,8 @@
       "generic": "發生錯誤，請再試一次。",
       "invalidCredentials": "電子郵件或密碼不正確",
       "invalidEmail": "請輸入有效的電子郵件地址",
-      "signInDisabledByDevice": "您的組織已在此裝置上關閉登入。"
+      "signInDisabledByDevice": "您的組織已在此裝置上關閉登入。",
+      "accountsDisabled": "此版本已關閉 OpenWhispr 帳戶。"
     },
     "getStarted": "開始使用",
     "legal": {
@@ -1971,7 +1972,9 @@
           "noPassword": "此帳戶尚未設定密碼。",
           "generic": "發生錯誤，請再試一次。"
         }
-      }
+      },
+      "accountsOff": "OpenWhispr 帳戶已關閉",
+      "accountsOffDescription": "此版本無需登入即可使用。如需重新開啟帳戶、OpenWhispr Cloud 和同步，請在 .env 檔案中設定 OPENWHISPR_ACCOUNTS=on 並重新建置。"
     },
     "aiModels": {
       "customSetup": "自訂設定",
@@ -5916,7 +5919,13 @@
       "systemAudioDescription": "要轉錄會議，OpenWhispr 需要系統音訊權限來錄製其他參與者的音訊。我們絕不會錄製您的螢幕。您將被引導至系統設定以啟用此權限。",
       "openSettings": "打開系統設定",
       "connectFailed": "連線失敗",
-      "connectFailedDescription": "連線 Google Calendar 時發生錯誤。請再試一次。"
+      "connectFailedDescription": "連線 Google Calendar 時發生錯誤。請再試一次。",
+      "browser": {
+        "connectedTitle": "Google 日曆已連接",
+        "connectedBody": "您可以關閉此分頁並返回 OpenWhispr。",
+        "failedTitle": "Google 日曆未連接",
+        "failedBody": "請返回 OpenWhispr 重試。"
+      }
     },
     "microsoftCalendar": {
       "title": "Microsoft 日曆",
@@ -5931,7 +5940,13 @@
       "disconnectDescription": "將不再從此日曆記錄會議筆記。",
       "connectFailed": "連線失敗",
       "identityConflict": "此裝置已連結這個電子郵件地址。請選擇原本的 Microsoft 帳戶，或先在 OpenWhispr 中解除其行事曆連結。",
-      "connectFailedDescription": "連線 Microsoft Calendar 時發生錯誤。請再試一次。"
+      "connectFailedDescription": "連線 Microsoft Calendar 時發生錯誤。請再試一次。",
+      "browser": {
+        "connectedTitle": "Microsoft 日曆已連接",
+        "connectedBody": "您可以關閉此分頁並返回 OpenWhispr。",
+        "failedTitle": "Microsoft 日曆未連接",
+        "failedBody": "請返回 OpenWhispr 重試。"
+      }
     },
     "appleCalendar": {
       "title": "Apple 日曆",
@@ -6311,28 +6326,28 @@
       "connect": "連接",
       "reconnect": "重新連接",
       "disconnect": "中斷連接",
-      "connecting": "請在瀏覽器中完成連接…",
+      "connecting": "正在檢查權杖…",
+      "token": {
+        "label": "Slack 使用者權杖",
+        "placeholder": "xoxp-…",
+        "hint": "為你的工作區建立一個 Slack 應用程式，加入使用者權杖範圍 chat:write、channels:read、groups:read、im:write、mpim:write、users:read 和 users:read.email，安裝後將其 User OAuth Token 貼到這裡。",
+        "open": "開啟 Slack 應用程式"
+      },
       "connectedAs": "已以 {{account}} 身分連接到 {{workspace}}",
       "needsReconnect": "需要重新連接 Slack。",
       "errors": {
         "connect_failed": "無法連接 Slack，請重試。",
         "disconnect_failed": "無法中斷 Slack 連接，請重試。",
-        "oauth_denied": "由於未獲得授權，Slack 未連接。",
-        "oauth_timeout": "連接耗時過長，請重試。",
-        "oauth_state_mismatch": "該登入連結已過期，請重試。",
-        "ports_busy": "另一個應用程式正在使用 OpenWhispr 連接所需的連接埠。請關閉它後重試。",
         "token_exchange_failed": "Slack 未完成連接，請重試。",
-        "not_configured": "此版本中 Slack 不可用。",
         "connection_changed": "連接過程中您的帳戶或 Slack 連接發生了變化，請重試。",
         "signed_out": "請登入 OpenWhispr 以連接 Slack。",
         "policy_blocked": "您的組織已關閉連接器。",
-        "policy_unavailable": "無法檢查您的組織設定，請重試。"
-      },
-      "browser": {
-        "connectedTitle": "Slack 已連接",
-        "connectedBody": "您可以關閉此分頁並返回 OpenWhispr。",
-        "failedTitle": "Slack 未連接",
-        "failedBody": "請返回 OpenWhispr 重試。"
+        "policy_unavailable": "無法檢查您的組織設定，請重試。",
+        "token_missing": "請貼上權杖以連接 Slack。",
+        "invalid_token": "Slack 未接受此權杖。請檢查後重試。",
+        "token_not_user": "這不是 Slack 使用者權杖。請貼上以 xoxp- 開頭的 User OAuth Token。",
+        "network": "無法連線到 Slack。請檢查網路連線後重試。",
+        "rate_limited": "Slack 目前忙碌中，請一分鐘後重試。"
       },
       "pickDestination": "你指的是哪個「{{destination}}」？"
     },
@@ -6416,29 +6431,27 @@
       "connect": "連接",
       "reconnect": "重新連接",
       "disconnect": "中斷連接",
-      "connecting": "請在瀏覽器中完成連接…",
+      "connecting": "正在檢查 API 金鑰…",
+      "token": {
+        "label": "Linear API 金鑰",
+        "placeholder": "lin_api_…",
+        "hint": "在 Linear 的 Settings → Security & access 中建立個人 API 金鑰，然後貼到這裡。",
+        "open": "開啟 Linear 設定"
+      },
       "connectedAs": "已以 {{account}} 身分連接到 {{workspace}}",
       "needsReconnect": "需要重新連接 Linear。",
       "errors": {
         "connect_failed": "無法連接 Linear，請重試。",
         "disconnect_failed": "無法中斷 Linear 連接，請重試。",
-        "oauth_denied": "由於未獲得授權，Linear 未連接。",
-        "oauth_timeout": "連接耗時過長，請重試。",
-        "oauth_state_mismatch": "該登入連結已過期，請重試。",
-        "ports_busy": "另一個應用程式正在使用 OpenWhispr 連接所需的連接埠。請關閉它後重試。",
         "token_exchange_failed": "Linear 未完成連接，請重試。",
-        "not_configured": "此版本中 Linear 不可用。",
         "connection_changed": "連接過程中您的帳戶或 Linear 連接發生了變化，請重試。",
         "signed_out": "請登入 OpenWhispr 以連接 Linear。",
         "policy_blocked": "您的組織已關閉連接器。",
         "policy_unavailable": "無法檢查您的組織設定，請重試。",
-        "permission_not_granted": "由於未授予全部權限，Linear 未連接。請重新連接並允許所有權限。"
-      },
-      "browser": {
-        "connectedTitle": "Linear 已連接",
-        "connectedBody": "您可以關閉此分頁並返回 OpenWhispr。",
-        "failedTitle": "Linear 未連接",
-        "failedBody": "請返回 OpenWhispr 重試。"
+        "token_missing": "請貼上 API 金鑰以連接 Linear。",
+        "invalid_token": "Linear 未接受此 API 金鑰。請貼上以 lin_api_ 開頭的個人 API 金鑰。",
+        "network": "無法連線到 Linear。請檢查網路連線後重試。",
+        "rate_limited": "Linear 目前忙碌中，請一分鐘後重試。"
       },
       "notes": {
         "priority": {
@@ -6611,8 +6624,6 @@
       "alreadySent": "已在此請求中完成"
     },
     "beta": "測試版",
-    "upsell": "連接器包含在付費方案中。升級後，助理即可在您的工具中執行操作。",
-    "locked": "付費方案包含此功能",
     "salesforce": {
       "title": "Salesforce",
       "description": "匯出已審核的對話，並為選定客戶準備簡報。 筆記關聯僅儲存在此裝置上。",

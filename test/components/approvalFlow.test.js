@@ -64,8 +64,8 @@ async function mountApprovalTurn(t, { replies = [SENT] } = {}) {
           return replies[Math.min(commits.length, replies.length) - 1];
         },
         connectorCancel: async () => ({ cancelled: true }),
-        connectorConnect: async (target) => {
-          connects.push(target);
+        connectorConnect: async (target, options) => {
+          connects.push([target, options]);
           slack.needsReconnect = false;
           return { status: "connected" };
         },
@@ -208,25 +208,39 @@ test("Retry after a failed Send prepares a fresh card that waits for Send", asyn
   );
 });
 
-test("Yes on the connect prompt prepares a fresh card that waits for Send", async (t) => {
+test("a token pasted on the connect prompt prepares a fresh card that waits for Send", async (t) => {
   const { container, commits, connects, toolResult, settle } = await mountApprovalTurn(t, {
     replies: [{ state: "failed", errorCode: "reconnect_needed", message: "Reconnect" }, SENT],
   });
   await React.act(async () => click(button(container, "connectors.approval.send")));
   await settle();
   assert.match(container.textContent, /connectors\.approval\.connectToSend/);
-  const yes = findElement(
-    container,
-    (element) =>
-      element.tagName === "BUTTON" &&
-      element.textContent.includes("agentMode.interactions.connection.yes")
+  // Slack connects with a pasted user token, in the card itself.
+  const input = findElement(container, (element) => element.tagName === "INPUT");
+  assert.ok(input, "the card asks for a Slack token");
+  input.value = "xoxp-SECRET";
+  const form = findElement(container, (element) => element.tagName === "FORM");
+  await React.act(async () =>
+    form.dispatchEvent({
+      type: "submit",
+      bubbles: true,
+      defaultPrevented: false,
+      cancelBubble: false,
+      preventDefault() {
+        this.defaultPrevented = true;
+      },
+      stopPropagation() {
+        this.cancelBubble = true;
+      },
+    })
   );
-  await React.act(async () => click(yes));
   await settle();
+  assert.equal(input.value, "", "the token leaves the field once sent");
+  assert.doesNotMatch(container.textContent, /SECRET/);
   assert.equal(commits.length, 1, "connecting has not sent the newly prepared action");
   await React.act(async () => click(button(container, "connectors.approval.send")));
   const result = await toolResult;
-  assert.deepEqual(connects, ["slack"]);
+  assert.deepEqual(connects, [["slack", { token: "xoxp-SECRET" }]]);
   assert.equal(result.data.status, "sent");
   assert.deepEqual(
     commits.map((commit) => commit.actionId),

@@ -67,7 +67,8 @@ const EXPECTED_SHARED_FIELD_DIRECTIONS = {
   "src/components/SnippetsView.tsx": ["auto", "auto", "auto"],
   // A typed answer in any script; an API key, always LTR.
   // A Salesforce sign-in host is always written left to right.
-  "src/components/connectors/ConnectorLoginRow.tsx": ["ltr"],
+  // The Salesforce login domain, then the pasted Slack or Linear token.
+  "src/components/connectors/ConnectorLoginRow.tsx": ["ltr", "ltr"],
   "src/components/dictionary/DictionaryAddField.tsx": ["auto"],
   "src/components/dictionary/DictionaryToolbar.tsx": ["auto"],
   "src/components/dictionary/DictionaryWordList.tsx": ["auto"],
@@ -122,6 +123,8 @@ const EXPECTED_NATIVE_FIELD_DIRECTIONS = {
   "src/components/chat/IssueApprovalFields.tsx": ["auto", "auto"],
   // An API key, always LTR; a typed answer in any script.
   "src/components/chat/interactions/ApiKeyCard.tsx": ["ltr"],
+  // The pasted Slack or Linear token.
+  "src/components/chat/interactions/ConnectionCard.tsx": ["ltr"],
   "src/components/chat/interactions/QuestionsCard.tsx": ["auto"],
   // Replacement text accepts any script; the include switch is the shared Checkbox button.
   "src/components/chat/SalesforceApprovalFields.tsx": ["auto"],

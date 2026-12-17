@@ -180,6 +180,7 @@ import { formatAmount } from "../utils/formatAmount";
 import { enterpriseProviderName, getTranscriptionProvider } from "../models/ModelRegistry";
 import { useManagedScopeResolution } from "../stores/enterpriseIdentityStore";
 import { supportsLiveTranscriptionPreview } from "../utils/transcriptionPreview";
+import { ACCOUNTS_ENABLED } from "../config/accounts";
 
 export type { SettingsSectionType };
 
@@ -1771,7 +1772,21 @@ export default function SettingsPage({
       case "account":
         return (
           <div className="space-y-5">
-            {!AUTH_URL ? (
+            {!ACCOUNTS_ENABLED ? (
+              <>
+                <SectionHeader title={t("settingsPage.account.title")} />
+                <SettingsPanel>
+                  <SettingsPanelRow>
+                    <SettingsRow
+                      label={t("settingsPage.account.accountsOff")}
+                      description={t("settingsPage.account.accountsOffDescription")}
+                    >
+                      <Badge variant="outline">{t("settingsPage.account.disabled")}</Badge>
+                    </SettingsRow>
+                  </SettingsPanelRow>
+                </SettingsPanel>
+              </>
+            ) : !AUTH_URL ? (
               <>
                 <SectionHeader
                   title={t("settingsPage.account.title")}

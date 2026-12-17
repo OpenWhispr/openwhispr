@@ -3,6 +3,7 @@ const fs = require("fs");
 const path = require("path");
 const debugLogger = require("./debugLogger");
 const secretCrypto = require("./secretCrypto");
+const { accountsEnabled } = require("./accountsSwitch");
 
 const tokenFile = () => path.join(app.getPath("userData"), "auth-token.bin");
 
@@ -36,6 +37,9 @@ function persist(token) {
 }
 
 function get() {
+  // Without OpenWhispr accounts (accountsSwitch.js) main holds no session, even
+  // one saved before accounts were turned off; the file is kept for turning them on.
+  if (!accountsEnabled()) return null;
   if (cached !== null) return cached || null;
   try {
     const file = tokenFile();
@@ -67,6 +71,7 @@ function get() {
 function set(token) {
   if (erasingDevice) return { success: false, code: "AUTH_CONTEXT_CHANGED", ...state() };
   if (typeof token !== "string" || !token) return { success: false, ...state() };
+  if (!accountsEnabled()) return { success: false, code: "ACCOUNTS_DISABLED", ...state() };
   const current = get();
   if (current === token) return { success: true, ...state() };
   try {
@@ -132,4 +137,15 @@ function subscribe(listener) {
   return () => listeners.delete(listener);
 }
 
-module.exports = { get, getState, set, setIfGeneration, beginDeviceErase, clear, subscribe };
+const accountsDisabled = () => !accountsEnabled();
+
+module.exports = {
+  get,
+  getState,
+  set,
+  setIfGeneration,
+  beginDeviceErase,
+  clear,
+  subscribe,
+  accountsDisabled,
+};

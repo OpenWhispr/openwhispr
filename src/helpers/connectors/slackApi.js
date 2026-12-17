@@ -41,6 +41,15 @@ const SLACK_PRE_SEND_REJECTIONS = new Set([
   "restricted_action_thread_only_channel",
 ]);
 
+function grantedScopes(header) {
+  if (typeof header !== "string") return null;
+  const scopes = header
+    .split(",")
+    .map((scope) => scope.trim())
+    .filter(Boolean);
+  return scopes.length > 0 ? scopes : null;
+}
+
 function createSlackApi({
   fetchImpl,
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
@@ -102,7 +111,11 @@ function createSlackApi({
         errorCode: "bad_response",
       };
     }
-    if (data.ok === true) return { ok: true, data };
+    if (data.ok === true) {
+      // The scopes the token carries, which Slack names on every answer.
+      const scopes = grantedScopes(response.headers?.get?.("x-oauth-scopes"));
+      return scopes ? { ok: true, data, scopes } : { ok: true, data };
+    }
     const code = typeof data.error === "string" ? data.error : "unknown_error";
     return {
       ok: false,

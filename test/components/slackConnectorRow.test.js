@@ -20,6 +20,23 @@ function click(element) {
   });
 }
 
+function submit(form) {
+  form.dispatchEvent({
+    type: "submit",
+    bubbles: true,
+    defaultPrevented: false,
+    cancelBubble: false,
+    preventDefault() {
+      this.defaultPrevented = true;
+    },
+    stopPropagation() {
+      this.cancelBubble = true;
+    },
+  });
+}
+
+const byTag = (root, tagName) => findElement(root, (element) => element.tagName === tagName);
+
 // No i18next instance is initialized, so buttons render their keys.
 function button(root, label) {
   const found = findElement(
@@ -30,61 +47,33 @@ function button(root, label) {
   return found;
 }
 
-test("Connect runs the browser flow once and says why it failed", async (t) => {
-  let root = null;
-  t.after(async () => {
-    if (root) await React.act(async () => root.unmount());
-  });
+test("Connect asks for a user token, sends it to main once, and says why it was refused", async (t) => {
   const connects = [];
-  installBrowserGlobals(t, {
-    window: {
-      electronAPI: {
-        connectorConnect: async (connectorId) => {
-          connects.push(connectorId);
-          return { status: "failed", errorCode: "oauth_denied" };
-        },
-        connectorStatus: async () => [],
-        onConnectorStatusChanged: () => () => {},
-        connectorRecentActions: async () => [],
-      },
+  const opened = [];
+  const container = await renderDisconnectedRow(t, {
+    connectorConnect: async (connectorId, options) => {
+      connects.push([connectorId, options]);
+      return { status: "failed", errorCode: "token_not_user" };
     },
+    openExternal: async (url) => opened.push(url),
   });
-  const container = installInteractiveDom(t);
-  const vite = await createRendererServer(t, {
-    cachePrefix: "openwhispr-slack-connector-row-test-",
-    mockModules: {
-      "/ui/button": `
-        import React from "react";
-        export function Button(props) { return React.createElement("button", props); }
-      `,
-      "/ui/SettingsSection": `
-        import React from "react";
-        export const SettingsPanelRow = ({ children }) => React.createElement("div", null, children);
-        export const SettingsPanel = SettingsPanelRow;
-      `,
-    },
-  });
-  const [{ ConnectorLoginRow }, { CONNECTOR_ROWS }] = await Promise.all([
-    vite.ssrLoadModule("/components/connectors/ConnectorLoginRow.tsx"),
-    vite.ssrLoadModule("/components/connectors/connectorRows.tsx"),
-  ]);
-  const row = CONNECTOR_ROWS.find((entry) => entry.id === "slack");
-  const { createRoot } = require("react-dom/client");
-  root = createRoot(container);
-  await React.act(async () =>
-    root.render(
-      React.createElement(ConnectorLoginRow, {
-        row,
-        isPaid: true,
-        blockedByOrg: false,
-      })
-    )
-  );
+  assert.equal(byTag(container, "INPUT"), null, "no token field until Connect");
 
   await React.act(async () => click(button(container, "connectors.slack.connect")));
 
-  assert.deepEqual(connects, ["slack"]);
-  assert.match(container.textContent, /connectors\.slack\.errors\.oauth_denied/);
+  const input = byTag(container, "INPUT");
+  assert.ok(input, "the token field opens");
+  assert.equal(input.getAttribute("type") ?? input.type, "password", "the token is masked");
+  await React.act(async () => click(button(container, "connectors.slack.token.open")));
+  assert.deepEqual(opened, ["https://api.slack.com/apps"]);
+
+  input.value = "xoxb-SECRET";
+  await React.act(async () => submit(byTag(container, "FORM")));
+
+  assert.deepEqual(connects, [["slack", { token: "xoxb-SECRET" }]]);
+  assert.equal(input.value, "", "the field is cleared once the token is sent");
+  assert.doesNotMatch(container.textContent, /SECRET/);
+  assert.match(container.textContent, /connectors\.slack\.errors\.token_not_user/);
 });
 
 function deferred() {
@@ -96,7 +85,7 @@ function deferred() {
 }
 
 // A disconnected row whose Connect answers with `connectorConnect`.
-async function renderDisconnectedRow(t, { connectorConnect }) {
+async function renderDisconnectedRow(t, { connectorConnect, ...electronAPI }) {
   let root = null;
   t.after(async () => {
     if (root) await React.act(async () => root.unmount());
@@ -108,6 +97,7 @@ async function renderDisconnectedRow(t, { connectorConnect }) {
         connectorStatus: async () => [],
         onConnectorStatusChanged: () => () => {},
         connectorRecentActions: async () => [],
+        ...electronAPI,
       },
     },
   });
@@ -137,7 +127,6 @@ async function renderDisconnectedRow(t, { connectorConnect }) {
     root.render(
       React.createElement(ConnectorLoginRow, {
         row,
-        isPaid: true,
         blockedByOrg: false,
       })
     )
@@ -145,31 +134,20 @@ async function renderDisconnectedRow(t, { connectorConnect }) {
   return container;
 }
 
-test("Connect stays available while the browser is open, and a new attempt replaces the old", async (t) => {
-  const attempts = [];
-  const container = await renderDisconnectedRow(t, {
-    connectorConnect: () => {
-      const attempt = deferred();
-      attempts.push(attempt);
-      return attempt.promise;
-    },
-  });
+test("while main checks the token the row says so, and a token it takes closes the field", async (t) => {
+  const attempt = deferred();
+  const container = await renderDisconnectedRow(t, { connectorConnect: () => attempt.promise });
 
   await React.act(async () => click(button(container, "connectors.slack.connect")));
+  byTag(container, "INPUT").value = "xoxp-SECRET";
+  await React.act(async () => submit(byTag(container, "FORM")));
   assert.match(container.textContent, /connectors\.slack\.connecting/);
-  await React.act(async () => click(button(container, "connectors.slack.connect")));
-  assert.equal(attempts.length, 2, "an abandoned sign-in doesn't lock Connect");
 
-  // Main cancels the first attempt for the second one.
   await React.act(async () =>
-    attempts[0].resolve({ status: "failed", errorCode: "oauth_cancelled" })
+    attempt.resolve({ status: "connected", accountLabel: "chad", workspaceLabel: "Acme Test" })
   );
-  assert.doesNotMatch(container.textContent, /connectors\.slack\.errors\./);
-  assert.match(container.textContent, /connectors\.slack\.connecting/);
-
-  await React.act(async () => attempts[1].resolve({ status: "failed", errorCode: "oauth_denied" }));
-  assert.match(container.textContent, /connectors\.slack\.errors\.oauth_denied/);
   assert.doesNotMatch(container.textContent, /connectors\.slack\.connecting/);
+  assert.equal(byTag(container, "INPUT"), null);
 });
 
 test("a Connect cancelled by another window's attempt shows no error", async (t) => {
@@ -178,6 +156,8 @@ test("a Connect cancelled by another window's attempt shows no error", async (t)
   });
 
   await React.act(async () => click(button(container, "connectors.slack.connect")));
+  byTag(container, "INPUT").value = "xoxp-SECRET";
+  await React.act(async () => submit(byTag(container, "FORM")));
 
   assert.doesNotMatch(container.textContent, /connectors\.slack\.errors\./);
   assert.doesNotMatch(container.textContent, /connectors\.slack\.connecting/);
@@ -234,7 +214,6 @@ async function renderConnectedRow(t, { connectorDisconnect }) {
     root.render(
       React.createElement(ConnectorLoginRow, {
         row,
-        isPaid: true,
         blockedByOrg: false,
       })
     )

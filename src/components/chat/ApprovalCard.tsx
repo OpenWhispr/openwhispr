@@ -439,7 +439,7 @@ export function ApprovalCard({ entry }: { entry: ApprovalEntry }): ReactElement 
             })}
             working={entry.reconnect === "connecting"}
             error={entry.connectError}
-            onConnect={() => void connectToSend(entry.key)}
+            onConnect={(token) => void connectToSend(entry.key, token)}
             onDismiss={() => dismissReconnect(entry.key)}
           />
         ) : (

@@ -19,17 +19,15 @@ const SHARED_SIX = [
 const ROW_ERRORS = [
   "connect_failed",
   "disconnect_failed",
-  "oauth_denied",
-  "oauth_timeout",
-  "oauth_state_mismatch",
-  "ports_busy",
+  "token_missing",
+  "invalid_token",
+  "network",
+  "rate_limited",
   "token_exchange_failed",
-  "not_configured",
   "connection_changed",
   "signed_out",
   "policy_blocked",
   "policy_unavailable",
-  "permission_not_granted",
 ];
 
 const connectorsIn = (locale) =>
@@ -108,7 +106,7 @@ test("none of the six shared codes falls back to Slack's wording for Linear (fou
   }
 });
 
-test("the Linear row, browser page, card note, link and receipts have copy in every locale", () => {
+test("the Linear row, key field, card note, link and receipts have copy in every locale", () => {
   for (const locale of LOCALES) {
     const connectors = connectorsIn(locale);
     const linear = connectors.linear;
@@ -120,10 +118,7 @@ test("the Linear row, browser page, card note, link and receipts have copy in ev
       ["connectedAs", linear.connectedAs],
       ["needsReconnect", linear.needsReconnect],
       ...ROW_ERRORS.map((code) => [`errors.${code}`, linear.errors[code]]),
-      ...["connectedTitle", "connectedBody", "failedTitle", "failedBody"].map((key) => [
-        `browser.${key}`,
-        linear.browser[key],
-      ]),
+      ...["label", "placeholder", "hint", "open"].map((key) => [`token.${key}`, linear.token[key]]),
       // Each priority the card can show, and "you" as the assignee, in the
       // locale's own words (no English value interpolated into the note).
       ...["urgent", "high", "medium", "low", "none"].map((name) => [
@@ -152,6 +147,8 @@ test("the Linear row, browser page, card note, link and receipts have copy in ev
       assert.doesNotMatch(note, /\{\{/, `${locale}: a note with nothing left to fill in`);
     }
     assert.equal(linear.title, "Linear");
+    assert.equal(linear.browser, undefined, `${locale}: no browser sign-in page is left`);
+    assert.match(linear.token.placeholder, /^lin_api_/);
   }
 });
 

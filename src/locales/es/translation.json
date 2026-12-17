@@ -1399,7 +1399,8 @@
       "generic": "Algo salió mal. Inténtalo de nuevo.",
       "invalidCredentials": "Correo o contraseña incorrectos",
       "invalidEmail": "Introduce un correo válido",
-      "signInDisabledByDevice": "Tu organización desactivó el inicio de sesión en este dispositivo."
+      "signInDisabledByDevice": "Tu organización desactivó el inicio de sesión en este dispositivo.",
+      "accountsDisabled": "Las cuentas de OpenWhispr están desactivadas en esta compilación."
     },
     "getStarted": "Comenzar",
     "legal": {
@@ -2023,7 +2024,9 @@
           "noPassword": "Esta cuenta no tiene una contraseña configurada.",
           "generic": "Algo salió mal. Inténtalo de nuevo."
         }
-      }
+      },
+      "accountsOff": "Las cuentas de OpenWhispr están desactivadas",
+      "accountsOffDescription": "Esta compilación funciona sin iniciar sesión. Para volver a activar las cuentas, OpenWhispr Cloud y la sincronización, define OPENWHISPR_ACCOUNTS=on en tu archivo .env y vuelve a compilar."
     },
     "aiModels": {
       "customSetup": "Configuración personalizada",
@@ -5992,7 +5995,13 @@
       "systemAudioDescription": "Para transcribir reuniones, OpenWhispr necesita el permiso de Audio del Sistema para capturar el audio de otros participantes. Nunca grabamos tu pantalla. Serás dirigido a Ajustes del Sistema para activarlo.",
       "openSettings": "Abrir Ajustes del Sistema",
       "connectFailed": "Error de conexión",
-      "connectFailedDescription": "Se produjo un error al conectar con Google Calendar. Inténtalo de nuevo."
+      "connectFailedDescription": "Se produjo un error al conectar con Google Calendar. Inténtalo de nuevo.",
+      "browser": {
+        "connectedTitle": "Google Calendar está conectado",
+        "connectedBody": "Puedes cerrar esta pestaña y volver a OpenWhispr.",
+        "failedTitle": "Google Calendar no se conectó",
+        "failedBody": "Vuelve a OpenWhispr para intentarlo de nuevo."
+      }
     },
     "microsoftCalendar": {
       "title": "Microsoft Calendar",
@@ -6007,7 +6016,13 @@
       "disconnectDescription": "Ya no se grabarán notas de reuniones de este calendario.",
       "connectFailed": "Error de conexión",
       "identityConflict": "Esta dirección ya está vinculada en este dispositivo. Elige la cuenta de Microsoft original o desconecta primero su calendario en OpenWhispr.",
-      "connectFailedDescription": "Se produjo un error al conectar con Microsoft Calendar. Inténtalo de nuevo."
+      "connectFailedDescription": "Se produjo un error al conectar con Microsoft Calendar. Inténtalo de nuevo.",
+      "browser": {
+        "connectedTitle": "Microsoft Calendar está conectado",
+        "connectedBody": "Puedes cerrar esta pestaña y volver a OpenWhispr.",
+        "failedTitle": "Microsoft Calendar no se conectó",
+        "failedBody": "Vuelve a OpenWhispr para intentarlo de nuevo."
+      }
     },
     "appleCalendar": {
       "title": "Calendario de Apple",
@@ -6387,28 +6402,28 @@
       "connect": "Conectar",
       "reconnect": "Reconectar",
       "disconnect": "Desconectar",
-      "connecting": "Termina de conectar en tu navegador…",
+      "connecting": "Comprobando tu token…",
+      "token": {
+        "label": "Token de usuario de Slack",
+        "placeholder": "xoxp-…",
+        "hint": "Crea una app de Slack para tu espacio de trabajo, añade los permisos de token de usuario chat:write, channels:read, groups:read, im:write, mpim:write, users:read y users:read.email, instálala y pega aquí su User OAuth Token.",
+        "open": "Abrir apps de Slack"
+      },
       "connectedAs": "Conectado como {{account}} en {{workspace}}",
       "needsReconnect": "Slack debe reconectarse.",
       "errors": {
         "connect_failed": "No se pudo conectar Slack. Inténtalo de nuevo.",
         "disconnect_failed": "No se pudo desconectar Slack. Inténtalo de nuevo.",
-        "oauth_denied": "Slack no se conectó porque no se concedió el acceso.",
-        "oauth_timeout": "La conexión tardó demasiado. Inténtalo de nuevo.",
-        "oauth_state_mismatch": "Ese enlace de inicio de sesión estaba caducado. Inténtalo de nuevo.",
-        "ports_busy": "Otra aplicación está usando los puertos que OpenWhispr necesita para conectarse. Ciérrala e inténtalo de nuevo.",
         "token_exchange_failed": "Slack no terminó de conectarse. Inténtalo de nuevo.",
-        "not_configured": "Slack no está disponible en esta versión.",
         "connection_changed": "Tu cuenta o la conexión de Slack cambiaron durante la conexión. Inténtalo de nuevo.",
         "signed_out": "Inicia sesión en OpenWhispr para conectar Slack.",
         "policy_blocked": "Tu organización ha desactivado los conectores.",
-        "policy_unavailable": "No se pudieron comprobar los ajustes de tu organización. Inténtalo de nuevo."
-      },
-      "browser": {
-        "connectedTitle": "Slack está conectado",
-        "connectedBody": "Puedes cerrar esta pestaña y volver a OpenWhispr.",
-        "failedTitle": "Slack no se conectó",
-        "failedBody": "Vuelve a OpenWhispr para intentarlo de nuevo."
+        "policy_unavailable": "No se pudieron comprobar los ajustes de tu organización. Inténtalo de nuevo.",
+        "token_missing": "Pega un token para conectar Slack.",
+        "invalid_token": "Slack no aceptó ese token. Compruébalo e inténtalo de nuevo.",
+        "token_not_user": "Ese no es un token de usuario de Slack. Pega el User OAuth Token, que empieza por xoxp-.",
+        "network": "No se pudo conectar con Slack. Comprueba tu conexión e inténtalo de nuevo.",
+        "rate_limited": "Slack está ocupado en este momento. Inténtalo de nuevo en un minuto."
       },
       "pickDestination": "¿Qué «{{destination}}» quieres decir?"
     },
@@ -6492,29 +6507,27 @@
       "connect": "Conectar",
       "reconnect": "Reconectar",
       "disconnect": "Desconectar",
-      "connecting": "Termina de conectar en tu navegador…",
+      "connecting": "Comprobando tu clave de API…",
+      "token": {
+        "label": "Clave de API de Linear",
+        "placeholder": "lin_api_…",
+        "hint": "Crea una clave de API personal en Linear, en Settings → Security & access, y pégala aquí.",
+        "open": "Abrir ajustes de Linear"
+      },
       "connectedAs": "Conectado como {{account}} en {{workspace}}",
       "needsReconnect": "Linear debe reconectarse.",
       "errors": {
         "connect_failed": "No se pudo conectar Linear. Inténtalo de nuevo.",
         "disconnect_failed": "No se pudo desconectar Linear. Inténtalo de nuevo.",
-        "oauth_denied": "Linear no se conectó porque no se concedió el acceso.",
-        "oauth_timeout": "La conexión tardó demasiado. Inténtalo de nuevo.",
-        "oauth_state_mismatch": "Ese enlace de inicio de sesión estaba caducado. Inténtalo de nuevo.",
-        "ports_busy": "Otra aplicación está usando los puertos que OpenWhispr necesita para conectarse. Ciérrala e inténtalo de nuevo.",
         "token_exchange_failed": "Linear no terminó de conectarse. Inténtalo de nuevo.",
-        "not_configured": "Linear no está disponible en esta versión.",
         "connection_changed": "Tu cuenta o la conexión de Linear cambiaron durante la conexión. Inténtalo de nuevo.",
         "signed_out": "Inicia sesión en OpenWhispr para conectar Linear.",
         "policy_blocked": "Tu organización ha desactivado los conectores.",
         "policy_unavailable": "No se pudieron comprobar los ajustes de tu organización. Inténtalo de nuevo.",
-        "permission_not_granted": "Linear no se conectó porque no se concedieron todos los permisos. Vuelve a conectar y permítelos todos."
-      },
-      "browser": {
-        "connectedTitle": "Linear está conectado",
-        "connectedBody": "Puedes cerrar esta pestaña y volver a OpenWhispr.",
-        "failedTitle": "Linear no se conectó",
-        "failedBody": "Vuelve a OpenWhispr para intentarlo de nuevo."
+        "token_missing": "Pega una clave de API para conectar Linear.",
+        "invalid_token": "Linear no aceptó esa clave de API. Pega una clave de API personal, que empieza por lin_api_.",
+        "network": "No se pudo conectar con Linear. Comprueba tu conexión e inténtalo de nuevo.",
+        "rate_limited": "Linear está ocupado en este momento. Inténtalo de nuevo en un minuto."
       },
       "notes": {
         "priority": {
@@ -6687,8 +6700,6 @@
       "alreadySent": "Ya se hizo para esta solicitud"
     },
     "beta": "Beta",
-    "upsell": "Los conectores se incluyen en los planes de pago. Mejora tu plan para que el asistente trabaje en tus herramientas.",
-    "locked": "Incluido en los planes de pago",
     "salesforce": {
       "title": "Salesforce",
       "description": "Exporta conversaciones revisadas y prepara informes para un cliente seleccionado. Las asociaciones de notas se guardan solo en este dispositivo.",

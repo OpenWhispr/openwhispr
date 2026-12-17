@@ -2,10 +2,8 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const {
   NOW,
-  FIXTURES,
   CONNECTED,
   BINDING,
-  FakeFlowError,
   fakeLinearFetch,
   gql,
   gqlError,
@@ -63,7 +61,6 @@ const HTTP_401 = {
     errors: [{ message: "Authentication required", extensions: { code: "AUTHENTICATION_ERROR" } }],
   },
 };
-const REFRESHED = { body: FIXTURES.refresh };
 const LOGIN_GONE = {
   status: 400,
   body: { error: "invalid_grant", error_description: "synthetic" },
@@ -147,12 +144,7 @@ function stubTeams({ teams = [ENG, DES], projects = { "team-eng": [Q4] }, replie
 
 async function setupLinear(
   script = {},
-  {
-    credential = CONNECTED,
-    configured = true,
-    teams = stubTeams(),
-    randomId = () => CLIENT_UUID,
-  } = {}
+  { credential = CONNECTED, teams = stubTeams(), randomId = () => CLIENT_UUID } = {}
 ) {
   const [connectorModule, { createLinearApi }, { createLinearAuth }] = await Promise.all([
     import("../../../src/helpers/connectors/linearConnector.js"),
@@ -162,16 +154,7 @@ async function setupLinear(
   const linear = fakeLinearFetch(script);
   const api = createLinearApi({ fetchImpl: linear.fetchImpl, sleep: async () => {} });
   const credentials = memoryCredentials(credential, { connectorId: "linear" });
-  const auth = createLinearAuth({
-    api,
-    credentials,
-    getClientId: () => (configured ? "client-1" : null),
-    OAuthFlowError: FakeFlowError,
-    runOAuthLoopbackFlow: async () => {
-      throw new Error("not used in these tests");
-    },
-    now: () => NOW,
-  });
+  const auth = createLinearAuth({ api, credentials, now: () => NOW });
   const connector = connectorModule.createLinearConnector({
     api,
     auth,
@@ -407,26 +390,16 @@ test("search refuses what it can't run, and asks which team, without searching",
   assert.deepEqual(linear.calls, []);
 });
 
-test("search: a refused token refreshes the same login once; refused again needs a reconnect", async () => {
-  const once = await setupLinear({
-    [GRAPHQL]: { LinearSearchIssues: [HTTP_401, searchReply([issueNode(1)])] },
-    [TOKEN]: [REFRESHED],
-  });
-  const found = await once.connector.query("search_issues", { query: "x" }, BOUND);
-  assert.equal(found.status, "ok");
-  assert.deepEqual(
-    ops(once.linear, "LinearSearchIssues").map((call) => call.authorization),
-    ["Bearer access-1", "Bearer access-2"]
-  );
-
-  const twice = await setupLinear({
-    [GRAPHQL]: { LinearSearchIssues: [gqlError("AUTHENTICATION_ERROR")] },
-    [TOKEN]: [REFRESHED],
-  });
-  const refused = await twice.connector.query("search_issues", { query: "x" }, BOUND);
-  assert.deepEqual([refused.status, refused.errorCode], ["failed", "reconnect_needed"]);
-  assert.equal(slot(twice.credentials).needsReconnect, true);
-  assert.equal(ops(twice.linear, "LinearSearchIssues").length, 2);
+test("search: a refused key asks for a new one, with one attempt", async () => {
+  for (const reply of [HTTP_401, gqlError("AUTHENTICATION_ERROR")]) {
+    const { connector, linear, credentials } = await setupLinear({
+      [GRAPHQL]: { LinearSearchIssues: [reply, searchReply([issueNode(1)])] },
+    });
+    const refused = await connector.query("search_issues", { query: "x" }, BOUND);
+    assert.deepEqual([refused.status, refused.errorCode], ["failed", "reconnect_needed"]);
+    assert.equal(slot(credentials).needsReconnect, true);
+    assert.equal(ops(linear, "LinearSearchIssues").length, 1);
+  }
 });
 
 test("search: no network or a Linear outage fails with network", async () => {
@@ -722,26 +695,21 @@ test("text the card would show as nothing never reaches Linear, from the model o
   assert.equal(ops(linear, "LinearCommentCreate")[0].variables.input.body, "Fixed.");
 });
 
-test("a write's client id is made once at prepare and reused by every attempt and its lookup", async () => {
+test("a write's client id is made once at prepare and reused by its lookup", async () => {
   let made = 0;
   const randomId = () => `client-id-${(made += 1)}`;
 
   const create = await setupLinear(
-    {
-      [GRAPHQL]: { LinearIssueCreate: [HTTP_401, reset()], LinearIssue: [FOUND_CREATED] },
-      [TOKEN]: [REFRESHED],
-    },
+    { [GRAPHQL]: { LinearIssueCreate: [reset()], LinearIssue: [FOUND_CREATED] } },
     { randomId }
   );
   const prepared = await prepareCrash(create.connector);
   assert.equal(prepared.payload.id, "client-id-1");
   const created = await create.connector.commit("create_issue", prepared.payload, {}, BOUND);
   assert.equal(created.state, "sent");
-  const creates = ops(create.linear, "LinearIssueCreate");
   assert.deepEqual(
-    creates.map((call) => call.variables.input.id),
-    ["client-id-1", "client-id-1"],
-    "the retry after a refresh sends the same id"
+    ops(create.linear, "LinearIssueCreate").map((call) => call.variables.input.id),
+    ["client-id-1"]
   );
   assert.deepEqual(ops(create.linear, "LinearIssue")[0].variables, { id: "client-id-1" });
 
@@ -749,10 +717,9 @@ test("a write's client id is made once at prepare and reused by every attempt an
     {
       [GRAPHQL]: {
         LinearIssue: [gql({ issue: ENG_123 })],
-        LinearCommentCreate: [HTTP_401, reset()],
+        LinearCommentCreate: [reset()],
         LinearComment: [gql({ comment: { id: "c", url: `${ISSUE_URL}#comment-1` } })],
       },
-      [TOKEN]: [REFRESHED],
     },
     { randomId }
   );
@@ -766,7 +733,7 @@ test("a write's client id is made once at prepare and reused by every attempt an
   assert.equal(posted.state, "sent");
   assert.deepEqual(
     ops(comment.linear, "LinearCommentCreate").map((call) => call.variables.input.id),
-    ["client-id-2", "client-id-2"]
+    ["client-id-2"]
   );
   assert.deepEqual(ops(comment.linear, "LinearComment")[0].variables, { id: "client-id-2" });
   assert.equal(made, 2, "one id per prepared write, none made at Send");
@@ -910,31 +877,25 @@ test("a rate limit with a long wait fails with rate_limited, after one attempt",
   assert.equal(ops(linear, "LinearIssueCreate").length, 1);
 });
 
-test("a 401 refreshes the same login once and creates the same issue once more", async () => {
+test("a 401 at Send asks for a new key and tries nothing more", async () => {
   const { connector, linear, credentials } = await setupLinear({
     [GRAPHQL]: { LinearIssueCreate: [HTTP_401, CREATED] },
-    [TOKEN]: [REFRESHED],
   });
   const prepared = await prepareCrash(connector);
 
   const result = await connector.commit("create_issue", prepared.payload, {}, BOUND);
 
-  assert.equal(result.state, "sent");
-  const creates = ops(linear, "LinearIssueCreate");
-  assert.deepEqual(
-    creates.map((call) => call.authorization),
-    ["Bearer access-1", "Bearer access-2"]
-  );
-  assert.deepEqual(creates[0].variables, creates[1].variables);
-  assert.equal(tokenCalls(linear)[0].form.refresh_token, "refresh-1");
-  assert.equal(slot(credentials).accessToken, "access-2");
-  assert.equal(credentials.generation("acct-1", "linear"), 1, "pending cards stay valid");
+  assert.deepEqual([result.state, result.errorCode], ["failed", "reconnect_needed"]);
+  assert.equal(ops(linear, "LinearIssueCreate").length, 1);
+  assert.equal(ops(linear, "LinearIssue").length, 0, "a refusal is never looked up");
+  assert.equal(slot(credentials).needsReconnect, true);
+  assert.equal(credentials.generation("acct-1", "linear"), 1, "the login is kept");
+  assert.equal(tokenCalls(linear).length, 0, "nothing is refreshed");
 });
 
-test("an AUTHENTICATION_ERROR right after a refresh needs a reconnect, with two attempts in all", async () => {
+test("an AUTHENTICATION_ERROR at Send asks for a new key, with one attempt", async () => {
   const { connector, linear, credentials } = await setupLinear({
     [GRAPHQL]: { LinearIssueCreate: [gqlError("AUTHENTICATION_ERROR")] },
-    [TOKEN]: [REFRESHED],
   });
   const prepared = await prepareCrash(connector);
 
@@ -942,7 +903,7 @@ test("an AUTHENTICATION_ERROR right after a refresh needs a reconnect, with two 
 
   assert.deepEqual([result.state, result.errorCode], ["failed", "reconnect_needed"]);
   assert.equal(slot(credentials).needsReconnect, true);
-  assert.equal(ops(linear, "LinearIssueCreate").length, 2);
+  assert.equal(ops(linear, "LinearIssueCreate").length, 1);
   assert.equal(ops(linear, "LinearIssue").length, 0, "a refusal is never looked up");
 });
 
@@ -979,13 +940,14 @@ test("a reconnect as another Linear user, or a disconnect, before Send sends not
   assert.deepEqual(disconnected.linear.calls, []);
 });
 
-test("a reconnect while refreshing after a 401 never creates as the new login", async () => {
+test("a reconnect racing the reconnect flag after a 401 leaves the new login alone", async () => {
   let credentials;
   const setup = await setupLinear({
-    [GRAPHQL]: { LinearIssueCreate: [HTTP_401, CREATED] },
-    [TOKEN]: [
-      { ...REFRESHED, during: () => credentials.replace("acct-1", "linear", OTHER_LOGIN, 1) },
-    ],
+    [GRAPHQL]: {
+      LinearIssueCreate: [
+        { ...HTTP_401, during: () => credentials.replace("acct-1", "linear", OTHER_LOGIN, 1) },
+      ],
+    },
   });
   credentials = setup.credentials;
   const prepared = await prepareCrash(setup.connector);
@@ -993,10 +955,7 @@ test("a reconnect while refreshing after a 401 never creates as the new login", 
   const result = await setup.connector.commit("create_issue", prepared.payload, {}, BOUND);
 
   assert.deepEqual([result.state, result.errorCode], ["failed", "connection_changed"]);
-  assert.deepEqual(
-    ops(setup.linear, "LinearIssueCreate").map((call) => call.authorization),
-    ["Bearer access-1"]
-  );
+  assert.equal(ops(setup.linear, "LinearIssueCreate").length, 1);
   assert.deepEqual(slot(credentials), OTHER_LOGIN, "nothing was written to the new login");
 });
 
@@ -1238,14 +1197,9 @@ test("the binding and status follow the active account's Linear login", async ()
   assert.deepEqual(await connector.getStatus(), NOT_CONNECTED);
 });
 
-test("without a client id the row is hidden, unless a login is left to disconnect", async () => {
-  const none = await setupLinear({}, { credential: null, configured: false });
-  assert.deepEqual(await none.connector.getStatus(), { ...NOT_CONNECTED, configured: false });
-
-  const leftover = await setupLinear({}, { configured: false });
-  const status = await leftover.connector.getStatus();
-  assert.equal(status.connected, true);
-  assert.equal(status.configured, true);
+test("Linear needs no client id: the row always shows", async () => {
+  const none = await setupLinear({}, { credential: null });
+  assert.deepEqual(await none.connector.getStatus(), { ...NOT_CONNECTED, configured: true });
 });
 
 test("a Linear login is the same account only for the same user in the same workspace", async () => {
@@ -1316,21 +1270,20 @@ test("after a disconnect, a new login lists its teams again instead of reusing t
   assert.deepEqual(listed, ["access-1", "access-1"], "cached once, listed again after revoke");
 });
 
-test("a team lookup Linear refuses for its token refreshes the same login and asks once more", async () => {
+test("a team lookup Linear refuses for its key asks for a new one", async () => {
   const teams = stubTeams({
     replies: [{ ok: false, outcome: "failed", errorCode: "unauthorized" }],
   });
-  const { connector, linear } = await setupLinear({ [TOKEN]: [REFRESHED] }, { teams });
+  const { connector, linear, credentials } = await setupLinear({}, { teams });
 
-  const prepared = await prepareCrash(connector);
-
-  assert.equal(prepared.preview.destinationLabel, "ENG");
-  assert.deepEqual(
-    teams.calls.map(([name, , token]) => [name, token]),
-    [
-      ["resolveTeam", "access-1"],
-      ["resolveTeam", "access-2"],
-    ]
+  const prepared = await connector.prepare(
+    "create_issue",
+    { team: "ENG", title: "Crash", description: "" },
+    BOUND
   );
-  assert.equal(tokenCalls(linear).length, 1);
+
+  assert.deepEqual([prepared.status, prepared.errorCode], ["failed", "reconnect_needed"]);
+  assert.equal(teams.calls.length, 1);
+  assert.equal(slot(credentials).needsReconnect, true);
+  assert.equal(tokenCalls(linear).length, 0);
 });

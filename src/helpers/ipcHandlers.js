@@ -129,6 +129,7 @@ const {
   registerConnectorIpc,
   createConnectorPolicyResolver,
   createConnectorAuthLookup,
+  connectorAccountScopeFrom,
   POLICY_TIMEOUT_MS,
 } = require("./connectors/connectorIpc");
 const { createNoteAttendeesLookup, searchContacts } = require("./connectors/contactSearch");
@@ -9774,6 +9775,9 @@ class IPCHandlers {
     });
 
     ipcMain.handle("auth-begin-oauth-signin", () => {
+      if (!require("./accountsSwitch").accountsEnabled()) {
+        throw new Error("OpenWhispr accounts are turned off in this build");
+      }
       const policy = this.effectivePolicyManager?.getCurrent?.();
       if (policy?.localOnly || policy?.code === "DEVICE_POLICY_INVALID") {
         throw new Error("Sign-in is disabled by device policy");
@@ -10608,15 +10612,22 @@ class IPCHandlers {
           peekPolicy: (options) =>
             this.effectivePolicyManager.peekPolicy({ ...options, accountId: getScope().accountId }),
           getAuthGeneration: () => tokenStore.getState().generation,
+          // Signed out, connectors act for the device's own owner under its
+          // own policy, which the policy manager reads without the network.
+          allowSignedOut: true,
         }),
         // The account bound to the credential in use, the same binding
         // get-active-account-scope serves (not the separately synced
-        // database scope, which lags a sign-in or account switch).
-        getAccountScope: () =>
-          accountScopeBinding.resolveActiveAccountScope({
-            ...tokenStore.getState(),
-            binding: accountScopeBinding.read(),
-          }),
+        // database scope, which lags a sign-in or account switch), or signed
+        // out the device's own.
+        getAccountScope: connectorAccountScopeFrom({
+          getAccountScope: () =>
+            accountScopeBinding.resolveActiveAccountScope({
+              ...tokenStore.getState(),
+              binding: accountScopeBinding.read(),
+            }),
+          getCredentialState: () => tokenStore.getState(),
+        }),
         getSlackWindowTitle: (event) =>
           this.windowManager?.agentWindow?.slackWindowTitle(event) ?? null,
         findContacts: (query) =>

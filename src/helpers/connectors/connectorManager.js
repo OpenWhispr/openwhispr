@@ -354,6 +354,11 @@ const CONNECT_ERROR_CODES = new Set([
   // user never saw one to enter.
   "network",
   "rate_limited",
+  // Slack and Linear: no token was pasted, the provider refused it, or (Slack)
+  // it isn't a user token.
+  "token_missing",
+  "invalid_token",
+  "token_not_user",
 ]);
 
 // A revoke is best effort: nothing may hang on an unreachable provider. The
@@ -525,10 +530,13 @@ function createConnectorManager({
       let credential;
       let replaced = null;
       try {
-        // A sign-in domain reaches only a connector that asks for one.
+        // A sign-in domain, or a pasted token, reaches only a connector that
+        // asks for one.
         const loginDomain = connector.takesLoginDomain ? options.loginDomain : undefined;
+        const token = connector.takesToken ? options.token : undefined;
         credential = await connector.authorize({
           ...(loginDomain ? { loginDomain } : {}),
+          ...(token ? { token } : {}),
           signal: controller.signal,
         });
       } catch (error) {

@@ -98,6 +98,7 @@ import { ActivationModeSelector } from "./ui/ActivationModeSelector";
 import LinuxPttSetupInfo from "./ui/LinuxPttSetupInfo";
 import WaylandShortcutSetupInfo from "./ui/WaylandShortcutSetupInfo";
 import { BIDI_VALUE_TOKEN, BidiInterpolatedText } from "./ui/BidiInterpolatedText";
+import { ACCOUNTS_ENABLED } from "../config/accounts";
 
 interface OnboardingFlowProps {
   onComplete: (options?: { openSettings?: boolean; setupMode?: OnboardingCompletionMode }) => void;
@@ -171,7 +172,7 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
   } = useOnboardingSession();
 
   useEffect(() => {
-    if (!localOnly || session.currentStepId !== "auth") return;
+    if ((!localOnly && ACCOUNTS_ENABLED) || session.currentStepId !== "auth") return;
     setAuthPath("guest");
     goTo("permissions");
   }, [localOnly, session.currentStepId, setAuthPath, goTo]);

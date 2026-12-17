@@ -39,6 +39,23 @@ function button(root, label) {
   return found;
 }
 
+function submit(form) {
+  form.dispatchEvent({
+    type: "submit",
+    bubbles: true,
+    defaultPrevented: false,
+    cancelBubble: false,
+    preventDefault() {
+      this.defaultPrevented = true;
+    },
+    stopPropagation() {
+      this.cancelBubble = true;
+    },
+  });
+}
+
+const byTag = (root, tagName) => findElement(root, (element) => element.tagName === tagName);
+
 const LINEAR = {
   id: "linear",
   connected: true,
@@ -51,10 +68,7 @@ const DISCONNECTED = { ...LINEAR, connected: false, accountLabel: null, workspac
 
 // The Linear entry of CONNECTOR_ROWS in the shared login row, with the real
 // status store loaded from `status`.
-async function renderLinearRow(
-  t,
-  { status, isPaid = true, blockedByOrg = false, electronAPI = {} } = {}
-) {
+async function renderLinearRow(t, { status, blockedByOrg = false, electronAPI = {} } = {}) {
   let root = null;
   t.after(async () => {
     if (root) await React.act(async () => root.unmount());
@@ -93,7 +107,7 @@ async function renderLinearRow(
   const { createRoot } = require("react-dom/client");
   root = createRoot(container);
   await React.act(async () =>
-    root.render(React.createElement(ConnectorLoginRow, { row, isPaid, blockedByOrg }))
+    root.render(React.createElement(ConnectorLoginRow, { row, blockedByOrg }))
   );
   // Let the status load from the mount effect commit.
   await React.act(async () => {});
@@ -114,30 +128,90 @@ test("the Linear row comes just before GitHub and names the user and the workspa
   assert.equal(hasButton(container, "connectors.linear.disconnect"), true);
 });
 
-test("a build without a Linear client id shows no Linear row", async (t) => {
+test("a row main reports as not configured is hidden", async (t) => {
   const { container } = await renderLinearRow(t, {
     status: { ...DISCONNECTED, configured: false },
   });
   assert.equal(container.textContent, "");
 });
 
-test("Connect opens Linear's login and says when a permission was left out", async (t) => {
+test("Connect asks for an API key, sends it to main once, and says why it was refused", async (t) => {
+  const connects = [];
+  const opened = [];
+  const { container } = await renderLinearRow(t, {
+    status: DISCONNECTED,
+    electronAPI: {
+      connectorConnect: async (connectorId, options) => {
+        connects.push([connectorId, options]);
+        return { status: "failed", errorCode: "invalid_token" };
+      },
+      openExternal: async (url) => opened.push(url),
+    },
+  });
+  assert.match(container.textContent, /connectors\.linear\.description/);
+  assert.equal(byTag(container, "INPUT"), null, "no key field until Connect");
+
+  await React.act(async () => click(button(container, "connectors.linear.connect")));
+
+  const input = byTag(container, "INPUT");
+  assert.ok(input, "the key field opens");
+  assert.equal(input.getAttribute("type") ?? input.type, "password", "the token is masked");
+  assert.match(container.textContent, /connectors\.linear\.token\.hint/);
+  await React.act(async () => click(button(container, "connectors.linear.token.open")));
+  assert.deepEqual(opened, ["https://linear.app/settings/account/security"]);
+
+  input.value = "  lin_api_SECRET  ";
+  await React.act(async () => submit(byTag(container, "FORM")));
+
+  assert.deepEqual(connects, [["linear", { token: "lin_api_SECRET" }]]);
+  assert.equal(input.value, "", "the field is cleared once the key is sent");
+  assert.match(container.textContent, /connectors\.linear\.errors\.invalid_token/);
+  assert.ok(byTag(container, "INPUT"), "a refused key leaves the field open to try again");
+});
+
+test("a key Linear accepts closes the field; Cancel closes it without asking main", async (t) => {
   const connects = [];
   const { container } = await renderLinearRow(t, {
     status: DISCONNECTED,
     electronAPI: {
-      connectorConnect: async (connectorId) => {
-        connects.push(connectorId);
-        return { status: "failed", errorCode: "permission_not_granted" };
+      connectorConnect: async (connectorId, options) => {
+        connects.push([connectorId, options]);
+        return { status: "connected", accountLabel: "Dana", workspaceLabel: "Acme" };
       },
     },
   });
-  assert.match(container.textContent, /connectors\.linear\.description/);
 
   await React.act(async () => click(button(container, "connectors.linear.connect")));
+  await React.act(async () => click(button(container, "common.cancel")));
+  assert.equal(byTag(container, "INPUT"), null);
+  assert.equal(hasButton(container, "connectors.linear.connect"), true);
+  assert.deepEqual(connects, []);
 
-  assert.deepEqual(connects, ["linear"]);
-  assert.match(container.textContent, /connectors\.linear\.errors\.permission_not_granted/);
+  await React.act(async () => click(button(container, "connectors.linear.connect")));
+  byTag(container, "INPUT").value = "lin_api_SECRET";
+  await React.act(async () => submit(byTag(container, "FORM")));
+  assert.deepEqual(connects, [["linear", { token: "lin_api_SECRET" }]]);
+  assert.equal(byTag(container, "INPUT"), null);
+});
+
+test("an empty key field sends nothing", async (t) => {
+  const connects = [];
+  const { container } = await renderLinearRow(t, {
+    status: DISCONNECTED,
+    electronAPI: { connectorConnect: async (...args) => connects.push(args) },
+  });
+  await React.act(async () => click(button(container, "connectors.linear.connect")));
+  byTag(container, "INPUT").value = "   ";
+  await React.act(async () => submit(byTag(container, "FORM")));
+  assert.deepEqual(connects, []);
+});
+
+test("Reconnect opens the same key field", async (t) => {
+  const { container } = await renderLinearRow(t, { status: { ...LINEAR, needsReconnect: true } });
+  await React.act(async () => click(button(container, "connectors.linear.reconnect")));
+  assert.ok(byTag(container, "INPUT"));
+  assert.equal(hasButton(container, "connectors.linear.reconnect"), false);
+  assert.equal(hasButton(container, "connectors.linear.disconnect"), true);
 });
 
 test("Disconnect removes the Linear login, not another connector's", async (t) => {
@@ -162,19 +236,6 @@ test("a Linear login that needs reconnecting offers Reconnect and Disconnect", a
   assert.match(container.textContent, /connectors\.linear\.needsReconnect/);
   assert.equal(hasButton(container, "connectors.linear.reconnect"), true);
   assert.equal(hasButton(container, "connectors.linear.disconnect"), true);
-});
-
-test("a free plan can still disconnect a Linear login it has", async (t) => {
-  const connected = await renderLinearRow(t, { status: LINEAR, isPaid: false });
-  assert.equal(hasButton(connected.container, "connectors.linear.disconnect"), true);
-  assert.equal(hasButton(connected.container, "connectors.linear.connect"), false);
-});
-
-test("a free plan without a Linear login still sees what Linear does, with no button", async (t) => {
-  const { container } = await renderLinearRow(t, { status: DISCONNECTED, isPaid: false });
-  assert.match(container.textContent, /connectors\.linear\.description/);
-  assert.equal(hasButton(container, "integrations.api.viewPlans"), false);
-  assert.equal(hasButton(container, "connectors.linear.connect"), false);
 });
 
 test("with connectors turned off by the org, only Disconnect remains for a Linear login", async (t) => {

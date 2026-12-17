@@ -56,10 +56,7 @@ const DISCONNECTED = {
 
 // The Salesforce entry of CONNECTOR_ROWS in the shared login row, with the real
 // status store loaded from `status`.
-async function renderSalesforceRow(
-  t,
-  { status, isPaid = true, blockedByOrg = false, electronAPI = {} } = {}
-) {
+async function renderSalesforceRow(t, { status, blockedByOrg = false, electronAPI = {} } = {}) {
   let root = null;
   t.after(async () => {
     if (root) await React.act(async () => root.unmount());
@@ -98,7 +95,7 @@ async function renderSalesforceRow(
   const { createRoot } = require("react-dom/client");
   root = createRoot(container);
   await React.act(async () =>
-    root.render(React.createElement(ConnectorLoginRow, { row, isPaid, blockedByOrg }))
+    root.render(React.createElement(ConnectorLoginRow, { row, blockedByOrg }))
   );
   // Let the status load from the mount effect commit.
   await React.act(async () => {});

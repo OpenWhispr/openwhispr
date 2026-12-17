@@ -21,6 +21,7 @@ import { requestSignIn } from "../../utils/requestSignIn";
 import { BookOpen, Check, Copy, ExternalLink, Mail } from "../icons";
 import { BillingBlock, BillingBox, BillingRow, PillButton } from "./billing/BillingUi";
 import { FeedbackForm } from "./FeedbackForm";
+import { ACCOUNTS_ENABLED } from "../../config/accounts";
 
 function DiscordIcon({ className }: { className?: string }): ReactElement {
   return (
@@ -87,7 +88,7 @@ export default function HelpSection(): ReactElement {
   // The form replies to the account's address, so it needs one the user verified,
   // and it goes through the cloud, which a local-only device can't reach.
   const formEmail = isSignedIn && user?.emailVerified && !localOnly ? user.email : "";
-  const canSignIn = !isSignedIn && !localOnly && Boolean(AUTH_URL);
+  const canSignIn = ACCOUNTS_ENABLED && !isSignedIn && !localOnly && Boolean(AUTH_URL);
 
   const emailSupport = async (): Promise<void> => {
     const result = await window.electronAPI?.openExternal(supportMailto(diagnostics));

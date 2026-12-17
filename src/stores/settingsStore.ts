@@ -11,6 +11,7 @@ import { resolveSarvamMode, type SarvamMode } from "../utils/sarvam.js";
 import { resolveGeminiTranscriptionMode, type GeminiTranscriptionMode } from "../utils/gemini.js";
 import { GENERATE_NOTES_KEY } from "../helpers/builtinActions";
 import { API_ENDPOINTS } from "../config/constants";
+import { ACCOUNTS_ENABLED } from "../config/accounts";
 import { selectUiLanguage } from "../locales/uiLanguageRuntime";
 import { readStoredAccountScopeUserId } from "../lib/authAccountScope";
 import { ensureAgentNameInDictionary } from "../utils/agentName";
@@ -5195,3 +5196,50 @@ export async function initializeSettings(): Promise<void> {
     );
   }
 }
+
+// OpenWhispr Cloud needs an OpenWhispr account, so a build without accounts
+// (src/config/accounts.ts) moves every selection still on Cloud, the default
+// included, to this device: speech to the local engine, and each AI scope to
+// local with no model, which is how Settings and onboarding write a scope that
+// is off. The user then picks a local model, their own provider key or a
+// self-hosted server. The Voice Assistant's screen scope is left alone: with no
+// model of its own it follows the Voice Assistant's.
+const CLOUD_FREE_LLM_SCOPES: InferenceScope[] = [
+  "dictationCleanup",
+  "dictationAgent",
+  "noteFormatting",
+  "chatIntelligence",
+  "dictationTranslation",
+];
+
+export function moveCloudSelectionsToDevice(): void {
+  if (ACCOUNTS_ENABLED) return;
+  const state = useSettingsStore.getState();
+  const moved: string[] = [];
+  if (state.transcriptionMode === "openwhispr") {
+    state.setTranscriptionMode("local");
+    state.setUseLocalWhisper(true);
+    moved.push("transcriptionMode");
+  }
+  if (state.uploadTranscriptionMode === "openwhispr") {
+    state.setUploadTranscriptionMode("local");
+    state.setUploadUseLocalWhisper(true);
+    moved.push("uploadTranscriptionMode");
+  }
+  if (state.meetingTranscriptionMode === "openwhispr") {
+    state.setMeetingTranscriptionMode("local");
+    state.setMeetingUseLocalWhisper(true);
+    moved.push("meetingTranscriptionMode");
+  }
+  for (const scope of CLOUD_FREE_LLM_SCOPES) {
+    const modeKey = INFERENCE_SCOPES[scope].storeKeys.mode as keyof SettingsState;
+    if (useSettingsStore.getState()[modeKey] !== "openwhispr") continue;
+    setResolvedLLMConfig(scope, { mode: "local", provider: "", model: "" });
+    moved.push(modeKey as string);
+  }
+  if (moved.length > 0) {
+    logger.info("Moved OpenWhispr Cloud selections to this device", { keys: moved }, "settings");
+  }
+}
+
+moveCloudSelectionsToDevice();

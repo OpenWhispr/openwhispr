@@ -1399,7 +1399,8 @@
       "generic": "Something went wrong. Please try again.",
       "invalidCredentials": "Invalid email or password",
       "invalidEmail": "Enter a valid email address",
-      "signInDisabledByDevice": "Sign-in is turned off on this device by your organization."
+      "signInDisabledByDevice": "Sign-in is turned off on this device by your organization.",
+      "accountsDisabled": "OpenWhispr accounts are turned off in this build."
     },
     "getStarted": "Get Started",
     "legal": {
@@ -2743,7 +2744,9 @@
           "noPassword": "No password is set for this account.",
           "generic": "Something went wrong. Please try again."
         }
-      }
+      },
+      "accountsOff": "OpenWhispr accounts are off",
+      "accountsOffDescription": "This build runs without signing in. To turn accounts, OpenWhispr Cloud and sync back on, set OPENWHISPR_ACCOUNTS=on in your .env file and rebuild."
     },
     "aiModels": {
       "customSetup": "Custom Setup",
@@ -6284,7 +6287,13 @@
       "systemAudioDescription": "To transcribe meetings, OpenWhispr needs the System Audio permission to capture other participants' audio. We never record your screen. You'll be taken to System Settings to enable it.",
       "openSettings": "Open System Settings",
       "connectFailed": "Connection Failed",
-      "connectFailedDescription": "Something went wrong while connecting Google Calendar. Please try again."
+      "connectFailedDescription": "Something went wrong while connecting Google Calendar. Please try again.",
+      "browser": {
+        "connectedTitle": "Google Calendar is connected",
+        "connectedBody": "You can close this tab and return to OpenWhispr.",
+        "failedTitle": "Google Calendar wasn't connected",
+        "failedBody": "Return to OpenWhispr to try again."
+      }
     },
     "microsoftCalendar": {
       "title": "Microsoft Calendar",
@@ -6299,7 +6308,13 @@
       "disconnectDescription": "Meeting notes will no longer be recorded from this calendar.",
       "connectFailed": "Connection Failed",
       "identityConflict": "This address is already connected on this device. Choose the original Microsoft account or disconnect its calendar in OpenWhispr first.",
-      "connectFailedDescription": "Something went wrong while connecting Microsoft Calendar. Please try again."
+      "connectFailedDescription": "Something went wrong while connecting Microsoft Calendar. Please try again.",
+      "browser": {
+        "connectedTitle": "Microsoft Calendar is connected",
+        "connectedBody": "You can close this tab and return to OpenWhispr.",
+        "failedTitle": "Microsoft Calendar wasn't connected",
+        "failedBody": "Return to OpenWhispr to try again."
+      }
     },
     "appleCalendar": {
       "title": "Apple Calendar",
@@ -6679,28 +6694,28 @@
       "connect": "Connect",
       "reconnect": "Reconnect",
       "disconnect": "Disconnect",
-      "connecting": "Finish connecting in your browser…",
+      "connecting": "Checking your token…",
+      "token": {
+        "label": "Slack user token",
+        "placeholder": "xoxp-…",
+        "hint": "Create a Slack app for your workspace, add the user token scopes chat:write, channels:read, groups:read, im:write, mpim:write, users:read and users:read.email, install it, and paste its User OAuth Token here.",
+        "open": "Open Slack apps"
+      },
       "connectedAs": "Connected as {{account}} in {{workspace}}",
       "needsReconnect": "Slack needs to be reconnected.",
       "errors": {
         "connect_failed": "Couldn't connect Slack. Try again.",
         "disconnect_failed": "Couldn't disconnect Slack. Try again.",
-        "oauth_denied": "Slack wasn't connected because access wasn't allowed.",
-        "oauth_timeout": "Connecting took too long. Try again.",
-        "oauth_state_mismatch": "That sign-in link was out of date. Try again.",
-        "ports_busy": "Another app is using the ports OpenWhispr needs to connect. Close it and try again.",
         "token_exchange_failed": "Slack didn't finish connecting. Try again.",
-        "not_configured": "Slack isn't available in this build.",
         "connection_changed": "Your account or Slack connection changed while connecting. Try again.",
         "signed_out": "Sign in to OpenWhispr to connect Slack.",
         "policy_blocked": "Connectors are turned off by your organization.",
-        "policy_unavailable": "Couldn't check your organization's settings. Try again."
-      },
-      "browser": {
-        "connectedTitle": "Slack is connected",
-        "connectedBody": "You can close this tab and return to OpenWhispr.",
-        "failedTitle": "Slack wasn't connected",
-        "failedBody": "Return to OpenWhispr to try again."
+        "policy_unavailable": "Couldn't check your organization's settings. Try again.",
+        "token_missing": "Paste a token to connect Slack.",
+        "invalid_token": "Slack didn't accept that token. Check it and try again.",
+        "token_not_user": "That isn't a Slack user token. Paste the User OAuth Token, which starts with xoxp-.",
+        "network": "Couldn't reach Slack. Check your connection and try again.",
+        "rate_limited": "Slack is busy right now. Try again in a minute."
       },
       "pickDestination": "Which “{{destination}}” did you mean?"
     },
@@ -6784,29 +6799,27 @@
       "connect": "Connect",
       "reconnect": "Reconnect",
       "disconnect": "Disconnect",
-      "connecting": "Finish connecting in your browser…",
+      "connecting": "Checking your API key…",
+      "token": {
+        "label": "Linear API key",
+        "placeholder": "lin_api_…",
+        "hint": "Create a personal API key in Linear under Settings → Security & access, and paste it here.",
+        "open": "Open Linear settings"
+      },
       "connectedAs": "Connected as {{account}} in {{workspace}}",
       "needsReconnect": "Linear needs to be reconnected.",
       "errors": {
         "connect_failed": "Couldn't connect Linear. Try again.",
         "disconnect_failed": "Couldn't disconnect Linear. Try again.",
-        "oauth_denied": "Linear wasn't connected because access wasn't allowed.",
-        "oauth_timeout": "Connecting took too long. Try again.",
-        "oauth_state_mismatch": "That sign-in link was out of date. Try again.",
-        "ports_busy": "Another app is using the ports OpenWhispr needs to connect. Close it and try again.",
         "token_exchange_failed": "Linear didn't finish connecting. Try again.",
-        "not_configured": "Linear isn't available in this build.",
         "connection_changed": "Your account or Linear connection changed while connecting. Try again.",
         "signed_out": "Sign in to OpenWhispr to connect Linear.",
         "policy_blocked": "Connectors are turned off by your organization.",
         "policy_unavailable": "Couldn't check your organization's settings. Try again.",
-        "permission_not_granted": "Linear wasn't connected because not every permission was granted. Connect again and allow all of them."
-      },
-      "browser": {
-        "connectedTitle": "Linear is connected",
-        "connectedBody": "You can close this tab and return to OpenWhispr.",
-        "failedTitle": "Linear wasn't connected",
-        "failedBody": "Return to OpenWhispr to try again."
+        "token_missing": "Paste an API key to connect Linear.",
+        "invalid_token": "Linear didn't accept that API key. Paste a personal API key, which starts with lin_api_.",
+        "network": "Couldn't reach Linear. Check your connection and try again.",
+        "rate_limited": "Linear is busy right now. Try again in a minute."
       },
       "notes": {
         "priority": {
@@ -6979,8 +6992,6 @@
       "alreadySent": "Already done for this request"
     },
     "beta": "Beta",
-    "upsell": "Connectors are included with paid plans. Upgrade to let the assistant work in your tools.",
-    "locked": "Included with paid plans",
     "salesforce": {
       "title": "Salesforce",
       "description": "Export reviewed conversations and prepare briefings for a selected customer. Note associations are stored only on this device.",

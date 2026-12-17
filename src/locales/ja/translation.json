@@ -1401,7 +1401,8 @@
       "generic": "問題が発生しました。もう一度お試しください。",
       "invalidCredentials": "メールアドレスまたはパスワードが正しくありません",
       "invalidEmail": "有効なメールアドレスを入力してください",
-      "signInDisabledByDevice": "組織により、このデバイスでのサインインは無効になっています。"
+      "signInDisabledByDevice": "組織により、このデバイスでのサインインは無効になっています。",
+      "accountsDisabled": "このビルドでは OpenWhispr アカウントが無効になっています。"
     },
     "getStarted": "はじめる",
     "legal": {
@@ -1971,7 +1972,9 @@
           "noPassword": "このアカウントにはパスワードが設定されていません。",
           "generic": "問題が発生しました。もう一度お試しください。"
         }
-      }
+      },
+      "accountsOff": "OpenWhispr アカウントは無効です",
+      "accountsOffDescription": "このビルドはサインインせずに動作します。アカウント、OpenWhispr Cloud、同期を再び有効にするには、.env ファイルで OPENWHISPR_ACCOUNTS=on を設定してビルドし直してください。"
     },
     "aiModels": {
       "customSetup": "カスタム設定",
@@ -5916,7 +5919,13 @@
       "systemAudioDescription": "会議を文字起こしするには、OpenWhispr に他の参加者の音声を録音するためのシステムオーディオの権限が必要です。画面を録画することはありません。システム設定に移動して有効にします。",
       "openSettings": "システム設定を開く",
       "connectFailed": "接続に失敗しました",
-      "connectFailedDescription": "Google Calendar への接続中にエラーが発生しました。もう一度お試しください。"
+      "connectFailedDescription": "Google Calendar への接続中にエラーが発生しました。もう一度お試しください。",
+      "browser": {
+        "connectedTitle": "Google カレンダーが接続されました",
+        "connectedBody": "このタブを閉じてOpenWhisprに戻ることができます。",
+        "failedTitle": "Google カレンダーは接続されませんでした",
+        "failedBody": "OpenWhisprに戻ってもう一度お試しください。"
+      }
     },
     "microsoftCalendar": {
       "title": "Microsoft カレンダー",
@@ -5931,7 +5940,13 @@
       "disconnectDescription": "このカレンダーからの会議メモは記録されなくなります。",
       "connectFailed": "接続に失敗しました",
       "identityConflict": "このメールアドレスはこのデバイスですでに連携されています。元の Microsoft アカウントを選択するか、先に OpenWhispr でそのカレンダーの連携を解除してください。",
-      "connectFailedDescription": "Microsoft Calendar への接続中にエラーが発生しました。もう一度お試しください。"
+      "connectFailedDescription": "Microsoft Calendar への接続中にエラーが発生しました。もう一度お試しください。",
+      "browser": {
+        "connectedTitle": "Microsoft カレンダーが接続されました",
+        "connectedBody": "このタブを閉じてOpenWhisprに戻ることができます。",
+        "failedTitle": "Microsoft カレンダーは接続されませんでした",
+        "failedBody": "OpenWhisprに戻ってもう一度お試しください。"
+      }
     },
     "appleCalendar": {
       "title": "Apple カレンダー",
@@ -6311,28 +6326,28 @@
       "connect": "接続",
       "reconnect": "再接続",
       "disconnect": "接続を解除",
-      "connecting": "ブラウザで接続を完了してください…",
+      "connecting": "トークンを確認しています…",
+      "token": {
+        "label": "Slackユーザートークン",
+        "placeholder": "xoxp-…",
+        "hint": "ワークスペース用のSlackアプリを作成し、ユーザートークンのスコープ chat:write、channels:read、groups:read、im:write、mpim:write、users:read、users:read.email を追加してインストールし、そのUser OAuth Tokenをここに貼り付けてください。",
+        "open": "Slackアプリを開く"
+      },
       "connectedAs": "{{workspace}} の {{account}} として接続済み",
       "needsReconnect": "Slackを再接続する必要があります。",
       "errors": {
         "connect_failed": "Slackを接続できませんでした。もう一度お試しください。",
         "disconnect_failed": "Slackの接続を解除できませんでした。もう一度お試しください。",
-        "oauth_denied": "アクセスが許可されなかったため、Slackは接続されませんでした。",
-        "oauth_timeout": "接続に時間がかかりすぎました。もう一度お試しください。",
-        "oauth_state_mismatch": "そのサインインリンクは期限切れでした。もう一度お試しください。",
-        "ports_busy": "OpenWhisprが接続に必要なポートを別のアプリが使用しています。そのアプリを閉じてから、もう一度お試しください。",
         "token_exchange_failed": "Slackの接続が完了しませんでした。もう一度お試しください。",
-        "not_configured": "このビルドではSlackを利用できません。",
         "connection_changed": "接続中にアカウントまたはSlackの接続が変わりました。もう一度お試しください。",
         "signed_out": "Slackを接続するにはOpenWhisprにサインインしてください。",
         "policy_blocked": "組織によってコネクタが無効にされています。",
-        "policy_unavailable": "組織の設定を確認できませんでした。もう一度お試しください。"
-      },
-      "browser": {
-        "connectedTitle": "Slackが接続されました",
-        "connectedBody": "このタブを閉じてOpenWhisprに戻ることができます。",
-        "failedTitle": "Slackは接続されませんでした",
-        "failedBody": "OpenWhisprに戻ってもう一度お試しください。"
+        "policy_unavailable": "組織の設定を確認できませんでした。もう一度お試しください。",
+        "token_missing": "Slackに接続するにはトークンを貼り付けてください。",
+        "invalid_token": "Slackがこのトークンを受け付けませんでした。確認して、もう一度お試しください。",
+        "token_not_user": "これはSlackのユーザートークンではありません。xoxp- で始まるUser OAuth Tokenを貼り付けてください。",
+        "network": "Slackに接続できませんでした。接続を確認して、もう一度お試しください。",
+        "rate_limited": "Slackが混み合っています。1分後にもう一度お試しください。"
       },
       "pickDestination": "どの「{{destination}}」ですか？"
     },
@@ -6416,29 +6431,27 @@
       "connect": "接続",
       "reconnect": "再接続",
       "disconnect": "接続を解除",
-      "connecting": "ブラウザで接続を完了してください…",
+      "connecting": "APIキーを確認しています…",
+      "token": {
+        "label": "Linear APIキー",
+        "placeholder": "lin_api_…",
+        "hint": "LinearのSettings → Security & accessで個人用APIキーを作成し、ここに貼り付けてください。",
+        "open": "Linearの設定を開く"
+      },
       "connectedAs": "{{workspace}} の {{account}} として接続済み",
       "needsReconnect": "Linearを再接続する必要があります。",
       "errors": {
         "connect_failed": "Linearを接続できませんでした。もう一度お試しください。",
         "disconnect_failed": "Linearの接続を解除できませんでした。もう一度お試しください。",
-        "oauth_denied": "アクセスが許可されなかったため、Linearは接続されませんでした。",
-        "oauth_timeout": "接続に時間がかかりすぎました。もう一度お試しください。",
-        "oauth_state_mismatch": "そのサインインリンクは期限切れでした。もう一度お試しください。",
-        "ports_busy": "OpenWhisprが接続に必要なポートを別のアプリが使用しています。そのアプリを閉じてから、もう一度お試しください。",
         "token_exchange_failed": "Linearの接続が完了しませんでした。もう一度お試しください。",
-        "not_configured": "このビルドではLinearを利用できません。",
         "connection_changed": "接続中にアカウントまたはLinearの接続が変わりました。もう一度お試しください。",
         "signed_out": "Linearを接続するにはOpenWhisprにサインインしてください。",
         "policy_blocked": "組織によってコネクタが無効にされています。",
         "policy_unavailable": "組織の設定を確認できませんでした。もう一度お試しください。",
-        "permission_not_granted": "すべての権限が許可されなかったため、Linearは接続されませんでした。もう一度接続し、すべて許可してください。"
-      },
-      "browser": {
-        "connectedTitle": "Linearが接続されました",
-        "connectedBody": "このタブを閉じてOpenWhisprに戻ることができます。",
-        "failedTitle": "Linearは接続されませんでした",
-        "failedBody": "OpenWhisprに戻ってもう一度お試しください。"
+        "token_missing": "Linearに接続するにはAPIキーを貼り付けてください。",
+        "invalid_token": "LinearがこのAPIキーを受け付けませんでした。lin_api_ で始まる個人用APIキーを貼り付けてください。",
+        "network": "Linearに接続できませんでした。接続を確認して、もう一度お試しください。",
+        "rate_limited": "Linearが混み合っています。1分後にもう一度お試しください。"
       },
       "notes": {
         "priority": {
@@ -6611,8 +6624,6 @@
       "alreadySent": "このリクエストで既に実行済みです"
     },
     "beta": "ベータ",
-    "upsell": "コネクタは有料プランに含まれています。アップグレードすると、アシスタントがあなたのツールで操作できるようになります。",
-    "locked": "有料プランに含まれます",
     "salesforce": {
       "title": "Salesforce",
       "description": "確認済みの会話をエクスポートし、選択した顧客の概要を作成します。ノートの関連付けはこのデバイスにのみ保存されます。",

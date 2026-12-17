@@ -807,7 +807,13 @@
       "systemAudioDescription": "لتفريغ الاجتماعات، يحتاج OpenWhispr إلى إذن صوت النظام لالتقاط صوت المشاركين الآخرين. نحن لا نسجل شاشتك أبدًا. سيتم توجيهك إلى إعدادات النظام لتمكين ذلك.",
       "openSettings": "فتح إعدادات النظام",
       "connectFailed": "فشل الاتصال",
-      "connectFailedDescription": "حدث خطأ ما أثناء الاتصال بتقويم Google. يرجى المحاولة مرة أخرى."
+      "connectFailedDescription": "حدث خطأ ما أثناء الاتصال بتقويم Google. يرجى المحاولة مرة أخرى.",
+      "browser": {
+        "connectedTitle": "تم توصيل تقويم Google",
+        "connectedBody": "يمكنك إغلاق هذا التبويب والعودة إلى OpenWhispr.",
+        "failedTitle": "لم يتم توصيل تقويم Google",
+        "failedBody": "عد إلى OpenWhispr للمحاولة مرة أخرى."
+      }
     },
     "microsoftCalendar": {
       "title": "تقويم Microsoft",
@@ -822,7 +828,13 @@
       "disconnectDescription": "لن يتم تسجيل ملاحظات الاجتماع من هذا التقويم بعد الآن.",
       "connectFailed": "فشل الاتصال",
       "identityConflict": "هذا العنوان مرتبط بالفعل على هذا الجهاز. اختر حساب Microsoft الأصلي أو افصل تقويمه في OpenWhispr أولاً.",
-      "connectFailedDescription": "حدث خطأ ما أثناء الاتصال بتقويم Microsoft. يرجى المحاولة مرة أخرى."
+      "connectFailedDescription": "حدث خطأ ما أثناء الاتصال بتقويم Microsoft. يرجى المحاولة مرة أخرى.",
+      "browser": {
+        "connectedTitle": "تم توصيل تقويم Microsoft",
+        "connectedBody": "يمكنك إغلاق هذا التبويب والعودة إلى OpenWhispr.",
+        "failedTitle": "لم يتم توصيل تقويم Microsoft",
+        "failedBody": "عد إلى OpenWhispr للمحاولة مرة أخرى."
+      }
     },
     "appleCalendar": {
       "title": "تقويم Apple",
@@ -1202,28 +1214,28 @@
       "connect": "ربط",
       "reconnect": "إعادة الربط",
       "disconnect": "قطع الربط",
-      "connecting": "أكمل الربط في متصفحك…",
+      "connecting": "جارٍ التحقّق من الرمز…",
+      "token": {
+        "label": "رمز مستخدم Slack",
+        "placeholder": "xoxp-…",
+        "hint": "أنشئ تطبيق Slack لمساحة عملك، وأضف نطاقات رمز المستخدم chat:write، channels:read، groups:read، im:write، mpim:write، users:read، users:read.email، ثم ثبّته والصق هنا رمز User OAuth Token الخاص به.",
+        "open": "فتح تطبيقات Slack"
+      },
       "connectedAs": "متصل بصفتك {{account}} في {{workspace}}",
       "needsReconnect": "يلزم إعادة ربط Slack.",
       "errors": {
         "connect_failed": "تعذّر ربط Slack. حاول مرة أخرى.",
         "disconnect_failed": "تعذّر قطع ربط Slack. حاول مرة أخرى.",
-        "oauth_denied": "لم يتم ربط Slack لأن الإذن لم يُمنح.",
-        "oauth_timeout": "استغرق الربط وقتًا طويلاً. حاول مرة أخرى.",
-        "oauth_state_mismatch": "رابط تسجيل الدخول هذا كان قديمًا. حاول مرة أخرى.",
-        "ports_busy": "يستخدم تطبيق آخر المنافذ التي يحتاجها OpenWhispr للربط. أغلقه وحاول مرة أخرى.",
         "token_exchange_failed": "لم يكمل Slack عملية الربط. حاول مرة أخرى.",
-        "not_configured": "Slack غير متاح في هذا الإصدار.",
         "connection_changed": "تغيّر حسابك أو اتصال Slack أثناء الربط. حاول مرة أخرى.",
         "signed_out": "سجّل الدخول إلى OpenWhispr لربط Slack.",
         "policy_blocked": "أوقفت مؤسستك تشغيل الموصلات.",
-        "policy_unavailable": "تعذّر التحقق من إعدادات مؤسستك. حاول مرة أخرى."
-      },
-      "browser": {
-        "connectedTitle": "تم توصيل Slack",
-        "connectedBody": "يمكنك إغلاق هذا التبويب والعودة إلى OpenWhispr.",
-        "failedTitle": "لم يتم توصيل Slack",
-        "failedBody": "عد إلى OpenWhispr للمحاولة مرة أخرى."
+        "policy_unavailable": "تعذّر التحقق من إعدادات مؤسستك. حاول مرة أخرى.",
+        "token_missing": "الصق رمزًا لربط Slack.",
+        "invalid_token": "لم يقبل Slack هذا الرمز. تحقّق منه وحاول مرة أخرى.",
+        "token_not_user": "هذا ليس رمز مستخدم Slack. الصق User OAuth Token الذي يبدأ بـ xoxp-.",
+        "network": "تعذّر الوصول إلى Slack. تحقّق من اتصالك وحاول مرة أخرى.",
+        "rate_limited": "Slack مشغول الآن. حاول مرة أخرى بعد دقيقة."
       },
       "pickDestination": "أيّ «{{destination}}» تقصد؟"
     },
@@ -1307,29 +1319,27 @@
       "connect": "ربط",
       "reconnect": "إعادة الربط",
       "disconnect": "قطع الربط",
-      "connecting": "أكمل الربط في متصفحك…",
+      "connecting": "جارٍ التحقّق من مفتاح API…",
+      "token": {
+        "label": "مفتاح API لـ Linear",
+        "placeholder": "lin_api_…",
+        "hint": "أنشئ مفتاح API شخصيًا في Linear من Settings → Security & access، ثم الصقه هنا.",
+        "open": "فتح إعدادات Linear"
+      },
       "connectedAs": "متصل بصفتك {{account}} في {{workspace}}",
       "needsReconnect": "يلزم إعادة ربط Linear.",
       "errors": {
         "connect_failed": "تعذّر ربط Linear. حاول مرة أخرى.",
         "disconnect_failed": "تعذّر قطع ربط Linear. حاول مرة أخرى.",
-        "oauth_denied": "لم يتم ربط Linear لأن الإذن لم يُمنح.",
-        "oauth_timeout": "استغرق الربط وقتًا طويلاً. حاول مرة أخرى.",
-        "oauth_state_mismatch": "رابط تسجيل الدخول هذا كان قديمًا. حاول مرة أخرى.",
-        "ports_busy": "يستخدم تطبيق آخر المنافذ التي يحتاجها OpenWhispr للربط. أغلقه وحاول مرة أخرى.",
         "token_exchange_failed": "لم يكمل Linear عملية الربط. حاول مرة أخرى.",
-        "not_configured": "Linear غير متاح في هذا الإصدار.",
         "connection_changed": "تغيّر حسابك أو اتصال Linear أثناء الربط. حاول مرة أخرى.",
         "signed_out": "سجّل الدخول إلى OpenWhispr لربط Linear.",
         "policy_blocked": "أوقفت مؤسستك تشغيل الموصلات.",
         "policy_unavailable": "تعذّر التحقق من إعدادات مؤسستك. حاول مرة أخرى.",
-        "permission_not_granted": "لم يتم ربط Linear لأن بعض الأذونات لم تُمنح. أعد الربط واسمح بها جميعًا."
-      },
-      "browser": {
-        "connectedTitle": "تم توصيل Linear",
-        "connectedBody": "يمكنك إغلاق هذا التبويب والعودة إلى OpenWhispr.",
-        "failedTitle": "لم يتم توصيل Linear",
-        "failedBody": "عد إلى OpenWhispr للمحاولة مرة أخرى."
+        "token_missing": "الصق مفتاح API لربط Linear.",
+        "invalid_token": "لم يقبل Linear مفتاح API هذا. الصق مفتاح API شخصيًا يبدأ بـ lin_api_.",
+        "network": "تعذّر الوصول إلى Linear. تحقّق من اتصالك وحاول مرة أخرى.",
+        "rate_limited": "Linear مشغول الآن. حاول مرة أخرى بعد دقيقة."
       },
       "notes": {
         "priority": {
@@ -1502,8 +1512,6 @@
       "alreadySent": "تم تنفيذه بالفعل لهذا الطلب"
     },
     "beta": "تجريبي",
-    "upsell": "الموصلات متاحة في الخطط المدفوعة. قم بالترقية ليعمل المساعد في أدواتك.",
-    "locked": "متاح ضمن الخطط المدفوعة",
     "salesforce": {
       "title": "Salesforce",
       "description": "صدّر المحادثات التي تمت مراجعتها وأعد ملخصات لعميل محدد. تُحفظ روابط الملاحظات على هذا الجهاز فقط.",
@@ -1889,7 +1897,8 @@
       "generic": "حدث خطأ ما. يرجى المحاولة مرة أخرى.",
       "invalidCredentials": "البريد الإلكتروني أو كلمة المرور غير صالحة",
       "invalidEmail": "أدخل عنوان بريد إلكتروني صالحًا",
-      "signInDisabledByDevice": "عطّلت مؤسستك تسجيل الدخول على هذا الجهاز."
+      "signInDisabledByDevice": "عطّلت مؤسستك تسجيل الدخول على هذا الجهاز.",
+      "accountsDisabled": "حسابات OpenWhispr معطّلة في هذا الإصدار."
     },
     "getStarted": "البدء",
     "legal": {
@@ -5935,7 +5944,9 @@
           "noPassword": "لم يتم تعيين كلمة مرور لهذا الحساب.",
           "generic": "حدث خطأ ما. يرجى المحاولة مرة أخرى."
         }
-      }
+      },
+      "accountsOff": "حسابات OpenWhispr معطّلة",
+      "accountsOffDescription": "يعمل هذا الإصدار دون تسجيل الدخول. لإعادة تشغيل الحسابات وOpenWhispr Cloud والمزامنة، اضبط OPENWHISPR_ACCOUNTS=on في ملف .env وأعد البناء."
     },
     "aiModels": {
       "customSetup": "إعداد مخصص",

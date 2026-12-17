@@ -195,7 +195,7 @@ test("Esc in a question card dismisses it, and never reaches the window", async 
 });
 
 test("Esc on a connection card stays in the card and leaves it waiting", async (t) => {
-  const card = await mountCard(t, { kind: "connection", target: "slack", reason: "To post it" });
+  const card = await mountCard(t, { kind: "connection", target: "gmail", reason: "To send it" });
   let reachedWindow = 0;
   card.happyWindow.addEventListener("keydown", () => (reachedWindow += 1));
   await card.press(card.button("Yes"), "Escape");
@@ -207,7 +207,7 @@ test("a connection card runs the real connect on Yes, and X dismisses it", async
   const connects = [];
   const card = await mountCard(
     t,
-    { kind: "connection", target: "slack", reason: "So I can post it" },
+    { kind: "connection", target: "gmail", reason: "So I can send it" },
     {
       connectorConnect: (target) => {
         connects.push(target);
@@ -216,18 +216,53 @@ test("a connection card runs the real connect on Yes, and X dismisses it", async
       connectorCancelConnect: async (target) => connects.push(`cancel:${target}`),
     }
   );
-  assert.match(card.host.textContent, /Connect Slack/);
-  assert.match(card.host.textContent, /So I can post it/);
+  assert.match(card.host.textContent, /Connect Gmail/);
+  assert.match(card.host.textContent, /So I can send it/);
   assert.ok(card.host.querySelector("img"), "the service's logo");
 
   await card.click(card.button("Yes"));
-  assert.deepEqual(connects, ["slack"]);
+  assert.deepEqual(connects, ["gmail"]);
   assert.equal(card.button("Yes"), undefined, "never claims it connected; Yes goes while it runs");
   assert.match(card.host.textContent, /Finish connecting in your browser/);
 
   await card.click(card.button("Cancel"));
-  assert.deepEqual(connects, ["slack", "cancel:slack"]);
+  assert.deepEqual(connects, ["gmail", "cancel:gmail"]);
   assert.deepEqual(card.results, [{ status: "cancelled" }]);
+});
+
+test("a Slack connection card takes a pasted token in the card, never a browser sign-in", async (t) => {
+  const connects = [];
+  const opened = [];
+  const card = await mountCard(
+    t,
+    { kind: "connection", target: "slack", reason: "So I can post it" },
+    {
+      connectorConnect: (target, options) => {
+        connects.push([target, options]);
+        return new Promise(() => {});
+      },
+      openExternal: async (url) => opened.push(url),
+    }
+  );
+  assert.match(card.host.textContent, /Connect Slack/);
+  assert.equal(card.button("Yes"), undefined, "the token field stands in for Yes");
+  const input = card.host.querySelector("input");
+  assert.ok(input, "the card asks for the token");
+  assert.equal(input.type, "password");
+  assert.equal(input.getAttribute("value"), null, "the token is never a controlled value");
+
+  await card.click(card.button("Open Slack apps"));
+  assert.deepEqual(opened, ["https://api.slack.com/apps"]);
+
+  await card.type(input, "  xoxp-SECRET ");
+  await React.act(async () =>
+    card.host
+      .querySelector("form")
+      .dispatchEvent(new card.happyWindow.Event("submit", { bubbles: true, cancelable: true }))
+  );
+  assert.deepEqual(connects, [["slack", { token: "xoxp-SECRET" }]]);
+  assert.doesNotMatch(card.host.textContent, /SECRET/);
+  assert.match(card.host.textContent, /Checking your token/);
 });
 
 test("Allow captures the screen and says so while it does", async (t) => {
@@ -483,12 +518,12 @@ test("a connect card says what connecting is for when the model doesn't", async 
 test("a connect that didn't happen is worded as the service's Settings row words it", async (t) => {
   const card = await mountCard(
     t,
-    { kind: "connection", target: "slack" },
+    { kind: "connection", target: "gmail" },
     { connectorConnect: async () => ({ status: "failed", errorCode: "oauth_denied" }) }
   );
   await card.click(card.button("Yes"));
   await card.wait(0);
-  assert.match(card.host.textContent, /Slack wasn't connected because access wasn't allowed\./);
+  assert.match(card.host.textContent, /Gmail wasn't connected because access wasn't allowed\./);
 });
 
 test("a card for any calendar has a translated title", async (t) => {

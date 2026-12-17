@@ -1,6 +1,10 @@
 const { connectorPolicyState, policyRefusal } = require("./connectorPolicy");
 
 const POLICY_TIMEOUT_MS = 1500;
+// Signed out of OpenWhispr, connector logins and receipts belong to this
+// device's own owner, kept apart from every OpenWhispr account's. Account ids
+// are UUIDs, so this can never be one.
+const LOCAL_CONNECTOR_ACCOUNT_ID = "local-device";
 // A name or part of an address; anything longer is not a lookup.
 const MAX_CONTACT_QUERY_LENGTH = 200;
 // More than any meeting invite; a longer list is cut, not refused.
@@ -59,6 +63,7 @@ function createConnectorPolicyResolver({
   timeoutMs = POLICY_TIMEOUT_MS,
   classifySnapshot = connectorPolicyState,
   fallbackOnUnavailable = false,
+  allowSignedOut = false,
 }) {
   // The deadline and the failure handling cover the whole resolution,
   // including the auth-header lookup: nothing here can hang or throw.
@@ -70,9 +75,9 @@ function createConnectorPolicyResolver({
       const expectedAuthGeneration = getAuthGeneration();
       const authHeaders = await getAuthHeader(event);
       if (!authHeaders || typeof authHeaders !== "object") return "unavailable";
-      // Connector logins outlive an OpenWhispr sign-out, so no account means
-      // no action (unlike screen context, where signed out is allowed).
-      if (!authHeaders.Authorization && !authHeaders.Cookie) return "signed_out";
+      // Signed out, a caller that allows it reads the device's own policy,
+      // which never reaches the network; the rest refuse.
+      if (!authHeaders.Authorization && !authHeaders.Cookie && !allowSignedOut) return "signed_out";
       // Assigned before the fetch: the deadline's fallback peeks this request.
       request = { expectedAuthGeneration, authHeaders };
       const snapshot = await getPolicy(request);
@@ -110,6 +115,19 @@ function connectorAccountIdFrom(getAccountScope) {
   return () => getAccountScope()?.accountId ?? null;
 }
 
+// The account connectors act for: the signed-in account bound to the
+// credential in use; with no credential at all, the device's own owner, under
+// the credential generation, so a sign-in during a call ends it. A credential
+// not yet bound to an account is no one.
+function connectorAccountScopeFrom({ getAccountScope, getCredentialState }) {
+  return () => {
+    const scope = getAccountScope();
+    if (scope) return scope;
+    const { token, generation } = getCredentialState() ?? {};
+    return token ? null : { accountId: LOCAL_CONNECTOR_ACCOUNT_ID, authGeneration: generation };
+  };
+}
+
 function sameAccountScope(left, right) {
   return Boolean(
     left &&
@@ -119,8 +137,8 @@ function sameAccountScope(left, right) {
   );
 }
 
-// getAccountScope() is the signed-in account bound to the current credential
-// and its generation, or null. getSlackWindowTitle(event) is the Slack window
+// getAccountScope() is the account connectors act for and its credential
+// generation (connectorAccountScopeFrom), or null. getSlackWindowTitle(event) is the Slack window
 // the agent hotkey was pressed over, for that window's requests only.
 function registerConnectorIpc({
   ipcMain,
@@ -225,9 +243,13 @@ function registerConnectorIpc({
 
   ipcMain.handle("connector-connect", async (event, connectorId, options) => {
     if (!isNonEmptyString(connectorId)) return { status: "unavailable", reason: "invalid_request" };
-    // The one connect option: a sign-in host, which the connector validates.
+    // The connect options: a sign-in host, or a pasted token, which the
+    // connector validates.
     const loginDomain = options?.loginDomain;
     if (loginDomain !== undefined && (typeof loginDomain !== "string" || loginDomain.length > 300))
+      return { status: "unavailable", reason: "invalid_request" };
+    const token = options?.token;
+    if (token !== undefined && (typeof token !== "string" || token.length > 1024))
       return { status: "unavailable", reason: "invalid_request" };
     const pending = { connectorId, controller: new AbortController() };
     pendingConnects.add(pending);
@@ -241,7 +263,10 @@ function registerConnectorIpc({
     if (pending.controller.signal.aborted) {
       return { status: "failed", errorCode: "oauth_cancelled" };
     }
-    return manager.connect(connectorId, policyState, loginDomain ? { loginDomain } : {});
+    return manager.connect(connectorId, policyState, {
+      ...(loginDomain ? { loginDomain } : {}),
+      ...(token ? { token } : {}),
+    });
   });
 
   // Stopping a connect is always allowed, so it skips the policy check too.
@@ -307,8 +332,10 @@ function registerConnectorIpc({
 
 module.exports = {
   POLICY_TIMEOUT_MS,
+  LOCAL_CONNECTOR_ACCOUNT_ID,
   registerConnectorIpc,
   createConnectorPolicyResolver,
   createConnectorAuthLookup,
   connectorAccountIdFrom,
+  connectorAccountScopeFrom,
 };

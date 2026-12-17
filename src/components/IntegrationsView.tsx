@@ -23,6 +23,7 @@ import { ApiAccessNotice } from "./integrations/ApiAccessNotice";
 import type { SkillChatStart, SkillOpenRequest } from "../types/skills";
 import {
   INTEGRATIONS_SECTION_ICONS,
+  DEFAULT_INTEGRATIONS_SECTION,
   INTEGRATIONS_SECTIONS,
   sectionMeta,
   type IntegrationsSection,
@@ -46,13 +47,18 @@ interface IntegrationsViewProps {
 export default function IntegrationsView({
   isPaid,
   onUpgrade,
-  section,
+  section: requestedSection,
   onSectionChange,
   onStartSkillChat,
   openSkillRequest,
   onOpenSkillRequestHandled,
 }: IntegrationsViewProps): ReactElement {
   const { t } = useTranslation();
+  // A link to a section this build doesn't show (the OpenWhispr API without
+  // accounts) opens the default one instead of an empty pane.
+  const section = INTEGRATIONS_SECTIONS.includes(requestedSection)
+    ? requestedSection
+    : DEFAULT_INTEGRATIONS_SECTION;
   const isMac = window.electronAPI?.getPlatform?.() === "darwin";
   const connectorAccess = useConnectorAccess();
   const apiRestriction = useApiAccessRestriction();
@@ -124,7 +130,7 @@ export default function IntegrationsView({
         titleBadge={<BetaBadge />}
         description={t("integrations.connectors.description")}
       >
-        <ConnectorsSection onUpgrade={onUpgrade} />
+        <ConnectorsSection />
       </IntegrationsPane>
     ),
     skills: (

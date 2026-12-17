@@ -1,5 +1,6 @@
 const { net } = require("electron");
 const { runOAuthLoopbackFlow, OAuthFlowError } = require("./oauthLoopbackFlow");
+const { calendarResultPage } = require("./calendarOAuthResultPage");
 
 // The "common" tenant covers both work/school (M365) and personal
 // (outlook.com) accounts. Desktop apps are public clients: PKCE, no secret.
@@ -41,6 +42,8 @@ class MicrosoftCalendarOAuth {
     return runOAuthLoopbackFlow({
       signal,
       errorParam: "mcal_error",
+      // Answered by the loopback server itself, not a page on openwhispr.com.
+      renderResultPage: calendarResultPage("microsoftCalendar"),
       buildAuthUrl: (redirectUri, state, codeChallenge) => {
         const params = new URLSearchParams({
           client_id: this.getClientId(),

@@ -382,8 +382,11 @@ export async function retryApproval(key: string): Promise<void> {
   await rebind(key);
 }
 
-/** The card's ✓ Yes: connect the service, then prepare a fresh card for Send. */
-export async function connectToSend(key: string): Promise<void> {
+/**
+ * The card's ✓ Yes (or, for Slack and Linear, the pasted token): connect the
+ * service, then prepare a fresh card for Send.
+ */
+export async function connectToSend(key: string, token?: string): Promise<void> {
   const entry = entryFor(key);
   const pending = resolutions.get(key);
   if (entry?.state !== "pending" || entry.reconnect !== "prompt" || !pending) return;
@@ -396,7 +399,11 @@ export async function connectToSend(key: string): Promise<void> {
   }
   // Loaded when used: the interaction store imports this one.
   const { connectTarget } = await import("./agentInteractionStore");
-  const outcome = await connectTarget(entry.connectorId as Exclude<ConnectionTarget, "calendar">);
+  const outcome = await connectTarget(
+    entry.connectorId as Exclude<ConnectionTarget, "calendar">,
+    undefined,
+    token
+  );
   // Withdrawn, or the user gave up (X) or started another connect, meanwhile.
   if (
     resolutions.get(key) !== pending ||

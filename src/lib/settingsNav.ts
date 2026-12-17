@@ -4,6 +4,7 @@ import {
   plansBillingTarget,
   isPlansBillingTarget,
 } from "../helpers/settingsTargets.js";
+import { ACCOUNTS_ENABLED } from "../config/accounts";
 
 export type SettingsSectionType =
   | "account"
@@ -110,7 +111,8 @@ export function buildSettingsNav({
     { id: "general", group: "account" },
     { id: "toneStyle", group: "account" },
     { id: "hotkeys", group: "account" },
-    ...(isSignedIn ? [] : [{ id: "plansBilling", group: "account" } as const]),
+    // Plans are OpenWhispr's: a build without accounts has nothing to buy.
+    ...(isSignedIn || !ACCOUNTS_ENABLED ? [] : [{ id: "plansBilling", group: "account" } as const]),
     ...workspace,
     { id: "speechToText", group: "aiModels" },
     { id: "llms", group: "aiModels" },

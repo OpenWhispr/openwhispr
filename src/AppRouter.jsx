@@ -24,6 +24,7 @@ import { Button } from "./components/ui/button";
 import { resolveSettledControlPanelWindowMode } from "./utils/controlPanelWindowMode.ts";
 import { resolveMacAccessibilityReadiness } from "./utils/macAccessibilityReadiness.ts";
 import { isAgentWindow, isControlPanelWindow } from "./utils/windowContext.ts";
+import { ACCOUNTS_ENABLED } from "./config/accounts";
 
 // Either marker means the flow is mid-way: the legacy step key is kept for
 // back-compat, the v2 session is what the rebuilt flow actually persists.
@@ -97,7 +98,9 @@ export default function AppRouter() {
 function MainApp() {
   const { isSignedIn, isGracePeriodOnly, isLoaded: authLoaded } = useAuth();
   const policyStatus = usePolicyStore((state) => state.status);
-  const localOnly = usePolicyStore((state) => state.localOnly);
+  const deviceLocalOnly = usePolicyStore((state) => state.localOnly);
+  // A build without OpenWhispr accounts never asks anyone to sign in or syncs.
+  const localOnly = deviceLocalOnly || !ACCOUNTS_ENABLED;
   const requireSignIn = usePolicyStore((state) => state.requireSignIn);
   const policyResolved =
     !isSignedIn ||

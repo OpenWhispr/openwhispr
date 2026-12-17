@@ -4,9 +4,8 @@
 // re-checked here.
 const crypto = require("crypto");
 const { isTransportErrorCode } = require("./deliveryClassifier");
-const { connectorResultPage } = require("./oauthResultPage");
 const { createLinearApi } = require("./linearApi");
-const { createLinearAuth, linearRedirectUri } = require("./linearAuth");
+const { createLinearAuth } = require("./linearAuth");
 const { createLinearTeams } = require("./linearTeams");
 const {
   MAX_TITLE_LENGTH,
@@ -678,6 +677,8 @@ function createLinearConnector({
     },
 
     authorize: (options) => auth.authorize(options),
+    // Connect takes a pasted personal API key rather than a browser sign-in.
+    takesToken: true,
 
     // One Linear user in one workspace: connecting another one over it
     // revokes the replaced login.
@@ -703,15 +704,6 @@ function buildLinearConnector(deps) {
   const auth = createLinearAuth({
     api,
     credentials: deps.credentials,
-    // Read at each use, so a build's client id is never cached or logged.
-    getClientId: () => deps.env?.LINEAR_CLIENT_ID,
-    runOAuthLoopbackFlow: deps.runOAuthLoopbackFlow,
-    OAuthFlowError: deps.OAuthFlowError,
-    // Linear matches a registered redirect URI exactly, port included, so
-    // the loopback server's random port can't be registered: sign-in goes
-    // through the openwhispr.com relay instead.
-    redirectUri: linearRedirectUri(deps.env),
-    renderResultPage: connectorResultPage(deps, "linear"),
     logger: deps.logger,
   });
   const teams = createLinearTeams({ api });

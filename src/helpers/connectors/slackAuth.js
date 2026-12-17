@@ -1,6 +1,8 @@
 const { createBoundLogin } = require("./boundLogin");
 
-const SLACK_AUTHORIZE_URL = "https://slack.com/oauth/v2/authorize";
+// Slack logins are user tokens the user pastes in: a Slack app they create in
+// their workspace and install there gives them one under OAuth & Permissions,
+// with no redirect through any server. The scopes the app needs:
 const SLACK_USER_SCOPES = [
   "chat:write",
   "channels:read",
@@ -11,62 +13,26 @@ const SLACK_USER_SCOPES = [
   "users:read.email",
 ];
 const EXPIRY_SKEW_MS = 60 * 1000;
-// PKCE apps get refresh tokens that expire 30 days after they are issued.
+// A login made by the OAuth flow of earlier builds: its PKCE refresh token
+// expired 30 days after it was issued.
 const REFRESH_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
-// Slack only distributes apps whose redirect URLs are HTTPS, so it redirects
-// to the openwhispr.com relay, which forwards to this loopback server by the
-// port in state (spec §7.2). A first Slack sign-in (workspace choice, 2FA)
-// can outlast the calendars' 120 s, so the flow waits 5 minutes.
-const SLACK_RELAY_REDIRECT_URI = "https://openwhispr.com/auth/slack/callback";
-const SLACK_LOOPBACK = { ports: [0], callbackPath: "/slack/callback", timeoutMs: 5 * 60 * 1000 };
-
-// SLACK_OAUTH_REDIRECT_URI points a dev build at a website preview of the
-// relay. Only an https: URL is accepted; anything else uses the real relay.
-function slackRedirectUri(env) {
-  const override = env?.SLACK_OAUTH_REDIRECT_URI;
-  if (typeof override !== "string" || !override) return SLACK_RELAY_REDIRECT_URI;
-  try {
-    return new URL(override).protocol === "https:" ? override : SLACK_RELAY_REDIRECT_URI;
-  } catch {
-    return SLACK_RELAY_REDIRECT_URI;
-  }
-}
-// oauth.v2.access errors that mean the login itself is gone. Rate limits,
-// service_unavailable, internal_error and every other error keep the login:
-// the next attempt may work, and a false "reconnect" disconnects the user.
-const OAUTH_LOGIN_GONE = new Set([
-  "invalid_refresh_token",
+// A user token posts as the user. Bot (xoxb-) and app-level (xapp-) tokens
+// can't, and a rotating one (xoxe.xoxp-) expires within hours with nothing to
+// refresh it, so only a plain user token is taken.
+const SLACK_USER_TOKEN = /^xoxp-[A-Za-z0-9-]+$/;
+const MAX_TOKEN_LENGTH = 512;
+// auth.test answers that mean the token itself is no good.
+const TOKEN_REFUSED = new Set([
+  "invalid_auth",
+  "not_authed",
   "token_revoked",
   "token_expired",
-  "invalid_auth",
   "account_inactive",
-  "invalid_client_id",
-  "access_denied",
-  "team_access_not_granted",
   "not_allowed_token_type",
-  "pkce_not_allowed",
 ]);
 
 function codedError(code) {
   return Object.assign(new Error(code), { code });
-}
-
-// The code exchange nests the user token under authed_user; a refresh
-// returns it at the top level (both recorded in plan Task 3). The scopes
-// Slack granted, when it says, so an action that needs one the login lacks
-// is refused up front; a refresh that doesn't say keeps the login's.
-function parseUserTokens(data, now) {
-  const source = typeof data?.authed_user?.access_token === "string" ? data.authed_user : data;
-  if (typeof source?.access_token !== "string") return null;
-  if (source.token_type !== undefined && source.token_type !== "user") return null;
-  return {
-    accessToken: source.access_token,
-    refreshToken: typeof source.refresh_token === "string" ? source.refresh_token : null,
-    expiresAt: Number.isFinite(source.expires_in) ? now + source.expires_in * 1000 : null,
-    ...(typeof source.scope === "string"
-      ? { scopes: source.scope.split(",").filter(Boolean) }
-      : {}),
-  };
 }
 
 // Only the login a pending action was approved under may act for it.
@@ -83,12 +49,6 @@ function sameLogin(entry, binding) {
 function createSlackAuth({
   api,
   credentials,
-  getClientId,
-  runOAuthLoopbackFlow,
-  OAuthFlowError,
-  loopback = SLACK_LOOPBACK,
-  redirectUri = slackRedirectUri(process.env),
-  renderResultPage = null,
   // Optional: told about a credential write that failed for a reason other
   // than a reconnect/disconnect race (disk, permission, encryption errors
   // from credentialStore) via logger.warn(message, describeError(error),
@@ -96,88 +56,53 @@ function createSlackAuth({
   logger = null,
   now = Date.now,
 }) {
-  // `signal` gives the sign-in up when a newer Connect replaces it.
-  function authorize({ signal } = {}) {
-    const clientId = getClientId();
-    // Fail before opening a browser on a client_id-less URL.
-    if (!clientId) return Promise.reject(codedError("not_configured"));
-    return runOAuthLoopbackFlow({
-      errorParam: "slack_error",
-      ...loopback,
-      publicRedirectUri: redirectUri,
-      renderResultPage,
-      signal,
-      buildAuthUrl: (redirectUri, state, codeChallenge) => {
-        const params = new URLSearchParams({
-          client_id: clientId,
-          user_scope: SLACK_USER_SCOPES.join(","),
-          redirect_uri: redirectUri,
-          state,
-          code_challenge: codeChallenge,
-          code_challenge_method: "S256",
-        });
-        return `${SLACK_AUTHORIZE_URL}?${params.toString()}`;
-      },
-      handleCallback: async (code, redirectUri, codeVerifier) => {
-        const exchanged = await api.call("oauth.v2.access", {
-          client_id: clientId,
-          code,
-          code_verifier: codeVerifier,
-          redirect_uri: redirectUri,
-        });
-        const tokens = exchanged.ok ? parseUserTokens(exchanged.data, now()) : null;
-        if (!tokens)
-          throw new OAuthFlowError("token_exchange_failed", "slack_token_exchange_failed");
-        const identity = await api.call("auth.test", {}, { token: tokens.accessToken });
-        if (!identity.ok)
-          throw new OAuthFlowError("token_exchange_failed", "slack_identity_failed");
-        return {
-          ...tokens,
-          refreshIssuedAt: tokens.refreshToken ? now() : null,
-          userId: identity.data.user_id,
-          userName: identity.data.user,
-          teamId: identity.data.team_id,
-          teamName: identity.data.team,
-          teamUrl: identity.data.url,
-          needsReconnect: false,
-        };
-      },
-    });
-  }
-
-  function callRefresh(refreshToken) {
-    return api.call("oauth.v2.access", {
-      client_id: getClientId() ?? "",
-      grant_type: "refresh_token",
-      refresh_token: refreshToken,
-    });
-  }
-
-  async function refresh(binding, credential) {
-    if (!credential.refreshToken) return login.markReconnect(binding);
-    let result = await callRefresh(credential.refreshToken);
-    // No clear answer: Slack may have rotated the token anyway. The used
-    // refresh token still works for a short grace period, so ask once more.
-    if (!result.ok && result.outcome === "unknown" && !OAUTH_LOGIN_GONE.has(result.errorCode)) {
-      result = await callRefresh(credential.refreshToken);
+  // Checks a pasted user token with auth.test and returns the login it makes.
+  // Nothing is saved here: the connector manager saves it under the account
+  // and generation that started the Connect.
+  async function authorize({ token, signal } = {}) {
+    const value = typeof token === "string" ? token.trim() : "";
+    if (!value) throw codedError("token_missing");
+    if (value.length > MAX_TOKEN_LENGTH || !SLACK_USER_TOKEN.test(value)) {
+      throw codedError("token_not_user");
     }
-    if (!result.ok) {
-      // A reconnect or disconnect that landed while the call was in flight
-      // wins, for the login-gone and the transient case alike.
-      if (!login.stillBound(binding)) return { ok: false, errorCode: "connection_changed" };
-      return OAUTH_LOGIN_GONE.has(result.errorCode)
-        ? login.markReconnect(binding)
-        : { ok: false, errorCode: result.errorCode };
+    const identity = await api.call("auth.test", {}, { token: value });
+    if (signal?.aborted) throw codedError("oauth_cancelled");
+    if (!identity.ok) {
+      if (identity.source === "network") throw codedError("network");
+      // A 429, or Slack's own "ratelimited" in a 200.
+      if (identity.errorCode === "rate_limited" || identity.errorCode === "ratelimited") {
+        throw codedError("rate_limited");
+      }
+      throw codedError(
+        TOKEN_REFUSED.has(identity.errorCode) ? "invalid_token" : "token_exchange_failed"
+      );
     }
-    const tokens = parseUserTokens(result.data, now());
-    if (!tokens) return { ok: false, errorCode: "bad_response" };
-    return login.saveRefreshed(binding, {
-      ...credential,
-      ...tokens,
-      refreshToken: tokens.refreshToken ?? credential.refreshToken,
-      refreshIssuedAt: tokens.refreshToken ? now() : credential.refreshIssuedAt,
+    const data = identity.data;
+    if (typeof data?.user_id !== "string" || typeof data?.team_id !== "string") {
+      throw codedError("token_exchange_failed");
+    }
+    return {
+      accessToken: value,
+      refreshToken: null,
+      expiresAt: null,
+      refreshIssuedAt: null,
+      // What Slack granted, so an action that needs a scope the token lacks
+      // is refused up front.
+      ...(identity.scopes ? { scopes: identity.scopes } : {}),
+      userId: data.user_id,
+      userName: data.user,
+      teamId: data.team_id,
+      teamName: data.team,
+      teamUrl: data.url,
+      pasted: true,
       needsReconnect: false,
-    });
+    };
+  }
+
+  // A pasted token never expires on its own; a login from an earlier build's
+  // OAuth flow that has asks for a new token rather than a refresh.
+  async function refresh(binding) {
+    return login.markReconnect(binding);
   }
 
   const login = createBoundLogin({
@@ -189,10 +114,14 @@ function createSlackAuth({
     logger,
   });
 
-  // With token rotation, auth.revoke revokes only the token it is given, so
-  // the refresh token and the access token are revoked separately. Best
-  // effort: the local login is deleted whatever Slack answers.
+  // A pasted token belongs to the user's own Slack app, so removing it here
+  // only forgets it; they revoke it in Slack if they want. A login from an
+  // earlier build's OAuth flow is revoked as before: with token rotation,
+  // auth.revoke revokes only the token it is given, so the refresh token and
+  // the access token go separately. Best effort: the local login is deleted
+  // whatever Slack answers.
   async function revoke(credential) {
+    if (credential?.pasted) return;
     for (const token of [credential?.refreshToken, credential?.accessToken]) {
       if (typeof token === "string" && token) await api.call("auth.revoke", {}, { token });
     }
@@ -224,8 +153,5 @@ function createSlackAuth({
 module.exports = {
   createSlackAuth,
   SLACK_USER_SCOPES,
-  SLACK_LOOPBACK,
-  SLACK_RELAY_REDIRECT_URI,
-  slackRedirectUri,
-  OAUTH_LOGIN_GONE,
+  SLACK_USER_TOKEN,
 };

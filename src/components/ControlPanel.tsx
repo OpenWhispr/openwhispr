@@ -169,6 +169,7 @@ import {
 import type { SkillChatRequest, SkillChatStart, SkillOpenRequest } from "../types/skills";
 import type { SourceNote } from "./chat/useSourceNote";
 import type { MeetingStartSource } from "../types/electron";
+import { ACCOUNTS_ENABLED } from "../config/accounts";
 
 const platform = getCachedPlatform();
 
@@ -314,12 +315,15 @@ export default function ControlPanel({
   }, [isSignedIn, user?.id]);
   useModalGate("joinYourTeamPending", joinablePending);
   const usage = useUsage();
-  const upsell = decideUpsell({
-    authLoaded,
-    isSignedIn,
-    hasPaidAccess: usage?.hasPaidAccess ?? null,
-    isPastDue: usage?.isPastDue ?? false,
-  });
+  // A build without OpenWhispr accounts (src/config/accounts.ts) has no plan to sell.
+  const upsell = ACCOUNTS_ENABLED
+    ? decideUpsell({
+        authLoaded,
+        isSignedIn,
+        hasPaidAccess: usage?.hasPaidAccess ?? null,
+        isPastDue: usage?.isPastDue ?? false,
+      })
+    : "hide";
 
   const {
     status: updateStatus,

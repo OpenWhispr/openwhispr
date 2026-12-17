@@ -13,6 +13,7 @@ import {
 import { useAuth } from "../hooks/useAuth";
 import { useUsage } from "../hooks/useUsage";
 import { useAccountPlan } from "../hooks/useAccountPlan";
+import { ACCOUNTS_ENABLED } from "../config/accounts";
 
 const triggerClass =
   "flex h-8 w-8 shrink-0 items-center justify-center rounded-full outline-none transition-opacity duration-150 hover:opacity-85 active:opacity-75 focus-visible:ring-2 focus-visible:ring-brand-solid/40";
@@ -38,6 +39,9 @@ export default function ProfileMenu({
   // Until the session settles a signed-in user reads as signed out; hold the slot instead of
   // flashing Sign in.
   if (!isLoaded) return <span aria-hidden="true" className="h-8 w-8 shrink-0" />;
+
+  // A build without OpenWhispr accounts has nobody to sign in as.
+  if (!ACCOUNTS_ENABLED && !isSignedIn) return <></>;
 
   // Signed out there is nothing to choose between: Profile is where sign-in lives.
   if (!isSignedIn || !user) {

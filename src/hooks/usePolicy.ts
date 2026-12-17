@@ -24,6 +24,7 @@ import {
   isMeetingTranscriptionStartManual,
   isTranscriptionContextAllowed,
   reconcilePolicyModeSelection,
+  isCloudModeUnavailable,
   transcriptionChoiceRefusal,
   type ApiAccessRestriction,
   type LocalModelRefusal,
@@ -226,7 +227,9 @@ export function usePolicyModeOptions<T extends { id: InferenceMode; disabled?: b
   const snapshot = usePolicySnapshot();
   const modes = filterModeOptionsByPolicy(options, scope, snapshot, providerCatalog);
   const selectionIsVisible = modes.some((option) => option.id === selectedMode && !option.disabled);
-  const preservesRawSelection = snapshot.status === "idle" || snapshot.status === "unmanaged";
+  const preservesRawSelection =
+    (snapshot.status === "idle" || snapshot.status === "unmanaged") &&
+    !isCloudModeUnavailable(selectedMode);
   return {
     modes,
     effectiveMode:

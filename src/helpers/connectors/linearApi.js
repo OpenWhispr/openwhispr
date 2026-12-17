@@ -111,6 +111,12 @@ function hasPartialData(body) {
   );
 }
 
+// Linear's docs send a personal API key (lin_api_) as it is, and an OAuth
+// access token as a bearer token.
+function authorizationFor(token) {
+  return token.startsWith("lin_api_") ? token : `Bearer ${token}`;
+}
+
 function createLinearApi({
   fetchImpl,
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
@@ -121,7 +127,7 @@ function createLinearApi({
   async function graphqlOnce(query, variables, token) {
     const { response, failure } = await post(
       LINEAR_GRAPHQL_URL,
-      { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+      { Authorization: authorizationFor(token), "Content-Type": "application/json" },
       JSON.stringify({ query, variables })
     );
     if (!response) return failure;

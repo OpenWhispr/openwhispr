@@ -1399,7 +1399,8 @@
       "generic": "Щось пішло не так. Спробуйте ще раз.",
       "invalidCredentials": "Неправильна адреса електронної пошти або пароль",
       "invalidEmail": "Введіть дійсну адресу електронної пошти",
-      "signInDisabledByDevice": "Ваша організація вимкнула вхід на цьому пристрої."
+      "signInDisabledByDevice": "Ваша організація вимкнула вхід на цьому пристрої.",
+      "accountsDisabled": "Облікові записи OpenWhispr вимкнено в цій збірці."
     },
     "getStarted": "Почати",
     "legal": {
@@ -2827,7 +2828,9 @@
           "noPassword": "Для цього облікового запису не встановлено пароль.",
           "generic": "Щось пішло не так. Спробуйте ще раз."
         }
-      }
+      },
+      "accountsOff": "Облікові записи OpenWhispr вимкнено",
+      "accountsOffDescription": "Ця збірка працює без входу. Щоб знову ввімкнути облікові записи, OpenWhispr Cloud і синхронізацію, задайте OPENWHISPR_ACCOUNTS=on у файлі .env і перезберіть застосунок."
     },
     "aiModels": {
       "customSetup": "Власна конфігурація",
@@ -6552,7 +6555,13 @@
       "systemAudioDescription": "Для розпізнавання мовлення на зустрічах OpenWhispr потрібен дозвіл на запис системного звуку, щоб записувати голоси інших учасників. Ми ніколи не записуємо ваш екран. Ви перейдете до системних налаштувань, щоб надати дозвіл.",
       "openSettings": "Відкрити системні налаштування",
       "connectFailed": "Не вдалося підключитися",
-      "connectFailedDescription": "Сталася помилка під час підключення Google Calendar. Спробуйте ще раз."
+      "connectFailedDescription": "Сталася помилка під час підключення Google Calendar. Спробуйте ще раз.",
+      "browser": {
+        "connectedTitle": "Google Calendar підключено",
+        "connectedBody": "Можете закрити цю вкладку й повернутися до OpenWhispr.",
+        "failedTitle": "Google Calendar не підключено",
+        "failedBody": "Поверніться до OpenWhispr, щоб повторити спробу."
+      }
     },
     "microsoftCalendar": {
       "title": "Microsoft Calendar",
@@ -6567,7 +6576,13 @@
       "disconnectDescription": "Нотатки зустрічей із цього календаря більше не записуватимуться.",
       "connectFailed": "Не вдалося підключитися",
       "identityConflict": "Цю адресу вже підключено на цьому пристрої. Виберіть початковий обліковий запис Microsoft або спочатку відключіть його календар у OpenWhispr.",
-      "connectFailedDescription": "Сталася помилка під час підключення Microsoft Calendar. Спробуйте ще раз."
+      "connectFailedDescription": "Сталася помилка під час підключення Microsoft Calendar. Спробуйте ще раз.",
+      "browser": {
+        "connectedTitle": "Microsoft Calendar підключено",
+        "connectedBody": "Можете закрити цю вкладку й повернутися до OpenWhispr.",
+        "failedTitle": "Microsoft Calendar не підключено",
+        "failedBody": "Поверніться до OpenWhispr, щоб повторити спробу."
+      }
     },
     "appleCalendar": {
       "title": "Apple Calendar",
@@ -6947,28 +6962,28 @@
       "connect": "Підключити",
       "reconnect": "Підключити повторно",
       "disconnect": "Відключити",
-      "connecting": "Завершіть підключення в браузері…",
+      "connecting": "Перевіряємо токен…",
+      "token": {
+        "label": "Токен користувача Slack",
+        "placeholder": "xoxp-…",
+        "hint": "Створіть застосунок Slack для свого робочого простору, додайте області токена користувача chat:write, channels:read, groups:read, im:write, mpim:write, users:read і users:read.email, встановіть його та вставте сюди його User OAuth Token.",
+        "open": "Відкрити застосунки Slack"
+      },
       "connectedAs": "Підключено як {{account}} у {{workspace}}",
       "needsReconnect": "Потрібно повторно підключити Slack.",
       "errors": {
         "connect_failed": "Не вдалося підключити Slack. Спробуйте ще раз.",
         "disconnect_failed": "Не вдалося відключити Slack. Спробуйте ще раз.",
-        "oauth_denied": "Slack не підключено, оскільки доступ не дозволено.",
-        "oauth_timeout": "Підключення тривало надто довго. Спробуйте ще раз.",
-        "oauth_state_mismatch": "Термін дії посилання для входу минув. Спробуйте ще раз.",
-        "ports_busy": "Інший застосунок використовує порти, потрібні OpenWhispr для підключення. Закрийте його й повторіть спробу.",
         "token_exchange_failed": "Slack не завершив підключення. Спробуйте ще раз.",
-        "not_configured": "Slack недоступний у цій збірці.",
         "connection_changed": "Ваш обліковий запис або підключення до Slack змінилося під час підключення. Спробуйте ще раз.",
         "signed_out": "Увійдіть до OpenWhispr, щоб підключити Slack.",
         "policy_blocked": "Ваша організація вимкнула конектори.",
-        "policy_unavailable": "Не вдалося перевірити налаштування вашої організації. Спробуйте ще раз."
-      },
-      "browser": {
-        "connectedTitle": "Slack підключено",
-        "connectedBody": "Можете закрити цю вкладку й повернутися до OpenWhispr.",
-        "failedTitle": "Slack не підключено",
-        "failedBody": "Поверніться до OpenWhispr, щоб повторити спробу."
+        "policy_unavailable": "Не вдалося перевірити налаштування вашої організації. Спробуйте ще раз.",
+        "token_missing": "Вставте токен, щоб підключити Slack.",
+        "invalid_token": "Slack не прийняв цей токен. Перевірте його й повторіть спробу.",
+        "token_not_user": "Це не токен користувача Slack. Вставте User OAuth Token — він починається з xoxp-.",
+        "network": "Не вдалося підключитися до Slack. Перевірте підключення й повторіть спробу.",
+        "rate_limited": "Slack зараз перевантажений. Спробуйте через хвилину."
       },
       "pickDestination": "Яке саме місце призначення «{{destination}}» ви мали на увазі?"
     },
@@ -7052,29 +7067,27 @@
       "connect": "Підключити",
       "reconnect": "Підключити повторно",
       "disconnect": "Відключити",
-      "connecting": "Завершіть підключення в браузері…",
+      "connecting": "Перевіряємо API-ключ…",
+      "token": {
+        "label": "API-ключ Linear",
+        "placeholder": "lin_api_…",
+        "hint": "Створіть особистий API-ключ у Linear у розділі Settings → Security & access і вставте його сюди.",
+        "open": "Відкрити налаштування Linear"
+      },
       "connectedAs": "Підключено як {{account}} у {{workspace}}",
       "needsReconnect": "Потрібно повторно підключити Linear.",
       "errors": {
         "connect_failed": "Не вдалося підключити Linear. Спробуйте ще раз.",
         "disconnect_failed": "Не вдалося відключити Linear. Спробуйте ще раз.",
-        "oauth_denied": "Linear не підключено, оскільки доступ не дозволено.",
-        "oauth_timeout": "Підключення тривало надто довго. Спробуйте ще раз.",
-        "oauth_state_mismatch": "Термін дії посилання для входу минув. Спробуйте ще раз.",
-        "ports_busy": "Інший застосунок використовує порти, потрібні OpenWhispr для підключення. Закрийте його й повторіть спробу.",
         "token_exchange_failed": "Linear не завершив підключення. Спробуйте ще раз.",
-        "not_configured": "Linear недоступний у цій збірці.",
         "connection_changed": "Ваш обліковий запис або підключення до Linear змінилося під час підключення. Спробуйте ще раз.",
         "signed_out": "Увійдіть до OpenWhispr, щоб підключити Linear.",
         "policy_blocked": "Ваша організація вимкнула конектори.",
         "policy_unavailable": "Не вдалося перевірити налаштування вашої організації. Спробуйте ще раз.",
-        "permission_not_granted": "Linear не підключено, оскільки надано не всі дозволи. Підключіться знову й надайте всі дозволи."
-      },
-      "browser": {
-        "connectedTitle": "Linear підключено",
-        "connectedBody": "Можете закрити цю вкладку й повернутися до OpenWhispr.",
-        "failedTitle": "Linear не підключено",
-        "failedBody": "Поверніться до OpenWhispr, щоб повторити спробу."
+        "token_missing": "Вставте API-ключ, щоб підключити Linear.",
+        "invalid_token": "Linear не прийняв цей API-ключ. Вставте особистий API-ключ — він починається з lin_api_.",
+        "network": "Не вдалося підключитися до Linear. Перевірте підключення й повторіть спробу.",
+        "rate_limited": "Linear зараз перевантажений. Спробуйте через хвилину."
       },
       "notes": {
         "priority": {
@@ -7247,8 +7260,6 @@
       "alreadySent": "Цю дію вже виконано для поточного запиту"
     },
     "beta": "Бета",
-    "upsell": "Конектори входять до платних тарифів. Оновіть тариф, щоб асистент міг працювати з вашими інструментами.",
-    "locked": "Входить до платних тарифів",
     "salesforce": {
       "title": "Salesforce",
       "description": "Експортуйте перевірені розмови та готуйте довідки про вибраного клієнта. Зв’язки з нотатками зберігаються лише на цьому пристрої.",

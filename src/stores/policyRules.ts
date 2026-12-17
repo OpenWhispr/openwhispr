@@ -3,6 +3,7 @@ import type { InferenceMode, ShareVisibility } from "../types/electron";
 import type { OrgPolicy, PolicyScope } from "../types/policy";
 import type { SettingsState } from "./settingsStore";
 import { compareAppVersions } from "../utils/version.ts";
+import { ACCOUNTS_ENABLED } from "../config/accounts.ts";
 // The pure registry store keeps this policy module usable without browser globals.
 // Provider membership is code-pinned by catalog compatibility validation.
 import {
@@ -159,12 +160,21 @@ export function maxAudioRetentionDays(state: PolicyDecisionSnapshot): number | n
   return managedPolicy(state)?.dataRetention.audioRetentionMaxDays ?? null;
 }
 
+/**
+ * OpenWhispr Cloud needs an OpenWhispr account, so a build without accounts
+ * (src/config/accounts.ts) never offers it, whatever the policy says.
+ */
+export function isCloudModeUnavailable(mode: InferenceMode, accountsEnabled = ACCOUNTS_ENABLED) {
+  return !accountsEnabled && mode === "openwhispr";
+}
+
 /** Whether a transcription/LLM mode is allowed. Unmanaged users allow everything. */
 export function isModeAllowedByPolicy(
   state: PolicyDecisionSnapshot,
   scope: PolicyScope,
   mode: InferenceMode
 ): boolean {
+  if (isCloudModeUnavailable(mode)) return false;
   return managedPolicyDecision(state, (policy) => policy[scope].allowedModes.includes(mode));
 }
 
@@ -889,7 +899,9 @@ export function filterModeOptionsByPolicy<T extends { id: InferenceMode }>(
   state: PolicyDecisionSnapshot,
   providerCatalog?: Pick<PolicySelectionCatalog, "byokProviders" | "enterpriseProviders">
 ): T[] {
-  if (state.status === "idle" || state.status === "unmanaged") return options;
+  if (state.status === "idle" || state.status === "unmanaged") {
+    return options.filter((option) => !isCloudModeUnavailable(option.id));
+  }
   if (state.status !== "managed" || !state.policy) return [];
   return options.filter(
     (option) =>
@@ -906,7 +918,7 @@ export function reconcilePolicyModeSelection<T extends { id: InferenceMode; disa
   selectedMode: InferenceMode,
   providerCatalog?: Pick<PolicySelectionCatalog, "byokProviders" | "enterpriseProviders">
 ): InferenceMode | null {
-  if (state.status !== "managed") return null;
+  if (state.status !== "managed" && !isCloudModeUnavailable(selectedMode)) return null;
   const allowedOptions = filterModeOptionsByPolicy(options, scope, state, providerCatalog);
   if (allowedOptions.some((option) => option.id === selectedMode && !option.disabled)) return null;
   return allowedOptions.find((option) => !option.disabled)?.id ?? null;

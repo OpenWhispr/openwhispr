@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState, type ReactElement } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
-import { Lock } from "../icons";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { SettingsPanelRow } from "../ui/SettingsSection";
 import { ensureConnectorStatus, useConnectorStatusStore } from "../../stores/connectorStatusStore";
 import type { ConnectorRowSpec } from "./connectorRows";
+import { TOKEN_CONNECTORS, connectsWithToken } from "./connectorTokens";
 
 type RowPhase = "idle" | "connecting" | "disconnecting";
 
@@ -37,22 +37,24 @@ const ROW_ERRORS = new Set([
   // was shown.
   "network",
   "rate_limited",
+  // Slack and Linear: no token pasted, the provider refused it, or (Slack)
+  // it isn't a user token.
+  "token_missing",
+  "invalid_token",
+  "token_not_user",
 ]);
 
 export interface ConnectorLoginRowProps {
   row: ConnectorRowSpec;
-  isPaid: boolean;
   blockedByOrg: boolean;
 }
 
 /**
- * One connector's login in Settings → Connectors: Connect, Reconnect,
- * Disconnect and the locked state on a free plan. Copy
- * lives under `connectors.<connectorId>.*`.
+ * One connector's login in Settings → Connectors: Connect, Reconnect and
+ * Disconnect. Copy lives under `connectors.<connectorId>.*`.
  */
 export function ConnectorLoginRow({
   row,
-  isPaid,
   blockedByOrg,
 }: ConnectorLoginRowProps): ReactElement | null {
   const {
@@ -83,8 +85,20 @@ export function ConnectorLoginRow({
   // A sandbox or My Domain to sign in at (rows with loginDomain), once asked for.
   const [domainOpen, setDomainOpen] = useState(false);
   const [loginDomain, setLoginDomain] = useState("");
+  // Slack's and Linear's paste-a-token form. The token lives only in the
+  // field itself (uncontrolled, so React never copies it into state or the
+  // value attribute) until Connect hands it to main.
+  const takesToken = connectsWithToken(connectorId);
+  const [tokenOpen, setTokenOpen] = useState(false);
+  const [hasToken, setHasToken] = useState(false);
+  const tokenInput = useRef<HTMLInputElement>(null);
 
-  // Loaded for every plan: a lapsed plan must still see, and remove, its login.
+  // The form takes focus as it opens, so the token goes straight into it.
+  useEffect(() => {
+    if (tokenOpen) tokenInput.current?.focus();
+  }, [tokenOpen]);
+
+  // Loaded even with connectors turned off: a login must still be removable.
   useEffect(() => {
     void ensureConnectorStatus();
   }, []);
@@ -102,13 +116,13 @@ export function ConnectorLoginRow({
 
   const connected = Boolean(status?.connected);
   const needsReconnect = connected && Boolean(status?.needsReconnect);
-  const canConnect = isPaid && !blockedByOrg;
+  const canConnect = !blockedByOrg;
 
   // Leaving Settings mid-connect stops it, for rows that connect in place (GitHub).
   useEffect(() => () => cancelOnLeave.current?.(), []);
 
-  // So does the row losing Connect (the org turned connectors off, the plan
-  // lapsed): nothing in the row could finish or cancel it any more.
+  // So does the row losing Connect (the org turned connectors off): nothing
+  // in the row could finish or cancel it any more.
   useEffect(() => {
     if (canConnect) return;
     const cancel = cancelOnLeave.current;
@@ -146,7 +160,7 @@ export function ConnectorLoginRow({
   // browser is open: a new attempt replaces an abandoned one, which main cancels
   // ("oauth_cancelled", not an error), so only the latest attempt's result
   // reaches the row.
-  const connect = async (): Promise<void> => {
+  const connect = async (token?: string): Promise<void> => {
     const attempt = ++latestAttempt.current;
     const isLatest = (): boolean => attempt === latestAttempt.current;
     focusConnectingDetail.current = Boolean(
@@ -164,9 +178,10 @@ export function ConnectorLoginRow({
         row.loginDomain && domainOpen && (!connected || needsReconnect) ? loginDomain.trim() : "";
       const result = await window.electronAPI?.connectorConnect?.(
         connectorId,
-        domain ? { loginDomain: domain } : undefined
+        domain ? { loginDomain: domain } : token ? { token } : undefined
       );
       if (!isLatest()) return;
+      if (result?.status === "connected") setTokenOpen(false);
       if (!result) setErrorCode("connect_failed");
       else if (result.status === "failed" && result.errorCode !== "oauth_cancelled") {
         setErrorCode(result.errorCode);
@@ -179,6 +194,27 @@ export function ConnectorLoginRow({
         setPhase("idle");
       }
     }
+  };
+
+  const submitToken = (event: FormEvent<HTMLFormElement>): void => {
+    event.preventDefault();
+    const input = tokenInput.current;
+    const token = input?.value.trim();
+    if (!input || !token) return;
+    input.value = "";
+    setHasToken(false);
+    void connect(token);
+  };
+
+  // Connect and Reconnect open the token form on a token row; elsewhere they connect.
+  const startConnect = (): void => {
+    if (!takesToken) {
+      void connect();
+      return;
+    }
+    setErrorCode(null);
+    setDisconnected(false);
+    setTokenOpen(true);
   };
 
   const disconnect = async (): Promise<void> => {
@@ -214,16 +250,11 @@ export function ConnectorLoginRow({
   if (phase === "connecting" && (!connected || needsReconnect)) summary = copy("connecting");
   else if (needsReconnect) summary = copy("needsReconnect");
   else if (connected && status) summary = copy("connectedAs", accountSummary(status));
-  // A free plan sees the connector dimmed, without Connect; the section's one upsell sits above.
-  // Only what describes the connector dims: notes about a login just removed stay readable.
-  const locked = !isPaid && !connected;
-  const dimmed = locked ? "opacity-60" : "";
-
   return (
     <SettingsPanelRow>
       <div className="flex items-center gap-3">
         <div
-          className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${dimmed} ${
+          className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
             brandIcon
               ? "bg-surface-primary dark:bg-surface-tertiary shadow-[0_0_0_1px_rgba(0,0,0,0.04)] dark:shadow-none dark:border dark:border-text-primary/10"
               : "bg-brand-solid/5 dark:bg-brand-solid/10"
@@ -232,7 +263,7 @@ export function ConnectorLoginRow({
           {icon}
         </div>
         <div className="flex-1 min-w-0">
-          <div className={dimmed}>
+          <div>
             <p className="text-xs font-semibold text-primary">{copy("title")}</p>
             <p className="text-xs text-secondary/70 mt-0.5 leading-relaxed" dir="auto">
               {summary}
@@ -273,6 +304,40 @@ export function ConnectorLoginRow({
                 {copy("loginDomain.toggle")}
               </button>
             ))}
+          {takesToken && offerConnect && tokenOpen && (!connected || needsReconnect) && (
+            <form className="mt-2 max-w-sm" onSubmit={submitToken}>
+              <div className="flex items-center gap-2">
+                <Input
+                  ref={tokenInput}
+                  type="password"
+                  autoComplete="off"
+                  spellCheck={false}
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  dir="ltr"
+                  aria-label={copy("token.label")}
+                  placeholder={copy("token.placeholder")}
+                  onChange={(event) => setHasToken(event.target.value.trim() !== "")}
+                  className="h-8 text-xs"
+                />
+                <Button type="submit" size="sm" disabled={!hasToken || phase !== "idle"}>
+                  {copy("connect")}
+                </Button>
+              </div>
+              <p className="text-xs text-secondary/70 mt-1 leading-relaxed">
+                {copy("token.hint")}{" "}
+                <button
+                  type="button"
+                  onClick={() =>
+                    void window.electronAPI?.openExternal?.(TOKEN_CONNECTORS[connectorId].createUrl)
+                  }
+                  className="rounded-sm text-brand-solid hover:underline focus:outline-none focus-visible:ring-1 focus-visible:ring-focus/40"
+                >
+                  {copy("token.open")}
+                </button>
+              </p>
+            </form>
+          )}
           {disconnected && !connected && DisconnectedDetail && (
             <DisconnectedDetail connectorId={connectorId} />
           )}
@@ -287,8 +352,8 @@ export function ConnectorLoginRow({
           )}
         </div>
         <div ref={actions} className="flex items-center gap-2 shrink-0">
-          {needsReconnect && offerConnect && (
-            <Button size="sm" disabled={phase === "disconnecting"} onClick={() => void connect()}>
+          {needsReconnect && offerConnect && !(takesToken && tokenOpen) && (
+            <Button size="sm" disabled={phase === "disconnecting"} onClick={startConnect}>
               {copy("reconnect")}
             </Button>
           )}
@@ -306,18 +371,20 @@ export function ConnectorLoginRow({
               {copy("disconnect")}
             </Button>
           )}
-          {!connected && offerConnect && (
-            <Button size="sm" disabled={phase === "disconnecting"} onClick={() => void connect()}>
+          {!connected && offerConnect && !(takesToken && tokenOpen) && (
+            <Button size="sm" disabled={phase === "disconnecting"} onClick={startConnect}>
               {copy("connect")}
             </Button>
           )}
-          {locked && (
-            <Lock
-              size={14}
-              role="img"
-              aria-label={t("connectors.locked")}
-              className="text-secondary opacity-60"
-            />
+          {takesToken && tokenOpen && offerConnect && (!connected || needsReconnect) && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={phase === "connecting"}
+              onClick={() => setTokenOpen(false)}
+            >
+              {t("common.cancel")}
+            </Button>
           )}
         </div>
       </div>

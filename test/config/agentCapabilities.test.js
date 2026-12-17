@@ -5,7 +5,6 @@ const load = () => import("../../src/config/agentCapabilities.ts");
 
 const LOCATIONS = {
   account: "Settings → Profile",
-  plans: "Settings → Plans & Billing",
   calendars: "Integrations → Calendars",
   connectors: "Integrations → Connectors",
   models: "Settings → Language Models",
@@ -20,7 +19,6 @@ function input(overrides = {}) {
     webSearch: { allowed: true, blockedByOrg: false },
     calendarConnected: true,
     connectors: {
-      hasPlan: true,
       allowed: true,
       blockedByOrg: false,
       statuses: { slack: READY, linear: READY, github: READY },
@@ -62,15 +60,12 @@ test("a model too small for tools never promises integrations a surface doesn't 
   assert.equal(entry.name, "Tools (web search, calendar, searching or changing notes)");
 });
 
-test("signed out, web search and connectors say to sign in", async () => {
+test("signed out, web search says to sign in, while connectors need no account", async () => {
   const { resolveUnavailableCapabilities } = await load();
   const unavailable = resolveUnavailableCapabilities(input({ isSignedIn: false }));
   assert.deepEqual(
     unavailable.map((item) => [item.name.split(" ")[0], item.reason]),
-    [
-      ["Web", "signedOut"],
-      ["Integrations", "signedOut"],
-    ]
+    [["Web", "signedOut"]]
   );
 });
 
@@ -86,21 +81,17 @@ test("web search off by the org reads as policy, while a loading policy is tempo
   assert.equal(loading[0].reason, "policyLoading");
 });
 
-test("connectors name the org, then the plan, then a loading policy, as one line", async () => {
+test("connectors name the org, then a loading policy, as one line, and never a plan", async () => {
   const { resolveUnavailableCapabilities } = await load();
   const connectors = input().connectors;
-  const reasonFor = (overrides) =>
-    resolveUnavailableCapabilities(input({ connectors: { ...connectors, ...overrides } })).map(
-      (item) => item.reason
-    );
+  const reasonFor = (overrides, extra = {}) =>
+    resolveUnavailableCapabilities(
+      input({ ...extra, connectors: { ...connectors, ...overrides } })
+    ).map((item) => item.reason);
 
-  // A free member of an org that turned connectors off isn't told to buy a plan.
-  assert.deepEqual(reasonFor({ hasPlan: false, allowed: false, blockedByOrg: true }), [
-    "policyOff",
-  ]);
-  assert.deepEqual(reasonFor({ hasPlan: false }), ["planRequired"]);
   assert.deepEqual(reasonFor({ allowed: false, blockedByOrg: true }), ["policyOff"]);
   assert.deepEqual(reasonFor({ allowed: false }), ["policyLoading"]);
+  assert.deepEqual(reasonFor({}, { webSearch: { allowed: true, blockedByOrg: false } }), []);
 });
 
 test("each connector that isn't connected or needs a reconnect is named on its own", async () => {
@@ -153,9 +144,14 @@ test("a surface without connectors never names them", async () => {
 
 test("every connector entry is one that sends for the user, and nothing else is", async () => {
   const { resolveUnavailableCapabilities } = await load();
-  const signedOut = resolveUnavailableCapabilities(input({ isSignedIn: false }));
+  const blocked = resolveUnavailableCapabilities(
+    input({
+      isSignedIn: false,
+      connectors: { ...input().connectors, allowed: false, blockedByOrg: true },
+    })
+  );
   assert.deepEqual(
-    signedOut.map((item) => [item.name, item.delivers === true]),
+    blocked.map((item) => [item.name, item.delivers === true]),
     [
       ["Web search", false],
       ["Integrations (Email, Slack, Linear, GitHub, Salesforce)", true],
@@ -223,10 +219,10 @@ test("the closing line offers connecting only when the user can connect", async 
   ]);
   assert.match(notConnected, /"Connect Slack and I can post this for you\."/);
 
-  const needsPlan = describeUnavailable([
-    { name: "Integrations", reason: "planRequired", where: LOCATIONS.plans, delivers: true },
+  const loading = describeUnavailable([
+    { name: "Integrations", reason: "policyLoading", delivers: true },
   ]);
-  assert.doesNotMatch(needsPlan, /Connect Slack and I can post this/);
+  assert.doesNotMatch(loading, /Connect Slack and I can post this/);
 });
 
 test("an expired paid connector keeps the reconnect closing line", async () => {
@@ -252,21 +248,27 @@ test("an expired paid connector keeps the reconnect closing line", async () => {
   assert.doesNotMatch(text, /never on connecting it|paid OpenWhispr plan/);
 });
 
-test("signed-out connector guidance asks for sign-in instead of connecting", async () => {
+test("signed out, a missing Slack login still says to connect it, never to sign in", async () => {
   const { resolveUnavailableCapabilities, describeUnavailable } = await load();
-  const text = describeUnavailable(resolveUnavailableCapabilities(input({ isSignedIn: false })));
-
-  assert.match(text, /still write it in full in your reply/);
-  assert.match(text, /on what sending it needs, as its line below says, never on connecting it/);
-  assert.ok(
-    text.includes(
-      `- Integrations (Email, Slack, Linear, GitHub, Salesforce): needs the user to sign in to OpenWhispr in ${LOCATIONS.account}.`
+  const text = describeUnavailable(
+    resolveUnavailableCapabilities(
+      input({
+        isSignedIn: false,
+        webSearch: { allowed: true, blockedByOrg: false },
+        connectors: {
+          ...input().connectors,
+          statuses: { ...input().connectors.statuses, slack: { ...READY, connected: false } },
+        },
+      })
     )
   );
-  assert.doesNotMatch(text, /Connect Slack and I can post this/);
+
+  assert.match(text, /"Connect Slack and I can post this for you\."/);
+  assert.doesNotMatch(text, /Integrations \(Email/);
+  assert.doesNotMatch(text, /sign in to OpenWhispr.*Integrations|paid OpenWhispr plan/);
 });
 
-test("a loading connector policy asks a paid user to retry instead of connecting", async () => {
+test("a loading connector policy asks the user to retry instead of connecting", async () => {
   const { resolveUnavailableCapabilities, describeUnavailable } = await load();
   const text = describeUnavailable(
     resolveUnavailableCapabilities(input({ connectors: { ...input().connectors, allowed: false } }))
@@ -278,17 +280,18 @@ test("a loading connector policy asks a paid user to retry instead of connecting
     text,
     /^- Integrations .*: not available right now; the user can try again in a moment\.$/m
   );
-  assert.match(text, /on a free plan, for example:/);
+  assert.doesNotMatch(text, /free plan|paid OpenWhispr plan/);
   assert.doesNotMatch(text, /Connect Slack and I can post this/);
 });
 
-test("an organization-blocked connector omits the closing pitch on either plan", async () => {
+test("an organization-blocked connector omits the closing pitch, signed in or not", async () => {
   const { resolveUnavailableCapabilities, describeUnavailable } = await load();
-  for (const hasPlan of [false, true]) {
+  for (const isSignedIn of [false, true]) {
     const text = describeUnavailable(
       resolveUnavailableCapabilities(
         input({
-          connectors: { ...input().connectors, hasPlan, allowed: false, blockedByOrg: true },
+          isSignedIn,
+          connectors: { ...input().connectors, allowed: false, blockedByOrg: true },
         })
       )
     );

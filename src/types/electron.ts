@@ -4300,10 +4300,13 @@ declare global {
       connectorNoteAttendees?: (
         request: NoteAttendeesRequest
       ) => Promise<{ attendees: NoteAttendee[]; unavailableReason?: string }>;
-      /** `loginDomain`: Salesforce's sandbox or My Domain sign-in host, when not the default. */
+      /**
+       * `loginDomain`: Salesforce's sandbox or My Domain sign-in host, when not
+       * the default. `token`: the Slack user token or Linear API key pasted in.
+       */
       connectorConnect?: (
         connectorId: string,
-        options?: { loginDomain?: string }
+        options?: { loginDomain?: string; token?: string }
       ) => Promise<ConnectorConnectResult>;
       /**
        * Stops this connector's connect in progress, whichever account started it

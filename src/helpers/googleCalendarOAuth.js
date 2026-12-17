@@ -1,5 +1,6 @@
 const { net } = require("electron");
 const { runOAuthLoopbackFlow, OAuthFlowError } = require("./oauthLoopbackFlow");
+const { calendarResultPage } = require("./calendarOAuthResultPage");
 
 const GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
@@ -26,6 +27,8 @@ class GoogleCalendarOAuth {
     return runOAuthLoopbackFlow({
       signal,
       errorParam: "gcal_error",
+      // Answered by the loopback server itself, not a page on openwhispr.com.
+      renderResultPage: calendarResultPage("googleCalendar"),
       buildAuthUrl: (redirectUri, state, codeChallenge) => {
         const params = new URLSearchParams({
           client_id: this.getClientId(),

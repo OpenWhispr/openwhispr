@@ -286,6 +286,92 @@ test("signed out refuses, a lookup that can't tell fails closed, snapshots still
   assert.equal(await blocked({}), "blocked");
 });
 
+test("a resolver that allows signed out reads the device's own policy instead of refusing", async () => {
+  const { createConnectorPolicyResolver } = await load();
+  const requests = [];
+  const resolve = createConnectorPolicyResolver({
+    getAuthHeader: async () => ({}),
+    getPolicy: async (request) => {
+      requests.push(request);
+      return { success: true, managed: false, policy: null };
+    },
+    getAuthGeneration: () => 4,
+    allowSignedOut: true,
+  });
+  assert.equal(await resolve({}), "allowed");
+  assert.deepEqual(requests, [{ expectedAuthGeneration: 4, authHeaders: {} }]);
+
+  // A device policy that turns connectors off still does, signed out.
+  const blocked = createConnectorPolicyResolver({
+    getAuthHeader: async () => ({}),
+    getPolicy: async () => ({
+      success: true,
+      managed: true,
+      policy: { features: { agentEnabled: true, connectorsEnabled: false } },
+    }),
+    getAuthGeneration: () => 1,
+    allowSignedOut: true,
+  });
+  assert.equal(await blocked({}), "blocked");
+});
+
+test("signed out, connectors act for the device's local account; a token that isn't bound acts for none", async () => {
+  const { connectorAccountScopeFrom, LOCAL_CONNECTOR_ACCOUNT_ID } = await load();
+  assert.equal(LOCAL_CONNECTOR_ACCOUNT_ID, "local-device");
+
+  const bound = connectorAccountScopeFrom({
+    getAccountScope: () => SCOPE,
+    getCredentialState: () => ({ token: "t", generation: 3 }),
+  });
+  assert.deepEqual(bound(), SCOPE);
+
+  const signedOut = connectorAccountScopeFrom({
+    getAccountScope: () => null,
+    getCredentialState: () => ({ token: null, generation: 7 }),
+  });
+  assert.deepEqual(signedOut(), { accountId: "local-device", authGeneration: 7 });
+
+  // A stored token whose account isn't confirmed yet never falls back to the
+  // local logins: they may be another person's.
+  const unbound = connectorAccountScopeFrom({
+    getAccountScope: () => null,
+    getCredentialState: () => ({ token: "t", generation: 3 }),
+  });
+  assert.equal(unbound(), null);
+});
+
+test("a pasted token reaches the manager as a connect option; a malformed one never does", async () => {
+  const { registerConnectorIpc } = await load();
+  const ipcMain = fakeIpcMain();
+  const calls = [];
+  registerConnectorIpc({
+    ipcMain,
+    manager: {
+      ...fakeManager(),
+      connect: async (...args) => {
+        calls.push(args);
+        return { status: "connected" };
+      },
+    },
+    getPolicyState: async () => "allowed",
+  });
+  const connect = ipcMain.handlers.get("connector-connect");
+
+  await connect({}, "slack", { token: "xoxp-1", other: "dropped" });
+  assert.deepEqual(calls, [["slack", "allowed", { token: "xoxp-1" }]]);
+
+  for (const options of [{ token: 7 }, { token: "x".repeat(1025) }]) {
+    assert.deepEqual(await connect({}, "slack", options), {
+      status: "unavailable",
+      reason: "invalid_request",
+    });
+  }
+  // An empty field is no token: the connector says one is missing.
+  await connect({}, "linear", { token: "" });
+  assert.deepEqual(calls.at(-1), ["linear", "allowed", {}]);
+  assert.equal(calls.length, 2);
+});
+
 test("the auth generation is read before the header lookup", async () => {
   const { createConnectorPolicyResolver } = await load();
   let generation = 1;

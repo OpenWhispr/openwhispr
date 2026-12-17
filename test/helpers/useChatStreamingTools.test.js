@@ -288,22 +288,22 @@ test("a surface that doesn't opt in (container chat) never offers them", async (
   assert.ok(offeredTools[0].includes("search_openwhispr_help"));
 });
 
-test("a signed-out chat never offers them", async (t) => {
+// Connectors need no OpenWhispr account or plan: they run under the device's
+// local account, and only the org policy turns them off.
+test("a signed-out chat offers them too", async (t) => {
   const { captured, offeredTools } = await renderChatStreaming(t, CONNECTOR_SURFACE, {
     settings: { ...BYOK_SETTINGS, isSignedIn: false },
   });
   await captured.sendToAI("Email Josh", []);
-  assert.ok(offeredTools[0].length > 0);
-  assert.equal(offersConnectors(offeredTools[0]), false);
+  assert.ok(offersConnectors(offeredTools[0]));
 });
 
-test("a free plan never offers them", async (t) => {
+test("a free plan offers them too", async (t) => {
   const { captured, offeredTools } = await renderChatStreaming(t, CONNECTOR_SURFACE, {
     subscribed: false,
   });
   await captured.sendToAI("Email Josh", []);
-  assert.ok(offeredTools[0].length > 0);
-  assert.equal(offersConnectors(offeredTools[0]), false);
+  assert.ok(offersConnectors(offeredTools[0]));
 });
 
 test("an org that turns connectors off mid-session removes them from the next send", async (t) => {
@@ -817,14 +817,13 @@ test("a chat that offers no connector tools never looks up or lists attendees", 
   assert.match(prompts[0], /Title: Kickoff/, "the note itself is still there");
 });
 
-test("a free plan's note chat never looks up or lists attendees", async (t) => {
-  const { captured, lookups, prompts } = await renderNoteChat(t, CONNECTOR_SURFACE, {
+test("a free plan's note chat looks up attendees like any other", async (t) => {
+  const { captured, lookups } = await renderNoteChat(t, CONNECTOR_SURFACE, {
     subscribed: false,
   });
   await captured.sendToAI("Draft a follow-up to everyone", []);
 
-  assert.deepEqual(lookups, []);
-  assert.doesNotMatch(prompts[0], /Meeting attendees/);
+  assert.equal(lookups.length, 1);
 });
 
 test("a chat that isn't about a note never looks up attendees", async (t) => {
@@ -1125,24 +1124,34 @@ test("signed out, the model is told to point the user at signing in", async (t) 
     prompt,
     /- Web search: needs the user to sign in to OpenWhispr in Settings → Profile\./
   );
-  assert.match(
+  // Connectors need no sign-in, so only web search points at it.
+  assert.doesNotMatch(
     prompt,
     /- Integrations \(Email, Slack, Linear, GitHub, Salesforce\): needs the user to sign in/
   );
 });
 
-test("on a free plan, the model still writes the email and says sending it needs a paid plan, not to connect", async (t) => {
-  const { captured, sentMessages } = await renderChatStreaming(t, CONNECTOR_SURFACE, {
-    subscribed: false,
+test("with connectors turned off by the org, the model still writes the email and says who can turn sending on, not to connect", async (t) => {
+  const { captured, sentMessages, usePolicyStore } = await renderChatStreaming(
+    t,
+    CONNECTOR_SURFACE,
+    { subscribed: false }
+  );
+  usePolicyStore.setState({
+    status: "managed",
+    appVersion: "1.10.0",
+    policy: {
+      ...MANAGED_POLICY,
+      features: { ...MANAGED_POLICY.features, connectorsEnabled: false },
+    },
   });
   await captured.sendToAI("Email Josh", []);
   const prompt = systemPromptOf(sentMessages[0]);
   assert.match(
     prompt,
-    /still write it in full in your reply, then end with one short sentence on what sending it needs, as its line below says, never on connecting it[^\n]*\n- Integrations \(Email, Slack, Linear, GitHub, Salesforce\): needs a paid OpenWhispr plan in Settings → Plan & Billing\./
+    /still write it in full in your reply, then end with one short sentence on what sending it needs, as its line below says, never on connecting it[^\n]*\n- Integrations \(Email, Slack, Linear, GitHub, Salesforce\): turned off by the user's organization/
   );
   assert.doesNotMatch(prompt, /Connect Slack and I can post this/);
-  assert.doesNotMatch(prompt, /- Web search: (needs|turned|not)/);
 });
 
 test("an org that turns web search off is named as the reason", async (t) => {
@@ -2157,11 +2166,21 @@ test("a finished voice answer after asking the user reports onlyRead false", asy
 });
 
 test("an answer typed at another app's caret names nothing to connect", async (t) => {
-  const { captured, reasoningService } = await renderChatStreaming(
+  const { captured, reasoningService, usePolicyStore } = await renderChatStreaming(
     t,
     { inferenceScope: "dictationAgent", allowInteractions: true, allowConnectors: true },
     { subscribed: false }
   );
+  // Sending is unavailable (the org turned connectors off), so an ordinary reply
+  // says so; the caret answer never does.
+  usePolicyStore.setState({
+    status: "managed",
+    appVersion: "1.10.0",
+    policy: {
+      ...MANAGED_POLICY,
+      features: { ...MANAGED_POLICY.features, connectorsEnabled: false },
+    },
+  });
   const configs = [];
   reasoningService.processTextStreamingCloud.mock.mockImplementation((_messages, config) => {
     configs.push(config);

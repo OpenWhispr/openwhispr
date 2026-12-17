@@ -16,148 +16,134 @@ const {
 const loadAuth = () => import("../../../src/helpers/connectors/slackAuth.js");
 const loadApi = () => import("../../../src/helpers/connectors/slackApi.js");
 
-class FakeFlowError extends Error {
-  constructor(redirectCode, message) {
-    super(message);
-    this.redirectCode = redirectCode;
-  }
-}
-
+const TOKEN = "xoxp-1-test-user-token";
+const SCOPES =
+  "chat:write,channels:read,groups:read,im:write,mpim:write,users:read,users:read.email";
+// A login made by pasting a user token.
+const PASTED = {
+  accessToken: TOKEN,
+  refreshToken: null,
+  expiresAt: null,
+  refreshIssuedAt: null,
+  userId: "U0CHAD",
+  userName: "chad",
+  teamId: "T0TEST",
+  teamName: "Acme Test",
+  teamUrl: "https://acme-test.slack.com/",
+  pasted: true,
+  needsReconnect: false,
+};
+// A login from an earlier build's OAuth flow whose access token has expired.
 const EXPIRED = { ...CONNECTED, expiresAt: NOW - 1 };
 
-async function setup({
-  script = {},
-  credential = CONNECTED,
-  fetchImpl,
-  clientId = "123.456",
-  credentials: credentialsOverride,
-  logger,
-} = {}) {
+async function setup({ script = {}, credential = PASTED, credentials: override, logger } = {}) {
   const [{ createSlackAuth }, { createSlackApi }] = await Promise.all([loadAuth(), loadApi()]);
   const slack = fakeSlackFetch(script);
-  const credentials = credentialsOverride ?? memoryCredentials(credential);
-  const flows = [];
+  const credentials = override ?? memoryCredentials(credential);
   const auth = createSlackAuth({
-    api: createSlackApi({ fetchImpl: fetchImpl ?? slack.fetchImpl, sleep: async () => {} }),
+    api: createSlackApi({ fetchImpl: slack.fetchImpl, sleep: async () => {} }),
     credentials,
-    getClientId: () => clientId,
-    OAuthFlowError: FakeFlowError,
     now: () => NOW,
     logger,
-    // Like the real flow behind a relay: the public redirect URI goes to both calls.
-    runOAuthLoopbackFlow: async (options) => {
-      const redirectUri = options.publicRedirectUri ?? "http://127.0.0.1:5000";
-      flows.push({
-        options,
-        authUrl: new URL(options.buildAuthUrl(redirectUri, "state-1", "challenge-1")),
-      });
-      return options.handleCallback("code-1", redirectUri, "verifier-1");
-    },
   });
   const slot = () => credentials.read("acct-1", "slack")?.credential;
-  return { auth, slack, credentials, flows, slot };
+  return { auth, slack, credentials, slot };
 }
 
-test("authorize asks for user scopes only, exchanges with the PKCE verifier, and saves nothing", async () => {
-  const { auth, slack, credentials, flows } = await setup({
+test("authorize checks a pasted user token with auth.test, keeps its scopes, and saves nothing", async () => {
+  const { auth, slack, credentials } = await setup({
     credential: null,
-    script: { "oauth.v2.access": [ok(FIXTURES.exchange)], "auth.test": [ok(FIXTURES.authTest)] },
+    script: { "auth.test": [{ ...ok(FIXTURES.authTest), headers: { "x-oauth-scopes": SCOPES } }] },
   });
 
-  const credential = await auth.authorize();
+  const credential = await auth.authorize({ token: `  ${TOKEN}\n` });
 
-  const { authUrl, options } = flows[0];
-  assert.equal(options.errorParam, "slack_error");
-  assert.equal(options.publicRedirectUri, "https://openwhispr.com/auth/slack/callback");
-  assert.deepEqual(options.ports, [0]);
-  assert.equal(options.callbackPath, "/slack/callback");
-  assert.equal(options.timeoutMs, 300000);
-  assert.equal(authUrl.origin + authUrl.pathname, "https://slack.com/oauth/v2/authorize");
-  assert.equal(
-    authUrl.searchParams.get("redirect_uri"),
-    "https://openwhispr.com/auth/slack/callback"
-  );
-  assert.match(authUrl.searchParams.get("user_scope"), /chat:write/);
-  assert.equal(authUrl.searchParams.get("scope"), null, "no bot scopes");
-  assert.equal(authUrl.searchParams.get("code_challenge_method"), "S256");
-  assert.deepEqual(slack.calls[0].params, {
-    client_id: "123.456",
-    code: "code-1",
-    code_verifier: "verifier-1",
-    redirect_uri: "https://openwhispr.com/auth/slack/callback",
-  });
-  assert.equal(slack.calls[1].authorization, "Bearer xoxe.xoxp-1-test-access");
-  assert.deepEqual(credential, {
-    accessToken: "xoxe.xoxp-1-test-access",
-    refreshToken: "xoxe-1-test-refresh",
-    expiresAt: NOW + 43200 * 1000,
-    refreshIssuedAt: NOW,
-    userId: "U0CHAD",
-    userName: "chad",
-    teamId: "T0TEST",
-    teamName: "Acme Test",
-    teamUrl: "https://acme-test.slack.com/",
-    needsReconnect: false,
-    scopes: [
-      "chat:write",
-      "channels:read",
-      "groups:read",
-      "im:write",
-      "mpim:write",
-      "users:read",
-      "users:read.email",
-    ],
-  });
+  assert.deepEqual(slack.methods(), ["auth.test"]);
+  assert.equal(slack.calls[0].authorization, `Bearer ${TOKEN}`);
+  assert.deepEqual(credential, { ...PASTED, scopes: SCOPES.split(",") });
   assert.equal(credentials.saves.length, 0);
 });
 
-test("authorize hands the connect's cancel signal to the loopback flow", async () => {
-  const { auth, flows } = await setup({
+test("authorize keeps no scopes when Slack names none", async () => {
+  const { auth } = await setup({
     credential: null,
-    script: { "oauth.v2.access": [ok(FIXTURES.exchange)], "auth.test": [ok(FIXTURES.authTest)] },
+    script: { "auth.test": [ok(FIXTURES.authTest)] },
   });
-  const controller = new AbortController();
-
-  await auth.authorize({ signal: controller.signal });
-
-  assert.equal(flows[0].options.signal, controller.signal);
+  const credential = await auth.authorize({ token: TOKEN });
+  assert.equal("scopes" in credential, false);
 });
 
-test("authorize without a client id fails fast with not_configured", async () => {
-  const { auth, flows } = await setup({ credential: null, clientId: "" });
-  await assert.rejects(auth.authorize(), (error) => error.code === "not_configured");
-  assert.equal(flows.length, 0);
-});
+test("authorize refuses a missing token and anything but a plain user token without asking Slack", async () => {
+  const { auth, slack } = await setup({ credential: null });
 
-test("the redirect override accepts only an https URL", async () => {
-  const { slackRedirectUri, SLACK_RELAY_REDIRECT_URI } = await loadAuth();
-  const preview =
-    "https://openwhispr-website-git-feat-slack-oauth-relay.vercel.app/auth/slack/callback";
-
-  assert.equal(slackRedirectUri({}), SLACK_RELAY_REDIRECT_URI);
-  assert.equal(slackRedirectUri({ SLACK_OAUTH_REDIRECT_URI: preview }), preview);
-  for (const rejected of [
-    "http://127.0.0.1:5000/slack/callback",
-    "javascript:alert(1)",
-    "not a url",
-    "",
+  for (const token of [undefined, "", "   "]) {
+    await assert.rejects(auth.authorize({ token }), (error) => error.code === "token_missing");
+  }
+  for (const token of [
+    "xoxb-1-bot-token",
+    "xapp-1-app-token",
+    "xoxe.xoxp-1-rotating",
+    "xoxp-has spaces",
+    `xoxp-${"a".repeat(600)}`,
   ]) {
-    assert.equal(
-      slackRedirectUri({ SLACK_OAUTH_REDIRECT_URI: rejected }),
-      SLACK_RELAY_REDIRECT_URI,
-      rejected
+    await assert.rejects(
+      auth.authorize({ token }),
+      (error) => error.code === "token_not_user",
+      token.slice(0, 20)
+    );
+  }
+  assert.deepEqual(slack.calls, []);
+});
+
+test("Slack refusing the token, being unreachable or busy each get their own code", async () => {
+  for (const [reply, code] of [
+    [slackError("invalid_auth"), "invalid_token"],
+    [slackError("token_revoked"), "invalid_token"],
+    [slackError("account_inactive"), "invalid_token"],
+    [slackError("ratelimited"), "rate_limited"],
+    [httpStatus(429, { "retry-after": "60" }), "rate_limited"],
+    [offline(), "network"],
+    [slackError("fatal_error"), "token_exchange_failed"],
+    [ok({ ok: true, user: "chad" }), "token_exchange_failed"],
+  ]) {
+    const { auth } = await setup({ credential: null, script: { "auth.test": [reply] } });
+    await assert.rejects(
+      auth.authorize({ token: TOKEN }),
+      (error) => error.code === code,
+      JSON.stringify(reply.body ?? reply.status ?? "offline")
     );
   }
 });
 
+test("a Connect cancelled while auth.test runs is reported as cancelled", async () => {
+  const controller = new AbortController();
+  const { auth } = await setup({
+    credential: null,
+    script: { "auth.test": [{ ...ok(FIXTURES.authTest), during: () => controller.abort() }] },
+  });
+  await assert.rejects(
+    auth.authorize({ token: TOKEN, signal: controller.signal }),
+    (error) => error.code === "oauth_cancelled"
+  );
+});
+
+test("a pasted token is handed out as it is, never refreshed", async () => {
+  const { auth, slack } = await setup();
+  assert.deepEqual(await auth.getAccessToken(BINDING), {
+    ok: true,
+    token: TOKEN,
+    credential: PASTED,
+  });
+  assert.deepEqual(slack.calls, []);
+});
+
 test("a token is handed out only for the login the action is bound to", async () => {
   const { auth, credentials, slack } = await setup();
-  assert.equal((await auth.getAccessToken(BINDING)).token, "xoxe.xoxp-1-test-access");
 
   credentials.replace(
     "acct-1",
     "slack",
-    { ...CONNECTED, userId: "U0BOB", accessToken: "xoxe.xoxp-bob" },
+    { ...PASTED, userId: "U0BOB", accessToken: "xoxp-bob" },
     1
   );
   assert.deepEqual(await auth.getAccessToken(BINDING), {
@@ -171,142 +157,47 @@ test("a token is handed out only for the login the action is bound to", async ()
   assert.deepEqual(slack.calls, []);
 });
 
-test("concurrent callers share one refresh, and the rotated token is saved before use", async () => {
-  const { auth, slack, credentials } = await setup({
-    credential: EXPIRED,
-    script: { "oauth.v2.access": [ok(FIXTURES.refresh)] },
-  });
+test("a token Slack stops taking asks for a new one rather than a refresh", async () => {
+  const { auth, slack, slot } = await setup();
 
-  const [first, second] = await Promise.all([
-    auth.getAccessToken(BINDING),
-    auth.getAccessToken(BINDING),
-  ]);
-
-  assert.equal(slack.calls.length, 1);
-  assert.deepEqual(slack.calls[0].params, {
-    client_id: "123.456",
-    grant_type: "refresh_token",
-    refresh_token: "xoxe-1-test-refresh",
+  assert.deepEqual(await auth.getAccessToken(BINDING, { forceRefresh: true }), {
+    ok: false,
+    errorCode: "reconnect_needed",
   });
-  assert.equal(first.token, "xoxe.xoxp-1-test-access-2");
-  assert.equal(second.token, "xoxe.xoxp-1-test-access-2");
-  assert.equal(credentials.saves.length, 1);
-  assert.equal(credentials.saves[0].refreshToken, "xoxe-1-test-refresh-2");
-  assert.ok(credentials.saves[0].scopes.includes("mpim:write"), "the scopes Slack names");
-  assert.equal(credentials.generation("acct-1", "slack"), 1, "a refresh is not a new login");
+  assert.equal(slot().needsReconnect, true);
+  assert.equal(auth.statusOf(slot()).needsReconnect, true);
+  assert.deepEqual(slack.calls, []);
 });
 
-test("a refresh that names no scopes keeps the ones the login has", async () => {
-  const { scope: _scope, ...refreshWithoutScope } = FIXTURES.refresh;
-  const { auth, credentials } = await setup({
-    credential: { ...EXPIRED, scopes: ["chat:write"] },
-    script: { "oauth.v2.access": [ok(refreshWithoutScope)] },
-  });
-  assert.equal((await auth.getAccessToken(BINDING)).ok, true);
-  assert.deepEqual(credentials.saves[0].scopes, ["chat:write"]);
-});
-
-test("forceRefresh refreshes a token that still looks valid", async () => {
-  const { auth, slack } = await setup({ script: { "oauth.v2.access": [ok(FIXTURES.refresh)] } });
-  const result = await auth.getAccessToken(BINDING, { forceRefresh: true });
-  assert.equal(result.token, "xoxe.xoxp-1-test-access-2");
-  assert.equal(slack.calls.length, 1);
-});
-
-test("Slack refusing the refresh token needs a reconnect, with no second attempt", async () => {
-  const { auth, slack, slot } = await setup({
-    credential: EXPIRED,
-    script: { "oauth.v2.access": [slackError("invalid_refresh_token")] },
-  });
+test("an expired login from the earlier OAuth flow asks for a new token without calling Slack", async () => {
+  const { auth, slack, slot } = await setup({ credential: EXPIRED });
 
   assert.deepEqual(await auth.getAccessToken(BINDING), {
     ok: false,
     errorCode: "reconnect_needed",
   });
   assert.equal(slot().needsReconnect, true);
-  assert.equal(auth.statusOf(slot()).needsReconnect, true);
-  assert.deepEqual(await auth.getAccessToken(BINDING), {
-    ok: false,
-    errorCode: "reconnect_needed",
-  });
-  assert.equal(slack.calls.length, 1);
+  assert.deepEqual(slack.calls, []);
 });
 
-test("rate limits and temporary Slack failures keep the login", async () => {
-  for (const [reply, expectedCalls] of [
-    [slackError("ratelimited"), 1],
-    [slackError("service_unavailable"), 2],
-    [slackError("internal_error"), 2],
-    [httpStatus(503), 2],
-    [offline(), 1],
-  ]) {
-    const { auth, slack, slot } = await setup({
-      credential: EXPIRED,
-      script: { "oauth.v2.access": [reply] },
-    });
-    const result = await auth.getAccessToken(BINDING);
-    assert.equal(result.ok, false);
-    assert.notEqual(result.errorCode, "reconnect_needed");
-    assert.equal(slot().needsReconnect, false);
-    assert.equal(auth.statusOf(slot()).needsReconnect, false);
-    assert.equal(
-      slack.calls.length,
-      expectedCalls,
-      JSON.stringify(reply.body ?? reply.status ?? "offline")
-    );
-  }
-});
-
-test("an uncertain refresh is asked once more at once, inside the grace period", async () => {
-  const { auth, slack } = await setup({
-    credential: EXPIRED,
-    script: { "oauth.v2.access": [slackError("internal_error"), ok(FIXTURES.refresh)] },
-  });
-  assert.equal((await auth.getAccessToken(BINDING)).token, "xoxe.xoxp-1-test-access-2");
-  assert.equal(slack.calls.length, 2);
-});
-
-test("a reconnect during a refresh is never overwritten by the old login", async () => {
-  let release;
-  const gate = new Promise((resolve) => {
-    release = resolve;
-  });
-  let started = false;
-  const fetchImpl = async () => {
-    started = true;
-    await gate;
-    return new Response(JSON.stringify(FIXTURES.refresh), { status: 200 });
-  };
-  const { auth, credentials, slot } = await setup({ credential: EXPIRED, fetchImpl });
-
-  const pending = auth.getAccessToken(BINDING);
-  while (!started) await new Promise((resolve) => setImmediate(resolve));
-  credentials.replace(
-    "acct-1",
-    "slack",
-    { ...CONNECTED, userId: "U0OTHER", accessToken: "xoxe.xoxp-other" },
-    1
-  );
-  release();
-
-  assert.deepEqual(await pending, { ok: false, errorCode: "connection_changed" });
-  assert.equal(slot().accessToken, "xoxe.xoxp-other");
-  assert.equal(credentials.saves.length, 0);
-});
-
-test("the status asks for a reconnect 30 days after the last refresh token", async () => {
+test("the status names the user and workspace; only an old OAuth login ages out", async () => {
   const { auth } = await setup();
-  assert.deepEqual(auth.statusOf(CONNECTED), {
+  assert.deepEqual(auth.statusOf(PASTED), {
     connected: true,
     accountLabel: "chad",
     workspaceLabel: "Acme Test",
     needsReconnect: false,
   });
+  assert.equal(auth.statusOf(CONNECTED).needsReconnect, false);
   const stale = { ...CONNECTED, refreshIssuedAt: NOW - 31 * 24 * 60 * 60 * 1000 };
   assert.equal(auth.statusOf(stale).needsReconnect, true);
 });
 
-test("revoke revokes the refresh token and the access token, and never throws offline", async () => {
+test("removing a pasted token leaves it alone in Slack; an old OAuth login is still revoked", async () => {
+  const pasted = await setup({ script: {} });
+  await pasted.auth.revoke(PASTED);
+  assert.deepEqual(pasted.slack.calls, []);
+
   const online = await setup({ script: { "auth.revoke": [ok({ ok: true, revoked: true })] } });
   await online.auth.revoke(CONNECTED);
   assert.deepEqual(
@@ -321,75 +212,13 @@ test("revoke revokes the refresh token and the access token, and never throws of
   await assert.doesNotReject(offlineRevoke.auth.revoke(CONNECTED));
 });
 
-test("a login-gone refresh code during a reconnect race reports connection_changed, not reconnect_needed", async () => {
-  const credentials = memoryCredentials(EXPIRED);
-  const { auth, slack } = await setup({
-    credentials,
-    script: {
-      "oauth.v2.access": [
-        {
-          ...slackError("invalid_refresh_token"),
-          // Mid-flight: a reconnect lands while the refresh call is still out.
-          during: () =>
-            credentials.replace(
-              "acct-1",
-              "slack",
-              { ...CONNECTED, userId: "U0OTHER", accessToken: "xoxe.xoxp-other" },
-              1
-            ),
-        },
-      ],
-    },
-  });
-
-  assert.deepEqual(await auth.getAccessToken(BINDING), {
-    ok: false,
-    errorCode: "connection_changed",
-  });
-  assert.equal(credentials.read("acct-1", "slack").credential.needsReconnect, false);
-  assert.equal(credentials.saves.length, 0, "nothing was written to the new login");
-  assert.equal(slack.calls.length, 1);
-});
-
-test("a transient refresh failure during a reconnect race reports connection_changed, not the transient code", async () => {
-  const credentials = memoryCredentials(EXPIRED);
-  let replaced = false;
-  const { auth } = await setup({
-    credentials,
-    script: {
-      "oauth.v2.access": [
-        {
-          ...httpStatus(503),
-          // Only replace once: an uncertain result is retried once more.
-          during: () => {
-            if (replaced) return;
-            replaced = true;
-            credentials.replace(
-              "acct-1",
-              "slack",
-              { ...CONNECTED, userId: "U0OTHER", accessToken: "xoxe.xoxp-other" },
-              1
-            );
-          },
-        },
-      ],
-    },
-  });
-
-  assert.deepEqual(await auth.getAccessToken(BINDING), {
-    ok: false,
-    errorCode: "connection_changed",
-  });
-  assert.equal(credentials.saves.length, 0, "nothing was written to the new login");
-});
-
 test("markReconnect flags only the bound login and reports reconnect_needed", async () => {
   const { auth, credentials, slot, slack } = await setup();
 
   assert.deepEqual(auth.markReconnect(BINDING), { ok: false, errorCode: "reconnect_needed" });
 
   assert.equal(slot().needsReconnect, true);
-  assert.equal(slot().accessToken, CONNECTED.accessToken, "the rest of the login is kept");
+  assert.equal(slot().accessToken, TOKEN, "the rest of the login is kept");
   assert.equal(credentials.generation("acct-1", "slack"), 1, "a flag is not a new login");
   assert.deepEqual(await auth.getAccessToken(BINDING), {
     ok: false,
@@ -403,7 +232,7 @@ test("markReconnect after a reconnect reports connection_changed and writes noth
   credentials.replace(
     "acct-1",
     "slack",
-    { ...CONNECTED, userId: "U0OTHER", accessToken: "xoxe.xoxp-other" },
+    { ...PASTED, userId: "U0OTHER", accessToken: "xoxp-other" },
     1
   );
 
@@ -416,50 +245,17 @@ test("a reconnect flag that can't be saved for a real reason is logged without t
   const warnings = [];
   const logger = { warn: (...args) => warnings.push(args) };
   const credentials = {
-    read: () => ({ credential: EXPIRED, generation: 1 }),
+    read: () => ({ credential: PASTED, generation: 1 }),
     save: () => {
       throw Object.assign(new Error("no space left on device"), { code: "ENOSPC" });
     },
   };
-  const { auth } = await setup({
-    credentials,
-    logger,
-    script: { "oauth.v2.access": [slackError("invalid_refresh_token")] },
-  });
+  const { auth } = await setup({ credentials, logger });
 
-  // Slack's answer stands even though the flag couldn't be written.
-  assert.deepEqual(await auth.getAccessToken(BINDING), {
-    ok: false,
-    errorCode: "reconnect_needed",
-  });
+  // The answer stands even though the flag couldn't be written.
   assert.deepEqual(auth.markReconnect(BINDING), { ok: false, errorCode: "reconnect_needed" });
-  assert.equal(warnings.length, 2);
+  assert.equal(warnings.length, 1);
   const serialized = JSON.stringify(warnings);
   assert.match(serialized, /ENOSPC/);
-  assert.doesNotMatch(serialized, /xoxe|no space left/);
-});
-
-test("a save failure that isn't a login race is reported as credential_save_failed and logged without the token", async () => {
-  const warnings = [];
-  const logger = { warn: (...args) => warnings.push(args) };
-  const credentials = {
-    read: () => ({ credential: EXPIRED, generation: 1 }),
-    save: () => {
-      throw Object.assign(new Error("no space left on device"), { code: "ENOSPC" });
-    },
-  };
-  const { auth } = await setup({
-    credentials,
-    logger,
-    script: { "oauth.v2.access": [ok(FIXTURES.refresh)] },
-  });
-
-  assert.deepEqual(await auth.getAccessToken(BINDING), {
-    ok: false,
-    errorCode: "credential_save_failed",
-  });
-  assert.equal(warnings.length, 1);
-  const serialized = JSON.stringify(warnings[0]);
-  assert.match(serialized, /ENOSPC/);
-  assert.doesNotMatch(serialized, /xoxe/);
+  assert.doesNotMatch(serialized, /xoxp|no space left/);
 });

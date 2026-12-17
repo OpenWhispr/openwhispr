@@ -308,6 +308,10 @@ process.on("unhandledRejection", (reason, promise) => {
 
 // Import helper module classes (but don't instantiate yet - wait for app.whenReady())
 const EnvironmentManager = require("./src/helpers/environment");
+// OpenWhispr accounts are off unless OPENWHISPR_ACCOUNTS=on (src/config/accounts.ts);
+// decided once, before anything reads a credential.
+const { configureAccounts } = require("./src/helpers/accountsSwitch");
+configureAccounts();
 const WindowManager = require("./src/helpers/windowManager");
 const DatabaseManager = require("./src/helpers/database");
 const ClipboardManager = require("./src/helpers/clipboard");
@@ -547,15 +551,22 @@ function initializeCoreManagers() {
   const { createSalesforceNoteReader } = require("./src/helpers/connectors/salesforceNotes");
   const { runOAuthLoopbackFlow, OAuthFlowError } = require("./src/helpers/oauthLoopbackFlow");
   const { broadcastToWindows } = require("./src/helpers/windowBroadcast");
-  const { connectorAccountIdFrom } = require("./src/helpers/connectors/connectorIpc");
+  const {
+    connectorAccountIdFrom,
+    connectorAccountScopeFrom,
+  } = require("./src/helpers/connectors/connectorIpc");
   // The same account receipts are filed under (ipcHandlers' getAccountScope):
-  // the one bound to the credential in use. databaseManager's scope doesn't
-  // move when one signed-in token replaces another.
-  const getConnectorAccountScope = () =>
-    accountScopeBinding.resolveActiveAccountScope({
-      ...require("./src/helpers/tokenStore").getState(),
-      binding: accountScopeBinding.read(),
-    });
+  // the one bound to the credential in use, or signed out the device's own.
+  // databaseManager's scope doesn't move when one signed-in token replaces
+  // another.
+  const getConnectorAccountScope = connectorAccountScopeFrom({
+    getAccountScope: () =>
+      accountScopeBinding.resolveActiveAccountScope({
+        ...require("./src/helpers/tokenStore").getState(),
+        binding: accountScopeBinding.read(),
+      }),
+    getCredentialState: () => require("./src/helpers/tokenStore").getState(),
+  });
   const getConnectorAccountId = connectorAccountIdFrom(getConnectorAccountScope);
   const connectorCredentials = createConnectorCredentials({
     store: createCredentialStore({
@@ -1148,7 +1159,8 @@ async function exchangeSignedTokenForRawBearer(signedToken) {
 // to the normal sign-in flow.
 async function migrateCookieToBearerToken() {
   const tokenStore = require("./src/helpers/tokenStore");
-  if (tokenStore.get()) return;
+  // Without OpenWhispr accounts there is no session to migrate to.
+  if (tokenStore.accountsDisabled?.() || tokenStore.get()) return;
 
   const cookieName = getOauthCookieName();
   const authUrl = resolveAuthUrl();
