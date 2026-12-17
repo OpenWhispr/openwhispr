@@ -1,8 +1,5 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { once } = require("node:events");
-const { WebSocketServer } = require("ws");
-const { HostedSttStreaming } = require("../../src/helpers/hostedSttStreaming");
 const { loadAudioManager } = require("./harness/audioManager");
 
 async function loadManagerClass(t, mockModules) {
@@ -70,7 +67,6 @@ function createFinalizingManager(AudioManager) {
     getEffectiveSttLanguage: () => "auto",
     getStreamingProviderName: () => "openai",
     shouldUseStreaming: () => false,
-    isRecordingAllowedByPolicy: () => true,
     onStateChange: (state) => states.push(state),
     onTranscriptionComplete() {},
   });
@@ -183,87 +179,6 @@ test("streaming completion keeps the recording occurrence time", async (t) => {
   await manager.stopStreamingRecording();
 
   assert.equal(completion.analyticsOccurredAt, new Date(recordingStartedAt).toISOString());
-});
-
-// Starts a stream on `providerName` under `startMode`, switches the saved mode to
-// `stopMode` mid-recording, and stops with a streamed transcript.
-async function streamAcrossModeSwitch(t, AudioManager, { providerName, startMode, stopMode }) {
-  globalThis.__streamingFinalizationSettings = {
-    ...globalThis.__streamingFinalizationSettings,
-    cloudTranscriptionMode: startMode,
-    isSignedIn: true,
-    insightsSyncEnabled: true,
-  };
-  installCapture(t);
-  const provider = startingHostedSttProvider({
-    finalizeAcknowledged: false,
-    awaitsFinalTranscript: false,
-    finalize() {},
-  });
-  const { manager, completions } = createStartingManager(AudioManager, { providerName, provider });
-  manager.finalizeChineseScript = async (text) => text;
-  const usageCalls = [];
-  globalThis.window.electronAPI.cloudStreamingUsage = async (...args) => {
-    usageCalls.push(args);
-    return { success: true };
-  };
-  const events = [];
-  globalThis.window.electronAPI.emitSyncEvent = async (name) => {
-    events.push(name);
-    return { success: true };
-  };
-
-  assert.equal(await manager.startStreamingRecording(), true);
-  globalThis.__streamingFinalizationSettings = {
-    ...globalThis.__streamingFinalizationSettings,
-    cloudTranscriptionMode: stopMode,
-  };
-  manager.streamingFinalText = "Words from this stream.";
-  await manager.stopStreamingRecording();
-  await new Promise(setImmediate);
-  return { completion: completions[0], usageCalls, events };
-}
-
-test("a stream counts toward Cloud usage by the credentials it started on", async (t) => {
-  const AudioManager = await loadManagerClass(t);
-
-  await t.test("a Cloud stream switched to own keys mid-recording is still counted", async (t) => {
-    const { usageCalls, events } = await streamAcrossModeSwitch(t, AudioManager, {
-      providerName: "gemini",
-      startMode: "openwhispr",
-      stopMode: "byok",
-    });
-    assert.equal(usageCalls.length, 1);
-    assert.equal(usageCalls[0][0], "Words from this stream.");
-    assert.equal(usageCalls[0][2].sttProvider, "gemini");
-    assert.equal(usageCalls[0][2].sendLogs, true);
-    assert.deepEqual(events, ["usage-changed"]);
-  });
-
-  // #2558: a Free user's own Gemini key filled the Cloud word allowance.
-  await t.test("an own-key stream switched to Cloud mid-recording is not counted", async (t) => {
-    const { completion, usageCalls, events } = await streamAcrossModeSwitch(t, AudioManager, {
-      providerName: "gemini",
-      startMode: "byok",
-      stopMode: "openwhispr",
-    });
-    assert.equal(completion.text, "Words from this stream.");
-    // The opted-in insights sync pushes the local row under these.
-    assert.ok(completion.clientTranscriptionId);
-    assert.ok(completion.analyticsOccurredAt);
-    assert.deepEqual(usageCalls, []);
-    assert.deepEqual(events, []);
-  });
-
-  await t.test("tinfoil in Cloud mode streams on the user's key and is not counted", async (t) => {
-    const { usageCalls, events } = await streamAcrossModeSwitch(t, AudioManager, {
-      providerName: "tinfoil-realtime",
-      startMode: "openwhispr",
-      stopMode: "openwhispr",
-    });
-    assert.deepEqual(usageCalls, []);
-    assert.deepEqual(events, []);
-  });
 });
 
 test("only a provider that prefers its stop transcript pastes it over the streamed finals", async (t) => {
@@ -826,7 +741,6 @@ test("cancelling while the streaming microphone opens never enters recording", a
     streamingTextDebounce: null,
     preparedMicCapture: { take: async () => null },
     micRecovery: { stop() {} },
-    isRecordingAllowedByPolicy: () => true,
     getAudioConstraints: async () => ({}),
     _acquireCaptureStream: async () => {
       micOpenStarted = true;
@@ -863,102 +777,6 @@ test("cancelling while the streaming microphone opens never enters recording", a
     false,
     "a cancelled start must not publish a recording state"
   );
-});
-
-// A managed Orukeet recording that resolves its provider through the real
-// sttConfig routing, with every provider channel recording what reached it.
-async function startManagedHostedSttRecording(t, AudioManager) {
-  useManagedHostedSttSettings();
-  installCapture(t);
-  const calls = [];
-  const record = (name, result) => async () => {
-    calls.push(name);
-    return result;
-  };
-  const listen = () => () => {};
-  let raiseStreamError;
-  Object.assign(globalThis.window.electronAPI, {
-    dictationRealtimeStart: async (options) => {
-      calls.push(`${options.provider}:start:${options.model}`);
-      return { success: true };
-    },
-    dictationRealtimeFinalize: record("realtime:finalize", {
-      success: true,
-      text: "Bonjour",
-      language: "fr",
-    }),
-    dictationRealtimeStop: record("realtime:stop", { success: true }),
-    onDictationRealtimePartial: listen,
-    onDictationRealtimeFinal: listen,
-    onDictationRealtimeError: (listener) => {
-      raiseStreamError = listener;
-      return () => {};
-    },
-    onDictationRealtimeSessionEnd: listen,
-    deepgramStreamingFinalize: record("deepgram:finalize", { success: true }),
-    deepgramStreamingStop: record("deepgram:stop", { success: true }),
-    cloudStreamingUsage: async (_text, _durationSeconds, usage) => {
-      calls.push(`usage:${usage.sttProvider}:${usage.sttDetectedLanguage}`);
-      return { success: true };
-    },
-  });
-  globalThis.window.dispatchEvent = () => true;
-
-  const { manager, errors, completions } = createStartingManager(AudioManager, {});
-  delete manager.getStreamingProvider;
-  delete manager.getStreamingProviderName;
-  manager.setSttConfig({ dictation: { mode: "streaming" }, streamingProvider: "hosted-stt" });
-  // The hook's background TTL refresh lands while the mic opens and would now
-  // route a new recording elsewhere.
-  const openMic = manager._acquireCaptureStream;
-  manager._acquireCaptureStream = async (constraints) => {
-    manager.setSttConfig({ dictation: { mode: "streaming" }, streamingProvider: "deepgram" });
-    return openMic(constraints);
-  };
-
-  assert.equal(await manager.startStreamingRecording(), true);
-  assert.equal(manager.getStreamingProviderName(), "deepgram");
-
-  return { manager, calls, completions, errors, raiseStreamError };
-}
-
-test("stop finalizes the Orukeet stream after an STT config refresh reroutes while the mic opens", async (t) => {
-  const AudioManager = await loadManagerClass(t);
-  const { manager, calls, completions } = await startManagedHostedSttRecording(t, AudioManager);
-
-  assert.equal(await manager.stopStreamingRecording(), true);
-
-  assert.deepEqual(calls, [
-    "hosted-stt:start:orukeet-v0.1.0",
-    "realtime:finalize",
-    "realtime:stop",
-    "usage:hosted-stt:fr",
-  ]);
-  assert.equal(completions.length, 1);
-  assert.equal(completions[0].text, "Bonjour");
-  assert.equal(completions[0].source, "hosted-stt-streaming");
-  assert.equal(manager._activeStreamingProviderName, null);
-});
-
-test("cancel and cleanup disconnect the Orukeet stream after an STT config refresh reroutes while the mic opens", async (t) => {
-  const AudioManager = await loadManagerClass(t);
-  for (const teardown of ["cancelStreamingRecording", "cleanup"]) {
-    await t.test(teardown, async (t) => {
-      const { manager, calls, completions, errors, raiseStreamError } =
-        await startManagedHostedSttRecording(t, AudioManager);
-      manager.preparedMicCapture.cancel = () => {};
-      manager.micStreamHold = { drop() {} };
-      // The managed Orukeet session fails over, so the error never surfaces.
-      raiseStreamError("Orukeet connection closed");
-
-      await manager[teardown]();
-
-      assert.deepEqual(calls, ["hosted-stt:start:orukeet-v0.1.0", "realtime:stop"]);
-      assert.deepEqual(completions, []);
-      assert.deepEqual(errors, []);
-      assert.equal(manager._activeStreamingProviderName, null);
-    });
-  }
 });
 
 test("cancel overrides a normal streaming stop before it can publish text", async (t) => {
@@ -1115,40 +933,26 @@ test("acknowledged streaming silence does not trigger another transcription", as
   assert.equal(fallbackCalls, 0);
 });
 
-test("a stream without a final falls back to batch for every provider, tagged only for Orukeet", async (t) => {
+test("a stream without a final falls back to batch for every provider", async (t) => {
   const AudioManager = await loadManagerClass(t);
-  globalThis.__streamingFinalizationSettings = {
-    ...globalThis.__streamingFinalizationSettings,
-    cloudTranscriptionMode: "openwhispr",
-    isSignedIn: true,
-  };
   const uploads = [];
   for (const providerName of ["hosted-stt", "openai-realtime", "deepgram"]) {
     const { manager } = createFinalizingManager(AudioManager);
     manager.recordingStartTime = Date.now() - 5000;
     manager.mergeRecordedSegments = async () => new Blob([new Uint8Array(100)]);
     manager.getStreamingProviderName = () => providerName;
-    manager.processWithOpenWhisprCloud = async (_blob, metadata) => {
-      uploads.push([providerName, metadata.streamingFallbackReason]);
+    manager.processWithOpenAIAPI = async () => {
+      uploads.push(providerName);
       return { text: "" };
     };
     await manager.stopStreamingRecording();
   }
 
-  assert.deepEqual(uploads, [
-    ["hosted-stt", "stream_no_final"],
-    ["openai-realtime", undefined],
-    ["deepgram", undefined],
-  ]);
+  assert.deepEqual(uploads, ["hosted-stt", "openai-realtime", "deepgram"]);
 });
 
-test("a no-final stream whose Cloud upload finds no speech keeps the recording quietly", async (t) => {
+test("a no-final stream whose upload finds no speech keeps the recording quietly", async (t) => {
   const AudioManager = await loadManagerClass(t);
-  globalThis.__streamingFinalizationSettings = {
-    ...globalThis.__streamingFinalizationSettings,
-    cloudTranscriptionMode: "openwhispr",
-    isSignedIn: true,
-  };
   const { manager } = createFinalizingManager(AudioManager);
   manager.recordingStartTime = Date.now() - 5000;
   manager.mergeRecordedSegments = async () => new Blob([new Uint8Array(100)]);
@@ -1158,7 +962,7 @@ test("a no-final stream whose Cloud upload finds no speech keeps the recording q
   manager.saveFailedTranscription = (message, code) => saved.push({ message, code });
   manager.onError = (error) => errors.push(error);
   manager.onTranscriptionComplete = (result) => completions.push(result);
-  manager.processWithOpenWhisprCloud = async () => {
+  manager.processWithOpenAIAPI = async () => {
     throw Object.assign(new Error("No speech detected in audio"), { code: "NO_SPEECH_DETECTED" });
   };
 
@@ -1171,11 +975,6 @@ test("a no-final stream whose Cloud upload finds no speech keeps the recording q
 
 test("a no-final stream whose upload transcribed but failed its selection edit keeps the text", async (t) => {
   const AudioManager = await loadManagerClass(t);
-  globalThis.__streamingFinalizationSettings = {
-    ...globalThis.__streamingFinalizationSettings,
-    cloudTranscriptionMode: "openwhispr",
-    isSignedIn: true,
-  };
   const { manager } = createFinalizingManager(AudioManager);
   manager.recordingStartTime = Date.now() - 5000;
   manager.mergeRecordedSegments = async () => new Blob([new Uint8Array(100)]);
@@ -1183,7 +982,7 @@ test("a no-final stream whose upload transcribed but failed its selection edit k
   const errors = [];
   manager.saveFailedTranscription = (...args) => saved.push(args);
   manager.onError = (error) => errors.push(error);
-  manager.processWithOpenWhisprCloud = async () => {
+  manager.processWithOpenAIAPI = async () => {
     const error = Object.assign(new Error("Selection edit failed"), {
       selectionEditFatal: true,
       code: "SELECTION_EDIT_CAPTURE_FAILED",
@@ -1358,11 +1157,12 @@ test("missing Orukeet capture flush never commits a partial recording", async (t
   assert.equal(manager.streamingProcessor, null);
 });
 
-function useManagedHostedSttSettings() {
+function useSarvamSettings() {
   globalThis.__streamingFinalizationSettings = {
     ...globalThis.__streamingFinalizationSettings,
-    cloudTranscriptionMode: "openwhispr",
-    isSignedIn: true,
+    cloudTranscriptionMode: "byok",
+    cloudTranscriptionProvider: "sarvam",
+    cloudTranscriptionModel: "saaras:v4",
   };
 }
 
@@ -1439,7 +1239,6 @@ function createStartingManager(AudioManager, { providerName, provider }) {
     pendingSelectionEdit: null,
     preparedMicCapture: { take: async () => null },
     micRecovery: { stop() {} },
-    isRecordingAllowedByPolicy: () => true,
     getAudioConstraints: async () => ({}),
     _acquireCaptureStream: async () => stream,
     getOrCreateAudioContext: async () => ({
@@ -1460,8 +1259,8 @@ function createStartingManager(AudioManager, { providerName, provider }) {
     _markCaptureStreamReleased() {},
     onStateChange() {},
     startRecording: async () => assert.fail("the microphone must not be reopened"),
-    processWithOpenWhisprCloud: async (blob, metadata) => {
-      uploads.push({ audio: await blob.text(), reason: metadata.streamingFallbackReason });
+    async processWithOpenAIAPI(blob) {
+      uploads.push({ audio: await blob.text(), reason: this._streamingFailoverReason });
       return { text: "" };
     },
     onError: (error) => errors.push(error),
@@ -1487,54 +1286,6 @@ function startingHostedSttProvider(overrides = {}) {
     ...overrides,
   };
 }
-
-test("a stream drops audio, final text and fallback when its managed route changes", async (t) => {
-  const { AudioManager, vite } = await loadAudioManager(t, {
-    cachePrefix: "openwhispr-stream-owner-",
-    settingsKey: "__streamingOwnerSettings",
-    settings: { transcriptionMode: "providers", cloudTranscriptionMode: "byok" },
-  });
-  const { useEnterpriseIdentityStore } = await vite.ssrLoadModule(
-    "/stores/enterpriseIdentityStore.ts"
-  );
-  installCapture(t);
-  useEnterpriseIdentityStore.setState({
-    accountId: "member",
-    workspaceId: "workspace-a",
-    authGeneration: 1,
-    managedScopes: ["dictationCleanup"],
-  });
-  let final;
-  const provider = startingHostedSttProvider({
-    finalizeAcknowledged: false,
-    onFinal: (listener) => {
-      final = listener;
-      return () => {};
-    },
-  });
-  const { manager, completions, uploads } = createStartingManager(AudioManager, {
-    providerName: "openai",
-    provider,
-  });
-  assert.equal(await manager.startStreamingRecording(), true);
-  const port = manager.streamingProcessor.port;
-  port.onmessage({ data: speechPcm() });
-  assert.equal(provider.sent.length, 1);
-  // A token rotation keeps the managed route, so the stream keeps sending.
-  useEnterpriseIdentityStore.setState({ authGeneration: 2 });
-  port.onmessage({ data: speechPcm() });
-  assert.equal(provider.sent.length, 2);
-  // Another workspace's managed route ends this one.
-  useEnterpriseIdentityStore.setState({ workspaceId: "workspace-b" });
-  port.onmessage({ data: speechPcm() });
-  final("old session transcript");
-  assert.equal(provider.sent.length, 2);
-  assert.equal(manager.streamingFinalText, "");
-  await manager.stopStreamingRecording();
-  assert.deepEqual(completions, []);
-  assert.deepEqual(uploads, []);
-  assert.equal(manager.isProcessing, false);
-});
 
 // One 50 ms worklet chunk (800 PCM16 samples at 16 kHz).
 const speechPcm = () => new Int16Array(800).fill(8000).buffer;
@@ -1662,6 +1413,7 @@ test("Sarvam retries the capture's original input language after the setting cha
       },
     });
     const { manager } = createStartingManager(AudioManager, { providerName: "sarvam", provider });
+    delete manager.processWithOpenAIAPI;
     manager.getEffectiveSttLanguage = AudioManager.prototype.getEffectiveSttLanguage;
     manager.isReasoningAvailable = async () => false;
     const starting = manager.startStreamingRecording();
@@ -1837,19 +1589,19 @@ test("cancel processing interrupts a pending Sarvam final and releases the next 
 
 function refusedStartProvider() {
   return startingHostedSttProvider({
-    start: async () => ({ success: false, error: "Orukeet connection closed" }),
+    start: async () => ({ success: false, error: "Sarvam connection closed" }),
   });
 }
 
-test("a refused managed Orukeet start keeps its capture and uploads the opening words", async (t) => {
+test("a refused Sarvam start keeps its capture and uploads the opening words", async (t) => {
   const AudioManager = await loadManagerClass(t);
-  useManagedHostedSttSettings();
+  useSarvamSettings();
   installCapture(t);
   const provider = startingHostedSttProvider({
-    start: async () => ({ success: false, error: "Orukeet connection closed" }),
+    start: async () => ({ success: false, error: "Sarvam connection closed" }),
   });
   const { manager, errors, uploads } = createStartingManager(AudioManager, {
-    providerName: "hosted-stt",
+    providerName: "sarvam",
     provider,
   });
 
@@ -1865,9 +1617,9 @@ test("a refused managed Orukeet start keeps its capture and uploads the opening 
   assert.deepEqual(errors, []);
 });
 
-test("a managed Orukeet stream refused mid-recording keeps recording and uploads it", async (t) => {
+test("a Sarvam stream refused mid-recording keeps recording and uploads it", async (t) => {
   const AudioManager = await loadManagerClass(t);
-  useManagedHostedSttSettings();
+  useSarvamSettings();
   installCapture(t);
   let raise;
   const provider = startingHostedSttProvider({
@@ -1877,7 +1629,7 @@ test("a managed Orukeet stream refused mid-recording keeps recording and uploads
     },
   });
   const { manager, errors, uploads } = createStartingManager(AudioManager, {
-    providerName: "hosted-stt",
+    providerName: "sarvam",
     provider,
   });
 
@@ -1891,9 +1643,9 @@ test("a managed Orukeet stream refused mid-recording keeps recording and uploads
   assert.deepEqual(errors, []);
 });
 
-test("a managed Orukeet error while stop awaits the final still uploads a short capture", async (t) => {
+test("a Sarvam error while stop awaits the final still uploads a short capture", async (t) => {
   const AudioManager = await loadManagerClass(t);
-  useManagedHostedSttSettings();
+  useSarvamSettings();
   installCapture(t);
   let raise;
   const provider = startingHostedSttProvider({
@@ -1906,12 +1658,12 @@ test("a managed Orukeet error while stop awaits the final still uploads a short 
     // fallback recorder.
     finalize: async () => {
       while (manager.streamingFallbackRecorder) await new Promise(setImmediate);
-      raise("Orukeet transcription failed: capacity");
-      return { success: false, error: "Orukeet transcription failed: capacity" };
+      raise("Sarvam transcription failed: capacity");
+      return { success: false, error: "Sarvam transcription failed: capacity" };
     },
   });
   const { manager, errors, uploads } = createStartingManager(AudioManager, {
-    providerName: "hosted-stt",
+    providerName: "sarvam",
     provider,
   });
 
@@ -1922,9 +1674,9 @@ test("a managed Orukeet error while stop awaits the final still uploads a short 
   assert.deepEqual(errors, []);
 });
 
-test("a managed Orukeet drop without a fallback recorder surfaces and auto-stops", async (t) => {
+test("a Sarvam drop without a fallback recorder surfaces and auto-stops", async (t) => {
   const AudioManager = await loadManagerClass(t);
-  useManagedHostedSttSettings();
+  useSarvamSettings();
   installCapture(t);
   globalThis.MediaRecorder = class {
     constructor() {
@@ -1939,7 +1691,7 @@ test("a managed Orukeet drop without a fallback recorder surfaces and auto-stops
     },
   });
   const { manager, errors } = createStartingManager(AudioManager, {
-    providerName: "hosted-stt",
+    providerName: "sarvam",
     provider,
   });
 
@@ -1952,9 +1704,9 @@ test("a managed Orukeet drop without a fallback recorder surfaces and auto-stops
   await manager._streamingStopPromise;
 });
 
-test("a refused managed Orukeet start without a fallback recorder records in batch instead", async (t) => {
+test("a refused Sarvam start without a fallback recorder records in batch instead", async (t) => {
   const AudioManager = await loadManagerClass(t);
-  useManagedHostedSttSettings();
+  useSarvamSettings();
   installCapture(t);
   globalThis.MediaRecorder = class {
     constructor() {
@@ -1962,7 +1714,7 @@ test("a refused managed Orukeet start without a fallback recorder records in bat
     }
   };
   const { manager, uploads } = createStartingManager(AudioManager, {
-    providerName: "hosted-stt",
+    providerName: "sarvam",
     provider: refusedStartProvider(),
   });
   let batchStarts = 0;
@@ -1980,19 +1732,19 @@ test("a refused managed Orukeet start without a fallback recorder records in bat
   assert.deepEqual(uploads, []);
 });
 
-test("a stop pressed while a refused managed Orukeet start settles uploads once", async (t) => {
+test("a stop pressed while a refused Sarvam start settles uploads once", async (t) => {
   const AudioManager = await loadManagerClass(t);
-  useManagedHostedSttSettings();
+  useSarvamSettings();
   installCapture(t);
   let refuse;
   const provider = startingHostedSttProvider({
     start: () =>
       new Promise((resolve) => {
-        refuse = () => resolve({ success: false, error: "Orukeet connection closed" });
+        refuse = () => resolve({ success: false, error: "Sarvam connection closed" });
       }),
   });
   const { manager, errors, uploads } = createStartingManager(AudioManager, {
-    providerName: "hosted-stt",
+    providerName: "sarvam",
     provider,
   });
 
@@ -2010,18 +1762,18 @@ test("a stop pressed while a refused managed Orukeet start settles uploads once"
 
 test("a deferred stop reports its failure after the start has resolved", async (t) => {
   const AudioManager = await loadManagerClass(t);
-  useManagedHostedSttSettings();
+  useSarvamSettings();
   installCapture(t);
   let refuse;
   const provider = startingHostedSttProvider({
     start: () =>
       new Promise((resolve) => {
-        refuse = () => resolve({ success: false, error: "Orukeet connection closed" });
+        refuse = () => resolve({ success: false, error: "Sarvam connection closed" });
       }),
   });
-  const { manager } = createStartingManager(AudioManager, { providerName: "hosted-stt", provider });
+  const { manager } = createStartingManager(AudioManager, { providerName: "sarvam", provider });
   const events = [];
-  manager.processWithOpenWhisprCloud = async () => {
+  manager.processWithOpenAIAPI = async () => {
     throw Object.assign(new Error("Upload failed"), { code: "NETWORK_ERROR" });
   };
   manager.onError = () => events.push("error");
@@ -2041,18 +1793,18 @@ test("a deferred stop reports its failure after the start has resolved", async (
 
 test("the recording after a failed-over one streams to its socket again", async (t) => {
   const AudioManager = await loadManagerClass(t);
-  useManagedHostedSttSettings();
+  useSarvamSettings();
   installCapture(t);
   let starts = 0;
   const provider = startingHostedSttProvider({
     start: async () => {
       starts += 1;
       return starts === 1
-        ? { success: false, error: "Orukeet connection closed" }
+        ? { success: false, error: "Sarvam connection closed" }
         : { success: true };
     },
   });
-  const { manager } = createStartingManager(AudioManager, { providerName: "hosted-stt", provider });
+  const { manager } = createStartingManager(AudioManager, { providerName: "sarvam", provider });
 
   assert.equal(await manager.startStreamingRecording(), true);
   await manager.stopStreamingRecording();
@@ -2065,7 +1817,7 @@ test("the recording after a failed-over one streams to its socket again", async 
 
 test("opening words streamed before a mid-recording drop still count as speech", async (t) => {
   const AudioManager = await loadManagerClass(t);
-  useManagedHostedSttSettings();
+  useSarvamSettings();
   installCapture(t);
   let raise;
   const provider = startingHostedSttProvider({
@@ -2075,98 +1827,22 @@ test("opening words streamed before a mid-recording drop still count as speech",
     },
   });
   const { manager, uploads } = createStartingManager(AudioManager, {
-    providerName: "hosted-stt",
+    providerName: "sarvam",
     provider,
   });
 
   assert.equal(await manager.startStreamingRecording(), true);
   manager.streamingProcessor.port.onmessage({ data: speechPcm() });
-  raise("Orukeet connection closed");
+  raise("Sarvam connection closed");
   manager.streamingProcessor.port.onmessage({ data: silentPcm() });
   await manager.stopStreamingRecording();
 
   assert.deepEqual(uploads, [{ audio: "opening words", reason: "stream_no_final" }]);
 });
 
-test("a capacity-refused managed commit closes and uploads the whole short capture once", async (t) => {
-  const AudioManager = await loadManagerClass(t);
-  useManagedHostedSttSettings();
-  installCapture(t);
-  const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
-  await once(server, "listening");
-  let commits = 0;
-  server.on("connection", (socket) => {
-    socket.send(
-      JSON.stringify({
-        type: "ready",
-        channels: 1,
-        sample_rate: 16000,
-        encoding: "pcm_s16le",
-        max_seconds: 600,
-      })
-    );
-    socket.on("message", (data, binary) => {
-      if (!binary && JSON.parse(data).type === "commit") {
-        commits++;
-        // A busy gateway keeps the PCM and socket until the client retries or closes.
-        socket.send(JSON.stringify({ type: "error", code: "capacity", retry_after_ms: 100 }));
-      }
-    });
-  });
-  const adapter = new HostedSttStreaming({ timeoutMs: 500, retryCapacity: false });
-  t.after(async () => {
-    await adapter.disconnect();
-    for (const socket of server.clients) socket.terminate();
-    await new Promise((resolve) => server.close(resolve));
-  });
-  const provider = startingHostedSttProvider({
-    start: async () => {
-      await adapter.connect({
-        baseUrl: `http://127.0.0.1:${server.address().port}`,
-        apiKey: "test-key",
-      });
-      return { success: true };
-    },
-    send: (pcm) => adapter.sendAudio(pcm),
-    onError: (listener) => {
-      adapter.onError = (error) => listener(error.message);
-      return () => {
-        adapter.onError = null;
-      };
-    },
-    finalize: async () => {
-      try {
-        return { success: true, ...(await adapter.finalize()) };
-      } catch (error) {
-        return { success: false, error: error.message };
-      }
-    },
-    stop: async () => ({ success: true, ...(await adapter.disconnect()) }),
-  });
-  const { manager, errors, uploads } = createStartingManager(AudioManager, {
-    providerName: "hosted-stt",
-    provider,
-  });
-  const upload = manager.processWithOpenWhisprCloud;
-  manager.processWithOpenWhisprCloud = async (...args) => {
-    assert.equal(adapter.intentionalClose, true);
-    assert.equal(adapter.retryTimer, undefined);
-    assert.match(adapter.failure.message, /capacity/);
-    return upload(...args);
-  };
-
-  await manager.startStreamingRecording();
-  manager.streamingProcessor.port.onmessage({ data: speechPcm() });
-  await Promise.all([manager.stopStreamingRecording(), manager.stopStreamingRecording()]);
-
-  assert.equal(commits, 1);
-  assert.deepEqual(uploads, [{ audio: "opening words", reason: "stream_no_final" }]);
-  assert.deepEqual(errors, []);
-});
-
 test("other streaming providers still surface a dropped stream and auto-stop", async (t) => {
   const AudioManager = await loadManagerClass(t);
-  useManagedHostedSttSettings();
+  useSarvamSettings();
   installCapture(t);
   let raise;
   const provider = startingHostedSttProvider({
@@ -2192,7 +1868,7 @@ test("other streaming providers still surface a dropped stream and auto-stop", a
 
 test("a stream error sent as IPC fields shows its message and translation", async (t) => {
   const AudioManager = await loadManagerClass(t);
-  useManagedHostedSttSettings();
+  useSarvamSettings();
   installCapture(t);
   let raise;
   const provider = startingHostedSttProvider({
@@ -2224,18 +1900,18 @@ test("a stream error sent as IPC fields shows its message and translation", asyn
 
 test("a failed-over upload error is reported and kept for retry, not shown as silence", async (t) => {
   const AudioManager = await loadManagerClass(t);
-  useManagedHostedSttSettings();
+  useSarvamSettings();
   installCapture(t);
   const provider = startingHostedSttProvider({
-    start: async () => ({ success: false, error: "Orukeet connection closed" }),
+    start: async () => ({ success: false, error: "Sarvam connection closed" }),
   });
   const { manager, errors, completions } = createStartingManager(AudioManager, {
-    providerName: "hosted-stt",
+    providerName: "sarvam",
     provider,
   });
   const saved = [];
   manager.saveFailedTranscription = async (message, code) => saved.push([message, code]);
-  manager.processWithOpenWhisprCloud = async () => {
+  manager.processWithOpenAIAPI = async () => {
     const error = new Error("You're offline.");
     error.code = "OFFLINE";
     throw error;
@@ -2252,33 +1928,31 @@ test("a failed-over upload error is reported and kept for retry, not shown as si
 
 test("cancelling a failed-over upload does not keep it as a failed transcription", async (t) => {
   const AudioManager = await loadManagerClass(t);
-  useManagedHostedSttSettings();
+  useSarvamSettings();
   installCapture(t);
   const { manager, errors } = createStartingManager(AudioManager, {
-    providerName: "hosted-stt",
+    providerName: "sarvam",
     provider: refusedStartProvider(),
   });
   const saved = [];
   manager.saveFailedTranscription = async (message, code) => saved.push([message, code]);
-  // Main answers an upload cancelled mid-flight with TRANSCRIPTION_CANCELLED.
   let cancelUpload;
   let uploadStarted;
   const uploading = new Promise((resolve) => {
     uploadStarted = resolve;
   });
-  globalThis.window.electronAPI.cancelCloudTranscription = () => cancelUpload();
-  manager.processWithOpenWhisprCloud = () =>
+  manager.processWithOpenAIAPI = () =>
     new Promise((_resolve, reject) => {
-      cancelUpload = () =>
-        reject(Object.assign(new Error("Cancelled"), { code: "TRANSCRIPTION_CANCELLED" }));
+      cancelUpload = () => reject(new DOMException("Aborted", "AbortError"));
       uploadStarted();
     });
 
   await manager.startStreamingRecording();
   const stopping = manager.stopStreamingRecording();
   await uploading;
-  await manager.cancelStreamingRecording();
-  await stopping;
+  const cancelling = manager.cancelStreamingRecording();
+  cancelUpload();
+  await Promise.all([cancelling, stopping]);
 
   assert.deepEqual(saved, []);
   assert.deepEqual(errors, []);
@@ -2286,15 +1960,15 @@ test("cancelling a failed-over upload does not keep it as a failed transcription
 
 test("a failed-over upload that echoes the dictionary reads as silence and keeps the audio", async (t) => {
   const AudioManager = await loadManagerClass(t);
-  useManagedHostedSttSettings();
+  useSarvamSettings();
   installCapture(t);
   const { manager, errors, completions } = createStartingManager(AudioManager, {
-    providerName: "hosted-stt",
+    providerName: "sarvam",
     provider: refusedStartProvider(),
   });
   const saved = [];
   manager.saveFailedTranscription = async (message, code) => saved.push([message, code]);
-  manager.processWithOpenWhisprCloud = async () => {
+  manager.processWithOpenAIAPI = async () => {
     throw Object.assign(new Error("No audio detected"), { code: "DICTIONARY_ECHO" });
   };
 
@@ -2306,87 +1980,12 @@ test("a failed-over upload that echoes the dictionary reads as silence and keeps
   assert.deepEqual(completions, [{ success: true, text: "" }]);
 });
 
-test("a start refused as disabled keeps its tag after the cached config is dropped", async (t) => {
-  const AudioManager = await loadManagerClass(t);
-  useManagedHostedSttSettings();
-  installCapture(t);
-  const { manager, uploads } = createStartingManager(AudioManager, {
-    providerName: "hosted-stt",
-    provider: startingHostedSttProvider({
-      start: async () => ({ success: false, code: "FEATURE_NOT_ENABLED", error: "Disabled" }),
-    }),
-  });
-  // Resolve the provider from the cached config, as the real manager does.
-  delete manager.getStreamingProviderName;
-  manager.sttConfig = { dictation: { mode: "streaming" }, streamingProvider: "hosted-stt" };
-
-  await manager.startStreamingRecording();
-  await manager.stopStreamingRecording();
-
-  assert.deepEqual(uploads, [{ audio: "opening words", reason: "feature_disabled" }]);
-});
-
-test("signing out during a failed-over recording reports it and keeps the audio", async (t) => {
-  const AudioManager = await loadManagerClass(t);
-  useManagedHostedSttSettings();
-  installCapture(t);
-  const { manager, errors, uploads, completions } = createStartingManager(AudioManager, {
-    providerName: "hosted-stt",
-    provider: refusedStartProvider(),
-  });
-  const saved = [];
-  manager.saveFailedTranscription = async (message, code) => saved.push(code);
-
-  await manager.startStreamingRecording();
-  globalThis.__streamingFinalizationSettings = {
-    ...globalThis.__streamingFinalizationSettings,
-    isSignedIn: false,
-  };
-  await manager.stopStreamingRecording();
-
-  assert.deepEqual(uploads, []);
-  assert.deepEqual(
-    errors.map(({ code, messageKey }) => ({ code, messageKey })),
-    [{ code: "AUTH_REQUIRED", messageKey: "hooks.audioRecording.errorDescriptions.sessionExpired" }]
-  );
-  assert.deepEqual(saved, ["AUTH_REQUIRED"]);
-  assert.deepEqual(completions, []);
-});
-
-test("a failed-over upload that reaches the word limit carries it to the upgrade prompt", async (t) => {
-  const AudioManager = await loadManagerClass(t);
-  useManagedHostedSttSettings();
-  installCapture(t);
-  const { manager, completions } = createStartingManager(AudioManager, {
-    providerName: "hosted-stt",
-    provider: refusedStartProvider(),
-  });
-  globalThis.window.dispatchEvent = () => true;
-  manager.processWithOpenWhisprCloud = async () => ({
-    text: "Last words of the day.",
-    source: "openwhispr",
-    limitReached: true,
-    wordsUsed: 2000,
-    wordsRemaining: 0,
-  });
-
-  await manager.startStreamingRecording();
-  await manager.stopStreamingRecording();
-
-  assert.equal(completions.length, 1);
-  const { text, limitReached, wordsUsed, wordsRemaining } = completions[0];
-  assert.deepEqual(
-    { text, limitReached, wordsUsed, wordsRemaining },
-    { text: "Last words of the day.", limitReached: true, wordsUsed: 2000, wordsRemaining: 0 }
-  );
-});
-
 test("a silent failed-over tap is not uploaded", async (t) => {
   const AudioManager = await loadManagerClass(t);
-  useManagedHostedSttSettings();
+  useSarvamSettings();
   installCapture(t);
   const { manager, errors, uploads, completions } = createStartingManager(AudioManager, {
-    providerName: "hosted-stt",
+    providerName: "sarvam",
     provider: refusedStartProvider(),
   });
 
@@ -2401,14 +2000,14 @@ test("a silent failed-over tap is not uploaded", async (t) => {
 
 test("a failed-over selection edit that fails is reported as a selection edit failure", async (t) => {
   const AudioManager = await loadManagerClass(t);
-  useManagedHostedSttSettings();
+  useSarvamSettings();
   installCapture(t);
   const { manager, errors } = createStartingManager(AudioManager, {
-    providerName: "hosted-stt",
+    providerName: "sarvam",
     provider: refusedStartProvider(),
   });
   manager.saveFailedTranscription = async () => {};
-  manager.processWithOpenWhisprCloud = async () => {
+  manager.processWithOpenAIAPI = async () => {
     throw Object.assign(new Error("Selection edit could not safely read the selection: gone"), {
       code: "SELECTION_EDIT_CAPTURE_FAILED",
       messageKey: "hooks.audioRecording.selectionEditing.unavailable",
@@ -2430,13 +2029,13 @@ test("a failed-over selection edit that fails is reported as a selection edit fa
   ]);
 });
 
-test("a managed Orukeet session fails over even if its route changes mid-recording", async (t) => {
+test("a Sarvam session fails over even if its route changes mid-recording", async (t) => {
   const AudioManager = await loadManagerClass(t);
-  useManagedHostedSttSettings();
+  useSarvamSettings();
   installCapture(t);
   let raise;
   const { manager, errors } = createStartingManager(AudioManager, {
-    providerName: "hosted-stt",
+    providerName: "sarvam",
     provider: startingHostedSttProvider({
       onError: (listener) => {
         raise = listener;
@@ -2446,7 +2045,6 @@ test("a managed Orukeet session fails over even if its route changes mid-recordi
   });
 
   assert.equal(await manager.startStreamingRecording(), true);
-  // A background stt-config refresh rolled the account off the Orukeet route.
   manager.getStreamingProviderName = () => "deepgram";
   raise("Account already has an active recording");
 
@@ -2455,26 +2053,7 @@ test("a managed Orukeet session fails over even if its route changes mid-recordi
   await manager.stopStreamingRecording();
 });
 
-const JA_FINAL = {
-  success: true,
-  text: "ashita no kaigi",
-  model: "orukeet-v0.1.0",
-  language: "ja",
-  languageConfidence: 0.97,
-  languageAudioSeconds: 6,
-};
-
-const JA_DETECTION = {
-  sttDetectedLanguage: "ja",
-  sttDetectedLanguageConfidence: 0.97,
-  sttDetectedLanguageAudioSeconds: 6,
-  sttDetectedLanguageStatus: "detected",
-};
-
-const detectionFields = (opts) =>
-  Object.fromEntries(Object.entries(opts).filter(([key]) => key.startsWith("sttDetected")));
-
-function hostedSttProvider(final) {
+function acknowledgedProvider(final) {
   return {
     finalizeAcknowledged: true,
     finalize: async () => final,
@@ -2482,120 +2061,68 @@ function hostedSttProvider(final) {
   };
 }
 
-// Stops a managed Cloud dictation whose provider acknowledged `final`, and
-// records what reached Cloud: batch uploads, cleanup requests, streaming usage
-// and the published result.
-async function stopManagedDictation(
+async function stopStreamedDictation(
   AudioManager,
-  {
-    final,
-    providerName = "hosted-stt",
-    language = "auto",
-    upload,
-    settings = {},
-    overrides = {},
-    cleanupApplied,
-  }
+  { final, providerName = "hosted-stt", language = "auto", settings = {}, overrides = {} }
 ) {
   globalThis.__streamingFinalizationSettings = {
     ...globalThis.__streamingFinalizationSettings,
-    cloudTranscriptionMode: "openwhispr",
-    isSignedIn: true,
     ...settings,
   };
   const { manager } = createFinalizingManager(AudioManager);
-  manager._streamingMeteredByCloud =
-    globalThis.__streamingFinalizationSettings.cloudTranscriptionMode === "openwhispr";
   manager.recordingStartTime = Date.now() - 8000;
   manager.mergeRecordedSegments = async () => new Blob([new Uint8Array(100)]);
-  manager.getStreamingProvider = () => hostedSttProvider(final);
+  manager.getStreamingProvider = () => acknowledgedProvider(final);
   manager.getStreamingProviderName = () => providerName;
   manager.getEffectiveSttLanguage = () => language;
+  manager.processWithOpenAIAPI = async () => assert.fail("must not re-transcribe");
   Object.assign(manager, overrides);
-  const uploads = [];
-  if (upload) {
-    manager.processWithOpenWhisprCloud = async (_blob, metadata) => {
-      uploads.push(metadata);
-      return upload(manager);
-    };
-  }
-  const reasonCalls = [];
-  globalThis.window.electronAPI.cloudReason = async (text, opts) => {
-    reasonCalls.push([text, opts]);
-    return { success: true, text: `${text}。`, cleanupApplied };
-  };
-  const usage = [];
-  globalThis.window.electronAPI.cloudStreamingUsage = async (text, seconds, opts) => {
-    usage.push({ ...opts, text, seconds });
-    return { success: true };
-  };
   globalThis.window.dispatchEvent = () => true;
   const published = [];
   manager.onTranscriptionComplete = (result) => published.push(result);
-  const errors = [];
-  manager.onError = (error) => errors.push(error);
-  const stopResult = await manager.stopStreamingRecording();
-  // Usage is reported in the background after the transcript is published.
-  await new Promise(setImmediate);
-  return { manager, uploads, reasonCalls, usage, published, errors, stopResult };
+  await manager.stopStreamingRecording();
+  return { published };
 }
 
-test("a confident unsupported estimate re-transcribes the kept recording through Cloud", async (t) => {
-  const AudioManager = await loadManagerClass(t);
-  const { uploads, usage, published } = await stopManagedDictation(AudioManager, {
-    final: JA_FINAL,
-    upload: async () => ({ text: "明日の会議", rawText: "明日の会議" }),
-  });
-  assert.equal(uploads.length, 1);
-  assert.equal(uploads[0].streamingFallbackReason, "language_detected_unsupported");
-  assert.deepEqual(uploads[0].detectedLanguageFields, JA_DETECTION);
-  assert.equal(Object.hasOwn(uploads[0], "language"), false);
-  assert.equal(published[0].text, "明日の会議");
-  assert.equal(published[0].rawText, "明日の会議");
-  // /api/transcribe metered the re-transcription; the stream is not metered too.
-  assert.equal(usage.length, 0);
-});
-
-test("Sarvam's English translation reaches Cloud cleanup with its output language", async (t) => {
+test("Sarvam's English translation reaches cleanup with its output language", async (t) => {
   const AudioManager = await loadManagerClass(t, {
     "/config/prompts": "export const resolvePrompt = () => 'translate';",
     "/stores/settingsStore": `
       export const getSettings = () => globalThis.__streamingFinalizationSettings;
-      export const getEffectiveCleanupModel = () => null;
-      export const selectResolvedLLMConfig = () => ({ model: null, provider: null });
-      export const isCloudCleanupMode = () => true;
-      export const isCloudDictationAgentMode = () => false;
-      export const isCloudTranslationMode = () => false;
+      export const getEffectiveCleanupModel = () => "cleanup-model";
+      export const selectResolvedLLMConfig = () => ({ model: "cleanup-model", provider: "openai" });
     `,
   });
-  const { reasonCalls } = await stopManagedDictation(AudioManager, {
+  const calls = [];
+  const japanese = "私の名前はラージです。";
+  const processWithReasoningModel = async (text, _model, _agent, config) => {
+    calls.push([text, config.language]);
+    return config.inferenceScope === "dictationCleanup" ? `${text}。` : japanese;
+  };
+  await stopStreamedDictation(AudioManager, {
     final: { success: true, text: "Good morning.", model: "saaras:v4" },
     language: "hi",
     providerName: "sarvam",
-    settings: { cloudTranscriptionMode: "byok", useCleanupModel: true, customPrompts: {} },
-    overrides: { _activeStreamingConfig: { sarvamMode: "translate" } },
+    settings: { useCleanupModel: true, customPrompts: {} },
+    overrides: { _activeStreamingConfig: { sarvamMode: "translate" }, processWithReasoningModel },
   });
-  assert.equal(reasonCalls[0][0], "Good morning.");
-  assert.equal(reasonCalls[0][1].sttLanguage, "hi");
-  assert.equal(reasonCalls[0][1].language, "en");
+  assert.deepEqual(calls, [["Good morning.", "en"]]);
   const english = "I work at 字节跳动.";
-  const { published } = await stopManagedDictation(AudioManager, {
+  const { published } = await stopStreamedDictation(AudioManager, {
     final: { success: true, text: english, model: "saaras:v4" },
     language: "zh-TW",
     providerName: "sarvam",
-    settings: { cloudTranscriptionMode: "byok", useCleanupModel: false },
+    settings: { useCleanupModel: false },
     overrides: { _activeStreamingConfig: { sarvamMode: "translate" } },
   });
   assert.equal(published[0].text, english);
-  const translated = [];
+  calls.length = 0;
   const hindi = "मेरा नाम राज है।";
-  const japanese = "私の名前はラージです。";
-  const autoDetected = await stopManagedDictation(AudioManager, {
+  const autoDetected = await stopStreamedDictation(AudioManager, {
     final: { success: true, text: hindi, model: "saaras:v4" },
     language: "ja",
     providerName: "sarvam",
     settings: {
-      cloudTranscriptionMode: "byok",
       useCleanupModel: true,
       useDictationTranslation: true,
       translationSourceLanguage: "ja",
@@ -2606,687 +2133,30 @@ test("Sarvam's English translation reaches Cloud cleanup with its output languag
     overrides: {
       _activeStreamingConfig: { sarvamMode: "transcribe", sarvamInputLanguage: "ja" },
       translationRequested: true,
-      processWithReasoningModel: async (text, _model, _agent, config) => {
-        translated.push([text, config.language]);
-        return japanese;
-      },
+      processWithReasoningModel,
     },
   });
-  assert.equal(autoDetected.reasonCalls[0][1].language, "auto");
-  assert.deepEqual(translated, [[hindi + "。", "ja"]]);
+  assert.deepEqual(calls, [
+    [hindi, "auto"],
+    [hindi + "。", "ja"],
+  ]);
   assert.equal(autoDetected.published[0].text, japanese);
 });
 
-test("language re-transcription skips streaming cleanup", async (t) => {
-  const AudioManager = await loadManagerClass(t, {
-    "/stores/settingsStore": `
-      export const getSettings = () => globalThis.__streamingFinalizationSettings;
-      export const getEffectiveCleanupModel = () => null;
-      export const selectResolvedLLMConfig = () => ({ model: null, provider: null });
-      export const isCloudCleanupMode = () => true;
-      export const isCloudDictationAgentMode = () => false;
-      export const isCloudTranslationMode = () => false;
-    `,
-  });
-  const originalNavigator = globalThis.navigator;
-  Object.defineProperty(globalThis, "navigator", { value: { onLine: true }, configurable: true });
-  t.after(() =>
-    Object.defineProperty(globalThis, "navigator", {
-      value: originalNavigator,
-      configurable: true,
-    })
-  );
-  const transcribeOpts = [];
-  globalThis.window.electronAPI.cloudTranscribe = async (_audio, opts) => {
-    transcribeOpts.push(opts);
-    return { success: true, text: "明日の会議", sttProvider: "openai" };
-  };
-  const { reasonCalls, usage, published } = await stopManagedDictation(AudioManager, {
-    final: JA_FINAL,
-    settings: { useCleanupModel: true, cleanupCloudMode: "openwhispr", customPrompts: {} },
-    overrides: {
-      isDictionaryEcho: () => false,
-      getWhisperPrompt: () => null,
-      finalizeChineseScript: async (text) => text,
-    },
-  });
-  // The real batch path ran: an "auto" upload that never declares the estimate.
-  assert.equal(transcribeOpts.length, 1);
-  assert.equal(Object.hasOwn(transcribeOpts[0], "language"), false);
-  assert.equal(transcribeOpts[0].streamingFallbackReason, "language_detected_unsupported");
-  assert.equal(transcribeOpts[0].sttDetectedLanguage, "ja");
-  // One cleanup, on the Cloud transcript; Orukeet's text never reaches /api/reason.
-  assert.deepEqual(
-    reasonCalls.map(([text]) => text),
-    ["明日の会議"]
-  );
-  assert.equal(reasonCalls[0][1].sttDetectedLanguage, "ja");
-  assert.equal(published[0].text, "明日の会議。");
-  assert.equal(usage.length, 0);
-});
-
-test("a low score, short window, supported or unknown estimate keeps the Orukeet text", async (t) => {
-  const AudioManager = await loadManagerClass(t);
-  for (const [final, expected] of [
-    [
-      { ...JA_FINAL, languageConfidence: 0.89 },
-      { ...JA_DETECTION, sttDetectedLanguageConfidence: 0.89 },
-    ],
-    [
-      { ...JA_FINAL, languageAudioSeconds: 2 },
-      { ...JA_DETECTION, sttDetectedLanguageAudioSeconds: 2 },
-    ],
-    [
-      { ...JA_FINAL, language: "de" },
-      { ...JA_DETECTION, sttDetectedLanguage: "de" },
-    ],
-    [
-      { ...JA_FINAL, language: null, languageConfidence: null },
-      { sttDetectedLanguageStatus: "unknown" },
-    ],
-  ]) {
-    const { uploads, usage, published } = await stopManagedDictation(AudioManager, {
-      final,
-      upload: async () => assert.fail("must not re-transcribe"),
-    });
-    assert.equal(uploads.length, 0);
-    assert.equal(published[0].text, "ashita no kaigi");
-    assert.equal(usage.length, 1);
-    assert.deepEqual(detectionFields(usage[0]), expected);
-  }
-});
-
-test("an explicit language setting never re-transcribes", async (t) => {
-  const AudioManager = await loadManagerClass(t);
-  const { uploads, usage, published } = await stopManagedDictation(AudioManager, {
-    final: JA_FINAL,
-    language: "en",
-    upload: async () => assert.fail("must not re-transcribe"),
-  });
-  assert.equal(uploads.length, 0);
-  assert.equal(published[0].text, "ashita no kaigi");
-  assert.deepEqual(detectionFields(usage[0]), JA_DETECTION);
-});
-
-test("an older gateway sends no detection fields", async (t) => {
-  const AudioManager = await loadManagerClass(t);
-  const { uploads, usage, published } = await stopManagedDictation(AudioManager, {
-    final: { success: true, text: "hello there" },
-    upload: async () => assert.fail("must not re-transcribe"),
-  });
-  assert.equal(uploads.length, 0);
-  assert.equal(published[0].text, "hello there");
-  assert.deepEqual(detectionFields(usage[0]), {});
-});
-
-test("a failed re-transcription is reported and kept for retry, never pasting Orukeet's text", async (t) => {
-  const AudioManager = await loadManagerClass(t);
-  const saved = [];
-  const { uploads, reasonCalls, usage, published, errors } = await stopManagedDictation(
-    AudioManager,
-    {
-      final: JA_FINAL,
-      upload: async () => {
-        throw new Error("Cloud transcription failed");
-      },
-      overrides: { saveFailedTranscription: (...args) => saved.push(args) },
-    }
-  );
-  assert.equal(uploads.length, 1);
-  assert.deepEqual(
-    errors.map(({ title, description }) => [title, description]),
-    [["Transcription Error", "Transcription failed: Cloud transcription failed"]]
-  );
-  assert.deepEqual(
-    saved.map(([message, code]) => [message, code]),
-    [["Cloud transcription failed", null]]
-  );
-  assert.deepEqual(published, []);
-  assert.deepEqual(reasonCalls, []);
-  assert.deepEqual(usage, []);
-});
-
-test("a re-transcription that returns no text ends empty and keeps the recording", async (t) => {
-  const AudioManager = await loadManagerClass(t);
-  const saved = [];
-  const { reasonCalls, usage, published, errors } = await stopManagedDictation(AudioManager, {
-    final: JA_FINAL,
-    upload: async () => ({ text: "" }),
-    overrides: { saveFailedTranscription: (...args) => saved.push(args) },
-  });
-  assert.deepEqual(published, [{ success: true, text: "" }]);
-  assert.deepEqual(
-    saved.map(([, code]) => code),
-    ["NO_SPEECH_DETECTED"]
-  );
-  assert.deepEqual(errors, []);
-  assert.deepEqual(reasonCalls, []);
-  assert.deepEqual(usage, []);
-});
-
-test("Cloud finding no speech ends the dictation empty and keeps the recording", async (t) => {
-  const AudioManager = await loadManagerClass(t);
-  const { dictionaryEchoError } = await import("../../src/utils/dictionaryEchoFilter.js");
-  for (const error of [
-    Object.assign(new Error("No speech detected in audio"), { code: "NO_SPEECH_DETECTED" }),
-    dictionaryEchoError(),
-  ]) {
-    const saved = [];
-    const { uploads, reasonCalls, usage, published } = await stopManagedDictation(AudioManager, {
-      final: JA_FINAL,
-      upload: async () => {
-        throw error;
-      },
-      overrides: { saveFailedTranscription: (...args) => saved.push(args) },
-    });
-    assert.equal(uploads.length, 1, error.code);
-    assert.deepEqual(published, [{ success: true, text: "" }], error.code);
-    // Neither Orukeet's text nor a second metering (an echo was already metered).
-    assert.deepEqual(reasonCalls, [], error.code);
-    assert.deepEqual(usage, [], error.code);
-    assert.deepEqual(
-      saved.map(([, code]) => code),
-      [error.code]
-    );
-  }
-});
-
-test("a re-transcription that reaches the word limit opens the upgrade prompt", async (t) => {
-  const AudioManager = await loadManagerClass(t);
-  const { published } = await stopManagedDictation(AudioManager, {
-    final: JA_FINAL,
-    upload: async () => ({
-      text: "明日の会議",
-      rawText: "明日の会議",
-      source: "openwhispr",
-      limitReached: true,
-      wordsUsed: 2000,
-      wordsRemaining: 0,
-    }),
-  });
-  assert.equal(published[0].source, "openwhispr");
-  assert.equal(published[0].limitReached, true);
-  assert.equal(published[0].wordsUsed, 2000);
-  assert.equal(published[0].wordsRemaining, 0);
-});
-
-test("only a signed-in OpenWhispr Cloud recording is re-transcribed", async (t) => {
-  const AudioManager = await loadManagerClass(t);
-  for (const settings of [{ cloudTranscriptionMode: "byok" }, { isSignedIn: false }]) {
-    const { uploads, published } = await stopManagedDictation(AudioManager, {
-      final: JA_FINAL,
-      settings,
-      upload: async () => assert.fail("must not upload to Cloud"),
-    });
-    assert.equal(uploads.length, 0, JSON.stringify(settings));
-    assert.equal(published[0].text, "ashita no kaigi");
-  }
-});
-
-test("kept Orukeet text carries the estimate into streaming cleanup and translation", async (t) => {
-  const AudioManager = await loadManagerClass(t, {
-    "/stores/settingsStore": `
-      export const getSettings = () => globalThis.__streamingFinalizationSettings;
-      export const getEffectiveCleanupModel = () => null;
-      export const selectResolvedLLMConfig = () => ({ model: null, provider: null });
-      export const isCloudCleanupMode = () => true;
-      export const isCloudDictationAgentMode = () => false;
-      export const isCloudTranslationMode = () => true;
-    `,
-    "/config/prompts": `
-      export const resolvePrompt = () => "translation prompt";
-      export const appendScreenContextSuffix = (prompt) => prompt;
-    `,
-    "/dictationAgentInference": `
-      export const resolveDictationAgentInference = () => ({ reachable: false, config: {} });
-      export const resolveDictationAgentVisionInference = () => ({ active: false, config: {} });
-    `,
-    "/dictationTranslationInference": `
-      export const resolveDictationTranslationInference = () => ({
-        reachable: true, model: "translation-model", config: { provider: "openwhispr" }
-      });
-    `,
-  });
-  for (const translationRequested of [false, true]) {
-    const { uploads, reasonCalls, usage, published } = await stopManagedDictation(AudioManager, {
-      final: { ...JA_FINAL, languageConfidence: 0.89 },
-      upload: async () => assert.fail("must not re-transcribe"),
-      settings: {
-        useCleanupModel: true,
-        cleanupCloudMode: "openwhispr",
-        customPrompts: {},
-        translationSourceLanguage: "en",
-        translationTargetLanguage: "es",
-      },
-      overrides: {
-        translationRequested,
-        processWithReasoningModel: async () => "translated transcript",
-        finalizeChineseScript: async (text) => text,
-      },
-    });
-    const label = translationRequested ? "translation" : "cleanup";
-    assert.equal(uploads.length, 0, label);
-    assert.equal(
-      published[0].text,
-      translationRequested ? "translated transcript" : "ashita no kaigi。",
-      label
-    );
-    // The cleanup call writes the combined log the backend's gate reads.
-    assert.equal(reasonCalls.length, 1, label);
-    assert.deepEqual(
-      detectionFields(reasonCalls[0][1]),
-      { ...JA_DETECTION, sttDetectedLanguageConfidence: 0.89 },
-      label
-    );
-    assert.equal(usage[0].sendLogs, false, label);
-  }
-});
-
-test("a non-Orukeet provider is untouched", async (t) => {
-  const AudioManager = await loadManagerClass(t);
-  const { uploads, usage, published } = await stopManagedDictation(AudioManager, {
-    final: JA_FINAL,
-    providerName: "deepgram",
-    upload: async () => assert.fail("must not re-transcribe"),
-  });
-  assert.equal(uploads.length, 0);
-  assert.equal(published[0].text, "ashita no kaigi");
-  assert.deepEqual(detectionFields(usage[0]), {});
-});
-
-test("an empty Orukeet final with a confident unsupported estimate still re-transcribes", async (t) => {
-  const AudioManager = await loadManagerClass(t);
-  const { uploads, usage, published } = await stopManagedDictation(AudioManager, {
-    final: { ...JA_FINAL, text: "" },
-    upload: async () => ({ text: "明日の会議", rawText: "明日の会議" }),
-  });
-  assert.equal(uploads.length, 1);
-  assert.equal(published[0].text, "明日の会議");
-  assert.equal(usage.length, 0);
-});
-
-test("a language re-transcription whose selection edit fails keeps Cloud's transcript", async (t) => {
-  const AudioManager = await loadManagerClass(t);
-  const saved = [];
-  const { published, errors } = await stopManagedDictation(AudioManager, {
-    final: JA_FINAL,
-    upload: async () => {
-      const error = Object.assign(new Error("Selection edit failed"), {
-        selectionEditFatal: true,
-        code: "SELECTION_EDIT_REASONING_FAILED",
-      });
-      // What processWithOpenWhisprCloud attaches before rethrowing.
-      Object.defineProperty(error, "transcript", { value: "明日の会議" });
-      Object.defineProperty(error, "transcriptClientId", { value: "cloud-client-id" });
-      throw error;
-    },
-    overrides: { saveFailedTranscription: (...args) => saved.push(args) },
-  });
-  assert.equal(errors[0].transcript, "明日の会議");
-  assert.deepEqual(
-    saved.map((args) => args[3]),
-    [{ transcript: "明日の会議", clientTranscriptionId: "cloud-client-id" }]
-  );
-  assert.deepEqual(published, []);
-});
-
-test("a selection edit that fails during the language re-transcription surfaces its error", async (t) => {
-  const AudioManager = await loadManagerClass(t);
-  const selectionEditFailure = () =>
-    Object.assign(new Error("Selection edit failed"), {
-      selectionEditFatal: true,
-      code: "SELECTION_EDIT_REASONING_FAILED",
-    });
-  const saved = [];
-  const { reasonCalls, usage, published, errors } = await stopManagedDictation(AudioManager, {
-    final: JA_FINAL,
-    upload: async () => {
-      throw selectionEditFailure();
-    },
-    overrides: { saveFailedTranscription: (...args) => saved.push(args) },
-  });
-  // As a failed batch selection edit ends: its own title, recording kept.
-  assert.deepEqual(
-    errors.map(({ title, description, code }) => [title, description, code]),
-    [["Selection Edit Failed", "Selection edit failed", "SELECTION_EDIT_REASONING_FAILED"]]
-  );
-  assert.deepEqual(
-    saved.map(([, code]) => code),
-    ["SELECTION_EDIT_REASONING_FAILED"]
-  );
-  // Orukeet's discarded text is neither published nor edited with.
-  assert.deepEqual(published, []);
-  assert.deepEqual(reasonCalls, []);
-  assert.deepEqual(usage, []);
-
-  // A cancelled dictation ends quietly instead.
-  const cancelled = await stopManagedDictation(AudioManager, {
-    final: JA_FINAL,
-    upload: async (manager) => {
-      manager._requestStreamingCancellation();
-      throw selectionEditFailure();
-    },
-  });
-  assert.equal(cancelled.stopResult, true);
-  assert.deepEqual(cancelled.errors, []);
-  assert.deepEqual(cancelled.published, []);
-});
-
-test("language-score rollout modes reach the real finalization path without leaking content", async (t) => {
-  globalThis.__hostedSttRoutingLog = [];
-  t.after(() => delete globalThis.__hostedSttRoutingLog);
-  const AudioManager = await loadManagerClass(t, {
-    "/utils/logger": `export default { debug() {}, warn() {}, error() {}, logReasoning() {}, info(message, meta) { if (message === "Hosted STT language routing comparison") globalThis.__hostedSttRoutingLog.push(meta); } };`,
-  });
-  const sample = {
-    ...JA_FINAL,
-    text: "PRIVATE DICTATION",
-    language: "hi",
-    languageConfidence: 0.55,
-    languageSupportedScore: 0.02,
-  };
-  for (const [mode, expected] of [
-    ["shadow", false],
-    ["supported-0.30", true],
-    ["supported-0.10", true],
-    ["off", false],
-  ]) {
-    globalThis.__hostedSttRoutingLog.length = 0;
-    const result = await stopManagedDictation(AudioManager, {
-      final: sample,
-      overrides: { sttConfig: { hostedSttLanguageRouting: mode } },
-      upload: async () => ({ text: "Cloud result", rawText: "Cloud result" }),
-    });
-    assert.equal(result.uploads.length, expected ? 1 : 0, mode);
-    assert.equal(result.published[0].text, expected ? "Cloud result" : sample.text, mode);
-    assert.equal(result.reasonCalls.length, 0, "no extra cleanup call");
-    assert.equal(globalThis.__hostedSttRoutingLog.length, mode === "off" ? 0 : 1);
-    assert.doesNotMatch(
-      JSON.stringify(globalThis.__hostedSttRoutingLog),
-      /PRIVATE DICTATION|Cloud result/
-    );
-    if (mode !== "off") {
-      assert.equal(globalThis.__hostedSttRoutingLog[0].fallbackAvailable, true);
-      const telemetry = expected ? result.uploads[0] : result.usage[0];
-      assert.deepEqual(telemetry.hostedSttLanguageRouting, globalThis.__hostedSttRoutingLog[0]);
-      if (expected) assert.equal(telemetry.streamingFallbackReason, "language_supported_score_low");
-    }
-  }
-});
-
-test("language-score routing uses analyzed time and preserves explicit language, BYOK and unavailable metadata", async (t) => {
-  const AudioManager = await loadManagerClass(t);
-  const sample = {
-    ...JA_FINAL,
-    language: "hi",
-    languageConfidence: 0.55,
-    languageSupportedScore: 0.02,
-  };
-  for (const overrides of [
-    { final: { ...sample, languageAudioSeconds: 3 } },
-    { final: { ...sample, languageSupportedScore: undefined } },
-    { language: "en" },
-    { settings: { cloudTranscriptionMode: "byok" } },
-    { providerName: "deepgram" },
-  ]) {
-    const r = await stopManagedDictation(AudioManager, {
-      final: sample,
-      overrides: { sttConfig: { hostedSttLanguageRouting: "supported-0.30" } },
-      upload: async () => ({ text: "Unexpected cloud", rawText: "Unexpected cloud" }),
-      ...overrides,
-    });
-    assert.equal(r.uploads.length, 0, JSON.stringify(overrides));
-    // An own-key stream reports no Cloud usage (#2558).
-    if (overrides.settings?.cloudTranscriptionMode === "byok") assert.deepEqual(r.usage, []);
-    if (overrides.providerName === "deepgram")
-      assert.equal(r.usage[0].hostedSttLanguageRouting, undefined);
-  }
-});
-
-test("group-score fallback failure still discards the unsupported transcript", async (t) => {
-  const AudioManager = await loadManagerClass(t);
-  const r = await stopManagedDictation(AudioManager, {
-    final: { ...JA_FINAL, languageConfidence: 0.4, languageSupportedScore: 0.01 },
-    overrides: {
-      sttConfig: { hostedSttLanguageRouting: "supported-0.30" },
-      saveFailedTranscription() {},
-    },
-    upload: async () => {
-      throw Object.assign(new Error("Cloud unavailable"), { code: "NETWORK_ERROR" });
-    },
-  });
-  assert.equal(r.uploads.length, 1);
-  assert.equal(
-    r.published.some((x) => x.text === JA_FINAL.text),
-    false
-  );
-  assert.equal(r.errors.length, 1);
-});
-
-test("combined cleanup is reused once, while changed options or failed cleanup use the ordinary route", async (t) => {
-  const AudioManager = await loadManagerClass(t, {
-    "/stores/settingsStore": `
-      export const getSettings = () => globalThis.__streamingFinalizationSettings;
-      export const getEffectiveCleanupModel = () => null;
-      export const selectResolvedLLMConfig = () => ({ model: null, provider: null });
-      export const isCloudCleanupMode = () => true;
-      export const isCloudDictationAgentMode = () => false;
-      export const isCloudTranslationMode = () => false;
-    `,
-  });
-  for (const [cleanupStatus, changed, calls, empty, cleanupApplied] of [
-    ["complete", false, 0, false],
-    ["complete", true, 1, false],
-    ["fallback", false, 1, false],
-    ["complete", false, 1, true],
-    ["fallback", false, 1, false, true],
-  ]) {
-    const options = {
-      customDictionary: ["Orukeet"],
-      language: "auto",
-      cleanupScript: "simplified",
-      cleanupEnglishVariant: "en-GB",
-    };
-    const finalizations = [];
-    const { reasonCalls, usage, published } = await stopManagedDictation(AudioManager, {
-      cleanupApplied,
-      final: {
-        success: true,
-        text: "please send invoice 128",
-        cleanupStatus,
-        cleanupText: empty ? "" : "Please send invoice 128.",
-        asrFinalMs: 103,
-        cleanup: {
-          status: cleanupStatus,
-          model: "gemma-4-12b",
-          processingMs: 220,
-          inputTokens: 40,
-          outputTokens: 8,
-        },
-        cleanupOptions: options,
-      },
-      settings: {
-        useCleanupModel: true,
-        cleanupCloudMode: "openwhispr",
-        customPrompts: {},
-        chineseScriptPreference: "simplified",
-        englishVariantPreference: "en-GB",
-      },
-      overrides: {
-        _activePipelineOptions: changed ? { ...options, language: "fr" } : options,
-        finalizeChineseScript: async (text, _settings, options) => {
-          finalizations.push(options?.afterCleanup);
-          return text;
-        },
-      },
-    });
-    assert.equal(reasonCalls.length, calls);
-    // Only an accepted cleanup reply is finalized as one; anything else is raw text.
-    assert.deepEqual(finalizations, [!calls || cleanupApplied === true]);
-    assert.equal(published[0].rawText, "please send invoice 128");
-    assert.equal(
-      published[0].text,
-      calls ? "please send invoice 128。" : "Please send invoice 128."
-    );
-    assert.equal(usage.length, 1);
-    // Raw words are billed only when the combined cleanup is the pasted text.
-    assert.equal(usage[0].text, calls ? published[0].text : "please send invoice 128");
-    assert.equal(usage[0].sendLogs, calls === 0);
-    assert.equal(usage[0].sttProcessingMs, 103);
-    // A completed Gemma cleanup that wasn't used is never reported as this request's.
-    const reported = cleanupStatus === "fallback" || calls === 0;
-    assert.equal(usage[0].hostedSttCleanup?.processingMs, reported ? 220 : undefined);
-    if (calls)
-      assert.equal(reasonCalls[0][1].hostedSttCleanup?.status, reported ? "fallback" : undefined);
-  }
-});
-
-test("combined cleanup that never finished pastes the raw text with a cleanup notice", async (t) => {
-  const AudioManager = await loadManagerClass(t, {
-    "/stores/settingsStore": `
-      export const getSettings = () => globalThis.__streamingFinalizationSettings;
-      export const getEffectiveCleanupModel = () => null;
-      export const selectResolvedLLMConfig = () => ({ model: null, provider: null });
-      export const isCloudCleanupMode = () => true;
-      export const isCloudDictationAgentMode = () => false;
-      export const isCloudTranslationMode = () => false;
-    `,
-  });
-  const { reasonCalls, uploads, usage, published } = await stopManagedDictation(AudioManager, {
-    final: {
-      success: true,
-      text: "please send invoice 128",
-      cleanupError: "Orukeet final transcript timed out",
-      asrFinalMs: 103,
-      cleanup: { status: "fallback" },
-    },
-    upload: async () => assert.fail("The finished ASR text must not be transcribed again"),
-    settings: { useCleanupModel: true, cleanupCloudMode: "openwhispr", customPrompts: {} },
-  });
-  assert.equal(reasonCalls.length, 0);
-  assert.equal(uploads.length, 0);
-  assert.equal(published[0].text, "please send invoice 128");
-  assert.equal(published[0].cleanupFailure.messageKey, "app.toasts.cleanupFailed.title");
-  assert.equal(usage[0].text, "please send invoice 128");
-  assert.equal(usage[0].sendLogs, true);
-  assert.deepEqual(usage[0].hostedSttCleanup, { status: "fallback" });
-});
-
-test("combined text never replaces an unsupported-language fallback", async (t) => {
-  const AudioManager = await loadManagerClass(t);
-  const { uploads, published, reasonCalls } = await stopManagedDictation(AudioManager, {
-    final: {
-      ...JA_FINAL,
-      cleanupStatus: "complete",
-      cleanupText: "Wrong cleanup.",
-      cleanupOptions: {},
-      cleanup: { status: "complete", model: "gemma-4-12b" },
-    },
-    upload: async () => ({ text: "明日の会議", rawText: "明日の会議" }),
-    overrides: { getPipelineCleanupOptions: () => ({}) },
-  });
-  assert.equal(uploads.length, 1);
-  assert.equal(uploads[0].hostedSttCleanup, undefined);
-  assert.equal(reasonCalls.length, 0);
-  assert.equal(published[0].text, "明日の会議");
-});
-
-test("ordinary Orukeet streams meter processed text and BYOK streams meter nothing", async (t) => {
-  const AudioManager = await loadManagerClass(t, {
-    "/stores/settingsStore": `
-    export const getSettings = () => globalThis.__streamingFinalizationSettings;
-    export const getEffectiveCleanupModel = () => null;
-    export const selectResolvedLLMConfig = () => ({ model: null, provider: null });
-    export const isCloudCleanupMode = () => true;
-    export const isCloudDictationAgentMode = () => false;
-    export const isCloudTranslationMode = () => false;
-  `,
-  });
-  for (const cloudTranscriptionMode of ["openwhispr", "byok"]) {
-    const result = await stopManagedDictation(AudioManager, {
-      final: { success: true, text: "um please send invoice 128" },
-      settings: {
-        cloudTranscriptionMode,
-        useCleanupModel: true,
-        cleanupCloudMode: "openwhispr",
-        customPrompts: { cleanup: "Keep text." },
-      },
-    });
-    assert.equal(result.published[0].text, "um please send invoice 128。");
-    if (cloudTranscriptionMode === "byok") {
-      // An own-key stream reports no Cloud usage (#2558).
-      assert.deepEqual(result.usage, []);
-      continue;
-    }
-    assert.equal(result.usage[0].text, result.published[0].text);
-    assert.equal(result.usage[0].sendLogs, false);
-  }
-});
-
-test("recording config snapshot survives a rollback until the next recording", async (t) => {
-  const AudioManager = await loadManagerClass(t);
-  const result = await stopManagedDictation(AudioManager, {
-    final: { ...JA_FINAL, languageConfidence: 0.55, languageSupportedScore: 0.02 },
-    overrides: {
-      _activeStreamingConfig: { hostedSttLanguageRouting: "supported-0.30" },
-      sttConfig: { hostedSttLanguageRouting: "off", streamingProvider: "deepgram" },
-    },
-    upload: async () => ({ text: "Cloud result" }),
-  });
-  assert.equal(result.uploads.length, 1);
-  assert.equal(result.uploads[0].hostedSttLanguageRouting.mode, "supported-0.30");
-  assert.equal(result.manager._activeStreamingConfig, null);
-});
-
-test("combined options are captured and passed through recording start", async (t) => {
-  const AudioManager = await loadManagerClass(t);
-  useManagedHostedSttSettings();
-  installCapture(t);
-  const options = { customDictionary: ["Orukeet"], language: "en" };
-  let sent;
-  const { manager } = createStartingManager(AudioManager, {
-    providerName: "hosted-stt",
-    provider: startingHostedSttProvider({
-      start: async (value) => {
-        sent = value;
-        return { success: true };
-      },
-    }),
-  });
-  manager.getPipelineCleanupOptions = () => options;
-  manager.sttConfig = { hostedSttPipeline: "gemma12", hostedSttLanguageRouting: "shadow" };
-  await manager.startStreamingRecording();
-  assert.deepEqual(sent.pipelineOptions, options);
-  assert.equal(manager._activePipelineOptions, options);
-  manager.setSttConfig({ streamingProvider: "deepgram" });
-  assert.equal(manager._activeStreamingConfig.hostedSttPipeline, "gemma12");
-  await manager.cancelStreamingRecording();
-});
-
-// Cleanup routes on the store's whole cloud predicate, so the mock mirrors
-// selectIsCloudCleanupMode: onboarding's local choice leaves cleanupCloudMode at
-// its "openwhispr" default, and that field alone must never send text to Cloud.
 const CLEANUP_ROUTING_STORE = `
   export const getSettings = () => globalThis.__streamingFinalizationSettings;
-  export const isCloudCleanupMode = () => {
-    const s = getSettings();
-    return !!s.isSignedIn && s.cleanupMode === "openwhispr" && s.cleanupCloudMode === "openwhispr";
-  };
   export const selectResolvedLLMConfig = (s) => ({
     model: s.cleanupModel,
-    provider: s.cleanupMode === "openwhispr" ? "openwhispr" : "qwen",
+    provider: "qwen",
     mode: s.cleanupMode,
   });
-  export const getEffectiveCleanupModel = () =>
-    isCloudCleanupMode() ? "" : selectResolvedLLMConfig(getSettings()).model;
-  export const isCloudDictationAgentMode = () => false;
-  export const isCloudTranslationMode = () => false;
+  export const getEffectiveCleanupModel = () => selectResolvedLLMConfig(getSettings()).model;
 `;
 
 const LOCAL_CLEANUP_MODEL = "qwen3.5-4b-q4_k_m";
 
-// `expected` is where cleanup runs: "cloud" (cloudReason), "model" (the scope's
-// own model) or "raw" (no reachable cleanup, so the transcript is kept as is).
+// `expected` is where cleanup runs: "model" (the scope's own model) or "raw" (no
+// reachable cleanup, so the transcript is kept as is).
 const CLEANUP_ROUTING_CASES = [
   {
     label: "local, cloud field left at default",
@@ -3325,44 +2195,23 @@ const CLEANUP_ROUTING_CASES = [
     cleanupCloudMode: "openwhispr",
     expected: "model",
   },
-  {
-    label: "OpenWhispr Cloud",
-    cleanupMode: "openwhispr",
-    cleanupCloudMode: "openwhispr",
-    expected: "cloud",
-  },
-  {
-    label: "OpenWhispr Cloud, signed out",
-    cleanupMode: "openwhispr",
-    cleanupCloudMode: "openwhispr",
-    cleanupModel: "",
-    isSignedIn: false,
-    expected: "raw",
-  },
 ];
-
-const SIGNED_IN_CLEANUP_ROUTING_CASES = CLEANUP_ROUTING_CASES.filter(
-  ({ isSignedIn }) => isSignedIn !== false
-);
 
 function cleanupRoutingSettings({
   cleanupMode,
   cleanupCloudMode,
   cleanupModel = LOCAL_CLEANUP_MODEL,
-  isSignedIn = true,
 }) {
   return {
     useCleanupModel: true,
     cleanupMode,
     cleanupCloudMode,
     cleanupModel,
-    isSignedIn,
     customPrompts: {},
   };
 }
 
 function cleanedText(text, { expected }) {
-  if (expected === "cloud") return `${text}。`;
   return expected === "model" ? `${text} (local)` : text;
 }
 
@@ -3383,27 +2232,10 @@ const CLEANUP_TRANSLATION_MODULES = {
   `,
 };
 
-// Cloud carries the STT telemetry for its combined log; any other cleanup
-// descriptor names the scope's model and sends nothing to Cloud.
 function assertChainCleanup(cleanup, routing) {
-  if (routing.expected === "cloud") {
-    assert.equal(cleanup.mode, "cloudReason");
-    return;
-  }
   assert.equal(cleanup.mode, "model");
   assert.equal(cleanup.model, cleanupRoutingSettings(routing).cleanupModel);
   assert.equal(cleanup.meta, undefined);
-}
-
-function useOnlineNavigator(t) {
-  const originalNavigator = globalThis.navigator;
-  Object.defineProperty(globalThis, "navigator", { value: { onLine: true }, configurable: true });
-  t.after(() =>
-    Object.defineProperty(globalThis, "navigator", {
-      value: originalNavigator,
-      configurable: true,
-    })
-  );
 }
 
 function countingReasoningModel(localCalls) {
@@ -3415,7 +2247,7 @@ function countingReasoningModel(localCalls) {
   };
 }
 
-test("streaming cleanup goes to Cloud only when the cleanup scope is OpenWhispr Cloud", async (t) => {
+test("streaming cleanup runs on the cleanup scope's own model", async (t) => {
   const AudioManager = await loadManagerClass(t, {
     "/stores/settingsStore": CLEANUP_ROUTING_STORE,
   });
@@ -3423,10 +2255,9 @@ test("streaming cleanup goes to Cloud only when the cleanup scope is OpenWhispr 
     await t.test(routing.label, async () => {
       const localCalls = [];
       const finalizations = [];
-      const { reasonCalls, usage, published } = await stopManagedDictation(AudioManager, {
+      const { published } = await stopStreamedDictation(AudioManager, {
         final: { success: true, text: "hello there", model: "orukeet-v0.1.0" },
         language: "en",
-        upload: async () => assert.fail("must not re-transcribe"),
         settings: cleanupRoutingSettings(routing),
         overrides: {
           processWithReasoningModel: countingReasoningModel(localCalls),
@@ -3436,30 +2267,24 @@ test("streaming cleanup goes to Cloud only when the cleanup scope is OpenWhispr 
           },
         },
       });
-      // An accepted own-key reply keeps its script; Cloud's needs cleanupApplied.
       assert.deepEqual(finalizations, [routing.expected === "model"]);
-      assert.equal(reasonCalls.length, routing.expected === "cloud" ? 1 : 0);
       assert.deepEqual(
         localCalls.map(([, model]) => model),
         routing.expected === "model" ? [LOCAL_CLEANUP_MODEL] : []
       );
       assert.equal(published[0].text, cleanedText("hello there", routing));
-      // Only a Cloud cleanup writes the combined log, so only it suppresses the STT one.
-      assert.equal(usage.length, 1);
-      assert.equal(usage[0].sendLogs, routing.expected !== "cloud");
     });
   }
 });
 
-test("streaming translation cleans up in Cloud only when the cleanup scope is OpenWhispr Cloud", async (t) => {
+test("streaming translation cleans up with the cleanup scope's own model", async (t) => {
   const AudioManager = await loadManagerClass(t, CLEANUP_TRANSLATION_MODULES);
   for (const routing of CLEANUP_ROUTING_CASES) {
     await t.test(routing.label, async () => {
       const chainCleanups = [];
-      await stopManagedDictation(AudioManager, {
+      await stopStreamedDictation(AudioManager, {
         final: { success: true, text: "hello there", model: "orukeet-v0.1.0" },
         language: "en",
-        upload: async () => assert.fail("must not re-transcribe"),
         settings: {
           ...cleanupRoutingSettings(routing),
           translationSourceLanguage: "en",
@@ -3480,76 +2305,6 @@ test("streaming translation cleans up in Cloud only when the cleanup scope is Op
   }
 });
 
-test("batch Cloud cleanup goes to Cloud only when the cleanup scope is OpenWhispr Cloud", async (t) => {
-  const AudioManager = await loadManagerClass(t, {
-    "/stores/settingsStore": CLEANUP_ROUTING_STORE,
-  });
-  useOnlineNavigator(t);
-  // Signed out never re-transcribes through Cloud, so it never reaches this path.
-  for (const routing of SIGNED_IN_CLEANUP_ROUTING_CASES) {
-    await t.test(routing.label, async () => {
-      const transcribeOpts = [];
-      globalThis.window.electronAPI.cloudTranscribe = async (_audio, opts) => {
-        transcribeOpts.push(opts);
-        return { success: true, text: "明日の会議", sttProvider: "openai" };
-      };
-      const localCalls = [];
-      const { reasonCalls, published } = await stopManagedDictation(AudioManager, {
-        final: JA_FINAL,
-        settings: cleanupRoutingSettings(routing),
-        overrides: {
-          isDictionaryEcho: () => false,
-          getWhisperPrompt: () => null,
-          finalizeChineseScript: async (text) => text,
-          processWithReasoningModel: countingReasoningModel(localCalls),
-        },
-      });
-      assert.equal(transcribeOpts.length, 1);
-      assert.equal(reasonCalls.length, routing.expected === "cloud" ? 1 : 0);
-      assert.equal(localCalls.length, routing.expected === "model" ? 1 : 0);
-      assert.equal(published[0].text, cleanedText("明日の会議", routing));
-      // Only a Cloud cleanup writes the combined log, so only it suppresses the STT one.
-      assert.equal(transcribeOpts[0].sendLogs, routing.expected === "cloud" ? "false" : undefined);
-    });
-  }
-});
-
-test("batch Cloud translation cleans up in Cloud only when the cleanup scope is OpenWhispr Cloud", async (t) => {
-  const AudioManager = await loadManagerClass(t, CLEANUP_TRANSLATION_MODULES);
-  useOnlineNavigator(t);
-  for (const routing of SIGNED_IN_CLEANUP_ROUTING_CASES) {
-    await t.test(routing.label, async () => {
-      const transcribeOpts = [];
-      globalThis.window.electronAPI.cloudTranscribe = async (_audio, opts) => {
-        transcribeOpts.push(opts);
-        return { success: true, text: "明日の会議", sttProvider: "openai" };
-      };
-      const chainCleanups = [];
-      await stopManagedDictation(AudioManager, {
-        final: JA_FINAL,
-        settings: {
-          ...cleanupRoutingSettings(routing),
-          translationSourceLanguage: "ja",
-          translationTargetLanguage: "en",
-        },
-        overrides: {
-          translationRequested: true,
-          isDictionaryEcho: () => false,
-          getWhisperPrompt: () => null,
-          runTranslationChain: async ({ cleanup }) => {
-            chainCleanups.push(cleanup);
-            return { text: "tomorrow's meeting" };
-          },
-          finalizeChineseScript: async (text) => text,
-        },
-      });
-      assert.equal(transcribeOpts.length, 1);
-      assert.equal(chainCleanups.length, 1);
-      assertChainCleanup(chainCleanups[0], routing);
-    });
-  }
-});
-
 test("a streamed dictation applies the English spelling preference to the language it detected", async (t) => {
   const AudioManager = await loadManagerClass(t);
   // "Color" alone doesn't show which language it is, so only the detector can tell.
@@ -3557,8 +2312,8 @@ test("a streamed dictation applies the English spelling preference to the langua
     ["en", "Colour"],
     ["es", "Color"],
   ]) {
-    const { published } = await stopManagedDictation(AudioManager, {
-      final: { ...JA_FINAL, text: "Color", language },
+    const { published } = await stopStreamedDictation(AudioManager, {
+      final: { success: true, text: "Color", language },
       settings: { englishVariantPreference: "en-GB" },
     });
     assert.equal(published[0].text, expected, language);

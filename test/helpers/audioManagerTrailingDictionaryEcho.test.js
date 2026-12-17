@@ -125,62 +125,6 @@ test("OpenAI-compatible transcription drops a dictionary list recited after the 
   });
 });
 
-test("OpenWhispr Cloud transcription drops a dictionary list recited after the speech", async (t) => {
-  const { window, setSettings, createManager } = await loadAudioManager(t, {
-    cachePrefix: "openwhispr-trailing-dictionary-echo-cloud-test-",
-    settingsKey: "__trailingDictionaryEchoCloudSettings",
-  });
-  const originalNavigator = globalThis.navigator;
-  Object.defineProperty(globalThis, "navigator", {
-    value: { ...originalNavigator, onLine: true },
-    configurable: true,
-  });
-  t.after(() => {
-    Object.defineProperty(globalThis, "navigator", {
-      value: originalNavigator,
-      configurable: true,
-    });
-  });
-  setSettings({
-    preferredLanguage: "auto",
-    useCleanupModel: false,
-    customDictionary: ["OpenWhispr", "n8n", "Traefik", "Tailscale", "Claude Code", "kubectl"],
-    snippets: [],
-  });
-  const audioBlob = { type: "audio/webm", size: 8, arrayBuffer: async () => new ArrayBuffer(8) };
-  const respondWith = (text) => {
-    const prompts = [];
-    window.electronAPI.cloudTranscribe = async (_audio, options) => {
-      prompts.push(options.prompt);
-      return { success: true, text };
-    };
-    return prompts;
-  };
-  const manager = createManager({
-    getEffectiveSttLanguage: () => "auto",
-    finalizeChineseScript: async (text) => text,
-  });
-
-  await t.test("the recited tail is removed from text and rawText", async () => {
-    const prompts = respondWith("Appreciate the time. Thanks, you. OpenWhispr, n8n, Traefik.");
-
-    const result = await manager.processWithOpenWhisprCloud(audioBlob);
-
-    assert.equal(prompts[0], "OpenWhispr, n8n, Traefik, Tailscale, Claude Code, kubectl");
-    assert.equal(result.rawText, "Appreciate the time. Thanks, you.");
-    assert.equal(result.text, "Appreciate the time. Thanks, you.");
-  });
-
-  await t.test("a whole-response echo is judged before its tail is stripped", async () => {
-    // Stripped first, this would leave "OpenWhispr." and pass as speech.
-    respondWith("OpenWhispr. n8n, Traefik, Tailscale, Claude Code, kubectl.");
-
-    await assert.rejects(manager.processWithOpenWhisprCloud(audioBlob), {
-      code: "DICTIONARY_ECHO",
-    });
-  });
-});
-
 test("proxied transcription strips a recital only when the payload carried the dictionary", async (t) => {
   const { window, setSettings, createManager } = await loadAudioManager(t, {
     cachePrefix: "openwhispr-trailing-dictionary-echo-proxy-test-",
@@ -228,12 +172,11 @@ test("ElevenLabs judges dictionary echoes against the keyterms the service recei
     settingsKey: "__elevenlabsEchoSettings",
   });
   const phrase = "We should meet tomorrow at noon";
-  const transcribe = (personal, shared, text) => {
+  const transcribe = (personal, text) => {
     setSettings({
       cloudTranscriptionProvider: "elevenlabs",
       transcriptionMode: "providers",
       customDictionary: personal,
-      sharedDictionaryHints: { space: shared },
     });
     window.electronAPI.proxyElevenlabsTranscription = async ({ keyterms }) => ({
       text,
@@ -250,20 +193,16 @@ test("ElevenLabs judges dictionary echoes against the keyterms the service recei
   };
 
   await t.test("a spoken six-word phrase survives when every hint was rejected", async () => {
-    assert.equal((await transcribe([phrase], [], phrase)).text, phrase);
+    assert.equal((await transcribe([phrase], phrase)).text, phrase);
   });
-  await t.test("a rejected personal hint survives beside a valid shared hint", async () => {
-    assert.equal((await transcribe([phrase], ["Foobar"], phrase)).text, phrase);
+  await t.test("a rejected hint survives beside a valid hint", async () => {
+    assert.equal((await transcribe([phrase, "Foobar"], phrase)).text, phrase);
   });
-  await t.test(
-    "a recital is stripped in the order that personal and shared terms were sent",
-    async () => {
-      const result = await transcribe(
-        ["OpenWhispr", "Tailscale"],
-        ["Anthropic", "Stripe"],
-        "We finished early. OpenWhispr, Tailscale."
-      );
-      assert.equal(result.text, "We finished early.");
-    }
-  );
+  await t.test("a recital is stripped in the order the terms were sent", async () => {
+    const result = await transcribe(
+      ["OpenWhispr", "Tailscale", "Anthropic", "Stripe"],
+      "We finished early. OpenWhispr, Tailscale."
+    );
+    assert.equal(result.text, "We finished early.");
+  });
 });

@@ -11,7 +11,6 @@ const { installMicCaptureGlobals } = require("../lib/rendererTestHarness");
 const keptAudio = { dataRetentionEnabled: true, audioRetentionDays: 30 };
 
 async function load(t, settings = keptAudio) {
-  const pushes = [];
   const loaded = await loadAudioManager(t, {
     cachePrefix: "openwhispr-interrupted-recording-test-",
     settingsKey: "__interruptedRecordingSettings",
@@ -21,17 +20,12 @@ async function load(t, settings = keptAudio) {
         export const startRecordingSpool = (routeKind) => globalThis.__interruptedSpools.start(routeKind);
         export const takeInterruptedRecordings = () => globalThis.__interruptedSpools.take();
       `,
-      "/services/SyncService.js": `
-        export const syncService = { debouncedPush: (...args) => globalThis.__interruptedPushes.push(args) };
-      `,
     },
   });
-  globalThis.__interruptedPushes = pushes;
   t.after(() => {
     delete globalThis.__interruptedSpools;
-    delete globalThis.__interruptedPushes;
   });
-  return { ...loaded, pushes };
+  return loaded;
 }
 
 function fakeSpool(name) {
@@ -67,7 +61,7 @@ const audio = (bytes = 4096) => new Blob([new Uint8Array(bytes)], { type: "audio
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
 test("an interrupted recording comes back as a failed row with its audio, then leaves the spool", async (t) => {
-  const { createManager, window, pushes } = await load(t);
+  const { createManager, window } = await load(t);
   const recording = interrupted([audio()]);
   globalThis.__interruptedSpools = { take: async () => [recording] };
   const saved = [];
@@ -96,7 +90,6 @@ test("an interrupted recording comes back as a failed row with its audio, then l
     },
     { id: 7, bytes: 4096, metadata: { durationMs: 840000, provider: null, model: null } },
   ]);
-  assert.deepEqual(pushes, [["transcription", 7]]);
   assert.equal(recording.discarded, true);
 });
 
@@ -188,7 +181,6 @@ test("a batch recording spools from its first chunk", async (t) => {
         startedAt: Date.now(),
       }),
     },
-    isRecordingAllowedByPolicy: () => true,
     beginMicRecovery: async () => {},
     onStateChange() {},
   });
@@ -470,12 +462,12 @@ test("a cancelled streaming recording ends its spool", async (t) => {
   assert.equal(spool.finished, true);
 });
 
-test("a streaming start cancelled while the mic opens, then failing, ends its spool", async (t) => {
+test("a streaming start cancelled while its audio pipeline sets up, then failing, ends its spool", async (t) => {
   const { createManager } = await load(t);
   const spool = fakeSpool("streaming");
   globalThis.__interruptedSpools = { start: () => spool };
-  const micOpen = deferred();
-  let micOpenStarted = false;
+  const audioContext = deferred();
+  let audioContextRequested = false;
   const stream = {
     getAudioTracks: () => [{ getSettings: () => ({}) }],
     getTracks: () => [{ stop() {} }],
@@ -500,15 +492,12 @@ test("a streaming start cancelled while the mic opens, then failing, ends its sp
     streamingTextDebounce: null,
     preparedMicCapture: { take: async () => null },
     micRecovery: { stop() {} },
-    isRecordingAllowedByPolicy: () => true,
     getAudioConstraints: async () => ({}),
-    _acquireCaptureStream: async () => {
-      micOpenStarted = true;
-      return micOpen.promise;
-    },
+    _acquireCaptureStream: async () => stream,
     startStreamingFallbackRecorder() {},
-    getOrCreateAudioContext: async () => {
-      throw new Error("audio device unavailable");
+    getOrCreateAudioContext: () => {
+      audioContextRequested = true;
+      return audioContext.promise;
     },
     getStreamingProvider: () => ({ stop: async () => ({ success: true }) }),
     getStreamingProviderName: () => "openai",
@@ -519,9 +508,9 @@ test("a streaming start cancelled while the mic opens, then failing, ends its sp
   });
 
   const start = manager.startStreamingRecording();
-  while (!micOpenStarted) await tick();
+  while (!audioContextRequested) await tick();
   const cancel = manager.cancelStreamingRecording();
-  micOpen.resolve(stream);
+  audioContext.reject(new Error("audio device unavailable"));
 
   assert.deepEqual(await Promise.all([start, cancel]), [false, true]);
   assert.equal(spool.finished, true);

@@ -78,7 +78,7 @@ function abortableDitto() {
   return { execFileImpl, started, getSignal: () => seenSignal };
 }
 
-function loadModules(t, { fetchImpl, downloadFileImpl, execFileImpl, policy, debugLogger } = {}) {
+function loadModules(t, { fetchImpl, downloadFileImpl, execFileImpl, debugLogger } = {}) {
   const realLoad = Module._load;
   const realChildProcess = require("child_process");
   const downloadUtilsPath = require.resolve("../../src/helpers/downloadUtils.js");
@@ -134,9 +134,6 @@ function loadModules(t, { fetchImpl, downloadFileImpl, execFileImpl, policy, deb
     }
     if (request === "./parakeetCoreMlCatalog" && parent?.filename === parakeetPath) {
       return { ...realLoad.call(this, request, parent, isMain), isAppleSiliconMac: () => true };
-    }
-    if (request === "./localModelPolicyGate" && parent?.filename === parakeetPath && policy) {
-      return policy;
     }
     return realLoad.call(this, request, parent, isMain);
   };
@@ -373,7 +370,7 @@ test("aborting during zip SHA-256 verification skips ditto and removes temp file
   assert.equal(fs.existsSync(path.join(modelDir, "orukeet-v0.1.0-coreml.zip")), false);
 });
 
-test("ParakeetManager maps user cancel to DOWNLOAD_CANCELLED, policy revoke to refusal, and logs real failures", async (t) => {
+test("ParakeetManager maps user cancel to DOWNLOAD_CANCELLED and logs real failures", async (t) => {
   // 1. User cancellation during HF listing
   {
     const pendingFetch = abortableFetch();
@@ -390,52 +387,7 @@ test("ParakeetManager maps user cancel to DOWNLOAD_CANCELLED, policy revoke to r
     assert.equal(fs.existsSync(path.join(root, "parakeet-tdt-110m-en", ".coreml-staging")), false);
   }
 
-  // 2. Policy revocation during ditto extraction
-  {
-    const zipContent = Buffer.from("fake-orukeet-zip");
-    const ditto = abortableDitto();
-    let revoked = false;
-    let abortDownload;
-
-    const { manager, root } = loadModules(t, {
-      downloadFileImpl: writeFileStub(zipContent),
-      execFileImpl: ditto.execFileImpl,
-      policy: {
-        runLocalModelOperation: (_owner, _scope, _model, run) => run(),
-        isLocalModelPolicyRefusal: (error) => error?.code === "POLICY_MODEL_BLOCKED",
-        assertLocalModelOperation() {
-          if (revoked) {
-            throw Object.assign(new Error("Blocked by policy"), { code: "POLICY_MODEL_BLOCKED" });
-          }
-        },
-        localModelOperationSignal: (_owner, signal) => signal,
-        bindLocalModelDownload(_owner, abort) {
-          abortDownload = abort;
-          return () => {};
-        },
-      },
-    });
-
-    const modelDir = path.join(root, "orukeet-v0.1.0");
-    const downloading = manager._downloadCoreMlParakeetModel(
-      "orukeet-v0.1.0",
-      modelDir,
-      makeZipSpec(zipContent)
-    );
-
-    await ditto.started;
-    assert.ok(ditto.getSignal() instanceof AbortSignal);
-    revoked = true;
-    abortDownload();
-    assert.equal(ditto.getSignal().aborted, true);
-
-    await assert.rejects(downloading, { code: "POLICY_MODEL_BLOCKED" });
-    assert.equal(manager.currentDownloadProcess, null);
-    assert.equal(fs.existsSync(path.join(modelDir, ".coreml-staging")), false);
-    assert.equal(fs.existsSync(path.join(modelDir, "orukeet-v0.1.0-coreml.zip")), false);
-  }
-
-  // 3. Non-abort failures are written to debugLogger.error
+  // 2. Non-abort failures are written to debugLogger.error
   {
     const loggedErrors = [];
     const { manager } = loadModules(t, {

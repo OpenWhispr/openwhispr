@@ -6,8 +6,8 @@ const Module = require("node:module");
 const { deferred } = require("./harness/deferred");
 
 // #2050: the dictation language must reach the realtime session on every path
-// the dictation-realtime-* handlers own — the BYOK session.update, the cloud
-// token request, and a warm connection minted for a different language.
+// the dictation-realtime-* handlers own — the BYOK session.update and a warm
+// connection minted for a different language.
 
 const handlersModulePath = require.resolve("../../src/helpers/ipcHandlers");
 const originalLoad = Module._load;
@@ -339,54 +339,11 @@ test("a cold BYOK start passes the dictation language to the realtime session", 
   assert.equal(calls.connects[0].options.preconfigured, false);
 });
 
-test("a cloud start sends the language with the token request and leaves the model to the server", async (t) => {
-  const s = scenario(t);
-  await s.invoke(
-    "dictation-realtime-start",
-    byok({ mode: "openwhispr", model: "gpt-4o-transcribe", language: "de" })
-  );
-  assert.equal(calls.tokens.length, 1);
-  assert.equal(calls.tokens[0].provider, "openai-realtime");
-  assert.equal(calls.tokens[0].options.language, "de");
-  // The server owns the managed dictation model; a stale non-OpenAI id in
-  // settings must not reach the client-secret request.
-  assert.equal("model" in calls.tokens[0].options, false);
-  assert.equal(calls.connects[0].options.preconfigured, true);
-});
-
-test("the cloud token request carries the base language code and leaves it unset for auto", async (t) => {
-  const s = scenario(t);
-  await s.invoke("dictation-realtime-start", byok({ mode: "openwhispr", language: "zh-TW" }));
-  await s.invoke("dictation-realtime-stop");
-  await s.invoke("dictation-realtime-start", byok({ mode: "openwhispr", language: "auto" }));
-  assert.equal(calls.tokens[0].options.language, "zh");
-  assert.equal("language" in calls.tokens[1].options, true);
-  assert.equal(calls.tokens[1].options.language, undefined);
-  await s.invoke("dictation-realtime-stop");
-  await s.invoke("dictation-realtime-start", byok({ mode: "openwhispr", language: "brx" }));
-  assert.equal(calls.tokens[2].options.language, undefined);
-});
-
 test("the tinfoil branch keeps its language-free connect (voxtral support is unverified)", async (t) => {
   const s = scenario(t);
   await s.invoke("dictation-realtime-start", byok({ provider: "tinfoil-realtime" }));
   assert.equal(calls.connects.length, 1);
   assert.equal("language" in calls.connects[0].options, false);
-});
-
-test("Cloud dictation ignores a saved personal model when minting and reusing its token", async (t) => {
-  const s = scenario(t);
-  await s.invoke(
-    "dictation-realtime-warmup",
-    byok({ mode: "openwhispr", model: "saaras:v4", language: "brx" })
-  );
-  assert.equal(calls.tokens[0].options.language, undefined);
-  assert.equal("model" in calls.tokens[0].options, false);
-  await s.invoke(
-    "dictation-realtime-start",
-    byok({ mode: "openwhispr", model: "nova-3", language: "auto" })
-  );
-  assert.equal(calls.connects.length, 1);
 });
 
 test("Sarvam dictation still receives a three-letter input language", async (t) => {
@@ -451,14 +408,6 @@ test("a start redials when the warm connection was minted for another model", as
   assert.equal(calls.connects[1].options.model, "gpt-4o-transcribe");
 });
 
-test("a start redials when the warm connection belongs to another mode", async (t) => {
-  const s = scenario(t);
-  await s.invoke("dictation-realtime-warmup", byok({ mode: "openwhispr" }));
-  await s.invoke("dictation-realtime-start", byok({ mode: "byok" }));
-  assert.equal(calls.connects.length, 2);
-  assert.equal(calls.connects[1].options.preconfigured, false);
-});
-
 test("after stop, the next start dials fresh", async (t) => {
   const s = scenario(t);
   await s.invoke("dictation-realtime-start", byok());
@@ -471,7 +420,6 @@ test("after stop, the next start dials fresh", async (t) => {
 // These pin every other route to redialling, as it always has.
 for (const [label, options] of [
   ["openai-realtime (byok)", byok()],
-  ["openai-realtime (openwhispr)", byok({ mode: "openwhispr" })],
   ["tinfoil-realtime (byok)", byok({ provider: "tinfoil-realtime" })],
 ]) {
   // Leaves a warmup waiting on its token, so the connection is still in flight.
@@ -558,39 +506,6 @@ test("a replacement Sarvam key cannot claim a capture while its microphone opens
   assert.deepEqual(calls.connects, []);
 });
 
-test("a warmup cleared to run after Sarvam starts preserves the active recording's policy", async (t) => {
-  const { invoke, target, sender } = scenario(t);
-  const policy = require("../../src/helpers/managedDevicePolicy").defaultDevicePolicy();
-  let loading = true;
-  const verdict = deferred();
-  target.effectivePolicyManager = {
-    getCurrent: () => ({
-      success: !loading,
-      status: loading ? "loading" : "ready",
-      managed: true,
-      deviceReady: true,
-      accountId: "owner",
-      policy,
-    }),
-  };
-  target.refreshEffectivePolicy = () => (loading ? verdict.promise : Promise.resolve());
-  const warming = invoke("dictation-realtime-warmup", byok());
-  await new Promise(setImmediate);
-  loading = false;
-  await invoke("dictation-realtime-start", sarvamRecording("live"));
-  const socket = target._dictationStreaming;
-  verdict.resolve();
-  assert.equal((await warming).alreadyWarm, true);
-  policy.transcription.allowedByokProviders = ["openai"];
-  require(handlersModulePath).prototype._retireDisallowedProductWork.call(
-    target,
-    target.effectivePolicyManager.getCurrent()
-  );
-  assert.equal(socket.isConnected, false);
-  listeners.get("dictation-realtime-send")({ sender }, new Uint8Array(4), "live");
-  assert.deepEqual(calls.audio, []);
-});
-
 test("Sarvam fatal errors carry provider details and the capture ID through live and finalize IPC", async (t) => {
   const { invoke, target } = scenario(t);
   await invoke("dictation-realtime-start", sarvamRecording("live"));
@@ -623,31 +538,6 @@ test("Sarvam fatal errors carry provider details and the capture ID through live
   });
 });
 
-test("cancelling Sarvam before the policy verdict settles prevents a late connection", async (t) => {
-  const { invoke, target } = scenario(t);
-  const verdict = deferred();
-  let loading = true;
-  target.effectivePolicyManager = {
-    getCurrent: () => ({
-      success: !loading,
-      status: loading ? "loading" : "ready",
-      deviceReady: true,
-      accountId: null,
-      managed: false,
-      localOnly: false,
-    }),
-  };
-  target.refreshEffectivePolicy = () => verdict.promise;
-  const start = invoke("dictation-realtime-start", sarvamRecording("first"));
-  await invoke("dictation-realtime-stop", "first");
-  const beforeVerdict = await Promise.race([start, new Promise((r) => setImmediate(r))]);
-  loading = false;
-  verdict.resolve();
-  await start;
-  assert.equal(beforeVerdict?.code, "TRANSCRIPTION_CANCELLED");
-  assert.equal(calls.connects.length, 0);
-});
-
 for (const eventName of ["did-start-loading", "render-process-gone"]) {
   test(`Sarvam closes on ${eventName} and a retired renderer leaves the replacement recording alone`, async (t) => {
     const { invoke, sender, target } = scenario(t);
@@ -672,19 +562,9 @@ for (const eventName of ["did-start-loading", "render-process-gone"]) {
   });
 }
 
-for (const boundary of ["reload", "account change", "replacement"]) {
+for (const boundary of ["reload", "replacement"]) {
   test(`a Sarvam start waiting on a warmup cannot open a socket after ${boundary}`, async (t) => {
     const { invoke, sender, target } = scenario(t);
-    target.effectivePolicyManager = {
-      getCurrent: () => ({
-        success: true,
-        status: "ready",
-        managed: false,
-        deviceReady: true,
-        accountId: "owner",
-      }),
-    };
-    target.refreshEffectivePolicy = async () => {};
     const warmup = deferred();
     target._dictationConnectPromise = warmup.promise;
     const start = invoke("dictation-realtime-start", sarvamRecording("old"));
@@ -692,20 +572,13 @@ for (const boundary of ["reload", "account change", "replacement"]) {
     assert.equal(calls.connects.length, 0);
     let replacement;
     if (boundary === "reload") sender.emit("did-start-loading");
-    else if (boundary === "account change")
-      target._retireAccountProductStreams(
-        target._remoteStreamPolicies.get("_dictationStreaming").accountId
-      );
     else replacement = invoke("dictation-realtime-start", sarvamRecording("new"));
     const beforeWarmup = await Promise.race([start, new Promise((r) => setImmediate(r))]);
     target._dictationConnectPromise = null;
     warmup.resolve();
     await start;
     if (replacement) assert.equal((await replacement).success, true);
-    assert.equal(
-      beforeWarmup?.code,
-      boundary === "account change" ? "AUTH_CONTEXT_CHANGED" : "TRANSCRIPTION_CANCELLED"
-    );
+    assert.equal(beforeWarmup?.code, "TRANSCRIPTION_CANCELLED");
     assert.equal(calls.connects.length, replacement ? 1 : 0);
     if (replacement) {
       const current = target._dictationStreaming;
@@ -745,15 +618,13 @@ test("a late stop and a foreign start cannot close a replacement Sarvam capture"
   assert.equal(replacement.isConnected, true);
 });
 
-for (const boundary of ["account change", "reload", "cancel"]) {
+for (const boundary of ["reload", "cancel"]) {
   test(`a reserved Sarvam recording cannot start after ${boundary} while its microphone opens`, async (t) => {
-    const { sender, target } = scenario(t);
+    const { sender } = scenario(t);
     const event = { sender };
     const start = (id) => handlers.get("dictation-realtime-start")(event, sarvamRecording(id));
     listeners.get("dictation-realtime-reserve")(event, "opening");
-    if (boundary === "account change")
-      target._retireAccountProductStreams(target.effectivePolicyManager.getCurrent().accountId);
-    else if (boundary === "reload") sender.emit("did-start-loading");
+    if (boundary === "reload") sender.emit("did-start-loading");
     else await handlers.get("dictation-realtime-stop")(event, "opening");
     const next = Object.assign(new EventEmitter(), { id: 2, send() {} });
     listeners.get("dictation-realtime-reserve")({ sender: next }, "next");

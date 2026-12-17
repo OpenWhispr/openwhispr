@@ -23,13 +23,18 @@ test("dictation cleanup carries the tone for the app it was captured in", async 
   const service = (await vite.ssrLoadModule("/services/ReasoningService.ts")).default;
   t.after(() => service.destroy());
   const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
-  const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
-  usePolicyStore.setState({ status: "unmanaged", policy: null });
   useSettingsStore.setState({
-    isSignedIn: true,
+    useLocalWhisper: false,
+    transcriptionMode: "providers",
+    cloudTranscriptionMode: "byok",
+    cloudTranscriptionProvider: "elevenlabs",
     useCleanupModel: true,
-    cleanupMode: "openwhispr",
-    cleanupCloudMode: "openwhispr",
+    cleanupMode: "providers",
+    cleanupProvider: "openai",
+    cleanupModel: "gpt-5-mini",
+    translationMode: "providers",
+    translationProvider: "openai",
+    translationModel: "gpt-5-mini",
     useDictationAgent: false,
     customPrompts: { cleanup: "" },
     preferredLanguage: "en",
@@ -38,10 +43,13 @@ test("dictation cleanup carries the tone for the app it was captured in", async 
     toneStyles: { personal: "very_casual", work: "casual", email: "excited", other: "formal" },
   });
   const transcribeOpts = [];
-  window.electronAPI.cloudTranscribe = async (_audio, opts) => {
-    transcribeOpts.push(opts);
-    return { success: true, text: RAW };
+  const speak = (text) => {
+    window.electronAPI.proxyElevenlabsTranscription = async (payload) => {
+      transcribeOpts.push(payload);
+      return { text, acceptedKeyterms: [] };
+    };
   };
+  speak(RAW);
   let capturedCategory;
   let matchedRuleId = null;
   window.electronAPI.resolveDictationTarget = async () => ({
@@ -49,38 +57,39 @@ test("dictation cleanup carries the tone for the app it was captured in", async 
     matchedRuleId,
   });
   const reasonRequests = [];
-  window.electronAPI.cloudReason = async (_text, options) => {
-    reasonRequests.push(options);
-    return { success: true, text: "hey u around this evening? thinking coffee around 6 lmk" };
-  };
   const createManager = () =>
     Object.assign(Object.create(AudioManager.prototype), {
       voiceAgentRequested: false,
       translationRequested: false,
       pendingCleanupFailure: null,
       getEffectiveSttLanguage: () => "en",
+      getTranscriptionModel: () => "scribe_v2",
+      getAPIKey: async () => "key",
       getWhisperPrompt: () => null,
       isDictionaryEcho: () => false,
       isReasoningAvailable: async () => true,
       finalizeChineseScript: async (text) => text,
+      processWithReasoningModel: async (_text, _model, _agentName, config) => {
+        reasonRequests.push(config);
+        return "hey u around this evening? thinking coffee around 6 lmk";
+      },
     });
   const lastRequest = () => reasonRequests[reasonRequests.length - 1];
   // A batch dictation as processAudio runs it: the app's rule settles first.
   const transcribe = async (manager) => {
     await manager._settleSttLanguage();
-    return manager.processWithOpenWhisprCloud(new Blob(["synthetic audio"]));
+    return manager.processWithOpenAIAPI(new Blob(["synthetic audio"]));
   };
 
-  await t.test("Cloud batch cleanup sends the captured app's tone", async () => {
+  await t.test("batch cleanup gets the captured app's tone", async () => {
     capturedCategory = "personal";
     const manager = createManager();
     manager.beginToneStyleCapture();
-    await manager.processWithOpenWhisprCloud(new Blob(["synthetic audio"]));
-    assert.equal(lastRequest().tone, "very_casual");
-    assert.equal(lastRequest().appCategory, "personal");
+    await transcribe(manager);
+    assert.equal(lastRequest().toneStyle.tone, "very_casual");
+    assert.equal(lastRequest().toneStyle.appCategory, "personal");
   });
 
-  window.electronAPI.cloudStreamingUsage = async () => ({ success: true });
   const finalizeStreamed = async (manager, streamingFinalText = RAW) => {
     const published = [];
     Object.assign(manager, {
@@ -94,7 +103,7 @@ test("dictation cleanup carries the tone for the app it was captured in", async 
         awaitsFinalTranscript: true,
         stop: async () => ({ success: true }),
       }),
-      getStreamingProviderName: () => "openwhispr",
+      getStreamingProviderName: () => "openai",
       shouldUseStreaming: () => false,
       onTranscriptionComplete: (result) => published.push(result),
     });
@@ -102,35 +111,35 @@ test("dictation cleanup carries the tone for the app it was captured in", async 
     return published[0]?.text;
   };
 
-  await t.test("streaming Cloud cleanup sends the captured app's tone", async () => {
+  await t.test("streaming cleanup gets the captured app's tone", async () => {
     capturedCategory = "email";
     const manager = createManager();
     manager.beginToneStyleCapture();
     await finalizeStreamed(manager);
-    assert.equal(lastRequest().tone, "excited");
-    assert.equal(lastRequest().appCategory, "email");
+    assert.equal(lastRequest().toneStyle.tone, "excited");
+    assert.equal(lastRequest().toneStyle.appCategory, "email");
   });
 
   await t.test("an app the classifier can't place gets the other-apps tone", async () => {
     capturedCategory = null;
     const manager = createManager();
     manager.beginToneStyleCapture();
-    await manager.processWithOpenWhisprCloud(new Blob(["synthetic audio"]));
-    assert.equal(lastRequest().tone, "formal");
-    assert.equal(lastRequest().appCategory, "other");
+    await transcribe(manager);
+    assert.equal(lastRequest().toneStyle.tone, "formal");
+    assert.equal(lastRequest().toneStyle.appCategory, "other");
   });
 
   await t.test("no tone without a capture, or once Tone & Style is off", async () => {
     capturedCategory = "email";
-    await createManager().processWithOpenWhisprCloud(new Blob(["synthetic audio"]));
-    assert.equal("tone" in lastRequest(), false);
+    await transcribe(createManager());
+    assert.equal(lastRequest().toneStyle, null);
 
     const manager = createManager();
     manager.beginToneStyleCapture();
     useSettingsStore.setState({ toneStyleEnabled: false });
-    await manager.processWithOpenWhisprCloud(new Blob(["synthetic audio"]));
+    await transcribe(manager);
     useSettingsStore.setState({ toneStyleEnabled: true });
-    assert.equal("tone" in lastRequest(), false);
+    assert.equal(lastRequest().toneStyle, null);
   });
 
   await t.test("an app classified after 1.5 s of speech still gets its tone", async (st) => {
@@ -150,13 +159,13 @@ test("dictation cleanup carries the tone for the app it was captured in", async 
       const started = deferred();
       const uploaded = deferred();
       let cancelled = false;
-      st.mock.method(window.electronAPI, "cloudTranscribe", () => {
+      st.mock.method(window.electronAPI, "proxyElevenlabsTranscription", () => {
         started.resolve();
         return uploaded.promise;
       });
       const manager = createManager();
       const previousRequests = reasonRequests.length;
-      const pending = manager.processWithOpenWhisprCloud(
+      const pending = manager.processWithOpenAIAPI(
         new Blob(["synthetic audio"]),
         {},
         () => cancelled
@@ -165,7 +174,7 @@ test("dictation cleanup carries the tone for the app it was captured in", async 
       cancelled = true;
       capturedCategory = "work";
       manager.beginToneStyleCapture();
-      uploaded.resolve({ success: true, text: RAW });
+      uploaded.resolve({ text: RAW, acceptedKeyterms: [] });
       await assert.rejects(pending, { name: "AbortError" });
       assert.equal(reasonRequests.length, previousRequests);
       assert.deepEqual(await manager.consumeToneStyle(), { appCategory: "work", tone: "casual" });
@@ -194,45 +203,37 @@ test("dictation cleanup carries the tone for the app it was captured in", async 
     assert.equal(configs[0].inferenceScope, "dictationCleanup");
   });
 
-  await t.test(
-    "raw app rule skips Cloud cleanup and banks copy-only delivery overrides",
-    async () => {
-      const prevCount = reasonRequests.length;
-      useSettingsStore.setState({
-        toneStyleEnabled: false,
-        appDictationRules: [
-          {
-            id: "r-term",
-            enabled: true,
-            name: "Terminal",
-            match: { kind: "app", appId: "com.apple.Terminal", appName: "Terminal" },
-            style: { mode: "raw" },
-            overrides: { autoPaste: false },
-          },
-        ],
+  await t.test("raw app rule skips cleanup and banks copy-only delivery overrides", async () => {
+    const prevCount = reasonRequests.length;
+    useSettingsStore.setState({
+      toneStyleEnabled: false,
+      appDictationRules: [
+        {
+          id: "r-term",
+          enabled: true,
+          name: "Terminal",
+          match: { kind: "app", appId: "com.apple.Terminal", appName: "Terminal" },
+          style: { mode: "raw" },
+          overrides: { autoPaste: false },
+        },
+      ],
+    });
+    capturedCategory = "other";
+    matchedRuleId = "r-term";
+    try {
+      const manager = createManager();
+      manager.beginToneStyleCapture();
+      const res = await transcribe(manager);
+      assert.equal(res.text, RAW);
+      assert.equal(reasonRequests.length, prevCount, "raw rule must skip cleanup");
+      assert.deepEqual(manager._takePendingResultExtras().deliveryOverrides, {
+        autoPaste: false,
       });
-      capturedCategory = "other";
-      matchedRuleId = "r-term";
-      try {
-        const manager = createManager();
-        manager.beginToneStyleCapture();
-        const res = await transcribe(manager);
-        assert.equal(res.text, RAW);
-        assert.equal(reasonRequests.length, prevCount, "raw rule must skip Cloud cleanup");
-        assert.equal(
-          transcribeOpts.at(-1)?.sendLogs,
-          undefined,
-          "raw rule must not suppress STT logging on /api/transcribe"
-        );
-        assert.deepEqual(manager._takePendingResultExtras().deliveryOverrides, {
-          autoPaste: false,
-        });
-      } finally {
-        matchedRuleId = null;
-        useSettingsStore.setState({ toneStyleEnabled: true, appDictationRules: [] });
-      }
+    } finally {
+      matchedRuleId = null;
+      useSettingsStore.setState({ toneStyleEnabled: true, appDictationRules: [] });
     }
-  );
+  });
 
   await t.test(
     "custom style app rule applies even when category tones are off and global custom prompt is set",
@@ -255,10 +256,9 @@ test("dictation cleanup carries the tone for the app it was captured in", async 
       try {
         const manager = createManager();
         manager.beginToneStyleCapture();
-        await manager.processWithOpenWhisprCloud(new Blob(["synthetic audio"]));
-        assert.equal("tone" in lastRequest(), false);
-        assert.ok(lastRequest().customPrompt.includes("Use markdown bullets."));
-        assert.doesNotMatch(lastRequest().customPrompt, /Global custom prompt/);
+        await transcribe(manager);
+        assert.equal("tone" in lastRequest().toneStyle, false);
+        assert.equal(lastRequest().toneStyle.customStyle, "Use markdown bullets.");
         manager.beginToneStyleCapture();
         assert.equal(await manager.consumeToneStyle("Um, so..."), null, "nothing to restyle");
       } finally {
@@ -368,20 +368,20 @@ test("dictation cleanup carries the tone for the app it was captured in", async 
     withRule(languageRule, async (manager) => {
       const app = deferred();
       capturedCategory = app.promise;
-      st.mock.method(window.electronAPI, "cloudTranscribe", async (_audio, opts) => {
-        transcribeOpts.push(opts);
+      st.mock.method(window.electronAPI, "proxyElevenlabsTranscription", async (payload) => {
+        transcribeOpts.push(payload);
         app.resolve("personal");
-        return { success: true, text: RAW };
+        return { text: RAW, acceptedKeyterms: [] };
       });
       manager.beginToneStyleCapture();
       await transcribe(manager);
       assert.equal(transcribeOpts.at(-1).language, "en");
       assert.equal(lastRequest().language, "en");
-      assert.equal(lastRequest().tone, "very_casual", "its other settings still apply");
+      assert.equal(lastRequest().toneStyle.tone, "very_casual", "its other settings still apply");
     })
   );
 
-  await t.test("a rule keeps the English spelling setting, with Cloud told about it", async () => {
+  await t.test("a rule keeps the English spelling setting", async () => {
     useSettingsStore.setState({ preferredLanguage: "auto", englishVariantPreference: "en-GB" });
     const styled = { ...languageRule, overrides: {} };
     const custom = { ...styled, style: { mode: "custom", instruction: "Use bullets." } };
@@ -391,14 +391,13 @@ test("dictation cleanup carries the tone for the app it was captured in", async 
           manager.beginToneStyleCapture();
           await run(manager);
           assert.equal(lastRequest().cleanupEnglishVariant, "en-GB");
-          assert.equal(lastRequest().customPrompt, undefined);
+          assert.equal(lastRequest().toneStyle.customStyle, undefined);
         });
-        // Cloud adds British dates and pounds only when it gets no custom prompt.
         await withRule(custom, async (manager) => {
           manager.beginToneStyleCapture();
           await run(manager);
           assert.equal(lastRequest().cleanupEnglishVariant, "en-GB");
-          assert.match(lastRequest().customPrompt, /write dates as 15 January 2026[^]*Use bullets/);
+          assert.equal(lastRequest().toneStyle.customStyle, "Use bullets.");
         });
       }
     } finally {
@@ -415,10 +414,6 @@ test("dictation cleanup carries the tone for the app it was captured in", async 
       const raw = { mode: "raw" };
       const british = { ...languageRule, style: raw, overrides: { language: "en-GB" } };
       const spanish = { ...languageRule, style: raw, overrides: { translationTarget: "es" } };
-      const speak = (text) => {
-        window.electronAPI.cloudTranscribe = async () => ({ success: true, text });
-      };
-      const { cloudTranscribe } = window.electronAPI;
       try {
         for (const run of [transcribe, finalizeStreamed]) {
           await withRule(british, async (manager) => {
@@ -445,7 +440,7 @@ test("dictation cleanup carries the tone for the app it was captured in", async 
           useSettingsStore.setState({ preferredLanguage: "en" });
         }
       } finally {
-        window.electronAPI.cloudTranscribe = cloudTranscribe;
+        speak(RAW);
         useSettingsStore.setState({ preferredLanguage: "en" });
       }
     }
@@ -506,9 +501,6 @@ test("dictation cleanup carries the tone for the app it was captured in", async 
   await t.test("the start waits for the app only when its language changes the route", () =>
     withRule(languageRule, async (manager) => {
       manager.beginToneStyleCapture();
-      manager.shouldUseStreaming = (_signedIn, language = "en") => language === "en";
-      assert.equal(manager.appRuleMayChangeStart(), true);
-      manager.shouldUseStreaming = () => true;
       assert.equal(manager.appRuleMayChangeStart(), false);
 
       // A Cohere preview in another language would reload the model for the final text.
