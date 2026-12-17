@@ -150,6 +150,7 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
       setOnboardingUseCaseNote: state.setOnboardingUseCaseNote,
       setSpokenLanguages: state.setSpokenLanguages,
       setPreferredLanguage: state.setPreferredLanguage,
+      setEnglishVariantPreference: state.setEnglishVariantPreference,
       setVoiceAgentScreenContext: state.setVoiceAgentScreenContext,
       setCloudReasoningForAllScopes: state.setCloudReasoningForAllScopes,
       setCloudTranscriptionForAllScopes: state.setCloudTranscriptionForAllScopes,
@@ -912,6 +913,11 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
       settings.setPreferredLanguage(
         settings.spokenLanguages.length === 1 ? settings.spokenLanguages[0] : "auto"
       );
+      // Auto-detect doesn't say which English the user writes. American stays as
+      // transcribed, which is how speech models already spell it.
+      const writesBritish =
+        settings.spokenLanguages.includes("en-GB") && !settings.spokenLanguages.includes("en-US");
+      settings.setEnglishVariantPreference(writesBritish ? "en-GB" : "as-transcribed");
     } else if (currentStepId === "use-cases") {
       syncUseCases();
     } else if (currentStepId === "dictation-hotkey") {

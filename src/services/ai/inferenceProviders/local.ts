@@ -44,6 +44,7 @@ export const localProvider: InferenceProvider = {
             uiLanguage: ctx.getUiLanguage(),
             toneStyle: config.toneStyle,
             cleanupScript: config.cleanupScript,
+            cleanupEnglishVariant: config.cleanupEnglishVariant,
           })
         : profile.systemPrompt;
       let parts = 0;

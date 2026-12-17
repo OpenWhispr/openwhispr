@@ -80,11 +80,11 @@ test("dictation cleanup carries the tone for the app it was captured in", async 
     assert.equal(lastRequest().appCategory, "personal");
   });
 
-  await t.test("streaming Cloud cleanup sends the captured app's tone", async () => {
-    capturedCategory = "email";
-    window.electronAPI.cloudStreamingUsage = async () => ({ success: true });
-    const manager = Object.assign(createManager(), {
-      streamingFinalText: RAW,
+  window.electronAPI.cloudStreamingUsage = async () => ({ success: true });
+  const finalizeStreamed = async (manager, streamingFinalText = RAW) => {
+    const published = [];
+    Object.assign(manager, {
+      streamingFinalText,
       streamingCleanupFns: [],
       micRecovery: { stop() {} },
       finishStreamingFallbackSegment: async () => {},
@@ -96,10 +96,17 @@ test("dictation cleanup carries the tone for the app it was captured in", async 
       }),
       getStreamingProviderName: () => "openwhispr",
       shouldUseStreaming: () => false,
-      onTranscriptionComplete: () => {},
+      onTranscriptionComplete: (result) => published.push(result),
     });
-    manager.beginToneStyleCapture();
     await manager._finalizeStreamingRecording(null);
+    return published[0]?.text;
+  };
+
+  await t.test("streaming Cloud cleanup sends the captured app's tone", async () => {
+    capturedCategory = "email";
+    const manager = createManager();
+    manager.beginToneStyleCapture();
+    await finalizeStreamed(manager);
     assert.equal(lastRequest().tone, "excited");
     assert.equal(lastRequest().appCategory, "email");
   });
@@ -372,6 +379,76 @@ test("dictation cleanup carries the tone for the app it was captured in", async 
       assert.equal(lastRequest().language, "en");
       assert.equal(lastRequest().tone, "very_casual", "its other settings still apply");
     })
+  );
+
+  await t.test("a rule keeps the English spelling setting, with Cloud told about it", async () => {
+    useSettingsStore.setState({ preferredLanguage: "auto", englishVariantPreference: "en-GB" });
+    const styled = { ...languageRule, overrides: {} };
+    const custom = { ...styled, style: { mode: "custom", instruction: "Use bullets." } };
+    try {
+      for (const run of [transcribe, finalizeStreamed]) {
+        await withRule(styled, async (manager) => {
+          manager.beginToneStyleCapture();
+          await run(manager);
+          assert.equal(lastRequest().cleanupEnglishVariant, "en-GB");
+          assert.equal(lastRequest().customPrompt, undefined);
+        });
+        // Cloud adds British dates and pounds only when it gets no custom prompt.
+        await withRule(custom, async (manager) => {
+          manager.beginToneStyleCapture();
+          await run(manager);
+          assert.equal(lastRequest().cleanupEnglishVariant, "en-GB");
+          assert.match(lastRequest().customPrompt, /write dates as 15 January 2026[^]*Use bullets/);
+        });
+      }
+    } finally {
+      useSettingsStore.setState({
+        preferredLanguage: "en",
+        englishVariantPreference: "as-transcribed",
+      });
+    }
+  });
+
+  await t.test(
+    "a rule's own language decides the spelling, and its translation is kept",
+    async () => {
+      const raw = { mode: "raw" };
+      const british = { ...languageRule, style: raw, overrides: { language: "en-GB" } };
+      const spanish = { ...languageRule, style: raw, overrides: { translationTarget: "es" } };
+      const speak = (text) => {
+        window.electronAPI.cloudTranscribe = async () => ({ success: true, text });
+      };
+      const { cloudTranscribe } = window.electronAPI;
+      try {
+        for (const run of [transcribe, finalizeStreamed]) {
+          await withRule(british, async (manager) => {
+            speak("My favorite color.");
+            manager.beginToneStyleCapture();
+            const result = await run(manager, "My favorite color.");
+            assert.equal(result.text ?? result, "My favourite colour.");
+          });
+          // The rule's Spanish wins over the Translation hotkey's own target.
+          useSettingsStore.setState({
+            preferredLanguage: "en-GB",
+            translationTargetLanguage: "en-GB",
+          });
+          await withRule(spanish, async (manager) => {
+            speak("Red color");
+            manager.runTranslationChain = async () => {
+              manager.translationApplied = true;
+              return { text: "Color rojo", translated: true };
+            };
+            manager.beginToneStyleCapture();
+            const result = await run(manager, "Red color");
+            assert.equal(result.text ?? result, "Color rojo");
+          });
+          useSettingsStore.setState({ preferredLanguage: "en" });
+        }
+      } finally {
+        window.electronAPI.cloudTranscribe = cloudTranscribe;
+        useSettingsStore.setState({ preferredLanguage: "en" });
+      }
+    }
   );
 
   await t.test("one dictation waits for its app once, then reads it as another app", async (st) => {

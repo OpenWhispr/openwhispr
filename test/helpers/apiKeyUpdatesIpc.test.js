@@ -1103,6 +1103,97 @@ test("gemini: idle warm connection closes on timeout and active start cancels th
   assert.equal(target.geminiStreaming.isConnected, false);
 });
 
+const geminiLossEvents = () =>
+  notifications.filter(([, channel]) => /^gemini-(error|session-end)$/.test(channel));
+
+test("gemini: repeat warmup clamps the idle timer to the socket's remaining warm life", async () => {
+  target.geminiStreaming = null;
+  invoke("save-gemini-key", "A");
+
+  await invoke("gemini-streaming-warmup", { mode: "byok", idleTimeoutMs: 5000 });
+  assert.equal(target.geminiStreaming.isConnected, true);
+
+  // ~35ms of the warm window is left, so a warmup asking for 5s can't extend it.
+  const { MAX_WARM_SOCKET_AGE_MS } = require("../../src/helpers/geminiLiveStreaming");
+  target.geminiStreaming.connectedAt = Date.now() - (MAX_WARM_SOCKET_AGE_MS - 35);
+  const repeat = await invoke("gemini-streaming-warmup", { mode: "byok", idleTimeoutMs: 5000 });
+  assert.equal(repeat.alreadyWarm, true);
+
+  await new Promise((resolve) => setTimeout(resolve, 90));
+  assert.equal(target.geminiStreaming.isConnected, false);
+});
+
+test("gemini: a lost socket reaches the renderer while recording, never while idle", async () => {
+  target.geminiStreaming = null;
+  invoke("save-gemini-key", "A");
+  const lose = () => {
+    target.geminiStreaming.onSessionEnd({ text: "heard" });
+    target.geminiStreaming.onError(new Error("Connection lost (code: 1008)"));
+  };
+
+  await invoke("gemini-streaming-warmup", { mode: "byok" });
+  notifications.length = 0;
+  lose();
+  assert.deepEqual(geminiLossEvents(), []);
+
+  await invoke("gemini-streaming-start", { mode: "byok" });
+  lose();
+  assert.deepEqual(
+    geminiLossEvents().map(([, channel, payload]) => [channel, payload]),
+    [
+      ["gemini-session-end", { text: "heard" }],
+      ["gemini-error", "Connection lost (code: 1008)"],
+    ]
+  );
+
+  await invoke("gemini-streaming-stop");
+  notifications.length = 0;
+  lose();
+  assert.deepEqual(geminiLossEvents(), []);
+});
+
+test("gemini: a warmup during a recording leaves its session alone", async (t) => {
+  target.geminiStreaming = null;
+  invoke("save-gemini-key", "A");
+  const originalConnect = FakeStreaming.prototype.connect;
+  let connects = 0;
+  t.after(() => {
+    FakeStreaming.prototype.connect = originalConnect;
+  });
+  FakeStreaming.prototype.connect = async function (options) {
+    connects += 1;
+    return originalConnect.call(this, options);
+  };
+  await invoke("gemini-streaming-start", { mode: "byok" });
+  assert.equal(connects, 1);
+
+  // Dropped mid-recording: connecting again would discard what it had heard.
+  target.geminiStreaming.isConnected = false;
+  const warmup = await invoke("gemini-streaming-warmup", { mode: "byok" });
+  assert.equal(warmup.success, true);
+  assert.equal(connects, 1);
+
+  await invoke("gemini-streaming-stop");
+  await invoke("gemini-streaming-warmup", { mode: "byok" });
+  assert.equal(connects, 2);
+  await target.geminiStreaming.disconnect();
+});
+
+test("gemini: finalize fails for a session that lost its socket", async () => {
+  target.geminiStreaming = null;
+  invoke("save-gemini-key", "A");
+  await invoke("gemini-streaming-start", { mode: "byok" });
+  target.geminiStreaming.finalizeAndWait = async () => ({ text: "only the start" });
+
+  assert.equal((await invoke("gemini-streaming-finalize")).text, "only the start");
+  target.geminiStreaming.connectionLost = true;
+  assert.deepEqual(await invoke("gemini-streaming-finalize"), {
+    success: false,
+    error: "Connection lost",
+  });
+  await invoke("gemini-streaming-stop");
+});
+
 test("gemini: a warm socket never crosses between managed and BYOK", async (t) => {
   withManagedApi(t);
   target.geminiStreaming = null;

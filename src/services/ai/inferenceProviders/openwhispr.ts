@@ -27,7 +27,10 @@ export const openwhisprProvider: InferenceProvider = {
               ? { appCategory: config.toneStyle.appCategory, tone: config.toneStyle.tone }
               : {},
           }
-        : resolveCloudCleanupTonePayload(config.toneStyle, baseCustomPrompt, ctx.getUiLanguage());
+        : resolveCloudCleanupTonePayload(config.toneStyle, baseCustomPrompt, ctx.getUiLanguage(), {
+            language: config.language || ctx.getPreferredLanguage(),
+            cleanupEnglishVariant: config.cleanupEnglishVariant,
+          });
 
     // "agent" only rides with a screenshot (which already requires the new
     // API) — older servers reject unknown promptMode values, so plain agent
@@ -55,6 +58,7 @@ export const openwhisprProvider: InferenceProvider = {
         ...cloudTonePayload.toneFields,
         language: config.language || ctx.getPreferredLanguage(),
         cleanupScript: config.cleanupScript,
+        cleanupEnglishVariant: config.cleanupEnglishVariant,
         locale: ctx.getUiLanguage(),
       });
 

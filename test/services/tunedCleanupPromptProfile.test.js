@@ -152,6 +152,24 @@ test("tuned cleanup models get the one-line instruction, the app's suffix lines 
     assert.match(call.userContent, /Output only the cleaned transcript\.$/);
     assert.ok(!call.config.systemPrompt.startsWith(BASE));
   });
+
+  await t.test(
+    "tuned model honors explicit config.language and auto cleanupEnglishVariant",
+    async () => {
+      const explicitGb = await cleanup(MODEL, { preferredLanguage: "auto" }, { language: "en-GB" });
+      assert.match(explicitGb.config.systemPrompt, /British English/);
+
+      const autoGb = await cleanup(
+        MODEL,
+        { preferredLanguage: "auto" },
+        { language: "auto", cleanupEnglishVariant: "en-GB" }
+      );
+      assert.match(
+        autoGb.config.systemPrompt,
+        /British English spelling conventions for English passages/
+      );
+    }
+  );
 });
 
 test("the tuned profile matches only the openwhispr-text-edit- and openwhispr-cleanup- id families", async () => {

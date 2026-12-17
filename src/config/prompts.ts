@@ -1,7 +1,8 @@
 import { resolvePrompt, getDefaultPromptText, appendLanguageAndDictionary } from "./prompts/index";
-import { appendToneStyleSuffix, buildWritingStyleBlock } from "./prompts/toneStyle";
+import { appendDefaultCleanupLines, buildWritingStyleBlock } from "./prompts/toneStyle";
 import type { DictationToneStyle, ToneStyles, ToneAppCategory } from "./toneStyle";
 import type { ChineseScriptTarget } from "../utils/chineseScript";
+import type { EnglishVariantTarget } from "../utils/englishSpelling";
 import { SOURCE_FIDELITY_RULE } from "../helpers/sourceFidelity.js";
 import {
   CONNECTOR_NAMES,
@@ -19,8 +20,8 @@ export {
   appendPlainTextResponseSuffix,
   wrapCleanupTranscript,
 } from "./prompts/index";
-export { PROMPT_KINDS, PROMPT_KIND_LIST, type PromptKind } from "./prompts/registry";
 export { resolveCloudCleanupTonePayload } from "./prompts/toneStyle";
+export { PROMPT_KINDS, PROMPT_KIND_LIST, type PromptKind } from "./prompts/registry";
 export function getCleanupSystemPrompt(
   agentName: string | null,
   customDictionary?: string[],
@@ -28,13 +29,15 @@ export function getCleanupSystemPrompt(
   uiLanguage?: string,
   toneStyle?: DictationToneStyle | null,
   cleanupScript?: ChineseScriptTarget,
-  promptTemplate?: string
+  promptTemplate?: string,
+  cleanupEnglishVariant?: EnglishVariantTarget
 ): string {
   const overrideGlobalCustomPrompt = Boolean(toneStyle?.fromAppRule);
   const prompt = resolvePrompt("cleanup", {
     agentName,
     language,
     cleanupScript,
+    cleanupEnglishVariant,
     customDictionary,
     uiLanguage,
     promptTemplate:
@@ -52,7 +55,7 @@ export function getCleanupSystemPrompt(
   if (usesCustomPrompt) {
     return prompt;
   }
-  return appendToneStyleSuffix(prompt, toneStyle);
+  return appendDefaultCleanupLines(prompt, { language, cleanupEnglishVariant, toneStyle });
 }
 
 /**
@@ -78,15 +81,16 @@ export interface CleanupSuffixOptions {
   uiLanguage?: string;
   toneStyle?: DictationToneStyle | null;
   cleanupScript?: ChineseScriptTarget;
+  cleanupEnglishVariant?: EnglishVariantTarget;
 }
 
 /**
  * A cleanup model's own base line followed by exactly the lines the default
  * cleanup prompt gets after its base text: language, Custom Dictionary, shared
- * team dictionary, then Tone & Style.
+ * team dictionary, British dictation habits, then Tone & Style.
  */
 export function appendCleanupSuffixes(base: string, opts: CleanupSuffixOptions): string {
-  return appendToneStyleSuffix(appendLanguageAndDictionary(base, opts), opts.toneStyle);
+  return appendDefaultCleanupLines(appendLanguageAndDictionary(base, opts), opts);
 }
 
 export function getWordBoost(customDictionary?: string[]): string[] {

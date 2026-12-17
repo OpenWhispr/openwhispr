@@ -21,6 +21,9 @@ final class TypingLexicon {
   /// French), so "ete" finds "été".
   let foldsAccents: Bool
 
+  /// Swiss spelling, which has no ß: every ß of the word list is typed, found and written as ss.
+  var writesDoubleS = false
+
   /// How much a word pair counts against the word's own frequency.
   static let pairWeight = 0.7
 
@@ -107,7 +110,8 @@ final class TypingLexicon {
 
   func word(_ id: Int) -> String {
     let start = Int(stringOffsets[id]), end = Int(stringOffsets[id + 1])
-    return String(decoding: UnsafeBufferPointer(start: stringBlob + start, count: end - start), as: UTF8.self)
+    let word = String(decoding: UnsafeBufferPointer(start: stringBlob + start, count: end - start), as: UTF8.self)
+    return writesDoubleS ? word.replacingOccurrences(of: "ß", with: "ss") : word
   }
 
   /// log10 of the word's own frequency.
@@ -129,6 +133,11 @@ final class TypingLexicon {
   // MARK: Trie
 
   static let root = 0
+  private static let sharpS: UInt16 = 0xDF
+  private static let plainS: UInt16 = 0x73
+  /// Added to the node of a ß: the place between the two letters when it is typed ss. No word
+  /// ends there, and the only way on is the second s.
+  private static let halfway = 1 << 40
 
   @inline(__always) private func node(_ index: Int) -> UnsafeRawPointer { nodes + 16 * index }
   @inline(__always) func character(of node: Int) -> UInt16 { self.node(node).load(as: UInt16.self) }
@@ -136,15 +145,23 @@ final class TypingLexicon {
   @inline(__always) func firstChild(of node: Int) -> Int { Int(self.node(node).load(fromByteOffset: 4, as: UInt32.self)) }
   /// The words that end exactly at this node, most frequent first.
   @inline(__always) func terminals(of node: Int) -> Range<Int> {
+    if node >= TypingLexicon.halfway {
+      let start = words(under: node).lowerBound
+      return start..<start
+    }
     let lo = Int(self.node(node).load(fromByteOffset: 8, as: UInt32.self))
     return lo..<(lo + Int(self.node(node).load(fromByteOffset: 3, as: UInt8.self)))
   }
   /// Every word whose key starts with this node's prefix.
   @inline(__always) func words(under node: Int) -> Range<Int> {
-    Int(self.node(node).load(fromByteOffset: 8, as: UInt32.self))..<Int(self.node(node).load(fromByteOffset: 12, as: UInt32.self))
+    let node = node >= TypingLexicon.halfway ? node - TypingLexicon.halfway : node
+    return Int(self.node(node).load(fromByteOffset: 8, as: UInt32.self))..<Int(self.node(node).load(fromByteOffset: 12, as: UInt32.self))
   }
 
   func child(of node: Int, character: UInt16) -> Int? {
+    guard node < TypingLexicon.halfway else {
+      return character == TypingLexicon.plainS ? node - TypingLexicon.halfway : nil
+    }
     var lo = firstChild(of: node)
     var hi = lo + childCount(of: node)
     while lo < hi {
@@ -156,6 +173,31 @@ final class TypingLexicon {
     return nil
   }
 
+  /// Every child of a node with the letter that types it.
+  @inline(__always) func forEachChild(of node: Int, _ body: (_ child: Int, _ character: UInt16) -> Void) {
+    if node >= TypingLexicon.halfway { return body(node - TypingLexicon.halfway, TypingLexicon.plainS) }
+    let first = firstChild(of: node)
+    for child in first..<(first + childCount(of: node)) {
+      let character = self.character(of: child)
+      if writesDoubleS, character == TypingLexicon.sharpS {
+        body(child + TypingLexicon.halfway, TypingLexicon.plainS)
+      } else {
+        body(child, character)
+      }
+    }
+  }
+
+  /// The children one typed letter leads to: one, or two where an s may also be the first
+  /// half of a ß (`doubleS`).
+  @inline(__always) func forEachChild(of node: Int, typing character: UInt16, doubleS: Bool, _ body: (Int) -> Void) {
+    if let child = child(of: node, character: character) { body(child) }
+    if doubleS, character == TypingLexicon.plainS, node < TypingLexicon.halfway,
+      let sharp = child(of: node, character: TypingLexicon.sharpS)
+    {
+      body(sharp + TypingLexicon.halfway)
+    }
+  }
+
   func node(forKey key: [UInt16]) -> Int? {
     var node = TypingLexicon.root
     for character in key {
@@ -165,10 +207,42 @@ final class TypingLexicon {
     return node
   }
 
-  /// The ids of the words with exactly this key ("sie" → sie, Sie).
+  /// The nodes of a key in which any letter of `held` may stand for the one held on its key:
+  /// "fu" is the start of "für" too where ü has no key. `doubleS`: so may ss for ß.
+  func nodes(forKey key: [UInt16], held: [UInt16: UInt16], doubleS: Bool = false) -> [Int] {
+    var nodes = [TypingLexicon.root]
+    for character in key {
+      var next: [Int] = []
+      for node in nodes {
+        forEachChild(of: node, typing: character, doubleS: doubleS || writesDoubleS) { next.append($0) }
+        if let other = held[character], !writesDoubleS || other != TypingLexicon.sharpS,
+          let child = child(of: node, character: other)
+        {
+          next.append(child)
+        }
+      }
+      guard !next.isEmpty else { return [] }
+      nodes = next
+    }
+    return nodes
+  }
+
+  /// The ids of the words with exactly this key ("sie" → sie, Sie). Where ß is written ss,
+  /// those the list has with ss come before those it has with ß.
   func ids(forKey key: [UInt16]) -> Range<Int> {
-    guard !key.isEmpty, let node = node(forKey: key) else { return 0..<0 }
-    return terminals(of: node)
+    guard !key.isEmpty else { return 0..<0 }
+    if let node = node(forKey: key) {
+      let ids = terminals(of: node)
+      if !ids.isEmpty { return ids }
+    }
+    guard writesDoubleS else { return 0..<0 }
+    return nodes(forKey: key, held: [:]).lazy.map { self.terminals(of: $0) }.first { !$0.isEmpty } ?? 0..<0
+  }
+
+  /// Every word written with this key: Swiss "Busse" is both "Busse" and "Buße".
+  func allIDs(forKey key: [UInt16]) -> [Int] {
+    guard writesDoubleS else { return Array(ids(forKey: key)) }
+    return key.isEmpty ? [] : nodes(forKey: key, held: [:]).flatMap { terminals(of: $0) }
   }
 
   /// The id of a word as written, else of the most frequent word with its key.

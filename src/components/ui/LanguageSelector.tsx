@@ -5,6 +5,7 @@ import { ChevronDown, Search, X, Check } from "../icons";
 import { ESCAPE_CLEARS_ATTRIBUTE } from "./escapeClears";
 import registry from "../../config/languageRegistry.json";
 import { LIST_SEARCH_THRESHOLD } from "../../config/constants";
+import { searchLanguages } from "../../utils/languageSupport";
 
 export interface LanguageOption {
   value: string;
@@ -56,11 +57,7 @@ export default function LanguageSelector({
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   const filteredLanguages = showSearch
-    ? items.filter(
-        (lang) =>
-          lang.label.toLowerCase().includes(searchQuery.toLowerCase()) ||
-          lang.value.toLowerCase().includes(searchQuery.toLowerCase())
-      )
+    ? searchLanguages(items, searchQuery, (lang) => [lang.value, lang.label])
     : items;
 
   const handleSearchQueryChange = (value: string) => {
