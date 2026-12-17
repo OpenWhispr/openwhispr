@@ -1098,6 +1098,14 @@
     },
     "zoom": {
       "premiumNote": "English Pro erfordert Zugriff auf die Premium-Modelle von Zoom Scribe."
+    },
+    "gemini": {
+      "mode": "Ausgabemodus",
+      "verbatim": "Wortgetreu",
+      "smart": "Smart",
+      "smartDescription": "Entfernt Füllwörter, übernimmt Selbstkorrekturen und formatiert direkt ohne separate Bereinigung. Formulierungen können leicht geändert oder gekürzt werden.",
+      "cleanupTitle": "Standardbereinigung für Diktate",
+      "cleanupDescription": "Wird von Gemini Smart übernommen. Ein separates Bereinigungsmodell läuft nur bei eigenen Prompts oder Ton & Stil."
     }
   },
   "hooks": {

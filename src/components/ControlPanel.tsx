@@ -34,7 +34,12 @@ import {
   clearTranscriptions as clearStore,
 } from "../stores/transcriptionStore";
 import { clearInsightsCache } from "../lib/insightsCache";
-import { getSettings, useSettingsStore } from "../stores/settingsStore";
+import {
+  getEffectiveCleanupModel,
+  getSettings,
+  isCloudCleanupMode,
+  useSettingsStore,
+} from "../stores/settingsStore";
 import {
   startNewChat,
   subscribeChatAccountScope,
@@ -54,6 +59,7 @@ import {
   limitBatchKeyterms,
 } from "../utils/snippets";
 import { sarvamTranscriptLanguage } from "../utils/sarvam";
+import { resolveEffectiveGeminiMode } from "../utils/gemini";
 import { refreshFourierOffer, savedAudioFourierAccount } from "../helpers/fourierPilotSelection";
 import { providerCleanupStandsIn } from "../helpers/dictationRouting";
 import {
@@ -76,6 +82,7 @@ import {
 import {
   allowsPersonalDictationCleanup,
   canUseAssemblyAiRewrite,
+  canUseGeminiSmartCleanup,
   getManagedTranscriptionResolution,
 } from "../services/managedTranscription";
 import {
@@ -934,6 +941,11 @@ export default function ControlPanel({
           cloudTranscriptionModel: s.cloudTranscriptionModel,
           cloudTranscriptionBaseUrl: s.cloudTranscriptionBaseUrl,
           sarvamMode: s.sarvamMode,
+          geminiTranscriptionMode: resolveEffectiveGeminiMode(s, {
+            providerLlmAllowed: canUseGeminiSmartCleanup(),
+            cleanupReachable: Boolean(getEffectiveCleanupModel() || isCloudCleanupMode()),
+            hasAppRuleStyle: Boolean(ruleToneStyle),
+          }),
           cortiEnvironment: s.cortiEnvironment,
           cortiTenant: s.cortiTenant,
           parakeetModel: s.parakeetModel,
@@ -1136,8 +1148,15 @@ export default function ControlPanel({
                   })
                     ? result.cleanedText.trim()
                     : "";
+                const geminiSmartStandsIn =
+                  Boolean(result.geminiSmart) &&
+                  providerCleanupStandsIn(currentSettings, {
+                    cleanupReachable: !!model || isCloud,
+                    providerLlmAllowed: canUseGeminiSmartCleanup(),
+                    hasAppRuleStyle: Boolean(ruleToneStyle),
+                  });
                 if (providerCleanedText) assertValidCleanupOutput(rawText, providerCleanedText);
-                if (providerCleanedText || model || isCloud) {
+                if (!geminiSmartStandsIn && (providerCleanedText || model || isCloud)) {
                   const reasonedText =
                     providerCleanedText ||
                     (await ReasoningService.processText(

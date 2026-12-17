@@ -3565,3 +3565,49 @@ test("a streamed dictation applies the English spelling preference to the langua
     assert.equal(published[0].rawText, "Color", language);
   }
 });
+
+test("streaming onFinal notifies onStreamingCommit when Smart mode trims a filler-only partial or rewrites text", async (t) => {
+  const AudioManager = await loadManagerClass(t);
+  installCapture(t);
+  let onPartial;
+  let onFinal;
+  const provider = startingHostedSttProvider({
+    onPartial: (listener) => {
+      onPartial = listener;
+      return () => {};
+    },
+    onFinal: (listener) => {
+      onFinal = listener;
+      return () => {};
+    },
+  });
+  const commits = [];
+  const { manager } = createStartingManager(AudioManager, {
+    providerName: "gemini",
+    provider,
+  });
+  manager.onStreamingCommit = (segment) => commits.push(segment);
+
+  assert.equal(await manager.startStreamingRecording(), true);
+  onFinal("Hello.");
+  assert.deepEqual(commits, ["Hello."]);
+
+  // Filler-only turn trimmed by Smart mode leaves committed text unchanged,
+  // but must still notify onStreamingCommit to clear the stale live partial.
+  onPartial("um");
+  assert.equal(manager.streamingPartialText, "um");
+  onFinal("Hello.");
+  assert.equal(manager.streamingPartialText, "");
+  assert.deepEqual(commits, ["Hello.", ""]);
+
+  // Duplicate identical final with no open partial stays quiet.
+  onFinal("Hello.");
+  assert.deepEqual(commits, ["Hello.", ""]);
+
+  // Non-prefix rewrite and clear-all both notify onStreamingCommit.
+  onFinal("Hi there.");
+  onFinal("");
+  assert.deepEqual(commits, ["Hello.", "", "Hi there.", ""]);
+
+  await manager.stopStreamingRecording();
+});

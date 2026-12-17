@@ -1098,6 +1098,14 @@
     },
     "zoom": {
       "premiumNote": "English Pro requires Zoom Scribe premium model access."
+    },
+    "gemini": {
+      "mode": "Output mode",
+      "verbatim": "Verbatim",
+      "smart": "Smart",
+      "smartDescription": "Cleans up filler words, self-corrections, and formatting directly without a separate cleanup pass. May reword or omit parts of what you said.",
+      "cleanupTitle": "Standard dictation cleanup",
+      "cleanupDescription": "Handled by Gemini Smart. A separate cleanup model runs only for custom prompts or Tone & Style."
     }
   },
   "hooks": {

@@ -1098,6 +1098,14 @@
     },
     "zoom": {
       "premiumNote": "English Pro には Zoom Scribe のプレミアムモデルへのアクセスが必要です。"
+    },
+    "gemini": {
+      "mode": "出力モード",
+      "verbatim": "逐語",
+      "smart": "スマート",
+      "smartDescription": "フィラーや言い直しを整え、書式まで直接仕上げるため追加の整形は不要です。言い回しが変わったり一部が省かれたりする場合があります。",
+      "cleanupTitle": "通常の音声入力の整形",
+      "cleanupDescription": "Gemini Smart が担当します。カスタム指示やトーン・スタイルを使う場合のみ別の整形モデルが動きます。"
     }
   },
   "hooks": {

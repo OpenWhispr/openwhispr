@@ -1098,6 +1098,14 @@
     },
     "zoom": {
       "premiumNote": "English Pro nécessite l’accès aux modèles premium de Zoom Scribe."
+    },
+    "gemini": {
+      "mode": "Mode de sortie",
+      "verbatim": "Mot à mot",
+      "smart": "Smart",
+      "smartDescription": "Supprime les hésitations, corrige les reprises et met en forme directement sans nettoyage supplémentaire. Peut reformuler ou omettre certains passages.",
+      "cleanupTitle": "Nettoyage standard de la dictée",
+      "cleanupDescription": "Assuré par Gemini Smart. Un modèle de nettoyage séparé ne s’exécute que pour les instructions personnalisées ou le ton et le style."
     }
   },
   "hooks": {
