@@ -998,11 +998,9 @@ class IPCHandlers {
     this.noteFiles.writeNote(note);
   }
 
-  _flushAccountRepairMirrors() {
+  _reconcileMirrorAfterSetup() {
     const { noteFiles } = this;
-    if (!noteFiles.enabled) return;
-    noteFiles.queueAccountRepairNotes();
-    noteFiles.containersChanged();
+    if (noteFiles.enabled) noteFiles.containersChanged();
   }
 
   _captureMirrorDeletionNotes(filter) {
@@ -15321,7 +15319,7 @@ class IPCHandlers {
     let pendingNoteFilesPath;
     const finishNoteFilesSetup = () => {
       this._noteFilesSync?.deleteMergedNotes(this.databaseManager.mergedNotes);
-      this._flushAccountRepairMirrors();
+      this._reconcileMirrorAfterSetup();
     };
     ipcMain.handle("note-files-set-enabled", async (event, enabled, customPath, options) => {
       const startup = options?.startup === true;

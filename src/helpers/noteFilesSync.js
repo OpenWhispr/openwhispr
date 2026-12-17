@@ -561,15 +561,6 @@ function createNoteFilesSync({ getDatabase, getSpeakerMappings, mirror = default
       });
     },
 
-    // Take the repairs only once their files can be updated.
-    queueAccountRepairNotes() {
-      whenEnabled(() => {
-        for (const note of database().takeAccountRepairNotes()) {
-          guarded("Note file update failed", () => writeOne(note, preparePlacements()));
-        }
-      });
-    },
-
     // A note that arrived or changed through sync.
     queueNote(noteId) {
       if (!enabled) return;
