@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Pressable, View, useWindowDimensions } from 'react-native';
+import React, { useRef, useState } from 'react';
+import { Dimensions, Pressable, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   Easing,
@@ -228,9 +228,7 @@ export function SwipeRow({
   const swipeRed = '#C9352B';
   const OPEN_OFFSET = onMove ? ACTION_WIDTH * 2 : ACTION_WIDTH;
   const reduceMotion = useReduceMotion();
-  const { width: screenWidth } = useWindowDimensions();
-  const [rowWidth, setRowWidth] = useState(screenWidth - 32);
-  const [measured, setMeasured] = useState(0);
+  const rowWidth = useSharedValue(Dimensions.get('window').width - 32);
   const x = useSharedValue(0);
   const start = useSharedValue(0);
   const armed = useSharedValue(0);
@@ -240,21 +238,6 @@ export function SwipeRow({
   const height = useSharedValue(-1);
   const [open, setOpen] = useState(false);
   const restoring = useRef(noteId != null ? consumeRestored(noteId) : Boolean(restored));
-
-  // Undo plays the delete backwards: the gap opens, then the row slides in from the left.
-  useEffect(() => {
-    if (!restoring.current || !measured) return;
-    restoring.current = false;
-    if (reduceMotion) return;
-    phase.value = 2;
-    height.value = 0;
-    x.value = -rowWidth;
-    height.value = withTiming(measured, { duration: 180 }, () => {
-      x.value = withTiming(0, { duration: 200, easing: Easing.out(Easing.cubic) }, () => {
-        phase.value = 0;
-      });
-    });
-  }, [measured, reduceMotion, rowWidth, height, x, phase]);
 
   const tick = (strong: boolean) => safeHaptics(strong ? 'light' : 'selection');
   const finishDelete = () => {
@@ -270,10 +253,11 @@ export function SwipeRow({
     phase.value = 1;
     // One motion: the row carries on off the screen at the speed it was thrown (slower rows take
     // up to 220 ms), and the gap starts closing before it has quite gone.
-    const remaining = rowWidth + x.value;
+    const width = rowWidth.value;
+    const remaining = width + x.value;
     const speed = Math.max(Math.abs(velocity), 1800);
     const slide = Math.min(220, Math.max(140, (remaining / speed) * 1000));
-    x.value = withTiming(-rowWidth, { duration: slide, easing: Easing.out(Easing.quad) });
+    x.value = withTiming(-width, { duration: slide, easing: Easing.out(Easing.quad) });
     height.value = withDelay(
       slide * 0.6,
       withTiming(0, { duration: 200, easing: Easing.inOut(Easing.quad) }, (finished) => {
@@ -312,7 +296,7 @@ export function SwipeRow({
     .onUpdate((event) => {
       const next = Math.min(0, start.value + event.translationX);
       x.value = next;
-      const past = -next > rowWidth / 2 ? 1 : 0;
+      const past = -next > rowWidth.value / 2 ? 1 : 0;
       if (past !== armed.value) {
         armed.value = past;
         runOnJS(tick)(past === 1);
@@ -340,7 +324,7 @@ export function SwipeRow({
   );
   // The red: see-through while dragging, solid once armed or past the open buttons.
   const redStyle = useAnimatedStyle(() => {
-    if (phase.value === 1) return { opacity: 1, width: rowWidth, alignItems: 'flex-start' };
+    if (phase.value === 1) return { opacity: 1, width: rowWidth.value, alignItems: 'flex-start' };
     if (phase.value === 2) return { opacity: 0, width: 0, alignItems: 'flex-end' };
     const distance = -x.value;
     const besideMove = !!onMove && !armed.value && distance >= OPEN_OFFSET * 0.9;
@@ -366,8 +350,22 @@ export function SwipeRow({
     <Animated.View
       style={wrapStyle}
       onLayout={(event) => {
-        setRowWidth(event.nativeEvent.layout.width);
-        if (height.value < 0 && !measured) setMeasured(event.nativeEvent.layout.height);
+        const { width, height: measuredHeight } = event.nativeEvent.layout;
+        rowWidth.value = width;
+        if (restoring.current && measuredHeight > 0 && height.value < 0) {
+          restoring.current = false;
+          if (!reduceMotion) {
+            // Undo plays the delete backwards: the gap opens, then the row slides in from the left.
+            phase.value = 2;
+            height.value = 0;
+            x.value = -width;
+            height.value = withTiming(measuredHeight, { duration: 180 }, () => {
+              x.value = withTiming(0, { duration: 200, easing: Easing.out(Easing.cubic) }, () => {
+                phase.value = 0;
+              });
+            });
+          }
+        }
       }}
       accessibilityActions={[
         { name: 'delete', label: t('delete') },

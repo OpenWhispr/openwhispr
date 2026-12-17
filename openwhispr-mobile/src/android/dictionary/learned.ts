@@ -49,6 +49,10 @@ export function loadLearnedWords(): Promise<void> {
       const saved = parsed && typeof parsed === 'object' ? (parsed as Saved) : {};
       // A write that landed before the read finished wins over what was on disk.
       const current = useLearnedWords.getState().saved;
+      if (Object.keys(saved).length === 0 && Object.keys(current).length === 0) {
+        useLearnedWords.setState({ loaded: true });
+        return;
+      }
       useLearnedWords.setState({ saved: { ...saved, ...current }, loaded: true });
     })
     .catch(() => useLearnedWords.setState({ loaded: true }));

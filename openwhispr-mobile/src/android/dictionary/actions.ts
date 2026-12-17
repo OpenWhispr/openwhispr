@@ -13,13 +13,22 @@ import { UNDO_MS } from './learnedToast';
  * lower-cased word (or `snippet:` + trigger).
  */
 const restored = new Set<string>();
+function markRestoredOnce(key: string) {
+  const normalized = key.toLowerCase();
+  restored.add(normalized);
+  // If the restored row is off-screen outside FlatList's window, expire the marker so scrolling
+  // back later never replays a stale Undo slide-in animation.
+  const timer = setTimeout(() => restored.delete(normalized), 250);
+  timer.unref?.();
+}
+
 export function consumeRestoredRow(key: string): boolean {
   const had = restored.delete(key.toLowerCase());
   return had;
 }
 
 function restoreWord(entry: DictionaryEntry) {
-  restored.add(entry.word.toLowerCase());
+  markRestoredOnce(entry.word);
   const store = useDictionaryStore.getState();
   if (entry.source === 'learned') store.addLearnedWords([entry.word]);
   else store.addWords(entry.word);
@@ -63,7 +72,7 @@ export function deleteSnippetWithUndo(snippet: Snippet) {
         if (settled) return;
         settled = true;
         safeHaptics('light');
-        restored.add(`snippet:${snippet.trigger}`.toLowerCase());
+        markRestoredOnce(`snippet:${snippet.trigger}`);
         useSnippetsStore.getState().addSnippet(snippet.trigger, snippet.replacement);
       },
       onClose: () => {
