@@ -54,6 +54,9 @@ class LinuxDbusService {
       startDictation: null,
       stopDictation: null,
       cancelDictation: null,
+      startMeeting: null,
+      stopMeeting: null,
+      toggleMeetingRecording: null,
       getStatus: null,
     };
     this.onHotkeyEvent = null;
@@ -183,6 +186,18 @@ class LinuxDbusService {
           this.callbacks.dictation?.(undefined, "up");
         },
         ToggleMeeting: () => invokeToggle("meeting"),
+        StartMeeting: () => {
+          this.onHotkeyEvent?.("meeting", "start");
+          this.handlers.startMeeting?.();
+        },
+        StopMeeting: () => {
+          this.onHotkeyEvent?.("meeting", "stop");
+          this.handlers.stopMeeting?.();
+        },
+        ToggleMeetingRecording: () => {
+          this.onHotkeyEvent?.("meeting", "toggle");
+          this.handlers.toggleMeetingRecording?.();
+        },
         ToggleVoiceAgent: () => invokeToggle("voiceAgent"),
         ToggleTranslation: () => invokeToggle("translation"),
         GetStatus: () => String(this.handlers.getStatus?.() || "idle"),

@@ -802,6 +802,38 @@ class MeetingDetectionEngine {
     return session.switchStop;
   }
 
+  // Stops the live recording from outside its note (hotkey, D-Bus, CLI). The
+  // renderer that owns it runs the same stop as the note's Stop button.
+  stopActiveRecording() {
+    const session = this._recordingSession;
+    if (!session) return false;
+    const { sessionId, noteId, ownerWebContents } = session;
+    if (!ownerWebContents || ownerWebContents.isDestroyed?.()) {
+      debugLogger.warn(
+        "Meeting stop skipped — the recording's window is gone",
+        { noteId },
+        "meeting"
+      );
+      return false;
+    }
+    debugLogger.info("Stopping the live recording on request", { noteId }, "meeting");
+    try {
+      ownerWebContents.send("meeting-stop-requested", { sessionId });
+      return true;
+    } catch (error) {
+      debugLogger.error(
+        "Failed to request a meeting stop",
+        { error: error?.message, sessionId },
+        "meeting"
+      );
+      return false;
+    }
+  }
+
+  hasActiveRecording() {
+    return this._recordingSession !== null;
+  }
+
   async startManualMeeting(options) {
     const refusal = await this._meetingStartRefusal(options?.startSource);
     if (refusal) {

@@ -66,6 +66,9 @@ test("LinuxDbusService exports full control contract and routes all slot & lifec
         status = "idle";
         calls.push("cancel");
       },
+      startMeeting: () => calls.push("start-meeting"),
+      stopMeeting: () => calls.push("stop-meeting"),
+      toggleMeetingRecording: () => calls.push("toggle-meeting-recording"),
       getStatus: () => status,
     });
 
@@ -87,6 +90,9 @@ test("LinuxDbusService exports full control contract and routes all slot & lifec
     exported.methods.PttDown();
     exported.methods.PttUp();
     exported.methods.ToggleMeeting();
+    exported.methods.StartMeeting();
+    exported.methods.StopMeeting();
+    exported.methods.ToggleMeetingRecording();
     exported.methods.ToggleVoiceAgent();
     exported.methods.ToggleTranslation();
 
@@ -99,6 +105,9 @@ test("LinuxDbusService exports full control contract and routes all slot & lifec
       "dictation:down",
       "dictation:up",
       "meeting",
+      "start-meeting",
+      "stop-meeting",
+      "toggle-meeting-recording",
       "voiceAgent",
       "translation",
     ]);
