@@ -1039,6 +1039,10 @@
     }
   },
   "transcription": {
+    "unloadWhenIdle": {
+      "label": "Libera il modello dalla memoria quando inattivo",
+      "help": "Libera la RAM e la memoria della GPU dopo 15 minuti di inattività, così la GPU di un portatile può andare in sospensione. La prima trascrizione dopo l'avvio o una pausa sarà più lenta mentre il modello viene ricaricato. Si applica a tutte le funzioni che usano Whisper locale."
+    },
     "modelCard": "Scheda del modello",
     "deleteModel": {
       "title": "Elimina modello",
