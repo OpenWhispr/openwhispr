@@ -8,9 +8,8 @@ import NoteEditor from "./NoteEditor";
 import { DeviceNoteView } from "./DeviceNoteView";
 import SpacesTree from "./SpacesTree";
 import { ContainerOverview } from "./overview/ContainerOverview";
-import type { ActionManagerRequest } from "./overview/OverviewTemplatesAndActions";
 import NotesStructureIntroDialog from "./NotesStructureIntroDialog";
-import ActionManagerDialog from "./ActionManagerDialog";
+import ActionManagerDialog, { type ActionManagerRequest } from "./ActionManagerDialog";
 import AddNotesToFolderDialog from "./AddNotesToFolderDialog";
 import { useActionProcessing } from "../../hooks/useActionProcessing";
 import {

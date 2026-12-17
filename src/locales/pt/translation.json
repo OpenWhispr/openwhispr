@@ -4851,7 +4851,8 @@
         "browseTemplates": "Explorar modelos",
         "actionsDescription": "Execute ações com um clique em qualquer nota para redigir acompanhamentos, extrair tarefas ou encurtar um resumo.",
         "browseActions": "Explorar ações",
-        "newItem": "Novo"
+        "newTemplate": "Novo",
+        "newAction": "Nova"
       }
     },
     "assistantUndo": {

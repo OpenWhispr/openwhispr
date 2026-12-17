@@ -4897,7 +4897,8 @@
         "browseTemplates": "Ver plantillas",
         "actionsDescription": "Ejecuta acciones con un clic en cualquier nota para redactar seguimientos, extraer tareas o acortar un resumen.",
         "browseActions": "Ver acciones",
-        "newItem": "Nuevo"
+        "newTemplate": "Nueva",
+        "newAction": "Nueva"
       }
     },
     "assistantUndo": {

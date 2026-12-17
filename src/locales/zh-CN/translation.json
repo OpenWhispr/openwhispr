@@ -4843,7 +4843,8 @@
         "browseTemplates": "浏览模板",
         "actionsDescription": "在任意笔记上一键运行操作，起草跟进邮件、提取待办事项或精简摘要。",
         "browseActions": "浏览操作",
-        "newItem": "新建"
+        "newTemplate": "新建",
+        "newAction": "新建"
       }
     },
     "assistantUndo": {

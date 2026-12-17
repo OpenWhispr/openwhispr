@@ -4843,7 +4843,8 @@
         "browseTemplates": "瀏覽範本",
         "actionsDescription": "在任何筆記上一鍵執行動作，草擬後續郵件、整理待辦事項或精簡摘要。",
         "browseActions": "瀏覽動作",
-        "newItem": "新增"
+        "newTemplate": "新增",
+        "newAction": "新增"
       }
     },
     "assistantUndo": {

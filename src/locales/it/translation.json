@@ -4845,7 +4845,8 @@
         "browseTemplates": "Esplora i modelli",
         "actionsDescription": "Esegui azioni con un clic su qualsiasi nota per scrivere follow-up, estrarre attività o accorciare un riepilogo.",
         "browseActions": "Esplora le azioni",
-        "newItem": "Nuovo"
+        "newTemplate": "Nuovo",
+        "newAction": "Nuova"
       }
     },
     "assistantUndo": {

@@ -5427,7 +5427,8 @@
         "browseTemplates": "Vorlagen durchsuchen",
         "actionsDescription": "Führe Ein-Klick-Aktionen auf jeder Notiz aus, um Follow-ups zu entwerfen, Aufgaben zu sammeln oder Zusammenfassungen zu kürzen.",
         "browseActions": "Aktionen durchsuchen",
-        "newItem": "Neu"
+        "newTemplate": "Neu",
+        "newAction": "Neu"
       }
     },
     "assistantUndo": {

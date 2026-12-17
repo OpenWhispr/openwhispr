@@ -22,10 +22,8 @@ import { ContainerIcon } from "./ContainerIcon";
 import { OverviewExplainerBanner } from "./OverviewExplainerBanner";
 import { OverviewAskSection } from "./OverviewAskSection";
 import { OverviewNoteList } from "./OverviewNoteList";
-import {
-  OverviewTemplatesAndActions,
-  type ActionManagerRequest,
-} from "./OverviewTemplatesAndActions";
+import { OverviewTemplatesAndActions } from "./OverviewTemplatesAndActions";
+import type { ActionManagerRequest } from "../ActionManagerDialog";
 import { defaultFolderDisplayName, folderPathLabel, folderTree } from "../shared";
 import type { NoteItem, SpaceItem, FolderItem } from "../../../types/electron";
 
@@ -286,7 +284,11 @@ export function ContainerOverview({
           </div>
         )}
         {(notes.length > 0 || !hasNotes) && (
-          <div className={notes.length > 0 ? "border-t border-default/70" : ""}>
+          <div
+            className={
+              notes.length > 0 || subfolders.length > 0 ? "border-t border-default/70" : ""
+            }
+          >
             <OverviewNoteList
               notes={notes}
               space={space}

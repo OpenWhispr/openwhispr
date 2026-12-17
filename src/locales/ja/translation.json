@@ -4771,7 +4771,8 @@
         "browseTemplates": "テンプレートを見る",
         "actionsDescription": "どのノートでもワンクリックでフォローアップメールの作成、タスク抽出、要約の短縮を実行できます。",
         "browseActions": "アクションを見る",
-        "newItem": "新規"
+        "newTemplate": "新規",
+        "newAction": "新規"
       }
     },
     "assistantUndo": {

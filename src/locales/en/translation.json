@@ -5427,7 +5427,8 @@
         "browseTemplates": "Browse templates",
         "actionsDescription": "Run one-click prompts on any note to draft follow-ups, extract to-dos, or tighten a summary.",
         "browseActions": "Browse actions",
-        "newItem": "New"
+        "newTemplate": "New",
+        "newAction": "New"
       }
     },
     "assistantUndo": {

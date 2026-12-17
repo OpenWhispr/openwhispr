@@ -4427,7 +4427,8 @@
         "browseTemplates": "تصفح القوالب",
         "actionsDescription": "شغّل إجراءات بنقرة واحدة على أي ملاحظة لصياغة رسائل المتابعة أو استخراج المهام أو اختصار الملخص.",
         "browseActions": "تصفح الإجراءات",
-        "newItem": "جديد"
+        "newTemplate": "جديد",
+        "newAction": "جديد"
       }
     },
     "assistantUndo": {
