@@ -4705,8 +4705,7 @@
         "speakersLabel": "話者数",
         "sharedMic": "共有マイク",
         "sharedMicAria": "この録音でマイクを共有する複数の話者を識別する",
-        "sharedMicTooltip": "通話中に同じ部屋で複数人がマイクを共有する場合にオンにしてください",
-        "sharedMicHint": "室内の話者は録音停止後に区別されます",
+        "sharedMicTooltip": "同じ部屋に2人以上いる場合に、録音停止後に話者を区別します",
         "incAria": "想定する話者数を増やす",
         "decAria": "想定する話者数を減らす"
       },

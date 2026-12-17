@@ -4791,8 +4791,7 @@
         "speakersLabel": "Participantes",
         "sharedMic": "Microfone compartilhado",
         "sharedMicAria": "Identificar várias pessoas compartilhando seu microfone nesta gravação",
-        "sharedMicTooltip": "Ative quando várias pessoas na sala compartilharem seu microfone durante uma chamada",
-        "sharedMicHint": "As vozes na sala são separadas depois que você para a gravação",
+        "sharedMicTooltip": "Para duas ou mais pessoas na mesma sala: separa as vozes depois que você para a gravação",
         "incAria": "Aumentar número esperado de participantes",
         "decAria": "Diminuir número esperado de participantes"
       },

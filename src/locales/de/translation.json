@@ -5367,8 +5367,7 @@
         "speakersLabel": "Sprecher",
         "sharedMic": "Geteiltes Mikrofon",
         "sharedMicAria": "Mehrere Personen am selben Mikrofon für diese Aufnahme unterscheiden",
-        "sharedMicTooltip": "Aktivieren, wenn sich mehrere Personen im Raum während eines Anrufs das Mikrofon teilen",
-        "sharedMicHint": "Stimmen im Raum werden nach dem Ende der Aufnahme getrennt",
+        "sharedMicTooltip": "Für zwei oder mehr Personen im selben Raum: trennt ihre Stimmen nach dem Ende der Aufnahme",
         "incAria": "Erwartete Sprecheranzahl erhöhen",
         "decAria": "Erwartete Sprecheranzahl verringern"
       },

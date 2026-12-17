@@ -5,6 +5,7 @@ import { Check, GitFork, Loader2, MicOff, Sparkles, Users, X } from "../icons";
 import { useStickToBottom } from "../../hooks/useStickToBottom";
 import { Popover, PopoverTrigger, PopoverContent } from "../ui/popover";
 import { Toggle } from "../ui/toggle";
+import { Tooltip } from "../ui/tooltip";
 import { cn } from "../lib/utils";
 import { MAX_SPEAKER_COUNT } from "../../constants/speakerDetection.json";
 import type { TranscriptSegment } from "../../stores/meetingRecordingStore";
@@ -1277,29 +1278,24 @@ export function MeetingTranscriptChat({
           </div>
         )}
         {!isDiarizing && (
-          <div
-            className="flex items-center gap-1.5"
-            title={t("notes.speaker.pill.sharedMicTooltip")}
-          >
-            <span
-              onClick={() => onSetSessionSharedMic?.(!sessionSharedMic)}
-              className="inline-flex items-center gap-1 text-secondary hover:text-primary active:scale-[0.98] cursor-pointer select-none transition-colors"
-            >
-              <Users size={11} className="shrink-0" />
-              <span>{t("notes.speaker.pill.sharedMic")}</span>
-            </span>
-            <div className="scale-75 -my-1">
-              <Toggle
-                ariaLabel={t("notes.speaker.pill.sharedMicAria")}
-                checked={sessionSharedMic}
-                onChange={(next) => onSetSessionSharedMic?.(next)}
-              />
+          <Tooltip content={t("notes.speaker.pill.sharedMicTooltip")}>
+            <div className="flex items-center gap-1.5">
+              <span
+                onClick={() => onSetSessionSharedMic?.(!sessionSharedMic)}
+                className="inline-flex items-center gap-1 text-secondary hover:text-primary active:scale-[0.98] cursor-pointer select-none transition-colors"
+              >
+                <Users size={11} className="shrink-0" />
+                <span>{t("notes.speaker.pill.sharedMic")}</span>
+              </span>
+              <div className="scale-75 -my-1">
+                <Toggle
+                  ariaLabel={t("notes.speaker.pill.sharedMicAria")}
+                  checked={sessionSharedMic}
+                  onChange={(next) => onSetSessionSharedMic?.(next)}
+                />
+              </div>
             </div>
-          </div>
-        )}
-        {/* On its own line, so turning the toggle on doesn't move it. */}
-        {!isDiarizing && sessionSharedMic && (
-          <p className="basis-full text-secondary">{t("notes.speaker.pill.sharedMicHint")}</p>
+          </Tooltip>
         )}
       </div>
     </div>

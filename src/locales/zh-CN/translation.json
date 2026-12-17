@@ -4783,8 +4783,7 @@
         "speakersLabel": "发言人数",
         "sharedMic": "共享麦克风",
         "sharedMicAria": "在本次录音中区分共享同一麦克风的多位发言者",
-        "sharedMicTooltip": "通话时如果房间内有多人共用你的麦克风，请开启此项",
-        "sharedMicHint": "房间内的发言者会在停止录音后区分",
+        "sharedMicTooltip": "适用于同一房间内有两人或更多人的情况：停止录音后区分各自的声音",
         "incAria": "增加预计发言人数",
         "decAria": "减少预计发言人数"
       },
