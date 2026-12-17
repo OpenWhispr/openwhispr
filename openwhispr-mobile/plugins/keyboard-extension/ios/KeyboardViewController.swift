@@ -2922,6 +2922,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       language: typingSettings.language, layout: typingSettings.layout, resources: resources, storage: storage
     )
     guard let engine = typingEngine else { return nil }
+    engine.corrector.keepsDoubleS = typingSettings.language == .german
+      && ["CH", "LI"].contains(Locale.current.region?.identifier)
     attachTypingSession(engine.session)
     suggestionBar.quotes = typingSettings.language.quotes
     let language = typingSettings.language
@@ -3657,17 +3659,18 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   private func letterAccents(for letter: Character) -> [Character] {
     KeyRows.accents(
       for: letter,
-      hasDedicatedUmlauts: typingSettings.language == .german && !typingSettings.swissFrenchKeys,
+      hasDedicatedUmlauts: letterRows[0].contains("ü"),
       language: typingSettings.swissFrenchKeys ? nil : typingSettings.language
     )
   }
 
   /// What holding a symbol key offers: the marks Spanish opens a question or an exclamation
-  /// with, and the quotation marks Spanish and French use.
+  /// with, and the quotation marks German, Spanish and French use.
   private func symbolAlternates(for output: String) -> [String] {
     switch (typingSettings.language, output) {
     case (.spanish, "?"): return ["\u{00BF}"]
     case (.spanish, "!"): return ["\u{00A1}"]
+    case (.german, "\""): return ["\u{201E}", "\u{201C}"]
     case (.spanish, "\""), (.french, "\""): return ["\u{00AB}", "\u{00BB}"]
     default: return []
     }
@@ -3867,7 +3870,11 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     let languages: [(TypingLanguage, String)] = [
       (.english, "English"), (.german, "Deutsch"), (.spanish, "Español"), (.french, "Français"),
     ]
-    let layouts: [(KeyLayoutKind, String)] = [(.qwerty, "QWERTY"), (.qwertz, "QWERTZ"), (.azerty, "AZERTY")]
+    var layouts: [(KeyLayoutKind, String)] = [(.qwerty, "QWERTY"), (.qwertz, "QWERTZ"), (.azerty, "AZERTY")]
+    // Only German has umlaut keys to leave out.
+    if typingSettings.language == .german || typingSettings.layout == .qwertzWithoutUmlauts {
+      layouts.insert((.qwertzWithoutUmlauts, "QWERTZ (no umlaut keys)"), at: 2)
+    }
     let hasHelp = typingSettings.typingHelpEnabled
     var languageActions = languages.map { language, title in
       UIAction(title: title, state: hasHelp && language == typingSettings.language ? .on : .off) { [weak self] _ in

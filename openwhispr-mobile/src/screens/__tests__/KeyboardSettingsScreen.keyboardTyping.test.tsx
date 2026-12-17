@@ -103,6 +103,7 @@ describe('KeyboardSettingsScreen — keyboard typing', () => {
   it.each([
     ['menu-qwerty', 'qwerty'],
     ['menu-qwertz', 'qwertz'],
+    ['menu-qwertz_no_umlauts', 'qwertz_no_umlauts'],
     ['menu-azerty', 'azerty'],
   ] as const)('writes the layout picked with %s', (testID, layout) => {
     render(<KeyboardSettingsScreen />);

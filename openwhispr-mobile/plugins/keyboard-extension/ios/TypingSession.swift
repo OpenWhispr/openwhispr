@@ -382,7 +382,7 @@ final class TypingSession {
   }
 
   private func sameWord(_ first: String, _ second: String) -> Bool {
-    corrector.lexicon.key(of: first) == corrector.lexicon.key(of: second)
+    corrector.areTypedAlike(first, second)
   }
 
   /// "I meant what I typed": the word is never corrected again, and joins the learned words.

@@ -39,6 +39,8 @@ extension AutocorrectParameters {
     case "farSubstitution": farSubstitution = value
     case "vowelSubstitution": vowelSubstitution = value
     case "accentSubstitution": accentSubstitution = value
+    case "heldUmlaut": heldUmlaut = value
+    case "heldUmlautMargin": heldUmlautMargin = value
     case "transposition": transposition = value
     case "missedLetter": missedLetter = value
     case "missedDoubleLetter": missedDoubleLetter = value

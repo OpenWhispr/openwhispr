@@ -165,6 +165,19 @@ final class TypingLexicon {
     return node
   }
 
+  /// The nodes of a key in which any letter of `held` may stand for the one held on its key:
+  /// "fu" is the start of "für" too where ü has no key.
+  func nodes(forKey key: [UInt16], held: [UInt16: UInt16]) -> [Int] {
+    var nodes = [TypingLexicon.root]
+    for character in key {
+      var next = nodes.compactMap { child(of: $0, character: character) }
+      if let other = held[character] { next += nodes.compactMap { child(of: $0, character: other) } }
+      guard !next.isEmpty else { return [] }
+      nodes = next
+    }
+    return nodes
+  }
+
   /// The ids of the words with exactly this key ("sie" → sie, Sie).
   func ids(forKey key: [UInt16]) -> Range<Int> {
     guard !key.isEmpty, let node = node(forKey: key) else { return 0..<0 }

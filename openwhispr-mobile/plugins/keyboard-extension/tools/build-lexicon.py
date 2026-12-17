@@ -67,8 +67,9 @@ CONFIG = {
         "leipzig": {"news": "leipzig-deu-news", "web": "leipzig-deu-web", "wiki": "leipzig-deu-wiki"},
         "tatoeba": "tatoeba-deu",
         "single_letter_words": set(),
-        "max_words": 140_000,
-        "min_count": 12,
+        # Compounds and case endings make many more forms than the other languages have.
+        "max_words": 220_000,
+        "min_count": 6,
     },
     "es": {
         "letters": "abcdefghijklmnopqrstuvwxyzáéíóúüñ",
@@ -252,6 +253,8 @@ def choose_vocabulary(language, config):
                 counts[form] = count
 
     counts = drop_likely_typos(counts, config, web, edited, curated, totals)
+    if language == "de":
+        counts = merge_sharp_s(counts)
     if config.get("fold"):
         counts = merge_missing_accents(counts, config, curated)
     if "ñ" in config["letters"]:
@@ -318,6 +321,20 @@ def drop_likely_typos(counts, config, web, edited, curated, totals):
     gone = set(dropped)
     print(f"  dropped {len(gone)} likely typos, e.g. {sorted(gone, key=lambda k: -key_counts[k])[:40]}")
     return {form: count for form, count in counts.items() if key_of(form) not in gone}
+
+
+def merge_sharp_s(counts):
+    """German words written with ss for ß ("grosse", "heisst"), as Swiss text and hurried typing
+    have them, count as the ß spelling when that is at least 5 times as common, so the keyboard
+    doesn't take them for words of their own. "Masse" and "Maße" are two words and stay."""
+    merged = dict(counts)
+    for form, count in counts.items():
+        sharp = [form[: m.start()] + "ß" + form[m.end() :] for m in re.finditer("ss", form)]
+        best = max(sharp, key=lambda other: counts.get(other, 0), default=None)
+        if best and counts.get(best, 0) >= 5 * count:
+            merged[best] += merged.pop(form)
+    print(f"  merged {len(counts) - len(merged)} ss spellings into their ß forms")
+    return merged
 
 
 def doubled_misspelling(key, count, key_counts, curated, dominant, config):

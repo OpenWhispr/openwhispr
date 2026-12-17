@@ -7,6 +7,7 @@ extension TypingTests {
   static func runAutocorrectTests(plugin: URL) {
     runEnglishAutocorrectTests(BenchEnvironment(plugin: plugin, language: .english, layout: .qwerty, split: "dev"))
     runGermanAutocorrectTests(BenchEnvironment(plugin: plugin, language: .german, layout: .qwertz, split: "dev"))
+    runHeldUmlautTests(plugin: plugin)
     runSpanishTests(BenchEnvironment(plugin: plugin, language: .spanish, layout: .qwerty, split: "dev"))
     runFrenchTests(BenchEnvironment(plugin: plugin, language: .french, layout: .azerty, split: "dev"))
     runDocumentAndLearningTests(plugin: plugin)
@@ -402,8 +403,8 @@ extension TypingTests {
     check("learned contact stays in lower case", learnedCorrector.correct("teo", previous: "hi", sentenceStart: false).replacement == nil)
     check("learned contact stays against unsupported real-word margin", learnedCorrector.correct("Mya", previous: "with", sentenceStart: false).replacement == nil)
     check("learned word stays against rare/unsupported real-word gates", learnedCorrector.correct("teh", previous: "1", sentenceStart: false).replacement == nil)
-    // Non-English languages disable every English-only parameter and keep their sound-alike cost.
-    for language: TypingLanguage in [.german, .spanish, .french] {
+    // Spanish and French disable every English-only parameter and keep their sound-alike cost.
+    for language: TypingLanguage in [.spanish, .french] {
       let params = AutocorrectParameters(language: language)
       let unchanged = params.soundAlikeSubstitution == 1.4
         && params.inflectedFormMargin == 0
@@ -432,10 +433,19 @@ extension TypingTests {
     expect("Lebenstil", "Lebensstil", "der")
     // The old spelling is the user's to keep, and ü is not a slip for u.
     expect("daß", "daß", "sagte,")
+    expect("muß", "muß", "er")
+    // One the lexicon lacks becomes today's spelling, not another word.
+    expect("gepaßt", "gepasst", "hat")
+    // ss for ß, sounds written as they are heard, and swapped vowels.
+    expect("heisst", "heißt", "das")
+    expect("Strasse", "Straße", "der")
+    expect("Masse", "Masse", "die")
+    expect("verteitigt", "verteidigt", "hat")
+    expect("vorraussichtlich", "voraussichtlich", "ist")
     expect("schon", "schon", "ist")
     expect("Müller", "Müller", "Herr")
     // Dead-centre taps match nil-point behaviour even when ß shares the s key, and border taps
-    // without prior context respect German's infinite unsupportedRealWordMargin.
+    // win over a far rarer real word.
     let corrector = environment.corrector()
     let geometry = corrector.geometry
     for word in ["Fus", "sas"] {
@@ -451,7 +461,65 @@ extension TypingTests {
         geometry.centres["t"], geometry.centres["e"], geometry.centres["n"],
       ]
       let noContext = corrector.correct("harten", previous: "1", sentenceStart: false, tapPoints: points, wantsAlternatives: false).replacement
-      check("de: border tap without context keeps 'harten' (\(String(describing: noContext)))", noContext == nil)
+      check("de: border tap without context reads 'harten' as 'hatten' (\(String(describing: noContext)))", noContext == "hatten")
+      let centred: [CGPoint?] = "harten".map { geometry.centres[$0] }
+      let kept = corrector.correct("harten", previous: "1", sentenceStart: false, tapPoints: centred, wantsAlternatives: false).replacement
+      check("de: dead-centre taps keep 'harten' (\(String(describing: kept)))", kept == nil)
     }
+    // Swiss German has no ß.
+    let swiss = environment.corrector()
+    swiss.keepsDoubleS = true
+    for word in ["Strasse", "heisst", "grosse"] {
+      let result = swiss.correct(word, previous: nil, sentenceStart: false)
+      check("de-CH: \(word) stays", result.typedIsKnown && result.replacement == nil)
+    }
+    check("de-CH: other slips are still corrected", swiss.correct("nciht", previous: nil, sentenceStart: false).replacement == "nicht")
+  }
+
+  /// German on the layout without umlaut keys, where the plain letters stand for them.
+  private static func runHeldUmlautTests(plugin: URL) {
+    let layout = KeyLayoutKind.qwertzWithoutUmlauts
+    check("no umlaut keys: the stored value", KeyLayoutKind(rawValue: "qwertz_no_umlauts") == layout)
+    for language in TypingLanguage.allCases where language != .german {
+      check(
+        "no umlaut keys: \(language.rawValue) has its QWERTZ rows",
+        KeyRows.letters(language: language, layout: layout) == KeyRows.letters(language: language, layout: .qwertz)
+      )
+    }
+    let rows = KeyRows.letters(language: .german, layout: layout)
+    check("no umlaut keys: rows", rows.map { String($0) } == ["qwertzuiop", "asdfghjkl", "yxcvbnm"])
+    for (letter, umlaut): (Character, Character) in [("a", "ä"), ("o", "ö"), ("u", "ü"), ("s", "ß")] {
+      let accents = KeyRows.accents(for: letter, hasDedicatedUmlauts: false, language: .german)
+      check("no umlaut keys: holding \(letter) offers \(umlaut) first", accents.first == umlaut)
+    }
+
+    let environment = BenchEnvironment(plugin: plugin, language: .german, layout: layout, split: "dev")
+    let expect = checker(environment)
+    expect("fur", "für", "danke")
+    expect("fuer", "für", "danke")
+    expect("uber", "über", "etwas")
+    expect("schon", "schon", "ist")
+    expect("schön", "schön", "ist")
+    expect("grosse", "große", "eine")
+    expect("Strasse", "Straße", "der")
+    expect("nciht", "nicht", "ich kann")
+    // Compounds the lexicon lacks get their umlauts too.
+    expect("Friedenslosung", "Friedenslösung", "eine")
+    expect("Hundeschulbesitzer", "Hundeschulbesitzer", "der")
+
+    // A letter only an umlaut continues still pulls on its key, and completions reach over it.
+    let corrector = environment.corrector()
+    let completions = corrector.completions(
+      ofKey: corrector.lexicon.key(of: "mogl"), previousID: nil, shape: .lower, sentenceStart: false, limit: 3
+    )
+    check("no umlaut keys: mogl… completes to möglich (\(completions))", completions.contains("möglich"))
+
+    // Taking an umlaut back says what was meant this once, not how the word is always spelled.
+    let session = TypingSession(corrector: corrector)
+    for letter in "danke fur " { _ = session.insert(String(letter)) }
+    check("no umlaut keys: typed as für", session.tail == "danke für ")
+    _ = session.backspace()
+    check("no umlaut keys: backspace takes the umlaut back", session.tail == "danke fur ")
+    check("no umlaut keys: fur is corrected again next time", !corrector.keptAsTyped.contains("fur"))
   }
 }

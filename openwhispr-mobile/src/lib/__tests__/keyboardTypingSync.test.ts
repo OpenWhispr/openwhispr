@@ -83,6 +83,8 @@ describe('startKeyboardTypingSync', () => {
     setConfig({ keyboardTypingLanguage: 'en', keyboardTypingLayout: 'qwertz' });
     expect(store.keyboard_typing_language).toBe('en');
     expect(store.keyboard_typing_layout).toBe('qwertz');
+    setConfig({ keyboardTypingLanguage: 'de', keyboardTypingLayout: 'qwertz_no_umlauts' });
+    expect(store.keyboard_typing_layout).toBe('qwertz_no_umlauts');
 
     setConfig({ keyboardTypingLanguage: null, keyboardTypingLayout: null });
     expect('keyboard_typing_language' in store).toBe(false);

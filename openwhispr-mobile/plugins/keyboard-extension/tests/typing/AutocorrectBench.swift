@@ -70,17 +70,20 @@ enum AutocorrectBench {
 
     // Real misspellings, mid-sentence with no usable word before them.
     var right = 0, total = 0, unchanged = 0, missing = 0
-    for line in environment.lines("misspellings.\(language).\(environment.split).tsv") {
-      let fields = line.components(separatedBy: "\t")
-      guard fields.count == 2 else { continue }
-      let result = typed(fields[0], after: "1 ", session: session, centerPoints: centerPoints)
-      total += 1
-      let inLexicon = known(fields[1])
-      if !inLexicon { missing += 1 }
-      if result == fields[1] { right += 1 } else if verbose { print("  miss\(inLexicon ? "" : "-oov")  \(fields[0]) → \(result)  (want \(fields[1]))") }
-      if result == fields[0] { unchanged += 1 }
+    for list in environment.language == .german ? ["misspellings", "misspellings-common"] : ["misspellings"] {
+      right = 0; total = 0; unchanged = 0; missing = 0
+      for line in environment.lines("\(list).\(language).\(environment.split).tsv") {
+        let fields = line.components(separatedBy: "\t")
+        guard fields.count == 2 else { continue }
+        let result = typed(fields[0], after: "1 ", session: session, centerPoints: centerPoints)
+        total += 1
+        let inLexicon = known(fields[1])
+        if !inLexicon { missing += 1 }
+        if result == fields[1] { right += 1 } else if verbose { print("  miss\(inLexicon ? "" : "-oov")  \(fields[0]) → \(result)  (want \(fields[1]))") }
+        if result == fields[0] { unchanged += 1 }
+      }
+      print("\(list) \(language) \(environment.split): top-1 \(percent(right, total)) (\(right)/\(total)), left unchanged \(percent(unchanged, total)), correction not in the lexicon \(percent(missing, total))")
     }
-    print("misspellings \(language) \(environment.split): top-1 \(percent(right, total)) (\(right)/\(total)), left unchanged \(percent(unchanged, total)), correction not in the lexicon \(percent(missing, total))")
 
     // Near-miss typos, in their sentence.
     right = 0; total = 0; unchanged = 0; missing = 0
@@ -96,9 +99,9 @@ enum AutocorrectBench {
     }
     print("typos \(language)-\(layout) \(environment.split): top-1 \(percent(right, total)) (\(right)/\(total)), left unchanged \(percent(unchanged, total)), intended word not in the lexicon \(percent(missing, total))")
 
-    // Accents: Spanish and French words typed with their plain letters, as their keyboards
-    // (which have no accent keys) are typed, in their sentence.
-    if corrector.lexicon.foldsAccents {
+    // Accents: words typed with their plain letters, as a keyboard without accent keys
+    // (Spanish, French, German's without umlaut keys) is typed, in their sentence.
+    if corrector.lexicon.foldsAccents || environment.layout == .qwertzWithoutUmlauts {
       right = 0; total = 0; unchanged = 0; missing = 0
       for line in environment.lines("accents.\(language).\(environment.split).tsv") {
         let fields = line.components(separatedBy: "\t")

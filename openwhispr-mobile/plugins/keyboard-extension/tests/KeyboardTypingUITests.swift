@@ -514,6 +514,13 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
     checks.check("en/QWERTZ rows", String(englishZ.uiTestLetterRows[0]) == "qwertzuiop" && String(englishZ.uiTestLetterRows[2]) == "yxcvbnm")
     let (germanY, _, _) = makeTypingKeyboard(language: .german, layout: .qwerty)
     checks.check("de/QWERTY rows", String(germanY.uiTestLetterRows[0]) == "qwertyuiopü")
+    let (plain, plainProxy, _) = makeTypingKeyboard(language: .german, layout: .qwertzWithoutUmlauts)
+    checks.check(
+      "de/QWERTZ without umlaut keys: rows",
+      plain.uiTestLetterRows.map { String($0) } == ["qwertzuiop", "asdfghjkl", "yxcvbnm"]
+    )
+    plain.uiTestType("Fur ")
+    checks.check("de/QWERTZ without umlaut keys: fur → Für", plainProxy.documentContextBeforeInput == "Für ")
 
     // Switching the typing language from the keyboard rebuilds the keys.
     let (switching, _, _) = makeTypingKeyboard()
@@ -644,7 +651,15 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
     let (german, _, _) = makeTypingKeyboard(language: .german) {
       $0.autocapitalizationType = .none
     }
+    let (plain, _, _) = makeTypingKeyboard(language: .german, layout: .qwertzWithoutUmlauts) {
+      $0.autocapitalizationType = .none
+    }
+    checks.check("German without umlaut keys: holding s offers ß", plain.uiTestLongPressOptions(for: "s").contains("ß"))
     for (base, umlaut, alternate): (Character, String, String) in [("a", "ä", "à"), ("o", "ö", "ô"), ("u", "ü", "û")] {
+      checks.check(
+        "German without umlaut keys: holding \(base) offers \(umlaut)",
+        plain.uiTestLongPressOptions(for: base).contains(umlaut) && plain.uiTestKey(Character(umlaut)) == nil
+      )
       checks.check(
         "Swiss French with German device language: holding \(base) offers \(umlaut)",
         swiss.uiTestLongPressOptions(for: base).contains(umlaut)
@@ -660,7 +675,7 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
   // Every letter key's centre and inner 60% type that key on every layout and width, with a
   // word under way (dynamic hit targets in play).
   for (language, layout) in [
-    (TypingLanguage.english, KeyLayoutKind.qwerty), (.german, .qwertz), (.english, .qwertz),
+    (TypingLanguage.english, KeyLayoutKind.qwerty), (.german, .qwertz), (.german, .qwertzWithoutUmlauts), (.english, .qwertz),
     (.spanish, .qwerty), (.french, .azerty), (.english, .azerty),
   ] {
     for width: CGFloat in [375, 440] {
@@ -811,6 +826,7 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
   #if !targetEnvironment(simulator)
   for (name, language, layout) in [
     ("German QWERTZ", TypingLanguage.german, KeyLayoutKind.qwertz),
+    ("German QWERTZ without umlaut keys", .german, .qwertzWithoutUmlauts),
     ("English QWERTZ", .english, .qwertz),
     ("Spanish QWERTY", .spanish, .qwerty),
     ("French AZERTY", .french, .azerty),
@@ -911,7 +927,8 @@ private enum KeyboardScreenshots {
   static func render(to directory: URL, devicePrefix: String? = nil) {
     try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     let layouts: [(String, TypingLanguage, KeyLayoutKind)] = [
-      ("en", .english, .qwerty), ("de", .german, .qwertz), ("en-qwertz", .english, .qwertz),
+      ("en", .english, .qwerty), ("de", .german, .qwertz),
+      ("de-no-umlauts", .german, .qwertzWithoutUmlauts), ("en-qwertz", .english, .qwertz),
     ]
     for device in devices where devicePrefix == nil || device.name == devicePrefix {
       for (layoutName, language, layout) in layouts {

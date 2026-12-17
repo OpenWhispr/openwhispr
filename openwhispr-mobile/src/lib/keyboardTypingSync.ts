@@ -30,6 +30,8 @@ export const KEYBOARD_TYPING_LANGUAGES: { value: KeyboardTypingLanguage; label: 
 export const KEYBOARD_TYPING_LAYOUTS: { value: KeyboardTypingLayout; label: string }[] = [
   { value: 'qwerty', label: 'QWERTY' },
   { value: 'qwertz', label: 'QWERTZ' },
+  // German with ä, ö and ü on held keys. Every other language types on it as on QWERTZ.
+  { value: 'qwertz_no_umlauts', label: 'QWERTZ (no umlaut keys)' },
   { value: 'azerty', label: 'AZERTY' },
 ];
 
