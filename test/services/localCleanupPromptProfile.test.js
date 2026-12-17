@@ -78,6 +78,20 @@ test("local dictation cleanup uses a model's prompt profile and leaves other mod
     assert.equal(calls[0].config.disableThinking, false);
   });
 
+  await t.test(
+    "S1-mini keeps its own request under Tone & Style; an app rule's tone replaces it",
+    async () => {
+      const toneStyle = { appCategory: "work", tone: "casual" };
+      await cleanup(RAW, "s1-mini-q4_k_m", { toneStyle });
+      assert.equal(calls[0].userContent, `${S1_CONTROL}\n${RAW}`);
+      assert.equal(calls[0].config.systemPrompt, S1_SYSTEM);
+
+      await cleanup(RAW, "s1-mini-q4_k_m", { toneStyle: { ...toneStyle, fromAppRule: true } });
+      assert.match(calls[0].userContent, /^<transcript>/);
+      assert.notEqual(calls[0].config.systemPrompt, S1_SYSTEM);
+    }
+  );
+
   await t.test("S1-mini outside default dictation cleanup is sent as before", async () => {
     await cleanup(RAW, "s1-mini-q4_k_m", { systemPrompt: "Translate to French" });
     assert.equal(calls[0].userContent, RAW);

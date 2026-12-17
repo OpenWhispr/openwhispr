@@ -57,6 +57,11 @@ enum TypingLanguage: String, CaseIterable {
     "l", "d", "j", "n", "s", "c", "m", "t", "qu", "jusqu", "lorsqu", "puisqu", "quoiqu", "quelqu", "presqu",
   ]
 
+  /// Whether ß is written ss where the phone is set to: German in Switzerland and Liechtenstein.
+  func writesDoubleS(in region: String?) -> Bool {
+    self == .german && ["CH", "LI"].contains(region?.uppercased())
+  }
+
   var elisions: Set<String> { self == .french ? TypingLanguage.frenchElisions : [] }
 
   /// The quotation marks the suggestion bar offers around a quoted word.
@@ -72,24 +77,28 @@ enum TypingLanguage: String, CaseIterable {
 enum KeyLayoutKind: String, CaseIterable {
   case qwerty
   case qwertz
+  /// QWERTZ whose German rows keep to ten keys, the umlauts held on a, o and u; Apple's
+  /// "Deutsch (QWERTZ) ohne Umlaute". The same as `qwertz` in every other language.
+  case qwertzWithoutUmlauts = "qwertz_no_umlauts"
   case azerty
 }
 
 /// The letter rows a language and layout draw, as Apple's keyboards for that language do.
-/// German has umlaut keys on any layout (ß is typed by holding s) and Spanish an ñ key after
-/// the home row. French has no accent keys; its AZERTY has an apostrophe key after n, for the
-/// elisions ("l'", "qu'") French is full of.
+/// German has umlaut keys on any layout but the one named for lacking them (ß is always typed
+/// by holding s) and Spanish an ñ key after the home row. French has no accent keys; its
+/// AZERTY has an apostrophe key after n, for the elisions ("l'", "qu'") French is full of.
 enum KeyRows {
   static func letters(language: TypingLanguage, layout: KeyLayoutKind) -> [[Character]] {
     let top: [Character], home: [Character]
     var bottom: [Character]
     switch layout {
     case .qwerty: (top, home, bottom) = (Array("qwertyuiop"), Array("asdfghjkl"), Array("zxcvbnm"))
-    case .qwertz: (top, home, bottom) = (Array("qwertzuiop"), Array("asdfghjkl"), Array("yxcvbnm"))
+    case .qwertz, .qwertzWithoutUmlauts: (top, home, bottom) = (Array("qwertzuiop"), Array("asdfghjkl"), Array("yxcvbnm"))
     case .azerty: (top, home, bottom) = (Array("azertyuiop"), Array("qsdfghjklm"), Array("wxcvbn"))
     }
     switch language {
     case .english: return [top, home, bottom]
+    case .german where layout == .qwertzWithoutUmlauts: return [top, home, bottom]
     case .german: return [top + ["ü"], home + ["ö", "ä"], bottom]
     case .spanish: return [top, home + ["ñ"], bottom]
     case .french:
@@ -117,6 +126,7 @@ enum KeyRows {
     // them, so the commonest is the nearest; the rest follow as everywhere.
     let first: [Character: String]
     switch language {
+    case .german where !hasDedicatedUmlauts: first = ["a": "ä", "o": "ö", "u": "ü"]
     case .spanish: first = ["a": "á", "e": "é", "i": "í", "o": "ó", "u": "úü", "n": "ñ"]
     case .french: first = ["a": "àâæ", "c": "ç", "e": "éèêë", "i": "îï", "o": "ôœ", "u": "ùûü", "y": "ÿ"]
     default: first = [:]
@@ -150,7 +160,9 @@ struct KeyGeometry {
   /// Distance between row centres.
   let rowPitch: CGFloat
 
-  init(centres: [Character: CGPoint], pitch: CGFloat, keySize: CGSize, rowPitch: CGFloat) {
+  init(
+    centres: [Character: CGPoint], pitch: CGFloat, keySize: CGSize, rowPitch: CGFloat, language: TypingLanguage
+  ) {
     self.centres = centres
     self.pitch = pitch
     self.keySize = keySize
@@ -160,9 +172,22 @@ struct KeyGeometry {
       if let code = String(letter).utf16.first { codes[code] = centre }
     }
     centresByCode = codes
+    var held: [UInt16: UInt16] = [:]
+    for letter in (language == .german ? "äöüß" : "").utf16 where codes[letter] == nil && codes[KeyGeometry.unaccented(letter)] != nil {
+      held[KeyGeometry.unaccented(letter)] = letter
+    }
+    heldLetters = held
+    heldUmlauts = held.filter { $0.value != 0xDF }
   }
 
   let centresByCode: [UInt16: CGPoint]
+  /// Plain letter → the German letter typed by holding its key, where it has no key of its own.
+  /// Empty in every other language.
+  let heldLetters: [UInt16: UInt16]
+  /// `heldLetters` without ß, which is written ss when its key isn't held, never one s.
+  let heldUmlauts: [UInt16: UInt16]
+  /// The umlauts are typed by holding a, o and u, or left for autocorrect to add.
+  var lacksUmlautKeys: Bool { !heldUmlauts.isEmpty }
 
   /// The keyboard's portrait geometry at `width` points: Apple's 6 pt gaps, rows centred.
   static func nominal(
@@ -189,7 +214,7 @@ struct KeyGeometry {
     }
     return KeyGeometry(
       centres: centres, pitch: pitch, keySize: CGSize(width: keyWidth, height: keyHeight),
-      rowPitch: keyHeight + rowGap
+      rowPitch: keyHeight + rowGap, language: language
     )
   }
 

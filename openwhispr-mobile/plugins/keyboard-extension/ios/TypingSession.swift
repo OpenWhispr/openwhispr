@@ -200,7 +200,8 @@ final class TypingSession {
     let trimmed = head.reversed().drop(while: { $0 == " " })
     guard let before = trimmed.first else { return Context(previous: nil, sentenceStart: true, glued: false) }
     if before.isNewline { return Context(previous: nil, sentenceStart: true, glued: false) }
-    let closers: Set<Character> = ["\"", "\u{201D}", "\u{2019}", ")", "]", "\u{00BB}"]
+    // “ closes a German quotation.
+    let closers: Set<Character> = ["\"", "\u{201D}", "\u{201C}", "\u{2019}", ")", "]", "\u{00BB}"]
     let significant = trimmed.drop(while: { closers.contains($0) }).first ?? before
     if significant == "." || significant == "!" || significant == "?" {
       return Context(previous: nil, sentenceStart: true, glued: false)
@@ -382,7 +383,7 @@ final class TypingSession {
   }
 
   private func sameWord(_ first: String, _ second: String) -> Bool {
-    corrector.lexicon.key(of: first) == corrector.lexicon.key(of: second)
+    corrector.areTypedAlike(first, second)
   }
 
   /// "I meant what I typed": the word is never corrected again, and joins the learned words.

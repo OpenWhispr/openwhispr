@@ -37,14 +37,10 @@ const MOCKS = {
   `,
   "./ActionManagerDialog": `export default () => null;`,
   "./AddNotesToFolderDialog": `export default () => null;`,
-  "./NotesOnboarding": `export default () => null;`,
   "/hooks/useActionProcessing": `
     export const useActionProcessing = () => ({ state: "idle", actionName: null, runAction() {} });
   `,
   "/stores/actionStore": `export const getActionName = (action) => action.name;`,
-  "/hooks/useNotesOnboarding": `
-    export const useNotesOnboarding = () => ({ isComplete: true, complete() {} });
-  `,
   "/hooks/useTeamSpacesCapability": `export const useTeamSpacesCapability = () => false;`,
   "/hooks/useAuth": `export const useAuth = () => ({ isSignedIn: true, user: { id: "user-1" } });`,
   "/stores/deviceNotesStore": `

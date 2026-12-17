@@ -30,8 +30,21 @@ export const KEYBOARD_TYPING_LANGUAGES: { value: KeyboardTypingLanguage; label: 
 export const KEYBOARD_TYPING_LAYOUTS: { value: KeyboardTypingLayout; label: string }[] = [
   { value: 'qwerty', label: 'QWERTY' },
   { value: 'qwertz', label: 'QWERTZ' },
+  // German with ä, ö and ü on held keys. Every other language types on it as on QWERTZ.
+  { value: 'qwertz_no_umlauts', label: 'QWERTZ (no umlaut keys)' },
   { value: 'azerty', label: 'AZERTY' },
 ];
+
+/** The layouts to offer: only German has umlaut keys to leave out, and Automatic may be German. */
+export function offeredKeyboardTypingLayouts(
+  language: KeyboardTypingLanguage | null,
+  layout: KeyboardTypingLayout | null,
+): typeof KEYBOARD_TYPING_LAYOUTS {
+  return KEYBOARD_TYPING_LAYOUTS.filter(
+    ({ value }) =>
+      value !== 'qwertz_no_umlauts' || !language || language === 'de' || layout === value,
+  );
+}
 
 // Anything else in a saved config reads as unset, so the keyboard's own default applies.
 function knownValue<Value extends string>(

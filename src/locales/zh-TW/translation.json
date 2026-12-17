@@ -7,6 +7,11 @@
       "uiDescription": "選擇 OpenWhispr 介面使用的語言",
       "transcriptionLabel": "轉錄語言",
       "transcriptionDescription": "選擇你說話的語言，以提高轉錄準確度",
+      "englishVariantLabel": "英語拼寫（語音輸入）",
+      "englishVariantDescription": "偵測到英語時，對語音輸入的轉錄結果使用英式英語或美式英語拼寫。",
+      "englishVariantAsTranscribed": "保持轉錄原樣",
+      "englishVariantBritish": "英式英語 (UK)",
+      "englishVariantAmerican": "美式英語 (US)",
       "chineseScriptLabel": "中文書寫（語音輸入）",
       "chineseScriptDescription": "偵測到中文時，將語音輸入的轉錄結果轉換為簡體或繁體。口語聽起來一樣；Whisper 只會輸出一種字形。",
       "chineseScriptAsTranscribed": "保持轉錄原樣",
@@ -1034,6 +1039,10 @@
     }
   },
   "transcription": {
+    "unloadWhenIdle": {
+      "label": "閒置時卸載模型",
+      "help": "閒置 15 分鐘後釋放記憶體和顯示記憶體，讓筆電的顯示卡可以休眠。啟動應用程式或閒置後的首次轉錄會因重新載入模型而變慢。適用於所有使用本機 Whisper 的功能。"
+    },
     "modelCard": "模型卡",
     "deleteModel": {
       "title": "刪除模型",
@@ -1089,6 +1098,14 @@
     },
     "zoom": {
       "premiumNote": "English Pro 需要 Zoom Scribe 進階模型權限。"
+    },
+    "gemini": {
+      "mode": "輸出模式",
+      "verbatim": "逐字轉錄",
+      "smart": "智慧整理",
+      "smartDescription": "直接去除語氣詞、修正口誤並整理格式，無需額外的文字整理。可能會改寫或省略部分原話。",
+      "cleanupTitle": "標準聽寫整理",
+      "cleanupDescription": "已由 Gemini Smart 處理。僅在啟用自訂提示詞或語氣與風格時使用單獨的整理模型。"
     }
   },
   "hooks": {
@@ -4482,6 +4499,10 @@
         "title": "尚未偵測到會議音訊",
         "description": "到目前為止，只有您的麥克風收到聲音。正在進行視訊通話？請檢查會議音訊是否正在此電腦上播放且未被靜音。正在進行現場錄音？您可以忽略此提示——您的麥克風會收錄房間內的聲音。"
       },
+      "localTranscriptionLagging": {
+        "title": "本機轉錄進度落後",
+        "description": "音訊仍在持續錄製並分段轉錄，但即時轉錄可能會延遲出現。如果頻繁出現此情況，請在設定中為下次錄製選擇更快的本機模型。"
+      },
       "micInput2": {
         "title": "您的麥克風可能接在輸入 2",
         "description": "輸入 1 沒有聲音，而輸入 2 偵測到語音。要將筆記錄音切換到輸入 2 嗎？",
@@ -4713,28 +4734,6 @@
       "notAdded_one": "{{count}} 則筆記無法加入",
       "notAdded_other": "{{count}} 則筆記無法加入"
     },
-    "onboarding": {
-      "llm": {
-        "title": "設定 AI 模型",
-        "description": "動作使用 AI 來處理你的筆記。設定語言模型以開始使用。",
-        "configured": "AI 模型已設定"
-      },
-      "templates": {
-        "title": "範本與動作",
-        "description": "範本決定 AI 摘要的樣式，從詳細的會議記錄到你自訂的段落。動作在筆記上執行，例如在聊天中草擬跟進郵件。",
-        "builtInLabel": "你的範本",
-        "createTitle": "建立你的範本",
-        "createDescription": "描述你想要的摘要。你之後可以新增段落、更多範本與動作。",
-        "created": "已建立！"
-      },
-      "getStarted": "開始使用",
-      "systemAudio": {
-        "title": "系統音訊",
-        "description": "在使用麥克風的同時擷取會議和其他應用程式的音訊。",
-        "grant": "授予權限",
-        "enabled": "已啟用"
-      }
-    },
     "realtimeBanner": {
       "message": "Pro 方案可使用即時轉錄",
       "upgrade": "升級"
@@ -4776,14 +4775,14 @@
       "cancel": "取消",
       "pill": {
         "identifying": "正在辨識發言者",
-        "notLabeled": "發言者未標記",
         "finalizing": "正在完成發言者辨識…",
         "justYou": "只有你",
         "assumedHint": "預設 2 人——如有更多請調整",
         "assumedHintAuto": "預設 2 人——更多發言者會自動辨識",
         "speakersLabel": "發言人數",
-        "labelToggle": "標記發言者",
-        "toggleAria": "切換此錄音的發言者辨識",
+        "sharedMic": "共用麥克風",
+        "sharedMicAria": "在此錄音中區分共用同一麥克風的多位發言者",
+        "sharedMicTooltip": "適用於同一房間內有兩人或更多人的情況：停止錄音後區分各自的聲音",
         "incAria": "增加預期發言人數",
         "decAria": "減少預期發言人數"
       },
@@ -4848,6 +4847,16 @@
       "invite": "邀請",
       "author": {
         "you": "你"
+      },
+      "emptyShowcase": {
+        "heading": "每則筆記都能做什麼",
+        "customize": "自訂",
+        "templatesDescription": "自訂 AI 摘要筆記的方式——選擇內建格式，或定義自己的章節。",
+        "browseTemplates": "瀏覽範本",
+        "actionsDescription": "在任何筆記上一鍵執行動作，草擬後續郵件、整理待辦事項或精簡摘要。",
+        "browseActions": "瀏覽動作",
+        "newTemplate": "新增",
+        "newAction": "新增"
       }
     },
     "assistantUndo": {
@@ -7655,7 +7664,102 @@
       "customPrompt": "你正在為文字整理使用自訂提示詞，因此這些語氣不會套用到你的聽寫。助理和聊天仍會使用它們。",
       "turnOnCleanup": "開啟文字整理",
       "enabled": "啟用語氣與聲音",
-      "enabledDescription": "文字整理、助理和聊天會為每類應用程式使用你的語氣。關閉時使用標準語氣。"
+      "enabledDescription": "文字整理、助理和聊天會為每類應用程式使用你的語氣。關閉時使用標準語氣。",
+      "customPromptWithRules": "你正在為文字整理使用自訂提示詞，因此分類語氣不會套用到你的聽寫。下方的應用程式與網站規則仍會優先套用。"
+    },
+    "rules": {
+      "title": "應用程式與網站規則",
+      "description": "為特定應用程式與網站自訂寫作風格、語言、翻譯或貼上行為。",
+      "addRule": "新增規則",
+      "emptyTitle": "尚無應用程式或網站規則",
+      "emptyDescription": "為 Cursor、Terminal 等應用程式或 github.com 等網站新增規則，自訂風格、略過文字整理或更改輸出方式。",
+      "saved": "規則已儲存",
+      "deleted": "規則已刪除",
+      "toggleRule": "切換 {{name}} 的規則",
+      "kind": {
+        "app": "應用程式",
+        "site": "網站"
+      },
+      "summary": {
+        "customStyle": "自訂風格",
+        "raw": "原文（不整理）",
+        "defaultStyle": "分類語氣",
+        "translationOff": "關閉翻譯",
+        "translateTo": "翻譯為 {{language}}",
+        "copyOnly": "僅複製",
+        "autoPaste": "自動貼上",
+        "keepInClipboard": "保留於剪貼簿",
+        "autoLanguage": "自動偵測"
+      },
+      "styleModes": {
+        "inherit": "預設",
+        "inheritSub": "分類",
+        "preset": "預設集",
+        "presetSub": "語氣",
+        "custom": "自訂",
+        "customSub": "風格說明",
+        "raw": "原文",
+        "rawSub": "不整理"
+      },
+      "examples": {
+        "technical": "技術文件",
+        "bullets": "條列要點",
+        "concise": "簡潔直接"
+      },
+      "overrides": {
+        "title": "更多覆寫項目",
+        "summary": "語言、翻譯、貼上",
+        "language": "語言",
+        "translation": "翻譯",
+        "delivery": "輸出方式",
+        "deliveryDefault": "預設",
+        "deliveryPaste": "貼上",
+        "deliveryCopyOnly": "僅複製",
+        "keepInClipboard": "貼上後保留於剪貼簿中",
+        "globalDefault": "全域預設",
+        "forceOff": "強制關閉",
+        "translationRunsOn": "翻譯執行位置：{{provider}}",
+        "translationUnavailable": "尚未設定翻譯，因此這裡的聽寫會保留原語言。請在 設定 → AI 模型 → 翻譯 中設定。"
+      },
+      "dialog": {
+        "addTitle": "新增規則",
+        "editTitle": "編輯規則",
+        "subtitle": "為特定應用程式或網站自訂寫作風格與行為。",
+        "targetLabel": "應用程式或網站",
+        "targetPlaceholder": "搜尋應用程式或輸入網站網域（如 github.com）",
+        "clearTarget": "清除選擇",
+        "websites": "網站",
+        "installed": "已安裝",
+        "matchWebsite": "套用至網站 {{host}}",
+        "matchCustomApp": "符合應用程式「{{name}}」",
+        "websiteHint": "在 macOS 與 Windows 上依網域比對瀏覽器分頁，在 Linux 上依網頁標題比對。",
+        "writingStyle": "寫作風格",
+        "customPlaceholder": "描述在此處的排版或風格要求（於標準文字整理基礎上套用）...",
+        "examplesLabel": "範例：",
+        "rawDescription": "略過文字整理，直接輸出原始轉寫文字。",
+        "saveRule": "儲存規則",
+        "duplicateTarget": "已存在針對 {{name}} 的規則。",
+        "cleanupOffHint": "文字整理目前已關閉——開啟後預設集與自訂風格才會生效。語言、翻譯與輸出方式覆寫仍會正常套用。",
+        "customEmptyHint": "請輸入風格說明，或切換為「預設」以僅儲存覆寫項目。",
+        "inheritNeedsOverrideHint": "請選擇一種寫作風格，或在下方設定至少一項覆寫。",
+        "targetNeededHint": "請選擇應用程式或網站以儲存此規則。",
+        "customNeededHint": "請描述風格以儲存此規則。",
+        "discardTitle": "您有未儲存的變更",
+        "discardDescription": "開啟現有規則會捨棄你在此輸入的內容。",
+        "discard": "捨棄",
+        "keepEditing": "繼續編輯"
+      },
+      "edit": "編輯",
+      "undo": "復原",
+      "limitReached": "已達最多 {{max}} 條規則上限。請先刪除現有規則再新增。",
+      "examplePrompts": {
+        "technical": "使用簡潔的技術文字風格。原樣保留程式碼識別字、檔案路徑與命令列參數。",
+        "bullets": "整理為清楚的 Markdown 條列清單，每項簡短且具體。",
+        "concise": "簡短直接，去除贅詞與客套話。"
+      },
+      "cleanupOff": "文字整理已關閉，因此規則的寫作風格不會套用。語言、翻譯與輸出方式仍會套用。",
+      "customPrompt": "設有寫作風格的規則會使用該風格，而不是你的自訂文字整理提示詞。",
+      "customStyleLimited": "本機文字整理模型可能會忽略自訂風格。請使用預設集語氣，或選擇雲端整理模型。"
     }
   },
   "productHelp": {

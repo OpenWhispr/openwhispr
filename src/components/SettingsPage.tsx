@@ -88,7 +88,11 @@ import { UI_LANGUAGE_OPTIONS } from "../locales/uiLanguages";
 import { Skeleton } from "./ui/skeleton";
 import { useToast } from "./ui/useToast";
 import { useTheme } from "../hooks/useTheme";
-import type { ChineseScriptPreference, InferenceMode } from "../types/electron";
+import type {
+  ChineseScriptPreference,
+  EnglishVariantPreference,
+  InferenceMode,
+} from "../types/electron";
 import logger from "../utils/logger";
 import {
   SettingsRow,
@@ -642,7 +646,10 @@ function TranscriptionSection({
     </SettingsPanel>
   );
 
-  const renderTranscriptionPicker = (mode?: "cloud" | "local") => (
+  const renderTranscriptionPicker = (
+    mode?: "cloud" | "local",
+    afterLocalModels?: React.ReactNode
+  ) => (
     <TranscriptionModelPicker
       selectedCloudProvider={cloudTranscriptionProvider}
       onCloudProviderSelect={setCloudTranscriptionProvider}
@@ -669,6 +676,7 @@ function TranscriptionSection({
             }
       }
       mode={mode}
+      afterLocalModels={afterLocalModels}
       cloudTranscriptionBaseUrl={cloudTranscriptionBaseUrl}
       setCloudTranscriptionBaseUrl={setCloudTranscriptionBaseUrl}
       variant="settings"
@@ -770,8 +778,12 @@ function TranscriptionSection({
             <FourierPilotOption key={accountId} account={accountId} />
           )}
           {effectiveTranscriptionMode === "providers" && renderTranscriptionPicker("cloud")}
-          {effectiveTranscriptionMode === "local" && renderTranscriptionPicker("local")}
-          {previewAvailable && renderPreviewToggle()}
+          {effectiveTranscriptionMode === "local" &&
+            renderTranscriptionPicker(
+              "local",
+              previewAvailable ? renderPreviewToggle() : undefined
+            )}
+          {previewAvailable && effectiveTranscriptionMode !== "local" && renderPreviewToggle()}
 
           {effectiveTranscriptionMode === "self-hosted" && (
             <SelfHostedPanel
@@ -893,6 +905,7 @@ export default function SettingsPage({
     uiLanguage,
     preferredLanguage,
     chineseScriptPreference,
+    englishVariantPreference,
     microphoneSelectionMode,
     selectedMicDeviceId,
     selectedMicDeviceLabel,
@@ -944,6 +957,7 @@ export default function SettingsPage({
       uiLanguage: settings.uiLanguage,
       preferredLanguage: settings.preferredLanguage,
       chineseScriptPreference: settings.chineseScriptPreference,
+      englishVariantPreference: settings.englishVariantPreference,
       microphoneSelectionMode: settings.microphoneSelectionMode,
       selectedMicDeviceId: settings.selectedMicDeviceId,
       selectedMicDeviceLabel: settings.selectedMicDeviceLabel,
@@ -2499,33 +2513,64 @@ export default function SettingsPage({
                   </SettingsRow>
                 </SettingsPanelRow>
                 {preferredLanguage === "auto" && (
-                  <SettingsPanelRow>
-                    <SettingsRow
-                      label={t("settings.language.chineseScriptLabel")}
-                      description={t("settings.language.chineseScriptDescription")}
-                    >
-                      <select
-                        className={`${RETENTION_SELECT_CLASS} w-44`}
-                        aria-label={t("settings.language.chineseScriptLabel")}
-                        value={chineseScriptPreference}
-                        onChange={(event) =>
-                          updateTranscriptionSettings({
-                            chineseScriptPreference: event.target.value as ChineseScriptPreference,
-                          })
-                        }
+                  <>
+                    <SettingsPanelRow>
+                      <SettingsRow
+                        label={t("settings.language.englishVariantLabel")}
+                        description={t("settings.language.englishVariantDescription")}
                       >
-                        <option value="as-transcribed">
-                          {t("settings.language.chineseScriptAsTranscribed")}
-                        </option>
-                        <option value="simplified">
-                          {t("settings.language.chineseScriptSimplified")}
-                        </option>
-                        <option value="traditional">
-                          {t("settings.language.chineseScriptTraditional")}
-                        </option>
-                      </select>
-                    </SettingsRow>
-                  </SettingsPanelRow>
+                        <select
+                          className={`${RETENTION_SELECT_CLASS} w-44`}
+                          aria-label={t("settings.language.englishVariantLabel")}
+                          value={englishVariantPreference}
+                          onChange={(event) =>
+                            updateTranscriptionSettings({
+                              englishVariantPreference: event.target
+                                .value as EnglishVariantPreference,
+                            })
+                          }
+                        >
+                          <option value="as-transcribed">
+                            {t("settings.language.englishVariantAsTranscribed")}
+                          </option>
+                          <option value="en-GB">
+                            {t("settings.language.englishVariantBritish")}
+                          </option>
+                          <option value="en-US">
+                            {t("settings.language.englishVariantAmerican")}
+                          </option>
+                        </select>
+                      </SettingsRow>
+                    </SettingsPanelRow>
+                    <SettingsPanelRow>
+                      <SettingsRow
+                        label={t("settings.language.chineseScriptLabel")}
+                        description={t("settings.language.chineseScriptDescription")}
+                      >
+                        <select
+                          className={`${RETENTION_SELECT_CLASS} w-44`}
+                          aria-label={t("settings.language.chineseScriptLabel")}
+                          value={chineseScriptPreference}
+                          onChange={(event) =>
+                            updateTranscriptionSettings({
+                              chineseScriptPreference: event.target
+                                .value as ChineseScriptPreference,
+                            })
+                          }
+                        >
+                          <option value="as-transcribed">
+                            {t("settings.language.chineseScriptAsTranscribed")}
+                          </option>
+                          <option value="simplified">
+                            {t("settings.language.chineseScriptSimplified")}
+                          </option>
+                          <option value="traditional">
+                            {t("settings.language.chineseScriptTraditional")}
+                          </option>
+                        </select>
+                      </SettingsRow>
+                    </SettingsPanelRow>
+                  </>
                 )}
               </SettingsPanel>
             </div>

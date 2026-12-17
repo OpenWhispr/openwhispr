@@ -107,15 +107,21 @@ class CortiStreaming {
     this.audioBytesSent = 0;
     this.sampleRate = options.sampleRate || SAMPLE_RATE;
 
-    // A warm socket is bound to the region and tenant it opened against.
+    // A warm socket is bound to the region and tenant it opened against, and to
+    // the language its config named, which an app rule can change per dictation.
     if (
       this.hasWarmConnection() &&
       (this.warmConnectionOptions.environment !== environment ||
-        this.warmConnectionOptions.tenant !== tenant)
+        this.warmConnectionOptions.tenant !== tenant ||
+        this.warmConnectionOptions.language !== options.language)
     ) {
       debugLogger.debug("Corti warm connection differs, cold-starting", {
-        warm: [this.warmConnectionOptions.environment, this.warmConnectionOptions.tenant],
-        requested: [environment, tenant],
+        warm: [
+          this.warmConnectionOptions.environment,
+          this.warmConnectionOptions.tenant,
+          this.warmConnectionOptions.language,
+        ],
+        requested: [environment, tenant, options.language],
       });
       this.cleanupWarmConnection();
     }

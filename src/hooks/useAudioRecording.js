@@ -9,6 +9,7 @@ import {
 } from "../stores/enterpriseIdentityStore";
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useTranslation } from "react-i18next";
+import { hasEnabledAppRules } from "../config/toneStyle";
 import AudioManager from "../helpers/audioManager";
 import logger from "../utils/logger";
 import { playStartCue, playStopCue } from "../utils/dictationCues";
@@ -421,9 +422,11 @@ export const useAudioRecording = (toast, options = {}) => {
           audioManagerRef.current.beginSelectionCapture();
         }
 
-        // Tone & Style names the app being dictated into while the user speaks,
-        // for cleanup and for a selection the assistant edits in place there.
-        if (getSettings().toneStyleEnabled && !translationRequested) {
+        // Tone & Style / app rules identify the focused app while the user speaks,
+        // for cleanup, per-app overrides, and in-place selection edits.
+        const toneSettings = getSettings();
+        const hasRules = hasEnabledAppRules(toneSettings.appDictationRules);
+        if ((toneSettings.toneStyleEnabled && !translationRequested) || hasRules) {
           audioManagerRef.current.beginToneStyleCapture();
         }
 
@@ -442,6 +445,12 @@ export const useAudioRecording = (toast, options = {}) => {
           }
         }
         if (!current()) return false;
+
+        if (hasRules && manager.appRuleMayChangeStart()) {
+          const remainingMs = Math.max(0, manager.toneStyleStartDeadline - performance.now());
+          await manager.resolveActiveDictationTarget(remainingMs);
+          if (!current()) return false;
+        }
 
         const usesStreaming = manager.shouldUseStreaming();
         // At the weekly limit a streaming start is refused before the user speaks,
@@ -535,6 +544,8 @@ export const useAudioRecording = (toast, options = {}) => {
           setIsPreparing(false);
           setIsAssistantVoice(false);
           manager?.cancelPreparedMicCapture?.();
+          // A start refused while another dictation runs leaves that one's app rule alone.
+          if (attempt) manager._clearDictationTargetState?.();
         }
         if (manager) reportManagerLifecycle(manager, attempt ?? recordingAttemptRef.current);
       }
@@ -996,6 +1007,7 @@ export const useAudioRecording = (toast, options = {}) => {
         syncStreamingPreview(text);
       },
       onStreamingCommit: () => {
+        setPartialTranscript("");
         syncStreamingPreview("");
       },
       onTranscriptionComplete: async (result, sameOwner) => {
@@ -1027,6 +1039,7 @@ export const useAudioRecording = (toast, options = {}) => {
             const persisted = await audioManagerRef.current
               .saveTranscription(result.text, result.rawText ?? result.text, {
                 clientTranscriptionId: result.clientTranscriptionId,
+                ...(result.historyRoute ? { historyRoute: result.historyRoute } : {}),
                 ...(result.analyticsOccurredAt
                   ? { analyticsOccurredAt: result.analyticsOccurredAt }
                   : {}),
@@ -1146,11 +1159,29 @@ export const useAudioRecording = (toast, options = {}) => {
           }
 
           const isStreaming = result.source?.includes("streaming");
-          const { autoPasteEnabled, keepTranscriptionInClipboard } = getSettings();
+          const {
+            autoPasteEnabled: globalAutoPasteEnabled,
+            keepTranscriptionInClipboard: globalKeepTranscriptionInClipboard,
+          } = getSettings();
+          const deliveryOverrides = result.selectionEdit?.sessionId
+            ? undefined
+            : result.deliveryOverrides;
+          const autoPasteEnabled =
+            typeof deliveryOverrides?.autoPaste === "boolean"
+              ? deliveryOverrides.autoPaste
+              : globalAutoPasteEnabled;
+          // Copy-only rules always write to clipboard even when global keep-in-clipboard is off.
+          const keepTranscriptionInClipboard =
+            deliveryOverrides?.autoPaste === false
+              ? true
+              : typeof deliveryOverrides?.keepInClipboard === "boolean"
+                ? deliveryOverrides.keepInClipboard
+                : globalKeepTranscriptionInClipboard;
 
           const persistencePromise = audioManagerRef.current
             .saveTranscription(result.text, result.rawText ?? result.text, {
               clientTranscriptionId: result.clientTranscriptionId,
+              ...(result.historyRoute ? { historyRoute: result.historyRoute } : {}),
               // Spread rather than set: a result with no analytics timestamp
               // must not gain the key as undefined, matching how audioManager
               // carries this field and keeping the options object exactly what

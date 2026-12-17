@@ -190,14 +190,13 @@ if windowBoundsMode {
 // Names the target app and the page a browser shows, so dictation cleanup can
 // match the tone to where the text goes. The window title comes from
 // accessibility, which needs no Screen Recording permission (only window
-// server titles do); the page URL comes from the focused element's web area,
-// which Safari exposes and Chromium exposes once its tree is awake. Only the
-// URL's host is printed. Anything unreadable is left out.
+// server titles do). The page URL comes from the window, which Chromium names
+// even while its tree is dormant, else from the focused element's web area.
+// Only the URL's host is printed. Anything unreadable is left out.
 if appContextMode {
-    if let app = NSRunningApplication(processIdentifier: targetPid) {
-        if let name = app.localizedName { writeTextOutput("APP_NAME", name) }
-        if let bundleId = app.bundleIdentifier { writeTextOutput("BUNDLE_ID", bundleId) }
-    }
+    let runningApp = NSRunningApplication(processIdentifier: targetPid)
+    if let name = runningApp?.localizedName { writeTextOutput("APP_NAME", name) }
+    if let bundleId = runningApp?.bundleIdentifier { writeTextOutput("BUNDLE_ID", bundleId) }
 
     // Set on the system-wide element, the timeout covers every element read
     // below, so a busy app can't hold the dictation for the 6 s default.
@@ -209,13 +208,31 @@ if appContextMode {
             ? value : nil
     }
 
-    if let window = attribute(app, kAXFocusedWindowAttribute),
-       let title = attribute(window as! AXUIElement, kAXTitleAttribute) as? String,
+    let window = attribute(app, kAXFocusedWindowAttribute).map { $0 as! AXUIElement }
+    if let title = window.flatMap({ attribute($0, kAXTitleAttribute) }) as? String,
        !title.isEmpty {
         writeTextOutput("WINDOW_TITLE", title)
     }
 
-    var element = attribute(app, kAXFocusedUIElementAttribute).map { $0 as! AXUIElement }
+    // Document apps put a file URL here.
+    if let document = window.flatMap({ attribute($0, kAXDocumentAttribute) }) as? String,
+       let url = URL(string: document), url.scheme == "http" || url.scheme == "https",
+       let host = url.host {
+        writeOutput("URL_HOST:\(host)")
+        exit(0)
+    }
+
+    // The first read after Safari opens gets no answer but wakes it. Other apps
+    // may never answer, and waiting on them would hold up the dictation.
+    var focused = attribute(app, kAXFocusedUIElementAttribute)
+    if runningApp?.bundleIdentifier?.hasPrefix("com.apple.Safari") == true {
+        for _ in 0..<5 where focused == nil {
+            usleep(30_000)
+            focused = attribute(app, kAXFocusedUIElementAttribute)
+        }
+    }
+
+    var element = focused.map { $0 as! AXUIElement }
     for _ in 0..<40 {
         guard let current = element else { break }
         if elementRole(current) == "AXWebArea" {

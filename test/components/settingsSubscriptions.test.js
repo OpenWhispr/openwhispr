@@ -86,6 +86,7 @@ test("SettingsProvider owns initialization and external synchronization once", a
           chineseScriptPreference: "as-transcribed",
           uiLanguage: "en",
           keepLocalModelLoaded: true,
+          unloadTranscriptionModelWhenIdle: false,
           notificationsEnabled: true,
           notifyMeetingDetection: true,
           notifyCalendarReminders: true,
