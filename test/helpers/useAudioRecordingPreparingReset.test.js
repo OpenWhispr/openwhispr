@@ -247,6 +247,36 @@ test("a failed dictation start reports the lifecycle back to idle instead of sti
   assert.deepEqual(reported, ["preparing", "idle"]);
 });
 
+// Holding the hotkey during a dictation started from the pill asks for another
+// start, which is refused: the running dictation keeps its app rule and tone.
+test("a start refused during a recording leaves that recording's app rule alone", async (t) => {
+  const { api, listeners, fixture } = await mountRecording(t, { startResult: true });
+  let cleared = 0;
+  fixture.manager._clearDictationTargetState = () => cleared++;
+
+  await React.act(async () => {
+    await api().startRecording();
+  });
+  assert.equal(fixture.manager.state.isRecording, true);
+  cleared = 0;
+  await React.act(async () => {
+    await listeners.StartDictation();
+    await flush();
+  });
+  assert.equal(fixture.starts, 1);
+  assert.equal(cleared, 0);
+
+  await React.act(async () => {
+    await api().cancelRecording();
+  });
+  fixture.startResult = false;
+  cleared = 0;
+  await React.act(async () => {
+    await api().startRecording();
+  });
+  assert.equal(cleared, 1, "a start of its own that fails still drops its app");
+});
+
 // A pill click or the pill menu starts dictation without main's hotkey guard;
 // while the agent window records, both would hold the microphone.
 test("no dictation starts while the agent window records", async (t) => {

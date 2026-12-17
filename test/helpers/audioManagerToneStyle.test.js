@@ -507,9 +507,84 @@ test("dictation cleanup carries the tone for the app it was captured in", async 
     withRule(languageRule, async (manager) => {
       manager.beginToneStyleCapture();
       manager.shouldUseStreaming = (_signedIn, language = "en") => language === "en";
-      assert.equal(manager.appRuleMayChangeStreaming(), true);
+      assert.equal(manager.appRuleMayChangeStart(), true);
       manager.shouldUseStreaming = () => true;
-      assert.equal(manager.appRuleMayChangeStreaming(), false);
+      assert.equal(manager.appRuleMayChangeStart(), false);
+
+      // A Cohere preview in another language would reload the model for the final text.
+      useSettingsStore.setState({
+        useLocalWhisper: true,
+        localTranscriptionProvider: "cohere",
+        showTranscriptionPreview: true,
+      });
+      try {
+        assert.equal(manager.appRuleMayChangeStart(), true);
+        useSettingsStore.setState({ showTranscriptionPreview: false });
+        assert.equal(manager.appRuleMayChangeStart(), false);
+      } finally {
+        useSettingsStore.setState({
+          useLocalWhisper: false,
+          localTranscriptionProvider: "whisper",
+        });
+      }
+    })
+  );
+
+  await t.test("a cancelled dictation is saved with its own rule, not the next one's", async () => {
+    const next = { ...languageRule, id: "r-next" };
+    const saved = deferred();
+    window.electronAPI.saveTranscription = async (_text, _raw, options) => {
+      saved.resolve(options);
+      return null;
+    };
+    useSettingsStore.setState({ saveDiscardedTranscriptions: true });
+    try {
+      await withRule(languageRule, async (manager) => {
+        useSettingsStore.setState({ appDictationRules: [languageRule, next] });
+        // The usual case: nothing has read the app lookup when the user cancels.
+        const lookup = deferred();
+        capturedCategory = lookup.promise;
+        Object.assign(manager, {
+          translationRequested: true,
+          isRecording: true,
+          audioChunks: [new Blob(["speech"])],
+          _batchSegments: [],
+          recordingMimeType: "audio/webm",
+          recordingStartTime: Date.now() - 5000,
+          micRecovery: { stop() {} },
+          mergeRecordedSegments: async ([blob]) => blob,
+        });
+        manager.beginToneStyleCapture();
+        manager.discardBatchRecording();
+
+        lookup.resolve("other");
+        await Promise.resolve();
+        matchedRuleId = next.id;
+        capturedCategory = "other";
+        manager.setVoiceAgentRequested(false);
+        manager.setTranslationRequested(false);
+        manager.beginToneStyleCapture();
+        await manager.resolveActiveDictationTarget();
+        assert.equal(manager._historyRoute().appRuleId, next.id);
+
+        const { status, routeKind, appRuleId } = await saved.promise;
+        assert.deepEqual(
+          { status, routeKind, appRuleId },
+          { status: "discarded", routeKind: "translation", appRuleId: languageRule.id }
+        );
+      });
+    } finally {
+      delete window.electronAPI.saveTranscription;
+      useSettingsStore.setState({ saveDiscardedTranscriptions: false });
+    }
+  });
+
+  await t.test("a dictation no rule matched says so in its result", () =>
+    withRule(languageRule, async (manager) => {
+      matchedRuleId = null;
+      manager.beginToneStyleCapture();
+      await manager.resolveActiveDictationTarget();
+      assert.deepEqual(manager._takePendingResultExtras().historyRoute, { routeKind: null });
     })
   );
 });

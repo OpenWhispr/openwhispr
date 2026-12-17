@@ -885,6 +885,7 @@ export default function ControlPanel({
           ? await window.electronAPI.getTranscriptionById?.(id)
           : null;
         const rule = findAppRuleById(savedSettings.appDictationRules, saved?.app_rule_id);
+        const ruleStopsTranslation = rule?.overrides?.translationTarget === "off";
         const withRule = (settings: typeof savedSettings) =>
           applyAppRuleOverrides(
             settings,
@@ -939,7 +940,9 @@ export default function ControlPanel({
           cohereModel: s.cohereModel,
           whisperModel: s.whisperModel,
           preferredLanguage: s.preferredLanguage,
-          translationSourceLanguage: s.translationSourceLanguage,
+          translationSourceLanguage: ruleStopsTranslation
+            ? s.preferredLanguage
+            : s.translationSourceLanguage,
           keyterms:
             s.cloudTranscriptionProvider === "sarvam"
               ? getEffectiveDictionaryWords(s)
@@ -951,7 +954,8 @@ export default function ControlPanel({
         });
         if (result.success && result.transcription) {
           const rawText = result.transcription.text;
-          const translationRequested = result.transcription.route_kind === "translation";
+          const translationRequested =
+            result.transcription.route_kind === "translation" && !ruleStopsTranslation;
           if (!sameOwner() && (translationRequested || cleansUp)) return;
           const requestedLanguage =
             (translationRequested ? s.translationSourceLanguage : s.preferredLanguage) || "auto";
