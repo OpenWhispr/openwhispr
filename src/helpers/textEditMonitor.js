@@ -89,8 +89,9 @@ const MACOS_AX_SCRIPT_BY_PID = (pid) =>
   `end tell`;
 
 class TextEditMonitor extends EventEmitter {
-  constructor() {
+  constructor({ platform = process.platform } = {}) {
     super();
+    this.platform = platform;
     this.process = null;
     this.currentOriginalText = null;
     this.timeout = null;
@@ -101,6 +102,7 @@ class TextEditMonitor extends EventEmitter {
     this._captureTargetPromise = null;
     this._lastCaptureAt = 0;
     this._windowBounds = null;
+    this._urlHostUnsupported = false;
     // PIDs whose AX tree never yields a focused element (see
     // isPersistentAxNoValueFailure). A recycled PID only costs a detour via
     // AppleScript, which is still correct.
@@ -448,17 +450,47 @@ class TextEditMonitor extends EventEmitter {
    * leaving the window title to go by.
    */
   async getWindowUrlHost(windowId, timeoutMs = 700) {
+    if (this.platform !== "win32" || !windowId || this._urlHostUnsupported) return null;
     const resolved = this.resolveBinary();
     if (!resolved) return null;
 
+    // A stale binary that predates --url-host enters monitor mode instead:
+    // closing stdin and settling on the first line keeps that case fast
+    // instead of blocking until the timeout, and skips further spawns.
     return new Promise((resolve) => {
-      execFile(
-        resolved.command,
-        [...resolved.args, "--url-host", windowId],
-        { timeout: timeoutMs, windowsHide: true },
-        (_error, stdout) =>
-          resolve(normalizeSiteHost(stdout?.match(/^URL_HOST:(.+)$/m)?.[1]) || null)
-      );
+      const child = spawn(resolved.command, [...resolved.args, "--url-host", String(windowId)], {
+        stdio: ["pipe", "pipe", "ignore"],
+        windowsHide: true,
+      });
+      let buffered = "";
+      let settled = false;
+      const settle = (host) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        try {
+          child.kill();
+        } catch {}
+        resolve(host);
+      };
+      const parseLine = (line) => {
+        const match = line.match(/^URL_HOST:(.+)$/);
+        if (match) return normalizeSiteHost(match[1]) || null;
+        if (/^(?:INITIAL_VALUE(?:_B64)?:|NO_ELEMENT$|NO_VALUE$|NOT_EDITABLE$)/.test(line)) {
+          this._urlHostUnsupported = true;
+        }
+        return null;
+      };
+      const timer = setTimeout(() => settle(null), timeoutMs);
+      child.stdin.on("error", () => {});
+      child.stdin.end();
+      child.stdout.on("data", (data) => {
+        buffered += data.toString();
+        const newline = buffered.indexOf("\n");
+        if (newline !== -1) settle(parseLine(buffered.slice(0, newline).trim()));
+      });
+      child.on("error", () => settle(null));
+      child.on("close", () => settle(parseLine(buffered.trim())));
     });
   }
 

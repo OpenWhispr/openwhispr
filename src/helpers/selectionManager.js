@@ -121,9 +121,10 @@ class SelectionManager {
     this.now = now;
     this.sessions = new Map();
     this.lastTarget = null;
-    // Window titles sit beside their target, never on it, so a capture
-    // result handed to the renderer can't carry one.
+    // Window titles and page hosts sit beside their target, never on it, so a
+    // capture result handed to the renderer can't carry one.
     this._targetTitles = new WeakMap();
+    this._targetUrlHosts = new WeakMap();
     this._captureTargetPromise = null;
     this._lastTargetCaptureAt = 0;
     this._atspiCooldownUntil = 0;
@@ -233,9 +234,21 @@ class SelectionManager {
       windowTitle: this._targetTitles.get(target) ?? (await this._readWindowTitle(target)),
     };
     if (target.kind === "win-hwnd" && isBrowserSignature(target.exeName)) {
-      context.urlHost = await this.textEditMonitor.getWindowUrlHost(target.id);
+      const urlHost = await this._readWinUrlHost(target);
+      if (urlHost) context.urlHost = urlHost;
     }
     return context;
+  }
+
+  _readWinUrlHost(target) {
+    if (!this.textEditMonitor?.getWindowUrlHost) return Promise.resolve(null);
+    if (!this._targetUrlHosts.has(target)) {
+      this._targetUrlHosts.set(
+        target,
+        Promise.resolve(this.textEditMonitor.getWindowUrlHost(target.id)).catch(() => null)
+      );
+    }
+    return this._targetUrlHosts.get(target);
   }
 
   // X11 and KDE titles are read on demand rather than at capture, which also

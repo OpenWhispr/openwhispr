@@ -31,6 +31,10 @@
 #include <wchar.h>
 #include <signal.h>
 
+#ifndef _WIN32_WINNT
+#define _WIN32_WINNT 0x0600
+#endif
+
 #define COBJMACROS
 #include <windows.h>
 #include <oleauto.h>
@@ -40,6 +44,7 @@
 #define TIMEOUT_MS 30000
 #define POLL_INTERVAL_MS 500
 #define MAX_OUTPUT_CHARS 10240
+#define MAX_HOST_CHARS 256
 #define URL_READ_BUDGET_MS 400
 #define URL_RETRY_DELAY_MS 15
 #define MAX_TOOLBAR_DEPTH 12
@@ -184,26 +189,84 @@ static int focused_has_selection(IUIAutomationElement *focused) {
     return has_selection;
 }
 
-/* Prints only the host: the rest of the address never leaves this process. */
-static int print_url_host(const WCHAR *address) {
+static int is_valid_host_char(WCHAR ch) {
+    if (ch > 0x7F) return 1;
+    return (ch >= L'a' && ch <= L'z') || (ch >= L'A' && ch <= L'Z') ||
+           (ch >= L'0' && ch <= L'9') || ch == L'-' || ch == L'.';
+}
+
+static int is_ascii_port(const WCHAR *p) {
+    size_t digits = 0;
+    while (p[digits] >= L'0' && p[digits] <= L'9') digits++;
+    if (digits == 0 || digits > 5) return 0;
+    WCHAR end = p[digits];
+    return end == L'\0' || end == L'/' || end == L'?' || end == L'#';
+}
+
+/* Extracts only the host from an HTTP(S) or schemeless browser address.
+ * Rejects non-HTTP(S) schemes, whitespace/control chars and invalid host chars
+ * so nothing outside a bare host ever leaves this process. */
+static int extract_url_host(const WCHAR *address, WCHAR *out, size_t out_cap) {
+    if (!address || !out || out_cap == 0) return 0;
+
+    int has_scheme = 0;
     static const WCHAR *SCHEMES[] = { L"https://", L"http://" };
     for (int i = 0; i < 2; i++) {
         size_t scheme_len = wcslen(SCHEMES[i]);
         if (_wcsnicmp(address, SCHEMES[i], scheme_len) == 0) {
             address += scheme_len;
+            has_scheme = 1;
             break;
         }
     }
 
-    size_t user_len = wcscspn(address, L"@/?#");
-    if (address[user_len] == L'@') address += user_len + 1;
+    if (!has_scheme) {
+        size_t before_colon = wcscspn(address, L":/?#");
+        if (address[before_colon] == L':' && !is_ascii_port(address + before_colon + 1)) {
+            return 0;
+        }
+    } else {
+        size_t user_len = wcscspn(address, L"@/?#");
+        if (address[user_len] == L'@') {
+            for (size_t i = 0; i < user_len; i++) {
+                if (address[i] <= 0x20) return 0;
+            }
+            address += user_len + 1;
+        }
+    }
 
-    WCHAR host[256];
     size_t host_len = wcscspn(address, L":/?#");
-    if (host_len == 0 || host_len >= 256) return 0;
-    wmemcpy(host, address, host_len);
-    host[host_len] = L'\0';
+    if (host_len == 0 || host_len >= out_cap) return 0;
+
+    int has_dot = 0;
+    for (size_t i = 0; i < host_len; i++) {
+        if (!is_valid_host_char(address[i])) return 0;
+        if (address[i] == L'.' && i > 0) has_dot = 1;
+    }
+    if (!has_dot) return 0;
+    if (address[host_len] == L':' && !is_ascii_port(address + host_len + 1)) {
+        return 0;
+    }
+
+    wmemcpy(out, address, host_len);
+    out[host_len] = L'\0';
+    return 1;
+}
+
+/* Prints only the host: the rest of the address never leaves this process. */
+static int print_url_host(const WCHAR *address) {
+    WCHAR host[MAX_HOST_CHARS];
+    if (!extract_url_host(address, host, MAX_HOST_CHARS)) return 0;
     print_text_output("URL_HOST", host);
+    return 1;
+}
+
+static int parse_hwnd_arg(const char *arg, HWND *out) {
+    if (!arg || arg[0] == '\0' || arg[0] == '-' || arg[0] == '+') return 0;
+    char *end = NULL;
+    unsigned long long value = strtoull(arg, &end, 16);
+    if (end == arg || *end != '\0' || value == 0) return 0;
+    *out = (HWND)(uintptr_t)value;
     return 1;
 }
 
@@ -215,6 +278,7 @@ static IUIAutomationElement *find_address_bar(
     IUIAutomationTreeWalker *walker, IUIAutomationCacheRequest *request,
     IUIAutomationElement *parent, int depth, ULONGLONG deadline
 ) {
+    if (GetTickCount64() >= deadline) return NULL;
     IUIAutomationElement *child = NULL;
     IUIAutomationElement *found = NULL;
     IUIAutomationTreeWalker_GetFirstChildElementBuildCache(walker, parent, request, &child);
@@ -266,7 +330,10 @@ static int shows_page_address(
     IUIAutomationElement *parent = NULL;
     int shows = 0;
 
-    IUIAutomationTreeWalker_GetPreviousSiblingElementBuildCache(walker, bar, request, &before);
+    if (FAILED(IUIAutomationTreeWalker_GetPreviousSiblingElementBuildCache(
+            walker, bar, request, &before))) {
+        return 0;
+    }
     if (before) {
         CONTROLTYPEID type = 0;
         IUIAutomationElement_get_CachedControlType(before, &type);
@@ -274,9 +341,14 @@ static int shows_page_address(
         IUIAutomationElement_Release(before);
         return shows;
     }
-    IUIAutomationTreeWalker_GetParentElementBuildCache(walker, bar, request, &parent);
-    if (parent) {
-        shows = !has_class(parent, L"LocationBarView");
+    if (SUCCEEDED(IUIAutomationTreeWalker_GetParentElementBuildCache(
+            walker, bar, request, &parent)) && parent) {
+        BSTR class_name = NULL;
+        if (SUCCEEDED(IUIAutomationElement_get_CachedClassName(parent, &class_name)) &&
+            class_name && class_name[0] != L'\0') {
+            shows = wcsstr(class_name, L"LocationBarView") == NULL;
+        }
+        SysFreeString(class_name);
         IUIAutomationElement_Release(parent);
     }
     return shows;
@@ -326,6 +398,7 @@ static BSTR read_firefox_address(HWND window) {
     IAccessible *document = NULL;
     BSTR address = NULL;
     VARIANT self, target;
+    VariantInit(&self);
     self.vt = VT_I4;
     self.lVal = CHILDID_SELF;
     VariantInit(&target);
@@ -340,7 +413,10 @@ static BSTR read_firefox_address(HWND window) {
     }
     VariantClear(&target);
     if (document) {
-        IAccessible_get_accValue(document, self, &address);
+        if (FAILED(IAccessible_get_accValue(document, self, &address))) {
+            SysFreeString(address);
+            address = NULL;
+        }
         IAccessible_Release(document);
     }
     IAccessible_Release(frame);
@@ -349,7 +425,7 @@ static BSTR read_firefox_address(HWND window) {
 
 static int print_window_url_host(HWND window) {
     char class_name[64] = "";
-    GetClassNameA(window, class_name, sizeof(class_name));
+    if (GetClassNameA(window, class_name, sizeof(class_name)) == 0) return 0;
     int is_firefox = strcmp(class_name, "MozillaWindowClass") == 0;
     ULONGLONG deadline = GetTickCount64() + URL_READ_BUDGET_MS;
 
@@ -370,10 +446,12 @@ int main(int argc, char **argv) {
     signal(SIGTERM, signal_handler);
     signal(SIGINT, signal_handler);
 
-    if (argc >= 3 && strcmp(argv[1], "--url-host") == 0) {
-        if (FAILED(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED))) return 1;
+    if (argc >= 2 && strcmp(argv[1], "--url-host") == 0) {
         /* Base 16, as windows-fast-paste prints it with "TARGET %p". */
-        int printed = print_window_url_host((HWND)(uintptr_t)strtoull(argv[2], NULL, 16));
+        HWND window = NULL;
+        if (argc < 3 || !parse_hwnd_arg(argv[2], &window) || !IsWindow(window)) return 1;
+        if (FAILED(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED))) return 1;
+        int printed = print_window_url_host(window);
         CoUninitialize();
         return printed ? 0 : 1;
     }
