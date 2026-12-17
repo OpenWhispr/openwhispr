@@ -3116,6 +3116,7 @@
         "description": "Entourez n'importe quel élément à l'écran tout en parlant et envoyez la capture annotée directement à votre agent IA",
         "enableLabel": "Activer l'annotation d'écran",
         "enableDescription": "Figez l'écran avec le raccourci, entourez des éléments de l'interface en dictant et envoyez le tout directement à Claude, ChatGPT, Gemini, Antigravity, Cursor ou Grok",
+        "policyBlocked": "L’annotation d’écran est désactivée par la politique de votre organisation.",
         "permissionTitle": "Autorisation d'enregistrement de l'écran requise",
         "permissionDescription": "Autorisez l'enregistrement de l'écran dans Réglages Système pour qu'OpenWhispr puisse capturer l'écran que vous annotez.",
         "permissionRelaunch": "Autorisation accordée : relancez OpenWhispr pour que macOS applique l'accès à l'enregistrement de l'écran.",

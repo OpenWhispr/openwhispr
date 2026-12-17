@@ -2302,6 +2302,7 @@
         "description": "Circule qualquer coisa na tela enquanto fala e envie a captura anotada direto para o seu agente de IA",
         "enableLabel": "Ativar anotação de tela",
         "enableDescription": "Congele a tela com o atalho, circule elementos da interface enquanto dita e envie direto para Claude, ChatGPT, Gemini, Antigravity, Cursor ou Grok",
+        "policyBlocked": "A anotação de tela está desativada pela política da sua organização.",
         "permissionTitle": "Permissão de gravação de tela necessária",
         "permissionDescription": "Conceda acesso à gravação de tela nos Ajustes do Sistema para que o OpenWhispr possa capturar a tela que você anota.",
         "permissionRelaunch": "Permissão concedida: reinicie o OpenWhispr para que o macOS aplique o acesso à gravação de tela.",

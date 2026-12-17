@@ -93,6 +93,12 @@ function loadClipboardManager({
     if (request === "electron") {
       return {
         clipboard: fakeClipboard,
+        nativeImage: {
+          createFromBuffer: (buf) => ({
+            isEmpty: () => !Buffer.isBuffer(buf) || buf.length === 0,
+            toPNG: () => buf,
+          }),
+        },
         systemPreferences: {
           isTrustedAccessibilityClient: () => accessibility,
         },
@@ -3989,4 +3995,35 @@ test("macOS transientTranscript paste without restoreClipboard still passes sess
   assert.ok(spawned[0].args[3]);
   assert.equal(spawned[0].getStdin(), "Explain this screenshot");
   assert.equal(result.session, spawned[0].args[3]);
+});
+
+test("_pasteImageAndText places unpasted transcript on clipboard and forwards reason when text paste fails", async (t) => {
+  withDarwin(t);
+  const Manager = loadClipboardManager();
+  const manager = new Manager();
+  manager.checkAccessibilityPermissions = async () => true;
+  manager._sendRawPasteShortcut = async () => ({ pasted: true });
+  manager._pasteText = async () => ({
+    pasted: false,
+    reason: "target-changed",
+    restoreComplete: Promise.resolve(),
+  });
+  resetClipboard({ text: "prior-clipboard" });
+
+  const samplePng = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2m8AAAAASUVORK5CYII=",
+    "base64"
+  );
+  const result = await manager._pasteImageAndText({
+    pngBuffer: samplePng,
+    transcript: "Fix the button spacing",
+    autoSubmit: true,
+    allowClipboardFallback: true,
+    imageSettleMs: 0,
+  });
+
+  assert.equal(result.pasted, false);
+  assert.equal(result.autoSubmitted, false);
+  assert.equal(result.reason, "target-changed");
+  assert.equal(fakeClipboard.text, "Fix the button spacing");
 });

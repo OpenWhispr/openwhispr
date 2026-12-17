@@ -2338,6 +2338,7 @@
         "description": "Cerchia qualsiasi cosa sullo schermo mentre parli e invia la cattura annotata direttamente al tuo agente IA",
         "enableLabel": "Attiva l'annotazione dello schermo",
         "enableDescription": "Blocca lo schermo con la scorciatoia, cerchia gli elementi dell'interfaccia mentre detti e invia tutto direttamente a Claude, ChatGPT, Gemini, Antigravity, Cursor o Grok",
+        "policyBlocked": "L’annotazione dello schermo è disabilitata dai criteri della tua organizzazione.",
         "permissionTitle": "Autorizzazione alla registrazione dello schermo richiesta",
         "permissionDescription": "Consenti la registrazione dello schermo in Impostazioni di Sistema, così OpenWhispr può catturare lo schermo che annoti.",
         "permissionRelaunch": "Autorizzazione concessa: riavvia OpenWhispr perché macOS applichi l'accesso alla registrazione dello schermo.",

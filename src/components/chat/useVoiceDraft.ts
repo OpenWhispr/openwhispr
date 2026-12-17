@@ -401,9 +401,11 @@ export function useVoiceDraft({
       activeStreamRef.current?.abort();
       activeStreamRef.current = null;
       teardownCapture();
-      (onMicErrorRef.current ?? onErrorRef.current)(
-        error instanceof Error ? error.message : String(error)
-      );
+      if (!opening.abandoned) {
+        (onMicErrorRef.current ?? onErrorRef.current)(
+          error instanceof Error ? error.message : String(error)
+        );
+      }
       return false;
     } finally {
       openingRef.current = null;

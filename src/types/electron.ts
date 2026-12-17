@@ -1986,6 +1986,8 @@ export interface AnnotateOpenPayload {
   agentRecording?: boolean;
   /** True when the compact Voice Assistant recording pill is elevated above the crop overlay. */
   agentPillElevated?: boolean;
+  /** Bottom clearance in CSS pixels to keep the floating action bar above the elevated pill. */
+  agentPillClearancePx?: number;
 }
 
 export interface AnnotateAssistantAttachment {
@@ -2050,6 +2052,7 @@ export interface AnnotateDeliveryResult {
   success: boolean;
   sessionEnded?: boolean;
   delivered?: boolean;
+  autoSubmitted?: boolean;
   fallbackCopied?: boolean;
   mode?: string;
   targetLabel?: string;

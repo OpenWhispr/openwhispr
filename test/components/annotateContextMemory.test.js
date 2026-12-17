@@ -4,6 +4,7 @@ const {
   resolveSourceContextIdentity,
   resolveInitialAnnotateTarget,
   recordContextTarget,
+  orderAnnotateTargets,
   splitAnnotateTargets,
   summarizeStrokeAnnotations,
 } = require("../../src/components/annotate/annotateContextMemory.ts");
@@ -155,4 +156,16 @@ test("the strip shows five running targets and keeps a hidden selection in view"
   assert.deepEqual(ids(hidden.overflow), ["f", "e"]);
 
   assert.deepEqual(splitAnnotateTargets(targets.slice(0, 3), "a").overflow, []);
+
+  // Canonical Tab ordering visits every target once without ping-ponging between slots 5 and 6.
+  const ordered = orderAnnotateTargets(targets);
+  assert.deepEqual(ids(ordered), ["a", "b", "c", "d", "e", "f", "off"]);
+  let currentId = ordered[0].id;
+  const visited = [currentId];
+  for (let i = 0; i < ordered.length; i++) {
+    const idx = ordered.findIndex((t) => t.id === currentId);
+    currentId = ordered[(idx + 1) % ordered.length].id;
+    visited.push(currentId);
+  }
+  assert.deepEqual(visited, ["a", "b", "c", "d", "e", "f", "off", "a"]);
 });

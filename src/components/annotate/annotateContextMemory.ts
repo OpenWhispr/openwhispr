@@ -128,6 +128,10 @@ export function summarizeStrokeAnnotations(strokes: AnnotateStroke[]): AnnotateS
 
 export const VISIBLE_TARGET_COUNT = 5;
 
+export function orderAnnotateTargets<T extends { running: boolean }>(targets: T[]): T[] {
+  return [...targets.filter((t) => t.running), ...targets.filter((t) => !t.running)];
+}
+
 // Running targets lead; the selected one always stays in the strip, taking the last
 // slot when it would otherwise sit behind More.
 export function splitAnnotateTargets<T extends { id: string; running: boolean }>(
@@ -135,7 +139,7 @@ export function splitAnnotateTargets<T extends { id: string; running: boolean }>
   selectedId: string,
   visibleCount = VISIBLE_TARGET_COUNT
 ): { visible: T[]; overflow: T[] } {
-  const ordered = [...targets.filter((t) => t.running), ...targets.filter((t) => !t.running)];
+  const ordered = orderAnnotateTargets(targets);
   const visible = ordered.slice(0, visibleCount);
   const overflow = ordered.slice(visibleCount);
   const hidden = overflow.findIndex((t) => t.id === selectedId);

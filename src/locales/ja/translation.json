@@ -2338,6 +2338,7 @@
         "description": "話しながら画面上の気になる箇所を丸で囲み、注釈付きのキャプチャをAIエージェントに直接送信します",
         "enableLabel": "画面注釈を有効にする",
         "enableDescription": "ショートカットで画面を固定し、ディクテーションしながら UI 要素を丸で囲んで、Claude、ChatGPT、Gemini、Antigravity、Cursor、Grok に直接送信します",
+        "policyBlocked": "画面の注釈は組織のポリシーにより無効になっています。",
         "permissionTitle": "画面収録の権限が必要です",
         "permissionDescription": "OpenWhispr が注釈対象の画面をキャプチャできるよう、システム設定で画面収録へのアクセスを許可してください。",
         "permissionRelaunch": "権限が許可されました。macOS に画面収録へのアクセスを反映させるため、OpenWhispr を再起動してください。",

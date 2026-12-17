@@ -6,6 +6,7 @@ const {
   normalizedRectToPixelRect,
   hitTestSelectionRect,
   applySelectionDrag,
+  strokeIntersectsRect,
   clamp01,
 } = require("../../src/components/annotate/annotateGeometry.ts");
 
@@ -214,4 +215,36 @@ test("applySelectionDrag moves, resizes with min-size clamp, and creates new sel
   assert.ok(Math.abs(fresh.y - 0.3) < 1e-9);
   assert.ok(Math.abs(fresh.width - 0.3) < 1e-9);
   assert.ok(Math.abs(fresh.height - 0.4) < 1e-9);
+});
+
+test("small selection rects hit nearest handles, stay movable, and never overflow [0, 1]", () => {
+  // Small 16x16px selection on a 1000x1000 viewport still distinguishes corners and interior move.
+  const tiny = { x: 0.5, y: 0.5, width: 0.016, height: 0.016 };
+  assert.equal(hitTestSelectionRect({ x: 0.516, y: 0.516 }, tiny, 1000, 1000), "se");
+  assert.equal(hitTestSelectionRect({ x: 0.5, y: 0.5 }, tiny, 1000, 1000), "nw");
+  assert.equal(hitTestSelectionRect({ x: 0.508, y: 0.508 }, tiny, 1000, 1000), "move");
+
+  // Resizing a tiny rect near the right edge clamps inside [0, 1] and doesn't jump perpendicular axis.
+  const edgeTiny = { x: 0.995, y: 0.5, width: 0.005, height: 0.1 };
+  const resizedEast = applySelectionDrag("e", edgeTiny, { x: 1, y: 0.55 }, { x: 1.05, y: 0.55 });
+  assert.ok(resizedEast.x + resizedEast.width <= 1 + 1e-9);
+  const resizedSouth = applySelectionDrag(
+    "s",
+    edgeTiny,
+    { x: 0.997, y: 0.6 },
+    { x: 0.997, y: 0.7 }
+  );
+  assert.ok(Math.abs(resizedSouth.width - 0.005) < 1e-9);
+
+  // strokeIntersectsRect detects strokes inside vs moved outside a selection.
+  const insideStroke = strokeAt([0.25, 0.25], [0.3, 0.3]);
+  const outsideStroke = strokeAt([0.85, 0.85], [0.9, 0.9]);
+  assert.equal(
+    strokeIntersectsRect(insideStroke, { x: 0.2, y: 0.2, width: 0.2, height: 0.2 }),
+    true
+  );
+  assert.equal(
+    strokeIntersectsRect(outsideStroke, { x: 0.2, y: 0.2, width: 0.2, height: 0.2 }),
+    false
+  );
 });

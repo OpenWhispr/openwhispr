@@ -87,10 +87,20 @@ class AnnotateWindowManager {
   }
 
   confirmAssistantAttachAndSubmit() {
-    if (this.activeSession?.mode !== "assistant-attach") return false;
+    if (!this.ready || this.activeSession?.mode !== "assistant-attach") return false;
     this._submitVoiceAfterAttach = true;
     this._send("annotate-window-confirm");
     return true;
+  }
+
+  // Called when AgentWindow hides/forgets itself: cancel any active or in-flight
+  // assistant-attach session without re-showing or focusing the closing window.
+  dismissAssistantAttach() {
+    if (this.activeSession?.mode === "assistant-attach") {
+      this.dismiss({ restoreAgent: false });
+    } else if (this.opening) {
+      this.openGeneration += 1;
+    }
   }
 
   clearAttachedCapture(captureId = null) {
@@ -267,6 +277,7 @@ class AnnotateWindowManager {
     this.opening = true;
     const myGen = ++this.openGeneration;
     let hidAgentForLinux = false;
+    let sessionId = null;
     try {
       const access = screenContextCapture.getAccessResult();
       if (!access.supported) return { success: false, error: "unsupported" };
@@ -289,8 +300,10 @@ class AnnotateWindowManager {
         return { success: false, error: capture?.error || "capture_failed" };
       }
 
+      const agentStillVisible = Boolean(hidAgentForLinux || wm.agentWindow?.window?.isVisible?.());
       if (
         myGen !== this.openGeneration ||
+        !agentStillVisible ||
         wm.isQuitting ||
         wm._onboardingActive ||
         wm.hotkeyManager?.isInListeningMode?.() ||
@@ -304,7 +317,18 @@ class AnnotateWindowManager {
 
       const agentRecording = Boolean(wm.agentWindow?.isRecording?.());
       const keepAgentPillAbove = agentRecording && wm.agentWindow?.layout === "pill";
-      const sessionId = this._openOverlayWindow({
+      let agentPillClearancePx = null;
+      if (keepAgentPillAbove && agentBounds && capture.displayBounds) {
+        const displayBottom = capture.displayBounds.y + capture.displayBounds.height;
+        const needed = Math.ceil(displayBottom - agentBounds.y + 16);
+        if (Number.isFinite(needed) && needed > 0) {
+          agentPillClearancePx = Math.max(
+            76,
+            Math.min(Math.round(capture.displayBounds.height * 0.45), needed)
+          );
+        }
+      }
+      sessionId = this._openOverlayWindow({
         mode: "assistant-attach",
         capture,
         targets: [],
@@ -312,16 +336,7 @@ class AnnotateWindowManager {
         sourceUrlHost: null,
         agentRecording,
         keepAgentPillAbove,
-      });
-
-      this.opening = false;
-      return await new Promise((resolve) => {
-        this._pendingAttach = {
-          sessionId,
-          resolve,
-          restoreLinuxHidden: hidAgentForLinux,
-          focusAgentOnExit: true,
-        };
+        agentPillClearancePx,
       });
     } catch (error) {
       debugLogger.error("Assistant screen attach failed", { error: error.message }, "annotate");
@@ -329,8 +344,22 @@ class AnnotateWindowManager {
       this._endSession();
       return { success: false, error: "attach_failed" };
     } finally {
-      this.opening = false;
+      if (this.openGeneration === myGen) this.opening = false;
     }
+
+    if (!sessionId || this.activeSession?.id !== sessionId) {
+      this._restoreAgentWindow(hidAgentForLinux, false);
+      return { success: false, cancelled: true };
+    }
+
+    return await new Promise((resolve) => {
+      this._pendingAttach = {
+        sessionId,
+        resolve,
+        restoreLinuxHidden: hidAgentForLinux,
+        focusAgentOnExit: true,
+      };
+    });
   }
 
   /**
@@ -367,31 +396,42 @@ class AnnotateWindowManager {
         : null;
 
     if (stashed) {
-      if (this.delivering) return { success: false, error: "busy" };
-      const runningWindows = await discoverRunningWindows({
-        textEditMonitor: wm.textEditMonitor,
-        clipboardManager: this.clipboardManager,
-        platform: this.platform,
-      });
-      const targets = matchAgentTargets(runningWindows, {
-        previousTarget: null,
-        includeAssistant: false,
-      });
-      const resolvedTarget =
-        resolveTargetForAppQuery(targets, targetQuery) ||
-        (targetQuery ? null : targets.find((t) => t.running && t.id !== "clipboard") || null);
-      if (!resolvedTarget) {
-        return {
-          success: false,
-          error: "target_not_found",
-          availableTargets: targets
-            .filter((t) => t.running && t.id !== "clipboard")
-            .map((t) => t.label),
-        };
+      if (this.delivering || this.opening || this.isOpen()) {
+        return { success: false, error: "busy" };
       }
-
       this.delivering = true;
       try {
+        const runningWindows = await discoverRunningWindows({
+          textEditMonitor: wm.textEditMonitor,
+          clipboardManager: this.clipboardManager,
+          platform: this.platform,
+        });
+        if (this.isScreenContextBlocked() || this.isAgentBlocked()) {
+          return { success: false, error: "policy_blocked" };
+        }
+        if (
+          this._getActiveAccountId() !== currentAccountId ||
+          this._attachedCapture?.id !== stashed.id
+        ) {
+          return { success: false, error: "capture_unavailable" };
+        }
+        const targets = matchAgentTargets(runningWindows, {
+          previousTarget: null,
+          includeAssistant: false,
+        });
+        const resolvedTarget =
+          resolveTargetForAppQuery(targets, targetQuery) ||
+          (targetQuery ? null : targets.find((t) => t.running && t.id !== "clipboard") || null);
+        if (!resolvedTarget) {
+          return {
+            success: false,
+            error: "target_not_found",
+            availableTargets: targets
+              .filter((t) => t.running && t.id !== "clipboard")
+              .map((t) => t.label),
+          };
+        }
+
         const result = await deliverAnnotation({
           pngBuffer: stashed.pngBuffer,
           existingFilePath: null,
@@ -485,6 +525,15 @@ class AnnotateWindowManager {
         includeAssistant: !this.isAgentBlocked(),
       });
       const matched = targetQuery ? resolveTargetForAppQuery(targets, targetQuery) : null;
+      if (targetQuery && !matched) {
+        return {
+          success: false,
+          error: "target_not_found",
+          availableTargets: targets
+            .filter((t) => t.running && t.id !== "clipboard" && t.id !== "assistant")
+            .map((t) => t.label),
+        };
+      }
 
       this._openOverlayWindow({
         mode: "deliver",
@@ -556,7 +605,7 @@ class AnnotateWindowManager {
 
     const session = this.activeSession;
     if (!session || payload?.sessionId !== session.id) {
-      this._endSession();
+      if (!session) this._endSession();
       return { success: false, error: "stale_session" };
     }
 
@@ -569,10 +618,12 @@ class AnnotateWindowManager {
     // the user can submit again.
     const rawBase64 = typeof payload?.pngBase64 === "string" ? payload.pngBase64 : "";
     if (!rawBase64 || rawBase64.length > MAX_SUBMIT_BASE64_CHARS) {
+      this._submitVoiceAfterAttach = false;
       return { success: false, error: rawBase64 ? "invalid_image_size" : "empty_image" };
     }
     const pngBuffer = Buffer.from(rawBase64, "base64");
     if (pngBuffer.length === 0 || pngBuffer.length > MAX_SUBMIT_PNG_BYTES) {
+      this._submitVoiceAfterAttach = false;
       return { success: false, error: "invalid_image_size" };
     }
 
@@ -587,6 +638,7 @@ class AnnotateWindowManager {
       }
       const encoded = screenContextCapture.encodePngBufferWithinBudget(pngBuffer);
       if (!encoded) {
+        this._submitVoiceAfterAttach = false;
         return { success: false, error: "encode_failed" };
       }
       const captureId = crypto.randomUUID();
@@ -693,6 +745,10 @@ class AnnotateWindowManager {
             try {
               const pruned = this.databaseManager.pruneExpiredCaptures(retentionDays);
               if (pruned.files.length > 0) deleteCaptureFiles(pruned.files);
+              if (pruned.deleted > 0) {
+                const win = this.windowManager.controlPanelWindow;
+                if (win && !win.isDestroyed()) win.webContents?.send?.("saved-captures-changed");
+              }
             } catch {}
           });
         }
@@ -721,6 +777,7 @@ class AnnotateWindowManager {
         payload?.annotated === true ||
         (Array.isArray(payload?.annotations) && payload.annotations.length > 0);
       const cropMode = isRegionCrop ? "region" : "full";
+      const accountId = this._getActiveAccountId();
       this._attachedCapture = {
         id: captureId,
         pngBuffer,
@@ -728,7 +785,7 @@ class AnnotateWindowManager {
         height,
         annotated,
         cropMode,
-        accountId: this._getActiveAccountId(),
+        accountId,
         createdAt: Date.now(),
       };
       const text =
@@ -737,20 +794,29 @@ class AnnotateWindowManager {
           defaultValue: "Look at this screenshot.",
         });
       const delivered = Boolean(
-        await this.windowManager.agentWindow?.deliverCommand({
-          text,
-          attachment: {
-            image: encoded.data,
-            mediaType: encoded.mediaType,
-            captureId,
-            width,
-            height,
-            annotated,
-            cropMode,
-            manual: true,
+        await this.windowManager.agentWindow?.deliverCommand(
+          {
+            text,
+            attachment: {
+              image: encoded.data,
+              mediaType: encoded.mediaType,
+              captureId,
+              width,
+              height,
+              annotated,
+              cropMode,
+              manual: true,
+            },
           },
-        })
+          {
+            isCurrent: () =>
+              this._getActiveAccountId() === accountId &&
+              !this.isAgentBlocked() &&
+              !this.isScreenContextBlocked(),
+          }
+        )
       );
+      if (!delivered) this.clearAttachedCapture(captureId);
       const result = {
         success: delivered,
         delivered,
@@ -781,13 +847,13 @@ class AnnotateWindowManager {
     }
   }
 
-  dismiss() {
+  dismiss(options = {}) {
     if (!this.window) {
-      this._endSession();
+      this._endSession(options);
       return;
     }
     this._send("annotate-window-dismiss");
-    this._endSession();
+    this._endSession(options);
   }
 
   _buildPreviousTarget({ targetPid, appContext, winTarget, linuxTarget, runningWindows }) {
@@ -1015,7 +1081,7 @@ class AnnotateWindowManager {
     const agent = this.windowManager.agentWindow;
     const agentWin = agent?.window;
     if (!agentWin || agentWin.isDestroyed()) return;
-    const wantsFocus = Boolean(focus && (agent?.keyboardFocus || this.platform !== "darwin"));
+    const wantsFocus = Boolean(focus && agent?.keyboardFocus);
     if (restoreHidden && !agentWin.isVisible()) {
       if (wantsFocus) agentWin.show();
       else agentWin.showInactive?.() ?? agentWin.show();
@@ -1030,11 +1096,13 @@ class AnnotateWindowManager {
     }
   }
 
-  _settlePendingAttach(result) {
+  _settlePendingAttach(result, { restoreAgent = true } = {}) {
     const pending = this._pendingAttach;
     if (!pending) return;
     this._pendingAttach = null;
-    this._restoreAgentWindow(pending.restoreLinuxHidden, pending.focusAgentOnExit);
+    if (restoreAgent) {
+      this._restoreAgentWindow(pending.restoreLinuxHidden, pending.focusAgentOnExit);
+    }
     pending.resolve(result);
   }
 
@@ -1048,6 +1116,7 @@ class AnnotateWindowManager {
     initialNote = null,
     agentRecording = false,
     keepAgentPillAbove = false,
+    agentPillClearancePx = null,
   }) {
     const sessionId = crypto.randomUUID();
     this.activeSession = {
@@ -1094,6 +1163,7 @@ class AnnotateWindowManager {
       ...(initialNote ? { initialNote } : {}),
       ...(agentRecording ? { agentRecording: true } : {}),
       ...(keepAgentPillAbove ? { agentPillElevated: true } : {}),
+      ...(typeof agentPillClearancePx === "number" ? { agentPillClearancePx } : {}),
     };
     if (this.ready) {
       this._showPendingOpen();
@@ -1110,7 +1180,7 @@ class AnnotateWindowManager {
 
   // Every way a session ends goes through here, so none can leave the voice
   // state recording (which keeps dictation and the agent off the microphone).
-  _endSession() {
+  _endSession({ restoreAgent = true } = {}) {
     this.openGeneration += 1;
     clearTimeout(this.readyTimer);
     this.readyTimer = null;
@@ -1123,7 +1193,7 @@ class AnnotateWindowManager {
     this._applyVoiceState("idle");
     this._hide();
     this._restoreElevatedAgentWindow();
-    this._settlePendingAttach({ success: false, cancelled: true });
+    this._settlePendingAttach({ success: false, cancelled: true }, { restoreAgent });
   }
 
   _forget() {

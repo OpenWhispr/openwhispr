@@ -102,25 +102,49 @@ export function createSendCaptureToAppTool(deps: ScreenHandoffDeps): ToolDefinit
           };
         }
 
-        if (result.fallbackCopied) {
+        if (result.fallbackCopied || result.mode === "clipboard-only") {
           return {
             success: true,
             data: {
-              status: "sent",
+              status: "copied",
               target: targetName,
-              fallbackCopied: true,
+              destination: targetName,
+              ...(result.fallbackCopied ? { fallbackCopied: true } : {}),
               mode: result.mode ?? null,
             },
-            displayText: `Copied screenshot for ${targetName} (press paste in ${targetName}).`,
+            displayText:
+              result.mode === "clipboard-only"
+                ? "Copied screenshot to clipboard."
+                : `Copied screenshot for ${targetName} (press paste in ${targetName}).`,
           };
         }
 
-        if (!autoSubmit && (result.mode === "image-then-text" || result.mode === "path-and-text")) {
+        if (result.mode === "opened-url") {
+          return {
+            success: true,
+            data: {
+              status: "copied",
+              target: targetName,
+              destination: targetName,
+              mode: result.mode,
+            },
+            displayText: `Opened ${targetName} in your browser and copied the screenshot to the clipboard (press paste to attach it).`,
+          };
+        }
+
+        const didAutoSubmit =
+          typeof result.autoSubmitted === "boolean" ? result.autoSubmitted : autoSubmit;
+
+        if (
+          !didAutoSubmit &&
+          (result.mode === "image-then-text" || result.mode === "path-and-text")
+        ) {
           return {
             success: true,
             data: {
               status: "pasted",
               target: targetName,
+              destination: targetName,
               autoSubmitted: false,
               mode: result.mode,
             },
@@ -135,7 +159,8 @@ export function createSendCaptureToAppTool(deps: ScreenHandoffDeps): ToolDefinit
           data: {
             status: "sent",
             target: targetName,
-            ...(autoSubmit ? { autoSubmitted: true } : {}),
+            destination: targetName,
+            ...(didAutoSubmit ? { autoSubmitted: true } : {}),
             mode: result.mode ?? null,
           },
           displayText: `Sent screenshot to ${targetName}.`,

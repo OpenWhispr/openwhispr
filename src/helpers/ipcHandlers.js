@@ -2240,8 +2240,45 @@ class IPCHandlers {
       void runHotkeyExclusive(hotkeyManager, async () => {
         await hotkeyManager.unregisterSlot("annotate");
         this.windowManager.reconcileNativeKeyListeners?.();
+        this._notifyHotkeyChanged?.("");
       }).catch(() => {});
     }
+  }
+
+  _restoreAnnotateForPolicy() {
+    const hotkeyManager = this.windowManager.hotkeyManager;
+    const savedKey = this.environmentManager?.getAnnotateKey?.() || "";
+    const annotateCallback = this.windowManager._annotateHotkeyCallback;
+    if (
+      !savedKey ||
+      !hotkeyManager ||
+      !annotateCallback ||
+      hotkeyManager.getSlotHotkeys?.("annotate")?.length > 0 ||
+      !screenContextCapture.getAccessResult().supported
+    ) {
+      return;
+    }
+    void runHotkeyExclusive(hotkeyManager, async () => {
+      const current = this.effectivePolicyManager?.getCurrent?.();
+      if (
+        !current ||
+        current.status === "loading" ||
+        current.status === "error" ||
+        isScreenContextBlocked(current)
+      ) {
+        return;
+      }
+      if (hotkeyManager.getSlotHotkeys?.("annotate")?.length > 0) return;
+      const result = await hotkeyManager.registerSlot("annotate", savedKey, annotateCallback, {
+        atomic: true,
+      });
+      this.windowManager.reconcileNativeKeyListeners?.();
+      if (result?.success) {
+        this.windowManager.setAnnotateContentProtection?.(true);
+        this.windowManager.annotateWindow?.prewarm();
+        this._notifyHotkeyChanged?.(savedKey);
+      }
+    }).catch(() => {});
   }
 
   _runRetentionCleanup() {
@@ -3203,9 +3240,10 @@ class IPCHandlers {
         return { success: false, deleted: 0 };
       }
       try {
-        const { deleteCaptureFiles } = require("./captureStorage");
+        const { deleteCaptureFiles, clearZoomTempFiles } = require("./captureStorage");
         const { deleted, files } = this.databaseManager.deleteAllCaptures();
         deleteCaptureFiles(files);
+        clearZoomTempFiles();
         if (deleted > 0) broadcastToWindows("saved-captures-changed");
         return { success: true, deleted };
       } catch (error) {
@@ -4752,7 +4790,10 @@ class IPCHandlers {
       this.databaseManager.ensureAccountDefaultFolders();
       this._flushAccountRepairMirrors();
       // After the claims, so the new account's notes include the ones it took over.
-      if (accountChanged) this.noteFiles.accountChanged();
+      if (accountChanged) {
+        this.noteFiles.accountChanged();
+        if (this._captureRetentionDays > 0) this._pruneExpiredCaptures();
+      }
       if (accountChanged) {
         if (this._dictionaryHotwordHints?.accountId === accountId) {
           this.parakeetManager.refreshHotwordsSoon();
@@ -4879,6 +4920,12 @@ class IPCHandlers {
             const { deleteCaptureFiles } = require("./captureStorage");
             deleteCaptureFiles(result.deletedCaptureFiles);
           }
+          try {
+            const { annotateTempDirs } = require("./annotateDelivery");
+            for (const dir of annotateTempDirs()) {
+              fs.rmSync(dir, { recursive: true, force: true });
+            }
+          } catch {}
           this.metaActivation?.purge(accountId);
           this.notifyVectorChanges();
           for (const noteId of result.deletedNoteIds) {
@@ -4898,7 +4945,9 @@ class IPCHandlers {
             });
           }
           if (productEventsFailure) throw productEventsFailure;
-          return { success: true, ...withoutOtherAccountsNotes(result) };
+          const sanitized = withoutOtherAccountsNotes(result);
+          if (sanitized && typeof sanitized === "object") delete sanitized.deletedCaptureFiles;
+          return { success: true, ...sanitized };
         } catch (error) {
           return {
             success: false,
@@ -7709,6 +7758,10 @@ class IPCHandlers {
       this._cancelHotkeyOwner = owner;
       watchCancelOwner(owner);
       const result = await hotkeyManager.registerSlot("cancel", key, () => {
+        if (this.windowManager.annotateWindow?.isOpen?.()) {
+          this.windowManager.annotateWindow.dismiss();
+          return;
+        }
         if (!owner.isDestroyed()) owner.send("cancel-hotkey-pressed");
       });
       this.windowManager.reconcileNativeKeyListeners?.();
@@ -10350,11 +10403,12 @@ class IPCHandlers {
         }
         if (snapshot.status === "error" || isScreenContextBlocked(snapshot)) {
           this._retireAnnotateForPolicy();
-        } else if (
-          snapshot.status !== "loading" &&
-          this.windowManager.hotkeyManager?.getSlotHotkeys?.("annotate")?.length > 0
-        ) {
-          this.windowManager.annotateWindow?.prewarm();
+        } else if (snapshot.status !== "loading") {
+          if (this.windowManager.hotkeyManager?.getSlotHotkeys?.("annotate")?.length > 0) {
+            this.windowManager.annotateWindow?.prewarm();
+          } else {
+            this._restoreAnnotateForPolicy();
+          }
         }
         broadcastToWindows("effective-policy-changed", snapshot);
       },

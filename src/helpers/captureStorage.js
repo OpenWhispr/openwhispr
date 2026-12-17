@@ -116,6 +116,46 @@ function sweepStaleZoomFiles(outputDir, maxAgeMs = ZOOM_TEMP_MAX_AGE_MS) {
   } catch {}
 }
 
+function clearZoomTempFiles(outputDir = path.join(getUserTempDir(), ZOOM_TEMP_SUBDIR)) {
+  sweepStaleZoomFiles(outputDir, -1);
+}
+
+function sweepOrphanCaptureFiles(
+  referencedPaths,
+  { dir = getCapturesDir(), minAgeMs = 5 * 60 * 1000 } = {}
+) {
+  try {
+    if (!fs.existsSync(dir)) return 0;
+    const realpath = fs.realpathSync.native || fs.realpathSync;
+    const realDir = realpath(dir);
+    const keep = new Set();
+    for (const filePath of referencedPaths || []) {
+      const safe = resolveContainedCapturePath(filePath, realDir);
+      if (safe) keep.add(process.platform === "win32" ? safe.toLowerCase() : safe);
+    }
+    const cutoff = Date.now() - minAgeMs;
+    let removed = 0;
+    for (const entry of fs.readdirSync(realDir)) {
+      if (!entry.startsWith("capture-") || !entry.endsWith(".png")) continue;
+      const fullPath = path.join(realDir, entry);
+      const safe = resolveContainedCapturePath(fullPath, realDir);
+      if (!safe) continue;
+      const key = process.platform === "win32" ? safe.toLowerCase() : safe;
+      if (keep.has(key)) continue;
+      try {
+        const stat = fs.lstatSync(safe);
+        if (stat.isFile() && stat.mtimeMs < cutoff) {
+          fs.unlinkSync(safe);
+          removed += 1;
+        }
+      } catch {}
+    }
+    return removed;
+  } catch {
+    return 0;
+  }
+}
+
 /**
  * Crop a rectangular region from a saved full-resolution PNG capture for CLI /
  * coding-agent inspection (`POST /v1/captures/:id/zoom`).
@@ -200,5 +240,7 @@ module.exports = {
   saveCaptureFiles,
   deleteCaptureFiles,
   removeCapturesDirectory,
+  clearZoomTempFiles,
+  sweepOrphanCaptureFiles,
   cropCaptureRegion,
 };

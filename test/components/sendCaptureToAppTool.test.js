@@ -129,4 +129,53 @@ test("send_capture_to_app forwards active captureId and reports sent vs awaiting
   const missing = await tool.execute({ target: "UnknownApp" });
   assert.equal(missing.success, false);
   assert.match(missing.displayText, /Claude Code, Cursor/);
+
+  // Clipboard fallback / opened-url / clipboard-only report status: "copied" (never "sent").
+  activeCaptureId = "cap-42";
+  nextResult = {
+    success: true,
+    delivered: false,
+    fallbackCopied: true,
+    targetLabel: "Claude",
+    mode: "image-then-text",
+  };
+  const copied = await tool.execute({ target: "Claude", prompt: "Fix alignment" });
+  assert.equal(copied.success, true);
+  assert.equal(copied.data.status, "copied");
+  assert.equal(
+    isUnbackedClaim("I've sent the screenshot to Claude.", {
+      turnCalls: [
+        {
+          id: "c3",
+          name: "send_capture_to_app",
+          arguments: "{}",
+          status: "completed",
+          metadata: copied.data,
+        },
+      ],
+      earlierCalls: [],
+      isOffered: (name) => name === "send_capture_to_app",
+      request: { text: "Send this to Claude" },
+    }),
+    true
+  );
+
+  // Earlier send to Claude cannot back a claim about sending to Cursor.
+  assert.equal(
+    isUnbackedClaim("It was sent to Cursor.", {
+      turnCalls: [],
+      earlierCalls: [
+        {
+          id: "c1",
+          name: "send_capture_to_app",
+          arguments: "{}",
+          status: "completed",
+          metadata: sent.data,
+        },
+      ],
+      isOffered: (name) => name === "send_capture_to_app",
+      request: { text: "Did you send it to Cursor?" },
+    }),
+    true
+  );
 });

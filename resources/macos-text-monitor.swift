@@ -127,7 +127,9 @@ if CommandLine.arguments.count >= 4 && CommandLine.arguments[1] == "--raise-wind
         exit(1)
     }
     let targetTitle = CommandLine.arguments[3]
+    AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.5)
     let appElement = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(appElement, 0.5)
     var windowsValue: CFTypeRef?
     let err = AXUIElementCopyAttributeValue(appElement, kAXWindowsAttribute as CFString, &windowsValue)
     if err == .success, let axWindows = windowsValue as? [AXUIElement] {
@@ -136,6 +138,11 @@ if CommandLine.arguments.count >= 4 && CommandLine.arguments[1] == "--raise-wind
             if AXUIElementCopyAttributeValue(axWin, kAXTitleAttribute as CFString, &titleValue) == .success,
                let title = titleValue as? String,
                title == targetTitle {
+                var minimizedValue: CFTypeRef?
+                if AXUIElementCopyAttributeValue(axWin, kAXMinimizedAttribute as CFString, &minimizedValue) == .success,
+                   let minimized = minimizedValue as? Bool, minimized {
+                    AXUIElementSetAttributeValue(axWin, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+                }
                 AXUIElementSetAttributeValue(axWin, kAXMainAttribute as CFString, kCFBooleanTrue)
                 let raised = AXUIElementPerformAction(axWin, kAXRaiseAction as CFString)
                 exit(raised == .success ? 0 : 1)

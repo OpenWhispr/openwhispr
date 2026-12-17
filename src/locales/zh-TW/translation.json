@@ -2338,6 +2338,7 @@
         "description": "邊說邊圈出螢幕上的任何內容，並將帶標註的擷取畫面直接傳送給你的 AI 代理",
         "enableLabel": "啟用螢幕標註",
         "enableDescription": "透過快捷鍵凍結螢幕，邊聽寫邊圈出介面元素，並直接傳送到 Claude、ChatGPT、Gemini、Antigravity、Cursor 或 Grok",
+        "policyBlocked": "螢幕標註已由您的組織原則停用。",
         "permissionTitle": "需要螢幕錄製權限",
         "permissionDescription": "請在系統設定中授予螢幕錄製權限，讓 OpenWhispr 能擷取你要標註的螢幕。",
         "permissionRelaunch": "權限已授予——請重新啟動 OpenWhispr，讓 macOS 套用螢幕錄製權限。",

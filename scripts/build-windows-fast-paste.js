@@ -54,11 +54,6 @@ function isBinaryUpToDate() {
 }
 
 function readCapabilities(binaryPath) {
-  // The capability probe executes the binary, which is only possible on
-  // Windows itself; when cross-packaging, trust the downloaded artifact.
-  if (process.platform !== "win32") {
-    return "selection-copy-v1 annotate-v1";
-  }
   try {
     const result = spawnSync(binaryPath, ["--capabilities"], {
       stdio: "pipe",

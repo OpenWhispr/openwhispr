@@ -2502,9 +2502,10 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   annotateAutoSubmit: readBoolean("annotateAutoSubmit", false),
   annotateCropMode: readString("annotateCropMode", "full") === "region" ? "region" : "full",
   annotateSaveCaptures: readBoolean("annotateSaveCaptures", false),
-  annotateCaptureRetentionDays: snapAnnotateRetention(
-    Number(readString("annotateCaptureRetentionDays", "30"))
-  ),
+  annotateCaptureRetentionDays: (() => {
+    const raw = readString("annotateCaptureRetentionDays", "30").trim();
+    return snapAnnotateRetention(raw === "" ? 30 : Number(raw));
+  })(),
   annotateTargetByContext: parseAnnotateTargetByContext(readString("annotateTargetByContext", "")),
   emailDraftTarget: normalizeEmailDraftTarget(readString("emailDraftTarget", "auto")),
   defaultSummaryTemplateId: readString("defaultSummaryTemplateId", GENERATE_NOTES_KEY),
@@ -4932,6 +4933,8 @@ export async function initializeSettings(): Promise<void> {
         // Main registers the hotkey from the saved key alone, so a saved key
         // means the feature is on.
         if (!state.annotateEnabled) createBooleanSetter("annotateEnabled")(true);
+      } else if (typeof envKey === "string" && state.annotateKey) {
+        createStringSetter("annotateKey")("");
       }
     } catch (err) {
       logger.warn(
@@ -5199,7 +5202,8 @@ export async function initializeSettings(): Promise<void> {
     } else if (key === SHARED_HINTS_KEY) {
       value = parseSharedHints(newValue, localStorage.getItem(ACTIVE_WORKSPACE_STORAGE_KEY));
     } else if (NUMERIC_SETTINGS.has(key)) {
-      const parsed = Number(newValue);
+      const trimmed = typeof newValue === "string" ? newValue.trim() : "";
+      const parsed = trimmed === "" ? Number.NaN : Number(trimmed);
       if (Number.isNaN(parsed)) {
         value =
           key === "audioRetentionDays" || key === "annotateCaptureRetentionDays"

@@ -8,10 +8,22 @@ const Module = require("node:module");
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ow-captures-bridge-"));
 const origLoad = Module._load;
 
+const broadcastChannels = [];
 Module._load = function (request, _parent, _isMain) {
   if (request === "electron") {
     return {
       app: { getPath: () => tmpRoot },
+      BrowserWindow: {
+        getAllWindows: () => [
+          {
+            isDestroyed: () => false,
+            webContents: {
+              isDestroyed: () => false,
+              send: (channel) => broadcastChannels.push(channel),
+            },
+          },
+        ],
+      },
       nativeImage: {
         createFromPath: (filePath) => {
           const exists = fs.existsSync(filePath);
@@ -29,7 +41,12 @@ Module._load = function (request, _parent, _isMain) {
   return origLoad.apply(this, arguments);
 };
 
-const { saveCaptureFiles, cropCaptureRegion } = require("../../src/helpers/captureStorage");
+const {
+  saveCaptureFiles,
+  cropCaptureRegion,
+  resolveContainedCapturePath,
+  sweepOrphanCaptureFiles,
+} = require("../../src/helpers/captureStorage");
 const CliBridge = require("../../src/helpers/cliBridge");
 Module._load = origLoad;
 
@@ -58,7 +75,7 @@ test("captureStorage saves annotated and raw PNGs and clamps zoom crops", () => 
   assert.equal(fs.readFileSync(cropped.path, "utf8"), "CROPPED:1800,900,200,100");
 });
 
-test("CliBridge exposes /v1/captures list, get, zoom, and delete routes", async () => {
+test("CliBridge exposes /v1/captures list, get, zoom, and delete routes", async (t) => {
   const { imagePath, rawImagePath } = saveCaptureFiles({
     pngBuffer: Buffer.from("ANNOTATED_2"),
     rawPngBuffer: Buffer.from("RAW_2"),
@@ -123,11 +140,37 @@ test("CliBridge exposes /v1/captures list, get, zoom, and delete routes", async 
   const zoomed = await dispatch("POST", "/v1/captures/1/zoom", {
     body: { x: 100, y: 200, w: 300, h: 150, raw: true },
   });
+  t.after(() => fs.rmSync(zoomed.data.path, { force: true }));
   assert.equal(zoomed.data.capture_id, 1);
   assert.equal(zoomed.data.raw, true);
   assert.equal(zoomed.data.width, 300);
   assert.equal(zoomed.data.height, 150);
   assert.equal(fs.existsSync(zoomed.data.path), true);
+
+  // Rejects symlinks inside the captures directory and sibling-prefix escapes.
+  const capturesDir = path.join(tmpRoot, "captures");
+  const outsideFile = path.join(tmpRoot, "outside.png");
+  fs.writeFileSync(outsideFile, "SECRET");
+  const symlinkInside = path.join(capturesDir, "evil-link.png");
+  fs.symlinkSync(outsideFile, symlinkInside);
+  assert.equal(resolveContainedCapturePath(symlinkInside, capturesDir), null);
+  assert.equal(
+    resolveContainedCapturePath(path.join(capturesDir, "..", "outside.png"), capturesDir),
+    null
+  );
+
+  // Orphan capture cleanup removes unreferenced old capture-*.png while preserving referenced ones.
+  const orphanFile = path.join(capturesDir, "capture-20250101-000000-aaaaaa.png");
+  fs.writeFileSync(orphanFile, "ORPHAN");
+  const oldDate = new Date(Date.now() - 10 * 60 * 1000);
+  fs.utimesSync(orphanFile, oldDate, oldDate);
+  const swept = sweepOrphanCaptureFiles([imagePath, rawImagePath], {
+    dir: capturesDir,
+    minAgeMs: 5 * 60 * 1000,
+  });
+  assert.equal(swept, 1);
+  assert.equal(fs.existsSync(orphanFile), false);
+  assert.equal(fs.existsSync(imagePath), true);
 
   // Rejects negative coords and coerced non-numbers (null, "", true).
   await assert.rejects(
@@ -140,8 +183,6 @@ test("CliBridge exposes /v1/captures list, get, zoom, and delete routes", async 
   );
 
   // Rejects files outside the captures directory (path traversal / symlink containment).
-  const outsideFile = path.join(tmpRoot, "outside.png");
-  fs.writeFileSync(outsideFile, "SECRET");
   assert.throws(
     () => cropCaptureRegion(outsideFile, { x: 0, y: 0, w: 10, h: 10 }),
     (err) => err.code === "NOT_FOUND"
@@ -194,9 +235,12 @@ test("CliBridge exposes /v1/captures list, get, zoom, and delete routes", async 
     databaseManager: fakeDb,
     effectivePolicyManager: refusing.blocked,
   });
+  broadcastChannels.length = 0;
   const deleteRoute = blockedBridge._matchRoute("DELETE", "/v1/captures/1");
   await deleteRoute.handler({ params: deleteRoute.params, query: new URLSearchParams(), body: {} });
+  await new Promise((r) => setImmediate(r));
   assert.equal(rows.size, 0);
   assert.equal(fs.existsSync(imagePath), false);
   assert.equal(fs.existsSync(rawImagePath), false);
+  assert.deepEqual(broadcastChannels, ["saved-captures-changed"]);
 });

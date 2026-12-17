@@ -271,15 +271,17 @@ test("Esc closes the overlay from main, notifies renderer to stop mic, and keeps
   assert.equal(manager.isOpen(), false);
 });
 
-test("a submit that ends the session resets the voice state", async () => {
+test("a stale submit leaves a newer active session intact while policy-blocked ends it and resets voice", async () => {
   const stale = await openSession();
   assert.deepEqual(await stale.manager.submit(stale.event, { sessionId: "other" }), {
     success: false,
     error: "stale_session",
   });
+  assert.equal(stale.manager.isRecording(), true);
+  assert.equal(stale.manager.isOpen(), true);
+  assert.equal(stale.win.isVisible(), true);
+  stale.manager.cancel(stale.event);
   assert.equal(stale.manager.isRecording(), false);
-  assert.equal(stale.manager.isOpen(), false);
-  assert.equal(stale.win.isVisible(), false);
 
   let blockedNow = false;
   const blocked = await openSession({ isScreenContextBlocked: () => blockedNow });
@@ -643,4 +645,62 @@ test("confirmAssistantAttachAndSubmit confirms active crop and flags submitVoice
   assert.equal(attachResult.success, true);
   assert.equal(attachResult.submitVoice, true);
   assert.equal(attachResult.attachment.width, 500);
+});
+
+test("deliverAttachedCapture returns target_not_found when targetQuery matches nothing without a stashed capture", async () => {
+  createdWindows.length = 0;
+  const agentWin = new FakeBrowserWindow({});
+  const wm = makeWindowManager({
+    agentWindow: { window: agentWin, isRecording: () => false },
+    textEditMonitor: {
+      captureTargetPid: async () => 123,
+      getTargetWindowBounds: async () => ({ x: 0, y: 0, width: 1440, height: 900 }),
+      listRunningWindows: async () => [
+        {
+          pid: 555,
+          appName: "Cursor",
+          bundleId: "com.todesktop.230313mzl4w4u92",
+          windowTitles: ["Cursor"],
+        },
+      ],
+    },
+  });
+  const manager = new AnnotateWindowManager(wm, { platform: "darwin" });
+
+  const res = await manager.deliverAttachedCapture(eventFrom(agentWin), {
+    target: "NonexistentApp",
+    prompt: "Check this",
+  });
+  assert.equal(res.success, false);
+  assert.equal(res.error, "target_not_found");
+  assert.deepEqual(res.availableTargets, ["Cursor"]);
+  assert.equal(manager.isOpen(), false);
+});
+
+test("confirmAssistantAttachAndSubmit requires ready and dismissAssistantAttach settles without re-showing hidden agentWindow", async () => {
+  createdWindows.length = 0;
+  const agentWin = new FakeBrowserWindow({});
+  agentWin.show();
+  let showCallsAfterHide = 0;
+  const wm = makeWindowManager({
+    agentWindow: { window: agentWin, layout: "pill", isRecording: () => true, keyboardFocus: true },
+  });
+  const manager = new AnnotateWindowManager(wm, { platform: "linux" });
+
+  const pendingAttach = manager.openForAssistantAttach(eventFrom(agentWin));
+  await new Promise((r) => setTimeout(r, 80));
+  // Before renderer signals ready, confirmAssistantAttachAndSubmit must not leak _submitVoiceAfterAttach.
+  assert.equal(manager.confirmAssistantAttachAndSubmit(), false);
+  assert.equal(manager._submitVoiceAfterAttach, false);
+
+  agentWin.show = () => {
+    showCallsAfterHide += 1;
+  };
+  agentWin.showInactive = () => {
+    showCallsAfterHide += 1;
+  };
+  manager.dismissAssistantAttach();
+  const result = await pendingAttach;
+  assert.deepEqual(result, { success: false, cancelled: true });
+  assert.equal(showCallsAfterHide, 0);
 });

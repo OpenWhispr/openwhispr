@@ -85,11 +85,12 @@ class AgentWindowManager {
     const windowManager = this.windowManager;
     if (windowManager._onboardingActive || windowManager.hotkeyManager.isInListeningMode()) return;
     if (windowManager.isDictationActive()) return;
-    if (windowManager.annotateWindow?.isOpen?.()) {
+    if (windowManager.annotateWindow?.isOpen?.() || windowManager.annotateWindow?.opening) {
       // Pressing the Voice Assistant hotkey while cropping in assistant-attach
       // mode while actively recording attaches the selection and submits the take.
       if (
         this.isRecording() &&
+        windowManager.annotateWindow.isOpen?.() &&
         windowManager.annotateWindow.activeSession?.mode === "assistant-attach"
       ) {
         windowManager.annotateWindow.confirmAssistantAttachAndSubmit?.();
@@ -114,7 +115,13 @@ class AgentWindowManager {
     const windowManager = this.windowManager;
     if (windowManager._onboardingActive || windowManager.hotkeyManager.isInListeningMode()) return;
     // The typing layout takes the keyboard, and with it a dictation's paste.
-    if (windowManager.isDictationActive() || windowManager.annotateWindow?.isOpen?.()) return;
+    if (
+      windowManager.isDictationActive() ||
+      windowManager.annotateWindow?.isOpen?.() ||
+      windowManager.annotateWindow?.opening
+    ) {
+      return;
+    }
     this._ensureWindow();
     void this._show(async () => this._cursorDisplay());
     this._send("agent-window-open", { layout });
@@ -212,15 +219,15 @@ class AgentWindowManager {
         : 0;
     this.wide = request.layout === "pill" && request.wide === true;
     this._applyBounds();
-    if (refocus) this._setKeyboardFocus(focus);
+    const annotateActive = Boolean(
+      this.windowManager.annotateWindow?.isOpen?.() || this.windowManager.annotateWindow?.opening
+    );
+    if (refocus && !(focus && annotateActive)) this._setKeyboardFocus(focus);
     return true;
   }
 
   hide(event) {
     if (!isFromWindow(event, this.window)) return false;
-    if (this.windowManager.annotateWindow?.activeSession?.mode === "assistant-attach") {
-      this.windowManager.annotateWindow.dismiss();
-    }
     this._hide();
     return true;
   }
@@ -379,6 +386,7 @@ class AgentWindowManager {
     this.linuxFocusRequest = null;
     clearTimeout(this.linuxFocusRetry);
     this._applyVoiceState("idle");
+    this.windowManager.annotateWindow?.dismissAssistantAttach?.();
   }
 
   _send(channel, payload, isCurrent) {
@@ -463,6 +471,7 @@ class AgentWindowManager {
     // pill on Windows) or flash a remap on Linux.
     if (win.isVisible()) win.hide();
     this._setKeyboardFocus(false);
+    this.windowManager.annotateWindow?.dismissAssistantAttach?.();
     // Shrunk while hidden, so the next show never paints a stale modal frame.
     this.layout = "pill";
     this.contentHeight = 0;

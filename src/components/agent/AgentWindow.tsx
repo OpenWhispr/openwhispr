@@ -231,11 +231,26 @@ export default function AgentWindow() {
   const selectingRegionRef = useRef(false);
   selectingRegionRef.current = selectingRegion;
   const [previewAttachmentOpen, setPreviewAttachmentOpen] = useState(false);
+  const previewAttachmentOpenRef = useRef(false);
+  previewAttachmentOpenRef.current = previewAttachmentOpen;
   const lastCaptureIdRef = useRef<string | null>(null);
+  const activeTurnCaptureIdRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!state.attachment?.manual) setPreviewAttachmentOpen(false);
-  }, [state.attachment]);
+    if (!state.attachment?.manual || state.layout !== "modal" || !state.visible) {
+      setPreviewAttachmentOpen(false);
+    }
+  }, [state.attachment, state.layout, state.visible]);
+
+  useEffect(() => {
+    if (screenContextAllowed) return;
+    if (stateRef.current.attachment || lastCaptureIdRef.current || activeTurnCaptureIdRef.current) {
+      lastCaptureIdRef.current = null;
+      activeTurnCaptureIdRef.current = null;
+      dispatch({ type: "setAttachment", attachment: null });
+      void window.electronAPI?.annotateClearAttachedCapture?.().catch(() => {});
+    }
+  }, [dispatch, screenContextAllowed]);
 
   useEffect(() => {
     let active = true;
@@ -253,7 +268,10 @@ export default function AgentWindow() {
   const canSelectRegion =
     agentAllowed && screenContextAllowed && screenCaptureSupported && !refusal;
   const getActiveCaptureId = useCallback(
-    () => stateRef.current.attachment?.captureId ?? lastCaptureIdRef.current,
+    () =>
+      chatBusyRef.current
+        ? activeTurnCaptureIdRef.current
+        : (stateRef.current.attachment?.captureId ?? lastCaptureIdRef.current),
     []
   );
 
@@ -413,6 +431,7 @@ export default function AgentWindow() {
   const keyboardWanted =
     state.layout !== "pill" &&
     (state.input === "keyboard" ||
+      previewAttachmentOpen ||
       ((state.layout === "modal" || standalone) && (cardClicked || awaitsTypedAnswer(messages))));
   const surfaceFocus = keyboardWanted && !movedAway;
 
@@ -521,9 +540,6 @@ export default function AgentWindow() {
       const current = stateRef.current;
       const selectedContext = extras ? extras.selectedContext : current.selectedContext;
       const attachment = extras ? extras.attachment : current.attachment;
-      if (attachment?.captureId) {
-        lastCaptureIdRef.current = attachment.captureId;
-      }
       // A wake-word command can arrive while a reply runs; it waits rather
       // than being lost or cutting the reply off. A question waiting
       // meanwhile is answered on its card, never with the command, as with
@@ -538,6 +554,16 @@ export default function AgentWindow() {
           attachment: attachment ?? null,
         });
         return;
+      }
+      if (attachment?.captureId) {
+        lastCaptureIdRef.current = attachment.captureId;
+        activeTurnCaptureIdRef.current = attachment.captureId;
+      } else if (attachment) {
+        // A fresh automatic full-screen capture supersedes an older turn's manual capture.
+        lastCaptureIdRef.current = null;
+        activeTurnCaptureIdRef.current = null;
+      } else {
+        activeTurnCaptureIdRef.current = lastCaptureIdRef.current;
       }
       busyRef.current = true;
       // Main points this request's Slack posts at the latest press's window.
@@ -780,6 +806,8 @@ export default function AgentWindow() {
   const listening = voice.status === "recording" || voice.opening;
   const listeningRef = useRef(listening);
   listeningRef.current = listening;
+  const voiceStopRef = useRef(voice.stop);
+  voiceStopRef.current = voice.stop;
   const transcribing = voice.status === "transcribing";
   // While a turn runs, Mic only answers the card it waits on.
   const micBlocked = (busy && (!replyCard || editingSelection)) || transcribing;
@@ -823,7 +851,7 @@ export default function AgentWindow() {
     wide:
       state.layout === "pill" &&
       (state.notice !== null ||
-        (listening && canSelectRegion) ||
+        (listening && canSelectRegion && !selectingRegion) ||
         (pendingCard !== null && !listening && !transcribing)),
   });
 
@@ -986,8 +1014,13 @@ export default function AgentWindow() {
     droppedTakeRef.current = takeRef.current;
     pressRef.current += 1;
     pressCaptureRef.current = null;
-    if (lastCaptureIdRef.current || stateRef.current.attachment?.captureId) {
+    if (
+      lastCaptureIdRef.current ||
+      activeTurnCaptureIdRef.current ||
+      stateRef.current.attachment?.captureId
+    ) {
       lastCaptureIdRef.current = null;
+      activeTurnCaptureIdRef.current = null;
       void window.electronAPI?.annotateClearAttachedCapture?.().catch(() => {});
     }
     dispatch({ type: "setAttachment", attachment: null });
@@ -1086,6 +1119,10 @@ export default function AgentWindow() {
     // While the screen-region overlay is open, Esc belongs to the overlay and
     // must not cancel an active voice take via the global cancel hotkey.
     if (selectingRegionRef.current) return;
+    if (previewAttachmentOpenRef.current) {
+      setPreviewAttachmentOpen(false);
+      return;
+    }
     if (selectionEditRef.current) {
       dropTake();
       return;
@@ -1143,9 +1180,6 @@ export default function AgentWindow() {
       if (refuseIfRestricted()) return;
       setRefusal(null);
       if (!stateRef.current.visible) dispatch({ type: "show", layout: "pill", input: "voice" });
-      if (command.attachment?.captureId) {
-        lastCaptureIdRef.current = command.attachment.captureId;
-      }
       submit(command.text, false, {
         selectedContext: command.selectedContext
           ? { text: command.selectedContext.text, sourceMessageId: "", source: "external" }
@@ -1308,21 +1342,28 @@ export default function AgentWindow() {
   }, [dispatch, nudge]);
 
   const handleSelectRegion = useCallback(async () => {
-    if (refuseIfRestricted() || !canSelectRegion || selectingRegion || busy) return;
+    if (refuseIfRestricted() || !canSelectRegion || selectingRegionRef.current || busy) return;
     // Keep any active voice recording running uninterrupted while the user
     // selects a screen region; Annotate's assistant-attach mode never touches the mic.
     openedByTakeRef.current = false;
     nudge.cancel();
+    selectingRegionRef.current = true;
     setSelectingRegion(true);
     try {
       const result = await window.electronAPI?.annotateOpenForAssistant?.();
+      if (!stateRef.current.visible) return;
       if (result?.success && result.attachment) {
-        lastCaptureIdRef.current = result.attachment.captureId;
+        // Explicit screenshot Q&A should stay in the assistant instead of pasting
+        // into an external field captured before the crop started.
+        cancelCaretDelivery();
+        if (!busyRef.current) {
+          lastCaptureIdRef.current = result.attachment.captureId;
+        }
         dispatch({ type: "setAttachment", attachment: result.attachment });
         // Pressing the Voice Assistant hotkey while cropping confirms the region
         // and submits the in-flight voice recording in one seamless step.
         if (result.submitVoice && listeningRef.current) {
-          voice.stop("submit");
+          voiceStopRef.current("submit");
         }
       } else if (result?.error === "needs_relaunch") {
         dispatch({ type: "notice", notice: "agentWindow.notices.screenRecordingRelaunch" });
@@ -1330,9 +1371,10 @@ export default function AgentWindow() {
         dispatch({ type: "notice", notice: "agentWindow.notices.screenRecordingRequired" });
       }
     } finally {
+      selectingRegionRef.current = false;
       setSelectingRegion(false);
     }
-  }, [busy, canSelectRegion, dispatch, nudge, refuseIfRestricted, selectingRegion, voice]);
+  }, [busy, canSelectRegion, cancelCaretDelivery, dispatch, nudge, refuseIfRestricted]);
 
   const handlePillAction = (button: AgentPillButton) => {
     // While the full-screen crop overlay is open, the elevated pill only allows Close.
@@ -1483,7 +1525,8 @@ export default function AgentWindow() {
         onDraftChange={(draft) => dispatch({ type: "setDraft", draft })}
         onSubmit={(text) => {
           const finalText =
-            text.trim() || (hasManualAttachment ? t("annotate.assistantDefaultPrompt") : "");
+            text.trim() ||
+            (!answering && hasManualAttachment ? t("annotate.assistantDefaultPrompt") : "");
           if (!finalText) return;
           if (card && answering) answerQuestion(card.key, finalText);
           else submit(finalText, true);
@@ -1505,8 +1548,8 @@ export default function AgentWindow() {
         onMic={inModal ? () => void startListening() : undefined}
         onSelectRegion={canSelectRegion ? () => void handleSelectRegion() : undefined}
         regionDisabled={selectingRegion || busy}
-        hasAttachment={hasManualAttachment}
-        onBackspaceEmpty={hasManualAttachment ? removeManualAttachment : undefined}
+        hasAttachment={hasManualAttachment && !answering}
+        onBackspaceEmpty={hasManualAttachment && !answering ? removeManualAttachment : undefined}
         micDisabled={micBlocked}
         micUnavailableHint={micHint}
         focused={

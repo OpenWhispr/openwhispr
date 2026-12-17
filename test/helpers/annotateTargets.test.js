@@ -532,4 +532,23 @@ test("resolveTargetForAppQuery resolves coding agents, Claude fallback to CLI, a
   ]);
   assert.equal(resolveTargetForAppQuery(withDesktopClaude, "Claude")?.id, "claude");
   assert.equal(resolveTargetForAppQuery(withDesktopClaude, "Claude Code")?.id, "claude-code");
+
+  // Non-ASCII, punctuation-only, and generic partial queries never match arbitrary running targets.
+  assert.equal(resolveTargetForAppQuery(cliOnly, "メモ"), null);
+  assert.equal(resolveTargetForAppQuery(cliOnly, "..."), null);
+  assert.equal(resolveTargetForAppQuery(cliOnly, "code"), null);
+  assert.equal(resolveTargetForAppQuery(cliOnly, "ant"), null);
+  assert.equal(resolveTargetForAppQuery(cliOnly, "Ghostty")?.id, "claude-code");
+});
+
+test("cliCommandName ignores absolute-path arguments and isTerminalWindow avoids generic multi-word apps", () => {
+  assert.equal(cliCommandName("/usr/bin/vim /Users/alice/claude"), null);
+  assert.equal(cliCommandName("/usr/bin/tail /var/log/codex"), null);
+  assert.equal(cliCommandName("node /Users/alice/app.js /Users/bob/claude"), null);
+  assert.equal(cliCommandName("/Users/Jane Doe/.local/bin/claude --model opus"), "claude");
+
+  assert.equal(isTerminalWindow({ appName: "Wave Accounting" }), false);
+  assert.equal(isTerminalWindow({ appName: "Hyper Notes" }), false);
+  assert.equal(isTerminalWindow({ appName: "Wave", exeName: "Wave.exe" }), true);
+  assert.equal(isTerminalWindow({ appName: "Hyper" }), true);
 });

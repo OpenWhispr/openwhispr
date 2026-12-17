@@ -878,6 +878,7 @@ class CliBridge {
           throw err;
         }
         deleteCaptureFiles([result.capture.image_path, result.capture.raw_image_path]);
+        setImmediate(() => broadcastToWindows("saved-captures-changed"));
         return NO_CONTENT;
       }),
     ];

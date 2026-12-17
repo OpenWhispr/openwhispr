@@ -3110,6 +3110,7 @@
         "description": "Circle anything on screen while speaking and send the annotated capture straight to your AI agent",
         "enableLabel": "Enable screen annotation",
         "enableDescription": "Freeze your screen on shortcut, circle UI elements while dictating, and route directly to Claude, ChatGPT, Gemini, Antigravity, Cursor, or Grok",
+        "policyBlocked": "Screen annotation is disabled by your organization’s policy.",
         "permissionTitle": "Screen Recording permission required",
         "permissionDescription": "Grant Screen Recording access in System Settings so OpenWhispr can capture the display you annotate.",
         "permissionRelaunch": "Permission granted — relaunch OpenWhispr for macOS to apply Screen Recording access.",

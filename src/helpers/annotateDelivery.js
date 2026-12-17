@@ -108,9 +108,10 @@ async function activateTargetWindow(
 
     // An already-frontmost Chromium app loses its field's focus when activated
     // again (#668), so it is left alone unless a specific background window must
-    // be raised first.
+    // be raised first. For `previous`, the already-frontmost window IS the one
+    // the user invoked Annotate from.
     if (hasPid && (await textEditMonitor?._readFrontmostPid?.()) === target.pid) {
-      if (needsWindowRaise) {
+      if (needsWindowRaise && target.id !== "previous") {
         const raised = await textEditMonitor.raiseWindowByTitle(target.pid, target.matchedTitle);
         if (!raised) return false;
         await delay(ACTIVATION_SETTLE_MS);
@@ -124,7 +125,7 @@ async function activateTargetWindow(
     if (!activated) return false;
     if (needsWindowRaise) {
       const raised = await textEditMonitor.raiseWindowByTitle(target.pid, target.matchedTitle);
-      if (!raised) return false;
+      if (!raised && target.id !== "previous") return false;
     }
     await delay(ACTIVATION_SETTLE_MS);
     return true;
@@ -282,6 +283,7 @@ async function deliverAnnotation({
   const validateTarget = canVerifyFrontmost ? confirmTarget : undefined;
 
   let imageAlreadyPasted = false;
+  let terminalFallbackText = null;
   try {
     if (resolvedTarget.deliveryMode === "path-and-text") {
       const { cliAgentId } = resolvedTarget;
@@ -290,6 +292,7 @@ async function deliverAnnotation({
         cleanTranscript,
         cliAgentId
       );
+      terminalFallbackText = `${primaryText}${followUpText || ""}`;
       const pasteOptions = {
         allowClipboardFallback: true,
         targetWindow,
@@ -299,20 +302,32 @@ async function deliverAnnotation({
       // Each paste restores the clipboard it found, and the second starts once the
       // first has restored, so the pair ends on the user's own clipboard.
       let lastPaste = await clipboardManager.pasteText(primaryText, pasteOptions);
-      if (followUpText && lastPaste?.pasted !== false) {
+      let unpastedText = null;
+      if (lastPaste?.pasted === false) {
+        unpastedText = `${primaryText}${followUpText || ""}`;
+      } else if (followUpText) {
         await lastPaste?.restoreComplete;
         await delay(SPLIT_PASTE_SETTLE_MS);
         lastPaste = await clipboardManager.pasteText(followUpText, pasteOptions);
-      } else if (followUpText && lastPaste?.pasted === false) {
-        // Primary paste fell back to clipboard: keep the full combined prompt so
-        // the spoken transcript isn't dropped behind the image path alone.
-        try {
-          const { clipboard } = require("electron");
-          clipboard?.writeText?.(`${primaryText}${followUpText}`);
-        } catch {}
+        if (lastPaste?.pasted === false) {
+          unpastedText = followUpText;
+        }
       }
 
       if (lastPaste?.pasted === false) {
+        // Target-changed restores the original clipboard; wait for that restore
+        // before placing the unpasted text on the clipboard for manual paste.
+        await lastPaste?.restoreComplete;
+        if (unpastedText) {
+          try {
+            if (typeof clipboardManager.writeClipboard === "function") {
+              await clipboardManager.writeClipboard(unpastedText);
+            } else {
+              const { clipboard } = require("electron");
+              clipboard?.writeText?.(unpastedText);
+            }
+          } catch {}
+        }
         notify(t("copiedForTitle"), t("pasteUnavailableBody"));
       }
 
@@ -322,15 +337,17 @@ async function deliverAnnotation({
         Boolean(cliAgentId) &&
         resolvedTarget.autoSubmitSafe !== false &&
         lastPaste?.pasted !== false;
+      let autoSubmitted = false;
       if (allowAutoSubmit) {
         await lastPaste?.restoreComplete;
         await delay(80);
-        await clipboardManager.pressEnter({ confirmTarget });
+        autoSubmitted = Boolean(await clipboardManager.pressEnter({ confirmTarget }));
       }
 
       return {
         success: true,
         delivered: lastPaste?.pasted !== false,
+        autoSubmitted,
         fallbackCopied: lastPaste?.pasted === false,
         mode: "path-and-text",
         targetLabel: resolvedTarget.label,
@@ -358,6 +375,7 @@ async function deliverAnnotation({
     return {
       success: true,
       delivered: result?.pasted !== false,
+      autoSubmitted: Boolean(result?.autoSubmitted),
       fallbackCopied: result?.pasted === false,
       reason: result?.reason,
       mode: "image-then-text",
@@ -370,12 +388,17 @@ async function deliverAnnotation({
       { error: error.message, targetId: resolvedTarget.id },
       "annotate"
     );
-    // If the image already pasted and only the text paste threw, preserve the
-    // transcript on the clipboard instead of overwriting it with the image.
-    if (imageAlreadyPasted && cleanTranscript) {
+    // Preserve text prompt on clipboard when image already pasted or for terminal
+    // path-and-text delivery where users expect the path + prompt text.
+    const textFallback = (imageAlreadyPasted && cleanTranscript) || terminalFallbackText || null;
+    if (textFallback) {
       try {
-        const { clipboard } = require("electron");
-        clipboard?.writeText?.(cleanTranscript);
+        if (typeof clipboardManager.writeClipboard === "function") {
+          await clipboardManager.writeClipboard(textFallback);
+        } else {
+          const { clipboard } = require("electron");
+          clipboard?.writeText?.(textFallback);
+        }
       } catch {}
       notify(t("copiedForTitle"), t("pasteFailedBody"));
       return {

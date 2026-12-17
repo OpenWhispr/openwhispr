@@ -1990,10 +1990,10 @@ class ClipboardManager {
     // Wayland's physical fallback is always Shift+Insert to avoid KEY_V's layout-sensitive position.
     const buildYdotoolArgs = () => {
       const legacyYdotool = this._isYdotoolLegacy();
-      if (isWayland || useShiftInsert) {
+      if (!forceCtrlV && (isWayland || useShiftInsert)) {
         return legacyYdotool ? ["key", "shift+Insert"] : ["key", "42:1", "110:1", "110:0", "42:0"];
       }
-      if (isTerminalTarget) {
+      if (!forceCtrlV && isTerminalTarget) {
         return legacyYdotool
           ? ["key", "ctrl+shift+v"]
           : ["key", "29:1", "42:1", "47:1", "47:0", "42:0", "29:0"];
@@ -2109,10 +2109,9 @@ class ClipboardManager {
           if (!this._canAccessUinput({ refresh: true })) {
             throw new Error("/dev/uinput is not writable, skipping uinput");
           }
-          const args = [
-            "--uinput",
-            isCosmic && signalsMatch("warp") ? "--terminal" : "--shift-insert",
-          ];
+          const args = forceCtrlV
+            ? ["--uinput"]
+            : ["--uinput", isCosmic && signalsMatch("warp") ? "--terminal" : "--shift-insert"];
           try {
             await spawnFastPaste(args, "uinput");
           } catch (error) {
@@ -2145,8 +2144,8 @@ class ClipboardManager {
               // non-Latin layout there is no XK_v, so Ctrl+V arrives as Ctrl alone
               // while the helper still exits 0 (#2055). Insert is in every layout,
               // but Warp binds paste to Ctrl+Shift+V only.
-              shiftInsert: useShiftInsert || (isKde && !signalsMatch("warp")),
-              terminal: isTerminalTarget,
+              shiftInsert: !forceCtrlV && (useShiftInsert || (isKde && !signalsMatch("warp"))),
+              terminal: !forceCtrlV && isTerminalTarget,
             });
             this.safeLog("✅ Paste successful using linux-fast-paste --portal (RemoteDesktop)");
             return { restoreComplete: restoreClipboard() };
@@ -2889,7 +2888,7 @@ Would you like to open System Settings now?`;
     clipboard.writeImage(image);
   }
 
-  async _sendRawPasteShortcut({ targetWindow } = {}) {
+  async _sendRawPasteShortcut({ targetWindow, validateTarget } = {}) {
     const platform = process.platform;
     if (platform === "darwin") {
       const fastPasteBinary = this.resolveFastPasteBinary();
@@ -2932,13 +2931,24 @@ Would you like to open System Settings now?`;
       return { pasted: true };
     }
 
-    if (platform === "win32") {
-      const res = await this.pasteWindows(null, { targetWindow });
-      return { pasted: res?.pasted !== false, reason: res?.reason };
-    }
+    const forwardOptions = {
+      targetWindow,
+      ...(validateTarget ? { validateTarget } : {}),
+    };
+    try {
+      if (platform === "win32") {
+        const res = await this.pasteWindows(null, forwardOptions);
+        return { pasted: res?.pasted !== false, reason: res?.reason };
+      }
 
-    const res = await this.pasteLinux(null, { targetWindow, forceCtrlV: true });
-    return { pasted: res?.pasted !== false, reason: res?.reason };
+      const res = await this.pasteLinux(null, { ...forwardOptions, forceCtrlV: true });
+      return { pasted: res?.pasted !== false, reason: res?.reason };
+    } catch (error) {
+      if (error?.code === "PASTE_TARGET_CHANGED") {
+        return { pasted: false, reason: "target-changed" };
+      }
+      throw error;
+    }
   }
 
   resolveWindowsAnnotateBinary() {
@@ -3063,15 +3073,10 @@ Would you like to open System Settings now?`;
     }
 
     clipboard.writeImage(image);
-    const pasteDelay =
-      platform === "darwin"
-        ? PASTE_DELAYS.darwin
-        : platform === "win32"
-          ? this.resolveWindowsFastPasteBinary()
-            ? PASTE_DELAYS.win32_fast
-            : PASTE_DELAYS.win32_pwsh
-          : PASTE_DELAYS.linux;
-    await new Promise((r) => setTimeout(r, pasteDelay));
+    // Windows and Linux apply their own paste delays inside pasteWindows/pasteLinux.
+    if (platform === "darwin") {
+      await new Promise((r) => setTimeout(r, PASTE_DELAYS.darwin));
+    }
 
     if (validateTarget && !(await validateTarget())) {
       return {
@@ -3081,7 +3086,7 @@ Would you like to open System Settings now?`;
       };
     }
 
-    const imagePasteResult = await this._sendRawPasteShortcut({ targetWindow });
+    const imagePasteResult = await this._sendRawPasteShortcut({ targetWindow, validateTarget });
     if (imagePasteResult?.pasted === false) {
       return {
         pasted: false,
@@ -3108,13 +3113,22 @@ Would you like to open System Settings now?`;
       await textResult?.restoreComplete;
       if (textResult?.pasted === false) {
         textPasted = false;
+        // transientTranscript skipped writing to clipboard; place the unpasted
+        // transcript on the clipboard so manual paste inserts the prompt rather
+        // than duplicating the image that already pasted.
+        if (allowClipboardFallback) {
+          try {
+            clipboard.writeText(cleanTranscript);
+          } catch {}
+        }
       }
     }
 
+    let autoSubmitted = false;
     if (autoSubmit && textPasted) {
       // With no text paste after it, the image still needs its time to attach.
       await new Promise((r) => setTimeout(r, cleanTranscript ? 80 : imageSettleMs));
-      await this.pressEnter({ confirmTarget });
+      autoSubmitted = Boolean(await this.pressEnter({ confirmTarget }));
     }
 
     const restoreDelay =
@@ -3139,6 +3153,7 @@ Would you like to open System Settings now?`;
             }
             if (
               platform === "linux" &&
+              cleanTranscript &&
               originalPrimary != null &&
               this._readPrimarySelection() === cleanTranscript
             ) {
@@ -3149,6 +3164,8 @@ Would you like to open System Settings now?`;
 
     return {
       pasted: textPasted,
+      autoSubmitted,
+      ...(textResult?.reason ? { reason: textResult.reason } : {}),
       restoreComplete,
     };
   }

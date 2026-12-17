@@ -15406,7 +15406,7 @@ class DatabaseManager {
     const rows = normalizedHost
       ? this.db
           .prepare(
-            `SELECT * FROM captures WHERE ${scope.sql} AND LOWER(source_url_host) = ? ORDER BY created_at DESC, id DESC LIMIT ?`
+            `SELECT * FROM captures WHERE ${scope.sql} AND source_url_host = ? ORDER BY created_at DESC, id DESC LIMIT ?`
           )
           .all(...scope.params, normalizedHost, safeLimit)
       : this.db
@@ -15474,6 +15474,12 @@ class DatabaseManager {
       .prepare("DELETE FROM captures WHERE id IN (SELECT value FROM json_each(?))")
       .run(JSON.stringify(ids));
     return { deleted: result.changes, files };
+  }
+
+  getAllCaptureFilePaths() {
+    if (!this.db) return [];
+    const rows = this.db.prepare("SELECT image_path, raw_image_path FROM captures").all();
+    return rows.flatMap((r) => [r.image_path, r.raw_image_path]).filter(Boolean);
   }
 }
 

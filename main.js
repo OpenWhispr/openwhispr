@@ -1862,10 +1862,23 @@ async function startApp() {
     windowManager.sendToggleAnnotate();
   };
   windowManager._annotateHotkeyCallback = annotateHotkeyCallback;
-  setImmediate(() => sweepStaleAnnotationTempFiles());
+  setImmediate(() => {
+    sweepStaleAnnotationTempFiles();
+    try {
+      const { sweepOrphanCaptureFiles } = require("./src/helpers/captureStorage");
+      sweepOrphanCaptureFiles(databaseManager?.getAllCaptureFilePaths?.() || []);
+    } catch {}
+  });
 
+  const heldStartupPolicy = ipcHandlers?.effectivePolicyManager?.getCurrent?.();
+  const annotateBlockedAtStartup =
+    heldStartupPolicy?.status === "error" || isOrgScreenContextBlocked(heldStartupPolicy);
   const savedAnnotateKey = environmentManager.getAnnotateKey?.() || "";
-  if (savedAnnotateKey && screenContextCapture.getAccessResult().supported) {
+  if (
+    savedAnnotateKey &&
+    !annotateBlockedAtStartup &&
+    screenContextCapture.getAccessResult().supported
+  ) {
     const result = await hotkeyManager.registerSlot(
       "annotate",
       savedAnnotateKey,

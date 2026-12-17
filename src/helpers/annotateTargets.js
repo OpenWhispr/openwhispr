@@ -18,17 +18,14 @@ const TERMINAL_APP_TOKENS = new Set([
   "wezterm",
   "wezterm-gui",
   "alacritty",
-  "hyper",
   "tabby",
   "waveterm",
-  "wave",
   "termius",
   "putty",
   "virtualconsoleclass",
   "tmobaxterm",
   "terminator",
   "terminology",
-  "st",
   "stterm",
   "yakuake",
   "guake",
@@ -42,21 +39,21 @@ const TERMINAL_APP_TOKENS = new Set([
   "org.gnome.console",
   "kgx",
   "ptyxis",
-  "foot",
   "xterm",
   "urxvt",
   "rxvt",
   "tilix",
   "windowsterminal",
-  "wt",
   "powershell",
   "pwsh",
-  "cmd",
   "mintty",
-  "rio",
   "consolewindowclass",
   "cascadia_hosting_window_class",
 ]);
+
+// Short or generic words that only identify a terminal when they match the
+// full app/exe/windowClass/bundle identifier (never a word in "Wave Accounting").
+const EXACT_TERMINAL_TOKENS = new Set(["hyper", "wave", "st", "foot", "rio", "wt", "cmd"]);
 
 const BROWSER_APP_TOKENS = new Set([
   "chrome",
@@ -208,6 +205,16 @@ function extractAppTokens(win) {
 function isTerminalWindow(win) {
   if (!win) return false;
   if (win.isTerminal === true) return true;
+  const exactIds = [
+    (win.appName || "").trim().toLowerCase(),
+    (win.exeName || "")
+      .replace(/\.exe$/i, "")
+      .trim()
+      .toLowerCase(),
+    (win.windowClass || "").trim().toLowerCase(),
+    (win.bundleId || "").trim().toLowerCase().split(".").pop() || "",
+  ];
+  if (exactIds.some((id) => id && EXACT_TERMINAL_TOKENS.has(id))) return true;
   const tokens = extractAppTokens(win);
   for (const token of tokens) {
     if (TERMINAL_APP_TOKENS.has(token)) return true;
@@ -632,7 +639,7 @@ function resolveTargetForAppQuery(targets = [], query = "") {
   if (!raw || list.length === 0) return null;
 
   const byId = (id) => list.find((item) => item.id === id) || null;
-  const compact = raw.replace(/[^a-z0-9]+/g, " ").trim();
+  const compact = raw.replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
   if (
     compact === "claude code" ||
@@ -688,15 +695,26 @@ function resolveTargetForAppQuery(targets = [], query = "") {
   });
   if (exact) return exact;
 
-  // Substring / token match for terminals & apps (e.g. "Ghostty", "iTerm", "Warp").
+  // Token / prefix match for terminals & apps (e.g. "Ghostty", "iTerm", "Warp").
+  if (compact.length < 2) return null;
+  const isMultiWord = compact.includes(" ");
   return (
     ordered.find((item) => {
       if (item.id === "assistant" || item.id === "clipboard") return false;
+      // Generic single-word "code" should not hijack "Claude Code" (use "claude code" alias).
+      if (compact === "code" && item.id === "claude-code") return false;
       const haystack = [item.label, item.shortLabel, item.appName]
         .filter(Boolean)
         .join(" ")
-        .toLowerCase();
-      return haystack.includes(compact);
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}]+/gu, " ")
+        .trim();
+      if (!haystack) return false;
+      if (isMultiWord) return haystack.includes(compact);
+      const words = haystack.split(/\s+/);
+      return words.some(
+        (word) => word === compact || (compact.length >= 4 && word.startsWith(compact))
+      );
     }) || null
   );
 }
@@ -784,9 +802,10 @@ function cliCommandName(cmdline) {
     const direct = matchCliToken(command);
     if (direct) return direct;
     // If argv[0] started an absolute path with spaces, scan forward for the path segment end.
+    // A token starting with "/" or "-" starts a new argument, not a continuation of the path.
     if (argv[0].startsWith("/")) {
       for (let i = 1; i < argv.length; i++) {
-        if (argv[i].startsWith("-")) break;
+        if (argv[i].startsWith("-") || argv[i].startsWith("/")) break;
         const seg = path.basename(argv[i].replace(/^["']|["']$/g, ""));
         if (SCRIPT_RUNTIMES.has(seg)) {
           command = seg;
@@ -813,7 +832,7 @@ function cliCommandName(cmdline) {
     // Handle a space-containing script path (e.g. "/Users/Jane Doe/.nvm/.../bin/codex")
     if (arg.startsWith("/")) {
       for (let j = i + 1; j < argv.length; j++) {
-        if (argv[j].startsWith("-")) break;
+        if (argv[j].startsWith("-") || argv[j].startsWith("/")) break;
         if (argv[j].includes("/")) {
           const matched = matchCliToken(argv[j]);
           if (matched) return matched;

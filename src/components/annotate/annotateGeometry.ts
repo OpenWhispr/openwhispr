@@ -51,12 +51,19 @@ export function hitTestSelectionRect(
   const right = (rect.x + rect.width) * viewWidth;
   const bottom = (rect.y + rect.height) * viewHeight;
 
-  const nearLeft = Math.abs(px - left) <= handleRadiusPx;
-  const nearRight = Math.abs(px - right) <= handleRadiusPx;
-  const nearTop = Math.abs(py - top) <= handleRadiusPx;
-  const nearBottom = Math.abs(py - bottom) <= handleRadiusPx;
-  const inX = px >= left - handleRadiusPx && px <= right + handleRadiusPx;
-  const inY = py >= top - handleRadiusPx && py <= bottom + handleRadiusPx;
+  const rx = Math.min(handleRadiusPx, Math.max(2, (right - left) / 3));
+  const ry = Math.min(handleRadiusPx, Math.max(2, (bottom - top) / 3));
+  const dLeft = Math.abs(px - left);
+  const dRight = Math.abs(px - right);
+  const dTop = Math.abs(py - top);
+  const dBottom = Math.abs(py - bottom);
+
+  const nearLeft = dLeft <= rx && dLeft <= dRight;
+  const nearRight = dRight <= rx && dRight < dLeft;
+  const nearTop = dTop <= ry && dTop <= dBottom;
+  const nearBottom = dBottom <= ry && dBottom < dTop;
+  const inX = px >= left - rx && px <= right + rx;
+  const inY = py >= top - ry && py <= bottom + ry;
 
   if (nearLeft && nearTop) return "nw";
   if (nearRight && nearTop) return "ne";
@@ -77,10 +84,14 @@ export function applySelectionDrag(
   current: NormalizedPoint
 ): NormalizedRect | null {
   if (kind === "new" || !initialRect) {
-    const x = Math.min(start.x, current.x);
-    const y = Math.min(start.y, current.y);
-    const width = Math.abs(current.x - start.x);
-    const height = Math.abs(current.y - start.y);
+    const x1 = clamp01(start.x);
+    const y1 = clamp01(start.y);
+    const x2 = clamp01(current.x);
+    const y2 = clamp01(current.y);
+    const x = Math.min(x1, x2);
+    const y = Math.min(y1, y2);
+    const width = Math.abs(x2 - x1);
+    const height = Math.abs(y2 - y1);
     if (width < 0.004 || height < 0.004) return null;
     return { x, y, width, height };
   }
@@ -98,22 +109,42 @@ export function applySelectionDrag(
     };
   }
 
-  let left = initialRect.x;
-  let top = initialRect.y;
-  let right = initialRect.x + initialRect.width;
-  let bottom = initialRect.y + initialRect.height;
+  let left = clamp01(initialRect.x);
+  let top = clamp01(initialRect.y);
+  let right = clamp01(initialRect.x + initialRect.width);
+  let bottom = clamp01(initialRect.y + initialRect.height);
 
-  if (kind.includes("w")) left = Math.min(right - MIN_SELECTION_NORM, clamp01(current.x));
-  if (kind.includes("e")) right = Math.max(left + MIN_SELECTION_NORM, clamp01(current.x));
-  if (kind.includes("n")) top = Math.min(bottom - MIN_SELECTION_NORM, clamp01(current.y));
-  if (kind.includes("s")) bottom = Math.max(top + MIN_SELECTION_NORM, clamp01(current.y));
+  if (kind.includes("w")) {
+    const maxLeft = Math.max(0, right - MIN_SELECTION_NORM);
+    left = Math.min(maxLeft, clamp01(current.x));
+  }
+  if (kind.includes("e")) {
+    const minRight = Math.min(1, left + MIN_SELECTION_NORM);
+    right = Math.max(minRight, clamp01(current.x));
+  }
+  if (kind.includes("n")) {
+    const maxTop = Math.max(0, bottom - MIN_SELECTION_NORM);
+    top = Math.min(maxTop, clamp01(current.y));
+  }
+  if (kind.includes("s")) {
+    const minBottom = Math.min(1, top + MIN_SELECTION_NORM);
+    bottom = Math.max(minBottom, clamp01(current.y));
+  }
 
   return {
     x: left,
     y: top,
-    width: Math.max(MIN_SELECTION_NORM, right - left),
-    height: Math.max(MIN_SELECTION_NORM, bottom - top),
+    width: Math.max(0.004, right - left),
+    height: Math.max(0.004, bottom - top),
   };
+}
+
+export function strokeIntersectsRect(stroke: AnnotateStroke, rect: NormalizedRect): boolean {
+  const bounds = strokeBoundsNormalized(stroke);
+  if (!bounds) return false;
+  const rx2 = rect.x + rect.width;
+  const ry2 = rect.y + rect.height;
+  return bounds.maxX >= rect.x && bounds.minX <= rx2 && bounds.maxY >= rect.y && bounds.minY <= ry2;
 }
 
 export const DEFAULT_STROKE_COLOR = "#FF3B30";

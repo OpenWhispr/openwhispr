@@ -375,3 +375,78 @@ test("isTargetFrontmost rejects empty Linux X11 window ids instead of matching 0
     false
   );
 });
+
+test("macOS previous target skips fatal raiseWindowByTitle when already frontmost", async () => {
+  const calls = [];
+  const result = await deliverAnnotation({
+    pngBuffer: SAMPLE_PNG,
+    transcript: "Check this",
+    target: {
+      id: "previous",
+      label: "Ghostty",
+      deliveryMode: "image-then-text",
+      pid: 901,
+      matchedTitle: "✳ Claude Code (spinner)",
+      windowCount: 2,
+    },
+    autoSubmit: false,
+    platform: "darwin",
+    textEditMonitor: {
+      _readFrontmostPid: async () => 901,
+      raiseWindowByTitle: async () => {
+        calls.push("raise");
+        return false;
+      },
+    },
+    clipboardManager: recordingClipboard(calls),
+  });
+
+  assert.equal(result.delivered, true);
+  assert.deepEqual(calls, ["pasteImageAndText"]);
+  fs.rmSync(result.filePath, { force: true });
+});
+
+test("path-and-text fallback waits for restoreComplete and writes unpasted prompt to clipboard", async () => {
+  const events = [];
+  let releaseRestore;
+  const restorePromise = new Promise((resolve) => {
+    releaseRestore = () => {
+      events.push("restored-original");
+      resolve();
+    };
+  });
+  setTimeout(releaseRestore, 10);
+
+  const result = await deliverAnnotation({
+    pngBuffer: SAMPLE_PNG,
+    transcript: "Inspect this",
+    target: {
+      id: "claude-code",
+      label: "Claude Code",
+      deliveryMode: "path-and-text",
+      cliAgentId: "claude-code",
+      pid: 890,
+    },
+    platform: "darwin",
+    textEditMonitor: { activatePid: async () => true, _readFrontmostPid: async () => 890 },
+    clipboardManager: {
+      copyImageToClipboard: () => {},
+      pasteText: async () => ({
+        pasted: false,
+        reason: "target-changed",
+        restoreComplete: restorePromise,
+      }),
+      writeClipboard: async (text) => {
+        events.push(`wrote:${text}`);
+      },
+    },
+    notify: () => {},
+  });
+
+  assert.equal(result.delivered, false);
+  assert.equal(result.fallbackCopied, true);
+  assert.equal(result.autoSubmitted, false);
+  assert.equal(events[0], "restored-original");
+  assert.match(events[1], /^wrote:.*Inspect this$/);
+  fs.rmSync(result.filePath, { force: true });
+});

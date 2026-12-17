@@ -38,6 +38,7 @@ import {
   flattenAnnotatedImage,
   hitTestSelectionRect,
   isClosedCircleLoop,
+  strokeIntersectsRect,
   type AnnotateCropMode,
   type AnnotateStroke,
   type AnnotateTool,
@@ -46,6 +47,7 @@ import {
   type NormalizedRect,
 } from "./annotateGeometry";
 import {
+  orderAnnotateTargets,
   resolveInitialAnnotateTarget,
   resolveSourceContextIdentity,
   splitAnnotateTargets,
@@ -167,6 +169,7 @@ export default function AnnotateOverlay() {
   const [selectedTargetId, setSelectedTargetId] = useState<string>("previous");
   const [suggestedContextLabel, setSuggestedContextLabel] = useState<string | null>(null);
   const [noteOpen, setNoteOpen] = useState(false);
+  const [autoFocusNote, setAutoFocusNote] = useState(false);
   const [typedNote, setTypedNote] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [submitFailed, setSubmitFailed] = useState(false);
@@ -223,10 +226,38 @@ export default function AnnotateOverlay() {
     setMoreOpen(false);
   }, []);
 
+  const releaseVeilCanvas = useCallback(() => {
+    const veil = veilCanvasRef.current;
+    if (veil) {
+      veil.width = 0;
+      veil.height = 0;
+      veilCanvasRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => () => releaseVeilCanvas(), [releaseVeilCanvas]);
+
+  const handleScreenshotLoad = useCallback((sid: string, img: HTMLImageElement) => {
+    if (paintedSessionIdRef.current === sid) return;
+    paintedSessionIdRef.current = sid;
+    const notifyPainted = () => {
+      requestAnimationFrame(() => {
+        window.electronAPI?.annotateWindowFrameReady?.(sid);
+      });
+    };
+    const decodePromise = img.decode?.();
+    if (decodePromise) {
+      decodePromise.then(notifyPainted, notifyPainted);
+    } else {
+      notifyPainted();
+    }
+  }, []);
+
   const resetSessionState = useCallback(() => {
     activeStrokeRef.current = null;
     selectionDragRef.current = null;
     submittingRef.current = false;
+    releaseVeilCanvas();
     setActiveStroke(null);
     setStrokes([]);
     setSelectionRect(null);
@@ -235,13 +266,14 @@ export default function AnnotateOverlay() {
     setTool("box");
     setTypedNote("");
     setNoteOpen(false);
+    setAutoFocusNote(false);
     setSubmitting(false);
     setSubmitFailed(false);
     setDockAtTop(false);
     setMoreOpen(false);
     setSuggestedContextLabel(null);
     voiceRef.current.clearError();
-  }, []);
+  }, [releaseVeilCanvas]);
 
   // Always cancellable — even mid-transcription or before session arrives —
   // so a full-screen `screen-saver` overlay can never trap the user.
@@ -262,15 +294,30 @@ export default function AnnotateOverlay() {
     setSubmitFailed(false);
 
     try {
+      selectionDragRef.current = null;
       const pending = activeStrokeRef.current;
-      const finalStrokes =
-        pending && pending.points.length >= 2
-          ? [...strokesRef.current, pending]
-          : strokesRef.current;
       activeStrokeRef.current = null;
       setActiveStroke(null);
+      let finalStrokes = strokesRef.current;
       if (pending && pending.points.length >= 2) {
-        setStrokes(finalStrokes);
+        const aspectRatio = window.innerWidth / Math.max(1, window.innerHeight);
+        const finalizedPending: AnnotateStroke = {
+          ...pending,
+          isClosedLoop:
+            pending.tool === "circle" ? isClosedCircleLoop(pending.points, aspectRatio) : false,
+        };
+        const hasUsableSpan =
+          finalizedPending.tool === "circle" ||
+          Math.hypot(
+            finalizedPending.points[finalizedPending.points.length - 1].x -
+              finalizedPending.points[0].x,
+            finalizedPending.points[finalizedPending.points.length - 1].y -
+              finalizedPending.points[0].y
+          ) >= 0.004;
+        if (hasUsableSpan) {
+          finalStrokes = [...strokesRef.current, finalizedPending];
+          setStrokes(finalStrokes);
+        }
       }
 
       const isAttachMode = currentSession.mode === "assistant-attach";
@@ -283,6 +330,9 @@ export default function AnnotateOverlay() {
             selectionRectRef.current.height > 0
           );
         const effectiveCropMode: AnnotateCropMode = hasRegion ? "region" : "full";
+        const visibleStrokes = hasRegion
+          ? finalStrokes.filter((stroke) => strokeIntersectsRect(stroke, selectionRectRef.current!))
+          : finalStrokes;
         const flattened = await flattenAnnotatedImage({
           dataUrl: currentSession.screenshot.dataUrl,
           strokes: finalStrokes,
@@ -297,8 +347,8 @@ export default function AnnotateOverlay() {
           width: flattened.width,
           height: flattened.height,
           cropMode: effectiveCropMode,
-          annotated: finalStrokes.length > 0,
-          annotations: summarizeStrokeAnnotations(finalStrokes),
+          annotated: visibleStrokes.length > 0,
+          annotations: summarizeStrokeAnnotations(visibleStrokes),
           transcript: "",
           targetId: "assistant",
           autoSubmit: false,
@@ -324,16 +374,15 @@ export default function AnnotateOverlay() {
       }
 
       const settings = useSettingsStore.getState();
+      const effectiveDeliverCropMode: AnnotateCropMode =
+        cropModeRef.current === "region" && finalStrokes.length > 0 ? "region" : "full";
       const [voiceResult, flattened] = await Promise.all([
         voiceRef.current.stopAndCollect(),
         flattenAnnotatedImage({
           dataUrl: currentSession.screenshot.dataUrl,
           strokes: finalStrokes,
-          cropMode: cropModeRef.current,
-          alsoExportFull:
-            settings.annotateSaveCaptures &&
-            cropModeRef.current === "region" &&
-            finalStrokes.length > 0,
+          cropMode: effectiveDeliverCropMode,
+          alsoExportFull: settings.annotateSaveCaptures && effectiveDeliverCropMode === "region",
         }),
       ]);
 
@@ -346,6 +395,7 @@ export default function AnnotateOverlay() {
       if (voiceResult.error && !extraNote) {
         submittingRef.current = false;
         setSubmitting(false);
+        setAutoFocusNote(true);
         setNoteOpen(true);
         return;
       }
@@ -358,7 +408,7 @@ export default function AnnotateOverlay() {
         pngBase64: flattened.pngBase64,
         width: flattened.width,
         height: flattened.height,
-        cropMode: cropModeRef.current,
+        cropMode: effectiveDeliverCropMode,
         fullPngBase64: flattened.fullPngBase64,
         fullWidth: flattened.fullWidth,
         fullHeight: flattened.fullHeight,
@@ -443,12 +493,14 @@ export default function AnnotateOverlay() {
       }
       if (payload.initialNote) {
         setTypedNote(payload.initialNote);
+        setAutoFocusNote(false);
         setNoteOpen(true);
       }
       // When a prompt was already dictated via Voice Assistant (initialNote),
       // start muted so room noise doesn't pollute the pre-filled prompt; the
       // user can still unmute (M / Mic button) if they want to add more.
       if (voiceRef.current.streamingOnlyProvider) {
+        setAutoFocusNote(!payload.initialNote);
         setNoteOpen(true);
       } else if (!payload.initialNote) {
         void voiceRef.current.start({ queueIfBusy: true });
@@ -576,11 +628,7 @@ export default function AnnotateOverlay() {
 
       if (event.key === "Tab") {
         event.preventDefault();
-        const { visible, overflow } = splitAnnotateTargets(
-          currentSession.targets,
-          targetIdRef.current
-        );
-        const ordered = [...visible, ...overflow];
+        const ordered = orderAnnotateTargets(currentSession.targets);
         if (ordered.length === 0) return;
         const idx = ordered.findIndex((item) => item.id === targetIdRef.current);
         const safeIdx = idx < 0 ? 0 : idx;
@@ -593,9 +641,15 @@ export default function AnnotateOverlay() {
       // Never trigger bare single-key shortcuts when a modifier (Cmd/Ctrl/Alt) is held.
       if (event.metaKey || event.ctrlKey || event.altKey) return;
 
-      if (event.key >= "1" && event.key <= "5") {
+      const digitFromKey = event.key >= "1" && event.key <= "5" ? Number(event.key) : null;
+      const digitFromCode =
+        digitFromKey === null && /^Digit[1-5]$/.test(event.code)
+          ? Number(event.code.slice(5))
+          : null;
+      const targetDigit = digitFromKey ?? digitFromCode;
+      if (targetDigit !== null) {
         const target = splitAnnotateTargets(currentSession.targets, targetIdRef.current).visible[
-          Number(event.key) - 1
+          targetDigit - 1
         ];
         if (target) {
           event.preventDefault();
@@ -663,14 +717,20 @@ export default function AnnotateOverlay() {
   };
 
   const handlePointerMove = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    if (submittingRef.current) return;
     const drag = selectionDragRef.current;
     if (drag) {
       const point = toNormalized(event);
       const next = applySelectionDrag(drag.kind, drag.initialRect, drag.start, point);
       if (next) {
-        // Starting a fresh crop box elsewhere clears strokes from the old crop
-        // so annotations are never left stranded outside the new region.
-        if (drag.kind === "new" && !drag.clearedOrphans && strokesRef.current.length > 0) {
+        // Replacing an existing crop box with a fresh drag elsewhere clears
+        // strokes from the old crop so annotations aren't stranded outside.
+        if (
+          drag.kind === "new" &&
+          drag.initialRect !== null &&
+          !drag.clearedOrphans &&
+          strokesRef.current.length > 0
+        ) {
           drag.clearedOrphans = true;
           setStrokes([]);
         }
@@ -785,47 +845,47 @@ export default function AnnotateOverlay() {
       cropMode === "region" &&
       Boolean(selectionRect && selectionRect.width > 0 && selectionRect.height > 0);
     const scaleFactor = session.screenshot.scaleFactor || 1;
+    const logicalW =
+      session.screenshot.displayBounds?.width > 0
+        ? session.screenshot.displayBounds.width
+        : session.screenshot.width / scaleFactor;
+    const logicalH =
+      session.screenshot.displayBounds?.height > 0
+        ? session.screenshot.displayBounds.height
+        : session.screenshot.height / scaleFactor;
     const regionPxW = hasRegion
-      ? Math.max(1, Math.round((selectionRect!.width * session.screenshot.width) / scaleFactor))
-      : Math.round(session.screenshot.width / scaleFactor);
+      ? Math.max(1, Math.round(selectionRect!.width * logicalW))
+      : Math.round(logicalW);
     const regionPxH = hasRegion
-      ? Math.max(1, Math.round((selectionRect!.height * session.screenshot.height) / scaleFactor))
-      : Math.round(session.screenshot.height / scaleFactor);
+      ? Math.max(1, Math.round(selectionRect!.height * logicalH))
+      : Math.round(logicalH);
     const viewW = typeof window !== "undefined" ? window.innerWidth : 1440;
     const viewH = typeof window !== "undefined" ? window.innerHeight : 900;
     const selBottomPx = hasRegion ? (selectionRect!.y + selectionRect!.height) * viewH : viewH;
     const selCenterPx = hasRegion
       ? (selectionRect!.x + selectionRect!.width / 2) * viewW
       : viewW / 2;
-    const pillClearanceBottom = session.agentPillElevated ? 76 : 20;
+    const pillClearanceBottom = session.agentPillElevated
+      ? (session.agentPillClearancePx ?? 140)
+      : 20;
+    const actionBarHeight = submitFailed ? 116 : 76;
     const anchorBelowSelection =
-      hasRegion && selBottomPx + 76 < viewH - pillClearanceBottom && !annotateDrawerOpen;
-    const barLeft = Math.max(180, Math.min(viewW - 180, selCenterPx));
+      hasRegion &&
+      selBottomPx + actionBarHeight < viewH - pillClearanceBottom &&
+      !annotateDrawerOpen;
+    const barHalfMargin = Math.min(220, Math.max(12, Math.floor(viewW / 2) - 12));
+    const barLeft = Math.max(barHalfMargin, Math.min(viewW - barHalfMargin, selCenterPx));
     const showOverlayRecordingBadge =
       Boolean(session.agentRecording) && (!session.agentPillElevated || !isMac);
 
     return (
       <div className={cn(BACKDROP_CLASS, "select-none overflow-hidden")}>
         <img
+          key={session.sessionId}
           src={session.screenshot.dataUrl}
           alt=""
           draggable={false}
-          onLoad={(event) => {
-            const sid = session.sessionId;
-            if (paintedSessionIdRef.current === sid) return;
-            paintedSessionIdRef.current = sid;
-            const notifyPainted = () => {
-              requestAnimationFrame(() => {
-                window.electronAPI?.annotateWindowFrameReady?.(sid);
-              });
-            };
-            const decodePromise = event.currentTarget.decode?.();
-            if (decodePromise) {
-              decodePromise.then(notifyPainted, notifyPainted);
-            } else {
-              notifyPainted();
-            }
-          }}
+          onLoad={(event) => handleScreenshotLoad(session.sessionId, event.currentTarget)}
           className="pointer-events-none fixed inset-0 h-full w-full object-fill"
         />
 
@@ -875,7 +935,7 @@ export default function AnnotateOverlay() {
         )}
 
         <div
-          className="fixed z-20 flex -translate-x-1/2 flex-col items-center gap-2 transition-all duration-150"
+          className="fixed z-20 flex max-w-[calc(100vw-24px)] -translate-x-1/2 flex-col items-center gap-2 transition-all duration-150"
           style={
             anchorBelowSelection
               ? { left: `${barLeft}px`, top: `${selBottomPx + 12}px` }
@@ -1030,25 +1090,11 @@ export default function AnnotateOverlay() {
     <div className={cn(BACKDROP_CLASS, "select-none overflow-hidden")}>
       {/* Frozen native-resolution screenshot */}
       <img
+        key={session.sessionId}
         src={session.screenshot.dataUrl}
         alt=""
         draggable={false}
-        onLoad={(event) => {
-          const sid = session.sessionId;
-          if (paintedSessionIdRef.current === sid) return;
-          paintedSessionIdRef.current = sid;
-          const notifyPainted = () => {
-            requestAnimationFrame(() => {
-              window.electronAPI?.annotateWindowFrameReady?.(sid);
-            });
-          };
-          const decodePromise = event.currentTarget.decode?.();
-          if (decodePromise) {
-            decodePromise.then(notifyPainted, notifyPainted);
-          } else {
-            notifyPainted();
-          }
-        }}
+        onLoad={(event) => handleScreenshotLoad(session.sessionId, event.currentTarget)}
         className="pointer-events-none fixed inset-0 h-full w-full object-fill"
       />
 
@@ -1100,7 +1146,7 @@ export default function AnnotateOverlay() {
             <input
               type="text"
               dir="auto"
-              autoFocus
+              autoFocus={autoFocusNote}
               value={typedNote}
               onChange={(e) => setTypedNote(e.target.value)}
               placeholder={t("annotate.overlay.notePlaceholder")}
@@ -1240,19 +1286,23 @@ export default function AnnotateOverlay() {
             aria-label={micLabel}
             className={cn(
               "flex items-center gap-2 rounded-xl px-2.5 py-1.5 text-xs font-medium transition-colors disabled:opacity-50",
-              isListening
+              isListening || voice.resumeQueued
                 ? "bg-red-surface text-red hover:bg-red-solid/20"
                 : "bg-state-hover text-secondary hover:bg-text-primary/15"
             )}
           >
-            {isListening ? (
+            {isListening || voice.resumeQueued ? (
               <Mic className="h-3.5 w-3.5 text-red-solid" />
             ) : (
               <MicOff className="h-3.5 w-3.5" />
             )}
             <LiveWaveform active={isListening} readLevel={voice.readLevel} />
             <span className="font-mono text-[11px] tabular-nums">
-              {isListening ? formatElapsed(voice.elapsed) : t("annotate.overlay.muted")}
+              {isListening
+                ? formatElapsed(voice.elapsed)
+                : voice.resumeQueued
+                  ? "…"
+                  : t("annotate.overlay.muted")}
             </span>
           </button>
 
@@ -1314,7 +1364,13 @@ export default function AnnotateOverlay() {
             type="button"
             disabled={submitting}
             onMouseDown={preventFocus}
-            onClick={() => setNoteOpen((prev) => !prev)}
+            onClick={() => {
+              setNoteOpen((prev) => {
+                const next = !prev;
+                if (next) setAutoFocusNote(true);
+                return next;
+              });
+            }}
             title={t("annotate.overlay.toggleNote")}
             aria-label={t("annotate.overlay.toggleNote")}
             aria-expanded={noteOpen}

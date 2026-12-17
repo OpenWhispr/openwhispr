@@ -139,11 +139,6 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) 
     };
   }, [active, annotateCaptureRetentionDays]);
 
-  // The hotkey row is disabled under an org block, so a key saved before the
-  // block is cleared here; main registers the hotkey from the saved key alone.
-  useEffect(() => {
-    if (screenContextBlockedByOrg && annotateKey) void setAnnotateKey("");
-  }, [screenContextBlockedByOrg, annotateKey, setAnnotateKey]);
   const { registerHotkey, isRegistering: isHotkeyRegistering } = useHotkeyRegistration({
     onSuccess: (registeredHotkey) => {
       setDictationKey(registeredHotkey);
@@ -534,7 +529,7 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) 
             <SettingsRow
               label={t("settingsPage.general.annotateHotkey.enableLabel")}
               description={
-                screenContextBlockedByOrg
+                screenContextBlockedByOrg || !screenContextAllowedByPolicy
                   ? t("common.managedByOrg")
                   : !annotateScreenSupported
                     ? t("annotate.errors.unsupportedPlatform")
@@ -544,7 +539,11 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) 
               <Toggle
                 ariaLabel={t("settingsPage.general.annotateHotkey.enableLabel")}
                 checked={annotateActive}
-                disabled={!screenContextAllowedByPolicy || !annotateScreenSupported}
+                disabled={
+                  !screenContextAllowedByPolicy ||
+                  !annotateScreenSupported ||
+                  isAgentHotkeyCommitting
+                }
                 onChange={(checked) => void handleAnnotateToggle(checked)}
               />
             </SettingsRow>
