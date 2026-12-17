@@ -8079,6 +8079,7 @@
       "captureFailed": "Impossible de lire le texte sélectionné dans cette application.",
       "noModel": "Choisissez un modèle de nettoyage de dictée dans les Paramètres pour exécuter des transformations.",
       "cleanupOnlyModel": "Votre modèle de nettoyage de dictée ne sait que nettoyer les dictées. Choisissez un autre modèle pour exécuter des transformations.",
+      "modelNotDownloaded": "Votre modèle de nettoyage de dictée n’est pas téléchargé. Téléchargez-le ou choisissez un autre modèle dans les Paramètres pour exécuter des transformations.",
       "workspaceChanged": "Votre compte ou espace de travail a changé avant la fin.",
       "failedTitle": "Échec de {{name}}",
       "failedGeneric": "La transformation n'a pas pu aboutir. Veuillez réessayer.",

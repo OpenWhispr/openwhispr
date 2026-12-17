@@ -27,7 +27,11 @@ export function describeTransformError(
   if (code === "TRANSFORM_NO_MODEL" || code === "MODEL_NOT_DOWNLOADED") {
     return {
       title: t("transforms.errors.didntRunTitle", { name }),
-      description: t(error?.messageKey ?? "transforms.errors.noModel"),
+      description: t(
+        code === "MODEL_NOT_DOWNLOADED"
+          ? "transforms.errors.modelNotDownloaded"
+          : (error?.messageKey ?? "transforms.errors.noModel")
+      ),
       settingsTarget: "dictationCleanup",
     };
   }

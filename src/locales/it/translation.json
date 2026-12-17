@@ -8073,6 +8073,7 @@
       "captureFailed": "Impossibile leggere il testo selezionato da questa app.",
       "noModel": "Scegli un modello di pulizia della dettatura nelle Impostazioni per usare le trasformazioni.",
       "cleanupOnlyModel": "Il tuo modello di pulizia della dettatura può solo pulire le dettature. Scegli un altro modello per eseguire le trasformazioni.",
+      "modelNotDownloaded": "Il tuo modello di pulizia della dettatura non è scaricato. Scaricalo o scegli un altro modello nelle Impostazioni per eseguire le trasformazioni.",
       "workspaceChanged": "Il tuo account o workspace è cambiato prima del completamento.",
       "failedTitle": "{{name}} non riuscita",
       "failedGeneric": "Impossibile completare la trasformazione. Riprova.",

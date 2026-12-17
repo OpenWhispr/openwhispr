@@ -396,6 +396,7 @@ class HotkeyManager extends EventEmitter {
           const slot = this._ensureSlot(slotName);
           slot.hotkeys = [previousHotkey];
           slot.callback = callback;
+          if (options?.label) slot.label = options.label;
         }
         const reason =
           KDE_FAILURE_REASONS[result]?.(hotkey) ||

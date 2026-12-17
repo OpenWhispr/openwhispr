@@ -12,7 +12,7 @@ test("a model that can't run transforms points at its settings", async () => {
       { code: "TRANSFORM_NO_MODEL", messageKey: "transforms.errors.cleanupOnlyModel" },
       "transforms.errors.cleanupOnlyModel",
     ],
-    [{ code: "MODEL_NOT_DOWNLOADED", message: "Model x" }, "transforms.errors.noModel"],
+    [{ code: "MODEL_NOT_DOWNLOADED", message: "Model x" }, "transforms.errors.modelNotDownloaded"],
   ]) {
     assert.deepEqual(describeTransformError(error, "Polish", t), {
       title: 'transforms.errors.didntRunTitle|{"name":"Polish"}',

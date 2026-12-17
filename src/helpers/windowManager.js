@@ -1194,6 +1194,7 @@ class WindowManager {
 
     const targetPidPromise = this.textEditMonitor?.captureTargetPid?.();
     void this.selectionManager?.captureTarget?.({ force: true });
+    const wasVisible = this.isDictationPanelVisible();
     this.showDictationPanel({
       reposition: true,
       targetPidPromise,
@@ -1201,7 +1202,10 @@ class WindowManager {
     if (targetPidPromise) {
       await targetPidPromise.catch(() => {});
     }
-    if (!this.canRunTransform(transformId)) return;
+    if (!this.canRunTransform(transformId)) {
+      if (!wasVisible) this.hideDictationPanel({ onlyIfIdle: true });
+      return;
+    }
     this.mainWindow.webContents.send("run-transform", { transformId });
   }
 

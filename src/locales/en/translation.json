@@ -8049,6 +8049,7 @@
       "captureFailed": "Couldn't read the selected text from this app.",
       "noModel": "Choose a Dictation Cleanup model in Settings to run transforms.",
       "cleanupOnlyModel": "Your Dictation Cleanup model can only clean up dictation. Choose another model to run transforms.",
+      "modelNotDownloaded": "Your Dictation Cleanup model isn’t downloaded. Download it or choose another model in Settings to run transforms.",
       "workspaceChanged": "Your account or workspace changed before it finished.",
       "failedTitle": "{{name}} failed",
       "failedGeneric": "The transform couldn't finish. Please try again.",

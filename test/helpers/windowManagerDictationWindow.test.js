@@ -717,6 +717,25 @@ for (const [when, block] of [
   });
 }
 
+for (const visible of [false, true]) {
+  test(`a transform dropped while the app is captured leaves a ${visible ? "visible" : "hidden"} pill as it was`, async () => {
+    const { manager, monitor, sent } = transformManager();
+    if (!visible) manager.mainWindow.hide();
+    let shownDuringCapture;
+    monitor.captureTargetPid = async () => {
+      await Promise.resolve();
+      shownDuringCapture = manager.mainWindow.isVisible();
+      manager.hotkeyManager.isInListeningMode = () => true;
+    };
+
+    await manager.sendRunTransform("polish");
+
+    assert.deepEqual(sent, []);
+    assert.equal(shownDuringCapture, true);
+    assert.equal(manager.mainWindow.isVisible(), visible);
+  });
+}
+
 // Runs main.js's macOS native hotkey handlers (Globe, right-side modifiers,
 // mouse buttons) against a real WindowManager.
 function loadMacHotkeyHandlers({ manager, monitor, hotkey }) {

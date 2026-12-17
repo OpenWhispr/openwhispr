@@ -187,7 +187,6 @@ export default function App() {
   const {
     isRecording,
     isProcessing,
-    isPasting,
     isAssistantVoice,
     isPreparing,
     isStopping,
@@ -353,7 +352,6 @@ export default function App() {
       floatingIconAutoHide &&
       !isRecording &&
       !isVisuallyProcessing &&
-      !isPasting &&
       toastCount === 0 &&
       !dictationErrorPillHandoffActive &&
       !liveTranscript.mounted
@@ -377,7 +375,6 @@ export default function App() {
   }, [
     isRecording,
     isVisuallyProcessing,
-    isPasting,
     floatingIconAutoHide,
     toastCount,
     dictationErrorPillHandoffActive,

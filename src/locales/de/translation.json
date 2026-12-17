@@ -8049,6 +8049,7 @@
       "captureFailed": "Der markierte Text konnte aus dieser App nicht gelesen werden.",
       "noModel": "Wähle in den Einstellungen ein Diktatbereinigungs-Modell für Transforms aus.",
       "cleanupOnlyModel": "Dein Modell für die Diktatbereinigung kann nur Diktate bereinigen. Wähle ein anderes Modell, um Transforms auszuführen.",
+      "modelNotDownloaded": "Dein Modell für die Diktatbereinigung ist nicht heruntergeladen. Lade es herunter oder wähle in den Einstellungen ein anderes Modell, um Transforms auszuführen.",
       "workspaceChanged": "Dein Konto oder Workspace hat gewechselt, bevor er fertig war.",
       "failedTitle": "{{name}} fehlgeschlagen",
       "failedGeneric": "Der Transform konnte nicht abgeschlossen werden. Bitte versuche es erneut.",

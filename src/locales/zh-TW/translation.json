@@ -8049,6 +8049,7 @@
       "captureFailed": "無法從此應用程式讀取選取的文字。",
       "noModel": "請在設定中選擇聽寫清理模型以執行文字變換。",
       "cleanupOnlyModel": "你的聽寫清理模型只能用於清理聽寫內容。請選擇其他模型來執行文字變換。",
+      "modelNotDownloaded": "你的聽寫清理模型尚未下載。請在設定中下載該模型，或選擇其他模型來執行文字變換。",
       "workspaceChanged": "在完成之前，你的帳戶或工作區已切換。",
       "failedTitle": "{{name}} 失敗",
       "failedGeneric": "文字變換未能完成，請再試一次。",

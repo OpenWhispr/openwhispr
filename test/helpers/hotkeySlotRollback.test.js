@@ -85,10 +85,12 @@ test("a KDE rebind the desktop refuses keeps the slot's previous hotkey bound", 
     },
   });
 
-  await mgr.registerSlot("transform:polish", "F7", noop);
-  const refused = await mgr.registerSlot("transform:polish", "Control+BAD", noop);
+  const options = { label: "Polish" };
+  await mgr.registerSlot("transform:polish", "F7", noop, options);
+  const refused = await mgr.registerSlot("transform:polish", "Control+BAD", noop, options);
 
   assert.equal(refused.success, false);
   assert.equal(bound.get("transform:polish"), "F7");
   assert.deepEqual(mgr.getSlotHotkeys("transform:polish"), ["F7"]);
+  assert.equal(mgr.slots.get("transform:polish").label, "Polish");
 });

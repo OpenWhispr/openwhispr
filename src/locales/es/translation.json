@@ -8073,6 +8073,7 @@
       "captureFailed": "No se pudo leer el texto seleccionado en esta app.",
       "noModel": "Elige un modelo de limpieza de dictado en Ajustes para usar transformaciones.",
       "cleanupOnlyModel": "Tu modelo de limpieza de dictado solo sirve para limpiar dictados. Elige otro modelo para ejecutar transformaciones.",
+      "modelNotDownloaded": "Tu modelo de limpieza de dictado no está descargado. Descárgalo o elige otro modelo en Ajustes para ejecutar transformaciones.",
       "workspaceChanged": "Tu cuenta o espacio de trabajo cambió antes de que terminara.",
       "failedTitle": "Error en {{name}}",
       "failedGeneric": "No se pudo completar la transformación. Inténtalo de nuevo.",
