@@ -21,6 +21,10 @@ const {
   deduplicateChunkSeam,
 } = require("../../src/helpers/meetingLocalChunk");
 const { createMeetingUsageMeter } = require("../../src/helpers/meetingUsageMeter");
+const {
+  computeChunkStats: realComputeChunkStats,
+  resolveMicChunkAction: realResolveMicChunkAction,
+} = require("../../src/helpers/meetingMicGate");
 const { makeSine, toInt16Buffer } = require("./harness/pcmFixtures");
 
 const source = fs.readFileSync(path.join(__dirname, "../../src/helpers/ipcHandlers.js"), "utf8");
@@ -838,6 +842,8 @@ function backlogDrainHarness({
   onDecode,
   suppressMic = () => false,
   duplicateMic = () => false,
+  isSystemSpeaking = () => false,
+  useRealMicGate = false,
 } = {}) {
   const sent = [];
   const finals = [];
@@ -889,6 +895,11 @@ function backlogDrainHarness({
     win,
     suppressMic,
     duplicateMic,
+    isSystemSpeaking,
+    computeChunkStats: useRealMicGate
+      ? realComputeChunkStats
+      : () => ({ rms: 0.2, peak: 0.5, sampleCount: 1600 }),
+    resolveMicChunkAction: useRealMicGate ? realResolveMicChunkAction : () => ({ action: "send" }),
   };
   vm.createContext(context);
   vm.runInContext(
@@ -905,10 +916,12 @@ function backlogDrainHarness({
         : null;
     let meetingLocalTranscribePromise = null;
     const decodingLocalAudioStart = { mic: null, system: null };
-    const meetingEchoLeakDetector = { isSystemSpeaking: () => false };
+    const meetingEchoLeakDetector = {
+      isSystemSpeaking: (startAt, endAt) => Boolean(isSystemSpeaking(startAt, endAt)),
+      hasRecentBleed: () => true,
+      hasRecentLocalSpeech: () => false,
+    };
     const downsample24kTo16k = (pcm) => pcm;
-    const computeChunkStats = () => ({ rms: 0.2, peak: 0.5, sampleCount: 1600 });
-    const resolveMicChunkAction = () => ({ action: "send" });
     const pcm16ToWav = (pcm) => pcm;
     const assertMeetingAllowed = () => {};
     const isSherpaLocalProvider = () => false;
@@ -1424,6 +1437,34 @@ test("all-echo mic backlog chunk drops its leading overlap prefix instead of kee
     decodedBuffers[1].every((byte) => byte === 0),
     true,
     "all-echo backlog chunk must not retain non-zero overlap audio"
+  );
+});
+
+test("quiet user reply rescued by silenceEchoWindows is checked against its speech bounds, not zeroed echo windows", async () => {
+  const checkedWindows = [];
+  const quietReply = toInt16Buffer(makeSine({ durationMs: 100, amplitude: 0.014 }));
+  const loudEcho = toInt16Buffer(makeSine({ durationMs: 100, amplitude: 0.4 }));
+  const h = backlogDrainHarness({
+    useRealMicGate: true,
+    suppressMic: (startAt) => startAt < T + 6400 || startAt >= T + 12_800,
+    isSystemSpeaking: (startAt, endAt) => {
+      checkedWindows.push([startAt, endAt]);
+      // System only spoke during the echo stretches before 6.4s and from 12.8s onward.
+      return startAt < T + 6400 || endAt > T + 12_800;
+    },
+    onDecode: async () => ({ success: true, text: "quiet user reply" }),
+  });
+  for (let i = 0; i < 200; i += 1) {
+    const t = T + i * 100;
+    const isReply = t >= T + 6400 && t < T + 12_800;
+    h.api.push("mic", isReply ? quietReply : loudEcho, t);
+  }
+  await h.api.stopFlush();
+
+  assert.deepEqual(checkedWindows, [[T + 6400, T + 12_800]]);
+  assert.deepEqual(
+    h.finals.map((f) => f.text),
+    ["quiet user reply"]
   );
 });
 

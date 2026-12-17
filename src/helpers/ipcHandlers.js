@@ -14970,7 +14970,7 @@ class IPCHandlers {
         peak,
         sampleCount,
         isSystemSpeaking: () =>
-          meetingEchoLeakDetector.isSystemSpeaking(chunk.startAt, chunk.endAt),
+          meetingEchoLeakDetector.isSystemSpeaking(chunk.speechStartAt, chunk.speechEndAt),
         bleedObserved:
           typeof meetingEchoLeakDetector !== "undefined"
             ? !!meetingEchoLeakDetector.hasRecentBleed?.(chunk.endAt)
