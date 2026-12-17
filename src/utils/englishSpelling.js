@@ -1,11 +1,11 @@
 /**
  * English spelling variant helpers (British vs. American English).
  *
- * Mirrors chineseScript.js (#975): explicit en-GB / en-US always wins; under
- * "auto" or bare "en", the preference applies to English passages without
- * rewriting other languages. Cleanup receives a spelling instruction, and
- * delivery runs a deterministic pass for unambiguous words (covering raw
- * dictation when AI cleanup is off as well as small models that miss a spelling).
+ * Mirrors chineseScript.js (#975): explicit en-GB always converts; under "auto"
+ * or bare "en", the preference applies to English text without rewriting other
+ * languages. Cleanup receives a spelling instruction, and delivery runs a
+ * deterministic pass for unambiguous words (covering raw dictation when AI
+ * cleanup is off as well as small models that miss a spelling).
  *
  * See #889.
  */
@@ -15,91 +15,49 @@
 
 const VALID_PREFERENCES = new Set(["as-transcribed", "en-GB", "en-US"]);
 
-const ASCII_LETTER_RE = /[A-Za-z]/;
-const NON_ENGLISH_DIACRITIC_RE = /[äöüßÄÖÜéèêëàâçùûîïôœñáíóú¿¡ãõåøæąćęłńóśźżčřšžěůýğışİșțăőű]/;
-const UNICODE_WORD_OR_HYPHEN_RE =
-  /(?<![\p{L}\p{M}\d_])[A-Za-z]+(?:-[A-Za-z]+)*(?![\p{L}\p{M}\d_])/gu;
-const PLAIN_ASCII_WORD_RE = /^[A-Za-z]+(?:-[A-Za-z]+)*$/;
+const WORD_RE = /(?<![\p{L}\p{M}\d_])[A-Za-z]+(?:-[A-Za-z]+)*(?![\p{L}\p{M}\d_]|-\d)/gu;
+const PLAIN_WORD_RE = /^[A-Za-z]+(?:-[A-Za-z]+)*$/;
 const HAS_ALNUM_RE = /[\p{L}\p{M}\d]/u;
 const WORD_CHAR_START_RE = /^[\p{L}\p{M}\d_]/u;
 const WORD_CHAR_END_RE = /[\p{L}\p{M}\d_]$/u;
 
-// Common English loanwords with diacritics so phrases like "Naïve color choice"
-// or "Café color" are not mistaken for a non-English language in auto mode.
-const ENGLISH_LOANWORD_DIACRITICS_RE =
-  /(?<![\p{L}\p{M}\d_])(?:caf[eé]s?|na[iï]vel?y?|r[eé]sum[eé]s?|fianc[eé]e?s?|clich[eé]d?s?|fa[cç]ades?|jalape[nñ]os?|entr[eé]es?|d[eé]cor|touch[eé]|prot[eé]g[eé]s?|soign[eé]|co[oö]perate[ds]?|co[oö]perating)(?![\p{L}\p{M}\d_])/giu;
+const wordSet = (words) => new Set(words.trim().split(/\s+/));
 
-// Stripped before auto-mode language scoring so English phrases/tags containing
-// Romance/Dutch function words don't trigger non-English false positives.
-const BCP47_TAG_RE = /\b[a-z]{2,3}-[A-Z]{2}\b/g;
-const ENGLISH_PLACE_NAMES_RE = /\b(?:los\s+angeles|las\s+vegas|el\s+paso|de\s+facto)\b/gi;
-const ENGLISH_WEEKDAY_ABBREV_RE =
-  /\b(?:Mon|MON)(?=[,:/\-\s]+(?:Tue|Wed|Thu|Fri|Sat|Sun|TUE|WED|THU|FRI|SAT|SUN)\b|\s*[,:/\-])/g;
-const ENGLISH_HYPHEN_PREFIX_RE = /(?<![A-Za-z\u00c0-\u024f])(?:non|de|un)-/gi;
-const ENGLISH_APOSTROPHE_EXCLUSIONS_RE =
-  /(?<![A-Za-z\u00c0-\u024f])(?:c'mon|c'mere|d'oh|d'you|s'mores?|m'lady|m'lord|t'was|t'other)(?![A-Za-z\u00c0-\u024f])/gi;
+// Function words that show which language a transcript is in. Words English shares
+// with another language (is, was, we, he, for, have, will) are in neither list.
+const ENGLISH_WORDS = wordSet(`
+  the and that with you your this these those from they them their there then than what about which
+  when where who why how if just know into could would should been were are can our my please need
+  it its it's that's what's there's let's she his does did because only through without
+  always never maybe really very good great looking using sorry think
+`);
+const ENGLISH_CONTRACTION_RE = /(?:n't|'(?:re|ve|ll|m|d))$/;
+// Counted only in lower case, so names and acronyms (Los Angeles, EST, UN) don't count.
+const OTHER_LANGUAGE_WORDS = wordSet(`
+  der das und nicht ist ein eine mit für auf von ich wir sie auch sehr mein meine dein zum zur oder aber noch schon
+  de que en es le la les des une je est avec dans sur pas nous vous très mais sont cette ce ou et du au
+  el los las una por para pero como está muy del este esta
+  het een voor niet zijn geen ook maar naar ik
+  il gli della che sono molto questo anche
+  uma não muito sem isso mas
+  nie jest tak oraz lub się
+  och att det som är inte ikke
+`);
+// French elision (j'utilise, d'eau, l'honneur) comes before a vowel or h, so c'mon isn't one.
+const ELISION_RE = /^(?:qu|[cdjlmnst])'(?=[aeiouhàâéèêëîïôùû])/;
 
-// Strictly English stopwords (excludes cross-lingual homographs like do/of/was/had/we/over/also/he/has/for/her/my).
-const ENGLISH_STOPWORDS = new Set(
-  `
-    the and that have not with you this but from they will would there their what about which when
-    make like just know into your could them than then been were are our can please need want should
-    it she his does did two three four five cost hour hours very good great new big small some any
-    all more most much many here now out up down after before only because really actually going
-    getting looking working using sorry wrong right today tomorrow yesterday through without always
-    never maybe probably enough already still while where those these other every first second third
-    people thing things time work think keep check press input axis
-    don't it's we're i'm let's can't won't didn't doesn't isn't wasn't aren't haven't hasn't
-    wouldn't couldn't shouldn't
-  `
-    .trim()
-    .split(/\s+/)
-);
+// Tailwind and CSS names; any other hyphenated word is prose ("call-center").
+const CSS_NAME_RE =
+  /^(?:(?:accent|align|auto|background|bg|border|caret|content|fill|flex|font|items|justify|object|outline|place|ring|self|stroke|text)-(?:[a-z]+-)*(?:capitalize|center|color|gray)|color-(?:mix|scheme))$/i;
 
-// Strictly non-English Latin stopwords (excludes English words like per/pour/met/die/van/con/son/ton/sin/med/com/dos/mi/bra/boa/jest/non).
-const NON_ENGLISH_LATIN_STOPWORDS = new Set(
-  `
-    der das und nicht ist ein eine mit für auf von ich wir sie auch sehr mein meine dein im zum zur
-    zwei drei neuer neue guter gute oder aber noch schon
-    le la les des un une je mon du au est avec dans sur pas nous vous très mais sont deux trois chez
-    sans tout tous cette ce bonjour merci ou et optique rapide difficile moyen gratuit histoire
-    el de una tu su por para pero como está muy que del buen bueno este esta estos estas también uno
-    rojo negro falso agua enviar favorito benigno maligno visto ese esa
-    het een voor niet zijn mijn geen ons deze ook maar kleur zij gaan naar ik en twee
-    il gli della che sono molto questo questa anche tutto
-    uma não muito sem isso mas cor sabor bom pelo pela
-    bardzo dobry dobra nie tak walor lub oraz teatru
-    och att det som är inte
-  `
-    .trim()
-    .split(/\s+/)
-);
+// Where a sentence starts: the beginning, or after its end mark, but not after a title ("Dr.").
+const SENTENCE_START_RE = /(?:^|[!?:…\n]|(?<!\b(?:Mr|Mrs|Ms|Dr|Prof|St))\.)[^\p{L}\p{N}]*$/u;
+const CAPITALIZED_WORD_NEXT_RE = /^\s+\p{Lu}\p{Ll}/u;
 
-// Non-English stopwords that collide with capitalized English words ("Los", "Las", "Aux", "Y").
-const LOWERCASE_ONLY_NON_ENGLISH_STOPWORDS = new Set(["los", "las", "aux", "y"]);
-
-// Standard prose hyphen prefixes/suffixes so "multi-colored" / "color-coded" convert
-// without touching CSS/code tokens like "background-color" or "text-center".
-const PROSE_HYPHEN_PREFIXES = new Set(
-  "anti auto bi co counter cross de dis full half inter macro micro mini mis multi neo non out over post pre re self semi sub super three tri two un under well".split(
-    " "
-  )
-);
-const PROSE_HYPHEN_SUFFIXES = new Set(
-  "based blind coded driven field focused free friendly heavy intensive level light like line matched most oriented piece point proof rich safe scale side specific stage style themed toned wide wise".split(
-    " "
-  )
-);
-const GRAY_HYPHEN_PREFIXES = new Set(
-  "ash blue charcoal cool dark green light mid non off pale silver slate soft warm".split(" ")
-);
-// Tailwind / CSS / HTML kebab tokens whose prefixes overlap PROSE_HYPHEN_PREFIXES.
-const CSS_KEBAB_EXCEPTIONS = new Set([
-  "self-center",
-  "auto-color",
-  "auto-center",
-  "auto-capitalize",
-]);
+// "Meter" is also a device (a parking meter), so it converts only as a measurement.
+const METER_RE = /^meters?$/;
+const MEASUREMENT_BEFORE_RE =
+  /(?:\d|\b(?:two|three|four|five|six|seven|eight|nine|ten|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|few|several|per|square|cubic))[\s-]+$/i;
 
 // Protected spans that must never be rewritten:
 // 1. Fenced code blocks, 2. Inline code, 3. URLs (allowing balanced parens),
@@ -115,9 +73,11 @@ const FIXED_PRESERVED_PHRASES = ["rigor mortis"];
 
 // --- Curated unambiguous US <-> UK spelling pairs ("us:uk") ---
 // Context-sensitive words (program/programme, check/cheque, practice/practise,
-// license/licence, tire/tyre, curb/kerb, draft/draught, story/storey, bare meter/metre,
-// micrometer, dialog, artifact, rigors, fetus, specialty, airplane) are intentionally
-// excluded so prose/code/verbs/clinical terms are never corrupted; cleanup handles context.
+// license/licence, tire/tyre, curb/kerb, draft/draught, story/storey, micrometer,
+// dialog, artifact, rigors, fetus, specialty, airplane) are intentionally excluded
+// so prose/code/verbs/clinical terms are never corrupted; cleanup handles context.
+// openwhispr-api (lib/english-spelling-keys.ts) keeps a copy of every pair and root;
+// the pinned hash in test/helpers/englishSpelling.test.js fails until both change.
 const BIDIRECTIONAL_PAIR_SPEC = `
   armor:armour armored:armoured armoring:armouring armors:armours armory:armoury armories:armouries
   behavior:behaviour behaviors:behaviours behavioral:behavioural behaviorally:behaviourally behaviorism:behaviourism behaviorist:behaviourist behaviorists:behaviourists
@@ -137,7 +97,7 @@ const BIDIRECTIONAL_PAIR_SPEC = `
   caliber:calibre calibers:calibres center:centre centered:centred centering:centring centers:centres centerpiece:centrepiece centerpieces:centrepieces epicenter:epicentre epicenters:epicentres recenter:recentre recentered:recentred recentering:recentring
   fiber:fibre fibers:fibres fiberglass:fibreglass luster:lustre maneuver:manoeuvre maneuvered:manoeuvred maneuvering:manoeuvring maneuvers:manoeuvres maneuverable:manoeuvrable maneuverability:manoeuvrability meager:meagre
   scepter:sceptre scepters:sceptres sepulcher:sepulchre somber:sombre theater:theatre theaters:theatres amphitheater:amphitheatre amphitheaters:amphitheatres
-  kilometer:kilometre kilometers:kilometres centimeter:centimetre centimeters:centimetres millimeter:millimetre millimeters:millimetres nanometer:nanometre nanometers:nanometres
+  meter:metre meters:metres kilometer:kilometre kilometers:kilometres centimeter:centimetre centimeters:centimetres millimeter:millimetre millimeters:millimetres nanometer:nanometre nanometers:nanometres
   liter:litre liters:litres milliliter:millilitre milliliters:millilitres centiliter:centilitre centiliters:centilitres deciliter:decilitre deciliters:decilitres
   defense:defence defenses:defences defenseless:defenceless offense:offence offenses:offences pretense:pretence pretenses:pretences
   appall:appal appalls:appals canceled:cancelled canceling:cancelling channeled:channelled channeling:channelling councilor:councillor councilors:councillors counseled:counselled counseling:counselling counselor:counsellor counselors:counsellors
@@ -157,7 +117,7 @@ const BIDIRECTIONAL_PAIR_SPEC = `
   disorganize:disorganise disorganizes:disorganises disorganized:disorganised disorganizing:disorganising disorganization:disorganisation organizational:organisational organizationally:organisationally
   aging:ageing aluminum:aluminium checkbook:chequebook checkbooks:chequebooks cozy:cosy cozier:cosier coziest:cosiest cozily:cosily coziness:cosiness
   mold:mould molded:moulded molding:moulding molds:moulds moldy:mouldy mustache:moustache mustaches:moustaches pajama:pyjama pajamas:pyjamas plow:plough plowed:ploughed plowing:ploughing plows:ploughs
-  skeptic:sceptic skeptics:sceptics skeptical:sceptical skeptically:sceptically skepticism:scepticism smolder:smoulder smoldered:smouldered smoldering:smouldering smolders:smoulders
+  practiced:practised practicing:practising skeptic:sceptic skeptics:sceptics skeptical:sceptical skeptically:sceptically skepticism:scepticism smolder:smoulder smoldered:smouldered smoldering:smouldering smolders:smoulders
 `;
 
 // One-way US -> UK pairs where the UK form is also valid/proper in US English
@@ -169,9 +129,13 @@ const US_TO_UK_ONLY_PAIR_SPEC = `
   glamor:glamour ocher:ochre miter:mitre saber:sabre sabers:sabres specter:spectre specters:spectres
   grayed:greyed graying:greying grayish:greyish grayscale:greyscale
   archeology:archaeology archeological:archaeological archeologist:archaeologist archeologists:archaeologists
+  gray:grey grays:greys prolog:prologue
 `;
 
-// Productive -ize / -ise verbs (synced with API lib/english-spelling-keys.ts).
+// Capitalized, these are a surname and a programming language.
+const LOWERCASE_ONLY = new Set(["gray", "grays", "prolog"]);
+
+// Productive -ize / -ise verbs.
 const IZE_ROOTS = `
   accessor acclimat actual agon alphabet amort anatom anonym antagon apolog appet author bapt brutal
   canon capital caramel categor central character civil colon commercial compartmental computer conceptual container contextual criminal critic crystall custom
@@ -201,34 +165,25 @@ const IZE_SUFFIXES = [
 ];
 
 /** @type {Map<string, string>} */
-const US_TO_UK = new Map();
+export const US_TO_UK = new Map();
 /** @type {Map<string, string>} */
 const UK_TO_US = new Map();
 
-for (const entry of BIDIRECTIONAL_PAIR_SPEC.trim().split(/\s+/)) {
-  const [us, uk] = entry.split(":");
-  US_TO_UK.set(us, uk);
-  UK_TO_US.set(uk, us);
-}
-for (const entry of US_TO_UK_ONLY_PAIR_SPEC.trim().split(/\s+/)) {
-  const [us, uk] = entry.split(":");
-  US_TO_UK.set(us, uk);
-}
+const addPairs = (spec, maps) => {
+  for (const entry of spec.trim().split(/\s+/)) {
+    const [us, uk] = entry.split(":");
+    US_TO_UK.set(us, uk);
+    if (maps === "both") UK_TO_US.set(uk, us);
+  }
+};
+addPairs(BIDIRECTIONAL_PAIR_SPEC, "both");
+addPairs(US_TO_UK_ONLY_PAIR_SPEC);
 for (const root of IZE_ROOTS) {
   for (const [usSuffix, ukSuffix] of IZE_SUFFIXES) {
-    const us = root + usSuffix;
-    const uk = root + ukSuffix;
-    US_TO_UK.set(us, uk);
-    UK_TO_US.set(uk, us);
+    US_TO_UK.set(root + usSuffix, root + ukSuffix);
+    UK_TO_US.set(root + ukSuffix, root + usSuffix);
   }
 }
-
-// Lowercase-only US -> UK pairs (avoids rewriting surnames like "Gray" or the language "Prolog").
-const LOWERCASE_ONLY_US_TO_UK = new Map([
-  ["gray", "grey"],
-  ["grays", "greys"],
-  ["prolog", "prologue"],
-]);
 
 function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -240,8 +195,6 @@ function buildPhraseRegExp(phrase) {
   const suffix = WORD_CHAR_END_RE.test(phrase) ? "(?![\\p{L}\\p{M}\\d_])" : "";
   return new RegExp(`${prefix}${escaped}${suffix}`, "giu");
 }
-
-const DEFAULT_PRESERVED_PHRASE_RES = FIXED_PRESERVED_PHRASES.map(buildPhraseRegExp);
 
 /**
  * @param {string | null | undefined} value
@@ -286,106 +239,42 @@ export function resolveDetectedEnglishOutputLanguage(effectiveOutputLanguage, de
   return detected;
 }
 
-/**
- * Infer an English variant preference from a user's spoken language list when
- * exactly one English regional variant is selected.
- *
- * @param {readonly string[] | null | undefined} spokenLanguages
- * @returns {EnglishVariantTarget | null}
- */
-export function inferEnglishVariantFromLanguages(spokenLanguages) {
-  if (!Array.isArray(spokenLanguages) || spokenLanguages.length === 0) return null;
-  const normalized = spokenLanguages.map(normalizeLanguageTag);
-  const hasGb = normalized.includes("en-GB");
-  const hasUs = normalized.includes("en-US");
-  if (hasGb && !hasUs) return "en-GB";
-  if (hasUs && !hasGb) return "en-US";
-  return null;
-}
-
-/**
- * Conservative heuristic for "auto" mode so non-English Latin sentences
- * (e.g. German "Was für Humor", French "C'est un centre commercial",
- * Spanish "Mi color favorito") are never rewritten by an English preference.
- *
- * @param {string | null | undefined} text
- * @returns {boolean}
- */
-export function isLikelyEnglishForSpelling(text) {
-  if (!text || !ASCII_LETTER_RE.test(text)) return false;
-
-  const cleaned = text
-    .replaceAll("\u2019", "'")
-    .replace(PROTECTED_SPAN_RE, " ")
-    .replace(BCP47_TAG_RE, " ")
-    .replace(ENGLISH_PLACE_NAMES_RE, " ")
-    .replace(ENGLISH_WEEKDAY_ABBREV_RE, " ")
-    .replace(ENGLISH_HYPHEN_PREFIX_RE, " ")
-    .replace(ENGLISH_APOSTROPHE_EXCLUSIONS_RE, " ");
-
-  const isAllCapsText = !/[a-z\u00e0-\u00ff\u0153]/.test(cleaned);
-  const elisionRe = isAllCapsText
-    ? /(?<![A-Za-z\u00c0-\u024f])(?:QU|[CDJLMNST])'(?=[A-Z\u00c0-\u00df\u0152])(?!S(?![A-Z\u00c0-\u00df\u0152]))/g
-    : /(?<![A-Za-z\u00c0-\u024f])(?:[Qq]u|[CcDdJjLlMmNnSsTt])'(?=[a-z\u00e0-\u00ff\u0153])(?!s(?![a-z\u00e0-\u00ff\u0153]))/g;
-
-  let nonEnglishHits = 0;
-  const withoutElisions = cleaned.replace(elisionRe, () => {
-    nonEnglishHits++;
-    return " ";
-  });
-  const words = withoutElisions.match(/[A-Za-z\u00c0-\u024f]+(?:'[A-Za-z]+)?/g);
-  if (!words || words.length === 0) return false;
-
-  let englishHits = 0;
-  for (const word of words) {
+function countLanguageWords(text) {
+  let english = 0;
+  let other = 0;
+  for (const [word] of text.replaceAll("’", "'").matchAll(/\p{L}+(?:'\p{L}+)?/gu)) {
     const lower = word.toLowerCase();
-    if (ENGLISH_STOPWORDS.has(lower)) englishHits++;
-    // In mixed-case text, ALL-CAPS tokens (ET, EST, MIT, ONS, DEL, DE, LA, IL, UN)
-    // are abbreviations/acronyms rather than foreign stopwords.
-    const isMixedCaseAcronym = !isAllCapsText && word.length >= 2 && word === word.toUpperCase();
-    if (isMixedCaseAcronym) continue;
-    if (NON_ENGLISH_LATIN_STOPWORDS.has(lower)) {
-      nonEnglishHits++;
-    } else if (LOWERCASE_ONLY_NON_ENGLISH_STOPWORDS.has(isAllCapsText ? lower : word)) {
-      nonEnglishHits++;
-    }
+    if (word === "I" || ENGLISH_WORDS.has(lower) || ENGLISH_CONTRACTION_RE.test(lower)) english++;
+    else if (OTHER_LANGUAGE_WORDS.has(word) || ELISION_RE.test(word)) other++;
   }
-
-  if (nonEnglishHits > 0 && nonEnglishHits >= englishHits) return false;
-  const strippedLoanwords = cleaned.replace(ENGLISH_LOANWORD_DIACRITICS_RE, "");
-  if (NON_ENGLISH_DIACRITIC_RE.test(strippedLoanwords) && (englishHits < 2 || nonEnglishHits > 0)) {
-    return false;
-  }
-  return true;
+  return { english, other };
 }
 
 /**
  * Resolve the English spelling target from preferred language + auto-detect preference.
  *
- * Explicit en-GB / en-US always win. Bare "en" applies the variant preference directly.
- * Under "auto", omit `text` when no transcript exists yet and pass `text` at delivery.
+ * en-GB, and "en" from a provider that detected English, convert unless the text
+ * reads as another language. "auto" needs the text itself to show it is English,
+ * so a short phrase that shows neither ("Siempre a favor") stays as transcribed.
+ * en-US stays as transcribed too: it was labelled plain "English" before variants
+ * existed, so it doesn't say which spelling the user wants.
  *
  * @param {string | null | undefined} preferredLanguage
  * @param {string | null | undefined} englishVariantPreference
- * @param {string | null | undefined} [text]
+ * @param {string} text
  * @returns {EnglishVariantTarget | null}
  */
 export function resolveEnglishVariantTarget(preferredLanguage, englishVariantPreference, text) {
   const lang = normalizeLanguageTag(preferredLanguage);
-  if (lang === "en-GB") return "en-GB";
-  if (lang === "en-US") return "en-US";
+  const isAuto = !lang || lang === "auto";
+  if (!isAuto && lang !== "en" && lang !== "en-GB") return null;
 
-  const preference = normalizeEnglishVariantPreference(englishVariantPreference);
-  if (preference !== "en-GB" && preference !== "en-US") return null;
+  const target =
+    lang === "en-GB" ? lang : normalizeEnglishVariantPreference(englishVariantPreference);
+  if (target === "as-transcribed") return null;
 
-  if (lang === "en") return preference;
-
-  if (!lang || lang === "auto") {
-    if (text === undefined) return null;
-    return isLikelyEnglishForSpelling(text) ? preference : null;
-  }
-
-  return null;
+  const { english, other } = countLanguageWords(text);
+  return english > other || (!isAuto && english === other) ? target : null;
 }
 
 function matchCasing(source, replacement) {
@@ -397,146 +286,62 @@ function matchCasing(source, replacement) {
   return replacement;
 }
 
-function convertSegment(segment, target, preservedSingleLower) {
-  const table = target === "en-GB" ? US_TO_UK : UK_TO_US;
-
-  return segment.replace(UNICODE_WORD_OR_HYPHEN_RE, (token) => {
-    const lowerToken = token.toLowerCase();
-    if (preservedSingleLower.has(lowerToken)) return token;
-
-    if (!token.includes("-")) {
-      if (target === "en-GB" && LOWERCASE_ONLY_US_TO_UK.has(token)) {
-        return LOWERCASE_ONLY_US_TO_UK.get(token);
-      }
-      const mapped = table.get(lowerToken);
-      return mapped ? matchCasing(token, mapped) : token;
-    }
-
-    if (CSS_KEBAB_EXCEPTIONS.has(lowerToken)) return token;
-
-    const parts = token.split("-");
-    if (parts.length !== 2) return token;
-    const [left, right] = parts;
-    const leftLower = left.toLowerCase();
-    const rightLower = right.toLowerCase();
-
-    let nextLeft = left;
-    let nextRight = right;
-
-    if (PROSE_HYPHEN_PREFIXES.has(leftLower) && !preservedSingleLower.has(rightLower)) {
-      const mappedRight = table.get(rightLower);
-      if (mappedRight) nextRight = matchCasing(right, mappedRight);
-    }
-    if (
-      target === "en-GB" &&
-      right === "gray" &&
-      GRAY_HYPHEN_PREFIXES.has(leftLower) &&
-      !preservedSingleLower.has(rightLower)
-    ) {
-      nextRight = "grey";
-    }
-    if (PROSE_HYPHEN_SUFFIXES.has(rightLower) && !preservedSingleLower.has(leftLower)) {
-      if (target === "en-GB" && left === "gray" && rightLower === "scale") {
-        nextLeft = "grey";
-      } else {
-        const mappedLeft = table.get(leftLower);
-        if (mappedLeft) nextLeft = matchCasing(left, mappedLeft);
-      }
-    }
-
-    return nextLeft === left && nextRight === right ? token : `${nextLeft}-${nextRight}`;
-  });
+// A capitalized word inside a sentence, or before another one, is usually part of a
+// name (Pearl Harbor, Under Armour, the Labour Party), so it keeps its spelling.
+function isLikelyName(text, word, offset) {
+  return (
+    word !== word.toUpperCase() &&
+    (!SENTENCE_START_RE.test(text.slice(0, offset)) ||
+      CAPITALIZED_WORD_NEXT_RE.test(text.slice(offset + word.length)))
+  );
 }
 
-function collectProtectedSpans(text, extraPhraseRes) {
-  /** @type {Array<[number, number]>} */
-  const spans = [];
-
-  for (const match of text.matchAll(PROTECTED_SPAN_RE)) {
-    spans.push([match.index, match.index + match[0].length]);
+function convertWord(text, word, offset, target) {
+  const lower = word.toLowerCase();
+  const mapped = (target === "en-GB" ? US_TO_UK : UK_TO_US).get(lower);
+  if (!mapped) return word;
+  if (word !== lower && (LOWERCASE_ONLY.has(lower) || isLikelyName(text, word, offset))) {
+    return word;
   }
-
-  for (const phraseRe of DEFAULT_PRESERVED_PHRASE_RES) {
-    for (const match of text.matchAll(phraseRe)) {
-      spans.push([match.index, match.index + match[0].length]);
-    }
-  }
-
-  for (const phraseRe of extraPhraseRes) {
-    for (const match of text.matchAll(phraseRe)) {
-      spans.push([match.index, match.index + match[0].length]);
-    }
-  }
-
-  if (spans.length <= 1) return spans;
-  spans.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
-
-  /** @type {Array<[number, number]>} */
-  const merged = [spans[0]];
-  for (let i = 1; i < spans.length; i++) {
-    const prev = merged[merged.length - 1];
-    const curr = spans[i];
-    if (curr[0] <= prev[1]) {
-      if (curr[1] > prev[1]) prev[1] = curr[1];
-    } else {
-      merged.push(curr);
-    }
-  }
-  return merged;
+  if (METER_RE.test(lower) && !MEASUREMENT_BEFORE_RE.test(text.slice(0, offset))) return word;
+  return matchCasing(word, mapped);
 }
 
 /**
  * Apply deterministic US <-> UK spelling conversion for unambiguous words.
- * Preserves casing, code/URLs/emails/paths/identifiers, and Custom Dictionary entries
- * (including multi-word phrases and snippet triggers).
+ * Preserves casing, names, code/URLs/emails/paths/identifiers, and Custom Dictionary
+ * entries (including multi-word phrases and snippet triggers).
  *
- * @param {string | null | undefined} text
- * @param {EnglishVariantTarget | null} target
+ * @param {string} text
+ * @param {EnglishVariantTarget} target
  * @param {{ preserveWords?: readonly string[] }} [options]
  * @returns {string}
  */
-export function applyEnglishSpelling(text, target, options = {}) {
-  if (!text || !target || !ASCII_LETTER_RE.test(text)) return text || "";
-
-  const preservedSingleLower = new Set();
-  /** @type {RegExp[]} */
-  const extraPhraseRes = [];
-  const seenPhrases = new Set(FIXED_PRESERVED_PHRASES);
-  if (Array.isArray(options.preserveWords)) {
-    for (const word of options.preserveWords) {
-      if (typeof word !== "string") continue;
-      const trimmed = word.trim();
-      if (!trimmed || !HAS_ALNUM_RE.test(trimmed)) continue;
-      if (PLAIN_ASCII_WORD_RE.test(trimmed)) {
-        preservedSingleLower.add(trimmed.toLowerCase());
-      } else {
-        const key = trimmed.toLowerCase().replace(/\s+/g, " ");
-        if (!seenPhrases.has(key)) {
-          seenPhrases.add(key);
-          extraPhraseRes.push(buildPhraseRegExp(trimmed));
-        }
-      }
-    }
+export function applyEnglishSpelling(text, target, { preserveWords = [] } = {}) {
+  const preserved = new Set();
+  const protectedRes = [PROTECTED_SPAN_RE, ...FIXED_PRESERVED_PHRASES.map(buildPhraseRegExp)];
+  for (const entry of preserveWords) {
+    const phrase = entry.trim();
+    if (PLAIN_WORD_RE.test(phrase)) preserved.add(phrase.toLowerCase());
+    else if (HAS_ALNUM_RE.test(phrase)) protectedRes.push(buildPhraseRegExp(phrase));
   }
+  const protectedSpans = protectedRes.flatMap((re) =>
+    Array.from(text.matchAll(re), (match) => [match.index, match.index + match[0].length])
+  );
 
-  const protectedSpans = collectProtectedSpans(text, extraPhraseRes);
-  if (protectedSpans.length === 0) {
-    return convertSegment(text, target, preservedSingleLower);
-  }
-
-  let output = "";
-  let lastIndex = 0;
-  for (const [start, end] of protectedSpans) {
-    if (start > lastIndex) {
-      output += convertSegment(text.slice(lastIndex, start), target, preservedSingleLower);
-    }
-    output += text.slice(start, end);
-    lastIndex = end;
-  }
-
-  if (lastIndex < text.length) {
-    output += convertSegment(text.slice(lastIndex), target, preservedSingleLower);
-  }
-
-  return output;
+  return text.replace(WORD_RE, (token, offset) => {
+    if (preserved.has(token.toLowerCase()) || CSS_NAME_RE.test(token)) return token;
+    let partOffset = offset;
+    const converted = token
+      .split("-")
+      .map((part) => {
+        const start = partOffset;
+        partOffset += part.length + 1;
+        return preserved.has(part.toLowerCase()) ? part : convertWord(text, part, start, target);
+      })
+      .join("-");
+    if (converted === token) return token;
+    const end = offset + token.length;
+    return protectedSpans.some(([from, to]) => offset < to && end > from) ? token : converted;
+  });
 }

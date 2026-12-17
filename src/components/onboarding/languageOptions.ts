@@ -1,5 +1,5 @@
 import registry from "../../config/languageRegistry.json";
-import { LANGUAGE_SEARCH_ALIASES } from "../../utils/languageSupport";
+import { searchLanguages } from "../../utils/languageSupport";
 
 const NATIVE_LABELS: Record<string, string> = {
   ar: "العربية",
@@ -50,20 +50,14 @@ const orderedLanguages = registry.languages
   });
 
 export function getOnboardingLanguageOptions(query: string, selected: string[]) {
-  const normalized = query.trim().toLocaleLowerCase();
-  if (!normalized) return orderedLanguages;
+  if (!query.trim()) return orderedLanguages;
 
-  const matching = orderedLanguages.filter((language) =>
-    [
-      language.code,
-      language.label,
-      displayOnboardingLanguageLabel(language),
-      NATIVE_LABELS[language.code],
-      LANGUAGE_SEARCH_ALIASES[language.code],
-    ]
-      .filter(Boolean)
-      .some((value) => value?.toLocaleLowerCase().includes(normalized))
-  );
+  const matching = searchLanguages(orderedLanguages, query, (language) => [
+    language.code,
+    language.label,
+    displayOnboardingLanguageLabel(language),
+    getOnboardingLanguageNativeLabel(language),
+  ]);
   const pinned = orderedLanguages.filter(
     ({ code }) => selected.includes(code) && !matching.some((language) => language.code === code)
   );

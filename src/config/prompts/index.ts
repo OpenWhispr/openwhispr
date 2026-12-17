@@ -75,9 +75,9 @@ function cleanupScriptInstruction(script: ChineseScriptTarget): string {
   return `Use ${script === "simplified" ? "Simplified" : "Traditional"} characters for Chinese passages. Preserve the speaker's wording and regional vocabulary. Keep each passage in its original language, including English and Japanese.`;
 }
 
-// Auto-detect with an English variant preference: spelling conventions for
-// English passages only, never a single output language, so mixed speech isn't
-// translated. English in every locale. A verbatim copy of openwhispr-api's
+// Auto-detect with an English variant preference: spelling for English passages
+// only, never a single output language, so mixed speech isn't translated. English
+// in every locale. A verbatim copy of openwhispr-api's
 // cleanupEnglishVariantInstruction (lib/prompts.ts); change both together.
 function cleanupEnglishVariantInstruction(
   variant: EnglishVariantTarget,
@@ -85,8 +85,8 @@ function cleanupEnglishVariantInstruction(
 ): string {
   const core =
     variant === "en-GB"
-      ? 'Use British English spelling conventions for English passages (e.g., "colour" not "color", "organise" not "organize", "centre" not "center", "defence" not "defense", "analyse" not "analyze", "travelled" not "traveled") and treat spoken "full stop" as a period.'
-      : 'Use American English spelling conventions for English passages (e.g., "color" not "colour", "organize" not "organise", "center" not "centre", "defense" not "defence", "analyze" not "analyse").';
+      ? 'Use British English spelling conventions for English passages, replacing American spellings (e.g., "colour" not "color", "organise" not "organize", "centre" not "center", "defence" not "defense", "analyse" not "analyze").'
+      : 'Use American English spelling conventions for English passages, replacing British spellings (e.g., "color" not "colour", "organize" not "organise", "center" not "centre", "defense" not "defence", "analyze" not "analyse").';
   return includeOriginalLanguageGuard
     ? `${core} Keep each passage in its original language.`
     : core;

@@ -963,16 +963,7 @@ export default function ControlPanel({
               if (!sameOwner()) return;
               const settings = getEffectiveSettings();
               const agentName = getAgentName();
-              const route = resolveReasoningRoute(
-                rawText,
-                settings,
-                agentName,
-                false,
-                true,
-                null,
-                undefined,
-                transcriptLanguage
-              );
+              const route = resolveReasoningRoute(rawText, settings, agentName, false, true);
               if (route.kind === "translation") {
                 if (settings.useCleanupModel && !route.cleanupReachable) {
                   const managedCleanup = getManagedScopeResolution(

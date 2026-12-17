@@ -53,7 +53,6 @@ import {
 import { getValidationMessage } from "../utils/hotkeyValidator";
 import { validateHotkeyForSlot } from "../utils/hotkeyValidation";
 import { getPlatform } from "../utils/platform";
-import { inferEnglishVariantFromLanguages } from "../utils/englishSpelling";
 import {
   ACCESSIBILITY_SKIPPED_KEY,
   areRequiredPermissionsMet,
@@ -914,13 +913,11 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
       settings.setPreferredLanguage(
         settings.spokenLanguages.length === 1 ? settings.spokenLanguages[0] : "auto"
       );
-      const inferredEnglish = inferEnglishVariantFromLanguages(settings.spokenLanguages);
-      // Persist en-GB as the auto-detect fallback when British English is chosen
-      // (single or multilingual) and reset if the user navigates back and removes it.
-      // US English stays "as-transcribed" so bilingual US users do not rewrite other languages.
-      settings.setEnglishVariantPreference(
-        inferredEnglish === "en-GB" ? "en-GB" : "as-transcribed"
-      );
+      // Auto-detect doesn't say which English the user writes. American stays as
+      // transcribed, which is how speech models already spell it.
+      const writesBritish =
+        settings.spokenLanguages.includes("en-GB") && !settings.spokenLanguages.includes("en-US");
+      settings.setEnglishVariantPreference(writesBritish ? "en-GB" : "as-transcribed");
     } else if (currentStepId === "use-cases") {
       syncUseCases();
     } else if (currentStepId === "dictation-hotkey") {

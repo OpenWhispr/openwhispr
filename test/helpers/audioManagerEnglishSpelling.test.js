@@ -53,7 +53,7 @@ function setOnline(t) {
   });
 }
 
-test("processWithOpenWhisprCloud preserves explicit en-GB/en-US even when cloud returns sttLanguage: 'en'", async (t) => {
+test("processWithOpenWhisprCloud keeps the explicit English variant when cloud returns sttLanguage: 'en'", async (t) => {
   const { manager, setSettings } = await setupManager(t);
   setOnline(t);
 
@@ -76,7 +76,7 @@ test("processWithOpenWhisprCloud preserves explicit en-GB/en-US even when cloud 
   let res = await manager.processWithOpenWhisprCloud(fakeAudioBlob());
   assert.equal(res.text, "My favourite colour is at the centre.");
 
-  // 2. Explicit en-US + stale hidden englishVariantPreference: "en-GB" + sttLanguage: "en" -> stays US
+  // 2. Explicit en-US + stale hidden englishVariantPreference: "en-GB" + sttLanguage: "en" -> as transcribed
   setSettings({
     preferredLanguage: "en-US",
     englishVariantPreference: "en-GB",
@@ -93,7 +93,7 @@ test("processWithOpenWhisprCloud preserves explicit en-GB/en-US even when cloud 
     sttLanguage: "en",
   });
   res = await manager.processWithOpenWhisprCloud(fakeAudioBlob());
-  assert.equal(res.text, "My favorite color is at the center.");
+  assert.equal(res.text, "My favourite colour is at the centre.");
 
   // 3. Explicit en-GB + stale hidden englishVariantPreference: "en-US" + sttLanguage: "en" -> converts to UK
   setSettings({

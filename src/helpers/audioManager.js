@@ -7886,6 +7886,7 @@ class AudioManager {
         });
         finalText = this.finalizeEnglishSpelling(finalText, stSettings, {
           transcriptLanguage,
+          detectedLanguage: detectedLanguageFields.sttDetectedLanguage,
         });
         if (wasCancelled()) return keepFencedTranscript();
       }

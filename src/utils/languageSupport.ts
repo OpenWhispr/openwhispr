@@ -33,12 +33,32 @@ const LANGUAGE_INSTRUCTION_BY_LOWER: Record<string, string> = Object.fromEntries
   ])
 );
 
-export const LANGUAGE_SEARCH_ALIASES: Record<string, string> = {
-  "en-GB":
-    "british uk english australian new zealand nz commonwealth irish scottish england great britain",
-  "en-US": "american us english",
-  hi: "hind hindustani",
+const LANGUAGE_SEARCH_ALIASES: Record<string, string> = {
+  "en-GB": "british great britain england australian new zealand commonwealth irish scottish",
+  "en-US": "american",
+  hi: "hindustani",
 };
+
+/**
+ * Languages matching a picker's search: those whose code or name contains it, then
+ * those with an alias word starting with it, so an alias never outranks a name.
+ */
+export function searchLanguages<T>(
+  languages: readonly T[],
+  query: string,
+  getCodeAndNames: (language: T) => [code: string, ...names: string[]]
+): T[] {
+  const normalized = query.trim().toLocaleLowerCase();
+  const byName: T[] = [];
+  const byAlias: T[] = [];
+  for (const language of languages) {
+    const terms = getCodeAndNames(language);
+    if (terms.some((term) => term.toLocaleLowerCase().includes(normalized))) byName.push(language);
+    else if (` ${LANGUAGE_SEARCH_ALIASES[terms[0]] ?? ""}`.includes(` ${normalized}`))
+      byAlias.push(language);
+  }
+  return [...byName, ...byAlias];
+}
 
 export function getBaseLanguageCode(language: string | null | undefined): string | undefined {
   if (typeof language !== "string") return undefined;
