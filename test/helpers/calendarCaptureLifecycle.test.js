@@ -14,10 +14,7 @@ const anything = () =>
       property === "then" ? undefined : property === Symbol.toPrimitive ? () => "" : anything(),
     apply: () => anything(),
   });
-let target,
-  capture,
-  token = null,
-  policyBlocked = false;
+let target, capture;
 const electron = {
   app: { getPath: () => "/tmp", getVersion: () => "test" },
   ipcMain: {
@@ -34,25 +31,9 @@ test.before(() => {
     if (request === "electron") return electron;
     if (parent?.filename === handlersPath && request === "./screenContextCapture")
       return { getAccessStatus() {}, captureActiveDisplay: (...args) => capture(...args) };
-    if (parent?.filename === handlersPath && request === "./tokenStore")
-      return { get: () => token, getState: () => ({ generation: 1 }) };
-    if (parent?.filename === handlersPath && request === "./workspacePolicyManager")
-      return {
-        createWorkspacePolicyManager: () => ({
-          getPolicy: async () => ({}),
-          heldPolicy: () => null,
-        }),
-        isScreenContextBlocked: () => policyBlocked,
-      };
     if (
       parent?.filename === handlersPath &&
-      ![
-        "./ipcSender",
-        "./agentStreamRequestRegistry",
-        "./effectivePolicyManager",
-        "./productPolicy",
-        "./devicePolicyNetwork",
-      ].includes(request) &&
+      !["./ipcSender", "./agentStreamRequestRegistry"].includes(request) &&
       (request.startsWith("./") || request.startsWith("../"))
     )
       return anything();
@@ -148,7 +129,7 @@ test("a calendar connect cancelled after its account was saved reports it connec
 });
 
 test("Control Panel capture hides only its caller and restores its prior visibility and focus", async () => {
-  for (const outcome of ["success", "failure", "blocked", "closed", "unfocused", "other"]) {
+  for (const outcome of ["success", "failure", "closed", "unfocused", "other"]) {
     const contents = sender(1);
     const panel = Object.assign(new EventEmitter(), {
       webContents: contents,
@@ -181,8 +162,6 @@ test("Control Panel capture hides only its caller and restores its prior visibil
       },
     });
     target.windowManager.controlPanelWindow = panel;
-    policyBlocked = outcome === "blocked";
-    token = policyBlocked ? "test" : null;
     let visibleDuringCapture;
     capture = async () => {
       visibleDuringCapture = panel.visible;
@@ -192,16 +171,10 @@ test("Control Panel capture hides only its caller and restores its prior visibil
     const result = await handlers.get("capture-screen-context")(
       event(outcome === "other" ? sender(3) : contents)
     );
-    // A denial held before the capture neither hides the panel nor takes a screenshot.
-    const captured = outcome !== "blocked";
-    assert.equal(visibleDuringCapture, captured ? outcome === "other" : undefined, outcome);
+    assert.equal(visibleDuringCapture, outcome === "other", outcome);
     assert.equal(panel.visible, outcome !== "closed", outcome);
-    assert.equal(
-      panel.focusedAgain,
-      captured && !["closed", "unfocused", "other"].includes(outcome),
-      outcome
-    );
-    assert.equal(result === null, outcome === "failure" || outcome === "blocked", outcome);
+    assert.equal(panel.focusedAgain, !["closed", "unfocused", "other"].includes(outcome), outcome);
+    assert.equal(result === null, outcome === "failure", outcome);
   }
 });
 
@@ -229,8 +202,6 @@ test("onboarding demo screen capture targets the visible onboarding panel withou
   });
   target.windowManager.controlPanelWindow = panel;
   target.windowManager.isOnboardingDemoActive = () => true;
-  policyBlocked = false;
-  token = null;
 
   let capturedBounds;
   let visibleDuringCapture;

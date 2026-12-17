@@ -2,8 +2,8 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { createRendererServer, installBrowserGlobals } = require("../lib/rendererTestHarness");
 
-const MODES = ["self-hosted", "local", "enterprise", "providers", "openwhispr"];
-const CLOUD_MODES = new Set(["providers", "openwhispr"]);
+const MODES = ["self-hosted", "local", "enterprise", "providers"];
+const CLOUD_MODES = new Set(["providers"]);
 
 test("cloud model reconciliation respects each scope's active mode", async (t) => {
   const { storage, window } = installBrowserGlobals(t);
@@ -89,9 +89,7 @@ test("cloud model reconciliation respects each scope's active mode", async (t) =
   }
 });
 
-// The reported path: Chat's provider key was never written, so it loads as the
-// default Groq, and the app's own startup runs the repairs (#2789).
-test("a Self-Hosted Chat model survives the app's startup with the default provider", async (t) => {
+test("a Self-Hosted Chat model under Groq survives the app's startup", async (t) => {
   const { storage } = installBrowserGlobals(t, {
     window: { electronAPI: { getOpenAIKey: async () => "", setDictionary: async () => {} } },
   });
@@ -105,9 +103,9 @@ test("a Self-Hosted Chat model survives the app's startup with the default provi
   ]) {
     storage.clear();
     storage.setItem("_llmScopeKeysMigrated", "1");
-    // Already holds the agent name, so startup starts no cloud dictionary sync.
     storage.setItem("customDictionary", '["OpenWhispr"]');
     storage.setItem("chatAgentMode", mode);
+    storage.setItem("chatAgentProvider", "groq");
     storage.setItem("chatAgentModel", "my-hosted-model");
     vite.moduleGraph.invalidateAll();
     const { initializeSettings, useSettingsStore } = await vite.ssrLoadModule(
@@ -147,10 +145,6 @@ test("switching modes clears a model the new mode's provider doesn't serve", asy
   assert.deepEqual(modeSwitchPatch({ provider: "custom", model: "my-hosted-model" }, "providers"), {
     mode: "providers",
     cloudMode: "byok",
-  });
-  assert.deepEqual(modeSwitchPatch(selfHostedUnderGroq, "openwhispr"), {
-    mode: "openwhispr",
-    cloudMode: "openwhispr",
   });
   assert.deepEqual(modeSwitchPatch(selfHostedUnderGroq, "local"), {
     mode: "local",

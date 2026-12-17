@@ -50,13 +50,11 @@ async function mountDragAndDrop(t) {
   });
   const { useNoteDragAndDrop } = await vite.ssrLoadModule("/hooks/useNoteDragAndDrop.ts");
   const moves = [];
-  const crossSpaceDrops = [];
   let latest = null;
   function Harness() {
     latest = useNoteDragAndDrop({
       untitledLabel: "Untitled",
       onMoveToTarget: (noteId, target) => moves.push([noteId, target]),
-      onCrossSpaceDrop: (note, target, commit) => crossSpaceDrops.push({ note, target, commit }),
       resolveDropTarget: (note, target) =>
         privateSectionDropTarget(SECTION, FOLDERS, note.spaceId, target),
     });
@@ -87,33 +85,26 @@ async function mountDragAndDrop(t) {
     await React.act(async () => latest.noteDragHandlers(note).onDragEnd());
     return over.defaultPrevented;
   };
-  return { dragOnto, moves, crossSpaceDrops };
+  return { dragOnto, moves };
 }
 
 const pendingPlan = { id: 900, title: "Pending plan", folderId: 90, spaceId: 9 };
 const ownPlan = { id: 100, title: "Own plan", folderId: 10, spaceId: 1 };
 
 test("drops on a Private section row land in the dragged note's own Private", async (t) => {
-  const { dragOnto, moves, crossSpaceDrops } = await mountDragAndDrop(t);
+  const { dragOnto, moves } = await mountDragAndDrop(t);
 
   // The merged "Plans" row is the pending note's own folder: nothing to do.
   assert.equal(await dragOnto(pendingPlan, ROWS.plans), false);
   assert.deepEqual(moves, []);
-  assert.deepEqual(crossSpaceDrops, []);
 
   // The section header is its own Private's root, a move inside that Private.
   assert.equal(await dragOnto(pendingPlan, ROWS.section), true);
   assert.deepEqual(moves, [[900, { spaceId: 9, folderId: null }]]);
-  assert.deepEqual(crossSpaceDrops, []);
-
-  // A folder only the other Private has is a move between the two, which the caller handles.
-  assert.equal(await dragOnto(pendingPlan, ROWS.notes), true);
-  assert.equal(crossSpaceDrops.length, 1);
-  assert.deepEqual(crossSpaceDrops[0].target, { spaceId: 1, folderId: 12 });
 });
 
 test("own Meetings is no drop target from either Private of the section", async (t) => {
-  const { dragOnto, moves, crossSpaceDrops } = await mountDragAndDrop(t);
+  const { dragOnto, moves } = await mountDragAndDrop(t);
 
   assert.equal(await dragOnto(pendingPlan, ROWS.meetings), false);
   assert.equal(await dragOnto(ownPlan, ROWS.meetings), false);
@@ -123,5 +114,4 @@ test("own Meetings is no drop target from either Private of the section", async 
     false
   );
   assert.deepEqual(moves, []);
-  assert.deepEqual(crossSpaceDrops, []);
 });

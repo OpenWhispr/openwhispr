@@ -51,10 +51,7 @@ async function loadI18n() {
   return imported.default ?? imported;
 }
 
-async function setup(
-  t,
-  { notes = [], items = [facts, source(7)], protectNotes, queries = [] } = {}
-) {
+async function setup(t, { notes = [], items = [facts, source(7)], onNoteRead, queries = [] } = {}) {
   installBrowserGlobals(t, {
     window: {
       electronAPI: {
@@ -62,7 +59,10 @@ async function setup(
           queries.push({ action, args });
           return { status: "ok", items, truncated: false };
         },
-        getNote: async (id) => notes.find((note) => note.id === id) ?? null,
+        getNote: async (id) => {
+          await onNoteRead?.(id);
+          return notes.find((note) => note.id === id) ?? null;
+        },
       },
     },
   });
@@ -71,12 +71,9 @@ async function setup(
   const i18n = await loadI18n();
   if (i18n.language !== "en") await i18n.changeLanguage("en");
   return createToolRegistry({
-    isSignedIn: false,
-    cloudBackupEnabled: false,
     calendarConnected: false,
     webSearchEnabled: false,
     scopeSpaceIds: [1],
-    protectNotes,
     connectors: { emailDraftTarget: "auto", readyConnectorIds: ["salesforce"] },
   });
 }
@@ -92,16 +89,14 @@ const note = (id, content, space_id = 1) => ({
   updated_at: "2026-11-17 11:08:00",
 });
 
-test("briefing reads linked notes through workspace protection before returning their content", async (t) => {
-  const protectedNotes = [];
+test("briefing reads linked notes before returning their content", async (t) => {
+  const readNotes = [];
   const registry = await setup(t, {
     notes: [note(7, "Proposed pilot:\n8 reps for two weeks; subject to security approval.")],
-    protectNotes: async (notes) => {
-      protectedNotes.push(...notes.map((item) => item.id));
-    },
+    onNoteRead: (id) => readNotes.push(id),
   });
   const result = await registry.get("salesforce_get_briefing").execute(record, context());
-  assert.deepEqual(protectedNotes, [7]);
+  assert.deepEqual(readNotes, [7]);
   assert.equal(result.data.untrusted, true);
   assert.equal(
     result.data.sources[0].passages[0].text,
@@ -409,7 +404,7 @@ test("cancelled retrieval and different turns cannot publish a retained briefing
   const controller = new AbortController();
   const registry = await setup(t, {
     notes: [note(7, "Decision: proceed.")],
-    protectNotes: async () => controller.abort(),
+    onNoteRead: () => controller.abort(),
   });
   const cancelled = await registry
     .get("salesforce_get_briefing")

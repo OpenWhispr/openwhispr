@@ -132,44 +132,9 @@ test("note generation on a teammate's note attributes the mic to the owner and l
   ]);
 });
 
-test("new recording attribution follows the viewer only on somebody else's note", async () => {
-  const { recordingRecorderName, resolveSpeakerAssignmentName } = await load();
-  const user = { id: "bob", ...viewer };
-  assert.equal(
-    recordingRecorderName({ cloud_id: "cloud", owner_user_id: "alice" }, user, t),
-    "Bob Viewer"
-  );
-  assert.equal(
-    recordingRecorderName({ cloud_id: "cloud", owner_user_id: "bob" }, user, t),
-    undefined
-  );
-  assert.equal(recordingRecorderName({ cloud_id: null, owner_user_id: null }, user, t), undefined);
-  assert.equal(
-    resolveSpeakerAssignmentName("You", { email: "bob@acme.com" }, false, t),
-    "bob@acme.com"
-  );
-  assert.equal(resolveSpeakerAssignmentName("You", null, false, t), "Note taker");
-  assert.equal(resolveSpeakerAssignmentName("You", user, true, t), "You");
-  assert.equal(resolveSpeakerAssignmentName("Alice", user, false, t), "Alice");
-});
-
-test("creator attribution stays separate from operational ownership, including cleared and legacy creators", async () => {
-  const { isNoteRecorder, noteRecorderUserId, recordingRecorderName } = await load();
-  const { ownsNote } = await import("../../src/lib/spacePermissions.ts");
-  const note = { cloud_id: "cloud", owner_user_id: "bob", created_by_user_id: "alice" };
-  const user = { id: "bob", ...viewer };
-  assert.equal(ownsNote(note, user.id), true);
-  assert.equal(isNoteRecorder(note, user.id), false);
-  assert.equal(isNoteRecorder(note, "alice"), true);
-  assert.equal(noteRecorderUserId(note), "alice");
-  assert.equal(recordingRecorderName(note, user, t), "Bob Viewer");
-  const cleared = { ...note, created_by_user_id: null };
-  assert.equal(noteRecorderUserId(cleared), null);
-  assert.equal(isNoteRecorder(cleared, user.id), false);
-  assert.equal(recordingRecorderName(cleared, user, t), "Bob Viewer");
-  const legacy = { cloud_id: "cloud", owner_user_id: "bob" };
-  assert.equal(noteRecorderUserId(legacy), "bob");
-  assert.equal(isNoteRecorder(legacy, user.id), true);
-  assert.equal(recordingRecorderName(legacy, user, t), undefined);
-  assert.equal(isNoteRecorder({ cloud_id: null, created_by_user_id: null }, user.id), true);
+test("a You assignment on somebody else's note names the note taker", async () => {
+  const { resolveSpeakerAssignmentName } = await load();
+  assert.equal(resolveSpeakerAssignmentName("You", false, t), "Note taker");
+  assert.equal(resolveSpeakerAssignmentName("You", true, t), "You");
+  assert.equal(resolveSpeakerAssignmentName("Alice", false, t), "Alice");
 });

@@ -18,55 +18,6 @@ const savedLogin = {
   getMicrosoftTokensByEmail: () => ({}),
 };
 
-test("a calendar connect that finishes under another OpenWhispr account saves nothing", async () => {
-  for (const provider of ["google", "microsoft"]) {
-    const file = require.resolve(`../../src/helpers/${provider}CalendarOAuth`);
-    let flow;
-    Module._load = function (request, parent, isMain) {
-      if (request === "electron") return { net: {} };
-      if (parent?.filename === file && request === "./oauthLoopbackFlow")
-        return {
-          runOAuthLoopbackFlow: (options) => {
-            flow = options;
-            return options;
-          },
-          OAuthFlowError: Error,
-        };
-      return originalLoad.call(this, request, parent, isMain);
-    };
-    let OAuth;
-    try {
-      delete require.cache[file];
-      OAuth = require(file);
-    } finally {
-      Module._load = originalLoad;
-    }
-    const saved = [];
-    const database = {
-      activeAccountId: "account-a",
-      saveGoogleTokens: (value) => saved.push(value),
-      saveMicrosoftTokens: (value) => saved.push(value),
-    };
-    const oauth = new OAuth(database);
-    oauth.getClientId = () => "fixture";
-    oauth.exchangeCodeForTokens = async () => ({
-      access_token: "access",
-      refresh_token: "refresh",
-      expires_in: 3600,
-      id_token: idToken("calendar@test"),
-    });
-
-    oauth.startOAuthFlow();
-    database.activeAccountId = "account-b";
-    await assert.rejects(flow.handleCallback("code", "http://localhost", "verifier"));
-    assert.deepEqual(saved, [], provider);
-
-    oauth.startOAuthFlow();
-    await flow.handleCallback("code", "http://localhost", "verifier");
-    assert.equal(saved[0].account_id, "account-b", provider);
-  }
-});
-
 test("calendar managers add no account whose login isn't the signed-in account's", async () => {
   for (const provider of ["google", "microsoft"]) {
     const file = require.resolve(`../../src/helpers/${provider}CalendarManager`);

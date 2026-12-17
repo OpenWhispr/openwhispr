@@ -3,8 +3,6 @@ const assert = require("node:assert/strict");
 const { installBrowserGlobals } = require("../lib/rendererTestHarness");
 
 const loadRuntime = () => import("../../src/utils/snippetRuntimeContext.ts");
-const loadProfile = () => import("../../src/lib/offlineAccountProfile.ts");
-const loadPolicy = () => import("../../src/stores/policyStore.ts");
 
 test("expandSnippetsWithRuntimeContext skips clipboard IPC when unmatched or unused", async (t) => {
   let clipboardReads = 0;
@@ -36,66 +34,26 @@ test("expandSnippetsWithRuntimeContext skips clipboard IPC when unmatched or unu
   assert.equal(clipboardReads, 0, "readClipboard is only called when a matched snippet needs it");
 });
 
-test("expandSnippetsWithRuntimeContext fills clipboard and signed-in profile variables", async (t) => {
+test("expandSnippetsWithRuntimeContext fills clipboard variables", async (t) => {
   installBrowserGlobals(t, {
     window: {
       electronAPI: {
         readClipboard: async () => "https://github.com/OpenWhispr/openwhispr/pull/1",
-        getActiveAccountScope: async () => ({ accountId: "user-1", authGeneration: 1 }),
       },
     },
   });
 
-  const { writeOfflineAccountProfile, clearOfflineAccountProfile } = await loadProfile();
-  const { usePolicyStore } = await loadPolicy();
-  usePolicyStore.setState({ localOnly: false });
-  writeOfflineAccountProfile({
-    id: "user-1",
-    name: "Chad Piha",
-    email: "chad@openwhispr.com",
-    image: null,
-    emailVerified: true,
-  });
-  t.after(() => clearOfflineAccountProfile());
-
   const { expandSnippetsWithRuntimeContext } = await loadRuntime();
-  const snippets = [
-    {
-      trigger: "share pr",
-      replacement: "PR: {{clipboard}}\nFrom: {{first_name}} ({{name}} <{{email}}>)",
-    },
-  ];
+  const snippets = [{ trigger: "share pr", replacement: "PR: {{clipboard}}" }];
 
   assert.equal(
     await expandSnippetsWithRuntimeContext("share pr", snippets, "en-US"),
-    "PR: https://github.com/OpenWhispr/openwhispr/pull/1\nFrom: Chad (Chad Piha <chad@openwhispr.com>)"
+    "PR: https://github.com/OpenWhispr/openwhispr/pull/1"
   );
 });
 
-test("expandSnippetsWithRuntimeContext does not expose cached profile in localOnly mode", async (t) => {
-  installBrowserGlobals(t, {
-    window: {
-      electronAPI: {
-        getActiveAccountScope: async () => ({ accountId: "user-1", authGeneration: 1 }),
-      },
-    },
-  });
-
-  const { writeOfflineAccountProfile, clearOfflineAccountProfile } = await loadProfile();
-  const { usePolicyStore } = await loadPolicy();
-  const prevLocalOnly = usePolicyStore.getState().localOnly;
-  usePolicyStore.setState({ localOnly: true });
-  writeOfflineAccountProfile({
-    id: "user-1",
-    name: "Chad Piha",
-    email: "chad@openwhispr.com",
-    image: null,
-    emailVerified: true,
-  });
-  t.after(() => {
-    usePolicyStore.setState({ localOnly: prevLocalOnly });
-    clearOfflineAccountProfile();
-  });
+test("expandSnippetsWithRuntimeContext leaves profile variables as written", async (t) => {
+  installBrowserGlobals(t, { window: { electronAPI: {} } });
 
   const { expandSnippetsWithRuntimeContext } = await loadRuntime();
   const snippets = [{ trigger: "sig", replacement: "Best, {{first_name}}" }];

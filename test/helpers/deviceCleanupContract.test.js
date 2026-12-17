@@ -9,7 +9,7 @@ const ipcHandlersSource = fs.readFileSync(
 );
 
 const cleanupHandler = ipcHandlersSource.match(
-  /ipcMain\.handle\("cleanup-app", async \(event, expectedGeneration\) => \{([\s\S]*?)ipcMain\.handle\("update-hotkey"/
+  /ipcMain\.handle\("cleanup-app", async \(\) => \{([\s\S]*?)ipcMain\.handle\("update-hotkey"/
 );
 
 test("explicit device cleanup covers models, credentials, caches, and browser settings", () => {
@@ -21,7 +21,6 @@ test("explicit device cleanup covers models, credentials, caches, and browser se
     "diarizationManager?.deleteModels",
     "modelManager.deleteAllModels",
     "environmentManager?.clearAllPersistedData",
-    "tokenStore.clear",
     "clearStorageData",
     "clearCache",
     "setAutoStartEnabled(false)",
@@ -63,11 +62,10 @@ test("Reset app removes the skills folder and its versions folder", () => {
 });
 
 // cleanup-app can't run outside Electron (it closes the database, clears
-// sessions and relaunches), so this pins the order in its source. Settings
-// signs out before calling it, so the revoke must not depend on a signed-in
-// account (revokeAllStored reads every account's login from disk). It still
-// needs the receipts database, for the cancelled receipts of pending cards,
-// and the connector files themselves.
+// sessions and relaunches), so this pins the order in its source. The revoke
+// reads every stored login from disk. It still needs the receipts database,
+// for the cancelled receipts of pending cards, and the connector files
+// themselves.
 test("device cleanup revokes every stored connector login before the files and receipts go", () => {
   assert.ok(cleanupHandler, "cleanup-app handler is present");
   const source = cleanupHandler[1];
@@ -78,7 +76,7 @@ test("device cleanup revokes every stored connector login before the files and r
   );
   assert.ok(
     !source.includes("this.connectorManager?.disconnectAll()"),
-    "device cleanup doesn't use disconnectAll, which needs a signed-in account"
+    "device cleanup revokes every stored login rather than using disconnectAll"
   );
 
   for (const later of [
