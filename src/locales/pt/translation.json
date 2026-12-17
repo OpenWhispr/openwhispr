@@ -82,11 +82,15 @@
     "learnMore": "Saiba mais",
     "sendFeedback": "Enviar feedback...",
     "file": "Arquivo",
-    "closeWindow": "Fechar janela"
+    "closeWindow": "Fechar janela",
+    "edit": "Editar",
+    "view": "Exibir",
+    "window": "Janela"
   },
   "window": {
     "voiceRecorderTitle": "Gravador de voz",
-    "controlPanelTitle": "Painel de controle"
+    "controlPanelTitle": "Painel de controle",
+    "unavailable": "Janela indisponível"
   },
   "dialog": {
     "openLink": {
@@ -140,8 +144,11 @@
       "updateFailedCheckFormat": "Não foi possível atualizar o atalho para \"{{hotkey}}\". Verifique se o formato é válido.",
       "trySuggestions": "Tente: {{suggestions}}",
       "slotConflict": "Este atalho já está sendo usado para {{slot}}.",
-      "cosmicConfigReadOnly": "O OpenWhispr não conseguiu salvar seu atalho na configuração do COSMIC. Verifique se ~/.config/cosmic tem permissão de gravação."
-    }
+      "cosmicConfigReadOnly": "O OpenWhispr não conseguiu salvar seu atalho na configuração do COSMIC. Verifique se ~/.config/cosmic tem permissão de gravação.",
+      "updateFailed": "Não foi possível atualizar o atalho: {{error}}"
+    },
+    "updated": "Atalho atualizado para: {{hotkey}}",
+    "updatedVia": "Atalho atualizado para: {{hotkey}} (via {{backend}})"
   },
   "systemSettings": {
     "microphone": "Abra as configurações do sistema para configurar as permissões de microfone.",
@@ -4920,7 +4927,6 @@
       "whenISay": "Quando eu disser",
       "insertTextLabel": "Inserir texto",
       "slashHint": "Digite / para inserir uma variável",
-      "previewLabel": "Prévia ao vivo",
       "variablesCount_one": "{{count}} variável",
       "variablesCount_other": "{{count}} variáveis",
       "variables": {
@@ -4963,7 +4969,11 @@
       },
       "variablesCount_many": "{{count}} variáveis",
       "search": "Buscar snippets",
-      "searchPlaceholder": "Buscar snippets…"
+      "searchPlaceholder": "Buscar snippets…",
+      "expandEditor": "Expandir editor",
+      "collapseEditor": "Recolher editor",
+      "writeTab": "Escrever",
+      "previewTab": "Prévia"
     },
     "emptyTitle": "Adicione palavras ao seu dicionário",
     "emptyDescription": "Adicione palavras que {{agentName}} deve sempre acertar: nomes, ferramentas, siglas.",
