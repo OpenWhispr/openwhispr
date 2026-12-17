@@ -5306,28 +5306,6 @@
       "emptyEditorDescription": "Choose a template from the list or create a new one",
       "outputHint": "Applying a template creates or replaces the AI summary using your notes and transcript."
     },
-    "onboarding": {
-      "llm": {
-        "title": "Configure an AI model",
-        "description": "Actions use AI to transform your notes. Set up a language model to get started.",
-        "configured": "AI model configured"
-      },
-      "templates": {
-        "title": "Templates and Actions",
-        "description": "Templates shape your AI summary, from detailed meeting notes to sections you define. Actions run on a note, like drafting a follow-up email in the chat.",
-        "builtInLabel": "Your templates",
-        "createTitle": "Create your own template",
-        "createDescription": "Describe the summary you want. You can add sections, more templates, and actions later.",
-        "created": "Created!"
-      },
-      "getStarted": "Get Started",
-      "systemAudio": {
-        "title": "System Audio",
-        "description": "Capture audio from meetings and other apps alongside your microphone.",
-        "grant": "Grant Permission",
-        "enabled": "Enabled"
-      }
-    },
     "realtimeBanner": {
       "message": "Real-time transcription available on Pro",
       "upgrade": "Upgrade"
@@ -5441,6 +5419,15 @@
       "invite": "Invite",
       "author": {
         "you": "You"
+      },
+      "emptyShowcase": {
+        "heading": "What you can do with every note",
+        "customize": "Customize",
+        "templatesDescription": "Shape how AI summarizes your notes — pick a built-in format or define your own sections.",
+        "browseTemplates": "Browse templates",
+        "actionsDescription": "Run one-click prompts on any note to draft follow-ups, extract to-dos, or tighten a summary.",
+        "browseActions": "Browse actions",
+        "newItem": "New"
       }
     },
     "assistantUndo": {

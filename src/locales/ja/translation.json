@@ -4650,28 +4650,6 @@
       "waitingForMicrophone": "マイクを待っています",
       "micMuted": "マイクはミュート中"
     },
-    "onboarding": {
-      "llm": {
-        "title": "AI モデルを設定",
-        "description": "アクションは AI を使ってノートを変換します。言語モデルを設定して始めましょう。",
-        "configured": "AI モデルが設定されました"
-      },
-      "templates": {
-        "title": "テンプレートとアクション",
-        "description": "テンプレートでAI要約の形を決められます — 詳しい議事録から独自のセクションまで。アクションはノートに対して実行され、たとえばチャットでフォローアップメールを下書きできます。",
-        "builtInLabel": "あなたのテンプレート",
-        "createTitle": "独自のテンプレートを作成",
-        "createDescription": "必要な要約を説明してください。セクションや他のテンプレート、アクションは後から追加できます。",
-        "created": "作成しました！"
-      },
-      "getStarted": "始める",
-      "systemAudio": {
-        "title": "システム音声",
-        "description": "マイクと一緒にミーティングや他のアプリの音声をキャプチャします。",
-        "grant": "権限を許可",
-        "enabled": "有効"
-      }
-    },
     "realtimeBanner": {
       "message": "Pro でリアルタイム文字起こしが利用可能",
       "upgrade": "アップグレード"
@@ -4785,6 +4763,15 @@
       "invite": "招待",
       "author": {
         "you": "自分"
+      },
+      "emptyShowcase": {
+        "heading": "すべてのノートでできること",
+        "customize": "カスタマイズ",
+        "templatesDescription": "AIによる要約の形式を指定できます。標準テンプレートを選ぶか、独自のセクションを定義しましょう。",
+        "browseTemplates": "テンプレートを見る",
+        "actionsDescription": "どのノートでもワンクリックでフォローアップメールの作成、タスク抽出、要約の短縮を実行できます。",
+        "browseActions": "アクションを見る",
+        "newItem": "新規"
       }
     },
     "assistantUndo": {

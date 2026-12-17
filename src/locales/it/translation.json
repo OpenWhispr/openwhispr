@@ -4724,28 +4724,6 @@
       "notAdded_one": "Impossibile aggiungere {{count}} nota",
       "notAdded_other": "Impossibile aggiungere {{count}} note"
     },
-    "onboarding": {
-      "llm": {
-        "title": "Configura un modello IA",
-        "description": "Le azioni usano l'IA per trasformare le tue note. Configura un modello linguistico per iniziare.",
-        "configured": "Modello IA configurato"
-      },
-      "templates": {
-        "title": "Modelli e azioni",
-        "description": "I modelli danno forma al tuo riepilogo AI, dalle note di riunione dettagliate alle sezioni che definisci tu. Le azioni si eseguono su una nota, come scrivere un'email di follow-up nella chat.",
-        "builtInLabel": "I tuoi modelli",
-        "createTitle": "Crea il tuo modello",
-        "createDescription": "Descrivi il riepilogo che desideri. Puoi aggiungere sezioni, altri modelli e azioni in seguito.",
-        "created": "Creato!"
-      },
-      "getStarted": "Inizia",
-      "systemAudio": {
-        "title": "Audio di sistema",
-        "description": "Cattura l'audio delle riunioni e di altre app insieme al microfono.",
-        "grant": "Concedi permesso",
-        "enabled": "Attivato"
-      }
-    },
     "realtimeBanner": {
       "message": "Trascrizione in tempo reale disponibile con Pro",
       "upgrade": "Passa a Pro"
@@ -4859,6 +4837,15 @@
       "invite": "Invita",
       "author": {
         "you": "Tu"
+      },
+      "emptyShowcase": {
+        "heading": "Cosa puoi fare con ogni nota",
+        "customize": "Personalizza",
+        "templatesDescription": "Decidi come l’IA riassume le tue note: scegli un formato integrato o definisci le tue sezioni.",
+        "browseTemplates": "Esplora i modelli",
+        "actionsDescription": "Esegui azioni con un clic su qualsiasi nota per scrivere follow-up, estrarre attività o accorciare un riepilogo.",
+        "browseActions": "Esplora le azioni",
+        "newItem": "Nuovo"
       }
     },
     "assistantUndo": {

@@ -22,7 +22,7 @@ function collect(node, result = []) {
   return result;
 }
 
-async function load(t, rows = [], initialKind = "action") {
+async function load(t, rows = [], initialKind = "action", extraProps = {}) {
   let root;
   t.after(() => root && React.act(async () => root.unmount()));
   const saves = [];
@@ -59,7 +59,7 @@ async function load(t, rows = [], initialKind = "action") {
   const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
   let tree;
   function Harness() {
-    tree = Dialog({ open: true, onOpenChange() {}, initialKind });
+    tree = Dialog({ open: true, onOpenChange() {}, initialKind, ...extraProps });
     return null;
   }
   root = createRoot(container);
@@ -263,4 +263,24 @@ test("template section editing, ordering and saving stay separate from action de
     kind: "template",
     sections: [{ heading: "Decisions", instruction: "Cannot save without a heading" }],
   });
+});
+
+test("opening with initialActionId selects that specific item", async (t) => {
+  const first = { ...row("generateNotes"), id: 10 };
+  const second = { ...row("oneOnOne"), id: 20 };
+  const ui = await load(t, [first, second], "template", { initialActionId: 20 });
+  assert.equal(
+    ui.find((n) => n.props.placeholder === "notes.templates.namePlaceholder").props.value,
+    second.name
+  );
+});
+
+test("opening with initialCreate starts directly in creation mode", async (t) => {
+  const first = { ...row("generateNotes"), id: 10 };
+  const ui = await load(t, [first], "template", { initialCreate: true });
+  assert.equal(
+    ui.find((n) => n.props.placeholder === "notes.templates.namePlaceholder").props.value,
+    ""
+  );
+  assert.ok(ui.elements().some((n) => n.props.children === "notes.actions.save"));
 });

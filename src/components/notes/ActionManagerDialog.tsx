@@ -24,6 +24,8 @@ interface ActionManagerDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   initialKind: ActionKind;
+  initialActionId?: number | null;
+  initialCreate?: boolean;
 }
 
 // Rows keep a stable key while sections are reordered or removed.
@@ -50,6 +52,8 @@ export default function ActionManagerDialog({
   open,
   onOpenChange,
   initialKind,
+  initialActionId = null,
+  initialCreate = false,
 }: ActionManagerDialogProps) {
   const { t } = useTranslation();
   const { toast } = useToast();
@@ -70,6 +74,7 @@ export default function ActionManagerDialog({
   const [isSaving, setIsSaving] = useState(false);
   const [isCreating, setIsCreating] = useState(false);
   const nameInputRef = useRef<HTMLInputElement>(null);
+  const pendingInitialRef = useRef<{ kind: ActionKind; actionId: number } | null>(null);
   const isTemplate = kind === "template";
 
   const resetForm = () => {
@@ -81,6 +86,7 @@ export default function ActionManagerDialog({
   };
 
   const showKind = (next: ActionKind) => {
+    pendingInitialRef.current = null;
     setKind(next);
     setIsCreating(false);
     setSelectedId(null);
@@ -91,11 +97,19 @@ export default function ActionManagerDialog({
     if (open) {
       initializeActions();
       setKind(initialKind);
-      setIsCreating(false);
       setSelectedId(null);
       resetForm();
+      if (initialCreate) {
+        pendingInitialRef.current = null;
+        setIsCreating(true);
+        setTimeout(() => nameInputRef.current?.focus(), 50);
+      } else {
+        pendingInitialRef.current =
+          initialActionId != null ? { kind: initialKind, actionId: initialActionId } : null;
+        setIsCreating(false);
+      }
     }
-  }, [open, initialKind]);
+  }, [open, initialKind, initialActionId, initialCreate]);
 
   const handleSelectAction = (action: ActionItem) => {
     setSelectedId(action.id);
@@ -107,14 +121,18 @@ export default function ActionManagerDialog({
     setIsCreating(false);
   };
 
-  // Auto-select the first item when the list loads and nothing is selected
+  // Auto-select the requested or first item when the list loads and nothing is selected
   useEffect(() => {
-    if (open && items.length > 0 && selectedId === null && !isCreating) {
-      handleSelectAction(items[0]);
-    }
-  }, [open, items, selectedId, isCreating]);
+    if (!open || items.length === 0 || selectedId !== null || isCreating) return;
+    const pending = pendingInitialRef.current;
+    if (pending && pending.kind !== kind) return;
+    pendingInitialRef.current = null;
+    const target = pending ? items.find((item) => item.id === pending.actionId) : undefined;
+    handleSelectAction(target ?? items[0]);
+  }, [open, kind, items, selectedId, isCreating]);
 
   const handleNewAction = () => {
+    pendingInitialRef.current = null;
     resetForm();
     setSelectedId(null);
     setIsCreating(true);
