@@ -350,6 +350,7 @@ const {
   DEFAULT_OPENAI_REALTIME_MODEL,
   getCloudTranscriptionLanguageHint,
 } = require("../utils/languageSupport.ts");
+const { customRealtimeSocketUrl } = require("./customRealtimeEndpoint");
 const { getCortiToken } = require("./cortiAuth");
 const { ONBOARDING_DEMO_KINDS, ONBOARDING_DEMO_STATUSES } = require("./onboardingInputPolicy");
 const { focusWindowsHotkeyCaptureWindow } = require("./hotkeyCaptureFocus");
@@ -16224,6 +16225,15 @@ class IPCHandlers {
               inputRate: 16000,
               createSocket: (signal) =>
                 createTinfoilRealtimeSocket({ model: tinfoilModel, apiKey, signal }),
+            });
+          } else if (provider === "custom-realtime") {
+            await streaming.connect({
+              apiKey,
+              model: options.model || "whisper-1",
+              language: options.language,
+              // Same 16kHz capture upsampled for OpenAI-compatible servers.
+              captureRate: 16000,
+              url: customRealtimeSocketUrl(options.baseUrl),
             });
           } else {
             await streaming.connect({

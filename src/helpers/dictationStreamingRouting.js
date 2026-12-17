@@ -7,10 +7,11 @@
 import { getEffectiveDictionaryWords } from "../utils/snippets.ts";
 import { resolveSarvamMode, sarvamKeyterms } from "../utils/sarvam.js";
 import { getProviderLanguageHint } from "../utils/languageSupport.ts";
-import { isHostedSttStreaming, isSelfHostedTranscription } from "./selfHostedTranscription.js";
+import { isHostedSttStreaming, isOrukeetStreaming, isSelfHostedTranscription } from "./selfHostedTranscription.js";
 import { isStreamingOnlySelection, resolveByokModel } from "./transcriptionRoute.ts";
 import { withHttpsScheme } from "../utils/urlUtils.ts";
 import { isElevenLabsRealtimeSelection } from "../models/appTranscriptionProviders.js";
+import { customRealtimeSocketUrl } from "./customRealtimeEndpoint.js";
 import { registryData as modelRegistryData, subscribeRegistry } from "../models/registryData.js";
 import bundledRegistryData from "../models/modelRegistryData.json" with { type: "json" };
 
@@ -198,6 +199,21 @@ export function isElevenLabsRealtimeDictationSelection(settings) {
   );
 }
 
+// A Custom endpoint streams when the user opts in with the realtime toggle or
+// picks a model id ending in -realtime, and only with a URL that converts to a
+// WebSocket endpoint. Everything else on the Custom tab stays on today's
+// batch HTTP path, which transcriptionRoute.ts keeps serving untouched.
+export const CUSTOM_REALTIME_MODEL_SUFFIX = "-realtime";
+export const CUSTOM_REALTIME_PROVIDER = "custom-realtime";
+
+export function isCustomRealtimeSelection(settings) {
+  if (settings?.cloudTranscriptionProvider !== "custom") return false;
+  if (!customRealtimeSocketUrl(settings?.cloudTranscriptionBaseUrl)) return false;
+  if (settings.cloudTranscriptionCustomRealtime) return true;
+  const model = settings.cloudTranscriptionModel;
+  return typeof model === "string" && model.endsWith(CUSTOM_REALTIME_MODEL_SUFFIX);
+}
+
 export function defaultStreamingProviderName(context) {
   return context === "notes" ? "deepgram" : "openai-realtime";
 }
@@ -279,6 +295,9 @@ export function resolveStreamingProviderName({ settings, context, sttConfig, lan
   ) {
     return "zoom-realtime";
   }
+  if (isCustomRealtimeSelection(settings)) {
+    return CUSTOM_REALTIME_PROVIDER;
+  }
   if (isOpenAiRealtimeSelection(settings)) {
     return "openai-realtime";
   }
@@ -340,6 +359,13 @@ export function buildStreamingSessionOptions({
       options.baseUrl = rawBaseUrl ? withHttpsScheme(rawBaseUrl) : rawBaseUrl;
       options.transcriptionMode = isSelfHostedTranscription(settings) ? "self-hosted" : undefined;
     }
+  }
+  if (providerName === "custom-realtime") {
+    // The main process converts this http(s) base into the WS endpoint; it is
+    // also part of dictationConnectionKey, so a URL edit redials.
+    options.baseUrl = settings.cloudTranscriptionBaseUrl;
+    // Live interim words on the floating preview, matching tinfoil-realtime.
+    if (!voiceAgentRequested) options.preview = true;
   }
   return options;
 }
