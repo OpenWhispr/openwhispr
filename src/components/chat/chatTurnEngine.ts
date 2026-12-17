@@ -322,6 +322,8 @@ export interface ChatTurnOptions {
   productHelpEnabled?: boolean;
   /** The user's skills reach the model. Off unless a surface opts in. */
   skillsEnabled?: boolean;
+  /** Returns the main-process stash ID for an explicitly attached screen region (Voice Assistant). */
+  getActiveCaptureId?: () => string | null;
   /**
    * The note's meeting (note chat). Its attendees are listed for the model
    * only in a send that offers connector tools, so recipients come from them.
@@ -874,6 +876,16 @@ export function createChatTurnEngine(
           keepNotesUnchanged,
           noteApprovals: allowNoteApprovals,
           interactions,
+          screenHandoff:
+            inferenceScope === "dictationAgent" &&
+            isScreenContextAllowed(policy) &&
+            typeof window !== "undefined" &&
+            typeof window.electronAPI?.annotateSendToApp === "function"
+              ? {
+                  getActiveCaptureId: () => turnOptions.getActiveCaptureId?.() ?? null,
+                  getAutoSubmit: () => getSettings().annotateAutoSubmit,
+                }
+              : undefined,
           skills: skillsEnabled
             ? {
                 usable: offeredSkills,

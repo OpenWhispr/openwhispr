@@ -260,7 +260,8 @@
     "deviceLocalOnly": "На этом устройстве доступна только локальная обработка. Облачные функции недоступны, в том числе для ранее вошедших аккаунтов.",
     "deviceSignInRequired": "Ваша организация требует входа на этом устройстве.",
     "devicePolicyInvalid": "Не удалось прочитать политику устройства, либо она недействительна. Обратитесь к администратору. OpenWhispr нельзя использовать до исправления политики.",
-    "deviceWorkspaceUnavailable": "Это устройство требует локальной обработки, но политика рабочего пространства сохранённого аккаунта недоступна. Выйдите, чтобы продолжить без этого аккаунта, или обратитесь к администратору."
+    "deviceWorkspaceUnavailable": "Это устройство требует локальной обработки, но политика рабочего пространства сохранённого аккаунта недоступна. Выйдите, чтобы продолжить без этого аккаунта, или обратитесь к администратору.",
+    "beta": "Бета"
   },
   "onboarding": {
     "rehaul": {
@@ -2339,6 +2340,38 @@
       "translationHotkey": {
         "title": "Горячая клавиша перевода",
         "description": "Диктуйте на любом языке — вставленный текст будет переведён"
+      },
+      "annotateHotkey": {
+        "title": "Горячая клавиша аннотации экрана",
+        "description": "Обведите что угодно на экране, пока говорите, и отправьте снимок с пометками прямо своему ИИ-агенту",
+        "enableLabel": "Включить аннотацию экрана",
+        "enableDescription": "Заморозьте экран горячей клавишей, обводите элементы интерфейса во время диктовки и отправляйте всё прямо в Claude, ChatGPT, Gemini, Antigravity, Cursor или Grok",
+        "policyBlocked": "Аннотация экрана отключена политикой вашей организации.",
+        "permissionTitle": "Требуется разрешение на запись экрана",
+        "permissionDescription": "Разрешите запись экрана в Системных настройках, чтобы OpenWhispr мог сделать снимок экрана, на котором вы делаете пометки.",
+        "permissionRelaunch": "Разрешение получено — перезапустите OpenWhispr, чтобы macOS применила доступ к записи экрана.",
+        "permissionButton": "Предоставить доступ",
+        "defaultTargetLabel": "ИИ-агент по умолчанию:",
+        "targetLastUsed": "Последний использованный агент",
+        "targetPrevious": "Предыдущее приложение",
+        "targetClipboard": "Только копировать",
+        "cropModeLabel": "Кадрирование при экспорте:",
+        "cropModeFull": "Весь экран",
+        "cropModeRegion": "Обрезать вокруг пометок",
+        "autoSubmitLabel": "Отправлять автоматически после вставки",
+        "autoSubmitDescription": "Автоматически нажимать Enter после вставки снимка экрана и расшифровки в агент",
+        "saveCapturesLabel": "Сохранять снимки для ИИ-агентов",
+        "saveCapturesDescription": "Хранить локально размеченные и исходные снимки экрана в полном разрешении, чтобы агенты могли изучать и увеличивать их через CLI-мост OpenWhispr",
+        "retentionLabel": "Хранить сохранённые снимки:",
+        "retention7Days": "7 дней",
+        "retention30Days": "30 дней",
+        "retention90Days": "90 дней",
+        "retentionManual": "Пока не будут удалены",
+        "savedCount": "Сохранено локально: {{count}}",
+        "deleteAllCaptures": "Удалить все снимки",
+        "deleteAllConfirmTitle": "Удалить все сохранённые снимки?",
+        "deleteAllConfirmDescription": "Все сохранённые снимки экрана будут удалены с этого устройства. Это действие нельзя отменить.",
+        "deleteAllFailed": "Не удалось удалить сохранённые снимки"
       }
     },
     "permissions": {
@@ -5860,7 +5893,8 @@
       "delete_skillName": "Удалить навык",
       "delete_skillStatus": "Удаление навыка…",
       "manageFolderName": "Управление папкой",
-      "manageFolderStatus": "Обновление папок"
+      "manageFolderStatus": "Обновление папок",
+      "send_capture_to_appStatus": "Отправка снимка экрана…"
     },
     "turn": {
       "reasoning": "Рассуждение",
@@ -6049,7 +6083,8 @@
       "close": "Закрыть",
       "regenerate": "Сгенерировать заново",
       "readAloud": "Прочитать вслух",
-      "stopReading": "Остановить чтение"
+      "stopReading": "Остановить чтение",
+      "selectScreenRegion": "Выбрать область экрана"
     },
     "notices": {
       "nothingHeard": "Ничего не расслышал",
@@ -6057,7 +6092,9 @@
       "micUnavailable": "Не удалось открыть микрофон",
       "regenerateFailed": "Не удалось сгенерировать ответ заново",
       "dictationActive": "Микрофон занят диктовкой",
-      "answerAgain": "Ответьте на этот вопрос ещё раз"
+      "answerAgain": "Ответьте на этот вопрос ещё раз",
+      "screenRecordingRequired": "Разрешите запись экрана, чтобы выбрать область",
+      "screenRecordingRelaunch": "Перезапустите OpenWhispr, чтобы включить выбор области экрана"
     },
     "composer": {
       "placeholder": "Продиктуйте или введите вопрос…",
@@ -6101,7 +6138,16 @@
       "steps_many": "{{count}} шагов",
       "steps_other": "{{count}} шага"
     },
-    "waitingForAnswer": "Ожидание ответа"
+    "waitingForAnswer": "Ожидание ответа",
+    "attachedScreen": {
+      "region": "Область экрана",
+      "fullScreen": "Весь экран",
+      "cleanCrop": "Чистая обрезка",
+      "annotated": "С пометками",
+      "preview": "Предпросмотр прикреплённого снимка",
+      "edit": "Выбрать область заново",
+      "remove": "Удалить прикреплённый снимок"
+    }
   },
   "integrations": {
     "apiAccessDisabled": "Ваша организация отключила доступ к API и MCP.",
@@ -8266,5 +8312,79 @@
       "yourNeighbor": "Сосед",
       "anotherGhost": "Призрак"
     }
+  },
+  "annotate": {
+    "overlay": {
+      "hint": "Отметьте то, что хотите показать, пока говорите · Enter — отправить · Esc — отмена",
+      "notePlaceholder": "Добавьте дополнительную заметку к снимку экрана…",
+      "muteMic": "Выключить микрофон (M)",
+      "unmuteMic": "Включить микрофон (M)",
+      "muted": "Выключен",
+      "cropRegion": "Обрезать вокруг пометок (C)",
+      "cropFull": "Весь экран с пометками (C)",
+      "toggleNote": "Добавить текстовую заметку",
+      "undo": "Отменить ({{shortcut}})",
+      "clear": "Очистить пометки",
+      "sending": "Отправка…",
+      "sendTo": "Отправить в {{target}}",
+      "send": "Отправить",
+      "lastUsedFor": "В прошлый раз для {{context}}: {{target}}",
+      "streamingUnsupported": "Запись голоса недоступна с провайдером, работающим только в потоковом режиме, — введите заметку",
+      "cropShort": "Обрезка",
+      "fullShort": "Весь",
+      "cancel": "Отмена (Esc)",
+      "tools": {
+        "circle": "Обводка (D)",
+        "box": "Прямоугольник (R)",
+        "arrow": "Стрелка (A)"
+      },
+      "moreTargets": "Ещё",
+      "attachHint": "Выделите область мышью · Enter — прикрепить · Esc — отмена",
+      "attach": "Прикрепить",
+      "attaching": "Прикрепление…",
+      "attachFullScreen": "Прикрепить весь экран",
+      "annotateToggle": "Аннотация",
+      "fullScreenAction": "Весь экран",
+      "cropRegionAction": "Обрезать область",
+      "assistantListening": "Слушаю…"
+    },
+    "targets": {
+      "previousApp": "Предыдущее приложение",
+      "previousShort": "Предыдущее",
+      "previousSublabel": "Предыдущее приложение",
+      "previousTerminalSublabel": "Предыдущее · Терминал",
+      "terminalSublabel": "Терминал · {{app}}",
+      "cliSublabel": "CLI · {{app}}",
+      "webSublabel": "Веб · {{app}}",
+      "desktopIde": "Настольная IDE",
+      "desktopApp": "Настольное приложение",
+      "openUrl": "Открыть {{url}}",
+      "notRunning": "Не запущено · Скопировать изображение",
+      "copyOnly": "Только копировать",
+      "copyShort": "Копировать",
+      "copySublabel": "Сохранить PNG и скопировать в буфер обмена",
+      "fallbackCli": "CLI",
+      "fallbackTerminal": "Терминал",
+      "fallbackBrowser": "Браузер",
+      "assistant": "Ассистент OpenWhispr",
+      "assistantShort": "Ассистент",
+      "assistantSublabel": "Встроенный голосовой ассистент"
+    },
+    "errors": {
+      "unsupportedPlatform": "Аннотация экрана пока недоступна в Wayland",
+      "sendFailed": "Не удалось отправить снимок. Повторите попытку."
+    },
+    "notifications": {
+      "copiedTitle": "Снимок экрана скопирован",
+      "copiedBody": "Нажмите {{pasteKey}}, чтобы вставить снимок с пометками.",
+      "copiedSavedBody": "Нажмите {{pasteKey}}, чтобы вставить снимок (сохранён в {{fileName}}).",
+      "openedTitle": "Открыто: {{target}}",
+      "openedBody": "Снимок с пометками скопирован. Нажмите {{pasteKey}}, чтобы вставить.",
+      "copiedForTitle": "Скопировано для {{target}}",
+      "pasteUnavailableBody": "Автоматическая вставка недоступна. Нажмите {{pasteKey}}, чтобы вставить вручную.",
+      "pasteFailedBody": "Автоматическая вставка не удалась. Нажмите {{pasteKey}}, чтобы вставить снимок.",
+      "activationFailedBody": "Не удалось переключиться на {{target}}. Нажмите {{pasteKey}}, чтобы вставить снимок там."
+    },
+    "assistantDefaultPrompt": "Посмотри на этот снимок экрана."
   }
 }

@@ -120,6 +120,87 @@ func observerCallback(
 //        macos-text-monitor --editable-target <pid>
 //        macos-text-monitor --window-bounds <pid>
 //        macos-text-monitor --app-context <pid>
+//        macos-text-monitor --list-windows
+//        macos-text-monitor --raise-window <pid> <title>
+if CommandLine.arguments.count >= 4 && CommandLine.arguments[1] == "--raise-window" {
+    guard let pid = Int32(CommandLine.arguments[2]), pid > 0 else {
+        exit(1)
+    }
+    let targetTitle = CommandLine.arguments[3]
+    AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.5)
+    let appElement = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(appElement, 0.5)
+    var windowsValue: CFTypeRef?
+    let err = AXUIElementCopyAttributeValue(appElement, kAXWindowsAttribute as CFString, &windowsValue)
+    if err == .success, let axWindows = windowsValue as? [AXUIElement] {
+        for axWin in axWindows {
+            var titleValue: CFTypeRef?
+            if AXUIElementCopyAttributeValue(axWin, kAXTitleAttribute as CFString, &titleValue) == .success,
+               let title = titleValue as? String,
+               title == targetTitle {
+                var minimizedValue: CFTypeRef?
+                if AXUIElementCopyAttributeValue(axWin, kAXMinimizedAttribute as CFString, &minimizedValue) == .success,
+                   let minimized = minimizedValue as? Bool, minimized {
+                    AXUIElementSetAttributeValue(axWin, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+                }
+                AXUIElementSetAttributeValue(axWin, kAXMainAttribute as CFString, kCFBooleanTrue)
+                let raised = AXUIElementPerformAction(axWin, kAXRaiseAction as CFString)
+                exit(raised == .success ? 0 : 1)
+            }
+        }
+    }
+    exit(1)
+}
+
+if CommandLine.arguments.count >= 2 && CommandLine.arguments[1] == "--list-windows" {
+    let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+    let windows = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] ?? []
+    var titlesByPid: [pid_t: [String]] = [:]
+    var orderedPids: [pid_t] = []
+    var seenPids: Set<pid_t> = []
+    for window in windows {
+        guard let ownerPid = window[kCGWindowOwnerPID as String] as? pid_t,
+              let layer = window[kCGWindowLayer as String] as? Int, layer == 0
+        else { continue }
+        if !seenPids.contains(ownerPid) {
+            seenPids.insert(ownerPid)
+            orderedPids.append(ownerPid)
+        }
+        if let title = window[kCGWindowName as String] as? String, !title.isEmpty {
+            var titles = titlesByPid[ownerPid] ?? []
+            if !titles.contains(title) && titles.count < 8 {
+                titles.append(title)
+                titlesByPid[ownerPid] = titles
+            }
+        }
+    }
+
+    var ranked: [(order: Int, payload: [String: Any])] = []
+    for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular {
+        let pid = app.processIdentifier
+        let orderIndex = orderedPids.firstIndex(of: pid) ?? Int.max
+        ranked.append((
+            order: orderIndex,
+            payload: [
+                "pid": Int(pid),
+                "appName": app.localizedName ?? "",
+                "bundleId": app.bundleIdentifier ?? "",
+                "isActive": app.isActive,
+                "windowTitles": titlesByPid[pid] ?? [],
+            ]
+        ))
+    }
+    ranked.sort { $0.order < $1.order }
+    let results = ranked.map { $0.payload }
+    if let data = try? JSONSerialization.data(withJSONObject: results),
+       let json = String(data: data, encoding: .utf8) {
+        writeOutput(json)
+        exit(0)
+    }
+    writeOutput("[]")
+    exit(0)
+}
+
 let selectionReadMode = CommandLine.arguments.count >= 3 &&
     CommandLine.arguments[1] == "--selected-text"
 let editableTargetMode = CommandLine.arguments.count >= 3 &&
@@ -135,7 +216,7 @@ guard CommandLine.arguments.count > pidArgumentIndex,
       let targetPid = Int32(CommandLine.arguments[pidArgumentIndex]),
       targetPid > 0 else {
     writeError(
-        "Usage: macos-text-monitor [--selected-text|--editable-target|--window-bounds|--app-context] <pid>"
+        "Usage: macos-text-monitor [--selected-text|--editable-target|--window-bounds|--app-context] <pid> | --list-windows | --raise-window <pid> <title>"
     )
     writeOutput("NO_ELEMENT")
     exit(1)

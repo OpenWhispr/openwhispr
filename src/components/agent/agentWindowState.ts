@@ -300,7 +300,7 @@ export function shownMessages<T extends Pick<Message, "toolCalls">>(
 export type AgentPillPlacement = "compact" | "typing" | "modal";
 export type AgentPillStatus =
   "idle" | "listening" | "transcribing" | "waiting" | "thinking" | "streaming";
-export type AgentPillButton = "expand" | "mic" | "keyboard" | "stop" | "close";
+export type AgentPillButton = "expand" | "region" | "mic" | "keyboard" | "stop" | "close";
 
 export interface AgentPillControls {
   waveform: boolean;
@@ -316,11 +316,14 @@ export interface AgentPillControls {
  * exists outside the modal; the typing layout swaps Keyboard for Mic.
  * "Thinking…" covers transcribing and a reply with nothing to show yet; in the
  * modal that reply can already be stopped. Waiting for an answer, the pill
- * offers the keyboard (and Expand) to reach the card.
+ * offers the keyboard (and Expand) to reach the card. When `canSelectRegion`
+ * is true, voice-first pills include a quiet screen-region trigger alongside
+ * Mic/Keyboard (typing already shows it inside the composer).
  */
 export function resolveAgentPillControls(
   placement: AgentPillPlacement,
-  status: AgentPillStatus
+  status: AgentPillStatus,
+  options: { canSelectRegion?: boolean; selectingRegion?: boolean } = {}
 ): AgentPillControls {
   const controls = (buttons: AgentPillButton[], shows: Partial<AgentPillControls> = {}) => ({
     waveform: false,
@@ -329,11 +332,18 @@ export function resolveAgentPillControls(
     ...shows,
     buttons,
   });
+  // While the screen-region crop overlay is open over an elevated recording pill,
+  // keep the pill as a minimal live waveform + Close indicator so Expand/Keyboard
+  // can't pop a panel on top of the frozen crop screen.
+  if (options.selectingRegion && status === "listening") {
+    return controls(["close"], { waveform: true });
+  }
   if (placement === "typing") return controls(["expand", "mic", "close"]);
   const expand: AgentPillButton[] = placement === "compact" ? ["expand"] : [];
+  const region: AgentPillButton[] = options.canSelectRegion ? ["region"] : [];
   switch (status) {
     case "listening":
-      return controls([...expand, "keyboard", "close"], { waveform: true });
+      return controls([...expand, ...region, "keyboard", "close"], { waveform: true });
     case "transcribing":
       return controls(["keyboard", "close"], { thinking: true });
     case "waiting":
@@ -346,6 +356,6 @@ export function resolveAgentPillControls(
     case "streaming":
       return controls([...expand, "keyboard", "stop", "close"]);
     case "idle":
-      return controls([...expand, "mic", "keyboard", "close"]);
+      return controls([...expand, ...region, "mic", "keyboard", "close"]);
   }
 }

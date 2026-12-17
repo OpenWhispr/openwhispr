@@ -93,6 +93,12 @@ function loadClipboardManager({
     if (request === "electron") {
       return {
         clipboard: fakeClipboard,
+        nativeImage: {
+          createFromBuffer: (buf) => ({
+            isEmpty: () => !Buffer.isBuffer(buf) || buf.length === 0,
+            toPNG: () => buf,
+          }),
+        },
         systemPreferences: {
           isTrustedAccessibilityClient: () => accessibility,
         },
@@ -3942,4 +3948,82 @@ test("Hyprland detects Cursor through hyprctl pid and uses Shift+Insert without 
     "-m",
     "shift",
   ]);
+});
+
+test("macOS transientTranscript paste without restoreClipboard still passes session and stdin text to macos-fast-paste", async (t) => {
+  withDarwin(t);
+  const spawned = [];
+  const Manager = loadClipboardManager({
+    spawn(command, args) {
+      const { EventEmitter } = require("events");
+      const child = new EventEmitter();
+      child.stdout = new EventEmitter();
+      child.stderr = new EventEmitter();
+      let stdinText = "";
+      child.stdin = {
+        on() {},
+        end(chunk = "") {
+          stdinText += String(chunk);
+        },
+      };
+      child.kill = () => {};
+      const entry = { command, args, getStdin: () => stdinText };
+      spawned.push(entry);
+      setImmediate(() => {
+        child.stdout.emit("data", Buffer.from("PASTE_POSTED\nPASTE_READ 12\n"));
+        child.emit("close", 0);
+      });
+      return child;
+    },
+  });
+  const manager = new Manager();
+  manager.resolveFastPasteBinary = () => "/mock/macos-fast-paste";
+  manager.checkAccessibilityPermissions = async () => true;
+  resetClipboard({ text: "prior-clipboard" });
+
+  const result = await manager._pasteText("Explain this screenshot", {
+    restoreClipboard: false,
+    transientTranscript: true,
+    silentAccessibilityCheck: true,
+  });
+  await result.restoreComplete;
+
+  assert.equal(spawned.length, 1);
+  assert.equal(spawned[0].command, "/mock/macos-fast-paste");
+  assert.equal(spawned[0].args[0], "--await-read");
+  assert.equal(spawned[0].args[2], "--session");
+  assert.ok(spawned[0].args[3]);
+  assert.equal(spawned[0].getStdin(), "Explain this screenshot");
+  assert.equal(result.session, spawned[0].args[3]);
+});
+
+test("_pasteImageAndText places unpasted transcript on clipboard and forwards reason when text paste fails", async (t) => {
+  withDarwin(t);
+  const Manager = loadClipboardManager();
+  const manager = new Manager();
+  manager.checkAccessibilityPermissions = async () => true;
+  manager._sendRawPasteShortcut = async () => ({ pasted: true });
+  manager._pasteText = async () => ({
+    pasted: false,
+    reason: "target-changed",
+    restoreComplete: Promise.resolve(),
+  });
+  resetClipboard({ text: "prior-clipboard" });
+
+  const samplePng = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2m8AAAAASUVORK5CYII=",
+    "base64"
+  );
+  const result = await manager._pasteImageAndText({
+    pngBuffer: samplePng,
+    transcript: "Fix the button spacing",
+    autoSubmit: true,
+    allowClipboardFallback: true,
+    imageSettleMs: 0,
+  });
+
+  assert.equal(result.pasted, false);
+  assert.equal(result.autoSubmitted, false);
+  assert.equal(result.reason, "target-changed");
+  assert.equal(fakeClipboard.text, "Fix the button spacing");
 });

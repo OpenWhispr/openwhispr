@@ -260,7 +260,8 @@
     "deviceLocalOnly": "This device uses local processing only. Cloud features are unavailable, including for previously signed-in accounts.",
     "deviceSignInRequired": "Your organization requires sign-in on this device.",
     "devicePolicyInvalid": "The device policy could not be read or is invalid. Contact your administrator. OpenWhispr can't be used until the policy is corrected.",
-    "deviceWorkspaceUnavailable": "This device requires local processing, but the saved account's workspace policy is unavailable. Log out to continue without that account, or contact your administrator."
+    "deviceWorkspaceUnavailable": "This device requires local processing, but the saved account's workspace policy is unavailable. Log out to continue without that account, or contact your administrator.",
+    "beta": "Beta"
   },
   "onboarding": {
     "rehaul": {
@@ -3111,6 +3112,38 @@
       "translationHotkey": {
         "title": "Translation Hotkey",
         "description": "Dictate in any language — the pasted text comes out translated"
+      },
+      "annotateHotkey": {
+        "title": "Screen Annotation Hotkey",
+        "description": "Circle anything on screen while speaking and send the annotated capture straight to your AI agent",
+        "enableLabel": "Enable screen annotation",
+        "enableDescription": "Freeze your screen on shortcut, circle UI elements while dictating, and route directly to Claude, ChatGPT, Gemini, Antigravity, Cursor, or Grok",
+        "policyBlocked": "Screen annotation is disabled by your organization’s policy.",
+        "permissionTitle": "Screen Recording permission required",
+        "permissionDescription": "Grant Screen Recording access in System Settings so OpenWhispr can capture the display you annotate.",
+        "permissionRelaunch": "Permission granted — relaunch OpenWhispr for macOS to apply Screen Recording access.",
+        "permissionButton": "Grant Access",
+        "defaultTargetLabel": "Default AI agent:",
+        "targetLastUsed": "Last used agent",
+        "targetPrevious": "Previous app",
+        "targetClipboard": "Copy only",
+        "cropModeLabel": "Export framing:",
+        "cropModeFull": "Full screen",
+        "cropModeRegion": "Crop around annotations",
+        "autoSubmitLabel": "Auto-send after pasting",
+        "autoSubmitDescription": "Press Enter automatically after pasting the screenshot and transcript into your agent",
+        "saveCapturesLabel": "Save captures for AI agents",
+        "saveCapturesDescription": "Keep full-resolution annotated and raw screenshots locally so agents can inspect and zoom via the OpenWhispr CLI bridge",
+        "retentionLabel": "Keep saved captures:",
+        "retention7Days": "7 days",
+        "retention30Days": "30 days",
+        "retention90Days": "90 days",
+        "retentionManual": "Until deleted",
+        "savedCount": "{{count}} saved locally",
+        "deleteAllCaptures": "Delete all captures",
+        "deleteAllConfirmTitle": "Delete all saved captures?",
+        "deleteAllConfirmDescription": "Every saved screenshot is removed from this device. This can't be undone.",
+        "deleteAllFailed": "Couldn't delete the saved captures"
       }
     },
     "permissions": {
@@ -6048,7 +6081,8 @@
       "delete_skillName": "Delete skill",
       "delete_skillStatus": "Deleting skill…",
       "manageFolderName": "Manage folder",
-      "manageFolderStatus": "Updating folders"
+      "manageFolderStatus": "Updating folders",
+      "send_capture_to_appStatus": "Sending screenshot…"
     },
     "turn": {
       "reasoning": "Reasoning",
@@ -6215,7 +6249,8 @@
       "close": "Close",
       "regenerate": "Regenerate",
       "readAloud": "Read aloud",
-      "stopReading": "Stop reading"
+      "stopReading": "Stop reading",
+      "selectScreenRegion": "Select screen region"
     },
     "notices": {
       "nothingHeard": "Didn't catch that",
@@ -6223,7 +6258,9 @@
       "micUnavailable": "Couldn't open the mic",
       "regenerateFailed": "Couldn't regenerate that answer",
       "dictationActive": "Dictation is using the mic",
-      "answerAgain": "Answer this question again"
+      "answerAgain": "Answer this question again",
+      "screenRecordingRequired": "Allow Screen Recording to select a screen region",
+      "screenRecordingRelaunch": "Relaunch OpenWhispr to enable screen selection"
     },
     "composer": {
       "placeholder": "Dictate or type your question…",
@@ -6263,7 +6300,16 @@
       "steps_one": "{{count}} step",
       "steps_other": "{{count}} steps"
     },
-    "waitingForAnswer": "Waiting for answer"
+    "waitingForAnswer": "Waiting for answer",
+    "attachedScreen": {
+      "region": "Screen region",
+      "fullScreen": "Full screen",
+      "cleanCrop": "Clean crop",
+      "annotated": "Annotated",
+      "preview": "Preview attached screenshot",
+      "edit": "Re-select screen region",
+      "remove": "Remove attached screenshot"
+    }
   },
   "integrations": {
     "apiAccessDisabled": "Your organization has turned off API and MCP access.",
@@ -7988,5 +8034,79 @@
       "yourNeighbor": "Neighbor",
       "anotherGhost": "A ghost"
     }
+  },
+  "annotate": {
+    "overlay": {
+      "hint": "Mark what you want to show while speaking · Enter to send · Esc to cancel",
+      "notePlaceholder": "Add an extra note to send with your screenshot…",
+      "muteMic": "Mute microphone (M)",
+      "unmuteMic": "Start microphone (M)",
+      "muted": "Muted",
+      "cropRegion": "Crop around annotations (C)",
+      "cropFull": "Full screen with annotations (C)",
+      "toggleNote": "Add typed note",
+      "undo": "Undo ({{shortcut}})",
+      "clear": "Clear drawings",
+      "sending": "Sending…",
+      "sendTo": "Send to {{target}}",
+      "send": "Send",
+      "lastUsedFor": "Last used for {{context}}: {{target}}",
+      "streamingUnsupported": "Voice capture unavailable with streaming-only provider — type a note instead",
+      "cropShort": "Crop",
+      "fullShort": "Full",
+      "cancel": "Cancel (Esc)",
+      "tools": {
+        "circle": "Circle (D)",
+        "box": "Box (R)",
+        "arrow": "Arrow (A)"
+      },
+      "moreTargets": "More",
+      "attachHint": "Drag to select a region · Enter to attach · Esc to cancel",
+      "attach": "Attach",
+      "attaching": "Attaching…",
+      "attachFullScreen": "Attach full screen",
+      "annotateToggle": "Annotate",
+      "fullScreenAction": "Full screen",
+      "cropRegionAction": "Crop region",
+      "assistantListening": "Listening…"
+    },
+    "targets": {
+      "previousApp": "Previous App",
+      "previousShort": "Previous",
+      "previousSublabel": "Previous app",
+      "previousTerminalSublabel": "Previous · Terminal",
+      "terminalSublabel": "Terminal · {{app}}",
+      "cliSublabel": "CLI · {{app}}",
+      "webSublabel": "Web · {{app}}",
+      "desktopIde": "Desktop IDE",
+      "desktopApp": "Desktop app",
+      "openUrl": "Open {{url}}",
+      "notRunning": "Not running · Copy image",
+      "copyOnly": "Copy Only",
+      "copyShort": "Copy",
+      "copySublabel": "Save PNG & copy to clipboard",
+      "fallbackCli": "CLI",
+      "fallbackTerminal": "Terminal",
+      "fallbackBrowser": "Browser",
+      "assistant": "OpenWhispr Assistant",
+      "assistantShort": "Assistant",
+      "assistantSublabel": "Built-in voice assistant"
+    },
+    "errors": {
+      "unsupportedPlatform": "Screen annotation isn't available on Wayland yet",
+      "sendFailed": "Couldn't send the capture. Try again."
+    },
+    "notifications": {
+      "copiedTitle": "Screenshot copied",
+      "copiedBody": "Press {{pasteKey}} to paste your annotated screenshot.",
+      "copiedSavedBody": "Press {{pasteKey}} to paste your screenshot (saved at {{fileName}}).",
+      "openedTitle": "Opened {{target}}",
+      "openedBody": "Annotated screenshot copied. Press {{pasteKey}} to paste.",
+      "copiedForTitle": "Copied for {{target}}",
+      "pasteUnavailableBody": "Automatic paste unavailable. Press {{pasteKey}} to paste manually.",
+      "pasteFailedBody": "Automatic paste failed. Press {{pasteKey}} to paste your screenshot.",
+      "activationFailedBody": "Couldn't switch to {{target}}. Press {{pasteKey}} to paste your screenshot there."
+    },
+    "assistantDefaultPrompt": "Look at this screenshot."
   }
 }

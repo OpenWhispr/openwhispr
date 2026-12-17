@@ -20,6 +20,7 @@ import {
   KeyRound,
   Link2,
   Monitor,
+  Send,
   Settings,
   SkillStack,
 } from "../icons";
@@ -28,6 +29,7 @@ export const toolIcons: Record<string, typeof Search> = {
   search_notes: Search,
   web_search: Globe,
   copy_to_clipboard: ClipboardCheck,
+  send_capture_to_app: Send,
   get_calendar_events: Calendar,
   get_calendar_availability: CalendarCheck,
   get_note: FileText,

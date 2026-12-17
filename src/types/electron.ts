@@ -1936,6 +1936,135 @@ export type AgentWindowLayout = "pill" | "typing" | "standalone" | "modal";
 /** The agent window's voice take, which keeps dictation off the microphone while recording. */
 export type AgentVoiceState = "idle" | "recording" | "transcribing";
 
+export interface AnnotateTarget {
+  id: string;
+  label: string;
+  shortLabel: string;
+  sublabel: string;
+  running: boolean;
+  variant: "cli" | "desktop" | "web" | "ide" | "app" | "assistant" | "clipboard";
+  deliveryMode:
+    | "image-then-text"
+    | "path-and-text"
+    | "open-url-clipboard"
+    | "assistant-direct"
+    | "clipboard-only";
+  launchUrl?: string;
+  pid: number | null;
+  windowId: string | null;
+  bundleId: string | null;
+  appName: string | null;
+  isTerminal: boolean;
+  cliAgentId?: string | null;
+}
+
+/**
+ * The app a capture was taken over. `contextKey` stands for the page host, which
+ * never leaves the main process: a stable digest, or null outside a browser page.
+ */
+export interface AnnotateSourceContext {
+  appName: string | null;
+  bundleId: string | null;
+  contextKey: string | null;
+}
+
+export type AnnotateSessionMode = "deliver" | "assistant-attach";
+
+export interface AnnotateOpenPayload {
+  sessionId: string;
+  mode?: AnnotateSessionMode;
+  screenshot: {
+    dataUrl: string;
+    width: number;
+    height: number;
+    scaleFactor: number;
+    displayBounds: { x: number; y: number; width: number; height: number };
+  };
+  targets: AnnotateTarget[];
+  sourceContext: AnnotateSourceContext;
+  initialTargetId?: string;
+  initialNote?: string;
+  /** True when Voice Assistant is actively recording during assistant-attach mode. */
+  agentRecording?: boolean;
+  /** True when the compact Voice Assistant recording pill is elevated above the crop overlay. */
+  agentPillElevated?: boolean;
+  /** Bottom clearance in CSS pixels to keep the floating action bar above the elevated pill. */
+  agentPillClearancePx?: number;
+}
+
+export interface AnnotateAssistantAttachment {
+  captureId: string;
+  image: string;
+  mediaType: string;
+  width: number;
+  height: number;
+  annotated: boolean;
+  cropMode: "full" | "region";
+  manual: true;
+}
+
+export interface AnnotateAssistantAttachResult {
+  success: boolean;
+  cancelled?: boolean;
+  error?: string;
+  /** True when the user pressed the Voice Assistant hotkey while cropping to attach and submit in one step. */
+  submitVoice?: boolean;
+  attachment?: AnnotateAssistantAttachment;
+}
+
+export interface AnnotateSendToAppPayload {
+  captureId?: string | null;
+  target: string;
+  prompt?: string;
+  autoSubmit?: boolean;
+}
+
+export interface AnnotateSendToAppResult extends AnnotateDeliveryResult {
+  awaitingSelection?: boolean;
+  deliveredVia?: "attached_capture";
+  targetId?: string | null;
+  availableTargets?: string[];
+}
+
+export interface AnnotateStrokeSummary {
+  tool: "circle" | "box" | "arrow";
+  color: string;
+  bounds: { x: number; y: number; width: number; height: number };
+}
+
+export interface AnnotateSubmitPayload {
+  sessionId: string;
+  pngBase64: string;
+  width?: number;
+  height?: number;
+  cropMode?: "full" | "region";
+  annotated?: boolean;
+  fullPngBase64?: string;
+  fullWidth?: number;
+  fullHeight?: number;
+  annotations?: AnnotateStrokeSummary[];
+  transcript: string;
+  targetId: string;
+  autoSubmit: boolean;
+  saveCapture?: boolean;
+  retentionDays?: number;
+}
+
+export interface AnnotateDeliveryResult {
+  success: boolean;
+  sessionEnded?: boolean;
+  delivered?: boolean;
+  autoSubmitted?: boolean;
+  fallbackCopied?: boolean;
+  mode?: string;
+  targetLabel?: string;
+  filePath?: string;
+  captureId?: number;
+  transcript?: string;
+  reason?: string;
+  error?: string;
+}
+
 /** A conversational wake-word command, sent from the dictation window to the agent window. */
 export interface AgentWindowCommand {
   text: string;
@@ -1944,7 +2073,16 @@ export interface AgentWindowCommand {
   /** The originating workspace when the command was spoken, checked again before dispatch. */
   workspaceId?: string | null;
   /** Base64 screenshot without a data-URL prefix. */
-  attachment: { image: string; mediaType: string } | null;
+  attachment: {
+    image: string;
+    mediaType: string;
+    captureId?: string;
+    width?: number;
+    height?: number;
+    annotated?: boolean;
+    cropMode?: "full" | "region";
+    manual?: boolean;
+  } | null;
   /** Text selected in another app when the command was spoken. */
   selectedContext: { text: string; source: "external" } | null;
   /** When the command was spoken (ISO), so main can refuse it after an account change. */
@@ -2001,6 +2139,20 @@ declare global {
       onAgentWindowOpen?: (
         callback: (payload: { layout: AgentWindowLayout }) => void
       ) => () => void;
+      annotateWindowReady?: () => void;
+      annotateWindowFrameReady?: (sessionId: string) => void;
+      annotateWindowSetVoiceState?: (state: AgentVoiceState, attempt: string) => Promise<boolean>;
+      annotateWindowCancel?: () => Promise<boolean>;
+      annotateWindowSubmit?: (payload: AnnotateSubmitPayload) => Promise<AnnotateDeliveryResult>;
+      annotateOpenForAssistant?: () => Promise<AnnotateAssistantAttachResult>;
+      annotateClearAttachedCapture?: (captureId?: string | null) => Promise<boolean>;
+      annotateSendToApp?: (payload: AnnotateSendToAppPayload) => Promise<AnnotateSendToAppResult>;
+      getSavedCapturesCount?: () => Promise<number>;
+      deleteAllSavedCaptures?: () => Promise<{ success: boolean; deleted: number }>;
+      onSavedCapturesChanged?: (callback: () => void) => () => void;
+      onAnnotateWindowOpen?: (callback: (payload: AnnotateOpenPayload) => void) => () => void;
+      onAnnotateWindowConfirm?: (callback: () => void) => () => void;
+      onAnnotateWindowDismiss?: (callback: () => void) => () => void;
       onAgentWindowCommand?: (callback: (command: AgentWindowCommand) => void) => () => void;
       onAgentWindowDismiss?: (callback: () => void) => () => void;
       /** The dictation window's view of the agent's microphone: no dictation starts while it records. */
@@ -2238,6 +2390,7 @@ declare global {
         transcriptRetentionDays: number;
         dataRetentionEnabled: boolean;
         localHistoryPolicyResolved: boolean;
+        annotateCaptureRetentionDays?: number;
       }) => void;
       retryTranscription: (
         id: number,
@@ -3964,6 +4117,8 @@ declare global {
       getVoiceAgentKey?: () => Promise<string>;
       updateTranslationHotkey?: (hotkey: string) => Promise<{ success: boolean; message?: string }>;
       getTranslationKey?: () => Promise<string>;
+      updateAnnotateHotkey?: (hotkey: string) => Promise<{ success: boolean; message?: string }>;
+      getAnnotateKey?: () => Promise<string>;
       createAgentConversation?: (
         title: string,
         noteId?: number | null,

@@ -224,7 +224,8 @@
     "deviceLocalOnly": "Este dispositivo usa apenas processamento local. Os recursos na nuvem estão indisponíveis, inclusive para contas que já estavam conectadas.",
     "deviceSignInRequired": "Sua organização exige login neste dispositivo.",
     "devicePolicyInvalid": "Não foi possível ler a política do dispositivo ou ela é inválida. Contate seu administrador. O OpenWhispr não pode ser usado até a correção da política.",
-    "deviceWorkspaceUnavailable": "Este dispositivo exige processamento local, mas a política do espaço de trabalho da conta salva está indisponível. Saia para continuar sem essa conta ou contate seu administrador."
+    "deviceWorkspaceUnavailable": "Este dispositivo exige processamento local, mas a política do espaço de trabalho da conta salva está indisponível. Saia para continuar sem essa conta ou contate seu administrador.",
+    "beta": "Beta"
   },
   "onboarding": {
     "rehaul": {
@@ -2303,6 +2304,38 @@
       "translationHotkey": {
         "title": "Atalho de Tradução",
         "description": "Dite em qualquer idioma: o texto colado sai traduzido"
+      },
+      "annotateHotkey": {
+        "title": "Atalho de anotação de tela",
+        "description": "Circule qualquer coisa na tela enquanto fala e envie a captura anotada direto para o seu agente de IA",
+        "enableLabel": "Ativar anotação de tela",
+        "enableDescription": "Congele a tela com o atalho, circule elementos da interface enquanto dita e envie direto para Claude, ChatGPT, Gemini, Antigravity, Cursor ou Grok",
+        "policyBlocked": "A anotação de tela está desativada pela política da sua organização.",
+        "permissionTitle": "Permissão de gravação de tela necessária",
+        "permissionDescription": "Conceda acesso à gravação de tela nos Ajustes do Sistema para que o OpenWhispr possa capturar a tela que você anota.",
+        "permissionRelaunch": "Permissão concedida: reinicie o OpenWhispr para que o macOS aplique o acesso à gravação de tela.",
+        "permissionButton": "Conceder acesso",
+        "defaultTargetLabel": "Agente de IA padrão:",
+        "targetLastUsed": "Último agente usado",
+        "targetPrevious": "App anterior",
+        "targetClipboard": "Apenas copiar",
+        "cropModeLabel": "Enquadramento da exportação:",
+        "cropModeFull": "Tela inteira",
+        "cropModeRegion": "Recortar ao redor das anotações",
+        "autoSubmitLabel": "Enviar automaticamente após colar",
+        "autoSubmitDescription": "Pressiona Enter automaticamente depois de colar a captura e a transcrição no seu agente",
+        "saveCapturesLabel": "Salvar capturas para agentes de IA",
+        "saveCapturesDescription": "Mantém localmente as capturas anotadas e originais em resolução total para que os agentes possam inspecionar e ampliar pela ponte CLI do OpenWhispr",
+        "retentionLabel": "Manter capturas salvas:",
+        "retention7Days": "7 dias",
+        "retention30Days": "30 dias",
+        "retention90Days": "90 dias",
+        "retentionManual": "Até serem excluídas",
+        "savedCount": "Salvas localmente: {{count}}",
+        "deleteAllCaptures": "Excluir todas as capturas",
+        "deleteAllConfirmTitle": "Excluir todas as capturas salvas?",
+        "deleteAllConfirmDescription": "Todas as capturas salvas serão removidas deste dispositivo. Esta ação não pode ser desfeita.",
+        "deleteAllFailed": "Não foi possível excluir as capturas salvas"
       }
     },
     "permissions": {
@@ -5710,7 +5743,8 @@
       "delete_skillName": "Excluir habilidade",
       "delete_skillStatus": "Excluindo habilidade…",
       "manageFolderName": "Gerenciar pasta",
-      "manageFolderStatus": "Atualizando pastas"
+      "manageFolderStatus": "Atualizando pastas",
+      "send_capture_to_appStatus": "Enviando captura de tela…"
     },
     "turn": {
       "reasoning": "Raciocínio",
@@ -5877,7 +5911,8 @@
       "close": "Fechar",
       "regenerate": "Gerar novamente",
       "readAloud": "Ler em voz alta",
-      "stopReading": "Parar leitura"
+      "stopReading": "Parar leitura",
+      "selectScreenRegion": "Selecionar região da tela"
     },
     "notices": {
       "nothingHeard": "Não entendi",
@@ -5885,7 +5920,9 @@
       "micUnavailable": "Não foi possível abrir o microfone",
       "regenerateFailed": "Não foi possível gerar a resposta novamente",
       "dictationActive": "O ditado está usando o microfone",
-      "answerAgain": "Responda a esta pergunta de novo"
+      "answerAgain": "Responda a esta pergunta de novo",
+      "screenRecordingRequired": "Permita a gravação de tela para selecionar uma região",
+      "screenRecordingRelaunch": "Reinicie o OpenWhispr para ativar a seleção de tela"
     },
     "composer": {
       "placeholder": "Dite ou digite sua pergunta…",
@@ -5925,7 +5962,16 @@
       "steps_one": "{{count}} etapa",
       "steps_other": "{{count}} etapas"
     },
-    "waitingForAnswer": "Aguardando resposta"
+    "waitingForAnswer": "Aguardando resposta",
+    "attachedScreen": {
+      "region": "Região da tela",
+      "fullScreen": "Tela cheia",
+      "cleanCrop": "Recorte limpo",
+      "annotated": "Anotada",
+      "preview": "Visualizar captura anexada",
+      "edit": "Selecionar região novamente",
+      "remove": "Remover captura anexada"
+    }
   },
   "integrations": {
     "apiAccessDisabled": "Sua organização desativou o acesso à API e ao MCP.",
@@ -8018,5 +8064,79 @@
       "yourNeighbor": "Vizinho",
       "anotherGhost": "Um fantasma"
     }
+  },
+  "annotate": {
+    "overlay": {
+      "hint": "Marque o que quer mostrar enquanto fala · Enter para enviar · Esc para cancelar",
+      "notePlaceholder": "Adicione uma nota extra para enviar com a captura…",
+      "muteMic": "Silenciar microfone (M)",
+      "unmuteMic": "Ativar microfone (M)",
+      "muted": "Silenciado",
+      "cropRegion": "Recortar ao redor das anotações (C)",
+      "cropFull": "Tela inteira com anotações (C)",
+      "toggleNote": "Adicionar nota digitada",
+      "undo": "Desfazer ({{shortcut}})",
+      "clear": "Limpar desenhos",
+      "sending": "Enviando…",
+      "sendTo": "Enviar para {{target}}",
+      "send": "Enviar",
+      "lastUsedFor": "Último uso com {{context}}: {{target}}",
+      "streamingUnsupported": "A captura de voz não está disponível com um provedor somente de streaming: digite uma nota",
+      "cropShort": "Recorte",
+      "fullShort": "Inteira",
+      "cancel": "Cancelar (Esc)",
+      "tools": {
+        "circle": "Círculo (D)",
+        "box": "Retângulo (R)",
+        "arrow": "Seta (A)"
+      },
+      "moreTargets": "Mais",
+      "attachHint": "Arraste para selecionar uma região · Enter para anexar · Esc para cancelar",
+      "attach": "Anexar",
+      "attaching": "Anexando…",
+      "attachFullScreen": "Anexar tela cheia",
+      "annotateToggle": "Anotar",
+      "fullScreenAction": "Tela cheia",
+      "cropRegionAction": "Recortar região",
+      "assistantListening": "Ouvindo…"
+    },
+    "targets": {
+      "previousApp": "App anterior",
+      "previousShort": "Anterior",
+      "previousSublabel": "App anterior",
+      "previousTerminalSublabel": "Anterior · Terminal",
+      "terminalSublabel": "Terminal · {{app}}",
+      "cliSublabel": "CLI · {{app}}",
+      "webSublabel": "Web · {{app}}",
+      "desktopIde": "IDE para desktop",
+      "desktopApp": "App para desktop",
+      "openUrl": "Abrir {{url}}",
+      "notRunning": "Não está em execução · Copiar imagem",
+      "copyOnly": "Apenas copiar",
+      "copyShort": "Copiar",
+      "copySublabel": "Salvar PNG e copiar para a área de transferência",
+      "fallbackCli": "CLI",
+      "fallbackTerminal": "Terminal",
+      "fallbackBrowser": "Navegador",
+      "assistant": "Assistente OpenWhispr",
+      "assistantShort": "Assistente",
+      "assistantSublabel": "Assistente de voz integrado"
+    },
+    "errors": {
+      "unsupportedPlatform": "A anotação de tela ainda não está disponível no Wayland",
+      "sendFailed": "Não foi possível enviar a captura. Tente novamente."
+    },
+    "notifications": {
+      "copiedTitle": "Captura copiada",
+      "copiedBody": "Pressione {{pasteKey}} para colar sua captura anotada.",
+      "copiedSavedBody": "Pressione {{pasteKey}} para colar sua captura (salva em {{fileName}}).",
+      "openedTitle": "{{target}} aberto",
+      "openedBody": "Captura anotada copiada. Pressione {{pasteKey}} para colar.",
+      "copiedForTitle": "Copiado para {{target}}",
+      "pasteUnavailableBody": "Colagem automática indisponível. Pressione {{pasteKey}} para colar manualmente.",
+      "pasteFailedBody": "A colagem automática falhou. Pressione {{pasteKey}} para colar sua captura.",
+      "activationFailedBody": "Não foi possível alternar para {{target}}. Pressione {{pasteKey}} para colar sua captura lá."
+    },
+    "assistantDefaultPrompt": "Olhe esta captura de tela."
   }
 }

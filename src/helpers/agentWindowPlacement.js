@@ -109,14 +109,25 @@ function clampAgentAnchor(
  * pill is the one waiting for an answer.
  */
 function computeAgentWindowBounds({ anchor, layout, workArea, contentHeight = 0, wide = false }) {
+  const pillBase = wide ? WAITING_PILL_SIZE : AGENT_LAYOUT_SIZES.pill;
   const size =
     layout === "standalone"
       ? standaloneSize(
           Math.min(Math.max(contentHeight, STANDALONE_CARD.minHeight), STANDALONE_CARD.maxHeight)
         )
-      : layout === "pill" && wide
-        ? WAITING_PILL_SIZE
-        : (AGENT_LAYOUT_SIZES[layout] ?? AGENT_LAYOUT_SIZES.pill);
+      : layout === "pill" && contentHeight > 0
+        ? {
+            width: Math.max(pillBase.width, 280 + 2 * SHADOW_MARGIN),
+            height: pillBase.height + Math.min(contentHeight, 120) + 8,
+          }
+        : layout === "typing" && contentHeight > 0
+          ? {
+              width: AGENT_LAYOUT_SIZES.typing.width,
+              height: AGENT_LAYOUT_SIZES.typing.height + Math.min(contentHeight, 120),
+            }
+          : layout === "pill"
+            ? pillBase
+            : (AGENT_LAYOUT_SIZES[layout] ?? AGENT_LAYOUT_SIZES.pill);
   const width = Math.min(size.width, workArea.width);
   const height = Math.min(size.height, workArea.height);
   const x = Math.round(anchor.centerX - width / 2);

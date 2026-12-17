@@ -260,7 +260,8 @@
     "deviceLocalOnly": "На цьому пристрої використовується лише локальна обробка. Хмарні функції недоступні навіть для облікових записів, у які вже виконано вхід.",
     "deviceSignInRequired": "Ваша організація вимагає входу на цьому пристрої.",
     "devicePolicyInvalid": "Не вдалося прочитати політику пристрою або вона недійсна. Зверніться до адміністратора. OpenWhispr недоступний, доки політику не виправлено.",
-    "deviceWorkspaceUnavailable": "Цей пристрій вимагає локальної обробки, але політика робочого простору збереженого облікового запису недоступна. Вийдіть із нього, щоб продовжити без цього облікового запису, або зверніться до адміністратора."
+    "deviceWorkspaceUnavailable": "Цей пристрій вимагає локальної обробки, але політика робочого простору збереженого облікового запису недоступна. Вийдіть із нього, щоб продовжити без цього облікового запису, або зверніться до адміністратора.",
+    "beta": "Бета"
   },
   "onboarding": {
     "rehaul": {
@@ -3195,6 +3196,38 @@
       "translationHotkey": {
         "title": "Гаряча клавіша перекладу",
         "description": "Диктуйте будь-якою мовою — вставлений текст буде перекладено"
+      },
+      "annotateHotkey": {
+        "title": "Анотація екрана",
+        "description": "Заморожуйте екран, обводьте елементи та диктуйте запит просто в ШІ-агента або попередній застосунок.",
+        "enableLabel": "Увімкнути гарячу клавішу анотації",
+        "enableDescription": "Заморожуйте екран гарячою клавішею, обводьте елементи інтерфейсу під час диктування та надсилайте напряму в Claude, ChatGPT, Gemini, Antigravity, Cursor або Grok.",
+        "policyBlocked": "Анотацію екрана вимкнено політикою вашої організації.",
+        "permissionTitle": "Потрібен дозвіл на запис екрана",
+        "permissionDescription": "Надайте OpenWhispr дозвіл на запис екрана, щоб робити знімки для анотації.",
+        "permissionRelaunch": "Дозвіл надано. Перезапустіть OpenWhispr, щоб активувати анотацію екрана.",
+        "permissionButton": "Відкрити параметри запису екрана",
+        "defaultTargetLabel": "Ціль за замовчуванням",
+        "targetLastUsed": "Остання використана",
+        "targetPrevious": "Попередній застосунок",
+        "targetClipboard": "Лише скопіювати",
+        "cropModeLabel": "Режим обрізання",
+        "cropModeFull": "Весь екран з анотаціями",
+        "cropModeRegion": "Обрізати навколо анотацій",
+        "autoSubmitLabel": "Автоматично надсилати після вставки",
+        "autoSubmitDescription": "Натискати Enter після вставки в підтримуваних агентів.",
+        "saveCapturesLabel": "Зберігати знімки для ШІ-агентів",
+        "saveCapturesDescription": "Зберігати повнорозмірні знімки з анотаціями та оригінали локально, щоб агенти могли переглядати та масштабувати їх через CLI-міст OpenWhispr.",
+        "retentionLabel": "Термін зберігання знімків:",
+        "retention7Days": "7 днів",
+        "retention30Days": "30 днів",
+        "retention90Days": "90 днів",
+        "retentionManual": "Поки не видалю вручну",
+        "savedCount": "Збережених знімків: {{count}}",
+        "deleteAllCaptures": "Видалити всі збережені знімки",
+        "deleteAllConfirmTitle": "Видалити всі збережені знімки?",
+        "deleteAllConfirmDescription": "Це назавжди видалить усі збережені знімки анотацій із цього пристрою.",
+        "deleteAllFailed": "Не вдалося видалити збережені знімки."
       }
     },
     "permissions": {
@@ -6290,7 +6323,8 @@
       "delete_skillName": "Видалити навичку",
       "delete_skillStatus": "Видалення навички…",
       "manageFolderName": "Керувати папкою",
-      "manageFolderStatus": "Оновлення папок"
+      "manageFolderStatus": "Оновлення папок",
+      "send_capture_to_appStatus": "Надсилання знімка екрана…"
     },
     "turn": {
       "reasoning": "Міркування",
@@ -6479,7 +6513,8 @@
       "close": "Закрити",
       "regenerate": "Створити повторно",
       "readAloud": "Прочитати вголос",
-      "stopReading": "Зупинити читання"
+      "stopReading": "Зупинити читання",
+      "selectScreenRegion": "Вибрати область екрана"
     },
     "notices": {
       "nothingHeard": "Не вдалося розчути",
@@ -6487,7 +6522,9 @@
       "micUnavailable": "Не вдалося отримати доступ до мікрофона",
       "regenerateFailed": "Не вдалося створити відповідь повторно",
       "dictationActive": "Мікрофон використовується для диктування",
-      "answerAgain": "Відповісти на це запитання ще раз"
+      "answerAgain": "Відповісти на це запитання ще раз",
+      "screenRecordingRequired": "Дозвольте запис екрана, щоб вибрати область екрана",
+      "screenRecordingRelaunch": "Перезапустіть OpenWhispr, щоб увімкнути вибір області екрана"
     },
     "composer": {
       "placeholder": "Продиктуйте або введіть запитання…",
@@ -6531,7 +6568,16 @@
       "steps_many": "{{count}} кроків",
       "steps_other": "{{count}} кроку"
     },
-    "waitingForAnswer": "Очікування відповіді"
+    "waitingForAnswer": "Очікування відповіді",
+    "attachedScreen": {
+      "region": "Область екрана",
+      "fullScreen": "Весь екран",
+      "cleanCrop": "Чисте обрізання",
+      "annotated": "З анотаціями",
+      "preview": "Переглянути прикріплений знімок",
+      "edit": "Вибрати область екрана ще раз",
+      "remove": "Видалити прикріплений знімок"
+    }
   },
   "integrations": {
     "apiAccessDisabled": "Ваша організація вимкнула доступ до API та MCP.",
@@ -8266,5 +8312,79 @@
       "yourNeighbor": "Сусід",
       "anotherGhost": "Привид"
     }
+  },
+  "annotate": {
+    "overlay": {
+      "hint": "Позначте те, що хочете показати, поки говорите · Enter — надіслати · Esc — скасувати",
+      "notePlaceholder": "Додайте текстову примітку до знімка екрана…",
+      "muteMic": "Вимкнути мікрофон (M)",
+      "unmuteMic": "Увімкнути мікрофон (M)",
+      "muted": "Без звуку",
+      "cropRegion": "Обрізати навколо анотацій (C)",
+      "cropFull": "Весь екран з анотаціями (C)",
+      "toggleNote": "Додати текстову примітку",
+      "undo": "Скасувати ({{shortcut}})",
+      "clear": "Очистити малюнки",
+      "sending": "Надсилання…",
+      "sendTo": "Надіслати в {{target}}",
+      "send": "Надіслати",
+      "lastUsedFor": "Востаннє для {{context}}: {{target}}",
+      "streamingUnsupported": "Голосове захоплення недоступне для потокового провайдера — введіть примітку вручну",
+      "cropShort": "Обрізка",
+      "fullShort": "Повний",
+      "cancel": "Скасувати (Esc)",
+      "tools": {
+        "circle": "Коло (D)",
+        "box": "Прямокутник (R)",
+        "arrow": "Стрілка (A)"
+      },
+      "moreTargets": "Ще",
+      "attachHint": "Потягніть, щоб вибрати область · Enter — прикріпити · Esc — скасувати",
+      "attach": "Прикріпити",
+      "attaching": "Прикріплення…",
+      "attachFullScreen": "Прикріпити весь екран",
+      "annotateToggle": "Анотувати",
+      "fullScreenAction": "Весь екран",
+      "cropRegionAction": "Обрізати область",
+      "assistantListening": "Слухаю…"
+    },
+    "targets": {
+      "previousApp": "Попередній застосунок",
+      "previousShort": "Попередній",
+      "previousSublabel": "Попередній застосунок",
+      "previousTerminalSublabel": "Попередній · Термінал",
+      "terminalSublabel": "Термінал · {{app}}",
+      "cliSublabel": "CLI · {{app}}",
+      "webSublabel": "Веб · {{app}}",
+      "desktopIde": "Настільне IDE",
+      "desktopApp": "Настільний застосунок",
+      "openUrl": "Відкрити {{url}}",
+      "notRunning": "Не запущено · Копіювати зображення",
+      "copyOnly": "Лише скопіювати",
+      "copyShort": "Копіювати",
+      "copySublabel": "Зберегти PNG і скопіювати в буфер обміну",
+      "fallbackCli": "CLI",
+      "fallbackTerminal": "Термінал",
+      "fallbackBrowser": "Браузер",
+      "assistant": "Асистент OpenWhispr",
+      "assistantShort": "Асистент",
+      "assistantSublabel": "Вбудований голосовий асистент"
+    },
+    "errors": {
+      "unsupportedPlatform": "Анотація екрана ще не підтримується у Wayland",
+      "sendFailed": "Не вдалося надіслати знімок. Спробуйте ще раз."
+    },
+    "notifications": {
+      "copiedTitle": "Знімок скопійовано",
+      "copiedBody": "Натисніть {{pasteKey}}, щоб вставити знімок з анотаціями.",
+      "copiedSavedBody": "Натисніть {{pasteKey}}, щоб вставити знімок (збережено в {{fileName}}).",
+      "openedTitle": "Відкрито {{target}}",
+      "openedBody": "Знімок з анотаціями скопійовано. Натисніть {{pasteKey}}, щоб вставити.",
+      "copiedForTitle": "Скопійовано для {{target}}",
+      "pasteUnavailableBody": "Автоматична вставка недоступна. Натисніть {{pasteKey}}, щоб вставити вручну.",
+      "pasteFailedBody": "Автоматична вставка не вдалася. Натисніть {{pasteKey}}, щоб вставити знімок.",
+      "activationFailedBody": "Не вдалося перемкнутися на {{target}}. Натисніть {{pasteKey}}, щоб вставити знімок туди."
+    },
+    "assistantDefaultPrompt": "Подивись на цей знімок екрана."
   }
 }

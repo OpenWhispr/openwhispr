@@ -115,6 +115,36 @@ contextBridge.exposeInMainWorld("electronAPI", {
     "agent-recording-changed",
     (callback) => (_event, recording) => callback(recording)
   ),
+  // Full-screen screen annotation overlay (`?annotate=true`).
+  annotateWindowReady: () => ipcRenderer.send("annotate-window-ready"),
+  annotateWindowFrameReady: (sessionId) =>
+    ipcRenderer.send("annotate-window-frame-ready", sessionId),
+  annotateWindowSetVoiceState: (state, attempt) =>
+    ipcRenderer.invoke("annotate-window-voice-state", state, attempt),
+  annotateWindowCancel: () => ipcRenderer.invoke("annotate-window-cancel"),
+  annotateWindowSubmit: (payload) => ipcRenderer.invoke("annotate-window-submit", payload),
+  annotateOpenForAssistant: () => ipcRenderer.invoke("annotate-open-for-assistant"),
+  annotateClearAttachedCapture: (captureId) =>
+    ipcRenderer.invoke("annotate-clear-attached-capture", captureId),
+  annotateSendToApp: (payload) => ipcRenderer.invoke("annotate-send-to-app", payload),
+  getSavedCapturesCount: () => ipcRenderer.invoke("get-saved-captures-count"),
+  deleteAllSavedCaptures: () => ipcRenderer.invoke("delete-all-saved-captures"),
+  onSavedCapturesChanged: registerListener(
+    "saved-captures-changed",
+    (callback) => () => callback()
+  ),
+  onAnnotateWindowOpen: registerListener(
+    "annotate-window-open",
+    (callback) => (_event, payload) => callback(payload)
+  ),
+  onAnnotateWindowConfirm: registerListener(
+    "annotate-window-confirm",
+    (callback) => () => callback()
+  ),
+  onAnnotateWindowDismiss: registerListener(
+    "annotate-window-dismiss",
+    (callback) => () => callback()
+  ),
   markMacAccessibilityFeaturesReady: (expectedAccountScope) =>
     expectedAccountScope
       ? ipcRenderer.send("mac-accessibility-features-ready", expectedAccountScope)
@@ -1332,6 +1362,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   getVoiceAgentKey: () => ipcRenderer.invoke("get-voice-agent-key"),
   updateTranslationHotkey: (hotkey) => ipcRenderer.invoke("update-translation-hotkey", hotkey),
   getTranslationKey: () => ipcRenderer.invoke("get-translation-key"),
+  updateAnnotateHotkey: (hotkey) => ipcRenderer.invoke("update-annotate-hotkey", hotkey),
+  getAnnotateKey: () => ipcRenderer.invoke("get-annotate-key"),
   onPreviewText: registerListener("preview-text", (callback) => (_event, text) => callback(text)),
   onPreviewAppend: registerListener(
     "preview-append",

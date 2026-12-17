@@ -26,6 +26,10 @@ const SLOT_CONFIG = {
     path: "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/openwhispr-translation/",
     name: "OpenWhispr Translation",
   },
+  annotate: {
+    path: "/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/openwhispr-annotate/",
+    name: "OpenWhispr Annotate",
+  },
 };
 
 const KEYBINDING_SCHEMA = "org.gnome.settings-daemon.plugins.media-keys.custom-keybinding";
@@ -102,6 +106,7 @@ class GnomeShortcutManager {
     this.meetingCallback = null;
     this.voiceAgentCallback = null;
     this.translationCallback = null;
+    this.annotateCallback = null;
     this.globalShortcutsPortal = new GnomeGlobalShortcutsPortal();
     // Escape is bound only while a recording runs, in its own portal session.
     this.cancelShortcutsPortal = new GnomeGlobalShortcutsPortal({
@@ -157,6 +162,12 @@ class GnomeShortcutManager {
     debugLogger.log("[GnomeShortcut] Translation callback registered");
   }
 
+  setAnnotateCallback(callback) {
+    this.annotateCallback = callback;
+    this.dbusService?.setSlotCallback("annotate", callback);
+    debugLogger.log("[GnomeShortcut] Annotate callback registered");
+  }
+
   // Older builds persisted a gsettings keybinding for the removed chat-agent
   // slot; its dbus-send command targets a method this app no longer exports,
   // so the entry errors silently forever and squats its key. Prune it once.
@@ -202,6 +213,7 @@ class GnomeShortcutManager {
     if (this.translationCallback) {
       this.dbusService.setSlotCallback("translation", this.translationCallback);
     }
+    if (this.annotateCallback) this.dbusService.setSlotCallback("annotate", this.annotateCallback);
 
     const ok = await this.dbusService.start();
     if (!ok) {
@@ -376,6 +388,7 @@ class GnomeShortcutManager {
       meeting: "ToggleMeeting",
       voiceAgent: "ToggleVoiceAgent",
       translation: "ToggleTranslation",
+      annotate: "ToggleAnnotate",
     };
     const dbusMethod = SLOT_DBUS_METHOD[slotName] || "Toggle";
     const command = `dbus-send --session --type=method_call --dest=${DBUS_SERVICE_NAME} ${DBUS_OBJECT_PATH} ${DBUS_INTERFACE}.${dbusMethod}`;
