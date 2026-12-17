@@ -25,7 +25,6 @@ Module._load = function patchedLoad(request, parent, isMain) {
 process.env.NODE_ENV = "test";
 
 const DatabaseManager = require("../../src/helpers/database.js");
-const debugLogger = require("../../src/helpers/debugLogger");
 
 function isNativeBindingUnavailable(error) {
   const message = String(error?.message || error);
