@@ -21,6 +21,49 @@ interface PromptRoute {
 const isGroqRoute = (route: PromptRoute): boolean =>
   route.providerId === 'groq' || new URL(route.endpoint).hostname === 'api.groq.com';
 
+const isOpenRouterRoute = (route: PromptRoute): boolean => {
+  if (route.providerId === 'openrouter') return true;
+  try {
+    const host = new URL(route.endpoint).hostname.toLowerCase();
+    return host === 'openrouter.ai' || host.endsWith('.openrouter.ai');
+  } catch {
+    return false;
+  }
+};
+
+// Transducer/CTC Parakeet models (TDT, TDT-CTC, CTC, RNNT) cannot take a text
+// prompt or hotwords; servers such as vLLM's Parakeet plugin reject `prompt`
+// with HTTP 400. Mirrors desktop's dictionaryPromptCap.js.
+const PARAKEET_MODEL_RE = /(?:^|[-_.:])parakeet(?:$|[-_.:])/i;
+
+export function isParakeetModel(modelId: string | null | undefined): boolean {
+  if (typeof modelId !== 'string') return false;
+  const basename = modelId.trim().split(/[/\\]/).at(-1) ?? '';
+  return PARAKEET_MODEL_RE.test(basename);
+}
+
+// Matches 400/422 error bodies where a custom/self-hosted STT server explicitly
+// rejects the `prompt` field. Narrow so unrelated errors (bad audio, unknown
+// model, prompt-too-long) never trigger a retry. Mirrors desktop's dictionaryPromptCap.js.
+const UNSUPPORTED_PROMPT_ERROR_RE =
+  /\bprompt\b.{0,40}\b(?:not\s+(?:supported|accepted|allowed)|unsupported|unrecognized|unknown|unexpected|forbidden|invalid\s+(?:field|parameter|argument))\b|\b(?:does\s+not\s+(?:take|accept|support)|unsupported|unknown|unexpected|unrecognized)\b.{0,40}\bprompt\b/i;
+
+export function isUnsupportedPromptError(status: number, body: string): boolean {
+  return (
+    (status === 400 || status === 422) &&
+    typeof body === 'string' &&
+    UNSUPPORTED_PROMPT_ERROR_RE.test(body)
+  );
+}
+
+// OpenRouter drops `prompt` on multipart /audio/transcriptions, and Parakeet
+// models do not accept text prompts at all. Mirrors desktop's dictionaryReachesTranscriptionModel.
+export function dictionaryReachesTranscriptionModel(
+  input: PromptRoute & { modelId: string },
+): boolean {
+  return !isOpenRouterRoute(input) && !isParakeetModel(input.modelId);
+}
+
 const charLength = (str: string): number => str.length;
 
 // UTF-8 length, counted by code point so it needs no TextEncoder. A lone

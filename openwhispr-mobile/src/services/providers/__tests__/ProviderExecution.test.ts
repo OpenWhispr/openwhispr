@@ -396,6 +396,93 @@ describe('ProviderExecution batch transcription adapters', () => {
     expect(fileRequests[1]?.parameters.prompt).toBeUndefined();
   });
 
+  test('omits prompt for custom Parakeet models and retries once when an aliased custom model rejects prompt', async () => {
+    const fileRequests: FileRequest[] = [];
+    const execution = createProviderExecution(
+      makeDependencies(
+        [
+          jsonResponse({ text: 'parakeet ok' }),
+          jsonResponse(
+            { error: { message: 'Parakeet TDT does not take a text prompt or hotwords.' } },
+            400,
+          ),
+          jsonResponse({ text: 'alias retry ok' }),
+          jsonResponse({ text: 'alias cached ok' }),
+        ],
+        [],
+        fileRequests,
+      ),
+    );
+    const parakeetRoute = route({
+      scope: 'dictation',
+      providerId: 'custom',
+      endpoint: 'https://lan.example/v1',
+      modelId: 'nvidia/parakeet-tdt-0.6b-v3',
+    });
+    const aliasRoute = route({
+      scope: 'dictation',
+      providerId: 'custom',
+      endpoint: 'https://lan.example/v1',
+      modelId: 'local-stt',
+    });
+
+    await expect(
+      execution.transcribeWithProvider({
+        route: parakeetRoute,
+        audioUri: 'file:///audio.m4a',
+        prompt: 'OpenWhispr',
+      }),
+    ).resolves.toMatchObject({ text: 'parakeet ok' });
+
+    await expect(
+      execution.transcribeWithProvider({
+        route: aliasRoute,
+        audioUri: 'file:///audio.m4a',
+        prompt: 'OpenWhispr',
+      }),
+    ).resolves.toMatchObject({ text: 'alias retry ok' });
+
+    // Second request to the same aliased endpoint/model omits prompt upfront.
+    await expect(
+      execution.transcribeWithProvider({
+        route: aliasRoute,
+        audioUri: 'file:///audio.m4a',
+        prompt: 'OpenWhispr',
+      }),
+    ).resolves.toMatchObject({ text: 'alias cached ok' });
+
+    expect(fileRequests.map((req) => req.parameters.prompt)).toEqual([
+      undefined,
+      'OpenWhispr',
+      undefined,
+      undefined,
+    ]);
+  });
+
+  test('does not retry unrelated 400 errors on custom endpoints', async () => {
+    const fileRequests: FileRequest[] = [];
+    const execution = createProviderExecution(
+      makeDependencies(
+        [jsonResponse({ error: { message: 'Invalid audio file' } }, 400)],
+        [],
+        fileRequests,
+      ),
+    );
+    await expect(
+      execution.transcribeWithProvider({
+        route: route({
+          scope: 'dictation',
+          providerId: 'custom',
+          endpoint: 'https://lan.example/v1',
+          modelId: 'local-stt',
+        }),
+        audioUri: 'file:///audio.m4a',
+        prompt: 'OpenWhispr',
+      }),
+    ).rejects.toMatchObject({ code: 'PROVIDER_REQUEST_FAILED', status: 400 });
+    expect(fileRequests).toHaveLength(1);
+  });
+
   test('a redirect returned by the native transport is reported as blocked', async () => {
     const execution = createProviderExecution(
       makeDependencies(

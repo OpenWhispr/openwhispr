@@ -28,6 +28,7 @@ import {
   cloudDictationPrompt,
   dictionaryPromptLength,
   dictionaryPromptLimit,
+  dictionaryReachesTranscriptionModel,
   formatDictionaryPrompt,
   promptLimitKeepingPersonal,
   sharedDictionaryPromptChars,
@@ -1163,15 +1164,17 @@ export class TranscriptionService {
             })
           : undefined;
         const promptLimit = dictionaryPromptLimit(route);
-        const prompt = formatDictionaryPrompt(
-          buildDictationHintTiers(isDictationContext(request.requestContext)),
-          promptLimit,
-          {
-            sharedChars: sharedDictionaryPromptChars(promptLimit),
-            sharedWords: MAX_SHARED_KEYTERMS,
-            measure: dictionaryPromptLength(route),
-          },
-        );
+        const prompt = dictionaryReachesTranscriptionModel(route)
+          ? formatDictionaryPrompt(
+              buildDictationHintTiers(isDictationContext(request.requestContext)),
+              promptLimit,
+              {
+                sharedChars: sharedDictionaryPromptChars(promptLimit),
+                sharedWords: MAX_SHARED_KEYTERMS,
+                measure: dictionaryPromptLength(route),
+              },
+            )
+          : '';
         const result = await transcribeWithProvider({
           route,
           audioUri,

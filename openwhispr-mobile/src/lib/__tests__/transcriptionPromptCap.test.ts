@@ -5,7 +5,10 @@ import {
   WHISPER_PROMPT_CHARS,
   dictionaryPromptLength,
   dictionaryPromptLimit,
+  dictionaryReachesTranscriptionModel,
   formatDictionaryPrompt,
+  isParakeetModel,
+  isUnsupportedPromptError,
   promptLimitKeepingPersonal,
   sharedDictionaryPromptChars,
   utf8ByteLength,
@@ -273,5 +276,93 @@ describe('formatDictionaryPrompt on Groq', () => {
     expect(prompt.length).toBeLessThanOrEqual(GROQ_PROMPT_BYTES);
     expect(prompt.length).toBeGreaterThan(GROQ_PROMPT_BYTES - 12);
     expect(prompt).toBe(cyrillic.slice(0, prompt.split(', ').length).join(', '));
+  });
+});
+
+describe('isParakeetModel and dictionaryReachesTranscriptionModel', () => {
+  const customEndpoint = 'http://192.168.0.217:8000/v1';
+
+  it('excludes Parakeet variants and OpenRouter endpoints', (): void => {
+    for (const modelId of [
+      'nvidia/parakeet-tdt-0.6b-v3',
+      'parakeet-tdt-0.6b-v3',
+      'nvidia/parakeet-tdt_ctc-1.1b',
+      'nvidia/parakeet-ctc-0.6b',
+      'nvidia/parakeet-rnnt-1.1b',
+      'parakeet_tdt_0.6b_v3',
+      'sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8',
+      'C:\\models\\parakeet-tdt-0.6b-v3',
+      '  nvidia/parakeet-tdt-0.6b-v3  ',
+      'parakeet',
+    ]) {
+      expect(isParakeetModel(modelId)).toBe(true);
+      expect(
+        dictionaryReachesTranscriptionModel({
+          providerId: 'custom',
+          endpoint: customEndpoint,
+          modelId,
+        }),
+      ).toBe(false);
+    }
+
+    expect(
+      dictionaryReachesTranscriptionModel({
+        providerId: 'openrouter',
+        endpoint: 'https://openrouter.ai/api/v1',
+        modelId: 'whisper-1',
+      }),
+    ).toBe(false);
+    expect(
+      dictionaryReachesTranscriptionModel({
+        providerId: 'custom',
+        endpoint: 'https://openrouter.ai/api/v1',
+        modelId: 'openai/gpt-transcribe',
+      }),
+    ).toBe(false);
+  });
+
+  it('keeps prompts enabled for Whisper and GPT transcribe models', (): void => {
+    for (const modelId of [
+      'whisper-1',
+      'gpt-4o-mini-transcribe',
+      'openai/whisper-large-v3',
+      'parakeets-custom',
+      '',
+    ]) {
+      expect(isParakeetModel(modelId)).toBe(false);
+      expect(
+        dictionaryReachesTranscriptionModel({
+          providerId: 'custom',
+          endpoint: customEndpoint,
+          modelId,
+        }),
+      ).toBe(true);
+    }
+  });
+});
+
+describe('isUnsupportedPromptError', () => {
+  it('matches explicit 400/422 prompt rejections only', (): void => {
+    for (const [status, body] of [
+      [
+        400,
+        '{"error":{"message":"Parakeet TDT does not take a text prompt or hotwords.","type":"BadRequestError","code":400}}',
+      ],
+      [400, '{"error":{"message":"prompt is not supported by this model"}}'],
+      [400, "Unsupported parameter: 'prompt'"],
+      [422, '{"detail":"unexpected field prompt"}'],
+    ] as const) {
+      expect(isUnsupportedPromptError(status, body)).toBe(true);
+    }
+
+    for (const [status, body] of [
+      [500, 'Parakeet TDT does not take a text prompt or hotwords.'],
+      [400, 'Invalid audio file'],
+      [400, 'Model not found'],
+      [400, 'Prompt must be less than 896 characters'],
+      [400, ''],
+    ] as const) {
+      expect(isUnsupportedPromptError(status, body)).toBe(false);
+    }
   });
 });
