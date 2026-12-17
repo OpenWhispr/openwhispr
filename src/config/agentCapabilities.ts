@@ -2,6 +2,10 @@ import { DOCS_ORIGIN } from "../helpers/productHelpFallback";
 import type { ConnectionTarget } from "../types/agentInteractions";
 import type { CalendarProvider } from "../utils/calendarConnect";
 import { getCachedPlatform } from "../utils/platform";
+import {
+  getCalendarOAuthAvailability,
+  type CalendarOAuthAvailability,
+} from "../utils/calendarOAuthAvailability";
 
 /**
  * What the assistant can't do in this conversation, and why. Named in the
@@ -80,11 +84,18 @@ export const CONNECTION_TARGET_NAMES: Readonly<Record<ConnectionTarget, string>>
   calendar: "a calendar",
 };
 
-/** The calendar providers the chat can connect; Apple Calendar only on macOS. */
-export function calendarProviders(): CalendarProvider[] {
-  return getCachedPlatform() === "darwin"
-    ? ["google", "microsoft", "apple"]
-    : ["google", "microsoft"];
+/**
+ * The calendar providers that can be connected: Google and Outlook only when
+ * this build has their OAuth client, Apple Calendar only on macOS.
+ */
+export function calendarProviders(
+  availability: CalendarOAuthAvailability = getCalendarOAuthAvailability()
+): CalendarProvider[] {
+  const providers: CalendarProvider[] = [];
+  if (availability.google) providers.push("google");
+  if (availability.microsoft) providers.push("microsoft");
+  if (getCachedPlatform() === "darwin") providers.push("apple");
+  return providers;
 }
 
 const CONNECTORS_NAME = `Integrations (${Object.values(CONNECTOR_NAMES).join(", ")})`;

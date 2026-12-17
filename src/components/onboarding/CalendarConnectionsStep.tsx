@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Button } from "../ui/button";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { useCalendarConnect } from "../../hooks/useCalendarConnect";
+import { useCalendarOAuthAvailability } from "../../utils/calendarOAuthAvailability";
 import googleCalendarIcon from "../../assets/icons/google-calendar.svg";
 import microsoftCalendarIcon from "../../assets/icons/microsoft-calendar.webp";
 import appleCalendarIcon from "../../assets/icons/apple-calendar.webp";
@@ -14,6 +15,7 @@ export default function CalendarConnectionsStep() {
   const store = useSettingsStore();
   const { connecting, error, appleDenied, connect } = useCalendarConnect();
   const isMac = window.electronAPI?.getPlatform?.() === "darwin";
+  const oauth = useCalendarOAuthAvailability();
 
   useEffect(() => {
     const google = window.electronAPI?.onGcalConnectionChanged?.((data) => {
@@ -39,6 +41,7 @@ export default function CalendarConnectionsStep() {
       title: t("onboarding.rehaul.notes.connectors.googleTitle"),
       description: t("onboarding.rehaul.notes.connectors.googleDescription"),
       connected: store.gcalAccounts.length > 0,
+      available: oauth.google,
     },
     {
       id: "microsoft" as const,
@@ -46,6 +49,7 @@ export default function CalendarConnectionsStep() {
       title: t("onboarding.rehaul.notes.connectors.microsoftTitle"),
       description: t("onboarding.rehaul.notes.connectors.microsoftDescription"),
       connected: store.mcalAccounts.length > 0,
+      available: oauth.microsoft,
     },
     ...(isMac
       ? [
@@ -55,10 +59,11 @@ export default function CalendarConnectionsStep() {
             title: t("onboarding.rehaul.notes.connectors.appleTitle"),
             description: t("onboarding.rehaul.notes.connectors.appleDescription"),
             connected: store.appleCalendarConnected,
+            available: true,
           },
         ]
       : []),
-  ];
+  ].filter((provider) => provider.available || provider.connected);
 
   return (
     // Figma: Onboarding / Frame 2147203458 — column, hugging its content. Sizes
@@ -115,65 +120,67 @@ export default function CalendarConnectionsStep() {
           mode while the text tokens flipped light and the provider names
           vanished. Rows: no padding above the first, none below the last,
           hairline dividers between. */}
-      <div className="w-full max-w-[26rem] rounded-2xl border border-[var(--onboarding-control-border)] bg-[var(--onboarding-surface-secondary)] px-3.5 py-3">
-        {providers.map((provider, index) => (
-          <div
-            key={provider.id}
-            className={`flex items-center gap-3 ${
-              index === 0
-                ? "pb-2.5"
-                : "border-t border-[var(--onboarding-control-border)] py-2.5 last:pb-0"
-            }`}
-          >
-            {/* The logos sit straight on the row, with no tile: they carry their own
+      {providers.length > 0 && (
+        <div className="w-full max-w-[26rem] rounded-2xl border border-[var(--onboarding-control-border)] bg-[var(--onboarding-surface-secondary)] px-3.5 py-3">
+          {providers.map((provider, index) => (
+            <div
+              key={provider.id}
+              className={`flex items-center gap-3 ${
+                index === 0
+                  ? "pb-2.5"
+                  : "border-t border-[var(--onboarding-control-border)] py-2.5 last:pb-0"
+              }`}
+            >
+              {/* The logos sit straight on the row, with no tile: they carry their own
                 shapes and colour, and a framed box around each only added noise.
                 24px so the 48px sources land at exactly 2x. */}
-            <span className="flex size-7 shrink-0 items-center justify-center">
-              <img
-                src={provider.icon}
-                alt=""
-                aria-hidden="true"
-                width={24}
-                height={24}
-                decoding="async"
-                draggable={false}
-                // contain, not cover: the Microsoft export is 51x48, so it
-                // letterboxes instead of stretching.
-                className="size-6 select-none object-contain"
-              />
-            </span>
-            <div className="flex min-w-0 flex-1 flex-col gap-[3px] text-start">
-              <p className="text-sm font-medium leading-[1.4] text-[var(--onboarding-text-primary)]">
-                {provider.title}
-              </p>
-              <p className="truncate text-xs leading-[1.4] text-[var(--onboarding-text-secondary)]">
-                {provider.description}
-              </p>
-            </div>
-            {/* Connected is a status, not an action, so it matches the permissions
+              <span className="flex size-7 shrink-0 items-center justify-center">
+                <img
+                  src={provider.icon}
+                  alt=""
+                  aria-hidden="true"
+                  width={24}
+                  height={24}
+                  decoding="async"
+                  draggable={false}
+                  // contain, not cover: the Microsoft export is 51x48, so it
+                  // letterboxes instead of stretching.
+                  className="size-6 select-none object-contain"
+                />
+              </span>
+              <div className="flex min-w-0 flex-1 flex-col gap-[3px] text-start">
+                <p className="text-sm font-medium leading-[1.4] text-[var(--onboarding-text-primary)]">
+                  {provider.title}
+                </p>
+                <p className="truncate text-xs leading-[1.4] text-[var(--onboarding-text-secondary)]">
+                  {provider.description}
+                </p>
+              </div>
+              {/* Connected is a status, not an action, so it matches the permissions
                 step's "Enabled" pill (accent tint, accent text) rather than a solid
                 fill that read as a second primary button next to Continue. */}
-            {provider.connected ? (
-              <span className="inline-flex h-8 min-w-20 shrink-0 items-center justify-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--onboarding-accent)_12%,transparent)] px-2.5 text-xs font-normal text-[var(--onboarding-accent)]">
-                <CircleCheck className="size-3.5 shrink-0" aria-hidden="true" />
-                {t(`integrations.${provider.id}Calendar.connected`)}
-              </span>
-            ) : (
-              <Button
-                type="button"
-                disabled={connecting !== null}
-                onClick={() => void connect(provider.id)}
-                className="h-8 shrink-0 gap-1.5 rounded-[38px] px-3 text-xs"
-              >
-                {connecting === provider.id && (
-                  <Loader2 className="size-3.5 shrink-0 animate-spin" />
-                )}
-                {t("onboarding.rehaul.notes.connectors.connect")}
-              </Button>
-            )}
-          </div>
-        ))}
-      </div>
+              {provider.connected ? (
+                <span className="inline-flex h-8 min-w-20 shrink-0 items-center justify-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--onboarding-accent)_12%,transparent)] px-2.5 text-xs font-normal text-[var(--onboarding-accent)]">
+                  <CircleCheck className="size-3.5 shrink-0" aria-hidden="true" />
+                  {t(`integrations.${provider.id}Calendar.connected`)}
+                </span>
+              ) : (
+                <Button
+                  type="button"
+                  disabled={connecting !== null}
+                  onClick={() => void connect(provider.id)}
+                  className="h-8 shrink-0 gap-1.5 rounded-[38px] px-3 text-xs"
+                >
+                  {connecting === provider.id && (
+                    <Loader2 className="size-3.5 shrink-0 animate-spin" />
+                  )}
+                  {t("onboarding.rehaul.notes.connectors.connect")}
+                </Button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
 
       {error && (
         <p role="alert" className="text-center text-xs text-[var(--onboarding-danger)]">

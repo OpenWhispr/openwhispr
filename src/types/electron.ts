@@ -2814,6 +2814,7 @@ declare global {
         requestId?: string
       ) => Promise<{ success: boolean; email?: string; error?: string }>;
       calendarCancelConnect?: (requestId: string) => Promise<boolean>;
+      calendarGetOAuthAvailability?: () => Promise<{ google: boolean; microsoft: boolean }>;
       gcalDisconnect?: (email?: string) => Promise<{ success: boolean; error?: string }>;
       gcalGetConnectionStatus?: () => Promise<{
         connected: boolean;

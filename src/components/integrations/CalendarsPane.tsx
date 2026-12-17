@@ -14,6 +14,7 @@ import { canManageSystemAudioInApp } from "../../utils/systemAudioAccess";
 import { connectCalendar } from "../../utils/calendarConnect";
 import type { CalendarAccount, MicrosoftCalendarAccount } from "../../types/calendar";
 import { IntegrationsPane } from "./IntegrationsPane";
+import { useCalendarOAuthAvailability } from "../../utils/calendarOAuthAvailability";
 import googleCalendarIcon from "../../assets/icons/google-calendar.svg";
 import microsoftCalendarIcon from "../../assets/icons/microsoft-calendar.webp";
 import appleCalendarIcon from "../../assets/icons/apple-calendar.svg";
@@ -187,6 +188,9 @@ export function CalendarsPane({ title }: CalendarsPaneProps): ReactElement {
   const { request: requestSystemAudioAccess } = systemAudio;
   const needsSystemAudioGrant = !systemAudio.granted && canManageSystemAudioInApp(systemAudio);
   const isMac = window.electronAPI?.getPlatform?.() === "darwin";
+  const oauth = useCalendarOAuthAvailability();
+  const showGoogle = oauth.google || gcalAccounts.length > 0;
+  const showMicrosoft = oauth.microsoft || mcalAccounts.length > 0;
 
   const startOAuth = useCallback(async () => {
     setIsConnecting(true);
@@ -336,41 +340,49 @@ export function CalendarsPane({ title }: CalendarsPaneProps): ReactElement {
   return (
     <IntegrationsPane title={title} description={t("integrations.notABot.description")}>
       <SettingsPanel>
-        <ProviderRow
-          icon={googleCalendarIcon}
-          i18nKey="integrations.googleCalendar"
-          connected={gcalAccounts.length > 0}
-          isConnecting={isConnecting}
-          onConnect={handleConnect}
-        />
-        <CalendarAccountRows
-          i18nKey="integrations.googleCalendar"
-          accounts={gcalAccounts}
-          disconnectingEmail={disconnectingEmail}
-          onUnlink={setConfirmDisconnectEmail}
-          primaryOnly={gcalPrimaryOnly}
-          onPrimaryOnlyChange={setGcalPrimaryOnly}
-          isConnecting={isConnecting}
-          onAddAnother={handleConnect}
-        />
+        {showGoogle && (
+          <>
+            <ProviderRow
+              icon={googleCalendarIcon}
+              i18nKey="integrations.googleCalendar"
+              connected={gcalAccounts.length > 0}
+              isConnecting={isConnecting}
+              onConnect={handleConnect}
+            />
+            <CalendarAccountRows
+              i18nKey="integrations.googleCalendar"
+              accounts={gcalAccounts}
+              disconnectingEmail={disconnectingEmail}
+              onUnlink={setConfirmDisconnectEmail}
+              primaryOnly={gcalPrimaryOnly}
+              onPrimaryOnlyChange={setGcalPrimaryOnly}
+              isConnecting={isConnecting}
+              onAddAnother={handleConnect}
+            />
+          </>
+        )}
 
-        <ProviderRow
-          icon={microsoftCalendarIcon}
-          i18nKey="integrations.microsoftCalendar"
-          connected={mcalAccounts.length > 0}
-          isConnecting={isMsConnecting}
-          onConnect={handleMicrosoftConnect}
-        />
-        <CalendarAccountRows
-          i18nKey="integrations.microsoftCalendar"
-          accounts={mcalAccounts}
-          disconnectingEmail={msDisconnectingEmail}
-          onUnlink={setConfirmMsDisconnectEmail}
-          primaryOnly={mcalPrimaryOnly}
-          onPrimaryOnlyChange={setMcalPrimaryOnly}
-          isConnecting={isMsConnecting}
-          onAddAnother={handleMicrosoftConnect}
-        />
+        {showMicrosoft && (
+          <>
+            <ProviderRow
+              icon={microsoftCalendarIcon}
+              i18nKey="integrations.microsoftCalendar"
+              connected={mcalAccounts.length > 0}
+              isConnecting={isMsConnecting}
+              onConnect={handleMicrosoftConnect}
+            />
+            <CalendarAccountRows
+              i18nKey="integrations.microsoftCalendar"
+              accounts={mcalAccounts}
+              disconnectingEmail={msDisconnectingEmail}
+              onUnlink={setConfirmMsDisconnectEmail}
+              primaryOnly={mcalPrimaryOnly}
+              onPrimaryOnlyChange={setMcalPrimaryOnly}
+              isConnecting={isMsConnecting}
+              onAddAnother={handleMicrosoftConnect}
+            />
+          </>
+        )}
 
         {isMac && (
           <ProviderRow

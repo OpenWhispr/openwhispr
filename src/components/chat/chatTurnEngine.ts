@@ -126,8 +126,9 @@ function connectionTargets(
         );
       })
     : [];
-  if (!calendarConnected) {
-    targets.push("calendar", ...calendarProviders());
+  const providers = calendarProviders();
+  if (!calendarConnected && providers.length > 0) {
+    targets.push("calendar", ...providers);
   }
   return targets;
 }

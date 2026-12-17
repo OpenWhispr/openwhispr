@@ -8,6 +8,7 @@ const {
 } = require("./selfHostedMeetingTranscription.js");
 const { registryData: modelRegistryData } = require("../models/registryData.js");
 const { transcribeWithDictionary } = require("./localWhisperDictionary");
+const { calendarOAuthAvailability } = require("./calendarOAuthAvailability");
 const { HostedSttStreaming } = require("./hostedSttStreaming");
 const { HOSTED_STT_PROVIDER } = require("./hostedSttProtocol");
 const { WARM_IDLE_TIMEOUT_MS } = require("./warmConnectionIdleTimer");
@@ -14917,6 +14918,7 @@ class IPCHandlers {
     ipcMain.handle("calendar-cancel-connect", (event, requestId) =>
       this._calendarAuthorizationRequests.cancel(event.sender.id, requestId)
     );
+    ipcMain.handle("calendar-get-oauth-availability", () => calendarOAuthAvailability());
 
     // Google Calendar
     handleRemoteProduct("gcal-start-oauth", (event, requestId) =>
