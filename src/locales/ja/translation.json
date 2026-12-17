@@ -7897,8 +7897,6 @@
     "description": "任意のアプリでテキストを選択してショートカットを押すと、その場でAIが書き換えます。",
     "noModelNotice": "トランスフォームを実行するには、ディクテーション整形モデルを設定してください。",
     "configureModel": "モデルを選択",
-    "builtInBadge": "組み込み",
-    "customBadge": "カスタム",
     "usesToneStyle": "トーンとスタイルを使用",
     "shortcutLabel": "ショートカット",
     "shortcutAriaLabel": "{{name}} のショートカット",
@@ -7909,16 +7907,6 @@
     "modelFootnote": "自動整形がオフでも、ディクテーション整形モデルを使用して実行されます。",
     "openModelSettings": "モデル設定",
     "cleanupOffModelNotice": "自動ディクテーション整形はオフですが、このモデルはトランスフォームのショートカットで使用されます。",
-    "builtIn": {
-      "polish": {
-        "name": "ブラッシュアップ",
-        "description": "意図を保ちながら、表現を整え、文法・句読点を修正し、冗長な表現を取り除きます。"
-      },
-      "promptEngineer": {
-        "name": "Prompt Engineer",
-        "description": "メモや短い要望を、AIアシスタント向けの構造化された明確なプロンプトに書き換えます。"
-      }
-    },
     "editor": {
       "createTitle": "新しいトランスフォーム",
       "editTitle": "トランスフォームを編集",
@@ -7928,11 +7916,12 @@
       "instructionsLabel": "指示",
       "instructionsPlaceholder": "選択したテキストを簡潔な箇条書きにまとめ、最後に具体的なアクション項目を記載してください。",
       "respectToneStyle": "トーンとスタイルを適用",
-      "respectToneStyleDescription": "入力中のアプリに設定されたトーンとスタイルに合わせます。"
+      "respectToneStyleDescription": "入力中のアプリに設定されたトーンとスタイルに合わせます。",
+      "templatesLabel": "テンプレートから始める"
     },
     "deleteDialog": {
       "title": "「{{name}}」を削除しますか？",
-      "description": "このカスタムトランスフォームとショートカットが削除されます。"
+      "description": "この変換とショートカットが削除されます。"
     },
     "toasts": {
       "created": "トランスフォーム「{{name}}」を作成しました",
@@ -7954,6 +7943,28 @@
       "heldKeys": "キーを離してから「再試行」をクリックして貼り付けてください。",
       "copiedToClipboard": "書き換えたテキストをクリップボードにコピーしました。",
       "replaceFailed": "選択範囲に貼り付けられませんでした。以下から結果を確認・コピーできます。"
+    },
+    "presets": {
+      "polish": {
+        "name": "ブラッシュアップ",
+        "description": "意図を保ちながら、表現を整え、文法・句読点を修正し、冗長な表現を取り除きます。"
+      },
+      "promptEngineer": {
+        "name": "Prompt Engineer",
+        "description": "メモや短い要望を、AIアシスタント向けの構造化された明確なプロンプトに書き換えます。"
+      },
+      "concise": {
+        "name": "簡潔にする",
+        "description": "意味を損なわずに要点だけを残して文章を短くします。"
+      },
+      "fixGrammar": {
+        "name": "文法を修正",
+        "description": "元の表現やトーンを保ったまま、誤字脱字・文法・句読点のみを修正します。"
+      }
+    },
+    "empty": {
+      "title": "変換はまだありません",
+      "description": "独自の書き換えプロンプトを作成するか、下のテンプレートから始めましょう。"
     }
   }
 }

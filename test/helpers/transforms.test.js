@@ -28,23 +28,54 @@ test("transformSlots validates and parses transform slot names safely", () => {
   assert.equal(transformSlots.isTransformSlot("dictation"), false);
 });
 
-test("normalizeCustomTransforms filters invalid, duplicate, and built-in IDs", async () => {
+test("createDefaultTransforms seeds Polish and Prompt Engineer as editable starters", async () => {
+  const { createDefaultTransforms, POLISH_TRANSFORM_ID, PROMPT_ENGINEER_TRANSFORM_ID } =
+    await loadTransforms();
+  const defaults = createDefaultTransforms();
+
+  assert.equal(defaults.length, 2);
+  assert.equal(defaults[0].id, POLISH_TRANSFORM_ID);
+  assert.equal(defaults[0].presetId, POLISH_TRANSFORM_ID);
+  assert.equal(defaults[0].respectToneStyle, true);
+  assert.equal(defaults[1].id, PROMPT_ENGINEER_TRANSFORM_ID);
+  assert.equal(defaults[1].presetId, PROMPT_ENGINEER_TRANSFORM_ID);
+  assert.equal(defaults[1].respectToneStyle, false);
+});
+
+test("normalizeCustomTransforms filters invalid and duplicate IDs while preserving valid presets", async () => {
   const { normalizeCustomTransforms, POLISH_TRANSFORM_ID } = await loadTransforms();
   const normalized = normalizeCustomTransforms([
-    { id: POLISH_TRANSFORM_ID, name: "Override", instructions: "Nope" },
+    {
+      id: POLISH_TRANSFORM_ID,
+      name: "  Custom Polish  ",
+      instructions: "  Keep it crisp  ",
+      respectToneStyle: true,
+    },
     { id: "bad id!", name: "Bad", instructions: "Nope" },
     {
       id: "custom_1",
       name: "  Exec Summary  ",
       instructions: "  Summarize briefly  ",
       respectToneStyle: true,
+      presetId: "unknown-preset",
     },
     { id: "custom_1", name: "Duplicate", instructions: "Ignored" },
     { id: "custom_2", name: "Missing instructions", instructions: "   " },
-    { id: "custom_3", name: "Bullets", instructions: "Turn into bullets" },
+    {
+      id: "custom_3",
+      name: "Bullets",
+      instructions: "Turn into bullets",
+      presetId: POLISH_TRANSFORM_ID,
+    },
   ]);
 
   assert.deepEqual(normalized, [
+    {
+      id: POLISH_TRANSFORM_ID,
+      name: "Custom Polish",
+      instructions: "Keep it crisp",
+      respectToneStyle: true,
+    },
     {
       id: "custom_1",
       name: "Exec Summary",
@@ -56,6 +87,7 @@ test("normalizeCustomTransforms filters invalid, duplicate, and built-in IDs", a
       name: "Bullets",
       instructions: "Turn into bullets",
       respectToneStyle: false,
+      presetId: POLISH_TRANSFORM_ID,
     },
   ]);
 });
@@ -76,28 +108,32 @@ test("normalizeTransformHotkeys keeps only valid non-empty transform bindings", 
   );
 });
 
-test("findTransformById resolves built-in and custom transforms", async () => {
-  const { findTransformById, POLISH_TRANSFORM_ID, PROMPT_ENGINEER_TRANSFORM_ID } =
-    await loadTransforms();
-  const custom = [
+test("findTransformById resolves transforms from the user list and respects deletions", async () => {
+  const {
+    createDefaultTransforms,
+    findTransformById,
+    POLISH_TRANSFORM_ID,
+    PROMPT_ENGINEER_TRANSFORM_ID,
+  } = await loadTransforms();
+  const list = [
+    ...createDefaultTransforms(),
     { id: "custom_a", name: "Shorten", instructions: "Make shorter", respectToneStyle: true },
   ];
 
-  const polish = findTransformById(POLISH_TRANSFORM_ID, custom);
-  assert.equal(polish?.builtIn, true);
+  const polish = findTransformById(POLISH_TRANSFORM_ID, list);
   assert.equal(polish?.respectToneStyle, true);
+  assert.equal(polish?.presetId, POLISH_TRANSFORM_ID);
 
-  const pe = findTransformById(PROMPT_ENGINEER_TRANSFORM_ID, custom);
-  assert.equal(pe?.builtIn, true);
+  const pe = findTransformById(PROMPT_ENGINEER_TRANSFORM_ID, list);
   assert.equal(pe?.respectToneStyle, false);
 
-  const foundCustom = findTransformById("custom_a", custom);
-  assert.equal(foundCustom?.builtIn, false);
+  const foundCustom = findTransformById("custom_a", list);
   assert.equal(foundCustom?.name, "Shorten");
   assert.equal(foundCustom?.instruction, "Make shorter");
   assert.equal(foundCustom?.respectToneStyle, true);
 
-  assert.equal(findTransformById("unknown", custom), null);
+  assert.equal(findTransformById(POLISH_TRANSFORM_ID, []), null);
+  assert.equal(findTransformById("unknown", list), null);
 });
 
 test("hosted and local prompts include dictionary hints, tone, and completion rules", async () => {
@@ -166,21 +202,39 @@ test("hosted and local prompts include dictionary hints, tone, and completion ru
   );
 });
 
-test("getTransformDisplayName resolves built-in, custom, and fallback labels", async () => {
-  const { getTransformDisplayName, POLISH_TRANSFORM_ID, PROMPT_ENGINEER_TRANSFORM_ID } =
-    await loadTransforms();
+test("getTransformDisplayName and getTransformDisplayDescription resolve localized presets and custom edits", async () => {
+  const {
+    createDefaultTransforms,
+    getTransformDisplayDescription,
+    getTransformDisplayName,
+    POLISH_TRANSFORM_ID,
+    PROMPT_ENGINEER_TRANSFORM_ID,
+  } = await loadTransforms();
   const labels = {
-    "transforms.builtIn.polish.name": "Polish",
-    "transforms.builtIn.promptEngineer.name": "Prompt Engineer",
+    "transforms.presets.polish.name": "Peaufiner",
+    "transforms.presets.polish.description": "Améliorer la clarté.",
+    "transforms.presets.promptEngineer.name": "Prompt Engineer",
     "transforms.title": "Transforms",
   };
-  const t = (key) => labels[key] || key;
-  const custom = [{ id: "custom_1", name: "Exec Summary", instructions: "Summarize" }];
+  const t = (key, opts) => labels[key] || opts?.defaultValue || key;
+  const list = [
+    ...createDefaultTransforms(),
+    { id: "custom_1", name: "Exec Summary", instructions: "Summarize concisely" },
+  ];
 
-  assert.equal(getTransformDisplayName(POLISH_TRANSFORM_ID, custom, t), "Polish");
-  assert.equal(getTransformDisplayName(PROMPT_ENGINEER_TRANSFORM_ID, custom, t), "Prompt Engineer");
-  assert.equal(getTransformDisplayName("custom_1", custom, t), "Exec Summary");
-  assert.equal(getTransformDisplayName("missing_id", custom, t), "Transforms");
+  assert.equal(getTransformDisplayName(POLISH_TRANSFORM_ID, list, t), "Peaufiner");
+  assert.equal(getTransformDisplayDescription(list[0], t), "Améliorer la clarté.");
+  assert.equal(getTransformDisplayName(PROMPT_ENGINEER_TRANSFORM_ID, list, t), "Prompt Engineer");
+  assert.equal(getTransformDisplayName("custom_1", list, t), "Exec Summary");
+  assert.equal(getTransformDisplayDescription(list[2], t), "Summarize concisely");
+  assert.equal(getTransformDisplayName("missing_id", list, t), "Transforms");
+
+  // Once edited (presetId cleared), literal saved name and instructions are displayed.
+  const edited = [
+    { id: POLISH_TRANSFORM_ID, name: "My Polish", instructions: "Keep it super casual." },
+  ];
+  assert.equal(getTransformDisplayName(POLISH_TRANSFORM_ID, edited, t), "My Polish");
+  assert.equal(getTransformDisplayDescription(edited[0], t), "Keep it super casual.");
 });
 
 test("mapTransformCaptureFailure maps capture statuses and error codes cleanly", async () => {

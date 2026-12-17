@@ -1849,12 +1849,12 @@ async function startApp() {
   windowManager._getTransformHotkeyCallback = getTransformHotkeyCallback;
 
   const savedTransformHotkeys = environmentManager.getTransformHotkeys?.() || {};
-  const builtInTransformLabel = (transformId) => {
+  const defaultTransformLabel = (transformId) => {
     if (transformId === "polish") {
-      return i18nMain.t("transforms.builtIn.polish.name", { defaultValue: "Polish" });
+      return i18nMain.t("transforms.presets.polish.name", { defaultValue: "Polish" });
     }
     if (transformId === "prompt-engineer") {
-      return i18nMain.t("transforms.builtIn.promptEngineer.name", {
+      return i18nMain.t("transforms.presets.promptEngineer.name", {
         defaultValue: "Prompt Engineer",
       });
     }
@@ -1863,7 +1863,7 @@ async function startApp() {
   for (const [transformId, savedKey] of Object.entries(savedTransformHotkeys)) {
     if (!savedKey) continue;
     const slotName = toTransformSlot(transformId);
-    const label = builtInTransformLabel(transformId);
+    const label = defaultTransformLabel(transformId);
     const result = await hotkeyManager.registerSlot(
       slotName,
       savedKey,

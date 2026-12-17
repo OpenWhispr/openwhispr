@@ -7897,8 +7897,6 @@
     "description": "Markiere Text in einer beliebigen App und drücke ein Tastenkürzel, um ihn direkt mit KI umzuschreiben.",
     "noModelNotice": "Richte ein Modell für die Diktatbereinigung ein, um Transforms auszuführen.",
     "configureModel": "Modell wählen",
-    "builtInBadge": "Integriert",
-    "customBadge": "Eigen",
     "usesToneStyle": "Nutzt Ton & Stil",
     "shortcutLabel": "Tastenkürzel",
     "shortcutAriaLabel": "Tastenkürzel für {{name}}",
@@ -7909,16 +7907,6 @@
     "modelFootnote": "Läuft über dein Diktatbereinigungs-Modell, auch wenn automatische Bereinigung aus ist.",
     "openModelSettings": "Modelleinstellungen",
     "cleanupOffModelNotice": "Automatische Diktatbereinigung ist aus, dieses Modell wird aber weiterhin für deine Transforms verwendet.",
-    "builtIn": {
-      "polish": {
-        "name": "Feinschliff",
-        "description": "Straffe Formulierungen, korrigiere Grammatik und Zeichensetzung und entferne Füllwörter, ohne den Sinn zu verändern."
-      },
-      "promptEngineer": {
-        "name": "Prompt Engineer",
-        "description": "Verwandle grobe Ideen oder kurze Anfragen in einen klar strukturierten Prompt für einen KI-Assistenten."
-      }
-    },
     "editor": {
       "createTitle": "Neuer Transform",
       "editTitle": "Transform bearbeiten",
@@ -7928,11 +7916,12 @@
       "instructionsLabel": "Anweisungen",
       "instructionsPlaceholder": "Fasse den markierten Text in präzise Stichpunkte mit klaren Aufgaben am Ende zusammen.",
       "respectToneStyle": "Ton & Stil anwenden",
-      "respectToneStyleDescription": "Übernimmt deinen konfigurierten Ton & Stil für die aktuelle App."
+      "respectToneStyleDescription": "Übernimmt deinen konfigurierten Ton & Stil für die aktuelle App.",
+      "templatesLabel": "Mit einer Vorlage starten"
     },
     "deleteDialog": {
       "title": "„{{name}}“ löschen?",
-      "description": "Dieser eigene Transform und sein Tastenkürzel werden entfernt."
+      "description": "Dieser Transform und sein Kurzbefehl werden entfernt."
     },
     "toasts": {
       "created": "Transform „{{name}}“ erstellt",
@@ -7954,6 +7943,28 @@
       "heldKeys": "Lasse gedrückte Tasten los und klicke auf Wiederholen, um den Text einzufügen.",
       "copiedToClipboard": "Der umgeschriebene Text wurde stattdessen in die Zwischenablage kopiert.",
       "replaceFailed": "Konnte die Auswahl nicht ersetzen. Du kannst das Ergebnis unten ansehen und kopieren."
+    },
+    "presets": {
+      "polish": {
+        "name": "Feinschliff",
+        "description": "Straffe Formulierungen, korrigiere Grammatik und Zeichensetzung und entferne Füllwörter, ohne den Sinn zu verändern."
+      },
+      "promptEngineer": {
+        "name": "Prompt Engineer",
+        "description": "Verwandle grobe Ideen oder kurze Anfragen in einen klar strukturierten Prompt für einen KI-Assistenten."
+      },
+      "concise": {
+        "name": "Kürzer fassen",
+        "description": "Kürzt den Text auf das Wesentliche, ohne die Bedeutung zu verlieren."
+      },
+      "fixGrammar": {
+        "name": "Grammatik korrigieren",
+        "description": "Korrigiert Rechtschreibung, Grammatik und Zeichensetzung bei gleichem Wortlaut und Ton."
+      }
+    },
+    "empty": {
+      "title": "Noch keine Transforms",
+      "description": "Erstelle deinen eigenen Umschreibungs-Prompt oder starte mit einer Vorlage."
     }
   }
 }

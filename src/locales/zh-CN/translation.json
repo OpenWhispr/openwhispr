@@ -7897,8 +7897,6 @@
     "description": "在任意应用中选中文本并按下快捷键，即可就地使用 AI 改写。",
     "noModelNotice": "请先配置听写整理模型以运行文本变换。",
     "configureModel": "选择模型",
-    "builtInBadge": "内置",
-    "customBadge": "自定义",
     "usesToneStyle": "应用语气与风格",
     "shortcutLabel": "快捷键",
     "shortcutAriaLabel": "{{name}} 快捷键",
@@ -7909,16 +7907,6 @@
     "modelFootnote": "使用你的听写整理模型运行，即使关闭了自动听写整理也可用。",
     "openModelSettings": "模型设置",
     "cleanupOffModelNotice": "自动听写整理已关闭，但你的文本变换快捷键仍会使用此模型。",
-    "builtIn": {
-      "polish": {
-        "name": "润色",
-        "description": "在保留原意的基础上精简表达、修正语法与标点，并去除赘词。"
-      },
-      "promptEngineer": {
-        "name": "Prompt Engineer",
-        "description": "将零散想法或简短需求改写为清晰、结构化的 AI 助手提示词。"
-      }
-    },
     "editor": {
       "createTitle": "新建变换",
       "editTitle": "编辑变换",
@@ -7928,11 +7916,12 @@
       "instructionsLabel": "指令",
       "instructionsPlaceholder": "将选中的文本改写为简洁的要点列表，并在末尾列出明确的行动项。",
       "respectToneStyle": "应用语气与风格",
-      "respectToneStyleDescription": "根据当前所在应用匹配你的语气与风格设置。"
+      "respectToneStyleDescription": "根据当前所在应用匹配你的语气与风格设置。",
+      "templatesLabel": "从模板开始"
     },
     "deleteDialog": {
       "title": "删除“{{name}}”？",
-      "description": "此自定义变换及其快捷键将被移除。"
+      "description": "将删除此变换及其快捷键。"
     },
     "toasts": {
       "created": "已创建变换“{{name}}”",
@@ -7954,6 +7943,28 @@
       "heldKeys": "请松开按键并点击“重试”以粘贴改写结果。",
       "copiedToClipboard": "改写后的文本已复制到剪贴板。",
       "replaceFailed": "无法粘贴覆盖选区。你可以在下方查看并复制改写结果。"
+    },
+    "presets": {
+      "polish": {
+        "name": "润色",
+        "description": "在保留原意的基础上精简表达、修正语法与标点，并去除赘词。"
+      },
+      "promptEngineer": {
+        "name": "Prompt Engineer",
+        "description": "将零散想法或简短需求改写为清晰、结构化的 AI 助手提示词。"
+      },
+      "concise": {
+        "name": "精简内容",
+        "description": "在不丢失原意的前提下将文本精简为要点。"
+      },
+      "fixGrammar": {
+        "name": "修正语法",
+        "description": "仅修正拼写、语法和标点错误，保留原有的措辞与语气。"
+      }
+    },
+    "empty": {
+      "title": "暂无文本变换",
+      "description": "创建你自己的改写提示词，或从下方模板开始。"
     }
   }
 }

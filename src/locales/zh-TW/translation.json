@@ -7897,8 +7897,6 @@
     "description": "在任何應用程式中選取文字並按下快捷鍵，即可就地使用 AI 改寫。",
     "noModelNotice": "請先設定聽寫整理模型以執行文字變換。",
     "configureModel": "選擇模型",
-    "builtInBadge": "內建",
-    "customBadge": "自訂",
     "usesToneStyle": "套用語氣與風格",
     "shortcutLabel": "快捷鍵",
     "shortcutAriaLabel": "{{name}} 快捷鍵",
@@ -7909,16 +7907,6 @@
     "modelFootnote": "使用你的聽寫整理模型執行，即使關閉自動聽寫整理也可使用。",
     "openModelSettings": "模型設定",
     "cleanupOffModelNotice": "自動聽寫整理已關閉，但你的文字變換快捷鍵仍會使用此模型。",
-    "builtIn": {
-      "polish": {
-        "name": "潤飾",
-        "description": "在保留原意的同時精簡表達、修正文法與標點，並移除贅詞。"
-      },
-      "promptEngineer": {
-        "name": "Prompt Engineer",
-        "description": "將零散想法或簡短需求改寫為清晰、結構化的 AI 助理提示詞。"
-      }
-    },
     "editor": {
       "createTitle": "新增變換",
       "editTitle": "編輯變換",
@@ -7928,11 +7916,12 @@
       "instructionsLabel": "指令",
       "instructionsPlaceholder": "將選取的文字改寫為簡潔的條列重點，並在最後列出明確的待辦事項。",
       "respectToneStyle": "套用語氣與風格",
-      "respectToneStyleDescription": "依據目前所在的應用程式套用你的語氣與風格設定。"
+      "respectToneStyleDescription": "依據目前所在的應用程式套用你的語氣與風格設定。",
+      "templatesLabel": "從範本開始"
     },
     "deleteDialog": {
       "title": "刪除「{{name}}」？",
-      "description": "此自訂變換與其快捷鍵將被移除。"
+      "description": "將刪除此變換及其快速鍵。"
     },
     "toasts": {
       "created": "已建立變換「{{name}}」",
@@ -7954,6 +7943,28 @@
       "heldKeys": "請放開按鍵並點擊「重試」以貼上改寫結果。",
       "copiedToClipboard": "改寫後的文字已複製到剪貼簿。",
       "replaceFailed": "無法貼上覆蓋選取範圍。你可以在下方檢視並複製改寫結果。"
+    },
+    "presets": {
+      "polish": {
+        "name": "潤飾",
+        "description": "在保留原意的同時精簡表達、修正文法與標點，並移除贅詞。"
+      },
+      "promptEngineer": {
+        "name": "Prompt Engineer",
+        "description": "將零散想法或簡短需求改寫為清晰、結構化的 AI 助理提示詞。"
+      },
+      "concise": {
+        "name": "精簡內容",
+        "description": "在不遺失原意的前提下將文字精簡為重點。"
+      },
+      "fixGrammar": {
+        "name": "修正文法",
+        "description": "僅修正拼字、文法與標點錯誤，保留原有的措辭與語氣。"
+      }
+    },
+    "empty": {
+      "title": "尚無文字變換",
+      "description": "建立你自己的改寫提示詞，或從下方範本開始。"
     }
   }
 }

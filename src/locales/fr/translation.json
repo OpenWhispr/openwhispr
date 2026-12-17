@@ -7927,8 +7927,6 @@
     "description": "Sélectionnez du texte dans n'importe quelle app et appuyez sur un raccourci pour le réécrire sur place avec l'IA.",
     "noModelNotice": "Configurez un modèle de nettoyage de dictée pour exécuter des transformations.",
     "configureModel": "Choisir un modèle",
-    "builtInBadge": "Intégrée",
-    "customBadge": "Personnalisée",
     "usesToneStyle": "Utilise Ton et style",
     "shortcutLabel": "Raccourci",
     "shortcutAriaLabel": "Raccourci de {{name}}",
@@ -7939,16 +7937,6 @@
     "modelFootnote": "Utilise votre modèle de nettoyage de dictée, même si le nettoyage automatique est désactivé.",
     "openModelSettings": "Paramètres du modèle",
     "cleanupOffModelNotice": "Le nettoyage automatique est désactivé, mais ce modèle reste utilisé par vos raccourcis de transformation.",
-    "builtIn": {
-      "polish": {
-        "name": "Peaufiner",
-        "description": "Affinez la formulation, corrigez la grammaire et la ponctuation et retirez les hésitations tout en gardant votre sens."
-      },
-      "promptEngineer": {
-        "name": "Prompt Engineer",
-        "description": "Transformez des idées brutes ou une demande courte en un prompt structuré et clair pour un assistant IA."
-      }
-    },
     "editor": {
       "createTitle": "Nouvelle transformation",
       "editTitle": "Modifier la transformation",
@@ -7958,11 +7946,12 @@
       "instructionsLabel": "Instructions",
       "instructionsPlaceholder": "Réécris le texte sélectionné en puces concises avec les actions à mener à la fin.",
       "respectToneStyle": "Appliquer Ton et style",
-      "respectToneStyleDescription": "Adapte le ton selon vos réglages Ton et style pour l'application active."
+      "respectToneStyleDescription": "Adapte le ton selon vos réglages Ton et style pour l'application active.",
+      "templatesLabel": "Partir d’un modèle"
     },
     "deleteDialog": {
       "title": "Supprimer « {{name}} » ?",
-      "description": "Cette transformation personnalisée et son raccourci seront supprimés."
+      "description": "Cette transformation et son raccourci seront supprimés."
     },
     "toasts": {
       "created": "Transformation « {{name}} » créée",
@@ -7984,6 +7973,28 @@
       "heldKeys": "Relâchez les touches et cliquez sur Réessayer pour coller le texte réécrit.",
       "copiedToClipboard": "Le texte réécrit a été copié dans votre presse-papiers.",
       "replaceFailed": "Impossible de coller sur la sélection. Vous pouvez voir et copier le texte ci-dessous."
+    },
+    "presets": {
+      "polish": {
+        "name": "Peaufiner",
+        "description": "Affinez la formulation, corrigez la grammaire et la ponctuation et retirez les hésitations tout en gardant votre sens."
+      },
+      "promptEngineer": {
+        "name": "Prompt Engineer",
+        "description": "Transformez des idées brutes ou une demande courte en un prompt structuré et clair pour un assistant IA."
+      },
+      "concise": {
+        "name": "Rendre concis",
+        "description": "Raccourcit le texte à l’essentiel sans en perdre le sens."
+      },
+      "fixGrammar": {
+        "name": "Corriger la grammaire",
+        "description": "Corrige l’orthographe, la grammaire et la ponctuation tout en gardant votre formulation et votre ton."
+      }
+    },
+    "empty": {
+      "title": "Aucune transformation pour le moment",
+      "description": "Créez votre propre instruction de réécriture ou partez d’un modèle ci-dessous."
     }
   }
 }

@@ -7921,8 +7921,6 @@
     "description": "Selecciona texto en cualquier app y pulsa un atajo para reescribirlo en el lugar con IA.",
     "noModelNotice": "Configura un modelo de limpieza de dictado para ejecutar transformaciones.",
     "configureModel": "Elegir modelo",
-    "builtInBadge": "Integrada",
-    "customBadge": "Personalizada",
     "usesToneStyle": "Usa Tono y estilo",
     "shortcutLabel": "Atajo",
     "shortcutAriaLabel": "Atajo de {{name}}",
@@ -7933,16 +7931,6 @@
     "modelFootnote": "Usa tu modelo de limpieza de dictado, incluso cuando la limpieza automática está desactivada.",
     "openModelSettings": "Ajustes del modelo",
     "cleanupOffModelNotice": "La limpieza automática está desactivada, pero este modelo sigue usándose para tus transformaciones.",
-    "builtIn": {
-      "polish": {
-        "name": "Pulir",
-        "description": "Mejora la redacción, corrige gramática y puntuación y elimina muletillas manteniendo tu intención."
-      },
-      "promptEngineer": {
-        "name": "Prompt Engineer",
-        "description": "Convierte ideas sueltas o una petición breve en un prompt claro y estructurado para un asistente de IA."
-      }
-    },
     "editor": {
       "createTitle": "Nueva transformación",
       "editTitle": "Editar transformación",
@@ -7952,11 +7940,12 @@
       "instructionsLabel": "Instrucciones",
       "instructionsPlaceholder": "Reescribe el texto seleccionado en viñetas concisas con elementos de acción al final.",
       "respectToneStyle": "Aplicar Tono y estilo",
-      "respectToneStyleDescription": "Usa el tono configurado para la aplicación en la que estás escribiendo."
+      "respectToneStyleDescription": "Usa el tono configurado para la aplicación en la que estás escribiendo.",
+      "templatesLabel": "Empezar desde una plantilla"
     },
     "deleteDialog": {
       "title": "¿Eliminar «{{name}}»?",
-      "description": "Se eliminarán esta transformación personalizada y su atajo."
+      "description": "Se eliminará esta transformación y su atajo."
     },
     "toasts": {
       "created": "Transformación «{{name}}» creada",
@@ -7978,6 +7967,28 @@
       "heldKeys": "Suelta las teclas y pulsa Reintentar para pegar el texto reescrito.",
       "copiedToClipboard": "El texto reescrito se copió al portapapeles.",
       "replaceFailed": "No se pudo pegar sobre la selección. Puedes ver y copiar el resultado abajo."
+    },
+    "presets": {
+      "polish": {
+        "name": "Pulir",
+        "description": "Mejora la redacción, corrige gramática y puntuación y elimina muletillas manteniendo tu intención."
+      },
+      "promptEngineer": {
+        "name": "Prompt Engineer",
+        "description": "Convierte ideas sueltas o una petición breve en un prompt claro y estructurado para un asistente de IA."
+      },
+      "concise": {
+        "name": "Hacer conciso",
+        "description": "Acorta el texto a sus puntos esenciales sin perder el significado."
+      },
+      "fixGrammar": {
+        "name": "Corregir gramática",
+        "description": "Corrige ortografía, gramática y puntuación manteniendo tu redacción y tono exactos."
+      }
+    },
+    "empty": {
+      "title": "Aún no hay transformaciones",
+      "description": "Crea tu propio prompt de reescritura o empieza desde una plantilla."
     }
   }
 }

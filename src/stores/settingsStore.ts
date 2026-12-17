@@ -111,8 +111,8 @@ import {
   type Snippet,
 } from "../utils/snippets";
 import {
-  BUILT_IN_TRANSFORM_IDS,
   createCustomTransformId,
+  createDefaultTransforms,
   normalizeCustomTransforms,
   normalizeTransformHotkeys,
 } from "../helpers/transforms";
@@ -555,6 +555,7 @@ export interface CustomTransform {
   name: string;
   instructions: string;
   respectToneStyle?: boolean;
+  presetId?: string;
 }
 
 export type HotkeyRegistrationResult = { success: boolean; message?: string };
@@ -2130,10 +2131,13 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   voiceAgentKey: readString("voiceAgentKey", ""),
   translationKey: readString("translationKey", ""),
   customTransforms: (() => {
+    if (!isBrowser) return createDefaultTransforms();
     try {
-      return normalizeCustomTransforms(JSON.parse(readString("customTransforms", "[]")));
+      const raw = localStorage.getItem("customTransforms");
+      if (raw === null) return createDefaultTransforms();
+      return normalizeCustomTransforms(JSON.parse(raw));
     } catch {
-      return [];
+      return createDefaultTransforms();
     }
   })(),
   transformHotkeys: (() => {
@@ -2915,6 +2919,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
       name: transform.name.trim(),
       instructions: transform.instructions.trim(),
       respectToneStyle: transform.respectToneStyle === true,
+      ...(transform.presetId ? { presetId: transform.presetId } : {}),
     };
     const next = normalizeCustomTransforms([...get().customTransforms, candidate]);
     if (isBrowser) localStorage.setItem("customTransforms", JSON.stringify(next));
@@ -2933,6 +2938,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
               ...(patch.respectToneStyle !== undefined
                 ? { respectToneStyle: patch.respectToneStyle }
                 : {}),
+              presetId: undefined,
             }
           : item
       )
@@ -4948,19 +4954,16 @@ export async function initializeSettings(): Promise<void> {
       const envTransformHotkeys = await window.electronAPI.getTransformHotkeys?.();
       if (envTransformHotkeys && typeof envTransformHotkeys === "object") {
         const currentState = useSettingsStore.getState();
-        const validIds = new Set([
-          ...BUILT_IN_TRANSFORM_IDS,
-          ...currentState.customTransforms.map((item) => item.id),
-        ]);
+        const validIds = new Set(currentState.customTransforms.map((item) => item.id));
         const normalized = normalizeTransformHotkeys(envTransformHotkeys) as Record<string, string>;
         const kept: Record<string, string> = {};
         for (const [id, key] of Object.entries(normalized)) {
           if (validIds.has(id)) {
             kept[id] = key;
-            // Refresh custom transform conflict label in main after app restart.
-            const custom = currentState.customTransforms.find((item) => item.id === id);
-            if (custom) {
-              void window.electronAPI.updateTransformHotkey?.(id, key, custom.name);
+            // Refresh customized transform conflict labels in main after app restart.
+            const item = currentState.customTransforms.find((entry) => entry.id === id);
+            if (item && !item.presetId) {
+              void window.electronAPI.updateTransformHotkey?.(id, key, item.name);
             }
           } else {
             void window.electronAPI.updateTransformHotkey?.(id, "");
@@ -5181,7 +5184,7 @@ export async function initializeSettings(): Promise<void> {
       event.key === "customTransforms" &&
       event.newValue === null
     ) {
-      useSettingsStore.setState({ customTransforms: [] });
+      useSettingsStore.setState({ customTransforms: createDefaultTransforms() });
       return;
     }
     if (

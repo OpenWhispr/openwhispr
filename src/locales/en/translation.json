@@ -7897,8 +7897,6 @@
     "description": "Select text in any app and press a shortcut to rewrite it in place with AI.",
     "noModelNotice": "Set up a Dictation Cleanup model to run transforms.",
     "configureModel": "Choose model",
-    "builtInBadge": "Built-in",
-    "customBadge": "Custom",
     "usesToneStyle": "Uses Tone & Style",
     "shortcutLabel": "Shortcut",
     "shortcutAriaLabel": "{{name}} shortcut",
@@ -7909,16 +7907,6 @@
     "modelFootnote": "Runs on your Dictation Cleanup model, even when automatic dictation cleanup is off.",
     "openModelSettings": "Model settings",
     "cleanupOffModelNotice": "Automatic dictation cleanup is off, but this model is still used by your Transforms shortcuts.",
-    "builtIn": {
-      "polish": {
-        "name": "Polish",
-        "description": "Tighten phrasing, fix grammar and punctuation, and remove filler while keeping your meaning."
-      },
-      "promptEngineer": {
-        "name": "Prompt Engineer",
-        "description": "Turn rough thoughts or a short request into a structured, clear prompt for an AI assistant."
-      }
-    },
     "editor": {
       "createTitle": "New transform",
       "editTitle": "Edit transform",
@@ -7928,11 +7916,12 @@
       "instructionsLabel": "Instructions",
       "instructionsPlaceholder": "Rewrite the selected text into concise bullet points with clear action items at the end.",
       "respectToneStyle": "Apply Tone & Style",
-      "respectToneStyleDescription": "Match your configured Tone & Style for the app you're writing in."
+      "respectToneStyleDescription": "Match your configured Tone & Style for the app you're writing in.",
+      "templatesLabel": "Start from a template"
     },
     "deleteDialog": {
       "title": "Delete “{{name}}”?",
-      "description": "This custom transform and its shortcut will be removed."
+      "description": "This transform and its shortcut will be removed."
     },
     "toasts": {
       "created": "Created transform “{{name}}”",
@@ -7954,6 +7943,28 @@
       "heldKeys": "Release held keys and click Retry to paste the rewritten text.",
       "copiedToClipboard": "The rewritten text was copied to your clipboard instead.",
       "replaceFailed": "Couldn't paste over the selection. You can view and copy the rewrite below."
+    },
+    "presets": {
+      "polish": {
+        "name": "Polish",
+        "description": "Tighten phrasing, fix grammar and punctuation, and remove filler while keeping your meaning."
+      },
+      "promptEngineer": {
+        "name": "Prompt Engineer",
+        "description": "Turn rough thoughts or a short request into a structured, clear prompt for an AI assistant."
+      },
+      "concise": {
+        "name": "Make concise",
+        "description": "Shorten text to its essential points without losing meaning."
+      },
+      "fixGrammar": {
+        "name": "Fix grammar",
+        "description": "Fix spelling, grammar, and punctuation while keeping your exact wording and tone."
+      }
+    },
+    "empty": {
+      "title": "No transforms yet",
+      "description": "Create your own rewrite prompt or start from a template below."
     }
   }
 }
