@@ -1811,6 +1811,12 @@ class IPCHandlers {
     const handleProduct = (channel, handler, remote = false) =>
       ipcMain.handle(channel, createProductHandler(channel, handler, remote));
     const handleRemoteProduct = (channel, handler) => handleProduct(channel, handler, true);
+    ipcMain.on("cloud-transcribe-cancel", (event) => {
+      for (const [controller, operation] of this._productRequests) {
+        if (operation.liveDictationSenderId === event.sender.id)
+          controller.abort(cancelledDictation());
+      }
+    });
     const handleRemoteFile = (channel, handler) =>
       ipcMain.handle(channel, (event, ...args) => {
         const options = channel === "transcribe-audio-file-cloud" ? args[1] : args[0];

@@ -6402,6 +6402,7 @@ class AudioManager {
     this._cancelPendingStreamingFinal?.();
     this._assemblyAiAudioQueue?.cancel();
     ReasoningService.cancelAllRequests();
+    window.electronAPI?.cancelCloudTranscription?.();
     this._activeTranscriptionAbortController?.abort();
     this._activeTranscriptionAbortController = null;
     this.pendingSelectionEdit = null;

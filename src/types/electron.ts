@@ -2029,6 +2029,7 @@ declare global {
         };
       }>;
       cancelEnterpriseReasoning?: (requestId?: string) => void;
+      cancelCloudTranscription?: () => void;
       enterpriseStreamStart?: (payload: {
         streamId: string;
         provider: string;

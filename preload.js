@@ -727,6 +727,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   processEnterpriseReasoning: (text, modelId, agentName, config) =>
     ipcRenderer.invoke("process-enterprise-reasoning", text, modelId, agentName, config),
   cancelEnterpriseReasoning: (...args) => ipcRenderer.send("enterprise-reasoning-cancel", ...args),
+  cancelCloudTranscription: () => ipcRenderer.send("cloud-transcribe-cancel"),
   enterpriseStreamStart: (payload) => ipcRenderer.invoke("enterprise-stream-start", payload),
   enterpriseStreamCancel: (streamId) => ipcRenderer.invoke("enterprise-stream-cancel", streamId),
   onEnterpriseStreamPart: registerListener(

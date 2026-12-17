@@ -37,7 +37,7 @@ const UNDO_TTL_MS = 10 * 60 * 1000;
 const offeredTokens = new Set();
 // The chat turn (assistant message) that made each recovery.
 const undoTurns = new Map();
-const JOURNAL_COLUMNS = ["note_id", "token", "account_id", "previous", "created_at"];
+const JOURNAL_COLUMNS = ["note_id", "token", "previous", "created_at"];
 
 // One transaction: a step that fails after the DROP would otherwise leave the
 // triggers pointing at a missing journal, failing every note write.
@@ -57,7 +57,6 @@ function setUpJournal(db) {
     CREATE TABLE IF NOT EXISTS assistant_note_undo (
       note_id INTEGER PRIMARY KEY REFERENCES notes(id) ON DELETE CASCADE,
       token TEXT NOT NULL UNIQUE,
-      account_id TEXT,
       previous TEXT NOT NULL,
       created_at INTEGER NOT NULL
     );
@@ -87,8 +86,7 @@ function updateNoteWithUndo(manager, id, updates, { expected, turn }) {
     ) {
       return { success: false, error: "Unsupported assistant note field" };
     }
-    const folder =
-      updates.folder_id == null ? null : manager._getFolderInAccountScope(updates.folder_id);
+    const folder = updates.folder_id == null ? null : manager._getFolder(updates.folder_id);
     if (updates.folder_id != null) {
       if (!folder || folder.deleted_at || folder.space_id !== before.space_id) {
         return { success: false, error: "Folder is no longer available in this space" };
@@ -118,21 +116,18 @@ function updateNoteWithUndo(manager, id, updates, { expected, turn }) {
     const token = randomUUID();
     manager.db
       .prepare(
-        "INSERT OR REPLACE INTO assistant_note_undo (note_id, token, account_id, previous, created_at) VALUES (?, ?, ?, ?, ?)"
+        "INSERT OR REPLACE INTO assistant_note_undo (note_id, token, previous, created_at) VALUES (?, ?, ?, ?)"
       )
-      .run(id, token, manager.activeAccountId, JSON.stringify(merged), Date.now());
+      .run(id, token, JSON.stringify(merged), Date.now());
     if (turn != null) undoTurns.set(token, turn);
     return result;
   })();
 }
 
-// A recovery is usable only by the account that made it, within its TTL.
 function liveUndo(manager, column, value) {
   return manager.db
-    .prepare(
-      `SELECT * FROM assistant_note_undo WHERE ${column} = ? AND account_id IS ? AND created_at >= ?`
-    )
-    .get(value, manager.activeAccountId, Date.now() - UNDO_TTL_MS);
+    .prepare(`SELECT * FROM assistant_note_undo WHERE ${column} = ? AND created_at >= ?`)
+    .get(value, Date.now() - UNDO_TTL_MS);
 }
 
 // Reconciliation of an untouched field is not a later edit to the fields a
@@ -146,24 +141,23 @@ function preserveUnchangedUndo(manager, id, changedFields, write) {
   if (preserves) {
     manager.db
       .prepare(
-        "INSERT OR REPLACE INTO assistant_note_undo (note_id, token, account_id, previous, created_at) VALUES (?, ?, ?, ?, ?)"
+        "INSERT OR REPLACE INTO assistant_note_undo (note_id, token, previous, created_at) VALUES (?, ?, ?, ?)"
       )
-      .run(saved.note_id, saved.token, saved.account_id, saved.previous, saved.created_at);
+      .run(saved.note_id, saved.token, saved.previous, saved.created_at);
   }
   return result;
 }
 
 function getNoteUndos(manager) {
-  const scope = manager._accountScopeCondition("notes");
   return manager.db
     .prepare(
       `
     SELECT u.token, notes.id AS noteId, notes.title
     FROM assistant_note_undo u JOIN notes ON notes.id = u.note_id
-    WHERE notes.deleted_at IS NULL AND u.account_id IS ? AND u.created_at >= ? AND ${scope.sql}
+    WHERE notes.deleted_at IS NULL AND u.created_at >= ?
   `
     )
-    .all(manager.activeAccountId, Date.now() - UNDO_TTL_MS, ...scope.params);
+    .all(Date.now() - UNDO_TTL_MS);
 }
 
 function undoNoteUpdate(manager, token) {
@@ -173,7 +167,7 @@ function undoNoteUpdate(manager, token) {
     if (!note || note.deleted_at) return { success: false, error: "note_changed" };
     const previous = JSON.parse(saved.previous);
     if (previous.folder_id != null) {
-      const folder = manager._getFolderInAccountScope(previous.folder_id);
+      const folder = manager._getFolder(previous.folder_id);
       if (!folder || folder.deleted_at || folder.space_id !== note.space_id) {
         return { success: false, error: "note_changed" };
       }
@@ -199,15 +193,11 @@ function claimNoteUndo(manager, token) {
 
 // Runs on every keystroke in the note editor, so it is a single statement.
 function discardNoteUndo(manager, id, token) {
-  const scope = manager._accountScopeCondition("notes");
   // A toast may expire after a newer edit; only that toast's token is retired.
-  const byToken = token ? " AND token = ? AND account_id IS ?" : "";
+  const byToken = token ? " AND token = ?" : "";
   manager.db
-    .prepare(
-      `DELETE FROM assistant_note_undo WHERE note_id = ?
-        AND note_id IN (SELECT id FROM notes WHERE ${scope.sql})${byToken}`
-    )
-    .run(id, ...scope.params, ...(token ? [token, manager.activeAccountId] : []));
+    .prepare(`DELETE FROM assistant_note_undo WHERE note_id = ?${byToken}`)
+    .run(id, ...(token ? [token] : []));
 }
 
 module.exports = {
