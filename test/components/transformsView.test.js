@@ -82,10 +82,37 @@ async function mount(t, { settings = {}, electronAPI = {} } = {}) {
     text: () => document.body.textContent,
     dialog: () => document.querySelector('[role="dialog"]'),
     chips: () => all('[role="dialog"] button[aria-pressed]'),
+    value: (id) => document.getElementById(id).value,
     commands: () => all('[dir="ltr"] span').map((element) => element.textContent),
     click: (label, scope) => act(() => button(label, scope).click()),
     set: (next) => act(() => useSettingsStore.setState(next)),
     // React loads before this DOM exists, so it never hears its native input events.
+    shortcutField: () => document.querySelector('[role="dialog"] [role="group"] [role="button"]'),
+    shortcutLabels: () => all("kbd").map((element) => element.textContent),
+    focus: (element) => act(() => element.focus()),
+    // A browser reports the blur, and the field redraws, before the next control has focus.
+    leaveFor: (id) =>
+      act(() =>
+        document.activeElement.dispatchEvent(
+          new dom.FocusEvent("focusout", {
+            bubbles: true,
+            relatedTarget: document.getElementById(id),
+          })
+        )
+      ),
+    focused: () => document.activeElement.id,
+    press: (key, code = key, modifiers = {}) =>
+      act(() =>
+        document.activeElement.dispatchEvent(
+          new dom.KeyboardEvent("keydown", {
+            key,
+            code,
+            bubbles: true,
+            cancelable: true,
+            ...modifiers,
+          })
+        )
+      ),
     type: (id, value) =>
       act(() => {
         const field = document.getElementById(id);
@@ -183,11 +210,114 @@ test("a compositor OpenWhispr can't bind in gets each transform's own command", 
       getHotkeyModeInfo: async () => ({ waylandXWaylandOnly: true, supportsPushToTalk: true }),
     },
   });
-  const commands = h.commands();
-  assert.ok(commands.some((command) => command.endsWith("RunTransform string:custom_1")));
-  assert.ok(commands.some((command) => command.endsWith("RunTransform string:custom_2")));
   assert.equal(h.text().includes("--toggle-dictation"), false);
-  assert.ok(h.button("Copy the command for Mine custom_1"));
+  assert.equal(h.text().includes(copy.noShortcut), false, "it may be bound in the compositor");
+  for (const id of ["custom_1", "custom_2"]) {
+    await h.click(`Edit Mine ${id}`);
+    assert.ok(h.commands().some((command) => command.endsWith(`RunTransform string:${id}`)));
+    await h.click("Cancel", h.dialog());
+  }
+
+  // A new transform keeps the id in the command it showed.
+  await h.click(copy.newTransform);
+  const [, id] = h
+    .commands()
+    .join(" ")
+    .match(/RunTransform string:(custom_\w+)/);
+  await h.type("transform-name", "Spanish");
+  await h.type("transform-instructions", "Translate to Spanish");
+  await h.click("Create", h.dialog());
+  assert.equal(h.store.getState().customTransforms.at(-1).id, id);
+});
+
+test("a card only shows its shortcut, which is changed in the editor and kept on Cancel", async (t) => {
+  const calls = [];
+  const h = await mount(t, {
+    settings: { transformHotkeys: { polish: "Control+Alt+P" } },
+    electronAPI: {
+      updateTransformHotkey: async (...args) => {
+        calls.push(args);
+        return { success: true };
+      },
+    },
+  });
+  assert.equal(h.shortcutLabels().length, 1);
+  assert.ok(h.text().includes(copy.noShortcut), "Prompt Engineer has none yet");
+  assert.equal(h.text().includes("Click to set hotkey"), false);
+
+  await h.click("Edit Polish");
+  await h.focus(h.shortcutField());
+  await h.press("k", "KeyK", { ctrlKey: true, shiftKey: true });
+  await h.click("Cancel", h.dialog());
+  assert.deepEqual(calls, []);
+  assert.deepEqual(h.store.getState().transformHotkeys, { polish: "Control+Alt+P" });
+
+  await h.click("Edit Polish");
+  await h.focus(h.shortcutField());
+  await h.press("k", "KeyK", { ctrlKey: true, shiftKey: true });
+  await h.click("Save", h.dialog());
+  assert.deepEqual(calls, [["polish", "Control+Shift+K", "Polish"]]);
+  assert.deepEqual(h.store.getState().transformHotkeys, { polish: "Control+Shift+K" });
+});
+
+test("a new transform keeps its shortcut when a template is picked after it", async (t) => {
+  const h = await mount(t);
+  await h.click(copy.newTransform);
+  await h.focus(h.shortcutField());
+  await h.press("k", "KeyK", { ctrlKey: true, shiftKey: true });
+  await h.click(copy.presets.concise.name, h.dialog());
+  await h.click("Create", h.dialog());
+  const created = h.store.getState().customTransforms.at(-1);
+  assert.equal(created.presetId, "concise");
+  assert.deepEqual(h.store.getState().transformHotkeys, { [created.id]: "Control+Shift+K" });
+});
+
+test("a shortcut that can't be registered keeps the editor open and saves nothing", async (t) => {
+  const h = await mount(t, {
+    settings: { customTransforms: [] },
+    electronAPI: {
+      updateTransformHotkey: async () => ({ success: false, message: "Taken by another app" }),
+    },
+  });
+  await h.click(copy.newTransform);
+  await h.type("transform-name", "Spanish");
+  await h.type("transform-instructions", "Translate to Spanish");
+  await h.focus(h.shortcutField());
+  await h.press("k", "KeyK", { ctrlKey: true, shiftKey: true });
+  await h.click("Create", h.dialog());
+  assert.ok(h.text().includes("Taken by another app"));
+  assert.deepEqual(h.store.getState().customTransforms, []);
+  assert.deepEqual(h.toasts, []);
+
+  await h.click("OK");
+  assert.equal(h.value("transform-name"), "Spanish");
+  assert.equal(h.value("transform-instructions"), "Translate to Spanish");
+  await h.click("Remove hotkey", h.dialog());
+  await h.click("Create", h.dialog());
+  assert.equal(h.store.getState().customTransforms[0].name, "Spanish");
+});
+
+test("in the shortcut field Tab moves on and Esc stops recording without closing", async (t) => {
+  const h = await mount(t);
+  await h.click("Edit Polish");
+  await h.focus(h.shortcutField());
+  assert.equal(h.shortcutField().dataset.capturing, "true");
+  await h.press("Tab");
+  assert.equal(h.shortcutField().textContent.includes("Tab"), false);
+  await h.press("Escape");
+  assert.ok(h.dialog());
+  assert.equal(h.shortcutField().dataset.capturing, undefined);
+  assert.equal(h.shortcutField().textContent.includes("Esc"), false);
+  await h.press("Escape");
+  assert.equal(h.dialog(), null);
+});
+
+test("leaving the shortcut field for another one keeps the cursor there", async (t) => {
+  const h = await mount(t, { settings: { transformHotkeys: { polish: "Control+Alt+P" } } });
+  await h.click("Edit Polish");
+  await h.focus(h.shortcutField());
+  await h.leaveFor("transform-name");
+  assert.equal(h.focused(), "transform-name");
 });
 
 test("Wayland XWayland-only shows model warning and settings link even with cleanup off and no in-app shortcut", async (t) => {
