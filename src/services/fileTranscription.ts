@@ -4,13 +4,7 @@ import {
   getKeytermDictionaryWords,
   limitBatchKeyterms,
 } from "../utils/snippets";
-
-
-import {
-  resolveTranscriptionRoute,
-  type ManagedTranscriptionResolution,
-  type TranscriptionRoute,
-} from "../helpers/transcriptionRoute";
+import { resolveTranscriptionRoute, type TranscriptionRoute } from "../helpers/transcriptionRoute";
 
 import { getTranscriptionProviders } from "../models/ModelRegistry";
 import type { LocalTranscriptionProvider } from "../types/electron";
@@ -63,7 +57,6 @@ export interface FileTranscriptionConfig {
   cloudTranscriptionModel: string;
   language: string;
   sarvamMode?: SarvamMode;
-  // A queue started under managed STT has no personal credential to fall back to.
   sarvamKeyGeneration?: number | null;
   cortiEnvironment?: string;
   cortiTenant?: string;
@@ -128,10 +121,7 @@ export function getTranscriptionApiKey(provider: string, keys: TranscriptionApiK
 // Tinfoil-URL and fail-closed custom guards) surface here without an IPC
 // round-trip; the main-process handler re-resolves the same fields as
 // defense in depth.
-export function resolveFileTranscriptionRoute(
-  cfg: FileTranscriptionConfig,
-  managed: ManagedTranscriptionResolution | null = null
-): TranscriptionRoute {
+export function resolveFileTranscriptionRoute(cfg: FileTranscriptionConfig): TranscriptionRoute {
   return resolveTranscriptionRoute({
     settings: {
       transcriptionMode: cfg.transcriptionMode,
@@ -144,7 +134,6 @@ export function resolveFileTranscriptionRoute(
       cortiTenant: cfg.cortiTenant,
     },
     providers: getTranscriptionProviders(),
-    managed,
     request: { effectiveLanguage: cfg.language || undefined },
   });
 }
@@ -169,17 +158,11 @@ export async function transcribeFile(
     durationSeconds?: number;
   } = {}
 ): Promise<FileTranscriptionResult> {
-  // Managed enterprise STT outranks every personal lane, OpenWhispr Cloud and
-  // local included: under managed_required no audio may leave the tenant.
-  const refresh = undefined;
-  if (refresh) await refresh;
   signal?.throwIfAborted();
-  const managed = undefined;
-  
 
   const { language: optLanguage, ...cloudRestOpts } = opts;
   const effectiveLanguage = optLanguage ?? cfg.language;
-  if ((cfg.useLocalWhisper)) {
+  if (cfg.useLocalWhisper) {
     const provider = cfg.localTranscriptionProvider as LocalTranscriptionProvider;
     return window.electronAPI.transcribeAudioFile(filePath, {
       provider,
@@ -197,7 +180,7 @@ export async function transcribeFile(
     });
   }
 
-  const route = resolveFileTranscriptionRoute(cfg, undefined);
+  const route = resolveFileTranscriptionRoute(cfg);
   if (route.transport === "error") {
     return {
       success: false,
@@ -213,7 +196,6 @@ export async function transcribeFile(
     filePath,
     requestId: opts.requestId,
     purpose: opts.purpose,
-    managed: undefined,
     ...(route.transport === "proxied" && route.provider === "assemblyai"
       ? { durationSeconds }
       : {}),
@@ -248,7 +230,6 @@ export function shouldUseByokDiarize(
   cfg: FileTranscriptionConfig,
   diarizationEnabled: boolean
 ): boolean {
-  
   return (
     diarizationEnabled &&
     !cfg.useLocalWhisper &&
@@ -370,7 +351,7 @@ export async function transcribeFileWithSpeakers(
 
   try {
     if (
-      (result.provider === "sarvam") &&
+      result.provider === "sarvam" &&
       result.segments?.length &&
       !(result.failedChunks && result.failedChunks > 0)
     ) {

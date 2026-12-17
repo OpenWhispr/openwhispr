@@ -3220,9 +3220,7 @@
         "openwhisprDesc": "Reliable accuracy. No setup needed.",
         "providersDesc": "Bring your own API key.",
         "localDesc": "On-device models. Fully private.",
-        "selfHostedDesc": "Your own server on your network.",
-        "enterprise": "Enterprise cloud",
-        "enterpriseDesc": "Audio goes to your organization's own cloud."
+        "selfHostedDesc": "Your own server on your network."
       },
       "openwhisprCloud": "OpenWhispr Cloud",
       "openwhisprCloudDescription": "Reliable accuracy. No setup needed.",
@@ -3316,7 +3314,6 @@
           }
         }
       },
-      "meetingEnterpriseOnly": "Your organization only allows enterprise cloud transcription, which does not cover meeting recording yet.",
       "meetingCloudSignedOut": "Note recordings can't start on OpenWhispr Cloud while you're signed out. Choose another engine above."
     },
     "intelligence": {
@@ -4034,7 +4031,6 @@
     "getHelp": "Get help",
     "limitReached": "Weekly Cloud limit reached",
     "limitReachedDescription": "Upgrade to Pro for unlimited use.",
-    "viewPlans": "View Plans",
     "upgradeTitle": "Upgrade to Pro",
     "upgradeDescription": "Unlimited, more accurate, faster transcription.",
     "upgradeInstantSetup": "Instant setup",
@@ -5077,11 +5073,8 @@
       "title": "Meeting Notes",
       "description": "Transcriptions & structured summaries",
       "back": "Back",
-      "restrictedByOrg": "Meeting transcription is restricted by your organization.",
       "unsupportedProvider": "Note Recording can't use {{provider}} for live transcription. Open Settings and choose Local or a streaming provider.",
       "noProviderSelected": "No provider is selected for Note Recording. Open Settings and choose Local or a streaming provider.",
-      "signInRequired": "Note Recording requires you to be signed in. Please sign in.",
-      "signInExpired": "Your sign-in has expired, so Note Recording can't renew its connection and may stop. Sign in again once this recording ends.",
       "systemAudioSilent": {
         "title": "No meeting audio detected yet",
         "description": "Only your microphone has picked up sound so far. On a video call? Check that the meeting audio is playing on this computer and isn't muted. Recording in person? You can ignore this — your microphone captures the room."
@@ -5110,9 +5103,7 @@
       },
       "externalAttendeesBlocked": "This meeting includes people outside your organization. Your organization doesn't allow transcribing it.",
       "externalAttendeesUnverifiable": "OpenWhispr couldn’t verify everyone on this invite. Your organization only allows transcription of internal meetings.",
-      "externalAttendeesStopped": "Recording stopped because the invite includes someone outside your organization. You can keep taking notes.",
       "participantNoticeRequired": "Tell everyone before recording",
-      "participantNoticeRefused": "Your organization requires telling everyone before recording. Start recording again to confirm.",
       "participantNotice": "I’m using OpenWhispr to transcribe this meeting.",
       "participantNoticeInstructions": "Read this notice aloud or send it in the meeting chat. Recording starts once you’ve told everyone.",
       "copyParticipantNotice": "Copy notice",
@@ -5122,8 +5113,6 @@
       "participantNoticeCopyFailed": "Couldn’t copy the notice. Read it aloud instead. Recording starts once you’ve told everyone.",
       "participantNoticeCopiedLabel": "Copied",
       "retryParticipantNotice": "Try posting again",
-      "participantNoticePosted": "Participant notice posted in meeting chat",
-      "participantNoticePostedInClient": "Participant notice posted in {{client}} chat",
       "participantNoticeReasons": {
         "permissionDenied": "OpenWhispr couldn’t post automatically because Accessibility access isn’t granted. Grant Accessibility access in System Settings, or tell everyone yourself.",
         "unsupportedPlatform": "Automatic chat notices aren’t available on this device yet. Tell everyone before recording.",
@@ -5140,20 +5129,11 @@
       "internalAttendeesQuestion": "Is everyone in this meeting from your organization?",
       "internalAttendeesConfirm": "Yes, start",
       "internalAttendeesContinue": "Yes, continue",
-      "recordingDisabledByOrg": "Meeting recording is disabled by your organization.",
       "stoppedSarvamKeyChanged": "Recording stopped because the Sarvam API key changed.",
       "recordingInAnotherNote": "Another note is recording. Stop that recording before starting one here.",
       "recordingSwitched": "Stopped recording “{{title}}” to transcribe this meeting.",
       "recordingSwitchedUntitled": "Stopped the previous recording to transcribe this meeting.",
       "noteUnavailable": "This note isn't available any more, so recording didn't start.",
-      "meetingLimitReached": "You've used this month's cloud meeting hours. Upgrade to keep transcribing meetings in the cloud.",
-      "meetingHoursUsedUp": {
-        "title": "You've used this month's cloud meeting hours",
-        "description": "This meeting was transcribed in full. Upgrade to keep transcribing meetings in the cloud."
-      },
-      "stoppedAccountChanged": "Recording stopped because you signed out or switched accounts.",
-      "stoppedPolicyUnresolved": "Recording stopped because your organization's settings couldn't be checked.",
-      "stoppedWorkspaceChanged": "Recording stopped because you switched workspaces.",
       "recordingCopy": {
         "title": "Recording moved to a new note",
         "description": "“{{title}}” was deleted during the recording. The transcript is saved in a new note in Private.",
@@ -5543,9 +5523,6 @@
         "signoffLabel": "Email sign-off",
         "signoffTrigger": "Sign off",
         "signoffGreeting": "Best,",
-        "referralLabel": "Referral link",
-        "referralTrigger": "Share OpenWhispr",
-        "referralReplacement": "Try OpenWhispr — you'll get a free month with my link: {{link}}",
         "quickLinkLabel": "Quick link",
         "quickLinkTrigger": "Share link",
         "quickLinkPrefix": "Check this out:"
@@ -5587,48 +5564,22 @@
     },
     "agentDefault": "Added by default",
     "shared": {
-      "allWords": "All words",
       "personal": "Personal",
-      "group": "Shared",
-      "allShared": "All",
-      "everyoneAt": "Everyone at {{workspace}}",
-      "hidden": "Hidden",
       "add": {
-        "placeholder": "Add words separated by commas",
-        "to": "to {{list}}",
-        "chooseList": "Choose the list to add to",
-        "hiddenForYou": "Hidden for you in {{list}}",
-        "notAdded_one": "{{count}} word wasn't added: {{words}}",
-        "notAdded_other": "{{count}} words weren't added: {{words}}"
+        "placeholder": "Add words separated by commas"
       },
       "alreadyIn": "Already in {{list}}",
       "importTo": "Import to {{list}}",
       "actions": {
-        "share": "Share",
         "edit": "Edit",
         "delete": "Delete",
-        "hide": "Hide for me",
-        "deleteForEveryone": "Delete for everyone",
-        "unhide": "Unhide",
-        "shareWord": "Share {{word}}",
-        "deleteWord": "Delete {{word}}",
-        "hideWord": "Hide {{word}} for me",
-        "deleteForEveryoneWord": "Delete {{word}} for everyone",
-        "unhideWord": "Unhide {{word}}"
-      },
-      "attribution": {
-        "you": "You",
-        "former": "Former member"
+        "deleteWord": "Delete {{word}}"
       },
       "toolbar": {
         "search": "Search",
         "searchPlaceholder": "Search this list",
         "closeSearch": "Close search",
-        "sort": "Sort",
-        "sync": "Sync now",
-        "syncedAgo": "Synced {{time}} ago",
-        "syncedJustNow": "Synced just now",
-        "notSynced": "Not synced yet"
+        "sort": "Sort"
       },
       "sort": {
         "az": "A–Z",
@@ -5636,76 +5587,17 @@
         "newest": "Newest first",
         "oldest": "Oldest first"
       },
-      "memberCount_one": "{{count}} member",
-      "memberCount_other": "{{count}} members",
-      "emptyList": "No words in {{list}} yet",
-      "allHiddenList": "All words in {{list}} are hidden for you",
       "noMatches": "No words match \"{{query}}\"",
-      "deletedForEveryone": "Deleted \"{{word}}\" for everyone",
       "undo": "Undo",
-      "errors": {
-        "generic": "Couldn't update {{list}}. Try again.",
-        "listFull": "{{list}} is full",
-        "planRequired": "Shared dictionaries need Business, so {{list}} wasn't changed",
-        "ssoRequired": "Sign in with company SSO to change {{list}}",
-        "notMember": "You no longer have access to {{list}}",
-        "invalid": "{{list}} only takes short terms: up to 64 characters and 6 words, with no commas, sentence punctuation or symbols like < > { } [ ] ` |",
-        "recentlyDeleted": "That word was just deleted from {{list}}. Add it again instead."
-      },
-      "deleteOneTitle": "Delete \"{{word}}\"?",
-      "deleteDescription": "This applies to everyone in {{list}}.",
-      "deleteManyTitle_one": "Delete {{count}} word?",
-      "deleteManyTitle_other": "Delete {{count}} words?",
-      "deletedManyForEveryone_one": "Deleted {{count}} word for everyone",
-      "deletedManyForEveryone_other": "Deleted {{count}} words for everyone",
       "deletedPersonalMany_one": "Deleted {{count}} word",
       "deletedPersonalMany_other": "Deleted {{count}} words",
       "selection": {
         "count_one": "{{count}} selected",
         "count_other": "{{count}} selected",
         "selectAll": "Select all {{total}}",
-        "shareWith": "Share with…",
         "clear": "Clear selection",
         "selectWord": "Select {{word}}",
         "label": "Selected words"
-      },
-      "share": {
-        "titleOne": "Share \"{{word}}\" with",
-        "titleMany_one": "Share {{count}} word with",
-        "titleMany_other": "Share {{count}} words with",
-        "alreadyShared": "Already shared",
-        "movesOutOne": "Moves it out of Personal",
-        "movesOutMany": "Moves them out of Personal",
-        "partial_one": "Shared {{moved}} of {{total}} words. {{count}} wasn't shared.",
-        "partial_other": "Shared {{moved}} of {{total}} words. {{count}} weren't shared.",
-        "reasons": {
-          "personalChanged": "A word changed on another device. Try again.",
-          "network": "Check your connection and try again.",
-          "aListFull": "A list is full"
-        }
-      },
-      "locked": {
-        "noWorkspace": "Shared dictionaries are included with Business. Share your team's jargon, product names and acronyms with everyone.",
-        "upgradeAdmin": "Shared dictionaries are included with Business. Upgrade {{workspace}} so everyone gets the same words.",
-        "upgradeMember": "Shared dictionaries are included with Business. Ask an admin to upgrade {{workspace}}.",
-        "paused_one": "{{workspace}}'s {{count}} shared word is paused. Upgrade to Business to use it in dictation again.",
-        "paused_other": "{{workspace}}'s {{count}} shared words are paused. Upgrade to Business to use them in dictation again.",
-        "workspaceTitle": "Everyone in your workspace",
-        "workspaceDescription": "Words for the whole company",
-        "spaceTitle": "A list per space",
-        "spaceDescription": "Words only one team needs",
-        "wordCount_one": "{{count}} word",
-        "wordCount_other": "{{count}} words",
-        "lockLabel": "Included with Business",
-        "ssoRequired": "{{workspace}} requires company SSO. Sign out, then sign in with SSO to use its shared words.",
-        "noAccess": "You no longer have access to {{workspace}}'s shared words. Ask an admin if this is a mistake.",
-        "pausedMember_one": "{{workspace}}'s {{count}} shared word is paused. Ask an admin or owner to upgrade to Business to use it in dictation again.",
-        "pausedMember_other": "{{workspace}}'s {{count}} shared words are paused. Ask an admin or owner to upgrade to Business to use them in dictation again."
-      },
-      "empty": {
-        "body": "Add the terms this team uses, or share some from your personal list. Everyone in {{list}} ({{count}}) will get them.",
-        "import": "Import a list",
-        "shareFromPersonal": "Share from Personal"
       },
       "arrival": {
         "title_one": "{{count}} team word added",
@@ -5713,26 +5605,7 @@
         "description": "{{workspace}}'s shared words now apply to your dictation and meeting notes.",
         "descriptionNoWorkspace": "Your team's shared words now apply to your dictation and meeting notes.",
         "viewWords": "View words"
-      },
-      "lockedEntry": "Locked",
-      "notTermLike": "Shared lists only take short terms: up to 64 characters and 6 words, with no commas, sentence punctuation, symbols like < > { } [ ] ` | or hidden characters",
-      "notUsed": "Not used in dictation",
-      "notUsedTooltip": "Dictation leaves out shared words over 64 characters or 6 words, or with commas, sentence punctuation, symbols like < > { } [ ] ` | or hidden characters",
-      "badgeMore": "{{list}} +{{extra}}",
-      "skipped_one": "{{count}} word was left out: {{words}}",
-      "skipped_other": "{{count}} words were left out: {{words}}",
-      "partial": {
-        "add_one": "Added {{applied}} of {{total}} words to {{list}}. {{count}} wasn't added.",
-        "add_other": "Added {{applied}} of {{total}} words to {{list}}. {{count}} weren't added.",
-        "hide_one": "Hid {{applied}} of {{total}} words for you. {{count}} wasn't hidden.",
-        "hide_other": "Hid {{applied}} of {{total}} words for you. {{count}} weren't hidden.",
-        "unhide_one": "Unhid {{applied}} of {{total}} words. {{count}} is still hidden.",
-        "unhide_other": "Unhid {{applied}} of {{total}} words. {{count}} are still hidden.",
-        "delete_one": "Deleted {{applied}} of {{total}} words for everyone. {{count}} wasn't deleted.",
-        "delete_other": "Deleted {{applied}} of {{total}} words for everyone. {{count}} weren't deleted."
-      },
-      "hiddenWord": "Hid \"{{word}}\" for you",
-      "stillIn": "\"{{word}}\" is still in {{list}}"
+      }
     }
   },
   "help": {

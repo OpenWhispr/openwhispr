@@ -16,14 +16,12 @@ export default function AssistantNoteUndoListener() {
   useEffect(() => {
     let active = true;
     let request = 0;
-    let scope = 0;
     const clearVisible = () => {
       for (const id of visible.current.values()) dismissRef.current(id);
       visible.current.clear();
     };
     const refresh = async () => {
       const generation = ++request;
-      const startScope = scope;
       const focused = () => document.hasFocus() && document.visibilityState !== "hidden";
       // An unfocused window still drops toasts whose recovery is gone (undone
       // or replaced in another window); only a focused one offers new ones.
@@ -43,7 +41,7 @@ export default function AssistantNoteUndoListener() {
           // Main hands each edit to one window once, so it is not offered again
           // in another window or after a reload.
           if (!(await window.electronAPI.claimNoteUndo(edit.token))) continue;
-          if (!active || scope !== startScope) return;
+          if (!active) return;
           let busy = false;
           const id = toast({
             title: t("notes.assistantUndo.applied", {
@@ -104,22 +102,14 @@ export default function AssistantNoteUndoListener() {
         logger.warn("Failed to load note Undo", { error: String(error) }, "notes");
       }
     };
-    const resetScope = () => {
-      request++;
-      scope++;
-      clearVisible();
-      void refresh();
-    };
     void refresh();
     window.addEventListener("focus", refresh);
     const removeNoteListener = window.electronAPI.onNoteUpdated?.(refresh);
-    const removeScopeListener = window.electronAPI.onActiveAccountScopeChanged?.(resetScope);
     return () => {
       active = false;
       request++;
       window.removeEventListener("focus", refresh);
       removeNoteListener?.();
-      removeScopeListener?.();
       clearVisible();
     };
   }, [toast, t]);

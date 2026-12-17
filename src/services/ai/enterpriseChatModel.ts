@@ -3,11 +3,10 @@ import type {
   LanguageModelV3CallOptions,
   LanguageModelV3StreamPart,
 } from "@ai-sdk/provider";
-import type { EnterpriseTextProvider } from "../../models/ModelRegistry";
+import type { EnterpriseProvider } from "../../models/ModelRegistry";
 import {
   getEnterpriseCallSettings,
   waitForEnterpriseSecretPublication,
-  type EnterpriseCallSettings,
 } from "./enterpriseSettings";
 import type { InferenceScope } from "../../config/inferenceScopes";
 
@@ -44,32 +43,10 @@ function pickSerializableOptions(options: LanguageModelV3CallOptions) {
 }
 
 export function createEnterpriseChatModel(
-  provider: EnterpriseTextProvider,
+  provider: EnterpriseProvider,
   modelId: string,
   inferenceScope: InferenceScope = "chatIntelligence"
 ): LanguageModelV3 {
-  // A tool follow-up belongs to the account and workspace that started this
-  // conversation turn, but carries their current credentials and configuration
-  // generation, so a token rotation or an unrelated admin edit doesn't fail it.
-  const started = getEnterpriseCallSettings(provider, inferenceScope).managedContext;
-  const settingsForStep = (): EnterpriseCallSettings => {
-    const settings = getEnterpriseCallSettings(provider, inferenceScope);
-    const current = settings.managedContext;
-    const mismatch = started
-      ? current?.accountId !== started.accountId ||
-        current.workspaceId !== started.workspaceId ||
-        current.provider !== started.provider
-      : Boolean(current);
-    if (mismatch)
-      throw Object.assign(
-        new Error("Managed enterprise configuration changed. Retry the request."),
-        {
-          code: "MANAGED_CONFIG_CHANGED",
-          messageKey: "common.managedConfigLoading",
-        }
-      );
-    return settings;
-  };
   return {
     specificationVersion: "v3",
     provider: `enterprise.${provider}`,
@@ -87,7 +64,7 @@ export function createEnterpriseChatModel(
       }
 
       options.abortSignal?.throwIfAborted();
-      const config = settingsForStep();
+      const config = getEnterpriseCallSettings(provider, inferenceScope);
       await waitForEnterpriseSecretPublication(provider, config);
       const streamId = crypto.randomUUID();
       let removeAbortListener: (() => void) | undefined;

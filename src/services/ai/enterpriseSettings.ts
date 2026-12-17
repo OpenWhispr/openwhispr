@@ -1,6 +1,6 @@
 import * as settingsStore from "../../stores/settingsStore";
 import { getSettings } from "../../stores/settingsStore";
-import type { EnterpriseTextProvider } from "../../models/ModelRegistry";
+import type { EnterpriseProvider } from "../../models/ModelRegistry";
 import type { InferenceScope } from "../../config/inferenceScopes";
 
 
@@ -36,7 +36,7 @@ export type EnterpriseCallSettings =
     };
 
 export function getEnterpriseCallSettings(
-  provider: EnterpriseTextProvider,
+  provider: EnterpriseProvider,
   inferenceScope: InferenceScope
 ): EnterpriseCallSettings {
   const s = getSettings();

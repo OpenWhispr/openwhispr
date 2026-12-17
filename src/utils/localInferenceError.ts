@@ -51,9 +51,6 @@ export function buildLocalInferenceError(result: LocalInferenceFailure): LocalIn
   const error: LocalInferenceError = new Error(result.error || "Local inference failed");
   if (result.code) error.code = result.code;
 
-  const policyKey = (LOCAL_MODEL_REFUSAL_MESSAGE_KEYS as Record<string, string>)[result.code ?? ""];
-  if (policyKey) error.messageKey = policyKey;
-  
   const details = result.details ?? {};
   if (result.code === "CONTEXT_TOO_LARGE") {
     Object.assign(error, contextTooLarge(details));

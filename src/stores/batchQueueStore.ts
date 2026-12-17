@@ -4,9 +4,7 @@ import { transcribeFileWithSpeakers } from "../services/fileTranscription";
 import type { FileTranscriptionConfig, DiarizationSettings } from "../services/fileTranscription";
 import {
   DOWNLOAD_ERROR_KEYS,
-  isUploadPolicyRefusal,
   transcriptionErrorKey,
-  uploadRestrictionKey,
 } from "../components/notes/shared";
 import { saveUploadNote, uploadTitleFallback } from "../services/uploadNotes";
 import { getSettings } from "./settingsStore";
@@ -184,7 +182,6 @@ export function processBatchQueue(
   const failItem = (id: string, error: string, failure: unknown, runWide = false) => {
     const retryOnNextRun =
       runWide ||
-      isUploadPolicyRefusal(failure) ||
       (failure as { code?: string } | null)?.code === "PROVIDER_CREDENTIAL_CHANGED";
     if (retryOnNextRun) retryRequired = true;
     updateItem(id, { status: "error", error, ...(retryOnNextRun ? { retryOnNextRun } : {}) });

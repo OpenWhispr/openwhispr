@@ -6,12 +6,13 @@ const UpdateHttpExecutor = require("./helpers/updateHttpExecutor");
 const isUpdaterSupported = process.platform !== "linux" || Boolean(process.env.APPIMAGE);
 
 class UpdateManager {
-  constructor({ getPolicy = null } = {}) {
+  constructor() {
     this.updateAvailable = false;
     this.updateDownloaded = false;
     this.lastUpdateInfo = null;
     this.isInstalling = false;
     this.isDownloading = false;
+    this.isChecking = false;
     this.isQuittingForUpdate = false;
     this.handleBeforeQuitForUpdate = null;
     this.handleNativeUpdateDownloaded = null;
@@ -19,30 +20,9 @@ class UpdateManager {
     this.eventListeners = [];
     this.updateCheckInterval = null;
     this.windowManager = null;
-    // null until the renderer syncs the preference, so nothing downloads unasked.
     this.autoUpdatesEnabled = null;
-    this.getPolicy = getPolicy;
-    // Whether new activity has the current credential's verdict.
-    this.policyReady = getPolicy === null;
-    // Its lookup failed with nothing held, so only a retry can resolve it.
-    this.policyUnavailable = false;
-    // A check the policy refused, or work it cut short, checks again once the
-    // policy allows updates.
-    this.checkAwaitingPolicy = false;
-    // The verdict running work follows: the current one or, after
-    // invalidatePolicy, the previous one until the next lands. null while
-    // nothing allows updates.
-    this.updateMode = getPolicy === null ? "user_choice" : null;
-    this.policyRevision = -1;
-    // Bumped by invalidatePolicy, so a lookup for the previous credential never lands.
-    this.lookupEpoch = 0;
-    // Bumped when the policy ends running work, so its results never land.
-    this.workEpoch = 0;
-    this.checkEpoch = null;
     this.checkPromise = null;
-    this.downloadEpoch = null;
     this.downloadPromise = null;
-    this.requestCleanup = null;
     this.updateCancellationToken = null;
     this.installDeferred = false;
     this.startupCheckTimeout = null;
@@ -111,11 +91,9 @@ class UpdateManager {
   setupEventHandlers() {
     const handlers = {
       "checking-for-update": () => {
-        if (!this._eventsAllowed()) return;
         this.notifyRenderers("checking-for-update");
       },
       "update-available": (info) => {
-        if (!this._eventsAllowed()) return;
         this.updateAvailable = true;
         if (info) {
           this.lastUpdateInfo = {
@@ -129,7 +107,6 @@ class UpdateManager {
         this._autoDownloadIfEnabled();
       },
       "update-not-available": (info) => {
-        if (!this._eventsAllowed()) return;
         this.updateAvailable = false;
         if (!this.updateDownloaded) {
           this.isDownloading = false;
@@ -140,17 +117,15 @@ class UpdateManager {
       error: (err) => {
         console.error("❌ Auto-updater error:", err);
         this.isDownloading = false;
-        if (this._eventsAllowed()) this.notifyRenderers("update-error", err);
+        this.notifyRenderers("update-error", err);
       },
       "download-progress": (progressObj) => {
-        if (!this._eventsAllowed()) return;
         console.log(
           `📥 Download progress: ${progressObj.percent.toFixed(2)}% (${(progressObj.transferred / 1024 / 1024).toFixed(2)}MB / ${(progressObj.total / 1024 / 1024).toFixed(2)}MB)`
         );
         this.notifyRenderers("update-download-progress", progressObj);
       },
       "update-downloaded": (info) => {
-        if (!this._eventsAllowed()) return;
         console.log("✅ Update downloaded successfully:", info?.version);
         this.updateDownloaded = true;
         this.isDownloading = false;
@@ -188,7 +163,7 @@ class UpdateManager {
     } else {
       // main.js ends a quit with app.exit(), which skips will-quit but not the
       // quit event NSIS and AppImage install from.
-      this.handleBeforeQuit = () => this._syncInstallOnQuit({ quitting: true });
+      this.handleBeforeQuit = () => this._syncInstallOnQuit();
       require("electron").app.on("before-quit", this.handleBeforeQuit);
     }
   }
@@ -206,13 +181,6 @@ class UpdateManager {
 
   async checkForUpdates() {
     try {
-      if (this.getPolicy) await this.refreshPolicy();
-      if (!this._policyFailure() && this.requestCleanup) await this.requestCleanup;
-      const failure = this._policyFailure();
-      if (failure) {
-        this.checkAwaitingPolicy = true;
-        return { ...failure, updateAvailable: false };
-      }
       if (process.env.NODE_ENV === "development") {
         return {
           updateAvailable: false,
@@ -229,15 +197,13 @@ class UpdateManager {
 
       if (this.checkPromise) return this.checkPromise;
 
-      this.httpExecutor.resumeRequests();
-      const epoch = this.workEpoch;
-      this.checkEpoch = epoch;
-      this.checkPromise = this._checkForUpdates(epoch);
+      this.isChecking = true;
+      this.checkPromise = this._checkForUpdates();
       try {
         return await this.checkPromise;
       } finally {
         this.checkPromise = null;
-        this.checkEpoch = null;
+        this.isChecking = false;
       }
     } catch (error) {
       console.error("❌ Update check error:", error);
@@ -245,19 +211,11 @@ class UpdateManager {
     }
   }
 
-  async _checkForUpdates(epoch) {
+  async _checkForUpdates() {
     console.log("🔍 Checking for updates...");
-    const result = await autoUpdater.checkForUpdates().catch((error) => {
-      if (epoch !== this.workEpoch) return null;
-      throw error;
-    });
-    if (epoch !== this.workEpoch) {
-      result?.cancellationToken?.cancel();
-      return { ...(this._policyFailure() ?? this._policyChanged()), updateAvailable: false };
-    }
-    // A running download keeps the token it was started with, for an abort to cancel.
+    const result = await autoUpdater.checkForUpdates();
     if (!this.downloadPromise) this.updateCancellationToken = result?.cancellationToken ?? null;
-    this.checkEpoch = null;
+    this.isChecking = false;
     this._autoDownloadIfEnabled();
 
     if (result?.isUpdateAvailable && result?.updateInfo) {
@@ -293,10 +251,6 @@ class UpdateManager {
           success: false,
           message: "Updates are installed through the system package manager",
         };
-      if (this.getPolicy) await this.refreshPolicy();
-      if (!this._policyFailure() && this.requestCleanup) await this.requestCleanup;
-      const failure = this._policyFailure();
-      if (failure) return failure;
 
       if (this.isDownloading) {
         return {
@@ -314,27 +268,19 @@ class UpdateManager {
 
       this.isDownloading = true;
       started = true;
-      this.httpExecutor.resumeRequests();
-      const epoch = this.workEpoch;
-      this.downloadEpoch = epoch;
       console.log("📥 Starting update download...");
       this.downloadPromise = autoUpdater.downloadUpdate(this.updateCancellationToken ?? undefined);
       await this.downloadPromise;
-      if (epoch !== this.workEpoch) return this._policyFailure() ?? this._policyChanged();
       console.log("📥 Download initiated successfully");
 
       return { success: true, message: "Update download started" };
     } catch (error) {
       this.isDownloading = false;
-      if (started && this.downloadEpoch !== this.workEpoch) {
-        return this._policyFailure() ?? this._policyChanged();
-      }
       console.error("❌ Update download error:", error);
       throw error;
     } finally {
       if (started) {
         this.isDownloading = false;
-        this.downloadEpoch = null;
         this.downloadPromise = null;
       }
     }
@@ -354,9 +300,6 @@ class UpdateManager {
           success: false,
           message: "Updates are installed through the system package manager",
         };
-      if (this.getPolicy) await this.refreshPolicy();
-      const failure = this._policyFailure();
-      if (failure) return failure;
 
       if (!this.updateDownloaded) {
         return {
@@ -372,8 +315,8 @@ class UpdateManager {
     }
   }
 
-  // Squirrel.Mac installs a staged update on any quit whatever the policy, so a
-  // restart hands it over instead of racing app.relaunch().
+  // Squirrel.Mac installs a staged update on any quit, so a restart hands it over
+  // instead of racing app.relaunch().
   async restartIntoStagedUpdate() {
     if (!this.hasStagedUpdate()) return { success: false, message: "No update is staged" };
     return this._quitAndInstall();
@@ -413,12 +356,9 @@ class UpdateManager {
   async getUpdateStatus() {
     try {
       return {
-        updateAvailable: this._eventsAllowed() && this.updateAvailable,
-        updateDownloaded: this._eventsAllowed() && this.updateDownloaded,
-        updateMode: this.updateMode,
-        policyReady: this.policyReady,
-        policyUnavailable: this.policyUnavailable,
-        effectiveAutoUpdatesEnabled: this._automaticUpdatesSelected(),
+        updateAvailable: this.updateAvailable,
+        updateDownloaded: this.updateDownloaded,
+        effectiveAutoUpdatesEnabled: this._automaticUpdatesEnabled(),
         stagedUpdate: this.hasStagedUpdate(),
         isDevelopment: process.env.NODE_ENV === "development",
         isSupported: isUpdaterSupported,
@@ -431,169 +371,28 @@ class UpdateManager {
 
   async getUpdateInfo() {
     try {
-      return this._eventsAllowed() ? this.lastUpdateInfo : null;
+      return this.lastUpdateInfo;
     } catch (error) {
       console.error("❌ Error getting update info:", error);
       throw error;
     }
   }
 
-  // What the toggle shows: the organization's choice, else the member's.
-  _automaticUpdatesSelected() {
-    return (
-      isUpdaterSupported &&
-      this.updateMode !== "it_managed" &&
-      (this.updateMode === "always_on" || this.autoUpdatesEnabled === true)
-    );
-  }
-
   _automaticUpdatesEnabled() {
-    return this.policyReady && this._automaticUpdatesSelected();
-  }
-
-  _eventsAllowed() {
-    return (
-      this.updateMode !== null &&
-      this.updateMode !== "it_managed" &&
-      (this.checkEpoch === null || this.checkEpoch === this.workEpoch) &&
-      (this.downloadEpoch === null || this.downloadEpoch === this.workEpoch)
-    );
+    return isUpdaterSupported && this.autoUpdatesEnabled === true;
   }
 
   // electron-updater reads this as a download completes, to decide whether to
   // install it on quit (Squirrel.Mac only gets the file if so), and NSIS and
-  // AppImage read it again as the app quits. The first follows the verdict the
-  // download runs under, so a pending lookup doesn't drop it; the second needs
-  // a current verdict.
-  _syncInstallOnQuit({ quitting = false } = {}) {
-    autoUpdater.autoInstallOnAppQuit =
-      (quitting ? this.policyReady : this.updateMode !== null) &&
-      this.updateMode !== "it_managed" &&
-      !this.installDeferred;
-  }
-
-  _policyChanged() {
-    return {
-      success: false,
-      code: "UPDATE_POLICY_CHANGED",
-      message: "Update policy changed. Check for updates again.",
-    };
-  }
-
-  _policyFailure() {
-    if (!this.policyReady)
-      return {
-        success: false,
-        code: "UPDATE_POLICY_UNAVAILABLE",
-        message: "Organization update policy is unavailable.",
-      };
-    if (this.updateMode === "it_managed")
-      return {
-        success: false,
-        code: "UPDATES_MANAGED_BY_ORG",
-        message: "Your organization manages updates.",
-      };
-    return null;
+  // AppImage read it again as the app quits.
+  _syncInstallOnQuit() {
+    autoUpdater.autoInstallOnAppQuit = !this.installDeferred;
   }
 
   _notifyStatus() {
     void this.getUpdateStatus().then((status) =>
       this.notifyRenderers("update-status-changed", status)
     );
-  }
-
-  // Ends the check or download running and the update they found.
-  _abortWork() {
-    if (this.updateAvailable || this.checkPromise || this.downloadPromise) {
-      this.checkAwaitingPolicy = true;
-    }
-    this.workEpoch += 1;
-    this.updateCancellationToken?.cancel();
-    // The next download must not start on a cancelled token.
-    this.updateCancellationToken = null;
-    if (this.checkPromise || this.downloadPromise) {
-      // Cancelling the updater promise alone leaves its download request open.
-      this.httpExecutor.abortRequests();
-      const cleanup = Promise.allSettled([this.checkPromise, this.downloadPromise]).then(() => {
-        if (this.requestCleanup === cleanup) this.requestCleanup = null;
-      });
-      this.requestCleanup = cleanup;
-    }
-    this.updateAvailable = false;
-    if (!this.updateDownloaded) this.lastUpdateInfo = null;
-  }
-
-  // The credential or scope changed. New activity waits for its verdict, while
-  // a running check or download and the update it found keep the previous one
-  // until the next lands: only an IT-managed verdict ends them.
-  invalidatePolicy() {
-    this.lookupEpoch += 1;
-    this.policyRevision = -1;
-    this.policyReady = false;
-    this.policyUnavailable = false;
-    this._notifyStatus();
-  }
-
-  updatePolicy(snapshot) {
-    if (!snapshot?.success || (snapshot.managed && !snapshot.policy)) {
-      // A failed lookup says nothing new; an unreadable policy revokes.
-      if (snapshot?.success || snapshot?.code === "POLICY_UNRESOLVABLE") {
-        this._abortWork();
-        this.updateMode = null;
-        this.policyReady = false;
-        this.policyUnavailable = true;
-        this._syncInstallOnQuit();
-        this._notifyStatus();
-      } else if (!this.policyReady && !this.policyUnavailable) {
-        this.policyUnavailable = true;
-        this._notifyStatus();
-      }
-      return;
-    }
-    if (Number.isSafeInteger(snapshot.revision) && snapshot.revision < this.policyRevision) return;
-    const mode = snapshot.managed ? snapshot.policy?.updates?.mode : "user_choice";
-    const nextMode = mode === "always_on" || mode === "it_managed" ? mode : "user_choice";
-    const wasBlocked = !this.policyReady || this.updateMode === "it_managed";
-    const changed = !this.policyReady || this.updateMode !== nextMode;
-    if (nextMode === "it_managed" && this.updateMode !== "it_managed") this._abortWork();
-    this.policyRevision = snapshot.revision ?? this.policyRevision;
-    this.policyReady = true;
-    this.policyUnavailable = false;
-    this.updateMode = nextMode;
-    this._syncInstallOnQuit();
-    if (changed) {
-      this._notifyStatus();
-      this._autoDownloadIfEnabled();
-    }
-    if (wasBlocked && nextMode !== "it_managed" && this.checkAwaitingPolicy) {
-      this.checkAwaitingPolicy = false;
-      this._autoCheckForUpdates("Deferred");
-    }
-  }
-
-  // A held verdict answers at once and the network refreshes it behind, so
-  // nothing waits on a slow lookup; only a credential with none held waits.
-  async refreshPolicy() {
-    if (!this.getPolicy) return;
-    const epoch = this.lookupEpoch;
-    if (!this.policyReady) await this._lookupPolicy({ held: true });
-    if (epoch !== this.lookupEpoch) return;
-    if (this.policyReady) void this._lookupPolicy();
-    else await this._lookupPolicy();
-  }
-
-  async _lookupPolicy(options) {
-    const epoch = this.lookupEpoch;
-    let snapshot;
-    try {
-      snapshot = await this.getPolicy(options);
-    } catch {
-      snapshot = { success: false };
-    }
-    // With nothing held, the network lookup decides.
-    if (epoch === this.lookupEpoch && (snapshot?.success || !options?.held)) {
-      this.updatePolicy(snapshot);
-    }
   }
 
   setAutoUpdatesEnabled(enabled) {
@@ -618,8 +417,7 @@ class UpdateManager {
   }
 
   _autoDownloadIfEnabled() {
-    if (!this._automaticUpdatesEnabled() || !this.updateAvailable || this.checkEpoch !== null)
-      return;
+    if (!this._automaticUpdatesEnabled() || !this.updateAvailable || this.isChecking) return;
     // downloadUpdate() is a no-op while a download is in flight or complete;
     // failures surface through the shared "error" handler and the renderers.
     this.downloadUpdate().catch(() => {});

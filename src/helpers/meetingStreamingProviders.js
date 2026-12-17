@@ -7,8 +7,6 @@ const ElevenLabsStreaming = require("./elevenLabsStreaming");
 const { TinfoilRealtimeStreaming } = require("./tinfoilRealtimeStreaming");
 const { ZoomScribeStreaming } = require("./zoomScribeStreaming");
 const { SarvamMeetingStreaming } = require("./sarvamRealtimeStreaming");
-const { SAVED_KEY_PROVIDERS } = require("./productPolicy");
-
 const STREAMING_CLIENT_BY_PROVIDER = {
   "openai-realtime": OpenAIRealtimeStreaming,
   "enterprise-realtime": OpenAIRealtimeStreaming,
@@ -49,14 +47,8 @@ const getMeetingConnectionKey = (options = {}, credentialGeneration = null) =>
     environment: options.environment,
     tenant: options.tenant,
     keyterms: options.keyterms,
-    managedContext: options.managedContext,
     enterpriseConnection: options.enterpriseConnection,
-    credentialGeneration:
-      options.mode === "enterprise" ||
-      options.mode === "byok" ||
-      SAVED_KEY_PROVIDERS.has(options.provider)
-        ? credentialGeneration
-        : null,
+    credentialGeneration,
   });
 
 // Every meeting stream's audio goes through here. A session's timestamps count from

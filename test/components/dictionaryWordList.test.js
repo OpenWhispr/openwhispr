@@ -16,17 +16,9 @@ const MOCKS = {
 const ROW_HEIGHT = 38;
 
 const personalRow = (index) => ({
-  key: `personal:word-${index}`,
+  key: `word-${index}`,
   word: `word-${index}`,
-  kind: "personal",
-  entryId: null,
-  entryIds: [],
-  badge: null,
-  otherLists: 0,
-  attribution: null,
-  createdAt: null,
   addedIndex: index,
-  usedInDictation: true,
 });
 
 // A scroller with a fixed 380px viewport, the only layout the virtualizer reads.
@@ -58,12 +50,8 @@ async function renderList(t, props) {
   const scroller = fakeScroller(container);
   root = createRoot(container);
   const base = {
-    hiddenList: false,
-    onEdit: async () => null,
+    onEdit: () => null,
     onDelete() {},
-    onHide() {},
-    onDeleteForEveryone() {},
-    onUnhide() {},
     getScrollElement: () => scroller,
   };
   let current = { ...base, ...props };
@@ -165,11 +153,8 @@ test("⌘A selects all by physical key, whatever the layout types", async (t) =>
   assert.notEqual(quit.defaultPrevented, true);
 });
 
-test("⌘A in the Hidden list, which has no selection, doesn't select the page's text", async (t) => {
-  const { container } = await renderList(t, {
-    rows: [personalRow(0)],
-    hiddenList: true,
-  });
+test("⌘A in a list without a selection doesn't select the page's text", async (t) => {
+  const { container } = await renderList(t, { rows: [personalRow(0)] });
   const keyDown = (node) =>
     React.act(async () => {
       const event = {
@@ -190,14 +175,6 @@ test("⌘A in the Hidden list, which has no selection, doesn't select the page's
   const list = container.querySelector("ul");
   const onList = await keyDown(list);
   assert.equal(onList.defaultPrevented, true);
-});
-
-const sharedRow = (index) => ({
-  ...personalRow(index),
-  key: `shared:e-${index}`,
-  kind: "shared",
-  entryId: `e-${index}`,
-  entryIds: [`e-${index}`],
 });
 
 const rowNode = (container, word) =>
@@ -244,30 +221,7 @@ test("after a delete, focus moves to the next row, else the previous, else the l
   assert.equal(container.ownerDocument.activeElement, container.querySelector("ul"));
 });
 
-test("Hide waits for the row to leave, and focus the user moved stays put", async (t) => {
-  const rows = [sharedRow(0), sharedRow(1)];
-  const { container, render } = await renderList(t, { rows });
-  const hideWord = "dictionary.shared.actions.hideWord";
-
-  const hide = actionButton(container, "word-0", hideWord);
-  await press(hide);
-  // The round trip hasn't finished: the row and its focused button are still there.
-  await render({ rows: [...rows] });
-  assert.equal(container.ownerDocument.activeElement, hide);
-  await render({ rows: [rows[1]] });
-  assert.equal(focusedRow(container), "word-1");
-
-  // Unhide in the Hidden list works the same way.
-  await render({ rows, hiddenList: true });
-  await press(actionButton(container, "word-0", "dictionary.shared.actions.unhideWord"));
-  const elsewhere = container.ownerDocument.createElement("input");
-  container.appendChild(elsewhere);
-  elsewhere.focus();
-  await render({ rows: [rows[1]] });
-  assert.equal(container.ownerDocument.activeElement, elsewhere);
-});
-
-test("a committed edit leaves focus on the row, following a renamed personal word", async (t) => {
+test("a committed edit leaves focus on the row, following the renamed word", async (t) => {
   const type = (input, value) =>
     React.act(async () => {
       input.type ??= "text";
@@ -286,21 +240,18 @@ test("a committed edit leaves focus on the row, following a renamed personal wor
     );
   const editWord = "dictionary.editWord";
 
-  const shared = [sharedRow(0), sharedRow(1)];
-  const { container, render } = await renderList(t, { rows: shared });
+  const personal = [personalRow(0), personalRow(1)];
+  const { container, render } = await renderList(t, { rows: personal });
   await press(actionButton(container, "word-1", editWord));
-  const editor = findElement(container, (node) => node.tagName === "INPUT");
-  assert.equal(container.ownerDocument.activeElement, editor);
-  await type(editor, "word-1b");
-  await enter(editor);
+  const unchanged = findElement(container, (node) => node.tagName === "INPUT");
+  assert.equal(container.ownerDocument.activeElement, unchanged);
+  await enter(unchanged);
   assert.equal(
     findElement(container, (node) => node.tagName === "INPUT"),
     null
   );
   assert.equal(focusedRow(container), "word-1");
 
-  const personal = [personalRow(0), personalRow(1)];
-  await render({ rows: personal });
   await press(actionButton(container, "word-0", editWord));
   const renameEditor = findElement(container, (node) => node.tagName === "INPUT");
   await type(renameEditor, "word-9");
@@ -308,4 +259,44 @@ test("a committed edit leaves focus on the row, following a renamed personal wor
   const renamed = { ...personalRow(9), addedIndex: 0 };
   await render({ rows: [personal[1], renamed] });
   assert.equal(focusedRow(container), "word-9");
+});
+
+test("a refused rename keeps the editor open with the reason beside it", async (t) => {
+  const type = (input, value) =>
+    React.act(async () => {
+      input.type ??= "text";
+      input.value = value;
+      input.dispatchEvent({ type: "input", bubbles: true });
+    });
+  const edits = [];
+  const { container } = await renderList(t, {
+    rows: [personalRow(0), personalRow(1)],
+    onEdit: (row, word) => {
+      edits.push([row.word, word]);
+      return "Already in Personal";
+    },
+  });
+  await press(actionButton(container, "word-0", "dictionary.editWord"));
+  const editor = findElement(container, (node) => node.tagName === "INPUT");
+  await type(editor, "word-1");
+  await React.act(async () =>
+    editor.dispatchEvent({
+      type: "keydown",
+      key: "Enter",
+      bubbles: true,
+      preventDefault() {},
+      stopPropagation() {},
+    })
+  );
+  assert.deepEqual(edits, [["word-0", "word-1"]]);
+  assert.equal(
+    findElement(container, (node) => node.tagName === "INPUT"),
+    editor
+  );
+  assert.ok(
+    findElement(
+      container,
+      (node) => node.tagName === "SPAN" && node.textContent === "Already in Personal"
+    )
+  );
 });

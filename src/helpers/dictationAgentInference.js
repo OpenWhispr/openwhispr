@@ -19,10 +19,6 @@ import { inheritsFallbackEndpoint } from "./reasoningRouting.js";
 // missing one as its cleanup path, which echoes the input back instead of
 // running the instruction.
 export function resolveDictationAgentInference(settings, { isCloudAgent = false } = {}) {
-  const managed = getManagedScopeResolution("dictationAgent", "manual");
-  // A held managed scope is still this command's route: it reaches
-  // ReasoningService, which reports why, instead of being pasted as dictation.
-  
   const model = settings.dictationAgentModel?.trim() || "";
   const isSelfHosted =
     settings.dictationAgentMode === "self-hosted" && !!settings.dictationAgentRemoteUrl?.trim();
@@ -70,8 +66,6 @@ export function resolveDictationAgentInference(settings, { isCloudAgent = false 
 // once the user has actually chosen a target — an inherited config is the
 // agent scope, which the base routing rules already cover.
 export function resolveDictationAgentVisionInference(settings, { isSignedIn = false } = {}) {
-  const managed = getManagedScopeResolution("dictationAgent", "manual");
-  
   const resolved = selectResolvedLLMConfig(settings, "dictationAgentVision");
   const mode = resolved.mode;
   const isCloud = isSignedIn;

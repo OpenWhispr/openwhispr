@@ -24,7 +24,6 @@ let globalState: UpdateState = {
     updateDownloaded: false,
     isDevelopment: false,
     isSupported: true,
-    policyReady: false,
   },
   info: null,
   downloadProgress: 0,
@@ -34,7 +33,7 @@ let globalState: UpdateState = {
   installStalled: false,
 };
 let installTimeout: ReturnType<typeof setTimeout> | null = null;
-const statusVersions = { snapshot: 0, available: 0, downloaded: 0, blocked: 0 };
+const statusVersions = { snapshot: 0, available: 0, downloaded: 0 };
 
 const stateListeners = new Set<(state: UpdateState) => void>();
 let listenersRegistered = false;
@@ -53,24 +52,10 @@ function updateGlobalState(updates: Partial<UpdateState>) {
   notifyListeners();
 }
 
-// Main ends running work only once no verdict allows it, not while one is pending.
-const isBlocked = (status: UpdateStatusResult) =>
-  status.updateMode == null || status.updateMode === "it_managed";
-
-const BLOCKED_UPDATE_STATE: Partial<UpdateState> = {
-  info: null,
-  isChecking: false,
-  isDownloading: false,
-  isInstalling: false,
-  installStalled: false,
-  downloadProgress: 0,
-};
-
-// Other status events (a toggled setting, a policy refresh) leave the info as it was.
+// Other status events (a toggled setting) leave the info as it was.
 const isInfoCurrent = (versionsAtRead: typeof statusVersions) =>
   statusVersions.available === versionsAtRead.available &&
-  statusVersions.downloaded === versionsAtRead.downloaded &&
-  statusVersions.blocked === versionsAtRead.blocked;
+  statusVersions.downloaded === versionsAtRead.downloaded;
 
 function registerEventListeners() {
   if (listenersRegistered || !window.electronAPI) {
@@ -82,24 +67,7 @@ function registerEventListeners() {
   if (window.electronAPI.onUpdateStatusChanged) {
     const dispose = window.electronAPI.onUpdateStatusChanged((status) => {
       statusVersions.snapshot++;
-      const wasBlocked = isBlocked(globalState.status);
-      const blocked = isBlocked(status);
-      if (blocked) statusVersions.blocked++;
-      updateGlobalState({
-        status,
-        ...(blocked ? BLOCKED_UPDATE_STATE : {}),
-      });
-      if (wasBlocked && !blocked) {
-        const versionsAtRead = { ...statusVersions };
-        window.electronAPI
-          .getUpdateInfo?.()
-          .then((info) => {
-            if (info && !isBlocked(globalState.status) && isInfoCurrent(versionsAtRead)) {
-              updateGlobalState({ info });
-            }
-          })
-          .catch(() => {});
-      }
+      updateGlobalState({ status });
     });
     if (dispose) cleanupFunctions.push(dispose);
   }
@@ -210,24 +178,13 @@ export function useUpdater() {
             if (statusVersions.downloaded !== versionsAtRead.downloaded) {
               merged.updateDownloaded = globalState.status.updateDownloaded;
             }
-            const blocked = isBlocked(merged);
-            if (blocked) statusVersions.blocked++;
-            updateGlobalState({
-              status: merged,
-              ...(blocked ? BLOCKED_UPDATE_STATE : {}),
-            });
+            updateGlobalState({ status: merged });
           }
         }
 
         if (window.electronAPI?.getUpdateInfo) {
           const info = await window.electronAPI.getUpdateInfo();
-          if (
-            active &&
-            info &&
-            globalState.info === initialInfo &&
-            !isBlocked(globalState.status) &&
-            isInfoCurrent(versionsAtRead)
-          ) {
+          if (active && info && globalState.info === initialInfo && isInfoCurrent(versionsAtRead)) {
             updateGlobalState({ info });
           }
         }

@@ -1132,11 +1132,7 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
               wideDescription
               description={
                 <span className="mx-auto block max-w-md">
-                  {t(
-                    localSetupPlan?.organizationRunsText
-                      ? "onboarding.rehaul.localSetup.subtitleOrganizationText"
-                      : "onboarding.rehaul.localSetup.subtitle"
-                  )}
+                  {t("onboarding.rehaul.localSetup.subtitle")}
                 </span>
               }
             />

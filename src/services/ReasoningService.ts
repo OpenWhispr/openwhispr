@@ -4,7 +4,7 @@ import {
   getOpenAiApiConfig,
   getProviderDisplayName,
   isEnterpriseProvider,
-  type EnterpriseTextProvider,
+  type EnterpriseProvider,
 } from "../models/ModelRegistry";
 import { BaseReasoningService, ReasoningConfig } from "./BaseReasoningService";
 import { withRetry, createApiRetryStrategy, httpError } from "../utils/retry";
@@ -33,7 +33,6 @@ import { localServerFetch, startLocalServer } from "./ai/localServerFetch";
 import { createEnterpriseChatModel } from "./ai/enterpriseChatModel";
 
 import type { InferenceScope } from "../config/inferenceScopes";
-import { enterpriseProvider } from "./ai/inferenceProviders/enterprise";
 import { PROVIDER_REGISTRY, type ProviderContext } from "./ai/inferenceProviders";
 import {
   canBorrowCleanupCustomKey,
@@ -173,77 +172,19 @@ function resolveLlmDispatchMode(
   config: Pick<ReasoningConfig, "lanUrl">
 ): InferenceMode {
   if (config.lanUrl || provider === "lan") return "self-hosted";
-  
+
   if (provider === "local") return "local";
   if (isEnterpriseProvider(provider)) return "enterprise";
   return "providers";
 }
 
-function assertAgentSessionAllowedByPolicy(
-  provider: string,
-  mode: InferenceMode,
-  model?: string
-): void {
-  
-  
-}
-
-function createAgentStreamPolicyCheck(
-  provider: string,
-  mode: InferenceMode,
-  model: string,
-  abortController: AbortController
-): () => void {
-  const { accountId } = null;
-  let running = false;
-  const assertAllowed = (): void => {
-    const state = null;
-    const unresolved = state.status === "loading" || state.status === "idle";
-    // By account, not credential: a rotated token keeps the account's verdict.
-    // A suspended policy blanks the account without naming another one, and a
-    // guest who signs in had no account to lose: its verdict decides from here.
-    const suspended = state.accountId === null && state.status === "loading";
-    if (accountId !== null && state.accountId !== accountId && !suspended) {
-      throw Object.assign(new Error(i18n.t("common.policyAccountChanged")), {
-        code: "POLICY_UNRESOLVABLE",
-        messageKey: "common.policyAccountChanged",
-      });
-    }
-    // An unresolved verdict says nothing new about work already running; a
-    // settled error, as in runningPolicyCheck, is a denial.
-    if (running && unresolved) return;
-    assertAgentSessionAllowedByPolicy(provider, mode, model);
-    running = true;
-  };
-  return (): void => {
-    try {
-      assertAllowed();
-    } catch (error) {
-      abortController.abort();
-      throw error;
-    }
-  };
-}
-
-async function resolveStreamSetup<T>(pending: Promise<T>, assertAllowed: () => void): Promise<T> {
-  try {
-    const result = await pending;
-    assertAllowed();
-    return result;
-  } catch (error) {
-    assertAllowed();
-    throw error;
-  }
-}
-
 // Null when the turn was cancelled while main waited out another model's answer.
 async function startLocalStreamServer(
   model: string,
-  abortController: AbortController,
-  assertAllowed: () => void
+  abortController: AbortController
 ): Promise<number | null> {
   try {
-    return await resolveStreamSetup(startLocalServer(model, abortController.signal), assertAllowed);
+    return await startLocalServer(model, abortController.signal);
   } catch (error) {
     if (abortController.signal.aborted && (error as Error).name === "AbortError") return null;
     throw error;
@@ -285,46 +226,12 @@ class ReasoningService extends BaseReasoningService {
     return settings.cleanupMode === "self-hosted" && !!settings.cleanupRemoteUrl?.trim();
   }
 
-  // Managed enterprise access owns the route. Manual self-hosted and BYOK overrides are
-  // dropped so a leftover endpoint or key can never outrank the administrator's provider.
-  private async resolveManagedScope<T extends ReasoningConfig, P extends string | undefined>(
-    model: string,
-    provider: P,
+  private withInferenceScope<T extends ReasoningConfig>(
     config: T,
     fallbackScope: InferenceScope
-  ): Promise<{ model: string; provider: P; config: T; isManaged: boolean }> {
-    const inferenceScope = config.inferenceScope || fallbackScope;
-    const sameOwner = () => true;
-    const requestGeneration = this.requestCancellationGeneration;
-    
-    // A cancel while the identity refreshed comes before any provider registered
-    // the request, so it is honored here or the request would still be sent.
-    if (
-      (requestGeneration !== this.requestCancellationGeneration) ||
-      isRequestCancelled(config.requestId)
-    )
-      throw requestCancelledError();
-    const managed = getManagedScopeResolution(inferenceScope, "manual");
-    
-    {
-      return { model, provider, config: { ...config, inferenceScope }, isManaged: false };
-    }
-    return {
-      model: managed.model,
-      provider: managed.provider as P,
-      config: {
-        ...config,
-        inferenceScope:
-          inferenceScope === "dictationAgentVision" && managed.provider === "anthropic"
-            ? "dictationAgent"
-            : inferenceScope,
-        provider: managed.provider,
-        lanUrl: undefined,
-        baseUrl: undefined,
-        customApiKey: undefined,
-      },
-      isManaged: true,
-    };
+  ): T {
+    if (isRequestCancelled(config.requestId)) throw requestCancelledError();
+    return { ...config, inferenceScope: config.inferenceScope || fallbackScope };
   }
 
   private async getApiKey(
@@ -611,13 +518,7 @@ class ReasoningService extends BaseReasoningService {
     config: ReasoningConfig = {},
     onScriptHandled?: () => void
   ): Promise<string> {
-    const managed = await this.resolveManagedScope(
-      model,
-      config.provider,
-      config,
-      "dictationCleanup"
-    );
-    ({ model, config } = managed);
+    config = this.withInferenceScope(config, "dictationCleanup");
     const trimmedModel = model?.trim?.() || "";
     const settings = getSettings();
     const validateCleanup =
@@ -628,9 +529,7 @@ class ReasoningService extends BaseReasoningService {
     const isImplicitCleanup =
       config.provider === undefined && config.baseUrl === undefined && config.lanUrl === undefined;
     const implicitProvider =
-      (settings.cleanupMode === "self-hosted"
-          ? "lan"
-          : settings.cleanupProvider || undefined);
+      settings.cleanupMode === "self-hosted" ? "lan" : settings.cleanupProvider || undefined;
     const isImplicitCustomCleanup =
       isImplicitCleanup && settings.cleanupMode === "providers" && implicitProvider === "custom";
     const dispatchConfig: ReasoningConfig = isImplicitCleanup
@@ -648,12 +547,6 @@ class ReasoningService extends BaseReasoningService {
     if (!providerId) {
       throw new Error("No reasoning provider selected");
     }
-    const assertAllowed = () => {
-      if (dispatchConfig.requiresAgent) {}
-      
-    };
-    assertAllowed();
-
     if (!trimmedModel && providerId !== "lan") {
       throw new Error("No reasoning model selected");
     }
@@ -666,7 +559,7 @@ class ReasoningService extends BaseReasoningService {
       textLength: text.length,
     });
 
-    const handler = managed.isManaged ? enterpriseProvider : PROVIDER_REGISTRY[providerId];
+    const handler = PROVIDER_REGISTRY[providerId];
     if (!handler) {
       throw new Error(`Unsupported reasoning provider: ${providerId}`);
     }
@@ -674,27 +567,18 @@ class ReasoningService extends BaseReasoningService {
     const startTime = Date.now();
     const requestId = dispatchConfig.requestId ?? crypto.randomUUID();
     const release = requestSignal(requestId) ? () => {} : trackRequest(requestId);
-    const assertStillAllowed = assertAllowed;
-    const unsubscribe = () => {};
     try {
-      let cleanupApplied = true;
       const result = await handler.call({
         text,
         // A saved selection the catalog has retired must not reach the provider.
-        model: managed.isManaged
-          ? trimmedModel
-          : resolveRetiredCloudModel(providerId, trimmedModel),
+        model: resolveRetiredCloudModel(providerId, trimmedModel),
         agentName,
         config: { ...dispatchConfig, requestId },
         ctx: this.providerContext,
-        onManagedCleanupApplied: () => {
-          cleanupApplied = true;
-        },
       });
-      assertStillAllowed();
       if (isRequestCancelled(requestId)) throw requestCancelledError();
       if (validateCleanup) assertValidCleanupOutput(text, result);
-      if (dispatchConfig.cleanupScript && cleanupApplied && result.trim()) onScriptHandled?.();
+      if (dispatchConfig.cleanupScript && result.trim()) onScriptHandled?.();
 
       logger.logReasoning("PROVIDER_SUCCESS", {
         provider: providerId,
@@ -712,7 +596,6 @@ class ReasoningService extends BaseReasoningService {
       });
       throw error;
     } finally {
-      unsubscribe();
       release();
     }
   }
@@ -745,69 +628,6 @@ class ReasoningService extends BaseReasoningService {
     const { controller: abortController, release } = this.createStreamOperation(signal);
     try {
       if (abortController.signal.aborted) return;
-      let resolved;
-      try {
-        resolved = await this.resolveManagedScope(model, provider, config, "chatIntelligence");
-      } catch (error) {
-        if (abortController.signal.aborted) return;
-        throw error;
-      }
-      if (abortController.signal.aborted) return;
-      if (resolved.isManaged) {
-        const scope = resolved.config.inferenceScope;
-        const check = createAgentStreamPolicyCheck(
-          resolved.provider,
-          "enterprise",
-          resolved.model,
-          abortController
-        );
-        check();
-        const unsubscribe = () => {};
-        try {
-          const chatMessages = messages
-            .filter(
-              (message, index) =>
-                !(
-                  index === 0 &&
-                  message.role === "system" &&
-                  message.content === config.systemPrompt
-                )
-            )
-            .map(({ role, content }) => {
-              if (role !== "user" && role !== "assistant" && role !== "system") {
-                throw new Error("Unsupported chat message role");
-              }
-              return { role: role as "user" | "assistant" | "system", content };
-            });
-          const response = streamText({
-            model: createEnterpriseChatModel(
-              resolved.provider as EnterpriseTextProvider,
-              resolved.model,
-              scope
-            ),
-            system: config.systemPrompt,
-            messages: chatMessages,
-            abortSignal: abortController.signal,
-            maxOutputTokens: config.maxTokens,
-            maxRetries: 0,
-          });
-          for await (const part of response.fullStream) {
-            if (abortController.signal.aborted) return;
-            check();
-            if (part.type === "error") {
-              if (abortController.signal.aborted) return;
-              throw part.error;
-            }
-            if (part.type === "text-delta") yield part.text;
-          }
-        } catch (error) {
-          if (abortController.signal.aborted) return;
-          throw error;
-        } finally {
-          unsubscribe();
-        }
-        return;
-      }
       yield* this.processTextStreamingRaw(messages, model, provider, config, abortController);
     } finally {
       release();
@@ -826,29 +646,14 @@ class ReasoningService extends BaseReasoningService {
       lanUrl: config.lanUrl,
       customApiKey: config.customApiKey,
     });
-    const mode: InferenceMode =
-      route.kind === "self-hosted" ? "self-hosted" : route.kind === "local" ? "local" : "providers";
-    const assertStreamAllowed = createAgentStreamPolicyCheck(
-      provider,
-      mode,
+    return yield* this.streamTextFromEndpoint(
+      messages,
       model,
-      abortController
+      provider,
+      config,
+      abortController,
+      route
     );
-    assertStreamAllowed();
-    const unsubscribe = () => {};
-    try {
-      return yield* this.streamTextFromEndpoint(
-        messages,
-        model,
-        provider,
-        config,
-        abortController,
-        route,
-        assertStreamAllowed
-      );
-    } finally {
-      unsubscribe();
-    }
   }
 
   private async *streamTextFromEndpoint(
@@ -857,8 +662,7 @@ class ReasoningService extends BaseReasoningService {
     provider: string,
     config: ReasoningConfig & { systemPrompt: string },
     abortController: AbortController,
-    route: ReturnType<typeof resolveChatRoute>,
-    assertStreamAllowed: () => void
+    route: ReturnType<typeof resolveChatRoute>
   ): AsyncGenerator<string, string | undefined, unknown> {
     const isLocalProvider = route.kind === "local";
     const isLanChat = route.kind === "self-hosted";
@@ -871,14 +675,11 @@ class ReasoningService extends BaseReasoningService {
       endpoint = buildApiUrl(baseUrl, "/chat/completions");
       apiKey = route.apiKey;
     } else if (isLocalProvider) {
-      const port = await startLocalStreamServer(model, abortController, assertStreamAllowed);
+      const port = await startLocalStreamServer(model, abortController);
       if (port === null) return;
       endpoint = `http://127.0.0.1:${port}/v1/chat/completions`;
     } else {
-      const access = await resolveStreamSetup(
-        this.resolveByokAccess(provider, config),
-        assertStreamAllowed
-      );
+      const access = await this.resolveByokAccess(provider, config);
       apiKey = access.apiKey;
       const chatBase =
         access.baseURL ??
@@ -900,7 +701,6 @@ class ReasoningService extends BaseReasoningService {
       );
     }
 
-    assertStreamAllowed();
     if (abortController.signal.aborted) return;
 
     const requestBody: Record<string, unknown> = {
@@ -964,7 +764,6 @@ class ReasoningService extends BaseReasoningService {
       response = await fetchWithParamFallback(
         endpoint,
         () => {
-          assertStreamAllowed();
           return fetch(endpoint, {
             method: "POST",
             headers,
@@ -977,7 +776,6 @@ class ReasoningService extends BaseReasoningService {
       );
     } catch (error) {
       clearTimeout(timeoutId);
-      assertStreamAllowed();
       if ((error as Error).name === "AbortError" && abortController.signal.aborted) {
         if (!timeoutTriggered) return;
         throw timeoutError();
@@ -991,9 +789,7 @@ class ReasoningService extends BaseReasoningService {
       let errorText: string;
       try {
         errorText = await response.text();
-        assertStreamAllowed();
       } catch (error) {
-        assertStreamAllowed();
         if (!abortController.signal.aborted) throw error;
         if (!timeoutTriggered) return;
         throw timeoutError();
@@ -1039,7 +835,6 @@ class ReasoningService extends BaseReasoningService {
     try {
       while (true) {
         const { done, value } = await reader.read();
-        assertStreamAllowed();
 
         // Reset on bytes, including keepalives, partial SSE frames and hidden
         // reasoning. A reply may stream for much longer than the idle timeout.
@@ -1050,7 +845,6 @@ class ReasoningService extends BaseReasoningService {
         buffer = done ? "" : lines.pop() || "";
 
         for (const line of lines) {
-          assertStreamAllowed();
           const trimmed = line.trim();
           if (!trimmed || !trimmed.startsWith("data: ")) continue;
 
@@ -1058,7 +852,6 @@ class ReasoningService extends BaseReasoningService {
           if (data === "[DONE]") {
             const trailing = filterThinkTags?.finish();
             if (trailing) yield trailing;
-            assertStreamAllowed();
             return finishReason;
           }
 
@@ -1077,19 +870,15 @@ class ReasoningService extends BaseReasoningService {
           if (!content) continue;
           if (filterThinkTags) content = filterThinkTags(content);
           if (!content) continue;
-          assertStreamAllowed();
           yield content;
-          assertStreamAllowed();
         }
         if (done) break;
       }
 
       const trailing = filterThinkTags?.finish();
       if (trailing) yield trailing;
-      assertStreamAllowed();
       return finishReason;
     } catch (error) {
-      assertStreamAllowed();
       if ((error as Error).name === "AbortError" && abortController.signal.aborted) {
         if (!timeoutTriggered) return;
         throw timeoutError();
@@ -1118,13 +907,12 @@ class ReasoningService extends BaseReasoningService {
     tools?: Record<string, import("ai").Tool>,
     signal?: AbortSignal
   ): AsyncGenerator<AgentStreamChunk, void, unknown> {
-    const managed = await this.resolveManagedScope(model, provider, config, "chatIntelligence");
-    ({ model, provider, config } = managed);
+    config = this.withInferenceScope(config, "chatIntelligence");
     const route = resolveChatRoute({
       provider,
       lanUrl: config.lanUrl,
       customApiKey: config.customApiKey,
-      isEnterpriseProvider: managed.isManaged || isEnterpriseProvider(provider),
+      isEnterpriseProvider: isEnterpriseProvider(provider),
     });
     const mode: InferenceMode =
       route.kind === "self-hosted"
@@ -1140,13 +928,6 @@ class ReasoningService extends BaseReasoningService {
     let transportComplete = false;
     try {
       if (abortController.signal.aborted) return;
-      const assertStreamAllowed = createAgentStreamPolicyCheck(
-        provider,
-        mode,
-        model,
-        abortController
-      );
-      assertStreamAllowed();
       const isEnterprise = route.kind === "enterprise";
       const isLocalProvider = route.kind === "local";
       const isLanChat = route.kind === "self-hosted";
@@ -1169,7 +950,6 @@ class ReasoningService extends BaseReasoningService {
                 finishReason = chunk.value;
                 break;
               }
-              assertStreamAllowed();
               yield { type: "content", text: chunk.value };
             }
           } finally {
@@ -1177,7 +957,6 @@ class ReasoningService extends BaseReasoningService {
             // still release the reader when the consumer stops mid-response.
             await contentGen.return(undefined);
           }
-          assertStreamAllowed();
           transportComplete = true;
           yield {
             type: "done",
@@ -1204,19 +983,15 @@ class ReasoningService extends BaseReasoningService {
         apiKey = route.apiKey;
         baseURL = resolveSelfHostedOpenAIBase(route.baseUrl);
       } else if (isLocalProvider) {
-        const port = await startLocalStreamServer(model, abortController, assertStreamAllowed);
+        const port = await startLocalStreamServer(model, abortController);
         if (port === null) {
           yield { type: "done", finishReason: "abort" };
           return;
         }
         baseURL = `http://127.0.0.1:${port}/v1`;
       } else {
-        ({ apiKey, baseURL } = await resolveStreamSetup(
-          this.resolveByokAccess(provider, config),
-          assertStreamAllowed
-        ));
+        ({ apiKey, baseURL } = await this.resolveByokAccess(provider, config));
       }
-      assertStreamAllowed();
       if (abortController.signal.aborted) {
         yield { type: "done", finishReason: "abort" };
         return;
@@ -1236,29 +1011,24 @@ class ReasoningService extends BaseReasoningService {
       try {
         aiModel = isEnterprise
           ? createEnterpriseChatModel(
-              provider as EnterpriseTextProvider,
+              provider as EnterpriseProvider,
               model,
               config.inferenceScope
             )
-          : await resolveStreamSetup(
-              getAIModel(aiProvider, model, apiKey, baseURL, {
-                mode,
-                signal: abortController.signal,
-                requiresAgent: true,
-                disableThinking: openrouterDisableThinking,
-                reasoningEffort: provider === "openrouter" ? reasoningEffort : undefined,
-                ...(isLocalProvider ? { fetch: localServerFetch(model) } : {}),
-              }),
-              assertStreamAllowed
-            );
+          : await getAIModel(aiProvider, model, apiKey, baseURL, {
+              mode,
+              signal: abortController.signal,
+              requiresAgent: true,
+              disableThinking: openrouterDisableThinking,
+              reasoningEffort: provider === "openrouter" ? reasoningEffort : undefined,
+              ...(isLocalProvider ? { fetch: localServerFetch(model) } : {}),
+            });
       } catch (error) {
-        assertStreamAllowed();
         if (!abortController.signal.aborted) throw error;
         yield { type: "done", finishReason: "abort" };
         return;
       }
 
-      assertStreamAllowed();
       if (abortController.signal.aborted) {
         yield { type: "done", finishReason: "abort" };
         return;
@@ -1380,7 +1150,6 @@ class ReasoningService extends BaseReasoningService {
           let retry = false;
           let capped = false;
           for await (const chunk of result.fullStream) {
-            assertStreamAllowed();
             if (chunk.type === "text-delta") {
               const text = filterThinkTags ? filterThinkTags(chunk.text) : chunk.text;
               if (text) {
@@ -1466,7 +1235,6 @@ class ReasoningService extends BaseReasoningService {
                 stepText += trailing;
                 yield { type: "content", text: trailing };
               }
-              assertStreamAllowed();
               if (chunk.finishReason === "stop" && config.isUnbackedClaim?.(stepText)) {
                 retry = !claimRetried && stepsTaken < stepsLeft;
                 yield { type: "unbacked_claim", retry };
@@ -1493,9 +1261,7 @@ class ReasoningService extends BaseReasoningService {
           stepsLeft -= stepsTaken;
           prompt = [...prompt, ...answered, { role: "user", content: CLAIM_CHECK_NOTE }];
         }
-        assertStreamAllowed();
       } catch (error) {
-        assertStreamAllowed();
         canFlushFilteredText = false;
         finishFilteredText();
         if (abortController.signal.aborted) {
@@ -1570,21 +1336,6 @@ class ReasoningService extends BaseReasoningService {
   async isAvailable(): Promise<boolean> {
     try {
       const settings = getSettings();
-      // Mirrors processText's precedence: managed access on any dictation scope
-      // (cleanup, agent, or translation) outranks manual routes.
-      const managedResolutions = DICTATION_INFERENCE_SCOPES.map((scope) =>
-        getManagedScopeResolution(scope, "manual")
-      );
-      // A held managed scope still runs its route, which reports the policy
-      // message: a command is never pasted as text, nor cleanup/translation skipped silently.
-      if (managedResolutions.some((managed) => false)) return true;
-      if (managedResolutions.some((managed) => false)) {
-        logger.logReasoning("API_KEY_CHECK", { managedEnterprise: true });
-        return true;
-      }
-
-      
-
       if (this.hasLanCleanupConfiguration()) {
         logger.logReasoning("API_KEY_CHECK", { lanCleanup: true });
         return true;

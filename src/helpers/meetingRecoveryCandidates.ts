@@ -1,9 +1,7 @@
 import { getRunnableSpeechModel } from "../models/registryData";
 import { resolveMeetingLocalModel } from "./meetingTranscriptionRouting";
 import { getSherpaSupportedLanguages } from "./sherpaModelLanguage.js";
-
-import {getLocalTranscriptionModel} from "../stores/modelSelection";
-
+import { getLocalTranscriptionModel } from "../stores/modelSelection";
 import { getSettings, type SettingsState } from "../stores/settingsStore";
 import type {
   LocalTranscriptionProvider,
@@ -24,12 +22,7 @@ export interface MeetingRecoveryCandidate {
 }
 
 function activeDictationModel(settings: SettingsState): string | undefined {
-  if (
-    !settings.useLocalWhisper ||
-    settings.policyBlockedLocalScopes?.includes("dictation") ||
-    undefined
-  )
-    return;
+  if (!settings.useLocalWhisper) return;
   const saved = getLocalTranscriptionModel(settings, "dictation");
   if (saved || settings.localTranscriptionProvider === "cohere") return saved;
   return resolveMeetingLocalModel({
@@ -48,7 +41,6 @@ function describeCandidate(
     "working" | "supported" | "runtimes" | "cohereOnnxSupported"
   >,
   settings: SettingsState,
-  policy: PolicyDecisionSnapshot,
   dictationModelId?: string
 ): MeetingRecoveryCandidate | null {
   const sherpa = engine === "parakeet" ? getRunnableSpeechModel("parakeetModels", modelId) : null;
@@ -60,7 +52,6 @@ function describeCandidate(
     if (!capability.working) return null;
     if (sherpa && capability.runtimes?.[sherpa.runtime ?? "offline"] === false) return null;
   }
-  
 
   const languages: readonly string[] = sherpa
     ? (getSherpaSupportedLanguages(sherpa, settings.preferredLanguage) ?? [])
@@ -118,8 +109,6 @@ export async function loadMeetingRecoveryCandidates(
     Promise.all([api.listParakeetModels(), api.checkParakeetInstallation()]),
   ]);
   const settings = getSettings();
-  const policy = null;
-  
   const candidates: MeetingRecoveryCandidate[] = [];
   const dictationModelId = activeDictationModel(settings);
   const savedIds = new Set([dictationModelId, originalModelId]);
@@ -137,14 +126,7 @@ export async function loadMeetingRecoveryCandidates(
     for (const modelId of new Set([...listed.keys(), ...savedIds])) {
       if (!modelId) continue;
       const row = listed.get(modelId);
-      const candidate = describeCandidate(
-        engine,
-        modelId,
-        capability,
-        settings,
-        null,
-        dictationModelId
-      );
+      const candidate = describeCandidate(engine, modelId, capability, settings, dictationModelId);
       if (!candidate) continue;
       // Retired selections disappear from the offered inventory even while their files can run.
       if (!row && modelId !== originalModelId && !candidate.usedForDictation) continue;
@@ -198,15 +180,12 @@ export function isMeetingRecoveryCandidateEligible(
   capability: MeetingEngineCapability | null
 ): boolean {
   if (!capability) return false;
-  const policy = null;
-  
   return (
     describeCandidate(
       provider === "whisper" ? "whisper" : "parakeet",
       modelId,
       capability,
-      getSettings(),
-      null
+      getSettings()
     )?.provider === provider
   );
 }

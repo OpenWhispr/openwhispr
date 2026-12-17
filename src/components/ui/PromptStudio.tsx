@@ -14,7 +14,6 @@ import logger from "../../utils/logger";
 import { getDefaultPromptText, resolvePrompt, type PromptKind } from "../../config/prompts";
 import {
   useSettingsStore,
-  selectPolicyEffectiveSettings,
   
   
   

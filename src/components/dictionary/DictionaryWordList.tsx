@@ -12,12 +12,11 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { defaultRangeExtractor, useVirtualizer, type Range } from "@tanstack/react-virtual";
-import { Eye, EyeOff, Pencil, Trash2, Users } from "../icons";
+import { Pencil, Trash2 } from "../icons";
 import { Input } from "../ui/input";
 import { Tooltip } from "../ui/tooltip";
 import { cn } from "../lib/utils";
 import type { DictionaryRow } from "./dictionaryViewModel";
-import type { EditFailure } from "./useDictionaryActions";
 import { RowCheckbox } from "./RowCheckbox";
 
 const ROW_HEIGHT = 38;
@@ -46,21 +45,10 @@ export interface WordListSelection {
 
 interface DictionaryWordListProps {
   rows: DictionaryRow[];
-  // Rows of the Hidden list, which can only be unhidden.
-  hiddenList: boolean;
-  // Resolves why the edit failed, to show under the open editor, or null to close it.
-  onEdit: (row: DictionaryRow, word: string) => Promise<EditFailure | null>;
+  // Returns why the rename was refused, to show beside the open editor, or null to close it.
+  onEdit: (row: DictionaryRow, word: string) => string | null;
   onDelete: (row: DictionaryRow) => void;
-  onHide: (row: DictionaryRow) => void;
-  onDeleteForEveryone: (row: DictionaryRow) => void;
-  onUnhide: (row: DictionaryRow) => void;
-  // Personal rows only show Share once there is somewhere to share to. The
-  // anchor is the clicked icon, which the share popover opens from.
-  onShare?: (row: DictionaryRow, anchor: HTMLElement) => void;
-  // Lists without bulk actions (Hidden) have no checkboxes.
   selection?: WordListSelection;
-  // A paused list's words can be read, not changed: the rows have no actions.
-  readOnly?: boolean;
   // The page's scroller, which a long list is virtualized against.
   getScrollElement?: () => HTMLElement | null;
 }
@@ -70,7 +58,7 @@ interface DictionaryWordListProps {
 interface PendingFocus {
   key: string;
   index: number;
-  // A personal rename gets a new key; focus follows the new spelling.
+  // A rename gets a new key; focus follows the new spelling.
   renamedTo?: string;
 }
 
@@ -79,8 +67,7 @@ interface RowAction {
   label: string;
   ariaLabel: string;
   icon: ReactNode;
-  onClick: (anchor: HTMLElement) => void;
-  destructive?: boolean;
+  onClick: () => void;
 }
 
 function RowActionButton({ action }: { action: RowAction }): ReactElement {
@@ -89,56 +76,12 @@ function RowActionButton({ action }: { action: RowAction }): ReactElement {
       <button
         type="button"
         aria-label={action.ariaLabel}
-        onClick={(event) => action.onClick(event.currentTarget)}
-        className={cn(
-          "grid size-6 place-items-center rounded-[5px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-solid/20",
-          action.destructive
-            ? "text-red/80 hover:bg-red-solid/10 hover:text-red"
-            : "text-primary/55 hover:bg-text-primary/6 hover:text-primary/85"
-        )}
+        onClick={action.onClick}
+        className="grid size-6 place-items-center rounded-[5px] text-primary/55 transition-colors hover:bg-text-primary/6 hover:text-primary/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-solid/20"
       >
         {action.icon}
       </button>
     </Tooltip>
-  );
-}
-
-const BADGE_CLASS =
-  "max-w-32 truncate rounded-[4px] bg-text-primary/6 px-1.5 py-px text-[10px] text-primary/55";
-
-function RowMeta({ row }: { row: DictionaryRow }): ReactElement | null {
-  const { t } = useTranslation();
-  const attribution =
-    row.attribution === "you"
-      ? t("dictionary.shared.attribution.you")
-      : row.attribution === "former"
-        ? t("dictionary.shared.attribution.former")
-        : (row.attribution?.name ?? null);
-  const unused = row.kind === "shared" && !row.usedInDictation;
-  if (!row.badge && !attribution && !unused) return null;
-  return (
-    <span className="flex shrink-0 items-center gap-2">
-      {unused && (
-        <Tooltip content={t("dictionary.shared.notUsedTooltip")}>
-          <span data-not-used="" className={cn(BADGE_CLASS, "text-amber")}>
-            {t("dictionary.shared.notUsed")}
-            <span className="sr-only">. {t("dictionary.shared.notUsedTooltip")}</span>
-          </span>
-        </Tooltip>
-      )}
-      {attribution && (
-        <span dir="auto" className="max-w-32 truncate text-[11px] text-primary/45">
-          {attribution}
-        </span>
-      )}
-      {row.badge && (
-        <span dir="auto" className={BADGE_CLASS}>
-          {row.otherLists > 0
-            ? t("dictionary.shared.badgeMore", { list: row.badge, extra: row.otherLists })
-            : row.badge}
-        </span>
-      )}
-    </span>
   );
 }
 
@@ -148,40 +91,25 @@ function RowEditor({
   onCancel,
 }: {
   row: DictionaryRow;
-  onCommit: (word: string) => Promise<EditFailure | null>;
+  onCommit: (word: string) => string | null;
   onCancel: () => void;
 }): ReactElement {
   const { t } = useTranslation();
   const errorId = useId();
   const [value, setValue] = useState(row.word);
-  const [error, setError] = useState<EditFailure | null>(null);
-  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  // Enter keeps the focus here, so any failure stays on screen. Leaving the
-  // field drops a refusal (the word can't be saved as typed), but a save that
-  // failed stays open with its text and error, without pulling the focus back
-  // from wherever the user went; Esc and Enter work again once they return.
-  const commit = async (fromBlur: boolean): Promise<void> => {
-    if (saving) return;
-    if (fromBlur && error) {
-      // A failed save stays open until the text changes, rather than retrying on every blur.
-      if (error.refused) onCancel();
-      return;
-    }
+  // Enter keeps the focus here, so a refusal stays on screen; leaving the
+  // field drops it, since the word can't be saved as typed.
+  const commit = (fromBlur: boolean): void => {
+    const word = value.trim();
     // An empty word is never sent: the editor stays open until it has one.
-    if (value.trim() === "") {
+    if (word === "") {
       if (fromBlur) onCancel();
       return;
     }
-    setSaving(true);
-    let failure: EditFailure | null = null;
-    try {
-      failure = await onCommit(value.trim());
-    } finally {
-      setSaving(false);
-    }
-    if (!failure) return;
-    if (fromBlur && failure.refused) {
+    const failure = onCommit(word);
+    if (failure && fromBlur) {
       onCancel();
       return;
     }
@@ -194,8 +122,6 @@ function RowEditor({
         dir="auto"
         autoFocus
         value={value}
-        // readOnly rather than disabled, so a refused save keeps the focus here.
-        readOnly={saving}
         aria-label={t("dictionary.editWord", { word: row.word })}
         aria-invalid={error ? true : undefined}
         aria-describedby={error ? errorId : undefined}
@@ -204,15 +130,15 @@ function RowEditor({
           setError(null);
         }}
         onKeyDown={(event) => {
-          if (event.key === "Enter") void commit(false);
+          if (event.key === "Enter") commit(false);
           if (event.key === "Escape") onCancel();
         }}
-        onBlur={() => void commit(true)}
+        onBlur={() => commit(true)}
         className="h-7 min-w-0 flex-1 rounded-md text-xs"
       />
       {error && (
         <span id={errorId} className="shrink-0 text-[11px] text-red">
-          {error.message}
+          {error}
         </span>
       )}
     </div>
@@ -221,15 +147,9 @@ function RowEditor({
 
 export function DictionaryWordList({
   rows,
-  hiddenList,
   onEdit,
   onDelete,
-  onHide,
-  onDeleteForEveryone,
-  onUnhide,
-  onShare,
   selection,
-  readOnly = false,
   getScrollElement,
 }: DictionaryWordListProps): ReactElement {
   const { t } = useTranslation();
@@ -290,8 +210,8 @@ export function DictionaryWordList({
     return () => observer.disconnect();
   }, [virtualized, getScrollElement, measureScrollMargin]);
 
-  // Hide and delete finish after a round trip, so this waits for the row to
-  // go. Focus the user moved elsewhere meanwhile stays where they put it.
+  // A delete or rename waits for the row to leave the list. Focus the user
+  // moved elsewhere meanwhile stays where they put it.
   useLayoutEffect(() => {
     const pending = pendingFocus.current;
     if (!pending || editingKey === pending.key) return;
@@ -326,7 +246,7 @@ export function DictionaryWordList({
 
   // Only while the list itself has focus: the add field and the row editor keep
   // ⌘A for their text. preventDefault also keeps Edit → Select All from
-  // selecting the page's text, in the Hidden list too, which has no selection.
+  // selecting the page's text.
   const handleKeyDown = (event: KeyboardEvent<HTMLUListElement>): void => {
     const target = event.target as HTMLElement;
     if (target.tagName === "INPUT" || target.tagName === "TEXTAREA") return;
@@ -344,92 +264,28 @@ export function DictionaryWordList({
     if (!next || !event.currentTarget.contains(next)) setFocusedKey(null);
   };
 
-  const actionsFor = (row: DictionaryRow): RowAction[] => {
-    const action = (
-      labelKey: string,
-      ariaLabelKey: string,
-      icon: ReactNode,
-      onClick: (anchor: HTMLElement) => void,
-      destructive = false
-    ): RowAction => ({
-      label: t(labelKey),
-      ariaLabel: t(ariaLabelKey, { word: row.word }),
-      icon,
-      onClick,
-      destructive,
-    });
-    const edit = action(
-      "dictionary.shared.actions.edit",
-      "dictionary.editWord",
-      <Pencil size={13} />,
-      () => setEditingKey(row.key)
-    );
-    if (hiddenList) {
-      return [
-        action(
-          "dictionary.shared.actions.unhide",
-          "dictionary.shared.actions.unhideWord",
-          <Eye size={13} />,
-          () => {
-            focusNearAfter(row);
-            onUnhide(row);
-          }
-        ),
-      ];
-    }
-    if (row.kind === "personal") {
-      const share = onShare
-        ? [
-            action(
-              "dictionary.shared.actions.share",
-              "dictionary.shared.actions.shareWord",
-              <Users size={13} />,
-              (anchor) => onShare(row, anchor)
-            ),
-          ]
-        : [];
-      return [
-        ...share,
-        edit,
-        action(
-          "dictionary.shared.actions.delete",
-          "dictionary.shared.actions.deleteWord",
-          <Trash2 size={13} />,
-          () => {
-            focusNearAfter(row);
-            onDelete(row);
-          }
-        ),
-      ];
-    }
-    return [
-      edit,
-      action(
-        "dictionary.shared.actions.hide",
-        "dictionary.shared.actions.hideWord",
-        <EyeOff size={13} />,
-        () => {
-          focusNearAfter(row);
-          onHide(row);
-        }
-      ),
-      action(
-        "dictionary.shared.actions.deleteForEveryone",
-        "dictionary.shared.actions.deleteForEveryoneWord",
-        <Trash2 size={13} />,
-        () => {
-          focusNearAfter(row);
-          onDeleteForEveryone(row);
-        },
-        true
-      ),
-    ];
-  };
+  const actionsFor = (row: DictionaryRow): RowAction[] => [
+    {
+      label: t("dictionary.shared.actions.edit"),
+      ariaLabel: t("dictionary.editWord", { word: row.word }),
+      icon: <Pencil size={13} />,
+      onClick: () => setEditingKey(row.key),
+    },
+    {
+      label: t("dictionary.shared.actions.delete"),
+      ariaLabel: t("dictionary.shared.actions.deleteWord", { word: row.word }),
+      icon: <Trash2 size={13} />,
+      onClick: () => {
+        focusNearAfter(row);
+        onDelete(row);
+      },
+    },
+  ];
 
   const renderRow = (row: DictionaryRow, index: number, style?: CSSProperties): ReactElement => {
     const editing = editingKey === row.key;
     const selected = selection?.isSelected(row.key) ?? false;
-    const showActions = !selection?.active && !readOnly;
+    const showActions = !selection?.active;
     const actions = showActions ? actionsFor(row) : [];
     return (
       <li
@@ -472,10 +328,10 @@ export function DictionaryWordList({
           <RowEditor
             row={row}
             onCancel={() => setEditingKey(null)}
-            onCommit={async (word) => {
-              const failure = await onEdit(row, word);
+            onCommit={(word) => {
+              const failure = onEdit(row, word);
               if (!failure) {
-                focusNearAfter(row, row.kind === "personal" ? word : undefined);
+                focusNearAfter(row, word);
                 setEditingKey(null);
               }
               return failure;
@@ -493,9 +349,6 @@ export function DictionaryWordList({
               )}
             >
               {row.word}
-            </span>
-            <span className={cn(showActions && "group-focus-within:hidden group-hover:hidden")}>
-              <RowMeta row={row} />
             </span>
             {showActions && (
               <div className="absolute end-2 top-1/2 flex -translate-y-1/2 items-center gap-0.5 opacity-0 transition-opacity duration-150 group-focus-within:opacity-100 group-hover:opacity-100">

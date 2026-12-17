@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
 import { LOCAL_MODELS_CHANGED_EVENT } from "../../hooks/useModelDownload";
 import {useAssemblyAiDictationCleanup,useGeminiSmartDictationCleanup} from "../../hooks/useDictationCleanup";
-import { selectPolicyEffectiveSettings, useSettingsStore } from "../../stores/settingsStore";
+import { useSettingsStore } from "../../stores/settingsStore";
 import type { InferenceMode } from "../../types/electron";
 import { ChevronDown } from "../icons";
 import { Button } from "../ui/button";

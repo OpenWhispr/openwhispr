@@ -4,7 +4,6 @@ import type { ModelDefinition } from "../models/ModelRegistry";
 import type { ReasoningConfig } from "../services/BaseReasoningService";
 import type { PermissionGuideState, PermissionGuideAction } from "./permissionGuide";
 import type { TinfoilCatalogModel } from "../models/tinfoilModels";
-import type { UsageResponse } from "../lib/usageStore";
 import type {
   AppRuleMatcherDescriptor,
   DictationTargetResolution,
@@ -379,18 +378,6 @@ export interface AuthTokenMutationResult extends AuthTokenState {
 export interface ActiveAccountScope {
   accountId: string;
   authGeneration: number;
-}
-
-export interface NoteWriteGuard {
-  accountId: string | null;
-  authGeneration: number;
-  /** Wording and placement the user approved, checked again at the write. */
-  destination?: {
-    teamName?: string;
-    folder?: { name: string; parentId: number | null; parentName?: string };
-  };
-  /** Allows same-account bearer token renewal while still rejecting sign-out or account change. */
-  allowTokenRotation?: boolean;
 }
 
 // What main's database is scoped to: the signed-in account (null signed out),
@@ -1452,8 +1439,6 @@ export interface ScreenRecordingAccessResult {
   needsRelaunch?: boolean;
 }
 
-
-
 // Hosted STT's audio language estimate, reported for the backend's per-user gate.
 export interface HostedSttLanguageRoutingTelemetry {
   version: 1;
@@ -2089,9 +2074,6 @@ declare global {
 
       // STT config
 
-
-
-
       // Database operations
       saveTranscription: (
         text: string,
@@ -2114,35 +2096,6 @@ declare global {
         input: AnalyticsEventInput
       ) => Promise<{ success: boolean; eventId?: string; ignored?: boolean }>;
       getAnalyticsSummary: () => Promise<AnalyticsSummary>;
-      getPendingAnalyticsEvents: (
-        limit?: number,
-        context?: AnalyticsSyncContext
-      ) => Promise<PendingAnalyticsEvent[]>;
-      markAnalyticsEventsSynced: (
-        eventIds: string[],
-        context?: AnalyticsSyncContext
-      ) => Promise<{ success: boolean; updated: number }>;
-      getPendingAnalyticsDeletes: (
-        limit?: number,
-        context?: AnalyticsSyncContext
-      ) => Promise<Array<{ event_id: string }>>;
-      hardDeleteAnalyticsEvents: (
-        eventIds: string[],
-        context?: AnalyticsSyncContext
-      ) => Promise<{ success: boolean; deleted: number }>;
-      getPendingAnalyticsClear: (
-        context?: AnalyticsSyncContext
-      ) => Promise<PendingAnalyticsClear | null>;
-      completeAnalyticsClear: (
-        clearedThrough: string,
-        context?: AnalyticsSyncContext
-      ) => Promise<{ success: boolean; deleted: number }>;
-      countUnclaimedAnalyticsEvents: (context?: AnalyticsSyncContext) => Promise<number>;
-      countAnalyticsEventsAwaitingUpload: (context?: AnalyticsSyncContext) => Promise<number>;
-      claimAnonymousAnalyticsEvents: (
-        accountId: string,
-        expectedAuthGeneration: number
-      ) => Promise<{ success: boolean; claimed: number; code?: string }>;
       clearTranscriptions: () => Promise<{ cleared: number; success: boolean }>;
       deleteTranscription: (id: number) => Promise<{ success: boolean }>;
       getTranscriptionById: (id: number) => Promise<TranscriptionItem | null>;
@@ -2194,7 +2147,6 @@ declare global {
           remoteTranscriptionType?: SelfHostedType;
           remoteTranscriptionUrl?: string;
           remoteTranscriptionModel?: string;
-
         }
       ) => Promise<{
         success: boolean;
@@ -2308,8 +2260,7 @@ declare global {
         audioDuration?: number | null,
         folderId?: number | null,
         spaceId?: number | null,
-        transcript?: string | null,
-        writeGuard?: NoteWriteGuard
+        transcript?: string | null
       ) => Promise<{ success: boolean; note?: NoteItem; error?: string }>;
       getNote: (id: number) => Promise<NoteItem | null>;
       getNotes: (
@@ -2344,15 +2295,11 @@ declare global {
           updated_by_user_id?: string | null;
           left_team?: number;
         },
-        options?:
-          | {
-              undoable: true;
-              expected: NoteItem;
-              turn?: string;
-              writeGuard?: NoteWriteGuard;
-              sharedCloudId?: string;
-            }
-          | { undoable?: false; writeGuard: NoteWriteGuard }
+        options?: {
+          undoable: true;
+          expected: NoteItem;
+          turn?: string;
+        }
       ) => Promise<NoteMutationResult>;
       getNoteUndos: () => Promise<Array<{ token: string; noteId: number; title: string }>>;
       claimNoteUndo: (token: string) => Promise<boolean>;
@@ -2387,36 +2334,12 @@ declare global {
         folderId?: number | null,
         spaceIds?: readonly number[] | null
       ) => Promise<NoteItem[]>;
-      updateNoteCloudId: (id: number, cloudId: string) => Promise<NoteItem>;
-      updateNoteShareState: (
-        id: number,
-        state: { is_shared: number; share_token?: string | null }
-      ) => Promise<NoteItem>;
 
       // Folder operations
       getFolders: (spaceId?: number | null) => Promise<FolderItem[]>;
-      getDeviceNotes?: () => Promise<DeviceNotesList>;
-      getDeviceNote?: (id: number) => Promise<DeviceNote | null>;
-      moveDeviceNotes?: (request: {
-        noteIds?: number[];
-        folderId?: number;
-        workspaceId?: string | null;
-        /** One of the account's Private folders to file every note in. */
-        targetFolderId?: number;
-        accountId?: string | null;
-      }) => Promise<{ success: true; moved: NoteItem[]; skipped: number } | DeviceNotesFailure>;
-      getStandInOwnershipCandidates?: () => Promise<Array<{ id: number; cloud_id: string }>>;
-      resolveStandInOwnership?: (request: {
-        noteId: number;
-        cloudId: string;
-        owned: boolean;
-        accountId?: string | null;
-      }) => Promise<{ claimed: boolean } | DeviceNotesFailure>;
-      onDeviceNotesChanged?: (callback: () => void) => () => void;
       createFolder: (
         name: string,
         spaceId?: number | null,
-        writeGuard?: NoteWriteGuard,
         parentFolderId?: number | null
       ) => Promise<{ success: boolean; folder?: FolderItem; error?: string } & FolderNameClash>;
       deleteFolder: (
@@ -2426,22 +2349,9 @@ declare global {
         id: number,
         name: string
       ) => Promise<{ success: boolean; folder?: FolderItem; error?: string } & FolderNameClash>;
-      moveFolderToSpace: (
-        id: number,
-        spaceId: number
-      ) => Promise<
-        {
-          success: boolean;
-          folder?: FolderItem;
-          notes?: NoteItem[];
-          error?: string;
-          code?: MoveRefusalCode;
-        } & FolderNameClash
-      >;
       setFolderParent: (
         id: number,
-        parentFolderId: number | null,
-        writeGuard?: NoteWriteGuard
+        parentFolderId: number | null
       ) => Promise<{ success: boolean; folder?: FolderItem; error?: string } & FolderNameClash>;
       getFolderNoteCounts: () => Promise<
         Array<{ space_id: number; folder_id: number | null; count: number }>
@@ -2449,123 +2359,12 @@ declare global {
 
       // Space operations
       getSpaces?: () => Promise<SpaceItem[]>;
-      hasOtherAccountRows?: () => Promise<boolean>;
-      accountChangedSince?: (occurredAt?: string) => Promise<boolean>;
-      hasUnclaimedLegacyRows?: () => Promise<boolean>;
-      // Main resolves where new private notes go from this. A call naming an
-      // account is refused (ACCOUNT_CHANGED) once another one has signed in.
-      setActiveWorkspaceScope?: (
-        scope: WorkspaceScope
-      ) => Promise<{ success: boolean; code?: string; error?: string }>;
       // The active workspace's private space, or the named workspace's. Null
       // for an invalid id.
       getPrivateSpaceId?: (
         workspaceId?: string | null,
         expectedAuthGeneration?: number
       ) => Promise<number | null>;
-      // The account's default workspace's private space (its pending row
-      // while that workspace isn't known yet); the stand-in signed out.
-      getDefaultPrivateSpaceId?: {
-        (): Promise<number>;
-        (expectedAuthGeneration: number | undefined): Promise<number | null>;
-      };
-      bindDefaultPrivateSpace?: (
-        defaultWorkspaceId: string,
-        accountId?: string | null
-      ) => Promise<{ success: boolean; code?: string; error?: string }>;
-      // Copy to Private: a new local note in one of the account's private
-      // spaces (in the folder given, else where a new note of its type goes).
-      // The source keeps its cloud identity and sharing; the copy has neither.
-      // Null when the note, space or folder isn't the account's to use.
-      copyNoteToSpace?: (
-        noteId: number,
-        targetSpaceId: number,
-        folderId?: number | null
-      ) => Promise<NoteItem | null>;
-      // Moves a lost workspace's Private into the default's (null) or the named
-      // workspace's, locally. The default's own Private never moves.
-      relocatePrivateSpace?: (
-        fromWorkspaceId: string,
-        toWorkspaceId: string | null,
-        accountId?: string | null
-      ) => Promise<{
-        success: boolean;
-        notes?: number;
-        folders?: number;
-        code?: string;
-        error?: string;
-      }>;
-      setActiveAccountScope?: (
-        accountId: string | null,
-        expectedAuthGeneration?: number
-      ) => Promise<{ success: boolean; code?: string; error?: string }>;
-      closeActivationStream?: () => Promise<void>;
-      beginActivationCapture?: () => Promise<string | null>;
-      stopActivationCapture?: (id: string) => Promise<void>;
-      finishActivationCapture?: (id: string, words: number) => Promise<void>;
-      cancelActivationCapture?: (id: string) => Promise<void>;
-      getActiveAccountScope?: () => Promise<ActiveAccountScope | null>;
-      /** Dashboard funnel: binds a session the renderer just validated (app sign-in). */
-      recordProductEventAppSession?: (context: AnalyticsSyncContext) => Promise<void>;
-      /** Dashboard funnel: the final onboarding completion was persisted. */
-      recordOnboardingCompleted?: (completion: {
-        setupMode: string | null;
-        flowVersion: string;
-      }) => Promise<void>;
-      /** Dashboard funnel: an original dictation finished, as its word count only. */
-      recordDictationCompleted?: (dictation: {
-        captureId: string;
-        words: number;
-        mode: string;
-        startedAt?: string;
-      }) => Promise<void>;
-      getNoteWriteGuard?: () => Promise<NoteWriteGuard>;
-      getDatabaseAccountScope?: () => Promise<DatabaseAccountScope>;
-      onDatabaseAccountScopeChanged?: (
-        callback: (scope: DatabaseAccountScope) => void
-      ) => () => void;
-      onActiveAccountScopeChanged?: (
-        callback: (scope: ActiveAccountScope | null) => void
-      ) => () => void;
-      deleteAccountData?: (
-        accountId: string,
-        expectedAuthGeneration: number,
-        options?: { erasingDevice?: boolean }
-      ) => Promise<{
-        success: boolean;
-        code?: string;
-        error?: string;
-        deletedNoteIds?: number[];
-        deletedFolderIds?: number[];
-      }>;
-      updateSpace?: (
-        id: number,
-        updates: { name?: string; emoji?: string | null }
-      ) => Promise<{ success: boolean; space?: SpaceItem; error?: string }>;
-      purgeSpace?: (
-        id: number,
-        options?: {
-          mode?: "preserve-dirty" | "destructive";
-          expectedAuthGeneration?: number;
-        }
-      ) => Promise<{
-        success: boolean;
-        code?: string;
-        error?: string;
-        noteIds?: number[];
-        spaceId?: number;
-        relocatedNotes?: NoteItem[];
-        relocatedCount?: number;
-        relocatedTitles?: string[];
-        preservedForOtherAccounts?: boolean;
-      }>;
-      upsertSpaceFromCloud?: (space: Record<string, unknown>) => Promise<SpaceItem>;
-      setSpaceSyncStatus?: (
-        id: number,
-        status: SpaceItem["sync_status"]
-      ) => Promise<{ success: boolean; space?: SpaceItem | null }>;
-      onSpacePurged?: (callback: (payload: { spaceId: number }) => void) => () => void;
-      onSpaceSynced?: (callback: (space: SpaceItem) => void) => () => void;
 
       // Note files (markdown mirror)
       noteFilesSetEnabled?: (
@@ -2575,9 +2374,6 @@ declare global {
       ) => Promise<{ success: boolean; error?: string }>;
       noteFilesSetPath?: (path: string) => Promise<{ success: boolean; error?: string }>;
       noteFilesRebuild?: () => Promise<{ success: boolean; error?: string }>;
-      noteFilesSetWorkspaceNames?: (
-        workspaces: Array<{ id: string; name: string }>
-      ) => Promise<{ success: boolean }>;
       noteFilesGetDefaultPath?: () => Promise<string>;
       noteFilesPickFolder?: () => Promise<{ canceled: boolean; path?: string }>;
       granolaImportPickAndPreview?: () => Promise<{
@@ -2686,18 +2482,12 @@ declare global {
       onNoteAdded?: (callback: (note: NoteItem) => void) => () => void;
       onNoteUpdated?: (callback: (note: NoteItem) => void) => () => void;
       onNoteDeleted?: (callback: (payload: { id: number }) => void) => () => void;
-      onNoteSynced?: (callback: (note: NoteItem) => void) => () => void;
       onFolderCreated?: (callback: (folder: FolderItem) => void) => () => void;
       onFolderRenamed?: (callback: (folder: FolderItem) => void) => () => void;
-      onFolderSynced?: (callback: (folder: FolderItem) => void) => () => void;
       // noteIds: the notes the delete took with the folder (main's own delete and pulled ones).
       onFolderDeleted?: (
         callback: (payload: { id: number; noteIds?: number[] }) => void
       ) => () => void;
-
-      // Cross-window sync events
-      emitSyncEvent?: (name: string, payload?: unknown) => Promise<{ success: boolean }>;
-      onSyncEvent?: (callback: (event: { name: string; payload?: unknown }) => void) => () => void;
 
       // Database event listeners
       onTranscriptionAdded?: (callback: (item: TranscriptionItem) => void) => () => void;
@@ -3088,11 +2878,6 @@ declare global {
       getPostMigrationState: () => Promise<{ justMigrated: boolean }>;
       getOAuthProtocolRegistered: () => Promise<boolean>;
       getOAuthProtocol: () => Promise<string>;
-      beginDesktopOAuthSignIn?: () => Promise<{
-        state: string;
-        codeChallenge: string;
-        expiresAt: number;
-      }>;
       markBundleMigrated: () => Promise<void>;
       markBundleMigrationDismissed: () => Promise<void>;
       getUpdateStatus: () => Promise<UpdateStatusResult>;
@@ -3356,7 +3141,6 @@ declare global {
         };
       }>;
 
-
       // Dictation key persistence (file-based for reliable startup)
       getDictationKey?: () => Promise<string | null>;
       getActiveDictationKey?: () => Promise<string>;
@@ -3451,112 +3235,6 @@ declare global {
       getAutoStartEnabled?: () => Promise<{ enabled: boolean; requiresApproval: boolean }>;
       setAutoStartEnabled?: (enabled: boolean) => Promise<{ success: boolean; error?: string }>;
 
-      // Auth
-      authClearSession?: (expectedGeneration?: number) => Promise<{
-        success: boolean;
-        tokenState?: AuthTokenState;
-        code?: "AUTH_CONTEXT_CHANGED";
-        error?: string;
-      }>;
-      authGetToken?: () => Promise<string | null>;
-      authGetTokenState?: () => Promise<AuthTokenState>;
-      authSetToken?: (
-        token: string,
-        expectedGeneration: number
-      ) => Promise<AuthTokenMutationResult>;
-      onAuthTokenStateChanged?: (
-        callback: (state: { generation: number; hasToken: boolean }) => void
-      ) => () => void;
-      onBrowserSignInStatus?: (
-        callback: (status: {
-          status: "exchanging" | "failed" | "cancelled";
-          reason?: string;
-        }) => void
-      ) => () => void;
-
-      // OpenWhispr Cloud API
-      cloudUsage?: () => Promise<
-        UsageResponse & {
-          success: boolean;
-          error?: string;
-          code?: string;
-        }
-      >;
-      cloudCheckout?: (
-        opts?: {
-          plan?: "monthly" | "annual";
-          tier?: "pro" | "business";
-        },
-        expectedAuthGeneration?: number
-      ) => Promise<{
-        success: boolean;
-        url?: string;
-        error?: string;
-        code?: string;
-      }>;
-      cloudBillingPortal?: (expectedAuthGeneration?: number) => Promise<{
-        success: boolean;
-        url?: string;
-        error?: string;
-        code?: string;
-      }>;
-      cloudSwitchPlan?: (opts: {
-        plan: "monthly" | "annual";
-        tier: "pro" | "business";
-      }) => Promise<{
-        success: boolean;
-        alreadyOnPlan?: boolean;
-        error?: string;
-      }>;
-      cloudPreviewSwitch?: (opts: {
-        plan: "monthly" | "annual";
-        tier: "pro" | "business";
-      }) => Promise<{
-        success: boolean;
-        immediateAmount?: number;
-        currency?: string;
-        currentPriceAmount?: number;
-        currentInterval?: string;
-        newPriceAmount?: number;
-        newInterval?: string;
-        nextBillingDate?: string;
-        alreadyOnPlan?: boolean;
-        error?: string;
-      }>;
-
-      // Authenticated cloud API proxy (`public: true` skips the auth requirement)
-      getAffiliateCandidate?: () => Promise<{
-        config: { domain: string } | null;
-        candidate: { link: string; clickId: string | null; saved: boolean } | null;
-        generation: number;
-      }>;
-      saveAffiliateCandidate?: (input: {
-        link: string;
-        clickId?: string | null;
-        saved?: boolean;
-        generation: number;
-        expectedCandidate?: { link: string; clickId: string | null; saved: boolean };
-      }) => Promise<void>;
-      resolveAffiliateLink?: (
-        link: string,
-        generation: number
-      ) => Promise<{ link: string; clickId: string }>;
-      onAffiliateLink?: (callback: () => void) => () => void;
-      cloudApiRequest?: (opts: {
-        method?: string;
-        path: string;
-        body?: unknown;
-        public?: boolean;
-        expectedAuthGeneration?: number;
-        cache?: "no-store";
-      }) => Promise<
-        {
-          success: boolean;
-          data?: unknown;
-          serverDate?: string;
-        } & PolicyFailureMetadata
-      >;
-
       cancelUploadTranscription?: (requestId: string) => Promise<{ success: boolean }>;
 
       onUploadTranscriptionProgress?: (
@@ -3585,7 +3263,6 @@ declare global {
         transcriptionMode?: string;
         remoteTranscriptionUrl?: string;
         remoteTranscriptionModel?: string;
-
       }) => Promise<{
         success: boolean;
         provider?: string;
@@ -3599,16 +3276,6 @@ declare global {
         failedChunks?: number;
         totalChunks?: number;
       }>;
-
-      // Usage limit events
-      notifyLimitReached?: (data: { wordsUsed: number; limit: number }) => void;
-      onLimitReached?: (
-        callback: (data: { wordsUsed: number; limit: number }) => void
-      ) => () => void;
-
-      // Workspace invitation deep link
-      onWorkspaceInvitationToken?: (callback: (token: string) => void) => () => void;
-      getPendingInvitationToken?: () => Promise<string | null>;
 
       // AssemblyAI Streaming
       assemblyAiStreamingWarmup?: (options?: { sampleRate?: number; language?: string }) => Promise<
@@ -3640,46 +3307,6 @@ declare global {
       onAssemblyAiSessionEnd?: (
         callback: (data: { audioDuration?: number; text?: string }) => void
       ) => () => void;
-
-      // Referral stats
-      getReferralStats?: () => Promise<{
-        referralCode: string;
-        referralLink: string;
-        totalReferrals: number;
-        completedReferrals: number;
-        pendingReferrals: number;
-        totalMonthsEarned: number;
-        referrals: Array<{
-          id: string;
-          email: string;
-          name: string;
-          status: "pending" | "completed" | "rewarded";
-          created_at: string;
-          first_payment_at: string | null;
-          words_used: number;
-        }>;
-      }>;
-
-      sendReferralInvite?: (email: string) => Promise<{
-        success: boolean;
-        invite: {
-          id: string;
-          recipientEmail: string;
-          status: "sent" | "failed" | "opened" | "converted";
-          sentAt: string;
-        };
-      }>;
-
-      getReferralInvites?: () => Promise<{
-        invites: Array<{
-          id: string;
-          recipientEmail: string;
-          status: "sent" | "failed" | "opened" | "converted";
-          sentAt: string;
-          openedAt?: string;
-          convertedAt?: string;
-        }>;
-      }>;
 
       // Agent Mode
       updateVoiceAgentHotkey?: (hotkey: string) => Promise<{ success: boolean; message?: string }>;
@@ -3747,12 +3374,6 @@ declare global {
       onAgentConversationReleased?: (
         callback: (event: { conversationId: number }) => void
       ) => () => void;
-      protectConversation?: (
-        id: number,
-        notes: ReadonlyArray<Pick<NoteItem, "id" | "space_id">>,
-        deviceOnly: boolean,
-        expectedAccountId: string | null
-      ) => Promise<{ success: boolean }>;
       getAgentConversation?: (id: number) => Promise<AgentConversationWithMessages | null>;
       deleteAgentConversation?: (id: number) => Promise<{ success: boolean }>;
       updateAgentConversationTitle?: (id: number, title: string) => Promise<{ success: boolean }>;
@@ -3787,10 +3408,6 @@ declare global {
       ) => Promise<ConversationPreview[]>;
       archiveAgentConversation?: (id: number) => Promise<{ success: boolean }>;
       unarchiveAgentConversation?: (id: number) => Promise<{ success: boolean }>;
-      updateAgentConversationCloudId?: (
-        id: number,
-        cloudId: string
-      ) => Promise<{ success: boolean }>;
       semanticSearchConversations?: (
         query: string,
         limit?: number,
@@ -4040,7 +3657,6 @@ declare global {
         keyterms?: string[];
       }) => Promise<{ success: boolean; alreadyPrepared?: boolean } & PolicyFailureMetadata>;
       meetingTranscriptionStart?: (options: {
-
         provider?: string;
         mode?: string;
         baseUrl?: string;
@@ -4519,409 +4135,10 @@ declare global {
       hideDictationPreview?: () => Promise<{ success: boolean }>;
       sendDictationPreviewAudio?: (data: ArrayBuffer) => void;
 
-      // Sync operations
-      // A sync pass's upload queue: team rows (and rows that left a team), plus
-      // shared private notes for "syncable". An omitted scope includes personal Backup.
-      getPendingNotes?: (scope?: "private" | "team" | "syncable" | null) => Promise<NoteItem[]>;
-      getPendingNoteDeletes?: () => Promise<NoteItem[]>;
-      getNoteByClientId?: (clientNoteId: string) => Promise<NoteItem | null>;
-      getNoteForCloudRow?: (
-        clientNoteId: string | null | undefined,
-        cloudId: string
-      ) => Promise<NoteItem | null>;
-      upsertNoteFromCloud?: {
-        (
-          cloudNote: Record<string, unknown>,
-          localFolderId: number | null,
-          localSpaceId?: number | null
-        ): Promise<NoteItem | null>;
-        // A pull pinned to a sign-in: refused once that sign-in is replaced.
-        // newKeyIfTaken stores a cloud row whose key is taken under a key of
-        // its own without taking over another account's local row.
-        (
-          cloudNote: Record<string, unknown>,
-          localFolderId: number | null,
-          localSpaceId: number | null | undefined,
-          expectedAuthGeneration: number | undefined,
-          options?: CloudRowWriteOptions
-        ): Promise<NoteItem | StaleSyncWrite | null>;
-      };
-      markNoteCreatesAttempted?: (
-        clientNoteIds: string[],
-        expectedAuthGeneration?: number
-      ) => Promise<string[]>;
-      renewNoteCloudIdentity?: (
-        id: number,
-        expectedClientNoteId: string,
-        expectedCloudId: string | null,
-        expectedSpaceId: number,
-        expectedAuthGeneration: number
-      ) => Promise<{ success: boolean; note?: NoteItem }>;
-      getPrivatePlacementBackupCandidates?: (
-        expectedAuthGeneration: number
-      ) => Promise<PrivatePlacementBackupCandidates | StaleSyncWrite>;
-      getPrivatePlacementBackupRows?: (
-        expectedAuthGeneration: number,
-        candidates: PrivatePlacementBackupCandidates
-      ) => Promise<{
-        success: boolean;
-        notes?: PrivatePlacementBackupRow[];
-        folders?: PrivatePlacementBackupRow[];
-      }>;
-      queueUnlinkedPrivateFolders?: (
-        expectedAuthGeneration: number
-      ) => Promise<number | StaleSyncWrite>;
-      acknowledgeNoteCreate?: (
-        id: number,
-        snapshot: NoteCreateSnapshot,
-        cloudId: string,
-        cloudUpdatedAt?: string | null,
-        ownerUserId?: string | null,
-        options?: NoteCreateAckWriteOptions
-      ) => Promise<NoteCreateAckResult | StaleSyncWrite>;
-      markNoteSyncedIfUnchanged?: (
-        id: number,
-        snapshot: NoteUpdateSnapshot,
-        expectedCloudId: string,
-        cloudUpdatedAt?: string | null,
-        ownerUserId?: string | null,
-        cloudRevision?: number | null,
-        cloudNote?: NoteCloudText | null,
-        expectedAuthGeneration?: number
-      ) => Promise<NoteUpdateAckResult | StaleSyncWrite>;
-      setNoteCloudBase?: (
-        id: number,
-        cloudUpdatedAt: string | null,
-        cloudRevision?: number | null,
-        options?: NoteCloudBaseOptions
-      ) => Promise<{ success: boolean; note?: NoteItem }>;
-      setNoteOwnerFromCloud?: (id: number, ownerUserId: string) => Promise<void>;
-      countTeamNotesMissingOwner?: () => Promise<number>;
-      countNotesMissingRevision?: (scope?: "private" | "team" | null) => Promise<number>;
-      markNoteSyncError?: (id: number) => Promise<void>;
-      keepDeletedNoteTranscript?: (
-        id: number,
-        transcript: string,
-        writeGuard: NoteWriteGuard
-      ) => Promise<{ success: boolean; id?: number; code?: "note_live"; error?: string }>;
-      restoreNoteAfterDeniedDelete?: (
-        id: number
-      ) => Promise<{ success: boolean; id: number; pending?: boolean }>;
-      // A pulled delete passes the copy it decided from: a row written since
-      // stays (code "note_changed") for the pull to decide again.
-      hardDeleteNote?: (
-        id: number,
-        expectedAuthGeneration?: number,
-        options?: { expected?: NoteDeleteExpectation }
-      ) => Promise<
-        { success: boolean; id: number; code?: "note_changed"; error?: string } | StaleSyncWrite
-      >;
-
-      // An omitted scope includes personal folders for consented Backup.
-      getPendingFolders?: (scope?: "private" | "team" | null) => Promise<FolderItem[]>;
-      getFolderByClientId?: (clientFolderId: string) => Promise<FolderItem | null>;
-      // The active account's folder bound to that cloud folder, under any key.
-      getFolderByCloudId?: (cloudId: string) => Promise<FolderItem | null>;
-      // Given an auth generation (a pull pinned to a sign-in), refused once
-      // that sign-in is replaced. Options as for upsertNoteFromCloud.
-      upsertFolderFromCloud?: (
-        cloudFolder: Record<string, unknown>,
-        localSpaceId?: number | null,
-        expectedAuthGeneration?: number,
-        options?: CloudRowWriteOptions
-      ) => Promise<FolderItem | StaleSyncWrite>;
-      acknowledgeFolderCreate?: (
-        id: number,
-        snapshot: FolderPushSnapshot,
-        expectedCloudId: string | null,
-        responseClientFolderId: string,
-        cloudId: string,
-        cloudUpdatedAt?: string | null,
-        expectedAuthGeneration?: number
-      ) => Promise<FolderAckResult | StaleSyncWrite>;
-      markFolderSyncedIfUnchanged?: (
-        id: number,
-        snapshot: FolderPushSnapshot,
-        expectedCloudId: string,
-        expectedAuthGeneration?: number
-      ) => Promise<FolderAckResult | StaleSyncWrite>;
-      ensureAccountDefaultFolders?: (
-        foreignCloudIds: string[],
-        expectedScope: ActiveAccountScope
-      ) => Promise<void>;
-      getFolderIdMap?: () => Promise<FolderItem[]>;
-      applyCloudFolderParents?: (
-        links: Array<{
-          cloudId: string;
-          parentCloudId: string | null;
-          snapshot: FolderPushSnapshot;
-          adoptIfPending?: boolean;
-        }>,
-        expectedAuthGeneration?: number
-      ) => Promise<void | StaleSyncWrite>;
-      getPendingFolderDeletes?: () => Promise<FolderItem[]>;
-      restoreFolderAfterDeniedDelete?: (id: number) => Promise<{
-        success: boolean;
-        id: number;
-        folder?: FolderItem;
-        notes?: NoteItem[];
-        subfolders?: FolderItem[];
-        conversationIds?: number[];
-        reason?: "name-taken";
-        error?: string;
-      }>;
-      hardDeleteFolder?: (
-        id: number,
-        expectedAuthGeneration?: number,
-        options?: { preserveDirtyNotes?: boolean }
-      ) => Promise<
-        | {
-            success: boolean;
-            id: number;
-            noteIds?: number[];
-            preservedNotes?: NoteItem[];
-            unfiledNotes?: NoteItem[];
-            error?: string;
-          }
-        | StaleSyncWrite
-      >;
-      // A new client identity and no cloud link: the folder's cloud row is
-      // left to whoever still has it.
-      forkFolderIdentity?: (id: number) => Promise<{ success: boolean }>;
-      relocateRevokedFolder?: (
-        id: number,
-        privateSpaceId: number,
-        preserveFolder?: boolean
-      ) => Promise<{
-        success: boolean;
-        folder?: FolderItem | null;
-        relocatedNotes?: NoteItem[];
-        deletedNoteIds?: number[];
-        error?: string;
-      }>;
-
-      getPendingConversations?: () => Promise<ConversationPreview[]>;
-      getPendingConversationDeletes?: () => Promise<ConversationPreview[]>;
-      getConversationByClientId?: (clientId: string) => Promise<ConversationPreview | null>;
-      /** Hands an unattributed chat to the account whose cloud returned it; its messages stay. */
-      claimConversationFromCloud?: (
-        cloudConv: Record<string, unknown>,
-        expectedAuthGeneration: number
-      ) => Promise<ConversationPreview | StaleSyncWrite | null>;
-      upsertConversationFromCloud?: (
-        cloudConv: Record<string, unknown>,
-        messages: Array<Record<string, unknown>>,
-        snapshot: ConversationPreview | null,
-        expectedAuthGeneration: number
-      ) => Promise<ConversationPreview | StaleSyncWrite | null>;
-      markConversationCreateAttempted?: (
-        id: number,
-        expectedAuthGeneration: number
-      ) => Promise<{ success: boolean; stale?: boolean }>;
-      /** Queues a linked chat whose cloud copy is missing messages for the next push. */
-      markConversationPending?: (
-        id: number,
-        expectedAuthGeneration: number
-      ) => Promise<{ success: boolean; stale?: boolean }>;
-      getSyncedLinkedConversations?: (
-        expectedAuthGeneration: number
-      ) => Promise<Array<{ id: number; cloud_id: string }> | StaleSyncWrite>;
-      clearConversationCreateAttempted?: (id: number) => Promise<void>;
-      acknowledgeConversationCreate?: (
-        id: number,
-        snapshot: ConversationCreateSnapshot,
-        cloudId: string,
-        accountId: string,
-        authGeneration: number
-      ) => Promise<ConversationCreateAckResult | undefined>;
-      markConversationSynced?: (
-        id: number,
-        cloudId: string,
-        snapshot: ConversationCreateSnapshot | null,
-        cloudUpdatedAt: string | null,
-        accountId: string,
-        authGeneration: number
-      ) => Promise<{ success: boolean } | undefined>;
-      replaceConversationClientId?: (
-        id: number,
-        expectedClientId: string | null,
-        accountId: string,
-        authGeneration: number
-      ) => Promise<{ success: boolean }>;
-      hardDeleteConversation?: (
-        id: number,
-        expectedAuthGeneration: number
-      ) => Promise<{ success: boolean } | StaleSyncWrite>;
-
-      getPendingTranscriptions?: () => Promise<TranscriptionItem[]>;
-      getTranscriptionByClientId?: (clientId: string) => Promise<TranscriptionItem | null>;
-      getTranscriptionByCloudId?: (cloudId: string) => Promise<TranscriptionItem | null>;
-      upsertTranscriptionFromCloud?: (
-        cloudTranscription: Record<string, unknown>,
-        expectedAuthGeneration: number
-      ) => Promise<TranscriptionItem | StaleSyncWrite | null>;
-      markTranscriptionSynced?: (
-        id: number,
-        cloudId: string,
-        expectedAuthGeneration: number
-      ) => Promise<{ success: boolean; stale?: boolean }>;
-      getPendingTranscriptionDeletes?: () => Promise<TranscriptionItem[]>;
-      hardDeleteTranscription?: (
-        id: number,
-        expectedAuthGeneration: number
-      ) => Promise<{ success: boolean; id: number } | StaleSyncWrite>;
-
-      getPendingDictionary?: () => Promise<DictionaryEntryItem[]>;
-      getPendingDictionaryDeletes?: () => Promise<DictionaryEntryItem[]>;
-      getDictionaryByClientId?: (clientDictId: string) => Promise<DictionaryEntryItem | null>;
-      upsertDictionaryFromCloud?: (
-        cloudEntry: Record<string, unknown>,
-        expectedAuthGeneration: number
-      ) => Promise<DictionaryEntryItem | StaleSyncWrite | null>;
-      /** `pushed` (the row as pushed) keeps a row edited since then pending. */
-      markDictionarySynced?: (
-        id: number,
-        cloudId: string,
-        serverUpdatedAt: string | undefined,
-        expectedWord: string | undefined,
-        expectedSource: DictionaryEntryItem["source"] | undefined,
-        serverSource: DictionaryEntryItem["source"] | undefined,
-        pushed: Pick<DictionaryEntryItem, "word" | "shared_at" | "updated_at"> | undefined,
-        expectedAuthGeneration: number
-      ) => Promise<{ success: boolean; changes: number; stale?: boolean }>;
-      hardDeleteDictionary?: (
-        id: number,
-        expectedAuthGeneration: number
-      ) => Promise<{ success: boolean; id: number } | StaleSyncWrite>;
-      clearDictionaryCloudId?: (
-        id: number,
-        expectedAuthGeneration: number
-      ) => Promise<{ success: boolean; stale?: boolean }>;
-      /** Claims a pending word whose edit outlives its cloud tombstone, for re-creation. */
-      keepNewerDictionaryEdit?: (
-        id: number,
-        expectedAuthGeneration: number
-      ) => Promise<{ success: boolean } | StaleSyncWrite>;
       broadcastDictionaryUpdated?: () => Promise<{ success: boolean }>;
-      /**
-       * Live personal words matching `words` case-insensitively, in their stored
-       * spelling. `accountId` is null on an unattributed row, whose cloud id may
-       * be another account's.
-       */
-      getDictionaryEntriesByWords?: (
-        words: string[]
-      ) => Promise<Array<{ word: string; cloudId: string | null; accountId: string | null }>>;
-      /**
-       * Records a share the server accepted; sync state is left unchanged, except
-       * for `pendingWords`, which went as plain words and still need shared_at pushed.
-       */
-      markDictionaryWordsShared?: (
-        words: string[],
-        sharedAt: string,
-        options: { pendingWords?: string[]; expectedAuthGeneration: number | null }
-      ) => Promise<{ marked: string[]; stale?: boolean }>;
-      /** Live personal words that were shared into a team list. */
-      getMovedDictionaryWords?: () => Promise<string[]>;
-      /** Removes moved personal words whose shared copy is gone for the sharer. */
-      /** `includeSynced: false` leaves rows the cloud has to the personal pull. */
-      retireMovedDictionaryWords?: (
-        words: string[],
-        options: { includeSynced?: boolean; expectedAuthGeneration: number | null }
-      ) => Promise<{ retired: string[]; stale?: boolean }>;
-      /** Brings back fallbacks retired for these words, once their shared copy returns. */
-      reviveRetiredDictionaryWords?: (
-        words: string[],
-        options: { expectedAuthGeneration: number | null }
-      ) => Promise<{ revived: string[]; stale?: boolean }>;
 
-      getSharedDictionary?: (workspaceId: string) => Promise<SharedDictionarySnapshot>;
-      applySharedDictionaryPull?: (
-        workspaceId: string,
-        change: { upserts: CloudSharedEntry[]; deletedIds: string[]; meta?: SharedDictionaryMeta }
-      ) => Promise<{ changed: number }>;
-      /** Snapshot write: the workspace's entries become exactly `full.entries`. */
-      replaceSharedDictionary?: (
-        workspaceId: string,
-        full: { entries: CloudSharedEntry[]; meta: SharedDictionaryMeta }
-      ) => Promise<{ changed: number }>;
-      applySharedDictionaryHides?: (
-        workspaceId: string,
-        change: { hidden: SharedDictionaryHideRecord[]; unhidden: string[] }
-      ) => Promise<{ changed: number }>;
-      replaceSharedDictionaryHides?: (
-        workspaceId: string,
-        hidden: SharedDictionaryHideRecord[]
-      ) => Promise<{ changed: number }>;
-      /** With no workspace, clears every workspace's shared words. `changed` counts rows removed. */
-      clearSharedDictionary?: (
-        workspaceId?: string,
-        expectedGeneration?: number
-      ) => Promise<{ changed: number; code?: "AUTH_CONTEXT_CHANGED" }>;
-      /** Clears every workspace's shared words except these workspaces'. */
-      pruneSharedDictionary?: (keepWorkspaceIds: string[]) => Promise<{ changed: number }>;
-      /** Sends capped prompt hints for auto-learn and eligible shared hints for local hotwords. */
-      setSharedDictionaryHints?: (
-        promptHints: SharedHintWords,
-        hotwordHints: ScopedSharedHintWords
-      ) => Promise<void>;
-
-      getPendingSnippets?: () => Promise<SnippetEntryItem[]>;
-      getPendingSnippetDeletes?: () => Promise<SnippetEntryItem[]>;
-      getSnippetForCloudMerge?: (
-        cloudEntry: Record<string, unknown>,
-        expectedAuthGeneration: number
-      ) => Promise<SnippetEntryItem | StaleSyncWrite | null>;
-      upsertSnippetFromCloud?: (
-        cloudEntry: Record<string, unknown>,
-        expectedAuthGeneration: number
-      ) => Promise<SnippetEntryItem | StaleSyncWrite | null>;
-      markSnippetSynced?: (
-        id: number,
-        cloudId: string,
-        serverUpdatedAt: string | undefined,
-        expectedTrigger: string | undefined,
-        expectedReplacement: string | undefined,
-        expectedAuthGeneration: number
-      ) => Promise<{ success: boolean; changes: number; stale?: boolean }>;
-      hardDeleteSnippet?: (
-        id: number,
-        expectedAuthGeneration: number
-      ) => Promise<{ success: boolean; id: number } | StaleSyncWrite>;
-      clearSnippetCloudId?: (
-        id: number,
-        expectedAuthGeneration: number
-      ) => Promise<{ success: boolean; stale?: boolean }>;
-      /** As keepNewerDictionaryEdit, for a snippet. */
-      keepNewerSnippetEdit?: (
-        id: number,
-        expectedAuthGeneration: number
-      ) => Promise<{ success: boolean } | StaleSyncWrite>;
       broadcastSnippetsUpdated?: () => Promise<{ success: boolean }>;
 
-      getPendingSkills?: () => Promise<SkillSyncRow[]>;
-      getPendingSkillDeletes?: () => Promise<SkillSyncRow[]>;
-      exportSkillForCloud?: (name: string) => Promise<SkillCloudExport>;
-      getSkillForCloudMerge?: (
-        cloudEntry: CloudSkillMeta
-      ) => Promise<SkillSyncRow | null | SkillSyncUnavailable>;
-      /** False when the entry was skipped for good; a failed write answers why. */
-      applySkillFromCloud?: (
-        cloudEntry: CloudSkillEntry,
-        expectedLocal: SkillSyncRow | null
-      ) => Promise<boolean | { ok: false; error: SkillWriteError }>;
-      markSkillSynced?: (
-        name: string,
-        cloudId: string,
-        serverUpdatedAt: string | undefined,
-        expectedHash: string,
-        expectedEnabled: boolean
-      ) => Promise<{ success: boolean; changes: number } | null>;
-      hardDeleteSkill?: (name: string) => Promise<{ success: boolean } | null>;
-      queueSkillCloudDelete?: (
-        name: string,
-        cloudId: string
-      ) => Promise<{ success: boolean } | null>;
-      clearSkillCloudId?: (name: string) => Promise<{ success: boolean } | null>;
       broadcastSkillsUpdated?: () => Promise<void>;
     };
 

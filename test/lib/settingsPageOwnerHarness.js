@@ -208,7 +208,6 @@ async function mountSettingsPageOwner(
       export const useAuth = () => useAuthState();
     `,
     "/EnterpriseAudioSettings": "export function EnterpriseAudioSettings() { return null; }",
-    "/LocalOffInstalledModels": "export function LocalOffInstalledModels() { return null; }",
     "/hooks/usePolicy": `export const usePolicySnapshot = () => ({status: "unmanaged", policy: null}); export const usePolicyModeOptions = modes => ({modes});`,
     "/stores/policyStore": `import { create } from "zustand"; export const usePolicyStore = create(() => ({status: "unmanaged", policy: null}));`,
     "/stores/enterpriseIdentityStore": `export const useManagedScopeResolution = () => ({kind: "manual"}); export const getManagedScopeResolution = () => ({kind: "manual"});`,

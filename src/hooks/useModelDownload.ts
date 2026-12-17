@@ -8,8 +8,6 @@ import type {
   WhisperDownloadProgressData,
 } from "../types/electron";
 
-
-
 import {
   clearMissingLocalModelSelections,
   meetingUsesLocalModel,
@@ -145,36 +143,7 @@ export function formatETA(seconds: number): string {
   return `${minutes}m ${Math.round(seconds % 60)}s`;
 }
 
-// Retrying can't change these answers; POLICY_UNRESOLVABLE can clear by itself, so
-// it isn't one. A device that can't run the model answers the same way every time.
-const TERMINAL_POLICY_ERROR_CODES: ReadonlySet<string> = new Set([
-  "POLICY_MODEL_BLOCKED",
-  "POLICY_LOCAL_MODE_BLOCKED",
-  "POLICY_APP_VERSION_BLOCKED",
-  "PARAKEET_UNSUPPORTED_OS",
-]);
-
-function isPolicyErrorCode(code: string | undefined): boolean {
-  return code?.startsWith("POLICY_") ?? false;
-}
-
-// Periodic refreshes replace the policy object, so what it decides is compared instead.
-function localModelVerdictKey(
-  state: PolicyDecisionSnapshot & { accountId: string | null },
-  scope: PolicyScope
-): string {
-  return JSON.stringify([
-    state.status,
-    state.accountId,
-    true,
-    true,
-    null,
-  ]);
-}
-
 export function getDownloadErrorMessage(t: TFunction, error: string, code?: string): string {
-  const policyMessage = (LOCAL_MODEL_REFUSAL_MESSAGE_KEYS as Record<string, string>)[code ?? ""];
-  if (policyMessage) return t(policyMessage);
   if (code === "PARAKEET_UNSUPPORTED_OS") return t("transcription.parakeet.unavailable");
   if (code === "EXTRACTION_FAILED" || error.includes("installation failed")) {
     return t("hooks.modelDownload.errors.extractionFailed");
@@ -228,28 +197,11 @@ export function useModelDownload({
     {}
   );
   const policyScope = modelType === "llm" ? "llm" : "transcription";
-  const localModelVerdict = null;
   const ownedRequestsRef = useRef(new Map<string, ModelDownloadTerminalEvent | null>());
   const settlingDownloadsRef = useRef(new Set<string>());
   const lastProgressUpdateRef = useRef<Record<string, number>>({});
   const onDownloadCompleteRef = useRef(onDownloadComplete);
   const onModelsClearedRef = useRef(onModelsCleared);
-
-  // A refusal answered the policy it was made under, so a new verdict lets the
-  // model be tried again: revoking and re-approving it mustn't leave it stuck.
-  const lastVerdictRef = useRef(localModelVerdict);
-  useEffect(() => {
-    if (lastVerdictRef.current === localModelVerdict) return;
-    lastVerdictRef.current = localModelVerdict;
-    const refused = Object.keys(downloadErrorCodes).filter((modelId) =>
-      isPolicyErrorCode(downloadErrorCodes[modelId])
-    );
-    if (refused.length === 0) return;
-    const withoutRefused = <T>(record: Record<string, T>): Record<string, T> =>
-      Object.fromEntries(Object.entries(record).filter(([id]) => !refused.includes(id)));
-    setDownloadErrors(withoutRefused);
-    setDownloadErrorCodes(withoutRefused);
-  }, [downloadErrorCodes, localModelVerdict]);
 
   useEffect(() => {
     onDownloadCompleteRef.current = onDownloadComplete;
@@ -442,8 +394,6 @@ export function useModelDownload({
   // Resolves true only when this request put the model on disk.
   const downloadModel = useCallback(
     async (modelId: string, onSelectAfterDownload?: (id: string) => void): Promise<boolean> => {
-      
-      
       if (
         ownedRequestsRef.current.has(modelId) ||
         downloads[modelId] ||
@@ -489,7 +439,7 @@ export function useModelDownload({
         if (result?.success) {
           succeeded = true;
           notifyLocalModelsChanged(modelType, "download");
-          
+
           // Only the account matters: a rotated token is the same member.
           {
             onSelectAfterDownload?.(modelId);
@@ -660,8 +610,6 @@ export function useModelDownload({
     downloads,
     downloadErrors,
     downloadErrorCodes,
-    isPolicyBlockedModel: (modelId: string): boolean =>
-      TERMINAL_POLICY_ERROR_CODES.has(downloadErrorCodes[modelId] ?? ""),
     downloadingModel,
     downloadProgress: {
       percentage: activeDownload?.progress || 0,

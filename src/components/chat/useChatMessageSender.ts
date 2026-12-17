@@ -60,7 +60,6 @@ export function useChatMessageSender({
   return useCallback(
     async (text: string, options?: SendToAIOptions) => {
       const version = persistence.getSessionVersion?.();
-      const sameRoute = () => true;
       const isCurrent = () => version === persistence.getSessionVersion?.();
       let submitted = false;
       const accepted = await submissionLockRef.current!.run(async () => {

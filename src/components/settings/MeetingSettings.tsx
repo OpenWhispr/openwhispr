@@ -1,18 +1,12 @@
-
-import { ShieldCheck } from "../icons";
-
 import { useRegistryVersion } from "../../hooks/useRegistryVersion";
 import { useShallow } from "zustand/react/shallow";
 import { useTranslation } from "react-i18next";
-import { Cloud, Key, Cpu, Network } from "../icons";
+import { Key, Cpu, Network } from "../icons";
 import {
   selectMeetingLocalModel,
   selectSavedMeetingLocalModel,
   useSettingsStore,
 } from "../../stores/settingsStore";
-
-
-import { Button } from "../ui/button";
 import { InferenceModeSelector, SettingsRow } from "../ui/SettingsSection";
 import type { InferenceModeOption } from "../ui/SettingsSection";
 import { Toggle } from "../ui/toggle";
@@ -20,14 +14,6 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 import TranscriptionModelPicker from "../TranscriptionModelPicker";
 import SelfHostedPanel from "../SelfHostedPanel";
 import type { InferenceMode } from "../../types/electron";
-import {
-  getMeetingStreamingTranscriptionProviders,
-  enterpriseProviderName,
-} from "../../models/ModelRegistry";
-
-const MEETING_BYOK_PROVIDER_IDS = getMeetingStreamingTranscriptionProviders().map(
-  (provider) => provider.id
-);
 
 export function MeetingSpeakerDetectionRow() {
   const { t } = useTranslation();
@@ -100,9 +86,6 @@ const noop = () => {};
 export function MeetingTranscriptionPanel() {
   useRegistryVersion();
   const { t } = useTranslation();
-  
-  const enterprise = useManagedScopeResolution("transcription", "managed", "realtime");
-  const enterpriseAvailable = false;
 
   const {
     meetingTranscriptionMode,
@@ -124,7 +107,6 @@ export function MeetingTranscriptionPanel() {
     setMeetingRemoteTranscriptionModel,
     selfHostedHeaders,
     setSelfHostedSttHeaders,
-    enterpriseTranscriptionSetupMode,
   } = useSettingsStore(
     useShallow((s) => ({
       meetingTranscriptionMode: s.meetingTranscriptionMode,
@@ -146,61 +128,33 @@ export function MeetingTranscriptionPanel() {
       setMeetingRemoteTranscriptionModel: s.setMeetingRemoteTranscriptionModel,
       selfHostedHeaders: s.selfHostedSttHeaders?.meeting,
       setSelfHostedSttHeaders: s.setSelfHostedSttHeaders,
-      
     }))
   );
-  
-  
-  
-  const {
-    modes: transcriptionModes,
-    effectiveMode: effectiveTranscriptionMode,
-    isModeAllowed,
-  } = ({modes:[
-
-      {
-        id: "providers",
-        label: t("settingsPage.transcription.modes.providers"),
-        description: t("settingsPage.transcription.modes.providersDesc"),
-        icon: <Key className="w-4 h-4" />,
-      },
-      {
-        id: "local",
-        label: t("settingsPage.transcription.modes.local"),
-        description: t("settingsPage.transcription.modes.localDesc"),
-        icon: <Cpu className="w-4 h-4" />,
-      },
-      {
-        id: "self-hosted",
-        label: t("settingsPage.transcription.modes.selfHosted"),
-        description: t("settingsPage.transcription.modes.selfHostedDesc"),
-        icon: <Network className="w-4 h-4" />,
-      },
-      ...(enterpriseAvailable
-        ? [
-            {
-              id: "enterprise" as const,
-              label: t("settingsPage.transcription.modes.enterprise"),
-              description: t("settingsPage.transcription.modes.enterpriseDesc"),
-              icon: <ShieldCheck className="w-4 h-4" />,
-            },
-          ]
-        : []),
-    ],effectiveMode:meetingTranscriptionMode});
+  const transcriptionModes: InferenceModeOption[] = [
+    {
+      id: "providers",
+      label: t("settingsPage.transcription.modes.providers"),
+      description: t("settingsPage.transcription.modes.providersDesc"),
+      icon: <Key className="w-4 h-4" />,
+    },
+    {
+      id: "local",
+      label: t("settingsPage.transcription.modes.local"),
+      description: t("settingsPage.transcription.modes.localDesc"),
+      icon: <Cpu className="w-4 h-4" />,
+    },
+    {
+      id: "self-hosted",
+      label: t("settingsPage.transcription.modes.selfHosted"),
+      description: t("settingsPage.transcription.modes.selfHostedDesc"),
+      icon: <Network className="w-4 h-4" />,
+    },
+  ];
   const handleTranscriptionModeSelect = (mode: InferenceMode) => {
-    
-    
-    // Only the explicit enterprise controls change the setup mode dictation and uploads
-    // share. Managed setup outranks the personal mode, which stays as the user left it
-    // so "Use personal setup" returns to it.
-    if (mode === "enterprise") {
-      useSettingsStore.getState().setEnterpriseTranscriptionSetupMode("managed");
-      return;
-    }
-    if (mode === effectiveTranscriptionMode) return;
+    if (mode === meetingTranscriptionMode) return;
     setMeetingTranscriptionMode(mode);
     setMeetingUseLocalWhisper(mode === "local");
-    setMeetingCloudTranscriptionMode(("byok"));
+    setMeetingCloudTranscriptionMode("byok");
   };
 
   const renderTranscriptionPicker = (mode: "cloud" | "local") => (
@@ -224,37 +178,16 @@ export function MeetingTranscriptionPanel() {
     />
   );
 
-  // Only true when the org's policy actually allows the enterprise
-  // transcription mode — an empty list can also mean e.g. a self-hosted-only
-  // policy, where this specific explanation would be false.
-  const emptyListIsEnterpriseOnly =
-    transcriptionModes.length === 0;
-
   return (
     <div className="space-y-3">
-      
-      
-      {emptyListIsEnterpriseOnly && (
-        <p className="text-sm text-secondary">
-          {t("settingsPage.transcription.meetingEnterpriseOnly")}
-        </p>
-      )}
-      {((
-        <InferenceModeSelector
-          modes={
-            (transcriptionModes)
-          }
-          activeMode={(effectiveTranscriptionMode)}
-          onSelect={handleTranscriptionModeSelect}
-        />
-      ))}
-
-
-      {(effectiveTranscriptionMode === "providers") &&
-        renderTranscriptionPicker("cloud")}
-      {(effectiveTranscriptionMode === "local") &&
-        renderTranscriptionPicker("local")}
-      {(effectiveTranscriptionMode === "self-hosted") && (
+      <InferenceModeSelector
+        modes={transcriptionModes}
+        activeMode={meetingTranscriptionMode}
+        onSelect={handleTranscriptionModeSelect}
+      />
+      {meetingTranscriptionMode === "providers" && renderTranscriptionPicker("cloud")}
+      {meetingTranscriptionMode === "local" && renderTranscriptionPicker("local")}
+      {meetingTranscriptionMode === "self-hosted" && (
         <SelfHostedPanel
           service="transcription"
           url={meetingRemoteTranscriptionUrl}

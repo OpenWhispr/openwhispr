@@ -158,41 +158,9 @@ const TRANSCRIPTION_ERROR_KEYS: Record<string, string> = {
   CHUNK_LOSS_EXCEEDED: "chunkLossExceeded",
   CUSTOM_ENDPOINT_INVALID: "customEndpointInvalid",
   STREAMING_ONLY_PROVIDER: "streamingOnlyProvider",
-  // Server refusals under org policy. Uploads always send their source, so a
-  // purpose refusal here can only be the upload control's.
-  POLICY_AUDIO_UPLOAD_DISABLED: "disabledByOrg",
-  AUDIO_PURPOSE_REQUIRED: "disabledByOrg",
 };
 
-// Why policy refuses a meeting recording, as an i18n key.
-
-
-// Why policy refuses an upload, as an i18n key.
-export function uploadRestrictionKey(policy: PolicyDecisionSnapshot): string {
-  if (policy.status !== "managed" || !policy.policy) return "common.policyUnresolved";
-  return policy.policy.features.audioUploadEnabled === false
-    ? "notes.upload.disabledByOrg"
-    : "common.policyTranscriptionRestricted";
-}
-
-// Org-policy refusals from main or the server. Every later upload would meet
-// the same refusal, so a batch stops at the first one.
-const UPLOAD_POLICY_REFUSAL_CODES = new Set([
-  "POLICY_AUDIO_UPLOAD_DISABLED",
-  "AUDIO_PURPOSE_REQUIRED",
-  "POLICY_UNRESOLVABLE",
-  "POLICY_MODEL_BLOCKED",
-  "POLICY_LOCAL_MODE_BLOCKED",
-  "POLICY_APP_VERSION_BLOCKED",
-]);
-
-export function isUploadPolicyRefusal(failure: unknown): boolean {
-  const code = (failure as { code?: string } | null | undefined)?.code;
-  return !!code && UPLOAD_POLICY_REFUSAL_CODES.has(code);
-}
-
-// A coded failure arrives either as a returned result (BYOK, local) or as a
-// thrown error — OpenWhispr Cloud rethrows it through withSessionRefresh — so
+// A coded failure arrives either as a returned result or as a thrown error, so
 // every call site resolves the key from whichever shape it is holding.
 export function transcriptionErrorKey(failure: unknown): string | undefined {
   const code = (failure as { code?: string } | null | undefined)?.code;

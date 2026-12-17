@@ -949,15 +949,12 @@ export const useAudioRecording = (toast, options = {}) => {
               onOnboardingAssistantCommandRef.current?.(command);
             } else {
               // A conversational wake-word command is answered in the agent window.
-              // Main and the agent window both verify the originating workspace before dispatch.
               const inferenceRoute = "personal";
-              const workspaceId = undefined;
               void Promise.resolve(
                 window.electronAPI?.submitAgentCommand?.({
                   ...command,
                   spokenAt: result.analyticsOccurredAt,
                   inferenceRoute,
-                  workspaceId,
                   selectedContext: selectedContext
                     ? { text: selectedContext.text, source: "external" }
                     : null,

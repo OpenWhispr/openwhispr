@@ -77,7 +77,6 @@ let loadGeneration = 0;
 let treeLoadGeneration = 0;
 let spacesLoadGeneration = 0;
 let foldersLoadGeneration = 0;
-let accountGeneration = 0;
 // Folder navigation requested before folders load; consumed once by initializeNotesTree.
 let pendingFolderPreset: number | null = null;
 
@@ -329,20 +328,12 @@ async function withOpenNote(key: string, items: NoteItem[]): Promise<NoteItem[]>
  */
 export async function ensureNoteLoaded(id: number): Promise<void> {
   if (getNoteFromStore(id)) return;
-  const accountGen = accountGeneration;
   const note = await window.electronAPI.getNote(id);
-  if (accountGen !== accountGeneration || !note || note.deleted_at) return;
+  if (!note || note.deleted_at) return;
   const key = noteContainerKey(note);
   await ensureContainerLoaded(key);
-  if (accountGen !== accountGeneration) return;
   const refreshed = await window.electronAPI.getNote(id);
-  if (
-    accountGen !== accountGeneration ||
-    !refreshed ||
-    refreshed.deleted_at ||
-    noteContainerKey(refreshed) !== key
-  )
-    return;
+  if (!refreshed || refreshed.deleted_at || noteContainerKey(refreshed) !== key) return;
   const state = useNoteStore.getState();
   if (findNoteInState(state, id)) return;
   applyContainers({
@@ -559,7 +550,7 @@ export async function createFolder(
 ): Promise<{ success: boolean; folder?: FolderItem; error?: string } & FolderNameClash> {
   // Main reads its third argument as a write guard; the UI's folder writes
   // carry none, as on main, and an explicit null would read as a stale write.
-  const result = await window.electronAPI.createFolder(name, spaceId, undefined, parentFolderId);
+  const result = await window.electronAPI.createFolder(name, spaceId, parentFolderId);
   if (result.success && result.folder) {
     await loadFolders();
   }

@@ -3,8 +3,6 @@ import { useTranslation } from "react-i18next";
 import { cn } from "../lib/utils";
 import { BrandMarkIcon } from "../dictation/BrandMarkIcon";
 import AssistantNoteUndoListener from "../notes/AssistantNoteUndoListener";
-import { mirrorActiveAccountScope } from "../../lib/accountScopeMirror";
-import { subscribeAuthBoundary } from "../../lib/authRequestContext";
 
 
 
@@ -34,7 +32,6 @@ import {
   type ToneAppCategory,
 } from "../../config/toneStyle";
 import { useSkillApprovalStore } from "../../stores/skillApprovalStore";
-import { useNoteApprovalStore } from "../../stores/noteApprovalStore";
 import { INTERACTION_TOOL_NAMES } from "../../services/tools/interactionTools";
 import type { ChatImageAttachment, Message } from "../chat/types";
 import { unsentForkContext, type AgentSelectionContext } from "../../utils/agentSelectionContext";
@@ -220,9 +217,6 @@ export default function AgentWindow() {
   // An i18n key explaining why the assistant can't run, shown in the modal.
   const [refusal, setRefusal] = useState<string | null>(null);
 
-  // The sandboxed window can't resolve a session; policy follows main's account.
-  useEffect(() => mirrorActiveAccountScope(), []);
-
   const onRegenerateFailed = useCallback(
     () => dispatch({ type: "notice", notice: "agentWindow.notices.regenerateFailed" }),
     [dispatch]
@@ -278,10 +272,9 @@ export default function AgentWindow() {
   const interactions = useAgentInteractionStore((store) => store.entries);
   const approvals = useConnectorApprovalStore((store) => store.entries);
   const skillApprovals = useSkillApprovalStore((store) => store.entries);
-  const noteApprovals = useNoteApprovalStore((store) => store.entries);
   const pendingCards = useMemo(
-    () => findPendingCards(shown, interactions, approvals, { skillApprovals, noteApprovals }),
-    [approvals, interactions, noteApprovals, shown, skillApprovals]
+    () => findPendingCards(shown, interactions, approvals, { skillApprovals }),
+    [approvals, interactions, shown, skillApprovals]
   );
   const pendingCard = pendingCards[0] ?? null;
   // What the composer answers: a restored question too, though nothing waits on it.
@@ -290,9 +283,8 @@ export default function AgentWindow() {
       findPendingCard(shown, interactions, approvals, {
         includeRestored: true,
         skillApprovals,
-        noteApprovals,
       }),
-    [approvals, interactions, noteApprovals, shown, skillApprovals]
+    [approvals, interactions, shown, skillApprovals]
   );
   // A card waiting on the user or sending carries the turn: the pill reads as
   // at rest. Stop stays only beside a card with no dismiss control of its own
@@ -929,20 +921,6 @@ export default function AgentWindow() {
     if (selectionEditRef.current) dropTake();
     else cancelTurn();
   }, [cancelCaretDelivery, cancelTurn, dropTake, replyId]);
-  useEffect(() => {
-    const reset = (): void => {
-      dropTake();
-      stopReading();
-      dispatch({ type: "setDraft", draft: "" });
-    };
-    // A take or draft begun on the agent's managed route never goes to another provider.
-    const offRoute = () => {};
-    const offAuth = subscribeAuthBoundary(reset);
-    return () => {
-      offRoute();
-      offAuth();
-    };
-  }, [dispatch, dropTake, stopReading]);
   // Bumped when the user opens another chat, so the list starts again at the
   // newest message instead of wherever the previous chat was scrolled.
   const [openedChat, setOpenedChat] = useState(0);

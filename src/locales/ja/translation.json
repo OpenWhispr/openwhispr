@@ -2448,9 +2448,7 @@
         "openwhisprDesc": "信頼できる精度。設定不要。",
         "providersDesc": "自分のAPIキーを使用。",
         "localDesc": "端末上のモデル。完全プライベート。",
-        "selfHostedDesc": "自前サーバーをネットワーク上に。",
-        "enterprise": "エンタープライズクラウド",
-        "enterpriseDesc": "音声は組織自身のクラウドに送信されます。"
+        "selfHostedDesc": "自前サーバーをネットワーク上に。"
       },
       "openwhisprCloud": "OpenWhispr Cloud",
       "openwhisprCloudDescription": "信頼できる精度。設定不要。",
@@ -2544,7 +2542,6 @@
           }
         }
       },
-      "meetingEnterpriseOnly": "組織はエンタープライズクラウドの文字起こしのみを許可しており、会議の録音にはまだ対応していません。",
       "meetingCloudSignedOut": "サインアウト中は OpenWhispr Cloud でノート録音を開始できません。上で別のエンジンを選択してください。"
     },
     "intelligence": {
@@ -4577,11 +4574,8 @@
       "title": "議事録",
       "description": "文字起こしと構造化されたサマリー",
       "back": "戻る",
-      "restrictedByOrg": "会議の文字起こしは組織によって制限されています。",
       "unsupportedProvider": "ノート録音ではライブ文字起こしに {{provider}} を利用できません。設定を開き、ローカルまたはストリーミング対応プロバイダーを選択してください。",
       "noProviderSelected": "ノート録音のプロバイダーが選択されていません。設定を開き、ローカルまたはストリーミング対応プロバイダーを選択してください。",
-      "signInRequired": "ノート録音にはサインインが必要です。サインインしてください。",
-      "signInExpired": "サインインの有効期限が切れたため、ノート録音の接続を更新できず、録音が停止する可能性があります。この録音が終わったら、もう一度サインインしてください。",
       "systemAudioSilent": {
         "title": "会議の音声がまだ検出されていません",
         "description": "これまでのところ、音声を拾っているのはマイクのみです。ビデオ会議中の場合は、会議の音声がこのコンピューターで再生されており、ミュートになっていないことを確認してください。対面で録音している場合は、この通知は無視してかまいません。マイクが室内の音を拾います。"
@@ -4610,9 +4604,7 @@
       },
       "externalAttendeesBlocked": "この会議には組織外の参加者がいます。組織のポリシーにより、この会議の文字起こしは許可されていません。",
       "externalAttendeesUnverifiable": "OpenWhispr は招待者全員の所属を確認できませんでした。組織で文字起こしが許可されているのは内部会議のみです。",
-      "externalAttendeesStopped": "組織外の人が招待されているため、録音を停止しました。引き続きメモを取れます。",
       "participantNoticeRequired": "録音前に参加者全員にお知らせください",
-      "participantNoticeRefused": "組織のポリシーにより、録音前に全員へ知らせる必要があります。確認のため、もう一度録音を開始してください。",
       "participantNotice": "この会議では OpenWhispr を使って文字起こしを行います。",
       "participantNoticeInstructions": "次の通知文を読み上げるか、会議のチャットに投稿してください。全員に伝えた後に録音が始まります。",
       "copyParticipantNotice": "通知文をコピー",
@@ -4622,8 +4614,6 @@
       "participantNoticeCopyFailed": "通知文をコピーできませんでした。代わりに読み上げてください。全員に伝えた後に録音が始まります。",
       "participantNoticeCopiedLabel": "コピー済み",
       "retryParticipantNotice": "もう一度送信",
-      "participantNoticePosted": "会議チャットに参加者への通知を送信しました",
-      "participantNoticePostedInClient": "{{client}} チャットに参加者への通知を送信しました",
       "participantNoticeReasons": {
         "permissionDenied": "アクセシビリティ権限が付与されていないため、OpenWhispr は自動送信できませんでした。システム設定で許可するか、手動で全員に伝えてください。",
         "unsupportedPlatform": "このデバイスではチャットへの自動通知はまだ利用できません。録音前に全員へ伝えてください。",
@@ -4640,20 +4630,11 @@
       "internalAttendeesQuestion": "この会議の参加者は全員、あなたの組織に所属していますか？",
       "internalAttendeesConfirm": "はい、開始します",
       "internalAttendeesContinue": "はい、続行します",
-      "recordingDisabledByOrg": "組織によって会議の録音が無効にされています。",
       "stoppedSarvamKeyChanged": "Sarvam の API キーが変更されたため、録音を停止しました。",
       "recordingInAnotherNote": "別のノートで録音中です。ここで録音を開始するには、先にそちらの録音を停止してください。",
       "recordingSwitched": "このミーティングを文字起こしするため、「{{title}}」の録音を停止しました。",
       "recordingSwitchedUntitled": "このミーティングを文字起こしするため、前の録音を停止しました。",
       "noteUnavailable": "このノートは利用できなくなったため、録音を開始しませんでした。",
-      "meetingLimitReached": "今月のクラウド会議文字起こしの時間を使い切りました。引き続きクラウドで会議を文字起こしするには、アップグレードしてください。",
-      "meetingHoursUsedUp": {
-        "title": "今月のクラウド会議時間を使い切りました",
-        "description": "この会議は最後まで文字起こしされました。引き続きクラウドで会議を文字起こしするには、アップグレードしてください。"
-      },
-      "stoppedAccountChanged": "サインアウトまたはアカウントの切り替えにより、録音を停止しました。",
-      "stoppedPolicyUnresolved": "組織の設定を確認できなかったため、録音を停止しました。",
-      "stoppedWorkspaceChanged": "ワークスペースを切り替えたため、録音を停止しました。",
       "recordingCopy": {
         "title": "録音を新しいメモに移しました",
         "description": "「{{title}}」は録音中に削除されました。文字起こしはプライベートの新しいメモに保存されます。",
@@ -4886,9 +4867,6 @@
         "signoffLabel": "メール署名",
         "signoffTrigger": "署名",
         "signoffGreeting": "よろしくお願いいたします。",
-        "referralLabel": "紹介リンク",
-        "referralTrigger": "OpenWhispr を共有",
-        "referralReplacement": "OpenWhispr を試してみてください。こちらのリンクから1か月無料で使えます: {{link}}",
         "quickLinkLabel": "クイックリンク",
         "quickLinkTrigger": "リンクを共有",
         "quickLinkPrefix": "こちらをご確認ください:"
@@ -4931,48 +4909,22 @@
     },
     "agentDefault": "デフォルトで追加済み",
     "shared": {
-      "allWords": "すべての単語",
       "personal": "個人",
-      "group": "共有",
-      "allShared": "すべて",
-      "everyoneAt": "{{workspace}} の全員",
-      "hidden": "非表示",
       "add": {
-        "placeholder": "カンマ区切りで単語を追加",
-        "to": "{{list}} に追加",
-        "chooseList": "追加先のリストを選択",
-        "hiddenForYou": "{{list}} で非表示にしています",
-        "notAdded_one": "{{count}} 個の単語を追加できませんでした：{{words}}",
-        "notAdded_other": "{{count}} 個の単語を追加できませんでした：{{words}}"
+        "placeholder": "カンマ区切りで単語を追加"
       },
       "alreadyIn": "{{list}} に追加済み",
       "importTo": "{{list}} にインポート",
       "actions": {
-        "share": "共有",
         "edit": "編集",
         "delete": "削除",
-        "hide": "自分には非表示",
-        "deleteForEveryone": "全員から削除",
-        "unhide": "再表示",
-        "shareWord": "{{word}} を共有",
-        "deleteWord": "{{word}} を削除",
-        "hideWord": "{{word}} を自分には非表示",
-        "deleteForEveryoneWord": "{{word}} を全員から削除",
-        "unhideWord": "{{word}} を再表示"
-      },
-      "attribution": {
-        "you": "あなた",
-        "former": "元メンバー"
+        "deleteWord": "{{word}} を削除"
       },
       "toolbar": {
         "search": "検索",
         "searchPlaceholder": "このリストを検索",
         "closeSearch": "検索を閉じる",
-        "sort": "並べ替え",
-        "sync": "今すぐ同期",
-        "syncedAgo": "{{time}}前に同期",
-        "syncedJustNow": "たった今同期",
-        "notSynced": "まだ同期されていません"
+        "sort": "並べ替え"
       },
       "sort": {
         "az": "A–Z",
@@ -4980,76 +4932,17 @@
         "newest": "新しい順",
         "oldest": "古い順"
       },
-      "memberCount_one": "{{count}} 人のメンバー",
-      "memberCount_other": "{{count}} 人のメンバー",
-      "emptyList": "{{list}} にはまだ単語がありません",
-      "allHiddenList": "{{list}} の単語はすべて自分には非表示になっています",
       "noMatches": "「{{query}}」に一致する単語はありません",
-      "deletedForEveryone": "「{{word}}」を全員から削除しました",
       "undo": "元に戻す",
-      "errors": {
-        "generic": "{{list}} を更新できませんでした。もう一度お試しください。",
-        "listFull": "{{list}} がいっぱいです",
-        "planRequired": "共有辞書には Business プランが必要なため、{{list}} は変更されませんでした",
-        "ssoRequired": "{{list}} を変更するには、会社の SSO でサインインしてください",
-        "notMember": "{{list}} にアクセスできなくなりました",
-        "invalid": "{{list}} に追加できるのは短い用語だけです（64 文字・6 語まで。カンマ、文末の句読点、< > { } [ ] ` | などの記号は使えません）",
-        "recentlyDeleted": "この単語は {{list}} から削除されたばかりです。もう一度追加してください。"
-      },
-      "deleteOneTitle": "「{{word}}」を削除しますか？",
-      "deleteDescription": "{{list}} の全員に適用されます。",
-      "deleteManyTitle_one": "{{count}} 個の単語を削除しますか？",
-      "deleteManyTitle_other": "{{count}} 個の単語を削除しますか？",
-      "deletedManyForEveryone_one": "{{count}} 個の単語を全員から削除しました",
-      "deletedManyForEveryone_other": "{{count}} 個の単語を全員から削除しました",
       "deletedPersonalMany_one": "{{count}} 個の単語を削除しました",
       "deletedPersonalMany_other": "{{count}} 個の単語を削除しました",
       "selection": {
         "count_one": "{{count}} 件を選択中",
         "count_other": "{{count}} 件を選択中",
         "selectAll": "{{total}} 件すべてを選択",
-        "shareWith": "共有先…",
         "clear": "選択を解除",
         "selectWord": "{{word}} を選択",
         "label": "選択した単語"
-      },
-      "share": {
-        "titleOne": "「{{word}}」の共有先",
-        "titleMany_one": "{{count}} 個の単語の共有先",
-        "titleMany_other": "{{count}} 個の単語の共有先",
-        "alreadyShared": "共有済み",
-        "movesOutOne": "個人から移動します",
-        "movesOutMany": "個人から移動します",
-        "partial_one": "{{total}} 個中 {{moved}} 個の単語を共有しました。{{count}} 個は共有されませんでした。",
-        "partial_other": "{{total}} 個中 {{moved}} 個の単語を共有しました。{{count}} 個は共有されませんでした。",
-        "reasons": {
-          "personalChanged": "別のデバイスで単語が変更されました。もう一度お試しください。",
-          "network": "接続を確認して、もう一度お試しください。",
-          "aListFull": "リストがいっぱいです"
-        }
-      },
-      "locked": {
-        "noWorkspace": "共有辞書は Business プランに含まれています。チームの専門用語、製品名、略語を全員と共有できます。",
-        "upgradeAdmin": "共有辞書は Business プランに含まれています。{{workspace}} をアップグレードすると、全員が同じ単語を使えます。",
-        "upgradeMember": "共有辞書は Business プランに含まれています。{{workspace}} のアップグレードを管理者に依頼してください。",
-        "paused_one": "{{workspace}} の共有単語 {{count}} 個は一時停止中です。Business にアップグレードすると、再び音声入力で使えます。",
-        "paused_other": "{{workspace}} の共有単語 {{count}} 個は一時停止中です。Business にアップグレードすると、再び音声入力で使えます。",
-        "workspaceTitle": "ワークスペースの全員",
-        "workspaceDescription": "会社全体で使う単語",
-        "spaceTitle": "スペースごとのリスト",
-        "spaceDescription": "1 つのチームだけが必要とする単語",
-        "wordCount_one": "{{count}} 個の単語",
-        "wordCount_other": "{{count}} 個の単語",
-        "lockLabel": "Business プランに含まれます",
-        "ssoRequired": "{{workspace}} では会社の SSO が必要です。サインアウトしてから SSO でサインインし直すと、共有単語を使えます。",
-        "noAccess": "{{workspace}} の共有単語にアクセスできなくなりました。心当たりがない場合は管理者にお問い合わせください。",
-        "pausedMember_one": "{{workspace}} の共有単語 {{count}} 個は一時停止中です。管理者またはオーナーに Business へのアップグレードを依頼すると、再び音声入力で使えます。",
-        "pausedMember_other": "{{workspace}} の共有単語 {{count}} 個は一時停止中です。管理者またはオーナーに Business へのアップグレードを依頼すると、再び音声入力で使えます。"
-      },
-      "empty": {
-        "body": "このチームが使う用語を追加するか、個人リストから共有しましょう。{{list}} の全員（{{count}} 人）に届きます。",
-        "import": "リストをインポート",
-        "shareFromPersonal": "個人から共有"
       },
       "arrival": {
         "title_one": "チームの単語を {{count}} 件追加しました",
@@ -5057,26 +4950,7 @@
         "description": "{{workspace}} の共有単語が、音声入力と会議ノートに適用されるようになりました。",
         "descriptionNoWorkspace": "チームの共有単語が、音声入力と会議ノートに適用されるようになりました。",
         "viewWords": "単語を表示"
-      },
-      "lockedEntry": "ロック中",
-      "notTermLike": "共有リストに追加できるのは短い用語だけです（64 文字・6 語まで。カンマ、文末の句読点、< > { } [ ] ` | などの記号、不可視文字は使えません）",
-      "notUsed": "音声入力では使われません",
-      "notUsedTooltip": "64 文字または 6 語を超える共有単語や、カンマ・文末の句読点・< > { } [ ] ` | などの記号・不可視文字を含む共有単語は音声入力で使われません",
-      "badgeMore": "{{list}} +{{extra}}",
-      "skipped_one": "{{count}} 個の単語を除外しました：{{words}}",
-      "skipped_other": "{{count}} 個の単語を除外しました：{{words}}",
-      "partial": {
-        "add_one": "{{total}} 個中 {{applied}} 個の単語を {{list}} に追加しました。{{count}} 個は追加されませんでした。",
-        "add_other": "{{total}} 個中 {{applied}} 個の単語を {{list}} に追加しました。{{count}} 個は追加されませんでした。",
-        "hide_one": "{{total}} 個中 {{applied}} 個の単語を自分だけ非表示にしました。{{count}} 個は非表示になりませんでした。",
-        "hide_other": "{{total}} 個中 {{applied}} 個の単語を自分だけ非表示にしました。{{count}} 個は非表示になりませんでした。",
-        "unhide_one": "{{total}} 個中 {{applied}} 個の単語を再表示しました。{{count}} 個はまだ非表示です。",
-        "unhide_other": "{{total}} 個中 {{applied}} 個の単語を再表示しました。{{count}} 個はまだ非表示です。",
-        "delete_one": "{{total}} 個中 {{applied}} 個の単語を全員から削除しました。{{count}} 個は削除されませんでした。",
-        "delete_other": "{{total}} 個中 {{applied}} 個の単語を全員から削除しました。{{count}} 個は削除されませんでした。"
-      },
-      "hiddenWord": "「{{word}}」を自分だけ非表示にしました",
-      "stillIn": "「{{word}}」はまだ {{list}} にあります"
+      }
     }
   },
   "referral": {
@@ -5298,7 +5172,6 @@
     "getHelp": "ヘルプ",
     "limitReached": "週間のクラウド上限に達しました",
     "limitReachedDescription": "Pro にアップグレードして無制限にご利用ください。",
-    "viewPlans": "プランを見る",
     "upgradeTitle": "Pro にアップグレード",
     "upgradeDescription": "無制限・高精度・高速の文字起こし。",
     "upgradeInstantSetup": "すぐに使える",

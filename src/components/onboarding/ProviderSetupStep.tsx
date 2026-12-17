@@ -24,8 +24,6 @@ import { useSettingsStore } from "../../stores/settingsStore";
 import { normalizeBaseUrl } from "../../config/constants";
 import { withHttpsScheme } from "../../utils/urlUtils";
 
-
-
 import {
   getDictationTranscriptionProviders,
   modelRegistry,
@@ -243,19 +241,19 @@ export function ByokProviderStep({
   const registryVersion = useRegistryVersion();
   const { t } = useTranslation();
   const store = useSettingsStore();
-  
+
   const modelAllowed = () => true;
   const assistant = stepId === "byok-assistant";
   const scope = assistant ? "llm" : "transcription";
-  
+
   const providers = useMemo(
     () =>
       assistant
-          ? modelRegistry.getCloudProviders()
-          : getDictationTranscriptionProviders().map((provider) => ({
-              ...provider,
-              models: provider.models.filter((model) => true),
-            })),
+        ? modelRegistry.getCloudProviders()
+        : getDictationTranscriptionProviders().map((provider) => ({
+            ...provider,
+            models: provider.models.filter((model) => true),
+          })),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the catalog changes in place; its version is the signal
     [assistant, modelAllowed, null, scope, registryVersion]
   );
@@ -379,8 +377,7 @@ export function ByokProviderStep({
 
   const currentProvider = providers.find((provider) => provider.id === selectedProvider);
   const models = currentProvider?.models ?? [];
-  const visibleModel =
-    (selectedModel);
+  const visibleModel = selectedModel;
   const chooseModel = (model: string): void => {
     setSelectedModel(model);
   };
@@ -400,10 +397,7 @@ export function ByokProviderStep({
     // one can't be picked again from the list.
     const provider = providers.find((item) => item.id === providerId);
     const fallbackModel =
-      providerId === seed.provider &&
-      seed.model
-        ? seed.model
-        : pickDefaultModelId(provider);
+      providerId === seed.provider && seed.model ? seed.model : pickDefaultModelId(provider);
     setSelectedProvider(providerId);
     setSelectedModel(fallbackModel);
     setDraftApiKey(providerCredential(providerId, store).value);
@@ -458,7 +452,6 @@ export function ByokProviderStep({
   };
 
   const commitAndProceed = () => {
-    
     let transcriptionModel: string | undefined = selectedModel;
     if (selfHosted) {
       const committedBaseUrl = withHttpsScheme(draftBaseUrl);
@@ -509,7 +502,7 @@ export function ByokProviderStep({
       <SetupStageStepper stepId={stepId} />
 
       <div className="mt-3 space-y-3">
-        {((
+        {
           <button
             type="button"
             role="checkbox"
@@ -517,7 +510,6 @@ export function ByokProviderStep({
             onClick={toggleSelfHosted}
             className="flex items-center gap-2 text-xs text-[var(--onboarding-text-primary)]"
           >
-            
             <span
               className={`flex size-5 shrink-0 items-center justify-center rounded-[5.5px] border border-[var(--onboarding-control-border)] ${
                 selfHosted
@@ -530,7 +522,7 @@ export function ByokProviderStep({
             </span>
             {t("onboarding.rehaul.provider.selfHosted")}
           </button>
-        ))}
+        }
 
         {selfHosted ? (
           <>

@@ -5,7 +5,7 @@ import { useShallow } from "zustand/react/shallow";
 import { useGpuBannerAvailability } from "../hooks/useGpuBannerAvailability";
 
 
-import { selectPolicyEffectiveSettings, useSettingsStore } from "../stores/settingsStore";
+import { useSettingsStore } from "../stores/settingsStore";
 import type { SettingsNavigationStore } from "../stores/settingsNavigationStore";
 import { getCachedPlatform } from "../utils/platform";
 import { Button } from "./ui/button";

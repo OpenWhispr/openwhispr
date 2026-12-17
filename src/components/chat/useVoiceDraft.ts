@@ -16,7 +16,6 @@ import {
 
 import i18n from "../../i18n";
 import { analyserRms } from "../../utils/audioLevel";
-import { subscribeAuthBoundary } from "../../lib/authRequestContext";
 import {
   canUseStreamingForByokOnlyProvider,
   startVoiceDraftStream,
@@ -405,13 +404,6 @@ export function useVoiceDraft({
 
   // Discard silently if the surface unmounts mid-take.
   useEffect(() => cancel, [cancel]);
-  useEffect(
-    () =>
-      subscribeAuthBoundary(() => {
-        cancel();
-      }),
-    [cancel]
-  );
 
   return { status, elapsed, readLevel, start, stop, cancel, streamingOnlyProvider };
 }

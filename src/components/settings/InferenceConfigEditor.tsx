@@ -7,7 +7,6 @@ import {
   LLM_ENTERPRISE_POLICY_PROVIDER_IDS,
   LLM_POLICY_PROVIDER_IDS,
   useSettingsStore,
-  selectPolicyEffectiveSettings,
   selectResolvedLLMConfig,
   setResolvedLLMConfig,
   type ResolvedLLMConfig,
@@ -26,11 +25,9 @@ import {
   type InferenceScope,
   type InferenceScopeDefinition,
 } from "../../config/inferenceScopes";
-import { enterpriseProviderName } from "../../models/ModelRegistry";
 import { AUTO_REASONING_EFFORT, isReasoningEffortSupported } from "../../models/reasoningEffort";
 import { selectableReasoningEffort } from "../../services/ai/chatRequestBody";
 import { offersThinkingToggle } from "../../services/ai/thinkingSuppression";
-
 
 import { modeSwitchPatch } from "../../utils/llmModeSwitch";
 import TestConnectionButton from "../TestConnectionButton";
@@ -58,7 +55,7 @@ export default function InferenceConfigEditor({
 }: InferenceConfigEditorProps) {
   useRegistryVersion();
   const { t } = useTranslation();
-  
+
   const definition: InferenceScopeDefinition = INFERENCE_SCOPES[scope];
   const config = useSettingsStore(
     useShallow((settings): ResolvedLLMConfig => {
@@ -72,17 +69,10 @@ export default function InferenceConfigEditor({
   );
   const keepLocalModelLoaded = useSettingsStore((s) => s.keepLocalModelLoaded);
   const setKeepLocalModelLoaded = useSettingsStore((s) => s.setKeepLocalModelLoaded);
-  
-  const setEnterpriseSetupMode = useSettingsStore((s) => s.setEnterpriseSetupMode);
-  
-  
-  
-  // Under an Anthropic-only policy personal setup has nothing to run on.
-  
 
-  const { modes, effectiveMode, isModeAllowed } = ({modes:(
+  const { modes, effectiveMode } = {
+    modes: (
       [
-
         {
           id: "providers",
           label: t("settingsPage.aiModels.modes.providers"),
@@ -108,7 +98,9 @@ export default function InferenceConfigEditor({
           icon: <Building2 className="w-4 h-4" />,
         },
       ] as InferenceModeOption[]
-    ).filter((mode) => !allowedModes || allowedModes.includes(mode.id)),effectiveMode:config.mode});
+    ).filter((mode) => !allowedModes || allowedModes.includes(mode.id)),
+    effectiveMode: config.mode,
+  };
 
   const setField =
     <K extends keyof Omit<typeof config, "scope">>(field: K) =>
@@ -117,8 +109,6 @@ export default function InferenceConfigEditor({
     };
 
   const handleModeSelect = (mode: InferenceMode) => {
-    
-    
     if (mode === effectiveMode) return;
 
     setResolvedLLMConfig(
@@ -162,13 +152,8 @@ export default function InferenceConfigEditor({
       ? selectableReasoningEffort(config.provider, config.model, config, config.cloudBaseUrl)
       : null;
 
-  
-
-  
-
   return (
     <div className="space-y-3">
-      
       {modes.length > 1 && (
         <InferenceModeSelector
           modes={modes}

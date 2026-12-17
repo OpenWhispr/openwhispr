@@ -6,30 +6,12 @@ const {
   slicePcm16kBuffers,
   transcribeSelfHostedMeetingChunk,
 } = require("./selfHostedMeetingTranscription.js");
-const {
-  registryData: modelRegistryData,
-  getRunnableSpeechModel,
-  listRunnableLocalModels,
-} = require("../models/registryData.js");
+const { registryData: modelRegistryData } = require("../models/registryData.js");
 const { transcribeWithDictionary } = require("./localWhisperDictionary");
 const { HostedSttStreaming } = require("./hostedSttStreaming");
-const {
-  HOSTED_STT_PROVIDER,
-  HOSTED_STT_WIRE_PROVIDER,
-  HOSTED_STT_WIRE_PIPELINE_FIELD,
-  HOSTED_STT_WIRE_LANGUAGE_ROUTING_FIELD,
-  HOSTED_STT_WIRE_CLEANUP_FIELD,
-} = require("./hostedSttProtocol");
+const { HOSTED_STT_PROVIDER } = require("./hostedSttProtocol");
 const { WARM_IDLE_TIMEOUT_MS } = require("./warmConnectionIdleTimer");
-const {
-  ipcMain,
-  app,
-  shell,
-  BrowserWindow,
-  systemPreferences,
-  net,
-  session,
-} = require("electron");
+const { ipcMain, app, shell, BrowserWindow, systemPreferences, net } = require("electron");
 const path = require("path");
 const fs = require("fs");
 const os = require("os");
@@ -54,26 +36,11 @@ const {
   WHISPER_GPU_FAILURE_REASON_KEYS,
 } = require("./whisperGpuFailureReason");
 const { BYOK_API_KEYS } = require("../config/secretKeys");
-const { dictionaryWordKey } = require("../utils/dictionaryWordKey");
-const tokenStore = require("./tokenStore");
-const accountScopeBinding = require("./accountScopeBinding");
-const {
-  getAuthBasePath,
-  getRendererAuthUrl: getRendererAuthUrlFor,
-  getSessionUrl,
-} = require("./authSessionUrl");
 const { createNoteFilesSync } = require("./noteFilesSync");
 
-const { captureAuthFence, createCloudApiRequestHandler } = require("./cloudApiRequest");
 const { decodeLeaderboardPngDataUrl, leaderboardImageFilename } = require("./leaderboardImage");
-const { withPolicyRequestHeaders } = require("./policyRequestHeaders");
 const { extractAnthropicText, describeMissingAnthropicText } = require("./anthropicResponse");
-const {
-  createPolicyResponseError,
-  readPolicyResponseError,
-  toPolicyFailure,
-} = require("./policyResponseError");
-const { classifyAndLog } = require("./networkErrors");
+const { toPolicyFailure } = require("./policyResponseError");
 const { resolveSystemDefaultMicrophone } = require("./systemDefaultMicrophone");
 const { openRecordingDevicesSettings } = require("./recordingDevicesSettings");
 const { ipcErrorFields } = require("./ipcErrorFields");
@@ -83,16 +50,11 @@ const {
   providerHttpError,
   providerError,
   asProviderError,
-  asCloudNetworkError,
   redactProviderBody,
 } = require("./providerHttpErrors");
 const { getLlmRequestTimeoutSeconds, llmRequestTimeoutError } = require("./llmRequestTimeout");
 const { isSettingsTarget } = require("./settingsTargets");
-const {
-  registerConnectorIpc,
-  connectorAccountScopeFrom,
-  POLICY_TIMEOUT_MS,
-} = require("./connectors/connectorIpc");
+const { registerConnectorIpc } = require("./connectors/connectorIpc");
 const { createNoteAttendeesLookup, searchContacts } = require("./connectors/contactSearch");
 // The renderer's ModelRegistry is not main-loadable; the route resolver only
 // needs {id, baseUrl} per provider.
@@ -144,31 +106,6 @@ const serializeIpcError =
     }
   };
 
-const STALE_SYNC_ACK = { success: false, changes: 0, stale: true };
-const AUTH_CONTEXT_CHANGED = { success: false, code: "AUTH_CONTEXT_CHANGED" };
-
-function generationChanged(expectedGeneration) {
-  return (
-    expectedGeneration !== undefined && expectedGeneration !== tokenStore.getState().generation
-  );
-}
-
-function normalizeCloudApiPath(rawPath) {
-  if (typeof rawPath !== "string") return "";
-  let pathname;
-  try {
-    pathname = new URL(rawPath, "https://api.example.test").pathname;
-  } catch {
-    return "";
-  }
-  try {
-    pathname = decodeURIComponent(pathname);
-  } catch {
-    // Keep the undecoded pathname when percent-encoding is malformed.
-  }
-  return pathname.replace(/\/{2,}/g, "/").replace(/\/+$/, "");
-}
-
 // Folder and account deletes hand main the rows of other local accounts' notes
 // they released, for the Markdown mirror; those rows never go to the renderer.
 function withoutOtherAccountsNotes(result, field = "relocatedNotes") {
@@ -194,25 +131,6 @@ function mirrorSpeakerMappings(db, noteId) {
   );
 }
 
-// The account each sign-in (token generation) was scoped to. A chat ack names
-// the account it was sent as, and main accepts that only when it is the one
-// the push's sign-in was scoped to, so a window left over from another sign-in
-// can't move a row. A renderer can only name an account it has scoped to.
-const scopedAccountByGeneration = new Map();
-function syncSenderAccount(accountId, authGeneration) {
-  return typeof accountId === "string" &&
-    accountId &&
-    scopedAccountByGeneration.get(authGeneration) === accountId
-    ? accountId
-    : null;
-}
-// A workspace id from the renderer: a non-empty string, or null for none.
-// The note queues a sync pass reads (DatabaseManager.getPendingNotes).
-const SYNC_NOTE_QUEUES = new Set([null, undefined, "private", "team", "syncable"]);
-
-function isWorkspaceIdArgument(value) {
-  return value === null || (typeof value === "string" && value.trim().length > 0);
-}
 // A local row id from the renderer.
 function isRowIdArgument(value) {
   return Number.isInteger(value) && value > 0;
@@ -223,21 +141,6 @@ function spaceIdsArgument(value) {
   if (value == null) return null;
   return Array.isArray(value) && value.every(isRowIdArgument) ? value : [];
 }
-// Workspace calls may name the account they were made for. One that arrives
-// after another account signed in is refused rather than applied to it.
-function isForOtherAccount(accountId, activeAccountId) {
-  return accountId !== undefined && accountId !== activeAccountId;
-}
-const INVALID_DEVICE_NOTES_REQUEST = {
-  success: false,
-  code: "invalid_request",
-  error: "The request is malformed",
-};
-const ACCOUNT_CHANGED_RESULT = {
-  success: false,
-  code: "ACCOUNT_CHANGED",
-  error: "The account changed before the workspace call arrived",
-};
 // Local engines resolve a failed decode instead of throwing. Retry turns that
 // into a coded error so the toast says what went wrong rather than blaming a
 // missing engine.
@@ -266,7 +169,6 @@ const { createLocalSpeechPrewarm } = require("./localSpeechPrewarm");
 const { resolveLocalServerNeeds, shouldStopLocalServer } = require("./localServerPolicy");
 const autoStart = require("./autoStart");
 const { getRelaunchOptions, getRelaunchWaiter } = require("./autoStartPolicy");
-const HyprlandShortcutManager = require("./hyprlandShortcut");
 const AssemblyAiStreaming = require("./assemblyAiStreaming");
 const { i18nMain, changeLanguage } = require("./i18nMain");
 const DeepgramStreaming = require("./deepgramStreaming");
@@ -281,10 +183,7 @@ const ElevenLabsStreaming = require("./elevenLabsStreaming");
 const OpenAIRealtimeStreaming = require("./openaiRealtimeStreaming");
 const { isOpenAiLiveTranscribeModel } = require("../models/appTranscriptionProviders.js");
 const { isByokLiveCaptureStream } = require("./transcriptionFallback.js");
-const {
-  DEFAULT_OPENAI_REALTIME_MODEL,
-  getCloudTranscriptionLanguageHint,
-} = require("../utils/languageSupport.ts");
+const { DEFAULT_OPENAI_REALTIME_MODEL } = require("../utils/languageSupport.ts");
 const { getCortiToken } = require("./cortiAuth");
 const { ONBOARDING_DEMO_KINDS, ONBOARDING_DEMO_STATUSES } = require("./onboardingInputPolicy");
 const { focusWindowsHotkeyCaptureWindow } = require("./hotkeyCaptureFocus");
@@ -416,9 +315,7 @@ const {
   getMeetingConnectionKey: buildMeetingConnectionKey,
   sendMeetingStreamingAudio,
 } = require("./meetingStreamingProviders");
-const {
-  fetchRealtimeTokenForProvider,
-} = require("./realtimeTokenProviders");
+const { fetchRealtimeTokenForProvider } = require("./realtimeTokenProviders");
 const { getCalendarAvailability } = require("./calendarAvailabilityService");
 const { CALENDAR_LOOKBACK_MS } = require("./calendarCacheWindow");
 const { extractAttendeeNames } = require("./eventAttendees");
@@ -450,46 +347,18 @@ const INVITE_SUGGESTION_LIMIT = 5;
 const byokSizeCapError = (sizeCapBytes) =>
   `File too large. Maximum size for bring-your-own-key is ${Math.floor(sizeCapBytes / (1024 * 1024))} MB.`;
 
-const CLOUD_INLINE_LIMIT = 4 * 1024 * 1024;
 // Hosted Fourier pilot: an offer older than the recheck window is refreshed in
 // the background; one older than the max age (or none) asks for no model.
-const FOURIER_MODEL = "oruk-fourier-2b";
-const FOURIER_OFFER_RECHECK_MS = 30 * 1000;
-const FOURIER_OFFER_MAX_AGE_MS = 15 * 60 * 1000;
 // The enterprise "Test Connection" probe only needs one word back, but the
 // Azure Responses API rejects max_output_tokens below 16.
 const CONNECTION_TEST_MAX_OUTPUT_TOKENS = 16;
-const CLOUD_CHUNK_SEGMENT_SECONDS = 240;
 
 const { createAbortError } = require("./abortError");
 const { describeCortiTokenFailure, testProviderConnection } = require("./providerConnectionTest");
 const { createConnectionCheckCache } = require("./connectionCheckCache");
 const { PAID_KEY_CHECKS_FILE, createPaidKeyCheck } = require("./paidKeyCheck");
 const { createUploadCancelRegistry } = require("./uploadCancelRegistry");
-const { applyOpenWhisprOriginHeader } = require("./sessionHeaders");
-const {
-  CLOUD_UPLOAD_TIMEOUT_MS,
-  CLOUD_CHUNK_MAX_ATTEMPTS,
-  CLOUD_CHUNK_GLOBAL_CONCURRENCY,
-  CLOUD_CHUNK_MAX_TEARDOWN_REFUNDS,
-  CLOUD_CHUNK_MAX_LOSS_RATIO,
-  SILENT_CHUNK,
-  FATAL_CHUNK_CODES,
-  isTransientChunkError,
-  isNetworkLevelFailure,
-  isConnectionPoisoningFailure,
-  isTeardownCollateral,
-  summarizeChunkResults,
-  assembleChunkTranscript,
-  assembleChunkSegments,
-  chunkRetryDelayMs,
-  abortableSleep,
-  createTeardownGate,
-  createUploadSlots,
-  withoutChunkAnalytics,
-} = require("./cloudChunkPolicy");
 const { transcribeOpenRouterChunks } = require("./openRouterChunkedUpload");
-
 
 const {
   formatTimestamp: formatDiarTime,
@@ -533,9 +402,6 @@ function approveAudioPath(filePath) {
     // File vanished or unreadable; nothing to approve.
   }
 }
-
-// __Secure-openwhispr.session_token in production, and the names older builds used.
-const SESSION_COOKIE_PATTERN = /(?:^|;\s*)[^=;]*session_token=/;
 
 // A draft loses its dictation exemption as soon as cleanup is requested.
 // Keep the path for a later cleanup attempt if the file is still locked.
@@ -779,8 +645,6 @@ class IPCHandlers {
     this._autoLearnEnabled = true; // Default on, synced from renderer
     this._autoLearnDebounceTimer = null;
     this._autoLearnLatestData = null;
-    this._sharedDictionaryHints = { space: [], workspace: [] };
-    this._dictionaryHotwordHints = null;
     this.parakeetManager.setDictionaryProvider(() => this._getDictionaryHotwords());
     this._textEditHandler = null;
     this._onboardingDemoSession = null;
@@ -821,14 +685,13 @@ class IPCHandlers {
     this.setupHandlers();
     // Lives for the app's lifetime; IPCHandlers has no teardown path.
 
-
     if (this.whisperManager?.serverManager) {
       this._attachWhisperServerListeners(this.whisperManager.serverManager);
     }
   }
 
-  createFolderWithEffects(name, spaceId, parentFolderId, destination) {
-    const result = this.databaseManager.createFolder(name, spaceId, parentFolderId, destination);
+  createFolderWithEffects(name, spaceId, parentFolderId) {
+    const result = this.databaseManager.createFolder(name, spaceId, parentFolderId);
     if (result?.success && result?.folder) {
       setImmediate(() => {
         broadcastToWindows("folder-created", result.folder);
@@ -940,32 +803,6 @@ class IPCHandlers {
       return { success: false, code: "CREATE_FAILED" };
     }
   }
-
-  // Every window caches the dictionary and snippets in its store and in
-  // localStorage, and a whole-list save writes that cache back. After an
-  // account switch the cache must hold the new account's lists, or the next
-  // save would copy the previous account's words into this one.
-  // The account the database scopes rows by, and whose rows are in view. The
-  // credential scope broadcast says neither: it stays quiet on a token rotation,
-  // and it is null on any sign-out, even when the device's only account stays
-  // in view.
-  _broadcastDatabaseAccountScope() {
-    broadcastToWindows("database-account-scope-changed", this.databaseManager.getAccountScope());
-  }
-
-  _broadcastAccountScopedSettings() {
-    try {
-      broadcastToWindows("dictionary-updated", this.databaseManager.getDictionary());
-      broadcastToWindows("snippets-updated", this.databaseManager.getSnippets());
-    } catch (error) {
-      debugLogger.error(
-        "Failed to broadcast account-scoped dictionary and snippets",
-        { error: error.message },
-        "database"
-      );
-    }
-  }
-
 
   // Reconstructing counters from the transcripts already on disk records exactly
   // what "keep local history" turns off, so it answers to the same switch the
@@ -1111,17 +948,17 @@ class IPCHandlers {
   // Shared by the upload IPC handler and the CLI bridge. `filePath` must
   // already have passed resolveAllowedAudioPath (or approveAudioPath).
   async transcribeLocalFile(filePath, options = {}) {
-const {signal}=options;
-      const audioBuffer = fs.readFileSync(filePath);
-      const result = isSherpaLocalProvider(options.provider)
-        ? await this.parakeetManager.transcribeLocalParakeet(audioBuffer, { ...options, signal })
-        : await transcribeWithDictionary(
-            this.whisperManager,
-            audioBuffer,
-            { ...options, ...this._resolveWhisperVadOptions("noteRecording"), signal },
-            this._getDictionaryTiers()
-          );
-return result;
+    const { signal } = options;
+    const audioBuffer = fs.readFileSync(filePath);
+    const result = isSherpaLocalProvider(options.provider)
+      ? await this.parakeetManager.transcribeLocalParakeet(audioBuffer, { ...options, signal })
+      : await transcribeWithDictionary(
+          this.whisperManager,
+          audioBuffer,
+          { ...options, ...this._resolveWhisperVadOptions("noteRecording"), signal },
+          this._getDictionaryTiers()
+        );
+    return result;
   }
 
   approveAudioPath(filePath) {
@@ -1137,12 +974,7 @@ return result;
 
   _resolveWhisperVadOptions(context) {
     const settings = this._getWhisperVadSettings();
-    const {
-      dictationSileroEnabled,
-      noteRecordingSileroEnabled,
-      meetingSileroEnabled,
-      ...vadConfig
-    } = settings;
+    const { ...vadConfig } = settings;
     return {
       vadEnabled: resolveContextSileroEnabled(settings, context),
       vadConfig,
@@ -1458,34 +1290,16 @@ return result;
     }
   }
 
-  // Auto-learn excludes the personal dictionary and shared words that already
-  // reach the prompt. A shared word cut by the prompt budget can still be learned.
   _getDictionarySafe() {
-    const { space, workspace } = this._sharedDictionaryHints;
-    return [...this._getPersonalDictionarySafe(), ...space, ...workspace];
+    return this._getPersonalDictionarySafe();
   }
 
   _getDictionaryTiers() {
-    const personal = this._getPersonalDictionarySafe();
-    const hints = this._dictionaryHotwordHints;
-    if (!hints || hints.accountId !== this.databaseManager.activeAccountId) {
-      return [personal, [], []];
-    }
-    const { space, workspace, suppressedPersonal } = hints;
-    return [
-      personal.filter((word) => !suppressedPersonal.has(dictionaryWordKey(word))),
-      space,
-      workspace,
-    ];
+    return [this._getPersonalDictionarySafe(), [], []];
   }
 
   _getDictionaryHotwords() {
     return this._getDictionaryTiers().flat();
-  }
-
-  _clearDictionaryHotwordHints() {
-    this._dictionaryHotwordHints = null;
-    this.parakeetManager.refreshHotwordsSoon();
   }
 
   _cleanupTextEditMonitor() {
@@ -1827,7 +1641,7 @@ return result;
     return { token, environment, tenant };
   }
 
-startCalendars(){
+  startCalendars() {
     for (const manager of [this.googleCalendarManager, this.microsoftCalendarManager]) {
       try {
         manager?.start();
@@ -1840,18 +1654,29 @@ startCalendars(){
     }
   }
 
-
-  async runAudioOperation(event, purpose, handler, {signal}={}) {
- const owner = new AbortController();
- const cancel = () => owner.abort();
- event.sender?.once?.("destroyed",cancel);
- try {
- const combined=signal ? AbortSignal.any([signal,owner.signal]) : owner.signal;
- combined.throwIfAborted();return await handler(combined);
- }catch(error){return {success:false,error:error.message,code:typeof error.code==="string"?error.code:"AUDIO_OPERATION_FAILED",...(error.messageKey&&{messageKey:error.messageKey,messageParams:error.messageParams})};}
- finally{event.sender?.removeListener?.("destroyed",cancel);}
- }
- setupHandlers() {
+  async runAudioOperation(event, purpose, handler, { signal } = {}) {
+    const owner = new AbortController();
+    const cancel = () => owner.abort();
+    event.sender?.once?.("destroyed", cancel);
+    try {
+      const combined = signal ? AbortSignal.any([signal, owner.signal]) : owner.signal;
+      combined.throwIfAborted();
+      return await handler(combined);
+    } catch (error) {
+      return {
+        success: false,
+        error: error.message,
+        code: typeof error.code === "string" ? error.code : "AUDIO_OPERATION_FAILED",
+        ...(error.messageKey && {
+          messageKey: error.messageKey,
+          messageParams: error.messageParams,
+        }),
+      };
+    } finally {
+      event.sender?.removeListener?.("destroyed", cancel);
+    }
+  }
+  setupHandlers() {
     ipcMain.handle("settings-document-id", (event) =>
       this.windowManager.getSettingsDocumentId(event)
     );
@@ -1961,7 +1786,7 @@ startCalendars(){
     this._enterpriseStreamProviders = new Map();
     const createProductHandler = (channel, handler, remote = false, ownerSignal) => {
       return async (event, ...args) => {
-const operation={channel,args,remote};
+        const operation = { channel, args, remote };
         // Only the pill's live request belongs to its Cancel button. History and file
         // uploads can later use the same provider through their own IPC channels.
         if (
@@ -1977,14 +1802,17 @@ const operation={channel,args,remote};
           ? AbortSignal.any([controller.signal, ownerSignal])
           : controller.signal;
         operation.signal = signal;
-const interrupted=()=>({ success:false,...ipcErrorFields(signal.reason ?? cancelledDictation()) });
+        const interrupted = () => ({
+          success: false,
+          ...ipcErrorFields(signal.reason ?? cancelledDictation()),
+        });
         this._productRequests.set(controller, operation);
         try {
           const result = await this._productRequestContext.run(operation, () =>
             handler(event, ...args)
           );
           if (signal.aborted) return interrupted();
-            return result;
+          return result;
         } finally {
           this._productRequests.delete(controller);
         }
@@ -2026,18 +1854,18 @@ const interrupted=()=>({ success:false,...ipcErrorFields(signal.reason ?? cancel
     // Each handler takes at most one renderer argument, so the job's signal
     // always lands after it and can't be supplied by the renderer. onRefused
     // hears a refusal of work that did not go ahead, with that argument.
-const handleAudioFeature=(channel,purpose,handler)=>ipcMain.handle(channel,(event,options)=>this.runAudioOperation(event,purpose,signal=>handler(event,options,signal)));
+    const handleAudioFeature = (channel, purpose, handler) =>
+      ipcMain.handle(channel, (event, options) =>
+        this.runAudioOperation(event, purpose, (signal) => handler(event, options, signal))
+      );
     // Runs a job under the audio policy and the caller's own cancellation
     // ({ signal, release }); the handler gets one signal for both.
     const runAudioJob = (event, purpose, { signal, release }, handler) =>
-this.runAudioOperation(event,purpose,handler,{
-          signal: this._productRequestContext.getStore()?.signal
-            ? AbortSignal.any(
-                [signal, this._productRequestContext.getStore().signal].filter(Boolean)
-              )
-            : signal,
-        })
-        .finally(release);
+      this.runAudioOperation(event, purpose, handler, {
+        signal: this._productRequestContext.getStore()?.signal
+          ? AbortSignal.any([signal, this._productRequestContext.getStore().signal].filter(Boolean))
+          : signal,
+      }).finally(release);
     ipcMain.handle("onboarding-set-window-mode", (_event, mode) =>
       this.windowManager.setOnboardingWindowMode(mode)
     );
@@ -2087,18 +1915,7 @@ this.runAudioOperation(event,purpose,handler,{
     });
     ipcMain.handle("agent-window-submit-command", (event, command) => {
       if (!isFromWindow(event, this.windowManager.mainWindow)) return false;
-      // The renderer checked the account before sending, but it can change
-      // between that check and this delivery, or while the command waits for
-      // the agent window to load.
-      const workspaceSignal =
-        command?.workspaceId === undefined ? null : captureDictationWorkspace();
-      const isCurrent = () => {
-
-        if (!workspaceSignal) return true;
-        return !workspaceSignal.aborted && command.workspaceId === dictationWorkspace();
-      };
-      if (!isCurrent()) return false;
-      return this.windowManager.agentWindow?.deliverCommand(command, { isCurrent }) ?? false;
+      return this.windowManager.agentWindow?.deliverCommand(command) ?? false;
     });
 
     // WindowManager owns every teardown path for a demo (id-matched end,
@@ -2370,8 +2187,6 @@ this.runAudioOperation(event,purpose,handler,{
       return result;
     });
 
-
-
     ipcMain.handle("db-get-transcriptions", async (event, limit = 50, options = {}) => {
       return this.databaseManager.getTranscriptions(limit, options);
     });
@@ -2613,7 +2428,7 @@ this.runAudioOperation(event,purpose,handler,{
       if (!Array.isArray(words)) {
         throw new Error("words must be an array");
       }
-      
+
       const result = this.databaseManager.setDictionary(words);
       this.parakeetManager.refreshHotwordsSoon();
       return result;
@@ -2636,7 +2451,7 @@ this.runAudioOperation(event,purpose,handler,{
       if (remove !== undefined && !Array.isArray(remove)) {
         throw new Error("remove must be an array");
       }
-      
+
       const result = this.databaseManager.applyDictionaryChanges({ add, remove });
       this.parakeetManager.refreshHotwordsSoon();
       return result;
@@ -2659,7 +2474,7 @@ this.runAudioOperation(event,purpose,handler,{
       if (!Array.isArray(snippets)) {
         throw new Error("snippets must be an array");
       }
-      
+
       return this.databaseManager.setSnippets(snippets);
     });
 
@@ -2713,10 +2528,8 @@ this.runAudioOperation(event,purpose,handler,{
         audioDuration,
         folderId,
         spaceId,
-        transcript,
-        writeGuard
+        transcript
       ) => {
-        
         const result = this.databaseManager.saveNote(
           title,
           content,
@@ -2725,8 +2538,7 @@ this.runAudioOperation(event,purpose,handler,{
           audioDuration,
           folderId,
           spaceId,
-          transcript,
-          writeGuard
+          transcript
         );
         if (result?.success && result?.note) {
           setImmediate(() => broadcastToWindows("note-added", result.note));
@@ -2767,7 +2579,6 @@ this.runAudioOperation(event,purpose,handler,{
     });
 
     ipcMain.handle("db-update-note", async (event, id, updates, options) => {
-      
       const result = this.databaseManager.updateNote(id, updates, options);
       if (result?.success && result?.note) {
         setImmediate(() => broadcastToWindows("note-updated", result.note));
@@ -2867,10 +2678,8 @@ this.runAudioOperation(event,purpose,handler,{
       return this.databaseManager.getFolders(spaceId);
     });
 
-    // Notes that left the device-only list are filed, indexed and visible in
-    // every window, and the list itself changed.
-    ipcMain.handle("db-create-folder", (_event, name, spaceId, writeGuard, parentFolderId) =>
-       this.createFolderWithEffects(name, spaceId, parentFolderId, writeGuard?.destination)
+    ipcMain.handle("db-create-folder", (_event, name, spaceId, parentFolderId) =>
+      this.createFolderWithEffects(name, spaceId, parentFolderId)
     );
 
     ipcMain.handle("db-delete-folder", async (event, id) => {
@@ -2901,8 +2710,7 @@ this.runAudioOperation(event,purpose,handler,{
       return result;
     });
 
-    ipcMain.handle("db-set-folder-parent", async (event, id, parentFolderId, writeGuard) => {
-      
+    ipcMain.handle("db-set-folder-parent", async (event, id, parentFolderId) => {
       const result = this.databaseManager.setFolderParent(id, parentFolderId ?? null);
       if (result?.success && result?.folder) {
         this.noteFiles.containersChanged();
@@ -2973,12 +2781,7 @@ this.runAudioOperation(event,purpose,handler,{
       }
       const conversation = this.databaseManager.getAgentConversation(id);
       if (!conversation) return { owned: false, conversation: null };
-      const scope = "local-device";
-      let owner = conversationOwners.get(id);
-      if (owner && owner.scope !== scope) {
-        owner.release();
-        owner = undefined;
-      }
+      const owner = conversationOwners.get(id);
       if (owner) {
         return { owned: owner.sender === event.sender && owner.id === ownerId, conversation };
       }
@@ -2991,7 +2794,7 @@ this.runAudioOperation(event,purpose,handler,{
         sender.removeListener("did-navigate", release);
         broadcastToWindows("agent-conversation-released", { conversationId: id });
       };
-      const entry = { sender, id: ownerId, scope, release };
+      const entry = { sender, id: ownerId, release };
       conversationOwners.set(id, entry);
       sender.once("destroyed", release);
       sender.once("render-process-gone", release);
@@ -3031,7 +2834,7 @@ this.runAudioOperation(event,purpose,handler,{
       return conversation
         ? {
             ...conversation,
-            has_active_turn: conversationOwners.get(id)?.scope === conversationScope(),
+            has_active_turn: conversationOwners.has(id),
           }
         : null;
     });
@@ -3118,8 +2921,6 @@ this.runAudioOperation(event,purpose,handler,{
     ipcMain.handle("db-unarchive-agent-conversation", async (event, id) => {
       return this.databaseManager.unarchiveAgentConversation(id);
     });
-
-
 
     ipcMain.handle(
       "db-semantic-search-conversations",
@@ -3356,7 +3157,7 @@ this.runAudioOperation(event,purpose,handler,{
             return { success: false, error: "Invalid URL", code: "INVALID_URL" };
           }
           const { download } = require("./urlAudioDownloader");
-const allowSelfUpdate=true;
+          const allowSelfUpdate = true;
           const result = await download(
             url,
             (progress) => {
@@ -3735,8 +3536,6 @@ const allowSelfUpdate=true;
         return result;
       } catch (error) {
         debugLogger.error("Local Whisper transcription error", error);
-        if (isLocalModelPolicyRefusal(error))
-          return { success: false, error: error.message, code: error.code };
         const errorMessage = error.message || "Unknown error";
 
         // Return specific error types for better user feedback
@@ -4176,8 +3975,6 @@ const allowSelfUpdate=true;
         return result;
       } catch (error) {
         debugLogger.error("Local Parakeet transcription error", error);
-        if (isLocalModelPolicyRefusal(error))
-          return { success: false, error: error.message, code: error.code };
         const errorMessage = error.message || "Unknown error";
 
         if (errorMessage.includes("sherpa-onnx") && errorMessage.includes("not found")) {
@@ -4680,18 +4477,13 @@ const allowSelfUpdate=true;
         errors.push(`Environment settings: ${e.message}`);
       }
       try {
-        const tokenCleanup = tokenStore.clear();
-        if (!tokenCleanup.success) throw new Error("Could not clear the stored bearer token");
-      } catch (e) {
-        errors.push(`Authentication token: ${e.message}`);
-      }
-      try {
         for (const fileName of [
           "workspace-policy.json",
           "managed-enterprise-config.json",
           "globe-preference-state.json",
           ".system-audio-permission",
           "account-scope-binding.json",
+          "auth-token.bin",
           // Left by builds that had creator links and growth telemetry.
           "affiliate-candidate.json",
           "affiliate-candidate.json.tmp",
@@ -4709,7 +4501,7 @@ const allowSelfUpdate=true;
       } catch (e) {
         errors.push(`Device setting files: ${e.message}`);
       }
-      
+
       // "connectors" holds encrypted connector logins (Slack, Gmail), all
       // revoked above. "skills" holds the user's assistant skills, and
       // "skill-versions" the copies Undo restores.
@@ -5418,9 +5210,7 @@ const allowSelfUpdate=true;
       const capture = options.sarvamCaptureId === undefined ? null : sarvamCapture;
       if (
         options.sarvamCaptureId !== undefined &&
-        (!capture ||
-          capture.id !== options.sarvamCaptureId ||
-capture.sender!==event.sender)
+        (!capture || capture.id !== options.sarvamCaptureId || capture.sender !== event.sender)
       )
         return { success: false, ...ipcErrorFields(changedDictationAccount()) };
       return createProductHandler(
@@ -5822,7 +5612,6 @@ capture.sender!==event.sender)
             prompt: "Say hello in one word.",
             maxOutputTokens: CONNECTION_TEST_MAX_OUTPUT_TOKENS,
             abortSignal,
-            ...(provider === "anthropic" ? { maxRetries: 0 } : {}),
           });
         }
 
@@ -5859,7 +5648,6 @@ capture.sender!==event.sender)
         } = require("./enterpriseProviderErrors");
         const provider = config?.provider;
         let runtime;
-        let thinking;
         try {
           if (!isEnterpriseProvider(provider)) {
             throw new Error(`Unsupported enterprise provider: ${provider}`);
@@ -5881,40 +5669,18 @@ capture.sender!==event.sender)
               this._productRequestContext.getStore().signal.throwIfAborted();
               if (!runtime.model) throw new Error("No model specified for enterprise reasoning");
               validateEnterpriseEndpoint(runtime.enterprise.azureEndpoint);
-              // Single replies turn thinking off as the personal Anthropic bridge does.
-              thinking =
-                runtime.provider === "anthropic" && config?.disableThinking === true
-                  ? anthropicThinkingOff(runtime.model)
-                  : undefined;
               return getEnterpriseAIModel(
                 runtime.provider,
                 runtime.model,
                 runtime.apiKey,
-                runtime.enterprise,
-                { thinking }
+                runtime.enterprise
               );
             }, abortSignal);
           const generate = (model, abortSignal, disableNestedRetries = false) => {
             return generateText({
               model,
               system: config?.systemPrompt || "",
-              ...(provider === "anthropic" && config.screenContext
-                ? {
-                    messages: [
-                      {
-                        role: "user",
-                        content: [
-                          { type: "text", text },
-                          {
-                            type: "image",
-                            image: Buffer.from(config.screenContext.data, "base64"),
-                            mediaType: config.screenContext.mediaType,
-                          },
-                        ],
-                      },
-                    ],
-                  }
-                : { prompt: text }),
+              prompt: text,
               maxOutputTokens: config?.maxTokens || 4096,
               ...(useTemperature ? { temperature: config?.temperature ?? 0.3 } : {}),
               abortSignal: AbortSignal.any(
@@ -5946,9 +5712,8 @@ capture.sender!==event.sender)
             const signal = AbortSignal.any(
               [controller?.signal, AbortSignal.timeout(timeoutMs)].filter(Boolean)
             );
-            result = await generate(model, signal, provider === "anthropic");
+            result = await generate(model, signal);
           }
-          runtime?.enterprise.workspaceSignal?.throwIfAborted();
           const { text: generated, finishReason } = result;
 
           if (
@@ -5960,16 +5725,9 @@ capture.sender!==event.sender)
             });
           }
 
-          const reply = (generated || "").trim();
-          const cleaned = thinking ? stripLeakedThinking(reply) : reply;
-          if (provider === "anthropic" && !cleaned) {
-            throw Object.assign(new Error("Anthropic returned an empty response"), {
-              messageKey: CLEANUP_EMPTY_REPLY_MESSAGE_KEY,
-            });
-          }
-          return { success: true, text: cleaned };
+          return { success: true, text: (generated || "").trim() };
         } catch (err) {
-          if (provider !== "anthropic") debugLogger.error("Enterprise reasoning error:", err);
+          debugLogger.error("Enterprise reasoning error:", err);
           const mappingConfig =
             runtime?.provider === "bedrock" && runtime.enterprise?.bedrockRegion
               ? { ...(config || {}), bedrockRegion: runtime.enterprise.bedrockRegion }
@@ -5999,8 +5757,7 @@ capture.sender!==event.sender)
       "process-enterprise-reasoning",
       async (event, text, model, agentName, config) => {
         const cancellable =
-          config?.provider === "anthropic" ||
-          (config?.provider === "bedrock" && config.inferenceScope === "dictationCleanup");
+          config?.provider === "bedrock" && config.inferenceScope === "dictationCleanup";
         if (!cancellable) return processEnterpriseReasoning(event, text, model, agentName, config);
         const { sender } = event;
         const requestId =
@@ -6077,31 +5834,15 @@ capture.sender!==event.sender)
           let runtime;
           const operationSignal = this._productRequestContext.getStore().signal;
           const streamController = new AbortController();
-          let signal = AbortSignal.any([operationSignal, streamController.signal]);
+          const signal = AbortSignal.any([operationSignal, streamController.signal]);
           const send = (message, { allowAfterStreamAbort = false } = {}) => {
             const blocked = allowAfterStreamAbort ? operationSignal.aborted : signal.aborted;
             if (!blocked && !streamEvent.sender.isDestroyed()) {
               streamEvent.sender.send("enterprise-stream-part", { streamId, ...message });
             }
           };
-          let idleTimer;
-          let stopped = false;
-          const resetIdleTimer = () => {
-            if (stopped) return;
-            clearTimeout(idleTimer);
-            idleTimer = setTimeout(
-              () =>
-                streamController.abort(
-                  new DOMException("Anthropic stream timed out", "TimeoutError")
-                ),
-              getLlmRequestTimeoutSeconds({ streaming: true }) * 1000
-            );
-          };
-          if (provider === "anthropic") resetIdleTimer();
           try {
             runtime = await resolveEnterpriseRuntime(streamEvent, provider, modelId, config || {});
-            if (runtime.enterprise.workspaceSignal)
-              signal = AbortSignal.any([signal, runtime.enterprise.workspaceSignal]);
             signal.throwIfAborted();
             if (!runtime.model) throw new Error("No model specified for enterprise streaming");
             validateEnterpriseEndpoint(runtime.enterprise.azureEndpoint);
@@ -6111,9 +5852,7 @@ capture.sender!==event.sender)
               runtime.provider,
               runtime.model,
               runtime.apiKey,
-              provider === "anthropic"
-                ? { ...runtime.enterprise, onStreamActivity: resetIdleTimer }
-                : runtime.enterprise
+              runtime.enterprise
             );
             signal.throwIfAborted();
 
@@ -6122,7 +5861,6 @@ capture.sender!==event.sender)
               abortSignal: signal,
             });
             const reader = stream.getReader();
-            let finished = false;
             try {
               for (;;) {
                 const { done, value } = await reader.read();
@@ -6132,24 +5870,16 @@ capture.sender!==event.sender)
                   abortController.abort(cancelReason());
                   break;
                 }
-                if (provider === "anthropic") {
-                  resetIdleTimer();
-                  if (value.type === "error") throw new Error("Managed Anthropic stream failed");
-                  if (value.type === "finish") finished = true;
-                }
                 send({ part: value });
               }
             } finally {
-              if (provider === "anthropic" && !finished) streamController.abort();
               if (signal.aborted) await reader.cancel(signal.reason).catch(() => {});
               reader.releaseLock();
             }
-            if (provider === "anthropic" && !finished)
-              throw new Error("Managed Anthropic stream interrupted");
             send({ done: true });
             return { success: true };
           } catch (err) {
-            if (provider !== "anthropic") debugLogger.error("Enterprise stream error:", err);
+            debugLogger.error("Enterprise stream error:", err);
             const mappingConfig =
               runtime?.provider === "bedrock" && runtime.enterprise?.bedrockRegion
                 ? { ...(config || {}), bedrockRegion: runtime.enterprise.bedrockRegion }
@@ -6164,9 +5894,6 @@ capture.sender!==event.sender)
             };
             send(errorPayload, { allowAfterStreamAbort: true });
             return { success: false, ...errorPayload };
-          } finally {
-            stopped = true;
-            clearTimeout(idleTimer);
           }
         },
         true,
@@ -6215,7 +5942,7 @@ capture.sender!==event.sender)
 
         const region = require("./cloudRegions").bedrockRegion(runtime.enterprise.bedrockRegion);
         let credentials;
-if(runtime.enterprise.bedrockProfile){
+        if (runtime.enterprise.bedrockProfile) {
           const { fromNodeProviderChain } = require("@aws-sdk/credential-providers");
           credentials = fromNodeProviderChain({ profile: runtime.enterprise.bedrockProfile });
         } else if (
@@ -6355,7 +6082,6 @@ if(runtime.enterprise.bedrockProfile){
       // the read fallback is removed (~2 releases after this lands).
       clearVars.push("REASONING_PROVIDER", "LOCAL_REASONING_MODEL");
 
-      // No workspace policy governs this, so it applies before the policy settles.
       const modelManager = require("./modelManagerBridge").default;
       const keepResident = prefs.keepLocalModelLoaded === true;
       modelManager.serverManager.setKeepResident(keepResident);
@@ -6368,7 +6094,7 @@ if(runtime.enterprise.bedrockProfile){
         clearVars.push("WHISPER_UNLOAD_WHEN_IDLE");
       }
 
-{
+      {
         this.dictationSpeechPrewarm?.setRoute(
           speechEngine === "parakeet" || speechEngine === "whisper"
             ? { engine: speechEngine, model: prefs.model, language: prefs.language }
@@ -7192,103 +6918,11 @@ if(runtime.enterprise.bedrockProfile){
       });
     });
 
-    // In production, VITE_* env vars aren't available in the main process because
-    // Vite only inlines them into the renderer bundle at build time. Load the
-    // runtime-env.json that the Vite build writes to src/dist/ as a fallback.
-    const runtimeEnv = (() => {
-      const fs = require("fs");
-      const envPath = path.join(__dirname, "..", "dist", "runtime-env.json");
-      try {
-        if (fs.existsSync(envPath)) return JSON.parse(fs.readFileSync(envPath, "utf8"));
-      } catch {}
-      return {};
-    })();
-
-    const getApiUrl = () =>
-      process.env.OPENWHISPR_API_URL ||
-      process.env.VITE_OPENWHISPR_API_URL ||
-      runtimeEnv.VITE_OPENWHISPR_API_URL ||
-      "";
-
-    // Every main-process auth request (owner check, cookies, the control plane a
-    // managed device still reaches) goes to the server the renderer signed in with.
-    const getRendererAuthUrl = () =>
-      getRendererAuthUrlFor({ appRoot: path.join(__dirname, "..", "..") });
-
-    const getSessionCookiesFromWindow = async (win) => {
-      const scopedUrls = [getRendererAuthUrl(), getApiUrl()].filter(Boolean);
-      const cookiesByName = new Map();
-
-      for (const url of scopedUrls) {
-        try {
-          const scopedCookies = await win.webContents.session.cookies.get({ url });
-          for (const cookie of scopedCookies) {
-            if (!cookiesByName.has(cookie.name)) {
-              cookiesByName.set(cookie.name, cookie.value);
-            }
-          }
-        } catch (error) {
-          debugLogger.warn("Failed to read scoped auth cookies", {
-            url,
-            error: error.message,
-          });
-        }
-      }
-
-      // Fallback for older sessions where cookies are not URL-scoped as expected.
-      if (cookiesByName.size === 0) {
-        const allCookies = await win.webContents.session.cookies.get({});
-        for (const cookie of allCookies) {
-          if (!cookiesByName.has(cookie.name)) {
-            cookiesByName.set(cookie.name, cookie.value);
-          }
-        }
-      }
-
-      const cookieHeader = [...cookiesByName.entries()]
-        .map(([name, value]) => `${name}=${value}`)
-        .join("; ");
-
-      debugLogger.debug(
-        "Resolved auth cookies for cloud request",
-        {
-          cookieCount: cookiesByName.size,
-          scopedUrls,
-        },
-        "auth"
-      );
-
-      return cookieHeader;
-    };
-
-    const getSessionCookies = async (event) => {
-      const win = BrowserWindow.fromWebContents(event.sender);
-      if (!win) return "";
-      return getSessionCookiesFromWindow(win);
-    };
-
-    // Bearer auth is preferred. Cookie fallback covers the brief window before
-    // main.js's startup migration bridge runs (or if it failed for this user).
-    const getAuthHeaderFromWindow = async (win) => {
-      const token = tokenStore.get();
-      if (token) return { Authorization: `Bearer ${token}` };
-      const cookieHeader = win ? await getSessionCookiesFromWindow(win) : "";
-      return cookieHeader ? { Cookie: cookieHeader } : {};
-    };
-
-    const getAuthHeader = async (event) => {
-      const win = BrowserWindow.fromWebContents(event.sender);
-      return getAuthHeaderFromWindow(win);
-    };
-
     // Honors system proxy via Electron's net stack. useSessionCookies:false so
     // Electron doesn't auto-attach jar cookies on top of our explicit headers.
     const proxyFetch = async (url, init = {}) => {
       const operation = this._productRequestContext.getStore();
-      const signals = [
-        init.signal,
-        operation?.signal,
-      ].filter(Boolean);
+      const signals = [init.signal, operation?.signal].filter(Boolean);
       const response = await net.fetch(url, {
         ...init,
         useSessionCookies: false,
@@ -7296,44 +6930,30 @@ if(runtime.enterprise.bedrockProfile){
       });
       return response;
     };
-    // The active workspace scopes every limit check to that workspace's plan.
-    const withPolicyHeaders = (headers) =>
-      withPolicyRequestHeaders(headers, app.getVersion(), this.databaseManager.activeWorkspaceId);
-
-    const getActiveWorkspaceId = () => this.databaseManager.activeWorkspaceId;
-    const handleCloudApiRequest = createCloudApiRequestHandler({
-      getApiUrl,
-      getAppVersion: () => app.getVersion(),
-      getWorkspaceId: getActiveWorkspaceId,
-      proxyFetch,
-      tokenStore,
-      logger: debugLogger,
-    });
-
     ipcMain.handle("product-help-basics", async () => ({
-        // checkAccess reads the cached permission verdict; it never requests access.
-        systemAudioPermission:
-          process.platform === "darwin"
-            ? this.audioTapManager?.checkAccess()?.status || "unknown"
-            : "unknown",
-        platform: process.platform,
-        version: app.getVersion(),
-        microphonePermission:
-          process.platform === "linux"
-            ? "unknown"
-            : systemPreferences.getMediaAccessStatus("microphone"),
-        accessibilityPermission:
-          process.platform === "darwin"
-            ? (await this.clipboardManager.checkAccessibilityPermissions(true))
-              ? "granted"
-              : "not-granted"
-            : "not-applicable",
-      }));
+      // checkAccess reads the cached permission verdict; it never requests access.
+      systemAudioPermission:
+        process.platform === "darwin"
+          ? this.audioTapManager?.checkAccess()?.status || "unknown"
+          : "unknown",
+      platform: process.platform,
+      version: app.getVersion(),
+      microphonePermission:
+        process.platform === "linux"
+          ? "unknown"
+          : systemPreferences.getMediaAccessStatus("microphone"),
+      accessibilityPermission:
+        process.platform === "darwin"
+          ? (await this.clipboardManager.checkAccessibilityPermissions(true))
+            ? "granted"
+            : "not-granted"
+          : "not-applicable",
+    }));
     if (this.connectorManager) {
       registerConnectorIpc({
         ipcMain,
         manager: this.connectorManager,
-        getAccountScope: () => ({accountId:"local-device",authGeneration:0}),
+        getAccountScope: () => ({ accountId: "local-device", authGeneration: 0 }),
         getSlackWindowTitle: (event) =>
           this.windowManager?.agentWindow?.slackWindowTitle(event) ?? null,
         findContacts: (query) =>
@@ -7360,7 +6980,7 @@ if(runtime.enterprise.bedrockProfile){
     });
     const transcribeAssemblyAiDictation = async (event, options) => {
       options.signal.throwIfAborted();
-const {signal}=options;
+      const { signal } = options;
       signal.throwIfAborted();
       try {
         return await transcribeAssemblyAiRecording(
@@ -7373,12 +6993,12 @@ const {signal}=options;
       }
     };
     const resolveEnterpriseRuntime = async (event, provider, model, config = {}) => {
-        return {
-          provider,
-          model,
-          apiKey: config.apiKey || "",
-          enterprise: require("./enterpriseProviderErrors").pickEnterpriseConfig(config),
-        };
+      return {
+        provider,
+        model,
+        apiKey: config.apiKey || "",
+        enterprise: require("./enterpriseProviderErrors").pickEnterpriseConfig(config),
+      };
     };
 
     handleProduct("retry-transcription", async (event, id, settings) => {
@@ -7422,10 +7042,7 @@ const {signal}=options;
           settings: { ...settings, preferredLanguage },
           providers: transcriptionProviderBaseUrls(),
         });
-        const signal = await trackTranscriptionRoute(
-          route,
-          settings?.transcriptionMode
-        );
+        const signal = await trackTranscriptionRoute(route, settings?.transcriptionMode);
 
         if (route.transport === "error") {
           const err = new Error(route.message);
@@ -7443,7 +7060,7 @@ const {signal}=options;
           };
         }
 
-if(route.transport==="http-batch" && route.provider==="self-hosted"){
+        if (route.transport === "http-batch" && route.provider === "self-hosted") {
           const formData = new FormData();
           formData.append("file", new Blob([buffer], { type: "audio/webm" }), "audio.webm");
           if (route.model) {
@@ -7559,8 +7176,7 @@ if(route.transport==="http-batch" && route.provider==="self-hosted"){
             throw new Error(byokSizeCapError(route.sizeCapBytes));
           }
           const geminiMode =
-            recording.route_kind !== "translation" &&
-settings?.geminiTranscriptionMode==="smart"
+            recording.route_kind !== "translation" && settings?.geminiTranscriptionMode === "smart"
               ? "smart"
               : "verbatim";
           const { text } = await transcribeWithGemini({
@@ -7778,7 +7394,7 @@ settings?.geminiTranscriptionMode==="smart"
       } catch (rawError) {
         const error = providerErrorContext
           ? asProviderError(rawError, providerErrorContext)
-            : rawError;
+          : rawError;
         debugLogger.error(
           "Retry transcription failed",
           { id, error: error.message, code: error.code },
@@ -8965,7 +8581,11 @@ settings?.geminiTranscriptionMode==="smart"
           ];
           let pairs;
           if (streamsToConnect.length === 2) {
-const secrets=await fetchRealtimeToken(tokenEvent,{...options,purpose:"meeting"},{streams:2});
+            const secrets = await fetchRealtimeToken(
+              tokenEvent,
+              { ...options, purpose: "meeting" },
+              { streams: 2 }
+            );
             pairs = [
               { ...streamsToConnect[0], secret: secrets[0] },
               { ...streamsToConnect[1], secret: secrets[1] },
@@ -8974,13 +8594,11 @@ const secrets=await fetchRealtimeToken(tokenEvent,{...options,purpose:"meeting"}
             pairs = [
               {
                 ...streamsToConnect[0],
-secret:await
-                  fetchRealtimeToken(tokenEvent, {
-                    ...options,
-                    purpose: "meeting",
-                    channel: streamsToConnect[0].source,
-                  })
-,
+                secret: await fetchRealtimeToken(tokenEvent, {
+                  ...options,
+                  purpose: "meeting",
+                  channel: streamsToConnect[0].source,
+                }),
               },
             ];
           }
@@ -9078,10 +8696,7 @@ secret:await
           if (!win.isDestroyed() && !(planned && canRestoreOld)) {
             // A renewal refused for the session gets a sentinel the renderer explains,
             // instead of the API's bare "Invalid session" (#2427).
-            win.webContents.send(
-              "meeting-transcription-error",
-              error.message
-            );
+            win.webContents.send("meeting-transcription-error", error.message);
           }
           return canRestoreOld;
         } finally {
@@ -9124,7 +8739,6 @@ secret:await
       }, GATEWAY_LIMIT_SETTLE_MS);
     };
 
-
     const assertMeetingCredential = (options, startingKey) => {
       if (
         options.provider === "sarvam-realtime" &&
@@ -9138,7 +8752,8 @@ secret:await
       if (options.provider === "local" && options.localModel == null) {
         options = { ...options, localModel: resolveMeetingLocalModel(options) };
       }
-return options; };
+      return options;
+    };
     const assertLocalMeetingModelInstalled = ({ localModel, localProvider }) => {
       const manager = isSherpaLocalProvider(localProvider)
         ? this.parakeetManager
@@ -9158,7 +8773,6 @@ return options; };
       });
     };
     const fetchRealtimeToken = async (event, options, { streams, signal } = {}) => {
-
       const token = await fetchRealtimeTokenForProvider(
         options.provider,
         {
@@ -10829,11 +10443,10 @@ return options; };
       try {
         // Chunks belong to the meeting's lease, so a token rotation can't refuse
         // one and end the meeting while its verdict is still being re-resolved.
-const result=await transcribeChunk();
+        const result = await transcribeChunk();
         // A decode that outlives a revocation must not deliver its text, as
         // the streaming path's uncommitted disconnect does not.
-if(selfHosted?.abort.signal.aborted)
-          return false;
+        if (selfHosted?.abort.signal.aborted) return false;
         meetingLocalBuffers.startupBacklogMs ??= localBacklogMs();
         // The server answered, so its next failure is news again.
         if (selfHosted) selfHosted.reportedCode = null;
@@ -11054,10 +10667,7 @@ if(selfHosted?.abort.signal.aborted)
           selfHosted.reportedCode = error?.code;
         }
         if (meetingLocalWin && !meetingLocalWin.isDestroyed()) {
-          meetingLocalWin.webContents.send(
-            "meeting-transcription-error",
-error.message
-          );
+          meetingLocalWin.webContents.send("meeting-transcription-error", error.message);
         }
       }
       return "error";
@@ -11413,7 +11023,6 @@ error.message
       resetDictationPreviewState();
       this.windowManager.hideTranscriptionPreview();
     };
-
 
     const startDictationPreviewTimer = () => {
       if (!dictationPreviewTimer) {
@@ -11875,14 +11484,14 @@ error.message
             return;
           }
           if (provider === HOSTED_STT_PROVIDER) {
-              await streaming.connect({
-                apiKey: this.environmentManager.getCustomTranscriptionKey(),
-                headers:
-                  options.transcriptionMode === "self-hosted"
-                    ? selfHostedRequest("dictation").headers
-                    : {},
-                baseUrl: options.baseUrl,
-              });
+            await streaming.connect({
+              apiKey: this.environmentManager.getCustomTranscriptionKey(),
+              headers:
+                options.transcriptionMode === "self-hosted"
+                  ? selfHostedRequest("dictation").headers
+                  : {},
+              baseUrl: options.baseUrl,
+            });
             return;
           }
           if (provider === "zoom-realtime") {
@@ -12019,7 +11628,7 @@ error.message
           }
 
           if (options.provider === "local") {
-assertLocalMeetingModelInstalled(options);
+            assertLocalMeetingModelInstalled(options);
             if (isStalePrepare()) {
               return { success: false, error: "Prepare cancelled" };
             }
@@ -12048,8 +11657,7 @@ assertLocalMeetingModelInstalled(options);
             typeof options.sessionId === "string" && options.sessionId.length > 0
               ? options.sessionId
               : null;
-          const prepareSessionId =
-            explicitSessionId || (false ? crypto.randomUUID() : null);
+          const prepareSessionId = explicitSessionId || (false ? crypto.randomUUID() : null);
           assertMeetingCredential(options, startingKey);
 
           if (
@@ -12211,7 +11819,7 @@ assertLocalMeetingModelInstalled(options);
       if (options.provider === "local" || options.provider === "self-hosted") {
         try {
           if (options.provider === "local") {
-assertLocalMeetingModelInstalled(options);
+            assertLocalMeetingModelInstalled(options);
           } else {
             selfHostedRoute = await authorizeSelfHostedMeeting(options);
           }
@@ -12444,8 +12052,7 @@ assertLocalMeetingModelInstalled(options);
             signal,
             // A policy change ends the start through the same signal as a stop;
             // it reports its own refusal rather than a bare abort.
-            explainAbort: () => {
-            },
+            explainAbort: () => {},
             onRetry: (retry, code) => {
               debugLogger.info(
                 "Retrying meeting transcription connection",
@@ -12494,7 +12101,7 @@ assertLocalMeetingModelInstalled(options);
       capturedAt = null,
       sender = null
     ) => {
-if(!meetingTranscriptionLifecycle.owns(sender))return;
+      if (!meetingTranscriptionLifecycle.owns(sender)) return;
       const outboundBuffer = Buffer.isBuffer(audioBuffer) ? audioBuffer : Buffer.from(audioBuffer);
       const holdAt = capturedAt;
       const sarvam = meetingConnectionOptions?.provider === "sarvam-realtime";
@@ -12894,7 +12501,7 @@ if(!meetingTranscriptionLifecycle.owns(sender))return;
     // clamped to the connect window so a renderer can't move the timeline.
     ipcMain.on("meeting-transcription-send", (event, audioBuffer, source, capturedAt) => {
       const sender = event?.sender ?? null;
-if(!meetingTranscriptionLifecycle.owns(sender))return;
+      if (!meetingTranscriptionLifecycle.owns(sender)) return;
       const buffer = Buffer.isBuffer(audioBuffer) ? audioBuffer : Buffer.from(audioBuffer);
       if (source === "system") {
         const route = meetingSystemAudioHandover.acceptRendererChunk(buffer);
@@ -12941,10 +12548,7 @@ if(!meetingTranscriptionLifecycle.owns(sender))return;
       // An attendee-policy stop has already been sent to the owning renderer by session ID.
       if (wasActive && !expectedSessionId)
         broadcastToWindows("meeting-transcription-error", reason);
-      const stopped = meetingTranscriptionLifecycle.stopSession(
-        expectedSessionId,
-"error"
-      );
+      const stopped = meetingTranscriptionLifecycle.stopSession(expectedSessionId, "error");
       // The renderer still needs this result after its capture cleanup to bind
       // diarization to the resumed note's seed rows.
       if (meetingStop && !meetingStop.promise) meetingStop.promise = stopped;
@@ -13097,7 +12701,6 @@ if(!meetingTranscriptionLifecycle.owns(sender))return;
       }
     };
 
-
     const meetingTranscriptionLifecycle = createMeetingTranscriptionLifecycle({
       onOwnerLost: (sessionId) => {
         if (meetingStop?.sessionId === sessionId) {
@@ -13109,23 +12712,22 @@ if(!meetingTranscriptionLifecycle.owns(sender))return;
         sessionId,
         ownerWebContents,
         signal,
-        options: { transcriptionOptions, authGeneration, operationSignal },
+        options: { transcriptionOptions, operationSignal },
       }) => {
         meetingStop = {
           sessionId,
           ownerWebContents,
-          authGeneration,
           promise: null,
         };
-const result=await startMeetingTranscription(
-            { sender: ownerWebContents },
-            { ...transcriptionOptions, sessionId },
-            AbortSignal.any([signal, operationSignal])
-          );
+        const result = await startMeetingTranscription(
+          { sender: ownerWebContents },
+          { ...transcriptionOptions, sessionId },
+          AbortSignal.any([signal, operationSignal])
+        );
         return result;
       },
       stop: (sessionId, reason) => {
-return stopMeetingTranscription(sessionId,reason);
+        return stopMeetingTranscription(sessionId, reason);
       },
       onError: (error, sessionId) => {
         debugLogger.error(
@@ -13144,7 +12746,6 @@ return stopMeetingTranscription(sessionId,reason);
     this._isSelfHostedMeetingActive = () =>
       meetingLocalMode && meetingLocalProvider === "self-hosted";
 
-
     handleAudioFeature(
       "meeting-transcription-start",
       "meeting",
@@ -13162,25 +12763,18 @@ return stopMeetingTranscription(sessionId,reason);
           options: {
             transcriptionOptions: options,
             operationSignal,
-            authGeneration: tokenStore.getState().generation,
           },
           onQueued: () => sendMeetingStartProgress(event.sender, sessionId, "accepted"),
         });
-      },
+      }
     );
 
     ipcMain.handle("meeting-transcription-stop", async (event, expectedSessionId, reason) => {
       const stopped = meetingStop;
       if (stopped?.promise && stopped.sessionId === expectedSessionId) {
-        if (
-          stopped.ownerWebContents !== event.sender ||
-          stopped.authGeneration !== tokenStore.getState().generation
-        )
+        if (stopped.ownerWebContents !== event.sender)
           return { success: false, reason: "stale-session" };
-        const result = await stopped.promise;
-        return stopped.authGeneration === tokenStore.getState().generation
-          ? result
-          : { success: false, reason: "stale-session" };
+        return stopped.promise;
       }
       // "window-lost" and "app-quit" are main's own findings, never the renderer's.
       const rendererReason = ["window-lost", "app-quit"].includes(reason) ? null : reason;
@@ -13391,11 +12985,7 @@ return stopMeetingTranscription(sessionId,reason);
       // Older renderers start without a recording ID.
       if (options.sarvamCaptureId === undefined) reserveSarvamCapture(event.sender, undefined);
       const capture = sarvamCapture;
-      if (
-        !capture ||
-        capture.sender !== event.sender ||
-capture.id!==options.sarvamCaptureId
-      )
+      if (!capture || capture.sender !== event.sender || capture.id !== options.sarvamCaptureId)
         return { success: false, ...ipcErrorFields(changedDictationAccount()) };
       try {
         return await createProductHandler(
@@ -13585,7 +13175,7 @@ capture.id!==options.sarvamCaptureId
       }
       const pcm = Buffer.isBuffer(audioBuffer) ? audioBuffer : Buffer.from(audioBuffer);
       if (dictationPreviewStream) {
-dictationPreviewStream.sendPcm16(pcm);
+        dictationPreviewStream.sendPcm16(pcm);
         return;
       }
       dictationPreviewBuffer.push(pcm);
@@ -13703,13 +13293,8 @@ dictationPreviewStream.sendPcm16(pcm);
       }
     });
 
-
-
-
     // Answers at once: only the device read gates a window, and the
     // workspace verdict arrives by broadcast.
-
-
 
     // Unknown or already-finished request ids are a no-op.
     ipcMain.handle("cancel-upload-transcription", async (_event, requestId) => {
@@ -14318,55 +13903,10 @@ dictationPreviewStream.sendPcm16(pcm);
       return { success: true };
     });
 
-    const fetchStreamingToken = async (event) => {
-      const apiUrl = getApiUrl();
-      if (!apiUrl) {
-        throw new Error("OpenWhispr API URL not configured");
-      }
-
-      const authHeader = await getAuthHeader(event);
-      if (!Object.keys(authHeader).length) {
-        throw new Error("Not authenticated");
-      }
-
-      const tokenResponse = await proxyFetch(`${apiUrl}/api/streaming-token`, {
-        method: "POST",
-        headers: withPolicyHeaders({
-          "Content-Type": "application/json",
-          ...authHeader,
-        }),
-        body: JSON.stringify({ purpose: "dictation" }),
-      });
-
-      if (!tokenResponse.ok) {
-        if (tokenResponse.status === 401) {
-          const err = new Error("Session expired");
-          err.code = "AUTH_EXPIRED";
-          throw err;
-        }
-        throw await readPolicyResponseError(
-          tokenResponse,
-          `Failed to get streaming token: ${tokenResponse.status}`
-        );
-      }
-
-      const { token } = await tokenResponse.json();
-      if (!token) {
-        throw new Error("No token received from API");
-      }
-
-      return token;
-    };
-
-    // BYOK dictation mints through the shared realtime-token table instead of the
-    // account-scoped server endpoint, so it needs neither an API URL nor a
-    // session. The client's token cache is deliberately bypassed on that path:
     // AssemblyAI's BYOK grant lives 60 seconds against a 5-minute cache window,
-    // and a cache shared across modes would replay a managed token as a BYOK one.
-    const fetchAssemblyAiToken = (event, byok) =>
-      byok
-        ? fetchRealtimeToken(event, { mode: "byok", provider: "assemblyai-realtime" })
-        : fetchStreamingToken(event);
+    // so the client's token cache is bypassed.
+    const fetchAssemblyAiToken = (event) =>
+      fetchRealtimeToken(event, { mode: "byok", provider: "assemblyai-realtime" });
 
     // A warm socket opened before the latest key save still carries the old key;
     // dropping it sends the start out on a fresh connect with the new one. Starts
@@ -14388,7 +13928,7 @@ dictationPreviewStream.sendPcm16(pcm);
     handleRemoteProduct("assemblyai-streaming-warmup", async (event, options = {}) => {
       try {
         const byok = options.mode === "byok";
-        if (!byok && !getApiUrl()) {
+        if (!byok) {
           return { success: false, error: "API not configured", code: "NO_API" };
         }
 
@@ -14440,7 +13980,7 @@ dictationPreviewStream.sendPcm16(pcm);
       let streaming;
       try {
         const byok = options.mode === "byok";
-        if (!byok && !getApiUrl()) {
+        if (!byok) {
           return { success: false, error: "API not configured", code: "NO_API" };
         }
 
@@ -14568,107 +14108,18 @@ dictationPreviewStream.sendPcm16(pcm);
       return this.assemblyAiStreaming.getStatus();
     });
 
-    let deepgramTokenWindowId = null;
-
-    const fetchDeepgramStreamingTokenFromWindow = async (windowId) => {
-      const apiUrl = getApiUrl();
-      if (!apiUrl) throw new Error("OpenWhispr API URL not configured");
-
-      const win = BrowserWindow.fromId(windowId);
-      if (!win || win.isDestroyed()) throw new Error("Window not available for token refresh");
-
-      const authHeader = await getAuthHeaderFromWindow(win);
-      if (!Object.keys(authHeader).length) throw new Error("Not authenticated");
-
-      const tokenResponse = await proxyFetch(`${apiUrl}/api/deepgram-streaming-token`, {
-        method: "POST",
-        headers: withPolicyHeaders({ "Content-Type": "application/json", ...authHeader }),
-        body: JSON.stringify({ purpose: "dictation" }),
-      });
-
-      if (!tokenResponse.ok) {
-        if (tokenResponse.status === 401) {
-          const err = new Error("Session expired");
-          err.code = "AUTH_EXPIRED";
-          throw err;
-        }
-        throw await readPolicyResponseError(
-          tokenResponse,
-          `Failed to get Deepgram streaming token: ${tokenResponse.status}`
-        );
-      }
-
-      const { token } = await tokenResponse.json();
-      if (!token) throw new Error("No token received from API");
-      return token;
-    };
-
-    const fetchDeepgramStreamingToken = async (event) => {
-      const apiUrl = getApiUrl();
-      if (!apiUrl) {
-        throw new Error("OpenWhispr API URL not configured");
-      }
-
-      const authHeader = await getAuthHeader(event);
-      if (!Object.keys(authHeader).length) {
-        throw new Error("Not authenticated");
-      }
-
-      const tokenResponse = await proxyFetch(`${apiUrl}/api/deepgram-streaming-token`, {
-        method: "POST",
-        headers: withPolicyHeaders({
-          "Content-Type": "application/json",
-          ...authHeader,
-        }),
-        body: JSON.stringify({ purpose: "dictation" }),
-      });
-
-      if (!tokenResponse.ok) {
-        if (tokenResponse.status === 401) {
-          const err = new Error("Session expired");
-          err.code = "AUTH_EXPIRED";
-          throw err;
-        }
-        throw await readPolicyResponseError(
-          tokenResponse,
-          `Failed to get Deepgram streaming token: ${tokenResponse.status}`
-        );
-      }
-
-      const { token } = await tokenResponse.json();
-      if (!token) {
-        throw new Error("No token received from API");
-      }
-
-      return token;
-    };
-
-    // Same BYOK contract as AssemblyAI above, except the "token" is the raw
-    // long-lived Deepgram key. It still bypasses the client cache so a token
-    // minted in one mode can never be replayed in the other.
+    // The Deepgram "token" is the raw long-lived key.
     const DEEPGRAM_BYOK_TOKEN_OPTIONS = { mode: "byok", provider: "deepgram-realtime" };
-    const fetchDeepgramToken = (event, byok) =>
-      byok
-        ? fetchRealtimeToken(event, DEEPGRAM_BYOK_TOKEN_OPTIONS)
-        : fetchDeepgramStreamingToken(event);
-    const setDeepgramTokenRefreshFn = (event, byok) => {
-      this.deepgramStreaming.setTokenRefreshFn(async () => {
-        if (byok) return fetchRealtimeToken(event, DEEPGRAM_BYOK_TOKEN_OPTIONS);
-        if (!deepgramTokenWindowId) throw new Error("No window reference");
-        return fetchDeepgramStreamingTokenFromWindow(deepgramTokenWindowId);
-      });
+    const fetchDeepgramToken = (event) => fetchRealtimeToken(event, DEEPGRAM_BYOK_TOKEN_OPTIONS);
+    const setDeepgramTokenRefreshFn = (event) => {
+      this.deepgramStreaming.setTokenRefreshFn(() => fetchDeepgramToken(event));
     };
 
     handleRemoteProduct("deepgram-streaming-warmup", async (event, options = {}) => {
       try {
         const byok = options.mode === "byok";
-        if (!byok && !getApiUrl()) {
+        if (!byok) {
           return { success: false, error: "API not configured", code: "NO_API" };
-        }
-
-        const win = BrowserWindow.fromWebContents(event.sender);
-        if (win && !win.isDestroyed()) {
-          deepgramTokenWindowId = win.id;
         }
 
         if (!this.deepgramStreaming) {
@@ -14728,14 +14179,11 @@ dictationPreviewStream.sendPcm16(pcm);
       deepgramStreamingStartInProgress = true;
       try {
         const byok = options.mode === "byok";
-        if (!byok && !getApiUrl()) {
+        if (!byok) {
           return { success: false, error: "API not configured", code: "NO_API" };
         }
 
         const win = BrowserWindow.fromWebContents(event.sender);
-        if (win && !win.isDestroyed()) {
-          deepgramTokenWindowId = win.id;
-        }
 
         if (!this.deepgramStreaming) {
           this.deepgramStreaming = new DeepgramStreaming();
@@ -14966,7 +14414,7 @@ dictationPreviewStream.sendPcm16(pcm);
       };
       geminiConnectInFlight = (async () => {
         const streaming = ensureGeminiStreaming(event);
-        const tokenOptions = {mode: "byok", provider: "gemini-realtime", purpose: "dictation"};
+        const tokenOptions = { mode: "byok", provider: "gemini-realtime", purpose: "dictation" };
         streaming.beginConnecting();
         streaming.connectionKey = geminiConnectionKey(options);
         const acquired = await raceGeminiAbort(
@@ -14975,7 +14423,17 @@ dictationPreviewStream.sendPcm16(pcm);
         );
         assertConnectActive();
         ownProductStream(streaming);
-        await raceGeminiAbort(streaming.connect({...options, mode: "byok", token: acquired, model: geminiConnectionModel(options), refreshToken: () => fetchRealtimeToken(event, tokenOptions, {signal: controller.signal})}), controller.signal);
+        await raceGeminiAbort(
+          streaming.connect({
+            ...options,
+            mode: "byok",
+            token: acquired,
+            model: geminiConnectionModel(options),
+            refreshToken: () =>
+              fetchRealtimeToken(event, tokenOptions, { signal: controller.signal }),
+          }),
+          controller.signal
+        );
         if (stopGeneration !== geminiStopGeneration || controller.signal.aborted) {
           await streaming.disconnect({ commit: false }).catch(() => {});
           throw cancelledDictation();
@@ -15027,11 +14485,9 @@ dictationPreviewStream.sendPcm16(pcm);
           ensureGeminiStreaming(event);
           startGeminiIdleTimer(options.idleTimeoutMs);
           debugLogger.debug("Gemini Live connection already warm", {}, "streaming");
-          const matchesRoute = current.connectionKey === geminiConnectionKey(options);
           return {
             success: true,
             alreadyWarm: true,
-
           };
         }
         if (current?.isConnected) {
@@ -15041,7 +14497,6 @@ dictationPreviewStream.sendPcm16(pcm);
         startGeminiIdleTimer(options.idleTimeoutMs);
         return {
           success: true,
-
         };
       } catch (error) {
         debugLogger.error("Gemini streaming warmup error", { error: error.message });
@@ -15726,7 +15181,7 @@ dictationPreviewStream.sendPcm16(pcm);
         deriveDetectorPreferences({
           ...this.windowManager.notificationPrefs,
           meetingProcessDetection: this.meetingProcessDetection,
-meetingRecordingEnabled:true,
+          meetingRecordingEnabled: true,
         })
       );
       // The tray's meeting item follows the same policy.
@@ -15829,7 +15284,7 @@ meetingRecordingEnabled:true,
       // Join opens the meeting even when the org refuses to let it be recorded;
       // only the recording is subject to the policy.
       if (action === "join") this.meetingDetectionEngine.openNotificationJoinUrl(owner);
-return respond();
+      return respond();
     });
     ipcMain.handle("confirm-meeting-note-navigation", (event, navigationId, status) =>
       this.windowManager.confirmMeetingNoteNavigation(event.sender, navigationId, status)
@@ -15871,10 +15326,8 @@ return respond();
     });
 
     // The pill's menu is the only renderer that starts a meeting by hand.
-    handleAudioFeature(
-      "start-manual-meeting",
-      "meeting",
-      () => this.windowManager.startManualMeeting({ startSource: "pill" }),
+    handleAudioFeature("start-manual-meeting", "meeting", () =>
+      this.windowManager.startManualMeeting({ startSource: "pill" })
     );
 
     ipcMain.handle("get-meeting-notification-data", async (event) => {
@@ -15969,7 +15422,6 @@ return respond();
     });
 
     // Workspace names live on the server; the mirror's directories need them offline too.
-
 
     ipcMain.handle("note-files-get-default-path", async () => {
       return path.join(app.getPath("userData"), "notes");

@@ -19,7 +19,6 @@ export interface PendingLocalModelSelection {
   resumable?: boolean;
   /** Background downloads of it that failed; a launch stops retrying on its own at the limit. */
   failedAttempts?: number;
-  accountId?: string | null;
 }
 
 export type PendingLocalModelSelections = Partial<
@@ -45,8 +44,6 @@ export async function readLocalModelInventory(): Promise<PendingLocalModelInvent
   ]);
   return { whisper: whisper?.models, parakeet: parakeet?.models, llm };
 }
-
-export type PendingLocalModelVerdict = "unresolved" | "allowed" | "denied";
 
 // A launch retries a failed download by itself this many times; after that the tray
 // shows the failure and waits for the user's Retry.
@@ -87,54 +84,17 @@ export function rememberPendingLocalModel(
   localStorage.setItem("localSetupPending", "true");
 }
 
-/**
- * Whether a pending selection may still run. Another account or a settled denial
- * is final, while an unresolved policy can still go either way. The account is the
- * identity, since a rotated token changes only the generation. A blank account
- * while a selection names one is unresolved too: suspending the policy and a
- * relaunch before its first fetch both blank it.
- */
-export function judgePendingLocalModel(
-  kind: PendingLocalModelKind,
-  selection: PendingLocalModelSelection,
-  policy: PolicyDecisionSnapshot & { accountId?: string | null }
-): PendingLocalModelVerdict {
-  // A selection naming no account was a guest's: signing in moves it to the new
-  // account, whose settled verdict judges it below.
-  const accountChanged =
-    policy.accountId != null &&
-    selection.accountId != null &&
-    selection.accountId !== policy.accountId;
-  if (
-    !accountChanged &&
-    (policy.status === "loading" ||
-      policy.status === "error" ||
-      (selection.accountId != null && policy.accountId == null))
-  )
-    return "unresolved";
-  return !accountChanged
-    ? "allowed"
-    : "denied";
-}
-
-/**
- * Hands over the selection for a finished download, or null when it can't be
- * activated. It is kept for a later try while the policy is unresolved, and
- * dropped once the verdict is a denial.
- */
+/** Hands over the selection for a finished download, or null when none waits for it. */
 export function consumePendingLocalModel(
   kind: PendingLocalModelKind,
-  modelId: string,
-  policy: PolicyDecisionSnapshot & { accountId?: string | null }
+  modelId: string
 ): PendingLocalModelSelection | null {
   const selections = readPendingLocalModels();
   const selection = selections[kind];
   if (!selection || selection.modelId !== modelId) return null;
-  const verdict = judgePendingLocalModel(kind, selection, policy);
-  if (verdict === "unresolved") return null;
   delete selections[kind];
   writePendingLocalModels(selections);
-  return verdict === "allowed" ? selection : null;
+  return selection;
 }
 
 export function forgetPendingLocalModel(kind: PendingLocalModelKind, modelId?: string): void {

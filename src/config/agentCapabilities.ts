@@ -32,7 +32,6 @@ export interface UnavailableCapability {
 
 /** Where each fix lives, as the UI labels it (localized by the caller). */
 export interface CapabilityLocations {
-  account: string;
   calendars: string;
   connectors: string;
   models: string;

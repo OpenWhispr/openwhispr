@@ -507,23 +507,8 @@ function initializeCoreManagers() {
   const { createSalesforceNoteReader } = require("./src/helpers/connectors/salesforceNotes");
   const { runOAuthLoopbackFlow, OAuthFlowError } = require("./src/helpers/oauthLoopbackFlow");
   const { broadcastToWindows } = require("./src/helpers/windowBroadcast");
-  const {
-    connectorAccountIdFrom,
-    connectorAccountScopeFrom,
-  } = require("./src/helpers/connectors/connectorIpc");
-  // The same account receipts are filed under (ipcHandlers' getAccountScope):
-  // the one bound to the credential in use, or signed out the device's own.
-  // databaseManager's scope doesn't move when one signed-in token replaces
-  // another.
-  const getConnectorAccountScope = connectorAccountScopeFrom({
-    getAccountScope: () =>
-      accountScopeBinding.resolveActiveAccountScope({
-        ...require("./src/helpers/tokenStore").getState(),
-        binding: accountScopeBinding.read(),
-      }),
-    getCredentialState: () => require("./src/helpers/tokenStore").getState(),
-  });
-  const getConnectorAccountId = connectorAccountIdFrom(getConnectorAccountScope);
+  const { LOCAL_CONNECTOR_ACCOUNT_ID } = require("./src/helpers/connectors/connectorIpc");
+  const getConnectorAccountId = () => LOCAL_CONNECTOR_ACCOUNT_ID;
   const connectorCredentials = createConnectorCredentials({
     store: createCredentialStore({
       dir: path.join(app.getPath("userData"), "connectors"),
@@ -696,8 +681,7 @@ function initializeCoreManagers() {
   );
   windowManager.meetingDetectionEngine = meetingDetectionEngine;
   calendarReminderScheduler.meetingDetectionEngine = meetingDetectionEngine;
-  updateManager = new UpdateManager({
-  });
+  updateManager = new UpdateManager();
   updateManager.setWindowManager(windowManager);
   windowsKeyManager = new WindowsKeyManager();
   linuxKeyManager = new LinuxKeyManager();

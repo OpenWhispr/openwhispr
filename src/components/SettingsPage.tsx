@@ -1,4 +1,3 @@
-import { EnterpriseAudioSettings } from "./settings/EnterpriseAudioSettings";
 import { useRegistryVersion } from "../hooks/useRegistryVersion";
 import React, { useState, useCallback, useEffect, useRef, useId, useMemo } from "react";
 import { useStore } from "zustand";
@@ -31,7 +30,7 @@ import {
   Copy,
   Trash2,
 } from "./icons";
-import { resetForAccountChange as resetChatForAccountChange } from "../stores/chatTurnStore";
+import { resetChatTurns } from "../stores/chatTurnStore";
 import MicPermissionWarning from "./ui/MicPermissionWarning";
 import MicrophoneSettings from "./ui/MicrophoneSettings";
 import PermissionCard from "./ui/PermissionCard";
@@ -92,36 +91,20 @@ import type { InferenceModeOption } from "./ui/SettingsSection";
 import { cn } from "./lib/utils";
 import { GRADIENT_CIRCLE } from "./ui/gradientCircle";
 import WhisperVadSettings from "./settings/WhisperVadSettings";
-import {
-  startMigration,
-  useMigration,
-  loadFolders,
-  initializeNotesTree,
-} from "../stores/noteStore.js";
+import { loadFolders, initializeNotesTree } from "../stores/noteStore.js";
 import { formatBytes } from "../utils/formatBytes";
 import { discardPendingLocalSetup } from "./onboarding/pendingLocalModels";
 import {
   clearMissingLocalModelSelections,
   reconcileLocalModelSelections,
   selectedLocalSpeechModelIds,
-  TRANSCRIPTION_ENTERPRISE_POLICY_PROVIDER_IDS,
-  TRANSCRIPTION_POLICY_PROVIDER_IDS,
   useSettingsStore,
 } from "../stores/settingsStore";
-import {
-  canChangeCloudBackupPreference,
-  effectiveAudioRetentionDays,
-  effectiveLocalHistoryEnabled,
-  isCloudBackupAllowed,
-  isEnterpriseTranscriptionOfferable,
-  lockedLocalHistoryValue,
-  maxAudioRetentionDays,
-} from "../stores/policyRules";
 import { canManageSystemAudioInApp } from "../utils/systemAudioAccess";
 import HelpSection from "./settings/HelpSection";
 import type { SettingsSectionType } from "../lib/settingsNav";
 import ToneStyleSection from "./settings/ToneStyleSection";
-import { enterpriseProviderName, getTranscriptionProvider } from "../models/ModelRegistry";
+import { getTranscriptionProvider } from "../models/ModelRegistry";
 import { supportsLiveTranscriptionPreview } from "../utils/transcriptionPreview";
 
 export type { SettingsSectionType };
@@ -250,10 +233,8 @@ function GranolaImportSection({
       const imported = result.imported ?? 0;
       setState({ phase: "done", imported, skipped: result.skipped ?? 0 });
       if (imported > 0) {
-        // One refresh + one batched sync pass — never per-note pushes.
         void loadFolders();
         void initializeNotesTree();
-        void syncService.requestSyncAll("manual");
       }
     } finally {
       requestInFlightRef.current = false;
@@ -2482,7 +2463,7 @@ EOF`,
                             title: t("settingsPage.developer.resetAll.title"),
                             description: t("settingsPage.developer.resetAll.description"),
                             onConfirm: async () => {
-                              resetChatForAccountChange();
+                              resetChatTurns();
                               try {
                                 const cleanup = await window.electronAPI?.cleanupApp();
                                 if (cleanup && !cleanup.success) {

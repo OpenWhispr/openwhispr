@@ -130,7 +130,7 @@ export default function ChatView({
       const after = useChatTurnStore.getState();
       // Nothing went out while the user stayed: the text goes back, and the user hears why.
       if (
-        after.accountGeneration === before.accountGeneration &&
+        after.resetGeneration === before.resetGeneration &&
         after.selectionRevision === before.selectionRevision
       ) {
         returnChatDraft(before.selection, text);
@@ -222,9 +222,9 @@ export default function ChatView({
 
   const handleArchive = useCallback(
     async (id: number) => {
-      const generation = useChatTurnStore.getState().accountGeneration;
+      const generation = useChatTurnStore.getState().resetGeneration;
       await window.electronAPI?.archiveAgentConversation?.(id);
-      if (useChatTurnStore.getState().accountGeneration !== generation) return;
+      if (useChatTurnStore.getState().resetGeneration !== generation) return;
       const current = useChatTurnStore.getState().selection;
       if (current.kind === "conversation" && current.conversationId === id) handleNewChat();
       setRefreshKey((k) => k + 1);
@@ -251,12 +251,12 @@ export default function ChatView({
         title: t("chat.delete"),
         description: t("chat.deleteConfirm"),
         onConfirm: async () => {
-          const generation = useChatTurnStore.getState().accountGeneration;
+          const generation = useChatTurnStore.getState().resetGeneration;
           dropChatConversation(id);
           try {
             await window.electronAPI?.deleteAgentConversation?.(id);
           } catch {
-            if (useChatTurnStore.getState().accountGeneration === generation)
+            if (useChatTurnStore.getState().resetGeneration === generation)
               showAlertDialog({ title: t("common.error") });
           }
           setRefreshKey((k) => k + 1);

@@ -103,17 +103,6 @@ export function ConnectorLoginRow({
     void ensureConnectorStatus();
   }, []);
 
-  // Both notes are about the login this row just removed, which belonged to
-  // the OpenWhispr account that was active then.
-  useEffect(
-    () =>
-      window.electronAPI?.onActiveAccountScopeChanged?.(() => {
-        setDisconnected(false);
-        setGrantKept(false);
-      }),
-    []
-  );
-
   const connected = Boolean(status?.connected);
   const needsReconnect = connected && Boolean(status?.needsReconnect);
   const canConnect = !blockedByOrg;

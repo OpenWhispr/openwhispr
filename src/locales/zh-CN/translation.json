@@ -2448,9 +2448,7 @@
         "openwhisprDesc": "准确可靠，无需设置。",
         "providersDesc": "使用你自己的 API Key。",
         "localDesc": "设备端模型，完全私密。",
-        "selfHostedDesc": "你的服务器，在你的网络上。",
-        "enterprise": "企业云",
-        "enterpriseDesc": "音频将发送到贵组织自己的云。"
+        "selfHostedDesc": "你的服务器，在你的网络上。"
       },
       "openwhisprCloud": "OpenWhispr Cloud",
       "openwhisprCloudDescription": "准确可靠，无需设置。",
@@ -2544,7 +2542,6 @@
           }
         }
       },
-      "meetingEnterpriseOnly": "贵组织仅允许企业云转录，暂不支持会议录音。",
       "meetingCloudSignedOut": "未登录时，无法使用 OpenWhispr Cloud 开始笔记录音。请在上方选择其他引擎。"
     },
     "intelligence": {
@@ -4493,11 +4490,8 @@
       "title": "会议笔记",
       "description": "转录与结构化摘要",
       "back": "返回",
-      "restrictedByOrg": "会议转录已被您的组织限制。",
       "unsupportedProvider": "笔记录音无法使用 {{provider}} 进行实时转录。请打开设置，选择本地或支持流式传输的服务商。",
       "noProviderSelected": "尚未为笔记录音选择服务商。请打开设置，选择本地或支持流式传输的服务商。",
-      "signInRequired": "笔记录音需要登录，请先登录。",
-      "signInExpired": "登录已过期，笔记录音无法更新连接，可能会中断。请在本次录音结束后重新登录。",
       "systemAudioSilent": {
         "title": "尚未检测到会议音频",
         "description": "到目前为止，只有您的麦克风采集到声音。正在进行视频通话？请检查会议音频是否正在此电脑上播放且未被静音。正在进行现场录音？您可以忽略此提示——您的麦克风会采集房间内的声音。"
@@ -4526,9 +4520,7 @@
       },
       "externalAttendeesBlocked": "本次会议有组织外人员参加。你的组织不允许转录此类会议。",
       "externalAttendeesUnverifiable": "OpenWhispr 无法核实所有受邀者的身份。你的组织仅允许转录内部会议。",
-      "externalAttendeesStopped": "由于受邀者中有组织外人员，录音已停止。你仍可继续记笔记。",
       "participantNoticeRequired": "录音前请告知所有人",
-      "participantNoticeRefused": "你的组织要求在录音前告知所有人。请重新开始录音以确认。",
       "participantNotice": "我正在使用 OpenWhispr 转录本次会议。",
       "participantNoticeInstructions": "请朗读以下通知，或将其发送到会议聊天中。告知所有人后即开始录音。",
       "copyParticipantNotice": "复制通知",
@@ -4538,8 +4530,6 @@
       "participantNoticeCopyFailed": "无法复制通知。请改为朗读通知。告知所有人后即开始录音。",
       "participantNoticeCopiedLabel": "已复制",
       "retryParticipantNotice": "重试发送",
-      "participantNoticePosted": "已在会议聊天中发送参与者通知",
-      "participantNoticePostedInClient": "已在 {{client}} 聊天中发送参与者通知",
       "participantNoticeReasons": {
         "permissionDenied": "由于未授予辅助功能权限，OpenWhispr 无法自动发送通知。请在系统设置中授权，或自行告知所有人。",
         "unsupportedPlatform": "此设备暂不支持自动发送聊天通知。请在录音前告知所有人。",
@@ -4556,20 +4546,11 @@
       "internalAttendeesQuestion": "本次会议的所有参与者都属于你的组织吗？",
       "internalAttendeesConfirm": "是，开始",
       "internalAttendeesContinue": "是，继续",
-      "recordingDisabledByOrg": "您的组织已禁用会议录音。",
       "stoppedSarvamKeyChanged": "Sarvam API 密钥已更改，录制已停止。",
       "recordingInAnotherNote": "另一条笔记正在录音。请先停止该录音，再在此处开始录音。",
       "recordingSwitched": "已停止录制“{{title}}”，以转写此会议。",
       "recordingSwitchedUntitled": "已停止之前的录制，以转写此会议。",
       "noteUnavailable": "此笔记已不可用，因此未开始录制。",
-      "meetingLimitReached": "本月的云端会议转录时长已用完。升级即可继续在云端转录会议。",
-      "meetingHoursUsedUp": {
-        "title": "本月的云端会议时长已用完",
-        "description": "本次会议已完整转录。升级即可继续在云端转录会议。"
-      },
-      "stoppedAccountChanged": "由于您已退出登录或切换了账号，录音已停止。",
-      "stoppedPolicyUnresolved": "由于无法检查您的组织设置，录音已停止。",
-      "stoppedWorkspaceChanged": "由于您切换了工作区，录音已停止。",
       "recordingCopy": {
         "title": "录制已移到新笔记",
         "description": "“{{title}}”在录制期间被删除。转录内容已保存到“私密”中的一条新笔记。",
@@ -4958,9 +4939,6 @@
         "signoffLabel": "邮件落款",
         "signoffTrigger": "邮件落款",
         "signoffGreeting": "祝好，",
-        "referralLabel": "推荐链接",
-        "referralTrigger": "分享 OpenWhispr",
-        "referralReplacement": "试试 OpenWhispr — 通过我的链接可免费获得一个月：{{link}}",
         "quickLinkLabel": "快捷链接",
         "quickLinkTrigger": "分享链接",
         "quickLinkPrefix": "看看这个："
@@ -5003,48 +4981,22 @@
     },
     "agentDefault": "默认添加",
     "shared": {
-      "allWords": "全部词汇",
       "personal": "个人",
-      "group": "共享",
-      "allShared": "全部",
-      "everyoneAt": "{{workspace}} 全员",
-      "hidden": "已隐藏",
       "add": {
-        "placeholder": "用逗号分隔添加多个词",
-        "to": "添加到 {{list}}",
-        "chooseList": "选择要添加到的列表",
-        "hiddenForYou": "在 {{list}} 中已对你隐藏",
-        "notAdded_one": "{{count}} 个词语未添加：{{words}}",
-        "notAdded_other": "{{count}} 个词语未添加：{{words}}"
+        "placeholder": "用逗号分隔添加多个词"
       },
       "alreadyIn": "已在 {{list}} 中",
       "importTo": "导入到 {{list}}",
       "actions": {
-        "share": "共享",
         "edit": "编辑",
         "delete": "删除",
-        "hide": "对我隐藏",
-        "deleteForEveryone": "为所有人删除",
-        "unhide": "取消隐藏",
-        "shareWord": "共享 {{word}}",
-        "deleteWord": "删除 {{word}}",
-        "hideWord": "对我隐藏 {{word}}",
-        "deleteForEveryoneWord": "为所有人删除 {{word}}",
-        "unhideWord": "取消隐藏 {{word}}"
-      },
-      "attribution": {
-        "you": "你",
-        "former": "前成员"
+        "deleteWord": "删除 {{word}}"
       },
       "toolbar": {
         "search": "搜索",
         "searchPlaceholder": "搜索此列表",
         "closeSearch": "关闭搜索",
-        "sort": "排序",
-        "sync": "立即同步",
-        "syncedAgo": "{{time}}前已同步",
-        "syncedJustNow": "刚刚已同步",
-        "notSynced": "尚未同步"
+        "sort": "排序"
       },
       "sort": {
         "az": "A–Z",
@@ -5052,76 +5004,17 @@
         "newest": "最新优先",
         "oldest": "最早优先"
       },
-      "memberCount_one": "{{count}} 名成员",
-      "memberCount_other": "{{count}} 名成员",
-      "emptyList": "{{list}} 中还没有词语",
-      "allHiddenList": "{{list}} 中的所有词语都已对你隐藏",
       "noMatches": "没有与“{{query}}”匹配的词语",
-      "deletedForEveryone": "已为所有人删除“{{word}}”",
       "undo": "撤销",
-      "errors": {
-        "generic": "无法更新 {{list}}，请重试。",
-        "listFull": "{{list}} 已满",
-        "planRequired": "共享词典需要 Business 方案，{{list}} 未更改",
-        "ssoRequired": "请使用公司 SSO 登录后再更改 {{list}}",
-        "notMember": "你已无法访问 {{list}}",
-        "invalid": "{{list}} 只接受简短词语：不超过 64 个字符和 6 个词，且不含逗号、句末标点或 < > { } [ ] ` | 等符号",
-        "recentlyDeleted": "该词语刚从 {{list}} 中删除，请重新添加。"
-      },
-      "deleteOneTitle": "要删除“{{word}}”吗？",
-      "deleteDescription": "这会影响 {{list}} 中的所有人。",
-      "deleteManyTitle_one": "要删除 {{count}} 个词语吗？",
-      "deleteManyTitle_other": "要删除 {{count}} 个词语吗？",
-      "deletedManyForEveryone_one": "已为所有人删除 {{count}} 个词语",
-      "deletedManyForEveryone_other": "已为所有人删除 {{count}} 个词语",
       "deletedPersonalMany_one": "已删除 {{count}} 个词语",
       "deletedPersonalMany_other": "已删除 {{count}} 个词语",
       "selection": {
         "count_one": "已选择 {{count}} 项",
         "count_other": "已选择 {{count}} 项",
         "selectAll": "全选 {{total}} 项",
-        "shareWith": "共享给…",
         "clear": "清除选择",
         "selectWord": "选择 {{word}}",
         "label": "已选词语"
-      },
-      "share": {
-        "titleOne": "将“{{word}}”共享给",
-        "titleMany_one": "将 {{count}} 个词语共享给",
-        "titleMany_other": "将 {{count}} 个词语共享给",
-        "alreadyShared": "已共享",
-        "movesOutOne": "将其移出个人",
-        "movesOutMany": "将其移出个人",
-        "partial_one": "已共享 {{moved}}/{{total}} 个词语，{{count}} 个未共享。",
-        "partial_other": "已共享 {{moved}}/{{total}} 个词语，{{count}} 个未共享。",
-        "reasons": {
-          "personalChanged": "某个词语已在其他设备上更改，请重试。",
-          "network": "请检查网络连接后重试。",
-          "aListFull": "有一个列表已满"
-        }
-      },
-      "locked": {
-        "noWorkspace": "共享词典包含在 Business 方案中。与所有人共享团队的行话、产品名称和缩写。",
-        "upgradeAdmin": "共享词典包含在 Business 方案中。升级 {{workspace}}，让每个人都使用相同的词语。",
-        "upgradeMember": "共享词典包含在 Business 方案中。请让管理员升级 {{workspace}}。",
-        "paused_one": "{{workspace}} 的 {{count}} 个共享词语已暂停。升级到 Business 即可在听写中再次使用。",
-        "paused_other": "{{workspace}} 的 {{count}} 个共享词语已暂停。升级到 Business 即可在听写中再次使用。",
-        "workspaceTitle": "工作区中的所有人",
-        "workspaceDescription": "适用于整个公司的词语",
-        "spaceTitle": "每个空间一个列表",
-        "spaceDescription": "只有一个团队需要的词语",
-        "wordCount_one": "{{count}} 个词语",
-        "wordCount_other": "{{count}} 个词语",
-        "lockLabel": "包含在 Business 方案中",
-        "ssoRequired": "{{workspace}} 要求使用公司 SSO。请退出后使用 SSO 重新登录，以使用其共享词语。",
-        "noAccess": "你已无法访问 {{workspace}} 的共享词语。如有疑问，请联系管理员。",
-        "pausedMember_one": "{{workspace}} 的 {{count}} 个共享词语已暂停。请让管理员或所有者升级到 Business，即可在听写中再次使用。",
-        "pausedMember_other": "{{workspace}} 的 {{count}} 个共享词语已暂停。请让管理员或所有者升级到 Business，即可在听写中再次使用。"
-      },
-      "empty": {
-        "body": "添加这个团队使用的术语，或从你的个人列表中共享一些。{{list}} 中的所有人（{{count}}）都会收到。",
-        "import": "导入列表",
-        "shareFromPersonal": "从个人共享"
       },
       "arrival": {
         "title_one": "已添加 {{count}} 个团队词汇",
@@ -5129,26 +5022,7 @@
         "description": "{{workspace}} 的共享词汇现已应用于你的听写和会议笔记。",
         "descriptionNoWorkspace": "你团队的共享词汇现已应用于你的听写和会议笔记。",
         "viewWords": "查看词汇"
-      },
-      "lockedEntry": "已锁定",
-      "notTermLike": "共享列表只接受简短词语：不超过 64 个字符和 6 个词，且不含逗号、句末标点、< > { } [ ] ` | 等符号或不可见字符",
-      "notUsed": "听写中不使用",
-      "notUsedTooltip": "超过 64 个字符或 6 个词，或包含逗号、句末标点、< > { } [ ] ` | 等符号或不可见字符的共享词语不会用于听写",
-      "badgeMore": "{{list}} +{{extra}}",
-      "skipped_one": "已略过 {{count}} 个词语：{{words}}",
-      "skipped_other": "已略过 {{count}} 个词语：{{words}}",
-      "partial": {
-        "add_one": "已将 {{applied}}/{{total}} 个词语添加到 {{list}}，{{count}} 个未添加。",
-        "add_other": "已将 {{applied}}/{{total}} 个词语添加到 {{list}}，{{count}} 个未添加。",
-        "hide_one": "已为你隐藏 {{applied}}/{{total}} 个词语，{{count}} 个未隐藏。",
-        "hide_other": "已为你隐藏 {{applied}}/{{total}} 个词语，{{count}} 个未隐藏。",
-        "unhide_one": "已取消隐藏 {{applied}}/{{total}} 个词语，{{count}} 个仍处于隐藏状态。",
-        "unhide_other": "已取消隐藏 {{applied}}/{{total}} 个词语，{{count}} 个仍处于隐藏状态。",
-        "delete_one": "已为所有人删除 {{applied}}/{{total}} 个词语，{{count}} 个未删除。",
-        "delete_other": "已为所有人删除 {{applied}}/{{total}} 个词语，{{count}} 个未删除。"
-      },
-      "hiddenWord": "已为你隐藏「{{word}}」",
-      "stillIn": "「{{word}}」仍在 {{list}} 中"
+      }
     }
   },
   "insights": {
@@ -5298,7 +5172,6 @@
     "getHelp": "帮助",
     "limitReached": "已达本周云端上限",
     "limitReachedDescription": "升级到 Pro 可不受限制。",
-    "viewPlans": "查看套餐",
     "upgradeTitle": "升级到 Pro",
     "upgradeDescription": "无限量、更准确、更快速的转录。",
     "upgradeInstantSetup": "即时设置",

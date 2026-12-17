@@ -44,7 +44,6 @@ import {
 } from "../utils/modelPickerStyles";
 import {
   SARVAM_MODE_KEYS,
-  selectPolicyEffectiveSettings,
   selectResolvedMeetingTranscription,
   selectResolvedUploadTranscription,
   useSettingsStore,

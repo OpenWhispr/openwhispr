@@ -25,11 +25,7 @@ import type {
   NoteMutationResult,
 } from "../../types/electron";
 import { buildNoteRunInput } from "../../helpers/templatePrompts";
-import {
-  useSettingsStore,
-  selectPolicyEffectiveSettings,
-  selectResolvedNoteFormatting,
-} from "../../stores/settingsStore";
+import { useSettingsStore, selectResolvedNoteFormatting } from "../../stores/settingsStore";
 
 import { cn } from "../lib/utils";
 import logger from "../../utils/logger";
@@ -44,13 +40,7 @@ import {
   collectKnownPeople,
   type MeetingIdentity,
 } from "../../utils/llmTranscript";
-import {
-  isNoteRecorder,
-  noteRecorderUserId,
-  recorderLlmLabel,
-  resolveNoteRecorder,
-  recordingRecorderName,
-} from "../../utils/noteRecorder";
+import { recorderLlmLabel, resolveNoteRecorder } from "../../utils/noteRecorder";
 import type { MentionPerson } from "../../utils/mentionMarkdown";
 import type { CalendarAttendee, CalendarEvent } from "../../types/calendar";
 import {
@@ -154,8 +144,6 @@ interface LostNoteContext {
   readonly title: string;
   // Where it lived: a Private note's copy stays in that Private.
   readonly spaceId: number | null;
-  // undefined: whose note it is was never read, so no copy is made.
-  readonly ownerAccountId: string | null | undefined;
 }
 
 // Text the user typed in this session: a save carrying none (a title alone, a clear) has
@@ -232,49 +220,25 @@ export default function PersonalNotesView({
     });
   }, []);
 
-  useEffect(() => {
-    const unsubScope = window.electronAPI?.onDatabaseAccountScopeChanged?.(() => {
-      pendingSummaryEpochRef.current += 1;
-      setPendingSummariesByNote({});
-    });
-    const unsubDelete = window.electronAPI?.onNoteDeleted?.(({ id }) => {
-      handleClearPendingSummary(id);
-    });
-    return () => {
-      unsubScope?.();
-      unsubDelete?.();
-    };
-  }, [handleClearPendingSummary]);
+  useEffect(
+    () =>
+      window.electronAPI?.onNoteDeleted?.(({ id }) => {
+        handleClearPendingSummary(id);
+      }),
+    [handleClearPendingSummary]
+  );
   const pendingDocumentRef = useRef<PendingDocumentSave | null>(null);
   const pendingEnhancedRef = useRef<PendingEnhancedSave | null>(null);
-  // The open note's last stored row and the account it was opened under: where a copy goes, and
-  // for whom, should the note vanish before a save lands (see rescueLostNoteWrite).
+  // The open note's last stored row: where a copy goes should the note vanish before a save
+  // lands (see rescueLostNoteWrite).
   const openNoteRowRef = useRef<NoteItem | null>(null);
-  const draftOwnerRef = useRef<{ noteId: number; accountId: string | null } | null>(null);
   // One copy per vanished note, so its later saves land in that copy.
   const lostNoteCopiesRef = useRef(new Map<number, Promise<NoteItem | null>>());
 
-  const captureDraftOwner = useCallback(async (noteId: number): Promise<void> => {
-    draftOwnerRef.current = null;
-    try {
-      const guard = await window.electronAPI.getNoteWriteGuard?.();
-      if (guard && draftRef.current?.noteId === noteId) {
-        draftOwnerRef.current = { noteId, accountId: guard.accountId };
-      }
-    } catch {
-      // With no owner, a vanished note's refused save is only logged.
-    }
+  const commitDraft = useCallback((next: NoteEditorDraft | null) => {
+    draftRef.current = next;
+    setDraftState(next);
   }, []);
-
-  const commitDraft = useCallback(
-    (next: NoteEditorDraft | null) => {
-      const previousNoteId = draftRef.current?.noteId ?? null;
-      draftRef.current = next;
-      setDraftState(next);
-      if (next && next.noteId !== previousNoteId) void captureDraftOwner(next.noteId);
-    },
-    [captureDraftOwner]
-  );
 
   // Read when a save is sent: by the time a refusal comes back, the editor may show another note.
   const lostNoteContext = useCallback((noteId: number): LostNoteContext => {
@@ -283,29 +247,20 @@ export default function PersonalNotesView({
     return {
       title: draft?.title || row?.title || "",
       spaceId: row?.space_id ?? null,
-      ownerAccountId:
-        draftOwnerRef.current?.noteId === noteId ? draftOwnerRef.current.accountId : undefined,
     };
   }, []);
 
   // A new note in Private holding only the fields the refused save carried: what was typed here
-  // since the last save. As when main keeps unsent work from a note that lost its teamspace,
-  // nothing else of the note (its transcript, its summary unless that was being saved) leaves
-  // it. Made only for the account that opened the note (a refusal also follows an account
-  // switch), and refused by main if the account changes on the way.
+  // since the last save. Nothing else of the note (its transcript, its summary unless that was
+  // being saved) leaves it.
   const copyLostNote = useCallback(
     async (write: PendingNoteWrite, context: LostNoteContext): Promise<NoteItem | null> => {
       const api = window.electronAPI;
-      const guard = await api.getNoteWriteGuard?.();
-      if (!guard || context.ownerAccountId === undefined) return null;
-      if (guard.accountId !== context.ownerAccountId) return null;
       const { title = "", content = "", enhanced_content: enhancedContent } = write.updates;
-      // Its own Private when it was in one; otherwise main's pick, the active workspace's.
+      // Its own Private when it was in one; otherwise main's pick.
       const source = getSpacesValue().find((space) => space.id === context.spaceId);
       const save = (spaceId: number | null) =>
-        api
-          .saveNote(title, content, "personal", null, null, null, spaceId, null, guard)
-          .catch(() => null);
+        api.saveNote(title, content, "personal", null, null, null, spaceId, null).catch(() => null);
       let saved = source?.kind === "private" ? await save(source.id) : null;
       if (!saved?.success) saved = await save(null);
       if (!saved?.success || !saved.note) return null;
@@ -318,9 +273,9 @@ export default function PersonalNotesView({
     []
   );
 
-  // A save refused because its note is gone (deleted on another device, with its folder, or
-  // with a teamspace the user lost) would drop what was typed since the last save. Those edits
-  // go to a new note in Private instead, unless the note was deleted here.
+  // A save refused because its note is gone (deleted in another window, or with its folder)
+  // would drop what was typed since the last save. Those edits go to a new note in Private
+  // instead, unless the note was deleted here.
   const rescueLostNoteWrite = useCallback(
     async (write: PendingNoteWrite, context: LostNoteContext, error?: string): Promise<void> => {
       const api = window.electronAPI;
@@ -475,14 +430,12 @@ export default function PersonalNotesView({
     useShallow((settings) => {
       const effectiveSettings = settings;
       return {
-
         modelId: selectResolvedNoteFormatting(effectiveSettings).model,
       };
     })
   );
 
   const effectiveModelId = noteFormatting.modelId;
-  const user = undefined;
 
   const isTranscribing = useMeetingRecordingStore((s) => s.isRecording);
   const isStoppingRecording = useMeetingRecordingStore((s) => Boolean(s.isStopping));
@@ -581,12 +534,8 @@ export default function PersonalNotesView({
 
   const startRecording = useCallback(() => {
     if (activeNote) handleClearPendingSummary(activeNote.id);
-    return startRecordingForNote(
-      activeNote ?? null,
-      recordingRecorderName(activeNote ?? null, user, t),
-      "record-button"
-    );
-  }, [activeNote, handleClearPendingSummary, user, t]);
+    return startRecordingForNote(activeNote ?? null, undefined, "record-button");
+  }, [activeNote, handleClearPendingSummary]);
 
   const stopRecording = useCallback(async () => {
     await storeStopRecording();
@@ -917,7 +866,6 @@ export default function PersonalNotesView({
       args: {
         ...getMeetingNoteRecordingArgs(note),
         noteSessionId: meetingRecordingRequest.noteSessionId,
-        recorderName: recordingRecorderName(note, user, t),
         startSource: meetingRecordingRequest.startSource,
       },
       trigger: meetingRecordingRequest.trigger,
@@ -950,8 +898,6 @@ export default function PersonalNotesView({
     activeNote,
     handleClearPendingSummary,
     onMeetingRecordingRequestHandled,
-    user,
-    t,
   ]);
 
   // Final and periodic transcript persistence live in MeetingRecordingMount /
@@ -1001,7 +947,7 @@ export default function PersonalNotesView({
           recorder = undefined;
         const identity: MeetingIdentity = resolveNoteRecorder({
           recordedByUser,
-          user,
+          user: {},
           recorder,
           participants: parseNoteParticipants(targetNote.participants),
         });
@@ -1050,7 +996,6 @@ export default function PersonalNotesView({
       }
       const contentHash = makeContentHash(`${noteContent}\n${rawTranscript}`);
       const runOptions = {
-        
         modelId: effectiveModelId,
         isMeetingNote,
         hasPlainTranscript,
@@ -1074,7 +1019,7 @@ export default function PersonalNotesView({
         actionFailed: t("notes.actions.errors.actionFailed"),
       });
     },
-    [activeNoteId, effectiveModelId,  runAction, spaces, t, user]
+    [activeNoteId, effectiveModelId, runAction, spaces, t]
   );
 
   const runNoteAction = useCallback(
@@ -1200,7 +1145,6 @@ export default function PersonalNotesView({
             isSaving={isSaving}
             isRecording={isActiveNoteRecording}
             isProcessing={isActiveNoteStopping}
-            recordingAllowed={true}
             onStartRecording={startRecording}
             onStopRecording={stopRecording}
             onExportNote={handleExportNote}

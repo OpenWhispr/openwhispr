@@ -3808,18 +3808,11 @@ class AudioManager {
     const useReasoning =
       !!s.useCleanupModel || dictationAgentReachable(s) || translationChainReachable(s);
     const now = Date.now();
-    // A managed setup that loads, fails or changes provider on any dictation scope decides anew.
-    const managedKey = DICTATION_INFERENCE_SCOPES.map((scope) => {
-      const managed = getManagedScopeResolution(scope, "manual");
-      return "manual";
-    }).join("|");
     const cacheValid =
       !settingsOverride &&
       this.reasoningAvailabilityCache &&
       now < this.reasoningAvailabilityCache.expiresAt &&
-      this.cachedReasoningPreference === useReasoning &&
-      this.cachedReasoningManagedKey === managedKey;
-    if (!settingsOverride) this.cachedReasoningManagedKey = managedKey;
+      this.cachedReasoningPreference === useReasoning;
 
     if (cacheValid) {
       return this.reasoningAvailabilityCache.value;
@@ -3961,14 +3954,6 @@ class AudioManager {
   // decision used. The notice reaches the user through the result extras.
   _noteCleanupRoute(settings, { kind, cleanupReachable }, { skipCleanup = false } = {}) {
     if (skipCleanup) return;
-    if (
-      settings.useCleanupModel &&
-      !cleanupReachable &&
-      (kind === "skip" || kind === "translation")
-    ) {
-      const managed = getManagedScopeResolution("dictationCleanup", "manual");
-      
-    }
     const { forget, notice } = cleanupUnconfiguredNotice(this._shownCleanupSetupKey, {
       // A translation runs its cleanup step first, so a blocked one is skipped too.
       skipped:

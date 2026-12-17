@@ -18,7 +18,6 @@ import GpuDeviceSelector from "./GpuDeviceSelector";
 import InferenceConfigEditor from "./InferenceConfigEditor";
 import { TabPanel } from "../ui/TabPanel";
 import { KeepAlive } from "./KeepAlive";
-import { LocalOffInstalledModels } from "./LocalOffInstalledModels";
 import type { InferenceMode } from "../../types/electron";
 import {
   LLM_TABS,
@@ -30,7 +29,6 @@ import {
 const NON_AGENT_LLM_TABS = LLM_TABS.filter((tabId) => !AGENT_LLM_TABS.has(tabId));
 
 const CLEANUP_MODE_TOAST_KEY: Record<InferenceMode, string> = {
-  openwhispr: "switchedCloud",
   providers: "switchedProviders",
   local: "switchedLocal",
   "self-hosted": "switchedSelfHosted",
@@ -187,12 +185,11 @@ const LlmsTabs = memo(function LlmsTabs({ navigation }: { navigation: SettingsNa
       {(tab === "noteFormatting" || visitedTabs.has("noteFormatting")) && (
         <TabPanel active={tab === "noteFormatting"}>{content.noteFormatting}</TabPanel>
       )}
-      {((tab === "chatIntelligence" || visitedTabs.has("chatIntelligence"))) && (
+      {(tab === "chatIntelligence" || visitedTabs.has("chatIntelligence")) && (
         <TabPanel active={tab === "chatIntelligence"} ref={captureRemovedFocus}>
           {content.chatIntelligence}
         </TabPanel>
       )}
-      <LocalOffInstalledModels scope="llm" />
     </div>
   );
 });

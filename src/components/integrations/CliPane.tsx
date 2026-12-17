@@ -129,7 +129,6 @@ export function CliPane({ title, active = true }: CliPaneProps): ReactElement {
           status={status}
           loading={loading}
           loadFailed={loadFailed}
-          apiRestriction={apiRestriction}
           onRefresh={() => loadStatus(true)}
         />
       )}

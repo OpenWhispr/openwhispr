@@ -269,16 +269,14 @@ export interface ReasoningProvider {
 export type ReasoningProviders = Record<string, ReasoningProvider>;
 
 export type EnterpriseProvider = "bedrock" | "azure" | "vertex";
-export type EnterpriseTextProvider = EnterpriseProvider | "anthropic";
 export const ENTERPRISE_PROVIDERS: readonly EnterpriseProvider[] = ["bedrock", "azure", "vertex"];
 export function isEnterpriseProvider(value: unknown): value is EnterpriseProvider {
   return typeof value === "string" && (ENTERPRISE_PROVIDERS as readonly string[]).includes(value);
 }
 
 export function enterpriseProviderName(
-  provider: EnterpriseTextProvider | "openai-compatible"
+  provider: EnterpriseProvider | "openai-compatible"
 ): string {
-  if (provider === "anthropic") return "Anthropic";
   if (provider === "openai-compatible") return "OpenAI-compatible";
   return modelRegistry.getEnterpriseProviders().find((p) => p.id === provider)?.name ?? provider;
 }

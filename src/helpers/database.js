@@ -1,16 +1,7 @@
 const { CALENDAR_LOOKBACK_MS } = require("./calendarCacheWindow");
 const { CALENDAR_SCHEMA, migrateCalendarCache } = require("./calendarCacheSchema");
 const Database = require("better-sqlite3");
-const { dictionaryWordKey } = require("../utils/dictionaryWordKey");
-const {
-  NOTE_TEXT_FIELDS,
-  SUMMARY_CLEARED_METADATA,
-  SUMMARY_METADATA,
-  clearedNoteFields,
-  cloudTextUpdates,
-  hasNoteRevision,
-  hasPendingNoteClear,
-} = require("./noteFieldSync");
+const { NOTE_TEXT_FIELDS, SUMMARY_CLEARED_METADATA, SUMMARY_METADATA } = require("./noteFieldSync");
 const path = require("path");
 const fs = require("fs");
 const { randomUUID } = require("crypto");
@@ -18,10 +9,8 @@ const { isDeepStrictEqual } = require("util");
 const noteUndo = require("./noteUndo");
 const debugLogger = require("./debugLogger");
 const { buildNoteSearchQuery } = require("./noteSearch");
-const { normalizeStoredSpeakerCount } = require("./speakerCount");
 const { parseEventTime } = require("./calendarAvailability");
 const { mobileGoogleEventId } = require("./calendarNoteLink");
-const { isCloudEntryNewer } = require("./cloudSyncGuards");
 // An explicit zone marks an instant this app captured at dictation time. A
 // naive timestamp may instead be a sync artifact: upsertTranscriptionFromCloud
 // keeps the cloud created_at but lets timestamp default to the local pull, so
@@ -60,11 +49,6 @@ const SKILL_CHANGED =
   "(deleted_at IS NOT NULL OR (@enabled IS NOT NULL AND enabled IS NOT @enabled) OR " +
   "(@contentHash IS NOT NULL AND content_hash IS NOT @contentHash))";
 
-const SHARED_DICTIONARY_TABLES = [
-  "shared_dictionary_entries",
-  "shared_dictionary_hides",
-  "shared_dictionary_meta",
-];
 // Personal tables whose rows are unique per account by a case-insensitive key.
 const PERSONAL_ROW_KEYS = { custom_dictionary: "word", snippets: "trigger" };
 const PERSONAL_ROW_TABLES = [
@@ -72,14 +56,6 @@ const PERSONAL_ROW_TABLES = [
   "agent_conversations",
   "custom_dictionary",
   "snippets",
-];
-// Tables whose rows name the account they belong to.
-const ACCOUNT_OWNED_TABLES = [
-  "notes",
-  "folders",
-  ...PERSONAL_ROW_TABLES,
-  "analytics_events",
-  "space_accounts",
 ];
 // A word or trigger's case-insensitive key. SQLite's lower() folds only ASCII,
 // so SQL compares keys through fold_key (registered per connection by
@@ -114,48 +90,6 @@ function typedTextOperation(text) {
   return typeof text === "string" && text.trim() ? "set" : null;
 }
 
-const NOTE_FOLDER_DELETE_PENDING_SQL = `EXISTS (
-  SELECT 1 FROM optimistic_folder_delete_rows r
-  WHERE r.entity_type = 'note' AND r.entity_id = n.id
-) AS folder_delete_pending`;
-
-// Every local field a note create (POST) carries; the acknowledgement compares
-// these atomically against the pushed snapshot. Must mirror NotePushSnapshot
-// in src/types/electron.ts.
-const NOTE_CREATE_ACK_FIELDS = [
-  "client_note_id",
-  "title",
-  "content",
-  "enhanced_content",
-  "content_sync_operation",
-  "enhanced_content_sync_operation",
-  "content_edit_generation",
-  "enhanced_content_edit_generation",
-  "enhancement_prompt",
-  "enhancement_template_id",
-  "enhanced_at_content_hash",
-  "note_type",
-  "source_file",
-  "audio_duration_seconds",
-  "folder_id",
-  "space_id",
-  "transcript",
-  "calendar_event_id",
-  "participants",
-  "diarization_enabled",
-  "expected_speaker_count",
-  "created_at",
-  "updated_at",
-  "sync_status",
-  "deleted_at",
-];
-// A PATCH additionally pins the server base and any pending scope retraction.
-const NOTE_PATCH_ACK_FIELDS = [
-  ...NOTE_CREATE_ACK_FIELDS,
-  "cloud_updated_at",
-  "cloud_revision",
-  "left_team",
-];
 // What a pulled delete decided from. Every local write moves sync_status or
 // updated_at (or deleted_at, or the identity), so a row that still matches
 // holds nothing written after the pull read it. Must mirror
@@ -167,34 +101,14 @@ const NOTE_PULLED_DELETE_FIELDS = [
   "deleted_at",
   "updated_at",
 ];
-// Must mirror FolderPushSnapshot in src/types/electron.ts.
-const FOLDER_ACK_FIELDS = [
-  "client_folder_id",
-  "name",
-  "is_default",
-  "sort_order",
-  "space_id",
-  "parent_folder_id",
-  "created_at",
-  "updated_at",
-  "sync_status",
-  "deleted_at",
-  "left_team",
-];
 const DEFAULT_FOLDER_NAMES = ["Personal", "Meetings", "Videos"];
 // Note-create outcomes that leave the row bound to a cloud row.
-const CLOUD_BOUND_ACK_OUTCOMES = new Set(["synced", "pending", "awaiting-cloud"]);
 
-// A cloud-backed note whose only unsent change is the link to a folder that just
-// got its first cloud id. Any local edit overwrites this with 'pending', so a row
-// holding it has nothing a newer cloud copy could conflict with.
-const FOLDER_LINK_PENDING = "folder_link_pending";
 // updateNote's refusal of a write into a deleted note.
 const NOTE_DELETED = "note_deleted";
 
 // Notes holding work the server may not have: the private fork of a removed or
 // revoked container keeps these and nothing else.
-const NOTE_HAS_UNSENT_WORK = `deleted_at IS NULL AND (sync_status NOT IN ('synced', '${FOLDER_LINK_PENDING}') OR cloud_id IS NULL)`;
 
 // Validates and normalizes the editable fields of a note template or action.
 function resolveActionFields(kind, fields) {
@@ -256,60 +170,13 @@ function rowMatchesSnapshot(row, snapshot, fields) {
   });
 }
 
-function noteTextMatchesSnapshot(row, snapshot, field) {
-  return rowMatchesSnapshot(row, snapshot, [
-    field,
-    `${field}_sync_operation`,
-    `${field}_edit_generation`,
-    ...(field === "enhanced_content" ? SUMMARY_METADATA : []),
-  ]);
-}
-
-// An applied create acknowledges the submitted sets, even if the server kept
-// a clear instead. Later edits and undelivered clears still belong to this device.
-function acknowledgedCreateTextUpdates(current, snapshot, cloudNote) {
-  const fields = NOTE_TEXT_FIELDS.filter(
-    (field) =>
-      snapshot[`${field}_sync_operation`] !== "clear" &&
-      noteTextMatchesSnapshot(current, snapshot, field)
-  );
-  return {
-    ...cloudTextUpdates(current, cloudNote, fields),
-    ...Object.fromEntries(fields.map((field) => [`${field}_sync_operation`, null])),
-  };
-}
-
 // An optimistically deleted folder still holds its server-side name until the
 // DELETE is confirmed, so it must keep blocking reuse of that name.
 const FOLDER_NAME_TAKEN_FILTER = "deleted_at IS NULL";
 
-// A space's container chats: its root chats, plus every chat in a folder it
-// holds now. Folder chats match only through their folder, because a folder
-// moved to another space (locally before its chats followed it, or by a pull)
-// leaves a stale space_id on them, and container chats never sync, so
-// retiring one by that stale space deletes it for good. Binds the space twice.
-const SPACE_CONTAINER_CONVERSATION_FILTER = `((space_id = ? AND folder_id IS NULL)
-  OR folder_id IN (SELECT id FROM folders WHERE space_id = ?))`;
-
 // A folder's notes, including its subfolders' notes. Binds the folder twice.
 const FOLDER_SUBTREE_NOTE_FILTER = `(folder_id = ?
   OR folder_id IN (SELECT id FROM folders WHERE parent_folder_id = ?))`;
-
-// Shared personal notes sync independently of Backup consent. A cloud identity
-// distinguishes an existing share from a new private copy.
-const LEGACY_SHARED_PRIVATE_NOTE_SQL =
-  "(s.kind = 'private' AND n.is_shared = 1 AND n.cloud_id IS NOT NULL)";
-
-// D31: a team row the cloud already holds never becomes private by a move, which would keep its
-// cloud identity in a Private. Copy to Private makes a private copy instead. Forks drop the cloud
-// link in the same write and aren't moves.
-function teamRowSyncedRefusal() {
-  return {
-    success: false,
-    code: "team_row_synced",
-    error: "A teamspace note or folder the cloud already has can't move to Private",
-  };
-}
 
 function reservedSubfolderNameRefusal(name) {
   return {
@@ -325,10 +192,6 @@ const PRIVATE_DEFAULT_FOLDERS = [
   { name: "Personal", sortOrder: 0 },
   { name: "Meetings", sortOrder: 1 },
 ];
-
-function workspaceIdOrNull(value) {
-  return typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
-}
 
 // A meeting synced by both a REST provider (Google/Microsoft) and Apple
 // (Calendar.app mirrors the same accounts) would double-fire reminders and
@@ -414,17 +277,14 @@ function noteSpaceListCondition(column, spaceIds) {
 class DatabaseManager {
   constructor() {
     this.db = null;
-this.mergedNotes=[];
+    this.mergedNotes = [];
     this.mergedNotes = [];
     this.initDatabase();
   }
 
-
   _calendarLoginScope(alias) {
-    return {sql: `${alias}.legacy_unattributed = 0`, params: []};
+    return { sql: `${alias}.legacy_unattributed = 0`, params: [] };
   }
-
-
 
   // (or none recorded) is in nobody's scope.
   _calendarScope(provider, alias = CALENDARS_TABLE_BY_PROVIDER[provider]) {
@@ -501,7 +361,6 @@ this.mergedNotes=[];
   // listed or read for contacts until the provider lists it again. Another
   // The cursors, the other events and calendars, and the contacts go.
   _resetUnverifiedMicrosoftLogin(email) {
-    
     this.db
       .prepare(
         `DELETE FROM calendar_events
@@ -510,7 +369,7 @@ this.mergedNotes=[];
                             WHERE calendar_event_id IS NOT NULL AND deleted_at IS NULL
                              )`
       )
-      .run(email, );
+      .run(email);
     this.db
       .prepare(
         `DELETE FROM microsoft_calendars
@@ -699,8 +558,12 @@ this.mergedNotes=[];
   }
 
   // Deleted here, with the DELETE still on its way (or held by a parent's).
-_folderDeletePending(folder){return Boolean(folder.deleted_at);}
-_getFolder(id){return this.db.prepare("SELECT * FROM folders WHERE id=?").get(id) || null;}
+  _folderDeletePending(folder) {
+    return Boolean(folder.deleted_at);
+  }
+  _getFolder(id) {
+    return this.db.prepare("SELECT * FROM folders WHERE id=?").get(id) || null;
+  }
 
   // the user isn't looking; the UI says where. Released desktops collapse two
   // same-named folders in a space into one row, so this rule protects them too.
@@ -1839,8 +1702,6 @@ _getFolder(id){return this.db.prepare("SELECT * FROM folders WHERE id=?").get(id
         if (!err.message.includes("duplicate column")) throw err;
       }
 
-
-
       // Every file the note-file mirror wrote, with a hash of what it wrote, so it
       // only ever replaces or removes its own unchanged files. Kept per base path,
       // since the mirror's location can change.
@@ -1857,8 +1718,6 @@ _getFolder(id){return this.db.prepare("SELECT * FROM folders WHERE id=?").get(id
       this.db.exec(
         "CREATE INDEX IF NOT EXISTS idx_note_mirror_files_owner ON note_mirror_files(base_path, owner_id)"
       );
-
-
 
       // Sync columns for skills (Cloud backup)
       for (const column of [
@@ -2193,7 +2052,6 @@ _getFolder(id){return this.db.prepare("SELECT * FROM folders WHERE id=?").get(id
         "CREATE UNIQUE INDEX IF NOT EXISTS idx_folders_space_account_name ON folders(space_id, account_id, name) WHERE deleted_at IS NULL AND account_id IS NOT NULL"
       );
 
-
       // Cloud-backed rows that just LEFT a team must keep pushing their scope
       // retraction (D6) even in the backup-off team-only pass, where the
       // pending queues otherwise filter on the row's CURRENT space kind.
@@ -2262,8 +2120,6 @@ _getFolder(id){return this.db.prepare("SELECT * FROM folders WHERE id=?").get(id
         if (!err.message.includes("duplicate column")) throw err;
       }
 
-
-
       // Speaker-embedding schema version. Rows written before this column existed
       // predate the Kaldi/CMN fbank fix, so their embeddings live in an
       // incompatible space; leaving the column NULL marks them stale so matching
@@ -2296,8 +2152,8 @@ _getFolder(id){return this.db.prepare("SELECT * FROM folders WHERE id=?").get(id
         // opening. Without it, assistant edits save as plain updates.
         debugLogger.error("Assistant note Undo unavailable", { error: error.message }, "database");
       }
-if (this.db.pragma("user_version",{simple:true}) < 8) {
-        this.db.transaction(()=>this._foldLocalData())();
+      if (this.db.pragma("user_version", { simple: true }) < 8) {
+        this.db.transaction(() => this._foldLocalData())();
       }
       return true;
     } catch (error) {
@@ -2715,18 +2571,16 @@ if (this.db.pragma("user_version",{simple:true}) < 8) {
     }
   }
 
-
   getTranscriptions(limit = 50, { includeDiscarded = false } = {}) {
     try {
       if (!this.db) {
         throw new Error("Database not initialized");
       }
       const statusFilter = includeDiscarded ? "" : " AND status != 'discarded'";
-      const scope = { sql: "1", params: [] };
       const stmt = this.db.prepare(
-        `SELECT * FROM transcriptions WHERE deleted_at IS NULL${statusFilter} AND ${scope.sql} ORDER BY timestamp DESC LIMIT ?`
+        `SELECT * FROM transcriptions WHERE deleted_at IS NULL${statusFilter} ORDER BY timestamp DESC LIMIT ?`
       );
-      const transcriptions = stmt.all(...scope.params, limit);
+      const transcriptions = stmt.all(limit);
       return transcriptions;
     } catch (error) {
       debugLogger.error("Error getting transcriptions", { error: error.message }, "database");
@@ -2741,18 +2595,13 @@ if (this.db.pragma("user_version",{simple:true}) < 8) {
       }
       // Clear history clears the active account's history. Another account's
       // rows, and the cloud copies only its token can delete, stay.
-      const scope = { sql: "1", params: [] };
-      const clearedIds = this.db.prepare(
-        `SELECT id FROM transcriptions WHERE deleted_at IS NULL AND ${scope.sql}`
-      );
+      const clearedIds = this.db.prepare(`SELECT id FROM transcriptions WHERE deleted_at IS NULL`);
       // A tombstone is the clearing account's to push. Its token can only delete
       // its own cloud's copy, so a legacy row's copy in another account's stays.
       const tombstone = this.db.prepare(
-        `UPDATE transcriptions SET deleted_at = datetime('now'), sync_status = 'pending', account_id = COALESCE(account_id, ?) WHERE cloud_id IS NOT NULL AND deleted_at IS NULL AND ${scope.sql}`
+        `UPDATE transcriptions SET deleted_at = datetime('now'), sync_status = 'pending', account_id = COALESCE(account_id, ?) WHERE cloud_id IS NOT NULL AND deleted_at IS NULL`
       );
-      const hardDelete = this.db.prepare(
-        `DELETE FROM transcriptions WHERE cloud_id IS NULL AND ${scope.sql}`
-      );
+      const hardDelete = this.db.prepare(`DELETE FROM transcriptions WHERE cloud_id IS NULL`);
       // One rule decides every row: a counter the cloud never received is
       // erased outright, and only a counter it did receive leaves a tombstone
       // behind for the delete pusher.
@@ -2797,10 +2646,8 @@ if (this.db.pragma("user_version",{simple:true}) < 8) {
       );
       const clearedThrough = new Date().toISOString();
       const clearAll = this.db.transaction(() => {
-        const ids = clearedIds.all(...scope.params).map((row) => row.id);
-        const cleared =
-          tombstone.run(null, ...scope.params).changes +
-          hardDelete.run(...scope.params).changes;
+        const ids = clearedIds.all().map((row) => row.id);
+        const cleared = tombstone.run(null).changes + hardDelete.run().changes;
         updateClearState.run("", clearedThrough);
         if (null) updateClearState.run(null, clearedThrough);
         // The account-wide cutoff is what erases rows this device no longer
@@ -2808,8 +2655,7 @@ if (this.db.pragma("user_version",{simple:true}) < 8) {
         // account has actually put something in the cloud; queueing it for an
         // account that never synced would be a bare request to the analytics
         // API from a user who never opted in.
-        const hasSyncedRows =
-          null && countSyncedAnalytics.get(null).count > 0;
+        const hasSyncedRows = null && countSyncedAnalytics.get(null).count > 0;
         tombstoneSyncedAnalytics.run(clearedThrough, null);
         hardDeleteLocalAnalytics.run(null);
         if (hasSyncedRows) {
@@ -2837,19 +2683,16 @@ if (this.db.pragma("user_version",{simple:true}) < 8) {
         .prepare("SELECT datetime('now', ?) AS cutoff")
         .get(`-${retentionDays} days`).cutoff;
       // As with Clear history: another account's rows wait for that account.
-      const scope = { sql: "1", params: [] };
       const expired = this.db
-        .prepare(
-          `SELECT id FROM transcriptions WHERE deleted_at IS NULL AND created_at < ? AND ${scope.sql}`
-        )
-        .all(cutoff, ...scope.params)
+        .prepare(`SELECT id FROM transcriptions WHERE deleted_at IS NULL AND created_at < ?`)
+        .all(cutoff)
         .map((row) => row.id);
 
       const tombstone = this.db.prepare(
-        `UPDATE transcriptions SET deleted_at = datetime('now'), sync_status = 'pending', account_id = COALESCE(account_id, ?) WHERE cloud_id IS NOT NULL AND deleted_at IS NULL AND created_at < ? AND ${scope.sql}`
+        `UPDATE transcriptions SET deleted_at = datetime('now'), sync_status = 'pending', account_id = COALESCE(account_id, ?) WHERE cloud_id IS NOT NULL AND deleted_at IS NULL AND created_at < ?`
       );
       const hardDelete = this.db.prepare(
-        `DELETE FROM transcriptions WHERE cloud_id IS NULL AND created_at < ? AND ${scope.sql}`
+        `DELETE FROM transcriptions WHERE cloud_id IS NULL AND created_at < ?`
       );
       // Counters follow the transcripts they describe, on the same cutoff and
       // in the same transaction. Matched on created_at, never occurred_at:
@@ -2872,8 +2715,8 @@ if (this.db.pragma("user_version",{simple:true}) < 8) {
       );
       let analyticsPurged = 0;
       this.db.transaction(() => {
-        tombstone.run(null, cutoff, ...scope.params);
-        hardDelete.run(cutoff, ...scope.params);
+        tombstone.run(null, cutoff);
+        hardDelete.run(cutoff);
         analyticsPurged =
           tombstoneSyncedAnalytics.run(cutoff, null).changes +
           purgeUnsyncedAnalytics.run(null, cutoff).changes;
@@ -2894,10 +2737,9 @@ if (this.db.pragma("user_version",{simple:true}) < 8) {
       if (!this.db) {
         throw new Error("Database not initialized");
       }
-      const scope = { sql: "1", params: [] };
       const row = this.db
-        .prepare(`SELECT cloud_id, deleted_at FROM transcriptions WHERE id = ? AND ${scope.sql}`)
-        .get(id, ...scope.params);
+        .prepare(`SELECT cloud_id, deleted_at FROM transcriptions WHERE id = ?`)
+        .get(id);
       if (!row || row.deleted_at) return { success: false, id };
       // As with Clear history, the tombstone is the deleter's to push.
       const result = row.cloud_id
@@ -2975,23 +2817,20 @@ if (this.db.pragma("user_version",{simple:true}) < 8) {
   getTranscriptionById(id) {
     try {
       if (!this.db) throw new Error("Database not initialized");
-      const scope = { sql: "1", params: [] };
-      const stmt = this.db.prepare(`SELECT * FROM transcriptions WHERE id = ? AND ${scope.sql}`);
-      return stmt.get(id, ...scope.params) || null;
+      const stmt = this.db.prepare(`SELECT * FROM transcriptions WHERE id = ?`);
+      return stmt.get(id) || null;
     } catch (error) {
       debugLogger.error("Error getting transcription by id", { error: error.message }, "database");
       throw error;
     }
   }
 
-
   getTranscriptionIdsWithAudio() {
     try {
       if (!this.db) throw new Error("Database not initialized");
-      const scope = { sql: "1", params: [] };
       return this.db
-        .prepare(`SELECT id FROM transcriptions WHERE has_audio = 1 AND ${scope.sql}`)
-        .all(...scope.params)
+        .prepare(`SELECT id FROM transcriptions WHERE has_audio = 1`)
+        .all()
         .map((row) => row.id);
     } catch (error) {
       debugLogger.error(
@@ -3026,12 +2865,9 @@ if (this.db.pragma("user_version",{simple:true}) < 8) {
       if (!this.db) {
         throw new Error("Database not initialized");
       }
-      const scope = { sql: "1", params: [] };
       const rows = this.db
-        .prepare(
-          `SELECT word FROM custom_dictionary WHERE deleted_at IS NULL AND ${scope.sql} ORDER BY id ASC`
-        )
-        .all(...scope.params);
+        .prepare(`SELECT word FROM custom_dictionary WHERE deleted_at IS NULL ORDER BY id ASC`)
+        .all();
       return rows.map((row) => row.word);
     } catch (error) {
       debugLogger.error("Error getting dictionary", { error: error.message }, "database");
@@ -3085,12 +2921,11 @@ if (this.db.pragma("user_version",{simple:true}) < 8) {
   }
 
   _dictionaryRows() {
-    const scope = { sql: "1", params: [] };
     const rows = this.db
       .prepare(
-        `SELECT id, word, source, deleted_at, shared_at, cloud_id, account_id FROM custom_dictionary WHERE ${scope.sql}`
+        `SELECT id, word, source, deleted_at, shared_at, cloud_id, account_id FROM custom_dictionary`
       )
-      .all(...scope.params);
+      .all();
     return { rows, byLower: rowsByFoldedKey(rows, "word") };
   }
 
@@ -3204,18 +3039,16 @@ if (this.db.pragma("user_version",{simple:true}) < 8) {
     return { ...this.setDictionary(words), seeded: true };
   }
 
-
   getSnippets() {
     try {
       if (!this.db) {
         throw new Error("Database not initialized");
       }
-      const scope = { sql: "1", params: [] };
       return this.db
         .prepare(
-          `SELECT trigger, replacement FROM snippets WHERE deleted_at IS NULL AND ${scope.sql} ORDER BY id ASC`
+          `SELECT trigger, replacement FROM snippets WHERE deleted_at IS NULL ORDER BY id ASC`
         )
-        .all(...scope.params);
+        .all();
     } catch (error) {
       debugLogger.error("Error getting snippets", { error: error.message }, "database");
       throw error;
@@ -3241,10 +3074,7 @@ if (this.db.pragma("user_version",{simple:true}) < 8) {
       const cleaned = Array.from(incomingByLower.values());
       const incomingLower = new Set(incomingByLower.keys());
 
-      const scope = { sql: "1", params: [] };
-      const existingRows = this.db
-        .prepare(`SELECT * FROM snippets WHERE ${scope.sql}`)
-        .all(...scope.params);
+      const existingRows = this.db.prepare(`SELECT * FROM snippets`).all();
       const existingByLower = rowsByFoldedKey(existingRows, "trigger");
 
       // As with dictionary words, the deleter pushes an unattributed tombstone.
@@ -3308,7 +3138,6 @@ if (this.db.pragma("user_version",{simple:true}) < 8) {
     }
     return { ...this.setSnippets(snippets), seeded: true };
   }
-
 
   getSkillStates() {
     try {
@@ -3491,25 +3320,6 @@ if (this.db.pragma("user_version",{simple:true}) < 8) {
 
   // cloud id as a tombstone before making another network request, so a failed delete retries.
 
-  matchesNoteDestination(spaceId, folder, destination) {
-    if (destination.teamName != null) {
-      const space = this.getSpace(spaceId);
-      if (space?.kind !== "team" || space.name !== destination.teamName) return false;
-    }
-    const expected = destination.folder;
-    if (!expected) return true;
-    if (!folder || folder.name !== expected.name || folder.parent_folder_id !== expected.parentId)
-      return false;
-    if (expected.parentId == null) return true;
-    const parent = this._getFolder(expected.parentId);
-    return (
-      parent?.space_id === spaceId &&
-      parent.name === expected.parentName &&
-      parent.parent_folder_id == null &&
-      !this._folderDeletePending(parent)
-    );
-  }
-
   saveNote(
     title,
     content,
@@ -3518,35 +3328,19 @@ if (this.db.pragma("user_version",{simple:true}) < 8) {
     audioDuration = null,
     folderId = null,
     spaceId = null,
-    transcript = null,
-    writeGuard
+    transcript = null
   ) {
-    const pinDestination = writeGuard && spaceId != null;
     const insert = () => {
       let folderFallback = null;
       const folder = folderId ? this._getFolder(folderId) : null;
-      if (
-        writeGuard?.destination &&
-        !this.matchesNoteDestination(spaceId, folder, writeGuard.destination)
-      ) {
-        return { success: false, error: "Note destination changed" };
-      }
       if (folderId) {
         // D2: a note's space always follows its folder's space.
-        if (pinDestination && folder?.space_id !== spaceId) {
-          return { success: false, error: "Note destination changed" };
-        }
         if (!folder) throw new Error("Folder not found in the active account scope");
         spaceId = folder.space_id;
         // A folder whose delete is pending would take the note with it when the
         // delete lands, so a recording or upload finishing there goes to the top
         // of the folder's space instead.
-        // An approved teamspace create refuses instead, since the card named the folder;
-        // an unapproved guarded create (the assistant's Private notes) keeps the fallback.
         if (this._folderDeletePending(folder)) {
-          if (writeGuard?.destination) {
-            return { success: false, error: "Note destination changed" };
-          }
           folderFallback = { reason: "folder_deleted", folderId };
           folderId = null;
         }
@@ -3558,13 +3352,12 @@ if (this.db.pragma("user_version",{simple:true}) < 8) {
         if (space.kind === "private") {
           folderId = this._privateDefaultFolderId(spaceId, space.account_id, defaultFolderName);
         } else {
-          
           const defaultFolder = this.db
             .prepare(
               `SELECT id FROM folders
                WHERE name = ? AND is_default = 1 AND space_id = ?`
             )
-            .get(defaultFolderName, spaceId, );
+            .get(defaultFolderName, spaceId);
           folderId = defaultFolder?.id || null;
         }
       }
@@ -3594,8 +3387,7 @@ if (this.db.pragma("user_version",{simple:true}) < 8) {
     };
     try {
       if (!this.db) throw new Error("Database not initialized");
-      // A guarded create must still go to the selected space when its folder is resolved.
-      return pinDestination ? this.db.transaction(insert).immediate() : insert();
+      return insert();
     } catch (error) {
       debugLogger.error("Error saving note", { error: error.message }, "notes");
       throw error;
@@ -3616,7 +3408,6 @@ if (this.db.pragma("user_version",{simple:true}) < 8) {
 
       let folderId = null;
       try {
-        
         // A subfolder of that name is the user's own and takes no imports.
         const existing = this.db
           .prepare(
@@ -3624,7 +3415,7 @@ if (this.db.pragma("user_version",{simple:true}) < 8) {
              WHERE name = ? AND space_id = ? AND parent_folder_id IS NULL AND deleted_at IS NULL
               `
           )
-          .get(folderName, spaceId, );
+          .get(folderName, spaceId);
         folderId = existing?.id ?? this.createFolder(folderName, spaceId)?.folder?.id ?? null;
       } catch (folderError) {
         debugLogger.error(
@@ -3740,15 +3531,14 @@ if (this.db.pragma("user_version",{simple:true}) < 8) {
       if (!this.db) {
         throw new Error("Database not initialized");
       }
-      
+
       const stmt = this.db.prepare(`SELECT * FROM notes WHERE id = ?`);
-      return stmt.get(id, ) || null;
+      return stmt.get(id) || null;
     } catch (error) {
       debugLogger.error("Error getting note", { error: error.message }, "notes");
       throw error;
     }
   }
-
 
   getNotes(noteType = null, limit = 100, folderId = null, spaceId = null, spaceIds = null) {
     try {
@@ -3757,7 +3547,7 @@ if (this.db.pragma("user_version",{simple:true}) < 8) {
       }
       const conditions = ["deleted_at IS NULL"];
       const params = [];
-      
+
       params.push();
       if (noteType) {
         conditions.push("note_type = ?");
@@ -3793,7 +3583,7 @@ if (this.db.pragma("user_version",{simple:true}) < 8) {
   getNotesForSpace(spaceId, limit = 50) {
     try {
       if (!this.db) throw new Error("Database not initialized");
-      
+
       return this.db
         .prepare(
           `SELECT * FROM notes
@@ -3812,7 +3602,6 @@ if (this.db.pragma("user_version",{simple:true}) < 8) {
   }
 
   getSubfolders(folderId) {
-    
     return this.db
       .prepare(
         `SELECT * FROM folders
@@ -3830,7 +3619,7 @@ if (this.db.pragma("user_version",{simple:true}) < 8) {
       if (candidateIds && candidateIds.length === 0) return [];
       const conditions = ["deleted_at IS NULL"];
       const params = [];
-      
+
       params.push();
       if (candidateIds) {
         conditions.push(`id IN (${candidateIds.map(() => "?").join(", ")})`);
@@ -4033,11 +3822,9 @@ if (this.db.pragma("user_version",{simple:true}) < 8) {
       if (!("sync_status" in updates)) fields.push("sync_status = 'pending'");
       fields.push("updated_at = CURRENT_TIMESTAMP");
       values.push(id);
-      
-      const stmt = this.db.prepare(
-        `UPDATE notes SET ${fields.join(", ")} WHERE id = ?`
-      );
-      const result = stmt.run(...values, );
+
+      const stmt = this.db.prepare(`UPDATE notes SET ${fields.join(", ")} WHERE id = ?`);
+      const result = stmt.run(...values);
       if (result.changes === 0) return { success: false, error: "Note not found" };
       const fetchStmt = this.db.prepare("SELECT * FROM notes WHERE id = ?");
       const note = fetchStmt.get(id);
@@ -4054,7 +3841,7 @@ if (this.db.pragma("user_version",{simple:true}) < 8) {
       if (!this.db) throw new Error("Database not initialized");
       const conditions = ["deleted_at IS NULL"];
       const params = [];
-      
+
       params.push();
       // A cloud-bound legacy default cannot represent this account once its
       // own same-named default exists. Keep the raw row for its owner's sync.
@@ -4083,21 +3870,11 @@ if (this.db.pragma("user_version",{simple:true}) < 8) {
     }
   }
 
-  createFolder(name, spaceId = null, parentFolderId = null, destination) {
+  createFolder(name, spaceId = null, parentFolderId = null) {
     const insert = () => {
       const trimmed = (name || "").trim();
       if (!trimmed) return { success: false, error: "Folder name is required" };
       if (spaceId == null) spaceId = this.getPrivateSpaceId();
-      if (
-        destination &&
-        !this.matchesNoteDestination(
-          spaceId,
-          { name: trimmed, parent_folder_id: parentFolderId },
-          destination
-        )
-      ) {
-        return { success: false, error: "Note destination changed" };
-      }
       if (!this.getSpace(spaceId)) {
         return { success: false, error: "Space not found" };
       }
@@ -4108,14 +3885,14 @@ if (this.db.pragma("user_version",{simple:true}) < 8) {
           return reservedSubfolderNameRefusal(trimmed);
         }
       }
-      
+
       const existing = this.db
         .prepare(
           `SELECT name, parent_folder_id FROM folders
            WHERE name = ? AND space_id = ? AND ${FOLDER_NAME_TAKEN_FILTER}
             `
         )
-        .get(trimmed, spaceId, );
+        .get(trimmed, spaceId);
       if (existing) return this._folderNameTaken(existing);
       const maxOrder = this.db
         .prepare("SELECT MAX(sort_order) as max_order FROM folders WHERE space_id = ?")
@@ -4135,13 +3912,12 @@ if (this.db.pragma("user_version",{simple:true}) < 8) {
     };
     try {
       if (!this.db) throw new Error("Database not initialized");
-      return destination ? this.db.transaction(insert).immediate() : insert();
+      return insert();
     } catch (error) {
       debugLogger.error("Error creating folder", { error: error.message }, "notes");
       throw error;
     }
   }
-
 
   deleteFolder(id) {
     try {
@@ -4184,23 +3960,23 @@ if (this.db.pragma("user_version",{simple:true}) < 8) {
     const { id } = folder;
     const allChildNotes = "SELECT id FROM notes WHERE folder_id = ?";
     const childNotes = `${allChildNotes} AND deleted_at IS NULL`;
-    
+
     const noteIds = this.db
       .prepare(`${childNotes}`)
-      .all(id, )
+      .all(id)
       .map((row) => row.id);
-const relocatedNotes=[];
-      this._hardDeleteConversationsWhere(`note_id IN (${allChildNotes})`, [id], {
-        scrubSyncedMessages: true,
-      });
-      this._deleteSpeakerRowsForNotes(allChildNotes, id);
-      this.db.prepare("DELETE FROM notes WHERE folder_id = ?").run(id);
-      this._hardDeleteConversationsWhere("folder_id = ?", [id], {
-        scrubSyncedMessages: true,
-      });
-      this.db.prepare("DELETE FROM folders WHERE id = ?").run(id);
-      return { noteIds, relocatedNotes };
-}
+    const relocatedNotes = [];
+    this._hardDeleteConversationsWhere(`note_id IN (${allChildNotes})`, [id], {
+      scrubSyncedMessages: true,
+    });
+    this._deleteSpeakerRowsForNotes(allChildNotes, id);
+    this.db.prepare("DELETE FROM notes WHERE folder_id = ?").run(id);
+    this._hardDeleteConversationsWhere("folder_id = ?", [id], {
+      scrubSyncedMessages: true,
+    });
+    this.db.prepare("DELETE FROM folders WHERE id = ?").run(id);
+    return { noteIds, relocatedNotes };
+  }
   renameFolder(id, name) {
     try {
       if (!this.db) throw new Error("Database not initialized");
@@ -4216,14 +3992,14 @@ const relocatedNotes=[];
       ) {
         return reservedSubfolderNameRefusal(trimmed);
       }
-      
+
       const existing = this.db
         .prepare(
           `SELECT name, parent_folder_id FROM folders
            WHERE name = ? AND space_id = ? AND id != ? AND ${FOLDER_NAME_TAKEN_FILTER}
             `
         )
-        .get(trimmed, folder.space_id, id, );
+        .get(trimmed, folder.space_id, id);
       if (existing) return this._folderNameTaken(existing);
       this.db
         .prepare(
@@ -4237,7 +4013,6 @@ const relocatedNotes=[];
       throw error;
     }
   }
-
 
   setFolderParent(id, parentFolderId) {
     try {
@@ -4270,7 +4045,7 @@ const relocatedNotes=[];
       if (!this.db) throw new Error("Database not initialized");
       // folder_id NULL rows are space-root notes; grouping by space_id too
       // attributes them per space so the tree shows true space totals.
-      
+
       return this.db
         .prepare(
           `SELECT space_id, folder_id, COUNT(*) as count
@@ -4384,35 +4159,66 @@ const relocatedNotes=[];
     const used = new Set(DEFAULT_FOLDER_NAMES);
     const placements = new Map();
     const destinations = new Map();
-    function unique(name){
-      let next=name;
-      for(let n=2;used.has(next);n++) next=name+" ("+n+")";
+    function unique(name) {
+      let next = name;
+      for (let n = 2; used.has(next); n++) next = name + " (" + n + ")";
       used.add(next);
       return next;
     }
-    const folders = db.prepare("SELECT * FROM folders ORDER BY parent_folder_id IS NOT NULL, space_id IS NOT ?, id").all(target);
-    for(const folder of folders){
+    const folders = db
+      .prepare("SELECT * FROM folders ORDER BY parent_folder_id IS NOT NULL, space_id IS NOT ?, id")
+      .all(target);
+    for (const folder of folders) {
       const parent = destinations.get(folder.parent_folder_id) ?? null;
-      const key = JSON.stringify([parent,folder.name]);
+      const key = JSON.stringify([parent, folder.name]);
       const existing = placements.get(key);
-      if(existing){
-        for(const table of ["notes","agent_conversations"]) db.prepare(`UPDATE ${table} SET folder_id=? WHERE folder_id=?`).run(existing,folder.id);
-        db.prepare("UPDATE folders SET parent_folder_id=? WHERE parent_folder_id=?").run(existing,folder.id);
+      if (existing) {
+        for (const table of ["notes", "agent_conversations"])
+          db.prepare(`UPDATE ${table} SET folder_id=? WHERE folder_id=?`).run(existing, folder.id);
+        db.prepare("UPDATE folders SET parent_folder_id=? WHERE parent_folder_id=?").run(
+          existing,
+          folder.id
+        );
         db.prepare("DELETE FROM folders WHERE id=?").run(folder.id);
-      }else{
-        const reserved = parent===null && DEFAULT_FOLDER_NAMES.includes(folder.name);
-        db.prepare("UPDATE folders SET space_id=?,account_id=NULL,parent_folder_id=?,name=?,is_default=?,cloud_id=NULL WHERE id=?").run(target,parent,reserved ? folder.name : unique(folder.name),Number(reserved),folder.id);
-        placements.set(key,folder.id);
+      } else {
+        const reserved = parent === null && DEFAULT_FOLDER_NAMES.includes(folder.name);
+        db.prepare(
+          "UPDATE folders SET space_id=?,account_id=NULL,parent_folder_id=?,name=?,is_default=?,cloud_id=NULL WHERE id=?"
+        ).run(
+          target,
+          parent,
+          reserved ? folder.name : unique(folder.name),
+          Number(reserved),
+          folder.id
+        );
+        placements.set(key, folder.id);
       }
-      destinations.set(folder.id,existing ?? folder.id);
+      destinations.set(folder.id, existing ?? folder.id);
     }
-    for(const space of db.prepare("SELECT id,name FROM spaces WHERE kind='team'").all()){
-      if(!db.prepare("SELECT 1 FROM notes WHERE space_id=? AND folder_id IS NULL UNION ALL SELECT 1 FROM agent_conversations WHERE space_id=? AND folder_id IS NULL LIMIT 1").get(space.id,space.id))continue;
-      const landing = db.prepare("INSERT INTO folders(name,client_folder_id,space_id) VALUES(?,?,?)").run(unique(space.name || "Imported"),randomUUID(),target).lastInsertRowid;
-      for(const table of ["notes","agent_conversations"]) db.prepare(`UPDATE ${table} SET folder_id=? WHERE space_id=? AND folder_id IS NULL`).run(landing,space.id);
+    for (const space of db.prepare("SELECT id,name FROM spaces WHERE kind='team'").all()) {
+      if (
+        !db
+          .prepare(
+            "SELECT 1 FROM notes WHERE space_id=? AND folder_id IS NULL UNION ALL SELECT 1 FROM agent_conversations WHERE space_id=? AND folder_id IS NULL LIMIT 1"
+          )
+          .get(space.id, space.id)
+      )
+        continue;
+      const landing = db
+        .prepare("INSERT INTO folders(name,client_folder_id,space_id) VALUES(?,?,?)")
+        .run(unique(space.name || "Imported"), randomUUID(), target).lastInsertRowid;
+      for (const table of ["notes", "agent_conversations"])
+        db.prepare(`UPDATE ${table} SET folder_id=? WHERE space_id=? AND folder_id IS NULL`).run(
+          landing,
+          space.id
+        );
     }
-    db.prepare("UPDATE notes SET space_id=?,account_id=NULL,is_shared=0,share_token=NULL,cloud_id=NULL,owner_user_id=NULL,updated_by_user_id=NULL,created_by_user_id=NULL").run(target);
-    db.prepare("UPDATE agent_conversations SET space_id=CASE WHEN space_id IS NULL THEN NULL ELSE ? END,account_id=NULL,cloud_id=NULL").run(target);
+    db.prepare(
+      "UPDATE notes SET space_id=?,account_id=NULL,is_shared=0,share_token=NULL,cloud_id=NULL,owner_user_id=NULL,updated_by_user_id=NULL,created_by_user_id=NULL"
+    ).run(target);
+    db.prepare(
+      "UPDATE agent_conversations SET space_id=CASE WHEN space_id IS NULL THEN NULL ELSE ? END,account_id=NULL,cloud_id=NULL"
+    ).run(target);
     db.exec(`
      CREATE UNIQUE INDEX idx_folders_space_legacy_name ON folders(space_id,name) WHERE deleted_at IS NULL;
      DROP TABLE IF EXISTS space_accounts;
@@ -4457,10 +4263,8 @@ const relocatedNotes=[];
           "SELECT id, name, space_id, account_id, parent_folder_id FROM folders WHERE deleted_at IS NULL"
         )
         .all(),
-
     };
   }
-
 
   getMirrorFiles(basePath, ownerId = undefined) {
     if (!this.db) throw new Error("Database not initialized");
@@ -4504,7 +4308,7 @@ const relocatedNotes=[];
   // without loading every note's content and transcript.
   getMirrorNoteSummaries() {
     if (!this.db) throw new Error("Database not initialized");
-    
+
     // SQLite trims only spaces by default; match the mirror's String.trim().
     const trimCharacters =
       "\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff";
@@ -4528,19 +4332,19 @@ const relocatedNotes=[];
              ) THEN 1 ELSE 0 END AS is_transcript_only_upload
          FROM notes WHERE deleted_at IS NULL`
       )
-      .all(trimCharacters, trimCharacters, trimCharacters, );
+      .all(trimCharacters, trimCharacters, trimCharacters);
   }
 
   // account's notes aren't returned, so their files are left alone.
   getNotesForMirror(noteIds) {
     if (!this.db) throw new Error("Database not initialized");
-    
+
     return this.db
       .prepare(
         `SELECT * FROM notes
          WHERE id IN (SELECT value FROM json_each(?))`
       )
-      .all(JSON.stringify(noteIds), );
+      .all(JSON.stringify(noteIds));
   }
 
   // Soft-deleted folders can still contain files from before an upgrade.
@@ -4554,16 +4358,22 @@ const relocatedNotes=[];
     if (!this.db) throw new Error("Database not initialized");
     const field = ["folder_id", "space_id", "account_id"].find((key) => key in filter);
     if (!field) throw new Error("Missing note deletion scope");
-    
-    return this.db
-      .prepare(`SELECT notes.* FROM notes WHERE notes.${field} = ?`)
-      .all(filter[field], );
+
+    return this.db.prepare(`SELECT notes.* FROM notes WHERE notes.${field} = ?`).all(filter[field]);
   }
 
-getSpaces(){return [this.getSpace(this.getPrivateSpaceId())];}
-getSpace(id){return this.db.prepare("SELECT * FROM spaces WHERE id=? AND deleted_at IS NULL").get(id) || null;}
+  getSpaces() {
+    return [this.getSpace(this.getPrivateSpaceId())];
+  }
+  getSpace(id) {
+    return (
+      this.db.prepare("SELECT * FROM spaces WHERE id=? AND deleted_at IS NULL").get(id) || null
+    );
+  }
   _deleteSpeakerRowsForNotes(noteIdSubquery, ...params) {
-    this.db.prepare(`DELETE FROM speaker_mappings WHERE note_id IN (${noteIdSubquery})`).run(...params);
+    this.db
+      .prepare(`DELETE FROM speaker_mappings WHERE note_id IN (${noteIdSubquery})`)
+      .run(...params);
     this.db
       .prepare(`DELETE FROM note_speaker_embeddings WHERE note_id IN (${noteIdSubquery})`)
       .run(...params);
@@ -4581,9 +4391,12 @@ getSpace(id){return this.db.prepare("SELECT * FROM spaces WHERE id=? AND deleted
         `DELETE FROM agent_messages WHERE conversation_id IN (SELECT id FROM agent_conversations WHERE ${filter})`
       )
       .run(...params);
-    return {success:this.db.prepare(`DELETE FROM agent_conversations WHERE ${filter}`).run(...params).changes > 0};
+    return {
+      success:
+        this.db.prepare(`DELETE FROM agent_conversations WHERE ${filter}`).run(...params).changes >
+        0,
+    };
   }
-
 
   _initVectorChangeJournal() {
     this.db.transaction(() => {
@@ -4808,15 +4621,14 @@ getSpace(id){return this.db.prepare("SELECT * FROM spaces WHERE id=? AND deleted
     }
   }
 
-deleteNote(id){return this.hardDeleteNote(id);}
+  deleteNote(id) {
+    return this.hardDeleteNote(id);
+  }
   _getOwnedConversation(id) {
-    const scope = { sql: "1", params: [] };
     return (
       this.db
-        .prepare(
-          `SELECT * FROM agent_conversations WHERE id = ? AND deleted_at IS NULL AND ${scope.sql}`
-        )
-        .get(id, ...scope.params) || null
+        .prepare(`SELECT * FROM agent_conversations WHERE id = ? AND deleted_at IS NULL`)
+        .get(id) || null
     );
   }
 
@@ -4869,19 +4681,18 @@ deleteNote(id){return this.hardDeleteNote(id);}
       // A team note is shared, but each member sees only their own chats about
       // it. Its delete retires all of them, as it does arriving by pull on each
       // member's own device, and each tombstone waits for its owner's token.
-      const scope = { sql: "1", params: [] };
       return this.db
         .prepare(
           `SELECT c.id, c.title, c.created_at, c.updated_at,
             COUNT(m.id) AS message_count
           FROM agent_conversations c
           LEFT JOIN agent_messages m ON m.conversation_id = c.id
-          WHERE c.note_id = ? AND c.deleted_at IS NULL AND ${scope.sql}
+          WHERE c.note_id = ? AND c.deleted_at IS NULL
           GROUP BY c.id
           ORDER BY datetime(c.updated_at) DESC
           LIMIT ?`
         )
-        .all(noteId, ...scope.params, limit);
+        .all(noteId, limit);
     } catch (error) {
       debugLogger.error(
         "Error getting conversations for note",
@@ -4906,7 +4717,7 @@ deleteNote(id){return this.hardDeleteNote(id);}
       // chats carried an account) and stays visible to everyone.
       const scopeFilter =
         folderId != null ? "c.folder_id = ?" : "c.space_id = ? AND c.folder_id IS NULL";
-      
+
       const params = [folderId != null ? folderId : spaceId, limit];
       return this.db
         .prepare(
@@ -4933,12 +4744,11 @@ deleteNote(id){return this.hardDeleteNote(id);}
   getAgentConversations(limit = 50) {
     try {
       if (!this.db) throw new Error("Database not initialized");
-      const scope = { sql: "1", params: [] };
       return this.db
         .prepare(
-          `SELECT * FROM agent_conversations WHERE deleted_at IS NULL AND space_id IS NULL AND folder_id IS NULL AND ${scope.sql} ORDER BY datetime(updated_at) DESC LIMIT ?`
+          `SELECT * FROM agent_conversations WHERE deleted_at IS NULL AND space_id IS NULL AND folder_id IS NULL ORDER BY datetime(updated_at) DESC LIMIT ?`
         )
-        .all(...scope.params, limit);
+        .all(limit);
     } catch (error) {
       debugLogger.error("Error getting agent conversations", { error: error.message }, "database");
       throw error;
@@ -4949,9 +4759,7 @@ deleteNote(id){return this.hardDeleteNote(id);}
     try {
       if (!this.db) throw new Error("Database not initialized");
       // A fork names its parent only to an account that can open the parent.
-      const scope = { sql: "1", params: [] };
-      
-      
+
       const conversation = this.db
         .prepare(
           `SELECT c.*, p.title AS parent_title, n.space_id AS note_space_id, n.deleted_at AS note_deleted_at
@@ -4959,9 +4767,9 @@ deleteNote(id){return this.hardDeleteNote(id);}
            LEFT JOIN agent_conversations p
              ON p.id = c.parent_conversation_id AND p.deleted_at IS NULL
            LEFT JOIN notes n ON n.id = c.note_id
-           WHERE c.id = ? AND c.deleted_at IS NULL AND ${scope.sql}`
+           WHERE c.id = ? AND c.deleted_at IS NULL`
         )
-        .get( id, ...scope.params);
+        .get(id);
       if (!conversation) return null;
       // In the order they were saved. Their times can't order them: a pulled
       // message's is ISO ("…T…Z") and a local one's SQLite's ("… …"), so as text
@@ -4976,16 +4784,17 @@ deleteNote(id){return this.hardDeleteNote(id);}
     }
   }
 
-deleteAgentConversation(id){return this.db.transaction(()=>this._hardDeleteConversationsWhere("id = ?",[id]))();}
+  deleteAgentConversation(id) {
+    return this.db.transaction(() => this._hardDeleteConversationsWhere("id = ?", [id]))();
+  }
   updateAgentConversationTitle(id, title) {
     try {
       if (!this.db) throw new Error("Database not initialized");
-      const scope = { sql: "1", params: [] };
       const result = this.db
         .prepare(
-          `UPDATE agent_conversations SET title = ?, updated_at = CURRENT_TIMESTAMP, sync_status = 'pending' WHERE id = ? AND deleted_at IS NULL AND ${scope.sql}`
+          `UPDATE agent_conversations SET title = ?, updated_at = CURRENT_TIMESTAMP, sync_status = 'pending' WHERE id = ? AND deleted_at IS NULL`
         )
-        .run(title, id, ...scope.params);
+        .run(title, id);
       return { success: result.changes > 0 };
     } catch (error) {
       debugLogger.error(
@@ -5119,15 +4928,14 @@ deleteAgentConversation(id){return this.db.transaction(()=>this._hardDeleteConve
   updateAgentMessage(id, content, metadata) {
     try {
       if (!this.db) throw new Error("Database not initialized");
-      const scope = { sql: "1", params: [] };
       return this.db.transaction(() => {
         const message = this.db
           .prepare(
             `SELECT m.conversation_id FROM agent_messages m
              JOIN agent_conversations c ON c.id = m.conversation_id
-             WHERE m.id = ? AND c.deleted_at IS NULL AND ${scope.sql}`
+             WHERE m.id = ? AND c.deleted_at IS NULL`
           )
-          .get(id, ...scope.params);
+          .get(id);
         if (!message) return null;
 
         this.db
@@ -5342,10 +5150,9 @@ deleteAgentConversation(id){return this.db.transaction(()=>this._hardDeleteConve
       if (!this.db) throw new Error("Database not initialized");
       // Tombstoned chats keep their messages until the delete is final, so
       // only ownership is checked here, not liveness.
-      const scope = { sql: "1", params: [] };
       const owned = this.db
-        .prepare(`SELECT 1 FROM agent_conversations WHERE id = ? AND ${scope.sql}`)
-        .get(conversationId, ...scope.params);
+        .prepare(`SELECT 1 FROM agent_conversations WHERE id = ?`)
+        .get(conversationId);
       if (!owned) return [];
       return this.db
         .prepare("SELECT * FROM agent_messages WHERE conversation_id = ? ORDER BY id ASC")
@@ -5456,8 +5263,8 @@ deleteAgentConversation(id){return this.db.transaction(()=>this._hardDeleteConve
       if (!this.db) throw new Error("Database not initialized");
       const ftsQuery = buildNoteSearchQuery(query);
       if (!ftsQuery) return [];
-      
-      const params = [ftsQuery, ];
+
+      const params = [ftsQuery];
       let scopeFilter = "";
       if (spaceId != null) {
         scopeFilter += " AND n.space_id = ?";
@@ -5797,7 +5604,7 @@ deleteAgentConversation(id){return this.db.transaction(()=>this._hardDeleteConve
     if (!eventId) return null;
     try {
       if (!this.db) throw new Error("Database not initialized");
-      
+
       let matchSql;
       let matchParams;
       if (provider === "google") {
@@ -6071,7 +5878,7 @@ deleteAgentConversation(id){return this.db.transaction(()=>this._hardDeleteConve
       const placeholders = freshEventIds.map(() => "?").join(", ");
       const freshFilter = freshEventIds.length > 0 ? `AND id NOT IN (${placeholders})` : "";
       const stale = `provider = ? AND calendar_id = ? AND account_email = ? ${freshFilter}`;
-      
+
       // A verified login can move between OpenWhispr accounts. Outside
       // the provider window a linked copy cannot be fetched again when
       // the login returns. Inside it, only this account can pin a copy.
@@ -6098,7 +5905,7 @@ deleteAgentConversation(id){return this.db.transaction(()=>this._hardDeleteConve
                ELSE id NOT IN (${linked})
              END`
           )
-          .run(...params, oldest, );
+          .run(...params, oldest);
         // Preserve linked metadata without treating a meeting missing from
         // the full snapshot as upcoming. A later upsert restores its status.
         const upcoming = "datetime(end_time) > datetime('now')";
@@ -6529,7 +6336,7 @@ deleteAgentConversation(id){return this.db.transaction(()=>this._hardDeleteConve
         const id = this._privateDefaultFolderId(targetId, space.account_id, "Meetings");
         return id == null ? null : { id };
       }
-      
+
       return (
         this.db
           .prepare(
@@ -6545,7 +6352,6 @@ deleteAgentConversation(id){return this.db.transaction(()=>this._hardDeleteConve
       throw error;
     }
   }
-
 
   cleanup() {
     try {
@@ -6577,17 +6383,15 @@ deleteAgentConversation(id){return this.db.transaction(()=>this._hardDeleteConve
 
   getConversationIdsInScope(spaceIds = null) {
     try {
-      const scope = { sql: "1", params: [] };
-      
       const list = this._conversationNoteScope(spaceIds);
       return this.db
         .prepare(
           `SELECT c.id FROM agent_conversations c
         LEFT JOIN notes n ON n.id = c.note_id
         WHERE c.deleted_at IS NULL AND c.archived_at IS NULL
-          AND c.space_id IS NULL AND c.folder_id IS NULL AND ${scope.sql} AND ${list.sql}`
+          AND c.space_id IS NULL AND c.folder_id IS NULL AND ${list.sql}`
         )
-        .all( ...scope.params, ...list.params)
+        .all(...list.params)
         .map((row) => row.id);
     } catch (error) {
       debugLogger.error(
@@ -6607,12 +6411,11 @@ deleteAgentConversation(id){return this.db.transaction(()=>this._hardDeleteConve
   ) {
     try {
       if (!this.db) throw new Error("Database not initialized");
-      const scope = { sql: "1", params: [] };
       const archiveFilter = includeArchived
-        ? `WHERE c.archived_at IS NOT NULL AND c.deleted_at IS NULL AND c.space_id IS NULL AND c.folder_id IS NULL AND ${scope.sql}`
-        : `WHERE c.archived_at IS NULL AND c.deleted_at IS NULL AND c.space_id IS NULL AND c.folder_id IS NULL AND ${scope.sql}`;
+        ? `WHERE c.archived_at IS NOT NULL AND c.deleted_at IS NULL AND c.space_id IS NULL AND c.folder_id IS NULL`
+        : `WHERE c.archived_at IS NULL AND c.deleted_at IS NULL AND c.space_id IS NULL AND c.folder_id IS NULL`;
       // Only a note the active account can open names a chat's source.
-      
+
       const list = this._conversationNoteScope(spaceIds);
       return this.db
         .prepare(
@@ -6631,7 +6434,7 @@ deleteAgentConversation(id){return this.db.transaction(()=>this._hardDeleteConve
           ORDER BY datetime(c.updated_at) DESC
           LIMIT ? OFFSET ?`
         )
-        .all( ...scope.params, ...list.params, limit, offset);
+        .all(...list.params, limit, offset);
     } catch (error) {
       debugLogger.error(
         "Error getting agent conversations with preview",
@@ -6646,8 +6449,7 @@ deleteAgentConversation(id){return this.db.transaction(()=>this._hardDeleteConve
     try {
       if (!this.db) throw new Error("Database not initialized");
       const pattern = `%${query}%`;
-      const scope = { sql: "1", params: [] };
-      
+
       const list = this._conversationNoteScope(spaceIds);
       return this.db
         .prepare(
@@ -6664,13 +6466,13 @@ deleteAgentConversation(id){return this.db.transaction(()=>this._hardDeleteConve
           LEFT JOIN notes n ON n.id = c.note_id
           WHERE c.archived_at IS NULL AND c.deleted_at IS NULL
             AND c.space_id IS NULL AND c.folder_id IS NULL
-            AND ${scope.sql} AND ${list.sql}
+            AND ${list.sql}
             AND (c.title LIKE ? OR ms.content LIKE ?)
           GROUP BY c.id
           ORDER BY datetime(c.updated_at) DESC
           LIMIT ?`
         )
-        .all( ...scope.params, ...list.params, pattern, pattern, limit);
+        .all(...list.params, pattern, pattern, limit);
     } catch (error) {
       debugLogger.error(
         "Error searching agent conversations",
@@ -6684,12 +6486,11 @@ deleteAgentConversation(id){return this.db.transaction(()=>this._hardDeleteConve
   archiveAgentConversation(id) {
     try {
       if (!this.db) throw new Error("Database not initialized");
-      const scope = { sql: "1", params: [] };
       const result = this.db
         .prepare(
-          `UPDATE agent_conversations SET archived_at = CURRENT_TIMESTAMP WHERE id = ? AND deleted_at IS NULL AND ${scope.sql}`
+          `UPDATE agent_conversations SET archived_at = CURRENT_TIMESTAMP WHERE id = ? AND deleted_at IS NULL`
         )
-        .run(id, ...scope.params);
+        .run(id);
       return { success: result.changes > 0 };
     } catch (error) {
       debugLogger.error("Error archiving agent conversation", { error: error.message }, "database");
@@ -6700,12 +6501,11 @@ deleteAgentConversation(id){return this.db.transaction(()=>this._hardDeleteConve
   unarchiveAgentConversation(id) {
     try {
       if (!this.db) throw new Error("Database not initialized");
-      const scope = { sql: "1", params: [] };
       const result = this.db
         .prepare(
-          `UPDATE agent_conversations SET archived_at = NULL WHERE id = ? AND deleted_at IS NULL AND ${scope.sql}`
+          `UPDATE agent_conversations SET archived_at = NULL WHERE id = ? AND deleted_at IS NULL`
         )
-        .run(id, ...scope.params);
+        .run(id);
       return { success: result.changes > 0 };
     } catch (error) {
       debugLogger.error(
@@ -6716,7 +6516,6 @@ deleteAgentConversation(id){return this.db.transaction(()=>this._hardDeleteConve
       throw error;
     }
   }
-
 
   _normalizeEmail(email) {
     const trimmed = (email || "").trim().toLowerCase();
@@ -6782,7 +6581,6 @@ deleteAgentConversation(id){return this.db.transaction(()=>this._hardDeleteConve
   }
 
   _updateProfileMappingNames(profileId, displayName, previousNames = []) {
-    
     // Query prior display_name values BEFORE updating speaker_mappings so per-note
     // transcript rewrites recognize each mapping's previous name.
     const mappedRows = this.db
@@ -6792,7 +6590,7 @@ deleteAgentConversation(id){return this.db.transaction(()=>this._hardDeleteConve
          WHERE profile_id = ?
            AND note_id IN (SELECT notes.id FROM notes WHERE 1)`
       )
-      .all(profileId, );
+      .all(profileId);
 
     this.db
       .prepare(
@@ -6801,7 +6599,7 @@ deleteAgentConversation(id){return this.db.transaction(()=>this._hardDeleteConve
          WHERE profile_id = ?
            AND note_id IN (SELECT notes.id FROM notes WHERE 1)`
       )
-      .run(displayName, profileId, );
+      .run(displayName, profileId);
 
     const updatedNoteIds = [];
     if (mappedRows.length > 0) {
@@ -7118,7 +6916,7 @@ deleteAgentConversation(id){return this.db.transaction(()=>this._hardDeleteConve
     // Scope profile_id reassignment to the active account's notes and detach other
     // accounts' mappings from the deleted loser profile so foreign notes keep their
     // own display_name instead of pointing to winner.id with a stale label.
-    
+
     this.db
       .prepare(
         `UPDATE speaker_mappings
@@ -7126,7 +6924,7 @@ deleteAgentConversation(id){return this.db.transaction(()=>this._hardDeleteConve
          WHERE profile_id = ?
            AND note_id IN (SELECT notes.id FROM notes WHERE 1)`
       )
-      .run(winner.id, loser.id, );
+      .run(winner.id, loser.id);
     this.db
       .prepare("UPDATE speaker_mappings SET profile_id = NULL WHERE profile_id = ?")
       .run(loser.id);
@@ -7503,11 +7301,10 @@ deleteAgentConversation(id){return this.db.transaction(()=>this._hardDeleteConve
     }
   }
 
-
   getNotesWithUnmappedSpeakers() {
     try {
       if (!this.db) throw new Error("Database not initialized");
-      
+
       return this.db
         .prepare(
           `SELECT DISTINCT nse.note_id

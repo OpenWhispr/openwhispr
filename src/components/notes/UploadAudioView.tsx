@@ -42,7 +42,6 @@ import {
   orderFoldersAsTree,
   DOWNLOAD_ERROR_KEYS,
   transcriptionErrorKey,
-  uploadRestrictionKey,
   MEETINGS_FOLDER_NAME,
   folderMutationErrorDescription,
 } from "./shared";
@@ -53,12 +52,10 @@ import {
   getParakeetModelInfo,
   getTranscriptionProviders,
   isSherpaLocalProvider,
-  enterpriseProviderName,
 } from "../../models/ModelRegistry";
 import {
   useSettingsStore,
   
-  selectPolicyEffectiveSettings,
   selectResolvedNoteFormatting,
   selectResolvedUploadTranscription,
   getSettings,
@@ -82,7 +79,6 @@ import { generateNoteTitle } from "../../utils/generateTitle";
 import { getBaseLanguageCode } from "../../utils/languageSupport";
 
 
-import { onWorkspaceScopePublished } from "../../stores/workspaceStore";
 
 import {
   byokFileSizeLimit,
@@ -469,10 +465,8 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
     };
     loadFoldersRef.current = loadFolders;
     void loadFolders();
-    const stopReloading = onWorkspaceScopePublished(() => void loadFolders());
     return () => {
       unmounted = true;
-      stopReloading();
     };
   }, []);
 

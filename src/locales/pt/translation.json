@@ -2412,9 +2412,7 @@
         "openwhisprDesc": "Resultados confiáveis. Sem configuração.",
         "providersDesc": "Use sua própria chave API.",
         "localDesc": "Modelos no dispositivo. Privado.",
-        "selfHostedDesc": "Seu servidor na sua rede.",
-        "enterprise": "Nuvem corporativa",
-        "enterpriseDesc": "O áudio vai para a nuvem da sua organização."
+        "selfHostedDesc": "Seu servidor na sua rede."
       },
       "openwhisprCloud": "OpenWhispr Cloud",
       "openwhisprCloudDescription": "Resultados confiáveis. Sem configuração.",
@@ -2508,7 +2506,6 @@
           }
         }
       },
-      "meetingEnterpriseOnly": "A sua organização só permite transcrição em nuvem corporativa, que ainda não abrange a gravação de reuniões.",
       "meetingCloudSignedOut": "As gravações de notas não podem começar no OpenWhispr Cloud enquanto você estiver desconectado. Escolha outro motor acima."
     },
     "intelligence": {
@@ -4501,11 +4498,8 @@
       "title": "Notas de reunião",
       "description": "Transcrições e resumos estruturados",
       "back": "Voltar",
-      "restrictedByOrg": "A transcrição de reuniões está restrita pela sua organização.",
       "unsupportedProvider": "A gravação de notas não pode usar {{provider}} para transcrição ao vivo. Abra as Configurações e escolha Local ou um provedor de streaming.",
       "noProviderSelected": "Nenhum provedor está selecionado para a gravação de notas. Abra as Configurações e escolha Local ou um provedor de streaming.",
-      "signInRequired": "A gravação de notas exige que você entre na sua conta. Entre para continuar.",
-      "signInExpired": "Sua sessão expirou, então a gravação de notas não consegue renovar a conexão e pode parar. Entre novamente quando esta gravação terminar.",
       "systemAudioSilent": {
         "title": "Nenhum áudio da reunião detectado até agora",
         "description": "Até agora, apenas o seu microfone captou som. Está em uma videochamada? Verifique se o áudio da reunião está sendo reproduzido neste computador e não está silenciado. Está gravando presencialmente? Você pode ignorar este aviso: seu microfone capta o ambiente."
@@ -4534,9 +4528,7 @@
       },
       "externalAttendeesBlocked": "Esta reunião inclui pessoas de fora da sua organização. Sua organização não permite transcrever esta reunião.",
       "externalAttendeesUnverifiable": "O OpenWhispr não conseguiu verificar todas as pessoas convidadas. Sua organização só permite transcrever reuniões internas.",
-      "externalAttendeesStopped": "A gravação foi interrompida porque a lista de convidados inclui alguém de fora da sua organização. Você pode continuar fazendo anotações.",
       "participantNoticeRequired": "Avise a todos antes de gravar",
-      "participantNoticeRefused": "Sua organização exige avisar a todos antes de gravar. Inicie a gravação novamente para confirmar.",
       "participantNotice": "Estou usando o OpenWhispr para transcrever esta reunião.",
       "participantNoticeInstructions": "Leia o aviso em voz alta ou envie-o no chat da reunião. A gravação começa assim que você avisar a todos.",
       "copyParticipantNotice": "Copiar aviso",
@@ -4546,8 +4538,6 @@
       "participantNoticeCopyFailed": "Não foi possível copiar o aviso. Leia-o em voz alta. A gravação começa assim que você avisar a todos.",
       "participantNoticeCopiedLabel": "Copiado",
       "retryParticipantNotice": "Tentar publicar novamente",
-      "participantNoticePosted": "Aviso aos participantes publicado no chat da reunião",
-      "participantNoticePostedInClient": "Aviso aos participantes publicado no chat do {{client}}",
       "participantNoticeReasons": {
         "permissionDenied": "O OpenWhispr não conseguiu publicar automaticamente porque o acesso de Acessibilidade não foi concedido. Conceda acesso nas Configurações do Sistema ou avise a todos manualmente.",
         "unsupportedPlatform": "Os avisos automáticos no chat ainda não estão disponíveis neste dispositivo. Avise a todos antes de gravar.",
@@ -4564,20 +4554,11 @@
       "internalAttendeesQuestion": "Todas as pessoas nesta reunião fazem parte da sua organização?",
       "internalAttendeesConfirm": "Sim, iniciar",
       "internalAttendeesContinue": "Sim, continuar",
-      "recordingDisabledByOrg": "A gravação de reuniões foi desativada pela sua organização.",
       "stoppedSarvamKeyChanged": "A gravação foi interrompida porque a chave da API da Sarvam mudou.",
       "recordingInAnotherNote": "Há uma gravação em andamento em outra nota. Pare essa gravação antes de iniciar uma aqui.",
       "recordingSwitched": "A gravação de “{{title}}” foi parada para transcrever esta reunião.",
       "recordingSwitchedUntitled": "A gravação anterior foi parada para transcrever esta reunião.",
       "noteUnavailable": "Esta nota não está mais disponível, então a gravação não foi iniciada.",
-      "meetingLimitReached": "Você usou as horas de transcrição de reuniões na nuvem deste mês. Faça upgrade para continuar transcrevendo reuniões na nuvem.",
-      "meetingHoursUsedUp": {
-        "title": "Você usou as horas de reuniões na nuvem deste mês",
-        "description": "Esta reunião foi transcrita por completo. Faça upgrade para continuar transcrevendo reuniões na nuvem."
-      },
-      "stoppedAccountChanged": "A gravação parou porque você saiu da conta ou trocou de conta.",
-      "stoppedPolicyUnresolved": "A gravação parou porque não foi possível verificar as configurações da sua organização.",
-      "stoppedWorkspaceChanged": "A gravação parou porque você trocou de espaço de trabalho.",
       "recordingCopy": {
         "title": "Gravação movida para uma nova nota",
         "description": "“{{title}}” foi excluída durante a gravação. A transcrição está sendo salva em uma nova nota em Privado.",
@@ -4968,9 +4949,6 @@
         "signoffLabel": "Assinatura de e-mail",
         "signoffTrigger": "Assinatura",
         "signoffGreeting": "Abraços,",
-        "referralLabel": "Link de indicação",
-        "referralTrigger": "Compartilhar OpenWhispr",
-        "referralReplacement": "Experimente o OpenWhispr — você ganha um mês grátis com meu link: {{link}}",
         "quickLinkLabel": "Link rápido",
         "quickLinkTrigger": "Compartilhar link",
         "quickLinkPrefix": "Dá uma olhada nisso:"
@@ -5016,49 +4994,22 @@
     },
     "agentDefault": "Adicionado por padrão",
     "shared": {
-      "allWords": "Todas as palavras",
       "personal": "Pessoais",
-      "group": "Compartilhadas",
-      "allShared": "Todas",
-      "everyoneAt": "Todos em {{workspace}}",
-      "hidden": "Ocultas",
       "add": {
-        "placeholder": "Adicione palavras separadas por vírgulas",
-        "to": "em {{list}}",
-        "chooseList": "Escolher a lista onde adicionar",
-        "hiddenForYou": "Oculta para você em {{list}}",
-        "notAdded_one": "{{count}} palavra não foi adicionada: {{words}}",
-        "notAdded_many": "{{count}} de palavras não foram adicionadas: {{words}}",
-        "notAdded_other": "{{count}} palavras não foram adicionadas: {{words}}"
+        "placeholder": "Adicione palavras separadas por vírgulas"
       },
       "alreadyIn": "Já está em {{list}}",
       "importTo": "Importar para {{list}}",
       "actions": {
-        "share": "Compartilhar",
         "edit": "Editar",
         "delete": "Excluir",
-        "hide": "Ocultar para mim",
-        "deleteForEveryone": "Excluir para todos",
-        "unhide": "Mostrar",
-        "shareWord": "Compartilhar {{word}}",
-        "deleteWord": "Excluir {{word}}",
-        "hideWord": "Ocultar {{word}} para mim",
-        "deleteForEveryoneWord": "Excluir {{word}} para todos",
-        "unhideWord": "Mostrar {{word}}"
-      },
-      "attribution": {
-        "you": "Você",
-        "former": "Ex-membro"
+        "deleteWord": "Excluir {{word}}"
       },
       "toolbar": {
         "search": "Pesquisar",
         "searchPlaceholder": "Pesquisar nesta lista",
         "closeSearch": "Fechar pesquisa",
-        "sort": "Ordenar",
-        "sync": "Sincronizar agora",
-        "syncedAgo": "Sincronizado há {{time}}",
-        "syncedJustNow": "Sincronizado agora",
-        "notSynced": "Ainda não sincronizado"
+        "sort": "Ordenar"
       },
       "sort": {
         "az": "A–Z",
@@ -5066,31 +5017,8 @@
         "newest": "Mais recentes primeiro",
         "oldest": "Mais antigas primeiro"
       },
-      "memberCount_one": "{{count}} membro",
-      "memberCount_many": "{{count}} de membros",
-      "memberCount_other": "{{count}} membros",
-      "emptyList": "Ainda não há palavras em {{list}}",
-      "allHiddenList": "Todas as palavras de {{list}} estão ocultas para você",
       "noMatches": "Nenhuma palavra corresponde a “{{query}}”",
-      "deletedForEveryone": "“{{word}}” excluída para todos",
       "undo": "Desfazer",
-      "errors": {
-        "generic": "Não foi possível atualizar {{list}}. Tente novamente.",
-        "listFull": "{{list}} está cheia",
-        "planRequired": "Os dicionários compartilhados exigem o Business, então {{list}} não foi alterada",
-        "ssoRequired": "Entre com o SSO da sua empresa para alterar {{list}}",
-        "notMember": "Você não tem mais acesso a {{list}}",
-        "invalid": "{{list}} só aceita termos curtos: até 64 caracteres e 6 palavras, sem vírgulas, pontuação de frase ou símbolos como < > { } [ ] ` |",
-        "recentlyDeleted": "Essa palavra acabou de ser excluída de {{list}}. Adicione-a novamente."
-      },
-      "deleteOneTitle": "Excluir “{{word}}”?",
-      "deleteDescription": "Isso vale para todos em {{list}}.",
-      "deleteManyTitle_one": "Excluir {{count}} palavra?",
-      "deleteManyTitle_many": "Excluir {{count}} de palavras?",
-      "deleteManyTitle_other": "Excluir {{count}} palavras?",
-      "deletedManyForEveryone_one": "{{count}} palavra excluída para todos",
-      "deletedManyForEveryone_many": "{{count}} de palavras excluídas para todos",
-      "deletedManyForEveryone_other": "{{count}} palavras excluídas para todos",
       "deletedPersonalMany_one": "{{count}} palavra excluída",
       "deletedPersonalMany_many": "{{count}} de palavras excluídas",
       "deletedPersonalMany_other": "{{count}} palavras excluídas",
@@ -5099,53 +5027,9 @@
         "count_many": "{{count}} selecionadas",
         "count_other": "{{count}} selecionadas",
         "selectAll": "Selecionar todas ({{total}})",
-        "shareWith": "Compartilhar com…",
         "clear": "Limpar seleção",
         "selectWord": "Selecionar {{word}}",
         "label": "Palavras selecionadas"
-      },
-      "share": {
-        "titleOne": "Compartilhar \"{{word}}\" com",
-        "titleMany_one": "Compartilhar {{count}} palavra com",
-        "titleMany_many": "Compartilhar {{count}} de palavras com",
-        "titleMany_other": "Compartilhar {{count}} palavras com",
-        "alreadyShared": "Já compartilhada",
-        "movesOutOne": "Remove-a de Pessoais",
-        "movesOutMany": "Remove-as de Pessoais",
-        "partial_one": "{{moved}} de {{total}} palavras compartilhadas. {{count}} não foi compartilhada.",
-        "partial_many": "{{moved}} de {{total}} palavras compartilhadas. {{count}} não foram compartilhadas.",
-        "partial_other": "{{moved}} de {{total}} palavras compartilhadas. {{count}} não foram compartilhadas.",
-        "reasons": {
-          "personalChanged": "Uma palavra mudou em outro dispositivo. Tente novamente.",
-          "network": "Verifique sua conexão e tente novamente.",
-          "aListFull": "Uma lista está cheia"
-        }
-      },
-      "locked": {
-        "noWorkspace": "Os dicionários compartilhados estão incluídos no Business. Compartilhe com todos o jargão, os nomes de produtos e as siglas da sua equipe.",
-        "upgradeAdmin": "Os dicionários compartilhados estão incluídos no Business. Faça o upgrade de {{workspace}} para que todos tenham as mesmas palavras.",
-        "upgradeMember": "Os dicionários compartilhados estão incluídos no Business. Peça a um administrador para fazer o upgrade de {{workspace}}.",
-        "paused_one": "A {{count}} palavra compartilhada de {{workspace}} está pausada. Faça o upgrade para o Business para usá-la novamente no ditado.",
-        "paused_many": "As {{count}} de palavras compartilhadas de {{workspace}} estão pausadas. Faça o upgrade para o Business para usá-las novamente no ditado.",
-        "paused_other": "As {{count}} palavras compartilhadas de {{workspace}} estão pausadas. Faça o upgrade para o Business para usá-las novamente no ditado.",
-        "workspaceTitle": "Todos no seu espaço de trabalho",
-        "workspaceDescription": "Palavras para a empresa toda",
-        "spaceTitle": "Uma lista por espaço",
-        "spaceDescription": "Palavras de que só uma equipe precisa",
-        "wordCount_one": "{{count}} palavra",
-        "wordCount_many": "{{count}} de palavras",
-        "wordCount_other": "{{count}} palavras",
-        "lockLabel": "Incluído no Business",
-        "ssoRequired": "{{workspace}} exige o SSO da empresa. Saia e entre novamente com SSO para usar as palavras compartilhadas.",
-        "noAccess": "Você não tem mais acesso às palavras compartilhadas de {{workspace}}. Fale com um administrador se achar que é um erro.",
-        "pausedMember_one": "A {{count}} palavra compartilhada de {{workspace}} está pausada. Peça a um administrador ou ao proprietário para fazer o upgrade para o Business para usá-la novamente no ditado.",
-        "pausedMember_many": "As {{count}} de palavras compartilhadas de {{workspace}} estão pausadas. Peça a um administrador ou ao proprietário para fazer o upgrade para o Business para usá-las novamente no ditado.",
-        "pausedMember_other": "As {{count}} palavras compartilhadas de {{workspace}} estão pausadas. Peça a um administrador ou ao proprietário para fazer o upgrade para o Business para usá-las novamente no ditado."
-      },
-      "empty": {
-        "body": "Adicione os termos que esta equipe usa ou compartilhe alguns da sua lista pessoal. Todos em {{list}} ({{count}}) vão recebê-los.",
-        "import": "Importar uma lista",
-        "shareFromPersonal": "Compartilhar de Pessoais"
       },
       "arrival": {
         "title_one": "{{count}} palavra da equipe adicionada",
@@ -5154,31 +5038,7 @@
         "description": "As palavras compartilhadas de {{workspace}} agora valem para o seu ditado e para as notas das suas reuniões.",
         "descriptionNoWorkspace": "As palavras compartilhadas da sua equipe agora valem para o seu ditado e para as notas das suas reuniões.",
         "viewWords": "Ver palavras"
-      },
-      "lockedEntry": "Bloqueada",
-      "notTermLike": "Listas compartilhadas só aceitam termos curtos: até 64 caracteres e 6 palavras, sem vírgulas, pontuação de frase, símbolos como < > { } [ ] ` | ou caracteres ocultos",
-      "notUsed": "Não usada no ditado",
-      "notUsedTooltip": "O ditado ignora palavras compartilhadas com mais de 64 caracteres ou 6 palavras, ou com vírgulas, pontuação de frase, símbolos como < > { } [ ] ` | ou caracteres ocultos",
-      "badgeMore": "{{list}} +{{extra}}",
-      "skipped_one": "{{count}} palavra ficou de fora: {{words}}",
-      "skipped_many": "{{count}} de palavras ficaram de fora: {{words}}",
-      "skipped_other": "{{count}} palavras ficaram de fora: {{words}}",
-      "partial": {
-        "add_one": "{{applied}} de {{total}} palavras adicionadas a {{list}}. {{count}} não foi adicionada.",
-        "add_many": "{{applied}} de {{total}} palavras adicionadas a {{list}}. {{count}} não foram adicionadas.",
-        "add_other": "{{applied}} de {{total}} palavras adicionadas a {{list}}. {{count}} não foram adicionadas.",
-        "hide_one": "{{applied}} de {{total}} palavras ocultadas para você. {{count}} não foi ocultada.",
-        "hide_many": "{{applied}} de {{total}} palavras ocultadas para você. {{count}} não foram ocultadas.",
-        "hide_other": "{{applied}} de {{total}} palavras ocultadas para você. {{count}} não foram ocultadas.",
-        "unhide_one": "{{applied}} de {{total}} palavras reexibidas. {{count}} continua oculta.",
-        "unhide_many": "{{applied}} de {{total}} palavras reexibidas. {{count}} continuam ocultas.",
-        "unhide_other": "{{applied}} de {{total}} palavras reexibidas. {{count}} continuam ocultas.",
-        "delete_one": "{{applied}} de {{total}} palavras excluídas para todos. {{count}} não foi excluída.",
-        "delete_many": "{{applied}} de {{total}} palavras excluídas para todos. {{count}} não foram excluídas.",
-        "delete_other": "{{applied}} de {{total}} palavras excluídas para todos. {{count}} não foram excluídas."
-      },
-      "hiddenWord": "“{{word}}” oculta para você",
-      "stillIn": "“{{word}}” ainda está em {{list}}"
+      }
     }
   },
   "insights": {
@@ -5328,7 +5188,6 @@
     "getHelp": "Ajuda",
     "limitReached": "Limite semanal da nuvem atingido",
     "limitReachedDescription": "Faça upgrade para Pro para uso ilimitado.",
-    "viewPlans": "Ver planos",
     "upgradeTitle": "Fazer upgrade para Pro",
     "upgradeDescription": "Transcrição ilimitada, mais precisa e mais rápida.",
     "upgradeInstantSetup": "Configuração instantânea",

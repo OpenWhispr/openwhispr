@@ -15,9 +15,6 @@ import {
   type ChatSkills,
 } from "../components/chat/chatSkillMemory";
 import type { AgentState, Message } from "../components/chat/types";
-
-
-
 import { normalizeAgentSelectionContext } from "../utils/agentSelectionContext";
 
 export type ChatSelection =
@@ -28,7 +25,7 @@ export type ChatSelection =
 export interface ChatTurnEntry {
   submissionId: string;
   conversationId: number | null;
-  accountGeneration: number;
+  resetGeneration: number;
   messages: Message[];
   agentState: AgentState;
   toolStatus: string;
@@ -46,14 +43,9 @@ export interface StartChatSendInput {
   messages: Message[];
   text: string;
   skills: ChatSkills;
-  userName: string | null;
   /** The note this conversation was started from, bound for this turn. */
   openNote?: ChatTurnOptions["openNote"];
   sourceNoteId?: number;
-  /** Its space: the turn leaves the note out when the active workspace doesn't hold it. */
-  sourceNoteSpaceId?: number | null;
-  /** Route fence captured at submission, before pre-send async checks. */
-  sameRoute?: () => boolean;
   options?: SendToAIOptions;
 }
 
@@ -63,7 +55,7 @@ interface ChatTurnState {
   selectionRevision: number;
   /** The selection this store just created its row for, so it needn't blank while validating. */
   createdSelectionToken: string | null;
-  accountGeneration: number;
+  resetGeneration: number;
   listRevision: number;
   drafts: Record<number, string>;
   newChatDraft: string;
@@ -77,7 +69,7 @@ export const useChatTurnStore = create<ChatTurnState>(() => ({
   selection: { kind: "new-chat" },
   selectionRevision: 0,
   createdSelectionToken: null,
-  accountGeneration: 0,
+  resetGeneration: 0,
   listRevision: 0,
   drafts: {},
   newChatDraft: "",
@@ -104,7 +96,6 @@ const handedOverTurns = new Map<
 >();
 const deletedConversations = new Set<number>();
 const conversationRevisions = new Map<number, number>();
-let accountId: string | null | undefined;
 // This chat's claim on a conversation in main: while one of its turns runs there (or a
 // question it restored waits), another window shows the conversation without running or
 // answering it.
@@ -128,7 +119,7 @@ export function chatSelectionKey(selection: ChatSelection): string {
 }
 
 export function chatSelectionToken(state: ChatTurnState): string {
-  return `${state.accountGeneration}:${state.selectionRevision}:${chatSelectionKey(state.selection)}`;
+  return `${state.resetGeneration}:${state.selectionRevision}:${chatSelectionKey(state.selection)}`;
 }
 
 export function selectChat(selection: ChatSelection): void {
@@ -217,7 +208,7 @@ function removeAbandonedConversation(id: number, generation: number): void {
   void Promise.resolve(window.electronAPI?.deleteAgentConversation?.(id))
     .catch(() => {})
     .then(() => {
-      if (useChatTurnStore.getState().accountGeneration === generation) bumpListRevision();
+      if (useChatTurnStore.getState().resetGeneration === generation) bumpListRevision();
     });
 }
 
@@ -225,14 +216,12 @@ export function startChatSend(input: StartChatSendInput): boolean {
   const state = useChatTurnStore.getState();
   const selectionKey = chatSelectionKey(input.selection);
   const previous = state.entries[selectionKey];
-  const sameRoute = input.sameRoute ?? (() => true);
   if (
     !input.text.trim() ||
     selectionKey !== chatSelectionKey(state.selection) ||
     input.selection.kind === "submission" ||
     previous?.running ||
-    previous?.settlingNote ||
-    !sameRoute()
+    previous?.settlingNote
   )
     return false;
   const submissionId = crypto.randomUUID();
@@ -249,7 +238,7 @@ export function startChatSend(input: StartChatSendInput): boolean {
   const entry: ChatTurnEntry = {
     submissionId,
     conversationId,
-    accountGeneration: state.accountGeneration,
+    resetGeneration: state.resetGeneration,
     messages: [
       ...(previous?.messages ?? input.messages),
       {
@@ -269,7 +258,7 @@ export function startChatSend(input: StartChatSendInput): boolean {
   };
   const operation: Submission = {
     key,
-    generation: state.accountGeneration,
+    generation: state.resetGeneration,
     conversationId,
     cancelled: false,
     noteReceipts: [],
@@ -284,11 +273,11 @@ export function startChatSend(input: StartChatSendInput): boolean {
     ...(conversationId === null ? { newChatError: null, newChatSkills: NO_CHAT_SKILLS } : {}),
   });
   const ownerCurrent = (): boolean =>
-    useChatTurnStore.getState().accountGeneration === operation.generation &&
+    useChatTurnStore.getState().resetGeneration === operation.generation &&
     (operation.conversationId === null ||
       (!deletedConversations.has(operation.conversationId) &&
         (conversationRevisions.get(operation.conversationId) ?? 0) === conversationRevision));
-  const active = (): boolean => ownerCurrent() && !operation.cancelled && sameRoute();
+  const active = (): boolean => ownerCurrent() && !operation.cancelled;
   const patchEntry = (
     allowed: () => boolean,
     update: (current: ChatTurnEntry) => Partial<ChatTurnEntry>
@@ -345,15 +334,12 @@ export function startChatSend(input: StartChatSendInput): boolean {
     const noteDisposers = openNote
       ? [
           window.electronAPI?.onNoteUpdated?.(invalidateChangedNote),
-          window.electronAPI?.onNoteSynced?.(invalidateChangedNote),
           window.electronAPI?.onNoteDeleted?.(invalidateChangedNote),
-          window.electronAPI?.onSpacePurged?.(invalidateNote),
           window.electronAPI?.onFolderDeleted?.(invalidateNote),
         ]
       : [];
     const createdInThisSend = operation.conversationId === null;
     let claimedId: number | null = null;
-    let userPersisted = false;
     try {
       if (operation.conversationId === null) {
         const title = input.text.length > 50 ? `${input.text.slice(0, 50)}...` : input.text;
@@ -380,7 +366,7 @@ export function startChatSend(input: StartChatSendInput): boolean {
             ...(stillSelected
               ? {
                   selection: { kind: "conversation" as const, conversationId: row.id },
-                  createdSelectionToken: `${current.accountGeneration}:${current.selectionRevision}:${operation.key}`,
+                  createdSelectionToken: `${current.resetGeneration}:${current.selectionRevision}:${operation.key}`,
                 }
               : {}),
           };
@@ -405,7 +391,6 @@ export function startChatSend(input: StartChatSendInput): boolean {
         input.text,
         selectedContext ? { selectedContext } : undefined
       );
-      userPersisted = true;
       if (!active()) return;
       setDbId(userMessageId, userRowId);
       bumpListRevision();
@@ -413,7 +398,6 @@ export function startChatSend(input: StartChatSendInput): boolean {
       if (!active()) return;
       operation.engine = createChatTurnEngine(
         () => ({
-          userName: input.userName,
           openNote: openNote
             ? (maxTranscriptTokens): OpenNoteContext => {
                 if (!noteAvailable) return { text: "", transcriptPreview: false };
@@ -422,11 +406,9 @@ export function startChatSend(input: StartChatSendInput): boolean {
                   : { text: openNote, transcriptPreview: false };
               }
             : undefined,
-          openNoteSpaceId: openNote ? (input.sourceNoteSpaceId ?? null) : undefined,
           sourceNoteId: input.sourceNoteId,
           allowConnectors: true,
           allowInteractions: true,
-          allowNoteApprovals: true,
           holdForNoteReceipt: (completion) => noteReceipts.push(completion),
           skillsEnabled: true,
           isOwnerCurrent: ownerCurrent,
@@ -502,69 +484,14 @@ export function startChatSend(input: StartChatSendInput): boolean {
       } else showSaveError();
     } finally {
       noteDisposers.forEach((dispose) => dispose?.());
-      // Always clear terminal running/settling state for the owning account even
-      // when a workspace switch tripped sameRoute(), so Main Chat never sticks on Stop.
-      if (!userPersisted && !sameRoute() && ownerCurrent()) {
-        if (createdInThisSend) {
-          useChatTurnStore.setState((current) => {
-            const entries = { ...current.entries };
-            if (entries[operation.key]?.submissionId !== submissionId) return current;
-            delete entries[operation.key];
-            const stillSelected = chatSelectionKey(current.selection) === operation.key;
-            return {
-              entries,
-              newChatDraft: withQuestionReturned(current.newChatDraft, input.text),
-              ...(stillSelected
-                ? {
-                    selection: { kind: "new-chat" as const },
-                    newChatSkills: input.skills,
-                    selectionRevision: current.selectionRevision + 1,
-                  }
-                : {}),
-            };
-          });
-        } else {
-          useChatTurnStore.setState((current) => {
-            const target = current.entries[operation.key];
-            if (target?.submissionId !== submissionId) return current;
-            const entries = {
-              ...current.entries,
-              [operation.key]: {
-                ...target,
-                messages: target.messages.filter((message) => message.id !== userMessageId),
-                running: false,
-                settling: false,
-                settlingNote: false,
-                agentState: "idle" as const,
-                toolStatus: "",
-                activeToolName: "",
-              },
-            };
-            const targetConversationId = operation.conversationId;
-            return targetConversationId === null
-              ? { entries }
-              : {
-                  entries,
-                  drafts: {
-                    ...current.drafts,
-                    [targetConversationId]: withQuestionReturned(
-                      current.drafts[targetConversationId] ?? "",
-                      input.text
-                    ),
-                  },
-                };
-          });
-        }
-      } else {
-        patchEntry(ownerCurrent, () => ({
-          running: false,
-          settling: false,
-          settlingNote: false,
-          agentState: "idle",
-          toolStatus: "",
-          activeToolName: "",
-        }));
-      }
+      patchEntry(ownerCurrent, () => ({
+        running: false,
+        settling: false,
+        settlingNote: false,
+        agentState: "idle",
+        toolStatus: "",
+        activeToolName: "",
+      }));
       submissions.delete(submissionId);
       // Even for a dropped chat: a delete that fails keeps its row, which must not stay busy.
       if (claimedId !== null) releaseChatConversation(claimedId);
@@ -675,7 +602,7 @@ export function cancelAllChatTurns(): void {
   }
 }
 
-export function resetForAccountChange(): void {
+export function resetChatTurns(): void {
   const state = useChatTurnStore.getState();
   // Fence callbacks before aborting: abort listeners can run synchronously.
   useChatTurnStore.setState({
@@ -687,7 +614,7 @@ export function resetForAccountChange(): void {
     conversationSkills: {},
     selection: { kind: "new-chat" },
     selectionRevision: state.selectionRevision + 1,
-    accountGeneration: state.accountGeneration + 1,
+    resetGeneration: state.resetGeneration + 1,
     listRevision: state.listRevision + 1,
   });
   for (const operation of submissions.values()) {
@@ -700,33 +627,8 @@ export function resetForAccountChange(): void {
   conversationRevisions.clear();
 }
 
-export function prepareChatAccountScope(userId: string | null): void {
-  if (accountId !== undefined && accountId !== userId) resetForAccountChange();
-  accountId = userId;
-}
-
 export function useIsConversationAnswering(conversationId: number): boolean {
   return useChatTurnStore(
     (state) => state.entries[`conversation:${conversationId}`]?.running ?? false
   );
-}
-
-// Main can clear the scope on its own (the token going away), with no session answer to follow.
-export function subscribeChatAccountScope(): () => void {
-  void Promise.resolve(window.electronAPI?.getActiveAccountScope?.()).then((scope) => {
-    if (accountId === undefined && scope) accountId = scope.accountId;
-  });
-  return (
-    window.electronAPI?.onActiveAccountScopeChanged?.((scope) =>
-      prepareChatAccountScope(scope?.accountId ?? null)
-    ) ?? ((): void => {})
-  );
-}
-
-export function subscribeChatPolicy(): () => void {
-  const enforce = (): void => {
-    
-  };
-  enforce();
-  return () => {};
 }

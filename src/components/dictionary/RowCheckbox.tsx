@@ -1,16 +1,12 @@
-import type { MouseEvent, ReactElement, ReactNode } from "react";
+import type { MouseEvent, ReactElement } from "react";
 import { cn } from "../lib/utils";
 
 interface RowCheckboxProps {
   checked: boolean | "mixed";
   // The click event carries shiftKey, which a list uses to tick a range.
   onToggle: (event: MouseEvent<HTMLButtonElement>) => void;
-  // The accessible name when the checkbox has no visible label of its own.
-  label?: string;
-  disabled?: boolean;
+  label: string;
   className?: string;
-  // A visible label makes the whole row the checkbox, as in the share popover's list rows.
-  children?: ReactNode;
 }
 
 function CheckboxBox({ checked }: { checked: boolean | "mixed" }): ReactElement {
@@ -41,25 +37,21 @@ export function RowCheckbox({
   checked,
   onToggle,
   label,
-  disabled = false,
   className,
-  children,
 }: RowCheckboxProps): ReactElement {
   return (
     <button
       type="button"
       role="checkbox"
       aria-checked={checked}
-      aria-label={children ? undefined : label}
-      disabled={disabled}
+      aria-label={label}
       onClick={onToggle}
       className={cn(
-        "flex items-center rounded-[5px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-solid/20 disabled:cursor-default",
+        "flex items-center rounded-[5px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-solid/20",
         className
       )}
     >
       <CheckboxBox checked={checked} />
-      {children}
     </button>
   );
 }

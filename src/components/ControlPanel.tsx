@@ -14,8 +14,6 @@ import { useDialogs } from "../hooks/useDialogs";
 import { useHotkey } from "../hooks/useHotkey";
 import { useToast } from "./ui/useToast";
 import { useUpdater } from "../hooks/useUpdater";
-import { recordingRecorderName } from "../utils/noteRecorder";
-import { workEmailDomain } from "../utils/personalEmailDomains";
 import { useCollapsibleSidebar } from "../hooks/useCollapsibleSidebar";
 import {
   useTranscriptions,
@@ -46,21 +44,6 @@ import {
 import { handleMeetingRecordingRequest } from "../helpers/meetingRecordingRequest";
 import { useMeetingNoteSession } from "../hooks/useMeetingNoteSession";
 import {
-  isAgentAllowed,
-  isAudioFeatureAllowed,
-  isControlPanelViewAllowed,
-  isPolicyActionAllowed,
-  isTranscriptionContextAllowed,
-  isUpdateRequiredByOrg,
-  transcriptionChoiceRefusal,
-} from "../stores/policyRules";
-import {
-  allowsPersonalDictationCleanup,
-  canUseAssemblyAiRewrite,
-  canUseGeminiSmartCleanup,
-  getManagedTranscriptionResolution,
-} from "../services/managedTranscription";
-import {
   cancelPreparedTranscription,
   getActiveRecordingSessionId,
   prepareTranscription,
@@ -69,11 +52,6 @@ import {
   useMeetingRecordingStore,
 } from "../stores/meetingRecordingStore";
 import { extractAttendeeKeytermNames } from "../utils/noteAttendees";
-import {
-  captureInferenceOwner,
-  DICTATION_INFERENCE_SCOPES,
-  getManagedScopeResolution,
-} from "../stores/enterpriseIdentityStore";
 import ControlPanelSidebar from "./ControlPanelSidebar";
 import ControlPanelTopBar from "./ControlPanelTopBar";
 import { useControlPanelNavItems, type ControlPanelView } from "./controlPanelNav";
@@ -313,8 +291,6 @@ export default function ControlPanel({
     setShowSearch(false);
   }, [settingsNavigation]);
   const meetingNoteSession = useMeetingNoteSession(activeView, activeNoteId);
-  const recordingIdentityRef = useRef({ user, t });
-  recordingIdentityRef.current = { user, t };
   useEffect(() => {
     meetingNavigationMounted.current = true;
     const isCurrent = () => meetingNavigationMounted.current;
@@ -333,7 +309,6 @@ export default function ControlPanel({
           isCurrent,
           () => import("./notes/PersonalNotesView"),
           (note) => {
-            const { user: recordingUser, t: translate } = recordingIdentityRef.current;
             if (data.noteSessionId)
               meetingNoteSession.current = { id: data.noteSessionId, noteId: note.id };
             void handleMeetingRecordingRequest({
@@ -347,7 +322,7 @@ export default function ControlPanel({
               startRecording: (args) =>
                 startRecordingForNote(
                   note,
-                  recordingRecorderName(note, recordingUser, translate),
+                  undefined,
                   "prompt",
                   args.canAutoStart,
                   data.noteSessionId
@@ -650,7 +625,6 @@ export default function ControlPanel({
           : null;
         const cleansUp = useCleanupModel && rule?.style.mode !== "raw";
         const s = withRule(savedSettings);
-        const sameOwner = captureInferenceOwner(DICTATION_INFERENCE_SCOPES);
         const result = await window.electronAPI.retryTranscription(id, {
           useLocalWhisper: s.useLocalWhisper,
           localTranscriptionProvider: s.localTranscriptionProvider,
@@ -660,7 +634,7 @@ export default function ControlPanel({
           cloudTranscriptionBaseUrl: s.cloudTranscriptionBaseUrl,
           sarvamMode: s.sarvamMode,
           geminiTranscriptionMode: resolveEffectiveGeminiMode(s, {
-            providerLlmAllowed: canUseGeminiSmartCleanup(),
+            providerLlmAllowed: true,
             cleanupReachable: Boolean(getEffectiveCleanupModel() || false),
             hasAppRuleStyle: Boolean(ruleToneStyle),
           }),
@@ -686,7 +660,6 @@ export default function ControlPanel({
           const rawText = result.transcription.text;
           const translationRequested =
             result.transcription.route_kind === "translation" && !ruleStopsTranslation;
-          if (!sameOwner() && (translationRequested || cleansUp)) return;
           const requestedLanguage =
             (translationRequested ? s.translationSourceLanguage : s.preferredLanguage) || "auto";
           const transcriptLanguage =
@@ -705,7 +678,7 @@ export default function ControlPanel({
           const markScriptHandled = (): void => {
             cleanupHandledScript = true;
           };
-          if (translationRequested && sameOwner()) {
+          if (translationRequested) {
             handledTranslation = true;
             try {
               const [
@@ -717,7 +690,6 @@ export default function ControlPanel({
                 import("../helpers/audioManager"),
                 import("../stores/settingsStore"),
               ]);
-              if (!sameOwner()) return;
               const settings = withRule(getEffectiveSettings());
               const agentName = getAgentName();
               const route = resolveReasoningRoute(rawText, settings, agentName, false, true);
@@ -726,8 +698,6 @@ export default function ControlPanel({
                   text: rawText,
                   cleanupReachable: route.cleanupReachable,
                   runCleanup: (currentText: string) => {
-                    if (!sameOwner())
-                      throw new DOMException("Transcription cancelled", "AbortError");
                     return ReasoningService.processText(
                       currentText,
                       getEffectiveCleanupModel(),
@@ -745,8 +715,6 @@ export default function ControlPanel({
                     );
                   },
                   runTranslate: (currentText: string) => {
-                    if (!sameOwner())
-                      throw new DOMException("Transcription cancelled", "AbortError");
                     return ReasoningService.processText(
                       currentText,
                       route.model,
@@ -759,7 +727,6 @@ export default function ControlPanel({
                     settings.translationTargetLanguage
                   ),
                   onCleanupError: (cleanupError: unknown) => {
-                    if (!sameOwner()) return;
                     logger.warn(
                       "Cleanup step failed in translation chain, translating raw transcript",
                       { error: (cleanupError as Error).message },
@@ -786,7 +753,6 @@ export default function ControlPanel({
                       "transcription"
                     ),
                 });
-                if (!sameOwner()) return;
                 if (cleanupRetained && cleanupHandledScript) scriptHandledText = text;
                 if (text !== rawText) {
                   const updated = await window.electronAPI.updateTranscriptionText(
@@ -806,7 +772,6 @@ export default function ControlPanel({
                 handledTranslation = false;
               }
             } catch (translationError) {
-              if (!sameOwner()) return;
               if ((translationError as { messageKey?: string })?.messageKey) {
                 toast({
                   title: t("hooks.audioRecording.translationFallback.failedTitle"),
@@ -818,14 +783,13 @@ export default function ControlPanel({
           }
 
           // Apply AI reasoning if enabled
-          if (!handledTranslation && cleansUp && sameOwner()) {
+          if (!handledTranslation && cleansUp) {
             try {
               const [{ default: ReasoningService }, { getEffectiveCleanupModel, getSettings }] =
                 await Promise.all([
                   import("../services/ReasoningService"),
                   import("../stores/settingsStore"),
                 ]);
-              if (!sameOwner()) return;
               const currentSettings = getSettings();
               {
                 const model = getEffectiveCleanupModel();
@@ -835,7 +799,7 @@ export default function ControlPanel({
                   result.cleanedText?.trim() &&
                   providerCleanupStandsIn(currentSettings, {
                     cleanupReachable: !!model,
-                    providerLlmAllowed: canUseAssemblyAiRewrite(),
+                    providerLlmAllowed: true,
                     hasAppRuleStyle: Boolean(ruleToneStyle),
                   })
                     ? result.cleanedText.trim()
@@ -844,7 +808,7 @@ export default function ControlPanel({
                   Boolean(result.geminiSmart) &&
                   providerCleanupStandsIn(currentSettings, {
                     cleanupReachable: !!model,
-                    providerLlmAllowed: canUseGeminiSmartCleanup(),
+                    providerLlmAllowed: true,
                     hasAppRuleStyle: Boolean(ruleToneStyle),
                   });
                 if (providerCleanedText) assertValidCleanupOutput(rawText, providerCleanedText);
@@ -868,7 +832,6 @@ export default function ControlPanel({
                       },
                       markScriptHandled
                     ));
-                  if (!sameOwner()) return;
                   if (cleanupHandledScript) scriptHandledText = reasonedText;
                   if (hasTextContent(reasonedText) && reasonedText !== rawText) {
                     const updated = await window.electronAPI.updateTranscriptionText(
@@ -883,7 +846,6 @@ export default function ControlPanel({
                 }
               }
             } catch (cleanupError) {
-              if (!sameOwner()) return;
               // The row keeps its raw transcript, so the retry must not look like it
               // cleaned anything — report why, the way dictation does (#2091).
               toast({

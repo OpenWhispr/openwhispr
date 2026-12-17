@@ -1,4 +1,3 @@
-
 import i18n from "../../i18n";
 import type { ToolDefinition, ToolExecutionContext, ToolResult } from "./ToolRegistry";
 import { requestInteraction, takeGrantedImage } from "../../stores/agentInteractionStore";
@@ -346,7 +345,7 @@ function createApiKeyTool(providers: readonly string[], scope: ChatInferenceScop
       const provider = providers.find((candidate) => candidate === args.provider);
       if (!provider) return invalidResult(`provider must be one of: ${providers.join(", ")}`);
       if (!context) return noContextResult();
-      
+
       const reason = text(args.reason, MAX_REASON_CHARS);
       const result = await requestInteraction(context, {
         kind: "apiKey",

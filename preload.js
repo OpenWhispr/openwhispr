@@ -189,18 +189,15 @@ contextBridge.exposeInMainWorld("electronAPI", {
 
   // Dictionary functions
   getDictionary: () => ipcRenderer.invoke("db-get-dictionary"),
-  setDictionary: (words) =>
-    ipcRenderer.invoke("db-set-dictionary", words),
+  setDictionary: (words) => ipcRenderer.invoke("db-set-dictionary", words),
   seedDictionary: (words) => ipcRenderer.invoke("db-seed-dictionary", words),
-  applyDictionaryChanges: (changes) =>
-    ipcRenderer.invoke("db-apply-dictionary-changes", changes),
+  applyDictionaryChanges: (changes) => ipcRenderer.invoke("db-apply-dictionary-changes", changes),
   onDictionaryUpdated: registerListener(
     "dictionary-updated",
     (callback) => (_event, words) => callback(words)
   ),
   getSnippets: () => ipcRenderer.invoke("db-get-snippets"),
-  setSnippets: (snippets) =>
-    ipcRenderer.invoke("db-set-snippets", snippets),
+  setSnippets: (snippets) => ipcRenderer.invoke("db-set-snippets", snippets),
   seedSnippets: (snippets) => ipcRenderer.invoke("db-seed-snippets", snippets),
   onSnippetsUpdated: registerListener(
     "snippets-updated",
@@ -238,17 +235,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
   undoLearnedCorrections: (words) => ipcRenderer.invoke("undo-learned-corrections", words),
 
   // Note functions
-  saveNote: (
-    title,
-    content,
-    noteType,
-    sourceFile,
-    audioDuration,
-    folderId,
-    spaceId,
-    transcript,
-    writeGuard
-  ) =>
+  saveNote: (title, content, noteType, sourceFile, audioDuration, folderId, spaceId, transcript) =>
     ipcRenderer.invoke(
       "db-save-note",
       title,
@@ -258,8 +245,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
       audioDuration,
       folderId,
       spaceId,
-      transcript,
-      writeGuard
+      transcript
     ),
   getNote: (id) => ipcRenderer.invoke("db-get-note", id),
   getNotes: (noteType, limit, folderId, spaceId, spaceIds) =>
@@ -281,12 +267,12 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke("db-semantic-search-notes", query, limit, spaceId, folderId, spaceIds),
   // Folder functions
   getFolders: (spaceId) => ipcRenderer.invoke("db-get-folders", spaceId),
-  createFolder: (name, spaceId, writeGuard, parentFolderId) =>
-    ipcRenderer.invoke("db-create-folder", name, spaceId, writeGuard, parentFolderId),
+  createFolder: (name, spaceId, parentFolderId) =>
+    ipcRenderer.invoke("db-create-folder", name, spaceId, parentFolderId),
   deleteFolder: (id) => ipcRenderer.invoke("db-delete-folder", id),
   renameFolder: (id, name) => ipcRenderer.invoke("db-rename-folder", id, name),
-  setFolderParent: (id, parentFolderId, writeGuard) =>
-    ipcRenderer.invoke("db-set-folder-parent", id, parentFolderId, writeGuard),
+  setFolderParent: (id, parentFolderId) =>
+    ipcRenderer.invoke("db-set-folder-parent", id, parentFolderId),
   getFolderNoteCounts: () => ipcRenderer.invoke("db-get-folder-note-counts"),
 
   // Space functions
@@ -817,7 +803,6 @@ contextBridge.exposeInMainWorld("electronAPI", {
   getModelCacheRoot: () => ipcRenderer.invoke("get-model-cache-root"),
   openWhisperModelsFolder: () => ipcRenderer.invoke("open-whisper-models-folder"),
 
-
   cancelUploadTranscription: (requestId) =>
     ipcRenderer.invoke("cancel-upload-transcription", requestId),
   getSarvamKeyGeneration: () => ipcRenderer.invoke("get-sarvam-key-generation"),
@@ -1021,7 +1006,6 @@ contextBridge.exposeInMainWorld("electronAPI", {
     "dictation-realtime-session-end",
     (callback) => (_event, data) => callback(data)
   ),
-
 
   // Globe key listener for hotkey capture (macOS only)
   onGlobeKeyPressed: registerListener("globe-key-pressed", (callback) => () => callback()),

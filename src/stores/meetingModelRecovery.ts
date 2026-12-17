@@ -1,8 +1,5 @@
 import { create } from "zustand";
-import { hasValidatedAuthContext } from "../lib/authRequestContext";
-import { isSpaceInWorkspaceScope } from "../lib/workspaceSelection";
 import { getRunnableSpeechModel, isCatalogPending } from "../models/registryData";
-
 import {
   checkMeetingRecoveryInstallation,
   isMeetingRecoveryCandidateEligible,
@@ -10,9 +7,6 @@ import {
 import type { MeetingRecordingStartOperation } from "../helpers/meetingRecordingSession";
 import type { LocalTranscriptionProvider, NoteItem } from "../types/electron";
 import { getSettings, selectMeetingLocalModel } from "./settingsStore";
-
-
-import { useWorkspaceStore } from "./workspaceStore";
 
 export interface MeetingModelIssue {
   modelId: string;
@@ -52,8 +46,6 @@ export function answerMeetingModelRecovery(sessionId: string, choice: RecoveryCh
   resolve?.(choice);
 }
 
-
-
 export async function checkMeetingModel(
   provider: LocalTranscriptionProvider | undefined,
   modelId: string
@@ -84,13 +76,9 @@ export async function recoverMeetingModel(
   { noteId, canAutoStart }: { noteId: number | null; canAutoStart?: () => boolean }
 ): Promise<{ mode: "local"; note: NoteItem | null } | null> {
   const { sessionId } = operation;
-  const accountId = undefined;
-  const workspaceId = useWorkspaceStore.getState().activeWorkspaceId;
   const current = (): boolean =>
     operation.isCurrent() &&
     (!canAutoStart || canAutoStart()) &&
-    undefined === accountId &&
-    useWorkspaceStore.getState().activeWorkspaceId === workspaceId &&
     getSettings().meetingTranscriptionMode === "local";
   operation.onCancel(() => answerMeetingModelRecovery(sessionId, { kind: "cancel" }));
   while (current()) {
@@ -120,21 +108,11 @@ export async function recoverMeetingModel(
     }
     let note: NoteItem | null = null;
     if (noteId != null) {
-      const spaces = await window.electronAPI.getSpaces?.();
-      // Read last so a speaker edit, deletion, or workspace move during the checks is observed.
+      // Read last so a speaker edit or deletion during the checks is observed.
       note = (await window.electronAPI.getNote(noteId)) ?? null;
-      const space = spaces?.find((entry) => entry.id === note?.space_id);
-      const { workspaces, defaultWorkspaceId } = useWorkspaceStore.getState();
-      if (
-        !note ||
-        note.deleted_at ||
-        !space ||
-        !isSpaceInWorkspaceScope(space, workspaceId, workspaces, defaultWorkspaceId)
-      )
-        break;
+      if (!note || note.deleted_at) break;
     }
     if (!current()) break;
-
     if (
       choice.kind === "local" &&
       isMeetingRecoveryCandidateEligible(choice.provider, choice.modelId, capability)

@@ -1058,6 +1058,18 @@ function NoteLeaf({
   );
 }
 
+function SkeletonRows() {
+  return (
+    <div className="space-y-px" aria-hidden="true">
+      {["w-3/5", "w-2/5", "w-1/2"].map((width) => (
+        <div key={width} className="flex items-center h-7 ps-[18px] pe-2">
+          <div className={cn("h-2.5 rounded-full bg-text-primary/6 animate-pulse", width)} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export default function SpacesTree({
   onFlushPendingSaves,
   onDeleteNote,

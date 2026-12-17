@@ -84,8 +84,6 @@ import type { SlashCommand } from "../chat/slashCommands";
 import { formatNoteDate, formatRelativeTime, formatShortDate } from "../../utils/dateFormatting";
 import { collectKnownPeople, type MeetingIdentity } from "../../utils/llmTranscript";
 import {
-  isNoteRecorder,
-  noteRecorderUserId,
   recorderTranscriptLabel,
   resolveNoteRecorder,
   resolveSpeakerAssignmentName,
@@ -116,7 +114,6 @@ import NoteParticipants from "./NoteParticipants";
 import { parseNoteParticipants } from "../../utils/noteAttendees";
 import { observeFloatingChatLayout } from "./floatingChatLayout";
 import {
-  MEETING_RECORDING_REFUSAL_KEYS,
   NOTE_META_CHIP_CLASS,
   folderMatchesQuery,
   folderPathLabel,
@@ -223,7 +220,6 @@ interface NoteEditorProps {
   isSaving: boolean;
   isRecording: boolean;
   isProcessing: boolean;
-  recordingAllowed?: boolean;
   onStartRecording: () => void;
   onStopRecording: () => void;
   onExportNote?: (format: "md" | "txt") => void;
@@ -272,7 +268,6 @@ export default function NoteEditor({
   isSaving,
   isRecording,
   isProcessing,
-  recordingAllowed = true,
   onStartRecording,
   onStopRecording,
   onExportNote,
@@ -393,7 +388,7 @@ export default function NoteEditor({
   const canEditNote = true,
     canMoveToFolders = true;
   // While this note shows its connection banner, a failed start is told there, not in a toast.
-  const showsConnectionFailure = canEditNote && recordingAllowed;
+  const showsConnectionFailure = canEditNote;
   useEffect(
     () => (showsConnectionFailure ? watchConnectionStartStatus(note.id) : undefined),
     [note.id, showsConnectionFailure]
@@ -531,7 +526,7 @@ export default function NoteEditor({
     noteSummary: enhancement?.content,
     noteParticipants: parsedParticipants,
     noteOwnedByUser: recordedByUser,
-    selfEmail: user?.email ?? null,
+    selfEmail: null,
     noteCalendarEventId: note.calendar_event_id,
     onNewChatUnsent: setChatDraft,
   });
@@ -939,7 +934,6 @@ export default function NoteEditor({
       const scopeSelfSpeaker = speakerId === "you" && hasOtherRecorders;
       displayName = resolveSpeakerAssignmentName(
         displayName,
-        user,
         recordedByUser && !hasOtherRecorders,
         t
       );
@@ -1032,7 +1026,6 @@ export default function NoteEditor({
     },
     [
       displaySegments,
-      user,
       recordedByUser,
       t,
       isLiveTranscript,
@@ -1135,12 +1128,11 @@ export default function NoteEditor({
         const isYou = isYouSpeakerName(rawDisplayName, t("notes.speaker.you"));
         const resolvedDisplayName = resolveSpeakerAssignmentName(
           rawDisplayName,
-          user,
           recordedByUser && !hasOtherLiveRecorders,
           t
         );
         const recorderName = isYou
-          ? targetSeg.recorderName || user?.name?.trim() || recorderLabel
+          ? targetSeg.recorderName || recorderLabel
           : undefined;
         const previousSpeakerId = targetSeg.speaker;
         const previousLabel = previousSpeakerId
@@ -1179,7 +1171,6 @@ export default function NoteEditor({
       const hasOtherRecorders = displaySegments.some((segment) => segment.recorderName);
       const displayName = resolveSpeakerAssignmentName(
         rawDisplayName,
-        user,
         recordedByUser && !hasOtherRecorders,
         t
       );
@@ -1276,7 +1267,6 @@ export default function NoteEditor({
       resolveCurrentClusterLabel,
       speakerMappings,
       t,
-      user,
     ]
   );
 
@@ -1299,7 +1289,6 @@ export default function NoteEditor({
       const hasOtherRecorders = displaySegments.some((segment) => segment.recorderName);
       const resolvedDisplayName = resolveSpeakerAssignmentName(
         displayName,
-        user,
         recordedByUser && !hasOtherRecorders,
         t
       );
@@ -1330,7 +1319,6 @@ export default function NoteEditor({
       recordSummarySpeakerMerge,
       recordedByUser,
       t,
-      user,
     ]
   );
 
@@ -1595,7 +1583,6 @@ export default function NoteEditor({
       if (!secondSpeaker.speakerId) {
         const resolvedName = resolveSpeakerAssignmentName(
           secondSpeaker.speakerName,
-          user,
           recordedByUser && !hasOtherRecorders,
           t
         );
@@ -1638,7 +1625,6 @@ export default function NoteEditor({
       recordedByUser,
       speakerMappings,
       t,
-      user,
     ]
   );
 
@@ -1837,7 +1823,7 @@ export default function NoteEditor({
               linkedEventId={note.calendar_event_id || null}
               linkedEvent={linkedEvent}
               canEdit={canEditNote}
-              ownedByUser={ownedByUser}
+              ownedByUser
             />
             {folders && onMoveToFolder && !canMoveToFolders && folderName && (
               <span className={cn(NOTE_META_CHIP_CLASS, "cursor-default")}>
@@ -2064,10 +2050,6 @@ export default function NoteEditor({
                 <NoteRecordControl
                   isRecording={isRecording}
                   isProcessing={isProcessing}
-                  disabled={!recordingAllowed}
-                  disabledReason={t(
-                    MEETING_RECORDING_REFUSAL_KEYS[null]
-                  )}
                   onStart={handleStartRecording}
                   onStop={onStopRecording}
                 />
@@ -2144,19 +2126,6 @@ export default function NoteEditor({
         )}
 
         
-        {canEditNote &&
-          !recordingAllowed &&
-          null && (
-            <div className="h-8 mt-2 shrink-0 border-y border-amber-solid/20 bg-amber-solid/8 dark:bg-amber-solid/10">
-              <div className={cn(PAGE_CONTENT_WIDTH_CLASS, "flex h-full items-center gap-2 px-5")}>
-                <AlertTriangle aria-hidden="true" className="w-3 h-3 shrink-0 text-amber-solid" />
-                <p role="status" className="text-[11px] text-amber flex-1 truncate">
-                  {t(MEETING_RECORDING_REFUSAL_KEYS.disabled)}
-                </p>
-                
-              </div>
-            </div>
-          )}
 
         {canEditNote &&
           enhancement &&
@@ -2308,7 +2277,7 @@ export default function NoteEditor({
                 <p className="mt-2 max-w-xs text-base leading-6 text-secondary">
                   {t("notes.editor.transcriptEmptyDescription")}
                 </p>
-                {canEditNote && recordingAllowed && connectionStartStatus !== "failed" && (
+                {canEditNote && connectionStartStatus !== "failed" && (
                   <Button
                     className="mt-6 rounded-full px-5 font-medium"
                     onClick={handleStartRecording}

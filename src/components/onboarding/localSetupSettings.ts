@@ -129,13 +129,7 @@ export function rememberPendingLocalSetupRows(
     const row = plan.rows.find((r) => r.id === id);
     const provider = row && modelRegistry.getModel(row.modelId)?.provider.id;
     if (row && provider) {
-      const { accountId } = null;
-      rememberPendingLocalModel(id, {
-        provider,
-        modelId: row.modelId,
-        resumable: true,
-        ...(accountId != null ? { accountId } : {}),
-      });
+      rememberPendingLocalModel(id, { provider, modelId: row.modelId, resumable: true });
     }
   }
 }
@@ -172,7 +166,7 @@ export function pendingLocalSetupRowWanted(id: OptionalRowId): boolean {
  */
 export function activatePendingLocalSetupModel(modelId: string): void {
   for (const id of ["cleanup", "assistant"] as const) {
-    if (!consumePendingLocalModel(id, modelId, null)) continue;
+    if (!consumePendingLocalModel(id, modelId)) continue;
     const scopes = pendingScopesForRow(id, modelId);
     const state = useSettingsStore.getState();
     const untouched = scopes.filter((scope) => {

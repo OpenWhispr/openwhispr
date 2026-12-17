@@ -1,6 +1,6 @@
 import type { ButtonHTMLAttributes, ReactElement, ReactNode } from "react";
 import { cn } from "../lib/utils";
-import { Loader2 } from "../icons";
+import { Loader2, type IconComponent } from "../icons";
 export function HelpBlock({
   title,
   children,

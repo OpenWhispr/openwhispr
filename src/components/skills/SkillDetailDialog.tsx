@@ -9,7 +9,6 @@ import { Toggle } from "../ui/toggle";
 import { useToast } from "../ui/useToast";
 import { useCopyFeedback } from "../../hooks/useCopyFeedback";
 import { refreshSkills, setSkillEnabled, useSkillsStore } from "../../stores/skillsStore";
-import { useCloudBackupActive } from "../../hooks/useCloudBackupActive";
 import type { SkillDetail, SkillFileInfo } from "../../types/skills";
 import { SkillActionsMenu } from "./SkillActionsMenu";
 import { SkillTile } from "./SkillCards";
@@ -84,7 +83,6 @@ export function SkillDetailDialog({
   onTryNow,
 }: SkillDetailDialogProps): ReactElement {
   const { t } = useTranslation();
-  const backedUp = useCloudBackupActive();
   const { toast } = useToast();
   const summary = useSkillsStore((state) => state.skills.find((skill) => skill.name === name));
   const [detail, setDetail] = useState<SkillDetail | null>(null);
@@ -268,12 +266,7 @@ export function SkillDetailDialog({
                 className="flex flex-wrap items-center gap-2 rounded-lg border border-red-solid/25 bg-red-solid/5 dark:bg-red-solid/10 ps-3.5 pe-2 py-2"
               >
                 <p className="flex-1 basis-56 min-w-0 text-xs text-primary/85 leading-relaxed">
-                  {t(
-                    backedUp
-                      ? "skills.detail.uninstallConfirmSynced"
-                      : "skills.detail.uninstallConfirm",
-                    { name: skill.displayName }
-                  )}
+                  {t("skills.detail.uninstallConfirm", { name: skill.displayName })}
                 </p>
                 <Button
                   ref={cancelRef}

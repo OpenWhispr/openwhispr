@@ -123,7 +123,6 @@ export function useEmbeddedChat({
     openNote,
     openNoteId: noteId,
     allowConnectors: true,
-    allowNoteApprovals: true,
     noteMeeting,
     onStreamComplete: persistence.saveAssistantMessage,
     claimConversation: persistence.claimConversation,
