@@ -127,10 +127,18 @@ function writeState(statePath, state) {
   fs.renameSync(pending, statePath);
 }
 
-function readJson(filePath) {
+function parseState(text) {
   try {
-    const parsed = JSON.parse(fs.readFileSync(filePath, "utf8"));
+    const parsed = JSON.parse(text);
     return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function readState(statePath) {
+  try {
+    return parseState(fs.readFileSync(statePath, "utf8"));
   } catch {
     return null;
   }
@@ -145,12 +153,10 @@ function readLaunchState(statePath, { token, tokenKnown }, logger) {
     logger.warn("Local data wipe record unreadable", { error: error.message });
     return { token: token ?? undefined };
   }
-  try {
-    const parsed = JSON.parse(text);
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;
-  } catch {}
+  const state = parseState(text);
+  if (state) return state;
   logger.warn("Local data wipe record damaged");
-  const repaired = { ...(token ? { token } : {}) };
+  const repaired = token ? { token } : {};
   if (tokenKnown) {
     try {
       writeState(statePath, repaired);
@@ -162,14 +168,11 @@ function readLaunchState(statePath, { token, tokenKnown }, logger) {
 const databaseName = () =>
   process.env.NODE_ENV === "development" ? "transcriptions-dev.db" : "transcriptions.db";
 
-function openReadonlyDatabase(databasePath) {
-  return new (require("better-sqlite3"))(databasePath, { readonly: true, fileMustExist: true });
-}
-
-function recordedMirrorFiles(userDataPath, openDatabase = openReadonlyDatabase) {
+function recordedMirrorFiles(userDataPath) {
   const databasePath = path.join(userDataPath, databaseName());
   if (!fs.statSync(databasePath, { throwIfNoEntry: false })?.isFile()) return new Map();
-  const db = openDatabase(databasePath);
+  const Database = require("better-sqlite3");
+  const db = new Database(databasePath, { readonly: true, fileMustExist: true });
   try {
     const exists = db
       .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'note_mirror_files'")
@@ -229,12 +232,12 @@ async function removeLocalData({
   includeModels,
   roots = defaultRoots({ includeModels }),
   auditLogPath = null,
-  openDatabase = openReadonlyDatabase,
-  allowDatabaseRetry = true,
-  mirrorWarnings = [],
+  canRetryNotes = true,
 }) {
   const { isAuditFileName } = require("./meetingAuditLog");
   const errors = [];
+  const notesLeft = [];
+  let retryNotes = false;
   const keep = path.isAbsolute(auditLogPath ?? "")
     ? await Promise.race([fs.promises.realpath(auditLogPath).catch(() => null), auditWait()])
     : null;
@@ -264,43 +267,32 @@ async function removeLocalData({
   // database for at most one retry on transient read/delete failures; on the
   // second attempt (or for unplugged mounts / symlinks), delete the database so
   // transcripts do not stay on disk and the device is never permanently bricked.
-  const mounts = roots.mounts ?? [];
   let mirrored = new Map();
-  let keepDatabase = false;
-  const recordMirrorFailure = (message, { retryable = true } = {}) => {
-    if (retryable && allowDatabaseRetry) {
-      errors.push(message);
-      keepDatabase = true;
-    } else {
-      mirrorWarnings.push(message);
-    }
+  const notesFailed = (error) => {
+    (canRetryNotes ? errors : notesLeft).push(`notes mirror: ${error.message}`);
+    retryNotes = canRetryNotes;
   };
   try {
-    mirrored = recordedMirrorFiles(roots.userData, openDatabase);
+    mirrored = recordedMirrorFiles(roots.userData);
   } catch (error) {
-    recordMirrorFailure(`notes mirror: ${error.message}`);
+    notesFailed(error);
   }
   for (const [basePath, entries] of mirrored) {
     try {
-      const links = require("./markdownMirror").removeMirroredFiles(basePath, entries);
-      for (const link of links) {
-        recordMirrorFailure(`notes mirror: ${link} is a symlink, so its notes weren't removed`, {
-          retryable: false,
-        });
+      if (!require("./markdownMirror").removeMirroredFiles(basePath, entries)) {
+        notesLeft.push(`notes mirror: ${basePath} is a symlink, so its notes weren't removed`);
       }
     } catch (error) {
       const unplugged =
         !fs.existsSync(path.parse(basePath).root) ||
-        (mounts.some((mount) => basePath.startsWith(`${mount}${path.sep}`)) &&
+        (roots.mounts.some((mount) => basePath.startsWith(`${mount}${path.sep}`)) &&
           !fs.existsSync(basePath));
       if (unplugged) {
-        recordMirrorFailure(`notes mirror: ${basePath} cannot be reached (drive disconnected)`, {
-          retryable: false,
-        });
+        notesLeft.push(`notes mirror: ${basePath} cannot be reached (drive disconnected)`);
         continue;
       }
       if (error.code === "ENOENT" && !fs.existsSync(basePath)) continue;
-      recordMirrorFailure(`notes mirror: ${error.message}`);
+      notesFailed(error);
     }
   }
 
@@ -310,7 +302,7 @@ async function removeLocalData({
     errors.push(`enterprise audio bootstrap: ${error.message}`);
   }
 
-  const keptDatabase = keepDatabase ? sqliteFiles(databaseName()) : [];
+  const keptDatabase = retryNotes ? sqliteFiles(databaseName()) : [];
   const userDataEntries = [
     ...USER_DATA_ENTRIES,
     ...(includeModels ? MODEL_USER_DATA_ENTRIES : []),
@@ -326,7 +318,7 @@ async function removeLocalData({
       remove(name, path.join(roots.cacheRoot, name), { othersMayOwn: !process.getuid })
     ),
     remove("cli-bridge.json", roots.bridgeFile),
-    ...(roots.cliConfigFile ? [remove("cli-config.json", roots.cliConfigFile)] : []),
+    remove("cli-config.json", roots.cliConfigFile),
     remove("portal-paste-token", roots.portalTokenFile),
     ...roots.temp.map((directory) => removeTempFiles(directory, remove, errors)),
     ...roots.sharedTemp.map((directory) =>
@@ -342,13 +334,13 @@ async function removeLocalData({
     errors.push(`product events: ${error.message}`);
   }
 
-  return errors;
+  return { errors, notesLeft, retryNotes };
 }
 
 function requestWorkspaceRemovalWipe(userDataPath, removal) {
   const statePath = path.join(userDataPath, WIPE_STATE_FILE);
   try {
-    writeState(statePath, { ...readJson(statePath), pendingRemoval: removal });
+    writeState(statePath, { ...readState(statePath), pendingRemoval: removal });
     return true;
   } catch (error) {
     require("./debugLogger").error("Could not record the workspace removal wipe", {
@@ -360,7 +352,7 @@ function requestWorkspaceRemovalWipe(userDataPath, removal) {
 
 function takeWipeNotice(userDataPath) {
   const statePath = path.join(userDataPath, WIPE_STATE_FILE);
-  const { notice, ...state } = readJson(statePath) ?? {};
+  const { notice, ...state } = readState(statePath) ?? {};
   if (!notice) return null;
   try {
     writeState(statePath, state);
@@ -370,15 +362,19 @@ function takeWipeNotice(userDataPath) {
 
 async function recordWipeAudit({ userDataPath, appVersion, auditLogPath, logger }, entry) {
   const { createMeetingAuditLog } = require("./meetingAuditLog");
-  const audit = createMeetingAuditLog({
-    isEnabled: () => true,
-    getConfiguredPath: () => auditLogPath ?? null,
-    userDataPath,
-    appVersion,
-    logger,
-  });
-  audit.localDataWiped(entry);
-  await Promise.race([audit.flush(), auditWait()]);
+  const write = (configuredPath) => {
+    const audit = createMeetingAuditLog({
+      isEnabled: () => true,
+      getConfiguredPath: () => configuredPath,
+      userDataPath,
+      appVersion,
+      logger,
+    });
+    audit.localDataWiped(entry);
+    return Promise.race([audit.flush().then(() => true), auditWait()]);
+  };
+  // The app exits next, so a share that doesn't answer in time would lose the line.
+  if (!(await write(auditLogPath)) && auditLogPath) await write(null);
 }
 
 async function wipeLocalDataOnLaunch({
@@ -386,7 +382,6 @@ async function wipeLocalDataOnLaunch({
   appVersion,
   clearBrowserData,
   roots,
-  openDatabase,
   readDevicePolicy,
   deleteMasterKey = () => require("./secretCrypto").deleteMasterKey(),
   disableAutoStart = () => require("./autoStart").setAutoStartEnabled(false),
@@ -426,32 +421,31 @@ async function wipeLocalDataOnLaunch({
   // Wait for open log handles to close before removing logs/ (required on Windows).
   await logger.close();
 
-  const mirrorWarnings = [];
-  const allowDatabaseRetry = state.mirrorRetryUsed !== true;
-  const errors = await removeLocalData({
+  const { errors, notesLeft, retryNotes } = await removeLocalData({
     includeModels,
     roots,
     auditLogPath,
-    openDatabase,
-    allowDatabaseRetry,
-    mirrorWarnings,
+    canRetryNotes: !state.notesRetried,
   });
   for (const [key, value] of Object.entries(loadedEnv)) {
     if (env[key] === value) delete env[key];
   }
   for (const key of require("./environment").SECRET_KEYS) delete env[key];
 
-  for (const [name, step] of [
-    ["browser data", clearBrowserData],
-    ["launch at login", disableAutoStart],
-  ]) {
-    try {
-      await step();
-    } catch (error) {
-      errors.push(`${name}: ${error.message}`);
-    }
+  try {
+    await clearBrowserData();
+  } catch (error) {
+    errors.push(`browser data: ${error.message}`);
   }
   if (isProduction) deleteMasterKey();
+  // An incomplete wipe keeps launch at login, which starts its retry.
+  if (errors.length === 0) {
+    try {
+      await disableAutoStart();
+    } catch (error) {
+      errors.push(`launch at login: ${error.message}`);
+    }
+  }
 
   if (errors.length === 0) {
     try {
@@ -466,16 +460,21 @@ async function wipeLocalDataOnLaunch({
     } catch (error) {
       errors.push(`wipe record: ${error.message}`);
     }
-  } else if (allowDatabaseRetry && errors.some((e) => e.startsWith("notes mirror:"))) {
-    // Remember that we already gave the database/notes mirror its one retry.
+  } else if (retryNotes || notesLeft.length > 0) {
+    // The next launch must know that the notes had their retry, or that they were
+    // left behind: once the database is gone, nothing else says so.
     try {
-      writeState(statePath, { ...state, mirrorRetryUsed: true });
+      writeState(statePath, {
+        ...state,
+        ...(retryNotes ? { notesRetried: true } : {}),
+        ...(notesLeft.length > 0 ? { notesLeft: true } : {}),
+      });
     } catch {}
   }
 
   const blocked = errors.length > 0;
-  const incomplete = blocked || mirrorWarnings.length > 0;
-  if (incomplete) logger.warn("Local data wipe incomplete", { errors, mirrorWarnings });
+  const incomplete = blocked || notesLeft.length > 0 || state.notesLeft === true;
+  if (incomplete) logger.warn("Local data wipe incomplete", { errors, notesLeft });
   await recordWipeAudit(
     { userDataPath, appVersion, auditLogPath, logger },
     { trigger, incomplete }

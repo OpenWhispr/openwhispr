@@ -1945,3 +1945,120 @@ test("rejoin guard ignores a removal for a workspace still listed in managedBy",
   });
   assert.deepEqual(removals, []);
 });
+
+test("a removal is found after a restart, whether or not the account is bound yet", async (t) => {
+  for (const validatedAccountId of ["account-a", null]) {
+    const managedBody = validPolicy();
+    managedBody.data.managedBy = ["ws-managed"];
+    const before = setup(async () => response(200, managedBody), {
+      getValidatedAccountId: () => "account-a",
+    });
+    t.after(before.cleanup);
+    await before.manager.getPolicy({ accountId: "account-a", expectedAuthGeneration: 1 });
+
+    const removals = [];
+    const after = setup(
+      async () =>
+        response(401, {
+          code: "WORKSPACE_MEMBER_REMOVED",
+          workspaceId: "ws-managed",
+          removedAt: "2026-11-20T00:00:00.000Z",
+        }),
+      {
+        cachePath: before.cachePath,
+        getValidatedAccountId: () => validatedAccountId,
+        onWorkspaceRemoval: (r) => removals.push(r.workspaceId) > 0,
+      }
+    );
+    t.after(after.cleanup);
+    await after.manager.getPolicy({ accountId: "account-a", expectedAuthGeneration: 1 });
+    assert.deepEqual(removals, ["ws-managed"], `bound to ${validatedAccountId}`);
+  }
+});
+
+test("an unmanaged verdict fetched before the account is bound still reports its removal", async (t) => {
+  const removals = [];
+  let validatedAccountId = "account-a";
+  let calls = 0;
+  const context = setup(
+    async () => {
+      calls += 1;
+      if (calls === 1) {
+        const body = validPolicy();
+        body.data.managedBy = ["ws-managed"];
+        return response(200, body);
+      }
+      return response(200, {
+        data: {
+          managed: false,
+          policy: null,
+          policyUpdatedAt: null,
+          workspaceRemovals: [{ workspaceId: "ws-managed", removedAt: "2026-11-20T00:00:00.000Z" }],
+        },
+      });
+    },
+    {
+      getValidatedAccountId: () => validatedAccountId,
+      successfulRefreshMs: 60_000,
+      onWorkspaceRemoval: (r) => removals.push(r.workspaceId) > 0,
+    }
+  );
+  t.after(context.cleanup);
+  await context.manager.getPolicy({ accountId: "account-a", expectedAuthGeneration: 1 });
+
+  validatedAccountId = null;
+  context.tokenState.token = "token-b";
+  context.tokenState.generation = 2;
+  await context.manager.getPolicy({ accountId: "account-a", expectedAuthGeneration: 2 });
+  assert.deepEqual(removals, []);
+
+  validatedAccountId = "account-a";
+  await context.manager.getPolicy({ accountId: "account-a", expectedAuthGeneration: 2 });
+  assert.deepEqual(removals, ["ws-managed"]);
+});
+
+test("a 200 removal read after an account switch does not trigger a wipe", async (t) => {
+  const removals = [];
+  let calls = 0;
+  let finishBody;
+  const context = setup(
+    async () => {
+      calls += 1;
+      if (calls === 1) {
+        const body = validPolicy();
+        body.data.managedBy = ["ws-managed"];
+        return response(200, body);
+      }
+      const body = new Promise((resolve) => {
+        finishBody = resolve;
+      });
+      return { ok: true, status: 200, json: () => body };
+    },
+    {
+      getValidatedAccountId: () => "account-a",
+      onWorkspaceRemoval: (r) => removals.push(r.workspaceId) > 0,
+    }
+  );
+  t.after(context.cleanup);
+
+  await context.manager.getPolicy({ accountId: "account-a", expectedAuthGeneration: 1 });
+  const refresh = context.manager.getPolicy({
+    accountId: "account-a",
+    expectedAuthGeneration: 1,
+    refresh: true,
+  });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  context.tokenState.token = "token-b";
+  context.tokenState.generation = 2;
+  finishBody({
+    data: {
+      managed: false,
+      policy: null,
+      policyUpdatedAt: null,
+      workspaceRemovals: [{ workspaceId: "ws-managed", removedAt: "2026-11-20T00:00:00.000Z" }],
+    },
+  });
+  await refresh;
+  assert.equal(calls, 2);
+  assert.deepEqual(removals, []);
+});

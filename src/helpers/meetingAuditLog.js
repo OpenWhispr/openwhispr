@@ -316,9 +316,10 @@ function createMeetingAuditLog({
     );
   }
 
-  function localDataWiped({ trigger, incomplete, at = now() }) {
+  function localDataWiped({ trigger, incomplete }) {
     if (!isEnabled()) return;
     const dir = directory();
+    const at = now();
     enqueue(() =>
       append(dir, at, {
         event: "local-data.wiped",

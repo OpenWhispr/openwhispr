@@ -966,8 +966,9 @@ class MarkdownMirror {
 
   // Removes only pristine mirrored files and vacated mirror directories inside
   // a user-chosen folder, leaving user files, edited notes, and symlinks alone.
+  // Returns false, removing nothing, when a symlink now leads basePath elsewhere.
   removeMirroredFiles(basePath, entries) {
-    if (fs.realpathSync(basePath) !== basePath) return [basePath];
+    if (fs.realpathSync(basePath) !== basePath) return false;
     const mirror = new MarkdownMirror();
     mirror._baseRealPath = fs.realpathSync.native(basePath);
     let failure = null;
@@ -984,7 +985,7 @@ class MarkdownMirror {
     }
     mirror.removeVacatedDirs();
     if (failure) throw failure;
-    return [];
+    return true;
   }
 
   // An id alone is common in a user's vault. Require the old mirror's metadata,

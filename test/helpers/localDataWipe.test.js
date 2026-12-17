@@ -1,10 +1,12 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { execFileSync } = require("node:child_process");
+const { spawnSync } = require("node:child_process");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
+const Module = require("node:module");
 const os = require("node:os");
 const path = require("node:path");
+const { DatabaseSync } = require("node:sqlite");
 const {
   CACHE_ENTRIES,
   KEPT_USER_DATA_ENTRIES,
@@ -18,6 +20,17 @@ const {
   takeWipeNotice,
   wipeLocalDataOnLaunch,
 } = require("../../src/helpers/localDataWipe");
+
+// better-sqlite3 is built for Electron, so Node's own SQLite stands in for it.
+const originalLoad = Module._load;
+Module._load = function patchedLoad(request, ...rest) {
+  if (request !== "better-sqlite3") return originalLoad.call(this, request, ...rest);
+  return class extends DatabaseSync {
+    constructor(databasePath) {
+      super(databasePath, { readOnly: true });
+    }
+  };
+};
 
 let root;
 let roots;
@@ -79,6 +92,22 @@ const silentLogger = () => ({
   close() {},
 });
 
+const launch = (overrides) =>
+  wipeLocalDataOnLaunch({
+    userDataPath: roots.userData,
+    appVersion: "1.12.7",
+    roots,
+    readDevicePolicy: async () => ({ status: "absent", managed: false }),
+    clearBrowserData: async () => {},
+    disableAutoStart: () => {},
+    deleteMasterKey: () => {},
+    logger: silentLogger(),
+    env: {},
+    ...overrides,
+  });
+
+const NOTHING_LEFT = { errors: [], notesLeft: [], retryNotes: false };
+
 function readAuditLines(dir) {
   if (!fs.existsSync(dir)) return [];
   return fs
@@ -93,8 +122,6 @@ function readAuditLines(dir) {
         .map((line) => JSON.parse(line))
     );
 }
-
-const { DatabaseSync } = require("node:sqlite");
 
 function mirrorWrote(userData, base, relPath, text, kind = "note") {
   if (kind === "dir") fs.mkdirSync(path.join(base, ...relPath.split("/")), { recursive: true });
@@ -123,14 +150,7 @@ test("removes every store and keeps the audit log, wipe record, and models by de
     seed(path.join(roots.userData, name), "{}");
   }
 
-  assert.deepEqual(
-    await removeLocalData({
-      includeModels: false,
-      roots,
-      openDatabase: (databasePath) => new DatabaseSync(databasePath, { readOnly: true }),
-    }),
-    []
-  );
+  assert.deepEqual(await removeLocalData({ includeModels: false, roots }), NOTHING_LEFT);
 
   for (const name of USER_DATA_ENTRIES) assert.equal(exists(roots.userData, name), false, name);
   for (const name of [...KEPT_USER_DATA_ENTRIES, ...MODEL_USER_DATA_ENTRIES]) {
@@ -147,7 +167,7 @@ test("removes every store and keeps the audit log, wipe record, and models by de
   assert.deepEqual(fs.readdirSync(roots.temp[0]), ["another-app.tmp"]);
   assert.deepEqual(fs.readdirSync(roots.sharedTemp[0]), []);
 
-  assert.deepEqual(await removeLocalData({ includeModels: true, roots }), []);
+  assert.deepEqual(await removeLocalData({ includeModels: true, roots }), NOTHING_LEFT);
   for (const name of MODEL_USER_DATA_ENTRIES) assert.equal(exists(roots.userData, name), false);
   for (const name of MODEL_CACHE_ENTRIES) assert.equal(exists(roots.homeCache, name), false, name);
   assert.deepEqual(
@@ -166,7 +186,7 @@ test("preserves audit files when AuditLogPath sits inside a wiped folder", async
 
   assert.deepEqual(
     await removeLocalData({ includeModels: false, roots, auditLogPath: logsDir }),
-    []
+    NOTHING_LEFT
   );
   assert.equal(exists(logsDir, "app.log"), false);
   assert.equal(exists(logsDir, "meeting-audit-alice-2026-11-01.jsonl"), true);
@@ -188,14 +208,7 @@ test("cleans pristine mirrored notes in a user-chosen folder and keeps user/edit
   mirrorWrote(roots.userData, vault, "EmptyMirrorDir", "", "dir");
   seed(path.join(vault, "Personal/my-own-note.md"), "mine");
 
-  assert.deepEqual(
-    await removeLocalData({
-      includeModels: false,
-      roots,
-      openDatabase: (databasePath) => new DatabaseSync(databasePath, { readOnly: true }),
-    }),
-    []
-  );
+  assert.deepEqual(await removeLocalData({ includeModels: false, roots }), NOTHING_LEFT);
   assert.equal(exists(vault, "Personal/1-standup.md"), false);
   assert.equal(exists(vault, "Personal/2-sync.md"), false);
   assert.equal(exists(vault, "Personal/my-own-note.md"), true);
@@ -210,10 +223,7 @@ test("WipeLocalDataOnLaunch is idempotent per token and wipes again on a new tok
   let autoStartDisabled = 0;
   let masterKeyDeleted = 0;
   const runWipe = (snapshot) =>
-    wipeLocalDataOnLaunch({
-      userDataPath: roots.userData,
-      appVersion: "1.12.7",
-      roots,
+    launch({
       readDevicePolicy: async () => snapshot,
       clearBrowserData: async () => {
         browserClears += 1;
@@ -224,8 +234,6 @@ test("WipeLocalDataOnLaunch is idempotent per token and wipes again on a new tok
       deleteMasterKey: () => {
         masterKeyDeleted += 1;
       },
-      logger: silentLogger(),
-      env: {},
     });
 
   // Absent or invalid policy never triggers a wipe.
@@ -288,11 +296,9 @@ test("WipeLocalDataOnLaunch is idempotent per token and wipes again on a new tok
 test("incomplete wipe keeps token pending, logs incomplete, and retries on next launch", async () => {
   seed(path.join(roots.userData, "notes", "n.md"), "secret");
   let failBrowser = true;
+  let autoStartDisabled = 0;
   const runWipe = () =>
-    wipeLocalDataOnLaunch({
-      userDataPath: roots.userData,
-      appVersion: "1.12.7",
-      roots,
+    launch({
       readDevicePolicy: async () => ({
         status: "valid",
         managed: true,
@@ -302,19 +308,20 @@ test("incomplete wipe keeps token pending, logs incomplete, and retries on next 
       clearBrowserData: async () => {
         if (failBrowser) throw new Error("storage busy");
       },
-      disableAutoStart: () => {},
-      deleteMasterKey: () => {},
-      logger: silentLogger(),
-      env: {},
+      disableAutoStart: () => {
+        autoStartDisabled += 1;
+      },
     });
 
   await assert.rejects(runWipe, (err) => err.errors?.some((e) => e.includes("storage busy")));
   const afterFail = readAuditLines(path.join(roots.userData, "audit"));
   assert.equal(afterFail.at(-1).reason, "incomplete");
+  assert.equal(autoStartDisabled, 0, "launch at login starts the retry");
 
   // Next launch retries and succeeds, advancing the token.
   failBrowser = false;
   assert.equal(await runWipe(), true);
+  assert.equal(autoStartDisabled, 1);
   assert.equal(await runWipe(), false);
   const afterSuccess = readAuditLines(path.join(roots.userData, "audit"));
   assert.equal(afterSuccess.at(-1).reason, null);
@@ -341,17 +348,10 @@ test("workspace removal wipe clears env secrets, preserves non-prod keyring, and
   let masterKeyDeleted = 0;
 
   assert.equal(
-    await wipeLocalDataOnLaunch({
-      userDataPath: roots.userData,
-      appVersion: "1.12.7",
-      roots,
-      readDevicePolicy: async () => ({ status: "absent", managed: false }),
-      clearBrowserData: async () => {},
-      disableAutoStart: () => {},
+    await launch({
       deleteMasterKey: () => {
         masterKeyDeleted += 1;
       },
-      logger: silentLogger(),
       env,
     }),
     true
@@ -383,20 +383,12 @@ test("pendingRemoval honors WipeLocalDataIncludesModels: true without a wipe tok
   );
 
   assert.equal(
-    await wipeLocalDataOnLaunch({
-      userDataPath: roots.userData,
-      appVersion: "1.12.7",
-      roots,
+    await launch({
       readDevicePolicy: async () => ({
         status: "absent",
         managed: false,
         wipeLocalDataIncludesModels: true,
       }),
-      clearBrowserData: async () => {},
-      disableAutoStart: () => {},
-      deleteMasterKey: () => {},
-      logger: silentLogger(),
-      env: {},
     }),
     true
   );
@@ -417,20 +409,12 @@ test("invalid device policy still preserves AuditLogPath during a workspace-remo
   );
 
   assert.equal(
-    await wipeLocalDataOnLaunch({
-      userDataPath: roots.userData,
-      appVersion: "1.12.7",
-      roots,
+    await launch({
       readDevicePolicy: async () => ({
         status: "invalid",
         managed: true,
         auditLogPath: logsDir,
       }),
-      clearBrowserData: async () => {},
-      disableAutoStart: () => {},
-      deleteMasterKey: () => {},
-      logger: silentLogger(),
-      env: {},
     }),
     true
   );
@@ -454,13 +438,13 @@ test(
     const notePath = path.join(vault, "Personal/9-locked.md");
     fs.chmodSync(notePath, 0o000);
     try {
-      const openDatabase = (databasePath) => new DatabaseSync(databasePath, { readOnly: true });
-      const firstErrors = await removeLocalData({ includeModels: false, roots, openDatabase });
-      assert.equal(firstErrors.length > 0, true);
+      const first = await removeLocalData({ includeModels: false, roots });
+      assert.equal(first.errors.length, 1);
+      assert.equal(first.retryNotes, true);
       assert.equal(exists(roots.userData, "transcriptions.db"), true);
 
       fs.chmodSync(notePath, 0o600);
-      assert.deepEqual(await removeLocalData({ includeModels: false, roots, openDatabase }), []);
+      assert.deepEqual(await removeLocalData({ includeModels: false, roots }), NOTHING_LEFT);
       assert.equal(exists(notePath), false);
       assert.equal(exists(roots.userData, "transcriptions.db"), false);
     } finally {
@@ -478,21 +462,13 @@ test(
     fs.mkdirSync(path.join(roots.userData, "local-data-wipe.json.tmp"));
     await assert.rejects(
       () =>
-        wipeLocalDataOnLaunch({
-          userDataPath: roots.userData,
-          appVersion: "1.12.7",
-          roots,
+        launch({
           readDevicePolicy: async () => ({
             status: "valid",
             managed: true,
             wipeLocalDataOnLaunch: "tok-unwritable",
             wipeLocalDataIncludesModels: false,
           }),
-          clearBrowserData: async () => {},
-          disableAutoStart: () => {},
-          deleteMasterKey: () => {},
-          logger: silentLogger(),
-          env: {},
         }),
       (err) => err.errors?.some((e) => e.startsWith("wipe record:"))
     );
@@ -505,21 +481,13 @@ test("damaged wipe record is repaired so future MDM tokens still wipe", async ()
   seed(path.join(roots.userData, "local-data-wipe.json"), "{not-valid-json");
   seed(path.join(roots.userData, "notes", "keep.md"), "existing");
   const run = (token) =>
-    wipeLocalDataOnLaunch({
-      userDataPath: roots.userData,
-      appVersion: "1.12.7",
-      roots,
+    launch({
       readDevicePolicy: async () => ({
         status: "valid",
         managed: true,
         wipeLocalDataOnLaunch: token,
         wipeLocalDataIncludesModels: false,
       }),
-      clearBrowserData: async () => {},
-      disableAutoStart: () => {},
-      deleteMasterKey: () => {},
-      logger: silentLogger(),
-      env: {},
     });
 
   // Current token counts as acted on and repairs the record on disk.
@@ -540,33 +508,97 @@ test("damaged database keeps DB for one retry then deletes it so launch never st
     }),
     true
   );
-  const run = () =>
-    wipeLocalDataOnLaunch({
-      userDataPath: roots.userData,
-      appVersion: "1.12.7",
-      roots,
-      openDatabase: () => {
-        throw new Error("database disk image is malformed");
-      },
-      readDevicePolicy: async () => ({ status: "absent", managed: false }),
-      clearBrowserData: async () => {},
-      disableAutoStart: () => {},
-      deleteMasterKey: () => {},
-      logger: silentLogger(),
-      env: {},
-    });
 
   // Launch 1 keeps the DB for one retry and rejects.
-  await assert.rejects(run, (err) => err.errors?.some((e) => e.includes("malformed")));
+  await assert.rejects(launch, (err) => err.errors?.some((e) => e.includes("not a database")));
   assert.equal(exists(roots.userData, "transcriptions.db"), true);
 
   // Launch 2 deletes the DB, logs incomplete to audit, clears pendingRemoval, and opens fresh.
-  assert.equal(await run(), true);
+  assert.equal(await launch(), true);
   assert.equal(exists(roots.userData, "transcriptions.db"), false);
-  assert.equal(await run(), false);
+  assert.equal(await launch(), false);
   const events = readAuditLines(path.join(roots.userData, "audit"));
   assert.equal(events.at(-1).event, "local-data.wiped");
   assert.equal(events.at(-1).reason, "incomplete");
+});
+
+test("a wipe that left notes behind stays incomplete in the audit log when a later launch finishes it", async () => {
+  seed(path.join(roots.userData, "transcriptions.db"), "corrupt-not-sqlite");
+  requestWorkspaceRemovalWipe(roots.userData, {
+    workspaceId: "ws-1",
+    removedAt: "2026-11-20T00:00:00.000Z",
+  });
+  const clearBrowserData = async () => {
+    throw new Error("storage busy");
+  };
+
+  await assert.rejects(() => launch({ clearBrowserData }));
+  // The notes' retry is spent, so the database that listed them goes while another store fails.
+  await assert.rejects(() => launch({ clearBrowserData }));
+  assert.equal(exists(roots.userData, "transcriptions.db"), false);
+
+  assert.equal(await launch(), true);
+  const reasons = readAuditLines(path.join(roots.userData, "audit")).map((e) => e.reason);
+  assert.deepEqual(reasons, ["incomplete", "incomplete", "incomplete"]);
+
+  // The next wipe starts clean.
+  requestWorkspaceRemovalWipe(roots.userData, {
+    workspaceId: "ws-2",
+    removedAt: "2026-12-01T00:00:00.000Z",
+  });
+  assert.equal(await launch(), true);
+  assert.equal(readAuditLines(path.join(roots.userData, "audit")).at(-1).reason, null);
+});
+
+test("the audit line goes to the default folder when AuditLogPath doesn't answer", async (t) => {
+  const share = path.join(root, "share");
+  requestWorkspaceRemovalWipe(roots.userData, {
+    workspaceId: "ws-1",
+    removedAt: "2026-11-20T00:00:00.000Z",
+  });
+  const { mkdir } = fs.promises;
+  t.mock.method(fs.promises, "mkdir", (dir, options) =>
+    dir === share ? new Promise(() => {}) : mkdir(dir, options)
+  );
+  const { setTimeout: realSetTimeout } = global;
+  t.mock.method(global, "setTimeout", (callback, ms, ...args) =>
+    realSetTimeout(callback, Math.min(ms, 200), ...args)
+  );
+  // The wait itself doesn't hold the process open.
+  const keepAlive = setInterval(() => {}, 1000);
+  try {
+    const readDevicePolicy = async () => ({
+      status: "absent",
+      managed: false,
+      auditLogPath: share,
+    });
+    assert.equal(await launch({ readDevicePolicy }), true);
+  } finally {
+    clearInterval(keepAlive);
+  }
+  const events = readAuditLines(path.join(roots.userData, "audit"));
+  assert.deepEqual(
+    events.map((e) => [e.event, e.reason]),
+    [["local-data.wiped", null]]
+  );
+});
+
+test("a damaged wipe record waits for a readable policy before it is repaired", async () => {
+  seed(path.join(roots.userData, "local-data-wipe.json"), "{not-valid-json");
+  seed(path.join(roots.userData, "notes", "keep.md"), "existing");
+
+  assert.equal(
+    await launch({ readDevicePolicy: async () => ({ status: "invalid", managed: true }) }),
+    false
+  );
+  // Saved as "no token", the record would make this one look new and wipe the device again.
+  const readDevicePolicy = async () => ({
+    status: "valid",
+    managed: true,
+    wipeLocalDataOnLaunch: "tok-1",
+  });
+  assert.equal(await launch({ readDevicePolicy }), false);
+  assert.equal(exists(roots.userData, "notes", "keep.md"), true);
 });
 
 test("unplugged external notes drive deletes DB and logs incomplete instead of complete", async () => {
@@ -592,89 +624,97 @@ test("unplugged external notes drive deletes DB and logs incomplete instead of c
     true
   );
 
-  assert.equal(
-    await wipeLocalDataOnLaunch({
-      userDataPath: roots.userData,
-      appVersion: "1.12.7",
-      roots,
-      openDatabase: (p) => new DatabaseSync(p, { readOnly: true }),
-      readDevicePolicy: async () => ({ status: "absent", managed: false }),
-      clearBrowserData: async () => {},
-      disableAutoStart: () => {},
-      deleteMasterKey: () => {},
-      logger: silentLogger(),
-      env: {},
-    }),
-    true
-  );
+  assert.equal(await launch(), true);
   assert.equal(exists(roots.userData, "transcriptions.db"), false);
   const events = readAuditLines(path.join(roots.userData, "audit"));
   assert.equal(events.at(-1).reason, "incomplete");
 });
 
-test("inventory lists every userData, cache, and temp path referenced in main.js and src/helpers", () => {
+test("inventory lists every userData, cache, and temp path the app builds", () => {
   const repoRoot = path.join(__dirname, "../..");
-  const collectJs = (dir) => {
-    const out = [];
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-      const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) out.push(...collectJs(full));
-      else if (entry.name.endsWith(".js") && entry.name !== "localDataWipe.js") out.push(full);
-    }
-    return out;
-  };
-  const files = [path.join(repoRoot, "main.js"), ...collectJs(path.join(repoRoot, "src/helpers"))];
+  const files = [
+    "main.js",
+    ...fs
+      .readdirSync(path.join(repoRoot, "src"), { recursive: true })
+      .map((name) => path.posix.join("src", name.split(path.sep).join("/")))
+      .filter((name) => /\.([cm]?js|ts)$/.test(name) && !name.endsWith("/localDataWipe.js")),
+  ];
+  // Entries the scan can't read, checked by hand.
+  const reviewed = [
+    // Downloaded GPU packs, with nothing of the user's in them.
+    "src/helpers/gpuBinaryManager.js: temp asset.name",
+    "src/helpers/gpuBinaryManager.js: temp temp-extract-",
+    // paid-key-checks.json, from paidKeyCheck.js.
+    "src/helpers/ipcHandlers.js: userData PAID_KEY_CHECKS_FILE",
+    // Each service is checked where it is asked for.
+    "src/helpers/modelDirUtils.js: cache root `${service}-models`",
+    // Looks for a database from the old bundle.
+    "src/helpers/postMigrationDetector.js: userData name",
+  ];
 
-  const extractNames = (expr, text) => {
-    const trimmed = expr.trim();
-    const branchPart = trimmed.includes("?") ? trimmed.slice(trimmed.indexOf("?") + 1) : trimmed;
-    const quoted = [...branchPart.matchAll(/["']([^"']+)["']/g)].map((m) => m[1]);
-    if (quoted.length > 0) return quoted;
-    if (/^[A-Z0-9_]+$/.test(trimmed)) {
-      const def = new RegExp(`(?:const|let|var)\\s+${trimmed}\\s*=\\s*["']([^"']+)["']`).exec(text);
-      return def ? [def[1]] : [];
-    }
-    return [];
+  const within = (entries) => (name) => entries.includes(name);
+  const stores = [
+    {
+      kind: "userData",
+      folder: /^(app\.getPath\("userData"\)|userDataDir|userDataPath|bootstrapDirectory)$/,
+      known: within([...USER_DATA_ENTRIES, ...MODEL_USER_DATA_ENTRIES, ...KEPT_USER_DATA_ENTRIES]),
+    },
+    {
+      kind: "cache",
+      folder: /^(os\.)?homedir\(\), "\.cache", "openwhispr"$/,
+      known: within([...CACHE_ENTRIES, ...MODEL_CACHE_ENTRIES]),
+    },
+    {
+      kind: "cache root",
+      folder: /^getCacheRoot\(\)$/,
+      known: within(MODEL_CACHE_ROOT_ENTRIES),
+    },
+    {
+      kind: "temp",
+      folder: /^((os\.)?tmpdir|getSafeTempDir)\(\)$/,
+      known: (name) => TEMP_PREFIXES.some((prefix) => name.startsWith(prefix)),
+    },
+  ];
+
+  // What a name last stood for: `const name = …;` or `for (const name of […])`.
+  const definitionOf = (name, textBefore) => {
+    if (!/^\w+$/.test(name)) return null;
+    const pattern = `\\b(?:const|let) ${name} (?:= ([^;]+);|of (\\[[^\\]]*\\]))`;
+    const last = [...textBefore.matchAll(new RegExp(pattern, "g"))].at(-1);
+    return last ? (last[1] ?? last[2]) : null;
+  };
+  const namesIn = (expression) => {
+    const branches = expression.slice(expression.indexOf("?") + 1);
+    return [...branches.matchAll(/"([^"]+)"|`([^`$]+)/g)].map((match) => match[1] ?? match[2]);
   };
 
-  const userData = new Set([
-    ...USER_DATA_ENTRIES,
-    ...MODEL_USER_DATA_ENTRIES,
-    ...KEPT_USER_DATA_ENTRIES,
-  ]);
-  const caches = new Set([...CACHE_ENTRIES, ...MODEL_CACHE_ENTRIES]);
-  const cacheRoot = new Set(MODEL_CACHE_ROOT_ENTRIES);
   const missing = [];
-
   for (const file of files) {
-    const text = fs.readFileSync(file, "utf8");
-    const where = path.relative(repoRoot, file);
-    const check = (pattern, known, kind) => {
-      for (const match of text.matchAll(pattern)) {
-        for (const name of extractNames(match[1], text)) {
-          if (!known(name)) missing.push(`${where}: ${kind} ${name}`);
-        }
-      }
-    };
-    check(
-      /(?:getPath\("userData"\)|userDataDir|userDataPath|bootstrapDirectory),\s*([^,)]+)/g,
-      (name) => userData.has(name),
-      "userData"
+    const text = fs.readFileSync(path.join(repoRoot, file), "utf8").replace(/\s+/g, " ");
+    const joins = text.matchAll(
+      /path\.join\( ?((?:os\.)?homedir\(\), "\.cache", "openwhispr"|[\w.]+(?:\("?\w*"?\))?), ([^,)]+)/g
     );
-    check(/"\.cache",\s*"openwhispr",\s*([^,)]+)/g, (name) => caches.has(name), "cache");
-    check(/path\.join\(getCacheRoot\(\),\s*([^,)]+)/g, (name) => cacheRoot.has(name), "cache root");
-    check(
-      /getModelsDirForService\(("[^"]+")\)/g,
-      (name) => cacheRoot.has(`${name}-models`),
-      "models"
-    );
-    for (const match of text.matchAll(/(?:tmpdir\(\)|getSafeTempDir\(\)),\s*[`"]([^`"$]+)/g)) {
-      if (!TEMP_PREFIXES.some((prefix) => match[1].startsWith(prefix))) {
-        missing.push(`${where}: temp ${match[1]}`);
+    for (const { 1: folder, 2: entry, index } of joins) {
+      const textBefore = text.slice(0, index);
+      const store = stores.find(
+        (each) => each.folder.test(folder) || each.folder.test(definitionOf(folder, textBefore))
+      );
+      if (!store) continue;
+      const name = entry.trim();
+      const names = [namesIn(name), namesIn(definitionOf(name, textBefore) ?? "")].flat();
+      const unlisted = names.length > 0 ? names.filter((each) => !store.known(each)) : [name];
+      missing.push(...unlisted.map((each) => `${file}: ${store.kind} ${each}`));
+    }
+    for (const [, service] of text.matchAll(/getModelsDirForService\("([^"]+)"\)/g)) {
+      if (!MODEL_CACHE_ROOT_ENTRIES.includes(`${service}-models`)) {
+        missing.push(`${file}: models ${service}`);
       }
     }
   }
-  assert.deepEqual(missing, []);
+  assert.deepEqual(
+    missing.filter((entry) => !reviewed.includes(entry)),
+    []
+  );
 });
 
 test("startApp runs the launch wipe before logger, catalog, and core managers", () => {
@@ -720,37 +760,46 @@ test("MDM scripts keep the exact same entry lists as localDataWipe.js", () => {
   assert.deepEqual(ps1List("modelCacheRoot"), MODEL_CACHE_ROOT_ENTRIES, "modelCacheRoot");
 });
 
+// Every tool that acts on the real Mac is stubbed, so a test never touches a running app or keychain.
+function macosScript(stubs = {}) {
+  const paths = {
+    home: path.join(root, "fake-home"),
+    tmp: path.join(root, "fake-tmp"),
+    sysTmp: path.join(root, "fake-sys-tmp"),
+    securityLog: path.join(root, "security-calls.log"),
+  };
+  const bin = path.join(root, "stub-bin");
+  const tools = {
+    pkill: "exit 1",
+    pgrep: "exit 1",
+    security: `echo "$*" >> "${paths.securityLog}"`,
+    ...stubs,
+  };
+  for (const [tool, body] of Object.entries(tools)) {
+    seed(path.join(bin, tool), `#!/bin/sh\n${body}\n`);
+    fs.chmodSync(path.join(bin, tool), 0o755);
+  }
+  const dataDir = path.join(paths.home, "Library/Application Support/open-whispr");
+  seed(path.join(dataDir, "transcriptions.db"), "db");
+  const run = (args, script = path.join(__dirname, "../../scripts/mdm/wipe-local-data-macos.sh")) =>
+    spawnSync("/bin/bash", [script, ...args], {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        PATH: `${bin}:${process.env.PATH}`,
+        TMPDIR: paths.tmp,
+        OPENWHISPR_WIPE_SYS_TMP: paths.sysTmp,
+      },
+    });
+  return { ...paths, dataDir, run };
+}
+
 test(
   "macOS MDM script cleans a home hermetically, refuses symlinks, and supports --include-models",
   { skip: process.platform === "win32" },
   () => {
-    const script = path.join(__dirname, "../../scripts/mdm/wipe-local-data-macos.sh");
-    const home = path.join(root, "fake-home");
-    const dataDir = path.join(home, "Library/Application Support/open-whispr");
+    const { home, tmp, sysTmp, securityLog, dataDir, run } = macosScript();
     const cacheDir = path.join(home, ".cache/openwhispr");
-    const tmpDir = path.join(root, "fake-tmp");
-    const sysTmpDir = path.join(root, "fake-sys-tmp");
-    const stubBin = path.join(root, "stub-bin");
-    const securityLog = path.join(root, "security-calls.log");
-
-    // Stub pkill, pgrep, and security so running tests never touches a real app or keychain.
-    fs.mkdirSync(stubBin, { recursive: true });
-    for (const [tool, body] of [
-      ["pkill", "#!/bin/sh\nexit 1\n"],
-      ["pgrep", "#!/bin/sh\nexit 1\n"],
-      ["security", `#!/bin/sh\nprintf '%s\\n' "$*" >> "${securityLog}"\nexit 0\n`],
-    ]) {
-      const p = path.join(stubBin, tool);
-      fs.writeFileSync(p, body, { mode: 0o755 });
-    }
-    const env = {
-      ...process.env,
-      PATH: `${stubBin}:${process.env.PATH}`,
-      TMPDIR: tmpDir,
-      OPENWHISPR_WIPE_SYS_TMP: sysTmpDir,
-    };
-
-    seed(path.join(dataDir, "transcriptions.db"), "db");
     seed(path.join(dataDir, "audit/keep.jsonl"), "{}\n");
     seed(path.join(dataDir, "local-data-wipe.json"), '{"token":"t1"}');
     seed(path.join(dataDir, "installed-models.json"), "[]");
@@ -759,13 +808,15 @@ test(
     seed(path.join(home, ".openwhispr/cli-bridge.json"), "{}");
     seed(path.join(home, ".openwhispr/cli-config.json"), '{"apiKey":"k"}');
     seed(path.join(home, "Library/Keychains/login.keychain-db"), "fake-kc");
-    seed(path.join(tmpDir, "ow-temp.wav"), "wav");
-    seed(path.join(tmpDir, "other-app.tmp"), "keep");
-    seed(path.join(sysTmpDir, "ow-sys.tmp"), "wav");
-    seed(path.join(sysTmpDir, "other-sys.tmp"), "keep");
+    seed(path.join(tmp, "ow-temp.wav"), "wav");
+    seed(path.join(tmp, "other-app.tmp"), "keep");
+    seed(path.join(sysTmp, "ow-sys.tmp"), "wav");
+    seed(path.join(sysTmp, "other-sys.tmp"), "keep");
 
     // Default run (with Jamf $1-$3 prefix and trailing slashes): keeps audit, wipe record, and models.
-    execFileSync("/bin/bash", [script, "/", "MacBook", "alice", "", `${home}//`], { env });
+    const first = run(["/", "MacBook", "alice", "", `${home}//`]);
+    assert.equal(first.status, 0, first.stderr);
+    assert.equal(first.stdout.trim(), `Cleaned OpenWhispr local data in ${home}`);
     assert.equal(exists(dataDir, "transcriptions.db"), false);
     assert.equal(exists(dataDir, "audit/keep.jsonl"), true);
     assert.equal(exists(dataDir, "local-data-wipe.json"), true);
@@ -774,35 +825,204 @@ test(
     assert.equal(exists(cacheDir, "whisper-models/m.bin"), true);
     assert.equal(exists(home, ".openwhispr/cli-bridge.json"), false);
     assert.equal(exists(home, ".openwhispr/cli-config.json"), false);
-    assert.equal(exists(tmpDir, "ow-temp.wav"), false);
-    assert.equal(exists(tmpDir, "other-app.tmp"), true);
-    assert.equal(exists(sysTmpDir, "ow-sys.tmp"), false);
-    assert.equal(exists(sysTmpDir, "other-sys.tmp"), true);
+    assert.deepEqual(fs.readdirSync(tmp), ["other-app.tmp"]);
+    assert.deepEqual(fs.readdirSync(sysTmp), ["other-sys.tmp"]);
     assert.match(fs.readFileSync(securityLog, "utf8"), /login\.keychain-db/);
 
     // --include-models removes models too while still preserving audit log.
-    execFileSync("/bin/bash", [script, "--include-models", home], { env });
+    assert.equal(run(["--include-models", home]).status, 0);
     assert.equal(exists(dataDir, "installed-models.json"), false);
     assert.equal(exists(cacheDir, "whisper-models"), false);
     assert.equal(exists(dataDir, "audit/keep.jsonl"), true);
 
     // Re-running on an already-clean home prints no "Cleaned" line.
-    const emptyOut = execFileSync("/bin/bash", [script, home], { env, encoding: "utf8" });
-    assert.equal(emptyOut.trim(), "");
+    const again = run([home]);
+    assert.deepEqual([again.status, again.stdout], [0, ""]);
 
-    // Symlinked intermediate folder (.cache -> outside) is refused without deleting target.
+    // A symlinked folder (.cache -> outside) is refused, and the rest is cleaned without a "Cleaned" line.
     const outside = path.join(root, "outside");
     seed(path.join(outside, "openwhispr", "keep.txt"), "safe");
+    seed(path.join(dataDir, "transcriptions.db"), "db");
     fs.rmSync(path.join(home, ".cache"), { recursive: true, force: true });
     fs.symlinkSync(outside, path.join(home, ".cache"));
-    assert.throws(() => execFileSync("/bin/bash", [script, home], { env, stdio: "pipe" }));
+    const linked = run([home]);
+    assert.deepEqual([linked.status, linked.stdout], [1, ""]);
     assert.equal(exists(outside, "openwhispr", "keep.txt"), true);
+    assert.equal(exists(dataDir, "transcriptions.db"), false);
 
     // Symlinked home passed with multiple trailing slashes is also refused.
     const symlinkHome = path.join(root, "symlink-home");
     fs.symlinkSync(outside, symlinkHome);
-    assert.throws(() =>
-      execFileSync("/bin/bash", [script, `${symlinkHome}//`], { env, stdio: "pipe" })
+    assert.equal(run([`${symlinkHome}//`]).status, 1);
+  }
+);
+
+test(
+  "macOS MDM script leaves a home alone while OpenWhispr won't quit",
+  { skip: process.platform === "win32" },
+  () => {
+    const { home, dataDir, run } = macosScript({ pkill: "exit 0", pgrep: "exit 0", sleep: "" });
+    const result = run([home]);
+    assert.deepEqual([result.status, result.stdout], [1, ""]);
+    assert.match(result.stderr, /OpenWhispr is still running/);
+    assert.equal(exists(dataDir, "transcriptions.db"), true);
+  }
+);
+
+test(
+  "macOS MDM script reports a folder it can't read",
+  { skip: process.platform === "win32" || process.getuid?.() === 0 },
+  () => {
+    const { home, dataDir, run } = macosScript();
+    fs.chmodSync(dataDir, 0o300);
+    try {
+      const result = run([home]);
+      assert.deepEqual([result.status, result.stdout], [1, ""]);
+      assert.match(result.stderr, /Cannot read: /);
+    } finally {
+      fs.chmodSync(dataDir, 0o700);
+    }
+  }
+);
+
+test(
+  "macOS MDM script run as root removes everything as the home's owner",
+  { skip: process.platform === "win32" || process.getuid?.() === 0 },
+  () => {
+    const rootCalls = path.join(root, "calls-as-root.log");
+    const userTmp = path.join(root, "fake-user-tmp");
+    // sudo marks what it runs, so rm and security can tell root's calls from the owner's.
+    const unlessOwner = (tool) =>
+      `[ "$AS_USER" = "${os.userInfo().username}" ] || echo "${tool} $*" >> "${rootCalls}"`;
+    const { home, tmp, dataDir, run } = macosScript({
+      sudo: [
+        '[ "$1 $2" = "-H -u" ] || exit 1',
+        'AS_USER="$3"; export AS_USER; shift 3',
+        `[ "$1" = getconf ] && { echo "${userTmp}/"; exit 0; }`,
+        'exec "$@"',
+      ].join("\n"),
+      rm: `${unlessOwner("rm")}\nexec /bin/rm "$@"`,
+      security: unlessOwner("security"),
+    });
+    seed(path.join(home, ".openwhispr/cli-config.json"), "{}");
+    seed(path.join(home, ".cache/openwhispr/qdrant-data/idx"), "idx");
+    seed(path.join(home, "Library/Keychains/login.keychain-db"), "fake-kc");
+    seed(path.join(tmp, "ow-temp.wav"), "wav");
+    seed(path.join(userTmp, "ow-user.wav"), "wav");
+
+    const source = fs.readFileSync(
+      path.join(__dirname, "../../scripts/mdm/wipe-local-data-macos.sh"),
+      "utf8"
     );
+    assert.match(source, /\$EUID/);
+    const asRoot = path.join(root, "as-root.sh");
+    fs.writeFileSync(asRoot, source.replaceAll("$EUID", "0"));
+
+    const result = run([home], asRoot);
+    assert.equal(result.status, 0, result.stderr);
+    for (const gone of [
+      path.join(dataDir, "transcriptions.db"),
+      path.join(home, ".openwhispr/cli-config.json"),
+      path.join(home, ".cache/openwhispr/qdrant-data"),
+      path.join(tmp, "ow-temp.wav"),
+      path.join(userTmp, "ow-user.wav"),
+    ]) {
+      assert.equal(fs.existsSync(gone), false, gone);
+    }
+    assert.equal(fs.existsSync(rootCalls), false, "nothing is removed as root");
+  }
+);
+
+// Needs a real Windows profiles folder and its registry, so it runs only on CI's Windows machine,
+// where the signed-in account's own profile holds nothing of value.
+test(
+  "Windows MDM script cleans a signed-out profile and leaves signed-in ones alone",
+  { skip: process.platform !== "win32" || !process.env.CI },
+  (t) => {
+    const script = path.join(__dirname, "../../scripts/mdm/wipe-local-data-windows.ps1");
+    const run = (...args) => {
+      const result = spawnSync(
+        "powershell.exe",
+        ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, ...args],
+        { encoding: "utf8" }
+      );
+      return { status: result.status, output: `${result.stdout}${result.stderr}` };
+    };
+    const seedProfile = (folder) => {
+      const dataDir = path.join(folder, "AppData", "Roaming", "open-whispr");
+      const cacheDir = path.join(folder, ".cache", "openwhispr");
+      for (const name of [...USER_DATA_ENTRIES, ...MODEL_USER_DATA_ENTRIES]) {
+        seed(path.join(dataDir, name, "item"));
+      }
+      for (const name of KEPT_USER_DATA_ENTRIES) seed(path.join(dataDir, name));
+      for (const name of [...CACHE_ENTRIES, ...MODEL_CACHE_ENTRIES]) {
+        seed(path.join(cacheDir, name, "item"));
+      }
+      return { dataDir, cacheDir };
+    };
+
+    const profile = fs.mkdtempSync(path.join(path.dirname(os.homedir()), "ow-wipe-"));
+    t.after(() => fs.rmSync(profile, { recursive: true, force: true }));
+    const { dataDir, cacheDir } = seedProfile(profile);
+    const cliConfig = path.join(profile, ".openwhispr", "cli-config.json");
+    const temp = path.join(profile, "AppData", "Local", "Temp");
+    const outside = path.join(root, "outside");
+    seed(cliConfig, '{"apiKey":"k"}');
+    seed(path.join(temp, "ow-temp.wav"));
+    seed(path.join(temp, "another-app.tmp"));
+    seed(path.join(outside, "openwhispr", "keep.txt"));
+    fs.symlinkSync(outside, path.join(dataDir, "audio", "junction"), "junction");
+
+    // A signed-out profile: keeps audit, wipe record, and models, and never follows a junction.
+    const first = run("-UserProfile", profile);
+    assert.equal(first.status, 0, first.output);
+    assert.match(first.output, /Cleaned OpenWhispr local data in/);
+    assert.deepEqual(
+      fs.readdirSync(dataDir).sort(),
+      [...KEPT_USER_DATA_ENTRIES, ...MODEL_USER_DATA_ENTRIES].sort()
+    );
+    assert.deepEqual(fs.readdirSync(cacheDir).sort(), [...MODEL_CACHE_ENTRIES].sort());
+    assert.equal(fs.existsSync(cliConfig), false);
+    assert.deepEqual(fs.readdirSync(temp), ["another-app.tmp"]);
+    assert.equal(exists(outside, "openwhispr", "keep.txt"), true);
+
+    // -IncludeModels removes models too.
+    assert.equal(run("-IncludeModels", "-UserProfile", profile).status, 0);
+    assert.deepEqual(fs.readdirSync(dataDir).sort(), [...KEPT_USER_DATA_ENTRIES].sort());
+    assert.deepEqual(fs.readdirSync(cacheDir), []);
+
+    // A junction in place of .cache is refused.
+    fs.rmSync(path.join(profile, ".cache"), { recursive: true });
+    fs.symlinkSync(outside, path.join(profile, ".cache"), "junction");
+    const linked = run("-UserProfile", profile);
+    assert.equal(linked.status, 1, linked.output);
+    assert.equal(exists(outside, "openwhispr", "keep.txt"), true);
+    fs.rmdirSync(path.join(profile, ".cache"));
+
+    // The account running this test is signed in, so its profile is left alone.
+    const own = path.join(os.homedir(), "AppData", "Roaming", "open-whispr", "ow-wipe-test.txt");
+    seed(own);
+    t.after(() => fs.rmSync(own, { force: true }));
+    const signedIn = run("-UserProfile", os.homedir());
+    assert.equal(signedIn.status, 1, signedIn.output);
+    assert.match(signedIn.output, /Skipping signed-in profile/);
+    assert.equal(fs.existsSync(own), true);
+
+    // So are the shared folders while anyone is signed in.
+    const shared = path.join(process.env.ProgramData, "OpenWhispr", "temp", "ow-wipe-test.wav");
+    seed(shared);
+    t.after(() => fs.rmSync(shared, { force: true }));
+    const sharedRun = run("-UserProfile", profile);
+    assert.equal(sharedRun.status, 1, sharedRun.output);
+    assert.match(sharedRun.output, /Skipping shared OpenWhispr folders/);
+    assert.equal(fs.existsSync(shared), true);
+
+    // A folder that isn't a Windows profile is refused: the signed-in check can't vouch for it.
+    const elsewhere = path.join(root, "elsewhere");
+    const { dataDir: elsewhereData } = seedProfile(elsewhere);
+    const refused = run("-UserProfile", elsewhere);
+    assert.equal(refused.status, 1, refused.output);
+    assert.match(refused.output, /not a profile folder/);
+    assert.equal(exists(elsewhereData, "transcriptions.db"), true);
   }
 );

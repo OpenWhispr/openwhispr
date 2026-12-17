@@ -1,6 +1,7 @@
 #!/bin/bash
 # Removes OpenWhispr's local data from a Mac being offboarded (#3323).
-# Intended for MDM tools running as root (Jamf, Kandji, Intune) while the app is closed.
+# Intended for MDM tools running as root (Jamf, Kandji, Intune). Quits OpenWhispr first; a
+# home where it is still running after 10 seconds is skipped (exit 1), so re-run the script.
 #
 #   wipe-local-data-macos.sh [--include-models] [home ...]
 #
@@ -134,9 +135,16 @@ clean_directory_entries() {
   # Enter the directory once so swapping $dir for a symlink mid-loop cannot redirect removals.
   local status=0
   (
-    cd -P "$dir" 2>/dev/null || exit 1
+    # A folder that can't be listed would pass for an empty one.
+    if ! { cd -P "$dir" && ls -A . >/dev/null; } 2>/dev/null; then
+      echo "Cannot read: $dir" >&2
+      exit 1
+    fi
     real_dir="$(/bin/pwd -P)"
-    [[ "$real_dir" == "$home_real" || "$real_dir" == "$home_real"/* ]] || exit 1
+    if [[ "$real_dir" != "$home_real" && "$real_dir" != "$home_real"/* ]]; then
+      echo "Skipping folder outside the home: $dir" >&2
+      exit 1
+    fi
     shopt -s dotglob nullglob
     local rc=0 removed=0 entry name
     for entry in ./*; do
@@ -215,7 +223,13 @@ for home in "${homes[@]}"; do
 
   if [[ -n "$owner_uid" ]] && pkill -u "$owner_uid" -x "OpenWhispr" 2>/dev/null; then
     i=0
-    while [[ $i -lt 50 ]] && pgrep -u "$owner_uid" -x "OpenWhispr" >/dev/null 2>&1; do
+    while pgrep -u "$owner_uid" -x "OpenWhispr" >/dev/null 2>&1; do
+      if [[ $i -ge 50 ]]; then
+        # It would write its data back after the wipe.
+        echo "Skipping $home: OpenWhispr is still running" >&2
+        mark_home_failed
+        continue 2
+      fi
       sleep 0.2
       i=$((i + 1))
     done

@@ -152,6 +152,18 @@ function normalizeDeviceValues(input) {
   };
 }
 
+function deviceSnapshot(values) {
+  try {
+    return normalizeDeviceValues(values);
+  } catch {
+    // The refusals an invalid policy causes still go to IT's audit folder.
+    const auditLogPath = values?.AuditLogPath;
+    return typeof auditLogPath === "string" && auditLogPath.trim()
+      ? { ...INVALID_SNAPSHOT, auditLogPath }
+      : INVALID_SNAPSHOT;
+  }
+}
+
 async function readTrustedJson(filePath, { fileSystem = fs.promises, ownerId = 0 } = {}) {
   let handle;
   try {
@@ -476,15 +488,7 @@ function createManagedDevicePolicy({
       );
       return ABSENT_SNAPSHOT;
     }
-    try {
-      return normalizeDeviceValues(values);
-    } catch {
-      // The refusals an invalid policy causes still go to IT's audit folder.
-      const auditLogPath = values?.AuditLogPath;
-      return typeof auditLogPath === "string" && auditLogPath.trim()
-        ? { ...INVALID_SNAPSHOT, auditLogPath }
-        : INVALID_SNAPSHOT;
-    }
+    return deviceSnapshot(values);
   }
   function refresh() {
     reading ??= (async () => {
@@ -542,6 +546,7 @@ function createManagedDevicePolicy({
 module.exports = {
   createManagedDevicePolicy,
   defaultDevicePolicy,
+  deviceSnapshot,
   hasPolicyEvidence,
   normalizeDeviceValues,
   readDeviceValues,

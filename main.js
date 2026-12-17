@@ -363,7 +363,7 @@ const MeetingDetectionEngine = require("./src/helpers/meetingDetectionEngine");
 const { createManagedMeetingPolicy } = require("./src/helpers/managedMeetingPolicy");
 const {
   createManagedDevicePolicy,
-  normalizeDeviceValues,
+  deviceSnapshot,
   readDeviceValues,
 } = require("./src/helpers/managedDevicePolicy");
 const { createMeetingAuditLog } = require("./src/helpers/meetingAuditLog");
@@ -1611,20 +1611,7 @@ async function startApp() {
     wiped = await wipeLocalDataOnLaunch({
       userDataPath: app.getPath("userData"),
       appVersion: app.getVersion(),
-      readDevicePolicy: async () => {
-        const values = await launchDeviceRead;
-        try {
-          return normalizeDeviceValues(values);
-        } catch {
-          const auditLogPath = values?.AuditLogPath;
-          return {
-            status: "invalid",
-            managed: true,
-            auditLogPath:
-              typeof auditLogPath === "string" && auditLogPath.trim() ? auditLogPath : null,
-          };
-        }
-      },
+      readDevicePolicy: async () => deviceSnapshot(await launchDeviceRead),
       clearBrowserData: () =>
         Promise.all([
           session.defaultSession.clearStorageData(),

@@ -3,9 +3,10 @@
 #
 #   wipe-local-data-windows.ps1 [-IncludeModels] [-UserProfile C:\Users\name, ...]
 #
-# Covers every signed-out user profile under C:\Users with OpenWhispr data unless profiles
-# are named. Signed-in profiles are skipped (exit 1) so a live session is neither disrupted
-# nor raced on junctions; deploy WipeLocalDataOnLaunch or re-run after sign-out.
+# Covers every signed-out profile in the Windows profiles folder (C:\Users) with OpenWhispr
+# data unless profiles are named. Signed-in profiles, and shared folders while anyone is
+# signed in, are skipped (exit 1) so SYSTEM never deletes where a live session could redirect
+# it with a junction; deploy WipeLocalDataOnLaunch or re-run after sign-out.
 # Models stay unless -IncludeModels is passed. Audit logs and wipe records stay.
 # See docs/mdm-local-data-wipe.md.
 
@@ -29,25 +30,22 @@ $script:Failed = $false
 $script:ProfileFailed = $false
 $script:ProfileTouched = $false
 
+$profileList = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList"
+
 function Normalize-ProfilePath([string]$Path) {
-  $resolved = $Path
-  if ($resolved -notmatch '^[A-Za-z]:\\?$') { $resolved = $resolved.TrimEnd('\', '/') }
-  try { return [IO.Path]::GetFullPath($resolved).TrimEnd('\').ToLowerInvariant() } catch { return $resolved.ToLowerInvariant() }
+  return [IO.Path]::GetFullPath($Path).TrimEnd('\').ToLowerInvariant()
 }
 
-# Any SID currently loaded in HKEY_USERS (excluding system accounts and _Classes) belongs to a signed-in user.
+# Profiles of the local, domain (S-1-5-21) and Entra ID (S-1-12-1) accounts whose registry hive
+# is loaded, which means signed in. Any error stops the script (exit 1): a profile in use must
+# never pass for a signed-out one.
 function Get-SignedInProfiles {
   $signedIn = @{}
-  $systemSids = @(".DEFAULT", "S-1-5-18", "S-1-5-19", "S-1-5-20")
-  try {
-    foreach ($hive in Get-ChildItem -Path "Registry::HKEY_USERS" -ErrorAction SilentlyContinue) {
-      $sid = $hive.PSChildName
-      if ($systemSids -contains $sid -or $sid.EndsWith("_Classes")) { continue }
-      $profileKey = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$sid"
-      $imagePath = (Get-ItemProperty -LiteralPath $profileKey -Name ProfileImagePath -ErrorAction SilentlyContinue).ProfileImagePath
-      if ($imagePath) { $signedIn[(Normalize-ProfilePath $imagePath)] = $true }
-    }
-  } catch {}
+  foreach ($sid in [Microsoft.Win32.Registry]::Users.GetSubKeyNames()) {
+    if ($sid -notmatch '^S-1-(5-21|12-1)-[\d-]+$') { continue }
+    $imagePath = (Get-ItemProperty -LiteralPath "$profileList\$sid" -Name ProfileImagePath).ProfileImagePath
+    $signedIn[(Normalize-ProfilePath $imagePath)] = $true
+  }
   return $signedIn
 }
 
@@ -56,7 +54,7 @@ function Test-ReparsePoint([string]$Path) {
     $item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
     return [bool]($item.Attributes -band [IO.FileAttributes]::ReparsePoint)
   } catch {
-    return $false
+    return $true
   }
 }
 
@@ -139,7 +137,7 @@ function Clean-DirectoryEntries([string]$DirPath, [string[]]$KeepNames) {
   }
 }
 
-function Clean-TempDirectory([string]$DirPath) {
+function Get-TempEntries([string]$DirPath) {
   if (-not (Test-Path -LiteralPath $DirPath -PathType Container) -or (Test-ReparsePoint $DirPath)) { return }
   try {
     $entries = Get-ChildItem -LiteralPath $DirPath -Force -ErrorAction Stop
@@ -149,29 +147,35 @@ function Clean-TempDirectory([string]$DirPath) {
     return
   }
   foreach ($entry in $entries) {
-    $matched = $false
     foreach ($prefix in $tempPrefixes) {
       if ($entry.Name.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) {
-        $matched = $true
+        $entry
         break
       }
     }
-    if ($matched) { Remove-SafeEntry $entry }
   }
 }
 
-$signedInProfiles = Get-SignedInProfiles
+$usersRoot = (Get-ItemProperty -LiteralPath $profileList -Name ProfilesDirectory).ProfilesDirectory
+$userFolders = Get-ChildItem -LiteralPath $usersRoot -Directory -Force | Select-Object -ExpandProperty FullName
 
 $profiles = if ($UserProfile) {
-  $UserProfile
+  # Only a real profile folder: the signed-in check compares paths, so another way to spell one
+  # (through a junction such as C:\Documents and Settings, or a share) would get past it.
+  foreach ($named in $UserProfile) {
+    $full = Normalize-ProfilePath (Convert-Path -LiteralPath $named)
+    $folder = $userFolders | Where-Object { (Normalize-ProfilePath $_) -eq $full }
+    if ($folder) {
+      $folder
+    } else {
+      Write-Warning "Skipping ${named}: not a profile folder in $usersRoot"
+      $script:Failed = $true
+    }
+  }
 } else {
-  $usersRoot = Join-Path $env:SystemDrive "Users"
-  Get-ChildItem -LiteralPath $usersRoot -Directory -Force -ErrorAction SilentlyContinue |
-    Where-Object {
-      -not (Test-ReparsePoint $_.FullName) -and
-      (Test-Path -LiteralPath (Join-Path $_.FullName "AppData\Roaming\open-whispr"))
-    } |
-    Select-Object -ExpandProperty FullName
+  $userFolders | Where-Object {
+    -not (Test-ReparsePoint $_) -and (Test-Path -LiteralPath (Join-Path $_ "AppData\Roaming\open-whispr"))
+  }
 }
 
 $userKeep = @($keptUserData)
@@ -184,7 +188,6 @@ if (-not $IncludeModels) {
 foreach ($userDir in $profiles) {
   $script:ProfileFailed = $false
   $script:ProfileTouched = $false
-  if ($userDir -notmatch '^[A-Za-z]:\\?$') { $userDir = $userDir.TrimEnd('\', '/') }
 
   if (Test-ReparsePoint $userDir) {
     Write-Warning "Skipping reparse point profile: $userDir"
@@ -192,7 +195,7 @@ foreach ($userDir in $profiles) {
     continue
   }
 
-  if ($signedInProfiles.ContainsKey((Normalize-ProfilePath $userDir))) {
+  if ((Get-SignedInProfiles).ContainsKey((Normalize-ProfilePath $userDir))) {
     Write-Warning "Skipping signed-in profile: $userDir (sign the user out and re-run, or deploy WipeLocalDataOnLaunch)"
     Mark-ProfileFailed
     continue
@@ -209,7 +212,7 @@ foreach ($userDir in $profiles) {
     Remove-PathIfPresent (Join-Path $userDir ".openwhispr\cli-config.json")
   }
   if (Test-SafeChain $userDir @("AppData", "Local")) {
-    Clean-TempDirectory (Join-Path $userDir "AppData\Local\Temp")
+    Get-TempEntries (Join-Path $userDir "AppData\Local\Temp") | ForEach-Object { Remove-SafeEntry $_ }
   }
 
   if ($script:ProfileTouched -and -not $script:ProfileFailed) {
@@ -217,19 +220,21 @@ foreach ($userDir in $profiles) {
   }
 }
 
-# Clean shared Windows fallback folders only when no user is signed in (prevents racing a live session).
-if ($signedInProfiles.Count -eq 0) {
-  foreach ($fallback in @((Join-Path $env:ProgramData "OpenWhispr"), (Join-Path $env:SystemDrive "OpenWhispr"))) {
-    if (-not (Test-Path -LiteralPath $fallback -PathType Container) -or (Test-ReparsePoint $fallback)) { continue }
-    Clean-TempDirectory (Join-Path $fallback "temp")
-    if ($IncludeModels) {
-      $cacheFallback = Join-Path $fallback "cache"
-      if ((Test-Path -LiteralPath $cacheFallback -PathType Container) -and -not (Test-ReparsePoint $cacheFallback)) {
-        foreach ($dir in $modelCacheRoot) {
-          Remove-PathIfPresent (Join-Path $cacheFallback $dir)
-        }
-      }
-    }
+# Shared folders the app falls back to when a user's own temp or cache path won't do.
+$sharedEntries = foreach ($fallback in @((Join-Path $env:ProgramData "OpenWhispr"), (Join-Path $env:SystemDrive "OpenWhispr"))) {
+  if (-not (Test-Path -LiteralPath $fallback -PathType Container) -or (Test-ReparsePoint $fallback)) { continue }
+  Get-TempEntries (Join-Path $fallback "temp")
+  $sharedCache = Join-Path $fallback "cache"
+  if ($IncludeModels -and (Test-Path -LiteralPath $sharedCache -PathType Container) -and -not (Test-ReparsePoint $sharedCache)) {
+    Get-ChildItem -LiteralPath $sharedCache -Force | Where-Object { $modelCacheRoot -contains $_.Name }
+  }
+}
+if ($sharedEntries) {
+  if ((Get-SignedInProfiles).Count -gt 0) {
+    Write-Warning "Skipping shared OpenWhispr folders while someone is signed in"
+    $script:Failed = $true
+  } else {
+    $sharedEntries | ForEach-Object { Remove-SafeEntry $_ }
   }
 }
 

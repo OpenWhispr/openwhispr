@@ -1057,4 +1057,8 @@ test("unticking the wipe checkbox sends wipeDevices: false, and failed preview s
   });
   const alreadyGoneView = await mount(opened([LIAM]));
   assert.equal(findCheckbox(alreadyGoneView.container), null);
+
+  // With someone still to remove, it stays.
+  const partlyGoneView = await mount(opened([LIAM, ALEX]));
+  assert.equal(findCheckbox(partlyGoneView.container).attributes["aria-checked"], "true");
 });

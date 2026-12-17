@@ -73,15 +73,14 @@ export function RemoveMembersDialog({
   useEffect(() => {
     if (!checking) return;
     let cancelled = false;
-    WorkspacesService.previewMemberRemoval(workspace.id, JSON.parse(subjectIds) as string[]).then(
+    const userIds = JSON.parse(subjectIds) as string[];
+    WorkspacesService.previewMemberRemoval(workspace.id, userIds).then(
       (preview: Partial<MemberRemovalPreview> | undefined) => {
         if (cancelled) return;
         // The reply reaches here unchecked; one without a member list reads as a failed preview.
         const owners: unknown = preview?.members;
-        const requestedIds = JSON.parse(subjectIds) as string[];
-        const anyRemaining =
-          !Array.isArray(preview?.already_removed) ||
-          requestedIds.some((id) => !preview.already_removed!.includes(id));
+        const gone = preview?.already_removed;
+        const anyRemaining = !Array.isArray(gone) || userIds.some((id) => !gone.includes(id));
         dispatch(
           Array.isArray(owners)
             ? {

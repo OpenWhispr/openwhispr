@@ -234,11 +234,9 @@ function createWorkspacePolicyManager({
 
   function scheduleRefresh(key, request, delayMs) {
     if (pendingRefreshes.has(key)) return;
-    const scheduledAt = now();
     const delay = Math.max(0, delayMs);
     const timer = setTimeout(() => {
       pendingRefreshes.delete(key);
-      if (delay > 0 && now() === scheduledAt) return;
       void getPolicy(request);
     }, delay);
     timer.unref?.();
