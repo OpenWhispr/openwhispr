@@ -33,9 +33,8 @@ function isNativeBindingUnavailable(error) {
   );
 }
 
-// Calendars only show through a login of the signed-in account (or, signed
-// out, one connected signed out), so the calendars these tests save come with
-// one, as a connect would store it.
+// Calendars only show through a connected login, so the calendars these tests
+// save come with one, as a connect would store it.
 function withCalendarLogins(db) {
   for (const provider of ["google", "microsoft"]) {
     const name = provider === "google" ? "Google" : "Microsoft";
@@ -45,10 +44,10 @@ function withCalendarLogins(db) {
         db.db
           .prepare(
             `INSERT OR IGNORE INTO ${provider}_calendar_tokens
-               (${provider}_email, access_token, refresh_token, expires_at, scope, account_id)
-             VALUES (?, 'access', 'refresh', 0, 'scope', ?)`
+               (${provider}_email, access_token, refresh_token, expires_at, scope)
+             VALUES (?, 'access', 'refresh', 0, 'scope')`
           )
-          .run(accountEmail, db.activeAccountId);
+          .run(accountEmail);
       }
       return saveCalendars(calendars, accountEmail);
     };
@@ -57,9 +56,9 @@ function withCalendarLogins(db) {
 }
 
 // The REST events these tests store directly read as synced by a connected
-// login: each provider's test address has one (signed out, as the tests run),
-// and an event whose calendar the test didn't create gets an unselected one,
-// so selected-calendar queries still leave it out as before.
+// login: each provider's test address has one, and an event whose calendar the
+// test didn't create gets an unselected one, so selected-calendar queries still
+// leave it out as before.
 const TEST_CALENDAR_ADDRESSES = ["google@example.com", "microsoft@example.com", "me@example.com"];
 
 function withStoredEventCalendars(db) {
@@ -346,7 +345,7 @@ test("reopening a pre-v2 database clears microsoft sync tokens once", (t) => {
   assert.equal(calendar.sync_token, null);
   assert.equal(calendar.sync_token_expires_at, null);
   // Reopening runs every later migration too.
-  assert.equal(reopened.db.pragma("user_version", { simple: true }), 7);
+  assert.equal(reopened.db.pragma("user_version", { simple: true }), 8);
   reopened.db.close();
 });
 
@@ -402,7 +401,7 @@ test("Google shared RSVP repair is scoped, preserves notes, and runs once", (t) 
     assert.equal(repaired.getCalendarEventById(id).self_response_status, "declined");
   }
   // Reopening also runs the v5 lookback reset, which clears every REST token.
-  assert.equal(repaired.db.pragma("user_version", { simple: true }), 7);
+  assert.equal(repaired.db.pragma("user_version", { simple: true }), 8);
   const calendars = repaired.getGoogleCalendars();
   assert.equal(calendars.find((c) => c.id === "shared").sync_token, null);
   assert.equal(calendars.find((c) => c.id === "shared").sync_token_expires_at, null);
@@ -981,48 +980,6 @@ test("calendar write notifications see committed rows, including empty snapshots
   db.removeStaleCalendarEvents("google", "g", []);
   assert.deepEqual(statuses, [0, "missing", 0, "missing", 0, "missing"]);
   db.db.close();
-});
-
-test("linking a confirmed in-person recording to a cached external invite stops it at commit", async (t) => {
-  const db = createDb(t);
-  if (!db) return;
-  const {
-    createMeetingRecordingAdmission,
-  } = require("../../src/helpers/meetingRecordingAdmission");
-  const owner = new (require("node:events").EventEmitter)();
-  const note = db.saveNote("Notes by hand", "Keep these notes", "meeting").note;
-  db.upsertCalendarEvents([
-    appleEvent("outside", {
-      attendees: '[{"email":"guest@outside.test"}]',
-      attendees_count: 1,
-    }),
-  ]);
-  const refusals = [];
-  const gate = createMeetingRecordingAdmission({
-    getPolicy: () => ({ externalAttendees: "blocked", internalDomains: ["internal.test"] }),
-    resolveFeature: async () => null,
-    generation: () => 1,
-    getNote: (id) => db.getNote(id),
-    getEvent: (id) => db.getCalendarEventById(id),
-    confirmInternal: async () => true,
-    onRevoked: (attempt, code) => refusals.push([attempt.sessionId, code]),
-  });
-  const args = { noteId: note.id, sessionId: "unlinked-meeting" };
-  assert.equal((await gate.prepare(owner, args)).success, true);
-  assert.equal(gate.start(owner, args).success, true);
-  db.onCalendarEventsUpdated = (noteId) => gate.recheck(noteId);
-  assert.throws(
-    db.db.transaction(() => {
-      db.updateNote(note.id, { calendar_event_id: "outside" });
-      throw new Error("rollback");
-    }),
-    /rollback/
-  );
-  await Promise.resolve();
-  assert.deepEqual(refusals, []);
-  db.updateNote(note.id, { calendar_event_id: "outside" });
-  assert.deepEqual(refusals, [[args.sessionId, "POLICY_EXTERNAL_ATTENDEES"]]);
-  assert.equal(db.getNote(note.id).content, "Keep these notes");
 });
 
 test("Apple organizer identity is refreshed on upgrade and kept out of contacts", (t) => {

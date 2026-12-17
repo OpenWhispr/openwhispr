@@ -94,11 +94,10 @@ test.before(() => {
   delete require.cache[handlersModulePath];
   const IPCHandlers = require(handlersModulePath);
   const Ctor = IPCHandlers.default || IPCHandlers;
-  target = { signedIn: false, envKeys: [] };
+  target = { envKeys: [] };
   target._syncStartupEnv = (setVars, clearVars) => {
     target.envKeys = [...Object.keys(setVars), ...clearVars];
   };
-  target._hasActiveAccountScope = () => target.signedIn;
   Ctor.prototype.setupHandlers.call(
     withHandlerState(
       new Proxy(target, {
@@ -115,23 +114,21 @@ test.after(() => {
   fs.rmSync(userDataDirectory, { recursive: true, force: true });
 });
 
-function sync({ loaded, signedIn = false, policySettled = true, ...scopes }) {
+function sync({ loaded, ...scopes }) {
   modelManager.currentServerModelId = loaded;
   modelManager.stops = 0;
-  target.signedIn = signedIn;
   return handlers.get("sync-startup-preferences")(
     {},
     {
       useLocalWhisper: false,
       useCleanupModel: true,
-      cleanupMode: "openwhispr",
+      cleanupMode: "providers",
       useDictationAgent: true,
-      dictationAgentMode: "openwhispr",
-      noteFormattingMode: "openwhispr",
-      chatAgentMode: "openwhispr",
+      dictationAgentMode: "providers",
+      noteFormattingMode: "providers",
+      chatAgentMode: "providers",
       useDictationTranslation: false,
-      translationMode: "openwhispr",
-      policySettled,
+      translationMode: "providers",
       ...scopes,
     }
   );
@@ -178,25 +175,11 @@ test("a window sync stops the server once no scope needs its model", async () =>
   assert.equal(modelManager.stops, 1);
 });
 
-test("a signed-in window waits for its workspace policy before touching the server", async () => {
-  await sync({ loaded: MODEL, signedIn: true, policySettled: false });
-  assert.equal(modelManager.stops, 0);
-  assert.equal(target.envKeys.includes("CLEANUP_PROVIDER"), false, "no pre-warm change either");
-
-  await sync({ loaded: MODEL, signedIn: true, policySettled: true });
-  assert.equal(modelManager.stops, 1);
-});
-
-test("signed out, the policy never loads, so an unresolved policy does not block the stop", async () => {
-  await sync({ loaded: MODEL, signedIn: false, policySettled: false });
-  assert.equal(modelManager.stops, 1);
-});
-
-test("Keep model loaded applies before the workspace policy settles", async () => {
-  await sync({ loaded: MODEL, signedIn: true, policySettled: false, keepLocalModelLoaded: true });
+test("Keep model loaded reaches the llama-server", async () => {
+  await sync({ loaded: MODEL, keepLocalModelLoaded: true });
   assert.equal(modelManager.serverManager.keepResident, true);
 
-  await sync({ loaded: MODEL, signedIn: true, policySettled: false });
+  await sync({ loaded: MODEL });
   assert.equal(modelManager.serverManager.keepResident, false, "missing means off");
 });
 
@@ -218,16 +201,11 @@ test("Unload transcription model when idle reaches the whisper-server and persis
     target._syncStartupEnv = origSyncEnv;
   });
 
-  await sync({
-    loaded: MODEL,
-    signedIn: true,
-    policySettled: false,
-    unloadTranscriptionModelWhenIdle: true,
-  });
+  await sync({ loaded: MODEL, unloadTranscriptionModelWhenIdle: true });
   assert.equal(whisperServer.unloadWhenIdle, true);
   assert.equal(envSyncs.at(-1).setVars.WHISPER_UNLOAD_WHEN_IDLE, "true");
 
-  await sync({ loaded: MODEL, signedIn: true, policySettled: false });
+  await sync({ loaded: MODEL });
   assert.equal(whisperServer.unloadWhenIdle, false, "missing means off");
   assert.ok(envSyncs.at(-1).clearVars.includes("WHISPER_UNLOAD_WHEN_IDLE"));
 });
@@ -256,26 +234,17 @@ test("a downloaded GPU binary requests an idle stop that preferences cannot canc
   assert.deepEqual(stop.mock.calls[0].arguments, [{ cancelOnReuse: false }]);
 });
 
-test("a settled cleanup route configures recording prewarm and a managed route clears it", async () => {
+test("a local cleanup route configures recording prewarm and an enterprise route clears it", async () => {
   const calls = [];
   target.dictationCleanupPrewarm = {
     setModel: (modelId, prompt) => calls.push({ modelId, prompt }),
   };
   await sync({
-    signedIn: true,
-    policySettled: false,
     cleanupMode: "local",
     cleanupModel: MODEL,
     localCleanupPrompt: "Cleanup prompt",
   });
   await sync({
-    signedIn: true,
-    cleanupMode: "local",
-    cleanupModel: MODEL,
-    localCleanupPrompt: "Cleanup prompt",
-  });
-  await sync({
-    signedIn: true,
     cleanupMode: "enterprise",
     cleanupModel: "managed-model",
     localCleanupPrompt: "Cleanup prompt",

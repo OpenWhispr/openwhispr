@@ -188,31 +188,18 @@ test("mergeSpeakerProfilesById blends embeddings, combines sample counts, and ke
   assert.throws(() => mgr.mergeSpeakerProfilesById(merged.id, 9999), /not found/);
 });
 
-test("mergeNoteSpeakers blends L2-normalized note embeddings, avoids double-counting merged profiles, and enforces account scope", (t) => {
+test("mergeNoteSpeakers blends L2-normalized note embeddings and avoids double-counting merged profiles", (t) => {
   const { mgr, raw } = createSpeakerDb(t, "acct-a");
   const noteId = insertNote(raw, "Design", { accountId: "acct-a" });
-  raw.prepare("INSERT INTO spaces (id, kind, account_id) VALUES (2, 'private', 'acct-b')").run();
-  const foreignNoteId = insertNote(raw, "Foreign", { accountId: "acct-b", spaceId: 2 });
 
   const sarahId = insertProfile(raw, "Sarah", { samples: 2, value: 1 });
   const sarahAltId = insertProfile(raw, "S. Chen", { samples: 1, value: 0 });
   mgr.setSpeakerMapping(noteId, "speaker_0", sarahId, "Sarah");
   mgr.setSpeakerMapping(noteId, "speaker_2", sarahAltId, "S. Chen");
-  raw
-    .prepare(
-      "INSERT INTO speaker_mappings (note_id, speaker_id, profile_id, display_name) VALUES (?, 'speaker_0', ?, 'Sarah Original')"
-    )
-    .run(foreignNoteId, sarahId);
 
   mgr.saveNoteSpeakerEmbeddings(noteId, {
     speaker_0: voice(1),
     speaker_2: voice(0),
-  });
-
-  // Foreign account note is rejected cleanly.
-  assert.deepEqual(mgr.mergeNoteSpeakers(foreignNoteId, "speaker_1", "speaker_0", "Sarah"), {
-    success: false,
-    error: "Note not found",
   });
 
   const result = mgr.mergeNoteSpeakers(noteId, "speaker_2", "speaker_0", "Sarah", sarahId);
@@ -232,45 +219,6 @@ test("mergeNoteSpeakers blends L2-normalized note embeddings, avoids double-coun
   const vec = valuesOf(remainingEmbeddings[0]);
   const norm = Math.sqrt(vec.reduce((acc, x) => acc + x * x, 0));
   assert.ok(Math.abs(norm - 1) < 1e-5);
-
-  // Foreign account's speaker_mappings display_name was NOT overwritten by acct-a's merge.
-  const foreignMapping = raw
-    .prepare("SELECT display_name FROM speaker_mappings WHERE note_id = ?")
-    .get(foreignNoteId);
-  assert.equal(foreignMapping.display_name, "Sarah Original");
-});
-
-test("renameSpeakerProfile and mergeSpeakerProfilesById only rewrite display names for the active account", (t) => {
-  const { mgr, raw } = createSpeakerDb(t, "acct-a");
-  const localNoteId = insertNote(raw, "Local Sync", { accountId: "acct-a", spaceId: 1 });
-  raw.prepare("INSERT INTO spaces (id, kind, account_id) VALUES (2, 'private', 'acct-b')").run();
-  const foreignNoteId = insertNote(raw, "Foreign Sync", { accountId: "acct-b", spaceId: 2 });
-
-  const targetId = insertProfile(raw, "Sarah", { samples: 2, value: 1 });
-  const sourceId = insertProfile(raw, "S. Chen", { samples: 1, value: 0 });
-  mgr.setSpeakerMapping(localNoteId, "speaker_0", sourceId, "S. Chen");
-  raw
-    .prepare(
-      "INSERT INTO speaker_mappings (note_id, speaker_id, profile_id, display_name) VALUES (?, 'speaker_0', ?, 'Foreign Sarah')"
-    )
-    .run(foreignNoteId, sourceId);
-
-  const merged = mgr.mergeSpeakerProfilesById(targetId, sourceId);
-  assert.equal(mgr.getSpeakerMappings(localNoteId)[0].display_name, "Sarah");
-
-  const foreignAfterMerge = raw
-    .prepare("SELECT profile_id, display_name FROM speaker_mappings WHERE note_id = ?")
-    .get(foreignNoteId);
-  assert.equal(foreignAfterMerge.profile_id, null);
-  assert.equal(foreignAfterMerge.display_name, "Foreign Sarah");
-
-  mgr.renameSpeakerProfile(merged.id, "Sarah Updated");
-  assert.equal(mgr.getSpeakerMappings(localNoteId)[0].display_name, "Sarah Updated");
-
-  const foreignAfterRename = raw
-    .prepare("SELECT display_name FROM speaker_mappings WHERE note_id = ?")
-    .get(foreignNoteId);
-  assert.equal(foreignAfterRename.display_name, "Foreign Sarah");
 });
 
 test("upsertSpeakerProfile does not collide two same-named people with distinct emails and rename updates locked note transcripts", (t) => {

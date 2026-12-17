@@ -30,21 +30,6 @@ async function fixture(t) {
   };
   const vite = await createRendererServer(t, {
     cachePrefix: "openwhispr-note-store-open-note-",
-    mockModules: {
-      "/services/SyncService.js": "export const syncService = { setNoteOpen() {} };",
-      "/services/WorkspacesService": "export const WorkspacesService = { list: async () => [] };",
-      "/policyStore": `
-        export const usePolicyStore = {
-          getState: () => ({ accountId: null, authGeneration: null }),
-          subscribe: () => () => {},
-        };
-      `,
-      "/enterpriseIdentityStore": `
-        export const useEnterpriseIdentityStore = {
-          getState: () => ({ clear() {}, refresh() {} }),
-        };
-      `,
-    },
   });
   const store = await vite.ssrLoadModule("/stores/noteStore.ts");
   await store.initializeNotesTree();
@@ -127,34 +112,6 @@ test("deleting a note while its container loads cannot add its earlier snapshot"
   assert.equal(store.getNoteFromStore(note.id), null);
 });
 
-test("account reset cancels an outstanding note lookup", async (t) => {
-  const { store } = await fixture(t);
-  const lookup = deferred();
-  globalThis.window.electronAPI.getNote = () => lookup.promise;
-  const opening = store.ensureNoteLoaded(103);
-  store.resetForAccountChange();
-  lookup.resolve(notes[2]);
-  await opening;
-  assert.equal(store.getNoteFromStore(103), null);
-});
-
-test("account reset cancels a note waiting for its container", async (t) => {
-  const { store } = await fixture(t);
-  const container = deferred();
-  const started = deferred();
-  globalThis.window.electronAPI.getNote = async () => ({ ...notes[2], folder_id: 20 });
-  globalThis.window.electronAPI.getNotes = () => {
-    started.resolve();
-    return container.promise;
-  };
-  const opening = store.ensureNoteLoaded(103);
-  await started.promise;
-  store.resetForAccountChange();
-  container.resolve([]);
-  await opening;
-  assert.equal(store.getNoteFromStore(103), null);
-});
-
 test("reloading refreshes an older open note after its folder changes space", async (t) => {
   const { store } = await fixture(t);
   store.setActiveNoteId(103);
@@ -179,7 +136,7 @@ for (const [name, refreshed] of [
   });
 }
 
-for (const mutation of ["update", "delete", "account reset", "newer load"]) {
+for (const mutation of ["update", "delete", "newer load"]) {
   test(`an older note refresh cannot overwrite ${mutation}`, async (t) => {
     const { store } = await fixture(t);
     store.setActiveNoteId(103);
@@ -195,7 +152,6 @@ for (const mutation of ["update", "delete", "account reset", "newer load"]) {
     const updated = { ...notes[2], title: "Newer update" };
     if (mutation === "update") store.updateNoteInStore(updated);
     if (mutation === "delete") store.removeNote(103);
-    if (mutation === "account reset") store.resetForAccountChange();
     if (mutation === "newer load") {
       globalThis.window.electronAPI.getNotes = async () => [notes[0], updated];
       await store.loadContainerNotes(store.folderContainerKey(10));

@@ -19,7 +19,6 @@ test("reports a change when a retention period is shortened", () => {
         audioRetentionDays: 1,
         transcriptRetentionDays: 1,
         dataRetentionEnabled: true,
-        localHistoryPolicyResolved: false,
       },
     }
   );
@@ -38,7 +37,6 @@ test("keeps the current value when an incoming value is missing or unusable", ()
     audioRetentionDays: 7,
     transcriptRetentionDays: 1,
     dataRetentionEnabled: true,
-    localHistoryPolicyResolved: false,
   };
   for (const incoming of [
     undefined,
@@ -55,11 +53,10 @@ test("keeps the current value when an incoming value is missing or unusable", ()
 test("only the main renderer can replace process-global retention settings", () => {
   const mainRenderer = {};
   const auxiliaryRenderers = [{}, {}, {}];
-  const managedSettings = {
+  const mainSettings = {
     audioRetentionDays: 7,
     transcriptRetentionDays: 30,
     dataRetentionEnabled: true,
-    localHistoryPolicyResolved: false,
   };
   let current = { ...DEFAULT_RETENTION_SETTINGS };
   let cleanupRuns = 0;
@@ -75,8 +72,8 @@ test("only the main renderer can replace process-global retention settings", () 
     },
   });
 
-  handleRetentionSettingsChanged({ sender: mainRenderer }, managedSettings);
-  assert.deepEqual(current, managedSettings);
+  handleRetentionSettingsChanged({ sender: mainRenderer }, mainSettings);
+  assert.deepEqual(current, mainSettings);
   assert.equal(cleanupRuns, 1);
 
   for (const auxiliaryRenderer of auxiliaryRenderers) {
@@ -84,7 +81,7 @@ test("only the main renderer can replace process-global retention settings", () 
       { sender: auxiliaryRenderer },
       { audioRetentionDays: 90, transcriptRetentionDays: 0 }
     );
-    assert.deepEqual(current, managedSettings);
+    assert.deepEqual(current, mainSettings);
     assert.equal(cleanupRuns, 1);
   }
 
@@ -96,7 +93,6 @@ test("only the main renderer can replace process-global retention settings", () 
     audioRetentionDays: 90,
     transcriptRetentionDays: 0,
     dataRetentionEnabled: true,
-    localHistoryPolicyResolved: false,
   });
   assert.equal(cleanupRuns, 2);
 });
@@ -166,7 +162,6 @@ test("a disabled retention setting reaches the sweep before it can delete", () =
       audioRetentionDays: 0,
       transcriptRetentionDays: 0,
       dataRetentionEnabled: true,
-      localHistoryPolicyResolved: false,
     },
   ]);
 });
@@ -189,25 +184,4 @@ test("carries the effective local-history switch, and reports it changing", () =
   });
   assert.equal(legacy.settings.dataRetentionEnabled, true);
   assert.equal(legacy.changed, false);
-});
-
-test("carries whether the local-history policy has resolved, and reports it changing", () => {
-  assert.equal(
-    DEFAULT_RETENTION_SETTINGS.localHistoryPolicyResolved,
-    false,
-    "an unreported policy must never read as a resolved one"
-  );
-
-  const arrival = applyRetentionSettings(DEFAULT_RETENTION_SETTINGS, {
-    audioRetentionDays: 30,
-    transcriptRetentionDays: 0,
-    dataRetentionEnabled: true,
-    localHistoryPolicyResolved: true,
-  });
-  assert.equal(
-    arrival.changed,
-    true,
-    "the policy settling is the change that unblocks reconstruction"
-  );
-  assert.equal(arrival.settings.localHistoryPolicyResolved, true);
 });

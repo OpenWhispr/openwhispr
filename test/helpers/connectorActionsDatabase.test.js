@@ -34,9 +34,8 @@ function isNativeBindingUnavailable(error) {
   );
 }
 
-// Calendars only show through a login of the signed-in account (or, signed
-// out, one connected signed out), so the calendars these tests save come with
-// one, as a connect would store it.
+// Calendars only show through a connected login, so the calendars these tests
+// save come with one, as a connect would store it.
 function withCalendarLogins(db) {
   for (const provider of ["google", "microsoft"]) {
     const name = provider === "google" ? "Google" : "Microsoft";
@@ -46,10 +45,10 @@ function withCalendarLogins(db) {
         db.db
           .prepare(
             `INSERT OR IGNORE INTO ${provider}_calendar_tokens
-               (${provider}_email, access_token, refresh_token, expires_at, scope, account_id)
-             VALUES (?, 'access', 'refresh', 0, 'scope', ?)`
+               (${provider}_email, access_token, refresh_token, expires_at, scope)
+             VALUES (?, 'access', 'refresh', 0, 'scope')`
           )
-          .run(accountEmail, db.activeAccountId);
+          .run(accountEmail);
       }
       return saveCalendars(calendars, accountEmail);
     };
@@ -60,9 +59,7 @@ function withCalendarLogins(db) {
 function createDb(t) {
   userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-connector-actions-db-"));
   try {
-    const db = new DatabaseManager();
-    db.setActiveAccountId("account-a");
-    return withCalendarLogins(db);
+    return withCalendarLogins(new DatabaseManager());
   } catch (error) {
     if (isNativeBindingUnavailable(error)) {
       t.skip("better-sqlite3 native binding is not available for this Node runtime");
@@ -168,45 +165,6 @@ test("a guarded update only moves a row out of the expected state", (t) => {
   db.db.close();
 });
 
-test("a receipt belongs to the account it names, whatever the database scope says", (t) => {
-  const db = createDb(t);
-  if (!db) return;
-  const log = createActionLog(db);
-  const draft = (id, accountId, destinationLabel) =>
-    log.insert({
-      id,
-      accountId,
-      connector: "email",
-      action: "draft",
-      kind: "direct",
-      destinationLabel,
-      state: "sent",
-    });
-
-  draft("a1", "account-a", "gabe@example.com");
-  // The A -> B gap: B's credential is in use, the database scope still says A.
-  draft("b1", "account-b", "dana@example.com");
-  // The null-scope gap: signed in as B, database scope not synced yet.
-  db.setActiveAccountId(null);
-  draft("b2", "account-b", "lee@example.com");
-
-  db.setActiveAccountId("account-a");
-  assert.deepEqual(
-    log.listRecent("email", 10, "account-a").map((row) => row.id),
-    ["a1"]
-  );
-  assert.deepEqual(
-    log.listRecent("email", 10, "account-b").map((row) => row.id),
-    ["b2", "b1"]
-  );
-  assert.deepEqual(log.listRecent("email", 10, null), []);
-
-  db.deleteAccountData("account-a");
-  assert.deepEqual(log.listRecent("email", 10, "account-a"), []);
-  assert.equal(log.listRecent("email", 10, "account-b").length, 2);
-  db.db.close();
-});
-
 test("receipts with no account are removed on launch", (t) => {
   const db = createDb(t);
   if (!db) return;
@@ -254,46 +212,6 @@ test("listRecent respects the limit", (t) => {
     });
   }
   assert.equal(log.listRecent("email", 3, "account-a").length, 3);
-  db.db.close();
-});
-
-test("receipts list only for their account and go with it on account deletion", (t) => {
-  const db = createDb(t);
-  if (!db) return;
-  const log = createActionLog(db);
-  db.setActiveAccountId("acct-a");
-
-  log.insert({
-    id: "a1",
-    accountId: "acct-a",
-    connector: "slack",
-    action: "send_message",
-    kind: "approval",
-    destinationLabel: "#eng",
-    state: "sent",
-  });
-  log.insert({
-    id: "b1",
-    accountId: "acct-b",
-    connector: "slack",
-    action: "send_message",
-    kind: "approval",
-    destinationLabel: "#ops",
-    state: "sent",
-  });
-
-  assert.deepEqual(
-    log.listRecent("slack", 10, "acct-a").map((row) => row.id),
-    ["a1"]
-  );
-  assert.deepEqual(log.listRecent("slack", 10, null), []);
-
-  db.deleteAccountData("acct-a");
-  assert.deepEqual(log.listRecent("slack", 10, "acct-a"), []);
-  assert.deepEqual(
-    log.listRecent("slack", 10, "acct-b").map((row) => row.id),
-    ["b1"]
-  );
   db.db.close();
 });
 
@@ -457,7 +375,7 @@ test("contact lookup only sees hand-added contacts and connected accounts' conta
     "hand@example.com",
     "m@example.com",
   ]);
-  // Note-participant autocomplete still offers the legacy row to the device's only account.
+  // Note-participant autocomplete still offers the legacy row.
   assert.equal(db.searchContacts("lincoln").length, 1);
 
   const stored = () => storedContactEmails(db);
@@ -574,48 +492,6 @@ test("a sync never purges a hand-added address", (t) => {
   db.db.close();
 });
 
-test("typing an address known only to another account creates a manual contact here", (t) => {
-  const db = createDb(t);
-  if (!db) return;
-  const email = "friend@example.com";
-  db.saveGoogleCalendars([], "me@gmail.test");
-  db.syncCalendarContacts("google", "me@gmail.test", [{ email, displayName: "Friend A" }], []);
-
-  db.setActiveAccountId("account-b");
-  assert.deepEqual(db.searchContacts(email), []);
-  db.addManualContact({ email: "Friend@Example.com" });
-  assert.equal(db.searchContacts(email)[0].display_name, null);
-  assert.deepEqual(db.searchContacts("Friend A"), []);
-  assert.deepEqual(db.getContactLookupSources().contacts, [{ email, display_name: null }]);
-
-  db.setActiveAccountId("account-a");
-  assert.equal(db.searchContacts(email)[0].display_name, "Friend A");
-  db.removeGoogleAccount("me@gmail.test");
-  assert.equal(db.searchContacts(email)[0].display_name, null);
-  db.db.close();
-});
-
-test("a second login cannot rename or purge another login's attendee", (t) => {
-  const db = createDb(t);
-  if (!db) return;
-  const email = "friend@example.com";
-  db.saveGoogleCalendars([], "me@gmail.test");
-  db.syncCalendarContacts("google", "me@gmail.test", [{ email, displayName: "Friend A" }], []);
-  db.setActiveAccountId("account-b");
-  db.saveMicrosoftCalendars([], "me@corp.test");
-  db.syncCalendarContacts("microsoft", "me@corp.test", [{ email, displayName: "Friend B" }], []);
-  assert.equal(db.searchContacts(email)[0].display_name, "Friend B");
-  db.setActiveAccountId("account-a");
-  assert.deepEqual(db.getContactLookupSources().contacts, [{ email, display_name: "Friend A" }]);
-
-  db.setActiveAccountId("account-b");
-  db.syncCalendarContacts("microsoft", "me@corp.test", [], [email]);
-  assert.deepEqual(db.searchContacts(email), []);
-  db.setActiveAccountId("account-a");
-  assert.equal(db.searchContacts(email)[0].display_name, "Friend A");
-  db.db.close();
-});
-
 test("upgrading attributes only names with a single known source and can reopen safely", (t) => {
   let db = createDb(t);
   if (!db) return;
@@ -633,7 +509,6 @@ test("upgrading attributes only names with a single known source and can reopen 
   `);
   db.db.close();
   db = new DatabaseManager();
-  db.setActiveAccountId("account-a");
   assert.equal(db.searchContacts("single@")[0].display_name, "Known");
   assert.equal(db.searchContacts("shared@")[0].display_name, null);
   db.syncCalendarContacts(
@@ -644,10 +519,7 @@ test("upgrading attributes only names with a single known source and can reopen 
   );
   db.db.close();
   db = new DatabaseManager();
-  db.setActiveAccountId("account-a");
   assert.equal(db.searchContacts("shared@")[0].display_name, "Updated");
-  db.setActiveAccountId("account-b");
-  assert.equal(db.searchContacts("shared@")[0].display_name, null);
   db.db.close();
 });
 
@@ -691,8 +563,6 @@ test("a room flagged anywhere in scope is excluded, even where it isn't flagged"
     "me@example.com",
     "lincoln@corp.test",
   ]);
-  db.setActiveAccountId("account-b");
-  assert.deepEqual(db.getContactLookupSources().excludedEmails, []);
   db.db.close();
 });
 
@@ -759,6 +629,6 @@ test("upgrading to user_version 3 forces a full calendar re-sync", (t) => {
     .all();
   assert.deepEqual(tokens, [{ sync_token: null }, { sync_token: null }]);
   // Reopening also applies subsequent migrations.
-  assert.equal(reopened.db.pragma("user_version", { simple: true }), 7);
+  assert.equal(reopened.db.pragma("user_version", { simple: true }), 8);
   reopened.db.close();
 });

@@ -29,7 +29,8 @@ const loadStartup = () => import("../../src/helpers/dictionaryStartup.js");
 function isNativeBindingUnavailable(error) {
   const message = String(error?.message || error);
   return (
-    message.includes("NODE_MODULE_VERSION") || message.includes("Could not locate the bindings file")
+    message.includes("NODE_MODULE_VERSION") ||
+    message.includes("Could not locate the bindings file")
   );
 }
 
@@ -89,8 +90,6 @@ test("startup reconcile preserves DB words that a stale renderer cache omitted (
 
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
-// The reporter's scenario: a bulk import writing straight to the table, with no
-// knowledge of the sync columns. Those rows still have to be uploadable (#1295).
 test("rows inserted outside the app get a client_dict_id from the schema", (t) => {
   const db = createDb(t);
   if (!db) return;
@@ -98,15 +97,8 @@ test("rows inserted outside the app get a client_dict_id from the schema", (t) =
   db.setDictionary(["OpenWhispr"]);
   db.db.prepare("INSERT INTO custom_dictionary (word) VALUES (?)").run("Contact Name");
 
-  const row = db.db
-    .prepare("SELECT * FROM custom_dictionary WHERE word = 'Contact Name'")
-    .get();
+  const row = db.db.prepare("SELECT * FROM custom_dictionary WHERE word = 'Contact Name'").get();
   assert.match(row.client_dict_id, UUID_V4);
-
-  const pending = db.getPendingDictionary().find((r) => r.word === "Contact Name");
-  assert.ok(pending, "externally inserted row should be uploadable");
-  assert.equal(pending.cloud_id, null);
-  assert.equal(pending.sync_status, "pending");
 });
 
 test("externally inserted rows get distinct client_dict_ids", (t) => {
@@ -136,98 +128,17 @@ test("an explicitly supplied client_dict_id is preserved", (t) => {
   assert.equal(row.client_dict_id, "supplied-id");
 });
 
-test("cloud pull upserts remotes without deleting local-only pending rows", (t) => {
+test("intentional removal deletes the row", (t) => {
   const db = createDb(t);
   if (!db) return;
 
-  db.setDictionary(["OpenWhispr", "Alice"]);
-  const alice = db.getPendingDictionary().find((row) => row.word === "Alice");
-
-  db.upsertDictionaryFromCloud({
-    id: "cloud-remote-1",
-    client_dict_id: "client-remote-1",
-    word: "Carol",
-    source: "manual",
-    created_at: "2026-07-22T10:00:00.000Z",
-    updated_at: "2026-07-22T10:00:00.000Z",
-  });
-
-  assert.deepEqual(db.getDictionary().sort(), ["Alice", "Carol", "OpenWhispr"].sort());
-  const aliceAfter = db.db.prepare("SELECT * FROM custom_dictionary WHERE id = ?").get(alice.id);
-  assert.equal(aliceAfter.sync_status, "pending");
-  assert.equal(aliceAfter.cloud_id, null);
-});
-
-test("repeated cloud upsert does not duplicate words", (t) => {
-  const db = createDb(t);
-  if (!db) return;
-
-  db.setDictionary(["OpenWhispr"]);
-  const payload = {
-    id: "cloud-1",
-    client_dict_id: "client-1",
-    word: "Delta",
-    source: "manual",
-    created_at: "2026-07-22T10:00:00.000Z",
-    updated_at: "2026-07-22T10:00:00.000Z",
-  };
-
-  db.upsertDictionaryFromCloud(payload);
-  db.upsertDictionaryFromCloud({
-    ...payload,
-    updated_at: "2026-07-22T11:00:00.000Z",
-  });
-
-  const deltas = db.db
-    .prepare("SELECT COUNT(*) AS count FROM custom_dictionary WHERE lower(word) = 'delta'")
-    .get();
-  assert.equal(deltas.count, 1);
-  assert.deepEqual(db.getDictionary().sort(), ["Delta", "OpenWhispr"].sort());
-});
-
-test("default OpenWhispr row is neither removed nor duplicated by cloud upsert", (t) => {
-  const db = createDb(t);
-  if (!db) return;
-
-  db.setDictionary(["OpenWhispr", "Alice"]);
-  db.upsertDictionaryFromCloud({
-    id: "cloud-ow",
-    client_dict_id: "client-ow",
-    word: "OpenWhispr",
-    source: "manual",
-    created_at: "2026-07-22T10:00:00.000Z",
-    updated_at: "2026-07-22T12:00:00.000Z",
-  });
-
-  const openWhisprRows = db.db
-    .prepare("SELECT * FROM custom_dictionary WHERE lower(word) = 'openwhispr'")
-    .all();
-  assert.equal(openWhisprRows.length, 1);
-  assert.equal(openWhisprRows[0].cloud_id, "cloud-ow");
-  assert.ok(db.getDictionary().includes("Alice"));
-});
-
-test("intentional removal tombstones synced rows and hard-deletes unsynced ones", (t) => {
-  const db = createDb(t);
-  if (!db) return;
-
-  db.setDictionary(["OpenWhispr", "Temp", "Synced"]);
-  const pending = db.getPendingDictionary();
-  const synced = pending.find((row) => row.word === "Synced");
-  db.markDictionaryEntrySynced(synced.id, "cloud-synced");
+  db.setDictionary(["OpenWhispr", "Temp"]);
 
   db.setDictionary(["OpenWhispr"]);
   assert.deepEqual(db.getDictionary(), ["OpenWhispr"]);
 
   const tempGone = db.db.prepare("SELECT * FROM custom_dictionary WHERE word = 'Temp'").get();
   assert.equal(tempGone, undefined);
-
-  const syncedTombstone = db.db
-    .prepare("SELECT * FROM custom_dictionary WHERE word = 'Synced'")
-    .get();
-  assert.ok(syncedTombstone.deleted_at);
-  assert.equal(syncedTombstone.sync_status, "pending");
-  assert.equal(syncedTombstone.cloud_id, "cloud-synced");
 });
 
 // applyDictionaryChanges is the delta write path. Its whole purpose is that a
@@ -256,41 +167,24 @@ test("a caller holding a stale one-word view cannot delete anything (#1295)", (t
   assert.deepEqual(db.getDictionary(), ["OpenWhispr", "Alice", "Bob", "Imported Term"]);
 });
 
-test("removing words hard-deletes unsynced rows and tombstones synced ones", (t) => {
+test("removing words deletes their rows", (t) => {
   const db = createDb(t);
   if (!db) return;
 
-  db.setDictionary(["OpenWhispr", "Temp", "Synced"]);
-  const synced = db.getPendingDictionary().find((row) => row.word === "Synced");
-  db.markDictionaryEntrySynced(synced.id, "cloud-synced");
+  db.setDictionary(["OpenWhispr", "Temp", "Other"]);
 
-  const result = db.applyDictionaryChanges({ remove: ["Temp", "Synced"] });
+  const result = db.applyDictionaryChanges({ remove: ["Temp", "Other"] });
   assert.equal(result.removed, 2);
   assert.deepEqual(db.getDictionary(), ["OpenWhispr"]);
 
-  assert.equal(db.db.prepare("SELECT * FROM custom_dictionary WHERE word = 'Temp'").get(), undefined);
-  const tombstone = db.db.prepare("SELECT * FROM custom_dictionary WHERE word = 'Synced'").get();
-  assert.ok(tombstone.deleted_at);
-  assert.equal(tombstone.sync_status, "pending");
-  assert.equal(tombstone.cloud_id, "cloud-synced");
-});
-
-test("adding a tombstoned word restores it instead of duplicating", (t) => {
-  const db = createDb(t);
-  if (!db) return;
-
-  db.setDictionary(["OpenWhispr", "Synced"]);
-  const synced = db.getPendingDictionary().find((row) => row.word === "Synced");
-  db.markDictionaryEntrySynced(synced.id, "cloud-synced");
-  db.applyDictionaryChanges({ remove: ["Synced"] });
-
-  db.applyDictionaryChanges({ add: ["Synced"] });
-
-  const rows = db.db.prepare("SELECT * FROM custom_dictionary WHERE word = 'Synced'").all();
-  assert.equal(rows.length, 1);
-  assert.equal(rows[0].deleted_at, null);
-  assert.equal(rows[0].cloud_id, "cloud-synced");
-  assert.ok(db.getDictionary().includes("Synced"));
+  assert.equal(
+    db.db.prepare("SELECT * FROM custom_dictionary WHERE word = 'Temp'").get(),
+    undefined
+  );
+  assert.equal(
+    db.db.prepare("SELECT * FROM custom_dictionary WHERE word = 'Other'").get(),
+    undefined
+  );
 });
 
 test("a manual add promotes a learned word, matching setDictionary", (t) => {
@@ -373,15 +267,13 @@ test("an empty delta touches nothing", (t) => {
   if (!db) return;
 
   db.setDictionary(["OpenWhispr", "Alice"]);
-  const synced = db.getPendingDictionary().find((row) => row.word === "Alice");
-  db.markDictionaryEntrySynced(synced.id, "cloud-alice");
+  const before = db.db.prepare("SELECT * FROM custom_dictionary WHERE word = 'Alice'").get();
 
   const result = db.applyDictionaryChanges({});
   assert.deepEqual(result, { success: true, added: 0, removed: 0 });
 
-  // Still synced: an empty delta must not mark rows pending again.
   const after = db.db.prepare("SELECT * FROM custom_dictionary WHERE word = 'Alice'").get();
-  assert.equal(after.sync_status, "synced");
+  assert.deepEqual(after, before);
   assert.deepEqual(db.getDictionary(), ["OpenWhispr", "Alice"]);
 });
 

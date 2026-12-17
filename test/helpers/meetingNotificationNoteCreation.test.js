@@ -43,13 +43,3 @@ test("strict calendar lookup throws but legacy lookup retains its null fallback"
   assert.equal(db.getOwnNoteByCalendarEventId("event"), null);
   assert.throws(() => db.getOwnNoteByCalendarEventId("event", { throwOnError: true }));
 });
-test("another account owned note is never reused by a notification", (t) => {
-  const db = createDb(t);
-  if (!db) return;
-  db.setActiveAccountId("a");
-  const first = db.createMeetingNoteForNotification(input(db));
-  db.setActiveAccountId("b");
-  const second = db.createMeetingNoteForNotification(input(db));
-  assert.equal(second.created, true);
-  assert.notEqual(first.note.id, second.note.id);
-});

@@ -1,12 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const React = require("react");
-const { createRoot } = require("react-dom/client");
-const {
-  createRendererServer,
-  installBrowserGlobals,
-  installHookDom,
-} = require("../lib/rendererTestHarness");
+const { createRendererServer, installBrowserGlobals } = require("../lib/rendererTestHarness");
 
 const folder = (id, name, parent_folder_id = null, is_default = 0) => ({
   id,
@@ -25,10 +19,8 @@ const note = (id, folder_id, space_id = 1) => ({ id, folder_id, space_id, title:
 // folder, subfolders first; they land before the store's folder reload does.
 async function loadStore(t) {
   const main = { folders: [PERSONAL, WORK, Q1], echoes: [], onFolderDeleted: null };
-  const syncPushes = [];
   const { storage } = installBrowserGlobals(t, {
     window: {
-      syncPushes,
       electronAPI: {
         getFolders: async () => {
           for (const id of main.echoes.splice(0)) main.onFolderDeleted({ id });
@@ -40,21 +32,13 @@ async function loadStore(t) {
           const home = main.folders.find((f) => f.id === folderId);
           return home ? [note(100 + folderId, folderId, home.space_id)] : [];
         },
-        // Main reads a null guard as a stale write and refuses it.
-        createFolder: async (name, space_id, writeGuard, parentFolderId) => {
-          if (writeGuard !== undefined) return { success: false, error: "Account changed" };
+        createFolder: async (name, space_id, parentFolderId) => {
           const created = { ...folder(13, name, parentFolderId), space_id };
           main.folders = [...main.folders, created];
           return { success: true, folder: created };
         },
         setFolderParent: async (id, parent_folder_id) => {
           main.folders = main.folders.map((f) => (f.id === id ? { ...f, parent_folder_id } : f));
-          return { success: true };
-        },
-        moveFolderToSpace: async (id, space_id) => {
-          main.folders = main.folders.map((f) =>
-            f.id === id || f.parent_folder_id === id ? { ...f, space_id } : f
-          );
           return { success: true };
         },
         deleteFolder: async (id) => {
@@ -72,20 +56,13 @@ async function loadStore(t) {
   });
   const vite = await createRendererServer(t, {
     cachePrefix: "openwhispr-note-store-subfolders-",
-    mockModules: {
-      "/services/SyncService.js": `export const syncService = {
-        setNoteOpen() {},
-        requestSyncAll() {},
-        debouncedPush: (...args) => window.syncPushes.push(args),
-      };`,
-    },
   });
   const store = await vite.ssrLoadModule("/stores/noteStore.ts");
   await store.initializeNotes(null, 50, null);
   await store.loadFolders();
   await Promise.all(["f:1", "f:11", "f:12"].map((key) => store.loadContainerNotes(key)));
   const expanded = () => JSON.parse(storage.getItem("notesTree.expanded") ?? "[]").sort();
-  return { main, store, expanded, syncPushes };
+  return { main, store, expanded };
 }
 
 test("revealing a subfolder expands its parent folder too", async (t) => {
@@ -177,8 +154,8 @@ test("a parent and then its subfolder deleted elsewhere leave the view on the sp
   assert.equal(store.getActiveFolderIdValue(), null);
 });
 
-test("creating a subfolder and moving it reload the folders and push the folder", async (t) => {
-  const { store, syncPushes } = await loadStore(t);
+test("creating a subfolder and moving it reload the folders", async (t) => {
+  const { store } = await loadStore(t);
 
   await store.createFolder("Q2", 1, 11);
   await store.setFolderParent(12, null);
@@ -192,36 +169,4 @@ test("creating a subfolder and moving it reload the folders and push the folder"
       [13, 11],
     ]
   );
-  assert.deepEqual(syncPushes, [
-    ["folder", 13],
-    ["folder", 12],
-  ]);
-});
-
-test("moving a parent to another space refreshes its subfolder's loaded notes", async (t) => {
-  const { store } = await loadStore(t);
-
-  await store.moveFolderToSpace(11, 2);
-
-  assert.equal(store.getNoteFromStore(111).space_id, 2);
-  assert.equal(store.getNoteFromStore(112).space_id, 2);
-  assert.equal(store.getNoteFromStore(101).space_id, 1);
-});
-
-test("moving a parent to another space takes an open subfolder's view along", async (t) => {
-  const { store } = await loadStore(t);
-  store.setActiveContext(1, 12);
-  // The open container's space is only readable through the store's hook.
-  let context;
-  function ActiveContext() {
-    context = store.useActiveContext();
-    return null;
-  }
-  const root = createRoot(installHookDom(t));
-  await React.act(async () => root.render(React.createElement(ActiveContext)));
-
-  await React.act(() => store.moveFolderToSpace(11, 2));
-  await React.act(async () => root.unmount());
-
-  assert.deepEqual(context, { spaceId: 2, folderId: 12 });
 });

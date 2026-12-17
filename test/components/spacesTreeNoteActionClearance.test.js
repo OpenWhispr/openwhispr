@@ -6,8 +6,7 @@ const i18next = require("i18next");
 const { initReactI18next } = require("react-i18next");
 const { createRendererServer, installBrowserGlobals } = require("../lib/rendererTestHarness");
 
-const PRIVATE_NOTE_TITLE = "خطة Private 2026";
-const TEAM_NOTE_TITLE = "Engineering ملاحظات";
+const NOTE_TITLE = "خطة Private 2026";
 
 async function renderTree(t, direction) {
   installBrowserGlobals(t);
@@ -23,38 +22,25 @@ async function renderTree(t, direction) {
     cachePrefix: `openwhispr-spaces-tree-note-clearance-${direction}-`,
     mockModules: {
       "/stores/noteStore": `
-        const spaces = [
-          { id: 1, kind: "private", name: "Personal", sync_status: "synced" },
-          { id: 2, kind: "team", name: "Engineering", sync_status: "synced" },
-        ];
-        const folders = [
-          { id: 11, space_id: 1, name: "Private folder", is_default: 0 },
-          { id: 22, space_id: 2, name: "Team folder", is_default: 0 },
-        ];
+        const spaces = [{ id: 1, kind: "private", name: "Personal" }];
+        const folders = [{ id: 11, space_id: 1, name: "Private folder", is_default: 0 }];
         const notes = [
-          { id: 101, space_id: 1, folder_id: 11, title: ${JSON.stringify(PRIVATE_NOTE_TITLE)} },
-          { id: 202, space_id: 2, folder_id: 22, title: ${JSON.stringify(TEAM_NOTE_TITLE)} },
+          { id: 101, space_id: 1, folder_id: 11, title: ${JSON.stringify(NOTE_TITLE)} },
         ];
         export const folderContainerKey = (id) => "folder:" + id;
         export const spaceContainerKey = (id) => "space:" + id;
         export const useSpaces = () => spaces;
         export const useFolders = () => folders;
-        export const useFolderCounts = () => ({ 11: 1, 22: 1 });
-        export const useSpaceRootCounts = () => ({ 1: 0, 2: 0 });
+        export const useFolderCounts = () => ({ 11: 1 });
         export const useNotesByContainer = () => ({
           "space:1": [],
-          "space:2": [],
           "folder:11": [notes[0]],
-          "folder:22": [notes[1]],
         });
-        export const useExpandedContainers = () => new Set([
-          "space:1", "space:2", "folder:11", "folder:22"
-        ]);
+        export const useExpandedContainers = () => new Set(["space:1", "folder:11"]);
         export const useActiveContext = () => null;
         export const useActiveNoteId = () => null;
         export const useActiveNote = () => null;
         export const useIsTreeLoading = () => false;
-        export const useShareCache = () => new Map();
         export const getNoteFromStore = (id) => notes.find((note) => note.id === id);
         export const getFoldersValue = () => folders;
         export const getSpacesValue = () => spaces;
@@ -66,7 +52,7 @@ async function renderTree(t, direction) {
         export const createFolder = async () => ({ success: true });
         export const renameFolder = async () => ({ success: true });
         export const deleteFolder = async () => ({ success: true });
-        export const moveFolderToSpace = async () => ({ success: true });
+        export const setFolderParent = async () => ({ success: true });
       `,
       "/hooks/useNoteDragAndDrop": `
         export const useNoteDragAndDrop = () => ({
@@ -77,13 +63,6 @@ async function renderTree(t, direction) {
           }),
         });
       `,
-      "/hooks/useTeamSpacesCapability": "export const useTeamSpacesCapability = () => true;",
-      "/hooks/useAuth": "export const useAuth = () => ({ isSignedIn: false, user: null });",
-      "/hooks/useWorkspace": `
-        export const useWorkspace = () => ({ workspaces: [], loaded: true });
-        export const useSpacesInWorkspaceScope = (spaces) => spaces;
-      `,
-      "/hooks/useCanCreateTeamSpace": "export const useCanCreateTeamSpace = () => false;",
       "/hooks/useDialogs": `
         export const useDialogs = () => ({
           confirmDialog: { open: false },
@@ -94,33 +73,10 @@ async function renderTree(t, direction) {
       "/ui/useToast": `
         export const useToast = () => ({ toast: () => "toast", dismiss: () => {} });
       `,
-      "/stores/deviceNotesStore": `
-        const state = { folders: [], notes: [], viewNoteId: null, load: async () => {}, startListening: () => () => {} };
-        export const useDeviceNotesStore = Object.assign((selector) => selector(state), { getState: () => state });
-      `,
       "/stores/settingsStore": `
         export const useSettingsStore = (selector) => selector({ noteFilesEnabled: true });
       `,
       "/utils/platform": 'export const getCachedPlatform = () => "darwin";',
-      "/services/spaceActions": `
-        export const deleteSpace = async () => ({ success: true });
-        export const renameSpace = async () => ({ success: true });
-      `,
-      "/lib/spacePermissions": `
-        export const canChangeSpaceNoteScope = () => true;
-        export const canDeleteSpaceNote = () => true;
-        export const spaceTransferAction = () => "move";
-        export const canMoveOrDeleteSpaceFolder = () => true;
-      `,
-      "/lib/capabilities": `
-        export const spaceCan = () => true;
-        export const workspaceCan = () => true;
-      `,
-      "/lib/notePermissions": `
-        export const canOrganizeNote = () => true;
-        export const resolveNotePermission = () => "owner";
-        export const sharedNoteBlocksDelete = () => false;
-      `,
       "/ui/dropdown-menu": `
         export const DropdownMenu = ({ children }) => children;
         export const DropdownMenuTrigger = ({ children }) => children;
@@ -132,9 +88,6 @@ async function renderTree(t, direction) {
         export const DropdownMenuSeparator = () => null;
       `,
       "/ui/dialog": "export const ConfirmDialog = () => null;",
-      "/CreateSpaceDialog": "export default function Mock() { return null; }",
-      "/DeleteSpaceDialog": "export default function Mock() { return null; }",
-      "/SpaceSettingsDialog": "export default function Mock() { return null; }",
     },
   });
   const { I18nextProvider } = await vite.ssrLoadModule("react-i18next");
@@ -165,15 +118,13 @@ function openingTagForTitle(markup, title) {
 }
 
 for (const direction of ["ltr", "rtl"]) {
-  test(`private and team folder note titles clear their actions in ${direction}`, async (t) => {
+  test(`folder note titles clear their actions in ${direction}`, async (t) => {
     const markup = await renderTree(t, direction);
 
-    for (const title of [PRIVATE_NOTE_TITLE, TEAM_NOTE_TITLE]) {
-      assert.match(
-        openingTagForTitle(markup, title),
-        /style="padding-inline-end:27px"/,
-        `${title} must reserve the complete logical-end kebab slot`
-      );
-    }
+    assert.match(
+      openingTagForTitle(markup, NOTE_TITLE),
+      /style="padding-inline-end:27px"/,
+      `${NOTE_TITLE} must reserve the complete logical-end kebab slot`
+    );
   });
 }
