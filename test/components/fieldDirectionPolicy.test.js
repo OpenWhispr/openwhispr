@@ -161,7 +161,6 @@ const EXPECTED_NATIVE_FIELD_DIRECTIONS = {
   "src/components/skills/UploadSkillsScreen.tsx": ["inherit"],
   // App or website search input accepts app names in any script or Latin domains.
   "src/components/toneStyle/AppRuleDialog.tsx": ["auto"],
-  "src/components/ui/EmojiPicker.tsx": ["auto"],
   "src/components/ui/LanguageSelector.tsx": ["auto"],
   // A skill's instructions: Markdown prose in any script.
   "src/components/ui/LineNumberedTextarea.tsx": ["auto"],
