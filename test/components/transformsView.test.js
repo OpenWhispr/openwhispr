@@ -26,7 +26,13 @@ async function mount(t, { settings = {}, electronAPI = {} } = {}) {
     updateTransformHotkey: async () => ({ success: true }),
     ...electronAPI,
   });
-  const vite = await createRendererServer(t, { cachePrefix: "openwhispr-transforms-view-" });
+  const vite = await createRendererServer(t, {
+    cachePrefix: "openwhispr-transforms-view-",
+    mockModules: {
+      // The real auth client still uses the window a second after the page unmounts.
+      "/useAuth": "export const useAuth = () => ({ isSignedIn: false, user: null });",
+    },
+  });
   const { default: DictionaryView } = await vite.ssrLoadModule("/components/DictionaryView.tsx");
   // The tab loads its page on demand; loaded here, it renders at once.
   await vite.ssrLoadModule("/components/TransformsView.tsx");
