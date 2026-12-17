@@ -2623,6 +2623,7 @@ async function startRecordingAttempt(
                 const provisional = assignProvisionalSpeaker(decorated);
                 if (
                   current.sessionExpectedCount <= 2 &&
+                  !current.sessionSharedMic &&
                   provisional.speakerIsPlaceholder &&
                   provisional.speaker === `speaker_${sessionSpeakerIndexBase}` &&
                   !provisional.speakerName &&
@@ -2799,6 +2800,31 @@ async function startRecordingAttempt(
       });
       if (mergeCleanup) stopDrainCleanups.push(mergeCleanup);
 
+      // Shared mic turned on mid-call: the calendar invitee's name was only assumed for this
+      // voice. Names the user gave stay.
+      const nameClearedCleanup = window.electronAPI?.onMeetingSpeakerNameCleared?.(
+        ({ speakerId, displayName }) => {
+          if (!acceptsSessionEvents(sessionId) || speakerLocks.has(speakerId)) return;
+          for (const id of speakerIdentifications) {
+            if (id.speakerId === speakerId) id.displayName = null;
+          }
+          if (recentSystemSpeaker?.speakerId === speakerId) recentSystemSpeaker.speakerName = null;
+          if (systemPartialSpeakerIdValue === speakerId) {
+            setSystemPartialSpeakerIdentity(speakerId, null);
+          }
+          const next = useMeetingRecordingStore
+            .getState()
+            .segments.map((seg) =>
+              seg.speaker === speakerId && seg.speakerName === displayName && !seg.speakerLocked
+                ? normalizeTranscriptSegment({ ...seg, speakerName: undefined })
+                : seg
+            );
+          segmentsRefValue = next;
+          useMeetingRecordingStore.setState({ segments: next });
+        }
+      );
+      if (nameClearedCleanup) stopDrainCleanups.push(nameClearedCleanup);
+
       const errorCleanup = window.electronAPI?.onMeetingTranscriptionError?.((err) => {
         if (activeRecordingSessionId !== sessionId) return;
         reportMeetingError(err === "POLICY_UNRESOLVABLE" ? POLICY_UNRESOLVED_STOP : err);
@@ -2839,7 +2865,7 @@ async function startRecordingAttempt(
       );
       if (speakerConfigCleanup) ipcCleanups.push(speakerConfigCleanup);
 
-      if (startResult.oneOnOneAttendee) {
+      if (startResult.oneOnOneAttendee && !useMeetingRecordingStore.getState().sessionSharedMic) {
         // The calendar starts a provisional identity until a voice is heard.
         const speakerId = `speaker_${sessionSpeakerIndexBase}`;
         const { displayName } = startResult.oneOnOneAttendee;

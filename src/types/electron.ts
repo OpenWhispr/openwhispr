@@ -4476,6 +4476,9 @@ declare global {
           }>
         ) => void
       ) => () => void;
+      onMeetingSpeakerNameCleared?: (
+        callback: (data: { speakerId: string; displayName: string }) => void
+      ) => () => void;
       onMeetingSessionSpeakerConfigUpdated?: (
         callback: (config: { enabled: boolean; expectedCount: number; auto?: boolean }) => void
       ) => () => void;

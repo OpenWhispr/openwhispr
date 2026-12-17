@@ -1166,6 +1166,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
     "meeting-speakers-merged",
     (callback) => (_event, data) => callback(data)
   ),
+  onMeetingSpeakerNameCleared: registerListener(
+    "meeting-speaker-name-cleared",
+    (callback) => (_event, data) => callback(data)
+  ),
   onMeetingSessionSpeakerConfigUpdated: registerListener(
     "meeting-session-speaker-config-updated",
     (callback) => (_event, data) => callback(data)

@@ -966,6 +966,86 @@ test("online gemini-gateway diarization finalizes in 0 ms without spawning sherp
   assert.deepEqual(Object.keys(savedEmbeddings[0].buffers).sort(), ["speaker_0", "speaker_1"]);
 });
 
+// A count lowered mid-call only binds what Cloud hears next, so the voices it already told
+// apart are folded after the call, as a local recording's are.
+test("a speaker count the user set folds Cloud's extra voices after the call", () => {
+  const START_MS = 1_770_000_000_000;
+  const at = (seconds) => START_MS + seconds * 1000;
+  const run = (sessionConfig) => {
+    const durations = [];
+    const saved = [];
+    const handlers = Object.assign(Object.create(IPCHandlers.prototype), {
+      diarizationManager: Object.assign(new DiarizationManager(), { isAvailable: () => false }),
+      speakerDiarizationEnabled: true,
+      databaseManager: {
+        getNote: () => null,
+        getGoogleAccounts: () => [],
+        getSpeakerProfiles: () => [],
+        getSpeakerMappings: () => [],
+        remapSpeakers: () => {},
+        saveNoteSpeakerEmbeddings: (_noteId, voices) => saved.push(Object.keys(voices).sort()),
+      },
+      _recordDiarizationClusterDurations: (_noteId, seconds) => durations.push(seconds),
+      _diarizationSpeakerReservations: new Map(),
+    });
+    const heard = [
+      ["speaker_0", 0, 30],
+      ["speaker_1", 40, 60],
+      // Closest to speaker_1.
+      ["speaker_2", 70, 75],
+    ];
+    let payload = null;
+    handlers._startOrSkipDiarization(
+      "session-gateway-cap",
+      null,
+      START_MS,
+      heard.map(([speaker, from, to]) => ({
+        id: speaker,
+        text: `${speaker} talking`,
+        source: "system",
+        speaker,
+        timestamp: at(from),
+        endTimestamp: at(to),
+      })),
+      { isDestroyed: () => false, webContents: { send: (_channel, data) => (payload = data) } },
+      null,
+      { enabled: true, ...sessionConfig },
+      77,
+      "system",
+      0,
+      [],
+      null,
+      {
+        turns: heard.map(([speaker, from, to]) => ({
+          speaker,
+          startMs: at(from),
+          endMs: at(to),
+        })),
+        speakerEmbeddings: {
+          speaker_0: [1, 0, 0],
+          speaker_1: [0, 1, 0],
+          speaker_2: [0, 0.8, 0.6],
+        },
+        speakerDurations: { speaker_0: 30, speaker_1: 20, speaker_2: 5 },
+        liveSpeakerState: null,
+      }
+    );
+    return { speakers: payload.segments.map((row) => row.speaker), durations, saved };
+  };
+
+  const explicit = run({ expectedCount: 3, explicit: true });
+  assert.deepEqual(explicit.speakers, ["speaker_0", "speaker_1", "speaker_1"]);
+  assert.deepEqual(explicit.durations, [{ speaker_0: 30, speaker_1: 25 }]);
+  assert.deepEqual(explicit.saved, [["speaker_0", "speaker_1"]]);
+
+  // Invitees only estimate who spoke, and a count that fits folds nobody.
+  for (const config of [{ expectedCount: 3 }, { expectedCount: 4, explicit: true }]) {
+    const kept = run(config);
+    assert.deepEqual(kept.speakers, ["speaker_0", "speaker_1", "speaker_2"]);
+    assert.deepEqual(kept.durations, [{ speaker_0: 30, speaker_1: 20, speaker_2: 5 }]);
+  }
+});
+
 test("gateway online diarization assigns single-speaker turns via pickSpeakerForWindow, keeps non-negative mic-first timestamps, and lets in-person mic sessions use local PCM diarization", async () => {
   const START_MS = 1_770_000_100_000;
   let localDiarizeCalled = false;

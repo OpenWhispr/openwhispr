@@ -48,6 +48,7 @@ function harness({
   const chunkGates = [];
   const lateStreamingFinals = [];
   const systemAudioWarningWindows = [];
+  const limitChecks = [];
   const win = {
     isDestroyed: () => false,
     webContents: { send: (channel, payload) => sent.push({ channel, payload }) },
@@ -87,6 +88,8 @@ function harness({
     _startOrSkipDiarization: (...args) => diarizations.push(args),
     _resolveMeetingSpeakerIndexBase: () => 0,
     _resolveInitialMeetingSpeakerConfig: () => null,
+    _applyGatewaySpeakerLimit: () => limitChecks.push(true),
+    clearTimeout,
     BrowserWindow: { fromWebContents: () => win },
     ALLOWED_MEETING_PROVIDERS: new Set(["local"]),
     LOCAL_MEETING_CHUNK_INTERVAL_MS: 5000,
@@ -135,6 +138,8 @@ function harness({
     let meetingAecEnabled = false;
     let meetingReconnectPromise = null;
     let cancelMeetingReconnect = null;
+    let gatewayLimitTimer = null;
+    let meetingOneOnOneLink = null;
 
     const noop = () => {};
     const asyncNoop = async () => {};
@@ -262,6 +267,7 @@ function harness({
     holdChunk,
     lateStreamingFinals,
     systemAudioWarningWindows,
+    limitChecks,
     win,
   };
 }
@@ -348,6 +354,13 @@ test("a new session starts with no segments from an earlier one", async () => {
 
   assert.equal(result.success, true);
   assert.deepEqual(plain(api.segments), []);
+});
+
+// Cloud may have connected before the note's count was known, or while it changed.
+test("a start checks that Cloud was given the current speaker count", async () => {
+  const { api, limitChecks } = harness();
+  assert.equal((await api.start({ provider: "local", sessionId: "session-1" })).success, true);
+  assert.equal(limitChecks.length, 1);
 });
 
 test("start sets the mic alignment strategy from the plan, then from the start result", async () => {

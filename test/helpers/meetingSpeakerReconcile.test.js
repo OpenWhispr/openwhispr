@@ -639,8 +639,16 @@ test.describe("automatic speaker mode", () => {
 
   test("toggling sharedMic keeps automatic mode and drops mic capture when turned off", () => {
     let disabledCalls = 0;
+    let unlinkCalls = 0;
+    let cloudLimitChecks = 0;
     self._onMeetingSharedMicDisabled = () => {
       disabledCalls += 1;
+    };
+    self._unlinkOneOnOneAttendee = () => {
+      unlinkCalls += 1;
+    };
+    self._applyGatewaySpeakerLimit = () => {
+      cloudLimitChecks += 1;
     };
     self.activeMeetingSpeakerConfig = { enabled: true, expectedCount: 2, auto: true };
     call("_setSessionSpeakerConfig", {
@@ -656,6 +664,10 @@ test.describe("automatic speaker mode", () => {
       sharedMic: true,
     });
     assert.equal(disabledCalls, 0);
+    assert.equal(unlinkCalls, 1);
+    call("_setSessionSpeakerConfig", { enabled: true, expectedCount: 2, countIsExplicit: false });
+    assert.equal(unlinkCalls, 1, "only turning it on undoes the 1-on-1 link");
+    assert.equal(cloudLimitChecks, 2);
 
     call("_setSessionSpeakerConfig", {
       enabled: true,
@@ -663,6 +675,7 @@ test.describe("automatic speaker mode", () => {
       countIsExplicit: false,
       sharedMic: false,
     });
+    assert.equal(unlinkCalls, 1);
     assert.deepEqual(self.activeMeetingSpeakerConfig, {
       enabled: true,
       expectedCount: 2,

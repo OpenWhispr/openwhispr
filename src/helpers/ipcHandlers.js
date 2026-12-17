@@ -2000,14 +2000,13 @@ class IPCHandlers {
     liveSpeakerIdentifier.setSpeakerLimit(
       resolveLiveSpeakerLimit(config, this._getConfirmedLiveSpeakerCount())
     );
+    this._applyGatewaySpeakerLimit?.();
   }
 
   _setSessionSpeakerConfig(payload) {
     const enabled = payload?.enabled !== false;
-    const sharedMic =
-      typeof payload?.sharedMic === "boolean"
-        ? payload.sharedMic
-        : Boolean(this.activeMeetingSpeakerConfig?.sharedMic);
+    const hadSharedMic = Boolean(this.activeMeetingSpeakerConfig?.sharedMic);
+    const sharedMic = typeof payload?.sharedMic === "boolean" ? payload.sharedMic : hadSharedMic;
     if (payload?.countIsExplicit === true) {
       const expectedCount = Math.max(
         1,
@@ -2036,6 +2035,7 @@ class IPCHandlers {
     liveSpeakerIdentifier.setEnabled(enabled);
     this._setGatewayLiveSpeakerEnabled?.(enabled);
     this._applyLiveSpeakerLimit();
+    if (sharedMic && !hadSharedMic) this._unlinkOneOnOneAttendee?.();
     if (!enabled && typeof this._discardMeetingDiarizationSpools === "function") {
       this._discardMeetingDiarizationSpools();
     } else if (enabled && !sharedMic && typeof this._onMeetingSharedMicDisabled === "function") {
@@ -12222,6 +12222,7 @@ class IPCHandlers {
               }
             : identification
         );
+        if (meetingOneOnOneLink?.speakerId === remove) meetingOneOnOneLink.speakerId = keep;
       }
     };
 
@@ -12402,6 +12403,7 @@ class IPCHandlers {
     };
 
     const captureMeetingDiarizationState = async () => {
+      saveOneOnOneVoiceprint();
       let systemPcmPath = null;
       const systemStartedAt = meetingDiarizationStartedAt;
       let micPcmPath = null;
@@ -12934,6 +12936,7 @@ class IPCHandlers {
     const reconnectMeetingStreams = ({
       restoreOldOnFailure = false,
       failedSource = null,
+      planned = false,
       _followUp = false,
     } = {}) => {
       if (meetingReconnectPromise) {
@@ -12997,7 +13000,10 @@ class IPCHandlers {
           meetingReconnectedAt = 0;
           this._meetingReconnectFollowUpCount = 0;
         }
-        if (!_followUp) {
+        if (planned) {
+          // Nothing dropped, so it uses up none of the allowance for drops.
+          debugLogger.debug("Reconnecting meeting streams for a new speaker limit");
+        } else if (!_followUp) {
           this._meetingReconnectFollowUpCount = 0;
           if (meetingReconnectCount >= MAX_MEETING_RECONNECTS) {
             debugLogger.error("Meeting reconnect limit reached", { count: meetingReconnectCount });
@@ -13278,7 +13284,8 @@ class IPCHandlers {
             meetingTranscriptIncomplete = true;
           }
           resetMeetingReconnectAudio();
-          if (!win.isDestroyed()) {
+          // A planned one that kept the old socket lost nothing worth reporting.
+          if (!win.isDestroyed() && !(planned && canRestoreOld)) {
             // A renewal refused for the session gets a sentinel the renderer explains,
             // instead of the API's bare "Invalid session" (#2427).
             win.webContents.send(
@@ -13297,6 +13304,34 @@ class IPCHandlers {
       });
       meetingReconnectPromise = tracked;
       return tracked;
+    };
+
+    // OpenWhispr Cloud takes the speaker limit only as the system track connects, so a
+    // changed one needs a new connection, seeded with the voices heard so far. Waits for
+    // the last of a run of stepper presses.
+    const GATEWAY_LIMIT_SETTLE_MS = 1000;
+    let gatewayLimitTimer = null;
+    this._applyGatewaySpeakerLimit = () => {
+      clearTimeout(gatewayLimitTimer);
+      gatewayLimitTimer = setTimeout(async () => {
+        // A reconnect under way may have read the limit before it changed.
+        await meetingReconnectPromise?.catch(() => {});
+        const sentLimit = this._meetingSystemStreaming?.speakerDiarizationOptions?.maxSpeakers;
+        if (
+          !meetingConnectionWin ||
+          !this._gatewayOnlineDiarizationActive ||
+          !resolveDiarizationEnabled() ||
+          sentLimit == null ||
+          sentLimit === resolveSessionSpeakerLimit().maxSpeakers
+        ) {
+          return;
+        }
+        await reconnectMeetingStreams({
+          restoreOldOnFailure: true,
+          failedSource: "system",
+          planned: true,
+        });
+      }, GATEWAY_LIMIT_SETTLE_MS);
     };
 
     // Runs inside a start the policy already allowed, or a live meeting.
@@ -13858,6 +13893,8 @@ class IPCHandlers {
     let meetingAecEnabled = false;
     let meetingOneOnOneAttendee = null;
     let meetingOneOnOneProfileBound = false;
+    // The remote voice taken for the 1-on-1 attendee: { speakerId, embedding }.
+    let meetingOneOnOneLink = null;
     let meetingOneOnOneConfirmedTurns = 0;
     let meetingOneOnOneConfirmedSeconds = 0;
     let meetingNoteId = null;
@@ -13947,26 +13984,47 @@ class IPCHandlers {
         ? meetingGatewaySpeakerEmbeddings.get(speakerId) || null
         : liveSpeakerIdentifier.getSpeakerEmbedding(speakerId);
       if (!embedding) return;
-      try {
-        const buffer = Buffer.from(embedding.buffer, embedding.byteOffset, embedding.byteLength);
-        const profile = this.databaseManager.upsertSpeakerProfile(
+      meetingOneOnOneLink = { speakerId, embedding: new Float32Array(embedding) };
+      if (this._gatewayOnlineDiarizationActive) {
+        meetingGatewaySpeakerNames.set(speakerId, meetingOneOnOneAttendee.displayName);
+      } else {
+        liveSpeakerIdentifier.mapSpeaker(
+          speakerId,
+          null,
           meetingOneOnOneAttendee.displayName,
-          meetingOneOnOneAttendee.email,
-          buffer
+          null
+        );
+      }
+      meetingOneOnOneProfileBound = true;
+    };
+    // A voice match leaves a profile, the user's own naming a note.
+    const hasConfirmedGatewayName = (speakerId) =>
+      meetingGatewaySpeakerProfiles.has(speakerId) || meetingGatewaySpeakerNoteIds.has(speakerId);
+    // Waits for the end of the recording: until then, turning Shared mic on can still say
+    // the voice isn't the attendee's.
+    const saveOneOnOneVoiceprint = () => {
+      const link = meetingOneOnOneLink;
+      meetingOneOnOneLink = null;
+      if (!link) return;
+      const { speakerId, embedding } = link;
+      const { displayName, email } = meetingOneOnOneAttendee;
+      const liveSpeaker = meetingLiveSpeakerState?.[speakerId];
+      const namedSince = this._gatewayOnlineDiarizationActive
+        ? hasConfirmedGatewayName(speakerId)
+        : liveSpeaker?.profileId != null || liveSpeaker?.noteId != null;
+      if (namedSince) return;
+      try {
+        const profile = this.databaseManager.upsertSpeakerProfile(
+          displayName,
+          email,
+          Buffer.from(embedding.buffer)
         );
         this.broadcastUpdatedProfileNotes?.();
         if (this._gatewayOnlineDiarizationActive) {
           meetingGatewaySpeakerProfiles.set(speakerId, profile.id);
-          meetingGatewaySpeakerNames.set(speakerId, meetingOneOnOneAttendee.displayName);
-        } else {
-          liveSpeakerIdentifier.mapSpeaker(
-            speakerId,
-            profile.id,
-            meetingOneOnOneAttendee.displayName,
-            null
-          );
+        } else if (liveSpeaker) {
+          liveSpeaker.profileId = profile.id;
         }
-        meetingOneOnOneProfileBound = true;
       } catch (error) {
         debugLogger.warn(
           "1-on-1 attendee profile binding failed",
@@ -13974,6 +14032,37 @@ class IPCHandlers {
           "speaker"
         );
       }
+    };
+    // With Shared mic on the attendee may be in the room, so the remote voice is no longer
+    // taken for them. A name from a voice match or the user stays.
+    this._unlinkOneOnOneAttendee = () => {
+      if (!meetingOneOnOneAttendee) return;
+      const { displayName } = meetingOneOnOneAttendee;
+      const speakerId = meetingOneOnOneLink?.speakerId ?? `speaker_${meetingSpeakerIndexBase}`;
+      meetingOneOnOneLink = null;
+      meetingOneOnOneProfileBound = false;
+      meetingOneOnOneConfirmedTurns = 0;
+      meetingOneOnOneConfirmedSeconds = 0;
+
+      if (this._gatewayOnlineDiarizationActive) {
+        if (hasConfirmedGatewayName(speakerId)) return;
+        meetingGatewaySpeakerNames.delete(speakerId);
+      } else if (!liveSpeakerIdentifier.clearAssumedName(speakerId)) {
+        return;
+      }
+      for (const identification of meetingLiveIdentifications) {
+        if (identification.speakerId === speakerId) identification.displayName = null;
+      }
+      for (const segment of meetingDiarizationSegments) {
+        if (
+          segment.speaker === speakerId &&
+          segment.speakerName === displayName &&
+          canAutoRelabelSpeaker(segment)
+        ) {
+          delete segment.speakerName;
+        }
+      }
+      broadcastToWindows("meeting-speaker-name-cleared", { speakerId, displayName });
     };
     const dispatchMeetingAudioBuffer = (
       buffer,
@@ -15481,6 +15570,7 @@ class IPCHandlers {
       this._meetingLiveSpeakerClock = null;
       meetingOneOnOneAttendee = null;
       meetingOneOnOneProfileBound = false;
+      meetingOneOnOneLink = null;
       meetingOneOnOneConfirmedTurns = 0;
       meetingOneOnOneConfirmedSeconds = 0;
       meetingNoteId = null;
@@ -15676,6 +15766,7 @@ class IPCHandlers {
     };
 
     const stopMeetingReconnect = () => {
+      clearTimeout(gatewayLimitTimer);
       meetingConnectionWin = null;
       const cancel = cancelMeetingReconnect;
       cancelMeetingReconnect = null;
@@ -16470,6 +16561,9 @@ class IPCHandlers {
           armMeetingSystemAudioSilenceTimer(meetingConnectionWin, result.systemAudioStrategy);
           startMeetingSystemAudioWatchdog(meetingConnectionWin, result.systemAudioStrategy);
         }
+        // The connection may predate the count: warmed up before its note was known, or
+        // still opening when the count changed.
+        this._applyGatewaySpeakerLimit();
         return {
           ...result,
           sessionId: recordingSessionId,
@@ -16513,6 +16607,7 @@ class IPCHandlers {
         resetMeetingHallucinationGuard();
         meetingOneOnOneAttendee = resolveOneOnOneAttendeeForNote(options.noteId);
         meetingOneOnOneProfileBound = false;
+        meetingOneOnOneLink = null;
         meetingOneOnOneConfirmedTurns = 0;
         meetingOneOnOneConfirmedSeconds = 0;
         meetingNoteId = options.noteId ?? null;
@@ -22742,7 +22837,7 @@ class IPCHandlers {
         const speakerEmb = require("./speakerEmbeddings");
         const similarity = (a, b) => speakerEmb.cosineSimilarity(a, b);
 
-        const gatewayTurnsSec = gatewayOnlineDiarization.turns
+        let gatewayTurnsSec = gatewayOnlineDiarization.turns
           .filter((t) => !t.tentative && Number.isFinite(t.startMs) && Number.isFinite(t.endMs))
           .map((t) => ({
             speaker: t.speaker,
@@ -22750,6 +22845,33 @@ class IPCHandlers {
             end: toSeconds(t.endMs),
           }))
           .filter((t) => t.end > t.start);
+        let rawEmbeddings = gatewayOnlineDiarization.speakerEmbeddings || {};
+        let { speakerDurations } = gatewayOnlineDiarization;
+
+        // A limit lowered mid-call binds new speech only, so voices heard before can still
+        // outnumber a count the user set. Invitees only estimate it, so theirs folds nobody.
+        let foldedInto = new Map();
+        if (sessionConfig?.explicit) {
+          const { capSpeakerClustersByVoice } = require("./diarizationPolicy");
+          const voices = new Map(
+            Object.entries(rawEmbeddings).map(([id, voice]) => [id, new Float32Array(voice)])
+          );
+          const speakerCap = this._resolveSpeakerCap({ sessionConfig, diarizedSource: "system" });
+          const capped = capSpeakerClustersByVoice(gatewayTurnsSec, speakerCap, voices, similarity);
+          if (capped !== gatewayTurnsSec) {
+            foldedInto = new Map(gatewayTurnsSec.map((t, i) => [t.speaker, capped[i].speaker]));
+            gatewayTurnsSec = capped;
+            rawEmbeddings = Object.fromEntries(
+              Array.from(voices, ([id, voice]) => [id, Array.from(voice)])
+            );
+            const combined = {};
+            for (const [id, seconds] of Object.entries(speakerDurations || {})) {
+              const keptId = foldedInto.get(id) ?? id;
+              combined[keptId] = (combined[keptId] || 0) + seconds;
+            }
+            speakerDurations = combined;
+          }
+        }
         const identitySpeakerMap = new Map(gatewayTurnsSec.map((t) => [t.speaker, t.speaker]));
 
         const enrichedSegments = kept.flatMap((seg) => {
@@ -22771,9 +22893,9 @@ class IPCHandlers {
               });
             if (parts) return parts;
             const bestSpeaker =
-              segEnd > 0
+              (segEnd > 0
                 ? pickSpeakerForWindow(seg.timestamp, segEnd, gatewayTurnsSec, 5.0).speaker
-                : null;
+                : null) ?? foldedInto.get(seg.speaker);
             if (bestSpeaker) {
               const mappedSpeaker = identitySpeakerMap.get(bestSpeaker) || bestSpeaker;
               applyConfirmedSpeaker(enriched, {
@@ -22788,14 +22910,10 @@ class IPCHandlers {
           return [enriched];
         });
 
-        const rawEmbeddings = gatewayOnlineDiarization.speakerEmbeddings || {};
         const speakerEmbeddingsMap = Object.keys(rawEmbeddings).length > 0 ? rawEmbeddings : null;
 
         if (noteId != null && speakerEmbeddingsMap) {
-          this._recordDiarizationClusterDurations(
-            noteId,
-            gatewayOnlineDiarization.speakerDurations
-          );
+          this._recordDiarizationClusterDurations(noteId, speakerDurations);
         }
 
         const gatewayMaxNumeric = resolveSpeakerIndexBase(secondaryMicIndexBase, [

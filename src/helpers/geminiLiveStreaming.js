@@ -462,6 +462,14 @@ class GeminiLiveStreaming {
     this._isGatewaySession = Boolean(mode !== "byok" && gatewayEndpoint);
     if (options.speakerDiarizationOptions !== undefined) {
       this.speakerDiarizationOptions = options.speakerDiarizationOptions;
+      // The next connection is seeded from here, so a voice that stays quiet on this one
+      // must not be forgotten: its speaker number would go to someone else.
+      for (const { speakerId, embedding } of this.speakerDiarizationOptions?.seedSpeakers || []) {
+        const voice = decodeGatewaySpeakerEmbedding(embedding);
+        if (voice && !this._gatewaySpeakerEmbeddings.has(speakerId)) {
+          this._gatewaySpeakerEmbeddings.set(speakerId, voice);
+        }
+      }
     }
     if (
       options.preserveTranscript &&

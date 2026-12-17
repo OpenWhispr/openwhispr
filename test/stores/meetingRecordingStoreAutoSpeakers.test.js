@@ -22,7 +22,12 @@ const START_ARGS = {
 
 function createElectronAPI() {
   const noopListener = () => () => {};
-  const state = { segmentCallback: null, speakerCallback: null, configCallback: null };
+  const state = {
+    segmentCallback: null,
+    speakerCallback: null,
+    configCallback: null,
+    nameCleared: null,
+  };
   const api = {
     pushedConfigs: [],
     checkSystemAudioAccess: async () => ({
@@ -59,6 +64,12 @@ function createElectronAPI() {
       };
     },
     onMeetingSpeakersMerged: noopListener,
+    onMeetingSpeakerNameCleared: (callback) => {
+      state.nameCleared = callback;
+      return () => {
+        state.nameCleared = null;
+      };
+    },
     onMeetingSessionSpeakerConfigUpdated: (callback) => {
       state.configCallback = callback;
       return () => {
@@ -72,8 +83,13 @@ function createElectronAPI() {
   return { api, state };
 }
 
-async function startMeeting(t, startArgs = {}) {
+async function startMeeting(t, startArgs = {}, startResult = {}) {
   const { api, state } = createElectronAPI();
+  const start = api.meetingTranscriptionStart;
+  api.meetingTranscriptionStart = async (options) => ({
+    ...(await start(options)),
+    ...startResult,
+  });
   let store = null;
   // Registered before the globals so the recording stops while `window` still exists.
   t.after(() => store?.stopRecording());
@@ -92,6 +108,7 @@ async function startMeeting(t, startArgs = {}) {
     final: (segment) => state.segmentCallback({ type: "final", ...segment }),
     partial: (segment) => state.segmentCallback({ type: "partial", ...segment }),
     configUpdated: (config) => state.configCallback(config),
+    nameCleared: (data) => state.nameCleared(data),
     lockSpeaker: store.lockSpeaker,
     setSessionExpectedCount: store.setSessionExpectedCount,
     setSessionSharedMic: store.setSessionSharedMic,
@@ -401,6 +418,58 @@ test("setSessionSharedMic pushes immediately, preserves auto mode, and is not dr
   });
 });
 
+test("Shared mic turned on mid-call takes the assumed invitee's name off the remote voice", async (t) => {
+  const { identify, final, partial, rows, store, setSessionSharedMic, nameCleared } =
+    await startMeeting(t, {}, { oneOnOneAttendee: { displayName: "Jordan" } });
+  const row = (text, from, to) =>
+    final({ text, source: "system", timestamp: T + from, endTimestamp: T + to });
+  identify(A(T, T + 5000, "Jordan"));
+  row("Hi there", 0, 4000);
+  partial({ text: "And", source: "system" });
+  assert.equal(rows()[0].speakerName, "Jordan");
+  assert.equal(store().systemPartialSpeakerName, "Jordan");
+
+  setSessionSharedMic(true);
+  nameCleared({ speakerId: "speaker_0", displayName: "Jordan" });
+  assert.equal(rows()[0].speaker, "speaker_0");
+  assert.equal(rows()[0].speakerName, undefined);
+  assert.equal(store().systemPartialSpeakerName, null);
+
+  // Neither a voice heard before the toggle nor the calendar names the next line.
+  row("Much later", 60_000, 62_000);
+  row("And one more", 4200, 4900);
+  assert.deepEqual(
+    rows().map((segment) => segment.speakerName),
+    [undefined, undefined, undefined]
+  );
+});
+
+test("the line spoken after Shared mic is turned on doesn't carry the invitee's name over", async (t) => {
+  const { identify, final, partial, store, setSessionSharedMic, nameCleared } = await startMeeting(
+    t,
+    {},
+    { oneOnOneAttendee: { displayName: "Jordan" } }
+  );
+  identify(A(T, T + 5000, "Jordan"));
+  final({ text: "Hi there", source: "system", timestamp: T, endTimestamp: T + 4000 });
+  setSessionSharedMic(true);
+  nameCleared({ speakerId: "speaker_0", displayName: "Jordan" });
+  partial({ text: "And", source: "system" });
+  assert.equal(store().systemPartialSpeakerId, "speaker_0");
+  assert.equal(store().systemPartialSpeakerName, null);
+});
+
+test("a name the user gave stays when Shared mic is turned on", async (t) => {
+  const { identify, final, rows, lockSpeaker, setSessionSharedMic, nameCleared } =
+    await startMeeting(t, {}, { oneOnOneAttendee: { displayName: "Jordan" } });
+  identify(A(T, T + 5000, "Jordan"));
+  final({ text: "Hi there", source: "system", timestamp: T, endTimestamp: T + 4000 });
+  lockSpeaker("speaker_0", "Jordan");
+  setSessionSharedMic(true);
+  nameCleared({ speakerId: "speaker_0", displayName: "Jordan" });
+  assert.equal(rows()[0].speakerName, "Jordan");
+});
+
 test("Shared mic toggled ON during startup is forwarded to main once start resolves and resets on the next recording", async (t) => {
   const { api, state } = createElectronAPI();
   let resolveStart;
@@ -414,6 +483,7 @@ test("Shared mic toggled ON during startup is forwarded to main once start resol
           systemAudioMode: "native",
           systemAudioStrategy: "native",
           speakerIndexBase: options.speakerIndexBase,
+          oneOnOneAttendee: { displayName: "Jordan" },
         });
     });
   };
@@ -437,6 +507,11 @@ test("Shared mic toggled ON during startup is forwarded to main once start resol
   resolveStart();
   assert.equal(await startPromise, true);
   assert.equal(mod.useMeetingRecordingStore.getState().sessionSharedMic, true);
+  assert.equal(
+    mod.useMeetingRecordingStore.getState().systemPartialSpeakerName,
+    null,
+    "the invitee may be in the room, so the remote voice isn't given their name"
+  );
   assert.equal(api.pushedConfigs.at(-1)?.sharedMic, true);
   assert.ok(startCalls[0].sessionId);
   assert.equal(api.pushedConfigs.at(-1).sessionId, startCalls[0].sessionId);

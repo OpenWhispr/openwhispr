@@ -2155,6 +2155,7 @@ test("online speakerDiarization extension: sent only on gateway, omitted on dire
     assert.equal(readyEvents.length, 1);
 
     // Wait a tick for post-setupComplete messages to process after cold-start flush sets captureClock.firstSampleAt.
+    while (!summaryEvents.length) await new Promise((resolve) => setImmediate(resolve));
     client.handleMessage(
       JSON.stringify({
         serverContent: {
@@ -2198,6 +2199,26 @@ test("online speakerDiarization extension: sent only on gateway, omitted on dire
       { speakerId: "speaker_1", embedding: encodeVec(vec1) },
     ]);
 
+    // A changed speaker count opens a new client, which seeds the one after it with every
+    // voice it was given, even one that stayed quiet meanwhile.
+    const next = new GeminiLiveStreaming({ now: () => clock });
+    await next.connect({
+      mode: "openwhispr",
+      token: "next_gateway_token_1234567890",
+      gatewayUrl,
+      meetingMode: true,
+      inputSampleRate: 24000,
+      speakerDiarizationOptions: {
+        enabled: true,
+        maxSpeakers: 3,
+        seedSpeakers: client.getSeedSpeakers(),
+      },
+    });
+    assert.equal(setupMessages[2].speakerDiarization.maxSpeakers, 3);
+    assert.equal(next.getSeedSpeakers().length, 2);
+    assert.deepEqual(next.getSeedSpeakers(), client.getSeedSpeakers());
+
+    await next.disconnect({ commit: false });
     await client.disconnect({ commit: false });
   } finally {
     await new Promise((resolve) => server.close(resolve));
