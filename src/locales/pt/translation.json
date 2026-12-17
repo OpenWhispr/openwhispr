@@ -118,6 +118,42 @@
       "title": "Erro de inicialização do OpenWhispr",
       "message": "Falha ao iniciar o aplicativo:\n\n{{error}}\n\nPor favor, reporte este problema."
     },
+    "sandboxError": {
+      "title": "Não foi possível iniciar o OpenWhispr",
+      "message": "O Windows interrompeu os processos em sandbox do OpenWhispr, então a janela não pôde ser aberta.",
+      "cause": "Isso geralmente significa que falta na pasta do OpenWhispr uma permissão de que os apps em sandbox do Windows precisam.",
+      "repairHint": "O reparo adiciona essa permissão à pasta e reinicia o OpenWhispr.",
+      "reinstallHint": "Reinstalar o OpenWhispr adiciona essa permissão.",
+      "programFilesHint": "O OpenWhispr está instalado em Program Files, que já dá aos apps em sandbox do Windows a permissão de que precisam, então foi outra coisa que os interrompeu. A página de ajuda explica o que verificar e como reportar o problema.",
+      "codeIntegrityHint": "O Controle Inteligente de Aplicativos ou uma política do App Control bloqueou parte do OpenWhispr.",
+      "processes": "Processos interrompidos:",
+      "processLine": "{{process}}: {{reason}}, código de saída {{exitCode}}",
+      "noProcesses": "Nenhum processo informou por que foi interrompido.",
+      "error": "Erro: {{error}}",
+      "logPath": "Os detalhes foram salvos em {{path}}",
+      "afterRepair": {
+        "message": "O OpenWhispr ainda não consegue iniciar após o reparo das permissões.",
+        "detail": "A permissão da pasta foi adicionada, mas o Windows ainda interrompeu os processos em sandbox do OpenWhispr. A página de ajuda explica o que mais verificar e como reportar o problema."
+      },
+      "repairFailed": {
+        "message": "O OpenWhispr não conseguiu reparar as permissões da pasta.",
+        "detail": "Execute este comando no Prompt de Comando, como administrador se o OpenWhispr estiver instalado para todos os usuários, e inicie o OpenWhispr novamente:",
+        "reinstall": "Reinstalar o OpenWhispr também adiciona essa permissão.",
+        "reason": "Motivo: {{reason}}",
+        "reasons": {
+          "timedOut": "O icacls não terminou a tempo.",
+          "couldNotRun": "Não foi possível executar o icacls ({{code}}).",
+          "accessDenied": "O Windows negou o acesso à pasta.",
+          "exitCode": "O icacls foi encerrado com o código de saída {{exitCode}}."
+        }
+      },
+      "buttons": {
+        "repair": "Reparar permissões e reiniciar",
+        "help": "Obter ajuda",
+        "copyCommand": "Copiar comando",
+        "quit": "Sair"
+      }
+    },
     "globeHotkey": {
       "title": "Atalho Globe indisponível",
       "message": "OpenWhispr não conseguiu ativar o atalho da tecla Globe.",

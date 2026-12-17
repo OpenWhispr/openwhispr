@@ -118,6 +118,42 @@
       "title": "OpenWhispr-Startfehler",
       "message": "Die Anwendung konnte nicht gestartet werden:\n\n{{error}}\n\nBitte melden Sie dieses Problem."
     },
+    "sandboxError": {
+      "title": "OpenWhispr kann nicht starten",
+      "message": "Windows hat die Sandbox-Prozesse von OpenWhispr beendet, daher konnte das Fenster nicht geöffnet werden.",
+      "cause": "Meist fehlt dem OpenWhispr-Ordner eine Berechtigung, die Windows für Apps in einer Sandbox benötigt.",
+      "repairHint": "Die Reparatur fügt dem Ordner diese Berechtigung hinzu und startet OpenWhispr neu.",
+      "reinstallHint": "Eine Neuinstallation von OpenWhispr fügt diese Berechtigung hinzu.",
+      "programFilesHint": "OpenWhispr ist im Ordner Program Files installiert. Dort ist die Berechtigung, die Windows für Apps in einer Sandbox benötigt, bereits vorhanden, also hat etwas anderes die Sandbox-Prozesse von OpenWhispr beendet. Auf der Hilfeseite erfahren Sie, was Sie prüfen können und wie Sie das Problem melden.",
+      "codeIntegrityHint": "Die intelligente App-Steuerung oder eine App-Control-Richtlinie hat einen Teil von OpenWhispr blockiert.",
+      "processes": "Beendete Prozesse:",
+      "processLine": "{{process}}: {{reason}}, Exitcode {{exitCode}}",
+      "noProcesses": "Kein Prozess hat gemeldet, warum er beendet wurde.",
+      "error": "Fehler: {{error}}",
+      "logPath": "Details wurden in {{path}} gespeichert",
+      "afterRepair": {
+        "message": "OpenWhispr kann auch nach der Reparatur der Berechtigungen nicht starten.",
+        "detail": "Die Ordnerberechtigung wurde hinzugefügt, aber Windows hat die Sandbox-Prozesse von OpenWhispr weiterhin beendet. Auf der Hilfeseite erfahren Sie, was Sie noch prüfen können und wie Sie das Problem melden."
+      },
+      "repairFailed": {
+        "message": "OpenWhispr konnte die Ordnerberechtigungen nicht reparieren.",
+        "detail": "Führen Sie diesen Befehl in der Eingabeaufforderung aus, als Administrator, wenn OpenWhispr für alle Benutzer installiert ist, und starten Sie OpenWhispr dann erneut:",
+        "reinstall": "Eine Neuinstallation von OpenWhispr fügt diese Berechtigung ebenfalls hinzu.",
+        "reason": "Grund: {{reason}}",
+        "reasons": {
+          "timedOut": "icacls wurde nicht rechtzeitig beendet.",
+          "couldNotRun": "icacls konnte nicht ausgeführt werden ({{code}}).",
+          "accessDenied": "Windows hat den Zugriff auf den Ordner verweigert.",
+          "exitCode": "icacls wurde mit Exitcode {{exitCode}} beendet."
+        }
+      },
+      "buttons": {
+        "repair": "Berechtigungen reparieren und neu starten",
+        "help": "Hilfe",
+        "copyCommand": "Befehl kopieren",
+        "quit": "Beenden"
+      }
+    },
     "globeHotkey": {
       "title": "Globe-Hotkey nicht verfügbar",
       "message": "OpenWhispr konnte den Globe-Hotkey nicht aktivieren.",

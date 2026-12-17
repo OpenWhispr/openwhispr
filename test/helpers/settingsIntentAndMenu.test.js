@@ -76,6 +76,7 @@ function loadWindowManager() {
     "./onboardingWindowBounds": {},
     "./onboardingInputPolicy": {},
     "./hotkeyRepeatGate": {},
+    "./windowsSandboxStartup": require("../../src/helpers/windowsSandboxStartup"),
     url: require("node:url"),
   };
   const module = { exports: {} };
