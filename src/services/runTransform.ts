@@ -12,7 +12,7 @@ import {
 } from "../stores/enterpriseIdentityStore";
 import { resolveModeProvider } from "../helpers/dictationRouting";
 import { createSelectionCompletionMarker } from "../helpers/selectionEditing";
-import { stripThinkingTags } from "../helpers/stripThinking";
+import { stripLeadingThinking } from "../helpers/stripThinking";
 import {
   TRANSFORM_LOCAL_RESPONSE_FORMAT,
   buildHostedTransformSystemPrompt,
@@ -141,6 +141,7 @@ export async function runTransformOnText({
     busyWaitMs: MODEL_BUSY_WAIT_MS,
     temperature: 0.2,
     requireCompleteOutput: true,
+    keepQuotedThinking: true,
     ...(local
       ? {
           responseFormat: {
@@ -170,7 +171,7 @@ export async function runTransformOnText({
       config
     );
     signal.throwIfAborted();
-    const cleaned = local ? result : stripThinkingTags(result);
+    const cleaned = local ? result : stripLeadingThinking(result);
     return extractTransformReplacement(cleaned, {
       local,
       completionMarker: marker,

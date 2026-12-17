@@ -2029,6 +2029,7 @@ export const useAudioRecording = (toast, options = {}) => {
     stopRecording: performStopRecording,
     cancelRecording,
     cancelProcessing,
+    cancelTransform,
     toggleListening,
     getAudioLevel,
   };

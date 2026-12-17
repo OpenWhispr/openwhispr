@@ -28,7 +28,7 @@ export default class FakeAudioManager {
   setTranslationRequested() {}
   async startRecording() { this.starts += 1; return true; }
   async safePaste(text, options) { this.pastes.push([text, options]); return { pasted: true }; }
-  cancelProcessing() { return false; }
+  cancelProcessing() { this.cancelled = true; return true; }
   cleanup() {}
 }
 `;
@@ -274,6 +274,17 @@ test("Escape drops the reply, releases the selection and frees the next press", 
   assert.deepEqual(h.toasts, []);
   await h.press();
   assert.equal(h.runs.length, 2);
+});
+
+// Main sends the cancel key's message when the control panel loads too.
+test("cancelTransform stops a transform and leaves a dictation being transcribed alone", async (t) => {
+  const h = await mount(t);
+  await h.settle(() => assert.equal(h.recording().cancelTransform(), false));
+  assert.equal(h.manager.cancelled, undefined);
+  await h.press();
+  await h.settle(() => assert.equal(h.recording().cancelTransform(), true));
+  assert.equal(h.runs[0].signal.aborted, true);
+  assert.equal(h.manager.cancelled, undefined);
 });
 
 test("a token rotation leaves a transform running; another account stops it and says why", async (t) => {

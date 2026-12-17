@@ -43,6 +43,7 @@ async function mount(t, settings = {}) {
     set: (next) => useSettingsStore.setState(next),
     setPolicy: (policy) => usePolicyStore.setState({ status: "managed", policy }),
     replyWith: (next) => (reply = next),
+    useRealService: () => delete service.processText,
     run: (options = {}) =>
       runTransformOnText({
         transformId: "polish",
@@ -162,4 +163,34 @@ test("hosted transform strips leaked thinking tags before extracting the replace
   const h = await mount(t, { ...OPENAI, cleanupDisableThinking: false });
   h.replyWith(({ marker }) => `<think>internal reasoning</think>Clean sentence.${marker}`);
   assert.equal(await h.run(), "Clean sentence.");
+});
+
+test("a transform keeps <think> tags that are part of the user's text", async (t) => {
+  const h = await mount(t, OPENAI);
+  for (const text of [
+    "Wrap your reasoning in <think>step by step</think> tags.",
+    "Open your reply with a <think> tag.",
+  ]) {
+    h.replyWith(({ marker }) => `<think>internal reasoning</think>${text}${marker}`);
+    assert.equal(await h.run({ selectedText: text }), text);
+    h.replyWith(({ marker }) => `${text}${marker}`);
+    assert.equal(await h.run({ selectedText: text }), text);
+  }
+  assert.equal(h.requests[0].config.keepQuotedThinking, true);
+});
+
+test("a self-hosted model's reply keeps the user's <think> tags too", async (t) => {
+  const h = await mount(t, {
+    cleanupMode: "self-hosted",
+    cleanupRemoteUrl: "http://127.0.0.1:11434/v1",
+    cleanupModel: "local-model",
+  });
+  h.useRealService();
+  const text = "Wrap your reasoning in <think>step by step</think> tags.";
+  t.mock.method(globalThis, "fetch", async (_url, { body }) => {
+    const marker = JSON.parse(body).messages[0].content.match(/completion marker[^:]*: (\S+)/)[1];
+    const content = `<think>internal reasoning</think>${text}${marker}`;
+    return Response.json({ choices: [{ message: { content }, finish_reason: "stop" }] });
+  });
+  assert.equal(await h.run({ selectedText: text }), text);
 });

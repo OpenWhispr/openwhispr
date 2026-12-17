@@ -195,6 +195,7 @@ export default function App() {
     toggleListening,
     cancelRecording,
     cancelProcessing,
+    cancelTransform,
     getAudioLevel,
   } = recording;
   const isVisuallyProcessing = isProcessing || isPreparing || isStopping;
@@ -284,20 +285,20 @@ export default function App() {
   }, []);
 
   const isRecordingRef = useRef(isRecording);
-  const isProcessingRef = useRef(isProcessing);
 
   useLayoutEffect(() => {
     isRecordingRef.current = isRecording;
-    isProcessingRef.current = isProcessing;
-  }, [isRecording, isProcessing]);
+  }, [isRecording]);
 
+  // Main also sends this when the control panel loads, so a dictation already
+  // being transcribed must outlive it.
   useEffect(() => {
     const unsubscribe = window.electronAPI?.onCancelHotkeyPressed?.(() => {
       if (isRecordingRef.current) cancelRecording();
-      else if (isProcessingRef.current) cancelProcessing();
+      else cancelTransform();
     });
     return () => unsubscribe?.();
-  }, [cancelRecording, cancelProcessing]);
+  }, [cancelRecording, cancelTransform]);
 
   // The Agent companion pill's cancel button routes here: only this renderer
   // owns the recording, so it decides what "cancel" means at arrival time.

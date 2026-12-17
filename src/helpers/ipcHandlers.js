@@ -7494,8 +7494,9 @@ class IPCHandlers {
             }
           }
 
-          // Re-register non-dictation slots (meeting, agent, translation) that were unregistered on capture enter
-          for (const [slot, info] of hotkeyManager.slots) {
+          // Re-register non-dictation slots (meeting, agent, translation) that were unregistered on capture enter.
+          // Over a copy: KDE removes a transform's slot and adds it back, which a live Map would visit forever.
+          for (const [slot, info] of [...hotkeyManager.slots]) {
             const hotkeys = info?.hotkeys || [];
             if (
               slot === "dictation" ||
@@ -8993,7 +8994,7 @@ class IPCHandlers {
         const requestId =
           typeof config?.requestId === "string" && config.requestId.trim()
             ? config.requestId.trim()
-            : null;
+            : crypto.randomUUID();
         const controller = this._anthropicReasoningRequests.begin(sender.id, requestId);
         const cancelOnDestroy = () =>
           this._anthropicReasoningRequests.cancel(sender.id, requestId, controller);
