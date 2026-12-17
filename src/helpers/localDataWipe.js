@@ -236,6 +236,7 @@ async function removeLocalData({
 }) {
   const { isAuditFileName } = require("./meetingAuditLog");
   const errors = [];
+  const leftBehind = [];
   const notesLeft = [];
   let retryNotes = false;
   const keep = path.isAbsolute(auditLogPath ?? "")
@@ -255,7 +256,7 @@ async function removeLocalData({
       }
       const link = await fs.promises.readlink(target).catch(() => null);
       await fs.promises.rm(target, { recursive: true, force: true, maxRetries: 3 });
-      if (link !== null) errors.push(`${name}: it led to ${link}, which wasn't removed`);
+      if (link !== null) leftBehind.push(`${name}: it led to ${link}, which wasn't removed`);
     } catch (error) {
       if (!(othersMayOwn && ["EPERM", "EACCES"].includes(error.code))) {
         errors.push(`${name}: ${error.message}`);
@@ -334,7 +335,11 @@ async function removeLocalData({
     errors.push(`product events: ${error.message}`);
   }
 
-  return { errors, notesLeft, retryNotes };
+  // When retryNotes is true the database stays, so the next launch will re-check
+  // every mirrored folder; only fold notesLeft into leftBehind once the DB is gone.
+  if (!retryNotes) leftBehind.push(...notesLeft);
+
+  return { errors, leftBehind, retryNotes };
 }
 
 function requestWorkspaceRemovalWipe(userDataPath, removal) {
@@ -407,7 +412,17 @@ async function wipeLocalDataOnLaunch({
   const state = readLaunchState(statePath, { token, tokenKnown }, logger);
   const wipeToken = token !== null && state.token !== token ? token : null;
   const removal = state.pendingRemoval ?? null;
-  if (!wipeToken && !removal) return false;
+  if (!wipeToken && !removal) {
+    if (tokenKnown && (state.notesRetried || state.leftBehind)) {
+      const clean = { ...state };
+      delete clean.notesRetried;
+      delete clean.leftBehind;
+      try {
+        writeState(statePath, clean);
+      } catch {}
+    }
+    return false;
+  }
 
   const trigger = removal ? "workspace-removal" : "device-policy";
   logger.warn("Wiping local data", { trigger, includeModels });
@@ -421,7 +436,7 @@ async function wipeLocalDataOnLaunch({
   // Wait for open log handles to close before removing logs/ (required on Windows).
   await logger.close();
 
-  const { errors, notesLeft, retryNotes } = await removeLocalData({
+  const { errors, leftBehind, retryNotes } = await removeLocalData({
     includeModels,
     roots,
     auditLogPath,
@@ -460,21 +475,21 @@ async function wipeLocalDataOnLaunch({
     } catch (error) {
       errors.push(`wipe record: ${error.message}`);
     }
-  } else if (retryNotes || notesLeft.length > 0) {
-    // The next launch must know that the notes had their retry, or that they were
-    // left behind: once the database is gone, nothing else says so.
+  } else if (retryNotes || leftBehind.length > 0) {
+    // The next launch must know that the notes had their retry, or that data was
+    // left behind: once a symlink or database is gone, nothing else says so.
     try {
       writeState(statePath, {
         ...state,
         ...(retryNotes ? { notesRetried: true } : {}),
-        ...(notesLeft.length > 0 ? { notesLeft: true } : {}),
+        ...(leftBehind.length > 0 ? { leftBehind: true } : {}),
       });
     } catch {}
   }
 
   const blocked = errors.length > 0;
-  const incomplete = blocked || notesLeft.length > 0 || state.notesLeft === true;
-  if (incomplete) logger.warn("Local data wipe incomplete", { errors, notesLeft });
+  const incomplete = blocked || leftBehind.length > 0 || state.leftBehind === true;
+  if (incomplete) logger.warn("Local data wipe incomplete", { errors, leftBehind });
   await recordWipeAudit(
     { userDataPath, appVersion, auditLogPath, logger },
     { trigger, incomplete }

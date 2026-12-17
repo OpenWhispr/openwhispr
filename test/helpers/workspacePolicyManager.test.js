@@ -2062,3 +2062,111 @@ test("a 200 removal read after an account switch does not trigger a wipe", async
   assert.equal(calls, 2);
   assert.deepEqual(removals, []);
 });
+
+test("scheduled refresh upgrades null accountId to the bound account before firing", async (t) => {
+  const removals = [];
+  let validatedAccountId = "account-a";
+  let calls = 0;
+  let releaseSecond;
+  const context = setup(
+    async () => {
+      calls += 1;
+      if (calls === 1) {
+        const body = validPolicy();
+        body.data.managedBy = ["ws-managed"];
+        return response(200, body);
+      }
+      if (calls === 2) {
+        await new Promise((resolve) => {
+          releaseSecond = resolve;
+        });
+        return response(200, { data: { managed: false, policy: null, policyUpdatedAt: null } });
+      }
+      return response(401, {
+        code: "WORKSPACE_MEMBER_REMOVED",
+        workspaceId: "ws-managed",
+        removedAt: "2026-11-20T00:00:00.000Z",
+      });
+    },
+    {
+      getValidatedAccountId: () => validatedAccountId,
+      minimumAttemptIntervalMs: 20,
+      successfulRefreshMs: 60_000,
+      onWorkspaceRemoval: (r) => removals.push(r) > 0,
+    }
+  );
+  t.after(context.cleanup);
+
+  await context.manager.getPolicy({ accountId: "account-a", expectedAuthGeneration: 1 });
+
+  // Rotate token before binding completes; an initial lookup is in flight.
+  validatedAccountId = null;
+  context.tokenState.token = "token-b";
+  context.tokenState.generation = 2;
+  const inflight = context.manager.getPolicy({ expectedAuthGeneration: 2 });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  // A refresh arrives while still unbound (accountId: null).
+  const refreshUnbound = context.manager.getPolicy({ expectedAuthGeneration: 2, refresh: true });
+  releaseSecond();
+  await Promise.all([inflight, refreshUnbound]);
+
+  // Account finishes binding before the scheduled refresh fires.
+  validatedAccountId = "account-a";
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.equal(calls, 3);
+  assert.equal(removals.length, 1);
+  assert.equal(removals[0].accountId, "account-a");
+  assert.equal(removals[0].workspaceId, "ws-managed");
+});
+
+test("rotated bearer promotes a managed verdict without removals once bound, without rewriting on heldPolicy", async (t) => {
+  let validatedAccountId = null;
+  const context = setup(
+    async () => {
+      const body = validPolicy();
+      body.data.managedBy = ["ws-new"];
+      return response(200, body);
+    },
+    {
+      getValidatedAccountId: () => validatedAccountId,
+      successfulRefreshMs: 60_000,
+    }
+  );
+  t.after(context.cleanup);
+
+  // Fetch managed verdict while still unbound: account cache isn't written yet.
+  await context.manager.getPolicy({ accountId: "account-a", expectedAuthGeneration: 1 });
+  assert.equal(context.manager.accountWasManaged("account-a"), false);
+
+  // Once bound, the TTL-served read promotes the managed verdict to the account cache.
+  validatedAccountId = "account-a";
+  await context.manager.getPolicy({ accountId: "account-a", expectedAuthGeneration: 1 });
+  assert.equal(context.manager.accountWasManaged("account-a"), true);
+
+  // After restart, heldPolicy reads the disk cache without rewriting it on every call.
+  const restarted = setup(
+    async () => {
+      throw new Error("offline");
+    },
+    {
+      cachePath: context.cachePath,
+      getValidatedAccountId: () => "account-a",
+    }
+  );
+  t.after(restarted.cleanup);
+
+  const firstHeld = restarted.manager.heldPolicy({
+    accountId: "account-a",
+    expectedAuthGeneration: 1,
+  });
+  assert.equal(firstHeld?.managed, true);
+  const mtimeAfterFirst = fs.statSync(context.cachePath).mtimeMs;
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  const secondHeld = restarted.manager.heldPolicy({
+    accountId: "account-a",
+    expectedAuthGeneration: 1,
+  });
+  assert.equal(secondHeld?.managed, true);
+  assert.equal(fs.statSync(context.cachePath).mtimeMs, mtimeAfterFirst);
+});

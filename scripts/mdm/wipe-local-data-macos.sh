@@ -172,7 +172,17 @@ clean_directory_entries() {
 clean_temp_dir() {
   local dir="$1" owner_uid="$2"
   [[ -n "$owner_uid" && -n "$dir" ]] || return 0
-  [[ -d "$dir" && ! -L "$dir" ]] || return 0
+  [[ -e "$dir" || -L "$dir" ]] || return 0
+  if [[ -L "$dir" || ! -d "$dir" ]]; then
+    echo "Skipping non-directory or symlink: $dir" >&2
+    mark_home_failed
+    return 0
+  fi
+  if ! ls -A "$dir" >/dev/null 2>&1; then
+    echo "Cannot read: $dir" >&2
+    mark_home_failed
+    return 0
+  fi
   local entry name uid
   shopt -s dotglob nullglob
   for entry in "$dir"/*; do
@@ -202,8 +212,8 @@ for home in "${homes[@]}"; do
   owner_uid="$(stat_uid "$home")"
   owner_user="$(stat_user "$home")"
 
-  if [[ $EUID -eq 0 && "$owner_uid" == "0" ]]; then
-    echo "Skipping root-owned home: $home" >&2
+  if [[ $EUID -eq 0 && ( -z "$owner_uid" || "$owner_uid" == "0" ) ]]; then
+    echo "Skipping root-owned or unreadable home: $home" >&2
     mark_home_failed
     continue
   fi

@@ -233,20 +233,34 @@ function createWorkspacePolicyManager({
   }
 
   function scheduleRefresh(key, request, delayMs) {
-    if (pendingRefreshes.has(key)) return;
+    const pending = pendingRefreshes.get(key);
+    if (pending) {
+      if (!normalizeAccountId(pending.request.accountId) && normalizeAccountId(request.accountId)) {
+        pending.request = request;
+      }
+      return;
+    }
+    const entry = { request, timer: null };
     const delay = Math.max(0, delayMs);
-    const timer = setTimeout(() => {
+    entry.timer = setTimeout(() => {
       pendingRefreshes.delete(key);
-      void getPolicy(request);
+      const token = tokenStore.getState()?.token;
+      const authHeaders = normalizeAuthHeaders(entry.request.authHeaders, token);
+      const accountId =
+        normalizeAccountId(entry.request.accountId) ??
+        (token && authHeaders.Authorization === `Bearer ${token}`
+          ? normalizeAccountId(getValidatedAccountId())
+          : null);
+      void getPolicy({ ...entry.request, ...(accountId && { accountId }) });
     }, delay);
-    timer.unref?.();
-    pendingRefreshes.set(key, timer);
+    entry.timer.unref?.();
+    pendingRefreshes.set(key, entry);
   }
 
   function clearScheduledRefresh(key) {
-    const timer = pendingRefreshes.get(key);
-    if (!timer) return;
-    clearTimeout(timer);
+    const pending = pendingRefreshes.get(key);
+    if (!pending) return;
+    clearTimeout(pending.timer);
     pendingRefreshes.delete(key);
   }
 
@@ -300,16 +314,13 @@ function createWorkspacePolicyManager({
         "Organization policy was previously required"
       );
     // A policy can arrive before its bearer is bound. Its first validated
-    // read must replace the account's older restrictive evidence too.
-    if (
-      data.endpointSupported !== false &&
-      isValidatedAccount(identity) &&
-      accountWasManaged(identity.accountId)
-    ) {
+    // read must promote the verdict (and replace older restrictive evidence)
+    // in the account cache.
+    if (data.endpointSupported !== false && isValidatedAccount(identity)) {
       const key = identityKey(identity);
-      if (!data.managed) {
+      if (!data.managed && accountWasManaged(identity.accountId)) {
         saveVerdict(identity, data);
-      } else if (!lookedUp.get(key) && listedRemovals(data).length > 0) {
+      } else if (data.managed && lookedUp.get(key) === false) {
         if (saveVerdict(identity, data)) lookedUp.set(key, true);
       }
     }

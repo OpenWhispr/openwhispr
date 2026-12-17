@@ -138,7 +138,12 @@ function Clean-DirectoryEntries([string]$DirPath, [string[]]$KeepNames) {
 }
 
 function Get-TempEntries([string]$DirPath) {
-  if (-not (Test-Path -LiteralPath $DirPath -PathType Container) -or (Test-ReparsePoint $DirPath)) { return }
+  if (-not (Test-Path -LiteralPath $DirPath)) { return }
+  if ((Test-ReparsePoint $DirPath) -or -not (Test-Path -LiteralPath $DirPath -PathType Container)) {
+    Write-Warning "Skipping non-directory or reparse point: $DirPath"
+    Mark-ProfileFailed
+    return
+  }
   try {
     $entries = Get-ChildItem -LiteralPath $DirPath -Force -ErrorAction Stop
   } catch {
@@ -211,7 +216,7 @@ foreach ($userDir in $profiles) {
     Remove-PathIfPresent (Join-Path $userDir ".openwhispr\cli-bridge.json")
     Remove-PathIfPresent (Join-Path $userDir ".openwhispr\cli-config.json")
   }
-  if (Test-SafeChain $userDir @("AppData", "Local")) {
+  if (Test-SafeChain $userDir @("AppData", "Local", "Temp")) {
     Get-TempEntries (Join-Path $userDir "AppData\Local\Temp") | ForEach-Object { Remove-SafeEntry $_ }
   }
 
@@ -222,11 +227,26 @@ foreach ($userDir in $profiles) {
 
 # Shared folders the app falls back to when a user's own temp or cache path won't do.
 $sharedEntries = foreach ($fallback in @((Join-Path $env:ProgramData "OpenWhispr"), (Join-Path $env:SystemDrive "OpenWhispr"))) {
-  if (-not (Test-Path -LiteralPath $fallback -PathType Container) -or (Test-ReparsePoint $fallback)) { continue }
+  if (-not (Test-Path -LiteralPath $fallback)) { continue }
+  if ((Test-ReparsePoint $fallback) -or -not (Test-Path -LiteralPath $fallback -PathType Container)) {
+    Write-Warning "Skipping non-directory or reparse point: $fallback"
+    $script:Failed = $true
+    continue
+  }
   Get-TempEntries (Join-Path $fallback "temp")
   $sharedCache = Join-Path $fallback "cache"
-  if ($IncludeModels -and (Test-Path -LiteralPath $sharedCache -PathType Container) -and -not (Test-ReparsePoint $sharedCache)) {
-    Get-ChildItem -LiteralPath $sharedCache -Force | Where-Object { $modelCacheRoot -contains $_.Name }
+  if ($IncludeModels -and (Test-Path -LiteralPath $sharedCache)) {
+    if ((Test-ReparsePoint $sharedCache) -or -not (Test-Path -LiteralPath $sharedCache -PathType Container)) {
+      Write-Warning "Skipping non-directory or reparse point: $sharedCache"
+      $script:Failed = $true
+    } else {
+      try {
+        Get-ChildItem -LiteralPath $sharedCache -Force -ErrorAction Stop | Where-Object { $modelCacheRoot -contains $_.Name }
+      } catch {
+        Write-Warning "Failed to list ${sharedCache}: $_"
+        $script:Failed = $true
+      }
+    }
   }
 }
 if ($sharedEntries) {

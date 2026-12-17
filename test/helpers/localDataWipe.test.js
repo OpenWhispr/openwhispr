@@ -106,7 +106,7 @@ const launch = (overrides) =>
     ...overrides,
   });
 
-const NOTHING_LEFT = { errors: [], notesLeft: [], retryNotes: false };
+const NOTHING_LEFT = { errors: [], leftBehind: [], retryNotes: false };
 
 function readAuditLines(dir) {
   if (!fs.existsSync(dir)) return [];
@@ -630,6 +630,134 @@ test("unplugged external notes drive deletes DB and logs incomplete instead of c
   assert.equal(events.at(-1).reason, "incomplete");
 });
 
+test(
+  "symlinked store unlinks the link, logs incomplete, and keeps incomplete across a retry",
+  { skip: process.platform === "win32" },
+  async () => {
+    const outside = path.join(root, "outside-notes");
+    seed(path.join(outside, "secret.md"), "stay");
+    fs.mkdirSync(roots.userData, { recursive: true });
+    fs.symlinkSync(outside, path.join(roots.userData, "notes"));
+    requestWorkspaceRemovalWipe(roots.userData, {
+      workspaceId: "ws-1",
+      removedAt: "2026-11-20T00:00:00.000Z",
+    });
+
+    // Launch 1 unlinks the symlink without touching outside, and fails on browser data.
+    await assert.rejects(() =>
+      launch({
+        clearBrowserData: async () => {
+          throw new Error("storage busy");
+        },
+      })
+    );
+    assert.equal(exists(roots.userData, "notes"), false);
+    assert.equal(exists(outside, "secret.md"), true);
+
+    // Launch 2 succeeds and still marks the audit event incomplete even though the link is gone.
+    assert.equal(await launch(), true);
+    const reasons = readAuditLines(path.join(roots.userData, "audit")).map((e) => e.reason);
+    assert.deepEqual(reasons, ["incomplete", "incomplete"]);
+
+    // A later clean wipe logs complete again.
+    requestWorkspaceRemovalWipe(roots.userData, {
+      workspaceId: "ws-2",
+      removedAt: "2026-12-01T00:00:00.000Z",
+    });
+    assert.equal(await launch(), true);
+    assert.equal(readAuditLines(path.join(roots.userData, "audit")).at(-1).reason, null);
+  }
+);
+
+test(
+  "retiring an incomplete MDM wipe token clears stale retry and leftBehind flags",
+  { skip: process.platform === "win32" },
+  async () => {
+    const outside = path.join(root, "outside-store");
+    seed(path.join(outside, "stay.md"), "stay");
+    fs.mkdirSync(roots.userData, { recursive: true });
+    fs.symlinkSync(outside, path.join(roots.userData, "notes"));
+    seed(path.join(roots.userData, "transcriptions.db"), "corrupt-not-sqlite");
+
+    const withToken = (token) =>
+      launch({
+        readDevicePolicy: async () =>
+          token
+            ? { status: "valid", managed: true, wipeLocalDataOnLaunch: token }
+            : { status: "absent", managed: false },
+      });
+
+    // Launch 1 fails on corrupt DB (persists notesRetried + leftBehind from the unlinked symlink).
+    await assert.rejects(() => withToken("tok-1"));
+    const persisted = JSON.parse(
+      fs.readFileSync(path.join(roots.userData, "local-data-wipe.json"), "utf8")
+    );
+    assert.deepEqual([persisted.notesRetried, persisted.leftBehind], [true, true]);
+
+    // IT retires the token: the stale flags are cleared.
+    assert.equal(await withToken(null), false);
+    const cleared = JSON.parse(
+      fs.readFileSync(path.join(roots.userData, "local-data-wipe.json"), "utf8")
+    );
+    assert.equal(cleared.notesRetried, undefined);
+    assert.equal(cleared.leftBehind, undefined);
+
+    // A future wipe starts fresh: gets its DB retry and logs complete once clean.
+    await assert.rejects(() => withToken("tok-2"));
+    assert.equal(exists(roots.userData, "transcriptions.db"), true);
+    fs.rmSync(path.join(roots.userData, "transcriptions.db"), { force: true });
+    assert.equal(await withToken("tok-2"), true);
+    assert.equal(readAuditLines(path.join(roots.userData, "audit")).at(-1).reason, null);
+  }
+);
+
+test(
+  "unplugged drive paired with a retried note logs complete if reconnected before Launch 2",
+  { skip: process.platform === "win32" || process.getuid?.() === 0 },
+  async () => {
+    const vault = path.join(root, "VaultBoth");
+    const realMounts = path.join(fs.realpathSync(root), "Volumes");
+    const usbVault = path.join(realMounts, "USBDrive", "Notes");
+    const noteText = "---\nid: 11\ntitle: Both\n---\n\nbody\n";
+    mirrorWrote(roots.userData, vault, "Personal/11-both.md", noteText);
+    const db = new DatabaseSync(path.join(roots.userData, "transcriptions.db"));
+    try {
+      db.prepare("INSERT INTO note_mirror_files VALUES (?, ?, 2, 'note', ?)").run(
+        usbVault,
+        "Personal/12-usb.md",
+        crypto.createHash("sha256").update(noteText, "utf8").digest("hex")
+      );
+    } finally {
+      db.close();
+    }
+    const lockedPath = path.join(vault, "Personal/11-both.md");
+    fs.chmodSync(lockedPath, 0o000);
+    requestWorkspaceRemovalWipe(roots.userData, {
+      workspaceId: "ws-1",
+      removedAt: "2026-11-20T00:00:00.000Z",
+    });
+    const run = () => launch({ roots: { ...roots, mounts: [realMounts] } });
+
+    try {
+      // Launch 1 keeps DB for the locked note and must not persist leftBehind for the USB drive.
+      await assert.rejects(run);
+      assert.equal(exists(roots.userData, "transcriptions.db"), true);
+
+      // Reconnect the USB drive and unlock the note before Launch 2.
+      fs.chmodSync(lockedPath, 0o600);
+      seed(path.join(usbVault, "Personal/12-usb.md"), noteText);
+
+      assert.equal(await run(), true);
+      assert.equal(exists(lockedPath), false);
+      assert.equal(exists(usbVault, "Personal/12-usb.md"), false);
+      assert.equal(exists(roots.userData, "transcriptions.db"), false);
+      assert.equal(readAuditLines(path.join(roots.userData, "audit")).at(-1).reason, null);
+    } finally {
+      if (fs.existsSync(lockedPath)) fs.chmodSync(lockedPath, 0o600);
+    }
+  }
+);
+
 test("inventory lists every userData, cache, and temp path the app builds", () => {
   const repoRoot = path.join(__dirname, "../..");
   const files = [
@@ -646,6 +774,8 @@ test("inventory lists every userData, cache, and temp path the app builds", () =
     "src/helpers/gpuBinaryManager.js: temp temp-extract-",
     // paid-key-checks.json, from paidKeyCheck.js.
     "src/helpers/ipcHandlers.js: userData PAID_KEY_CHECKS_FILE",
+    // enterprise-audio-device-id, from enterpriseAudioSetup.js.
+    "src/helpers/ipcHandlers.js: userData ENTERPRISE_AUDIO_DEVICE_ID_FILE",
     // Each service is checked where it is asked for.
     "src/helpers/modelDirUtils.js: cache root `${service}-models`",
     // Looks for a database from the old bundle.
@@ -661,7 +791,7 @@ test("inventory lists every userData, cache, and temp path the app builds", () =
     },
     {
       kind: "cache",
-      folder: /^(os\.)?homedir\(\), "\.cache", "openwhispr"$/,
+      folder: /^(path\.join\( ?)?(os\.)?homedir\(\), "\.cache", "openwhispr"\)?$/,
       known: within([...CACHE_ENTRIES, ...MODEL_CACHE_ENTRIES]),
     },
     {
@@ -671,7 +801,7 @@ test("inventory lists every userData, cache, and temp path the app builds", () =
     },
     {
       kind: "temp",
-      folder: /^((os\.)?tmpdir|getSafeTempDir)\(\)$/,
+      folder: /^((os\.)?tmpdir|getSafeTempDir|getUserTempDir)\(\)$/,
       known: (name) => TEMP_PREFIXES.some((prefix) => name.startsWith(prefix)),
     },
   ];
@@ -683,9 +813,32 @@ test("inventory lists every userData, cache, and temp path the app builds", () =
     const last = [...textBefore.matchAll(new RegExp(pattern, "g"))].at(-1);
     return last ? (last[1] ?? last[2]) : null;
   };
-  const namesIn = (expression) => {
-    const branches = expression.slice(expression.indexOf("?") + 1);
+  const literalsIn = (expression) => {
+    const trimmed = expression.trim();
+    if (trimmed.startsWith("`")) {
+      const match = /^`([^`$]+)/.exec(trimmed);
+      return match ? [match[1]] : [];
+    }
+    const branches = trimmed.startsWith('"') ? trimmed : trimmed.slice(trimmed.indexOf("?") + 1);
     return [...branches.matchAll(/"([^"]+)"|`([^`$]+)/g)].map((match) => match[1] ?? match[2]);
+  };
+  const namesIn = (expression, textBefore) => {
+    const trimmed = expression.trim();
+    const arrayMatch = /^\[([\s\S]*)\]$/.exec(trimmed);
+    if (arrayMatch) {
+      return arrayMatch[1]
+        .split(",")
+        .map((part) => part.trim())
+        .filter(Boolean)
+        .flatMap((part) => {
+          const resolved = namesIn(part, textBefore);
+          return resolved.length > 0 ? resolved : [part];
+        });
+    }
+    const literals = literalsIn(trimmed);
+    if (literals.length > 0) return literals;
+    const def = definitionOf(trimmed, textBefore);
+    return def ? namesIn(def, textBefore) : [];
   };
 
   const missing = [];
@@ -701,7 +854,7 @@ test("inventory lists every userData, cache, and temp path the app builds", () =
       );
       if (!store) continue;
       const name = entry.trim();
-      const names = [namesIn(name), namesIn(definitionOf(name, textBefore) ?? "")].flat();
+      const names = namesIn(name, textBefore);
       const unlisted = names.length > 0 ? names.filter((each) => !store.known(each)) : [name];
       missing.push(...unlisted.map((each) => `${file}: ${store.kind} ${each}`));
     }
@@ -886,6 +1039,49 @@ test(
 );
 
 test(
+  "macOS MDM script fails on a symlinked or unreadable temp folder",
+  { skip: process.platform === "win32" || process.getuid?.() === 0 },
+  () => {
+    const outside = path.join(root, "outside-tmp");
+    seed(path.join(outside, "ow-stay.wav"), "stay");
+    const { home, tmp, run } = macosScript();
+    fs.symlinkSync(outside, tmp);
+    const linked = run([home]);
+    assert.deepEqual([linked.status, linked.stdout], [1, ""]);
+    assert.match(linked.stderr, /Skipping non-directory or symlink/);
+    assert.equal(exists(outside, "ow-stay.wav"), true);
+
+    fs.unlinkSync(tmp);
+    fs.mkdirSync(tmp, { mode: 0o300 });
+    try {
+      const unreadable = run([home]);
+      assert.deepEqual([unreadable.status, unreadable.stdout], [1, ""]);
+      assert.match(unreadable.stderr, /Cannot read: /);
+    } finally {
+      fs.chmodSync(tmp, 0o700);
+    }
+  }
+);
+
+test(
+  "macOS MDM script run as root skips a home whose owner_uid cannot be read",
+  { skip: process.platform === "win32" || process.getuid?.() === 0 },
+  () => {
+    const source = fs.readFileSync(
+      path.join(__dirname, "../../scripts/mdm/wipe-local-data-macos.sh"),
+      "utf8"
+    );
+    const asRoot = path.join(root, "as-root-empty-uid.sh");
+    fs.writeFileSync(asRoot, source.replaceAll("$EUID", "0"));
+    const { home, dataDir, run } = macosScript({ stat: "exit 1" });
+    const emptyUid = run([home], asRoot);
+    assert.deepEqual([emptyUid.status, emptyUid.stdout], [1, ""]);
+    assert.match(emptyUid.stderr, /Skipping root-owned or unreadable home/);
+    assert.equal(exists(dataDir, "transcriptions.db"), true);
+  }
+);
+
+test(
   "macOS MDM script run as root removes everything as the home's owner",
   { skip: process.platform === "win32" || process.getuid?.() === 0 },
   () => {
@@ -1016,6 +1212,7 @@ test(
     assert.equal(sharedRun.status, 1, sharedRun.output);
     assert.match(sharedRun.output, /Skipping shared OpenWhispr folders/);
     assert.equal(fs.existsSync(shared), true);
+    fs.rmSync(shared, { force: true });
 
     // A folder that isn't a Windows profile is refused: the signed-in check can't vouch for it.
     const elsewhere = path.join(root, "elsewhere");
