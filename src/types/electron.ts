@@ -4362,6 +4362,7 @@ declare global {
         autoEndEligible: boolean;
         aecEnabled?: boolean;
         speakerIndexBase?: number;
+        sharedMic?: boolean;
         startSource?: MeetingStartSource;
       }) => Promise<
         {
@@ -4479,6 +4480,9 @@ declare global {
             similarity: number;
           }>
         ) => void
+      ) => () => void;
+      onMeetingSpeakerNameCleared?: (
+        callback: (data: { speakerId: string; displayName: string }) => void
       ) => () => void;
       onMeetingSessionSpeakerConfigUpdated?: (
         callback: (config: { enabled: boolean; expectedCount: number; auto?: boolean }) => void
@@ -4744,6 +4748,8 @@ declare global {
         enabled: boolean;
         expectedCount: number;
         countIsExplicit?: boolean;
+        sharedMic?: boolean;
+        sessionId?: string | null;
       }) => Promise<{ success: boolean; error?: string }>;
       getWhisperVadConfig?: () => Promise<{
         success: boolean;

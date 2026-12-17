@@ -5347,14 +5347,14 @@
       },
       "pill": {
         "identifying": "Sprecher werden identifiziert",
-        "notLabeled": "Sprecher nicht beschriftet",
         "finalizing": "Sprecher werden finalisiert…",
         "justYou": "Nur du",
         "assumedHint": "Standard: 2 — bei Bedarf anpassen",
         "assumedHintAuto": "Standard: 2 — weitere werden automatisch erkannt",
         "speakersLabel": "Sprecher",
-        "labelToggle": "Sprecher beschriften",
-        "toggleAria": "Sprechererkennung für diese Aufnahme umschalten",
+        "sharedMic": "Geteiltes Mikrofon",
+        "sharedMicAria": "Mehrere Personen am selben Mikrofon für diese Aufnahme unterscheiden",
+        "sharedMicTooltip": "Für zwei oder mehr Personen im selben Raum: trennt ihre Stimmen nach dem Ende der Aufnahme",
         "incAria": "Erwartete Sprecheranzahl erhöhen",
         "decAria": "Erwartete Sprecheranzahl verringern"
       },

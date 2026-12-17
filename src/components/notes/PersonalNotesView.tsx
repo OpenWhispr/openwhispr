@@ -90,7 +90,7 @@ import {
   stopRecording as storeStopRecording,
   lockSpeaker,
   lockSegmentSpeaker,
-  setSessionDiarizationEnabled,
+  setSessionSharedMic,
   setSessionExpectedCount,
   markRecordingNoteDeletedByUser,
   rescueRecordingNote,
@@ -518,6 +518,7 @@ export default function PersonalNotesView({
   const completedDiarization = useMeetingRecordingStore((s) => s.completedDiarization);
   const sessionDiarizationEnabled = useMeetingRecordingStore((s) => s.sessionDiarizationEnabled);
   const sessionExpectedCount = useMeetingRecordingStore((s) => s.sessionExpectedCount);
+  const sessionSharedMic = useMeetingRecordingStore((s) => s.sessionSharedMic);
   const userTouchedStepper = useMeetingRecordingStore((s) => s.userTouchedStepper);
   const liveSpeakerDetectionActive = useMeetingRecordingStore((s) => s.liveSpeakerDetectionActive);
   const meetingRecordingAllowed = useTranscriptionContextAllowed("meeting");
@@ -1328,9 +1329,10 @@ export default function PersonalNotesView({
             onLiveSegmentLock={lockSegmentSpeaker}
             sessionDiarizationEnabled={sessionDiarizationEnabled}
             sessionExpectedCount={sessionExpectedCount}
+            sessionSharedMic={sessionSharedMic}
             userTouchedStepper={userTouchedStepper}
             liveSpeakerDetectionActive={liveSpeakerDetectionActive}
-            onSetSessionDiarizationEnabled={setSessionDiarizationEnabled}
+            onSetSessionSharedMic={setSessionSharedMic}
             onSetSessionExpectedCount={setSessionExpectedCount}
             folderName={activeFolderName}
             linkedEvent={linkedEvent}
