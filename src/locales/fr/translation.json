@@ -87,11 +87,15 @@
     "learnMore": "En savoir plus",
     "sendFeedback": "Envoyer un commentaire…",
     "file": "Fichier",
-    "closeWindow": "Fermer la fenêtre"
+    "closeWindow": "Fermer la fenêtre",
+    "edit": "Édition",
+    "view": "Affichage",
+    "window": "Fenêtre"
   },
   "window": {
     "voiceRecorderTitle": "Enregistreur vocal",
-    "controlPanelTitle": "Panneau de contrôle"
+    "controlPanelTitle": "Panneau de contrôle",
+    "unavailable": "Fenêtre indisponible"
   },
   "dialog": {
     "openLink": {
@@ -145,8 +149,11 @@
       "updateFailedCheckFormat": "Impossible de mettre à jour le raccourci vers \"{{hotkey}}\". Vérifiez que le format est valide.",
       "trySuggestions": "Essayez : {{suggestions}}",
       "slotConflict": "Ce raccourci est déjà utilisé pour {{slot}}.",
-      "cosmicConfigReadOnly": "OpenWhispr n'a pas pu enregistrer votre raccourci dans la configuration COSMIC. Vérifiez que ~/.config/cosmic est accessible en écriture."
-    }
+      "cosmicConfigReadOnly": "OpenWhispr n'a pas pu enregistrer votre raccourci dans la configuration COSMIC. Vérifiez que ~/.config/cosmic est accessible en écriture.",
+      "updateFailed": "Impossible de modifier le raccourci : {{error}}"
+    },
+    "updated": "Raccourci modifié : {{hotkey}}",
+    "updatedVia": "Raccourci modifié : {{hotkey}} (via {{backend}})"
   },
   "systemSettings": {
     "microphone": "Veuillez ouvrir les paramètres système pour configurer les permissions du microphone.",
@@ -5505,7 +5512,6 @@
       "whenISay": "Quand je dis",
       "insertTextLabel": "Insérer le texte",
       "slashHint": "Tapez / pour insérer une variable",
-      "previewLabel": "Aperçu en direct",
       "variablesCount_one": "{{count}} variable",
       "variablesCount_other": "{{count}} variables",
       "variables": {
@@ -5548,7 +5554,11 @@
       },
       "variablesCount_many": "{{count}} variables",
       "search": "Rechercher des snippets",
-      "searchPlaceholder": "Rechercher des snippets…"
+      "searchPlaceholder": "Rechercher des snippets…",
+      "expandEditor": "Agrandir l'éditeur",
+      "collapseEditor": "Réduire l'éditeur",
+      "writeTab": "Écrire",
+      "previewTab": "Aperçu"
     },
     "emptyTitle": "Ajoutez des mots à votre dictionnaire",
     "emptyDescription": "Ajoutez les mots que {{agentName}} doit toujours reconnaître : noms, outils, acronymes.",
