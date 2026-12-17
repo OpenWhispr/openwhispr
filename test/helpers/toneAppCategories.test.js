@@ -527,6 +527,13 @@ test("sites the tone classifier knows match a rule by their title too", () => {
   assert.equal(inChrome("Sam - Google Chat", "docs.google.com"), null);
 });
 
+test("a site whose name is several words matches the host that joins them", () => {
+  const site = "stackoverflow.com";
+  assert.equal(inChrome("Newest Questions - Stack Overflow", site), site);
+  assert.equal(inChrome("Avoiding a stack overflow in C - Blog", site), null);
+  assert.equal(inChrome("Jobs - Stack Overflow Careers", site), null);
+});
+
 test("installed apps match the identity each platform reports", () => {
   const matches = (appSignature, appId, appName) =>
     matchAppDictationRule({ appSignature }, [{ id: "r", match: { kind: "app", appId, appName } }]);

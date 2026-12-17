@@ -455,7 +455,10 @@ function matchesSiteRule(context, signature, targetHost) {
   const brandLabel = aliases.length === 0 ? deriveSiteBrandLabel(cleanTarget) : "";
   return candidates.some(
     (segment) =>
-      segment === cleanTarget || aliases.includes(segment) || (brandLabel && segment === brandLabel)
+      segment === cleanTarget ||
+      aliases.includes(segment) ||
+      // "Stack Overflow" is stackoverflow.com.
+      (brandLabel && segment.replace(/\s+/g, "") === brandLabel)
   );
 }
 
