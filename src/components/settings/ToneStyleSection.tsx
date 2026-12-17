@@ -20,7 +20,11 @@ import {
 import { getLanguageLabel } from "../../utils/languageSupport";
 import { AppMarkStack } from "../toneStyle/toneStyleVisuals";
 import { CATEGORY_APP_MARKS } from "../toneStyle/appMarks";
-import { dictationCleanupHasModel, turnOnDictationCleanup } from "../toneStyle/dictationCleanup";
+import {
+  cleanupMayIgnoreCustomStyles,
+  dictationCleanupHasModel,
+  turnOnDictationCleanup,
+} from "../toneStyle/dictationCleanup";
 import AppRuleDialog from "../toneStyle/AppRuleDialog";
 
 interface ToneStyleSectionProps {
@@ -45,6 +49,7 @@ export default function ToneStyleSection({ onOpenCleanupSettings }: ToneStyleSec
   const toneStyleEnabled = useSettingsStore((s) => s.toneStyleEnabled);
   const useCleanupModel = useSettingsStore((s) => s.useCleanupModel);
   const hasCustomCleanupPrompt = useSettingsStore((s) => !!s.customPrompts.cleanup);
+  const mayIgnoreCustomStyles = useSettingsStore(cleanupMayIgnoreCustomStyles);
   const [draft, setDraft] = useState<ToneStyles>(savedStyles);
   const [ruleDialogOpen, setRuleDialogOpen] = useState(false);
   const [editingRule, setEditingRule] = useState<AppDictationRule | null>(null);
@@ -61,6 +66,8 @@ export default function ToneStyleSection({ onOpenCleanupSettings }: ToneStyleSec
   const hasRuleStyles = appRules.some(
     ({ enabled, style }) => enabled && (style.mode === "preset" || style.mode === "custom")
   );
+
+  const hasCustomStyles = appRules.some(({ enabled, style }) => enabled && style.mode === "custom");
 
   const atRuleLimit = appRules.length >= MAX_APP_RULES;
 
@@ -324,6 +331,11 @@ export default function ToneStyleSection({ onOpenCleanupSettings }: ToneStyleSec
             <p className="text-xs text-primary">{t("toneStyle.rules.customPrompt")}</p>
           </InfoBox>
         )}
+        {hasCustomStyles && mayIgnoreCustomStyles && (
+          <InfoBox variant="warning" className="mb-3 p-3">
+            <p className="text-xs text-primary">{t("toneStyle.rules.customStyleLimited")}</p>
+          </InfoBox>
+        )}
 
         {appRules.length === 0 ? (
           <div className="rounded-lg border border-dashed border-default bg-surface-secondary/30 px-4 py-6 text-center">
@@ -388,6 +400,7 @@ export default function ToneStyleSection({ onOpenCleanupSettings }: ToneStyleSec
         rule={editingRule}
         existingRules={appRules}
         useCleanupModel={useCleanupModel}
+        mayIgnoreCustomStyles={mayIgnoreCustomStyles}
         onSave={saveAppRule}
         onEditExisting={(existing) => setEditingRule(existing)}
         onDelete={deleteAppRule}

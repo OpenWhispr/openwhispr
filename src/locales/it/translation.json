@@ -7773,7 +7773,8 @@
         "concise": "Breve e diretto, senza parole riempitive o convenevoli."
       },
       "cleanupOff": "La correzione testo è disattivata, quindi gli stili di scrittura delle regole non vengono applicati. Lingua, traduzione e inserimento restano attivi.",
-      "customPrompt": "Le regole con uno stile di scrittura usano quello al posto del tuo prompt personalizzato per la correzione testo."
+      "customPrompt": "Le regole con uno stile di scrittura usano quello al posto del tuo prompt personalizzato per la correzione testo.",
+      "customStyleLimited": "Il modello locale di correzione testo di OpenWhispr può ignorare gli stili personalizzati. Usa un tono preimpostato o scegli un altro modello di correzione."
     }
   },
   "productHelp": {
