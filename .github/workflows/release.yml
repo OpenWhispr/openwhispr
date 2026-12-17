@@ -350,7 +350,7 @@ jobs:
           path: resources/bin
           # Native helper sources are in the key so source changes cannot
           # restore stale helper binaries from the cache.
-          key: windows-x64-bin-${{ hashFiles('scripts/download-*.js', 'scripts/lib/download-utils.js', 'src/helpers/*CppRelease.js', 'resources/windows-*.c') }}
+          key: windows-x64-bin-${{ hashFiles('scripts/download-*.js', 'scripts/lib/download-utils.js', 'src/helpers/*CppRelease.js', 'resources/windows-*.c', 'resources/windows-*.cpp') }}
           restore-keys: windows-x64-bin-
 
       - name: Download whisper.cpp binaries
@@ -408,6 +408,13 @@ jobs:
           if not exist resources\bin mkdir resources\bin
           cl /O2 /MT /nologo resources\windows-app-launcher.c /Fe:resources\bin\windows-app-launcher.exe ole32.lib oleaut32.lib shell32.lib shlwapi.lib advapi32.lib user32.lib uuid.lib
           resources\bin\windows-app-launcher.exe --capabilities
+
+      - name: Compile windows-desktop-agent.exe
+        shell: cmd
+        run: |
+          if not exist resources\bin mkdir resources\bin
+          cl /std:c++17 /O2 /MT /EHsc /nologo resources\windows-desktop-agent.cpp /Fe:resources\bin\windows-desktop-agent.exe d3d11.lib dxgi.lib dwmapi.lib windowscodecs.lib ole32.lib oleaut32.lib user32.lib gdi32.lib advapi32.lib shlwapi.lib shcore.lib runtimeobject.lib uuid.lib
+          resources\bin\windows-desktop-agent.exe --selftest
 
       - name: Cache Electron & electron-builder
         uses: actions/cache@v6

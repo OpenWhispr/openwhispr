@@ -162,6 +162,7 @@ function packagedWindowsApp(t, { add = [], omit = [] } = {}) {
     path.join(bin, "windows-key-listener.exe"),
     path.join(bin, "windows-fast-paste.exe"),
     path.join(bin, "windows-app-launcher.exe"),
+    path.join(bin, "windows-desktop-agent.exe"),
     ...WINDOWS_MSVC_RUNTIME_LIBRARIES.map((library) => path.join(bin, "llama", library)),
     ...add,
   ].filter((file) => !omit.includes(file));

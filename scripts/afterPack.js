@@ -322,6 +322,15 @@ function verifyWindowsAppLauncher(binDir) {
   }
 }
 
+function verifyWindowsDesktopAgent(binDir) {
+  const helperPath = path.join(binDir, "windows-desktop-agent.exe");
+  if (!fs.existsSync(helperPath)) {
+    throw new Error(
+      `afterPack: missing ${helperPath} — run npm run compile:win-desktop-agent on Windows; Windows desktop observation and actions would be unavailable`
+    );
+  }
+}
+
 function verifyMacDesktopHelper(binDir, binaryName, expectedArch, compileCmd) {
   const { verifyBinaryArch } = require("./lib/build-macos-swift-binary");
   const helperPath = path.join(binDir, binaryName);
@@ -406,6 +415,7 @@ function verifyUnpackedBinaries(context) {
     verifyWindowsKeyListener(binDir);
     verifyWindowsFastPaste(binDir);
     verifyWindowsAppLauncher(binDir);
+    verifyWindowsDesktopAgent(binDir);
     verifyWindowsLlamaRuntime(binDir);
   }
 
@@ -528,6 +538,7 @@ exports.verifyWindowsOnnxRuntimePrivatized = verifyWindowsOnnxRuntimePrivatized;
 exports.verifyWindowsKeyListener = verifyWindowsKeyListener;
 exports.verifyWindowsFastPaste = verifyWindowsFastPaste;
 exports.verifyWindowsAppLauncher = verifyWindowsAppLauncher;
+exports.verifyWindowsDesktopAgent = verifyWindowsDesktopAgent;
 exports.verifyMacDesktopHelper = verifyMacDesktopHelper;
 exports.requiredOrtBindings = requiredOrtBindings;
 exports.prepareVoiceDependencies = prepareVoiceDependencies;
