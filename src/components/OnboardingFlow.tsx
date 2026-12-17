@@ -50,8 +50,8 @@ import {
   resolveOnboardingAssistantHotkey,
   resolveOnboardingDictationHotkey,
 } from "./onboarding/hotkeyPresentation";
-import { getValidationMessage } from "../utils/hotkeyValidator";
-import { validateHotkeyForSlot } from "../utils/hotkeyValidation";
+import { validateHotkeyForSlot, type LabeledHotkeySlot } from "../utils/hotkeyValidation";
+import { getTransformDisplayName } from "../helpers/transforms";
 import { getPlatform } from "../utils/platform";
 import {
   ACCESSIBILITY_SKIPPED_KEY,
@@ -135,6 +135,8 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
     useShallow((state) => ({
       dictationKey: state.dictationKey,
       voiceAgentKey: state.voiceAgentKey,
+      transformHotkeys: state.transformHotkeys,
+      customTransforms: state.customTransforms,
       activationMode: state.activationMode,
       onboardingUseCases: state.onboardingUseCases,
       onboardingUseCaseNote: state.onboardingUseCaseNote,
@@ -681,18 +683,30 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
     showErrorToast: false,
   });
 
+  const transformConflictSlots = useMemo<LabeledHotkeySlot[]>(
+    () =>
+      Object.entries(settings.transformHotkeys || {})
+        .filter(([, hotkey]) => Boolean(hotkey))
+        .map(([id, hotkey]) => ({
+          label: getTransformDisplayName(id, settings.customTransforms || [], t),
+          hotkey,
+        })),
+    [settings.customTransforms, settings.transformHotkeys, t]
+  );
+
   const validateDictationHotkey = useCallback(
-    (value: string) => getValidationMessage(value, platform),
-    [platform]
+    (value: string) => validateHotkeyForSlot(value, {}, t, transformConflictSlots),
+    [t, transformConflictSlots]
   );
   const validateAssistantHotkey = useCallback(
     (value: string) =>
       validateHotkeyForSlot(
         value,
         { "settingsPage.general.hotkey.title": withExtraDictationHotkeys(dictationHotkey) },
-        t
+        t,
+        transformConflictSlots
       ),
-    [dictationHotkey, t, withExtraDictationHotkeys]
+    [dictationHotkey, t, transformConflictSlots, withExtraDictationHotkeys]
   );
 
   const confirmDictationHotkey = useCallback(

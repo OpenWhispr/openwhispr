@@ -283,17 +283,20 @@ export default function App() {
   }, []);
 
   const isRecordingRef = useRef(isRecording);
+  const isProcessingRef = useRef(isProcessing);
 
   useLayoutEffect(() => {
     isRecordingRef.current = isRecording;
-  }, [isRecording]);
+    isProcessingRef.current = isProcessing;
+  }, [isRecording, isProcessing]);
 
   useEffect(() => {
     const unsubscribe = window.electronAPI?.onCancelHotkeyPressed?.(() => {
       if (isRecordingRef.current) cancelRecording();
+      else if (isProcessingRef.current) cancelProcessing();
     });
     return () => unsubscribe?.();
-  }, [cancelRecording]);
+  }, [cancelRecording, cancelProcessing]);
 
   // The Agent companion pill's cancel button routes here: only this renderer
   // owns the recording, so it decides what "cancel" means at arrival time.

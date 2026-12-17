@@ -2,11 +2,10 @@ import {
   getEffectiveCleanupModel,
   getSettings,
   isCloudCleanupMode,
-  selectPolicyEffectiveSettings,
+  selectIsCloudCleanupMode,
   selectResolvedLLMConfig,
   useSettingsStore,
 } from "../../stores/settingsStore";
-import { usePolicyStore } from "../../stores/policyStore";
 import { getManagedScopeResolution } from "../../stores/enterpriseIdentityStore";
 
 // Tone & Style only changes what cleanup writes, so its entry points turn
@@ -21,11 +20,17 @@ export function dictationCleanupHasModel() {
 }
 
 export function hasCleanupModelForTransforms(): boolean {
-  const settings = selectPolicyEffectiveSettings(getSettings(), usePolicyStore.getState());
+  // getSettings() already applies the active policy overlay.
+  const settings = getSettings();
   const managed = getManagedScopeResolution("dictationCleanup", settings.enterpriseSetupMode);
   if (managed.kind === "managed") return Boolean(managed.model?.trim());
   if (managed.kind === "error") return false;
-  if (isCloudCleanupMode()) return true;
   const cleanup = selectResolvedLLMConfig(settings, "dictationCleanup");
+  if (cleanup.mode === "openwhispr") {
+    return selectIsCloudCleanupMode(settings);
+  }
+  if (cleanup.mode === "self-hosted") {
+    return Boolean(cleanup.remoteUrl?.trim());
+  }
   return Boolean(cleanup.model?.trim());
 }

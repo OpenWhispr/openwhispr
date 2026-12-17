@@ -360,7 +360,11 @@ export default function ControlPanel({
     await createNote();
     setActiveView("personal-notes");
   }, [createNote]);
+  const clearVocabularyTabRequest = useCallback(() => {
+    setVocabularyTabRequest(null);
+  }, []);
   const showDictionary = useCallback(() => {
+    setVocabularyTabRequest(null);
     settingsNavigation.getState().setSettingsOpen(false);
     setActiveView("dictionary");
   }, [settingsNavigation]);
@@ -1589,6 +1593,7 @@ export default function ControlPanel({
                     onUpgrade={() => openSettings("plansBilling")}
                     onOpenCleanupSettings={() => openSettings("llms", "dictationCleanup")}
                     requestedTab={vocabularyTabRequest}
+                    onRequestedTabHandled={clearVocabularyTabRequest}
                   />
                 </Suspense>
               )}

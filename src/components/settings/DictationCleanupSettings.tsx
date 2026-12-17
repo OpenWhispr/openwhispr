@@ -10,6 +10,7 @@ import { Button } from "../ui/button";
 import { SettingsPanel, SettingsPanelRow, SettingsRow } from "../ui/SettingsSection";
 import { Toggle } from "../ui/toggle";
 import { usePanelVisible } from "../ui/usePanelVisible";
+import { hasCleanupModelForTransforms } from "../toneStyle/dictationCleanup";
 import InferenceConfigEditor from "./InferenceConfigEditor";
 
 const copy = "settingsPage.aiModels.assemblyAiCleanup";
@@ -62,7 +63,17 @@ export default function DictationCleanupSettings({
   const { t } = useTranslation();
   const policy = usePolicySnapshot();
   const included = useAssemblyAiDictationCleanup();
-  const { mode, model, customized, hasTransformHotkeys } = useSettingsStore(
+  const {
+    mode,
+    model,
+    customized,
+    hasTransformHotkeys,
+    cleanupCloudMode,
+    cleanupProvider,
+    cleanupRemoteUrl,
+    isSignedIn,
+    enterpriseSetupMode,
+  } = useSettingsStore(
     useShallow((state) => {
       const settings = selectPolicyEffectiveSettings(state, policy);
       return {
@@ -70,20 +81,42 @@ export default function DictationCleanupSettings({
         model: settings.cleanupModel,
         customized: settings.toneStyleEnabled || Boolean(settings.customPrompts?.cleanup),
         hasTransformHotkeys: Object.values(state.transformHotkeys).some(Boolean),
+        cleanupCloudMode: settings.cleanupCloudMode,
+        cleanupProvider: settings.cleanupProvider,
+        cleanupRemoteUrl: settings.cleanupRemoteUrl,
+        isSignedIn: settings.isSignedIn,
+        enterpriseSetupMode: settings.enterpriseSetupMode,
       };
     })
   );
+  const hasTransformModel =
+    // Read dependencies so this stays reactive to mode/provider/cloud/URL changes.
+    (void cleanupCloudMode,
+    void cleanupProvider,
+    void cleanupRemoteUrl,
+    void isSignedIn,
+    void enterpriseSetupMode,
+    hasCleanupModelForTransforms());
   const visible = usePanelVisible();
   const missing = useMissingLocalModel(
-    included && enabled && visible && customized && mode === "local",
+    included && enabled && visible && (customized || hasTransformHotkeys) && mode === "local",
     model
   );
   const [open, setExpanded] = useState(false);
+  const [transformsModelOpen, setTransformsModelOpen] = useState(
+    () => hasTransformHotkeys || !hasTransformModel
+  );
   useEffect(() => {
     if (missing) setExpanded(true);
     else if (!enabled || !included) setExpanded(false);
   }, [missing, enabled, included]);
+  useEffect(() => {
+    if (!enabled && (hasTransformHotkeys || !hasTransformModel)) {
+      setTransformsModelOpen(true);
+    }
+  }, [enabled, hasTransformHotkeys, hasTransformModel]);
   const panelId = useId();
+  const transformsPanelId = useId();
   const localPicker = useRef<HTMLDivElement>(null);
   const editor = (
     <>
@@ -178,11 +211,39 @@ export default function DictationCleanupSettings({
         ) : (
           editor
         ))}
-      {!enabled && hasTransformHotkeys && (
-        <div className="space-y-2">
-          <p className="text-xs text-secondary">{t("transforms.cleanupOffModelNotice")}</p>
-          {editor}
-        </div>
+      {!enabled && (
+        <SettingsPanel>
+          <SettingsPanelRow>
+            <button
+              type="button"
+              aria-expanded={transformsModelOpen}
+              aria-controls={transformsPanelId}
+              onClick={() => setTransformsModelOpen(!transformsModelOpen)}
+              className="flex w-full items-center gap-2 text-start text-xs"
+            >
+              <span className="flex-1">
+                <span className="block font-medium">{t("transforms.title")}</span>
+                <span className="block mt-0.5 text-secondary">
+                  {t("transforms.cleanupOffModelNotice")}
+                </span>
+              </span>
+              <span>
+                {t(`settingsPage.aiModels.modes.${mode === "self-hosted" ? "selfHosted" : mode}`)}
+              </span>
+              <ChevronDown
+                aria-hidden
+                className={transformsModelOpen ? "size-4 rotate-180" : "size-4"}
+              />
+            </button>
+          </SettingsPanelRow>
+          <div id={transformsPanelId} hidden={!transformsModelOpen}>
+            {transformsModelOpen && (
+              <SettingsPanelRow>
+                <div className="space-y-3">{editor}</div>
+              </SettingsPanelRow>
+            )}
+          </div>
+        </SettingsPanel>
       )}
     </div>
   );

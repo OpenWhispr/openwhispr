@@ -117,6 +117,7 @@ test("hosted and local prompts include dictionary hints, tone, and completion ru
   assert.match(hostedPrompt, /OpenWhispr/);
   assert.match(hostedPrompt, /Write casually\./);
   assert.match(hostedPrompt, new RegExp(marker));
+  assert.doesNotMatch(hostedPrompt, /__OPENWHISPR_SELECTION_QUESTION__/);
 
   const hostedUser = buildTransformUserPrompt("Polish this", "hello world", { local: false });
   assert.deepEqual(JSON.parse(hostedUser), {
@@ -165,6 +166,23 @@ test("hosted and local prompts include dictionary hints, tone, and completion ru
   );
 });
 
+test("getTransformDisplayName resolves built-in, custom, and fallback labels", async () => {
+  const { getTransformDisplayName, POLISH_TRANSFORM_ID, PROMPT_ENGINEER_TRANSFORM_ID } =
+    await loadTransforms();
+  const labels = {
+    "transforms.builtIn.polish.name": "Polish",
+    "transforms.builtIn.promptEngineer.name": "Prompt Engineer",
+    "transforms.title": "Transforms",
+  };
+  const t = (key) => labels[key] || key;
+  const custom = [{ id: "custom_1", name: "Exec Summary", instructions: "Summarize" }];
+
+  assert.equal(getTransformDisplayName(POLISH_TRANSFORM_ID, custom, t), "Polish");
+  assert.equal(getTransformDisplayName(PROMPT_ENGINEER_TRANSFORM_ID, custom, t), "Prompt Engineer");
+  assert.equal(getTransformDisplayName("custom_1", custom, t), "Exec Summary");
+  assert.equal(getTransformDisplayName("missing_id", custom, t), "Transforms");
+});
+
 test("mapTransformCaptureFailure maps capture statuses and error codes cleanly", async () => {
   const { mapTransformCaptureFailure } = await loadTransforms();
   assert.deepEqual(mapTransformCaptureFailure(null), { kind: "empty_selection" });
@@ -176,10 +194,6 @@ test("mapTransformCaptureFailure maps capture statuses and error codes cleanly",
   assert.deepEqual(mapTransformCaptureFailure({ status: "target_changed" }), {
     kind: "target_changed",
   });
-  assert.deepEqual(
-    mapTransformCaptureFailure({ status: "unavailable", code: "terminal_unsupported" }),
-    { kind: "terminal_unsupported" }
-  );
   assert.deepEqual(
     mapTransformCaptureFailure({ status: "unavailable", code: "accessibility_unavailable" }),
     { kind: "accessibility_unavailable" }

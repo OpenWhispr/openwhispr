@@ -7,7 +7,7 @@ import { useSettingsStore, type HotkeyRegistrationResult } from "../../stores/se
 import { usePolicyStore } from "../../stores/policyStore";
 import { isAgentAllowed } from "../../stores/policyRules";
 import { validateHotkeyForSlot, type LabeledHotkeySlot } from "../../utils/hotkeyValidation";
-import { POLISH_TRANSFORM_ID, PROMPT_ENGINEER_TRANSFORM_ID } from "../../helpers/transforms";
+import { getTransformDisplayName } from "../../helpers/transforms";
 import { getCachedPlatform } from "../../utils/platform";
 import { formatHotkeyLabel } from "../../utils/hotkeys";
 import logger from "../../utils/logger";
@@ -114,15 +114,10 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) 
 
   const transformConflictSlots: LabeledHotkeySlot[] = Object.entries(transformHotkeys)
     .filter(([, hotkey]) => Boolean(hotkey))
-    .map(([id, hotkey]) => {
-      const label =
-        id === POLISH_TRANSFORM_ID
-          ? t("transforms.builtIn.polish.name")
-          : id === PROMPT_ENGINEER_TRANSFORM_ID
-            ? t("transforms.builtIn.promptEngineer.name")
-            : customTransforms.find((item) => item.id === id)?.name || t("transforms.title");
-      return { label, hotkey };
-    });
+    .map(([id, hotkey]) => ({
+      label: getTransformDisplayName(id, customTransforms, t),
+      hotkey,
+    }));
 
   const validateDictationHotkey = (hotkey: string) =>
     validateHotkeyForSlot(

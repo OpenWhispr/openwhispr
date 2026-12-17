@@ -245,7 +245,10 @@ class EnvironmentManager {
       if (stripSecrets && SECRET_KEY_SET.has(key)) continue;
       let value = key === "UI_LANGUAGE" ? (uiLanguage ?? process.env[key]) : process.env[key];
       if (!value) continue;
-      if (key === "SELF_HOSTED_STT_HEADERS" && !value.startsWith("base64:")) {
+      if (
+        (key === "SELF_HOSTED_STT_HEADERS" || key === "TRANSFORM_HOTKEYS") &&
+        !value.startsWith("base64:")
+      ) {
         value = `base64:${Buffer.from(value, "utf8").toString("base64")}`;
       }
       // A trailing line break (a pasted key) was always dropped when read back.
@@ -495,8 +498,15 @@ class EnvironmentManager {
   }
 
   getTransformHotkeys() {
-    const raw = this._getKey("TRANSFORM_HOTKEYS");
+    let raw = this._getKey("TRANSFORM_HOTKEYS");
     if (!raw) return {};
+    if (raw.startsWith("base64:")) {
+      try {
+        raw = Buffer.from(raw.slice("base64:".length), "base64").toString("utf8");
+      } catch {
+        return {};
+      }
+    }
     try {
       const parsed = JSON.parse(raw);
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};

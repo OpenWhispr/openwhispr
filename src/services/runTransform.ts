@@ -3,12 +3,13 @@ import type { ReasoningConfig } from "./BaseReasoningService";
 import { cancelRequest, trackRequest } from "./ai/requestCancellation";
 import {
   getSettings,
-  isCloudCleanupMode,
-  selectPolicyEffectiveSettings,
+  selectIsCloudCleanupMode,
   selectResolvedLLMConfig,
 } from "../stores/settingsStore";
-import { usePolicyStore } from "../stores/policyStore";
-import { getManagedScopeResolution } from "../stores/enterpriseIdentityStore";
+import {
+  getManagedScopeResolution,
+  refreshEnterpriseIdentityForUse,
+} from "../stores/enterpriseIdentityStore";
 import { resolveModeProvider } from "../helpers/dictationRouting";
 import { createSelectionCompletionMarker } from "../helpers/selectionEditing";
 import {
@@ -40,15 +41,18 @@ export async function runTransformOnText({
   appCategory,
   signal,
 }: RunTransformOptions): Promise<string> {
-  const rawSettings = getSettings();
-  const policy = usePolicyStore.getState();
-  const settings = selectPolicyEffectiveSettings(rawSettings, policy);
+  // getSettings() already applies the active policy overlay.
+  let settings = getSettings();
   const transform = findTransformById(transformId, settings.customTransforms);
   if (!transform) {
     throw Object.assign(new Error(`Unknown transform: ${transformId}`), {
       code: "TRANSFORM_NOT_FOUND",
     });
   }
+
+  await refreshEnterpriseIdentityForUse();
+  signal.throwIfAborted();
+  settings = getSettings();
 
   const managed = getManagedScopeResolution("dictationCleanup", settings.enterpriseSetupMode);
   if (managed.kind === "error") {
@@ -59,15 +63,14 @@ export async function runTransformOnText({
   }
 
   const cleanup = selectResolvedLLMConfig(settings, "dictationCleanup");
-  const isCloud = managed.kind !== "managed" && isCloudCleanupMode();
-  const model = managed.kind === "managed" ? managed.model : cleanup.model?.trim() || "";
-  if (!model && !isCloud) {
-    throw Object.assign(new Error("No dictation cleanup model configured"), {
-      code: "TRANSFORM_NO_MODEL",
-      settingsTarget: "llms",
-    });
-  }
-
+  const isCloud = managed.kind !== "managed" && selectIsCloudCleanupMode(settings);
+  const effectiveMode = managed.kind === "managed" ? "enterprise" : cleanup.mode;
+  const model =
+    managed.kind === "managed"
+      ? managed.model
+      : cleanup.mode === "openwhispr"
+        ? ""
+        : cleanup.model?.trim() || "";
   const provider =
     managed.kind === "managed"
       ? managed.provider
@@ -76,8 +79,24 @@ export async function runTransformOnText({
           mode: cleanup.mode,
           provider: cleanup.provider,
         });
-  const effectiveMode = managed.kind === "managed" ? "enterprise" : cleanup.mode;
-  assertReasoningAllowedByPolicy(provider, effectiveMode, model || undefined);
+
+  assertReasoningAllowedByPolicy(provider || cleanup.provider, effectiveMode, model || undefined);
+
+  const hasRoute =
+    managed.kind === "managed"
+      ? Boolean(model)
+      : cleanup.mode === "openwhispr"
+        ? isCloud
+        : cleanup.mode === "self-hosted"
+          ? Boolean(cleanup.remoteUrl?.trim())
+          : Boolean(model);
+  if (!hasRoute) {
+    throw Object.assign(new Error("No dictation cleanup model configured"), {
+      code: "TRANSFORM_NO_MODEL",
+      settingsTarget: "dictationCleanup",
+    });
+  }
+
   const local = provider === "local";
   const usesJsonResponse = local;
   const marker = usesJsonResponse ? "" : createSelectionCompletionMarker();
@@ -102,10 +121,11 @@ export async function runTransformOnText({
   const config: ReasoningConfig = {
     inferenceScope: "dictationCleanup",
     provider,
-    lanUrl: cleanup.mode === "self-hosted" ? cleanup.remoteUrl : undefined,
+    // Omit lanUrl for self-hosted cleanup so lanProvider reads cleanupRemoteUrl
+    // and fetches the latest cleanup custom API key via ctx.getApiKey("custom").
     baseUrl:
       cleanup.mode === "providers" && provider === "custom" ? cleanup.cloudBaseUrl : undefined,
-    customApiKey: cleanup.customApiKey,
+    customApiKey: cleanup.mode === "self-hosted" ? undefined : cleanup.customApiKey,
     disableThinking: local || settings.cleanupDisableThinking,
     reasoningEffort: settings.cleanupReasoningEffort,
     systemPrompt,
@@ -129,6 +149,7 @@ export async function runTransformOnText({
   const cancel = (): void => {
     cancelRequest(requestId);
     if (local) void window.electronAPI?.cancelLocalReasoning?.(requestId);
+    if (provider === "openwhispr") void window.electronAPI?.cancelCloudReason?.();
   };
 
   try {

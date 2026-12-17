@@ -7458,7 +7458,12 @@ class IPCHandlers {
               `[IPC] Re-registering slot "${slot}" ("${hotkeys.join(", ")}") after capture mode`
             );
             const result = await hotkeyManager
-              .registerSlot(slot, hotkeys, info.callback)
+              .registerSlot(
+                slot,
+                hotkeys,
+                info.callback,
+                info.label ? { label: info.label } : undefined
+              )
               .catch((err) => {
                 debugLogger.warn(`[IPC] Failed to re-register slot "${slot}":`, err.message);
                 return { success: false };
@@ -20752,6 +20757,7 @@ class IPCHandlers {
           if (removed === false) return { success: false };
           this.environmentManager.saveTransformHotkey?.(transformId, "");
           this.windowManager.reconcileNativeKeyListeners();
+          hotkeyManager.emit("hotkey-loaded");
           this._notifyHotkeyChanged("");
           return { success: true };
         }
@@ -20763,6 +20769,7 @@ class IPCHandlers {
         this.windowManager.reconcileNativeKeyListeners();
         if (result.success) {
           this.environmentManager.saveTransformHotkey?.(transformId, hotkey);
+          hotkeyManager.emit("hotkey-loaded");
           this._notifyHotkeyChanged(hotkey);
           return { success: true };
         }

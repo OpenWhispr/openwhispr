@@ -7944,7 +7944,6 @@
       "selectTextFirst": "請先選取文字，然後再次按下快捷鍵。",
       "selectionTooLarge": "選取的文字過長（上限 {{max}} 個字元）。",
       "targetChanged": "在套用改寫前，焦點或選取範圍已變更。",
-      "terminalUnsupported": "文字變換無法直接讀取終端機應用程式中的選取文字。",
       "accessibilityUnavailable": "請授予輔助使用權限，讓 OpenWhispr 可以讀取並取代選取文字。",
       "modifiersHeld": "請先放開按住的快捷鍵再執行變換。",
       "captureFailed": "無法從此應用程式讀取選取的文字。",

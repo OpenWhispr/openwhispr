@@ -101,6 +101,7 @@ import { workspaceCan } from "../lib/capabilities";
 import { usePolicySnapshot } from "../hooks/usePolicy";
 import { useManagedScopeResolution } from "../stores/enterpriseIdentityStore";
 import { resolveTranscriptionRoute } from "../helpers/transcriptionRoute";
+import { MAX_CUSTOM_TRANSFORMS } from "../helpers/transforms";
 
 interface DragonImportScope {
   workspaceId: string | null;
@@ -188,6 +189,7 @@ interface DictionaryViewProps {
   onUpgrade: () => void;
   onOpenCleanupSettings?: () => void;
   requestedTab?: { id: number; tab: WritingTab } | null;
+  onRequestedTabHandled?: () => void;
 }
 
 // Remounted when the personal lists start belonging to another account, which
@@ -197,6 +199,7 @@ export default function DictionaryView({
   onUpgrade,
   onOpenCleanupSettings,
   requestedTab,
+  onRequestedTabHandled,
 }: DictionaryViewProps): ReactElement {
   const listsOwner = useListsOwnerRevision();
   return (
@@ -206,6 +209,7 @@ export default function DictionaryView({
       onUpgrade={onUpgrade}
       onOpenCleanupSettings={onOpenCleanupSettings}
       requestedTab={requestedTab}
+      onRequestedTabHandled={onRequestedTabHandled}
     />
   );
 }
@@ -214,12 +218,16 @@ function DictionaryPage({
   onUpgrade,
   onOpenCleanupSettings,
   requestedTab,
+  onRequestedTabHandled,
   listsOwner,
 }: DictionaryViewProps & { listsOwner: number }): ReactElement {
   const { t, i18n } = useTranslation();
   const customDictionary = useSettingsStore((settings) => settings.customDictionary);
   const updateStoredDictionary = useSettingsStore((settings) => settings.updateCustomDictionary);
   const snippets = useSettingsStore((settings) => settings.snippets);
+  const customTransformCount = useSettingsStore(
+    (settings) => settings.customTransforms?.length ?? 0
+  );
   const updateCustomDictionary = useCallback(
     (changes: { add?: string[]; remove?: string[] }): void =>
       updateStoredDictionary(changes, listsOwner),
@@ -338,8 +346,10 @@ function DictionaryPage({
   }, [requestedList]);
 
   useEffect(() => {
-    if (requestedTab) setTab(requestedTab.tab);
-  }, [requestedTab]);
+    if (!requestedTab) return;
+    setTab(requestedTab.tab);
+    onRequestedTabHandled?.();
+  }, [requestedTab, onRequestedTabHandled]);
 
   const access = resolveSharedAccessState({
     status,
@@ -932,20 +942,23 @@ function DictionaryPage({
           "flex flex-col items-stretch justify-between gap-3 px-6 pt-6 @[880px]/dictionary:flex-row @[880px]/dictionary:items-center"
         )}
       >
-        <TabsList variant="pill" className="shrink-0 self-start overflow-x-auto max-w-full">
-          <TabsTrigger value="dictionary" variant="pill">
-            <NotebookPen size={17} />
+        <TabsList
+          variant="pill"
+          className="shrink-0 self-start justify-start overflow-x-auto max-w-full"
+        >
+          <TabsTrigger value="dictionary" variant="pill" className="shrink-0">
+            <NotebookPen size={16} />
             {t("dictionary.tabDictionary")}
           </TabsTrigger>
-          <TabsTrigger value="snippets" variant="pill">
-            <PanelRight size={17} />
+          <TabsTrigger value="snippets" variant="pill" className="shrink-0">
+            <PanelRight size={16} />
             {t("dictionary.tabSnippets")}
           </TabsTrigger>
-          <TabsTrigger value="transforms" variant="pill">
+          <TabsTrigger value="transforms" variant="pill" className="shrink-0">
             <Wand2 size={16} />
             {t("writing.tabs.transforms")}
           </TabsTrigger>
-          <TabsTrigger value="toneStyle" variant="pill">
+          <TabsTrigger value="toneStyle" variant="pill" className="shrink-0">
             <SquareSparkle size={16} />
             {t("writing.tabs.toneStyle")}
           </TabsTrigger>
@@ -981,7 +994,7 @@ function DictionaryPage({
             onNewSnippet={() => setCreateSnippetRequest((count) => count + 1)}
           />
         )}
-        {tab === "transforms" && (
+        {tab === "transforms" && customTransformCount < MAX_CUSTOM_TRANSFORMS && (
           <div className="flex min-w-0 items-center justify-end">
             <Button
               size="sm"
@@ -1182,6 +1195,7 @@ function DictionaryPage({
             <TransformsView
               onOpenCleanupSettings={() => onOpenCleanupSettings?.()}
               createRequest={createTransformRequest}
+              onCreateRequestHandled={() => setCreateTransformRequest(0)}
             />
           </Suspense>
         )}

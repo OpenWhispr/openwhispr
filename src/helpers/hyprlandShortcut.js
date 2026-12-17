@@ -771,7 +771,9 @@ class HyprlandShortcutManager {
     } catch (err) {
       if (previousBinding === runtimeBinding) {
         try {
-          const previousPress = `dbus-send --session --type=method_call --dest=${DBUS_SERVICE_NAME} ${DBUS_OBJECT_PATH} ${DBUS_INTERFACE}.${previousIsPtt ? "PttDown" : method}`;
+          const previousPress = previousIsPtt
+            ? `dbus-send --session --type=method_call --dest=${DBUS_SERVICE_NAME} ${DBUS_OBJECT_PATH} ${DBUS_INTERFACE}.PttDown`
+            : buildToggleCommand(slotName);
           this._bindRuntime(config, converted, previousIsPtt, previousPress, releaseCommand);
         } catch {}
       }

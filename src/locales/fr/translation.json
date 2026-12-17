@@ -7974,7 +7974,6 @@
       "selectTextFirst": "Sélectionnez d'abord du texte, puis réessayez le raccourci.",
       "selectionTooLarge": "Le texte sélectionné est trop long (maximum {{max}} caractères).",
       "targetChanged": "Le focus ou la sélection a changé avant l'application du texte.",
-      "terminalUnsupported": "Les transformations ne peuvent pas lire directement la sélection dans un terminal.",
       "accessibilityUnavailable": "Accordez l'autorisation Accessibilité pour permettre à OpenWhispr de lire et remplacer le texte sélectionné.",
       "modifiersHeld": "Relâchez les touches maintenues avant de lancer la transformation.",
       "captureFailed": "Impossible de lire le texte sélectionné dans cette application.",

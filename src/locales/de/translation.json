@@ -7944,7 +7944,6 @@
       "selectTextFirst": "Markiere zuerst Text und drücke das Tastenkürzel erneut.",
       "selectionTooLarge": "Der markierte Text ist zu lang (maximal {{max}} Zeichen).",
       "targetChanged": "Fokus oder Auswahl haben sich geändert, bevor der Text ersetzt werden konnte.",
-      "terminalUnsupported": "Transforms können Textauswahlen in Terminal-Apps nicht direkt lesen.",
       "accessibilityUnavailable": "Erteile die Bedienungshilfen-Berechtigung, damit OpenWhispr markierten Text lesen und ersetzen kann.",
       "modifiersHeld": "Lasse gedrückte Tasten los, bevor du den Transform startest.",
       "captureFailed": "Der markierte Text konnte aus dieser App nicht gelesen werden.",

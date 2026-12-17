@@ -1,7 +1,9 @@
-import { useEffect, useMemo, useState, type ReactElement } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
-import { Pencil, Plus, Trash2, Wand2 } from "./icons";
+import { Info, Pencil, Plus, Trash2, Wand2 } from "./icons";
+import { Alert, AlertDescription, AlertTitle } from "./ui/alert";
+import { BIDI_VALUE_TOKEN, BidiInterpolatedText } from "./ui/BidiInterpolatedText";
 import { Button } from "./ui/button";
 import { Badge } from "./ui/badge";
 import { InfoBox } from "./ui/InfoBox";
@@ -10,6 +12,7 @@ import { Label } from "./ui/label";
 import { Textarea } from "./ui/textarea";
 import { Toggle } from "./ui/toggle";
 import { HotkeyListInput } from "./ui/HotkeyListInput";
+import WaylandShortcutSetupInfo from "./ui/WaylandShortcutSetupInfo";
 import {
   AlertDialog,
   ConfirmDialog,
@@ -24,6 +27,7 @@ import { PAGE_CONTENT_WIDTH_CLASS } from "./ui/pageWidth";
 import { CARD_SURFACE_CLASS } from "./ui/surfaces";
 import { cn } from "./lib/utils";
 import { useDialogs } from "../hooks/useDialogs";
+import { useHotkeyModeInfo } from "../hooks/useHotkeyModeInfo";
 import { useToast } from "./ui/useToast";
 import { useSettingsStore, type CustomTransform } from "../stores/settingsStore";
 import { usePolicySnapshot } from "../hooks/usePolicy";
@@ -34,14 +38,16 @@ import {
   MAX_TRANSFORM_INSTRUCTIONS_LENGTH,
   MAX_TRANSFORM_NAME_LENGTH,
   POLISH_TRANSFORM_ID,
-  PROMPT_ENGINEER_TRANSFORM_ID,
+  getTransformDisplayName,
 } from "../helpers/transforms";
 import { hasCleanupModelForTransforms } from "./toneStyle/dictationCleanup";
 import { validateHotkeyForSlot, type LabeledHotkeySlot } from "../utils/hotkeyValidation";
+import { getCachedPlatform } from "../utils/platform";
 
 interface TransformsViewProps {
   onOpenCleanupSettings: () => void;
   createRequest?: number;
+  onCreateRequestHandled?: () => void;
 }
 
 interface EditorState {
@@ -55,6 +61,7 @@ interface EditorState {
 export default function TransformsView({
   onOpenCleanupSettings,
   createRequest = 0,
+  onCreateRequestHandled,
 }: TransformsViewProps): ReactElement {
   const { t } = useTranslation();
   const { toast } = useToast();
@@ -69,7 +76,10 @@ export default function TransformsView({
     transformHotkeys,
     toneStyleEnabled,
     cleanupMode,
+    cleanupCloudMode,
+    cleanupProvider,
     cleanupModel,
+    cleanupRemoteUrl,
     isSignedIn,
     enterpriseSetupMode,
     addCustomTransform,
@@ -86,7 +96,10 @@ export default function TransformsView({
       transformHotkeys: s.transformHotkeys,
       toneStyleEnabled: s.toneStyleEnabled,
       cleanupMode: s.cleanupMode,
+      cleanupCloudMode: s.cleanupCloudMode,
+      cleanupProvider: s.cleanupProvider,
       cleanupModel: s.cleanupModel,
+      cleanupRemoteUrl: s.cleanupRemoteUrl,
       isSignedIn: s.isSignedIn,
       enterpriseSetupMode: s.enterpriseSetupMode,
       addCustomTransform: s.addCustomTransform,
@@ -98,25 +111,44 @@ export default function TransformsView({
   const managedCleanup = useManagedScopeResolution("dictationCleanup", enterpriseSetupMode);
   const hasModel = useMemo(
     () => hasCleanupModelForTransforms(),
-    // Re-evaluate whenever cleanup model / policy / auth / managed scope changes.
+    // Re-evaluate whenever cleanup model / mode / provider / cloud / URL / policy / managed scope changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [policy, cleanupMode, cleanupModel, isSignedIn, enterpriseSetupMode, managedCleanup]
+    [
+      policy,
+      cleanupMode,
+      cleanupCloudMode,
+      cleanupProvider,
+      cleanupModel,
+      cleanupRemoteUrl,
+      isSignedIn,
+      enterpriseSetupMode,
+      managedCleanup,
+    ]
   );
+
+  const { isUsingHyprland, hyprlandConfigStatus, waylandXWaylandOnly, compositorBindCommand } =
+    useHotkeyModeInfo("transforms", dictationKey);
 
   const [committingId, setCommittingId] = useState<string | null>(null);
   const [editor, setEditor] = useState<EditorState | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<CustomTransform | null>(null);
+  const lastHandledCreateRequest = useRef(0);
+  const atCustomCap = customTransforms.length >= MAX_CUSTOM_TRANSFORMS;
 
   useEffect(() => {
-    if (createRequest > 0) {
-      setEditor({
-        mode: "create",
-        name: "",
-        instructions: "",
-        respectToneStyle: false,
-      });
+    if (createRequest > 0 && createRequest !== lastHandledCreateRequest.current) {
+      lastHandledCreateRequest.current = createRequest;
+      onCreateRequestHandled?.();
+      if (!atCustomCap) {
+        setEditor({
+          mode: "create",
+          name: "",
+          instructions: "",
+          respectToneStyle: false,
+        });
+      }
     }
-  }, [createRequest]);
+  }, [atCustomCap, createRequest, onCreateRequestHandled]);
 
   const builtInCards = useMemo(
     () =>
@@ -148,17 +180,11 @@ export default function TransformsView({
     [builtInCards, customTransforms]
   );
 
-  const labelForTransformId = (id: string): string => {
-    if (id === POLISH_TRANSFORM_ID) return t("transforms.builtIn.polish.name");
-    if (id === PROMPT_ENGINEER_TRANSFORM_ID) return t("transforms.builtIn.promptEngineer.name");
-    return customTransforms.find((item) => item.id === id)?.name || t("transforms.title");
-  };
-
   const makeValidate = (selfId: string) => (hotkey: string) => {
     const otherTransformSlots: LabeledHotkeySlot[] = Object.entries(transformHotkeys)
       .filter(([id, key]) => id !== selfId && Boolean(key))
       .map(([id, key]) => ({
-        label: labelForTransformId(id),
+        label: getTransformDisplayName(id, customTransforms, t),
         hotkey: key,
       }));
     return validateHotkeyForSlot(
@@ -190,15 +216,15 @@ export default function TransformsView({
     }
   };
 
-  const atCustomCap = customTransforms.length >= MAX_CUSTOM_TRANSFORMS;
-
-  const handleSaveEditor = () => {
+  const handleSaveEditor = (event?: FormEvent) => {
+    event?.preventDefault();
     if (!editor) return;
     const name = editor.name.trim();
     const instructions = editor.instructions.trim();
     if (!name || !instructions) return;
 
     if (editor.mode === "create") {
+      if (atCustomCap) return;
       addCustomTransform({
         name,
         instructions,
@@ -220,9 +246,24 @@ export default function TransformsView({
     if (!deleteTarget) return;
     const target = deleteTarget;
     setDeleteTarget(null);
-    await deleteCustomTransform(target.id);
-    toast({ title: t("transforms.toasts.deleted", { name: target.name }) });
+    setCommittingId(target.id);
+    try {
+      const result = await deleteCustomTransform(target.id);
+      if (!result.success) {
+        showAlertDialog({
+          title: t("hooks.hotkeyRegistration.titles.notRegistered"),
+          description: result.message || t("hooks.hotkeyRegistration.errors.couldNotRegister"),
+        });
+        return;
+      }
+      toast({ title: t("transforms.toasts.deleted", { name: target.name }) });
+    } finally {
+      setCommittingId(null);
+    }
   };
+
+  const isBusy = committingId !== null;
+  const instructionsLength = editor?.instructions.length ?? 0;
 
   return (
     <div className={cn(PAGE_CONTENT_WIDTH_CLASS, "px-6 py-5 space-y-5")}>
@@ -232,6 +273,27 @@ export default function TransformsView({
         </h2>
         <p className="mt-1 text-[13px] text-secondary">{t("transforms.description")}</p>
       </div>
+
+      {isUsingHyprland && hyprlandConfigStatus && !hyprlandConfigStatus.canWrite && (
+        <Alert>
+          <Info className="h-4 w-4" />
+          <AlertTitle>
+            {t("settingsPage.general.hotkey.hyprlandConfigWriteWarningTitle")}
+          </AlertTitle>
+          <AlertDescription>
+            <BidiInterpolatedText
+              text={t("settingsPage.general.hotkey.hyprlandConfigWriteWarningDescription", {
+                path: BIDI_VALUE_TOKEN,
+              })}
+              value={hyprlandConfigStatus.path}
+            />
+          </AlertDescription>
+        </Alert>
+      )}
+
+      {getCachedPlatform() === "linux" && waylandXWaylandOnly && (
+        <WaylandShortcutSetupInfo command={compositorBindCommand} />
+      )}
 
       {!hasModel && (
         <InfoBox variant="warning" className="flex items-center justify-between gap-4 p-3">
@@ -245,7 +307,6 @@ export default function TransformsView({
       <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
         {allCards.map((card) => {
           const hotkey = transformHotkeys[card.id] || "";
-          const isBusy = committingId !== null;
           const customTransform = "custom" in card ? card.custom : null;
           return (
             <div
@@ -256,16 +317,19 @@ export default function TransformsView({
               )}
             >
               <div className="space-y-2">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-2">
                     <Wand2 size={14} className="shrink-0 text-brand-solid" />
                     <h3
                       dir="auto"
-                      className="truncate text-[14px] font-medium! tracking-normal! text-primary"
+                      className="min-w-0 truncate text-[14px] font-medium! tracking-normal! text-primary"
                     >
                       {card.name}
                     </h3>
-                    <Badge variant="outline" className="px-1.5 py-0 text-[10px] font-normal">
+                    <Badge
+                      variant="outline"
+                      className="shrink-0 px-1.5 py-0 text-[10px] font-normal"
+                    >
                       {card.builtIn ? t("transforms.builtInBadge") : t("transforms.customBadge")}
                     </Badge>
                   </div>
@@ -273,6 +337,7 @@ export default function TransformsView({
                     <div className="flex shrink-0 items-center gap-0.5">
                       <button
                         type="button"
+                        disabled={isBusy}
                         aria-label={t("transforms.editAction", { name: card.name })}
                         onClick={() =>
                           setEditor({
@@ -283,15 +348,16 @@ export default function TransformsView({
                             respectToneStyle: customTransform.respectToneStyle === true,
                           })
                         }
-                        className="grid size-6 place-items-center rounded-md text-primary/45 transition-colors hover:bg-text-primary/5 hover:text-primary/80"
+                        className="grid size-6 place-items-center rounded-md text-primary/45 transition-colors hover:bg-text-primary/5 hover:text-primary/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-solid/30 disabled:pointer-events-none disabled:opacity-50"
                       >
                         <Pencil size={13} />
                       </button>
                       <button
                         type="button"
+                        disabled={isBusy}
                         aria-label={t("transforms.deleteAction", { name: card.name })}
                         onClick={() => setDeleteTarget(customTransform)}
-                        className="grid size-6 place-items-center rounded-md text-primary/45 transition-colors hover:bg-red-solid/10 hover:text-red"
+                        className="grid size-6 place-items-center rounded-md text-primary/45 transition-colors hover:bg-red-solid/10 hover:text-red focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-solid/30 disabled:pointer-events-none disabled:opacity-50"
                       >
                         <Trash2 size={13} />
                       </button>
@@ -383,7 +449,7 @@ export default function TransformsView({
           </DialogHeader>
 
           {editor && (
-            <div className="space-y-4 py-1">
+            <form onSubmit={handleSaveEditor} className="space-y-4 py-1">
               <div className="space-y-1.5">
                 <Label htmlFor="transform-name">{t("transforms.editor.nameLabel")}</Label>
                 <Input
@@ -398,9 +464,16 @@ export default function TransformsView({
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="transform-instructions">
-                  {t("transforms.editor.instructionsLabel")}
-                </Label>
+                <div className="flex items-center justify-between gap-2">
+                  <Label htmlFor="transform-instructions">
+                    {t("transforms.editor.instructionsLabel")}
+                  </Label>
+                  {instructionsLength > 3000 && (
+                    <span className="text-[11px] tabular-nums text-secondary">
+                      {instructionsLength} / {MAX_TRANSFORM_INSTRUCTIONS_LENGTH}
+                    </span>
+                  )}
+                </div>
                 <Textarea
                   id="transform-instructions"
                   dir="auto"
@@ -408,39 +481,42 @@ export default function TransformsView({
                   maxLength={MAX_TRANSFORM_INSTRUCTIONS_LENGTH}
                   value={editor.instructions}
                   onChange={(e) => setEditor({ ...editor, instructions: e.target.value })}
+                  onKeyDown={(e) => {
+                    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                      handleSaveEditor(e);
+                    }
+                  }}
                   placeholder={t("transforms.editor.instructionsPlaceholder")}
                 />
               </div>
 
               <div className="flex items-center justify-between gap-3 rounded-lg border border-default/70 bg-surface-secondary/40 px-3 py-2.5">
-                <div className="min-w-0">
+                <Label htmlFor="transform-tone-style" className="min-w-0 cursor-pointer">
                   <span className="block text-xs font-medium text-primary">
                     {t("transforms.editor.respectToneStyle")}
                   </span>
-                  <span className="block text-[11px] text-secondary">
+                  <span className="block text-[11px] font-normal text-secondary">
                     {t("transforms.editor.respectToneStyleDescription")}
                   </span>
-                </div>
+                </Label>
                 <Toggle
+                  id="transform-tone-style"
                   ariaLabel={t("transforms.editor.respectToneStyle")}
                   checked={editor.respectToneStyle}
                   onChange={(checked) => setEditor({ ...editor, respectToneStyle: checked })}
                 />
               </div>
-            </div>
-          )}
 
-          <DialogFooter>
-            <Button variant="ghost" onClick={() => setEditor(null)}>
-              {t("common.cancel")}
-            </Button>
-            <Button
-              disabled={!editor?.name.trim() || !editor?.instructions.trim()}
-              onClick={handleSaveEditor}
-            >
-              {editor?.mode === "edit" ? t("common.save") : t("common.create")}
-            </Button>
-          </DialogFooter>
+              <DialogFooter>
+                <Button type="button" variant="ghost" onClick={() => setEditor(null)}>
+                  {t("common.cancel")}
+                </Button>
+                <Button type="submit" disabled={!editor.name.trim() || !editor.instructions.trim()}>
+                  {editor.mode === "edit" ? t("common.save") : t("common.create")}
+                </Button>
+              </DialogFooter>
+            </form>
+          )}
         </DialogContent>
       </Dialog>
 

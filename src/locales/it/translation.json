@@ -7968,7 +7968,6 @@
       "selectTextFirst": "Seleziona prima del testo e premi di nuovo la scorciatoia.",
       "selectionTooLarge": "Il testo selezionato è troppo lungo (massimo {{max}} caratteri).",
       "targetChanged": "Il focus o la selezione sono cambiati prima di applicare la riscrittura.",
-      "terminalUnsupported": "Le trasformazioni non possono leggere direttamente selezioni nei terminali.",
       "accessibilityUnavailable": "Concedi il permesso di Accessibilità affinché OpenWhispr possa leggere e sostituire il testo selezionato.",
       "modifiersHeld": "Rilascia i tasti premuti prima di eseguire la trasformazione.",
       "captureFailed": "Impossibile leggere il testo selezionato da questa app.",

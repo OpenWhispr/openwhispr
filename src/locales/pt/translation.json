@@ -7974,7 +7974,6 @@
       "selectTextFirst": "Selecione algum texto primeiro e pressione o atalho novamente.",
       "selectionTooLarge": "O texto selecionado é muito longo (máximo de {{max}} caracteres).",
       "targetChanged": "O foco ou a seleção mudou antes de aplicar a reescrita.",
-      "terminalUnsupported": "Transformações não conseguem ler seleções diretamente em terminais.",
       "accessibilityUnavailable": "Conceda permissão de Acessibilidade para o OpenWhispr ler e substituir o texto selecionado.",
       "modifiersHeld": "Solte as teclas pressionadas antes de executar a transformação.",
       "captureFailed": "Não foi possível ler o texto selecionado neste aplicativo.",

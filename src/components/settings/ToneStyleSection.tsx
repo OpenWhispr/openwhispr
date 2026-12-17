@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "../ui/button";
 import { InfoBox } from "../ui/InfoBox";
@@ -25,6 +25,9 @@ export default function ToneStyleSection({ onOpenCleanupSettings }: ToneStyleSec
   const useCleanupModel = useSettingsStore((s) => s.useCleanupModel);
   const hasCustomCleanupPrompt = useSettingsStore((s) => !!s.customPrompts.cleanup);
   const [draft, setDraft] = useState<ToneStyles>(savedStyles);
+  useEffect(() => {
+    setDraft(savedStyles);
+  }, [savedStyles]);
   const canSave =
     toneStyleEnabled &&
     TONE_APP_CATEGORIES.some((category) => draft[category] !== savedStyles[category]);
@@ -83,7 +86,7 @@ export default function ToneStyleSection({ onOpenCleanupSettings }: ToneStyleSec
         <InfoBox variant="warning" className="mb-6 flex items-center justify-between gap-4 p-3">
           <p className="text-[13px] text-primary">{t("toneStyle.settings.customPrompt")}</p>
           <Button variant="outline" size="sm" className="shrink-0" onClick={onOpenCleanupSettings}>
-            {t("transforms.openModelSettings")}
+            {t("settingsPage.llms.tabs.dictationCleanup")}
           </Button>
         </InfoBox>
       )}

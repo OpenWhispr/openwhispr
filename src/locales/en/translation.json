@@ -7944,7 +7944,6 @@
       "selectTextFirst": "Select some text first, then press the shortcut again.",
       "selectionTooLarge": "Selected text is too long (maximum {{max}} characters).",
       "targetChanged": "Focus or selection changed before the rewrite could be applied.",
-      "terminalUnsupported": "Transforms can't read selections directly from terminal apps.",
       "accessibilityUnavailable": "Grant Accessibility permission so OpenWhispr can read and replace selected text.",
       "modifiersHeld": "Release held shortcut keys before running the transform.",
       "captureFailed": "Couldn't read the selected text from this app.",

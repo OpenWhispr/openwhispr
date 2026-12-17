@@ -7944,7 +7944,6 @@
       "selectTextFirst": "请先选中一段文本，然后再次按下快捷键。",
       "selectionTooLarge": "选中的文本过长（最多 {{max}} 个字符）。",
       "targetChanged": "在应用改写前，焦点或选区已发生变化。",
-      "terminalUnsupported": "文本变换无法直接读取终端应用中的选中文本。",
       "accessibilityUnavailable": "请授予辅助功能权限，以便 OpenWhispr 读取并替换选中文本。",
       "modifiersHeld": "请先松开按住的快捷键再运行变换。",
       "captureFailed": "无法从此应用读取选中的文本。",

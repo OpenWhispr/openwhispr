@@ -7944,7 +7944,6 @@
       "selectTextFirst": "先にテキストを選択してから、もう一度ショートカットを押してください。",
       "selectionTooLarge": "選択されたテキストが長すぎます（最大 {{max}} 文字）。",
       "targetChanged": "書き換えを適用する前にフォーカスまたは選択が変更されました。",
-      "terminalUnsupported": "ターミナルアプリでは選択テキストを直接読み取れません。",
       "accessibilityUnavailable": "選択テキストを読み取り・置換できるよう、アクセシビリティ権限を許可してください。",
       "modifiersHeld": "ショートカットキーを離してから実行してください。",
       "captureFailed": "このアプリから選択テキストを読み取れませんでした。",
