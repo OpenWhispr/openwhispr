@@ -7,6 +7,60 @@ const path = require("node:path");
 const Module = require("node:module");
 const { deferred } = require("./harness/deferred");
 const { createSessionOwners } = require("./harness/sessionOwners");
+const { isNativeBindingUnavailable } = require("./harness/db");
+
+// Locally better-sqlite3 is often built for Electron's ABI; fall back to
+// node:sqlite so MetaActivation still initializes instead of leaving
+// fakeThis.metaActivation on the `anything()` proxy (which hung collector tests).
+function loadBetterSqliteOrCompat(originalLoader, parent, isMain) {
+  try {
+    const BetterSqlite = originalLoader("better-sqlite3", parent, isMain);
+    const probe = new BetterSqlite(":memory:");
+    probe.close();
+    return BetterSqlite;
+  } catch (error) {
+    if (!isNativeBindingUnavailable(error) || process.env.REQUIRE_DB_TESTS) {
+      throw error;
+    }
+    const { DatabaseSync } = require("node:sqlite");
+    return class NodeSqliteCompat {
+      constructor(filename) {
+        this._raw = new DatabaseSync(filename);
+        this._txDepth = 0;
+        this._spCounter = 0;
+      }
+      pragma(sql) {
+        return this._raw.exec(`PRAGMA ${sql}`);
+      }
+      exec(sql) {
+        return this._raw.exec(sql);
+      }
+      prepare(sql) {
+        return this._raw.prepare(sql);
+      }
+      transaction(fn) {
+        return (...args) => {
+          const sp = this._txDepth > 0 ? `sp_${++this._spCounter}` : null;
+          this._raw.exec(sp ? `SAVEPOINT ${sp}` : "BEGIN");
+          this._txDepth += 1;
+          try {
+            const result = fn(...args);
+            this._txDepth -= 1;
+            this._raw.exec(sp ? `RELEASE SAVEPOINT ${sp}` : "COMMIT");
+            return result;
+          } catch (err) {
+            this._txDepth -= 1;
+            this._raw.exec(sp ? `ROLLBACK TO SAVEPOINT ${sp}` : "ROLLBACK");
+            throw err;
+          }
+        };
+      }
+      close() {
+        return this._raw.close();
+      }
+    };
+  }
+}
 
 const handlersModulePath = require.resolve("../../src/helpers/ipcHandlers");
 const originalLoad = Module._load;
@@ -62,6 +116,7 @@ const electronStub = {
   clipboard: {},
   nativeImage: {},
   globalShortcut: {},
+  powerMonitor: { on: () => {} },
   utilityProcess: {},
   MessageChannelMain: class {},
 };
@@ -73,6 +128,13 @@ Module._load = function loadWithMocks(request, parent, isMain) {
     return { getState: () => ({ ...tokenState }) };
   }
   if (parent?.filename === handlersModulePath) {
+    if (request === "better-sqlite3") {
+      return loadBetterSqliteOrCompat(
+        (req, p, m) => originalLoad.call(this, req, p, m),
+        parent,
+        isMain
+      );
+    }
     // Keep every cleanup target inside this harness's temporary userData.
     if (request === "os") return { ...os, homedir: () => userDataDirectory };
     if (request === "./autoStart") return { setAutoStartEnabled() {} };
