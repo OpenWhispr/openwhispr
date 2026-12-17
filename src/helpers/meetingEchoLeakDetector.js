@@ -4,6 +4,7 @@ const SAMPLE_RATE = 24000;
 const MAX_SYSTEM_PCM_HISTORY_MS = 6000;
 const MAX_SYSTEM_HISTORY_MS = 30000;
 const MAX_MIC_HISTORY_MS = 30000;
+const PENDING_HISTORY_PADDING_MS = 1000;
 const MIN_RMS = MEETING_MIC_ACTIVITY_RMS;
 const BLEED_CHECK_MIN_RMS = 0.003;
 const MIN_SYSTEM_RMS = MEETING_SYSTEM_ACTIVITY_RMS;
@@ -70,7 +71,11 @@ function downsample4x(samples) {
 }
 
 class MeetingEchoLeakDetector {
-  constructor() {
+  // `oldestPendingAudioAt` is the start of the oldest audio still waiting for a
+  // decode (Infinity when none): its echo check runs after the decode, so the
+  // history it needs must outlive the backlog.
+  constructor({ oldestPendingAudioAt = () => Infinity } = {}) {
+    this._oldestPendingAudioAt = oldestPendingAudioAt;
     // Pre-allocated ring buffers avoid per-chunk Float32Array allocations.
     this._systemPcmRing = new Float32Array(MAX_SYSTEM_SAMPLES);
     this._scratchSamples = new Float32Array(4096);
@@ -732,8 +737,9 @@ class MeetingEchoLeakDetector {
   }
 
   _trimHistory(nowMs) {
-    const systemCutoff = nowMs - MAX_SYSTEM_HISTORY_MS;
-    const micCutoff = nowMs - MAX_MIC_HISTORY_MS;
+    const pendingCutoff = this._oldestPendingAudioAt() - PENDING_HISTORY_PADDING_MS;
+    const systemCutoff = Math.min(nowMs - MAX_SYSTEM_HISTORY_MS, pendingCutoff);
+    const micCutoff = Math.min(nowMs - MAX_MIC_HISTORY_MS, pendingCutoff);
 
     while (this.systemHistory.length > 0 && this.systemHistory[0].timestampMs < systemCutoff) {
       this.systemHistory.shift();

@@ -7,6 +7,11 @@
       "uiDescription": "Wählen Sie die Sprache für die OpenWhispr-Oberfläche",
       "transcriptionLabel": "Transkriptionssprache",
       "transcriptionDescription": "Wählen Sie die Sprache, die Sie sprechen, für genauere Transkription",
+      "englishVariantLabel": "Englische Rechtschreibung (Diktat)",
+      "englishVariantDescription": "Wenn Englisch erkannt wird, britische oder amerikanische Rechtschreibung für diktierte Transkripte verwenden.",
+      "englishVariantAsTranscribed": "Wie transkribiert belassen",
+      "englishVariantBritish": "Britisches Englisch (UK)",
+      "englishVariantAmerican": "Amerikanisches Englisch (US)",
       "chineseScriptLabel": "Chinesische Schrift (Diktat)",
       "chineseScriptDescription": "Wenn Chinesisch erkannt wird, diktierte Transkripte in vereinfachte oder traditionelle Zeichen umwandeln. Gesprochenes Chinesisch klingt gleich; Whisper liefert nur eine Schrift.",
       "chineseScriptAsTranscribed": "Wie transkribiert belassen",
@@ -82,11 +87,15 @@
     "learnMore": "Mehr erfahren",
     "sendFeedback": "Feedback senden …",
     "file": "Datei",
-    "closeWindow": "Fenster schließen"
+    "closeWindow": "Fenster schließen",
+    "edit": "Bearbeiten",
+    "view": "Ansicht",
+    "window": "Fenster"
   },
   "window": {
     "voiceRecorderTitle": "Sprachrekorder",
-    "controlPanelTitle": "Kontrollzentrum"
+    "controlPanelTitle": "Kontrollzentrum",
+    "unavailable": "Fenster nicht verfügbar"
   },
   "dialog": {
     "openLink": {
@@ -140,8 +149,11 @@
       "updateFailedCheckFormat": "Hotkey konnte nicht auf \"{{hotkey}}\" aktualisiert werden. Prüfen Sie, ob das Format gültig ist.",
       "trySuggestions": "Versuchen Sie: {{suggestions}}",
       "slotConflict": "Diese Tastenkombination wird bereits für {{slot}} verwendet.",
-      "cosmicConfigReadOnly": "OpenWhispr konnte Ihr Tastenkürzel nicht in der COSMIC-Konfiguration speichern. Prüfen Sie, ob ~/.config/cosmic beschreibbar ist."
-    }
+      "cosmicConfigReadOnly": "OpenWhispr konnte Ihr Tastenkürzel nicht in der COSMIC-Konfiguration speichern. Prüfen Sie, ob ~/.config/cosmic beschreibbar ist.",
+      "updateFailed": "Tastenkürzel konnte nicht geändert werden: {{error}}"
+    },
+    "updated": "Tastenkürzel geändert: {{hotkey}}",
+    "updatedVia": "Tastenkürzel geändert: {{hotkey}} (über {{backend}})"
   },
   "systemSettings": {
     "microphone": "Bitte öffnen Sie die Systemeinstellungen, um Mikrofonberechtigungen zu konfigurieren.",
@@ -1028,6 +1040,10 @@
     }
   },
   "transcription": {
+    "unloadWhenIdle": {
+      "label": "Modell im Leerlauf entladen",
+      "help": "Gibt RAM und GPU-Speicher nach 15 Minuten im Leerlauf frei, damit eine Laptop-GPU in den Ruhezustand wechseln kann. Die erste Transkription nach dem Start oder einer Pause dauert länger, während das Modell neu geladen wird. Gilt für alle Funktionen mit lokalem Whisper."
+    },
     "modelCard": "Modellkarte",
     "deleteModel": {
       "title": "Modell löschen",
@@ -5091,6 +5107,10 @@
         "title": "Noch kein Meeting-Ton erkannt",
         "description": "Bisher hat nur Ihr Mikrofon Ton aufgenommen. Sie sind in einem Videoanruf? Prüfen Sie, ob der Meeting-Ton auf diesem Computer wiedergegeben wird und nicht stummgeschaltet ist. Sie nehmen vor Ort auf? Dann können Sie diesen Hinweis ignorieren – Ihr Mikrofon nimmt den Raum auf."
       },
+      "localTranscriptionLagging": {
+        "title": "Lokale Transkription hängt hinterher",
+        "description": "Audio wird weiterhin aufgenommen und abschnittsweise transkribiert, aber Live-Zeilen können verzögert erscheinen. Wenn das anhält, wählen Sie in den Einstellungen ein schnelleres lokales Modell für Ihre nächste Aufnahme."
+      },
       "micInput2": {
         "title": "Ihr Mikrofon ist möglicherweise an Eingang 2",
         "description": "Eingang 1 ist stumm, während Eingang 2 Sprache aufnimmt. Notizaufnahme auf Eingang 2 umstellen?",
@@ -5385,14 +5405,14 @@
       },
       "pill": {
         "identifying": "Sprecher werden identifiziert",
-        "notLabeled": "Sprecher nicht beschriftet",
         "finalizing": "Sprecher werden finalisiert…",
         "justYou": "Nur du",
         "assumedHint": "Standard: 2 — bei Bedarf anpassen",
         "assumedHintAuto": "Standard: 2 — weitere werden automatisch erkannt",
         "speakersLabel": "Sprecher",
-        "labelToggle": "Sprecher beschriften",
-        "toggleAria": "Sprechererkennung für diese Aufnahme umschalten",
+        "sharedMic": "Geteiltes Mikrofon",
+        "sharedMicAria": "Mehrere Personen am selben Mikrofon für diese Aufnahme unterscheiden",
+        "sharedMicTooltip": "Für zwei oder mehr Personen im selben Raum: trennt ihre Stimmen nach dem Ende der Aufnahme",
         "incAria": "Erwartete Sprecheranzahl erhöhen",
         "decAria": "Erwartete Sprecheranzahl verringern"
       },
@@ -5523,7 +5543,6 @@
       "whenISay": "Wenn ich sage",
       "insertTextLabel": "Text einfügen",
       "slashHint": "Tippe / für eine Variable",
-      "previewLabel": "Live-Vorschau",
       "variablesCount_one": "{{count}} Variable",
       "variablesCount_other": "{{count}} Variablen",
       "variables": {
@@ -5565,7 +5584,11 @@
         "quickLinkPrefix": "Schau dir das mal an:"
       },
       "search": "Snippets durchsuchen",
-      "searchPlaceholder": "Snippets durchsuchen…"
+      "searchPlaceholder": "Snippets durchsuchen…",
+      "expandEditor": "Editor vergrößern",
+      "collapseEditor": "Editor verkleinern",
+      "writeTab": "Schreiben",
+      "previewTab": "Vorschau"
     },
     "emptyTitle": "Füge Wörter zu deinem Wörterbuch hinzu",
     "emptyDescription": "Füge Wörter hinzu, die {{agentName}} immer richtig erkennen soll: Namen, Tools, Abkürzungen.",
@@ -7690,7 +7713,102 @@
       "customPrompt": "Sie verwenden einen benutzerdefinierten Prompt für die Textbereinigung, daher werden diese Einstellungen nicht auf Ihre Diktate angewendet. Der Assistent und Chats verwenden sie weiterhin.",
       "turnOnCleanup": "Textbereinigung aktivieren",
       "enabled": "Ton & Stimme aktiviert",
-      "enabledDescription": "Die Textbereinigung, der Assistent und Chats verwenden Ihren Ton für jede Art von App. Wenn deaktiviert, gilt der Standardton."
+      "enabledDescription": "Die Textbereinigung, der Assistent und Chats verwenden Ihren Ton für jede Art von App. Wenn deaktiviert, gilt der Standardton.",
+      "customPromptWithRules": "Sie verwenden einen benutzerdefinierten Prompt für die Textbereinigung, daher werden die Töne der Kategorien nicht auf Ihre Diktate angewendet. Die App- & Website-Regeln unten haben weiterhin Vorrang."
+    },
+    "rules": {
+      "title": "App- & Website-Regeln",
+      "description": "Schreibstil, Sprache, Übersetzung oder Einfügeverhalten für bestimmte Apps und Websites überschreiben.",
+      "addRule": "Regel hinzufügen",
+      "emptyTitle": "Noch keine App- oder Website-Regeln",
+      "emptyDescription": "Fügen Sie eine Regel für Apps wie Cursor oder Terminal oder Websites wie github.com hinzu, um den Stil anzupassen, die Textbereinigung zu überspringen oder die Ausgabe zu ändern.",
+      "saved": "Regel gespeichert",
+      "deleted": "Regel gelöscht",
+      "toggleRule": "Regel für {{name}} umschalten",
+      "kind": {
+        "app": "App",
+        "site": "Website"
+      },
+      "summary": {
+        "customStyle": "Eigener Stil",
+        "raw": "Roh (keine Textbereinigung)",
+        "defaultStyle": "Kategorie-Ton",
+        "translationOff": "Übersetzung aus",
+        "translateTo": "Übersetzen nach {{language}}",
+        "copyOnly": "Nur kopieren",
+        "autoPaste": "Auto-Einfügen",
+        "keepInClipboard": "In Zwischenablage behalten",
+        "autoLanguage": "Automatisch"
+      },
+      "styleModes": {
+        "inherit": "Standard",
+        "inheritSub": "Kategorie",
+        "preset": "Vorlage",
+        "presetSub": "Ton",
+        "custom": "Eigener",
+        "customSub": "Stilhinweis",
+        "raw": "Roh",
+        "rawSub": "Unverändert"
+      },
+      "examples": {
+        "technical": "Technisch",
+        "bullets": "Stichpunkte",
+        "concise": "Prägnant"
+      },
+      "overrides": {
+        "title": "Weitere Überschreibungen",
+        "summary": "Sprache, Übersetzung, Einfügen",
+        "language": "Sprache",
+        "translation": "Übersetzung",
+        "delivery": "Ausgabe",
+        "deliveryDefault": "Standard",
+        "deliveryPaste": "Einfügen",
+        "deliveryCopyOnly": "Nur kopieren",
+        "keepInClipboard": "Text nach dem Einfügen in der Zwischenablage behalten",
+        "globalDefault": "Globaler Standard",
+        "forceOff": "Immer aus",
+        "translationRunsOn": "Übersetzung läuft über: {{provider}}",
+        "translationUnavailable": "Die Übersetzung ist nicht eingerichtet, daher bleiben Diktate hier in der Originalsprache. Richten Sie sie unter Einstellungen → KI-Modelle → Übersetzung ein."
+      },
+      "dialog": {
+        "addTitle": "Regel hinzufügen",
+        "editTitle": "Regel bearbeiten",
+        "subtitle": "Schreibstil und Verhalten für eine bestimmte App oder Website anpassen.",
+        "targetLabel": "App oder Website",
+        "targetPlaceholder": "App suchen oder Website eingeben (z. B. github.com)",
+        "clearTarget": "Auswahl löschen",
+        "websites": "Websites",
+        "installed": "Installiert",
+        "matchWebsite": "Website {{host}} zuordnen",
+        "matchCustomApp": "App \"{{name}}\" zuordnen",
+        "websiteHint": "Erkennt Browser-Tabs per Domain unter macOS und Windows und per Seitentitel unter Linux.",
+        "writingStyle": "Schreibstil",
+        "customPlaceholder": "Beschreiben Sie den gewünschten Stil (wird zusätzlich zur Standard-Textbereinigung angewendet)...",
+        "examplesLabel": "Beispiele:",
+        "rawDescription": "Überspringt die Textbereinigung und gibt die Transkription unverändert aus.",
+        "saveRule": "Regel speichern",
+        "duplicateTarget": "Für {{name}} existiert bereits eine Regel.",
+        "cleanupOffHint": "Die Textbereinigung ist derzeit deaktiviert – Vorlagen und eigene Stile greifen, sobald sie aktiviert ist. Sprache, Übersetzung und Ausgabe gelten weiterhin.",
+        "customEmptyHint": "Fügen Sie einen Stilhinweis hinzu oder wechseln Sie zu „Standard“, um nur die Überschreibungen zu speichern.",
+        "inheritNeedsOverrideHint": "Wählen Sie einen Stil oder fügen Sie unten eine Überschreibung hinzu, um diese Regel zu speichern.",
+        "targetNeededHint": "Wählen Sie eine App oder Website aus, um diese Regel zu speichern.",
+        "customNeededHint": "Beschreiben Sie einen Stil, um diese Regel zu speichern.",
+        "discardTitle": "Sie haben ungespeicherte Änderungen",
+        "discardDescription": "Wenn Sie die vorhandene Regel öffnen, gehen Ihre Eingaben hier verloren.",
+        "discard": "Verwerfen",
+        "keepEditing": "Weiter bearbeiten"
+      },
+      "edit": "Bearbeiten",
+      "undo": "Rückgängig",
+      "limitReached": "Maximal {{max}} Regeln erreicht. Lösche eine Regel, um eine neue hinzuzufügen.",
+      "examplePrompts": {
+        "technical": "Schreibe prägnante technische Prosa. Behalte Code-Bezeichner, Dateipfade und CLI-Flags exakt bei.",
+        "bullets": "Als saubere Markdown-Aufzählung formatieren. Jeden Punkt kurz und klar halten.",
+        "concise": "Kurz, direkt, ohne Füllwörter oder Floskeln."
+      },
+      "cleanupOff": "Die Textbereinigung ist deaktiviert, daher werden die Schreibstile Ihrer Regeln nicht angewendet. Sprache, Übersetzung und Ausgabe gelten weiterhin.",
+      "customPrompt": "Regeln mit einem Schreibstil verwenden diesen anstelle Ihres benutzerdefinierten Prompts für die Textbereinigung.",
+      "customStyleLimited": "Lokale Textbereinigungsmodelle ignorieren eigene Stile möglicherweise. Verwenden Sie einen vorgegebenen Ton oder wählen Sie ein Cloud-Bereinigungsmodell."
     }
   },
   "productHelp": {

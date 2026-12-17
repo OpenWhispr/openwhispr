@@ -28,6 +28,7 @@ function harness(identifications = []) {
   const context = {
     meetingDiarizationSegments: [],
     meetingLiveIdentifications: identifications,
+    meetingOneOnOneLink: null,
     ...speakerRangeMatch,
     applyConfirmedSpeaker,
     canAutoRelabelSpeaker,
@@ -230,7 +231,9 @@ test("identifications older than the retention window are pruned", () => {
 test("a ranged row stored after a speaker merge is labelled with the kept speaker", () => {
   const ctx = harness([identification("speaker_1", 0, 4000, null)]);
   vm.runInContext("globalThis.remapMergedSpeakers = remapMergedSpeakers;", ctx);
+  ctx.meetingOneOnOneLink = { speakerId: "speaker_1" };
   ctx.remapMergedSpeakers([{ keep: "speaker_0", remove: "speaker_1", displayName: "Ana" }]);
+  assert.equal(ctx.meetingOneOnOneLink.speakerId, "speaker_0");
   ctx.store("hello", "system", T, null, true, T + 4000);
   const [row] = ctx.meetingDiarizationSegments;
   assert.equal(row.speaker, "speaker_0");
@@ -279,6 +282,10 @@ function stopHarness(identifications) {
     meetingAnySystemAudioHeard: false,
     resolveDiarizationInput: () => ({ cleanupPcmPaths: [] }),
     fs: { unlink: () => {} },
+    voiceprintSaves: 0,
+    saveOneOnOneVoiceprint: () => {
+      ctx.voiceprintSaves += 1;
+    },
   });
   vm.runInContext(
     `${sliceBetween("const stopLiveSpeakerIdentification =", "const startLiveSpeakerIdentification =")}
@@ -305,6 +312,7 @@ test("capturing a stopped session clears its identifications for the next one", 
   const { diarizationSegments } = await ctx.captureMeetingDiarizationState();
   assert.deepEqual(Array.from(diarizationSegments), []);
   assert.deepEqual(Array.from(ctx.meetingLiveIdentifications), []);
+  assert.equal(ctx.voiceprintSaves, 1, "a 1-on-1 attendee's voice is saved as the call ends");
 });
 
 test("a slow system decode keeps its speaker evidence until the local final is stored", () => {

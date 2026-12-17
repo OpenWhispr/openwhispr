@@ -1236,6 +1236,13 @@ export class TranscriptionService {
       require('@/lib/inferenceRouting') as typeof import('@/lib/inferenceRouting');
     await LocalTranscriptionService.prepareForLanguage(language, getPickedLocalModel('dictation'));
   }
+
+  static setLocalRecordingActive(active: boolean): void {
+    if (!LocalTranscriptionService.isAvailable()) {
+      return;
+    }
+    LocalTranscriptionService.setRecordingActive(active);
+  }
 }
 
 export function isLocalModelMissingError(error: unknown): boolean {

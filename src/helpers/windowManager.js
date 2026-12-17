@@ -167,6 +167,7 @@ class WindowManager {
     this.mainWindow = new BrowserWindow({
       ...MAIN_WINDOW_CONFIG,
       ...position,
+      title: i18nMain.t("window.voiceRecorderTitle"),
     });
 
     this.setMainWindowInteractivity(false);
@@ -192,7 +193,12 @@ class WindowManager {
             }
           }, 2000);
         } else {
-          this.showLoadFailureDialog("Dictation panel", errorCode, errorDescription, validatedURL);
+          this.showLoadFailureDialog(
+            i18nMain.t("window.voiceRecorderTitle"),
+            errorCode,
+            errorDescription,
+            validatedURL
+          );
         }
       }
     );
@@ -461,14 +467,14 @@ class WindowManager {
 
   resizeMainWindow(sizeKey) {
     if (!this.mainWindow || this.mainWindow.isDestroyed()) {
-      return { success: false, message: "Window not available" };
+      return { success: false, message: i18nMain.t("window.unavailable") };
     }
     return this._enqueueMainWindowMutation(() => this._performMainWindowResize(sizeKey));
   }
 
   resizeAssistantWindowToContent(surfaceHeight) {
     if (!this.mainWindow || this.mainWindow.isDestroyed()) {
-      return { success: false, message: "Window not available" };
+      return { success: false, message: i18nMain.t("window.unavailable") };
     }
 
     return this._enqueueMainWindowMutation(() =>
@@ -478,7 +484,7 @@ class WindowManager {
 
   resizeDictationErrorWindowToContent(surfaceHeight) {
     if (!this.mainWindow || this.mainWindow.isDestroyed()) {
-      return { success: false, message: "Window not available" };
+      return { success: false, message: i18nMain.t("window.unavailable") };
     }
 
     return this._enqueueMainWindowMutation(() =>
@@ -637,7 +643,7 @@ class WindowManager {
       }
       await this._prepareRendererForMainWindowResize(restored, restoreAnchor);
       if (!this.mainWindow || this.mainWindow.isDestroyed()) {
-        return { success: false, message: "Window not available" };
+        return { success: false, message: i18nMain.t("window.unavailable") };
       }
       this._lastResizeBounds = restored;
       this._setResizedMainWindowBounds(restored);
@@ -711,7 +717,7 @@ class WindowManager {
 
     await this._prepareRendererForMainWindowResize(newBounds, position);
     if (!this.mainWindow || this.mainWindow.isDestroyed()) {
-      return { success: false, message: "Window not available" };
+      return { success: false, message: i18nMain.t("window.unavailable") };
     }
     this._setResizedMainWindowBounds(newBounds);
     this._lastResizeBounds = newBounds;
@@ -1524,7 +1530,7 @@ class WindowManager {
   // No pill bookkeeping: position ownership below is main-window-only.
   async startControlPanelDrag() {
     if (!this.controlPanelWindow || this.controlPanelWindow.isDestroyed()) {
-      return { success: false, message: "Window not available" };
+      return { success: false, message: i18nMain.t("window.unavailable") };
     }
     return await this.dragManager.startWindowDrag(this.controlPanelWindow);
   }
@@ -1625,7 +1631,10 @@ class WindowManager {
       return;
     }
 
-    this.controlPanelWindow = new BrowserWindow(CONTROL_PANEL_CONFIG);
+    this.controlPanelWindow = new BrowserWindow({
+      ...CONTROL_PANEL_CONFIG,
+      title: i18nMain.t("window.controlPanelTitle"),
+    });
     this._onboardingRestoreBounds = null;
     this._onboardingWindowMode = null;
     this._onboardingWindowState = null;
@@ -1701,7 +1710,12 @@ class WindowManager {
         // An aborted navigation leaves the document in place; any other failure replaced it.
         if (errorCode !== ERR_ABORTED) this.meetingDetectionEngine?.closeCurrentMeetingNote?.();
         if (process.env.NODE_ENV !== "development") {
-          this.showLoadFailureDialog("Control panel", errorCode, errorDescription, validatedURL);
+          this.showLoadFailureDialog(
+            i18nMain.t("window.controlPanelTitle"),
+            errorCode,
+            errorDescription,
+            validatedURL
+          );
         }
         // Show it regardless: a failed load can't reach the renderer path that
         // normally does, and a hidden window leaves the failure invisible.
@@ -2883,6 +2897,7 @@ class WindowManager {
 
   refreshLocalizedUi() {
     MenuManager.setupMainMenu(() => this.openSettings());
+    this.agentWindow?.refreshLocalizedUi();
 
     if (this.controlPanelWindow && !this.controlPanelWindow.isDestroyed()) {
       MenuManager.setupControlPanelMenu(this.controlPanelWindow, (section) =>

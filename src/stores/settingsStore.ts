@@ -18,6 +18,7 @@ import logger from "../utils/logger";
 import whisperVadConstants from "../constants/whisperVad.json";
 import type {
   ChineseScriptPreference,
+  EnglishVariantPreference,
   LocalTranscriptionProvider,
   InferenceMode,
   LocalServerPrefs,
@@ -26,7 +27,12 @@ import type {
 } from "../types/electron";
 import type { CalendarAccount, MicrosoftCalendarAccount } from "../types/calendar";
 import { normalizeEmailDraftTarget, type EmailDraftTargetSetting } from "../utils/emailDraftTarget";
-import { normalizeToneStyles, type ToneStyles } from "../config/toneStyle";
+import {
+  normalizeAppRules,
+  normalizeToneStyles,
+  type AppDictationRule,
+  type ToneStyles,
+} from "../config/toneStyle";
 import { PROMPT_KIND_LIST, type PromptKind } from "../config/prompts/registry";
 import { sweepRetiredPromptOverrides } from "../config/retiredPrompts";
 import {
@@ -52,6 +58,7 @@ import {
   normalizeChineseScriptPreference,
   resolveChineseScriptTarget,
 } from "../utils/chineseScript";
+import { normalizeEnglishVariantPreference } from "../utils/englishSpelling";
 import { adjustBedrockModelForRegion } from "../utils/bedrockRegions";
 import {
   getRetiredModel,
@@ -613,6 +620,7 @@ const BOOLEAN_SETTINGS = new Set([
   "toneStyleEnabled",
   "useDictationAgent",
   "keepLocalModelLoaded",
+  "unloadTranscriptionModelWhenIdle",
   "voiceAgentScreenContext",
   "annotateEnabled",
   "annotateAutoSubmit",
@@ -1363,6 +1371,7 @@ export interface SettingsState
   cleanupMode: InferenceMode;
   cleanupRemoteUrl: string;
   keepLocalModelLoaded: boolean;
+  unloadTranscriptionModelWhenIdle: boolean;
 
   meetingTranscriptionMode: InferenceMode;
   meetingUseLocalWhisper: boolean;
@@ -1445,6 +1454,7 @@ export interface SettingsState
   defaultSummaryTemplateId: string;
   toneStyleEnabled: boolean;
   toneStyles: ToneStyles;
+  appDictationRules: AppDictationRule[];
   useDictationAgentVisionModel: boolean;
   dictationAgentVisionMode: InferenceMode;
   dictationAgentVisionProvider: string;
@@ -1478,6 +1488,7 @@ export interface SettingsState
   setVoiceAgentScreenContext: (value: boolean) => void;
   setToneStyleEnabled: (value: boolean) => void;
   setToneStyles: (styles: ToneStyles) => void;
+  setAppDictationRules: (rules: AppDictationRule[]) => void;
   setEmailDraftTarget: (value: EmailDraftTargetSetting) => void;
   setDefaultSummaryTemplateId: (clientId: string) => void;
   setUseDictationAgentVisionModel: (value: boolean) => void;
@@ -1496,6 +1507,7 @@ export interface SettingsState
   setCleanupMode: (mode: InferenceMode) => void;
   setCleanupRemoteUrl: (url: string) => void;
   setKeepLocalModelLoaded: (value: boolean) => void;
+  setUnloadTranscriptionModelWhenIdle: (value: boolean) => void;
 
   setMeetingTranscriptionMode: (mode: InferenceMode) => void;
   setMeetingUseLocalWhisper: (value: boolean) => void;
@@ -1560,6 +1572,7 @@ export interface SettingsState
   setFallbackWhisperModel: (value: string) => void;
   setPreferredLanguage: (value: string) => void;
   setChineseScriptPreference: (value: ChineseScriptPreference) => void;
+  setEnglishVariantPreference: (value: EnglishVariantPreference) => void;
   setCloudTranscriptionProvider: (value: string) => void;
   setCloudTranscriptionModel: (value: string) => void;
   setCloudTranscriptionBaseUrl: (value: string) => void;
@@ -2049,6 +2062,9 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   chineseScriptPreference: normalizeChineseScriptPreference(
     readString("chineseScriptPreference", "as-transcribed")
   ),
+  englishVariantPreference: normalizeEnglishVariantPreference(
+    readString("englishVariantPreference", "as-transcribed")
+  ),
   cloudTranscriptionProvider: readString(
     "cloudTranscriptionProvider",
     DEFAULT_CLOUD_TRANSCRIPTION_PROVIDER
@@ -2261,6 +2277,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   })(),
   cleanupRemoteUrl: readString("cleanupRemoteUrl", ""),
   keepLocalModelLoaded: readBoolean("keepLocalModelLoaded", false),
+  unloadTranscriptionModelWhenIdle: readBoolean("unloadTranscriptionModelWhenIdle", false),
 
   meetingTranscriptionMode: (() => {
     const v = readString("meetingTranscriptionMode", "openwhispr");
@@ -2369,6 +2386,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   setCleanupMode: createStringSetter("cleanupMode") as (mode: InferenceMode) => void,
   setCleanupRemoteUrl: createStringSetter("cleanupRemoteUrl"),
   setKeepLocalModelLoaded: createBooleanSetter("keepLocalModelLoaded"),
+  setUnloadTranscriptionModelWhenIdle: createBooleanSetter("unloadTranscriptionModelWhenIdle"),
 
   setMeetingTranscriptionMode: createStringSetter("meetingTranscriptionMode") as (
     mode: InferenceMode
@@ -2492,6 +2510,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   defaultSummaryTemplateId: readString("defaultSummaryTemplateId", GENERATE_NOTES_KEY),
   toneStyleEnabled: readBoolean("toneStyleEnabled", false),
   toneStyles: normalizeToneStyles(readString("toneStyles", "")),
+  appDictationRules: normalizeAppRules(readString("appDictationRules", "[]")),
   useDictationAgentVisionModel: readBoolean("useDictationAgentVisionModel", false),
   // Cloud already vision-routes screenshot commands, so the override is BYOK-only.
   dictationAgentVisionMode: "providers" as InferenceMode,
@@ -2567,6 +2586,11 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     if (isBrowser) localStorage.setItem("toneStyles", JSON.stringify(styles));
     useSettingsStore.setState({ toneStyles: styles });
   },
+  setAppDictationRules: (rules) => {
+    const normalized = normalizeAppRules(JSON.stringify(rules));
+    if (isBrowser) localStorage.setItem("appDictationRules", JSON.stringify(normalized));
+    useSettingsStore.setState({ appDictationRules: normalized });
+  },
   setUseDictationAgentVisionModel: createBooleanSetter("useDictationAgentVisionModel"),
   setDictationAgentVisionProvider: createStringSetter("dictationAgentVisionProvider"),
   setDictationAgentVisionModel: createStringSetter("dictationAgentVisionModel"),
@@ -2599,6 +2623,8 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   setPreferredLanguage: createStringSetter("preferredLanguage"),
   setChineseScriptPreference: (value: ChineseScriptPreference) =>
     createStringSetter("chineseScriptPreference")(normalizeChineseScriptPreference(value)),
+  setEnglishVariantPreference: (value: EnglishVariantPreference) =>
+    createStringSetter("englishVariantPreference")(normalizeEnglishVariantPreference(value)),
   setCloudTranscriptionProvider: (providerId) => {
     const s = get();
     const meetingProviders = MEETING_TRANSCRIPTION_POLICY_CATALOG.byokProviders;
@@ -3211,6 +3237,8 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
       s.setPreferredLanguage(settings.preferredLanguage);
     if (settings.chineseScriptPreference !== undefined)
       s.setChineseScriptPreference(settings.chineseScriptPreference);
+    if (settings.englishVariantPreference !== undefined)
+      s.setEnglishVariantPreference(settings.englishVariantPreference);
     if (settings.cloudTranscriptionProvider !== undefined)
       s.setCloudTranscriptionProvider(settings.cloudTranscriptionProvider);
     if (settings.cloudTranscriptionModel !== undefined)
@@ -5121,6 +5149,14 @@ export async function initializeSettings(): Promise<void> {
       return;
     }
     if (
+      event.storageArea === localStorage &&
+      event.key === "appDictationRules" &&
+      event.newValue === null
+    ) {
+      useSettingsStore.setState({ appDictationRules: [] });
+      return;
+    }
+    if (
       !event.key ||
       event.key === "agentName" ||
       event.storageArea !== localStorage ||
@@ -5188,6 +5224,10 @@ export async function initializeSettings(): Promise<void> {
       value = normalizeEmailDraftTarget(newValue);
     } else if (key === "toneStyles") {
       value = normalizeToneStyles(newValue);
+    } else if (key === "appDictationRules") {
+      value = normalizeAppRules(newValue);
+    } else if (key === "englishVariantPreference") {
+      value = normalizeEnglishVariantPreference(newValue);
     } else {
       value = newValue;
     }

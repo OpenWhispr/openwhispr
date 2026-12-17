@@ -1,6 +1,7 @@
 const crypto = require("crypto");
 const { execFile, spawn } = require("child_process");
 const debugLogger = require("./debugLogger");
+const { isBrowserSignature } = require("./toneAppCategories");
 const { parseWindowHandle } = require("./windowsPasteTarget");
 
 const SESSION_TTL_MS = 5 * 60 * 1000;
@@ -120,9 +121,10 @@ class SelectionManager {
     this.now = now;
     this.sessions = new Map();
     this.lastTarget = null;
-    // Window titles sit beside their target, never on it, so a capture
-    // result handed to the renderer can't carry one.
+    // Window titles and page hosts sit beside their target, never on it, so a
+    // capture result handed to the renderer can't carry one.
     this._targetTitles = new WeakMap();
+    this._targetUrlHosts = new WeakMap();
     this._captureTargetPromise = null;
     this._lastTargetCaptureAt = 0;
     this._atspiCooldownUntil = 0;
@@ -213,7 +215,7 @@ class SelectionManager {
   }
 
   // The dictation target as the Tone & Style classifier reads it: the app's
-  // identity, its window title and, for a macOS browser page, the URL's host.
+  // identity, its window title and, for a macOS or Windows browser page, the URL's host.
   // Titles stay in the main process; only the resulting category leaves it.
   async getTargetAppContext() {
     if (this.platform === "darwin") {
@@ -231,13 +233,29 @@ class SelectionManager {
     }
     const target = this.lastTarget;
     if (!target) return null;
-    return {
+    const context = {
       appSignature:
         target.kind === "atspi-pid"
           ? await this._readTargetNames(target.id)
           : this._targetSignature(target),
       windowTitle: this._targetTitles.get(target) ?? (await this._readWindowTitle(target)),
     };
+    if (target.kind === "win-hwnd" && isBrowserSignature(target.exeName)) {
+      const urlHost = await this._readWinUrlHost(target);
+      if (urlHost) context.urlHost = urlHost;
+    }
+    return context;
+  }
+
+  _readWinUrlHost(target) {
+    if (!this.textEditMonitor?.getWindowUrlHost) return Promise.resolve(null);
+    if (!this._targetUrlHosts.has(target)) {
+      this._targetUrlHosts.set(
+        target,
+        Promise.resolve(this.textEditMonitor.getWindowUrlHost(target.id)).catch(() => null)
+      );
+    }
+    return this._targetUrlHosts.get(target);
   }
 
   // X11 and KDE titles are read on demand rather than at capture, which also

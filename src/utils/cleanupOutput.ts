@@ -64,6 +64,14 @@ const FILLER_WORDS = new Set(
 // An empty answer is right when the speech was only filler, so it takes this
 // many other words before it reads as a failure.
 const MIN_SPOKEN_WORDS_FOR_EMPTY_CHECK = 4;
+const countSpokenWords = (tokens: string[]): number =>
+  tokens.filter((token) => !FILLER_WORDS.has(token)).length;
+
+/** Whether nothing was said but filler words or punctuation. */
+export function isFillerOnly(text: string): boolean {
+  return countSpokenWords(comparisonTokens(text)) === 0;
+}
+
 // Cleanup removes words far more often than it adds them. Short dictations can
 // still grow a lot in proportion (spelled-out numbers, expanded shorthand).
 const RUNAWAY_WORD_RATIO = 1.5;
@@ -83,8 +91,7 @@ export function assertPlausibleCleanupOutput(rawText: string, output: string): v
   let message: string;
   let messageKey: string | undefined;
   if (outputTokens.length === 0) {
-    const spoken = rawTokens.filter((token) => !FILLER_WORDS.has(token)).length;
-    if (spoken < MIN_SPOKEN_WORDS_FOR_EMPTY_CHECK) return;
+    if (countSpokenWords(rawTokens) < MIN_SPOKEN_WORDS_FOR_EMPTY_CHECK) return;
     reason = "empty_output";
     message = "AI cleanup returned nothing. The original text was kept.";
     messageKey = "hooks.audioRecording.errorDescriptions.cleanupEmptyReply";
@@ -120,7 +127,7 @@ const COMBINED_TRUNCATION_MIN_RATIO = 0.25;
  * without raising an error toast or blocking genuine self-corrections.
  */
 export function isPlausibleCombinedCleanup(rawText: string, cleanupText: string): boolean {
-  const spokenCount = comparisonTokens(rawText).filter((token) => !FILLER_WORDS.has(token)).length;
+  const spokenCount = countSpokenWords(comparisonTokens(rawText));
   if (spokenCount < COMBINED_TRUNCATION_MIN_SPOKEN_WORDS) return true;
   const outputTokens = comparisonTokens(cleanupText);
   return outputTokens.length >= spokenCount * COMBINED_TRUNCATION_MIN_RATIO;

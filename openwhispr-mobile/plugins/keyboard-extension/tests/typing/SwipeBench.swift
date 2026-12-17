@@ -274,7 +274,7 @@ enum SwipeRealBench {
       }
       let geometry = KeyGeometry(
         centres: centres, pitch: CGFloat(pitch), keySize: CGSize(width: pitch - 6, height: rowPitch - 11),
-        rowPitch: CGFloat(rowPitch)
+        rowPitch: CGFloat(rowPitch), language: environment.language
       )
       let decoder = SwipeDecoder(lexicon: lexicon, geometry: geometry)
       for (name, value) in environment.overrides { decoder.parameters.set(name, value) }

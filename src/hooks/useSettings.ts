@@ -15,6 +15,7 @@ import { getLlmDictionaryWords, type Snippet } from "../utils/snippets";
 import { useLocalStorage } from "./useLocalStorage";
 import type {
   ChineseScriptPreference,
+  EnglishVariantPreference,
   LocalTranscriptionProvider,
   InferenceMode,
   SelfHostedType,
@@ -43,6 +44,8 @@ export interface TranscriptionSettings {
   preferredLanguage: string;
   /** When transcription language is Auto, force Chinese output script. See #975. */
   chineseScriptPreference: ChineseScriptPreference;
+  /** When transcription language is Auto, prefer British or American English spelling. See #889. */
+  englishVariantPreference: EnglishVariantPreference;
   cloudTranscriptionProvider: string;
   cloudTranscriptionModel: string;
   cloudTranscriptionBaseUrl?: string;
@@ -239,6 +242,9 @@ function useSettingsLifecycle(): AutoLearnCorrectionsValue {
   // policy-effective local models for all scopes before main decides to stop the shared server.
   const preferredLanguage = useSettingsStore((settings) => settings.preferredLanguage);
   const keepLocalModelLoaded = useSettingsStore((settings) => settings.keepLocalModelLoaded);
+  const unloadTranscriptionModelWhenIdle = useSettingsStore(
+    (settings) => settings.unloadTranscriptionModelWhenIdle
+  );
   const policySnapshot = usePolicySnapshot();
   const dictationSpeechPrefs = useSettingsStore(
     useShallow((state) => selectDictationSpeechPrefs(state, policySnapshot))
@@ -266,9 +272,10 @@ function useSettingsLifecycle(): AutoLearnCorrectionsValue {
       state.useDictationTranslation && state.translationTargetLanguage?.trim()
         ? state.translationSourceLanguage
         : state.preferredLanguage;
-    const { language, cleanupScript } = getCleanupLanguageContext(
+    const { language, cleanupScript, cleanupEnglishVariant } = getCleanupLanguageContext(
       sourceLanguage,
-      state.chineseScriptPreference
+      state.chineseScriptPreference,
+      state.englishVariantPreference
     );
     const dictionaryWords = getLlmDictionaryWords(state, { includeTriggers: true });
     const uiLanguage = state.uiLanguage || "en";
@@ -284,6 +291,7 @@ function useSettingsLifecycle(): AutoLearnCorrectionsValue {
             uiLanguage,
             toneStyle: null,
             cleanupScript,
+            cleanupEnglishVariant,
           })
         : profile.systemPrompt;
     }
@@ -293,7 +301,9 @@ function useSettingsLifecycle(): AutoLearnCorrectionsValue {
       language,
       uiLanguage,
       null,
-      cleanupScript
+      cleanupScript,
+      undefined,
+      cleanupEnglishVariant
     );
   });
   const policySettled = isPolicySettled(policySnapshot);
@@ -318,6 +328,7 @@ function useSettingsLifecycle(): AutoLearnCorrectionsValue {
         ...localServerPrefs,
         localCleanupPrompt,
         keepLocalModelLoaded,
+        unloadTranscriptionModelWhenIdle,
         policySettled,
       })
       .catch((err) =>
@@ -333,6 +344,7 @@ function useSettingsLifecycle(): AutoLearnCorrectionsValue {
     localServerPrefs,
     localCleanupPrompt,
     keepLocalModelLoaded,
+    unloadTranscriptionModelWhenIdle,
     policySettled,
     signOuts,
   ]);
