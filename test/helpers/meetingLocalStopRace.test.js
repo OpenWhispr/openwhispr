@@ -1404,6 +1404,29 @@ test("empty seam dedup and decode errors clear lastText so later overlapped chun
   assert.equal(errHarness.finals[1].text, "release notes look great today");
 });
 
+test("all-echo mic backlog chunk drops its leading overlap prefix instead of keeping stale speech", async () => {
+  const decodedBuffers = [];
+  const h = backlogDrainHarness({
+    onDecode: async (wav) => {
+      decodedBuffers.push(Buffer.from(wav));
+      return { success: true, text: "line" };
+    },
+    // Keep chunk 1 (~0..29s) so chunk 2 carries a 480ms overlap prefix, then suppress all of chunk 2.
+    suppressMic: (startAt) => startAt >= T + 25_000,
+  });
+  for (let i = 0; i < 600; i += 1) {
+    h.api.push("mic", toInt16Buffer(tone(100)), T + i * 100);
+  }
+  await h.api.stopFlush();
+
+  assert.ok(decodedBuffers.length >= 2);
+  assert.equal(
+    decodedBuffers[1].every((byte) => byte === 0),
+    true,
+    "all-echo backlog chunk must not retain non-zero overlap audio"
+  );
+});
+
 test("preload exposes main's lag and caught-up channels", () => {
   const preloadSource = fs.readFileSync(path.join(__dirname, "../../preload.js"), "utf8");
   assert.match(

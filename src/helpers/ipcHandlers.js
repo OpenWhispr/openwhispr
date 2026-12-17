@@ -14944,7 +14944,9 @@ class IPCHandlers {
           shouldSuppressMicTranscriptSegment
         );
         const overlapEntries =
-          chunk.overlapMs > 0 ? allEntries.filter((entry) => entry.isOverlapPrefix) : [];
+          chunk.overlapMs > 0 && kept.length > 0 && entries[0] === consumedEntries[0]
+            ? allEntries.filter((entry) => entry.isOverlapPrefix)
+            : [];
         chunk = describeLocalChunk([...overlapEntries, ...entries]);
         backlogMicEvidence = kept.find((verdict) => verdict.hasBleedEvidence) ?? kept[0];
       }
