@@ -1,6 +1,8 @@
 import {
   getEffectiveCleanupModel,
+  getSettings,
   isCloudCleanupMode,
+  selectResolvedLLMConfig,
   useSettingsStore,
 } from "../../stores/settingsStore";
 
@@ -13,4 +15,12 @@ export function turnOnDictationCleanup() {
 // Turning cleanup on doesn't give it a model; Cloud needs none.
 export function dictationCleanupHasModel() {
   return !!getEffectiveCleanupModel() || isCloudCleanupMode();
+}
+
+// Small local models often ignore a style in the user's words, and OpenWhispr's
+// own are trained on the preset tones alone.
+export function cleanupRunsOnLocalModel() {
+  const settings = getSettings();
+  const { mode, model } = selectResolvedLLMConfig(settings, "dictationCleanup");
+  return settings.useCleanupModel && mode === "local" && !!model;
 }

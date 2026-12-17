@@ -7688,7 +7688,102 @@
       "customPrompt": "Stai usando un prompt personalizzato per la correzione testo, quindi questi toni non vengono applicati alla dettatura. L'assistente e le chat li usano comunque.",
       "turnOnCleanup": "Attiva correzione testo",
       "enabled": "Toni e voci attivi",
-      "enabledDescription": "La correzione testo, l'assistente e le chat usano il tuo tono per ogni tipo di app. Se disattivato, usano il tono standard."
+      "enabledDescription": "La correzione testo, l'assistente e le chat usano il tuo tono per ogni tipo di app. Se disattivato, usano il tono standard.",
+      "customPromptWithRules": "Stai usando un prompt personalizzato per la correzione testo, quindi i toni di categoria non vengono applicati alla dettatura. Le regole per app e siti qui sotto hanno comunque priorità."
+    },
+    "rules": {
+      "title": "Regole per app e siti web",
+      "description": "Personalizza stile di scrittura, lingua, traduzione o incolla per app e siti specifici.",
+      "addRule": "Aggiungi regola",
+      "emptyTitle": "Nessuna regola per app o siti",
+      "emptyDescription": "Aggiungi una regola per app come Cursor o Terminal, o siti come github.com, per personalizzare lo stile, saltare la correzione o cambiare l'inserimento.",
+      "saved": "Regola salvata",
+      "deleted": "Regola eliminata",
+      "toggleRule": "Attiva o disattiva regola per {{name}}",
+      "kind": {
+        "app": "App",
+        "site": "Sito web"
+      },
+      "summary": {
+        "customStyle": "Stile personalizzato",
+        "raw": "Grezzo (senza correzione)",
+        "defaultStyle": "Tono categoria",
+        "translationOff": "Traduzione disattivata",
+        "translateTo": "Traduci in {{language}}",
+        "copyOnly": "Solo copia",
+        "autoPaste": "Incolla automatico",
+        "keepInClipboard": "Mantieni negli appunti",
+        "autoLanguage": "Rilevamento automatico"
+      },
+      "styleModes": {
+        "inherit": "Predefinito",
+        "inheritSub": "Categoria",
+        "preset": "Preimpostato",
+        "presetSub": "Tono",
+        "custom": "Personalizzato",
+        "customSub": "Nota di stile",
+        "raw": "Grezzo",
+        "rawSub": "Senza correzione"
+      },
+      "examples": {
+        "technical": "Tecnico",
+        "bullets": "Elenco puntato",
+        "concise": "Conciso"
+      },
+      "overrides": {
+        "title": "Altre sostituzioni",
+        "summary": "Lingua, traduzione, incolla",
+        "language": "Lingua",
+        "translation": "Traduzione",
+        "delivery": "Inserimento",
+        "deliveryDefault": "Predefinito",
+        "deliveryPaste": "Incolla",
+        "deliveryCopyOnly": "Solo copia",
+        "keepInClipboard": "Mantieni il testo negli appunti dopo aver incollato",
+        "globalDefault": "Predefinito globale",
+        "forceOff": "Disattiva sempre",
+        "translationRunsOn": "Traduzione eseguita da: {{provider}}",
+        "translationUnavailable": "La traduzione non è configurata, quindi qui la dettatura resta nella lingua originale. Configurala in Impostazioni → Modelli IA → Traduzione."
+      },
+      "dialog": {
+        "addTitle": "Aggiungi regola",
+        "editTitle": "Modifica regola",
+        "subtitle": "Personalizza stile di scrittura e comportamento per un'app o un sito specifico.",
+        "targetLabel": "App o sito web",
+        "targetPlaceholder": "Cerca un'app o inserisci un sito (es. github.com)",
+        "clearTarget": "Cancella selezione",
+        "websites": "Siti web",
+        "installed": "Installate",
+        "matchWebsite": "Abbina il sito {{host}}",
+        "matchCustomApp": "Abbina l'app \"{{name}}\"",
+        "websiteHint": "Riconosce le schede del browser per dominio su macOS e per titolo del sito su Windows e Linux.",
+        "writingStyle": "Stile di scrittura",
+        "customPlaceholder": "Descrivi come stilizzare il testo qui (applicato oltre alla correzione standard)...",
+        "examplesLabel": "Esempi:",
+        "rawDescription": "Salta la correzione testo e restituisce la trascrizione letterale.",
+        "saveRule": "Salva regola",
+        "duplicateTarget": "Esiste già una regola per {{name}}.",
+        "cleanupOffHint": "La correzione testo è disattivata: gli stili preimpostati e personalizzati si applicheranno quando sarà attiva. Lingua, traduzione e inserimento restano attivi.",
+        "customEmptyHint": "Aggiungi una nota di stile o passa a Predefinito per salvare solo le sostituzioni.",
+        "inheritNeedsOverrideHint": "Scegli uno stile o aggiungi una sostituzione qui sotto per salvare.",
+        "targetNeededHint": "Scegli un'app o un sito per salvare questa regola.",
+        "customNeededHint": "Descrivi uno stile per salvare questa regola.",
+        "discardTitle": "Hai modifiche non salvate",
+        "discardDescription": "Se apri la regola esistente, perdi ciò che hai inserito qui.",
+        "discard": "Scarta",
+        "keepEditing": "Continua a modificare"
+      },
+      "edit": "Modifica",
+      "undo": "Annulla",
+      "limitReached": "Raggiunto il limite di {{max}} regole. Elimina una regola esistente per aggiungerne un'altra.",
+      "examplePrompts": {
+        "technical": "Scrivi prosa tecnica concisa. Mantieni identici identificatori di codice, percorsi file e flag CLI.",
+        "bullets": "Formatta come elenco puntato Markdown pulito. Mantieni ogni punto breve e concreto.",
+        "concise": "Breve e diretto, senza parole riempitive o convenevoli."
+      },
+      "cleanupOff": "La correzione testo è disattivata, quindi gli stili di scrittura delle regole non vengono applicati. Lingua, traduzione e inserimento restano attivi.",
+      "customPrompt": "Le regole con uno stile di scrittura usano quello al posto del tuo prompt personalizzato per la correzione testo.",
+      "customStyleLimited": "I modelli locali di correzione testo possono ignorare gli stili personalizzati. Usa un tono preimpostato o scegli un modello di correzione cloud."
     }
   },
   "productHelp": {

@@ -4,7 +4,12 @@ import type { ReasoningConfig } from "../services/BaseReasoningService";
 import type { PermissionGuideState, PermissionGuideAction } from "./permissionGuide";
 import type { TinfoilCatalogModel } from "../models/tinfoilModels";
 import type { UsageResponse } from "../lib/usageStore";
-import type { DictationTone, ToneAppCategory } from "../config/toneStyle";
+import type {
+  AppRuleMatcherDescriptor,
+  DictationTargetResolution,
+  DictationTone,
+  ToneAppCategory,
+} from "../config/toneStyle";
 import type { EffectivePolicySnapshot } from "./policy";
 import type { SplitLiveSpeakers } from "../utils/transcriptSpeakerState";
 import type { EnterpriseAudioSetupContext, EnterpriseAudioTestLink } from "./enterpriseAudio";
@@ -452,6 +457,8 @@ export interface TranscriptionItem {
   error_message: string | null;
   error_code: TranscriptionErrorCode;
   route_kind?: string | null;
+  /** The app rule this dictation ran with, so a Retry applies it again. */
+  app_rule_id?: string | null;
   client_transcription_id: string;
   account_id?: string | null;
   cloud_id: string | null;
@@ -2102,7 +2109,12 @@ declare global {
           | `plansBilling:workspace:${string}`
       ) => Promise<{ success: boolean }>;
       captureDictationTarget?: () => Promise<{ success: boolean; pid: number | null }>;
-      captureDictationAppCategory?: () => Promise<ToneAppCategory>;
+      resolveDictationTarget?: (
+        matchers: AppRuleMatcherDescriptor[]
+      ) => Promise<DictationTargetResolution>;
+      listDictationTargetApps?: () => Promise<{
+        installedApps: Array<{ name: string; appId?: string }>;
+      }>;
       onToggleDictation: (callback: () => void) => () => void;
       onToggleVoiceAgent?: (callback: () => void) => () => void;
       onToggleTranslation?: (callback: () => void) => () => void;
@@ -2154,6 +2166,8 @@ declare global {
           status?: TranscriptionStatus;
           errorMessage?: string | null;
           errorCode?: TranscriptionErrorCode;
+          routeKind?: string | null;
+          appRuleId?: string;
           clientTranscriptionId?: string;
           analyticsOccurredAt?: string;
         }

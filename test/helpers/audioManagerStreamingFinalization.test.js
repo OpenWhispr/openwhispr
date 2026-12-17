@@ -3085,6 +3085,7 @@ test("combined cleanup is reused once, while changed options or failed cleanup u
       customDictionary: ["Orukeet"],
       language: "auto",
       cleanupScript: "simplified",
+      cleanupEnglishVariant: "en-GB",
     };
     const finalizations = [];
     const { reasonCalls, usage, published } = await stopManagedDictation(AudioManager, {
@@ -3109,6 +3110,7 @@ test("combined cleanup is reused once, while changed options or failed cleanup u
         cleanupCloudMode: "openwhispr",
         customPrompts: {},
         chineseScriptPreference: "simplified",
+        englishVariantPreference: "en-GB",
       },
       overrides: {
         _activePipelineOptions: changed ? { ...options, language: "fr" } : options,

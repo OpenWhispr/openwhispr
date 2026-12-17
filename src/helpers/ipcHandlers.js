@@ -459,7 +459,8 @@ const {
 const { downsample24kTo16k, pcm16ToWav } = require("../utils/audioUtils");
 const postMigrationDetector = require("./postMigrationDetector");
 const screenContextCapture = require("./screenContextCapture");
-const { classifyToneAppCategory } = require("./toneAppCategories");
+const { resolveDictationTarget } = require("./toneAppCategories");
+const { listDictationTargetApps } = require("./installedApps");
 const {
   DEFAULT_EXPECTED_SPEAKER_COUNT,
   EMBEDDING_DIM,
@@ -3289,17 +3290,27 @@ class IPCHandlers {
       return { success: true, pid };
     });
 
-    // Tone & Style: which kind of app the dictation is going into. Runs while
-    // the user speaks; only the category reaches the renderer.
-    ipcMain.handle("capture-dictation-app-category", async () => {
+    // Which kind of app the dictation is going into, and the user's rule for it.
+    // Runs while the user speaks; window titles and URLs never leave main.
+    ipcMain.handle("resolve-dictation-target", async (_event, matchers = []) => {
       const context = await this.selectionManager?.getTargetAppContext?.();
-      const category = classifyToneAppCategory(context);
-      debugLogger.debug("Dictation app category", {
-        category,
+      const resolution = resolveDictationTarget(context, Array.isArray(matchers) ? matchers : []);
+      debugLogger.debug("Dictation target resolved", {
+        appCategory: resolution.appCategory,
+        matchedRuleId: resolution.matchedRuleId,
         hasWindowTitle: !!context?.windowTitle,
         hasUrlHost: !!context?.urlHost,
       });
-      return category;
+      return resolution;
+    });
+
+    ipcMain.handle("list-dictation-target-apps", async () => {
+      try {
+        return await listDictationTargetApps();
+      } catch (error) {
+        debugLogger.warn("Failed to list dictation target apps", { error: error?.message });
+        return { installedApps: [] };
+      }
     });
 
     ipcMain.handle("force-stop-dictation", () => {
