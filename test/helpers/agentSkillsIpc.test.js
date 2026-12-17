@@ -40,7 +40,7 @@ test("registerAgentSkillsIpc validates sender, arguments, options, and delegates
       return {
         ok: true,
         removed: true,
-        status: { state: "not_installed", displayPath: "~/.agents/skills/openwhispr-api" },
+        status: { state: "not_installed", displayPath: "~/.agents/skills/openwhispr-cli" },
       };
     },
   };
@@ -159,7 +159,7 @@ test("registerAgentSkillsIpc validates sender, arguments, options, and delegates
     true
   );
   assert.equal(
-    (await ipcMain.handlers.get("agent-skills-remove")(authorizedEvent, "codex", "openwhispr-api"))
+    (await ipcMain.handlers.get("agent-skills-remove")(authorizedEvent, "codex", "openwhispr-cli"))
       .ok,
     true
   );
@@ -169,7 +169,7 @@ test("registerAgentSkillsIpc validates sender, arguments, options, and delegates
     ["status", { refresh: true }],
     ["install", "claude-code", "openwhispr-cli", { overwrite: false }],
     ["install", "claude-code", "openwhispr-cli", { overwrite: true }],
-    ["remove", "codex", "openwhispr-api"],
+    ["remove", "codex", "openwhispr-cli"],
   ]);
 });
 

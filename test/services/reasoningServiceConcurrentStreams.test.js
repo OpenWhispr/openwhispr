@@ -4,74 +4,12 @@ const { createRendererServer, installBrowserGlobals } = require("../lib/renderer
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
 async function setup(t) {
-  const listeners = { chunk: new Set(), end: new Set(), error: new Set() };
-  const started = [];
-  const cancelled = [];
-  const subscribe = (kind) => (listener) => {
-    listeners[kind].add(listener);
-    return () => listeners[kind].delete(listener);
-  };
-  installBrowserGlobals(t, {
-    window: {
-      electronAPI: {
-        startAgentStream: (id) => started.push(id),
-        cancelAgentStream: (id) => cancelled.push(id),
-        onAgentStreamChunk: subscribe("chunk"),
-        onAgentStreamEnd: subscribe("end"),
-        onAgentStreamError: subscribe("error"),
-      },
-    },
-  });
+  installBrowserGlobals(t, { window: { electronAPI: {} } });
   const vite = await createRendererServer(t);
   const service = (await vite.ssrLoadModule("/services/ReasoningService.ts")).default;
-  (await vite.ssrLoadModule("/stores/policyStore.ts")).usePolicyStore.setState({
-    status: "unmanaged",
-    policy: null,
-  });
   t.after(() => service.destroy());
-  const emit = (kind, id, chunk) =>
-    listeners[kind].forEach((listener) => listener({ requestId: id, chunk }));
-  const start = (signal) =>
-    service.processTextStreamingCloud(
-      [{ role: "user", content: "hi" }],
-      { systemPrompt: "Answer" },
-      signal
-    );
-  return { service, listeners, started, cancelled, emit, start };
+  return { service };
 }
-
-test("cloud streams run concurrently and abort only their owner's request", async (t) => {
-  const fixture = await setup(t);
-  const ownerA = new AbortController();
-  const ownerB = new AbortController();
-  const streamA = fixture.start(ownerA.signal);
-  const streamB = fixture.start(ownerB.signal);
-  const nextA = streamA.next();
-  const nextB = streamB.next();
-  await flush();
-  assert.equal(fixture.started.length, 2);
-  assert.deepEqual(fixture.cancelled, []);
-  ownerA.abort();
-  await flush();
-  assert.deepEqual(fixture.cancelled, [fixture.started[0]]);
-  assert.deepEqual((await nextA).value, { type: "done", finishReason: "abort" });
-  assert.equal((await streamA.next()).done, true);
-  fixture.emit("chunk", fixture.started[1], { type: "content", text: "still answering" });
-  assert.equal((await nextB).value.text, "still answering");
-  await streamB.return();
-  assert.equal(fixture.listeners.chunk.size, 0);
-});
-
-test("a pre-aborted cloud stream does not send IPC even before first next", async (t) => {
-  const fixture = await setup(t);
-  const owner = new AbortController();
-  const stream = fixture.start(owner.signal);
-  owner.abort();
-  const first = stream.next();
-  await flush();
-  assert.deepEqual(fixture.started, []);
-  assert.equal((await first).done, true);
-});
 
 for (const transport of ["raw", "ai"]) {
   test(`${transport} streaming observes caller abort during local server setup`, async (t) => {
@@ -106,16 +44,6 @@ for (const transport of ["raw", "ai"]) {
     assert.equal(requests, 0);
   });
 }
-
-test("cancelAllRequests stops both cloud operations and detaches their listeners", async (t) => {
-  const fixture = await setup(t);
-  const pending = [fixture.start().next(), fixture.start().next()];
-  await flush();
-  fixture.service.cancelAllRequests();
-  await Promise.all(pending);
-  assert.deepEqual(new Set(fixture.cancelled), new Set(fixture.started));
-  assert.equal(fixture.listeners.chunk.size, 0);
-});
 
 for (const transport of ["raw", "ai"]) {
   test(`${transport} streams keep independent transports and release a consumer that returns early`, async (t) => {

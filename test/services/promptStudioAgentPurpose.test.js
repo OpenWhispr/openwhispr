@@ -77,7 +77,7 @@ test("Prompt Studio tests are request-local, normalize default prompt to empty o
           assert.match(config.systemPrompt, /Test Whisper/);
           assert.match(config.systemPrompt, /OpenWhispr/);
           if (kind === "dictationAgent") {
-            assert.equal(config.requiresAgent, true, "agent policy enforcement stays enabled");
+            assert.equal(config.requiresAgent, true, "the test stays an agent request");
             assert.equal(config.inferenceScope, "dictationAgent");
             assert.match(config.systemPrompt, /French|français/i);
           } else {
@@ -121,18 +121,16 @@ test("Prompt Studio tests are request-local, normalize default prompt to empty o
               : "cleanupModel";
         let commits = 0;
         await React.act(async () => {
-          observed.policy.setState({ patch: {} });
           observed.store.setState({
             uiLanguage: "en",
-            isSignedIn: true,
             useCleanupModel: true,
             useDictationAgent: true,
             useDictationTranslation: true,
             cleanupModel: "cleanup",
             dictationAgentModel: "agent",
             translationModel: "translate",
-            dictationAgentProvider: "openwhispr",
-            translationProvider: "openwhispr",
+            dictationAgentProvider: "openai",
+            translationProvider: "openai",
             customPrompts: { cleanup: "Saved", dictationAgent: "Saved", translate: "Saved" },
           });
           root.render(
@@ -178,24 +176,16 @@ test("Prompt Studio tests are request-local, normalize default prompt to empty o
         assert.equal(observed.edit.value, draft);
         await React.act(async () => observed.store.setState({ [modelKey]: "chosen-model" }));
         assert.ok(commits > before, "the current kind's model stays reactive");
-        let previous = commits;
-        await React.act(async () => observed.store.setState({ isSignedIn: false }));
-        assert.ok(commits > previous, "auth-derived cloud mode stays reactive");
-        previous = commits;
-        await React.act(async () =>
-          observed.policy.setState({ patch: { [modelKey]: "policy-model" } })
-        );
-        assert.ok(commits > previous, "policy-effective selection stays reactive");
-        previous = commits;
+        const previous = commits;
         await React.act(async () => observed.store.setState({ uiLanguage: "es" }));
         assert.ok(commits > previous, "default-prompt language stays reactive");
         assert.equal(observed.edit.value, draft, "relevant updates do not reset the draft");
         container.hidden = false;
         await click("promptStudio.tabs.test");
-        assert.match(container.textContent, /policy-model/);
+        assert.match(container.textContent, /chosen-model/);
         await click("promptStudio.test.run");
         const [, model, , config] = observed.calls.at(-1);
-        assert.equal(model, "policy-model");
+        assert.equal(model, "chosen-model");
         if (kind === "cleanup") {
           assert.equal(
             config.disableThinking,

@@ -8,7 +8,6 @@ test("the prompt lists what the assistant can do, grouped, before how to use eac
   const prompt = getAgentSystemPrompt([
     "search_notes",
     "create_note",
-    "web_search",
     "copy_to_clipboard",
     {
       name: "slack_send_message",
@@ -25,7 +24,6 @@ test("the prompt lists what the assistant can do, grouped, before how to use eac
 
   assert.match(prompt, /You can use these tools:\n/);
   assert.match(prompt, /^- The user's notes: search_notes, create_note$/m);
-  assert.match(prompt, /^- Web search: web_search$/m);
   assert.match(prompt, /^- Clipboard: copy_to_clipboard$/m);
   assert.match(prompt, /^- Slack: slack_send_message$/m);
   assert.match(prompt, /^- Linear: linear_search_issues, linear_comment$/m);
@@ -40,32 +38,6 @@ test("the prompt forbids claiming an ability a listed tool covers", async () => 
   assert.match(prompt, /Never tell the user you can't do something one of these tools covers/);
   assert.match(prompt, /never say you can't browse the web when web search is listed/);
   assert.match(prompt, /say that it failed rather than claiming you lack the ability/);
-});
-
-test("web search is for anything that may have changed, and when in doubt the model searches", async () => {
-  const { getAgentSystemPrompt } = await load();
-  const prompt = getAgentSystemPrompt(["web_search"]);
-  assert.match(
-    prompt,
-    /Use web_search whenever the answer depends on public information that may have changed/
-  );
-  assert.match(prompt, /whenever the user explicitly asks for a web search/);
-  assert.match(prompt, /check supplied notes or search_notes before web_search/);
-  assert.match(prompt, /search rather than decline/);
-  assert.match(
-    prompt,
-    /OpenWhispr topics outside the offered help catalog, search official OpenWhispr documentation/
-  );
-  assert.doesNotMatch(prompt, /documentation for products other than OpenWhispr/);
-});
-
-test("web search stays on public information the context doesn't already answer", async () => {
-  const { getAgentSystemPrompt } = await load();
-  const prompt = getAgentSystemPrompt(["web_search", "search_notes"]);
-  assert.doesNotMatch(prompt, /releases, people,/);
-  assert.match(prompt, /Don't search for people the user knows personally/);
-  assert.match(prompt, /nor for anything the conversation, the user's notes or the context/);
-  assert.match(prompt, /don't call one when the conversation or the context provided here/);
 });
 
 test("connector tools group under the same names the unavailable list uses", async () => {

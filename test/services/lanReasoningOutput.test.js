@@ -48,9 +48,6 @@ test("Sarvam batch recovery cleans an English translation without changing its H
   assert.ok(!systemPrompt.includes(getLanguageInstruction("hi")));
 
   useSettingsStore.setState({
-    isSignedIn: true,
-    cleanupMode: "openwhispr",
-    cleanupCloudMode: "openwhispr",
     useDictationTranslation: true,
     translationSourceLanguage: "hi",
     translationTargetLanguage: "hi",
@@ -60,10 +57,6 @@ test("Sarvam batch recovery cleans an English translation without changing its H
   });
   manager.setTranslationRequested(true);
   const steps = [];
-  window.electronAPI.cloudReason = async (text, { purpose, language }) => {
-    steps.push([purpose, language]);
-    return { success: true, text };
-  };
   t.mock.method(reasoning, "processText", async (_text, _model, _agent, config) => {
     steps.push([config.inferenceScope, config.language]);
     return "सुप्रभात।";
@@ -73,7 +66,7 @@ test("Sarvam batch recovery cleans an English translation without changing its H
   });
   assert.equal(translated.text, "सुप्रभात।");
   assert.deepEqual(steps, [
-    ["cleanup", "en"],
+    ["dictationCleanup", "en"],
     ["dictationTranslation", "hi"],
   ]);
   useSettingsStore.setState({
@@ -95,7 +88,7 @@ test("Sarvam batch recovery cleans an English translation without changing its H
   });
   assert.equal(detected.text, japanese);
   assert.deepEqual(steps, [
-    ["cleanup", "auto"],
+    ["dictationCleanup", "auto"],
     ["dictationTranslation", "ja"],
   ]);
   useSettingsStore.setState({ allowLocalFallback: true });
@@ -114,7 +107,7 @@ test("Sarvam batch recovery cleans an English translation without changing its H
   assert.equal(localRecovery.source, "local-fallback");
   assert.equal(localRecovery.text, japanese);
   assert.deepEqual(steps, [
-    ["cleanup", "auto"],
+    ["dictationCleanup", "auto"],
     ["dictationTranslation", "ja"],
   ]);
 });
@@ -170,8 +163,6 @@ test("a self-hosted reply that only thought until the cap carries the cut-off co
   installBrowserGlobals(t, { window: { electronAPI: {} } });
   const vite = await createRendererServer(t, { cachePrefix: "openwhispr-lan-reasoning-test-" });
   const reasoningService = (await vite.ssrLoadModule("/services/ReasoningService.ts")).default;
-  const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
-  usePolicyStore.setState({ status: "unmanaged", appVersion: "1.10.0", policy: null });
   t.after(() => reasoningService.destroy());
 
   const originalFetch = globalThis.fetch;
@@ -202,11 +193,9 @@ test("a cancelled run aborts its self-hosted request and is not retried", async 
   installBrowserGlobals(t, { window: { electronAPI: {} } });
   const vite = await createRendererServer(t, { cachePrefix: "openwhispr-lan-reasoning-test-" });
   const reasoningService = (await vite.ssrLoadModule("/services/ReasoningService.ts")).default;
-  const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
   const { cancelRequest, trackRequest } = await vite.ssrLoadModule(
     "/services/ai/requestCancellation.ts"
   );
-  usePolicyStore.setState({ status: "unmanaged", appVersion: "1.10.0", policy: null });
   t.after(() => reasoningService.destroy());
   t.after(trackRequest("run-1"));
 

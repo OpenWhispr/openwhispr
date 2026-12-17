@@ -25,17 +25,13 @@ function makeTempDir(t, prefix = "ow-agent-skills-") {
 function makeBundledRoot(t) {
   const root = makeTempDir(t, "ow-bundled-");
   fs.mkdirSync(path.join(root, "openwhispr-cli"), { recursive: true });
-  fs.mkdirSync(path.join(root, "openwhispr-api"), { recursive: true });
   fs.writeFileSync(path.join(root, "openwhispr-cli", "SKILL.md"), "# CLI Skill\nv1\n", "utf8");
-  fs.writeFileSync(path.join(root, "openwhispr-api", "SKILL.md"), "# API Skill\nv1\n", "utf8");
   return root;
 }
 
 test("resolveBundledSkillPath finds bundled skills in repo and packaged resourcesPath", (t) => {
   const repoCli = resolveBundledSkillPath("openwhispr-cli");
-  const repoApi = resolveBundledSkillPath("openwhispr-api");
   assert.ok(repoCli && repoCli.endsWith(path.join("agent-skills", "openwhispr-cli", "SKILL.md")));
-  assert.ok(repoApi && repoApi.endsWith(path.join("agent-skills", "openwhispr-api", "SKILL.md")));
   assert.equal(resolveBundledSkillPath("../etc/passwd"), null);
 
   const resourcesPath = makeTempDir(t, "ow-res-");
@@ -99,7 +95,7 @@ test("getAgentSkillsStatus is read-only and validates default, absolute, tilde, 
   assert.equal(fs.existsSync(path.join(homeDir, ".agents")), false);
 });
 
-test("install, no-op reinstall, overwrite protection, CRLF normalization, openwhispr-api, and safe remove", async (t) => {
+test("install, no-op reinstall, overwrite protection, CRLF normalization, and safe remove", async (t) => {
   const homeDir = makeTempDir(t);
   const bundledRoot = makeBundledRoot(t);
   const opts = { homeDir, bundledRoot, env: { PATH: "" }, probeLoginShell: false };
@@ -157,18 +153,17 @@ test("install, no-op reinstall, overwrite protection, CRLF normalization, openwh
   assert.equal(replaced.ok, true);
   assert.equal(fs.readFileSync(skillFile, "utf8"), "# CLI Skill\nv1\n");
 
-  // API skill end-to-end install and remove
-  const apiInstalled = installAgentSkill("pi", "openwhispr-api", opts);
-  assert.equal(apiInstalled.ok, true);
-  const piApiFile = path.join(homeDir, ".pi", "agent", "skills", "openwhispr-api", "SKILL.md");
-  assert.equal(fs.readFileSync(piApiFile, "utf8"), "# API Skill\nv1\n");
-  const apiRemoved = removeAgentSkill("pi", "openwhispr-api", opts);
-  assert.equal(apiRemoved.ok, true);
-  assert.equal(apiRemoved.removed, true);
-  assert.equal(fs.existsSync(piApiFile), false);
+  const piInstalled = installAgentSkill("pi", "openwhispr-cli", opts);
+  assert.equal(piInstalled.ok, true);
+  const piFile = path.join(homeDir, ".pi", "agent", "skills", "openwhispr-cli", "SKILL.md");
+  assert.equal(fs.readFileSync(piFile, "utf8"), "# CLI Skill\nv1\n");
+  const piRemoved = removeAgentSkill("pi", "openwhispr-cli", opts);
+  assert.equal(piRemoved.ok, true);
+  assert.equal(piRemoved.removed, true);
+  assert.equal(fs.existsSync(piFile), false);
 
   // Removing a non-installed skill succeeds idempotently with removed: false
-  const removeMissing = removeAgentSkill("pi", "openwhispr-api", opts);
+  const removeMissing = removeAgentSkill("pi", "openwhispr-cli", opts);
   assert.equal(removeMissing.ok, true);
   assert.equal(removeMissing.removed, false);
 
@@ -257,7 +252,11 @@ test("reports symlinked files/dirs and non-file SKILL.md explicitly and refuses 
   const outsideDir = path.join(homeDir, "outside-skill-dir");
   fs.mkdirSync(outsideDir, { recursive: true });
   fs.mkdirSync(path.join(homeDir, ".agents", "skills"), { recursive: true });
-  fs.symlinkSync(outsideDir, path.join(homeDir, ".agents", "skills", "openwhispr-cli"), dirLinkType);
+  fs.symlinkSync(
+    outsideDir,
+    path.join(homeDir, ".agents", "skills", "openwhispr-cli"),
+    dirLinkType
+  );
 
   // 3. Non-file SKILL.md (directory)
   const dirAsSkillFile = path.join(

@@ -5,8 +5,8 @@ const { createRendererServer, installBrowserGlobals } = require("../lib/renderer
 
 // Mirrors the BYOK/local "tool-result" branch of ReasoningService.processTextStreamingAI:
 // a successful tool's object/array output must be forwarded as `metadata` on the
-// yielded `tool_result` chunk (the way the OpenWhispr Cloud path already does), so
-// tool-result cards (e.g. note cards) render for BYOK and local models too.
+// yielded `tool_result` chunk, so tool-result cards (e.g. note cards) render for
+// BYOK and local models.
 
 function createOpenAiChunk(delta, finishReason = null) {
   return {
@@ -47,8 +47,6 @@ async function loadReasoningService(t, cachePrefix) {
   installBrowserGlobals(t);
   const vite = await createRendererServer(t, { cachePrefix });
   const reasoningService = (await vite.ssrLoadModule("/services/ReasoningService.ts")).default;
-  const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
-  usePolicyStore.setState({ status: "unmanaged", appVersion: "1.8.3", policy: null });
   t.after(() => reasoningService.destroy());
   return { reasoningService, vite };
 }
@@ -201,52 +199,4 @@ test("a call the SDK rejects still settles, with its error as displayText", asyn
   assert.match(toolResult.displayText, /^Error: .*ghost_tool/);
   assert.equal(toolResult.metadata, undefined);
   assert.equal(toolResult.isError, true);
-});
-
-test("the cloud tool loop marks a call failed when its executor says so or throws", async (t) => {
-  const { reasoningService } = await loadReasoningService(
-    t,
-    "openwhispr-tool-metadata-cloud-failed-test-"
-  );
-  let step = 0;
-  t.mock.method(reasoningService, "streamFromIPC", () => {
-    step += 1;
-    const events =
-      step === 1
-        ? ["call-ok", "call-failed", "call-throws"].map((id) => ({
-            type: "tool_call",
-            id,
-            name: "test_tool",
-            arguments: "{}",
-          }))
-        : [{ type: "content", text: "done" }];
-    return {
-      stream: (async function* () {
-        for (const event of events) yield event;
-        yield { type: "done", finishReason: step === 1 ? "tool-calls" : "stop" };
-      })(),
-      wasCancelled: () => false,
-    };
-  });
-
-  const stream = reasoningService.processTextStreamingCloud([{ role: "user", content: "hi" }], {
-    systemPrompt: "s",
-    tools: [{ name: "test_tool", description: "d", parameters: {} }],
-    executeToolCall: async (_name, _args, toolCallId) => {
-      if (toolCallId === "call-throws") throw new Error("boom");
-      return toolCallId === "call-failed"
-        ? { data: "Something failed", displayText: "Something failed", isError: true }
-        : { data: "ok", displayText: "ok" };
-    },
-  });
-  const results = (await collectAllChunks(stream)).filter((chunk) => chunk.type === "tool_result");
-
-  assert.deepEqual(
-    results.map((chunk) => [chunk.callId, chunk.displayText, chunk.isError]),
-    [
-      ["call-ok", "ok", undefined],
-      ["call-failed", "Something failed", true],
-      ["call-throws", "Error: boom", true],
-    ]
-  );
 });

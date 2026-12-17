@@ -3,20 +3,18 @@ const assert = require("node:assert/strict");
 const { loadAudioManager } = require("./harness/audioManager");
 
 // The dictionary prompt is built by the real getCustomDictionaryPrompt /
-// getWhisperPrompt from settings: personal words and snippet triggers, then the
-// active workspace's space and workspace words (sharedDictionaryHints).
+// getWhisperPrompt from settings: personal words and snippet triggers.
 
 const OPENAI_ENDPOINT = "https://api.openai.com/v1/audio/transcriptions";
 const GROQ_ENDPOINT = "https://api.groq.com/openai/v1/audio/transcriptions";
 
-function dictionarySettings({ personal = [], space = [], workspace = [], ...rest } = {}) {
+function dictionarySettings({ personal = [], ...rest } = {}) {
   return {
     useLocalWhisper: false,
     allowLocalFallback: false,
     cloudTranscriptionProvider: "openai",
     customDictionary: personal,
     snippets: [],
-    sharedDictionaryHints: { space, workspace },
     ...rest,
   };
 }
@@ -42,10 +40,7 @@ function captureRequests(t) {
   return requests;
 }
 
-// The zh-CN script bias getWhisperPrompt puts in front of the dictionary.
-const ZH_CN_BIAS = "以下是简体中文。语言、学习、软件、网络。";
-
-const teamWords = (prefix, count) =>
+const numberedWords = (prefix, count) =>
   Array.from({ length: count }, (_, i) => `${prefix}${String(i).padStart(4, "0")}`);
 
 async function setUp(t, cachePrefix) {
@@ -69,128 +64,31 @@ async function setUp(t, cachePrefix) {
 
 const audioBlob = () => new Blob([new ArrayBuffer(8)], { type: "audio/webm" });
 
-test("whisper prompt includes shared words after personal", async (t) => {
-  const { setSettings, createManager } = await setUp(t, "openwhispr-dictionary-prompt-tiers-");
-  setSettings(dictionarySettings({ personal: ["Piha"], workspace: ["ARR"] }));
-
-  assert.equal(createManager().getCustomDictionaryPrompt(), "ARR, Piha");
-});
-
-test("a word in Personal and a shared list is sent once, in the personal spelling", async (t) => {
-  const { setSettings, createManager } = await setUp(t, "openwhispr-dictionary-prompt-dedupe-");
-  setSettings(
-    dictionarySettings({
-      personal: ["OpenWhispr"],
-      space: ["Openwhispr", "Qdrant"],
-      workspace: ["OPENWHISPR", "ARR"],
-    })
-  );
-
-  assert.equal(createManager().getCustomDictionaryPrompt(), "ARR, Qdrant, OpenWhispr");
-});
-
 test("the OpenAI transcription request carries the formatted prompt", async (t) => {
   const { setSettings, openAIManager } = await setUp(t, "openwhispr-dictionary-prompt-openai-");
 
   await t.test("whisper-1 ends the prompt with the personal words", async (st) => {
-    setSettings(
-      dictionarySettings({ personal: ["Piha", "Biscuit"], space: ["S1"], workspace: ["W1"] })
-    );
+    setSettings(dictionarySettings({ personal: ["Piha", "Biscuit"] }));
     const requests = captureRequests(st);
 
     const result = await openAIManager({}).processWithOpenAIAPI(audioBlob(), {});
 
     assert.equal(result.success, true);
     assert.equal(requests.length, 1);
-    assert.equal(requests[0].prompt, "W1, S1, Piha, Biscuit");
+    assert.equal(requests[0].prompt, "Piha, Biscuit");
     assert.ok(requests[0].prompt.endsWith("Piha, Biscuit"));
   });
 
-  await t.test("a long team list on Groq drops shared words, never personal ones", async (st) => {
-    setSettings(
-      dictionarySettings({
-        cloudTranscriptionProvider: "groq",
-        personal: ["Piha", "Biscuit"],
-        snippets: [{ trigger: "my sig", replacement: "Chad" }],
-        workspace: teamWords("Team", 300),
-      })
-    );
-    const requests = captureRequests(st);
-
-    await openAIManager({
-      model: "whisper-large-v3-turbo",
-      endpoint: GROQ_ENDPOINT,
-    }).processWithOpenAIAPI(audioBlob(), {});
-
-    const prompt = requests[0].prompt;
-    assert.ok(
-      prompt.length <= 550,
-      `shared words stop at the decoder window, got ${prompt.length}`
-    );
-    assert.ok(prompt.length > 530, "the decoder window is filled");
-    assert.ok(prompt.endsWith("Piha, Biscuit, my sig"), "personal words and triggers are the tail");
-    assert.ok(prompt.startsWith("Team0000"), "shared words are cut from the end of their tier");
-  });
-
-  await t.test("a Chinese script bias counts against the provider limit", async (st) => {
-    setSettings(
-      dictionarySettings({
-        cloudTranscriptionProvider: "groq",
-        personal: ["Piha"],
-        workspace: teamWords("Team", 300),
-      })
-    );
-    const requests = captureRequests(st);
-
-    await openAIManager({
-      model: "whisper-large-v3-turbo",
-      endpoint: GROQ_ENDPOINT,
-      language: "zh-CN",
-    }).processWithOpenAIAPI(audioBlob(), {});
-
-    const prompt = requests[0].prompt;
-    assert.ok(prompt.startsWith(`${ZH_CN_BIAS} Team0000, `), "the bias leads, then shared words");
-    assert.ok(prompt.length <= 890, `bias plus dictionary must fit, got ${prompt.length}`);
-    assert.ok(prompt.endsWith(", Piha"));
-  });
-
-  await t.test("gpt-transcribe sends personal words first and at most 100 shared", async (st) => {
-    setSettings(
-      dictionarySettings({ personal: ["Piha"], space: ["S1"], workspace: teamWords("Team", 950) })
-    );
-    const requests = captureRequests(st);
-
-    await openAIManager({ model: "gpt-transcribe" }).processWithOpenAIAPI(audioBlob(), {});
-
-    const { keywords, prompt } = requests[0];
-    assert.equal(keywords.length, 1 + 100);
-    assert.deepEqual(keywords.slice(0, 3), ["Piha", "S1", "Team0000"]);
-    assert.equal(prompt, null, "no shared word rides in the overflow prompt");
-  });
-
   await t.test("gpt-transcribe overflow still carries a long personal list", async (st) => {
-    const personal = teamWords("Mine", 950);
-    setSettings(dictionarySettings({ personal, workspace: ["Team"] }));
+    const personal = numberedWords("Mine", 950);
+    setSettings(dictionarySettings({ personal }));
     const requests = captureRequests(st);
 
     await openAIManager({ model: "gpt-transcribe" }).processWithOpenAIAPI(audioBlob(), {});
 
     const { keywords, prompt } = requests[0];
     assert.deepEqual(keywords, personal.slice(0, 900));
-    assert.equal(prompt, [...personal.slice(900), "Team"].join(", "));
-  });
-
-  await t.test("gpt-4o-transcribe carries at most 100 shared words", async (st) => {
-    setSettings(dictionarySettings({ personal: ["Piha"], workspace: teamWords("Team", 500) }));
-    const requests = captureRequests(st);
-
-    await openAIManager({ model: "gpt-4o-transcribe" }).processWithOpenAIAPI(audioBlob(), {});
-
-    assert.equal(
-      requests[0].prompt,
-      [...teamWords("Team", 100), "Piha"].join(", "),
-      "the 4o budget is large, but the shared list is capped like every other STT path"
-    );
+    assert.equal(prompt, personal.slice(900).join(", "));
   });
 
   await t.test("a personal-only list is sent as it always was", async (st) => {
@@ -213,7 +111,6 @@ test("the OpenAI transcription request carries the formatted prompt", async (t) 
       dictionarySettings({
         cloudTranscriptionProvider: "groq",
         personal: [long, "Piha"],
-        workspace: ["Team"],
       })
     );
     const requests = captureRequests(st);
@@ -237,7 +134,7 @@ test("paths with no provider limit still send a long personal list whole", async
     t,
     "openwhispr-dictionary-prompt-uncapped-"
   );
-  const personal = teamWords("SpecializedTerm", 100);
+  const personal = numberedWords("SpecializedTerm", 100);
   const personalPrompt = personal.join(", ");
   assert.ok(personalPrompt.length > 1600, "fixture must exceed the Whisper budget");
 
@@ -246,48 +143,12 @@ test("paths with no provider limit still send a long personal list whole", async
     assert.equal(createManager().getCustomDictionaryPrompt(), personalPrompt);
   });
 
-  await t.test("shared words only fill what the personal list leaves", () => {
-    setSettings(dictionarySettings({ personal, workspace: ["ARR"] }));
-    assert.equal(createManager().getCustomDictionaryPrompt(), personalPrompt);
-
-    // The Cloud API's Groq route keeps the head of an over-long prompt, so a
-    // prompt that opens with shared words stays inside Groq's limit.
-    setSettings(dictionarySettings({ personal: ["Piha"], workspace: teamWords("Team", 300) }));
-    const prompt = createManager().getCustomDictionaryPrompt();
-    assert.ok(
-      prompt.length <= 550,
-      `shared words stop at the decoder window, got ${prompt.length}`
-    );
-    assert.ok(prompt.length > 530, "the window is used, not a smaller one");
-    assert.ok(prompt.endsWith(", Piha"));
-
-    // The Cloud API's Gemini route keeps the first 100 terms, which the shared
-    // words open, so they stop before the total reaches it.
-    const short = (prefix, count) => Array.from({ length: count }, (_, i) => `${prefix}${i}`);
-    setSettings(dictionarySettings({ personal: short("p", 30), workspace: short("w", 300) }));
-    const terms = createManager().getCustomDictionaryPrompt().split(", ");
-    assert.equal(terms.length, 100);
-    assert.deepEqual(terms.slice(70), short("p", 30));
-  });
-
-  await t.test("with a Chinese script bias the whole prompt stays inside Groq's limit", () => {
-    setSettings(dictionarySettings({ personal: ["Piha"], workspace: teamWords("Team", 300) }));
-    const manager = createManager({ getEffectiveSttLanguage: () => "zh-CN" });
-
-    const prompt = manager.getWhisperPrompt();
-
-    assert.ok(prompt.startsWith(`${ZH_CN_BIAS} Team0000, `));
-    assert.ok(prompt.length <= 550, `bias plus dictionary must fit, got ${prompt.length}`);
-    assert.ok(prompt.endsWith(", Piha"));
-  });
-
   await t.test("local whisper is sent the same string the echo check reads", async () => {
     setSettings(
       dictionarySettings({
         useLocalWhisper: true,
         localTranscriptionProvider: "whisper",
-        personal: ["Piha"],
-        workspace: teamWords("Team", 300),
+        personal: ["Biscuit", "Piha"],
       })
     );
     const seen = [];
@@ -305,19 +166,7 @@ test("paths with no provider limit still send a long personal list whole", async
   });
 });
 
-test("dictation keyterms keep every personal word and fill shared ones to 100", async (t) => {
-  const { setSettings, createManager } = await setUp(t, "openwhispr-dictionary-keyterms-");
-  setSettings(dictionarySettings({ personal: ["Piha"], workspace: teamWords("Team", 500) }));
-
-  const keyterms = createManager().getKeyterms();
-
-  assert.equal(keyterms[0], "Piha");
-  assert.equal(keyterms.length, 100);
-  // The echo strip still knows every shared word the prompt may have carried.
-  assert.equal(createManager().getCustomDictionaryArray().length, 1 + 500);
-});
-
-test("Mistral's contextBias keeps personal words when a team list is long", async (t) => {
+test("Mistral's contextBias carries the personal words", async (t) => {
   const { window, setSettings, createManager } = await setUp(t, "openwhispr-dictionary-mistral-");
   const payloads = [];
   window.electronAPI.proxyMistralTranscription = async (payload) => {
@@ -336,52 +185,32 @@ test("Mistral's contextBias keeps personal words when a team list is long", asyn
     });
 
   setSettings(
-    dictionarySettings({
-      cloudTranscriptionProvider: "mistral",
-      personal: ["Piha", "Biscuit"],
-      workspace: teamWords("Team", 300),
-    })
-  );
-  await manager().processWithOpenAIAPI(audioBlob(), {});
-  assert.deepEqual(payloads[0].contextBias.slice(0, 3), ["Piha", "Biscuit", "Team0000"]);
-  assert.ok(payloads[0].contextBias.length <= 100);
-
-  setSettings(
     dictionarySettings({ cloudTranscriptionProvider: "mistral", personal: ["Piha", "Gizmo Labs"] })
   );
   await manager().processWithOpenAIAPI(audioBlob(), {});
-  assert.deepEqual(payloads[1].contextBias, ["Piha", "Gizmo", "Labs"], "personal-only unchanged");
+  assert.deepEqual(payloads[0].contextBias, ["Piha", "Gizmo", "Labs"]);
 });
 
-test("echoes are caught with shared words in the prompt", async (t) => {
-  const { setSettings, createManager } = await setUp(t, "openwhispr-dictionary-echo-shared-");
-  setSettings(
-    dictionarySettings({ personal: ["Piha", "Biscuit"], workspace: teamWords("Team", 300) })
-  );
+test("echoes of the personal words are caught", async (t) => {
+  const { setSettings, createManager } = await setUp(t, "openwhispr-dictionary-echo-personal-");
+  setSettings(dictionarySettings({ personal: ["Piha", "Biscuit"] }));
   const manager = createManager({ getEffectiveSttLanguage: () => "auto" });
-  const prompt = manager.getCustomDictionaryPrompt();
 
   assert.equal(manager.isDictionaryEcho("Piha, Biscuit."), true, "an echo of the personal words");
-  assert.equal(manager.isDictionaryEcho(prompt), true, "an echo of the decoder window");
   assert.equal(manager.isDictionaryEcho("Piha said the biscuit was great."), false);
-
-  // Personal-only behaves as before: the personal list is the whole prompt.
-  setSettings(dictionarySettings({ personal: ["Piha", "Biscuit"] }));
-  assert.equal(manager.isDictionaryEcho("Piha, Biscuit."), true);
   assert.equal(manager.getPersonalDictionaryPrompt(), manager.getCustomDictionaryPrompt());
 });
 
-test("local whisper discards an echo of the personal words with shared words present", async (t) => {
+test("local whisper discards an echo of the personal words", async (t) => {
   const { window, setSettings, createManager } = await setUp(
     t,
-    "openwhispr-dictionary-local-echo-shared-"
+    "openwhispr-dictionary-local-echo-personal-"
   );
   setSettings(
     dictionarySettings({
       useLocalWhisper: true,
       localTranscriptionProvider: "whisper",
       personal: ["Piha", "Biscuit"],
-      workspace: teamWords("Team", 300),
     })
   );
   const calls = [];
@@ -398,7 +227,7 @@ test("local whisper discards an echo of the personal words with shared words pre
   assert.equal(result.rawText, "real speech here");
 });
 
-test("cloud->local Whisper fallback sends tiered dictionary prompt and retries prompt/VAD-free on echo", async (t) => {
+test("cloud->local Whisper fallback sends the dictionary prompt and retries prompt/VAD-free on echo", async (t) => {
   const { window, setSettings, createManager } = await setUp(
     t,
     "openwhispr-dictionary-local-fallback-"
@@ -409,7 +238,6 @@ test("cloud->local Whisper fallback sends tiered dictionary prompt and retries p
       allowLocalFallback: true,
       fallbackWhisperModel: "base",
       personal: ["OpenWhispr", "Parakeet"],
-      space: ["SpaceTerm"],
     })
   );
   const calls = [];
@@ -432,7 +260,7 @@ test("cloud->local Whisper fallback sends tiered dictionary prompt and retries p
   assert.equal(result.source, "local-fallback");
   assert.equal(result.text, "recovered fallback speech");
   assert.equal(calls.length, 2);
-  assert.equal(calls[0].initialPrompt, "SpaceTerm, OpenWhispr, Parakeet");
+  assert.equal(calls[0].initialPrompt, "OpenWhispr, Parakeet");
   assert.equal(calls[1].initialPrompt, undefined);
   assert.equal(calls[1].skipVad, true);
 
@@ -453,12 +281,12 @@ test("cloud->local Whisper fallback sends tiered dictionary prompt and retries p
       success: true,
       text:
         retryStripCalls.length === 1
-          ? "SpaceTerm, OpenWhispr, Parakeet"
-          : "Compare the two builds. SpaceTerm, OpenWhispr.",
+          ? "OpenWhispr, Parakeet"
+          : "Compare the two builds. OpenWhispr, Parakeet.",
     };
   };
   const retriedResult = await manager.processWithOpenAIAPI(audioBlob(), {});
-  assert.equal(retriedResult.text, "Compare the two builds. SpaceTerm, OpenWhispr.");
+  assert.equal(retriedResult.text, "Compare the two builds. OpenWhispr, Parakeet.");
 
   // Single-term personal dictionary preserves real spoken word on fallback instead
   // of discarding it as DICTIONARY_ECHO or losing spelling on split retry.
@@ -468,7 +296,6 @@ test("cloud->local Whisper fallback sends tiered dictionary prompt and retries p
       allowLocalFallback: true,
       fallbackWhisperModel: "base",
       personal: ["OpenWhispr"],
-      space: ["SpaceTerm"],
     })
   );
   let singleCalls = 0;

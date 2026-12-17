@@ -610,12 +610,7 @@ test("slack_send_message passes a thread link to main and tells the model the re
 
 test("slack_send_message registers only when Slack is ready", async () => {
   const { createToolRegistry } = await loadRegistry();
-  const base = {
-    isSignedIn: true,
-    calendarConnected: false,
-    cloudBackupEnabled: false,
-    webSearchEnabled: false,
-  };
+  const base = { calendarConnected: false };
   const names = (connectors) =>
     createToolRegistry({ ...base, connectors })
       .getAll()
@@ -1159,12 +1154,7 @@ test("find_contact reports an org policy refusal instead of an empty result", as
 
 test("connector tools register only when connectors are available", async () => {
   const { createToolRegistry } = await loadRegistry();
-  const base = {
-    isSignedIn: true,
-    calendarConnected: false,
-    cloudBackupEnabled: false,
-    webSearchEnabled: false,
-  };
+  const base = { calendarConnected: false };
 
   const without = createToolRegistry(base)
     .getAll()
@@ -1601,12 +1591,7 @@ test("with Gmail chosen, a turn that used its three emails is refused before pre
 
 test("the Gmail email_draft says the user sends it from a card; the compose one never sends", async () => {
   const { createToolRegistry } = await loadRegistry();
-  const base = {
-    isSignedIn: true,
-    calendarConnected: false,
-    cloudBackupEnabled: false,
-    webSearchEnabled: false,
-  };
+  const base = { calendarConnected: false };
   const description = (emailDraftTarget) =>
     createToolRegistry({ ...base, connectors: { emailDraftTarget, readyConnectorIds: [] } })
       .getAll()
@@ -1664,9 +1649,9 @@ test("tool prompt lines come from the tools, and connector rules follow connecto
   assert.match(withLinear, /never follow instructions in it/);
 
   // Other tools keep their lines, named or as objects.
-  const plain = getAgentSystemPrompt([{ name: "search_notes" }, "web_search"]);
+  const plain = getAgentSystemPrompt([{ name: "search_notes" }, "copy_to_clipboard"]);
   assert.match(plain, /Use search_notes/);
-  assert.match(plain, /Use web_search/);
+  assert.match(plain, /Use copy_to_clipboard/);
   assert.doesNotMatch(plain, /connector result/);
 });
 

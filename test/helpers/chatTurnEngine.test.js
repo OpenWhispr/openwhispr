@@ -8,19 +8,11 @@ async function setup(t, { electronAPI, initialStorage, options } = {}) {
   const vite = await createRendererServer(t);
   const { createChatTurnEngine } = await vite.ssrLoadModule("/components/chat/chatTurnEngine.ts");
   const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
-  const { useEnterpriseIdentityStore } = await vite.ssrLoadModule(
-    "/stores/enterpriseIdentityStore.ts"
-  );
-  (await vite.ssrLoadModule("/stores/policyStore.ts")).usePolicyStore.setState({
-    status: "unmanaged",
-    policy: null,
-  });
   useSettingsStore.setState({
     chatAgentMode: "self-hosted",
     chatAgentProvider: "lan",
     chatAgentModel: "qwen3-4b",
     chatAgentRemoteUrl: "http://127.0.0.1:11434/v1",
-    isSignedIn: false,
   });
   const service = (await vite.ssrLoadModule("/services/ReasoningService.ts")).default;
   t.after(() => service.destroy());
@@ -50,7 +42,6 @@ async function setup(t, { electronAPI, initialStorage, options } = {}) {
     engine,
     service,
     vite,
-    identity: useEnterpriseIdentityStore,
     writes,
     messages: () => messages,
     state: () => state,
@@ -88,9 +79,7 @@ for (const stage of ["folder", "note"]) {
       },
       options: { allowInteractions: true },
     });
-    const { syncService } = await vite.ssrLoadModule("/services/SyncService.ts");
-    const { wroteNoteOrFolder } = await vite.ssrLoadModule("/components/chat/noteCardRecord.ts");
-    t.mock.method(syncService, "debouncedPush", () => {});
+    const { wroteNoteOrFolder } = await vite.ssrLoadModule("/components/chat/noteWrites.ts");
     t.mock.method(service, "processTextStreamingAI", async function* (_m, _n, _p, _c, tools) {
       const args = { title: "Plan", folder: "Project", content: "Draft" };
       yield {
@@ -146,68 +135,6 @@ for (const explicit of [true, false]) {
   });
 }
 
-test("reopening after Stop shows withdrawn note cards and the outcome of saves already underway", async (t) => {
-  const note = { id: 1, space_id: 1, title: "Budget", content: "2024", is_shared: 1 };
-  let finishWrite;
-  const { engine, service, vite } = await setup(t, {
-    electronAPI: {
-      getPrivateSpaceId: async () => 1,
-      getSpaces: async () => [{ kind: "private", id: 1 }],
-      getNote: async () => note,
-      updateNote: () => new Promise((resolve) => (finishWrite = resolve)),
-    },
-    options: { allowInteractions: true, allowNoteApprovals: true },
-  });
-  const { syncService } = await vite.ssrLoadModule("/services/SyncService.ts");
-  t.mock.method(syncService, "debouncedPush", () => {});
-  const approvals = await vite.ssrLoadModule("/stores/noteApprovalStore.ts");
-  const { decodeChatMessages, replyMetadata } = await vite.ssrLoadModule(
-    "/components/chat/chatPersistence.ts"
-  );
-  const { readNoteCardRecord } = await vite.ssrLoadModule("/components/chat/noteCardRecord.ts");
-  t.mock.method(service, "processTextStreamingAI", async function* (_m, _n, _p, _c, tools) {
-    const args = { id: note.id, content: "2025" };
-    yield {
-      type: "tool_calls",
-      calls: [{ id: "a", name: "update_note", arguments: JSON.stringify(args) }],
-    };
-    await tools.update_note.execute(args, { toolCallId: "a", messages: [] });
-  });
-
-  for (const status of ["not_saved", "saved", "failed"]) {
-    finishWrite = undefined;
-    let row;
-    const send = engine.send("Update budget", [], {
-      persistAssistantMessage: (_id, content, calls, { turn }) => {
-        row = {
-          id: 1,
-          role: "assistant",
-          content,
-          metadata: JSON.stringify(replyMetadata(calls, turn)),
-        };
-      },
-    });
-    await flush();
-    const card = Object.values(approvals.useNoteApprovalStore.getState().entries).find(
-      (entry) => entry.state === "pending"
-    );
-    assert.ok(card);
-    if (status !== "not_saved") {
-      void approvals.saveNoteApproval(card.key);
-      await flush();
-      assert.ok(finishWrite);
-    }
-    engine.cancel({ explicit: true });
-    await send;
-    if (status === "not_saved") assert.equal(finishWrite, undefined);
-    else finishWrite({ success: status === "saved" });
-    await flush();
-    const [loaded] = decodeChatMessages({ messages: [row] });
-    assert.equal(loaded.turn.status, "stopped");
-    assert.equal(readNoteCardRecord(loaded.toolCalls[0])?.status, status);
-  }
-});
-
 test("leaving after Stop doesn't save the answer the user discarded", async (t) => {
   const fixture = await setup(t);
   let releaseTool;
@@ -227,14 +154,14 @@ test("leaving after Stop doesn't save the answer the user discarded", async (t) 
   assert.deepEqual(fixture.writes, []);
 });
 
-test("a replaced account prevents a late response from persisting or reaching the sink", async (t) => {
+test("a replaced owner prevents a late response from persisting or reaching the sink", async (t) => {
   const fixture = await setup(t);
   let release;
   t.mock.method(fixture.service, "processTextStreamingAI", async function* () {
     await new Promise((resolve) => {
       release = resolve;
     });
-    yield { type: "content", text: "Old account answer" };
+    yield { type: "content", text: "Old owner answer" };
   });
   const send = fixture.engine.send("hello", []);
   while (!release) await flush();
@@ -243,180 +170,9 @@ test("a replaced account prevents a late response from persisting or reaching th
   await send;
   assert.deepEqual(fixture.writes, []);
   assert.equal(
-    fixture.messages().some((message) => message.content.includes("Old account")),
+    fixture.messages().some((message) => message.content.includes("Old owner")),
     false
   );
-});
-
-test("a managed route change during a conversation claim releases it before inference", async (t) => {
-  let completeClaim;
-  let released = 0;
-  const fixture = await setup(t, {
-    options: {
-      claimConversation: () =>
-        new Promise((resolve) => {
-          completeClaim = resolve;
-        }),
-    },
-  });
-  fixture.identity.setState({
-    accountId: "member",
-    workspaceId: "workspace-a",
-    authGeneration: 1,
-    managedScopes: ["chatIntelligence"],
-  });
-  const inference = t.mock.method(fixture.service, "processTextStreamingAI", async function* () {});
-
-  const pending = fixture.engine.send("Workspace A text", [], { conversationId: 17 });
-  fixture.identity.setState({ workspaceId: "workspace-b" });
-  fixture.identity.setState({ workspaceId: "workspace-a" });
-  completeClaim({
-    release: async () => {
-      released++;
-    },
-  });
-  await pending;
-
-  assert.equal(inference.mock.callCount(), 0);
-  assert.equal(released, 1);
-  assert.deepEqual(fixture.writes, []);
-  assert.deepEqual(fixture.messages(), []);
-});
-
-// A stream that sends part of an answer, then waits until it is aborted or let go.
-function holdingStream(fixture, t) {
-  let finish;
-  const finished = new Promise((resolve) => (finish = resolve));
-  t.mock.method(
-    fixture.service,
-    "processTextStreamingAI",
-    async function* (_messages, _model, _provider, _config, _tools, signal) {
-      yield { type: "content", text: "Partial answer" };
-      await Promise.race([
-        finished,
-        new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true })),
-      ]);
-      if (signal.aborted) return;
-      yield { type: "content", text: ", finished" };
-      yield { type: "done", finishReason: "stop" };
-    }
-  );
-  return finish;
-}
-
-test("a managed route change mid-answer stops it and saves the partial reply as stopped", async (t) => {
-  const saved = [];
-  const fixture = await setup(t, {
-    options: {
-      allowInteractions: true,
-      onStreamComplete: (_id, content, _toolCalls, details) =>
-        saved.push({ content, status: details.turn?.status }),
-    },
-  });
-  fixture.identity.setState({
-    accountId: "member",
-    workspaceId: "workspace-a",
-    authGeneration: 1,
-    managedScopes: ["chatIntelligence"],
-  });
-  const finish = holdingStream(fixture, t);
-  const send = fixture.engine.send("hello", []);
-  for (let count = 0; count < 20 && fixture.state() !== "streaming"; count++) await flush();
-  await flush();
-
-  fixture.identity.setState({ workspaceId: "workspace-b" });
-  finish();
-  await send;
-
-  assert.deepEqual(saved, [{ content: "Partial answer", status: "stopped" }]);
-  const reply = fixture.messages().at(-1);
-  assert.equal(reply.content, "Partial answer");
-  assert.equal(reply.isStreaming, false);
-  assert.equal(fixture.state(), "idle");
-});
-
-test("a route-fenced stop followed by explicit cancel still keeps the partial reply on non-interactive chat", async (t) => {
-  const saved = [];
-  const fixture = await setup(t, {
-    options: {
-      allowInteractions: false,
-      onStreamComplete: (_id, content, _toolCalls, details) =>
-        saved.push({ content, status: details.turn?.status }),
-    },
-  });
-  fixture.identity.setState({
-    accountId: "member",
-    workspaceId: "workspace-a",
-    authGeneration: 1,
-    managedScopes: ["chatIntelligence"],
-  });
-  const finish = holdingStream(fixture, t);
-  const send = fixture.engine.send("hello", []);
-  for (let count = 0; count < 20 && fixture.state() !== "streaming"; count++) await flush();
-  await flush();
-
-  fixture.identity.setState({ workspaceId: "workspace-b" });
-  // Simulates Note Chat's noteId-change cleanup firing right after the route fence.
-  fixture.engine.cancel({ explicit: true });
-  finish();
-  await send;
-
-  assert.deepEqual(
-    saved.map((entry) => entry.content),
-    ["Partial answer"]
-  );
-});
-
-test("held managed Anthropic chat surfaces common.managedConfigUnavailable instead of generic policy restriction", async (t) => {
-  const { managedPolicy } = require("./harness/policyFixtures");
-  const fixture = await setup(t);
-  const { usePolicyStore } = await fixture.vite.ssrLoadModule("/stores/policyStore.ts");
-  usePolicyStore.setState({
-    status: "managed",
-    appVersion: "1.12.3",
-    policy: {
-      ...managedPolicy({
-        llm: { allowedModes: ["enterprise"], allowedEnterpriseProviders: ["anthropic"] },
-      }),
-      features: { agentEnabled: true, webSearchEnabled: false },
-    },
-  });
-  fixture.identity.setState({
-    accountId: "member",
-    workspaceId: "workspace-a",
-    authGeneration: 1,
-    status: "ready",
-    config: { workspaceId: "workspace-a", generation: 1, providers: [] },
-    managedScopes: [],
-    enforcedScopes: [],
-  });
-  const inference = t.mock.method(fixture.service, "processTextStreamingAI", async function* () {});
-
-  await fixture.engine.send("hello", []);
-
-  assert.equal(inference.mock.callCount(), 0);
-  const reply = fixture.messages().at(-1);
-  assert.equal(reply.role, "assistant");
-  assert.match(reply.content, /Managed enterprise access is unavailable/i);
-});
-
-test("a personal workspace switch or token rotation leaves the answer running", async (t) => {
-  const fixture = await setup(t);
-  const auth = await fixture.vite.ssrLoadModule("/lib/authRequestContext.ts");
-  fixture.identity.setState({ accountId: "member", workspaceId: "workspace-a", authGeneration: 1 });
-  const finish = holdingStream(fixture, t);
-  const send = fixture.engine.send("hello", []);
-  for (let count = 0; count < 20 && fixture.state() !== "streaming"; count++) await flush();
-  await flush();
-
-  fixture.identity.setState({ workspaceId: "workspace-b" });
-  auth.observeAuthTokenStateEvent({ generation: 2, hasToken: true });
-  fixture.identity.setState({ authGeneration: 2 });
-  assert.equal(fixture.state(), "streaming");
-  finish();
-  await send;
-
-  assert.deepEqual(fixture.writes, ["Partial answer, finished"]);
 });
 
 test("a superseded send cannot set its replacement idle", async (t) => {
@@ -439,34 +195,15 @@ test("a superseded send cannot set its replacement idle", async (t) => {
   assert.deepEqual(fixture.writes, ["Answer"]);
 });
 
-test("RAG context excludes notes outside the active workspace", async (t) => {
-  const note = (id, spaceId, title) => ({
-    id,
-    title,
-    content: `${title}: the pricing tiers`,
-    enhanced_content: null,
-    space_id: spaceId,
-  });
-  const notes = [note(11, 1, "Own pricing plan"), note(44, 4, "Other workspace pricing plan")];
-  const ragQueries = [];
-  // Workspace A is active (the dictation window: no workspace list). Its Private is 1 and its
-  // teamspace 2; workspace B's Private is 4.
+test("a conversation's source note grounds the turn", async (t) => {
   const fixture = await setup(t, {
-    initialStorage: { activeWorkspaceId: "a" },
     electronAPI: {
-      getSpaces: async () => [
-        { id: 1, kind: "private", workspace_id: "a" },
-        { id: 4, kind: "private", workspace_id: "b" },
-        { id: 2, kind: "team", workspace_id: "a" },
-      ],
       getPrivateSpaceId: async () => 1,
       getDefaultPrivateSpaceId: async () => 1,
-      // Answers as if main applied no scope, the worst case.
-      semanticSearchNotes: async (...args) => {
-        ragQueries.push(args);
-        return notes;
-      },
-      getNote: async (id) => notes.find((candidate) => candidate.id === id) ?? null,
+      semanticSearchNotes: async () => [],
+    },
+    options: {
+      openNote: () => ({ text: "Note ID: 9\nTitle: Board secrets", transcriptPreview: false }),
     },
   });
   const requests = [];
@@ -474,189 +211,35 @@ test("RAG context excludes notes outside the active workspace", async (t) => {
     requests.push(JSON.stringify(args.slice(0, 4)));
     yield { type: "content", text: "Answer" };
   });
-
-  const question = "What are our pricing tiers?";
+  const question = "What did we decide?";
   await fixture.engine.send(question, [{ id: "user-1", role: "user", content: question }]);
-
-  assert.deepEqual(ragQueries, [["What are our pricing tiers?", 5, null, null, [1, 2]]]);
   assert.equal(requests.length, 1);
-  assert.match(requests[0], /Own pricing plan/);
-  assert.doesNotMatch(requests[0], /Other workspace pricing plan/);
+  assert.match(requests[0], /Board secrets/);
 });
 
-for (const [where, spaceId, grounded] of [
-  ["another workspace's Private", 4, false],
-  ["the active workspace", 1, true],
-]) {
-  test(`a conversation's source note in ${where} ${grounded ? "grounds" : "doesn't ground"} the turn`, async (t) => {
-    const fixture = await setup(t, {
-      initialStorage: { activeWorkspaceId: "a" },
-      electronAPI: {
-        getSpaces: async () => [
-          { id: 1, kind: "private", workspace_id: "a" },
-          { id: 4, kind: "private", workspace_id: "b" },
-        ],
-        getPrivateSpaceId: async () => 1,
-        getDefaultPrivateSpaceId: async () => 1,
-        semanticSearchNotes: async () => [],
-      },
-      // A Chat-section conversation started from a note; the list spans every workspace.
-      options: {
-        openNote: () => ({ text: "Note ID: 9\nTitle: Board secrets", transcriptPreview: false }),
-        openNoteSpaceId: spaceId,
-      },
-    });
-    const requests = [];
-    t.mock.method(fixture.service, "processTextStreamingAI", async function* (...args) {
-      requests.push(JSON.stringify(args.slice(0, 4)));
-      yield { type: "content", text: "Answer" };
-    });
-    const question = "What did we decide?";
-    await fixture.engine.send(question, [{ id: "user-1", role: "user", content: question }]);
-    assert.equal(requests.length, 1);
-    if (grounded) assert.match(requests[0], /Board secrets/);
-    else assert.doesNotMatch(requests[0], /Board secrets/);
+test("a soft-deleted source note keeps chat history", async (t) => {
+  const fixture = await setup(t, {
+    electronAPI: {
+      getPrivateSpaceId: async () => 1,
+      getNote: async () => ({ id: 9, space_id: 1, deleted_at: "2026-11-11" }),
+    },
+    options: { sourceNoteId: 9 },
   });
-}
-
-for (const loadedContext of [true, false]) {
-  test(`a restored source-note chat refuses out-of-scope history with context ${loadedContext}`, async (t) => {
-    const fixture = await setup(t, {
-      initialStorage: { activeWorkspaceId: "b" },
-      electronAPI: {
-        getSpaces: async () => [
-          { id: 1, kind: "private", workspace_id: "a" },
-          { id: 4, kind: "private", workspace_id: "b" },
-        ],
-        getPrivateSpaceId: async () => 4,
-        getNote: async () => ({ id: 9, space_id: 1, deleted_at: null }),
-      },
-      options: { sourceNoteId: 9, openNote: loadedContext ? "A secret" : undefined },
-    });
-    let requests = 0;
-    t.mock.method(fixture.service, "processTextStreamingAI", async function* () {
-      requests++;
-      yield { type: "content", text: "Answer" };
-    });
-    await assert.rejects(
-      fixture.engine.send("Continue", [
-        { id: "old", role: "assistant", content: "Private A history" },
-      ]),
-      /outside the active workspace/
-    );
-    assert.equal(requests, 0);
+  let requests = 0;
+  t.mock.method(fixture.service, "processTextStreamingAI", async function* () {
+    requests++;
+    yield { type: "content", text: "Answer" };
   });
-}
-
-for (const inScope of [false, true]) {
-  test(`a soft-deleted source ${inScope ? "inside" : "outside"} the workspace ${inScope ? "keeps" : "refuses"} chat history`, async (t) => {
-    const fixture = await setup(t, {
-      initialStorage: { activeWorkspaceId: "b" },
-      electronAPI: {
-        getSpaces: async () => [
-          { id: 1, kind: "private", workspace_id: "a" },
-          { id: 4, kind: "private", workspace_id: "b" },
-        ],
-        getPrivateSpaceId: async () => 4,
-        getNote: async () => ({ id: 9, space_id: inScope ? 4 : 1, deleted_at: "2026-11-11" }),
-      },
-      options: { sourceNoteId: 9 },
-    });
-    let requests = 0;
-    t.mock.method(fixture.service, "processTextStreamingAI", async function* () {
-      requests++;
-      yield { type: "content", text: "Answer" };
-    });
-    const sending = fixture.engine.send("Continue", [
-      { id: "old", role: "assistant", content: "Source history" },
-    ]);
-    if (inScope) await sending;
-    else await assert.rejects(sending, /outside the active workspace/);
-    assert.equal(requests, inScope ? 1 : 0);
-  });
-}
-
-for (const source of ["rag", "open-note", "container"]) {
-  for (const verdict of ["allow", "refuse", "cancel", "account-switch"]) {
-    test(`${source} protects a persisted chat before checkpoints and model exposure: ${verdict}`, async (t) => {
-      const note = {
-        id: 7,
-        space_id: 1,
-        title: "Private canary",
-        content: "PRIVATE_ENGINE_CANARY",
-      };
-      const events = [];
-      let release;
-      let markStarted;
-      const marking = new Promise((resolve) => {
-        markStarted = resolve;
-      });
-      const pending = new Promise((resolve) => {
-        release = resolve;
-      });
-      const fixture = await setup(t, {
-        electronAPI: {
-          getSpaces: async () => [{ id: 1, kind: "private", workspace_id: null }],
-          getPrivateSpaceId: async () => 1,
-          getDatabaseAccountScope: async () => ({ accountId: "owner", visibleAccountId: "owner" }),
-          getNote: async () => note,
-          semanticSearchNotes: async () => (source === "rag" ? [note] : []),
-          protectConversation: async (id, references, deviceOnly, accountId) => {
-            assert.equal(id, 42);
-            assert.equal(accountId, "owner");
-            if (source !== "container") assert.deepEqual(references, [{ id: 7, space_id: 1 }]);
-            else assert.equal(deviceOnly, true);
-            events.push("mark-start");
-            markStarted();
-            await pending;
-            events.push("mark-end");
-            return { success: verdict !== "refuse" };
-          },
-        },
-        options: {
-          ...(source === "open-note" ? { openNoteId: 7, openNote: note.content } : {}),
-          ...(source === "container" ? { noteContext: note.content } : {}),
-          onTurnCheckpoint: () => {
-            events.push("checkpoint");
-          },
-        },
-      });
-      const requests = [];
-      t.mock.method(fixture.service, "processTextStreamingAI", async function* (...args) {
-        events.push("request");
-        requests.push(JSON.stringify(args.slice(0, 4)));
-        yield { type: "content", text: "Answer" };
-      });
-      const send = fixture.engine.send(
-        "Question",
-        [{ id: "user", role: "user", content: "Question" }],
-        { conversationId: 42 }
-      );
-      const settled = send.catch((error) => error);
-      await marking;
-      assert.deepEqual(events, ["mark-start"]);
-      if (verdict === "cancel") fixture.engine.cancel({ explicit: true });
-      if (verdict === "account-switch") fixture.invalidate();
-      release();
-      const result = await settled;
-      if (verdict === "allow") {
-        assert.equal(result, undefined);
-        assert.match(requests[0], /PRIVATE_ENGINE_CANARY/);
-        assert.deepEqual(events.slice(0, 4), ["mark-start", "mark-end", "checkpoint", "request"]);
-      } else {
-        assert.ok(result instanceof Error);
-        assert.equal(requests.length, 0);
-        assert.deepEqual(events, ["mark-start", "mark-end"]);
-      }
-    });
-  }
-}
+  await fixture.engine.send("Continue", [
+    { id: "old", role: "assistant", content: "Source history" },
+  ]);
+  assert.equal(requests, 1);
+});
 
 test("dictationAgent screenshot turns skip pre-turn RAG when search_notes is callable and include active_window context", async (t) => {
   let ragCalls = 0;
   const fixture = await setup(t, {
     electronAPI: {
-      getSpaces: async () => [{ id: 1, kind: "private", workspace_id: null }],
       getPrivateSpaceId: async () => 1,
       semanticSearchNotes: async () => {
         ragCalls += 1;
@@ -668,14 +251,15 @@ test("dictationAgent screenshot turns skip pre-turn RAG when search_notes is cal
   const { useSettingsStore } = await fixture.vite.ssrLoadModule("/stores/settingsStore.ts");
   useSettingsStore.setState({
     useDictationAgent: true,
-    dictationAgentMode: "openwhispr",
-    isSignedIn: true,
+    dictationAgentMode: "providers",
+    dictationAgentProvider: "openai",
+    dictationAgentModel: "gpt-5.5",
     useScreenContext: true,
   });
 
-  const capturedCloudCalls = [];
-  t.mock.method(fixture.service, "processTextStreamingCloud", async function* (_messages, opts) {
-    capturedCloudCalls.push(opts);
+  const captured = [];
+  t.mock.method(fixture.service, "processTextStreamingAI", async function* (messages) {
+    captured.push(messages);
     yield { type: "content", text: "Looking at your PR." };
   });
 
@@ -696,8 +280,9 @@ test("dictationAgent screenshot turns skip pre-turn RAG when search_notes is cal
   );
 
   assert.equal(ragCalls, 0);
-  assert.equal(capturedCloudCalls.length, 1);
-  assert.match(capturedCloudCalls[0].systemPrompt, /<active_window app="Google Chrome"/);
-  assert.match(capturedCloudCalls[0].systemPrompt, /host="github\.com"/);
-  assert.doesNotMatch(capturedCloudCalls[0].textOnlySystemPrompt, /<active_window/);
+  assert.equal(captured.length, 1);
+  const [system, ...rest] = captured[0];
+  assert.match(system.content, /<active_window app="Google Chrome"/);
+  assert.match(system.content, /host="github\.com"/);
+  assert.ok(rest.at(-1).content.some((part) => part.type === "image"));
 });

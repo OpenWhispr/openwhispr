@@ -88,16 +88,7 @@ test("resolveFolderId creates a labelled subfolder under its existing parent", a
     folderId: 50,
     created: true,
   });
-  assert.deepEqual(created, [["Q2", 3, undefined, 1]]);
-});
-
-test("resolveFolderId pins a labelled subfolder's create to the turn's write guard", async () => {
-  const { resolveFolderId } = await load();
-  const created = stubFolders([CLIENT_A, Q1]);
-  const writeGuard = { accountId: "acct", authGeneration: 4 };
-
-  await resolveFolderId("Client A / Q2", { createIfMissing: true, writeGuard }, 3);
-  assert.deepEqual(created, [["Q2", 3, writeGuard, 1]]);
+  assert.deepEqual(created, [["Q2", 3, 1]]);
 });
 
 for (const [why, name] of [
@@ -146,14 +137,4 @@ test("resolveFolderId guards against nullish, empty, and whitespace-only inputs"
   assert.deepEqual(await resolveFolderId(undefined), { error: "Folder name cannot be empty" });
   assert.deepEqual(await resolveFolderId(""), { error: "Folder name cannot be empty" });
   assert.deepEqual(await resolveFolderId("   "), { error: "Folder name cannot be empty" });
-});
-
-test("resolveSpace normalizes whitespace and guards nullish or empty inputs", async () => {
-  const { resolveSpace } = await load();
-  const spaces = [{ id: 1, name: "Engineering" }];
-
-  assert.deepEqual(resolveSpace(spaces, "  engineering  "), { space: spaces[0] });
-  assert.deepEqual(resolveSpace(spaces, null), { error: "Space name cannot be empty" });
-  assert.deepEqual(resolveSpace(spaces, undefined), { error: "Space name cannot be empty" });
-  assert.deepEqual(resolveSpace(spaces, "   "), { error: "Space name cannot be empty" });
 });

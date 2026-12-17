@@ -38,7 +38,7 @@ async function renderChatStreaming(
   t.after(async () => {
     if (root) await React.act(async () => root.unmount());
   });
-  installBrowserGlobals(t, { initialStorage: { isSubscribed: "true" }, window: { electronAPI } });
+  installBrowserGlobals(t, { window: { electronAPI } });
   const container = live ? installHookDom(t) : null;
   const vite = await createRendererServer(t, {
     cachePrefix: "openwhispr-chat-streaming-turns-test-",
@@ -58,9 +58,7 @@ async function renderChatStreaming(
     });
   }
   const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
-  const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
-  usePolicyStore.setState({ status: "unmanaged", appVersion: "1.10.0", policy: null });
-  useSettingsStore.setState({ isSignedIn: true, ...settings });
+  useSettingsStore.setState(settings);
   if (statuses) {
     const { useConnectorStatusStore } = await vite.ssrLoadModule("/stores/connectorStatusStore.ts");
     useConnectorStatusStore.setState({ loaded: true, statuses });
@@ -82,11 +80,6 @@ async function renderChatStreaming(
       return streamFor(tools, config, signal);
     }
   );
-  t.mock.method(reasoningService, "processTextStreamingCloud", (_messages, config, signal) => {
-    offered.push((config.tools ?? []).map((tool) => tool.name));
-    prompts.push(config.systemPrompt);
-    return streamFor(undefined, config, signal);
-  });
 
   let messages = [];
   const setMessages = (updater) => {
@@ -657,82 +650,78 @@ test("regenerating replaces the reply in place and keeps the sends it made", asy
   );
 });
 
-for (const cloud of [false, true]) {
-  test(`regeneration preserves a sent receipt when ${cloud ? "Cloud" : "AI SDK"} reuses its call ID`, async (t) => {
-    const harness = await renderChatStreaming(
-      t,
-      { allowConnectors: true, allowInteractions: true },
-      {
-        settings: cloud ? { chatAgentMode: "openwhispr" } : BYOK,
-        statuses: SLACK_READY,
-        electronAPI: {
-          connectorPrepare: async () => ({
-            status: "ready",
-            actionId: "a1",
-            preview: {
-              verbKey: "slackPost",
-              destinationLabel: "#eng",
-              accountLabel: "chad",
-              body: "hi",
-            },
-          }),
-          connectorCommit: async () => ({ state: "sent", url: "https://slack.test/1" }),
-          connectorCancel: async () => ({ cancelled: true }),
-        },
-      }
-    );
-    const approvals = await harness.vite.ssrLoadModule("/stores/connectorApprovalStore.ts");
-    const request = { id: "u1", role: "user", content: "Post hi to #eng", isStreaming: false };
-    harness.seed([request]);
-    let regenerating = false;
-    harness.setStream((tools, config) =>
-      (async function* () {
-        yield {
-          type: "tool_calls",
-          calls: [{ id: "s1", name: "slack_send_message", arguments: "{}" }],
-        };
-        const args = { destination: "#eng", text: "hi" };
-        const running = cloud
-          ? config.executeToolCall("slack_send_message", JSON.stringify(args), "s1")
-          : tools.slack_send_message.execute(args, toolOptions("s1"));
-        await new Promise((resolve) => setImmediate(resolve));
-        const entry = Object.values(approvals.useConnectorApprovalStore.getState().entries).find(
-          (entry) => entry.state === "pending"
-        );
-        if (regenerating) approvals.cancelApproval(entry.key);
-        else await approvals.approveAction(entry.key);
-        const output = await running;
-        yield {
-          type: "tool_result",
-          callId: "s1",
-          toolName: "slack_send_message",
-          displayText: "Settled",
-          metadata: cloud ? output.metadata : output,
-        };
-        yield { type: "content", text: regenerating ? "Nothing new sent." : "Sent." };
-        yield { type: "done", finishReason: "stop" };
-      })()
-    );
-    await harness.captured.sendToAI(request.content, [request], { conversationId: 7 });
-    const reply = harness.assistant();
-    const receipt = structuredClone(reply.toolCalls[0]);
-    regenerating = true;
-    await harness.captured.sendToAI(request.content, [request], {
-      conversationId: 7,
-      replaceMessage: reply,
-    });
-
-    const calls = harness.completed.at(-1)[2];
-    assert.equal(calls.length, 2);
-    assert.deepEqual(calls[0], receipt, "the earlier send keeps its outcome, link and action key");
-    assert.notEqual(calls[1].id, receipt.id);
-    assert.equal(calls[1].metadata.status, "cancelled_by_user");
-    const entries = Object.values(approvals.useConnectorApprovalStore.getState().entries);
-    assert.equal(entries.length, 2);
-    assert.equal(entries.find((entry) => entry.toolCallId === receipt.id).state, "sent");
-    assert.equal(entries.find((entry) => entry.toolCallId === calls[1].id).state, "cancelled");
+test("regeneration preserves a sent receipt when AI SDK reuses its call ID", async (t) => {
+  const harness = await renderChatStreaming(
+    t,
+    { allowConnectors: true, allowInteractions: true },
+    {
+      settings: BYOK,
+      statuses: SLACK_READY,
+      electronAPI: {
+        connectorPrepare: async () => ({
+          status: "ready",
+          actionId: "a1",
+          preview: {
+            verbKey: "slackPost",
+            destinationLabel: "#eng",
+            accountLabel: "chad",
+            body: "hi",
+          },
+        }),
+        connectorCommit: async () => ({ state: "sent", url: "https://slack.test/1" }),
+        connectorCancel: async () => ({ cancelled: true }),
+      },
+    }
+  );
+  const approvals = await harness.vite.ssrLoadModule("/stores/connectorApprovalStore.ts");
+  const request = { id: "u1", role: "user", content: "Post hi to #eng", isStreaming: false };
+  harness.seed([request]);
+  let regenerating = false;
+  harness.setStream((tools) =>
+    (async function* () {
+      yield {
+        type: "tool_calls",
+        calls: [{ id: "s1", name: "slack_send_message", arguments: "{}" }],
+      };
+      const args = { destination: "#eng", text: "hi" };
+      const running = tools.slack_send_message.execute(args, toolOptions("s1"));
+      await new Promise((resolve) => setImmediate(resolve));
+      const entry = Object.values(approvals.useConnectorApprovalStore.getState().entries).find(
+        (entry) => entry.state === "pending"
+      );
+      if (regenerating) approvals.cancelApproval(entry.key);
+      else await approvals.approveAction(entry.key);
+      const output = await running;
+      yield {
+        type: "tool_result",
+        callId: "s1",
+        toolName: "slack_send_message",
+        displayText: "Settled",
+        metadata: output,
+      };
+      yield { type: "content", text: regenerating ? "Nothing new sent." : "Sent." };
+      yield { type: "done", finishReason: "stop" };
+    })()
+  );
+  await harness.captured.sendToAI(request.content, [request], { conversationId: 7 });
+  const reply = harness.assistant();
+  const receipt = structuredClone(reply.toolCalls[0]);
+  regenerating = true;
+  await harness.captured.sendToAI(request.content, [request], {
+    conversationId: 7,
+    replaceMessage: reply,
   });
-}
+
+  const calls = harness.completed.at(-1)[2];
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[0], receipt, "the earlier send keeps its outcome, link and action key");
+  assert.notEqual(calls[1].id, receipt.id);
+  assert.equal(calls[1].metadata.status, "cancelled_by_user");
+  const entries = Object.values(approvals.useConnectorApprovalStore.getState().entries);
+  assert.equal(entries.length, 2);
+  assert.equal(entries.find((entry) => entry.toolCallId === receipt.id).state, "sent");
+  assert.equal(entries.find((entry) => entry.toolCallId === calls[1].id).state, "cancelled");
+});
 
 test("the same send twice in one step gets one card", async (t) => {
   const prepares = [];
@@ -948,22 +937,6 @@ test("a surface that doesn't show interactions never offers them", async (t) => 
   }
 });
 
-test("the cloud path marks a run that ran out of steps too", async (t) => {
-  const harness = await renderChatStreaming(
-    t,
-    { allowInteractions: true },
-    { settings: { chatAgentMode: "openwhispr" } }
-  );
-  harness.setStream(() =>
-    (async function* () {
-      yield { type: "content", text: "Partial" };
-      yield { type: "done", finishReason: "tool-calls" };
-    })()
-  );
-  await harness.captured.sendToAI("Go", []);
-  assert.equal(harness.completed[0][3].turn.status, "step_limit");
-});
-
 test("a regenerate stopped or failed before its first token shows the reply it replaced", async (t) => {
   // A reply from an older build has no turn: the aborted run's must not stick to it.
   for (const [end, olderReply] of [
@@ -1029,7 +1002,7 @@ test("a superseded regeneration cannot clear the newer regeneration's busy state
   const h = await renderChatStreaming(
     t,
     { allowInteractions: true, productHelpEnabled: false },
-    { live: true, settings: { ...BYOK, isSignedIn: false } }
+    { live: true, settings: BYOK }
   );
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1000 });
   const request = { id: "u1", role: "user", content: "Explain the plan", isStreaming: false };
@@ -1212,34 +1185,6 @@ test("a throwing cancelled transport saves the stopped reply exactly once", asyn
   assert.equal(harness.completed.length, 1);
   assert.equal(harness.completed[0][1], "Partial");
   assert.equal(harness.completed[0][3].turn.status, "stopped");
-});
-
-test("a local-only policy never advertises provider key setup", async (t) => {
-  const harness = await renderChatStreaming(
-    t,
-    { allowInteractions: true },
-    {
-      settings: {
-        chatAgentMode: "local",
-        chatAgentProvider: "local",
-        chatAgentModel: "qwen3-4b-q4_k_m",
-      },
-    }
-  );
-  const { usePolicyStore } = await harness.vite.ssrLoadModule("/stores/policyStore.ts");
-  usePolicyStore.setState({
-    status: "managed",
-    policy: {
-      version: 1,
-      llm: { allowedModes: ["local"], allowedByokProviders: [], allowedEnterpriseProviders: [] },
-      transcription: { allowedModes: ["local"], allowedByokProviders: [] },
-      dataRetention: { cloudBackupAllowed: true, localHistoryMode: "user_choice" },
-      sharing: { externalLinkSharing: "allowed" },
-      features: { agentEnabled: true, webSearchEnabled: false },
-    },
-  });
-  await harness.captured.sendToAI("Help", []);
-  assert.equal(harness.offered[0].includes("request_api_key"), false);
 });
 
 test("a service-reported abort saves a stopped turn instead of a completed one", async (t) => {

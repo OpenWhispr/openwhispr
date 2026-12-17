@@ -25,8 +25,6 @@ function makeTurnContext(messageId = "msg-crud") {
 }
 
 test.beforeEach(async () => {
-  const auth = await import("../../src/lib/authRequestContext.ts");
-  auth.resetAuthRequestContextForTests();
   const interactions = await import("../../src/stores/agentInteractionStore.ts");
   interactions.useAgentInteractionStore.setState({ entries: {} });
 });
@@ -38,7 +36,6 @@ test("list_folders includes note_count and is_default when getFolderNoteCounts i
         { id: 1, name: "Meetings", space_id: 1, parent_folder_id: null, is_default: 1 },
         { id: 2, name: "Empty Scratch", space_id: 1, parent_folder_id: null, is_default: 0 },
       ],
-      getSpaces: async () => [{ id: 1, name: "Private", kind: "private" }],
       getFolderNoteCounts: async () => [{ space_id: 1, folder_id: 1, count: 4 }],
     },
   };
@@ -47,13 +44,12 @@ test("list_folders includes note_count and is_default when getFolderNoteCounts i
 
   assert.equal(result.success, true);
   assert.deepEqual(result.data, [
-    { id: 1, name: "Meetings", parent: null, space: "Private", note_count: 4, is_default: true },
-    { id: 2, name: "Empty Scratch", parent: null, space: "Private", note_count: 0 },
+    { id: 1, name: "Meetings", parent: null, note_count: 4, is_default: true },
+    { id: 2, name: "Empty Scratch", parent: null, note_count: 0 },
   ]);
 });
 
 test("list_notes filters by folder and unfiled, flags empty notes, and strips attendee fences", async () => {
-  const protectedCalls = [];
   const allNotes = [
     {
       id: 10,
@@ -83,7 +79,6 @@ test("list_notes filters by folder and unfiled, flags empty notes, and strips at
   global.window = {
     location: { origin: "https://desktop.test" },
     electronAPI: {
-      getSpaces: async () => [{ id: 1, name: "Private", kind: "private" }],
       getFolders: async () => [{ id: 2, name: "Planning", space_id: 1, parent_folder_id: null }],
       getNotes: async (_type, _limit, folderId, spaceId) => {
         if (folderId != null) return allNotes.filter((n) => n.folder_id === folderId);
@@ -94,10 +89,7 @@ test("list_notes filters by folder and unfiled, flags empty notes, and strips at
   };
 
   const { createListNotesTool } = await import("../../src/services/tools/listNotesTool.ts");
-  const tool = createListNotesTool({
-    scopeSpaceIds: [1],
-    protectNotes: async (notes) => protectedCalls.push(notes.map((n) => n.id)),
-  });
+  const tool = createListNotesTool({ scopeSpaceIds: [1] });
 
   const inFolder = await tool.execute({ folder: "planning" });
   assert.equal(inFolder.success, true);
@@ -114,7 +106,6 @@ test("list_notes filters by folder and unfiled, flags empty notes, and strips at
   assert.equal(unfiledParsed.count, 1);
   assert.equal(unfiledParsed.notes[0].id, 11);
   assert.equal(unfiledParsed.notes[0].empty, true);
-  assert.deepEqual(protectedCalls, [[10], [11]]);
 });
 
 test("search_notes narrows to a named folder and includes folder labels", async () => {
@@ -122,7 +113,6 @@ test("search_notes narrows to a named folder and includes folder labels", async 
   global.window = {
     location: { origin: "https://desktop.test" },
     electronAPI: {
-      getSpaces: async () => [{ id: 1, name: "Private", kind: "private" }],
       getFolders: async () => [{ id: 5, name: "Archive", space_id: 1, parent_folder_id: null }],
       semanticSearchNotes: async (...args) => {
         searchedCalls.push(args);
@@ -144,10 +134,10 @@ test("search_notes narrows to a named folder and includes folder labels", async 
   };
 
   const { createSearchNotesTool } = await import("../../src/services/tools/searchNotesTool.ts");
-  const res = await createSearchNotesTool({
-    useCloudSearch: false,
-    scopeSpaceIds: [1],
-  }).execute({ query: "spec", folder: "archive" });
+  const res = await createSearchNotesTool({ scopeSpaceIds: [1] }).execute({
+    query: "spec",
+    folder: "archive",
+  });
 
   assert.equal(res.success, true);
   assert.deepEqual(searchedCalls, [["spec", 5, null, 5, [1]]]);
@@ -169,9 +159,7 @@ test("update_note clear_fields: ['folder'] unfiles a note to space root", async 
   global.window = {
     location: { origin: "https://desktop.test" },
     electronAPI: {
-      getSpaces: async () => [{ id: 1, name: "Private", kind: "private" }],
       getNote: async (id) => (id === 8 ? note : null),
-      getNoteWriteGuard: async () => ({ accountId: "acc-1" }),
       updateNote: async (id, updates, options) => {
         updatesSent.push({ id, updates, options });
         return { success: true, note: { ...note, folder_id: null } };
@@ -204,9 +192,7 @@ test("delete_note confirms before batch deletion and respects scope and cancella
   global.window = {
     location: { origin: "https://desktop.test" },
     electronAPI: {
-      getSpaces: async () => [{ id: 1, name: "Private", kind: "private" }],
       getNote: async (id) => notesById.get(id) ?? null,
-      getNoteWriteGuard: async () => ({ accountId: "acc-1" }),
       deleteNote: async (id) => {
         deleted.push(id);
         return { success: true };
@@ -259,12 +245,10 @@ test("manage_folder creates, updates, and deletes folders safely without losing 
   global.window = {
     location: { origin: "https://desktop.test" },
     electronAPI: {
-      getSpaces: async () => [{ id: 1, name: "Private", kind: "private" }],
       getPrivateSpaceId: async () => 1,
-      getNoteWriteGuard: async () => ({ accountId: "acc-1" }),
       getFolders: async (spaceId) =>
         spaceId == null ? folders : folders.filter((f) => f.space_id === spaceId),
-      createFolder: async (name, spaceId, _guard, parentFolderId = null) => {
+      createFolder: async (name, spaceId, parentFolderId = null) => {
         const created = {
           id: folders.length + 10,
           name,
@@ -300,7 +284,7 @@ test("manage_folder creates, updates, and deletes folders safely without losing 
   };
 
   const { createManageFolderTool } = await import("../../src/services/tools/folderTools.ts");
-  const tool = createManageFolderTool({ spaceIds: [1], privateWorkspaceId: null });
+  const tool = createManageFolderTool({ spaceIds: [1] });
   const nextCtx = makeTurnContext("msg-folder");
 
   // 1. action: "create"
@@ -344,7 +328,7 @@ test("manage_folder creates, updates, and deletes folders safely without losing 
   assert.equal(notes[0].folder_id, null, "note preserved unfiled at space root");
 });
 
-test("confirmation cards localize prompts, buttons, and cancel outcomes while keeping LLM data in English", async () => {
+test("the delete confirmation card localizes its prompt, buttons and cancel outcome while keeping LLM data in English", async () => {
   const { registerUiTranslationBundles } = require("../lib/uiTranslationFixtures");
   const i18nMod = await import("../../src/i18n.ts");
   const i18n = i18nMod.default?.default ?? i18nMod.default;
@@ -352,19 +336,13 @@ test("confirmation cards localize prompts, buttons, and cancel outcomes while ke
   const { answerQuestions, updateInteractionDraft, useAgentInteractionStore } =
     await import("../../src/stores/agentInteractionStore.ts");
   const { createDeleteNoteTool } = await import("../../src/services/tools/deleteNoteTool.ts");
-  const { createManageFolderTool } = await import("../../src/services/tools/folderTools.ts");
 
   global.window = {
     location: { origin: "https://desktop.test" },
     electronAPI: {
-      getSpaces: async () => [
-        { id: 1, name: "Private", kind: "private" },
-        { id: 2, name: "Design", kind: "team" },
-      ],
       getNote: async (id) =>
         id === 7 ? { id: 7, title: "議事録", space_id: 1, deleted_at: null } : null,
       getFolders: async () => [],
-      getNoteWriteGuard: async () => ({ accountId: "acc-1" }),
       deleteNote: async () => ({ success: true }),
     },
   };
@@ -389,30 +367,6 @@ test("confirmation cards localize prompts, buttons, and cancel outcomes while ke
     assert.equal(delCancelled.data.status, "cancelled_by_user");
     assert.match(delCancelled.data.guidance, /cancelled the deletion/);
     assert.equal(delCancelled.displayText, "削除をキャンセルしました");
-
-    const folderCtx = nextCtx();
-    const pendingFolder = createManageFolderTool({
-      spaceIds: [1, 2],
-      privateWorkspaceId: null,
-    }).execute({ action: "create", folder: "Specs", space: "Design" }, folderCtx);
-    await new Promise((r) => setImmediate(r));
-    const folderKey = `msg-ja::${folderCtx.toolCallId}`;
-    const folderQuestion =
-      useAgentInteractionStore.getState().entries[folderKey].payload.questions[0];
-    assert.equal(
-      folderQuestion.prompt,
-      "Teamspace「Design」にフォルダ「Specs」を作成しますか？（チームメンバーに表示されます）"
-    );
-    assert.deepEqual(folderQuestion.options, [
-      { id: "delete", label: "フォルダを作成" },
-      { id: "cancel", label: "キャンセル" },
-    ]);
-    updateInteractionDraft(folderKey, { confirm: "cancel" });
-    answerQuestions(folderKey);
-    const folderCancelled = await pendingFolder;
-    assert.equal(folderCancelled.data.status, "cancelled_by_user");
-    assert.match(folderCancelled.data.guidance, /cancelled the action/);
-    assert.equal(folderCancelled.displayText, "操作をキャンセルしました");
   } finally {
     await i18n.changeLanguage("en");
   }

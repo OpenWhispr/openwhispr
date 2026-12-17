@@ -68,10 +68,7 @@ async function renderChat(
 ) {
   let unmount;
   if (live) addTeardown(t, async () => unmount?.());
-  installBrowserGlobals(t, {
-    initialStorage: { isSubscribed: "true" },
-    window: { electronAPI },
-  });
+  installBrowserGlobals(t, { window: { electronAPI } });
   const container = live ? installHookDom(t) : null;
   const vite = await createRendererServer(t, {
     cachePrefix: "openwhispr-chat-streaming-skills-test-",
@@ -92,9 +89,7 @@ async function renderChat(
   }
 
   const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
-  const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
-  usePolicyStore.setState({ status: "unmanaged", appVersion: "1.10.0", policy: null });
-  useSettingsStore.setState({ chatAgentMode: "openwhispr", isSignedIn: true, ...settings });
+  useSettingsStore.setState({ ...BYOK, ...settings });
 
   const { useChatPersistence } = await vite.ssrLoadModule("/components/chat/useChatPersistence.ts");
   const { useChatStreaming } = await vite.ssrLoadModule("/components/chat/useChatStreaming.ts");
@@ -111,18 +106,18 @@ async function renderChat(
   const endStream = async function* () {
     yield { type: "done", finishReason: "stop" };
   };
-  t.mock.method(reasoningService, "processTextStreamingCloud", (messages, config) => {
-    sentMessages.push(messages);
-    offeredTools.push((config.tools ?? []).map((tool) => tool.name));
-    toolDefinitions.push(config.tools ?? []);
-    return endStream();
-  });
   t.mock.method(
     reasoningService,
     "processTextStreamingAI",
     (messages, _model, _provider, _config, tools) => {
       sentMessages.push(messages);
       offeredTools.push(Object.keys(tools ?? {}));
+      toolDefinitions.push(
+        Object.entries(tools ?? {}).map(([name, tool]) => ({
+          name,
+          parameters: tool.inputSchema.jsonSchema,
+        }))
+      );
       return endStream();
     }
   );
@@ -262,7 +257,7 @@ test("an earlier turn's skill block is not replayed", async (t) => {
   );
 });
 
-for (const [mode, settings] of Object.entries({ cloud: {}, byok: BYOK, local: LOCAL_SMALL })) {
+for (const [mode, settings] of Object.entries({ byok: BYOK, local: LOCAL_SMALL })) {
   test(`an attached skill is sent on the ${mode} path`, async (t) => {
     const { api, calls } = skillsApi();
     const { captured, sentMessages, reasoningService } = await renderChat(t, SKILLS_ON, {
@@ -272,11 +267,7 @@ for (const [mode, settings] of Object.entries({ cloud: {}, byok: BYOK, local: LO
 
     await captured.sendToAI("prep me", [userMessage("u1", "prep me")], MEETING_PREP);
 
-    const stream =
-      mode === "cloud"
-        ? reasoningService.processTextStreamingCloud
-        : reasoningService.processTextStreamingAI;
-    assert.equal(stream.mock.callCount(), 1);
+    assert.equal(reasoningService.processTextStreamingAI.mock.callCount(), 1);
     assert.equal(latestUserText(sentMessages[0]), withRequest(MEETING_PREP_BLOCK, "prep me"));
     // A model without tools can't ask for a file, so its files come with the skill.
     assert.deepEqual(calls.reads, [{ name: "meeting-prep", withFiles: mode === "local" }]);
@@ -366,12 +357,12 @@ const OPENING =
 
 test("the attached creator learns the user's skills, connected apps and tool use", async (t) => {
   const creator = { attachedSkill: { name: "skill-creator", builtin: true } };
-  const cloud = skillsApi();
+  const hosted = skillsApi();
   const tools = await renderChat(
     t,
     { ...SKILLS_ON, allowConnectors: true },
     {
-      electronAPI: cloud.api,
+      electronAPI: hosted.api,
     }
   );
   const { useConnectorStatusStore } = await tools.vite.ssrLoadModule(
@@ -393,7 +384,9 @@ test("the attached creator learns the user's skills, connected apps and tool use
     ),
     block
   );
-  assert.deepEqual(cloud.calls.reads, [{ name: "skill-creator", builtin: true, withFiles: false }]);
+  assert.deepEqual(hosted.calls.reads, [
+    { name: "skill-creator", builtin: true, withFiles: false },
+  ]);
 
   // Connected but not usable here: a surface without connectors lists none.
   const local = skillsApi({ skills: [] });
@@ -603,21 +596,31 @@ test("switching a skill off mid-conversation stops re-sending it", async (t) => 
 
 test("the cached load_skill knows which skills each send already carries", async (t) => {
   const { api, calls } = skillsApi();
-  const { captured, reasoningService } = await renderChat(t, SKILLS_ON, { electronAPI: api });
-  const results = [];
-  reasoningService.processTextStreamingCloud.mock.mockImplementation(async function* (_m, c) {
-    results.push(await c.executeToolCall("load_skill", '{"name":"meeting-prep"}', "call-1"));
-    yield { type: "done", finishReason: "stop" };
+  const { captured, reasoningService, getMessages } = await renderChat(t, SKILLS_ON, {
+    electronAPI: api,
   });
+  const results = [];
+  reasoningService.processTextStreamingAI.mock.mockImplementation(
+    async function* (_m, _model, _provider, _config, tools) {
+      const call = { id: "call-1", name: "load_skill", arguments: '{"name":"meeting-prep"}' };
+      yield { type: "tool_calls", calls: [call] };
+      results.push(
+        await tools.load_skill.execute({ name: "meeting-prep" }, { toolCallId: call.id })
+      );
+      yield { type: "tool_result", callId: call.id, toolName: call.name, displayText: "Done" };
+      yield { type: "done", finishReason: "stop" };
+    }
+  );
 
   await captured.sendToAI("prep me", [userMessage("u1", "prep me")]);
+  const steps = getMessages().find((message) => message.role === "assistant").toolCalls;
   const history = [userMessage("u1", "prep me"), loadedEarlier("meeting-prep")];
   await captured.sendToAI("more", [...history, userMessage("u2", "more")]);
 
-  assert.equal(results[0].displayText, "Meeting prep");
-  assert.match(results[0].data, /^<skill_content name="meeting-prep"/);
+  assert.equal(steps[0].result, "Meeting prep");
+  assert.match(results[0], /^<skill_content name="meeting-prep"/);
   assert.equal(
-    results[1].data,
+    results[1],
     "The meeting-prep skill is already loaded in this conversation. Follow it as given."
   );
   assert.deepEqual(calls.reads, [
@@ -632,36 +635,36 @@ test("a load_skill that fails is marked failed, and its step keeps the mark", as
     electronAPI: api,
   });
   const results = [];
-  reasoningService.processTextStreamingCloud.mock.mockImplementation(async function* (_m, c) {
-    const calls = [
-      { id: "call-1", name: "load_skill", arguments: '{"name":"meeting-prep"}' },
-      { id: "call-2", name: "load_skill", arguments: '{"name":"meeting-perp"}' },
-    ];
-    yield { type: "tool_calls", calls };
-    for (const call of calls) {
-      const result = await c.executeToolCall(call.name, call.arguments, call.id);
-      results.push(result);
-      // What ReasoningService yields for the executor's result.
-      yield {
-        type: "tool_result",
-        callId: call.id,
-        toolName: call.name,
-        displayText: result.displayText,
-        ...(result.isError ? { isError: true } : {}),
-      };
+  reasoningService.processTextStreamingAI.mock.mockImplementation(
+    async function* (_m, _model, _provider, _config, tools) {
+      const calls = [
+        { id: "call-1", name: "load_skill", arguments: '{"name":"meeting-prep"}' },
+        { id: "call-2", name: "load_skill", arguments: '{"name":"meeting-perp"}' },
+      ];
+      yield { type: "tool_calls", calls };
+      for (const call of calls) {
+        const output = await tools.load_skill.execute(JSON.parse(call.arguments), {
+          toolCallId: call.id,
+        });
+        results.push(output);
+        const isError = typeof output === "object" && "error" in output;
+        // What ReasoningService yields for the tool's output.
+        yield {
+          type: "tool_result",
+          callId: call.id,
+          toolName: call.name,
+          displayText: isError ? output.error : output,
+          ...(isError ? { isError: true } : {}),
+        };
+      }
+      yield { type: "done", finishReason: "stop" };
     }
-    yield { type: "done", finishReason: "stop" };
-  });
+  );
 
   await captured.sendToAI("prep me", [userMessage("u1", "prep me")]);
 
-  assert.deepEqual(
-    results.map((result) => [result.displayText, result.isError]),
-    [
-      ["Meeting prep", false],
-      ['No skill named "meeting-perp"', true],
-    ]
-  );
+  assert.match(results[0], /^<skill_content name="meeting-prep"/);
+  assert.deepEqual(results[1], { error: 'No skill named "meeting-perp"' });
   const steps = getMessages().find((message) => message.role === "assistant").toolCalls;
   assert.deepEqual(
     steps.map((step) => [step.status, step.result, step.failed]),
@@ -686,11 +689,15 @@ test("a skill cut to fit is left to load_skill, not marked loaded", async (t) =>
     electronAPI: api,
   });
   const results = [];
-  reasoningService.processTextStreamingCloud.mock.mockImplementation(async function* (m, c) {
-    sentMessages.push(m);
-    results.push(await c.executeToolCall("load_skill", '{"name":"weekly-recap"}', "call-9"));
-    yield { type: "done", finishReason: "stop" };
-  });
+  reasoningService.processTextStreamingAI.mock.mockImplementation(
+    async function* (m, _model, _provider, _config, tools) {
+      sentMessages.push(m);
+      results.push(
+        await tools.load_skill.execute({ name: "weekly-recap" }, { toolCallId: "call-9" })
+      );
+      yield { type: "done", finishReason: "stop" };
+    }
+  );
   const recapEarlier = { ...loadedEarlier("weekly-recap"), id: "a0" };
   const history = [
     userMessage("u1", "recap"),
@@ -705,7 +712,7 @@ test("a skill cut to fit is left to load_skill, not marked loaded", async (t) =>
   const sent = latestUserText(sentMessages[0]);
   assert.match(sent, /<skill_content name="meeting-prep"/);
   assert.doesNotMatch(sent, /<skill_content name="weekly-recap"/, "no partial block");
-  assert.match(results[0].data, /^<skill_content name="weekly-recap"/);
+  assert.match(results[0], /^<skill_content name="weekly-recap"/);
 });
 
 test("a first skill cut to fit is still sent, and load_skill doesn't send it again", async (t) => {
@@ -717,11 +724,15 @@ test("a first skill cut to fit is still sent, and load_skill doesn't send it aga
     electronAPI: api,
   });
   const results = [];
-  reasoningService.processTextStreamingCloud.mock.mockImplementation(async function* (m, c) {
-    sentMessages.push(m);
-    results.push(await c.executeToolCall("load_skill", '{"name":"meeting-prep"}', "call-8"));
-    yield { type: "done", finishReason: "stop" };
-  });
+  reasoningService.processTextStreamingAI.mock.mockImplementation(
+    async function* (m, _model, _provider, _config, tools) {
+      sentMessages.push(m);
+      results.push(
+        await tools.load_skill.execute({ name: "meeting-prep" }, { toolCallId: "call-8" })
+      );
+      yield { type: "done", finishReason: "stop" };
+    }
+  );
 
   await captured.sendToAI("prep me", [userMessage("u1", "prep me")], {
     attachedSkill: { name: "meeting-prep" },
@@ -729,7 +740,7 @@ test("a first skill cut to fit is still sent, and load_skill doesn't send it aga
 
   assert.match(latestUserText(sentMessages[0]), /The rest of this skill was cut to fit/);
   // load_skill has the same room, so it could only send the same cut copy a second time.
-  assert.match(results[0].data, /already loaded/);
+  assert.match(results[0], /already loaded/);
 });
 
 test("a local model above the 4B gate gets a 330-token catalog", async (t) => {
@@ -840,17 +851,16 @@ test("an unparsed model id counts as no tools and picks", async (t) => {
   assert.deepEqual(picked, [{ name: "meeting-prep", displayName: "Meeting prep" }]);
 });
 
-for (const [ending, mode] of [
-  ["complete", "cloud"],
-  ["completion abort", "cloud"],
-  ["stop", "cloud"],
-  ["abort before result", "cloud"],
-  ["unmount", "cloud"],
-  ["navigate", "cloud"],
-  ["new conversation", "cloud"],
-  ["abort before result", "byok"],
+for (const ending of [
+  "complete",
+  "completion abort",
+  "stop",
+  "abort before result",
+  "unmount",
+  "navigate",
+  "new conversation",
 ]) {
-  test(`a saved skill keeps its Undo in the originating chat after ${ending} (${mode})`, async (t) => {
+  test(`a saved skill keeps its Undo in the originating chat after ${ending} (byok)`, async (t) => {
     const { setup } = require("./skills/libraryFixture");
     const { library } = setup(t);
     const proposal = {
@@ -900,7 +910,6 @@ for (const [ending, mode] of [
         live: true,
         persist: true,
         conversationId: ending === "new conversation" ? null : 1,
-        settings: mode === "byok" ? BYOK : {},
       }
     );
     const approvals = await chat.vite.ssrLoadModule("/stores/skillApprovalStore.ts");
@@ -930,19 +939,13 @@ for (const [ending, mode] of [
       if (ending === "completion abort") yield { type: "content", text: "Saved." };
       yield { type: "done", finishReason: "stop" };
     };
-    if (mode === "cloud") {
-      chat.reasoningService.processTextStreamingCloud.mock.mockImplementation((_messages, config) =>
-        stream(() => config.executeToolCall(call.name, call.arguments, call.id))
-      );
-    } else {
-      chat.reasoningService.processTextStreamingAI.mock.mockImplementation(
-        (_m, _model, _p, _c, tools) =>
-          stream(async () => ({
-            metadata: await tools.propose_skill.execute(replacement, { toolCallId: call.id }),
-            displayText: "",
-          }))
-      );
-    }
+    chat.reasoningService.processTextStreamingAI.mock.mockImplementation(
+      (_m, _model, _p, _c, tools) =>
+        stream(async () => ({
+          metadata: await tools.propose_skill.execute(replacement, { toolCallId: call.id }),
+          displayText: "",
+        }))
+    );
     await React.act(async () => {
       await chat.send("Replace my weekly recap", {
         onComplete: () => {
@@ -969,21 +972,16 @@ for (const [ending, mode] of [
   });
 }
 
-for (const [ending, mode, writeFails, partialText] of [
-  ["provider error", "cloud", false, true],
-  ["provider error", "byok", false, true],
-  ["provider error during Save", "byok", false, true],
-  ["stop", "cloud", false, false],
-  ["navigate", "cloud", false, false],
-  ["unmount", "cloud", false, false],
-  ["unmount", "cloud", false, true],
-  ["stop", "byok", false, false],
-  ["navigate", "byok", false, false],
-  ["unmount", "byok", false, false],
-  ["stop", "cloud", true, false],
-  ["stop", "byok", true, false],
+for (const [ending, writeFails, partialText] of [
+  ["provider error", false, true],
+  ["provider error during Save", false, true],
+  ["stop", false, false],
+  ["navigate", false, false],
+  ["unmount", false, false],
+  ["unmount", false, true],
+  ["stop", true, false],
 ]) {
-  test(`a skill Save still in flight after ${ending} preserves its outcome (${mode}, ${writeFails ? "failed" : "saved"}${partialText ? ", partial answer" : ""})`, async (t) => {
+  test(`a skill Save still in flight after ${ending} preserves its outcome (byok, ${writeFails ? "failed" : "saved"}${partialText ? ", partial answer" : ""})`, async (t) => {
     const { setup } = require("./skills/libraryFixture");
     const { library } = setup(t);
     const proposal = {
@@ -1040,7 +1038,6 @@ for (const [ending, mode, writeFails, partialText] of [
         electronAPI: api,
         live: true,
         persist: true,
-        settings: mode === "byok" ? BYOK : {},
       }
     );
     const approvals = await chat.vite.ssrLoadModule("/stores/skillApprovalStore.ts");
@@ -1050,35 +1047,20 @@ for (const [ending, mode, writeFails, partialText] of [
       name: "propose_skill",
       arguments: JSON.stringify(replacement),
     };
-    if (mode === "cloud") {
-      // Exercise the real cloud iterator, including its cancellation check after a tool.
-      chat.reasoningService.processTextStreamingCloud.mock.restore();
-      let ipcStep = 0;
-      t.mock.method(chat.reasoningService, "streamFromIPC", () => ({
-        stream: (async function* () {
-          if (ipcStep++ > 0) throw new Error("Network connection lost after Save");
+    chat.reasoningService.processTextStreamingAI.mock.mockImplementation(
+      (_messages, _model, _provider, _config, tools) =>
+        (async function* () {
           if (partialText) yield { type: "content", text: "Working on it." };
-          yield { type: "tool_call", ...call };
-          yield { type: "done", finishReason: "tool-calls" };
-        })(),
-        wasCancelled: () => false,
-      }));
-    } else {
-      chat.reasoningService.processTextStreamingAI.mock.mockImplementation(
-        (_messages, _model, _provider, _config, tools) =>
-          (async function* () {
-            if (partialText) yield { type: "content", text: "Working on it." };
-            yield { type: "tool_calls", calls: [call] };
-            const executing = tools.propose_skill.execute(replacement, { toolCallId: call.id });
-            if (ending === "provider error during Save") {
-              await writeStarted;
-              throw new Error("Network connection lost during Save");
-            }
-            await executing;
-            if (ending === "provider error") throw new Error("Network connection lost after Save");
-          })()
-      );
-    }
+          yield { type: "tool_calls", calls: [call] };
+          const executing = tools.propose_skill.execute(replacement, { toolCallId: call.id });
+          if (ending === "provider error during Save") {
+            await writeStarted;
+            throw new Error("Network connection lost during Save");
+          }
+          await executing;
+          if (ending === "provider error") throw new Error("Network connection lost after Save");
+        })()
+    );
     let notifyApproval;
     const approvalShown = new Promise((resolve) => {
       notifyApproval = resolve;
