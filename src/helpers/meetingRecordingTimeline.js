@@ -64,6 +64,26 @@ function trackRange(manifest, source, epochStart, epochEnd) {
   return { offsetMs: startOffset, durationMs: endOffset - startOffset };
 }
 
+function trackCovers(track, epoch) {
+  if (!track || !Number.isFinite(track.firstSampleAt) || !Number.isFinite(epoch)) return false;
+  const skipped = (track.gaps || []).reduce((max, gap) => Math.max(max, gap.skippedMs || 0), 0);
+  const end = track.firstSampleAt + (track.durationMs ?? 0) + skipped;
+  return epoch >= track.firstSampleAt - 2000 && epoch <= end + 2000;
+}
+
+function manifestForLine(manifests, line) {
+  if (!line || !Array.isArray(manifests)) return null;
+  if (line.recordingId)
+    return manifests.find((manifest) => manifest.id === line.recordingId) || null;
+  if (!isEpoch(line.timestamp)) {
+    return manifests.length === 1 && isEpoch(manifests[0].startMs) ? manifests[0] : null;
+  }
+  return (
+    manifests.find((manifest) => trackCovers(manifest.tracks?.[line.source], line.timestamp)) ||
+    null
+  );
+}
+
 function recordingExpiresAt(createdAt, retentionDays) {
   if (!Number.isFinite(createdAt) || !Number.isFinite(retentionDays) || retentionDays <= 0) {
     return null;
@@ -83,8 +103,10 @@ module.exports = {
   isEpoch,
   lineEpochRange,
   lineRangeKey,
+  manifestForLine,
   recordingExpiresAt,
   streamOffsetForElapsed,
   toEpoch,
+  trackCovers,
   trackRange,
 };

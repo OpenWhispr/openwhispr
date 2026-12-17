@@ -1,6 +1,7 @@
-const { meanVoice, toFloat32 } = require("./voiceMatcher");
+const { meanVoice, reviewScore, toFloat32, voiceState } = require("./voiceMatcher");
 
-const float32ToBuffer = (vector) => Buffer.from(vector.buffer, vector.byteOffset, vector.byteLength);
+const float32ToBuffer = (vector) =>
+  Buffer.from(vector.buffer, vector.byteOffset, vector.byteLength);
 
 function addColumn(db, sql) {
   try {
@@ -33,7 +34,8 @@ function ensureVoiceSchema(db) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS voice_rejections (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
-      profile_id INTEGER NOT NULL,
+      person_key TEXT NOT NULL,
+      profile_id INTEGER,
       note_id INTEGER,
       line_key TEXT,
       speaker_id TEXT,
@@ -41,7 +43,7 @@ function ensureVoiceSchema(db) {
     )
   `);
   db.exec(
-    "CREATE INDEX IF NOT EXISTS idx_voice_rejections_profile ON voice_rejections(profile_id, note_id)"
+    "CREATE INDEX IF NOT EXISTS idx_voice_rejections_person ON voice_rejections(person_key, note_id)"
   );
   db.exec(`
     CREATE TABLE IF NOT EXISTS voice_reviews (
@@ -135,9 +137,9 @@ class VoiceStore {
   hasClipFor(profileId, noteId, recordingId, source, startMs, endMs) {
     const rows = this.db
       .prepare(
-        "SELECT start_ms, end_ms FROM voice_clips WHERE profile_id = ? AND note_id IS ? AND recording_id IS ? AND source IS ?"
+        "SELECT start_ms, end_ms FROM voice_clips WHERE (? IS NULL OR profile_id = ?) AND note_id IS ? AND recording_id IS ? AND source IS ?"
       )
-      .all(profileId, noteId, recordingId, source);
+      .all(profileId ?? null, profileId ?? null, noteId, recordingId, source);
     return rows.some((row) => row.start_ms < endMs && row.end_ms > startMs);
   }
 
@@ -168,6 +170,39 @@ class VoiceStore {
     return byProfile;
   }
 
+  voiceStates(version) {
+    const clipStats = new Map(
+      this.db
+        .prepare(
+          "SELECT profile_id, COUNT(*) AS clips, COUNT(DISTINCT note_id) AS meetings FROM voice_clips WHERE embedding_version = ? GROUP BY profile_id"
+        )
+        .all(version)
+        .map((row) => [row.profile_id, row])
+    );
+    const reviews = this.allReviews();
+    const states = new Map();
+    for (const profile of this.db
+      .prepare("SELECT id, embedding_version FROM speaker_profiles")
+      .all()) {
+      const stats = clipStats.get(profile.id);
+      const review = reviewScore(reviews, profile.id);
+      const clipCount = stats?.clips ?? 0;
+      const clipMeetingCount = stats?.meetings ?? 0;
+      states.set(profile.id, {
+        state: voiceState({
+          clipCount,
+          clipMeetingCount,
+          hasLegacyVoice: profile.embedding_version === version,
+          review,
+        }),
+        clipCount,
+        clipMeetingCount,
+        review,
+      });
+    }
+    return states;
+  }
+
   updateClipEmbedding(id, embedding, version) {
     this.db
       .prepare("UPDATE voice_clips SET embedding = ?, embedding_version = ? WHERE id = ?")
@@ -184,10 +219,10 @@ class VoiceStore {
   deleteClipsForProfile(profileId) {
     const clips = this.listClips(profileId);
     this.db.prepare("DELETE FROM voice_clips WHERE profile_id = ?").run(profileId);
-    this.db.prepare("DELETE FROM voice_rejections WHERE profile_id = ?").run(profileId);
     this.db
-      .prepare("DELETE FROM voice_pending_confirmations WHERE profile_id = ?")
-      .run(profileId);
+      .prepare("DELETE FROM voice_rejections WHERE profile_id = ? OR person_key = ?")
+      .run(profileId, `p:${profileId}`);
+    this.db.prepare("DELETE FROM voice_pending_confirmations WHERE profile_id = ?").run(profileId);
     this.db
       .prepare(
         "UPDATE voice_reviews SET app_profile_id = CASE WHEN app_profile_id = ? THEN NULL ELSE app_profile_id END, answer_profile_id = CASE WHEN answer_profile_id = ? THEN NULL ELSE answer_profile_id END WHERE app_profile_id = ? OR answer_profile_id = ?"
@@ -201,8 +236,10 @@ class VoiceStore {
       .prepare("UPDATE voice_clips SET profile_id = ? WHERE profile_id = ?")
       .run(toProfileId, fromProfileId);
     this.db
-      .prepare("UPDATE voice_rejections SET profile_id = ? WHERE profile_id = ?")
-      .run(toProfileId, fromProfileId);
+      .prepare(
+        "UPDATE voice_rejections SET profile_id = ?, person_key = ? WHERE profile_id = ? OR person_key = ?"
+      )
+      .run(toProfileId, `p:${toProfileId}`, fromProfileId, `p:${fromProfileId}`);
     this.db
       .prepare("UPDATE voice_pending_confirmations SET profile_id = ? WHERE profile_id = ?")
       .run(toProfileId, fromProfileId);
@@ -212,6 +249,14 @@ class VoiceStore {
     this.db
       .prepare("UPDATE voice_reviews SET answer_profile_id = ? WHERE answer_profile_id = ?")
       .run(toProfileId, fromProfileId);
+  }
+
+  forgetProfileVoice(profileId) {
+    this.db
+      .prepare(
+        "UPDATE speaker_profiles SET embedding_version = 0, sample_count = 0, updated_at = CURRENT_TIMESTAMP WHERE id = ?"
+      )
+      .run(profileId);
   }
 
   recomputeProfileVoice(profileId, version) {
@@ -230,19 +275,27 @@ class VoiceStore {
     return true;
   }
 
-  addRejection({ profileId, noteId = null, lineKey = null, speakerId = null }) {
-    if (this.isRejected(profileId, noteId, { lineKey, speakerId, exact: true })) return;
+  addRejection({ personKey, profileId = null, noteId = null, lineKey = null, speakerId = null }) {
+    const key = personKey ?? (profileId != null ? `p:${profileId}` : null);
+    if (!key) return;
+    if (this.isRejected([key], noteId, { lineKey, speakerId, exact: true })) return;
     this.db
       .prepare(
-        "INSERT INTO voice_rejections (profile_id, note_id, line_key, speaker_id) VALUES (?, ?, ?, ?)"
+        "INSERT INTO voice_rejections (person_key, profile_id, note_id, line_key, speaker_id) VALUES (?, ?, ?, ?, ?)"
       )
-      .run(profileId, noteId, lineKey, speakerId);
+      .run(key, profileId, noteId, lineKey, speakerId);
   }
 
-  isRejected(profileId, noteId, { lineKey = null, speakerId = null, exact = false } = {}) {
+  isRejected(personKeys, noteId, { lineKey = null, speakerId = null, exact = false } = {}) {
+    const keys = (Array.isArray(personKeys) ? personKeys : [personKeys]).filter(Boolean);
+    if (keys.length === 0) return false;
     const rows = this.db
-      .prepare("SELECT line_key, speaker_id FROM voice_rejections WHERE profile_id = ? AND note_id IS ?")
-      .all(profileId, noteId);
+      .prepare(
+        `SELECT line_key, speaker_id FROM voice_rejections WHERE note_id IS ? AND person_key IN (${keys
+          .map(() => "?")
+          .join(", ")})`
+      )
+      .all(noteId, ...keys);
     return rows.some((row) => {
       if (exact) return row.line_key === lineKey && row.speaker_id === speakerId;
       if (lineKey && row.line_key === lineKey) return true;
@@ -250,8 +303,21 @@ class VoiceStore {
     });
   }
 
-  rejectionsFor(profileId) {
-    return this.db.prepare("SELECT * FROM voice_rejections WHERE profile_id = ?").all(profileId);
+  rejectionsFor(personKeys) {
+    const keys = (Array.isArray(personKeys) ? personKeys : [personKeys]).filter(Boolean);
+    if (keys.length === 0) return [];
+    return this.db
+      .prepare(
+        `SELECT * FROM voice_rejections WHERE person_key IN (${keys.map(() => "?").join(", ")})`
+      )
+      .all(...keys);
+  }
+
+  claimEmailRejections(email, profileId) {
+    if (!email || profileId == null) return;
+    this.db
+      .prepare("UPDATE voice_rejections SET person_key = ?, profile_id = ? WHERE person_key = ?")
+      .run(`p:${profileId}`, profileId, `e:${String(email).trim().toLowerCase()}`);
   }
 
   allRejections() {

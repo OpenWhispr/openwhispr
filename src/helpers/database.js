@@ -3391,6 +3391,13 @@ class DatabaseManager {
     }
   }
 
+  getAllNoteIds() {
+    return this.db
+      .prepare("SELECT id FROM notes")
+      .all()
+      .map((row) => row.id);
+  }
+
   getNotes(noteType = null, limit = 100, folderId = null, spaceId = null, spaceIds = null) {
     try {
       if (!this.db) {
@@ -7028,10 +7035,16 @@ class DatabaseManager {
       const stmt = this.db.prepare(query);
       if (!includeEmbedding) return stmt.all();
       const clipsByProfile = voice.clipEmbeddingsByProfile(EMBEDDING_VERSION);
-      return stmt.all(EMBEDDING_VERSION).map((profile) => ({
-        ...profile,
-        clipEmbeddings: clipsByProfile.get(profile.id) ?? [],
-      }));
+      const states = voice.voiceStates(EMBEDDING_VERSION);
+      return stmt.all(EMBEDDING_VERSION).map((profile) => {
+        const state = states.get(profile.id)?.state ?? "learning";
+        return {
+          ...profile,
+          clipEmbeddings: clipsByProfile.get(profile.id) ?? [],
+          voiceState: state,
+          autoName: state === "confident",
+        };
+      });
     } catch (error) {
       debugLogger.error("Error getting speaker profiles", { error: error.message }, "database");
       throw error;

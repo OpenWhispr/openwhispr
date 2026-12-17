@@ -17,11 +17,22 @@ test("reports a change when a retention period is shortened", () => {
       changed: true,
       settings: {
         audioRetentionDays: 1,
+        meetingAudioRetentionDays: 30,
         transcriptRetentionDays: 1,
         dataRetentionEnabled: true,
       },
     }
   );
+});
+
+test("meeting recordings keep their own retention period", () => {
+  const { changed, settings } = applyRetentionSettings(DEFAULT_RETENTION_SETTINGS, {
+    meetingAudioRetentionDays: 7,
+  });
+  assert.equal(DEFAULT_RETENTION_SETTINGS.meetingAudioRetentionDays, 30);
+  assert.equal(changed, true);
+  assert.equal(settings.meetingAudioRetentionDays, 7);
+  assert.equal(settings.audioRetentionDays, 30);
 });
 
 test("is idempotent when both values are unchanged — dual-window mount sync", () => {
@@ -35,6 +46,7 @@ test("is idempotent when both values are unchanged — dual-window mount sync", 
 test("keeps the current value when an incoming value is missing or unusable", () => {
   const current = {
     audioRetentionDays: 7,
+    meetingAudioRetentionDays: 14,
     transcriptRetentionDays: 1,
     dataRetentionEnabled: true,
   };
@@ -55,6 +67,7 @@ test("only the main renderer can replace process-global retention settings", () 
   const auxiliaryRenderers = [{}, {}, {}];
   const mainSettings = {
     audioRetentionDays: 7,
+    meetingAudioRetentionDays: 30,
     transcriptRetentionDays: 30,
     dataRetentionEnabled: true,
   };
@@ -91,6 +104,7 @@ test("only the main renderer can replace process-global retention settings", () 
   );
   assert.deepEqual(current, {
     audioRetentionDays: 90,
+    meetingAudioRetentionDays: 30,
     transcriptRetentionDays: 0,
     dataRetentionEnabled: true,
   });
@@ -160,6 +174,7 @@ test("a disabled retention setting reaches the sweep before it can delete", () =
   assert.deepEqual(sweptWith, [
     {
       audioRetentionDays: 0,
+      meetingAudioRetentionDays: 30,
       transcriptRetentionDays: 0,
       dataRetentionEnabled: true,
     },

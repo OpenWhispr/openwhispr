@@ -3,6 +3,7 @@
 // actually differ before kicking off another cleanup sweep.
 const DEFAULT_RETENTION_SETTINGS = {
   audioRetentionDays: 30,
+  meetingAudioRetentionDays: 30,
   transcriptRetentionDays: 0, // 0 = keep transcripts forever
   // Defaults to true so a renderer that predates this field is never read as
   // history-off; the value is only trustworthy once hasSynced() says it is real.
@@ -17,6 +18,10 @@ function toDays(value, fallback) {
 function applyRetentionSettings(current, incoming) {
   const settings = {
     audioRetentionDays: toDays(incoming?.audioRetentionDays, current.audioRetentionDays),
+    meetingAudioRetentionDays: toDays(
+      incoming?.meetingAudioRetentionDays,
+      current.meetingAudioRetentionDays ?? DEFAULT_RETENTION_SETTINGS.meetingAudioRetentionDays
+    ),
     transcriptRetentionDays: toDays(
       incoming?.transcriptRetentionDays,
       current.transcriptRetentionDays
@@ -28,6 +33,8 @@ function applyRetentionSettings(current, incoming) {
   };
   const changed =
     settings.audioRetentionDays !== current.audioRetentionDays ||
+    settings.meetingAudioRetentionDays !==
+      (current.meetingAudioRetentionDays ?? DEFAULT_RETENTION_SETTINGS.meetingAudioRetentionDays) ||
     settings.transcriptRetentionDays !== current.transcriptRetentionDays ||
     settings.dataRetentionEnabled !== current.dataRetentionEnabled;
   return { changed, settings };

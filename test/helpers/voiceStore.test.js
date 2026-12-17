@@ -86,25 +86,31 @@ test("deleting a person's voice data removes clips, rejections and queued confir
   const removed = store.deleteClipsForProfile(profileId);
   assert.equal(removed.length, 1);
   assert.equal(store.listClips(profileId).length, 0);
-  assert.equal(store.rejectionsFor(profileId).length, 0);
+  assert.equal(store.rejectionsFor(`p:${profileId}`).length, 0);
   assert.equal(store.pendingConfirmations(1).length, 0);
   assert.equal(store.reviewsFor(profileId).length, 0);
 });
 
 test("rejections match a line or a whole speaker within the note", (t) => {
   const { store, profileId } = setup(t);
+  const key = `p:${profileId}`;
   store.addRejection({ profileId, noteId: 1, lineKey: "system|3|hi" });
-  store.addRejection({ profileId, noteId: 1, lineKey: "system|3|hi" });
+  store.addRejection({ personKey: key, noteId: 1, lineKey: "system|3|hi" });
   store.addRejection({ profileId, noteId: 2, speakerId: "speaker_3" });
-  assert.equal(store.rejectionsFor(profileId).length, 2);
-  assert.equal(store.isRejected(profileId, 1, { lineKey: "system|3|hi" }), true);
-  assert.equal(store.isRejected(profileId, 1, { lineKey: "system|4|other" }), false);
-  assert.equal(store.isRejected(profileId, 2, { speakerId: "speaker_3" }), true);
-  assert.equal(
-    store.isRejected(profileId, 2, { lineKey: "system|9|x", speakerId: "speaker_3" }),
-    true
-  );
-  assert.equal(store.isRejected(profileId, 1, { speakerId: "speaker_3" }), false);
+  assert.equal(store.rejectionsFor(key).length, 2);
+  assert.equal(store.isRejected([key], 1, { lineKey: "system|3|hi" }), true);
+  assert.equal(store.isRejected([key], 1, { lineKey: "system|4|other" }), false);
+  assert.equal(store.isRejected([key], 2, { speakerId: "speaker_3" }), true);
+  assert.equal(store.isRejected([key], 2, { lineKey: "system|9|x", speakerId: "speaker_3" }), true);
+  assert.equal(store.isRejected([key], 1, { speakerId: "speaker_3" }), false);
+});
+
+test("an invitee's rejections follow them once they become a person", (t) => {
+  const { store, profileId } = setup(t);
+  store.addRejection({ personKey: "e:kim@example.com", noteId: 4, speakerId: "speaker_2" });
+  store.claimEmailRejections("Kim@Example.com", profileId);
+  assert.equal(store.isRejected([`p:${profileId}`], 4, { speakerId: "speaker_2" }), true);
+  assert.equal(store.rejectionsFor("e:kim@example.com").length, 0);
 });
 
 test("a line reviewed twice keeps the latest answer", (t) => {
@@ -147,7 +153,10 @@ test("the self profile is created once and marked", (t) => {
   assert.equal(first.id, second.id);
   assert.equal(second.is_self, 1);
   assert.equal(second.email, "me@example.com");
-  assert.equal(raw.prepare("SELECT COUNT(*) AS n FROM speaker_profiles WHERE is_self = 1").get().n, 1);
+  assert.equal(
+    raw.prepare("SELECT COUNT(*) AS n FROM speaker_profiles WHERE is_self = 1").get().n,
+    1
+  );
   assert.equal(store.getSelfProfile().id, first.id);
 });
 

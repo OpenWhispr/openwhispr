@@ -3,7 +3,12 @@ const path = require("path");
 const { randomUUID } = require("crypto");
 const debugLogger = require("./debugLogger");
 const { EMBEDDING_VERSION } = require("../constants/speakerDetection.json");
-const { isEpoch, lineEpochRange, trackRange } = require("./meetingRecordingTimeline");
+const {
+  isEpoch,
+  lineEpochRange,
+  manifestForLine,
+  trackRange,
+} = require("./meetingRecordingTimeline");
 const { normalizeVoice } = require("./voiceMatcher");
 
 const MIN_CLIP_MS = 1500;
@@ -13,7 +18,8 @@ const MAX_SPEAKER_CLIPS = 3;
 const SPREAD_MS = 30000;
 const MIN_CLIP_RMS = 0.004;
 
-const float32ToBuffer = (vector) => Buffer.from(vector.buffer, vector.byteOffset, vector.byteLength);
+const float32ToBuffer = (vector) =>
+  Buffer.from(vector.buffer, vector.byteOffset, vector.byteLength);
 
 function overlaps(a, b) {
   return a.start < b.end && b.start < a.end;
@@ -55,13 +61,6 @@ function rms(samples) {
   return Math.sqrt(sum / samples.length);
 }
 
-function trackCovers(track, epoch) {
-  if (!track || !Number.isFinite(track.firstSampleAt) || !Number.isFinite(epoch)) return false;
-  const skipped = (track.gaps || []).reduce((max, gap) => Math.max(max, gap.skippedMs || 0), 0);
-  const end = track.firstSampleAt + (track.durationMs ?? 0) + skipped;
-  return epoch >= track.firstSampleAt - 2000 && epoch <= end + 2000;
-}
-
 class VoiceClipService {
   constructor({ database, recordings, embedder, clipsDir, version = EMBEDDING_VERSION }) {
     this.database = database;
@@ -77,12 +76,7 @@ class VoiceClipService {
 
   _manifestFor(noteId, line) {
     if (line.recordingId) return this.recordings.getManifest(noteId, line.recordingId);
-    if (!isEpoch(line.timestamp)) return null;
-    return (
-      this.recordings
-        .listForNote(noteId)
-        .find((manifest) => trackCovers(manifest.tracks?.[line.source], line.timestamp)) || null
-    );
+    return manifestForLine(this.recordings.listForNote(noteId), line);
   }
 
   _withRanges(noteId, lines) {
@@ -248,7 +242,14 @@ class VoiceClipService {
       try {
         if (
           profile &&
-          this.voice.hasClipFor(profile.id, noteId, line.manifest.id, line.source, line.start, line.end)
+          this.voice.hasClipFor(
+            profile.id,
+            noteId,
+            line.manifest.id,
+            line.source,
+            line.start,
+            line.end
+          )
         ) {
           continue;
         }
@@ -310,7 +311,10 @@ class VoiceClipService {
     const clip = this.voice.deleteClip(clipId);
     if (!clip) return null;
     this.removeFiles([clip.file_path]);
-    this.voice.recomputeProfileVoice(clip.profile_id, this.version);
+    const recomputed = this.voice.recomputeProfileVoice(clip.profile_id, this.version);
+    if (!recomputed && this.voice.listClips(clip.profile_id).length === 0) {
+      this.voice.forgetProfileVoice(clip.profile_id);
+    }
     return clip;
   }
 
@@ -327,7 +331,9 @@ class VoiceClipService {
   async rebuildEmbeddings() {
     const stale = this.voice
       .allClips()
-      .filter((clip) => clip.embedding_version !== this.version && this._insideClipsDir(clip.file_path));
+      .filter(
+        (clip) => clip.embedding_version !== this.version && this._insideClipsDir(clip.file_path)
+      );
     const touched = new Set();
     for (const clip of stale) {
       try {
@@ -356,7 +362,20 @@ class VoiceClipService {
         : this.recordings.ffmpegPath;
     const buffer = await runFfmpeg(
       ffmpeg,
-      ["-hide_banner", "-loglevel", "error", "-i", filePath, "-ac", "1", "-ar", "16000", "-f", "s16le", "pipe:1"],
+      [
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-i",
+        filePath,
+        "-ac",
+        "1",
+        "-ar",
+        "16000",
+        "-f",
+        "s16le",
+        "pipe:1",
+      ],
       { collect: true }
     );
     return pcm16ToFloat32(buffer);

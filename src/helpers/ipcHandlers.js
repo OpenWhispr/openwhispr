@@ -658,6 +658,7 @@ class IPCHandlers {
     this._retentionCleanupInterval = null;
     this._retentionSettings = { ...DEFAULT_RETENTION_SETTINGS }; // Synced from renderer
     this._retentionSettingsSynced = false;
+    this._recordingBySession = new Map();
     this._granolaImportPending = null;
     this._granolaImportRequest = 0;
     this._analyticsHistoryBackfillPromise = null;
@@ -679,6 +680,12 @@ class IPCHandlers {
     liveSpeakerIdentifier.setDiarizationManager(this.diarizationManager);
     this._setupTextEditMonitor();
     this._setupRetentionCleanup();
+    this._voiceStartupTimer = setTimeout(() => {
+      void this._recoverMeetingRecordings().then(() =>
+        this.voiceClips.rebuildEmbeddings().catch(() => {})
+      );
+    }, 20000);
+    this._voiceStartupTimer.unref?.();
     this._logDetectedGpus();
     // Warm the OS default mic answer before the first hotkey press (~2s on Windows).
     resolveSystemDefaultMicrophone();
@@ -1357,6 +1364,100 @@ class IPCHandlers {
       }
     } catch (error) {
       debugLogger.error("Retention cleanup failed", { error: error.message }, "audio-storage");
+    }
+    this._sweepMeetingRecordings();
+  }
+
+  get meetingRecordings() {
+    if (!this._meetingRecordings) {
+      const { MeetingRecordings } = require("./meetingRecordings");
+      this._meetingRecordings = new MeetingRecordings({
+        rootDir: path.join(app.getPath("userData"), "meeting-recordings"),
+        ffmpegPath: () => require("./ffmpegUtils").getFFmpegPath(),
+      });
+    }
+    return this._meetingRecordings;
+  }
+
+  get voiceClips() {
+    if (!this._voiceClips) {
+      const { VoiceClipService } = require("./voiceClips");
+      this._voiceClips = new VoiceClipService({
+        database: this.databaseManager,
+        recordings: this.meetingRecordings,
+        embedder: require("./speakerEmbeddings"),
+        clipsDir: path.join(app.getPath("userData"), "voice-clips"),
+      });
+    }
+    return this._voiceClips;
+  }
+
+  _meetingAudioRetentionDays() {
+    return (
+      this._retentionSettings.meetingAudioRetentionDays ??
+      DEFAULT_RETENTION_SETTINGS.meetingAudioRetentionDays
+    );
+  }
+
+  _sweepMeetingRecordings() {
+    try {
+      const deleted = this.meetingRecordings.sweep(this._meetingAudioRetentionDays());
+      const liveNoteIds = this.databaseManager.getAllNoteIds?.() ?? null;
+      const orphans = liveNoteIds ? this.meetingRecordings.deleteOrphans(liveNoteIds) : 0;
+      if (deleted > 0 || orphans > 0) broadcastToWindows("people-changed");
+    } catch (error) {
+      debugLogger.warn("Meeting recording cleanup failed", { error: error.message }, "meeting");
+    }
+  }
+
+  async _settleMeetingRecording(noteId, recordingId, timeline) {
+    try {
+      this.meetingRecordings.setTimeline(recordingId, timeline);
+      if (noteId != null) await this.voiceClips.processPending(noteId);
+      await this.meetingRecordings.finalize(recordingId);
+      broadcastToWindows("people-changed");
+      if (noteId != null) broadcastToWindows("meeting-recording-ready", { noteId, recordingId });
+    } catch (error) {
+      debugLogger.warn(
+        "Meeting recording could not be finished",
+        { error: error.message },
+        "meeting"
+      );
+    }
+  }
+
+  async _recoverMeetingRecordings() {
+    try {
+      this._sweepMeetingRecordings();
+      await this.meetingRecordings.recover();
+      for (const manifest of this.meetingRecordings.listAll()) {
+        await this.voiceClips.processPending(manifest.noteId);
+      }
+    } catch (error) {
+      debugLogger.warn("Meeting recording recovery failed", { error: error.message }, "meeting");
+    }
+  }
+
+  async _confirmVoiceLines(noteId, { person, scope = "line", lines = [], otherLines = [] }) {
+    if (noteId == null || !person || !Array.isArray(lines) || lines.length === 0) return null;
+    try {
+      const { isEpoch } = require("./meetingRecordingTimeline");
+      const result = await this.voiceClips.confirm({
+        noteId,
+        person,
+        scope,
+        lines,
+        otherLines,
+        queueIfMissing: lines.some((line) => isEpoch(line?.timestamp)),
+      });
+      if (result.clipIds.length > 0 || result.queued) {
+        this.broadcastUpdatedProfileNotes?.();
+        broadcastToWindows("people-changed");
+      }
+      return result;
+    } catch (error) {
+      debugLogger.warn("Voice confirmation failed", { noteId, error: error.message }, "speaker");
+      return null;
     }
   }
 
@@ -7893,6 +7994,18 @@ class IPCHandlers {
       if (micStream) {
         micPcmPath = await finishMeetingPcm(micStream);
       }
+      const recordingId = stageMeetingRecording({
+        noteId: meetingNoteId,
+        tracks: [
+          {
+            source: "system",
+            pcmPath: systemPcmPath,
+            clock: captureClocks.system,
+            startedAt: systemStartedAt,
+          },
+          { source: "mic", pcmPath: micPcmPath, clock: captureClocks.mic, startedAt: micStartedAt },
+        ],
+      });
       meetingDiarizationStartedAt = null;
       meetingMicDiarizationStartedAt = null;
       if (typeof meetingDiarizationOpenFailed !== "undefined") meetingDiarizationOpenFailed = false;
@@ -7934,8 +8047,24 @@ class IPCHandlers {
         diarizedSource,
         captureClock: captureClocks[diarizedSource],
         gatewayOnlineDiarization,
+        recordingId,
         ...(secondaryMicDiarization && { secondaryMicDiarization }),
       };
+    };
+
+    const keepMeetingAudio = () => this._meetingAudioRetentionDays() > 0;
+    const stageMeetingRecording = ({ noteId, tracks }) => {
+      if (noteId == null || !keepMeetingAudio()) return null;
+      try {
+        return this.meetingRecordings.stage({ noteId, tracks });
+      } catch (error) {
+        debugLogger.warn(
+          "Meeting recording could not be kept",
+          { error: error.message },
+          "meeting"
+        );
+        return null;
+      }
     };
 
     const attachMeetingStreamingHandlers = (streaming, win, source) => {
@@ -9141,7 +9270,9 @@ class IPCHandlers {
         const email = (p.email || "").toLowerCase().trim();
         if (email) attendeeEmails.add(email);
       }
-      const allProfiles = this.databaseManager.getSpeakerProfiles(true);
+      const allProfiles = this.databaseManager
+        .getSpeakerProfiles(true)
+        .filter((profile) => profile.autoName);
       if (attendeeEmails.size > 0) {
         return allProfiles.filter((p) => p.email && attendeeEmails.has(p.email.toLowerCase()));
       }
@@ -9244,14 +9375,10 @@ class IPCHandlers {
       const namedSince = this._gatewayOnlineDiarizationActive
         ? hasConfirmedGatewayName(speakerId)
         : liveSpeaker?.profileId != null || liveSpeaker?.noteId != null;
-      if (namedSince) return;
+      if (namedSince || !embedding) return;
       try {
-        const profile = this.databaseManager.upsertSpeakerProfile(
-          displayName,
-          email,
-          Buffer.from(embedding.buffer)
-        );
-        this.broadcastUpdatedProfileNotes?.();
+        const profile = this.databaseManager.linkSpeakerProfile(displayName, email);
+        if (!profile) return;
         if (this._gatewayOnlineDiarizationActive) {
           meetingGatewaySpeakerProfiles.set(speakerId, profile.id);
         } else if (liveSpeaker) {
@@ -10044,54 +10171,53 @@ class IPCHandlers {
         delete targetSeg.suggestedProfileId;
       }
 
-      const embeddingBuffer = taught?.embeddingBuffer || gatewayEmbeddingBuffer;
-      const hasValidEmbedding = Boolean(normalizeEmbedding(bufferToFloat32(embeddingBuffer)));
       let resolvedProfileId = profileId ?? null;
       if (!meta?.isYou) {
-        if (hasValidEmbedding) {
-          const profile = this.databaseManager.upsertSpeakerProfile(
-            displayName,
-            email || null,
-            embeddingBuffer,
+        const profile = this.databaseManager.linkSpeakerProfile(
+          displayName,
+          email || null,
+          resolvedProfileId
+        );
+        resolvedProfileId = profile?.id ?? null;
+        const liveSpeakerId = taught?.speakerId || gatewayClusterId;
+        if (taught?.speakerId) {
+          liveSpeakerIdentifier.mapSpeaker(
+            taught.speakerId,
             resolvedProfileId,
-            { allowOutlierOverride: true }
-          );
-          resolvedProfileId = profile.id;
-          if (taught?.speakerId) {
-            liveSpeakerIdentifier.mapSpeaker(
-              taught.speakerId,
-              resolvedProfileId,
-              displayName,
-              noteId
-            );
-            this.databaseManager.setSpeakerMapping(
-              noteId,
-              taught.speakerId,
-              resolvedProfileId,
-              displayName
-            );
-          } else if (gatewayClusterId) {
-            this._mapGatewayLiveSpeaker(gatewayClusterId, resolvedProfileId, displayName, noteId);
-            this.databaseManager.setSpeakerMapping(
-              noteId,
-              gatewayClusterId,
-              resolvedProfileId,
-              displayName
-            );
-          }
-          this.broadcastUpdatedProfileNotes?.();
-          this._retroactiveMapping?.(profile);
-        } else {
-          const profile = this.databaseManager.linkSpeakerProfile(
             displayName,
-            email || null,
-            resolvedProfileId
+            noteId
           );
-          if (profile) {
-            resolvedProfileId = profile.id;
-            this.broadcastUpdatedProfileNotes?.();
-          }
+        } else if (gatewayClusterId) {
+          this._mapGatewayLiveSpeaker(gatewayClusterId, resolvedProfileId, displayName, noteId);
         }
+        if (liveSpeakerId) {
+          this.databaseManager.setSpeakerMapping(
+            noteId,
+            liveSpeakerId,
+            resolvedProfileId,
+            displayName
+          );
+        }
+        if (profile) this.broadcastUpdatedProfileNotes?.();
+      }
+      if (startEpoch != null && endEpoch != null && endEpoch > startEpoch) {
+        void this._confirmVoiceLines(noteId, {
+          person: {
+            profileId: meta?.isYou ? null : resolvedProfileId,
+            displayName,
+            email: email || null,
+            isSelf: Boolean(meta?.isYou),
+          },
+          scope: "line",
+          lines: [
+            {
+              source: targetSeg?.source ?? wantSource ?? (meta?.isYou ? "mic" : "system"),
+              timestamp: startEpoch,
+              end: endEpoch,
+              text: targetSeg?.text || wantText,
+            },
+          ],
+        });
       }
 
       this._syncAutoSpeakerDisplayCount();
@@ -10827,7 +10953,7 @@ class IPCHandlers {
     };
     this._discardMeetingDiarizationSpools = discardMeetingDiarizationSpools;
     this._onMeetingSharedMicDisabled = () => {
-      if (meetingSystemAudioHeard) {
+      if (meetingSystemAudioHeard && this._meetingAudioRetentionDays() <= 0) {
         dropMeetingMicDiarizationCapture();
       }
     };
@@ -12157,7 +12283,7 @@ class IPCHandlers {
               meetingSystemAudioHeard = true;
               // Drop the mic spool on solo calls to avoid paying its disk cost;
               // hybrid meetings with shared mic enabled keep both channels.
-              if (!this?.activeMeetingSpeakerConfig?.sharedMic) {
+              if (!this?.activeMeetingSpeakerConfig?.sharedMic && !keepMeetingAudio()) {
                 dropMeetingMicDiarizationCapture();
               }
             }
@@ -12173,7 +12299,11 @@ class IPCHandlers {
         // audio) and for hybrid meetings with shared mic enabled. Written
         // pre-AEC/pre-gate so the timeline stays continuous, like the system
         // capture above.
-        if (!meetingSystemAudioHeard || this?.activeMeetingSpeakerConfig?.sharedMic) {
+        if (
+          !meetingSystemAudioHeard ||
+          this?.activeMeetingSpeakerConfig?.sharedMic ||
+          keepMeetingAudio()
+        ) {
           const micCapturedAt = capturedAt ?? Date.now();
           if (
             !meetingMicDiarizationStream &&
@@ -12576,7 +12706,9 @@ class IPCHandlers {
             diarizedSource,
             captureClock,
             secondaryMicDiarization,
+            recordingId,
           } = await captureMeetingDiarizationState();
+          if (recordingId) this._recordingBySession.set(diarizationSessionId, recordingId);
           const transcript =
             buildOrderedTranscriptText(diarizationSegments) || meetingLocalTranscript;
           const sessionSpeakerConfigSnapshot = this.activeMeetingSpeakerConfig;
@@ -12621,7 +12753,9 @@ class IPCHandlers {
           captureClock,
           gatewayOnlineDiarization,
           secondaryMicDiarization,
+          recordingId,
         } = await captureMeetingDiarizationState();
+        if (recordingId) this._recordingBySession.set(diarizationSessionId, recordingId);
         // An empty accepted transcript is intentional when every final was filtered.
         // Provider accumulators still contain those rejected rows.
         const transcript = buildOrderedTranscriptText(diarizationSegments);
@@ -15630,7 +15764,7 @@ class IPCHandlers {
 
     ipcMain.handle(
       "set-speaker-mapping",
-      async (_event, noteId, speakerId, displayName, email, profileId) => {
+      async (_event, noteId, speakerId, displayName, email, profileId, confirmation = null) => {
         try {
           const embeddings = this.databaseManager.getNoteSpeakerEmbeddings(noteId);
           const noteSpeakerEmbedding = embeddings.find((e) => e.speaker_id === speakerId);
@@ -15654,29 +15788,38 @@ class IPCHandlers {
           const hasValidEmbedding = Boolean(
             normalizeEmbedding(bufferToFloat32(speakerEmbeddingBuffer))
           );
+          const isSelf = Boolean(confirmation?.isSelf);
 
-          let resolvedProfileId = profileId ?? null;
-          if (hasValidEmbedding) {
-            const profile = this.databaseManager.upsertSpeakerProfile(
+          let profile = isSelf
+            ? this.databaseManager.voice.getSelfProfile()
+            : this.databaseManager.linkSpeakerProfile(
+                displayName,
+                email || null,
+                profileId ?? null
+              );
+          if (!profile && !isSelf && hasValidEmbedding) {
+            profile = this.databaseManager.upsertSpeakerProfile(
               displayName,
               email || null,
               speakerEmbeddingBuffer,
-              resolvedProfileId,
-              { allowOutlierOverride: true }
+              null
             );
-            resolvedProfileId = profile.id;
-            this.broadcastUpdatedProfileNotes();
-            this._retroactiveMapping(profile);
-          } else {
-            const profile = this.databaseManager.linkSpeakerProfile(
-              displayName,
-              email || null,
-              resolvedProfileId
-            );
-            if (profile) {
-              resolvedProfileId = profile.id;
-              this.broadcastUpdatedProfileNotes();
-            }
+          }
+          const resolvedProfileId = isSelf ? null : (profile?.id ?? null);
+          if (profile) this.broadcastUpdatedProfileNotes();
+
+          if (Array.isArray(confirmation?.lines) && confirmation.lines.length > 0) {
+            void this._confirmVoiceLines(noteId, {
+              person: {
+                profileId: profile?.id ?? null,
+                displayName,
+                email: email || null,
+                isSelf,
+              },
+              scope: "speaker",
+              lines: confirmation.lines,
+              otherLines: confirmation.otherLines || [],
+            });
           }
 
           this.databaseManager.setSpeakerMapping(noteId, speakerId, resolvedProfileId, displayName);
@@ -15916,7 +16059,7 @@ class IPCHandlers {
             }
           );
           for (const [speakerId, match] of assignments) {
-            if (match?.confirmed && match.profile.id === profile.id) {
+            if (match?.confirmed && match.autoName !== false && match.profile.id === profile.id) {
               this.databaseManager.setSpeakerMapping(
                 noteId,
                 speakerId,
@@ -15972,9 +16115,17 @@ class IPCHandlers {
       baseVoices ||
       this.databaseManager
         .getSpeakerProfiles(true)
+        .filter((profile) => !profile.is_self)
         .map((profile) => {
           const voice = bufferToFloat32(profile.embedding);
-          return voice ? { profile, voice } : null;
+          return voice
+            ? {
+                profile,
+                voice,
+                clipEmbeddings: profile.clipEmbeddings || [],
+                autoName: profile.autoName,
+              }
+            : null;
         })
         .filter(Boolean);
     if (noteId == null) return voices;
@@ -16103,11 +16254,8 @@ class IPCHandlers {
             }
           }
         }
-        const profile =
-          enrolled ??
-          this.databaseManager.upsertSpeakerProfile(displayName, email, unmapped[0].embedding);
-        if (!enrolled) this.broadcastUpdatedProfileNotes();
-        this.databaseManager.setSpeakerMapping(noteId, speakerId, profile.id, displayName);
+        const profile = enrolled ?? this.databaseManager.linkSpeakerProfile(displayName, email);
+        this.databaseManager.setSpeakerMapping(noteId, speakerId, profile?.id ?? null, displayName);
         let changed = false;
         for (const seg of transcript) {
           if (seg.speaker !== speakerId) continue;
@@ -16129,8 +16277,6 @@ class IPCHandlers {
             if (!updated.deleted_at) this._asyncMirrorWrite?.(updated);
           }
         }
-
-        if (!enrolled) this._retroactiveMapping(profile);
 
         debugLogger.info(
           "Auto-labeled 1-on-1 meeting speakers",
@@ -16257,6 +16403,54 @@ class IPCHandlers {
     return namedVoices;
   }
 
+  _applySelfVoice({ noteId, speakerEmbeddingsMap, enrichedSegments, similarity }) {
+    if (!speakerEmbeddingsMap) return null;
+    let self = null;
+    try {
+      self = this.databaseManager?.getSpeakerProfiles?.(true)?.find((profile) => profile.is_self);
+    } catch (_) {
+      return null;
+    }
+    if (!self?.clipEmbeddings?.length) return null;
+    const { pickSelfCluster } = require("./voiceMatcher");
+    const micSpeakers = new Set(
+      enrichedSegments
+        .filter((seg) => seg.source === "mic" && seg.speaker && seg.speaker !== "you")
+        .map((seg) => seg.speaker)
+    );
+    const voices = new Map();
+    for (const speakerId of micSpeakers) {
+      const embedding = speakerEmbeddingsMap[speakerId];
+      if (Array.isArray(embedding) && embedding.length > 0) {
+        voices.set(speakerId, new Float32Array(embedding));
+      }
+    }
+    const pick = pickSelfCluster(
+      voices,
+      { clipEmbeddings: self.clipEmbeddings, voice: bufferToFloat32(self.embedding) },
+      similarity
+    );
+    if (!pick) return null;
+    const named = Boolean(self.autoName);
+    if (named && noteId != null) {
+      this.databaseManager?.setSpeakerMapping?.(noteId, pick.speakerId, self.id, "You");
+    }
+    for (const seg of enrichedSegments) {
+      if (seg.speaker !== pick.speakerId || seg.speakerName) continue;
+      if (named) {
+        applyConfirmedSpeaker(seg, {
+          speakerName: "You",
+          speakerIsPlaceholder: false,
+          suggestedName: null,
+          suggestedProfileId: null,
+        });
+      } else {
+        applySuggestedSpeaker(seg, { suggestedName: "You", suggestedProfileId: self.id });
+      }
+    }
+    return pick.speakerId;
+  }
+
   _applyPostCallProfileMatches({
     noteId,
     speakerEmbeddingsMap,
@@ -16264,6 +16458,7 @@ class IPCHandlers {
     profileVoices,
     similarity,
   }) {
+    this._applySelfVoice({ noteId, speakerEmbeddingsMap, enrichedSegments, similarity });
     if (!speakerEmbeddingsMap || !profileVoices?.length) return;
     const { assignProfilesToVoices } = require("./diarizationPolicy");
 
@@ -16296,7 +16491,8 @@ class IPCHandlers {
       claimedNames,
     });
     for (const [mappedId, match] of assignments) {
-      if (match.confirmed && noteId != null && match.profile?.id != null) {
+      const named = match.confirmed && match.autoName !== false;
+      if (named && noteId != null && match.profile?.id != null) {
         this.databaseManager?.setSpeakerMapping?.(
           noteId,
           mappedId,
@@ -16306,7 +16502,7 @@ class IPCHandlers {
       }
       for (const seg of enrichedSegments) {
         if (seg.speaker !== mappedId) continue;
-        if (match.confirmed) {
+        if (named) {
           applyConfirmedSpeaker(seg, {
             speakerName: match.profile.display_name,
             speakerIsPlaceholder: false,
@@ -16732,7 +16928,31 @@ class IPCHandlers {
       ...retractedSegments,
       ...transcriptSegments.filter((_, index) => isEchoDuplicate(index)),
     ].map(({ text, source, timestamp }) => ({ text, source, timestamp }));
+    const recordingId = this._recordingBySession?.get(sessionId) ?? null;
+    this._recordingBySession?.delete(sessionId);
+    let recordingSettled = false;
+    const settleRecording = (segments) => {
+      if (!recordingId || recordingSettled) return;
+      recordingSettled = true;
+      const { lineRangeKey } = require("./meetingRecordingTimeline");
+      const lineRanges = {};
+      for (const segment of segments || []) {
+        const key = lineRangeKey(segment.source, segment.timestamp);
+        if (
+          key &&
+          Number.isFinite(segment.endTimestamp) &&
+          segment.endTimestamp > segment.timestamp
+        ) {
+          lineRanges[key] = segment.endTimestamp;
+        }
+      }
+      void this._settleMeetingRecording(noteId, recordingId, {
+        startMs: isEpochMs ? startMs : null,
+        lineRanges,
+      });
+    };
     const send = (payload) => {
+      settleRecording(payload.segments);
       if (win && !win.isDestroyed()) {
         win.webContents.send("meeting-diarization-complete", {
           sessionId,
@@ -16746,7 +16966,7 @@ class IPCHandlers {
               recentTextEcho: _recentTextEcho,
               sentenceTimings: _sentenceTimings,
               ...segment
-            }) => segment
+            }) => (recordingId ? { ...segment, recordingId } : segment)
           ),
           removedSegments,
         });
@@ -17346,6 +17566,13 @@ class IPCHandlers {
     const result = this.databaseManager.deleteNote(id);
     if (result?.success) {
       this._diarizationClusterDurationsByNote?.delete(id);
+      try {
+        this.meetingRecordings.deleteNote(id);
+        this.voiceClips.dropPending(id);
+        broadcastToWindows("people-changed");
+      } catch (error) {
+        debugLogger.warn("Meeting recording delete failed", { error: error.message }, "meeting");
+      }
       setImmediate(() => broadcastToWindows("note-deleted", { id }));
       this.notifyVectorChanges();
       this._asyncMirrorDelete(id, snapshots);

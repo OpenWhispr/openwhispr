@@ -10,7 +10,11 @@ const DatabaseManager = require("../../src/helpers/database.js");
 const { EMBEDDING_DIM, EMBEDDING_VERSION } = require("../../src/constants/speakerDetection.json");
 const { getFFmpegPath } = require("../../src/helpers/ffmpegUtils");
 const { MeetingRecordings } = require("../../src/helpers/meetingRecordings.js");
-const { VoiceClipService, selectCleanLines, clipWindow } = require("../../src/helpers/voiceClips.js");
+const {
+  VoiceClipService,
+  selectCleanLines,
+  clipWindow,
+} = require("../../src/helpers/voiceClips.js");
 const { createSpeakerSqlite } = require("./harness/sqliteAdapter.js");
 const { toFloat32 } = require("../../src/helpers/voiceMatcher.js");
 
@@ -32,7 +36,9 @@ function tonePcm(parts) {
   let offset = 0;
   for (const { seconds, frequency } of parts) {
     for (let i = 0; i < seconds * RATE; i++) {
-      const value = frequency ? Math.round(9000 * Math.sin((2 * Math.PI * frequency * i) / RATE)) : 0;
+      const value = frequency
+        ? Math.round(9000 * Math.sin((2 * Math.PI * frequency * i) / RATE))
+        : 0;
       buffer.writeInt16LE(value, (offset + i) * 2);
     }
     offset += seconds * RATE;
@@ -170,76 +176,91 @@ test("a short, silent or talked-over line makes no clip", { skip }, async (t) =>
   assert.equal(overlapped.clipIds.length, 0);
 });
 
-test("confirming a whole speaker takes at most three clean clips and skips repeats", { skip }, async (t) => {
-  const { recordingId, service } = await setup(t);
-  const lines = [
-    line(recordingId, 0.2, 3.8),
-    line(recordingId, 4.2, 7.8),
-    line(recordingId, 10.2, 13.8),
-    line(recordingId, 13.85, 13.95),
-  ];
-  const first = await service.confirm({
-    noteId: 1,
-    person: { displayName: "Kim" },
-    scope: "speaker",
-    lines,
-  });
-  assert.equal(first.clipIds.length, 3);
-  const again = await service.confirm({
-    noteId: 1,
-    person: { profileId: first.profileId, displayName: "Kim" },
-    scope: "speaker",
-    lines,
-  });
-  assert.equal(again.clipIds.length, 0);
-  assert.equal(service.voice.listClips(first.profileId).length, 3);
-});
+test(
+  "confirming a whole speaker takes at most three clean clips and skips repeats",
+  { skip },
+  async (t) => {
+    const { recordingId, service } = await setup(t);
+    const lines = [
+      line(recordingId, 0.2, 3.8),
+      line(recordingId, 4.2, 7.8),
+      line(recordingId, 10.2, 13.8),
+      line(recordingId, 13.85, 13.95),
+    ];
+    const first = await service.confirm({
+      noteId: 1,
+      person: { displayName: "Kim" },
+      scope: "speaker",
+      lines,
+    });
+    assert.equal(first.clipIds.length, 3);
+    const again = await service.confirm({
+      noteId: 1,
+      person: { profileId: first.profileId, displayName: "Kim" },
+      scope: "speaker",
+      lines,
+    });
+    assert.equal(again.clipIds.length, 0);
+    assert.equal(service.voice.listClips(first.profileId).length, 3);
+  }
+);
 
-test("an existing person's legacy voice is replaced by the mean of their clips", { skip }, async (t) => {
-  const { raw, recordingId, service } = await setup(t);
-  const legacy = new Float32Array(EMBEDDING_DIM);
-  legacy[5] = 1;
-  const profileId = Number(
-    raw
-      .prepare(
-        "INSERT INTO speaker_profiles (display_name, email, embedding, embedding_version, sample_count) VALUES ('Tomas', 'tomas@example.com', ?, ?, 4)"
-      )
-      .run(Buffer.from(legacy.buffer), EMBEDDING_VERSION).lastInsertRowid
-  );
-  const result = await service.confirm({
-    noteId: 1,
-    person: { displayName: "Tomas", email: "tomas@example.com" },
-    lines: [line(recordingId, 0.5, 3.5)],
-  });
-  assert.equal(result.profileId, profileId);
-  const profile = raw.prepare("SELECT * FROM speaker_profiles WHERE id = ?").get(profileId);
-  assert.equal(toFloat32(profile.embedding)[5], 0);
-  assert.equal(profile.sample_count, 1);
-});
+test(
+  "an existing person's legacy voice is replaced by the mean of their clips",
+  { skip },
+  async (t) => {
+    const { raw, recordingId, service } = await setup(t);
+    const legacy = new Float32Array(EMBEDDING_DIM);
+    legacy[5] = 1;
+    const profileId = Number(
+      raw
+        .prepare(
+          "INSERT INTO speaker_profiles (display_name, email, embedding, embedding_version, sample_count) VALUES ('Tomas', 'tomas@example.com', ?, ?, 4)"
+        )
+        .run(Buffer.from(legacy.buffer), EMBEDDING_VERSION).lastInsertRowid
+    );
+    const result = await service.confirm({
+      noteId: 1,
+      person: { displayName: "Tomas", email: "tomas@example.com" },
+      lines: [line(recordingId, 0.5, 3.5)],
+    });
+    assert.equal(result.profileId, profileId);
+    const profile = raw.prepare("SELECT * FROM speaker_profiles WHERE id = ?").get(profileId);
+    assert.equal(toFloat32(profile.embedding)[5], 0);
+    assert.equal(profile.sample_count, 1);
+  }
+);
 
-test("a confirmation made while recording is queued and processed after the archive", { skip }, async (t) => {
-  const { recordings, service } = await setup(t);
-  const liveLine = { source: "system", timestamp: T0 + 60_500, end: T0 + 63_500, text: "later" };
-  const queued = await service.confirm({
-    noteId: 1,
-    person: { displayName: "Olle" },
-    lines: [liveLine],
-    queueIfMissing: true,
-  });
-  assert.equal(queued.queued, true);
-  assert.equal(service.voice.pendingConfirmations(1).length, 1);
-  assert.equal(await service.processPending(1), 0);
+test(
+  "a confirmation made while recording is queued and processed after the archive",
+  { skip },
+  async (t) => {
+    const { recordings, service } = await setup(t);
+    const liveLine = { source: "system", timestamp: T0 + 60_500, end: T0 + 63_500, text: "later" };
+    const queued = await service.confirm({
+      noteId: 1,
+      person: { displayName: "Olle" },
+      lines: [liveLine],
+      queueIfMissing: true,
+    });
+    assert.equal(queued.queued, true);
+    assert.equal(service.voice.pendingConfirmations(1).length, 1);
+    assert.equal(await service.processPending(1), 0);
 
-  const root = path.dirname(recordings.rootDir);
-  const pcm = path.join(root, "second.pcm");
-  fs.writeFileSync(pcm, tonePcm([{ seconds: 5, frequency: 330 }]));
-  recordings.stage({ noteId: 1, tracks: [{ source: "system", pcmPath: pcm, startedAt: T0 + 60_000 }] });
-  assert.equal(await service.processPending(1), 1);
-  assert.equal(service.voice.pendingConfirmations(1).length, 0);
-  const olle = service.database._findSpeakerProfile("Olle", null, null);
-  assert.ok(olle);
-  assert.equal(service.voice.listClips(olle.id).length, 1);
-});
+    const root = path.dirname(recordings.rootDir);
+    const pcm = path.join(root, "second.pcm");
+    fs.writeFileSync(pcm, tonePcm([{ seconds: 5, frequency: 330 }]));
+    recordings.stage({
+      noteId: 1,
+      tracks: [{ source: "system", pcmPath: pcm, startedAt: T0 + 60_000 }],
+    });
+    assert.equal(await service.processPending(1), 1);
+    assert.equal(service.voice.pendingConfirmations(1).length, 0);
+    const olle = service.database._findSpeakerProfile("Olle", null, null);
+    assert.ok(olle);
+    assert.equal(service.voice.listClips(olle.id).length, 1);
+  }
+);
 
 test("a clip can be read while the recording is still staged", { skip }, async (t) => {
   const { recordingId, service } = await setup(t, { finalize: false });
@@ -251,22 +272,29 @@ test("a clip can be read while the recording is still staged", { skip }, async (
   assert.equal(result.clipIds.length, 1);
 });
 
-test("removing a clip deletes its file and keeps the person", { skip }, async (t) => {
-  const { raw, recordingId, service } = await setup(t);
-  const result = await service.confirm({
-    noteId: 1,
-    person: { displayName: "Kim" },
-    lines: [line(recordingId, 4.2, 7.8)],
-  });
-  const [clipId] = result.clipIds;
-  const { data } = service.readClip(clipId);
-  assert.ok(data.length > 0);
-  const removed = service.removeClip(clipId);
-  assert.ok(!fs.existsSync(removed.file_path));
-  assert.equal(service.voice.listClips(result.profileId).length, 0);
-  assert.ok(raw.prepare("SELECT id FROM speaker_profiles WHERE id = ?").get(result.profileId));
-  assert.equal(service.removeClip(clipId), null);
-});
+test(
+  "removing the last clip deletes its file, keeps the person and forgets the voice",
+  { skip },
+  async (t) => {
+    const { raw, recordingId, service } = await setup(t);
+    const result = await service.confirm({
+      noteId: 1,
+      person: { displayName: "Kim" },
+      lines: [line(recordingId, 4.2, 7.8)],
+    });
+    const [clipId] = result.clipIds;
+    const { data } = service.readClip(clipId);
+    assert.ok(data.length > 0);
+    const removed = service.removeClip(clipId);
+    assert.ok(!fs.existsSync(removed.file_path));
+    assert.equal(service.voice.listClips(result.profileId).length, 0);
+    const kept = raw.prepare("SELECT * FROM speaker_profiles WHERE id = ?").get(result.profileId);
+    assert.ok(kept);
+    assert.equal(kept.embedding_version, 0);
+    assert.equal(service.voice.voiceStates(EMBEDDING_VERSION).get(result.profileId).state, "none");
+    assert.equal(service.removeClip(clipId), null);
+  }
+);
 
 test("You gets the self marker", { skip }, async (t) => {
   const { recordingId, service } = await setup(t);
