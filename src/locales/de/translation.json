@@ -8016,6 +8016,7 @@
     "modelFootnote": "Läuft über dein Diktatbereinigungs-Modell, auch wenn automatische Bereinigung aus ist.",
     "openModelSettings": "Modelleinstellungen",
     "cleanupOffModelNotice": "Automatische Diktatbereinigung ist aus, dieses Modell wird aber weiterhin für deine Transforms verwendet.",
+    "cleanupOnlyModelsNotice": "Modelle, die nur für die Diktatbereinigung gemacht sind, etwa OpenWhispr Text Edit, können keine Transforms ausführen.",
     "editor": {
       "createTitle": "Neuer Transform",
       "editTitle": "Transform bearbeiten",

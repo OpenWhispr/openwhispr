@@ -8040,6 +8040,7 @@
     "modelFootnote": "Usa tu modelo de limpieza de dictado, incluso cuando la limpieza automática está desactivada.",
     "openModelSettings": "Ajustes del modelo",
     "cleanupOffModelNotice": "La limpieza automática está desactivada, pero este modelo sigue usándose para tus transformaciones.",
+    "cleanupOnlyModelsNotice": "Los modelos creados solo para limpiar dictados, como OpenWhispr Text Edit, no pueden ejecutar transformaciones.",
     "editor": {
       "createTitle": "Nueva transformación",
       "editTitle": "Editar transformación",

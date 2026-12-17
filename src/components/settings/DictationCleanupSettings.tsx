@@ -87,6 +87,9 @@ export default function DictationCleanupSettings({
   const localPicker = useRef<HTMLDivElement>(null);
   const editor = (
     <>
+      {hasTransformHotkeys && mode === "local" && (
+        <p className="text-xs text-secondary">{t("transforms.cleanupOnlyModelsNotice")}</p>
+      )}
       <InferenceConfigEditor
         scope="dictationCleanup"
         onModeChange={onModeChange}

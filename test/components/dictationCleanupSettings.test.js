@@ -167,13 +167,21 @@ test("a completed download or deletion updates the notice for the same selected 
 
 test("with cleanup off, the model shows only while a transform shortcut runs on it", async (t) => {
   const panel = await mount(t, { props: { ...props, enabled: false } });
-  const notice = () =>
-    panel.find((node) => node.props?.children === "transforms.cleanupOffModelNotice")[0];
+  const text = (key) => panel.find((node) => node.props?.children === key)[0];
+  const cleanupOff = () => text("transforms.cleanupOffModelNotice");
+  const cleanupOnlyModels = () => text("transforms.cleanupOnlyModelsNotice");
+  await panel.setStore({ cleanupMode: "local" });
   assert.equal(editor(panel), undefined);
-  assert.equal(notice(), undefined);
+  assert.equal(cleanupOff(), undefined);
+
   await panel.setStore({ transformHotkeys: { polish: "Control+Alt+P" } });
   assert.ok(editor(panel));
-  assert.ok(notice());
+  assert.ok(cleanupOff());
+  assert.ok(cleanupOnlyModels(), "said before a model that can't run them is downloaded");
+
   await panel.setProps({ enabled: true });
-  assert.equal(notice(), undefined);
+  assert.equal(cleanupOff(), undefined);
+  assert.ok(cleanupOnlyModels());
+  await panel.setStore({ cleanupMode: "providers" });
+  assert.equal(cleanupOnlyModels(), undefined);
 });

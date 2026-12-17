@@ -8046,6 +8046,7 @@
     "modelFootnote": "Utilise votre modèle de nettoyage de dictée, même si le nettoyage automatique est désactivé.",
     "openModelSettings": "Paramètres du modèle",
     "cleanupOffModelNotice": "Le nettoyage automatique est désactivé, mais ce modèle reste utilisé par vos raccourcis de transformation.",
+    "cleanupOnlyModelsNotice": "Les modèles conçus uniquement pour nettoyer les dictées, comme OpenWhispr Text Edit, ne peuvent pas exécuter de transformations.",
     "editor": {
       "createTitle": "Nouvelle transformation",
       "editTitle": "Modifier la transformation",

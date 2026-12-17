@@ -8016,6 +8016,7 @@
     "modelFootnote": "Runs on your Dictation Cleanup model, even when automatic dictation cleanup is off.",
     "openModelSettings": "Model settings",
     "cleanupOffModelNotice": "Automatic dictation cleanup is off, but this model is still used by your Transforms shortcuts.",
+    "cleanupOnlyModelsNotice": "Models made only for dictation cleanup, such as OpenWhispr Text Edit, can't run transforms.",
     "editor": {
       "createTitle": "New transform",
       "editTitle": "Edit transform",

@@ -8040,6 +8040,7 @@
     "modelFootnote": "Usa il modello di pulizia della dettatura, anche quando la pulizia automatica è disattivata.",
     "openModelSettings": "Impostazioni modello",
     "cleanupOffModelNotice": "La pulizia automatica è disattivata, ma questo modello viene comunque usato dalle trasformazioni.",
+    "cleanupOnlyModelsNotice": "I modelli creati solo per pulire le dettature, come OpenWhispr Text Edit, non possono eseguire trasformazioni.",
     "editor": {
       "createTitle": "Nuova trasformazione",
       "editTitle": "Modifica trasformazione",

@@ -8016,6 +8016,7 @@
     "modelFootnote": "使用你的听写清理模型运行，即使关闭了自动听写清理也可用。",
     "openModelSettings": "模型设置",
     "cleanupOffModelNotice": "自动听写清理已关闭，但你的文本变换快捷键仍会使用此模型。",
+    "cleanupOnlyModelsNotice": "仅用于听写清理的模型（例如 OpenWhispr Text Edit）无法运行文本变换。",
     "editor": {
       "createTitle": "新建变换",
       "editTitle": "编辑变换",

@@ -8016,6 +8016,7 @@
     "modelFootnote": "自動クリーンアップがオフでも、ディクテーションのクリーンアップモデルを使用して実行されます。",
     "openModelSettings": "モデル設定",
     "cleanupOffModelNotice": "ディクテーションの自動クリーンアップはオフですが、このモデルはトランスフォームのショートカットで使用されます。",
+    "cleanupOnlyModelsNotice": "OpenWhispr Text Edit など、ディクテーションの整形専用モデルではトランスフォームを実行できません。",
     "editor": {
       "createTitle": "新しいトランスフォーム",
       "editTitle": "トランスフォームを編集",
