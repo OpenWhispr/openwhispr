@@ -13,7 +13,7 @@ import { resolveRetiredCloudModel } from "../config/retiredCloudModelPolicy.js";
 import logger from "../utils/logger";
 import { assertValidCleanupOutput } from "../utils/cleanupOutput";
 import { shouldRetryWithoutScreenContext } from "../utils/screenContextFallback";
-import { getSettings, isCloudCleanupMode, waitForSecretPublication } from "../stores/settingsStore";
+import { getSettings, waitForSecretPublication } from "../stores/settingsStore";
 import {
   CLAIM_CHECK_NOTE,
   STEP_LIMIT_NOTE,
@@ -31,12 +31,7 @@ import { compactTranscriptHistory } from "./ai/transcriptHistory";
 import { getAIModel } from "./ai/providers";
 import { localServerFetch, startLocalServer } from "./ai/localServerFetch";
 import { createEnterpriseChatModel } from "./ai/enterpriseChatModel";
-import {
-  DICTATION_INFERENCE_SCOPES,
-  captureInferenceOwner,
-  getManagedScopeResolution,
-  refreshEnterpriseIdentityForUse,
-} from "../stores/enterpriseIdentityStore";
+
 import type { InferenceScope } from "../config/inferenceScopes";
 import { enterpriseProvider } from "./ai/inferenceProviders/enterprise";
 import { PROVIDER_REGISTRY, type ProviderContext } from "./ai/inferenceProviders";
@@ -82,14 +77,9 @@ import {
 } from "../helpers/providerHttpErrors.js";
 import { clearTinfoilClientCache } from "./ai/tinfoilClient";
 import { resolveChatRoute } from "../helpers/chatRouting";
-import {
-  assertAgentAllowedByPolicy,
-  assertReasoningAllowedByPolicy,
-  onPolicyRestriction,
-  runningPolicyCheck,
-} from "./reasoningPolicy";
+
 import type { InferenceMode } from "../types/electron";
-import { usePolicyStore } from "../stores/policyStore";
+
 import i18n from "../i18n";
 import type { ChatImageAttachment } from "../components/chat/types";
 
@@ -183,7 +173,7 @@ function resolveLlmDispatchMode(
   config: Pick<ReasoningConfig, "lanUrl">
 ): InferenceMode {
   if (config.lanUrl || provider === "lan") return "self-hosted";
-  if (provider === "openwhispr") return "openwhispr";
+  
   if (provider === "local") return "local";
   if (isEnterpriseProvider(provider)) return "enterprise";
   return "providers";
@@ -194,8 +184,8 @@ function assertAgentSessionAllowedByPolicy(
   mode: InferenceMode,
   model?: string
 ): void {
-  assertAgentAllowedByPolicy();
-  assertReasoningAllowedByPolicy(provider, mode, model);
+  
+  
 }
 
 function createAgentStreamPolicyCheck(
@@ -204,10 +194,10 @@ function createAgentStreamPolicyCheck(
   model: string,
   abortController: AbortController
 ): () => void {
-  const { accountId } = usePolicyStore.getState();
+  const { accountId } = null;
   let running = false;
   const assertAllowed = (): void => {
-    const state = usePolicyStore.getState();
+    const state = null;
     const unresolved = state.status === "loading" || state.status === "idle";
     // By account, not credential: a rotated token keeps the account's verdict.
     // A suspended policy blanks the account without naming another one, and a
@@ -304,25 +294,19 @@ class ReasoningService extends BaseReasoningService {
     fallbackScope: InferenceScope
   ): Promise<{ model: string; provider: P; config: T; isManaged: boolean }> {
     const inferenceScope = config.inferenceScope || fallbackScope;
-    const sameOwner = captureInferenceOwner(inferenceScope);
+    const sameOwner = () => true;
     const requestGeneration = this.requestCancellationGeneration;
-    await refreshEnterpriseIdentityForUse();
+    
     // A cancel while the identity refreshed comes before any provider registered
     // the request, so it is honored here or the request would still be sent.
     if (
-      !sameOwner() ||
-      requestGeneration !== this.requestCancellationGeneration ||
+      (requestGeneration !== this.requestCancellationGeneration) ||
       isRequestCancelled(config.requestId)
     )
       throw requestCancelledError();
-    const managed = getManagedScopeResolution(inferenceScope, getSettings().enterpriseSetupMode);
-    if (managed.kind === "error") {
-      throw Object.assign(new Error(managed.message), {
-        code: managed.code,
-        messageKey: managed.messageKey,
-      });
-    }
-    if (managed.kind !== "managed") {
+    const managed = getManagedScopeResolution(inferenceScope, "manual");
+    
+    {
       return { model, provider, config: { ...config, inferenceScope }, isManaged: false };
     }
     return {
@@ -644,11 +628,9 @@ class ReasoningService extends BaseReasoningService {
     const isImplicitCleanup =
       config.provider === undefined && config.baseUrl === undefined && config.lanUrl === undefined;
     const implicitProvider =
-      settings.cleanupMode === "openwhispr"
-        ? "openwhispr"
-        : settings.cleanupMode === "self-hosted"
+      (settings.cleanupMode === "self-hosted"
           ? "lan"
-          : settings.cleanupProvider || undefined;
+          : settings.cleanupProvider || undefined);
     const isImplicitCustomCleanup =
       isImplicitCleanup && settings.cleanupMode === "providers" && implicitProvider === "custom";
     const dispatchConfig: ReasoningConfig = isImplicitCleanup
@@ -667,16 +649,12 @@ class ReasoningService extends BaseReasoningService {
       throw new Error("No reasoning provider selected");
     }
     const assertAllowed = () => {
-      if (dispatchConfig.requiresAgent) assertAgentAllowedByPolicy();
-      assertReasoningAllowedByPolicy(
-        providerId,
-        managed.isManaged ? "enterprise" : resolveLlmDispatchMode(providerId, dispatchConfig),
-        trimmedModel
-      );
+      if (dispatchConfig.requiresAgent) {}
+      
     };
     assertAllowed();
 
-    if (!trimmedModel && providerId !== "openwhispr" && providerId !== "lan") {
+    if (!trimmedModel && providerId !== "lan") {
       throw new Error("No reasoning model selected");
     }
 
@@ -696,10 +674,10 @@ class ReasoningService extends BaseReasoningService {
     const startTime = Date.now();
     const requestId = dispatchConfig.requestId ?? crypto.randomUUID();
     const release = requestSignal(requestId) ? () => {} : trackRequest(requestId);
-    const assertStillAllowed = runningPolicyCheck(assertAllowed);
-    const unsubscribe = onPolicyRestriction(assertStillAllowed, () => cancelRequest(requestId));
+    const assertStillAllowed = assertAllowed;
+    const unsubscribe = () => {};
     try {
-      let cleanupApplied = providerId !== "openwhispr";
+      let cleanupApplied = true;
       const result = await handler.call({
         text,
         // A saved selection the catalog has retired must not reach the provider.
@@ -784,7 +762,7 @@ class ReasoningService extends BaseReasoningService {
           abortController
         );
         check();
-        const unsubscribe = onPolicyRestriction(check, () => abortController.abort());
+        const unsubscribe = () => {};
         try {
           const chatMessages = messages
             .filter(
@@ -857,7 +835,7 @@ class ReasoningService extends BaseReasoningService {
       abortController
     );
     assertStreamAllowed();
-    const unsubscribe = onPolicyRestriction(assertStreamAllowed, () => abortController.abort());
+    const unsubscribe = () => {};
     try {
       return yield* this.streamTextFromEndpoint(
         messages,
@@ -1583,380 +1561,10 @@ class ReasoningService extends BaseReasoningService {
     for (const controller of this.activeRequestControllers) controller.abort();
     this.activeRequestControllers.clear();
     if (typeof window !== "undefined") {
-      window.electronAPI?.cancelCloudReason?.();
       window.electronAPI?.cancelEnterpriseReasoning?.();
     }
     for (const controller of this.activeStreamControllers) controller.abort();
     this.activeStreamControllers.clear();
-  }
-
-  private streamFromIPC(
-    messages: Array<{ role: string; content: string | Array<unknown> }>,
-    opts: {
-      systemPrompt?: string;
-      tools?: Array<{ name: string; description: string; parameters: Record<string, unknown> }>;
-      // Press-time screenshot; the server routes to its vision chain when present.
-      screenContext?: { data: string; mediaType: string };
-    },
-    signal: AbortSignal
-  ): {
-    stream: AsyncGenerator<
-      {
-        type: string;
-        text?: string;
-        id?: string;
-        name?: string;
-        arguments?: string;
-        finishReason?: string;
-        message?: string;
-      },
-      void,
-      unknown
-    >;
-    wasCancelled: () => boolean;
-  } {
-    type StreamEvent = {
-      type: string;
-      text?: string;
-      id?: string;
-      name?: string;
-      arguments?: string;
-      finishReason?: string;
-      message?: string;
-    };
-    const queue: Array<
-      | StreamEvent
-      | { type: "__error"; error: string; code?: string; status?: number }
-      | { type: "__end" }
-    > = [];
-    let resolve: (() => void) | null = null;
-    let cancelled = false;
-    let closed = false;
-    let ended = false;
-    const requestId = crypto.randomUUID();
-    const electronAPI = window.electronAPI;
-
-    const cleanupChunk = electronAPI?.onAgentStreamChunk?.((payload) => {
-      if (payload.requestId !== requestId || closed || cancelled) return;
-      queue.push(payload.chunk);
-      resolve?.();
-    });
-    const cleanupError = electronAPI?.onAgentStreamError?.((payload) => {
-      if (payload.requestId !== requestId || closed || cancelled) return;
-      queue.push({
-        type: "__error",
-        error: payload.error,
-        code: payload.code,
-        status: payload.status,
-      });
-      resolve?.();
-    });
-    const cleanupEnd = electronAPI?.onAgentStreamEnd?.((payload) => {
-      if (payload.requestId !== requestId || closed || cancelled) return;
-      ended = true;
-      queue.push({ type: "__end" });
-      resolve?.();
-    });
-
-    const cleanup = () => {
-      if (closed) return;
-      closed = true;
-      cleanupChunk?.();
-      cleanupError?.();
-      cleanupEnd?.();
-      signal.removeEventListener("abort", cancel);
-    };
-
-    const cancel = () => {
-      if (closed || cancelled) return;
-      cancelled = true;
-      if (!ended) electronAPI?.cancelAgentStream?.(requestId);
-      queue.length = 0;
-      queue.push({ type: "__end" });
-      resolve?.();
-    };
-    signal.addEventListener("abort", cancel, { once: true });
-    if (signal.aborted) cancel();
-    else electronAPI?.startAgentStream?.(requestId, messages, opts);
-
-    const generator = (async function* () {
-      try {
-        while (true) {
-          if (queue.length === 0) {
-            await new Promise<void>((r) => {
-              resolve = r;
-            });
-            resolve = null;
-          }
-
-          while (queue.length > 0) {
-            const item = queue.shift()!;
-            if (item.type === "__end") return;
-            if (item.type === "__error") {
-              const streamErr = item as { error: string; code?: string; status?: number };
-              throw Object.assign(new Error(streamErr.error), {
-                ...(streamErr.code ? { code: streamErr.code } : {}),
-                ...(typeof streamErr.status === "number" ? { status: streamErr.status } : {}),
-              });
-            }
-            if (item.type === "error") {
-              throw new Error((item as StreamEvent).message || "Stream interrupted");
-            }
-            yield item as StreamEvent;
-          }
-        }
-      } finally {
-        if (!ended) cancel();
-        cleanup();
-      }
-    })();
-
-    return { stream: generator, wasCancelled: () => cancelled };
-  }
-
-  async *processTextStreamingCloud(
-    messages: Array<{ role: string; content: string | Array<unknown> }>,
-    config: {
-      systemPrompt: string;
-      tools?: Array<{ name: string; description: string; parameters: Record<string, unknown> }>;
-      executeToolCall?: (
-        name: string,
-        args: string,
-        toolCallId: string
-      ) => Promise<ToolExecutionResult>;
-      screenContext?: { data: string; mediaType: string };
-      /** The same instructions without screenshot grounding, for a failed first image request. */
-      textOnlySystemPrompt?: string;
-      /** Whether a final answer claims an action no tool call in its turn did. */
-      isUnbackedClaim?: (text: string) => boolean;
-    },
-    signal?: AbortSignal
-  ): AsyncGenerator<AgentStreamChunk, void, unknown> {
-    assertAgentSessionAllowedByPolicy("openwhispr", "openwhispr");
-    const { controller, release } = this.createStreamOperation(signal);
-    const operationWasCancelled = (): boolean => controller.signal.aborted;
-    try {
-      const maxSteps = config.tools?.length ? ReasoningService.MAX_TOOL_STEPS : 1;
-      // The Cloud API prepends systemPrompt itself. Keep any distinct system instructions.
-      let currentMessages =
-        messages[0]?.role === "system" && messages[0].content === config.systemPrompt
-          ? messages.slice(1)
-          : [...messages];
-      // Each call gets its own assistant/tool pair, so the results the model
-      // hasn't seen yet start where the last step's pairs do.
-      let latestStepStart = currentMessages.length;
-      let claimRetried = false;
-      let screenContext = config.screenContext;
-      let systemPrompt = config.systemPrompt;
-
-      for (let step = 0; step < maxSteps; step++) {
-        if (operationWasCancelled()) return;
-        currentMessages = compactTranscriptHistory(currentMessages, latestStepStart);
-        const pendingToolCalls: Array<{ id: string; name: string; arguments: string }> = [];
-        let stepText = "";
-        let finishReason = "unknown";
-        let emittedOutput = false;
-        // Gemma can leak its reasoning channel markers as text; keep them out
-        // of what is shown, saved and synced.
-        let channelFilter = createStreamingChannelFilter();
-
-        // A rejected optional image must not lose the command. Retry only before
-        // the first visible output or tool call; later retries could replay an action.
-        while (true) {
-          const ipcStream = this.streamFromIPC(
-            currentMessages,
-            { systemPrompt, tools: config.tools, screenContext },
-            controller.signal
-          );
-          try {
-            for await (const ev of ipcStream.stream) {
-              if (ev.type === "content") {
-                if (typeof ev.text !== "string" || !ev.text) continue;
-                const text = channelFilter(ev.text);
-                if (!text) continue;
-                emittedOutput = true;
-                stepText += text;
-                yield { type: "content", text };
-              } else if (ev.type === "tool_call") {
-                // Flush any buffered prefix before the tool card anchors its textOffset.
-                const trailing = channelFilter.finish();
-                if (trailing) {
-                  stepText += trailing;
-                  yield { type: "content", text: trailing };
-                }
-                emittedOutput = true;
-                const call = {
-                  id: ev.id as string,
-                  name: ev.name as string,
-                  arguments: ev.arguments as string,
-                };
-                pendingToolCalls.push(call);
-                yield { type: "tool_calls", calls: [call] };
-              } else if (ev.type === "done") {
-                finishReason = ev.finishReason || "unknown";
-              }
-            }
-          } catch (error) {
-            if (
-              !operationWasCancelled() &&
-              step === 0 &&
-              screenContext &&
-              !emittedOutput &&
-              shouldRetryWithoutScreenContext(error)
-            ) {
-              screenContext = undefined;
-              systemPrompt = config.textOnlySystemPrompt ?? config.systemPrompt;
-              finishReason = "unknown";
-              channelFilter = createStreamingChannelFilter();
-              continue;
-            }
-            throw error;
-          }
-          if (ipcStream.wasCancelled() || operationWasCancelled()) {
-            yield { type: "done", finishReason: "abort" };
-            return;
-          }
-          break;
-        }
-
-        // EOF and truncation do not authorize either delivery or tool execution.
-        if (finishReason !== "stop" && finishReason !== "tool-calls") {
-          if (pendingToolCalls.length > 0) {
-            throw new Error("Cloud stream ended before tool calls completed");
-          }
-          yield { type: "done", finishReason };
-          return;
-        }
-
-        const trailing = channelFilter.finish();
-        if (trailing) {
-          stepText += trailing;
-          yield { type: "content", text: trailing };
-        }
-
-        if (pendingToolCalls.length === 0 || !config.executeToolCall) {
-          if (config.isUnbackedClaim?.(stepText)) {
-            const retry = !claimRetried && step < maxSteps - 1;
-            yield { type: "unbacked_claim", retry };
-            if (retry) {
-              claimRetried = true;
-              currentMessages = [
-                ...currentMessages,
-                { role: "assistant", content: stepText },
-                { role: "user", content: CLAIM_CHECK_NOTE },
-              ];
-              continue;
-            }
-          }
-          yield { type: "done", finishReason };
-          return;
-        }
-
-        latestStepStart = currentMessages.length;
-        // What the model said before calling its tools is part of its turn: the
-        // next step must see it, or the model repeats or contradicts itself.
-        if (stepText.trim()) {
-          currentMessages = [...currentMessages, { role: "assistant", content: stepText }];
-        }
-        for (const call of pendingToolCalls) {
-          if (operationWasCancelled()) return;
-          let toolResult: ToolExecutionResult;
-          try {
-            toolResult = await config.executeToolCall(call.name, call.arguments, call.id);
-          } catch (error) {
-            const errMsg = `Error: ${(error as Error).message}`;
-            toolResult = { data: errMsg, displayText: errMsg, isError: true };
-          }
-          if (operationWasCancelled()) {
-            yield { type: "done", finishReason: "abort" };
-            return;
-          }
-          yield {
-            type: "tool_result",
-            callId: call.id,
-            toolName: call.name,
-            displayText: toolResult.displayText,
-            ...(toolResult.metadata ? { metadata: toolResult.metadata } : {}),
-            ...(toolResult.isError ? { isError: true } : {}),
-          };
-
-          currentMessages = [
-            ...currentMessages,
-            {
-              role: "assistant",
-              content: [
-                {
-                  type: "tool-call",
-                  toolCallId: call.id,
-                  toolName: call.name,
-                  input: JSON.parse(call.arguments),
-                },
-              ],
-            },
-            {
-              role: "tool",
-              content: [
-                {
-                  type: "tool-result",
-                  toolCallId: call.id,
-                  toolName: call.name,
-                  output: { type: "text", value: toolResult.data },
-                },
-              ],
-            },
-          ];
-        }
-      }
-
-      if (operationWasCancelled()) return;
-      // Every step ended in tool calls: the cap stopped a run that wasn't done.
-      // One more step, with no tools, answers with what it has.
-      const answer = this.streamFromIPC(
-        [...currentMessages, { role: "user", content: STEP_LIMIT_NOTE }],
-        { systemPrompt, screenContext },
-        controller.signal
-      );
-      let answerText = "";
-      let answerFinishReason = "unknown";
-      const answerChannelFilter = createStreamingChannelFilter();
-      try {
-        for await (const ev of answer.stream) {
-          if (ev.type === "content") {
-            if (typeof ev.text !== "string" || !ev.text) continue;
-            const text = answerChannelFilter(ev.text);
-            if (!text) continue;
-            answerText += text;
-            yield { type: "content", text };
-          } else if (ev.type === "done") {
-            answerFinishReason = ev.finishReason || "unknown";
-          }
-        }
-      } catch (error) {
-        // The answer is extra: when it fails, the turn ends at the cap.
-        logger.logReasoning("AGENT_STEP_LIMIT_ANSWER_FAILED", {
-          provider: "openwhispr",
-          error: (error as Error)?.message,
-        });
-        yield { type: "done", finishReason: "tool-calls" };
-        return;
-      }
-      if (answer.wasCancelled() || operationWasCancelled()) {
-        yield { type: "done", finishReason: "abort" };
-        return;
-      }
-      if (answerFinishReason === "stop" || answerFinishReason === "tool-calls") {
-        const trailing = answerChannelFilter.finish();
-        if (trailing) {
-          answerText += trailing;
-          yield { type: "content", text: trailing };
-        }
-      }
-      // Checked like any answer, but not asked again: the turn has no steps left.
-      if (config.isUnbackedClaim?.(answerText)) yield { type: "unbacked_claim", retry: false };
-      yield { type: "done", finishReason: "tool-calls" };
-    } finally {
-      release();
-    }
   }
 
   async isAvailable(): Promise<boolean> {
@@ -1965,20 +1573,17 @@ class ReasoningService extends BaseReasoningService {
       // Mirrors processText's precedence: managed access on any dictation scope
       // (cleanup, agent, or translation) outranks manual routes.
       const managedResolutions = DICTATION_INFERENCE_SCOPES.map((scope) =>
-        getManagedScopeResolution(scope, settings.enterpriseSetupMode)
+        getManagedScopeResolution(scope, "manual")
       );
       // A held managed scope still runs its route, which reports the policy
       // message: a command is never pasted as text, nor cleanup/translation skipped silently.
-      if (managedResolutions.some((managed) => managed.kind === "error")) return true;
-      if (managedResolutions.some((managed) => managed.kind === "managed")) {
+      if (managedResolutions.some((managed) => false)) return true;
+      if (managedResolutions.some((managed) => false)) {
         logger.logReasoning("API_KEY_CHECK", { managedEnterprise: true });
         return true;
       }
 
-      if (isCloudCleanupMode()) {
-        logger.logReasoning("API_KEY_CHECK", { cloudCleanupMode: true });
-        return true;
-      }
+      
 
       if (this.hasLanCleanupConfiguration()) {
         logger.logReasoning("API_KEY_CHECK", { lanCleanup: true });

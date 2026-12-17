@@ -1,5 +1,5 @@
-import { usePolicyStore } from "../stores/policyStore";
-import { isConnectorsAllowed, isConnectorsBlockedByOrg } from "../stores/policyRules";
+
+
 
 export interface ConnectorAccess {
   blockedByOrg: boolean;
@@ -12,7 +12,7 @@ export interface ConnectorAccess {
 
 /** Connectors need no OpenWhispr plan or account; only an org (or device) policy turns them off. */
 export function useConnectorAccess(): ConnectorAccess {
-  const blockedByOrg = usePolicyStore(isConnectorsBlockedByOrg);
-  const connectorsAllowed = usePolicyStore(isConnectorsAllowed);
+  const blockedByOrg = false;
+  const connectorsAllowed = true;
   return { blockedByOrg, connectorsAllowed };
 }

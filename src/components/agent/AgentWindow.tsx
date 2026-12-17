@@ -5,14 +5,11 @@ import { BrandMarkIcon } from "../dictation/BrandMarkIcon";
 import AssistantNoteUndoListener from "../notes/AssistantNoteUndoListener";
 import { mirrorActiveAccountScope } from "../../lib/accountScopeMirror";
 import { subscribeAuthBoundary } from "../../lib/authRequestContext";
-import { usePolicyStore } from "../../stores/policyStore";
-import {
-  isInferenceRouteCurrent,
-  subscribeInferenceRouteChange,
-} from "../../stores/enterpriseIdentityStore";
-import { isAgentAllowed, isScreenContextAllowed } from "../../stores/policyRules";
-import { getSettings, isCloudDictationAgentMode } from "../../stores/settingsStore";
-import { resolveAgentAccessRefusal } from "../../helpers/agentAccessPolicy";
+
+
+
+import { getSettings, } from "../../stores/settingsStore";
+
 import { resolveDictationAgentInference } from "../../helpers/dictationAgentInference";
 import {
   CARDS_WITHOUT_DISMISS,
@@ -183,14 +180,12 @@ function replyToCard(card: PendingCard, text: string, take: ReplyTake): boolean 
 }
 
 async function captureRequestScreen(): Promise<ChatImageAttachment | null> {
-  if (!getSettings().voiceAgentScreenContext || !isScreenContextAllowed(usePolicyStore.getState()))
+  if (!getSettings().voiceAgentScreenContext)
     return null;
   try {
-    const preuploadCloud = isCloudDictationAgentMode();
+    
     const image = await Promise.race([
-      preuploadCloud
-        ? window.electronAPI?.captureScreenContext?.({ preuploadCloud: true })
-        : window.electronAPI?.captureScreenContext?.(),
+      (window.electronAPI?.captureScreenContext?.()),
       delay(PRESS_CAPTURE_WAIT_MS).then(() => null),
     ]);
     return image
@@ -219,10 +214,9 @@ export default function AgentWindow() {
     stateRef.current = agentWindowReducer(stateRef.current, action);
     setState(stateRef.current);
   }, []);
-  const agentAllowed = usePolicyStore(isAgentAllowed);
-  const policyStatus = usePolicyStore((policy) => policy.status);
-  const policyResolved =
-    policyStatus === "idle" || policyStatus === "managed" || policyStatus === "unmanaged";
+  
+  
+  
   // An i18n key explaining why the assistant can't run, shown in the modal.
   const [refusal, setRefusal] = useState<string | null>(null);
 
@@ -471,12 +465,12 @@ export default function AgentWindow() {
   busyRef.current = busy;
 
   const refuseIfRestricted = useCallback(() => {
-    const reason = resolveAgentAccessRefusal({ agentAllowed, policyResolved });
+    const reason = null;
     if (!reason) return false;
     setRefusal(reason);
     dispatch({ type: "show", layout: "modal", input: "keyboard" });
     return true;
-  }, [agentAllowed, dispatch, policyResolved]);
+  }, [true, dispatch, false]);
 
   const submit = useCallback(
     (text: string, typed: boolean, extras?: RequestExtras) => {
@@ -626,7 +620,7 @@ export default function AgentWindow() {
         (target.kind === "external" &&
           (extras.selectedContext?.text !== target.text ||
             !resolveDictationAgentInference(getSettings(), {
-              isCloudAgent: isCloudDictationAgentMode(),
+              isCloudAgent: false,
             }).reachable))
       ) {
         submit(text, false, caret ? { ...extras, caretSessionId: caret.sessionId } : extras);
@@ -942,7 +936,7 @@ export default function AgentWindow() {
       dispatch({ type: "setDraft", draft: "" });
     };
     // A take or draft begun on the agent's managed route never goes to another provider.
-    const offRoute = subscribeInferenceRouteChange(reset, "dictationAgent");
+    const offRoute = () => {};
     const offAuth = subscribeAuthBoundary(reset);
     return () => {
       offRoute();
@@ -1060,17 +1054,7 @@ export default function AgentWindow() {
     },
     command: (command) => {
       // Spoken on a managed route this window has since left: it says so rather than answer.
-      if (
-        command.inferenceRoute !== undefined &&
-        !isInferenceRouteCurrent(command.inferenceRoute, "dictationAgent", command.workspaceId)
-      ) {
-        if (!stateRef.current.visible) dispatch({ type: "show", layout: "pill", input: "voice" });
-        dispatch({
-          type: "notice",
-          notice: "hooks.audioRecording.commandWorkspaceChanged.description",
-        });
-        return;
-      }
+      
       if (refuseIfRestricted()) return;
       setRefusal(null);
       if (!stateRef.current.visible) dispatch({ type: "show", layout: "pill", input: "voice" });
@@ -1449,18 +1433,13 @@ export default function AgentWindow() {
           </AgentModal>
         ) : state.layout === "typing" ? (
           <>
-            {/* A command held while a card waits brings this back; typing here
-                stops the timed opening. */}
+            
             <div onKeyDown={nudge.cancel}>{composer(false)}</div>
             {pill("typing")}
           </>
         ) : standalone && pendingCard ? (
           <>
-            {/* The same card as in the modal, so what the user picked carries
-                over. Moving the pointer over it stops the timed opening, as
-                starting on it does. Neither focus (the window can be given it)
-                nor a card laid out under a resting cursor counts: Chromium
-                replays that position as a pointerenter with no movement. */}
+            
             <div
               ref={cardFrameRef}
               onPointerMove={(event) => {
@@ -1476,7 +1455,7 @@ export default function AgentWindow() {
           pill("compact")
         )}
       </div>
-      {/* The assistant edits notes from here; its Undo shows once this window has focus. */}
+      
       <AssistantNoteUndoListener />
     </div>
   );

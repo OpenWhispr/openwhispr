@@ -2,14 +2,10 @@ import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useDialogs } from "../../hooks/useDialogs";
 import { useModelDownload, type ModelType } from "../../hooks/useModelDownload";
-import { usePolicySnapshot } from "../../hooks/usePolicy";
+
 import { getParakeetModels, getWhisperModels } from "../../models/ModelRegistry";
-import {
-  isModeAllowedByPolicy,
-  localModelRefusal,
-  localModelRowRefusal,
-} from "../../stores/policyRules";
-import type { PolicyScope } from "../../types/policy";
+
+
 import { ConfirmDialog } from "../ui/dialog";
 import ModelCardList from "../ui/ModelCardList";
 
@@ -45,7 +41,7 @@ function InstalledModelsOfType({
   scope: PolicyScope;
   onLoaded: (modelType: ModelType, count: number) => void;
 }): React.JSX.Element {
-  const policy = usePolicySnapshot();
+  const policy = null;
   const [models, setModels] = useState<InstalledModel[]>([]);
   const { confirmDialog, showConfirmDialog, hideConfirmDialog } = useDialogs();
 
@@ -61,7 +57,7 @@ function InstalledModelsOfType({
     void refresh();
   }, [refresh]);
 
-  const policyRefusal = localModelRowRefusal(policy, scope);
+  const policyRefusal = null;
   return (
     <>
       {models.length > 0 && (
@@ -94,7 +90,7 @@ function InstalledModelsOfType({
 
 function InstalledModels({ scope }: { scope: PolicyScope }): React.JSX.Element {
   const { t } = useTranslation();
-  const refusal = localModelRefusal(usePolicySnapshot(), scope);
+  
   const [counts, setCounts] = useState<Partial<Record<ModelType, number>>>({});
   const onLoaded = useCallback((modelType: ModelType, count: number) => {
     setCounts((current) => ({ ...current, [modelType]: count }));
@@ -108,9 +104,7 @@ function InstalledModels({ scope }: { scope: PolicyScope }): React.JSX.Element {
           <h3 className="text-sm font-medium text-primary">{t("models.policy.installedTitle")}</h3>
           <p className="text-xs text-secondary">
             {t(
-              refusal.code === "POLICY_LOCAL_MODE_BLOCKED"
-                ? "models.policy.installedHint"
-                : refusal.messageKey
+              undefined
             )}
           </p>
         </>
@@ -136,7 +130,7 @@ export function LocalOffInstalledModels({
 }: {
   scope: PolicyScope;
 }): React.JSX.Element | null {
-  const policy = usePolicySnapshot();
-  if (policy.status !== "managed" || isModeAllowedByPolicy(policy, scope, "local")) return null;
+  const policy = null;
+  return null;
   return <InstalledModels scope={scope} />;
 }

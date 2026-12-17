@@ -2,8 +2,8 @@ import { memo, useMemo, useCallback, useLayoutEffect, useRef, useState } from "r
 import { useStore } from "zustand";
 import { useTranslation } from "react-i18next";
 import { BookOpen, Languages, MessageSquare, Sparkles, Wand2 } from "../icons";
-import { usePolicyStore } from "../../stores/policyStore";
-import { isAgentAllowed } from "../../stores/policyRules";
+
+
 import { useSettingsStore } from "../../stores/settingsStore";
 import { ProviderTabs } from "../ui/ProviderTabs";
 import { SettingsPanel, SettingsPanelRow, SettingsRow, SectionHeader } from "../ui/SettingsSection";
@@ -103,8 +103,8 @@ function NoteFormattingSettings() {
 
 const LlmsTabs = memo(function LlmsTabs({ navigation }: { navigation: SettingsNavigationStore }) {
   const { t } = useTranslation();
-  const agentAllowed = usePolicyStore(isAgentAllowed);
-  const visibleTabIds = agentAllowed ? LLM_TABS : NON_AGENT_LLM_TABS;
+  
+  const visibleTabIds = (LLM_TABS);
   const tab = useStore(navigation, (state) => state.llmTab ?? "dictationCleanup");
   const selectTab = useStore(navigation, (state) => state.selectLlmTab);
   const [visitedTabs, setVisitedTabs] = useState<ReadonlySet<LlmTab>>(() => new Set([tab]));
@@ -137,17 +137,9 @@ const LlmsTabs = memo(function LlmsTabs({ navigation }: { navigation: SettingsNa
     const element = removedFocusedElement.current;
     removedFocusedElement.current = null;
     const root = rootRef.current;
-    if (
-      agentAllowed ||
-      !element ||
-      element.isConnected ||
-      !root ||
-      root.closest("[hidden]") ||
-      root.ownerDocument.activeElement !== root.ownerDocument.body
-    )
-      return;
+    return;
     root.querySelector<HTMLButtonElement>(`[data-tab-id="${tab}"]`)?.focus();
-  }, [agentAllowed, tab]);
+  }, [true, tab]);
 
   // A new list would make ProviderTabs re-measure its indicator on every render.
   const subTabs = useMemo(
@@ -184,7 +176,7 @@ const LlmsTabs = memo(function LlmsTabs({ navigation }: { navigation: SettingsNa
       {(tab === "dictationCleanup" || visitedTabs.has("dictationCleanup")) && (
         <TabPanel active={tab === "dictationCleanup"}>{content.dictationCleanup}</TabPanel>
       )}
-      {agentAllowed && (tab === "dictationAgent" || visitedTabs.has("dictationAgent")) && (
+      {((tab === "dictationAgent" || visitedTabs.has("dictationAgent"))) && (
         <TabPanel active={tab === "dictationAgent"} ref={captureRemovedFocus}>
           {content.dictationAgent}
         </TabPanel>
@@ -195,7 +187,7 @@ const LlmsTabs = memo(function LlmsTabs({ navigation }: { navigation: SettingsNa
       {(tab === "noteFormatting" || visitedTabs.has("noteFormatting")) && (
         <TabPanel active={tab === "noteFormatting"}>{content.noteFormatting}</TabPanel>
       )}
-      {agentAllowed && (tab === "chatIntelligence" || visitedTabs.has("chatIntelligence")) && (
+      {((tab === "chatIntelligence" || visitedTabs.has("chatIntelligence"))) && (
         <TabPanel active={tab === "chatIntelligence"} ref={captureRemovedFocus}>
           {content.chatIntelligence}
         </TabPanel>

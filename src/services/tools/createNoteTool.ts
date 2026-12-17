@@ -9,7 +9,6 @@ import {
   resolveSpace,
   teamspaceMatches,
 } from "./utils";
-import { syncService } from "../SyncService.js";
 import { readActiveWorkspaceId } from "../../stores/workspaceStore";
 import { captureNoteWriteGuard, type NoteScope } from "./noteScope";
 import { requestNoteApproval, type NoteCommitResult } from "../../stores/noteApprovalStore";
@@ -143,7 +142,6 @@ export function createCreateNoteTool(scope: NoteScope): ToolDefinition {
         await scope.protectNotes?.([result.note]).catch((error) => {
           if (!context?.signal.aborted) throw error;
         });
-        syncService.debouncedPush("note", result.note.id);
 
         const suffix = folderCreated ? ` in new folder "${folderName}"` : "";
         return {
@@ -241,7 +239,6 @@ async function createInTeamspace(
     const note = result.note;
     saved = note;
     await scope.protectNotes?.([note]).catch(() => {});
-    syncService.debouncedPush("note", note.id);
     return { ok: true };
   };
 

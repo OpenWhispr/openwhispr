@@ -1,7 +1,5 @@
 const { app, screen, BrowserWindow, dialog, ipcMain } = require("electron");
 const debugLogger = require("./debugLogger");
-const tokenStore = require("./tokenStore");
-const accountScopeBinding = require("./accountScopeBinding");
 const {
   describeMeetingNote,
   meetingDestinationContext,
@@ -311,21 +309,6 @@ class WindowManager {
     }
   }
 
-  // Every token or account change retires the prompt first, so only the
-  // current binding has to agree with the database's account.
-  hasMeetingNotificationScope() {
-    const database = this.meetingDetectionEngine?.databaseManager;
-    if (!database) return false;
-    const state = tokenStore.getState();
-    // A token without a valid binding scopes like no token (signed out).
-    const boundAccountId = state.token
-      ? (accountScopeBinding.resolveActiveAccountScope({
-          ...state,
-          binding: accountScopeBinding.read(),
-        })?.accountId ?? null)
-      : null;
-    return boundAccountId === database.activeAccountId;
-  }
 
   captureMeetingNotificationOwner(sender) {
     const owner = this._meetingNotificationOwner;
@@ -342,8 +325,7 @@ class WindowManager {
       !this._onboardingActive &&
       owner.detection &&
       this.meetingDetectionEngine?.activeDetections?.get(owner.prompt.detectionId) ===
-        owner.detection &&
-      this.hasMeetingNotificationScope()
+        owner.detection
     );
   }
 

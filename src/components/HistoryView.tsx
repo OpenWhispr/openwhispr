@@ -16,8 +16,8 @@ import { formatDateGroup } from "../utils/dateFormatting";
 import { useUpcomingEvents } from "../hooks/useUpcomingEvents";
 import UpcomingMeetings from "./UpcomingMeetings";
 import { useSettingsStore } from "../stores/settingsStore";
-import { effectiveLocalHistoryEnabled } from "../stores/policyRules";
-import { usePolicyStore } from "../stores/policyStore";
+
+
 import { useToneStylePrompt } from "../hooks/useToneStylePrompt";
 import ToneStyleBanner from "./toneStyle/ToneStyleBanner";
 import ToneStyleSetupDialog from "./toneStyle/ToneStyleSetupDialog";
@@ -67,9 +67,7 @@ function HistoryView({
   const { t } = useTranslation();
   const locale = useUiLocale();
   const personalDataRetentionEnabled = useSettingsStore((s) => s.dataRetentionEnabled);
-  const dataRetentionEnabled = usePolicyStore((policyState) =>
-    effectiveLocalHistoryEnabled(policyState, personalDataRetentionEnabled)
-  );
+  const dataRetentionEnabled = personalDataRetentionEnabled;
   const { events, isLoading: eventsLoading, isConnected } = useUpcomingEvents();
   const toneStylePrompt = useToneStylePrompt();
   const [wrappedDismissed, setWrappedDismissed] = useState(
@@ -129,7 +127,7 @@ function HistoryView({
 
   return (
     <div className={cn(PAGE_CONTENT_WIDTH_CLASS, "px-6 pt-4 pb-6")}>
-      {/* Hidden until the first load settles, so a returning user isn't greeted as new. */}
+      
       <h2 className={cn("mb-4 text-xl text-primary", isLoading && !hasHistory && "invisible")}>
         {firstName ? (
           <BidiInterpolatedText
@@ -169,7 +167,7 @@ function HistoryView({
         onOpenChange={toneStylePrompt.setDialogOpen}
         onOpenSettings={onOpenSettings}
       />
-      {/* The Tone & Style banner offers to turn cleanup on itself. */}
+      
       {!useCleanupModel && !aiCTADismissed && !toneStylePrompt.showBanner && (
         <div className="mb-3 relative rounded-lg border border-brand-solid/20 bg-brand-solid/5 dark:bg-brand-solid/10 p-3">
           <button
@@ -276,8 +274,7 @@ function HistoryView({
           )}
         </div>
 
-        {/* With history, drop the day cards by one date row (pt-2 + text-sm line + pb-2.5) so
-            the first one lines up with the first transcription. */}
+        
         <div className={cn("hidden w-80 shrink-0 md:block", history.length > 0 && "pt-[2.375rem]")}>
           <UpcomingMeetings
             events={events}

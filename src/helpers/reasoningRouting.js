@@ -8,7 +8,7 @@ export function deriveReasoningMode(cloudMode, provider) {
   if (cloudMode === "byok") {
     return provider === "custom" ? "self-hosted" : "providers";
   }
-  return "openwhispr";
+  return "local";
 }
 
 // Whether a scope may borrow the fallback scope's API key along with its endpoint.
@@ -74,6 +74,6 @@ export function buildCortiOnboardingPayloads(
           cleanupModel: cortiModel,
           cleanupCloudMode: "byok",
         }
-      : { useCleanupModel: true, cleanupCloudMode: "openwhispr" };
+      : { useCleanupModel: false, cleanupProvider: "", cleanupModel: "", cleanupMode: "local" };
   return { transcription, reasoning };
 }

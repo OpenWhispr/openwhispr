@@ -15,7 +15,6 @@ export interface FeedbackDiagnostics {
   locale?: string;
   transcription?: string;
   cleanup?: string;
-  plan?: string;
 }
 
 export const FEEDBACK_DIAGNOSTIC_KEYS = [
@@ -24,7 +23,6 @@ export const FEEDBACK_DIAGNOSTIC_KEYS = [
   "locale",
   "transcription",
   "cleanup",
-  "plan",
 ] as const satisfies readonly (keyof FeedbackDiagnostics)[];
 
 interface Engine {

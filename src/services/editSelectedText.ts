@@ -20,8 +20,8 @@ import { appendScreenContextSuffix, resolvePrompt } from "../config/prompts";
 import { formatActiveWindowSuffix } from "../utils/activeWindowContext";
 import { getDictionaryHintWords } from "../utils/snippets";
 import { getAgentName } from "../utils/agentName";
-import { usePolicyStore } from "../stores/policyStore";
-import { isScreenContextAllowed } from "../stores/policyRules";
+
+
 import {
   findAppRuleById,
   resolveDictationToneStyle,
@@ -55,18 +55,18 @@ export async function editSelectedText(
     isProviderImageWired: providerSupportsImages,
   });
   const provider = resolveModeProvider({
-    isCloud: settings.isSignedIn && target.mode === "openwhispr",
+    isCloud: settings.isSignedIn,
     mode: target.mode,
     provider: target.provider,
   });
   const local = provider === "local";
   const screenContext =
-    attachment && attachScreenContext && isScreenContextAllowed(usePolicyStore.getState())
+    attachment && attachScreenContext
       ? { data: attachment.image, mediaType: attachment.mediaType }
       : undefined;
   // Cloud's vision chain can omit a nonce, and /reason does not expose its
   // finish reason. JSON rejects interrupted strings without server finish metadata.
-  const usesJsonResponse = local || (provider === "openwhispr" && Boolean(screenContext));
+  const usesJsonResponse = local;
   const marker = usesJsonResponse ? "" : createSelectionCompletionMarker();
   const dictionary = getDictionaryHintWords(settings);
   const matchedRule = findAppRuleById(settings.appDictationRules, matchedRuleId);

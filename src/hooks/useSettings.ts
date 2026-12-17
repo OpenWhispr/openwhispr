@@ -21,16 +21,10 @@ import type {
   SelfHostedType,
 } from "../types/electron";
 import type { GeminiTranscriptionMode } from "../utils/gemini.js";
-import type { SharedHintWords } from "../utils/sharedDictionaryHints";
-import {
-  effectiveAudioRetentionDays,
-  effectiveLocalHistoryEnabled,
-  isLocalHistoryPolicyResolved,
-  isPolicySettled,
-} from "../stores/policyRules";
-import { useEnterpriseIdentityStore } from "../stores/enterpriseIdentityStore";
-import { usePolicyStore } from "../stores/policyStore";
-import { usePolicySnapshot } from "./usePolicy";
+
+
+
+
 
 export interface TranscriptionSettings {
   uiLanguage: string;
@@ -58,8 +52,6 @@ export interface TranscriptionSettings {
   remoteTranscriptionModel: string;
   customDictionary: string[];
   snippets: Snippet[];
-  // Teammates' words, already filtered to what may reach the prompt (see selectSharedHintWords).
-  sharedDictionaryHints: SharedHintWords;
   assemblyAiStreaming: boolean;
   showTranscriptionPreview: boolean;
 }
@@ -124,8 +116,6 @@ export interface ApiKeySettings {
 }
 
 export interface PrivacySettings {
-  cloudBackupEnabled: boolean;
-  insightsSyncEnabled: boolean;
   telemetryEnabled: boolean;
   audioRetentionDays: number;
   transcriptRetentionDays: number;
@@ -210,17 +200,13 @@ function useSettingsLifecycle(): AutoLearnCorrectionsValue {
   const audioRetentionDays = useSettingsStore((settings) => settings.audioRetentionDays);
   const transcriptRetentionDays = useSettingsStore((settings) => settings.transcriptRetentionDays);
   const dataRetentionEnabled = useSettingsStore((settings) => settings.dataRetentionEnabled);
-  const enforcedAudioRetentionDays = usePolicyStore((policyState) =>
-    effectiveAudioRetentionDays(policyState, audioRetentionDays)
-  );
+  const enforcedAudioRetentionDays = audioRetentionDays;
   // Sent alongside the periods because the main process reconstructs Insights
   // history from stored transcripts, and that must answer to the same switch.
-  const enforcedDataRetentionEnabled = usePolicyStore((policyState) =>
-    effectiveLocalHistoryEnabled(policyState, dataRetentionEnabled)
-  );
+  const enforcedDataRetentionEnabled = dataRetentionEnabled;
   // Reported alongside the value because history reconstruction reads that
   // switch as consent, and until the policy settles it is only a default.
-  const localHistoryPolicyResolved = usePolicyStore(isLocalHistoryPolicyResolved);
+  const localHistoryPolicyResolved = true;
   useEffect(() => {
     window.electronAPI?.syncRetentionSettings?.({
       audioRetentionDays: enforcedAudioRetentionDays,
@@ -232,7 +218,7 @@ function useSettingsLifecycle(): AutoLearnCorrectionsValue {
     enforcedAudioRetentionDays,
     transcriptRetentionDays,
     enforcedDataRetentionEnabled,
-    localHistoryPolicyResolved,
+    true,
   ]);
 
   // Sync startup pre-warming preferences to main process. Every window sends
@@ -242,21 +228,16 @@ function useSettingsLifecycle(): AutoLearnCorrectionsValue {
   const unloadTranscriptionModelWhenIdle = useSettingsStore(
     (settings) => settings.unloadTranscriptionModelWhenIdle
   );
-  const policySnapshot = usePolicySnapshot();
+  
   const dictationSpeechPrefs = useSettingsStore(
-    useShallow((state) => selectDictationSpeechPrefs(state, policySnapshot))
+    useShallow((state) => selectDictationSpeechPrefs(state))
   );
   const localServerPrefs = useSettingsStore(
-    useShallow((state) => selectLocalServerPrefs(state, policySnapshot))
+    useShallow((state) => selectLocalServerPrefs(state))
   );
   // Also observe managed route changes, which change these prefs without a settings
   // write, so assigning or removing a managed provider updates the main process.
-  useEnterpriseIdentityStore(
-    useShallow(() => ({
-      ...selectLocalServerPrefs(useSettingsStore.getState(), policySnapshot),
-      ...selectDictationSpeechPrefs(useSettingsStore.getState(), policySnapshot),
-    }))
-  );
+  
   const localCleanupPrompt = useSettingsStore((state) => {
     if (
       !localServerPrefs.useCleanupModel ||
@@ -303,7 +284,7 @@ function useSettingsLifecycle(): AutoLearnCorrectionsValue {
       cleanupEnglishVariant
     );
   });
-  const policySettled = isPolicySettled(policySnapshot);
+  const policySettled = true;
   // A sign-out before the policy fetch starts leaves the policy idle, so only
   // the cleared account scope says this window's deferred sync can now apply.
   const [signOuts, setSignOuts] = useState(0);
@@ -342,7 +323,7 @@ function useSettingsLifecycle(): AutoLearnCorrectionsValue {
     localCleanupPrompt,
     keepLocalModelLoaded,
     unloadTranscriptionModelWhenIdle,
-    policySettled,
+    true,
     signOuts,
   ]);
 

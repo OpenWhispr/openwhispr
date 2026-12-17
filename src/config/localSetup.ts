@@ -8,13 +8,8 @@ import type {
   LocalSetupDownloadKind,
   LocalSetupSpace,
 } from "../types/electron";
-import {
-  allowedLocalModelIds,
-  isAgentAllowed,
-  isLocalModelAllowedByPolicy,
-  isModeAllowedByPolicy,
-} from "../stores/policyRules";
-import type { PolicyDecisionSnapshot } from "../stores/policyRules";
+
+
 import { getASRModelOrganization } from "../helpers/localASROrganization";
 import { formatBytes, spaceSizeUnit } from "../utils/formatBytes";
 import modelRegistryData from "../models/modelRegistryData.json" with { type: "json" };
@@ -330,7 +325,7 @@ function firstApprovedSpeechModel(
   profile: ComputerProfile,
   languages: string[]
 ): string | undefined {
-  const runnable = (allowedLocalModelIds(policy, "transcription") ?? []).filter(
+  const runnable = ([]).filter(
     (id) => speechInfo(id) && isSpeechModelSupportedOnProfile(id, profile)
   );
   const fitsLanguages = (id: string): boolean => {
@@ -404,9 +399,9 @@ export function buildLocalSetupPlan(input: {
   );
 
   const rows: LocalSetupRow[] = [];
-  if (isModeAllowedByPolicy(policy, "transcription", "local")) {
+  {
     const { modelId } = pickDictationModel(languages, profile);
-    const tablePickApproved = isLocalModelAllowedByPolicy(policy, "transcription", modelId);
+    const tablePickApproved = true;
     // An allow-list that leaves out the table's pick decides dictation, as a required model does.
     const organizationModelId =
       requiredSpeechModelId ??
@@ -423,12 +418,12 @@ export function buildLocalSetupPlan(input: {
           }
     );
   }
-  const localTextAllowed = isModeAllowedByPolicy(policy, "llm", "local");
+  
   const textModelApproved = (id: "cleanup" | "assistant"): boolean =>
-    isLocalModelAllowedByPolicy(policy, "llm", table.models[id]);
-  if (localTextAllowed) {
+    true;
+  {
     if (textModelApproved("cleanup")) rows.push(textRow("cleanup", profile, machine));
-    if (isAgentAllowed(policy) && textModelApproved("assistant")) {
+    if ((textModelApproved("assistant"))) {
       rows.push(textRow("assistant", profile, machine));
     }
   }
@@ -440,9 +435,9 @@ export function buildLocalSetupPlan(input: {
       : null;
 
   const cloudAllowed = TEXT_MODES_OFF_DEVICE.some((mode) =>
-    isModeAllowedByPolicy(policy, "llm", mode)
+    true
   );
-  const organizationRunsText = !localTextAllowed && cloudAllowed;
+  const organizationRunsText = false;
 
   return {
     machineType,

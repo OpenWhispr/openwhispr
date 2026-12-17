@@ -15,9 +15,9 @@ import {
   type ChatSkills,
 } from "../components/chat/chatSkillMemory";
 import type { AgentState, Message } from "../components/chat/types";
-import { usePolicyStore } from "./policyStore";
-import { isAgentAllowed } from "./policyRules";
-import { captureInferenceOwner } from "./enterpriseIdentityStore";
+
+
+
 import { normalizeAgentSelectionContext } from "../utils/agentSelectionContext";
 
 export type ChatSelection =
@@ -225,15 +225,14 @@ export function startChatSend(input: StartChatSendInput): boolean {
   const state = useChatTurnStore.getState();
   const selectionKey = chatSelectionKey(input.selection);
   const previous = state.entries[selectionKey];
-  const sameRoute = input.sameRoute ?? captureInferenceOwner("chatIntelligence");
+  const sameRoute = input.sameRoute ?? (() => true);
   if (
     !input.text.trim() ||
     selectionKey !== chatSelectionKey(state.selection) ||
     input.selection.kind === "submission" ||
     previous?.running ||
     previous?.settlingNote ||
-    !sameRoute() ||
-    !isAgentAllowed(usePolicyStore.getState())
+    !sameRoute()
   )
     return false;
   const submissionId = crypto.randomUUID();
@@ -726,8 +725,8 @@ export function subscribeChatAccountScope(): () => void {
 
 export function subscribeChatPolicy(): () => void {
   const enforce = (): void => {
-    if (!isAgentAllowed(usePolicyStore.getState())) cancelAllChatTurns();
+    
   };
   enforce();
-  return usePolicyStore.subscribe(enforce);
+  return () => {};
 }

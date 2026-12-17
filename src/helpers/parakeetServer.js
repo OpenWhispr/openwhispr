@@ -1,4 +1,4 @@
-const { runLocalModelOperation, localModelOperationSignal } = require("./localModelPolicyGate");
+
 const fs = require("fs");
 const path = require("path");
 const debugLogger = require("./debugLogger");
@@ -230,17 +230,11 @@ class ParakeetServerManager {
   async transcribe(audioBuffer, options = {}) {
     const stopSignal = this.stopSignal;
     const signal = options.signal ? AbortSignal.any([options.signal, stopSignal]) : stopSignal;
-    return runLocalModelOperation(
-      this,
-      "transcription",
-      options.modelName ?? "",
-      () =>
+    return (() =>
         this._policyAllowedTranscribe(audioBuffer, {
           ...options,
-          signal: localModelOperationSignal(this, signal),
-        }),
-      { onAbort: () => !stopSignal.aborted && this.stopServer() }
-    );
+          signal: signal,
+        }))();
   }
 
   async _policyAllowedTranscribe(audioBuffer, options = {}) {

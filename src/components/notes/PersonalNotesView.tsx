@@ -5,10 +5,8 @@ import { Plus, Sparkles } from "../icons";
 import { useToast } from "../ui/useToast";
 import { PanelResizeHandle } from "../ui/PanelResizeHandle";
 import NoteEditor from "./NoteEditor";
-import { DeviceNoteView } from "./DeviceNoteView";
 import SpacesTree from "./SpacesTree";
 import { ContainerOverview } from "./overview/ContainerOverview";
-import NotesStructureIntroDialog from "./NotesStructureIntroDialog";
 import ActionManagerDialog, { type ActionManagerRequest } from "./ActionManagerDialog";
 import AddNotesToFolderDialog from "./AddNotesToFolderDialog";
 import { useActionProcessing } from "../../hooks/useActionProcessing";
@@ -29,11 +27,10 @@ import type {
 import { buildNoteRunInput } from "../../helpers/templatePrompts";
 import {
   useSettingsStore,
-  selectIsCloudNoteFormattingMode,
   selectPolicyEffectiveSettings,
   selectResolvedNoteFormatting,
 } from "../../stores/settingsStore";
-import { useManagedScopeResolution } from "../../stores/enterpriseIdentityStore";
+
 import { cn } from "../lib/utils";
 import logger from "../../utils/logger";
 import {
@@ -54,7 +51,6 @@ import {
   resolveNoteRecorder,
   recordingRecorderName,
 } from "../../utils/noteRecorder";
-import { fetchSpaceRoster } from "../../hooks/useSpaceRoster";
 import type { MentionPerson } from "../../utils/mentionMarkdown";
 import type { CalendarAttendee, CalendarEvent } from "../../types/calendar";
 import {
@@ -79,9 +75,6 @@ import {
   openNote,
   wasNoteDeletedHere,
 } from "../../stores/noteStore";
-import { useDeviceNotesStore } from "../../stores/deviceNotesStore";
-import { useWorkspaceStore } from "../../stores/workspaceStore";
-import { isSpaceInWorkspaceScope } from "../../lib/workspaceSelection";
 import {
   useMeetingRecordingStore,
   useIsMeetingMode,
@@ -96,9 +89,7 @@ import {
   rescueRecordingNote,
 } from "../../stores/meetingRecordingStore";
 import { startRecordingForNote, useCreateNote } from "../../hooks/useCreateNote";
-import { useTeamSpacesCapability } from "../../hooks/useTeamSpacesCapability";
-import { useAuth } from "../../hooks/useAuth";
-import { usePolicySnapshot, useTranscriptionContextAllowed } from "../../hooks/usePolicy";
+
 import {
   folderMutationErrorDescription,
   folderPathLabel,
@@ -110,7 +101,6 @@ import { getMeetingNoteRecordingArgs } from "../../helpers/meetingRecordingNote"
 import { handleMeetingRecordingRequest } from "../../helpers/meetingRecordingRequest";
 import { markIntroSeen, NOTES_STRUCTURE_INTRO, shouldShowIntro } from "../../lib/versionedIntro";
 import { useModalGate } from "../../stores/modalGateStore";
-import type { InvitationNotesEntry } from "../../hooks/useInvitationNotesEntry";
 import {
   applyNoteDraftMutation,
   collectPendingNoteWrites,
@@ -185,8 +175,6 @@ interface PersonalNotesViewProps {
     noteSessionId?: string;
   } | null;
   onMeetingRecordingRequestHandled?: () => void;
-  invitationEntry?: InvitationNotesEntry | null;
-  onInvitationEntryHandled?: () => void;
   canAutoStartMeeting: () => boolean;
   /** ControlPanel holds the workspace intro until this view has mounted after a join. */
   notesHandOff?: boolean;
@@ -203,8 +191,6 @@ export default function PersonalNotesView({
   onOpenSettings,
   meetingRecordingRequest,
   onMeetingRecordingRequestHandled,
-  invitationEntry,
-  onInvitationEntryHandled,
   canAutoStartMeeting,
   notesHandOff = false,
   onNotesHandOffDone,
@@ -484,32 +470,19 @@ export default function PersonalNotesView({
     },
     [commitDraft, persistPendingWrites, takePendingSnapshots]
   );
-  const policyState = usePolicySnapshot();
-  const enterpriseSetupMode = useSettingsStore((s) => s.enterpriseSetupMode);
-  const managedNoteFormatting = useManagedScopeResolution("noteFormatting", enterpriseSetupMode);
+
   const noteFormatting = useSettingsStore(
     useShallow((settings) => {
-      const effectiveSettings = selectPolicyEffectiveSettings(settings, policyState);
+      const effectiveSettings = settings;
       return {
-        isCloudMode:
-          managedNoteFormatting.kind === "manual" &&
-          selectIsCloudNoteFormattingMode(effectiveSettings),
-        modelId:
-          managedNoteFormatting.kind === "managed"
-            ? managedNoteFormatting.model
-            : selectResolvedNoteFormatting(effectiveSettings).model,
+
+        modelId: selectResolvedNoteFormatting(effectiveSettings).model,
       };
     })
   );
-  const isCloudMode = noteFormatting.isCloudMode;
+
   const effectiveModelId = noteFormatting.modelId;
-  const { isSignedIn, user } = useAuth();
-  const teamSpacesAvailable = useTeamSpacesCapability(isSignedIn);
-  const isTreeLoading = useIsTreeLoading();
-  const [structureIntroPending, setStructureIntroPending] = useState(() =>
-    shouldShowIntro(localStorage, NOTES_STRUCTURE_INTRO)
-  );
-  const [showStructureIntro, setShowStructureIntro] = useState(false);
+  const user = undefined;
 
   const isTranscribing = useMeetingRecordingStore((s) => s.isRecording);
   const isStoppingRecording = useMeetingRecordingStore((s) => Boolean(s.isStopping));
@@ -521,7 +494,7 @@ export default function PersonalNotesView({
   const sessionSharedMic = useMeetingRecordingStore((s) => s.sessionSharedMic);
   const userTouchedStepper = useMeetingRecordingStore((s) => s.userTouchedStepper);
   const liveSpeakerDetectionActive = useMeetingRecordingStore((s) => s.liveSpeakerDetectionActive);
-  const meetingRecordingAllowed = useTranscriptionContextAllowed("meeting");
+
   const recordingCopy = useMeetingRecordingStore((s) => s.recordingCopy);
 
   // The recording's note vanished and the recording went on in a new note: said once, here.
@@ -544,7 +517,6 @@ export default function PersonalNotesView({
   }, [recordingCopy, t, toast]);
 
   const spaces = useSpaces();
-  const viewNoteId = useDeviceNotesStore((s) => s.viewNoteId);
   const folders = useFolders();
   const activeContext = useActiveContext();
   const overviewSpace = useMemo(
@@ -561,71 +533,6 @@ export default function PersonalNotesView({
 
   useEffect(() => {
     initializeNotesTree();
-  }, []);
-
-  // Due once only the notes tree is still loading; the workspace intro waits for it from then on.
-  const structureIntroDue =
-    structureIntroPending && isSignedIn && teamSpacesAvailable && !isSidePanelLayout;
-  // Arriving via an accepted invitation reopens the structure intro even when
-  // this device has already seen it. It opens once per invitation, when no side
-  // panel is in the way, and holds the gate until then.
-  const [invitationIntroShownFor, setInvitationIntroShownFor] =
-    useState<PersonalNotesViewProps["invitationEntry"]>(null);
-  const invitationIntroDue =
-    invitationEntry != null && !isSidePanelLayout && invitationIntroShownFor !== invitationEntry;
-  useModalGate("notesStructureIntroPending", structureIntroDue || invitationIntroDue);
-
-  useEffect(() => {
-    if (structureIntroDue && !isTreeLoading) setShowStructureIntro(true);
-  }, [structureIntroDue, isTreeLoading]);
-
-  useEffect(() => {
-    if (!invitationIntroDue) return;
-    setShowStructureIntro(true);
-    setInvitationIntroShownFor(invitationEntry);
-  }, [invitationIntroDue, invitationEntry]);
-
-  // Releases ControlPanel's hand-off gate in the same render that opens the structure intro just
-  // above; a due intro already holds its own gate, so the workspace intro never slips in between.
-  useEffect(() => {
-    if (notesHandOff) onNotesHandOffDone?.();
-  }, [notesHandOff, onNotesHandOffDone]);
-
-  // The acceptance modal starts a sync before navigating here. Once the first
-  // space the invitation granted (directly or via a team) appears in the local
-  // mirror, take the user to it instead of leaving the newly shared content
-  // hidden behind Personal.
-  useEffect(() => {
-    if (!invitationEntry) return;
-    const invitedTeamIds = new Set(invitationEntry.teamIds);
-    const invitedSpaceIds = new Set(invitationEntry.spaceIds);
-    // Workspace owners/admins receive implicit access, so their invitation
-    // may enumerate no grants at all. In that case, open the first accessible
-    // team space belonging to the accepted workspace.
-    const anyGrant = invitedTeamIds.size === 0 && invitedSpaceIds.size === 0;
-    const invitedSpace = spaces.find(
-      (space) =>
-        space.kind === "team" &&
-        space.workspace_id === invitationEntry.workspaceId &&
-        space.cloud_space_id != null &&
-        (anyGrant ||
-          invitedSpaceIds.has(space.cloud_space_id) ||
-          space.teams.some((team) => invitedTeamIds.has(team.id)))
-    );
-    if (!invitedSpace) return;
-
-    setActiveNoteId(null);
-    revealContainer(invitedSpace.id, null);
-    setActiveContext(invitedSpace.id, null);
-    onInvitationEntryHandled?.();
-  }, [invitationEntry, onInvitationEntryHandled, spaces]);
-
-  const handleStructureIntroOpenChange = useCallback((open: boolean) => {
-    setShowStructureIntro(open);
-    if (!open) {
-      markIntroSeen(localStorage, NOTES_STRUCTURE_INTRO);
-      setStructureIntroPending(false);
-    }
   }, []);
 
   const activeNote = useActiveNote();
@@ -898,14 +805,7 @@ export default function PersonalNotesView({
       });
       // A refused move leaves the open note where it is.
       if (noteId !== activeNoteId || result?.success === false) return result;
-      // The view follows the open note within the workspace. Moved to another workspace's
-      // Private, the note closes: following it there would switch workspace.
-      const { activeWorkspaceId, workspaces, defaultWorkspaceId } = useWorkspaceStore.getState();
-      const space = getSpacesValue().find((s) => s.id === target.spaceId);
-      if (
-        space &&
-        isSpaceInWorkspaceScope(space, activeWorkspaceId, workspaces, defaultWorkspaceId)
-      ) {
+      if (getSpacesValue().some((s) => s.id === target.spaceId)) {
         setActiveContext(target.spaceId, target.folderId);
         revealContainer(target.spaceId, target.folderId);
       } else {
@@ -1097,15 +997,8 @@ export default function PersonalNotesView({
       let hasPlainTranscript = false;
       let knownPeople: MentionPerson[] = [];
       if (transcriptText) {
-        const recordedByUser = isNoteRecorder(targetNote, user?.id);
-        const noteSpace = spaces.find((s) => s.id === targetNote.space_id);
-        const recorderId = noteRecorderUserId(targetNote);
-        const recorder =
-          !recordedByUser && recorderId && noteSpace?.kind === "team" && noteSpace.cloud_space_id
-            ? ((await fetchSpaceRoster(noteSpace.cloud_space_id).catch(() => [])).find(
-                (member) => member.user_id === recorderId
-              ) ?? null)
-            : null;
+        const recordedByUser = true,
+          recorder = undefined;
         const identity: MeetingIdentity = resolveNoteRecorder({
           recordedByUser,
           user,
@@ -1120,7 +1013,7 @@ export default function PersonalNotesView({
           for (const m of mappingRows) speakerMappings[m.speaker_id] = m.display_name;
 
           const selfLabel = recorderLlmLabel(identity, recordedByUser, t);
-          const viewerLabel = user?.name?.trim() || user?.email?.trim() || t("notes.speaker.you");
+          const viewerLabel = t("notes.speaker.you");
           meetingContext = buildMeetingContext(identity, selfLabel);
           formattedTranscript = buildLlmTranscript(
             segments,
@@ -1157,7 +1050,7 @@ export default function PersonalNotesView({
       }
       const contentHash = makeContentHash(`${noteContent}\n${rawTranscript}`);
       const runOptions = {
-        isCloudMode,
+        
         modelId: effectiveModelId,
         isMeetingNote,
         hasPlainTranscript,
@@ -1181,7 +1074,7 @@ export default function PersonalNotesView({
         actionFailed: t("notes.actions.errors.actionFailed"),
       });
     },
-    [activeNoteId, effectiveModelId, isCloudMode, runAction, spaces, t, user]
+    [activeNoteId, effectiveModelId,  runAction, spaces, t, user]
   );
 
   const runNoteAction = useCallback(
@@ -1208,7 +1101,7 @@ export default function PersonalNotesView({
     for (const [noteIdKey, pendingAction] of entries) {
       const noteId = Number(noteIdKey);
       if (!Number.isFinite(noteId)) continue;
-      if (viewNoteId == null && editorNote?.id === noteId) continue;
+      if (editorNote?.id === noteId) continue;
       if (diarizingNoteIds[noteIdKey]) continue;
       if ((isTranscribing || isStoppingRecording) && recordingNoteId === noteId) continue;
       if (
@@ -1249,7 +1142,6 @@ export default function PersonalNotesView({
     pendingSummariesByNote,
     recordingNoteId,
     runNoteActionForNote,
-    viewNoteId,
   ]);
 
   return (
@@ -1294,15 +1186,12 @@ export default function PersonalNotesView({
             onMoveNote={handleMoveNote}
             onCreateFolderAndMove={handleCreateFolderAndMove}
             onNewNote={createNoteIn}
-            onShowStructureIntro={() => setShowStructureIntro(true)}
           />
         </div>
       </div>
 
       <div className="flex-1 flex flex-col min-w-0 min-h-0">
-        {viewNoteId != null ? (
-          <DeviceNoteView id={viewNoteId} />
-        ) : editorNote ? (
+        {editorNote ? (
           <NoteEditor
             key={editorNote.id}
             note={editorNote}
@@ -1311,7 +1200,7 @@ export default function PersonalNotesView({
             isSaving={isSaving}
             isRecording={isActiveNoteRecording}
             isProcessing={isActiveNoteStopping}
-            recordingAllowed={meetingRecordingAllowed}
+            recordingAllowed={true}
             onStartRecording={startRecording}
             onStopRecording={stopRecording}
             onExportNote={handleExportNote}
@@ -1479,8 +1368,7 @@ export default function PersonalNotesView({
                     <Plus size={11} />
                     {t("notes.empty.createNote")}
                   </button>
-                  {/* AddNotesToFolderDialog only mounts for folder contexts —
-                      space-root empty states offer just "Create note". */}
+
                   {activeFolderId != null && (
                     <button
                       onClick={() => setShowAddNotesDialog(true)}
@@ -1520,11 +1408,6 @@ export default function PersonalNotesView({
         initialKind={managerRequest?.kind ?? "template"}
         initialActionId={managerRequest?.actionId ?? null}
         initialCreate={managerRequest?.create ?? false}
-      />
-
-      <NotesStructureIntroDialog
-        open={showStructureIntro}
-        onOpenChange={handleStructureIntroOpenChange}
       />
     </div>
   );

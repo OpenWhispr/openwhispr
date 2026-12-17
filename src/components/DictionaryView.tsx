@@ -91,8 +91,8 @@ import {
 import { getSherpaHotwordsScore, MAX_SHERPA_HOTWORDS } from "../utils/sherpaHotwords";
 import { getParakeetModelInfo } from "../models/ModelRegistry";
 import { workspaceCan } from "../lib/capabilities";
-import { usePolicySnapshot } from "../hooks/usePolicy";
-import { useManagedScopeResolution } from "../stores/enterpriseIdentityStore";
+
+
 import { isOpenRouterEndpoint, resolveTranscriptionRoute } from "../helpers/transcriptionRoute";
 
 interface DragonImportScope {
@@ -341,15 +341,15 @@ function DictionaryPage({
   // resolved the way dictation resolves it (audioManager.resolveBatchRoute).
   // OpenWhispr Cloud and managed workspaces get the dictionary their own way,
   // local Whisper as a prompt and measured sherpa models as hotwords.
-  const policyState = usePolicySnapshot();
+  
   const enterpriseTranscriptionSetupMode = useSettingsStore(
-    (s) => s.enterpriseTranscriptionSetupMode
+    (s) => "manual"
   );
   const personalDictation =
-    useManagedScopeResolution("transcription", enterpriseTranscriptionSetupMode).kind === "manual";
+    true;
   const remoteIgnoredTarget = useSettingsStore((settings) => {
-    const s = selectPolicyEffectiveSettings(settings, policyState);
-    if (s.useLocalWhisper || s.cloudTranscriptionMode === "openwhispr") return null;
+    const s = settings;
+    
     const route = resolveTranscriptionRoute({ settings: s });
     if (route.transport !== "http-batch") return null;
     if (dictionaryReachesTranscriptionModel(route.endpoint, { model: route.model ?? "" })) {
@@ -368,7 +368,7 @@ function DictionaryPage({
       : null;
   // The local sherpa model dictation runs, the way audioManager picks it.
   const localSherpaModel = useSettingsStore((settings) => {
-    const s = selectPolicyEffectiveSettings(settings, policyState);
+    const s = settings;
     if (!s.useLocalWhisper) return null;
     if (s.localTranscriptionProvider === "nvidia") return s.parakeetModel || null;
     if (s.localTranscriptionProvider === "cohere") return s.cohereModel || null;
@@ -1030,7 +1030,7 @@ function DictionaryPage({
                   inputRef={addInputRef}
                 />
 
-                {/* ─── Bulk import ─── */}
+                
                 {showBulkImport && !readOnlyList && (
                   <div className="rounded-md border border-brand-solid/30 dark:border-brand-solid/40 px-3 pt-2.5 pb-2">
                     <Textarea
@@ -1076,7 +1076,7 @@ function DictionaryPage({
                   </div>
                 )}
 
-                {/* ─── Agent name (always recognized) ─── */}
+                
                 {personalView && !listIsEmpty && (
                   <div className="flex items-center justify-between gap-3 rounded-lg border border-brand-solid/15 bg-brand-solid/3 px-4 py-2.5 dark:border-brand-solid/20 dark:bg-brand-solid/6">
                     <div className="flex items-center gap-2 min-w-0">
@@ -1129,7 +1129,7 @@ function DictionaryPage({
               </>
             )}
 
-            {/* ─── Provider notices ─── */}
+            
             {remoteIgnoredNotice ? (
               <p className="text-xs text-primary/45 leading-relaxed">{remoteIgnoredNotice}</p>
             ) : localSherpaNotice ? (

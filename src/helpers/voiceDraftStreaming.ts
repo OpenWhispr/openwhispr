@@ -3,7 +3,6 @@ import {
   evaluateHostedSttLanguageRouting,
   hostedSttDetectedLanguageFields,
   HOSTED_STT_PROVIDER,
-  isCloudMeteredStream,
   isElevenLabsRealtimeDictationSelection,
   isGeminiLiveSelection,
   isOpenAiRealtimeSelection,
@@ -20,7 +19,7 @@ import { isHostedSttStreaming, isSelfHostedTranscription } from "./selfHostedTra
 import { isByokLiveCaptureStream } from "./transcriptionFallback";
 import { isStreamingOnlySelection } from "./transcriptionRoute";
 import { getTranscriptionApiKey } from "../services/fileTranscription";
-import { isManagedTranscriptionActive } from "../services/managedTranscription";
+
 import { getSettings } from "../stores/settingsStore";
 import { getBaseLanguageCode } from "../utils/languageSupport";
 import { getPcmStreamingWorkletUrl } from "../utils/pcmStreamingWorklet";
@@ -34,9 +33,6 @@ const CONNECT_SETTLE_TIMEOUT_MS = 2500;
 const STREAMING_QUIET_MS = 180;
 const STREAMING_CEILING_MS = 1200;
 
-type SttConfigSnapshot = NonNullable<
-  Awaited<ReturnType<NonNullable<Window["electronAPI"]["getSttConfig"]>>>
->;
 
 interface StreamingAdapter {
   finalizeAcknowledged?: boolean;
@@ -62,43 +58,6 @@ interface StreamingAdapter {
   release?: () => void;
 }
 
-let cachedSttConfig: SttConfigSnapshot | null = null;
-let cachedSttConfigAt = 0;
-let sttConfigGeneration = 0;
-let sttConfigInFlight: Promise<SttConfigSnapshot | null> | null = null;
-
-export function resetVoiceDraftSttConfigCache(): void {
-  sttConfigGeneration += 1;
-  cachedSttConfig = null;
-  cachedSttConfigAt = 0;
-  sttConfigInFlight = null;
-}
-
-export async function ensureVoiceDraftSttConfig(): Promise<SttConfigSnapshot | null> {
-  const getSttConfig = window.electronAPI?.getSttConfig;
-  if (!getSttConfig) return null;
-  const now = Date.now();
-  if (cachedSttConfig && now - cachedSttConfigAt < STT_CONFIG_TTL_MS) {
-    return cachedSttConfig;
-  }
-  if (sttConfigInFlight) return sttConfigInFlight;
-  const gen = sttConfigGeneration;
-  const request = getSttConfig()
-    .then((config) => {
-      if (gen === sttConfigGeneration && config?.success) {
-        cachedSttConfig = config;
-        cachedSttConfigAt = Date.now();
-        return config;
-      }
-      return cachedSttConfig;
-    })
-    .catch(() => cachedSttConfig)
-    .finally(() => {
-      if (sttConfigInFlight === request) sttConfigInFlight = null;
-    });
-  sttConfigInFlight = request;
-  return request;
-}
 
 function getStreamingAdapter(
   providerName: string,
@@ -225,7 +184,7 @@ function getStreamingAdapter(
 export function canUseStreamingForByokOnlyProvider(
   settings: ReturnType<typeof getSettings>
 ): boolean {
-  if (settings.useLocalWhisper || isManagedTranscriptionActive()) return false;
+  if (settings.useLocalWhisper) return false;
   if (settings.cloudTranscriptionMode !== "byok") return false;
   if (
     !isStreamingOnlySelection(settings.cloudTranscriptionProvider, settings.cloudTranscriptionModel)
@@ -240,7 +199,6 @@ export function canUseStreamingForByokOnlyProvider(
   const providerName = resolveStreamingProviderName({
     settings,
     context: "dictation",
-    sttConfig: null,
     language: getBaseLanguageCode(settings.preferredLanguage) || "auto",
   });
   return Boolean(getStreamingAdapter(providerName));
@@ -248,10 +206,9 @@ export function canUseStreamingForByokOnlyProvider(
 
 function resolveEligibleStreamingProvider(
   settings: ReturnType<typeof getSettings>,
-  sttConfig: SttConfigSnapshot | null
 ): string | null {
   if (typeof AudioWorkletNode === "undefined") return null;
-  if (settings.useLocalWhisper || isManagedTranscriptionActive()) return null;
+  if (settings.useLocalWhisper) return null;
 
   if (isSelfHostedTranscription(settings)) {
     return isHostedSttStreaming(settings) && getStreamingAdapter(HOSTED_STT_PROVIDER)
@@ -300,29 +257,13 @@ function resolveEligibleStreamingProvider(
     const providerName = resolveStreamingProviderName({
       settings,
       context: "dictation",
-      sttConfig,
+
       language,
     });
     return getStreamingAdapter(providerName) ? providerName : null;
   }
 
-  if (settings.cloudTranscriptionMode === "openwhispr") {
-    if (!settings.isSignedIn) return null;
-    if (sttConfig?.dictation?.mode === "batch") return null;
-    if (sttConfig?.dictation?.mode === "streaming") {
-      const providerName = resolveStreamingProviderName({
-        settings,
-        context: "dictation",
-        sttConfig,
-        language,
-      });
-      return getStreamingAdapter(providerName) ? providerName : null;
-    }
-    if (isGeminiLiveSelection(settings)) {
-      return getStreamingAdapter("gemini") ? "gemini" : null;
-    }
-    return null;
-  }
+  
 
   if (
     isOpenAiRealtimeSelection(settings) &&
@@ -354,16 +295,9 @@ export function startVoiceDraftStream(
   initialSettings: ReturnType<typeof getSettings>
 ): ActiveVoiceDraftStream | null {
   if (typeof AudioWorkletNode === "undefined" || !window.electronAPI) return null;
-  if (initialSettings.useLocalWhisper || isManagedTranscriptionActive()) return null;
+  if (initialSettings.useLocalWhisper) return null;
 
-  const needsCloudSttConfig = Boolean(
-    initialSettings.isSignedIn && initialSettings.cloudTranscriptionMode === "openwhispr"
-  );
-
-  if (needsCloudSttConfig && !window.electronAPI.getSttConfig) {
-    return null;
-  }
-  if (!needsCloudSttConfig && !resolveEligibleStreamingProvider(initialSettings, cachedSttConfig)) {
+  if (!resolveEligibleStreamingProvider(initialSettings)) {
     return null;
   }
 
@@ -379,8 +313,6 @@ export function startVoiceDraftStream(
   let activeProviderName: string | null = null;
   let activeAdapter: StreamingAdapter | null = null;
   let activeIsLiveCapture = false;
-  let activeSttConfig: SttConfigSnapshot | null = cachedSttConfig;
-  let meteredByCloud = false;
   const heldFrames: ArrayBuffer[] = [];
   const cleanupListeners: Array<() => void> = [];
   const speechGateState = createLocalSpeechGateState();
@@ -457,16 +389,10 @@ export function startVoiceDraftStream(
       };
       sourceNode.connect(workletNode);
 
-      if (
-        needsCloudSttConfig &&
-        (!cachedSttConfig || Date.now() - cachedSttConfigAt >= STT_CONFIG_TTL_MS)
-      ) {
-        activeSttConfig = await ensureVoiceDraftSttConfig();
-      }
       if (aborted || failed) return false;
 
       const currentSettings = getSettings();
-      const providerName = resolveEligibleStreamingProvider(currentSettings, activeSttConfig);
+      const providerName = resolveEligibleStreamingProvider(currentSettings);
       if (!providerName) return false;
 
       const isLiveCapture = isByokLiveCaptureStream({
@@ -534,7 +460,6 @@ export function startVoiceDraftStream(
         voiceAgentRequested: true,
         pipelineOptions: undefined,
       });
-      meteredByCloud = isCloudMeteredStream(sessionOptions);
 
       const startRes = await adapter.start(sessionOptions);
       if (aborted || failed || !startRes?.success) {
@@ -694,21 +619,6 @@ export function startVoiceDraftStream(
       const settingsSnapshot = getSettings();
       const requestedLang = getBaseLanguageCode(settingsSnapshot.preferredLanguage) || "auto";
 
-      // Hosted STT auto-language guard: fall back to Cloud batch if an unsupported language was spoken.
-      if (
-        providerName === HOSTED_STT_PROVIDER &&
-        hasFallbackBlob &&
-        settingsSnapshot.cloudTranscriptionMode === "openwhispr"
-      ) {
-        const routing = evaluateHostedSttLanguageRouting({
-          language: requestedLang,
-          final: finalizeResult,
-          mode: resolveHostedSttLanguageRoutingMode(activeSttConfig),
-        });
-        if (routing.fallback) {
-          return null;
-        }
-      }
 
       let resolvedText =
         (adapter.preferStopTranscript && stopResult?.text) ||
@@ -729,48 +639,6 @@ export function startVoiceDraftStream(
         return null;
       }
 
-      if (resolvedText && meteredByCloud && window.electronAPI?.cloudStreamingUsage) {
-        const sttProcessingMs = Number.isFinite(finalizeResult?.asrFinalMs)
-          ? Math.round(Number(finalizeResult!.asrFinalMs))
-          : Math.round(performance.now() - tStopStart);
-        const sttModel =
-          stopResult?.model ||
-          (typeof finalizeResult?.model === "string" ? finalizeResult.model : undefined) ||
-          (providerName === "gemini" ? "gemini-3.5-transcribe-live" : "nova-3");
-        const audioBytesSent =
-          stopResult?.audioBytesSent ||
-          (typeof finalizeResult?.audioBytesSent === "number"
-            ? finalizeResult.audioBytesSent
-            : undefined);
-        const detectedLanguageFields = (
-          providerName === HOSTED_STT_PROVIDER
-            ? hostedSttDetectedLanguageFields(finalizeResult)
-            : {}
-        ) as Parameters<NonNullable<Window["electronAPI"]["cloudStreamingUsage"]>>[2];
-
-        void window.electronAPI
-          .cloudStreamingUsage(resolvedText, durationSeconds, {
-            sendLogs: true,
-            sttProvider: providerName,
-            sttModel,
-            sttProcessingMs,
-            sttLanguage: requestedLang,
-            audioSizeBytes: audioBytesSent || undefined,
-            audioFormat: "linear16",
-            clientTranscriptionId: crypto.randomUUID(),
-            ...detectedLanguageFields,
-          })
-          .then((res) => {
-            if (res?.success) {
-              if (window.electronAPI?.emitSyncEvent) {
-                void window.electronAPI.emitSyncEvent("usage-changed").catch(() => {});
-              } else {
-                window.dispatchEvent?.(new Event("usage-changed"));
-              }
-            }
-          })
-          .catch(() => {});
-      }
 
       return { text: resolvedText };
     },

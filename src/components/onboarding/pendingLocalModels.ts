@@ -1,5 +1,5 @@
 import { usesParakeetManager } from "../../helpers/localASROrganization";
-import { isLocalModelAllowedByPolicy, type PolicyDecisionSnapshot } from "../../stores/policyRules";
+
 import type {
   LocalLLMModelStatus,
   ParakeetModelResult,
@@ -112,12 +112,7 @@ export function judgePendingLocalModel(
       (selection.accountId != null && policy.accountId == null))
   )
     return "unresolved";
-  return !accountChanged &&
-    isLocalModelAllowedByPolicy(
-      policy,
-      kind === "dictation" ? "transcription" : "llm",
-      selection.modelId
-    )
+  return !accountChanged
     ? "allowed"
     : "denied";
 }

@@ -154,7 +154,7 @@ const MANAGED_REALTIME_MODELS = new Set(["gpt-4o-mini-transcribe", "gpt-4o-trans
 export const REALTIME_MODELS = new Set();
 export function isOpenAiRealtimeSelection(settings) {
   // Cloud onboarding keeps the previous model, but the server chooses its streaming provider.
-  if (settings.cloudTranscriptionProvider === "openwhispr") return false;
+  
   return settings.cloudTranscriptionMode === "byok"
     ? (settings.cloudTranscriptionProvider || "openai") === "openai" &&
         REALTIME_MODELS.has(settings.cloudTranscriptionModel)
@@ -203,43 +203,7 @@ export function defaultStreamingProviderName(context) {
   return context === "notes" ? "deepgram" : "openai-realtime";
 }
 
-// The managed Hosted STT route carries no language on the wire and the model
-// covers a fixed list, so an explicitly selected language outside it stays on
-// the batch path, the one route that honors the user's language end to end.
-// "auto" (the default) uses the model's own detection, as every other
-// streaming provider does.
-export function resolveManagedHostedSttRoute({ settings, sttConfig, language }) {
-  if (
-    settings.cloudTranscriptionMode !== "openwhispr" ||
-    sttConfig?.dictation?.mode !== "streaming" ||
-    !isHostedSttProviderValue(sttConfig?.streamingProvider)
-  ) {
-    return null;
-  }
-  if (!language || language === "auto") return HOSTED_STT_PROVIDER;
-  return isHostedSttLanguage(language) ? HOSTED_STT_PROVIDER : "language_unsupported";
-}
-
-export function resolveManagedGeminiRoute({ settings, sttConfig }) {
-  if (
-    settings.cloudTranscriptionMode !== "openwhispr" ||
-    sttConfig?.dictation?.mode !== "streaming" ||
-    sttConfig?.streamingProvider !== "gemini"
-  ) {
-    return null;
-  }
-  return "gemini";
-}
-
-export function resolveStreamingProviderName({ settings, context, sttConfig, language }) {
-  // The managed rollout must outrank a stale personal model selection. Notes
-  // keep their separate provider contract; this endpoint is for dictation.
-  if (context === "dictation") {
-    const managedHostedStt = resolveManagedHostedSttRoute({ settings, sttConfig, language });
-    if (managedHostedStt === HOSTED_STT_PROVIDER) return HOSTED_STT_PROVIDER;
-    if (managedHostedStt === "language_unsupported") return defaultStreamingProviderName(context);
-    if (resolveManagedGeminiRoute({ settings, sttConfig }) === "gemini") return "gemini";
-  }
+export function resolveStreamingProviderName({settings, context, language}) {
   if (isHostedSttStreaming(settings)) return HOSTED_STT_PROVIDER;
   if (settings.cloudTranscriptionProvider === "tinfoil") {
     return "tinfoil-realtime";
@@ -283,17 +247,7 @@ export function resolveStreamingProviderName({ settings, context, sttConfig, lan
   if (isOpenAiRealtimeSelection(settings)) {
     return "openai-realtime";
   }
-  if (isHostedSttProviderValue(sttConfig?.streamingProvider)) return HOSTED_STT_PROVIDER;
-  return sttConfig?.streamingProvider || defaultStreamingProviderName(context);
-}
-
-// Tinfoil and Corti stream on the user's own credentials in either mode (see
-// realtimeTokenProviders.js), so only the other providers' managed sessions
-// draw on the OpenWhispr Cloud word allowance.
-const OWN_CREDENTIAL_STREAMING_PROVIDERS = new Set(["tinfoil-realtime", "corti"]);
-
-export function isCloudMeteredStream({ provider, mode }) {
-  return mode === "openwhispr" && !OWN_CREDENTIAL_STREAMING_PROVIDERS.has(provider);
+  return defaultStreamingProviderName(context);
 }
 
 export function buildStreamingSessionOptions({
@@ -314,7 +268,7 @@ export function buildStreamingSessionOptions({
       language && language !== "auto" ? getProviderLanguageHint(providerName, language) : undefined,
     keyterms,
     model: settings.cloudTranscriptionModel,
-    mode: settings.cloudTranscriptionMode === "byok" ? "byok" : "openwhispr",
+    mode: "byok",
     environment: settings.cortiEnvironment,
     tenant: settings.cortiTenant,
   };

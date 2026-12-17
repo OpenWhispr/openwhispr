@@ -8,22 +8,14 @@ import { PAGE_CONTENT_WIDTH_CLASS } from "./ui/pageWidth";
 import { cn } from "./lib/utils";
 import { BIDI_VALUE_TOKEN, BidiInterpolatedText } from "./ui/BidiInterpolatedText";
 import { Download, RefreshCw, Loader2, AlertTriangle } from "./icons";
-import UpgradePrompt from "./UpgradePrompt";
 import PostMigrationOnboarding from "./PostMigrationOnboarding";
-import { RequiredModelsBanner } from "./RequiredModelsBanner";
 import { ConfirmDialog, AlertDialog } from "./ui/dialog";
 import { useDialogs } from "../hooks/useDialogs";
-import { useSignOut } from "../hooks/useSignOut";
 import { useHotkey } from "../hooks/useHotkey";
 import { useToast } from "./ui/useToast";
 import { useUpdater } from "../hooks/useUpdater";
-import { updatePolicyMessageKey } from "../utils/updatePolicyMessage";
 import { recordingRecorderName } from "../utils/noteRecorder";
-import { useAuth } from "../hooks/useAuth";
-import { useJoinableWorkspaces } from "../hooks/useJoinableWorkspaces";
 import { workEmailDomain } from "../utils/personalEmailDomains";
-import { useUsage } from "../hooks/useUsage";
-import { decideUpsell } from "../lib/upsell";
 import { useCollapsibleSidebar } from "../hooks/useCollapsibleSidebar";
 import {
   useTranscriptions,
@@ -33,25 +25,9 @@ import {
   updateTranscription as updateInStore,
   clearTranscriptions as clearStore,
 } from "../stores/transcriptionStore";
-import { clearInsightsCache } from "../lib/insightsCache";
-import {
-  getEffectiveCleanupModel,
-  getSettings,
-  isCloudCleanupMode,
-  useSettingsStore,
-} from "../stores/settingsStore";
-import {
-  startNewChat,
-  subscribeChatAccountScope,
-  subscribeChatPolicy,
-} from "../stores/chatTurnStore";
+import { getEffectiveCleanupModel, getSettings, useSettingsStore } from "../stores/settingsStore";
+import { startNewChat } from "../stores/chatTurnStore";
 import { useChatNeedsAttention } from "./chat/useChatNeedsAttention";
-import { usePolicyStore } from "../stores/policyStore";
-import { useWorkspaceStore } from "../stores/workspaceStore";
-import { startWorkspaceScopeBridge } from "../stores/workspaceScopeBridge";
-import { useEnsureDefaultWorkspace } from "../hooks/useWorkspace";
-import type { EnterpriseAudioTestLink } from "../types/enterpriseAudio";
-import { useMeetingAutoTranscriptionCheck } from "../hooks/usePolicy";
 import {
   getDictionaryHintWords,
   getEffectiveDictionaryWords,
@@ -60,7 +36,6 @@ import {
 } from "../utils/snippets";
 import { sarvamTranscriptLanguage } from "../utils/sarvam";
 import { resolveEffectiveGeminiMode } from "../utils/gemini";
-import { refreshFourierOffer, savedAudioFourierAccount } from "../helpers/fourierPilotSelection";
 import { providerCleanupStandsIn } from "../helpers/dictationRouting";
 import {
   applyAppRuleOverrides,
@@ -113,12 +88,10 @@ import {
 import MeetingRecordingMount from "./MeetingRecordingMount";
 import MeetingRecordingPill from "./notes/MeetingRecordingPill";
 import NewNoteMenu from "./notes/NewNoteMenu";
-import ProfileMenu from "./ProfileMenu";
 
 import { getCachedPlatform } from "../utils/platform";
 import { isAccessibilitySkipped } from "../utils/permissions";
 import { startRecordingForNote, useCreateNote } from "../hooks/useCreateNote";
-import { useSignInCloudNudge } from "../hooks/useSignInCloudNudge";
 import {
   setActiveNoteId,
   setActiveFolderId,
@@ -130,7 +103,6 @@ import {
   initializeNotes,
   subscribeMeetingNotificationFolders,
 } from "../stores/noteStore";
-import { fetchProviders as fetchStreamingProviders } from "../stores/streamingProvidersStore";
 import {
   executeTranslationChain,
   hasTextContent,
@@ -153,29 +125,18 @@ import BackgroundActionToastListener from "./notes/BackgroundActionToastListener
 import AssistantNoteUndoListener from "./notes/AssistantNoteUndoListener";
 import { assertValidCleanupOutput } from "../utils/cleanupOutput";
 import { providerErrorActions, providerErrorToastProps } from "../utils/describeProviderError";
-import SpaceSyncToastListener from "./notes/SpaceSyncToastListener";
 import SharedDictionaryArrivalToastListener from "./SharedDictionaryArrivalToastListener";
-import { syncService } from "../services/SyncService.js";
 import logger from "../utils/logger";
-import AcceptInvitationModal from "./AcceptInvitationModal";
-import JoinYourTeamModal from "./JoinYourTeamModal";
 import { GpuAccelerationBanner } from "./GpuAccelerationBanner";
 import { useModalGate } from "../stores/modalGateStore";
-import { useInvitationNotesEntry } from "../hooks/useInvitationNotesEntry";
-import {
-  consumePendingInvitationToken,
-  clearPendingInvitationToken,
-} from "../utils/pendingInvitationToken";
 import type { SkillChatRequest, SkillChatStart, SkillOpenRequest } from "../types/skills";
 import type { SourceNote } from "./chat/useSourceNote";
 import type { MeetingStartSource } from "../types/electron";
-import { ACCOUNTS_ENABLED } from "../config/accounts";
 
 const platform = getCachedPlatform();
 
 const SIDEBAR_WIDTH_PX = 192;
 
-const ReferralModal = React.lazy(() => import("./ReferralModal"));
 const PersonalNotesView = React.lazy(() => import("./notes/PersonalNotesView"));
 const InsightsView = React.lazy(() => import("./InsightsView"));
 const DictionaryView = React.lazy(() => import("./DictionaryView"));
@@ -194,31 +155,17 @@ export default function ControlPanel({
   const history = useTranscriptions();
   const [isLoading, setIsLoading] = useState(true);
   const openSettings = useStore(settingsNavigation, (state) => state.openSettings);
-  const [showUpgradePrompt, setShowUpgradePrompt] = useState(false);
   const [showPostMigration, setShowPostMigration] = useState(false);
   const [postMigrationChecked, setPostMigrationChecked] = useState(platform !== "darwin");
   useModalGate("postMigrationPending", !postMigrationChecked);
-  const [limitData, setLimitData] = useState<{ wordsUsed: number; limit: number } | null>(null);
-  const hasShownUpgradePrompt = useRef(false);
   const [aiCTADismissed, setAiCTADismissed] = useState(
     () => localStorage.getItem("aiCTADismissed") === "true"
   );
-  const [showReferrals, setShowReferrals] = useState(false);
-  const [invitationToken, setInvitationToken] = useState<string | null>(null);
   const [showSearch, setShowSearch] = useState(false);
   const showDiscarded = useShowDiscarded();
   const [activeView, setActiveView] = useState<ControlPanelView>("home");
   // The chat keeps its turns running behind other views; one that waits on the user marks Chat.
   const chatNeedsAttention = useChatNeedsAttention();
-  useModalGate("invitation", invitationToken !== null);
-  // Accepting an invitation or joining a workspace routes to Notes, which may open its structure
-  // intro. Notes is lazy, so it can mount late; this holds the gate until it has taken over.
-  const [notesHandOff, setNotesHandOff] = useState(false);
-  const finishNotesHandOff = useCallback(() => setNotesHandOff(false), []);
-  useModalGate("notesHandOff", notesHandOff && activeView === "personal-notes");
-  const [invitationNotesEntry, setInvitationNotesEntry] = useInvitationNotesEntry(
-    activeView === "personal-notes"
-  );
   const [integrationsSection, setIntegrationsSection] = useState<IntegrationsSection>(
     DEFAULT_INTEGRATIONS_SECTION
   );
@@ -261,69 +208,7 @@ export default function ControlPanel({
   const { hotkey } = useHotkey();
   const { toast } = useToast();
   const useCleanupModel = useSettingsStore((settings) => settings.useCleanupModel);
-  const { isSignedIn, isOfflineAccount, isLoaded: authLoaded, user } = useAuth();
-  const canAutoStartMeeting = useMeetingAutoTranscriptionCheck({
-    isLoaded: authLoaded,
-    isSignedIn,
-  });
-  // Derived values only, so a workspace list refresh doesn't re-render the whole panel.
-  const { workspacesLoaded, workspacesReady, activeWorkspaceId, suppressDomainAutoPrompt } =
-    useWorkspaceStore(
-      useShallow((state) => ({
-        workspacesLoaded: state.loaded,
-        // Wait for a post-validation refresh if we only have an offline-cached error snapshot.
-        workspacesReady: state.loaded && !(state.error && state.loading),
-        activeWorkspaceId: state.activeWorkspaceId,
-        // Already in a team (or membership unknown): domain matches wait for the switcher entry.
-        suppressDomainAutoPrompt:
-          state.error || state.workspaces.some((workspace) => !workspace.is_account_default),
-      }))
-    );
-  const memberWorkspaceIds = useWorkspaceStore(
-    useShallow((state) => state.workspaces.map((workspace) => workspace.id))
-  );
-  const [manualJoinOpen, setManualJoinOpen] = useState(false);
-  // Suppressed until auth is validated, email is verified, and no deep-linked invitation is open.
-  const {
-    joinable,
-    allJoinable,
-    actionableCount: actionableJoinableCount,
-    pending: joinablePending,
-    dismiss: dismissJoinable,
-    closePrompt: closeJoinPrompt,
-    markRequested,
-    removeEntry: removeJoinableEntry,
-    reload: reloadJoinable,
-  } = useJoinableWorkspaces(
-    user?.id ?? null,
-    isSignedIn && !isOfflineAccount && !invitationToken && user?.emailVerified !== false,
-    {
-      suppressDomainAutoPrompt,
-      workspacesReady,
-      memberWorkspaceIds,
-    }
-  );
-  // The dialog closes without a dismissal when its list empties (an invitation link opened,
-  // the account changed, the last entry was joined), so the manual flag must follow, or the
-  // dialog would reopen on its own once the list comes back.
-  const hasJoinable = allJoinable.length > 0;
-  useEffect(() => {
-    if (!hasJoinable) setManualJoinOpen(false);
-  }, [hasJoinable]);
-  useEffect(() => {
-    setManualJoinOpen(false);
-  }, [isSignedIn, user?.id]);
-  useModalGate("joinYourTeamPending", joinablePending);
-  const usage = useUsage();
-  // A build without OpenWhispr accounts (src/config/accounts.ts) has no plan to sell.
-  const upsell = ACCOUNTS_ENABLED
-    ? decideUpsell({
-        authLoaded,
-        isSignedIn,
-        hasPaidAccess: usage?.hasPaidAccess ?? null,
-        isPastDue: usage?.isPastDue ?? false,
-      })
-    : "hide";
+  const canAutoStartMeeting = useCallback(() => true, []);
 
   const {
     status: updateStatus,
@@ -334,48 +219,6 @@ export default function ControlPanel({
     installUpdate,
   } = useUpdater();
 
-  const openTranscriptionSettings = useCallback(
-    () => openSettings("transcription"),
-    [openSettings]
-  );
-  useSignInCloudNudge(isSignedIn, openTranscriptionSettings);
-  const [audioTestLink, setAudioTestLink] = useState<EnterpriseAudioTestLink | null>(null);
-  useEffect(() => {
-    const claim = (): void => {
-      void window.electronAPI?.claimEnterpriseAudioTest?.().then((link) => {
-        if (link) setAudioTestLink(link);
-      });
-    };
-    claim();
-    return window.electronAPI?.onEnterpriseAudioTestRequested?.(claim);
-  }, []);
-  // Settings consumes a link for the active workspace; any other one is dropped here.
-  useEffect(() => {
-    if (!audioTestLink || !authLoaded || (isSignedIn && !workspacesLoaded)) return;
-    setAudioTestLink(null);
-    if (isSignedIn && audioTestLink.workspaceId === activeWorkspaceId) {
-      openTranscriptionSettings();
-      return;
-    }
-    void window.electronAPI?.getPendingEnterpriseAudioTest?.(true);
-    toast({ description: t("enterprise.audio.testLinkOtherWorkspace") });
-  }, [
-    audioTestLink,
-    authLoaded,
-    isSignedIn,
-    workspacesLoaded,
-    activeWorkspaceId,
-    openTranscriptionSettings,
-    toast,
-    t,
-  ]);
-
-  const agentAllowedByPolicy = usePolicyStore(isAgentAllowed);
-  useEffect(subscribeChatPolicy, []);
-  useEffect(subscribeChatAccountScope, []);
-  // Main resolves where new private notes go from the workspace this window has active.
-  useEffect(startWorkspaceScopeBridge, []);
-  useEnsureDefaultWorkspace();
   const { createNote } = useCreateNote(canAutoStartMeeting);
   // The note is created before the view switches so Notes mounts with it already open.
   const handleNewNote = useCallback(async () => {
@@ -386,14 +229,6 @@ export default function ControlPanel({
     settingsNavigation.getState().setSettingsOpen(false);
     setActiveView("dictionary");
   }, [settingsNavigation]);
-  const policyActionsAllowed = usePolicyStore((state) => isPolicyActionAllowed(state));
-  useEffect(() => {
-    if (!isControlPanelViewAllowed(activeView, agentAllowedByPolicy, policyActionsAllowed)) {
-      setActiveView("home");
-    }
-  }, [activeView, agentAllowedByPolicy, policyActionsAllowed]);
-  const updateRequiredByOrg = usePolicyStore(isUpdateRequiredByOrg);
-  const policyMinAppVersion = usePolicyStore((s) => s.policy?.minAppVersion ?? null);
 
   const {
     confirmDialog,
@@ -403,7 +238,6 @@ export default function ControlPanel({
     hideConfirmDialog,
     hideAlertDialog,
   } = useDialogs();
-  const { requestSignOut } = useSignOut({ showConfirmDialog, showAlertDialog });
 
   const loadTranscriptions = useCallback(
     async (includeDiscarded?: boolean) => {
@@ -472,70 +306,11 @@ export default function ControlPanel({
     }
   }, [updateStatus.updateDownloaded, isDownloading, toast, t]);
 
-  useEffect(() => {
-    const dispose = window.electronAPI?.onLimitReached?.(
-      (data: { wordsUsed: number; limit: number }) => {
-        if (!hasShownUpgradePrompt.current) {
-          hasShownUpgradePrompt.current = true;
-          setLimitData(data);
-          setShowUpgradePrompt(true);
-        } else {
-          toast({
-            title: t("controlPanel.limit.weeklyTitle"),
-            description: t("controlPanel.limit.weeklyDescription"),
-            duration: 5000,
-          });
-        }
-      }
-    );
-
-    return () => {
-      dispose?.();
-    };
-  }, [toast, t]);
-
-  useEffect(() => {
-    if (!usage?.isPastDue) return;
-    if (sessionStorage.getItem("pastDueNotified")) return;
-    sessionStorage.setItem("pastDueNotified", "true");
-    toast({
-      title: t("controlPanel.billing.pastDueTitle"),
-      description: t("controlPanel.billing.pastDueDescription"),
-      variant: "destructive",
-      duration: 8000,
-    });
-  }, [usage?.isPastDue, toast, t]);
-
-  useEffect(() => {
-    const unsubscribe = window.electronAPI?.onWorkspaceInvitationToken?.((token) => {
-      setInvitationToken(token);
-      // Consume the main-process stash so a handled push isn't re-pulled on a
-      // later remount.
-      void window.electronAPI?.getPendingInvitationToken?.();
-    });
-    window.electronAPI?.getPendingInvitationToken?.().then((token) => {
-      if (token) setInvitationToken(token);
-    });
-    return () => unsubscribe?.();
-  }, []);
-
-  useEffect(() => {
-    // Also when signed out (the modal's "Sign in to accept" handles auth);
-    // isSignedIn stays in the deps so a stored token resurfaces after sign-in.
-    if (!authLoaded) return;
-    const pending = consumePendingInvitationToken();
-    if (pending) {
-      setInvitationToken(pending);
-      clearPendingInvitationToken();
-    }
-  }, [authLoaded, isSignedIn]);
-
   // A ref, not a per-run flag: StrictMode's remount must not cancel the first drain.
   const meetingNavigationMounted = useRef(false);
   const closeOverlays = useCallback(() => {
     settingsNavigation.getState().setSettingsOpen(false);
     setShowSearch(false);
-    setShowReferrals(false);
   }, [settingsNavigation]);
   const meetingNoteSession = useMeetingNoteSession(activeView, activeNoteId);
   const recordingIdentityRef = useRef({ user, t });
@@ -693,13 +468,6 @@ export default function ControlPanel({
     return () => cleanup?.();
   }, [openSettings, toast, t]);
 
-  // The config is refused while the org has meetings off, so it's fetched again
-  // whenever they become allowed.
-  const meetingAllowedByPolicy = usePolicyStore((state) => isAudioFeatureAllowed(state, "meeting"));
-  useEffect(() => {
-    if (meetingAllowedByPolicy) fetchStreamingProviders();
-  }, [meetingAllowedByPolicy]);
-
   const handleMeetingRecordingRequestHandled = useCallback(
     () => setMeetingRecordingRequest(null),
     []
@@ -716,15 +484,6 @@ export default function ControlPanel({
     setActiveView("integrations");
   }, []);
   const handleOpenSkillRequestHandled = useCallback(() => setOpenSkillRequest(null), []);
-  // Settings sits over the notes view, so a teamspace opens by closing it and landing the tree there.
-  const openTeamspace = useCallback(
-    (spaceId: number) => {
-      settingsNavigation.getState().setSettingsOpen(false);
-      navigateToContainer(spaceId, null);
-      setActiveView("personal-notes");
-    },
-    [settingsNavigation]
-  );
   // Integrations is a view, not a Settings section; SettingsHost hands its links over.
   const openIntegrations = useCallback((section: string) => {
     setIntegrationsSection(section as IntegrationsSection);
@@ -734,26 +493,17 @@ export default function ControlPanel({
     setVocabularyTabRequest({ id: Date.now(), tab });
     setActiveView("dictionary");
   }, []);
-  // The dictation panel's Upgrade: the limit dialog, whether or not it showed this session.
-  const openUpgradePrompt = useCallback(() => {
-    hasShownUpgradePrompt.current = true;
-    setShowUpgradePrompt(true);
-  }, []);
   useEffect(() => {
     settingsNavigation.setState({
-      openTeamspace,
       openIntegrations,
       openVocabulary,
-      openUpgradePrompt,
     });
     return () =>
       settingsNavigation.setState({
-        openTeamspace: null,
         openIntegrations: null,
         openVocabulary: null,
-        openUpgradePrompt: null,
       });
-  }, [settingsNavigation, openTeamspace, openIntegrations, openVocabulary, openUpgradePrompt]);
+  }, [settingsNavigation, openIntegrations, openVocabulary]);
   const openNoteInNotes = useCallback(
     (noteId: number, folderId: number | null, spaceId?: number | null) => {
       if (folderId != null) setActiveFolderId(folderId);
@@ -808,7 +558,6 @@ export default function ControlPanel({
             const result = await window.electronAPI.deleteTranscription(id);
             if (result.success) {
               removeFromStore(id);
-              syncService.requestSyncAll("manual");
             } else {
               showAlertDialog({
                 title: t("controlPanel.history.couldNotDeleteTitle"),
@@ -831,19 +580,12 @@ export default function ControlPanel({
   const clearAllTranscriptions = useCallback(() => {
     showConfirmDialog({
       title: t("controlPanel.history.clearAllTitle"),
-      description: t(
-        isSignedIn
-          ? "controlPanel.history.clearAllDescription"
-          : "controlPanel.history.clearAllDescriptionDevice"
-      ),
+      description: t("controlPanel.history.clearAllDescriptionDevice"),
       onConfirm: async () => {
         try {
           const result = await window.electronAPI.clearTranscriptions();
           if (result.success) {
             clearStore();
-            // Insights is unmounted here, and would otherwise paint the cleared totals.
-            clearInsightsCache();
-            syncService.requestSyncAll("manual");
             toast({
               title: t("controlPanel.history.clearAllSuccess"),
               variant: "success",
@@ -864,7 +606,7 @@ export default function ControlPanel({
       },
       variant: "destructive",
     });
-  }, [isSignedIn, showConfirmDialog, showAlertDialog, toast, t]);
+  }, [showConfirmDialog, showAlertDialog, toast, t]);
 
   const showAudioInFolder = useCallback(
     async (id: number) => {
@@ -908,36 +650,8 @@ export default function ControlPanel({
           : null;
         const cleansUp = useCleanupModel && rule?.style.mode !== "raw";
         const s = withRule(savedSettings);
-        const managed = getManagedTranscriptionResolution();
-        if (managed?.kind === "error") {
-          toast({
-            title: managed.messageKey ? t(managed.messageKey) : managed.message,
-            variant: "destructive",
-          });
-          return;
-        }
-        if (
-          !managed &&
-          !isTranscriptionContextAllowed(
-            usePolicyStore.getState(),
-            s,
-            "dictation",
-            allowsPersonalDictationCleanup
-          )
-        ) {
-          const refusal = transcriptionChoiceRefusal(usePolicyStore.getState(), s, "dictation");
-          toast({
-            title: t(refusal?.messageKey ?? "common.managedByOrg"),
-            variant: "default",
-            ...(refusal ? { actions: providerErrorActions(refusal, t) } : {}),
-          });
-          return;
-        }
         const sameOwner = captureInferenceOwner(DICTATION_INFERENCE_SCOPES);
-        await refreshFourierOffer(s, user?.id);
         const result = await window.electronAPI.retryTranscription(id, {
-          managed,
-          fourierAccount: savedAudioFourierAccount(s, user?.id),
           useLocalWhisper: s.useLocalWhisper,
           localTranscriptionProvider: s.localTranscriptionProvider,
           cloudTranscriptionMode: s.cloudTranscriptionMode,
@@ -947,7 +661,7 @@ export default function ControlPanel({
           sarvamMode: s.sarvamMode,
           geminiTranscriptionMode: resolveEffectiveGeminiMode(s, {
             providerLlmAllowed: canUseGeminiSmartCleanup(),
-            cleanupReachable: Boolean(getEffectiveCleanupModel() || isCloudCleanupMode()),
+            cleanupReachable: Boolean(getEffectiveCleanupModel() || false),
             hasAppRuleStyle: Boolean(ruleToneStyle),
           }),
           cortiEnvironment: s.cortiEnvironment,
@@ -1008,19 +722,6 @@ export default function ControlPanel({
               const agentName = getAgentName();
               const route = resolveReasoningRoute(rawText, settings, agentName, false, true);
               if (route.kind === "translation") {
-                if (settings.useCleanupModel && !route.cleanupReachable) {
-                  const managedCleanup = getManagedScopeResolution(
-                    "dictationCleanup",
-                    settings.enterpriseSetupMode
-                  );
-                  if (managedCleanup.kind === "error") {
-                    toast({
-                      title: t("app.toasts.cleanupFailed.title"),
-                      ...providerErrorToastProps(managedCleanup, t),
-                      variant: "destructive",
-                    });
-                  }
-                }
                 const { text, translated, cleanupRetained } = await executeTranslationChain({
                   text: rawText,
                   cleanupReachable: route.cleanupReachable,
@@ -1106,7 +807,6 @@ export default function ControlPanel({
               }
             } catch (translationError) {
               if (!sameOwner()) return;
-              // Surface managed/policy refusals rather than swallowing them silently.
               if ((translationError as { messageKey?: string })?.messageKey) {
                 toast({
                   title: t("hooks.audioRecording.translationFallback.failedTitle"),
@@ -1120,33 +820,21 @@ export default function ControlPanel({
           // Apply AI reasoning if enabled
           if (!handledTranslation && cleansUp && sameOwner()) {
             try {
-              const [
-                { default: ReasoningService },
-                { getEffectiveCleanupModel, isCloudCleanupMode, getSettings },
-              ] = await Promise.all([
-                import("../services/ReasoningService"),
-                import("../stores/settingsStore"),
-              ]);
+              const [{ default: ReasoningService }, { getEffectiveCleanupModel, getSettings }] =
+                await Promise.all([
+                  import("../services/ReasoningService"),
+                  import("../stores/settingsStore"),
+                ]);
               if (!sameOwner()) return;
               const currentSettings = getSettings();
-              const managedCleanup = getManagedScopeResolution(
-                "dictationCleanup",
-                currentSettings.enterpriseSetupMode
-              );
-              if (managedCleanup.kind === "error") {
-                toast({
-                  title: t("app.toasts.cleanupFailed.title"),
-                  ...providerErrorToastProps(managedCleanup, t),
-                  variant: "destructive",
-                });
-              } else {
+              {
                 const model = getEffectiveCleanupModel();
-                const isCloud = isCloudCleanupMode();
+
                 // A provider's own rewrite stands in for cleanup, as on a fresh dictation.
                 const providerCleanedText =
                   result.cleanedText?.trim() &&
                   providerCleanupStandsIn(currentSettings, {
-                    cleanupReachable: !!model || isCloud,
+                    cleanupReachable: !!model,
                     providerLlmAllowed: canUseAssemblyAiRewrite(),
                     hasAppRuleStyle: Boolean(ruleToneStyle),
                   })
@@ -1155,12 +843,12 @@ export default function ControlPanel({
                 const geminiSmartStandsIn =
                   Boolean(result.geminiSmart) &&
                   providerCleanupStandsIn(currentSettings, {
-                    cleanupReachable: !!model || isCloud,
+                    cleanupReachable: !!model,
                     providerLlmAllowed: canUseGeminiSmartCleanup(),
                     hasAppRuleStyle: Boolean(ruleToneStyle),
                   });
                 if (providerCleanedText) assertValidCleanupOutput(rawText, providerCleanedText);
-                if (!geminiSmartStandsIn && (providerCleanedText || model || isCloud)) {
+                if (!geminiSmartStandsIn) {
                   const reasonedText =
                     providerCleanedText ||
                     (await ReasoningService.processText(
@@ -1277,7 +965,7 @@ export default function ControlPanel({
         });
       }
     },
-    [toast, t, useCleanupModel, user?.id]
+    [toast, t, useCleanupModel]
   );
 
   const toggleShowDiscarded = useCallback(() => {
@@ -1293,11 +981,6 @@ export default function ControlPanel({
           try {
             await installUpdate();
           } catch (error) {
-            const policyMessage = updatePolicyMessageKey(error);
-            if (policyMessage) {
-              toast({ title: t(policyMessage) });
-              return;
-            }
             toast({
               title: t("controlPanel.update.couldNotInstallTitle"),
               description: t("controlPanel.update.couldNotInstallDescription"),
@@ -1310,11 +993,6 @@ export default function ControlPanel({
       try {
         await downloadUpdate();
       } catch (error) {
-        const policyMessage = updatePolicyMessageKey(error);
-        if (policyMessage) {
-          toast({ title: t(policyMessage) });
-          return;
-        }
         toast({
           title: t("controlPanel.update.couldNotDownloadTitle"),
           description: t("controlPanel.update.couldNotDownloadDescription"),
@@ -1391,57 +1069,10 @@ export default function ControlPanel({
         onOk={() => {}}
       />
 
-      <UpgradePrompt
-        open={showUpgradePrompt}
-        onOpenChange={setShowUpgradePrompt}
-        onViewPlans={() => openSettings("plansBilling")}
-        wordsUsed={limitData?.wordsUsed}
-        limit={limitData?.limit}
-      />
-
       <PostMigrationOnboarding
         open={showPostMigration}
         onOpenChange={setShowPostMigration}
         onDone={dismissPostMigrationPermanently}
-      />
-
-      {showReferrals && (
-        <Suspense fallback={null}>
-          <ReferralModal open={showReferrals} onOpenChange={setShowReferrals} />
-        </Suspense>
-      )}
-
-      <AcceptInvitationModal
-        token={invitationToken}
-        onClose={() => setInvitationToken(null)}
-        onAccepted={(entry) => {
-          setInvitationNotesEntry(entry);
-          setNotesHandOff(true);
-          setActiveView("personal-notes");
-        }}
-      />
-
-      <JoinYourTeamModal
-        joinable={manualJoinOpen ? allJoinable : joinable}
-        domain={workEmailDomain(user?.email)}
-        manual={manualJoinOpen}
-        onDismiss={() => {
-          if (manualJoinOpen) {
-            setManualJoinOpen(false);
-            if (joinable.length > 0) dismissJoinable();
-          } else {
-            dismissJoinable();
-          }
-        }}
-        onRequested={markRequested}
-        onReload={reloadJoinable}
-        onJoined={({ workspaceId }) => {
-          removeJoinableEntry(workspaceId);
-          closeJoinPrompt();
-          setManualJoinOpen(false);
-          setNotesHandOff(true);
-          setActiveView("personal-notes");
-        }}
       />
 
       {/* Always mounted so the palette chunk is warm and Radix can play its exit animation. */}
@@ -1485,22 +1116,8 @@ export default function ControlPanel({
             onViewChange={setActiveView}
             onOpenSettings={() => openSettings()}
             onOpenHelp={() => openSettings("help")}
-            onOpenReferrals={() => setShowReferrals(true)}
-            onUpgrade={() => openSettings("plansBilling")}
-            isOverLimit={usage?.isOverLimit ?? false}
-            isSignedIn={isSignedIn}
-            upsell={upsell}
             settingsNavigation={settingsNavigation}
-            // The side-panel layout (a meeting, or a narrow window with a note open) has no room for it.
-            workspaceIntroAllowed={!isSidePanelLayout}
-            joinableCount={allJoinable.length}
-            actionableJoinableCount={actionableJoinableCount}
-            onOpenJoinWorkspaces={() => {
-              reloadJoinable();
-              setManualJoinOpen(true);
-            }}
             updateAction={
-              updateStatus.updateMode !== "it_managed" &&
               !updateStatus.isDevelopment &&
               (updateStatus.updateAvailable ||
                 updateStatus.updateDownloaded ||
@@ -1534,83 +1151,15 @@ export default function ControlPanel({
                 <div className="flex items-center gap-2">
                   <NewNoteMenu
                     onNewNote={handleNewNote}
-                    onNewChat={
-                      agentAllowedByPolicy
-                        ? () => {
-                            startNewChat();
-                            setActiveView("chat");
-                          }
-                        : undefined
-                    }
-                  />
-                  <ProfileMenu
-                    onOpenSettings={openSettings}
-                    onOpenReferrals={() => setShowReferrals(true)}
-                    onSignOut={requestSignOut}
+                    onNewChat={() => {
+                      startNewChat();
+                      setActiveView("chat");
+                    }}
                   />
                 </div>
               }
             />
             <div className="scrollbar-hidden flex-1 overflow-y-auto">
-              {updateRequiredByOrg && (
-                <div className={cn(PAGE_CONTENT_WIDTH_CLASS, "px-6 mb-3")}>
-                  <div className="rounded-lg border border-amber bg-amber-surface p-3">
-                    <div className="flex items-start gap-3">
-                      <div className="shrink-0 w-8 h-8 rounded-md bg-amber-solid/15 flex items-center justify-center">
-                        <AlertTriangle size={16} className="text-amber-solid" />
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <p className="text-xs font-medium text-amber mb-0.5">
-                          {t("controlPanel.updateRequiredByOrg.title")}
-                        </p>
-                        <p className="text-xs text-amber">
-                          <BidiInterpolatedText
-                            text={t(
-                              updateStatus.updateMode === "it_managed"
-                                ? "controlPanel.updateRequiredByOrg.contactIT"
-                                : "controlPanel.updateRequiredByOrg.description",
-                              {
-                                version: BIDI_VALUE_TOKEN,
-                              }
-                            )}
-                            value={policyMinAppVersion}
-                          />
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              )}
-              <RequiredModelsBanner />
-              {usage?.isPastDue && activeView === "home" && (
-                <div className={cn(PAGE_CONTENT_WIDTH_CLASS, "px-6 mb-3")}>
-                  <div className="rounded-lg border border-amber bg-amber-surface p-3">
-                    <div className="flex items-start gap-3">
-                      <div className="shrink-0 w-8 h-8 rounded-md bg-amber-solid/15 flex items-center justify-center">
-                        <AlertTriangle size={16} className="text-amber-solid" />
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <p className="text-xs font-medium text-amber mb-0.5">
-                          {t("controlPanel.billing.pastDueTitle")}
-                        </p>
-                        <p className="text-xs text-amber mb-2">
-                          {t("controlPanel.billing.bannerDescription", {
-                            limit: usage.limit.toLocaleString(),
-                          })}
-                        </p>
-                        <Button
-                          variant="default"
-                          size="sm"
-                          className="h-7 text-xs"
-                          onClick={() => openSettings("account")}
-                        >
-                          {t("controlPanel.billing.updatePayment")}
-                        </Button>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              )}
               <GpuAccelerationBanner
                 navigation={settingsNavigation}
                 visible={activeView === "home"}
@@ -1630,17 +1179,16 @@ export default function ControlPanel({
                   onRetryTranscription={retryTranscription}
                   showDiscarded={showDiscarded}
                   onToggleDiscarded={toggleShowDiscarded}
-                  userName={user?.name}
                   onOpenSettings={openSettings}
                   onOpenIntegrations={openCalendarIntegrations}
                 />
               )}
               {activeView === "insights" && (
                 <Suspense fallback={null}>
-                  <InsightsView onSignIn={() => openSettings("account")} />
+                  <InsightsView />
                 </Suspense>
               )}
-              {activeView === "chat" && agentAllowedByPolicy && (
+              {activeView === "chat" && (
                 <Suspense fallback={null}>
                   <ChatView
                     skillRequest={skillChatRequest}
@@ -1657,22 +1205,15 @@ export default function ControlPanel({
                     meetingRecordingRequest={meetingRecordingRequest}
                     canAutoStartMeeting={canAutoStartMeeting}
                     onMeetingRecordingRequestHandled={handleMeetingRecordingRequestHandled}
-                    invitationEntry={invitationNotesEntry}
-                    onInvitationEntryHandled={() => setInvitationNotesEntry(null)}
-                    notesHandOff={notesHandOff}
-                    onNotesHandOffDone={finishNotesHandOff}
                   />
                 </Suspense>
               )}
               {activeView === "dictionary" && (
                 <Suspense fallback={null}>
-                  <DictionaryView
-                    onUpgrade={() => openSettings("plansBilling")}
-                    requestedTab={vocabularyTabRequest}
-                  />
+                  <DictionaryView requestedTab={vocabularyTabRequest} />
                 </Suspense>
               )}
-              {activeView === "upload" && policyActionsAllowed && (
+              {activeView === "upload" && (
                 <Suspense fallback={null}>
                   <UploadAudioView
                     onNoteCreated={(noteId, folderId) => {
@@ -1687,11 +1228,9 @@ export default function ControlPanel({
               {activeView === "integrations" && (
                 <Suspense fallback={null}>
                   <IntegrationsView
-                    isPaid={usage?.hasPaidAccessOptimistic ?? false}
-                    onUpgrade={() => openSettings("plansBilling")}
                     section={integrationsSection}
                     onSectionChange={setIntegrationsSection}
-                    onStartSkillChat={agentAllowedByPolicy ? startSkillChat : undefined}
+                    onStartSkillChat={startSkillChat}
                     openSkillRequest={openSkillRequest}
                     onOpenSkillRequestHandled={handleOpenSkillRequestHandled}
                   />
@@ -1703,8 +1242,6 @@ export default function ControlPanel({
       </div>
       <BackgroundActionToastListener />
       <AssistantNoteUndoListener />
-      <SpaceSyncToastListener />
-      <SharedDictionaryArrivalToastListener onViewWords={showDictionary} />
     </div>
   );
 }

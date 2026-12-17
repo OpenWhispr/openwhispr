@@ -28,17 +28,12 @@ import {
 import {
   acceptsUnlistedTranscriptionModel,
   ASSEMBLYAI_DICTATION_MODEL,
-  isAssemblyAiRewriteAllowedByPolicy,
-  isModeAllowedByPolicy,
-  isTranscriptionSelectionAllowed,
-  type PolicyDecisionSnapshot,
-} from "../stores/policyRules.ts";
+} from "../stores/modelSelection.ts";
 import {
   isTinfoilInferenceUrl,
   TINFOIL_PROXY_REQUIRED_ERROR,
   type TranscriptionProviderBaseUrl,
 } from "../services/transcriptionBaseUrl.ts";
-import type { ManagedEnterpriseRequestContext } from "../types/enterpriseIdentity.ts";
 import { getRegistryData } from "../models/registryData.js";
 import {
   isOpenAiLiveTranscribeSelection,
@@ -76,8 +71,7 @@ const OPENAI_COMPATIBLE_TRANSCRIPTION_BASES: Record<string, string> = {
 
 const CUSTOM_ENDPOINT_INVALID_MESSAGE_KEY =
   "hooks.audioRecording.errorDescriptions.customEndpointInvalid";
-const MANAGED_TRANSCRIPTION_UNAVAILABLE_MESSAGE_KEY =
-  "hooks.audioRecording.errorDescriptions.managedTranscriptionUnavailable";
+
 
 const STREAMING_ONLY_PROVIDER_MESSAGE_KEY =
   "hooks.audioRecording.errorDescriptions.streamingOnlyProvider";
@@ -152,29 +146,10 @@ export interface TranscriptionRouteSettings {
   preferredLanguage?: string;
 }
 
-/**
- * Outcome of managed enterprise STT resolution, computed by the caller
- * (renderer: enterpriseIdentityStore; main: enterpriseIdentityManager). The
- * context is identity metadata for main-process re-validation, never a secret.
- */
-export type ManagedTranscriptionResolution =
-  | {
-      kind: "managed";
-      provider: "azure" | "openai-compatible";
-      deployment: string;
-      context: ManagedEnterpriseRequestContext;
-    }
-  | { kind: "error"; message: string; code: string; messageKey?: string };
-
 export interface TranscriptionRouteInput {
-  /** Policy-EFFECTIVE, scope-resolved snapshot — the resolver never re-maps selections. */
   settings: TranscriptionRouteSettings;
-  /** Optional fail-closed floor; renderer callers pass the policy store state, main-process callers omit it. */
-  policy?: PolicyDecisionSnapshot | null;
   /** Provider registry, for the Tinfoil-host guard. Renderer passes ModelRegistry, main the raw JSON. */
   providers?: readonly TranscriptionProviderBaseUrl[];
-  /** Managed enterprise STT outcome; when present it outranks every personal setting. */
-  managed?: ManagedTranscriptionResolution | null;
   /**
    * Whether the selected provider's BYOK key is present — a presence flag, never
    * the key. Consulted only for realtime-only providers: the recorder skips
@@ -221,16 +196,7 @@ export type TranscriptionRoute =
       sizeCapBytes: number | null;
       language?: string;
     }
-  | {
-      // Workspace-managed Azure STT. Executed only in the main process, which
-      // re-validates the context and holds the Entra token.
-      transport: "managed";
-      provider: "azure" | "openai-compatible";
-      deployment: string;
-      context: ManagedEnterpriseRequestContext;
-      sizeCapBytes: number;
-      language?: string;
-    };
+;
 
 // Cohere Transcribe 2 supports 14 languages plus "auto" detection.
 export const COHERE_STT_LANGUAGES = new Set([
@@ -403,15 +369,7 @@ function buildBatchEndpoint(rawUrl: string, base: string, model: string | null):
   return buildAzureTranscriptionUrl(rawUrl, model || "") || fallback;
 }
 
-function customEndpointError(managed: boolean): TranscriptionRoute {
-  if (managed) {
-    return error(
-      "Transcription is restricted by your organization.",
-      "POLICY_RESTRICTED",
-      "common.policyTranscriptionRestricted"
-    );
-  }
-  return error(
+function customEndpointError(): TranscriptionRoute { return error(
     "Custom transcription endpoint is invalid or unsupported",
     "CUSTOM_ENDPOINT_INVALID",
     CUSTOM_ENDPOINT_INVALID_MESSAGE_KEY
@@ -420,66 +378,15 @@ function customEndpointError(managed: boolean): TranscriptionRoute {
 
 export function resolveTranscriptionRoute({
   settings,
-  policy,
   providers = [],
-  managed: managedResolution,
   hasProviderKey,
   request,
 }: TranscriptionRouteInput): TranscriptionRoute {
   const s = settings || {};
-  const managed = policy?.status === "managed";
   const requestedLanguage =
     request?.effectiveLanguage === "auto"
       ? undefined
       : (request?.effectiveLanguage ?? getBaseLanguageCode(s.preferredLanguage));
-
-  // Managed enterprise STT outranks every personal setting; the resolution is
-  // already policy-checked where it was computed (enterpriseIdentityStore /
-  // enterpriseIdentityManager), so the selection floor below does not apply.
-  if (managedResolution) {
-    if (managedResolution.kind === "error") {
-      return error(managedResolution.message, managedResolution.code, managedResolution.messageKey);
-    }
-    return {
-      transport: "managed",
-      provider: managedResolution.provider,
-      deployment: managedResolution.deployment,
-      context: managedResolution.context,
-      sizeCapBytes: BYOK_FILE_SIZE_LIMIT,
-      language: getProviderLanguageHint(managedResolution.provider, requestedLanguage),
-    };
-  }
-
-  // A policy-effective "enterprise" selection with no managed resolution means
-  // the managed config has not resolved (loading, evicted, or absent). Never
-  // fall through to a personal lane in that state.
-  if (s.transcriptionMode === "enterprise") {
-    return error(
-      "Managed transcription is not available right now. Try again in a moment.",
-      "MANAGED_CONFIG_UNAVAILABLE",
-      MANAGED_TRANSCRIPTION_UNAVAILABLE_MESSAGE_KEY
-    );
-  }
-
-  // Fail-closed floor only: callers pass policy-effective settings, so a
-  // disallowed selection here means the policy layer was bypassed upstream.
-  // A local selection names no model here; the local managers check it.
-  const mode = s.transcriptionMode || (s.useLocalWhisper ? "local" : "providers");
-  if (
-    managed &&
-    !(mode === "local"
-      ? isModeAllowedByPolicy(policy!, "transcription", "local")
-      : isTranscriptionSelectionAllowed(policy!, {
-          mode: mode as never,
-          provider: s.cloudTranscriptionProvider || "",
-        }))
-  ) {
-    return error(
-      "Transcription is restricted by your organization.",
-      "POLICY_RESTRICTED",
-      "common.policyTranscriptionRestricted"
-    );
-  }
 
   // Self-hosted wins over everything, including stale useLocalWhisper flags.
   // The route needs a configured URL: `byok + custom` also persists
@@ -582,7 +489,7 @@ export function resolveTranscriptionRoute({
       !base ||
       !isSecureHttpEndpoint(base)
     ) {
-      return customEndpointError(managed);
+      return customEndpointError();
     }
     if (isTinfoilInferenceUrl(base, providers)) {
       return error(TINFOIL_PROXY_REQUIRED_ERROR);
@@ -611,13 +518,7 @@ export function resolveTranscriptionRoute({
       );
     }
     if (!isStreamingOnlySelection(provider, model)) {
-      if (managed && !isAssemblyAiRewriteAllowedByPolicy(policy)) {
-        return error(
-          "Transcription is restricted by your organization.",
-          "POLICY_RESTRICTED",
-          "common.policyTranscriptionRestricted"
-        );
-      }
+
       return {
         transport: "proxied",
         provider: "assemblyai",

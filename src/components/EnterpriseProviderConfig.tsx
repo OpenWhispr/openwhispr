@@ -12,7 +12,7 @@ import CustomModelInput from "./ui/CustomModelInput";
 import TestConnectionButton from "./TestConnectionButton";
 import { REASONING_PROVIDERS } from "../models/ModelRegistry";
 import { useSettingsStore } from "../stores/settingsStore";
-import { usePolicyStore } from "../stores/policyStore";
+
 import { getProviderIcon, isMonochromeProvider } from "../utils/providerIcons";
 import { adjustBedrockModelForRegion, BEDROCK_REGIONS } from "../utils/bedrockRegions";
 
@@ -161,8 +161,8 @@ function BedrockConfig({ reasoningModel, setReasoningModel }: EnterpriseProvider
   const [catalogVisited, setCatalogVisited] = useState(false);
   const catalogRequestRef = useRef(0);
   const reloadCatalogRef = useRef(false);
-  const accountId = usePolicyStore((s) => s.accountId);
-  const authGeneration = usePolicyStore((s) => s.authGeneration);
+  const accountId = null;
+  const authGeneration = null;
 
   const regionModels = useMemo(
     () =>

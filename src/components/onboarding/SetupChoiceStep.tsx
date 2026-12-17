@@ -12,7 +12,6 @@ import {
 } from "../icons";
 import { useTranslation } from "react-i18next";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "../ui/dialog";
-import { usePolicySnapshot } from "../../hooks/usePolicy";
 import {
   getParakeetModels,
   getWhisperModels,
@@ -24,7 +23,6 @@ import type { OnboardingSetupMode } from "./flow";
 import { localSetupLanguageLabel } from "./localSetupLabels";
 import { getOnboardingSetupAvailability, hasAvailableOnboardingSetup } from "./setupEligibility";
 import { BrandMark } from "./OnboardingShell";
-import { LocalModelPolicyNotice } from "../ui/LocalModelPolicyNotice";
 import { LOCAL_ASR_ORGANIZATIONS } from "../../helpers/localASROrganization";
 import { getProviderIcon, isMonochromeProvider } from "@/utils/providerIcons";
 import { cn } from "../lib/utils";
@@ -40,13 +38,10 @@ const FOCUS_RING_CLASS =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--onboarding-accent)_35%,transparent)]";
 
 interface SetupChoiceStepProps {
-  isSignedIn: boolean;
-  agentAllowed: boolean;
   /** Minimum disk space the local setup needs for dictation, in whole GB. */
   localSpaceGb?: number;
   spokenLanguages?: string[];
   onSelect: (mode: SetupMode, options?: { selfHosted?: boolean }) => void;
-  onRequestAuthentication: () => void;
 }
 
 interface MoreSetupOption {
@@ -172,19 +167,13 @@ function CardAction({
 }
 
 export default function SetupChoiceStep({
-  isSignedIn,
-  agentAllowed,
   localSpaceGb = DEFAULT_LOCAL_SPACE_GB,
   spokenLanguages,
   onSelect,
-  onRequestAuthentication,
 }: SetupChoiceStepProps) {
   useRegistryVersion();
   const { t, i18n } = useTranslation();
   const uiLanguage = i18n?.language ?? "en";
-  const policy = usePolicySnapshot();
-  // Unknown counts as supported, or a Parakeet-only policy would flash "unavailable"
-  // on every device while the check runs.
   const [parakeetUnsupported, setParakeetUnsupported] = useState(false);
   useEffect(() => {
     let cancelled = false;
@@ -205,17 +194,6 @@ export default function SetupChoiceStep({
     [spokenLanguages, uiLanguage]
   );
 
-  const cloudAccuracyLine =
-    accuracyContext.kind === "singleNonEnglish"
-      ? t("onboarding.rehaul.setupChoice.cloud.pros.accuracyLanguage", {
-          language: accuracyContext.language,
-        })
-      : accuracyContext.kind === "multilingual"
-        ? t("onboarding.rehaul.setupChoice.cloud.pros.accuracyMultilingual")
-        : accuracyContext.kind === "english"
-          ? t("onboarding.rehaul.setupChoice.cloud.pros.accuracyEnglish")
-          : t("onboarding.rehaul.setupChoice.cloud.pros.accuracyUnset");
-
   const localAccuracyTradeoff =
     accuracyContext.kind === "singleNonEnglish"
       ? t("onboarding.rehaul.setupChoice.local.tradeoffs.accuracyLanguage", {
@@ -228,8 +206,6 @@ export default function SetupChoiceStep({
           : t("onboarding.rehaul.setupChoice.local.tradeoffs.accuracyUnset");
 
   const availability = getOnboardingSetupAvailability({
-    policy,
-    agentAllowed,
     transcriptionProviders: getTranscriptionProviders(),
     llmProviders: modelRegistry.getCloudProviders(),
     supportedLocalTranscriptionModels: [
@@ -237,18 +213,8 @@ export default function SetupChoiceStep({
       ...(parakeetUnsupported ? [] : Object.keys(getParakeetModels())),
     ].map((id) => ({ id })),
   });
-  const {
-    cloud: cloudAllowed,
-    local: localAllowed,
-    byok: byokAllowed,
-    selfHosted: selfHostedAllowed,
-  } = availability;
+  const { local: localAllowed, byok: byokAllowed, selfHosted: selfHostedAllowed } = availability;
   const moreOptionsAllowed = byokAllowed || selfHostedAllowed;
-
-  const chooseCloud = () => {
-    if (isSignedIn) onSelect("cloud");
-    else onRequestAuthentication();
-  };
 
   const moreSetupOptions: MoreSetupOption[] = [];
   if (byokAllowed) {
@@ -283,102 +249,13 @@ export default function SetupChoiceStep({
         <p className="mt-2 text-sm leading-5 text-[var(--onboarding-text-secondary)]">
           {t("onboarding.rehaul.setupChoice.unavailable.description")}
         </p>
-        <LocalModelPolicyNotice scope="transcription" hasSupportedModel={false} />
       </div>
     );
   }
 
   return (
     <div className="mx-auto mt-4 flex w-full flex-col items-center gap-3">
-      {!localAllowed && <LocalModelPolicyNotice scope="transcription" hasSupportedModel={false} />}
       <div className="onboarding-stagger flex items-stretch justify-center gap-3.5">
-        {cloudAllowed && (
-          <SetupCard featured>
-            <div
-              className="pointer-events-none absolute inset-x-0 bottom-0 h-[196px] bg-gradient-to-t from-[color-mix(in_srgb,var(--onboarding-accent)_9%,transparent)] to-transparent"
-              aria-hidden="true"
-            />
-            <div className="relative z-10 flex flex-col gap-3">
-              <div className="flex items-center justify-between">
-                <span className={BRAND_BADGE_CLASS}>
-                  <BrandMark className="size-6" />
-                </span>
-                <span className="rounded-[47px] bg-[var(--onboarding-accent)] px-[9px] py-1 text-[10px] font-medium leading-[1.4] text-[var(--onboarding-accent-foreground)]">
-                  {t("common.recommended")}
-                </span>
-              </div>
-
-              <div className="flex flex-col gap-1">
-                <h2 className="onboarding-card-title truncate text-[var(--onboarding-text-primary)]">
-                  {t("onboarding.rehaul.setupChoice.cloud.title")}
-                </h2>
-                <p className="truncate text-[13px] leading-[1.4] text-[var(--onboarding-text-secondary)]">
-                  {t("onboarding.rehaul.setupChoice.cloud.description")}
-                </p>
-              </div>
-
-              <div className="flex flex-col gap-2.5">
-                <ul className="flex flex-col gap-1.5">
-                  <PointRow kind="pro" accent tabular>
-                    {cloudAccuracyLine}
-                  </PointRow>
-                  <PointRow kind="pro" accent>
-                    {t(
-                      agentAllowed
-                        ? "onboarding.rehaul.setupChoice.cloud.features.assistant"
-                        : "onboarding.rehaul.setupChoice.cloud.features.screenAware"
-                    )}
-                  </PointRow>
-                  <PointRow kind="pro" accent>
-                    {t("onboarding.rehaul.setupChoice.cloud.features.fast")}
-                  </PointRow>
-                  <PointRow kind="pro" accent>
-                    {t("onboarding.rehaul.setupChoice.cloud.features.sync")}
-                  </PointRow>
-                  <PointRow kind="pro" accent>
-                    {t("onboarding.rehaul.setupChoice.cloud.features.privacy")}
-                  </PointRow>
-                </ul>
-
-                <div className="border-t border-[color-mix(in_srgb,var(--onboarding-accent)_18%,var(--onboarding-control-border))] pt-2.5">
-                  <p className="text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--onboarding-accent)]">
-                    {t("onboarding.rehaul.setupChoice.cloud.freePlan.heading")}
-                  </p>
-                  <ul className="mt-1.5 flex flex-col gap-1.5 text-xs leading-[1.4] text-[var(--onboarding-text-primary)] tabular-nums">
-                    <li className="flex items-center gap-2">
-                      <AudioLines
-                        className="size-3.5 shrink-0 text-[var(--onboarding-accent)]"
-                        strokeWidth={2}
-                      />
-                      <span className="min-w-0 truncate">
-                        {t("onboarding.rehaul.setupChoice.cloud.freePlan.dictation")}
-                      </span>
-                    </li>
-                    <li className="flex items-center gap-2">
-                      <Video
-                        className="size-3.5 shrink-0 text-[var(--onboarding-accent)]"
-                        strokeWidth={2}
-                      />
-                      <span className="min-w-0 truncate">
-                        {t("onboarding.rehaul.setupChoice.cloud.freePlan.meetings")}
-                      </span>
-                    </li>
-                  </ul>
-                </div>
-              </div>
-            </div>
-            <CardAction
-              brand
-              caption={t("onboarding.rehaul.setupChoice.cloud.noCardRequired")}
-              onClick={chooseCloud}
-            >
-              {isSignedIn
-                ? t("onboarding.rehaul.setupChoice.cloud.continue")
-                : t("onboarding.rehaul.setupChoice.cloud.signIn")}
-            </CardAction>
-          </SetupCard>
-        )}
-
         {localAllowed && (
           <SetupCard>
             <div className="flex flex-col gap-3">
@@ -449,7 +326,7 @@ export default function SetupChoiceStep({
                   <ul className="flex flex-col gap-1.5">
                     <PointRow kind="tradeoff">
                       {t(
-                        agentAllowed
+                        true
                           ? "onboarding.rehaul.setupChoice.local.tradeoffs.assistant"
                           : "onboarding.rehaul.setupChoice.local.tradeoffs.screenAware"
                       )}

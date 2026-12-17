@@ -1,9 +1,9 @@
 import { useState, useRef, useEffect, useMemo, useCallback, type ComponentProps } from "react";
 import { useTranslation } from "react-i18next";
 import { useUiLocale } from "../../hooks/useUiLocale";
-import { usePolicySnapshot, useTranscriptionChoiceRefusal } from "../../hooks/usePolicy";
+
 import { openProviderSettings } from "../../utils/describeProviderError";
-import { meetingRecordingRefusal } from "../../stores/policyRules";
+
 import {
   Loader2,
   FileText,
@@ -22,31 +22,7 @@ import {
   AlertTriangle,
   X,
 } from "../icons";
-import ShareNoteDialog, { type NoteExportOption } from "./ShareNoteDialog";
-import { reconcileLocalShareState } from "./shareNoteRules";
-import {
-  canOrganizeNote,
-  noteCapabilities,
-  resolveNotePermission,
-  type NoteAclState,
-} from "../../lib/notePermissions";
-import { ownsNote } from "../../lib/spacePermissions";
-import SpaceSettingsDialog from "./SpaceSettingsDialog";
-import {
-  getNoteFromStore,
-  markNoteEdited,
-  useShareCacheEntry,
-  useNoteConflict,
-  useSpaces,
-  clearNoteConflict,
-  navigateToContainer,
-  persistNoteShareState,
-  updateNoteInStore,
-  updateShareCache,
-} from "../../stores/noteStore";
-import { NoteSharingService } from "../../services/NoteSharingService";
-import { fetchSpaceRoster, useSpaceRoster } from "../../hooks/useSpaceRoster";
-import { useAuth } from "../../hooks/useAuth";
+import { getNoteFromStore, markNoteEdited, updateNoteInStore } from "../../stores/noteStore";
 import { RichTextEditor } from "../ui/RichTextEditor";
 import { NoteBacklinks } from "../ui/editorBlocks/NoteBacklinks";
 import type { Editor } from "@tiptap/react";
@@ -333,8 +309,8 @@ export default function NoteEditor({
   const connectionStartStatus = useMeetingRecordingStore((state) =>
     state.recordingNoteId === note.id ? state.connectionStartStatus : null
   );
-  const recordingRefusal = meetingRecordingRefusal(usePolicySnapshot());
-  const recordingChoiceRefusal = useTranscriptionChoiceRefusal("meeting");
+  
+  
   // An upload's transcription lives in its transcript, so until the user writes
   // notes it opens there rather than on an empty "Your notes".
   const opensOnTranscript =
@@ -414,137 +390,14 @@ export default function NoteEditor({
     noteId: number;
     previousContent: string;
   } | null>(null);
-  const [shareDialogOpen, setShareDialogOpen] = useState(false);
-  const [shareIntent, setShareIntent] = useState<"open" | "copy-link">("open");
-  const [membersDialogOpen, setMembersDialogOpen] = useState(false);
-  const [aclRetryVersion, setAclRetryVersion] = useState(0);
-  const [aclRequest, setAclRequest] = useState<{
-    cloudId: string;
-    state: Extract<NoteAclState, "loading" | "unavailable">;
-  } | null>(null);
-  const { isSignedIn, user } = useAuth();
-  const shareCache = useShareCacheEntry(note.cloud_id);
-  const spaces = useSpaces();
-  const space = useMemo(
-    () => spaces.find((s) => s.id === note.space_id) ?? null,
-    [spaces, note.space_id]
-  );
-  const isTeamNote = space?.kind === "team";
-  // Persisted flag is the restart-safe truth; the live cache overlays it for
-  // the current session (it reflects server state before the flag persists).
-  const isShared = shareCache ? shareCache.share.visibility !== "private" : Boolean(note.is_shared);
-  const aclState: NoteAclState = shareCache
-    ? "loaded"
-    : !note.cloud_id || !isSignedIn
-      ? "unavailable"
-      : aclRequest?.cloudId === note.cloud_id
-        ? aclRequest.state
-        : "loading";
-  const ownedByUser = ownsNote(note, user?.id);
-  const notePermission = resolveNotePermission({
-    cachedPermission: shareCache?.access?.my_permission,
-    aclState,
-    isTeamNote,
-    locallyOwned: ownedByUser,
-  });
-  const shareCapabilities = noteCapabilities(notePermission);
-  const canEditNote = shareCapabilities.canEdit;
+  const canEditNote = true,
+    canMoveToFolders = true;
   // While this note shows its connection banner, a failed start is told there, not in a toast.
   const showsConnectionFailure = canEditNote && recordingAllowed;
   useEffect(
     () => (showsConnectionFailure ? watchConnectionStartStatus(note.id) : undefined),
     [note.id, showsConnectionFailure]
   );
-  // Re-filing is owner-only on shared personal notes (a denied folder_id
-  // PATCH would fork an unexpected Personal copy); team members keep
-  // same-space folder moves.
-  const canMoveToFolders = canOrganizeNote(notePermission, {
-    isTeamNote,
-    hasCloudCopy: Boolean(note.cloud_id),
-  });
-  useEffect(() => {
-    if (!isSignedIn || !note.cloud_id || shareCache) return;
-    const cloudId = note.cloud_id;
-    let cancelled = false;
-    setAclRequest({ cloudId, state: "loading" });
-    NoteSharingService.getShareSettings(cloudId)
-      .then((res) => {
-        if (cancelled) return;
-        updateShareCache(cloudId, (entry) => ({
-          share: res.share,
-          invitations: res.invitations,
-          access: res.access ?? entry?.access,
-          rawToken: entry?.rawToken ?? null,
-        }));
-        const update = reconcileLocalShareState(
-          { isShared: Boolean(note.is_shared), shareToken: note.share_token ?? null },
-          res.share
-        );
-        if (update) {
-          void persistNoteShareState(note.id, update).catch((err) =>
-            console.error("Share flag persist failed:", err)
-          );
-        }
-      })
-      .catch((err) => {
-        if (cancelled) return;
-        setAclRequest({ cloudId, state: "unavailable" });
-        console.error("Failed to load note permissions:", err);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    aclRetryVersion,
-    isSignedIn,
-    isTeamNote,
-    note.cloud_id,
-    note.id,
-    note.is_shared,
-    note.share_token,
-    shareCache,
-  ]);
-  useEffect(() => {
-    if (
-      !isSignedIn ||
-      !note.cloud_id ||
-      shareCache ||
-      aclRequest?.cloudId !== note.cloud_id ||
-      aclRequest.state !== "unavailable"
-    ) {
-      return;
-    }
-    const retryWhenOnline = () => setAclRetryVersion((version) => version + 1);
-    window.addEventListener("online", retryWhenOnline);
-    return () => window.removeEventListener("online", retryWhenOnline);
-  }, [aclRequest, isSignedIn, note.cloud_id, shareCache]);
-  // A newer cloud copy arrived while this note had unpushed edits (plan §7.3).
-  const conflict = useNoteConflict(note.client_note_id);
-  const [conflictEditorName, setConflictEditorName] = useState<string | null>(null);
-  const conflictEditorId =
-    conflict?.updated_by_user_id && user?.id && conflict.updated_by_user_id !== user.id
-      ? conflict.updated_by_user_id
-      : null;
-  const conflictSpaceId = space?.cloud_space_id ?? null;
-  useEffect(() => {
-    if (!conflictEditorId || !conflictSpaceId) {
-      setConflictEditorName(null);
-      return;
-    }
-    let cancelled = false;
-    fetchSpaceRoster(conflictSpaceId)
-      .then((roster) => {
-        if (cancelled) return;
-        const member = roster.find((m) => m.user_id === conflictEditorId);
-        setConflictEditorName(member ? (member.name ?? member.email) : null);
-      })
-      .catch(() => {
-        if (!cancelled) setConflictEditorName(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [conflictEditorId, conflictSpaceId]);
   const [diarizedSegments, setDiarizedSegments] = useState<TranscriptSegment[] | null>(null);
   const isLiveTranscript = isRecording || isProcessing;
   if (isLiveTranscript && diarizedSegments !== null) {
@@ -636,29 +489,19 @@ export default function NoteEditor({
     [displaySegments, speakerMappings, speakerProfiles]
   );
 
-  const recordedByUser = isNoteRecorder(note, user?.id);
-  const recorderId = noteRecorderUserId(note);
-  const recorderRoster = useSpaceRoster(
-    !recordedByUser && recorderId && isTeamNote ? (space?.cloud_space_id ?? null) : null
-  );
-  const noteRecorder = recorderId ? recorderRoster?.get(recorderId) : undefined;
+  const recordedByUser = true;
+  const exportRecorderLabel = undefined;
   const meetingIdentity = useMemo<MeetingIdentity>(
     () =>
       resolveNoteRecorder({
         recordedByUser,
-        user: { name: user?.name, email: user?.email },
-        recorder: noteRecorder,
+        user: {},
+        recorder: undefined,
         participants: parsedParticipants,
       }),
-    [recordedByUser, user?.name, user?.email, noteRecorder, parsedParticipants]
+    [recordedByUser, parsedParticipants]
   );
   const recorderLabel = recorderTranscriptLabel(meetingIdentity, recordedByUser, t);
-  // Exports name the recorder only on a note known to be someone else's.
-  const knownRecorderId = recorderId ?? note.owner_user_id;
-  const exportRecorderLabel =
-    !recordedByUser && user?.id && knownRecorderId && knownRecorderId !== user.id
-      ? recorderLabel
-      : undefined;
 
   const mentionPeople = useMemo(
     () => collectKnownPeople(meetingIdentity, speakerMappings, displaySegments),
@@ -1947,63 +1790,11 @@ export default function NoteEditor({
 
   // Apply the newer cloud copy over the local edits, keeping the note's
   // current local placement.
-  const handleConflictRefresh = useCallback(async () => {
-    if (!conflict) return;
-    // Cancel any queued autosave FIRST: a pending debounced save holds the
-    // pre-refresh buffer and would both block the editor resync and clobber
-    // the cloud copy in SQLite a second later.
-    onCancelPendingSaves?.(note.id);
-    const fresh = await window.electronAPI.upsertNoteFromCloud?.(
-      conflict as unknown as Record<string, unknown>,
-      note.folder_id,
-      note.space_id
-    );
-    clearNoteConflict(note.client_note_id);
-    // With no save pending, the owner's external-update resync applies the
-    // fresh copy to the visible editor buffer.
-    if (fresh) {
-      // The row may have adopted the cloud copy's key; nothing may wait under it.
-      clearNoteConflict(fresh.client_note_id);
-      updateNoteInStore(fresh);
-    }
-  }, [conflict, note.client_note_id, note.folder_id, note.id, note.space_id, onCancelPendingSaves]);
-
-  // Keep the local edits, overwriting the cloud revision the user just saw.
-  // Advancing the base first is what lets the next push succeed instead of
-  // 409ing against the same conflict and re-raising the banner. A field this
-  // device never edited takes the cloud copy's value, a clear included, rather
-  // than resurrecting the old text.
-  const handleConflictKeep = useCallback(async () => {
-    try {
-      if (conflict) {
-        // Unsaved edits are part of what the user keeps. Saving them first also
-        // means no debounced save lands after Keep, writing the draft back over
-        // a clear Keep took; with none pending, the store copy resyncs the editor.
-        await onFlushPendingSaves?.(note.id);
-        const result = await window.electronAPI.setNoteCloudBase?.(
-          note.id,
-          conflict.updated_at,
-          conflict.revision,
-          { keepLocal: true, cloudNote: conflict }
-        );
-        if (result?.note) updateNoteInStore(result.note);
-      }
-      clearNoteConflict(note.client_note_id);
-    } catch (err) {
-      // The banner stays, so Keep can be retried.
-      console.error("Failed to keep local note edits:", err);
-    }
-  }, [conflict, note.id, note.client_note_id, onFlushPendingSaves]);
 
   const noteDate = formatNoteDate(note.created_at, locale);
   const shortDate = formatShortDate(note.created_at, locale);
 
-  const openShare = useCallback((intent: "open" | "copy-link") => {
-    setShareIntent(intent);
-    setShareDialogOpen(true);
-  }, []);
-
-  const exportOptions = useMemo<NoteExportOption[]>(() => {
+  const exportOptions = useMemo(() => {
     if (viewMode === "transcript" && onExportTranscript) {
       return (["txt", "srt", "md", "json"] as const).map((format) => ({
         id: format,
@@ -2048,31 +1839,6 @@ export default function NoteEditor({
               canEdit={canEditNote}
               ownedByUser={ownedByUser}
             />
-            {isTeamNote && space && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => navigateToContainer(space.id, null)}
-                  className={NOTE_META_CHIP_CLASS}
-                >
-                  {space.emoji ? (
-                    <span className="text-[11px] leading-none shrink-0" aria-hidden="true">
-                      {space.emoji}
-                    </span>
-                  ) : (
-                    <Users size={14} className="shrink-0 text-primary/60" />
-                  )}
-                  <span dir="auto" className="truncate max-w-32">
-                    {space.name}
-                  </span>
-                </button>
-                {folders && onMoveToFolder && (canMoveToFolders || folderName) && (
-                  <span aria-hidden="true" className="text-xs text-primary/45">
-                    /
-                  </span>
-                )}
-              </>
-            )}
             {folders && onMoveToFolder && !canMoveToFolders && folderName && (
               <span className={cn(NOTE_META_CHIP_CLASS, "cursor-default")}>
                 <FolderOpen size={14} className="shrink-0 text-primary/60" />
@@ -2190,18 +1956,6 @@ export default function NoteEditor({
                 </DropdownMenuContent>
               </DropdownMenu>
             )}
-            {isTeamNote && space?.cloud_space_id && (
-              <button
-                type="button"
-                onClick={() => setMembersDialogOpen(true)}
-                aria-label={t("notes.spaces.teamsMembers.title", { space: space.name })}
-                className={NOTE_META_CHIP_CLASS}
-              >
-                <Users size={14} className="shrink-0 text-primary/60" />
-                {/* member_count tracks explicit rosters only — the audience always includes the viewer */}
-                {Math.max(1, space.member_count ?? 1)}
-              </button>
-            )}
             {isSaving && (
               <span className="inline-flex items-center gap-1 text-xs text-primary/45 tabular-nums">
                 <Loader2 size={10} className="animate-spin" />
@@ -2312,75 +2066,32 @@ export default function NoteEditor({
                   isProcessing={isProcessing}
                   disabled={!recordingAllowed}
                   disabledReason={t(
-                    recordingChoiceRefusal?.messageKey ??
-                      MEETING_RECORDING_REFUSAL_KEYS[recordingRefusal]
+                    MEETING_RECORDING_REFUSAL_KEYS[null]
                   )}
                   onStart={handleStartRecording}
                   onStop={onStopRecording}
                 />
               )}
               {canEditNote && isRecording && <MicMuteButton />}
-              <div className={cn(SPLIT_BUTTON_GROUP_CLASS, "h-[30px] shrink-0")}>
-                <button
-                  type="button"
-                  onClick={() => openShare("open")}
-                  className={cn(SPLIT_BUTTON_SEGMENT_CLASS, "gap-1.5 ps-2.5 pe-3")}
-                >
-                  <Lock size={13} className={isShared ? "text-brand-solid" : "text-primary/60"} />
-                  {t("noteEditor.share.button")}
-                </button>
-                <span aria-hidden="true" className={SPLIT_BUTTON_DIVIDER_CLASS} />
-                <button
-                  type="button"
-                  onClick={() => openShare("copy-link")}
-                  aria-label={t("noteEditor.share.dialog.copyLink")}
-                  className={cn(SPLIT_BUTTON_SEGMENT_CLASS, "w-[30px] justify-center")}
-                >
-                  <Link2 size={13} className="text-primary/60" />
-                </button>
-              </div>
+              {exportOptions.length > 0 && (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <button type="button" className={NOTE_META_CHIP_CLASS}>
+                      {t("notes.editor.export")}
+                    </button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    {exportOptions.map((option) => (
+                      <DropdownMenuItem key={option.id} onSelect={option.onSelect}>
+                        {option.label}
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              )}
             </div>
           </div>
         </div>
-
-        {conflict && (
-          <div
-            className={cn(
-              "h-8 mt-2 shrink-0",
-              "bg-amber-surface",
-              "border-y border-amber",
-              "animate-in slide-in-from-top-2 duration-300"
-            )}
-          >
-            <div className={cn(PAGE_CONTENT_WIDTH_CLASS, "flex h-full items-center gap-2 px-5")}>
-              <span className="w-1 h-1 rounded-full bg-amber-solid/60 shrink-0" />
-              <p className="text-[11px] text-primary/50 flex-1 truncate">
-                {t("notes.spaces.conflictBanner")}
-                {conflictEditorName && (
-                  <span className="text-primary/45">
-                    {" "}
-                    {t("notes.spaces.editedBy", {
-                      name: conflictEditorName,
-                      time: formatRelativeTime(conflict.updated_at, t, locale),
-                    })}
-                  </span>
-                )}
-              </p>
-              <button
-                onClick={handleConflictRefresh}
-                className="text-[11px] font-medium text-primary/50 hover:text-primary/70 transition-colors shrink-0 px-1 -mx-1 rounded outline-none focus-visible:ring-1 focus-visible:ring-focus/30"
-              >
-                {t("notes.spaces.conflictRefresh")}
-              </button>
-              <button
-                onClick={handleConflictKeep}
-                className="text-[11px] font-medium text-primary/45 hover:text-primary/55 transition-colors shrink-0 px-1 -mx-1 rounded outline-none focus-visible:ring-1 focus-visible:ring-focus/30"
-              >
-                {t("notes.spaces.conflictKeep")}
-              </button>
-            </div>
-          </div>
-        )}
 
         {connectionStartStatus === "retrying" && (
           <div className="h-8 mt-2 shrink-0 border-y border-default/50 bg-surface-secondary/40">
@@ -2400,7 +2111,7 @@ export default function NoteEditor({
           </div>
         )}
 
-        {/* Without permission to record, the policy banner below explains instead. */}
+        
         {connectionStartStatus === "failed" && showsConnectionFailure && (
           <div className="h-8 mt-2 shrink-0 border-y border-amber-solid/20 bg-amber-solid/8 dark:bg-amber-solid/10">
             <div className={cn(PAGE_CONTENT_WIDTH_CLASS, "flex h-full items-center gap-2 px-5")}>
@@ -2432,25 +2143,17 @@ export default function NoteEditor({
           </div>
         )}
 
-        {/* The org's meeting switch and a refused local model earn a banner; other restrictions just disable recording. */}
+        
         {canEditNote &&
           !recordingAllowed &&
-          (recordingRefusal === "disabled" || recordingChoiceRefusal) && (
+          null && (
             <div className="h-8 mt-2 shrink-0 border-y border-amber-solid/20 bg-amber-solid/8 dark:bg-amber-solid/10">
               <div className={cn(PAGE_CONTENT_WIDTH_CLASS, "flex h-full items-center gap-2 px-5")}>
                 <AlertTriangle aria-hidden="true" className="w-3 h-3 shrink-0 text-amber-solid" />
                 <p role="status" className="text-[11px] text-amber flex-1 truncate">
-                  {t(recordingChoiceRefusal?.messageKey ?? MEETING_RECORDING_REFUSAL_KEYS.disabled)}
+                  {t(MEETING_RECORDING_REFUSAL_KEYS.disabled)}
                 </p>
-                {recordingChoiceRefusal && (
-                  <button
-                    type="button"
-                    onClick={() => openProviderSettings("noteRecording")}
-                    className="shrink-0 rounded-sm text-[11px] font-medium text-amber hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/40"
-                  >
-                    {t("providerErrors.openSettings")}
-                  </button>
-                )}
+                
               </div>
             </div>
           )}
@@ -2521,7 +2224,7 @@ export default function NoteEditor({
             </div>
           )}
 
-        {/* notes that link here with [[title]]. */}
+        
         <NoteBacklinks
           noteId={note.id}
           title={note.title || ""}
@@ -2769,21 +2472,6 @@ export default function NoteEditor({
           onNewChat={embeddedChat.startNewChat}
           actionChips={offersActions && <ActionChips {...chipProps} docked />}
           slashCommands={actionCommands}
-        />
-      )}
-      <ShareNoteDialog
-        open={shareDialogOpen}
-        onOpenChange={setShareDialogOpen}
-        note={note}
-        exportOptions={exportOptions}
-        copyLinkOnOpen={shareIntent === "copy-link"}
-      />
-      {isTeamNote && space?.cloud_space_id && (
-        <SpaceSettingsDialog
-          space={space}
-          open={membersDialogOpen}
-          onOpenChange={setMembersDialogOpen}
-          initialTab="members"
         />
       )}
     </div>

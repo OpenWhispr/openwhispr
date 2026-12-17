@@ -1,12 +1,4 @@
-import {
-  captureInferenceOwner,
-  DICTATION_INFERENCE_SCOPES,
-  getManagedScopeResolution,
-  inferenceRoutingKey,
-  refreshEnterpriseIdentityForUse,
-  subscribeInferenceRouteChange,
-  useEnterpriseIdentityStore,
-} from "../stores/enterpriseIdentityStore";
+
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { hasEnabledAppRules } from "../config/toneStyle";
@@ -24,24 +16,10 @@ import {
   dismissPastePermissionNotice,
 } from "../utils/permissions";
 import { getCachedPlatform } from "../utils/platform";
-import { UPGRADE_PROMPT_TARGET } from "../helpers/settingsTargets.js";
-import { needsSttConfigBeforeStart } from "../helpers/sttConfigPolicy";
-import { FOURIER_PREFERENCE_PREFIX } from "../helpers/fourierPilotSelection";
 import { holdsAudioUntilConnected, isByokAssemblyAiStream } from "../helpers/transcriptionFallback";
-import {
-  effectiveLocalHistoryEnabled,
-  isAgentAllowed,
-  isLocalChoiceRefusal,
-  isScreenContextAllowed,
-  isTranscriptionContextAllowed,
-  transcriptionChoiceRefusal,
-} from "../stores/policyRules";
-import {
-  allowsPersonalDictationCleanup,
-  getManagedTranscriptionResolution,
-  isManagedTranscriptionActive,
-} from "../services/managedTranscription";
-import { usePolicyStore } from "../stores/policyStore";
+
+
+
 import { getOnboardingDemoKind } from "../utils/onboardingDemo";
 import {
   buildLiveTranscriptionPreview,
@@ -49,7 +27,6 @@ import {
 } from "../utils/transcriptionPreview";
 import { canStartDictation } from "../utils/dictationReadiness";
 import { recordCleanupFailure } from "../stores/cleanupFailureStore";
-import { subscribeAuthBoundary } from "../lib/authRequestContext";
 
 // Maps a failed selection-replacement code to its `selectionEditing.*` toast
 // detail key; unlisted codes fall back to the generic "unavailable" message.
@@ -69,70 +46,12 @@ const WAYLAND_CLIPBOARD_REASON_KEYS = {
 const DEMO_AUDIO_LEVEL_INTERVAL_MS = 80;
 const EXCLUSIVE_MODE_STEPS_DURATION_MS = 15000;
 
-function isDictationRecordingAllowed(policyState = usePolicyStore.getState()) {
+function isDictationRecordingAllowed(policyState = null) {
   return (
-    isManagedTranscriptionActive() ||
-    isTranscriptionContextAllowed(
-      policyState,
-      getSettings(),
-      "dictation",
-      allowsPersonalDictationCleanup
-    )
+    true
   );
 }
 
-// Fetches the STT config for whoever is signed in now. An answer that arrives
-// after invalidateSttConfig (an auth change, or a FEATURE_NOT_ENABLED refusal)
-// may be out of date, so it is dropped. Resolves true when the config was
-// installed; a failed fetch is logged and resolves false.
-async function loadSttConfig(manager) {
-  const generation = manager.sttConfigGeneration;
-  try {
-    const config = await window.electronAPI.getSttConfig?.();
-    if (!config?.success || manager.sttConfigGeneration !== generation) return false;
-    manager.setSttConfig(config);
-    return true;
-  } catch (error) {
-    logger.warn("STT config fetch failed", { error: error?.message });
-    return false;
-  }
-}
-
-// Short enough that a dictation which goes ahead still keeps the opening words
-// buffered while it waited (PRE_ROLL_MAX_AGE_MS, 2 s from the mic opening).
-const CLOUD_LIMIT_CHECK_TIMEOUT_MS = 1200;
-
-// Transcription on OpenWhispr Cloud, routed as processAudio routes a recording.
-function usesOpenWhisprCloudTranscription() {
-  const settings = getSettings();
-  return (
-    !getManagedTranscriptionResolution() &&
-    !settings.useLocalWhisper &&
-    settings.cloudTranscriptionMode === "openwhispr" &&
-    settings.isSignedIn
-  );
-}
-
-// "reached" or "clear", or "unknown" when the API gave no answer in time. Only
-// "reached" holds a dictation back.
-async function readCloudLimit() {
-  let timer;
-  const timeout = new Promise((resolve) => {
-    timer = setTimeout(resolve, CLOUD_LIMIT_CHECK_TIMEOUT_MS, null);
-  });
-  try {
-    const usage = await Promise.race([window.electronAPI?.cloudUsage?.(), timeout]);
-    if (!usage?.success) return "unknown";
-    return !usage.isSubscribed && usage.limit > 0 && usage.wordsUsed >= usage.limit
-      ? "reached"
-      : "clear";
-  } catch (error) {
-    logger.warn("Cloud usage check failed", { error: error?.message });
-    return "unknown";
-  } finally {
-    clearTimeout(timer);
-  }
-}
 
 export const useAudioRecording = (toast, options = {}) => {
   const { t } = useTranslation();
@@ -172,9 +91,6 @@ export const useAudioRecording = (toast, options = {}) => {
   const onDemoEventRef = useRef(options.onDemoEvent);
   const reportedLifecycleRef = useRef(null);
   const recordingAttemptRef = useRef(null);
-  // This window has seen the weekly Cloud limit used up, so a batch dictation
-  // checks before recording one the API would refuse.
-  const cloudLimitSeenRef = useRef(false);
   const lastStartOptionsRef = useRef({
     voiceAgentRequested: false,
     translationRequested: false,
@@ -263,14 +179,14 @@ export const useAudioRecording = (toast, options = {}) => {
       // stale through its preparation generation, while the takeover captures
       // the current inference route owner.
       recordingAttemptRef.current.abandoned = false;
-      recordingAttemptRef.current.sameOwner = captureInferenceOwner(DICTATION_INFERENCE_SCOPES);
+      recordingAttemptRef.current.sameOwner = () => true;
       return recordingAttemptRef.current;
     }
     const attempt = {
       id: crypto.randomUUID(),
       abandoned: false,
       admission: null,
-      sameOwner: captureInferenceOwner(DICTATION_INFERENCE_SCOPES),
+      sameOwner: () => true,
     };
     recordingAttemptRef.current = attempt;
     reportedLifecycleRef.current = null;
@@ -295,26 +211,6 @@ export const useAudioRecording = (toast, options = {}) => {
     [reportLifecycle]
   );
 
-  // Every weekly Cloud limit pill: a notice rather than a failure, offering the
-  // limit dialog where the user is in place of a Retry the limit would refuse.
-  const showCloudLimitPill = useCallback(
-    (description) => {
-      dictationErrorGenerationRef.current += 1;
-      toast({
-        title: t("upgradePrompt.weeklyLimit"),
-        description,
-        variant: "default",
-        presentation: "dictation-error",
-        actions: [
-          {
-            label: t("hooks.audioRecording.errorActions.upgrade"),
-            onClick: () => void window.electronAPI?.openSettingsSection?.(UPGRADE_PROMPT_TARGET),
-          },
-        ],
-      });
-    },
-    [t, toast]
-  );
 
   const performStartRecording = useCallback(
     async ({ voiceAgentRequested = false, translationRequested = false } = {}) => {
@@ -328,20 +224,17 @@ export const useAudioRecording = (toast, options = {}) => {
       let attempt = null;
       try {
         if (!manager || agentRecordingRef.current) return false;
-        let policyState = usePolicyStore.getState();
-        if (!isDictationRecordingAllowed(policyState)) {
-          const refusal = transcriptionChoiceRefusal(policyState, getSettings(), "dictation");
+        let policyState = null;
+        if (!isDictationRecordingAllowed(null)) {
+          
           toast({
-            title: t(refusal?.messageKey ?? "common.managedByOrg"),
+            title: t("common.managedByOrg"),
             variant: "default",
-            ...(refusal ? { actions: providerErrorActions(refusal, t) } : {}),
+            ...(({})),
           });
           return false;
         }
-        if (voiceAgentRequested && !isAgentAllowed(policyState)) {
-          toast({ title: t("common.managedByOrg"), variant: "default" });
-          return false;
-        }
+        
 
         if (!canStartDictation(manager.getState())) return false;
 
@@ -359,7 +252,7 @@ export const useAudioRecording = (toast, options = {}) => {
         // microphone; AudioManager confirms the same value once recording.
         setIsAssistantVoice(voiceAgentRequested);
         if (!(await attempt.admission) || !current()) return false;
-        const refresh = refreshEnterpriseIdentityForUse();
+        const refresh = undefined;
         if (refresh) {
           try {
             await refresh;
@@ -367,11 +260,10 @@ export const useAudioRecording = (toast, options = {}) => {
             if (error?.name === "AbortError") return false;
             throw error;
           }
-          policyState = usePolicyStore.getState();
+          null = null;
           if (
             !current() ||
-            !isDictationRecordingAllowed(policyState) ||
-            (voiceAgentRequested && !isAgentAllowed(policyState))
+            !isDictationRecordingAllowed(null)
           )
             return false;
         }
@@ -409,8 +301,7 @@ export const useAudioRecording = (toast, options = {}) => {
         // policy is still loading or errored.
         if (
           voiceAgentRequested &&
-          getSettings().voiceAgentScreenContext &&
-          isScreenContextAllowed(policyState)
+          getSettings().voiceAgentScreenContext
         ) {
           audioManagerRef.current.beginScreenContextCapture();
         }
@@ -432,18 +323,6 @@ export const useAudioRecording = (toast, options = {}) => {
 
         // Retry STT config fetch if it wasn't loaded on mount (e.g. auth wasn't ready),
         // and refresh a copy older than its TTL so a server-side rollout change
-        // reaches a long-running app. Await it only when it can change the start
-        // decision (no config yet, signed-in OpenWhispr-cloud streaming); for
-        // local STT or a signed-out session the fetch stalls on auth resolution
-        // and would delay the mic open (#1673). A stale-but-present copy is
-        // refreshed in the background and this recording keeps the old decision.
-        if (audioManagerRef.current.isSttConfigStale()) {
-          const hadConfig = Boolean(audioManagerRef.current.sttConfig);
-          const configFetch = loadSttConfig(audioManagerRef.current);
-          if (!hadConfig && needsSttConfigBeforeStart(getSettings())) {
-            await configFetch;
-          }
-        }
         if (!current()) return false;
 
         if (hasRules && manager.appRuleMayChangeStart()) {
@@ -453,17 +332,6 @@ export const useAudioRecording = (toast, options = {}) => {
         }
 
         const usesStreaming = manager.shouldUseStreaming();
-        // At the weekly limit a streaming start is refused before the user speaks,
-        // a batch upload only after the whole dictation, so batch asks first.
-        if (cloudLimitSeenRef.current && !usesStreaming && usesOpenWhisprCloudTranscription()) {
-          const limit = await readCloudLimit();
-          if (!current()) return false;
-          if (limit === "reached") {
-            showCloudLimitPill(t("controlPanel.limit.weeklyDescription"));
-            return false;
-          }
-          if (limit === "clear") cloudLimitSeenRef.current = false;
-        }
         const providerName = usesStreaming ? manager.getStreamingProviderName?.() : null;
         if (
           (providerName === "sarvam" || providerName === "gemini") &&
@@ -556,7 +424,6 @@ export const useAudioRecording = (toast, options = {}) => {
       dismissDictationError,
       reserveRecording,
       reportManagerLifecycle,
-      showCloudLimitPill,
       startMediaPauseSession,
       endMediaPauseSession,
     ]
@@ -809,7 +676,7 @@ export const useAudioRecording = (toast, options = {}) => {
     // A dictation on a managed route ends when the route is left; it says so instead of vanishing.
     const reportWorkspaceChanged = (saved = false, kind = saved ? "transcript" : "none") => {
       window.electronAPI?.dismissDictationPreview?.();
-      const setupMode = getSettings().enterpriseSetupMode;
+      const setupMode = "manual";
       const managedError = DICTATION_INFERENCE_SCOPES.map((scope) =>
         getManagedScopeResolution(scope, setupMode)
       ).find((resolution) => resolution.kind === "error");
@@ -823,7 +690,7 @@ export const useAudioRecording = (toast, options = {}) => {
       }
       const canShowSaved =
         saved &&
-        effectiveLocalHistoryEnabled(usePolicyStore.getState(), getSettings().dataRetentionEnabled);
+        getSettings().dataRetentionEnabled;
       toast({
         title: t("hooks.audioRecording.workspaceChanged.title"),
         description: t(
@@ -963,10 +830,7 @@ export const useAudioRecording = (toast, options = {}) => {
         }
         const title = getRecordingErrorTitle(error, t);
         const description = getRecordingErrorDescription(error, t);
-        if (error?.code === "LIMIT_REACHED") {
-          cloudLimitSeenRef.current = true;
-          showCloudLimitPill(description);
-        } else if (error?.variant === "default") {
+        if (error?.variant === "default") {
           // Informational outcomes (SCREEN_CONTEXT_SKIPPED after a successful
           // text-only retry) are notices, not failures: no card, no Retry.
           toast({ title, description, variant: "default" });
@@ -980,7 +844,7 @@ export const useAudioRecording = (toast, options = {}) => {
             // Main's refusals name the model, not where to choose another.
             settingsTarget:
               error?.settingsTarget ??
-              (isLocalChoiceRefusal(error?.code) ? "speechToText" : undefined),
+              undefined,
             technicalDetails: error?.technicalDetails,
           });
         }
@@ -1025,13 +889,6 @@ export const useAudioRecording = (toast, options = {}) => {
             return;
           }
 
-          // Spoken under an account that has since been replaced. Its row is saved
-          // as that account's, so the snippets now loaded (the next account's)
-          // must not expand into it, and neither the agent window nor the
-          // onboarding demo may answer it for the next account.
-          const outlivedAccount =
-            (result.assistantConversation || getSettings().snippets?.length > 0) &&
-            (await window.electronAPI?.accountChangedSince?.(result.analyticsOccurredAt));
 
           if (sameOwner && !sameOwner()) {
             // Its managed route was left, so it is neither pasted nor answered on
@@ -1047,10 +904,7 @@ export const useAudioRecording = (toast, options = {}) => {
               .catch(() => false);
             reportWorkspaceChanged(
               persisted &&
-                effectiveLocalHistoryEnabled(
-                  usePolicyStore.getState(),
-                  getSettings().dataRetentionEnabled
-                )
+                getSettings().dataRetentionEnabled
             );
             return;
           }
@@ -1059,7 +913,7 @@ export const useAudioRecording = (toast, options = {}) => {
           // expansion is a dictation convenience and can otherwise mutate a
           // legitimate replacement that happens to contain a snippet trigger.
           let pasteExactly = false;
-          if (!result.selectionEdit?.sessionId && !outlivedAccount) {
+          if (!result.selectionEdit?.sessionId) {
             const { snippets, uiLanguage } = getSettings();
             const standaloneTrigger = standaloneSnippetTrigger(result.text, snippets);
             pasteExactly = standaloneTrigger !== null;
@@ -1071,29 +925,7 @@ export const useAudioRecording = (toast, options = {}) => {
           }
 
           setTranscript(result.text);
-          if (result.assistantConversation && outlivedAccount) {
-            onDemoEventRef.current?.({
-              kind: demoKindRef.current,
-              status: "error",
-              message: t("hooks.audioRecording.commandAccountChanged.title"),
-            });
-            window.electronAPI?.hideDictationPreview?.();
-            // The save below files it under the account it was spoken under, so
-            // the pill points there and never shows it to the account now signed in.
-            const keptInHistory = effectiveLocalHistoryEnabled(
-              usePolicyStore.getState(),
-              getSettings().dataRetentionEnabled
-            );
-            showDictationError({
-              title: t("hooks.audioRecording.commandAccountChanged.title"),
-              description: t(
-                keptInHistory
-                  ? "hooks.audioRecording.commandAccountChanged.description"
-                  : "hooks.audioRecording.commandAccountChanged.descriptionNotSaved"
-              ),
-              offerTranscript: false,
-            });
-          } else if (result.assistantConversation) {
+          if (result.assistantConversation) {
             window.electronAPI?.hideDictationPreview?.();
             const { screenContext, transcript, selectedContext } = result.assistantConversation;
             const command = {
@@ -1118,8 +950,8 @@ export const useAudioRecording = (toast, options = {}) => {
             } else {
               // A conversational wake-word command is answered in the agent window.
               // Main and the agent window both verify the originating workspace before dispatch.
-              const inferenceRoute = inferenceRoutingKey("dictationAgent");
-              const workspaceId = useEnterpriseIdentityStore.getState().workspaceId;
+              const inferenceRoute = "personal";
+              const workspaceId = undefined;
               void Promise.resolve(
                 window.electronAPI?.submitAgentCommand?.({
                   ...command,
@@ -1448,21 +1280,6 @@ export const useAudioRecording = (toast, options = {}) => {
             });
           }
 
-          // Each Cloud upload's answer says whether the weekly limit is now used up.
-          if (result.source === "openwhispr") cloudLimitSeenRef.current = !!result.limitReached;
-          if (result.source === "openwhispr" && result.limitReached) {
-            // Notify control panel to show UpgradePrompt dialog
-            window.electronAPI?.notifyLimitReached?.({
-              wordsUsed: result.wordsUsed,
-              limit:
-                result.wordsRemaining !== undefined
-                  ? result.wordsUsed + result.wordsRemaining
-                  : 2000,
-            });
-            // The control panel may be hidden or not yet open, so the pill says it here.
-            showCloudLimitPill(t("upgradePrompt.limitDescription"));
-          }
-
           if (audioManagerRef.current.shouldUseStreaming()) {
             audioManagerRef.current.warmupStreamingConnection();
           }
@@ -1502,9 +1319,7 @@ export const useAudioRecording = (toast, options = {}) => {
     window.electronAPI.setScreenContextEnabled?.(getSettings().voiceAgentScreenContext);
     // A policy refresh can flip the effective screen-context value mid-session;
     // re-sync overlay content protection when it does.
-    const unsubscribePolicy = usePolicyStore.subscribe(() => {
-      window.electronAPI.setScreenContextEnabled?.(getSettings().voiceAgentScreenContext);
-    });
+    const unsubscribePolicy = () => {};
     const stopIfRecordingOwnerChanged = () => {
       const attempt = recordingAttemptRef.current;
       if (!attempt || attempt.abandoned || attempt.sameOwner()) return;
@@ -1535,45 +1350,9 @@ export const useAudioRecording = (toast, options = {}) => {
       }
       reportWorkspaceChanged(false);
     };
-    const unsubscribeRecordingOwner = subscribeInferenceRouteChange(
-      stopIfRecordingOwnerChanged,
-      DICTATION_INFERENCE_SCOPES
-    );
-    const loadAndWarmSttConfig = (warmOptions) => {
-      const manager = audioManagerRef.current;
-      loadSttConfig(manager).then((installed) => {
-        // A warm redials the stream, so it is skipped while a dictation runs or
-        // starts; the warm after a finished (not cancelled) recording covers it.
-        const state = manager.getState();
-        if (
-          installed &&
-          audioManagerRef.current === manager &&
-          canStartDictation(state) &&
-          !startLockRef.current &&
-          !state.isPreparing &&
-          manager.shouldUseStreaming()
-        ) {
-          manager.warmupStreamingConnection(warmOptions);
-        }
-      });
-    };
-    loadAndWarmSttConfig();
-    // The config is per account (the Hosted STT rollout and its combined cleanup
-    // pipeline pick accounts), so a sign-in, sign-out or account switch fetches it again
-    // instead of keeping the previous account's copy for the rest of its TTL.
-    // An account change is no reason to open the mic.
-    const unsubscribeAuthBoundary = subscribeAuthBoundary(() => {
-      cloudLimitSeenRef.current = false;
-      audioManagerRef.current.invalidateSttConfig();
-      loadAndWarmSttConfig({ warmMic: false });
-    });
-    const onFourierPreferenceChange = (event) => {
-      if (event.newValue === "1" && event.key?.startsWith(FOURIER_PREFERENCE_PREFIX)) {
-        audioManagerRef.current.invalidateSttConfig();
-      }
-    };
-    window.addEventListener("storage", onFourierPreferenceChange);
+    const unsubscribeRecordingOwner = () => {};
 
+    if (audioManagerRef.current.shouldUseStreaming()) audioManagerRef.current.warmupStreamingConnection();
     const handleToggle = async ({
       voiceAgentRequested = false,
       translationRequested = false,
@@ -1679,8 +1458,6 @@ export const useAudioRecording = (toast, options = {}) => {
       preparationGenerationRef.current += 1;
       if (recordingAttemptRef.current) recordingAttemptRef.current.abandoned = true;
       unsubscribePolicy();
-      unsubscribeAuthBoundary();
-      window.removeEventListener("storage", onFourierPreferenceChange);
       unsubscribeRecordingOwner();
       disposeToggle?.();
       disposeVoiceAgentToggle?.();
@@ -1715,7 +1492,6 @@ export const useAudioRecording = (toast, options = {}) => {
     reportLifecycle,
     reportManagerLifecycle,
     reserveRecording,
-    showCloudLimitPill,
     startMediaPauseSession,
     endMediaPauseSession,
     t,

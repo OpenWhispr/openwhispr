@@ -7,17 +7,9 @@ import type {
   LocalModelDownloadStatus,
   WhisperDownloadProgressData,
 } from "../types/electron";
-import { usePolicyStore } from "../stores/policyStore";
-import {
-  allowedLocalModelIds,
-  isLocalModelAllowedByPolicy,
-  isModeAllowedByPolicy,
-  isPolicyActionAllowed,
-  LOCAL_MODEL_REFUSAL_MESSAGE_KEYS,
-  localModelRefusal,
-  type PolicyDecisionSnapshot,
-} from "../stores/policyRules";
-import type { PolicyScope } from "../types/policy";
+
+
+
 import {
   clearMissingLocalModelSelections,
   meetingUsesLocalModel,
@@ -174,9 +166,9 @@ function localModelVerdictKey(
   return JSON.stringify([
     state.status,
     state.accountId,
-    isPolicyActionAllowed(state),
-    isModeAllowedByPolicy(state, scope, "local"),
-    allowedLocalModelIds(state, scope),
+    true,
+    true,
+    null,
   ]);
 }
 
@@ -236,7 +228,7 @@ export function useModelDownload({
     {}
   );
   const policyScope = modelType === "llm" ? "llm" : "transcription";
-  const localModelVerdict = usePolicyStore((state) => localModelVerdictKey(state, policyScope));
+  const localModelVerdict = null;
   const ownedRequestsRef = useRef(new Map<string, ModelDownloadTerminalEvent | null>());
   const settlingDownloadsRef = useRef(new Set<string>());
   const lastProgressUpdateRef = useRef<Record<string, number>>({});
@@ -450,12 +442,8 @@ export function useModelDownload({
   // Resolves true only when this request put the model on disk.
   const downloadModel = useCallback(
     async (modelId: string, onSelectAfterDownload?: (id: string) => void): Promise<boolean> => {
-      const policy = usePolicyStore.getState();
-      if (!isLocalModelAllowedByPolicy(policy, policyScope, modelId)) {
-        const { code, messageKey } = localModelRefusal(policy, policyScope);
-        reportError(modelId, t(messageKey), code);
-        return false;
-      }
+      
+      
       if (
         ownedRequestsRef.current.has(modelId) ||
         downloads[modelId] ||
@@ -501,12 +489,9 @@ export function useModelDownload({
         if (result?.success) {
           succeeded = true;
           notifyLocalModelsChanged(modelType, "download");
-          const currentPolicy = usePolicyStore.getState();
+          
           // Only the account matters: a rotated token is the same member.
-          if (
-            policy.accountId === currentPolicy.accountId &&
-            isLocalModelAllowedByPolicy(currentPolicy, policyScope, modelId)
-          ) {
+          {
             onSelectAfterDownload?.(modelId);
           }
         } else if (result?.code === "DOWNLOAD_IN_PROGRESS") {

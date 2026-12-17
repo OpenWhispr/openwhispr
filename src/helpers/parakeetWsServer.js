@@ -1,9 +1,4 @@
-const {
-  runLocalModelOperation,
-  assertLocalModelOperation,
-  localModelOperationSignal,
-  isLocalModelPolicyRefusal,
-} = require("./localModelPolicyGate");
+
 const { execFile, spawn } = require("child_process");
 const fs = require("fs");
 const path = require("path");
@@ -201,17 +196,11 @@ class ParakeetWsServer {
     { transcription } = {}
   ) {
     const stopSignal = this.stopSignal;
-    return runLocalModelOperation(
-      this,
-      "transcription",
-      this.localModelIdForPath ? this.localModelIdForPath(modelDir, modelName) : modelName,
-      () =>
+    return (() =>
         this._policyAllowedStart(modelName, modelDir, runtime, language, hotwords, {
           stopSignal,
           transcription,
-        }),
-      { onAbort: () => !stopSignal.aborted && this.stop() }
-    );
+        }))();
   }
 
   async _policyAllowedStart(
@@ -263,7 +252,7 @@ class ParakeetWsServer {
           await this._doStart(modelName, modelDir, runtime, language, hotwords, stopSignal);
         } catch (error) {
           stopSignal.throwIfAborted();
-          if (!hotwords || isLocalModelPolicyRefusal(error)) throw error;
+          if (!hotwords) throw error;
           // The dictionary has nothing to do with who listens on the port
           if (error.portShared || error.portUnowned) throw error;
           // A dictionary sherpa cannot read must not cost local transcription.
@@ -349,7 +338,7 @@ class ParakeetWsServer {
 
     let hotwordsDir = null;
     try {
-      assertLocalModelOperation(this);
+      
       if (useHotwords) {
         hotwordsDir = fs.mkdtempSync(path.join(getSafeTempDir(), "openwhispr-hotwords-"));
         const hotwordsFile = path.join(hotwordsDir, "hotwords.txt");
@@ -357,7 +346,7 @@ class ParakeetWsServer {
         if (process.platform === "win32") {
           await writeWindowsHotwordsFile(hotwordsFile, content);
           stopSignal.throwIfAborted();
-          assertLocalModelOperation(this);
+          
         } else {
           fs.writeFileSync(hotwordsFile, content, { flag: "wx", mode: 0o600 });
         }
@@ -603,16 +592,10 @@ class ParakeetWsServer {
     // ordinary not-running error, not a refusal of a model nobody named.
     if (!this.ready || !this.process)
       return this._policyAllowedTranscribe(samplesBuffer, sampleRate, { signal });
-    return runLocalModelOperation(
-      this,
-      "transcription",
-      this.modelName,
-      () =>
+    return (() =>
         this._policyAllowedTranscribe(samplesBuffer, sampleRate, {
-          signal: localModelOperationSignal(this, signal),
-        }),
-      { onAbort: () => this.stop() }
-    );
+          signal: signal,
+        }))();
   }
 
   _policyAllowedTranscribe(samplesBuffer, sampleRate, { signal } = {}) {

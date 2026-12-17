@@ -1,5 +1,5 @@
 export function resolveModeReachability({ mode, provider, model, isCloud, isSelfHosted }) {
-  if (mode === "openwhispr") return isCloud;
+  
   if (mode === "self-hosted") return isSelfHosted;
 
   const hasModel = (model?.trim()?.length ?? 0) > 0;
@@ -54,7 +54,7 @@ export function resolveAgentImageTarget({
       : { attach: false, useVisionOverride: false };
   }
   // Cloud defers the vision-model choice to the server's vision chain.
-  if (baseProviderImageWired && (isCloudAgent || baseModelSupportsVision)) {
+  if (baseProviderImageWired && (baseModelSupportsVision)) {
     return { attach: true, useVisionOverride: false };
   }
   return { attach: false, useVisionOverride: false };
@@ -85,8 +85,7 @@ export function resolveDictationTranslationReachability({
 
 export function resolveModeProvider({ isCloud, mode, provider }) {
   switch (mode) {
-    case "openwhispr":
-      return isCloud ? "openwhispr" : undefined;
+
     case "local":
       return "local";
     case "self-hosted":
@@ -112,7 +111,7 @@ export function resolveDictationAgentProvider({
 }
 
 function resolveModeDisplayProvider(mode, provider) {
-  if (mode === "openwhispr") return "openwhispr";
+  
   if (mode === "local") return "local";
   if (mode === "self-hosted") return "self-hosted";
   return provider?.trim() || "none";
@@ -197,28 +196,10 @@ export function providerCleanupStandsIn(
 export function cleanupUnconfiguredNotice(shownKey, { skipped, cleanupReachable, settings }) {
   if (!settings.useCleanupModel || cleanupReachable) return { forget: true, notice: null };
   if (!skipped) return { forget: false, notice: null };
-  const signedOut =
-    settings.cleanupMode === "openwhispr" &&
-    settings.cleanupCloudMode === "openwhispr" &&
-    !settings.isSignedIn;
-  const policyBlocked = !!settings.policyBlockedLocalScopes?.includes("dictationCleanup");
-  const setupKey = [
-    signedOut ? "signedOut" : policyBlocked ? "policyBlocked" : "unconfigured",
-    settings.cleanupMode || "",
-    settings.cleanupProvider || "",
-  ].join("\0");
+  const setupKey = [settings.cleanupMode, settings.cleanupProvider].join("\0");
   if (setupKey === shownKey) return { forget: false, notice: null };
-  const [message, messageKey] = signedOut
-    ? [
-        "AI cleanup uses OpenWhispr Cloud, but you're signed out.",
-        "hooks.audioRecording.cleanupSignedOut",
-      ]
-    : policyBlocked
-      ? ["Choose a local model your organization has approved.", "models.policy.modelBlocked"]
-      : [
-          "AI cleanup is on, but no cleanup model is set up.",
-          "hooks.audioRecording.cleanupUnconfigured",
-        ];
+  const message = "AI cleanup is on, but no cleanup model is set up.";
+  const messageKey = "hooks.audioRecording.cleanupUnconfigured";
   return {
     forget: false,
     notice: { message, messageKey, surface: "llm", settingsTarget: "llms", setupKey },

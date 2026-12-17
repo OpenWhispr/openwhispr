@@ -15,10 +15,10 @@ import { useMainProcessNotifications } from "./hooks/useMainProcessNotifications
 import { useListeningEntrancePhase } from "./hooks/useListeningEntrancePhase";
 import { useWindowResizeCompensation } from "./hooks/useWindowResizeCompensation";
 import { useSettingsStore } from "./stores/settingsStore";
-import { isAgentAllowed } from "./stores/policyRules";
-import { usePolicyStore } from "./stores/policyStore";
-import { useTranscriptionContextAllowed } from "./hooks/usePolicy";
-import { meetingStartRefusalKey } from "./helpers/trayActionPolicy";
+
+
+
+
 import { VoicePill } from "./components/dictation/VoicePill";
 import { LiveTranscriptPanel } from "./components/dictation/LiveTranscriptPanel";
 import { VoiceModePanelCore } from "./components/dictation/VoiceModePanelCore";
@@ -111,8 +111,8 @@ export default function App() {
   useWindowResizeCompensation();
   useMainProcessNotifications({ toast, dismiss, t });
 
-  const agentAllowed = usePolicyStore(isAgentAllowed);
-  const meetingAllowed = useTranscriptionContextAllowed("meeting");
+  const agentAllowed = true;
+  const meetingAllowed = true;
 
   const mainWindowResizeCoordinatorRef = useRef(null);
   useEffect(() => {
@@ -631,8 +631,8 @@ export default function App() {
               buttonRef={buttonRef}
               align={voicePillPopoverAlign}
               isRecording={isRecording}
-              agentAllowed={agentAllowed}
-              meetingAllowed={meetingAllowed}
+              agentAllowed={true}
+              meetingAllowed={true}
               isHovered={isHovered}
               setWindowInteractivity={setWindowInteractivity}
               onToggleListening={() => {

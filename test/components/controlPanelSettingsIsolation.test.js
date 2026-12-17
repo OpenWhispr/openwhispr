@@ -30,7 +30,6 @@ test("the production host and ControlPanel isolate 150 History rows, and retry p
   const mocks = Object.fromEntries(
     [
       "/CommandSearch",
-      "/UpgradePrompt",
       "/PostMigrationOnboarding",
       "/MeetingRecordingMount",
       "/notes/MeetingRecordingPill",
@@ -55,12 +54,10 @@ test("the production host and ControlPanel isolate 150 History rows, and retry p
       "/services/SyncService.js": `export const syncService = {setNoteOpen() {}, start() {}, stop() {}};`,
       "/lib/auth": `export const authClient = null; export const getAuthToken = async () => null; export const signOut = async () => {};`,
       "/hooks/useHotkey": `export const useHotkey = () => ({hotkey: "F8"});`,
-      "/hooks/useUsage": `export const useUsage = () => null;`,
       "/hooks/useUpdater": `export const useUpdater = () => ({status: {isDevelopment: true}});`,
       "/hooks/useUpcomingEvents": `export const useUpcomingEvents = () => ({events: [], isConnected: false});`,
       "/hooks/useToneStylePrompt": `export const useToneStylePrompt = () => ({});`,
       "/hooks/useUiLocale": `export const useUiLocale = () => "en";`,
-      "/hooks/useSignInCloudNudge": `export const useSignInCloudNudge = () => {};`,
       "/hooks/useJoinableWorkspaces": `export const useJoinableWorkspaces = () => ({ joinable: [], allJoinable: [], actionableCount: 0, pending: false, dismiss() {}, closePrompt() {}, markRequested() {}, removeEntry() {}, reload() {} });`,
       "/hooks/useCollapsibleSidebar": `export const useCollapsibleSidebar = () => ({collapsed: false, peek: false});`,
       "/hooks/useCreateNote": `export const useCreateNote = () => ({}); export const startRecordingForNote = async () => false;`,

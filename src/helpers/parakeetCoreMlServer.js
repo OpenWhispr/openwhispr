@@ -1,12 +1,7 @@
 const { spawn } = require("child_process");
 const fs = require("fs");
 const http = require("http");
-const {
-  runLocalModelOperation,
-  assertLocalModelOperation,
-  localModelOperationSignal,
-  isLocalModelPolicyRefusal,
-} = require("./localModelPolicyGate");
+
 const debugLogger = require("./debugLogger");
 const {
   findAvailablePort,
@@ -97,14 +92,8 @@ class ParakeetCoreMlServer {
 
   async start(modelName, coreMlDir) {
     const stopSignal = this.stopSignal;
-    return runLocalModelOperation(
-      this,
-      "transcription",
-      modelName,
-      () =>
-        this._policyAllowedStart(modelName, coreMlDir, localModelOperationSignal(this, stopSignal)),
-      { onAbort: () => !stopSignal.aborted && this.stop() }
-    );
+    return (() =>
+        this._policyAllowedStart(modelName, coreMlDir, stopSignal))();
   }
 
   async _policyAllowedStart(modelName, coreMlDir, stopSignal) {
@@ -170,7 +159,7 @@ class ParakeetCoreMlServer {
       startAfter: this.takenPort,
     });
     stopSignal.throwIfAborted();
-    assertLocalModelOperation(this);
+    
 
     this.port = port;
     this.modelName = modelName;
@@ -325,7 +314,7 @@ class ParakeetCoreMlServer {
       } else if (exitCode === null && !stopSignal.aborted) {
         await this._killProcess(child);
       }
-      if (!isLocalModelPolicyRefusal(error)) {
+      {
         debugLogger.warn("parakeet CoreML server failed to start", {
           modelName,
           error: error.message,
@@ -482,18 +471,12 @@ class ParakeetCoreMlServer {
 
   async reload(modelName, coreMlDir) {
     const stopSignal = this.stopSignal;
-    return runLocalModelOperation(
-      this,
-      "transcription",
-      modelName,
-      () =>
+    return (() =>
         this._policyAllowedReload(
           modelName,
           coreMlDir,
-          localModelOperationSignal(this, stopSignal)
-        ),
-      { onAbort: () => !stopSignal.aborted && this.stop() }
-    );
+          stopSignal
+        ))();
   }
 
   async _policyAllowedReload(modelName, coreMlDir, stopSignal) {

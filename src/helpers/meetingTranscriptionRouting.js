@@ -175,23 +175,7 @@ export function resolveMeetingTranscriptionOptions({
     };
   }
 
-  if (transcriptionMode === "openwhispr") {
-    const provider = managedProviders?.[0] ?? DEFAULT_MANAGED_PROVIDER;
-    const model = resolveModel(provider, selectedModel);
-    const managedKeyterms =
-      provider.id === "sarvam"
-        ? model === "saaras:v4"
-          ? sarvamKeyterms(mergedKeyterms)
-          : undefined
-        : mergedKeyterms;
-    return {
-      provider: `${provider.id}-realtime`,
-      model,
-      mode: "openwhispr",
-      language: getProviderLanguageHint(provider.id, language),
-      ...(managedKeyterms?.length ? { keyterms: managedKeyterms } : {}),
-    };
-  }
+  
 
   if (transcriptionMode === "self-hosted") {
     const rawUrl = typeof remoteTranscriptionUrl === "string" ? remoteTranscriptionUrl.trim() : "";

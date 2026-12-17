@@ -1,8 +1,4 @@
-const {
-  runLocalModelOperation,
-  assertLocalModelOperation,
-  localModelOperationSignal,
-} = require("./localModelPolicyGate");
+
 const { spawn } = require("child_process");
 const fs = require("fs");
 const path = require("path");
@@ -293,20 +289,11 @@ class LlamaServerManager {
   }
 
   async start(modelPath, options = {}) {
-    return runLocalModelOperation(
-      this,
-      "llm",
-      this.localModelIdForPath?.(modelPath),
-      // A revoked model ends its own wait through the lease's signal. The start
-      // may be waiting behind another model's answer, so the server is stopped
-      // only when it is, or is becoming, the revoked model.
-      () =>
+    return (() =>
         this._policyAllowedStart(modelPath, {
           ...options,
-          signal: localModelOperationSignal(this, options.signal),
-        }),
-      { onAbort: () => this.stopIfServing(modelPath) }
-    );
+          signal: options.signal,
+        }))();
   }
 
   stopIfServing(modelPath) {
@@ -817,7 +804,7 @@ class LlamaServerManager {
       debugLogger.debug("Spawning llama-server", { binary: binaryPath, port: this.port, args });
 
       startupSignal?.throwIfAborted();
-      assertLocalModelOperation(this);
+      
       try {
         child = spawn(binaryPath, args, {
           stdio: ["ignore", "pipe", "pipe"],
@@ -1298,7 +1285,7 @@ class LlamaServerManager {
       payload.chat_template_kwargs = { enable_thinking: false };
     }
 
-    assertLocalModelOperation(this);
+    
     const templated = await this._requestJson(
       "/apply-template",
       payload,
@@ -1308,7 +1295,7 @@ class LlamaServerManager {
     );
     if (typeof templated?.prompt !== "string") return null;
 
-    assertLocalModelOperation(this);
+    
     options.signal?.throwIfAborted();
     const tokenized = await this._requestJson(
       "/tokenize",
@@ -1324,13 +1311,7 @@ class LlamaServerManager {
     // Nothing to authorize once stopped, which clears the model: that's the
     // ordinary not-running error, not a refusal of a model nobody named.
     if (!this.ready || !this.process) return this._policyAllowedInference(messages, options);
-    return runLocalModelOperation(
-      this,
-      "llm",
-      this.localModelIdForPath?.(this.modelPath),
-      () => this._policyAllowedInference(messages, options),
-      { onAbort: () => this.cancelInference() }
-    );
+    return (() => this._policyAllowedInference(messages, options))();
   }
 
   async _policyAllowedInference(messages, options = {}) {
@@ -1479,13 +1460,7 @@ class LlamaServerManager {
   // KV cache while the user is still speaking, so post-STT cleanup skips prefix prefill.
   async prewarmPrompt(systemPrompt, signal) {
     if (!this.ready || !this.process || !systemPrompt || signal?.aborted) return false;
-    return runLocalModelOperation(
-      this,
-      "llm",
-      this.localModelIdForPath?.(this.modelPath),
-      () => this._policyAllowedPrewarmPrompt(systemPrompt, localModelOperationSignal(this, signal)),
-      { memoryOnly: true, onAbort: () => this.cancelPrewarmPrompt() }
-    );
+    return (() => this._policyAllowedPrewarmPrompt(systemPrompt, signal))();
   }
 
   async _policyAllowedPrewarmPrompt(systemPrompt, signal) {

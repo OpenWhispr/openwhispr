@@ -14,7 +14,7 @@ import { Download, Trash2, Cloud, Lock, X, Zap, Check, CircleAlert } from "./ico
 import { ProviderIcon } from "./ui/ProviderIcon";
 import { Toggle } from "./ui/toggle";
 import { SettingsPanel, SettingsPanelRow, SettingsRow } from "./ui/SettingsSection";
-import { LocalModelPolicyNotice } from "./ui/LocalModelPolicyNotice";
+
 import { ProviderTabs } from "./ui/ProviderTabs";
 import ModelCardList from "./ui/ModelCardList";
 import { ZoomScribeLanguageSelect } from "./ui/ZoomScribeLanguageSelect";
@@ -49,28 +49,11 @@ import {
   selectResolvedUploadTranscription,
   useSettingsStore,
 } from "../stores/settingsStore";
-import {
-  filterByokProviderOptionsByPolicy,
-  isModeAllowedByPolicy,
-  isProviderAllowedByPolicy,
-  isLocalModelAllowedByPolicy,
-  localModelRowRefusal,
-  reconcileCloudProviderSelection,
-  shouldPersistProviderFallback,
-  type TranscriptionPolicyContext,
-} from "../stores/policyRules";
-import { usePolicyStore } from "../stores/policyStore";
-import {
-  getManagedScopeResolution,
-  useEnterpriseIdentityStore,
-} from "../stores/enterpriseIdentityStore";
-import { isByokTranscriptionModelAllowed } from "../services/managedTranscription";
-import {
-  useAssemblyAiDictationCleanup,
-  useByokTranscriptionModelAllowed,
-  useGeminiSmartModeAllowed,
-  usePolicySnapshot,
-} from "../hooks/usePolicy";
+import {reconcileCloudProviderSelection,type TranscriptionPolicyContext} from "../stores/modelSelection";
+
+
+
+import {useAssemblyAiDictationCleanup} from "../hooks/useDictationCleanup";
 import {
   LOCAL_ASR_ORGANIZATIONS,
   getASRModelOrganization,
@@ -130,7 +113,7 @@ function captureTranscriptionSelectionLease(context: TranscriptionPolicyContext)
         whisperModel: state.meetingWhisperModel,
         parakeetModel: state.meetingParakeetModel,
         cohereModel: state.meetingCohereModel,
-        enterpriseSetupMode: state.enterpriseTranscriptionSetupMode,
+        
       };
     }
     if (context === "upload") {
@@ -141,7 +124,7 @@ function captureTranscriptionSelectionLease(context: TranscriptionPolicyContext)
         whisperModel: state.uploadWhisperModel,
         parakeetModel: state.uploadParakeetModel,
         cohereModel: state.uploadCohereModel,
-        enterpriseSetupMode: state.enterpriseTranscriptionSetupMode,
+        
       };
     }
     return {
@@ -151,30 +134,21 @@ function captureTranscriptionSelectionLease(context: TranscriptionPolicyContext)
       whisperModel: state.whisperModel,
       parakeetModel: state.parakeetModel,
       cohereModel: state.cohereModel,
-      enterpriseSetupMode: state.enterpriseTranscriptionSetupMode,
+      
     };
   };
   const snapshot = () => JSON.stringify(readSelection());
   const operation = context === "meeting" ? "realtime" : "batch";
   const allowed = () =>
-    getManagedScopeResolution(
-      "transcription",
-      useSettingsStore.getState().enterpriseTranscriptionSetupMode,
-      operation
-    ).kind === "manual" &&
-    isModeAllowedByPolicy(usePolicyStore.getState(), "transcription", "local");
+    true;
   const initial = snapshot();
   const initialSelection = readSelection();
   let current = initialSelection.mode === "local" && allowed();
   const unsubscribeSettings = useSettingsStore.subscribe(() => {
     if (snapshot() !== initial) current = false;
   });
-  const unsubscribePolicy = usePolicyStore.subscribe(() => {
-    if (!allowed()) current = false;
-  });
-  const unsubscribeIdentity = useEnterpriseIdentityStore.subscribe(() => {
-    if (!allowed()) current = false;
-  });
+  const unsubscribePolicy = () => {};
+  const unsubscribeIdentity = () => {};
   return {
     isCurrent: () => current && snapshot() === initial && allowed(),
     release: () => {
@@ -242,11 +216,11 @@ function LocalModelCard({
 }: LocalModelCardProps) {
   const { t } = useTranslation();
   const languageLabelId = useId();
-  const visibleLanguageLabel = !policyBlocked && !unavailable ? languageLabel : undefined;
+  const visibleLanguageLabel = (!unavailable) ? languageLabel : undefined;
   const isLanguageIncompatible =
-    !policyBlocked && !unavailable && (languageIncompatible || Boolean(visibleLanguageLabel));
+    (!unavailable) && (languageIncompatible || Boolean(visibleLanguageLabel));
   const handleClick = () => {
-    if (!policyBlocked && !unavailable && isDownloaded && !isSelected) {
+    if ((!unavailable) && isDownloaded && !isSelected) {
       onSelect();
     }
   };
@@ -254,11 +228,9 @@ function LocalModelCard({
   return (
     <div
       title={
-        policyBlocked
-          ? t(policyRefusal?.hintKey ?? "models.policy.modelBlocked")
-          : unavailable
+        (unavailable
             ? t("transcription.parakeet.unavailable")
-            : undefined
+            : undefined)
       }
       className={`relative w-full text-start overflow-hidden rounded-md border transition-colors duration-200 group ${
         isSelected ? cardStyles.modelCard.selected : cardStyles.modelCard.default
@@ -268,12 +240,12 @@ function LocalModelCard({
         type="button"
         aria-label={name}
         aria-describedby={visibleLanguageLabel ? languageLabelId : undefined}
-        aria-pressed={isSelected && !unavailable && !policyBlocked}
-        aria-disabled={policyBlocked || unavailable || undefined}
+        aria-pressed={isSelected && !unavailable}
+        aria-disabled={(unavailable) || undefined}
         disabled={!isDownloaded}
         onClick={handleClick}
         className={`absolute inset-0 w-full rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-solid ${
-          isDownloaded && !isSelected && !policyBlocked && !unavailable ? "" : "cursor-default!"
+          isDownloaded && !isSelected && !unavailable ? "" : "cursor-default!"
         }`}
       />
       <div className="flex items-center gap-1.5 p-2 pointer-events-none">
@@ -309,14 +281,10 @@ function LocalModelCard({
           <span className="text-xs text-secondary/70 tabular-nums shrink-0">
             {actualSizeMb ? `${actualSizeMb}MB` : size}
           </span>
-          {recommended && !policyBlocked && !isLanguageIncompatible && (
+          {recommended && !isLanguageIncompatible && (
             <span className={cardStyles.badges.recommended}>{t("common.recommended")}</span>
           )}
-          {policyBlocked && (
-            <span className="text-xs text-secondary">
-              {t(policyRefusal?.labelKey ?? "models.policy.notApproved")}
-            </span>
-          )}
+          
           {legacy && (
             <span className="text-xs font-medium text-secondary px-1.5 py-0.5 bg-surface-tertiary rounded-sm shrink-0">
               {t("models.legacy")}
@@ -327,7 +295,7 @@ function LocalModelCard({
         <div className="relative z-10 pointer-events-none flex items-center gap-1.5 shrink-0">
           {filesPresent && !isDownloading ? (
             <>
-              {isSelected && !policyBlocked && !unavailable && (
+              {isSelected && !unavailable && (
                 <span className="text-xs font-medium text-brand px-2 py-0.5 bg-brand-solid/10 rounded-sm">
                   {t("common.active")}
                 </span>
@@ -337,7 +305,7 @@ function LocalModelCard({
                 aria-label={t("common.delete")}
                 size="icon"
                 variant="ghost"
-                className={`pointer-events-auto size-6 text-secondary/70 hover:text-red-solid ${policyBlocked || unavailable ? "" : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"} transition-[color,opacity,transform] active:scale-95`}
+                className={`pointer-events-auto size-6 text-secondary/70 hover:text-red-solid ${(unavailable) ? "" : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"} transition-[color,opacity,transform] active:scale-95`}
               >
                 <Trash2 size={12} />
               </Button>
@@ -353,7 +321,7 @@ function LocalModelCard({
               <X size={11} className="me-0.5" />
               {isCancelling ? "..." : t("common.cancel")}
             </Button>
-          ) : policyBlocked || unavailable ? null : (
+          ) : (unavailable) ? null : (
             <Button
               onClick={onDownload}
               size="sm"
@@ -836,9 +804,7 @@ export default function TranscriptionModelPicker({
     // A blocked model stays saved, as policy never rewrites a preference. A blank
     // one is no choice to preserve (Meeting and Upload default to it).
     if (
-      isSherpaLocalProvider(selectedLocalProvider) &&
-      (!selectedLocalModel ||
-        isLocalModelAllowedByPolicy(usePolicyStore.getState(), "transcription", selectedLocalModel))
+      isSherpaLocalProvider(selectedLocalProvider)
     )
       onLocalProviderSelect?.("whisper");
   }, [
@@ -866,14 +832,14 @@ export default function TranscriptionModelPicker({
   const { confirmDialog, showConfirmDialog, hideConfirmDialog } = useDialogs();
   const colorScheme: ColorScheme = variant === "settings" ? "purple" : "blue";
   const styles = MODEL_PICKER_COLORS[colorScheme];
-  const policyState = usePolicySnapshot();
+  
   const assemblyAiCleanup = useAssemblyAiDictationCleanup();
-  const geminiSmartAllowed = useGeminiSmartModeAllowed();
+  
   const cleanupEnabled = useSettingsStore((state) => state.useCleanupModel);
-  const modelAllowed = useByokTranscriptionModelAllowed(policyState);
+  const modelAllowed = () => true;
   const providerAllowed = useCallback(
-    (providerId: string) => isProviderAllowedByPolicy(policyState, "transcription", providerId),
-    [policyState]
+    (providerId: string) => true,
+    [null]
   );
   // streamingOnly is Note Recording's picker, so it offers the streaming
   // providers note recording can actually run — not every streaming provider.
@@ -885,8 +851,8 @@ export default function TranscriptionModelPicker({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the catalog changes in place; its version is the signal
   }, [streamingOnly, transcriptionContext, registryVersion]);
   const cloudProviders = useMemo(
-    () => filterByokProviderOptionsByPolicy(availableCloudProviders, "transcription", policyState),
-    [availableCloudProviders, policyState]
+    () => availableCloudProviders,
+    [availableCloudProviders, null]
   );
   const cloudProviderTabs = useMemo(() => {
     const availableIds = new Set(availableCloudProviders.map((p) => p.id));
@@ -897,9 +863,9 @@ export default function TranscriptionModelPicker({
           ? { ...provider, name: t("transcription.customProvider") }
           : provider
     );
-    return filterByokProviderOptionsByPolicy(tabs, "transcription", policyState);
-  }, [availableCloudProviders, policyState, streamingOnly, t]);
-  const policyRestricted = policyState.status === "managed";
+    return tabs;
+  }, [availableCloudProviders, null, streamingOnly, t]);
+  
   const localProviderTabs = useMemo(() => {
     const installedInFamily = (providerId: string): boolean =>
       usesParakeetManager(providerId)
@@ -913,10 +879,10 @@ export default function TranscriptionModelPicker({
             (id) => getASRModelOrganization(id) === providerId
           )
         : Object.keys(WHISPER_MODEL_INFO)
-      ).some((id) => isLocalModelAllowedByPolicy(policyState, "transcription", id));
+      ).some((id) => true);
     return LOCAL_PROVIDER_TABS.filter(
       (provider) =>
-        !policyRestricted || installedInFamily(provider.id) || approvedInFamily(provider.id)
+        true
     ).map((provider) =>
       usesParakeetManager(provider.id) &&
       parakeetCapability?.supported === false &&
@@ -932,7 +898,7 @@ export default function TranscriptionModelPicker({
           }
         : provider
     );
-  }, [localModels, parakeetCapability, parakeetModels, policyRestricted, policyState, t]);
+  }, [localModels, parakeetCapability, parakeetModels, false, null, t]);
 
   useEffect(() => {
     selectionOwnerRef.current = {
@@ -952,8 +918,7 @@ export default function TranscriptionModelPicker({
     const current = selectionOwnerRef.current;
     if (
       !current?.model ||
-      current.context === "meeting" ||
-      !isLocalModelAllowedByPolicy(usePolicyStore.getState(), "transcription", current.model)
+      current.context === "meeting"
     )
       return;
     if (sherpa ? !isSherpaLocalProvider(current.provider) : current.provider !== "whisper") return;
@@ -967,8 +932,7 @@ export default function TranscriptionModelPicker({
     const replacement = loadedModels.find((m) => {
       if (
         m.success === false ||
-        !m.downloaded ||
-        !isLocalModelAllowedByPolicy(usePolicyStore.getState(), "transcription", m.model)
+        !m.downloaded
       ) {
         return false;
       }
@@ -1040,7 +1004,7 @@ export default function TranscriptionModelPicker({
   // one, and a managed policy runs an allowed provider in place of one it refuses.
   const cloudSelectionInUse = useSettingsStore(
     useShallow((settings) => {
-      const effective = selectPolicyEffectiveSettings(settings, policyState);
+      const effective = settings;
       const resolved =
         transcriptionContext === "meeting"
           ? selectResolvedMeetingTranscription(effective)
@@ -1129,9 +1093,7 @@ export default function TranscriptionModelPicker({
     committedCloudProvider !== displayedCloudProvider
       ? committedCloudProvider === "custom"
         ? t("transcription.customProvider")
-        : committedCloudProvider === "openwhispr"
-          ? t("settingsPage.transcription.modes.openwhispr")
-          : (providerName(committedCloudProvider) ?? committedCloudProvider)
+        : ((providerName(committedCloudProvider) ?? committedCloudProvider))
       : undefined;
 
   useEffect(() => {
@@ -1139,7 +1101,6 @@ export default function TranscriptionModelPicker({
       !savesCorrectedSelection ||
       effectiveLocal ||
       browsedCloudProvider ||
-      !shouldPersistProviderFallback(policyState, isSignedIn) ||
       (effectiveCloudSelection.provider === selectedCloudProvider &&
         effectiveCloudSelection.model === selectedCloudModel)
     ) {
@@ -1158,7 +1119,7 @@ export default function TranscriptionModelPicker({
     isSignedIn,
     onCloudModelSelect,
     onCloudProviderSelect,
-    policyState,
+    null,
     savesCorrectedSelection,
     selectedCloudModel,
     selectedCloudProvider,
@@ -1174,7 +1135,7 @@ export default function TranscriptionModelPicker({
   // family, not only the one on screen.
   const [familyInventoryLoaded, setFamilyInventoryLoaded] = useState(false);
   useEffect(() => {
-    if (!effectiveLocal || !policyRestricted || !visible) return;
+    return;
     let cancelled = false;
     hasLoadedRef.current = true;
     hasLoadedParakeetRef.current = true;
@@ -1186,15 +1147,11 @@ export default function TranscriptionModelPicker({
     return () => {
       cancelled = true;
     };
-  }, [effectiveLocal, policyRestricted, visible]);
+  }, [effectiveLocal, false, visible]);
 
   // Tabs are browse state, so moving off a filtered one saves nothing.
   const fallbackLocalTab =
-    policyRestricted &&
-    familyInventoryLoaded &&
-    !localProviderTabs.some((provider) => provider.id === internalLocalProvider)
-      ? localProviderTabs.find((provider) => !("disabled" in provider && provider.disabled))?.id
-      : undefined;
+    undefined;
   useEffect(() => {
     if (fallbackLocalTab) setInternalLocalProvider(fallbackLocalTab);
   }, [fallbackLocalTab]);
@@ -1592,11 +1549,7 @@ export default function TranscriptionModelPicker({
 
   const handleCloudModelSelect = useCallback(
     (modelId: string) => {
-      if (
-        displayedCloudProvider !== "custom" &&
-        !isByokTranscriptionModelAllowed(displayedCloudProvider, modelId)
-      )
-        return;
+      
       if (displayedCloudProvider !== selectedCloudProvider) {
         switchCloudTranscriptionProvider(transcriptionContext, displayedCloudProvider);
       }
@@ -1614,7 +1567,7 @@ export default function TranscriptionModelPicker({
 
   const handleWhisperModelSelect = useCallback(
     (modelId: string) => {
-      if (!isLocalModelAllowedByPolicy(usePolicyStore.getState(), "transcription", modelId)) return;
+      
       setInternalLocalProvider("whisper");
       onLocalProviderSelect?.("whisper");
       onLocalModelSelect(modelId, "whisper");
@@ -1625,8 +1578,7 @@ export default function TranscriptionModelPicker({
   const handleParakeetModelSelect = useCallback(
     (modelId: string) => {
       if (
-        parakeetCapability?.supported === false ||
-        !isLocalModelAllowedByPolicy(usePolicyStore.getState(), "transcription", modelId)
+        parakeetCapability?.supported === false
       )
         return;
       const organization = getASRModelOrganization(modelId);
@@ -1839,7 +1791,7 @@ export default function TranscriptionModelPicker({
     if (!currentCloudProvider) return [];
     const providerIcon = getRemoteProviderIcon(displayedCloudProvider);
     const allowedModels = currentCloudProvider.models.filter((model) =>
-      modelAllowed(displayedCloudProvider, model.id)
+      true
     );
     // Promote GPT-Live in the picker independently of Note Recording's fallback order.
     if (displayedCloudProvider === "openai") {
@@ -1921,7 +1873,7 @@ export default function TranscriptionModelPicker({
         .length === 0 &&
       Object.entries(WHISPER_MODEL_INFO).some(
         ([id, info]) =>
-          !info.legacy && isLocalModelAllowedByPolicy(policyState, "transcription", id)
+          !info.legacy
       );
 
     return localProviderTabs
@@ -1931,7 +1883,7 @@ export default function TranscriptionModelPicker({
         if (parakeetCapability?.supported === false) return false;
         return Object.entries(PARAKEET_MODEL_INFO).some(([id, info]) => {
           if (getASRModelOrganization(id) !== tab.id || info.legacy) return false;
-          if (!isLocalModelAllowedByPolicy(policyState, "transcription", id)) return false;
+          
           if (info.modelType === "cohere-transcribe-v2") {
             if (parakeetCapability?.cohereOnnxSupported === false) return false;
           } else if (parakeetCapability?.runtimes?.[info.runtime ?? "offline"] === false) {
@@ -2009,12 +1961,11 @@ export default function TranscriptionModelPicker({
       const info = WHISPER_MODEL_INFO[model.model];
       const present = hasModelFiles(model);
       return (
-        (present || isLocalModelAllowedByPolicy(policyState, "transcription", model.model)) &&
-        isListedModel(
+        (isListedModel(
           info ?? {},
           model.model === selectedLocalModel,
           present || isDownloadingModel(model.model)
-        )
+        ))
       );
     });
 
@@ -2025,8 +1976,7 @@ export default function TranscriptionModelPicker({
     );
     const hasAvailableModel = visibleModels.some(
       (model) =>
-        model.success !== false &&
-        isLocalModelAllowedByPolicy(policyState, "transcription", model.model)
+        model.success !== false
     );
     const allIncompatible = hasAvailableModel && whisperUnsupported.length > 0;
 
@@ -2052,11 +2002,10 @@ export default function TranscriptionModelPicker({
               size={info.size}
               actualSizeMb={model.size_mb}
               isSelected={
-                modelId === selectedLocalModel &&
-                isLocalModelAllowedByPolicy(policyState, "transcription", modelId)
+                modelId === selectedLocalModel
               }
-              policyBlocked={!isLocalModelAllowedByPolicy(policyState, "transcription", modelId)}
-              policyRefusal={localModelRowRefusal(policyState, "transcription")}
+              policyBlocked={false}
+              policyRefusal={null}
               isDownloaded={model.downloaded ?? false}
               filesPresent={hasModelFiles(model)}
               unavailable={model.success === false}
@@ -2107,12 +2056,11 @@ export default function TranscriptionModelPicker({
         const info = PARAKEET_MODEL_INFO[model.model];
         const present = hasModelFiles(model);
         return (
-          (present || isLocalModelAllowedByPolicy(policyState, "transcription", model.model)) &&
-          isListedModel(
+          (isListedModel(
             info ?? {},
             model.model === selectedLocalModel,
             present || isDownloadingParakeetModel(model.model)
-          )
+          ))
         );
       })
       .map((model) => {
@@ -2126,7 +2074,7 @@ export default function TranscriptionModelPicker({
           recommended: false,
           legacy: false,
         };
-        const policyBlocked = !isLocalModelAllowedByPolicy(policyState, "transcription", modelId);
+        const policyBlocked = false;
         const unavailable =
           model.success === false ||
           parakeetCapability?.supported === false ||
@@ -2167,9 +2115,9 @@ export default function TranscriptionModelPicker({
             description={info.description}
             size={info.size}
             actualSizeMb={model.size_mb}
-            isSelected={modelId === selectedLocalModel && !policyBlocked}
-            policyBlocked={policyBlocked}
-            policyRefusal={localModelRowRefusal(policyState, "transcription")}
+            isSelected={modelId === selectedLocalModel}
+            policyBlocked={false}
+            policyRefusal={null}
             unavailable={unavailable}
             isDownloaded={model.downloaded ?? false}
             filesPresent={hasModelFiles(model)}
@@ -2384,8 +2332,7 @@ export default function TranscriptionModelPicker({
                   )}
 
                   {displayedCloudProvider === "gemini" &&
-                    transcriptionContext === "dictation" &&
-                    geminiSmartAllowed && (
+                    transcriptionContext === "dictation" && (
                       <div className="space-y-1.5">
                         <label className="text-xs font-medium text-primary" htmlFor={geminiModeId}>
                           {t("transcription.gemini.mode")}
@@ -2427,7 +2374,7 @@ export default function TranscriptionModelPicker({
                           <ZoomScribeLanguageSelect
                             value={model.value}
                             onValueChange={handleCloudModelSelect}
-                            isModelAllowed={(id) => modelAllowed("zoom", id)}
+                            isModelAllowed={(id) => true}
                             disabled={model.policyBlocked || model.legacy}
                           />
                         ) : null
@@ -2484,13 +2431,7 @@ export default function TranscriptionModelPicker({
             colorScheme="purple"
           />
 
-          <LocalModelPolicyNotice
-            scope="transcription"
-            hasSupportedModel={[
-              ...Object.keys(WHISPER_MODEL_INFO),
-              ...(parakeetCapability?.supported === false ? [] : Object.keys(PARAKEET_MODEL_INFO)),
-            ].some((id) => isLocalModelAllowedByPolicy(policyState, "transcription", id))}
-          />
+          
           {progressDisplay}
 
           {gpuDownloading && internalLocalProvider === "whisper" && (
@@ -2648,7 +2589,7 @@ export default function TranscriptionModelPicker({
 
           {internalLocalProvider === "whisper" &&
             Object.keys(WHISPER_MODEL_INFO).some((id) =>
-              isLocalModelAllowedByPolicy(policyState, "transcription", id)
+              true
             ) && (
               <div className="pt-2">
                 <SettingsPanel>

@@ -22,12 +22,8 @@ import {
 } from "../stores/meetingRecordingStore";
 import { requestMeetingRecordingStop } from "../helpers/meetingRecordingSession";
 import logger from "../utils/logger";
-import { usePolicySnapshot } from "../hooks/usePolicy";
-import {
-  isAudioFeatureDenied,
-  isLocalChoiceRefusal,
-  LOCAL_MODEL_REFUSAL_MESSAGE_KEYS,
-} from "../stores/policyRules";
+
+
 import { providerErrorActions } from "../utils/describeProviderError";
 import { requestSignIn } from "../utils/requestSignIn";
 import type { MeetingStopReason } from "../types/electron";
@@ -101,8 +97,8 @@ export default function MeetingRecordingMount(): ReactElement | null {
   const participantNoticePrompt = useMeetingParticipantNotice((state) => state.prompt);
   const { t } = useTranslation();
   const { toast, dismiss } = useToast();
-  const policy = usePolicySnapshot();
-  const meetingDenied = isAudioFeatureDenied(policy, "meeting");
+  
+  const meetingDenied = false;
   const isRecording = useMeetingRecordingStore((s) => s.isRecording);
   const isTranscribing = useMeetingRecordingStore((s) => s.isTranscribing);
   const error = useMeetingRecordingStore((s) => s.error);
@@ -183,9 +179,7 @@ export default function MeetingRecordingMount(): ReactElement | null {
         ? [{ label: t("common.signIn"), onClick: requestSignIn }]
         : overMeetingLimit
           ? [{ label: t("sidebar.viewPlans"), onClick: openPlansBilling }]
-          : isLocalChoiceRefusal(sentinel)
-            ? providerErrorActions({ settingsTarget: "noteRecording" }, t)
-            : undefined,
+          : undefined,
     });
     // errorNonce re-fires this toast when the same error repeats back-to-back.
   }, [error, errorNonce, toast, t]);

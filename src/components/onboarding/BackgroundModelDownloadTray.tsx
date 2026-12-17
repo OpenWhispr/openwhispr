@@ -1,5 +1,5 @@
 import { useRegistryVersion } from "../../hooks/useRegistryVersion";
-import { usePolicyStore } from "../../stores/policyStore";
+
 import { getDownloadErrorMessage } from "../../hooks/useModelDownload";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
@@ -90,7 +90,7 @@ function activatePendingLocalModel(family: "speech" | "llm", modelId: string) {
     return;
   }
   // Only an older build's picker leaves a dictation model pending.
-  const selection = consumePendingLocalModel("dictation", modelId, usePolicyStore.getState());
+  const selection = consumePendingLocalModel("dictation", modelId, null);
   if (!selection) return;
   const store = useSettingsStore.getState();
   if (selection.provider === "cohere") {
@@ -119,7 +119,7 @@ function settlePendingDownloads(inventory: PendingLocalModelInventory): {
   unresolved: boolean;
 } {
   const canActivate = localStorage.getItem("localSetupPending") === "true";
-  const policy = usePolicyStore.getState();
+  
   const resume: string[] = [];
   const failed: string[] = [];
   let unresolved = false;
@@ -136,7 +136,7 @@ function settlePendingDownloads(inventory: PendingLocalModelInventory): {
       selection.resumable &&
       kind !== "dictation"
     ) {
-      const verdict = judgePendingLocalModel(kind, selection, policy);
+      const verdict = judgePendingLocalModel(kind, selection, null);
       if (verdict === "unresolved") unresolved = true;
       else if (verdict === "denied" || !pendingLocalSetupRowWanted(kind)) {
         forgetPendingLocalModel(kind, selection.modelId);
@@ -212,7 +212,7 @@ export default function BackgroundModelDownloadTray({
 
   // A download that finished while the policy was unresolved kept its selection;
   // the verdict that settles it is what activates it (or drops it).
-  const policyResolution = usePolicyStore((state) => `${state.status}:${state.accountId}`);
+  
   // Local setup rows hydration couldn't judge yet, because the policy was unresolved.
   const resumeWaitsOnPolicy = useRef(false);
   const showFailedRows = useCallback(
@@ -259,7 +259,7 @@ export default function BackgroundModelDownloadTray({
     return () => {
       cancelled = true;
     };
-  }, [hydrated, policyResolution, showFailedRows]);
+  }, [hydrated, null, showFailedRows]);
 
   useEffect(() => {
     // Hydration only exists to re-surface downloads the onboarding flow kicked
@@ -550,7 +550,7 @@ export default function BackgroundModelDownloadTray({
       aria-label={t("onboarding.rehaul.local.downloads")}
       aria-live="polite"
     >
-      {/* Frame 2147259037: #F7F7F7 strip, 7/8 padding, gap 5, 12/140% label. */}
+      
       <div className="flex items-center gap-[5px] bg-surface-secondary px-2 py-[7px] text-xs leading-[1.4] text-secondary">
         <BrandMark className="size-[11.2px] shrink-0 text-brand-solid" />
         {installing ? (
@@ -572,7 +572,7 @@ export default function BackgroundModelDownloadTray({
             index === 0 ? "" : "border-t border-default"
           }`}
         >
-          {/* Frame 17: fills the row, col gap 8. */}
+          
           <div className="flex min-w-0 flex-1 flex-col gap-2">
             <div className="flex items-center justify-between gap-2 text-xs leading-[1.4]">
               <span className="flex min-w-0 items-center gap-[7px]">
@@ -585,10 +585,7 @@ export default function BackgroundModelDownloadTray({
                   {downloadDisplay(download).name}
                 </span>
               </span>
-              {/* Extraction pins the percentage at 100, so the number stops
-                  carrying information exactly when the bar stops moving. Naming
-                  the phase per row — as the setup step and the settings picker
-                  already do — keeps that readable whatever the other rows do. */}
+              
               <span className="shrink-0 font-medium tabular-nums text-secondary">
                 {download.installing
                   ? t("onboarding.rehaul.local.installing")
@@ -631,9 +628,7 @@ export default function BackgroundModelDownloadTray({
               {t("onboarding.rehaul.localSetup.retry")}
             </button>
           )}
-          {/* Disabled during install because extraction genuinely cannot be undone
-              — Parakeet answers INSTALLATION_IN_PROGRESS — so the control should
-              not invite a click it would have to walk back. */}
+          
           <button
             type="button"
             onClick={() => void cancelDownload(download)}

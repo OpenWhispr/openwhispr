@@ -10,15 +10,10 @@ import {
 } from "../components/notes/shared";
 import { saveUploadNote, uploadTitleFallback } from "../services/uploadNotes";
 import { getSettings } from "./settingsStore";
-import {
-  isAudioFeatureAllowed,
-  isAudioFeatureDenied,
-  isTranscriptionContextAllowed,
-  transcriptionChoiceRefusal,
-} from "./policyRules";
-import { usePolicyStore } from "./policyStore";
-import { isManagedTranscriptionActive } from "../services/managedTranscription";
-import { captureInferenceOwner } from "./enterpriseIdentityStore";
+
+
+
+
 import { describeProviderError } from "../utils/describeProviderError";
 
 export type QueueItemStatus = "queued" | "downloading" | "transcribing" | "done" | "error";
@@ -147,15 +142,14 @@ export function processBatchQueue(
   diarization: DiarizationSettings
 ): void {
   if (useBatchQueueStore.getState().isProcessing) return;
-  const policy = usePolicyStore.getState();
-  if (!isAudioFeatureAllowed(policy, "upload")) return;
-  const personalSettings = isManagedTranscriptionActive() ? null : getSettings();
-  if (personalSettings && !isTranscriptionContextAllowed(policy, personalSettings, "upload"))
-    return;
+  
+  
+  const personalSettings = (getSettings());
+  
   const run = ++runId;
   // Fence AI title generation for the whole batch to the workspace/route active
   // when the user started the batch, so queued files never adopt another workspace.
-  const sameTitleOwner = transcribeOpts.sameTitleOwner ?? captureInferenceOwner("noteFormatting");
+  const sameTitleOwner = transcribeOpts.sameTitleOwner ?? (() => true);
   useBatchQueueStore.setState((s) => ({
     isProcessing: true,
     queue: s.queue.map((item) =>
@@ -169,7 +163,7 @@ export function processBatchQueue(
   const usesSarvamKey =
     config.cloudTranscriptionProvider === "sarvam" &&
     !config.useLocalWhisper &&
-    !config.isOpenWhisprCloud &&
+
     config.transcriptionMode !== "self-hosted";
   const snapshotApiKey = usesSarvamKey ? "" : config.getApiKey();
   const transcription: FileTranscriptionConfig = {
@@ -256,7 +250,7 @@ export function processBatchQueue(
       activeUploadRequestId = requestId;
       let cleanupTranscriptionProgress: (() => void) | undefined;
       // Managed, local Sherpa, and Sarvam uploads report each piece as it finishes.
-      if (isManagedTranscriptionActive() || usesSarvamKey || transcription.useLocalWhisper) {
+      if ((usesSarvamKey) || transcription.useLocalWhisper) {
         cleanupTranscriptionProgress = window.electronAPI.onUploadTranscriptionProgress?.(
           ({ chunksCompleted, chunksTotal }) => {
             if (chunksTotal > 0)
@@ -377,28 +371,7 @@ export function processBatchQueue(
 
 // A settled verdict refusing uploads stops the run: the item in flight shows the same
 // reason as the page banner, and Transcribe retries it with the rest once allowed.
-usePolicyStore.subscribe((policy) => {
-  if (!useBatchQueueStore.getState().isProcessing) return;
-  // Only a settled verdict stops a local run; managed enterprise transcription isn't one.
-  const localRefused =
-    policy.status === "managed" &&
-    !isManagedTranscriptionActive() &&
-    !isTranscriptionContextAllowed(policy, getSettings(), "upload");
-  if (!isAudioFeatureDenied(policy, "upload") && !localRefused) return;
-  abortRun();
-  const error = i18n.t(
-    (localRefused && transcriptionChoiceRefusal(policy, getSettings(), "upload")?.messageKey) ||
-      uploadRestrictionKey(policy)
-  );
-  useBatchQueueStore.setState((s) => ({
-    isProcessing: false,
-    queue: s.queue.map((item) =>
-      item.status === "downloading" || item.status === "transcribing"
-        ? { ...item, status: "error" as const, error, retryOnNextRun: true }
-        : item
-    ),
-  }));
-});
+
 
 // Same composed shape the queue UI consumed when this lived in a hook.
 export function useBatchQueue() {

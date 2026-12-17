@@ -4,11 +4,10 @@ import {
   createSettingsNavigationStore,
   type SettingsNavigationStore,
 } from "../stores/settingsNavigationStore";
-import { usePolicyStore } from "../stores/policyStore";
-import { isAgentAllowed } from "../stores/policyRules";
+
+
 import { DialogDismissalsContext } from "./ui/useDismissGuard";
 import { getCachedPlatform } from "../utils/platform";
-import { UPGRADE_PROMPT_TARGET } from "../helpers/settingsTargets.js";
 
 const SettingsModal = React.lazy(() => import("./SettingsModal"));
 const platform = getCachedPlatform();
@@ -27,7 +26,7 @@ export function SettingsHost({
   const [navigation] = useState(() =>
     createSettingsNavigationStore(
       initialSection,
-      () => isAgentAllowed(usePolicyStore.getState()),
+      () => true,
       () => {
         for (const dismiss of [...dialogDismissals]) dismiss();
       }
@@ -39,7 +38,7 @@ export function SettingsHost({
 
   useEffect(() => {
     const reconcile = navigation.getState().reconcilePolicy;
-    const unsubscribe = usePolicyStore.subscribe(reconcile);
+    const unsubscribe = () => {};
     reconcile();
     // Initial preferences were read during pure construction. Writes belong
     // after commit; subsequent navigation actions persist their own changes.
@@ -78,12 +77,7 @@ export function SettingsHost({
         return;
       if (request.section !== undefined && typeof request.section !== "string") return;
       lastRequestId = request.requestId;
-      if (request.section === UPGRADE_PROMPT_TARGET) {
-        // The limit dialog is the control panel's, shown over the view, not in Settings.
-        const { openUpgradePrompt, setSettingsOpen } = navigation.getState();
-        openUpgradePrompt?.();
-        setSettingsOpen(false);
-      } else if (request.section === "dictionary" || request.section === "snippets") {
+      if (request.section === "dictionary" || request.section === "snippets") {
         const { openVocabulary, setSettingsOpen } = navigation.getState();
         openVocabulary?.(request.section);
         setSettingsOpen(false);

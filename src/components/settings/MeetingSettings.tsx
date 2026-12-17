@@ -1,6 +1,6 @@
-import { useManagedScopeResolution } from "../../stores/enterpriseIdentityStore";
+
 import { ShieldCheck } from "../icons";
-import { EnterpriseAudioSettings } from "./EnterpriseAudioSettings";
+
 import { useRegistryVersion } from "../../hooks/useRegistryVersion";
 import { useShallow } from "zustand/react/shallow";
 import { useTranslation } from "react-i18next";
@@ -10,9 +10,8 @@ import {
   selectSavedMeetingLocalModel,
   useSettingsStore,
 } from "../../stores/settingsStore";
-import { usePolicyModeOptions, usePolicySnapshot } from "../../hooks/usePolicy";
-import { isModeAllowedByPolicy } from "../../stores/policyRules";
-import { requestSignIn } from "../../utils/requestSignIn";
+
+
 import { Button } from "../ui/button";
 import { InferenceModeSelector, SettingsRow } from "../ui/SettingsSection";
 import type { InferenceModeOption } from "../ui/SettingsSection";
@@ -101,12 +100,11 @@ const noop = () => {};
 export function MeetingTranscriptionPanel() {
   useRegistryVersion();
   const { t } = useTranslation();
-  const policySnapshot = usePolicySnapshot();
+  
   const enterprise = useManagedScopeResolution("transcription", "managed", "realtime");
-  const enterpriseAvailable = enterprise.kind === "managed";
+  const enterpriseAvailable = false;
 
   const {
-    isSignedIn,
     meetingTranscriptionMode,
     setMeetingTranscriptionMode,
     setMeetingUseLocalWhisper,
@@ -129,7 +127,6 @@ export function MeetingTranscriptionPanel() {
     enterpriseTranscriptionSetupMode,
   } = useSettingsStore(
     useShallow((s) => ({
-      isSignedIn: s.isSignedIn,
       meetingTranscriptionMode: s.meetingTranscriptionMode,
       setMeetingTranscriptionMode: s.setMeetingTranscriptionMode,
       setMeetingUseLocalWhisper: s.setMeetingUseLocalWhisper,
@@ -149,31 +146,18 @@ export function MeetingTranscriptionPanel() {
       setMeetingRemoteTranscriptionModel: s.setMeetingRemoteTranscriptionModel,
       selfHostedHeaders: s.selfHostedSttHeaders?.meeting,
       setSelfHostedSttHeaders: s.setSelfHostedSttHeaders,
-      enterpriseTranscriptionSetupMode: s.enterpriseTranscriptionSetupMode,
+      
     }))
   );
-  const managed = useManagedScopeResolution(
-    "transcription",
-    enterpriseTranscriptionSetupMode,
-    "realtime"
-  );
-  const managedActive = managed.kind === "managed";
-  const managedRequired =
-    managedActive && (managed.mode === "managed_required" || !managed.allowManualSetup);
+  
+  
+  
   const {
     modes: transcriptionModes,
     effectiveMode: effectiveTranscriptionMode,
     isModeAllowed,
-  } = usePolicyModeOptions<InferenceModeOption>(
-    [
-      {
-        id: "openwhispr",
-        label: t("settingsPage.transcription.modes.openwhispr"),
-        description: t("settingsPage.transcription.modes.openwhisprDesc"),
-        icon: <Cloud className="w-4 h-4" />,
-        disabled: !isSignedIn,
-        signInRequired: !isSignedIn,
-      },
+  } = ({modes:[
+
       {
         id: "providers",
         label: t("settingsPage.transcription.modes.providers"),
@@ -202,20 +186,10 @@ export function MeetingTranscriptionPanel() {
             },
           ]
         : []),
-    ],
-    "transcription",
-    meetingTranscriptionMode,
-    {
-      byokProviders: MEETING_BYOK_PROVIDER_IDS,
-      enterpriseProviders: ["azure", "openai-compatible"],
-    }
-  );
+    ],effectiveMode:meetingTranscriptionMode});
   const handleTranscriptionModeSelect = (mode: InferenceMode) => {
-    if (!isModeAllowed(mode)) return;
-    if (mode === "openwhispr" && !isSignedIn) {
-      requestSignIn();
-      return;
-    }
+    
+    
     // Only the explicit enterprise controls change the setup mode dictation and uploads
     // share. Managed setup outranks the personal mode, which stays as the user left it
     // so "Use personal setup" returns to it.
@@ -226,7 +200,7 @@ export function MeetingTranscriptionPanel() {
     if (mode === effectiveTranscriptionMode) return;
     setMeetingTranscriptionMode(mode);
     setMeetingUseLocalWhisper(mode === "local");
-    setMeetingCloudTranscriptionMode(mode === "openwhispr" ? "openwhispr" : "byok");
+    setMeetingCloudTranscriptionMode(("byok"));
   };
 
   const renderTranscriptionPicker = (mode: "cloud" | "local") => (
@@ -254,71 +228,33 @@ export function MeetingTranscriptionPanel() {
   // transcription mode — an empty list can also mean e.g. a self-hosted-only
   // policy, where this specific explanation would be false.
   const emptyListIsEnterpriseOnly =
-    transcriptionModes.length === 0 &&
-    isModeAllowedByPolicy(policySnapshot, "transcription", "enterprise");
+    transcriptionModes.length === 0;
 
   return (
     <div className="space-y-3">
-      <EnterpriseAudioSettings />
-      {managedActive && (
-        <div className="rounded-lg border border-brand-solid/20 bg-brand-solid/[0.03] p-3">
-          <p className="text-sm font-medium">
-            {t("settingsPage.aiModels.managedEnterprise.title")}
-          </p>
-          <p className="text-xs text-secondary">
-            {enterpriseProviderName(managed.provider)} · {managed.model}
-          </p>
-          {!managedRequired && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="mt-2"
-              onClick={() =>
-                useSettingsStore.getState().setEnterpriseTranscriptionSetupMode("manual")
-              }
-            >
-              {t("settingsPage.aiModels.managedEnterprise.usePersonalSetup")}
-            </Button>
-          )}
-        </div>
-      )}
+      
+      
       {emptyListIsEnterpriseOnly && (
         <p className="text-sm text-secondary">
           {t("settingsPage.transcription.meetingEnterpriseOnly")}
         </p>
       )}
-      {managed.kind === "error" ? (
-        <p role="alert" className="text-sm text-red">
-          {managed.messageKey ? t(managed.messageKey) : managed.message}
-        </p>
-      ) : (
+      {((
         <InferenceModeSelector
           modes={
-            managedActive
-              ? transcriptionModes.filter((mode) => mode.id === "enterprise")
-              : transcriptionModes
+            (transcriptionModes)
           }
-          activeMode={managedActive ? "enterprise" : effectiveTranscriptionMode}
+          activeMode={(effectiveTranscriptionMode)}
           onSelect={handleTranscriptionModeSelect}
         />
-      )}
+      ))}
 
-      {managed.kind === "manual" && effectiveTranscriptionMode === "openwhispr" && !isSignedIn && (
-        <p className="text-sm text-secondary">
-          {t("settingsPage.transcription.meetingCloudSignedOut")}{" "}
-          <Button variant="link" className="h-auto p-0" onClick={requestSignIn}>
-            {t("common.signIn")}
-          </Button>
-        </p>
-      )}
-      {managed.kind === "manual" &&
-        effectiveTranscriptionMode === "providers" &&
+
+      {(effectiveTranscriptionMode === "providers") &&
         renderTranscriptionPicker("cloud")}
-      {managed.kind === "manual" &&
-        effectiveTranscriptionMode === "local" &&
+      {(effectiveTranscriptionMode === "local") &&
         renderTranscriptionPicker("local")}
-      {managed.kind === "manual" && effectiveTranscriptionMode === "self-hosted" && (
+      {(effectiveTranscriptionMode === "self-hosted") && (
         <SelfHostedPanel
           service="transcription"
           url={meetingRemoteTranscriptionUrl}

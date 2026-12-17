@@ -10,7 +10,6 @@ import { useToast } from "../ui/useToast";
 import { useCopyFeedback } from "../../hooks/useCopyFeedback";
 import { refreshSkills, setSkillEnabled, useSkillsStore } from "../../stores/skillsStore";
 import { useCloudBackupActive } from "../../hooks/useCloudBackupActive";
-import { syncAfterLocalWrite } from "../../services/syncAfterLocalWrite";
 import type { SkillDetail, SkillFileInfo } from "../../types/skills";
 import { SkillActionsMenu } from "./SkillActionsMenu";
 import { SkillTile } from "./SkillCards";
@@ -167,7 +166,6 @@ export function SkillDetailDialog({
         return;
       }
       uninstalled.current = true;
-      syncAfterLocalWrite("syncSkillsNow");
       close();
       toast({
         title: t("skills.toasts.uninstalled", { name: skill?.displayName }),

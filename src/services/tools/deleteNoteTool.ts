@@ -1,6 +1,5 @@
 import i18n from "../../i18n";
 import { NoteSharingService } from "../NoteSharingService";
-import { syncService } from "../SyncService.js";
 import type { NoteItem } from "../../types/electron";
 import { withoutAttendeesFence } from "../../utils/noteAttendees";
 import { confirmDestructiveAction } from "./destructiveConfirmation";
@@ -196,7 +195,6 @@ export function createDeleteNoteTool(scope: NoteScope): ToolDefinition {
           };
         }
 
-        syncService.requestSyncAll("manual");
 
         const displayText =
           deletedIds.length === 1

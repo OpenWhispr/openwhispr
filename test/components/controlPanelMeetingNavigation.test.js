@@ -47,13 +47,10 @@ const MOCKS = {
       download() {},
       install() {},
     });`,
-  "/hooks/useUsage": "export const useUsage = () => null;",
   "/hooks/useJoinableWorkspaces":
     "export const useJoinableWorkspaces = () => ({ joinable: [], allJoinable: [], actionableCount: 0, pending: false, dismiss() {}, closePrompt() {}, markRequested() {}, removeEntry() {}, reload() {} });",
-  "/hooks/useSignInCloudNudge": "export const useSignInCloudNudge = () => {};",
   "/services/SyncService.js":
     "export const syncService = { setNoteOpen() {}, start() {}, stop() {} };",
-  "./UpgradePrompt": NULL_COMPONENT,
   "./PostMigrationOnboarding": NULL_COMPONENT,
   "./RequiredModelsBanner": "export const RequiredModelsBanner = () => null;",
   "./GpuAccelerationBanner": "export const GpuAccelerationBanner = () => null;",

@@ -31,7 +31,7 @@ import {
 } from "./chatPersistence";
 import type { SendToAIOptions, TurnDetails } from "./chatTurnEngine";
 import { isConversationInScope, resolveAssistantScopeSpaceIds } from "../../lib/assistantNoteScope";
-import { captureInferenceOwner } from "../../stores/enterpriseIdentityStore";
+
 import { useSourceNote, type SourceNote } from "./useSourceNote";
 import type { ChatSkills } from "./chatSkillMemory";
 import type { AgentState, Message, ToolCallInfo } from "./types";
@@ -395,7 +395,7 @@ export function useMainChatSession(): MainChatSession {
   const send = useCallback(
     async (text: string, options?: SendToAIOptions): Promise<boolean> => {
       const expectedToken = selectionToken();
-      const sameRoute = captureInferenceOwner("chatIntelligence");
+      const sameRoute = () => true;
       const currentSelection = useChatTurnStore.getState().selection;
       if (
         currentSelection.kind === "conversation" &&
@@ -410,7 +410,6 @@ export function useMainChatSession(): MainChatSession {
         const scopeSpaceIds = await resolveAssistantScopeSpaceIds();
         if (
           selectionToken() !== expectedToken ||
-          !sameRoute() ||
           !row ||
           !isConversationInScope(row, scopeSpaceIds)
         )
@@ -418,7 +417,7 @@ export function useMainChatSession(): MainChatSession {
         // Another window running this conversation (or holding its question) keeps it.
         const id = currentSelection.conversationId;
         const claim = await claimChatConversation(id);
-        if (selectionToken() !== expectedToken || !sameRoute()) {
+        if (selectionToken() !== expectedToken) {
           if (claim?.owned) releaseConversation(id);
           return false;
         }

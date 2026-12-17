@@ -1,7 +1,7 @@
 import { cn } from "../lib/utils";
 import { localMutationErrorKey } from "../../lib/localMutationError";
 import type { FolderItem, FolderNameClash } from "../../types/electron";
-import type { MeetingRecordingRefusal, PolicyDecisionSnapshot } from "../../stores/policyRules";
+
 
 import {
   DEFAULT_FOLDER_NAME,
@@ -165,11 +165,7 @@ const TRANSCRIPTION_ERROR_KEYS: Record<string, string> = {
 };
 
 // Why policy refuses a meeting recording, as an i18n key.
-export const MEETING_RECORDING_REFUSAL_KEYS: Record<MeetingRecordingRefusal, string> = {
-  unresolved: "common.policyUnresolved",
-  disabled: "notes.meeting.recordingDisabledByOrg",
-  restricted: "notes.meeting.restrictedByOrg",
-};
+
 
 // Why policy refuses an upload, as an i18n key.
 export function uploadRestrictionKey(policy: PolicyDecisionSnapshot): string {

@@ -7,8 +7,8 @@ import {
   resolveModeReachability,
 } from "./dictationRouting.js";
 import { getCloudModel, isProviderValidForMode } from "../models/ModelRegistry";
-import { getManagedScopeResolution } from "../stores/enterpriseIdentityStore";
-import { selectIsCloudDictationAgentMode, selectResolvedLLMConfig } from "../stores/settingsStore";
+
+import { selectResolvedLLMConfig } from "../stores/settingsStore";
 import { inheritsFallbackEndpoint } from "./reasoningRouting.js";
 
 // The dictation agent's inference scope, shared by the dictation route in
@@ -19,22 +19,10 @@ import { inheritsFallbackEndpoint } from "./reasoningRouting.js";
 // missing one as its cleanup path, which echoes the input back instead of
 // running the instruction.
 export function resolveDictationAgentInference(settings, { isCloudAgent = false } = {}) {
-  const managed = getManagedScopeResolution("dictationAgent", settings.enterpriseSetupMode);
+  const managed = getManagedScopeResolution("dictationAgent", "manual");
   // A held managed scope is still this command's route: it reaches
   // ReasoningService, which reports why, instead of being pasted as dictation.
-  if (managed.kind === "managed" || managed.kind === "error") {
-    return {
-      reachable: settings.useDictationAgent,
-      model: managed.kind === "managed" ? managed.model : "",
-      displayProvider: managed.kind === "managed" ? managed.provider : "enterprise",
-      config: {
-        inferenceScope: /** @type {const} */ ("dictationAgent"),
-        provider: managed.kind === "managed" ? managed.provider : undefined,
-        disableThinking: settings.dictationAgentDisableThinking,
-        reasoningEffort: settings.dictationAgentReasoningEffort,
-      },
-    };
-  }
+  
   const model = settings.dictationAgentModel?.trim() || "";
   const isSelfHosted =
     settings.dictationAgentMode === "self-hosted" && !!settings.dictationAgentRemoteUrl?.trim();
@@ -82,21 +70,11 @@ export function resolveDictationAgentInference(settings, { isCloudAgent = false 
 // once the user has actually chosen a target — an inherited config is the
 // agent scope, which the base routing rules already cover.
 export function resolveDictationAgentVisionInference(settings, { isSignedIn = false } = {}) {
-  const managed = getManagedScopeResolution("dictationAgent", settings.enterpriseSetupMode);
-  if (managed.kind === "managed" && managed.provider === "anthropic") {
-    return {
-      active: false,
-      mode: "enterprise",
-      model: managed.model,
-      config: {
-        inferenceScope: /** @type {const} */ ("dictationAgent"),
-        provider: managed.provider,
-      },
-    };
-  }
+  const managed = getManagedScopeResolution("dictationAgent", "manual");
+  
   const resolved = selectResolvedLLMConfig(settings, "dictationAgentVision");
   const mode = resolved.mode;
-  const isCloud = isSignedIn && mode === "openwhispr" && resolved.cloudMode === "openwhispr";
+  const isCloud = isSignedIn;
   const model = resolved.model?.trim() || "";
   const storedProvider = resolved.provider?.trim() || "";
   const providerForMode = isProviderValidForMode(storedProvider, mode) ? storedProvider : undefined;
@@ -105,7 +83,7 @@ export function resolveDictationAgentVisionInference(settings, { isSignedIn = fa
 
   // Cloud needs no model of its own, so selecting it counts as a choice;
   // otherwise the user must have picked a model for this scope specifically.
-  const chosen = isCloud || !!settings.dictationAgentVisionModel?.trim();
+  const chosen = !!settings.dictationAgentVisionModel?.trim();
 
   // The endpoint falls back to the agent scope, so the key that opens it must
   // too — an inherited endpoint with only the vision key (or none) would call
@@ -125,7 +103,7 @@ export function resolveDictationAgentVisionInference(settings, { isSignedIn = fa
       resolveModeReachability({ mode, provider, model, isCloud, isSelfHosted: false }),
     mode,
     // Cloud picks the model server-side from its vision chain.
-    model: isCloud ? "" : model,
+    model: (model),
     config: {
       // The vision override is the agent's image lane: policy and managed
       // enforcement must judge it as the agent scope, not dictation cleanup.
@@ -189,13 +167,13 @@ export function resolveChatStreamingInference(
     agentPolicyBlocked ||
     (inferenceScope === "dictationAgent" &&
       resolveDictationAgentInference(settings, {
-        isCloudAgent: selectIsCloudDictationAgentMode(settings),
+        isCloudAgent: false,
       }).reachable);
   const config = selectResolvedLLMConfig(
     settings,
     onAgentScope ? "dictationAgent" : "chatIntelligence"
   );
-  const isCloud = !!settings.isSignedIn && config.mode === "openwhispr";
+  const isCloud = !!settings.isSignedIn;
   const vision =
     onAgentScope && !agentPolicyBlocked && hasScreenContext
       ? resolveDictationAgentVisionInference(settings, { isSignedIn: !!settings.isSignedIn })

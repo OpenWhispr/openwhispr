@@ -6,7 +6,7 @@ export function supportsLiveTranscriptionPreview(
   selectedCloudModelStreams = false
 ): boolean {
   return (
-    mode === "local" || mode === "openwhispr" || (mode === "providers" && selectedCloudModelStreams)
+    mode === "providers" && selectedCloudModelStreams
   );
 }
 
@@ -40,7 +40,7 @@ export function shouldShowStreamingPreview(
     return false;
   }
   if (cloudTranscriptionMode === "byok") return true;
-  return cloudTranscriptionMode === "openwhispr" && supportsLivePartials;
+  return false;
 }
 
 export function shouldShowByokStreamingPreview(

@@ -1,9 +1,7 @@
 import { useEffect, useId, useState, type ReactElement, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import githubMark from "../../assets/icons/github.svg";
-import { useAuth } from "../../hooks/useAuth";
 import { useCopyFeedback } from "../../hooks/useCopyFeedback";
-import { AUTH_URL } from "../../lib/auth";
 import {
   DISCORD_URL,
   HELP_CENTER_URL,
@@ -14,14 +12,11 @@ import {
   type FeedbackDiagnostics,
 } from "../../lib/support";
 import { collectFeedbackDiagnostics } from "../../services/FeedbackService";
-import { usePolicyStore } from "../../stores/policyStore";
+
 import { openExternalLink } from "../../utils/externalLinks";
 import logger from "../../utils/logger";
-import { requestSignIn } from "../../utils/requestSignIn";
 import { BookOpen, Check, Copy, ExternalLink, Mail } from "../icons";
-import { BillingBlock, BillingBox, BillingRow, PillButton } from "./billing/BillingUi";
-import { FeedbackForm } from "./FeedbackForm";
-import { ACCOUNTS_ENABLED } from "../../config/accounts";
+import { HelpBlock, HelpBox, HelpRow, PillButton } from "./HelpUi";
 
 function DiscordIcon({ className }: { className?: string }): ReactElement {
   return (
@@ -46,7 +41,7 @@ function LinkRow({
 }): ReactElement {
   const titleId = useId();
   return (
-    <BillingRow>
+    <HelpRow>
       <div className="flex min-w-0 items-center gap-3">
         <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-surface-tertiary text-primary/80">
           {icon}
@@ -68,14 +63,12 @@ function LinkRow({
       >
         {action}
       </PillButton>
-    </BillingRow>
+    </HelpRow>
   );
 }
 
 export default function HelpSection(): ReactElement {
   const { t } = useTranslation();
-  const { isSignedIn, user } = useAuth();
-  const localOnly = usePolicyStore((s) => s.localOnly);
   const [diagnostics, setDiagnostics] = useState<FeedbackDiagnostics>({});
   const { copied, copy: copySupportEmail } = useCopyFeedback(SUPPORT_EMAIL);
 
@@ -84,11 +77,6 @@ export default function HelpSection(): ReactElement {
       .then(setDiagnostics)
       .catch((error) => logger.warn("Failed to read feedback diagnostics", { error }, "support"));
   }, []);
-
-  // The form replies to the account's address, so it needs one the user verified,
-  // and it goes through the cloud, which a local-only device can't reach.
-  const formEmail = isSignedIn && user?.emailVerified && !localOnly ? user.email : "";
-  const canSignIn = ACCOUNTS_ENABLED && !isSignedIn && !localOnly && Boolean(AUTH_URL);
 
   const emailSupport = async (): Promise<void> => {
     const result = await window.electronAPI?.openExternal(supportMailto(diagnostics));
@@ -104,7 +92,7 @@ export default function HelpSection(): ReactElement {
         <p className="text-sm text-secondary">{t("settingsModal.sections.help.description")}</p>
       </header>
 
-      <BillingBox>
+      <HelpBox>
         <LinkRow
           icon={<BookOpen className="size-4" />}
           title={t("help.helpCenter.title")}
@@ -112,53 +100,38 @@ export default function HelpSection(): ReactElement {
           action={t("help.open")}
           url={HELP_CENTER_URL}
         />
-      </BillingBox>
+      </HelpBox>
 
-      <BillingBlock title={t("help.feedback.title")}>
-        <BillingBox>
-          {formEmail ? (
-            <FeedbackForm email={formEmail} diagnostics={diagnostics} />
-          ) : (
-            <div className="flex flex-col gap-4 p-5">
-              <div className="flex flex-col gap-1">
-                <p dir="auto" className="text-sm font-medium text-primary">
-                  {t("help.feedback.email.title")}
-                </p>
-                <p dir="auto" className="text-xs leading-relaxed text-secondary">
-                  {t(
-                    canSignIn
-                      ? "help.feedback.email.description"
-                      : isSignedIn && !localOnly
-                        ? "help.feedback.email.unverifiedDescription"
-                        : "help.feedback.email.localOnlyDescription"
-                  )}
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <PillButton variant="primary" icon={Mail} onClick={() => void emailSupport()}>
-                  {t("help.feedback.email.send")}
-                </PillButton>
-                {/* A mailto: handed to a browser with no mail site set opens nothing, and the OS still reports success. */}
-                <PillButton
-                  variant="secondary"
-                  icon={copied ? Check : Copy}
-                  onClick={() => void copySupportEmail()}
-                >
-                  {copied ? t("common.copied") : t("help.feedback.email.copyAddress")}
-                </PillButton>
-                {canSignIn && (
-                  <PillButton variant="secondary" onClick={requestSignIn}>
-                    {t("help.feedback.email.signIn")}
-                  </PillButton>
-                )}
-              </div>
+      <HelpBlock title={t("help.feedback.title")}>
+        <HelpBox>
+          <div className="flex flex-col gap-4 p-5">
+            <div className="flex flex-col gap-1">
+              <p dir="auto" className="text-sm font-medium text-primary">
+                {t("help.feedback.email.title")}
+              </p>
+              <p dir="auto" className="text-xs leading-relaxed text-secondary">
+                {t("help.feedback.email.description")}
+              </p>
             </div>
-          )}
-        </BillingBox>
-      </BillingBlock>
+            <div className="flex items-center gap-2">
+              <PillButton variant="primary" icon={Mail} onClick={() => void emailSupport()}>
+                {t("help.feedback.email.send")}
+              </PillButton>
 
-      <BillingBlock title={t("help.community.title")}>
-        <BillingBox>
+              <PillButton
+                variant="secondary"
+                icon={copied ? Check : Copy}
+                onClick={() => void copySupportEmail()}
+              >
+                {copied ? t("common.copied") : t("help.feedback.email.copyAddress")}
+              </PillButton>
+            </div>
+          </div>
+        </HelpBox>
+      </HelpBlock>
+
+      <HelpBlock title={t("help.community.title")}>
+        <HelpBox>
           <LinkRow
             icon={
               <img
@@ -181,8 +154,8 @@ export default function HelpSection(): ReactElement {
             action={t("help.community.discord.action")}
             url={DISCORD_URL}
           />
-        </BillingBox>
-      </BillingBlock>
+        </HelpBox>
+      </HelpBlock>
     </div>
   );
 }

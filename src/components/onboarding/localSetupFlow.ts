@@ -2,7 +2,7 @@
 // is built from, and what its Proceed does.
 import { buildLocalSetupPlan, type LocalSetupPlan } from "../../config/localSetup";
 import { getParakeetModelInfo, getWhisperModelInfo } from "../../models/ModelRegistry";
-import type { PolicyDecisionSnapshot } from "../../stores/policyRules";
+
 import type { ComputerProfile } from "../../types/electron";
 import {
   activatePendingLocalSetupModel,

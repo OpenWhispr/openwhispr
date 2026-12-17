@@ -1,10 +1,10 @@
 import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
-import { usePolicySnapshot } from "../hooks/usePolicy";
+
 import { useGpuBannerAvailability } from "../hooks/useGpuBannerAvailability";
-import { usePolicyStore } from "../stores/policyStore";
-import { isAgentAllowed } from "../stores/policyRules";
+
+
 import { selectPolicyEffectiveSettings, useSettingsStore } from "../stores/settingsStore";
 import type { SettingsNavigationStore } from "../stores/settingsNavigationStore";
 import { getCachedPlatform } from "../utils/platform";
@@ -27,11 +27,11 @@ export function GpuAccelerationBanner({
   const settingsOpen = useStore(navigation, (state) => state.section !== null);
   const dismissed = useStore(navigation, (state) => state.gpuBannerDismissed);
   const dismiss = useStore(navigation, (state) => state.dismissGpuBanner);
-  const policySnapshot = usePolicySnapshot();
-  const agentAllowedByPolicy = usePolicyStore(isAgentAllowed);
+  
+  const agentAllowedByPolicy = true;
   const settings = useSettingsStore(
     useShallow((settings) => {
-      const effective = selectPolicyEffectiveSettings(settings, policySnapshot);
+      const effective = settings;
       return {
         useLocalWhisper: effective.useLocalWhisper,
         localTranscriptionProvider: effective.localTranscriptionProvider,

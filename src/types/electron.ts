@@ -11,17 +11,12 @@ import type {
   DictationTone,
   ToneAppCategory,
 } from "../config/toneStyle";
-import type { EffectivePolicySnapshot } from "./policy";
 import type { SplitLiveSpeakers } from "../utils/transcriptSpeakerState";
-import type { EnterpriseAudioSetupContext, EnterpriseAudioTestLink } from "./enterpriseAudio";
 import type { TechnicalErrorDetailsData } from "../components/ui/useToast";
 import type { ProviderSettingsTarget } from "../utils/describeProviderError";
 import type { RemovedTranscriptSegment } from "../utils/diarizationCompletion";
 import type { SettingsTarget } from "./agentInteractions";
-import type {
-  ManagedEnterpriseConfig,
-  ManagedEnterpriseRequestContext,
-} from "./enterpriseIdentity";
+
 import type {
   CalendarAvailabilityRequest,
   CalendarAvailabilityResult,
@@ -79,7 +74,7 @@ import type { EnglishVariantTarget } from "../utils/englishSpelling";
 
 export type { SharedDictionarySnapshot } from "./sharedDictionary";
 
-export type AgentSkillId = "openwhispr-cli" | "openwhispr-api";
+export type AgentSkillId = "openwhispr-cli";
 
 export type AgentSkillAgentId = "claude-code" | "codex" | "opencode" | "pi";
 
@@ -139,7 +134,7 @@ export interface MainWindowInputRegion {
 export type ChineseScriptPreference = "simplified" | "traditional" | "as-transcribed";
 export type EnglishVariantPreference = "as-transcribed" | "en-GB" | "en-US";
 
-export type InferenceMode = "openwhispr" | "providers" | "local" | "self-hosted" | "enterprise";
+export type InferenceMode = "providers" | "local" | "self-hosted" | "enterprise";
 
 /** Each LLM scope's resolved mode and model, from which the main process decides the shared llama-server. */
 export interface LocalServerPrefs {
@@ -265,46 +260,6 @@ export type TranscriptionErrorCode =
 
 export type MeetingPromptVariant = "detected" | "starting" | "underway";
 
-export type ParticipantNoticeMethod = "posted-by-openwhispr" | "told-by-member";
-
-export type ParticipantNoticeFallbackReason =
-  | "permission_denied"
-  | "unsupported_platform"
-  | "unsupported_client"
-  | "no_active_meeting"
-  | "lobby_waiting"
-  | "ambiguous_meeting"
-  | "chat_disabled"
-  | "private_chat_only"
-  | "draft_present"
-  | "delivery_uncertain"
-  | "chat_unavailable";
-
-export type ParticipantNoticePromptAction = "confirm" | "retry" | "cancel";
-
-export interface MeetingParticipantNoticePrompt {
-  sessionId: string;
-  reason: ParticipantNoticeFallbackReason;
-  client: string | null;
-  notice: string;
-}
-
-export interface MeetingParticipantNoticePosted {
-  sessionId: string;
-  client: string | null;
-}
-
-export interface MeetingParticipantNoticeStatus {
-  sessionId: string;
-  phase: "waiting-lobby" | "posting";
-  client: string | null;
-}
-
-export type MeetingRecordingAdmissionResult =
-  | { success: true; notificationMethod?: ParticipantNoticeMethod }
-  | { success: false; code: string };
-
-/** An app holding the microphone, as meeting detection names it. */
 export interface MeetingDetectionApp {
   id: string;
   name: string;
@@ -1497,7 +1452,7 @@ export interface ScreenRecordingAccessResult {
   needsRelaunch?: boolean;
 }
 
-export type CloudReasonPurpose = "cleanup" | "assistant" | "translation" | "noteFormatting";
+
 
 // Hosted STT's audio language estimate, reported for the backend's per-user gate.
 export interface HostedSttLanguageRoutingTelemetry {
@@ -1564,10 +1519,7 @@ export interface UpdateCheckResult {
 
 export interface UpdateStatusResult {
   /** null while no verdict allows updates. */
-  updateMode?: import("./policy").UpdateMode | null;
-  policyReady?: boolean;
   /** The policy lookup failed with no verdict held; a check retries it. */
-  policyUnavailable?: boolean;
   effectiveAutoUpdatesEnabled?: boolean;
   stagedUpdate?: boolean;
   updateAvailable: boolean;
@@ -2120,7 +2072,6 @@ declare global {
       onToggleDictation: (callback: () => void) => () => void;
       onToggleVoiceAgent?: (callback: () => void) => () => void;
       onToggleTranslation?: (callback: () => void) => () => void;
-      onMeetingStartRefused?: (callback: (code: string) => void) => () => void;
       onMeetingRecordingSwitched?: (callback: (stoppedTitle: string) => void) => () => void;
       onStartDictation?: (callback: () => void) => () => void;
       onStopDictation?: (callback: () => void) => () => void;
@@ -2137,28 +2088,9 @@ declare global {
       ) => Promise<boolean>;
 
       // STT config
-      getSttConfig?: () => Promise<
-        | ({
-            success: boolean;
-            optionalBatchModelAccount?: string;
-            optionalBatchModels?: Array<{ id: string; languages: string[] }>;
-            dictation?: { mode: string };
-            notes?: { mode: string };
-            streamingProvider?: string;
-            hostedSttPipeline?: string;
-            geminiPipeline?: "gemma12" | "gemma31";
-            hostedSttLanguageRouting?: "off" | "shadow" | "supported-0.30" | "supported-0.10";
-          } & PolicyFailureMetadata)
-        | null
-      >;
 
-      // Org policy (see src/types/policy.ts)
-      getEffectivePolicy?: (options?: { refresh?: boolean }) => Promise<EffectivePolicySnapshot>;
-      onEffectivePolicyChanged?: (
-        callback: (snapshot: EffectivePolicySnapshot) => void
-      ) => () => void;
 
-      getNoteRecordingConfig?: () => Promise<NoteRecordingConfigResult | null>;
+
 
       // Database operations
       saveTranscription: (
@@ -2237,7 +2169,6 @@ declare global {
         audioRetentionDays: number;
         transcriptRetentionDays: number;
         dataRetentionEnabled: boolean;
-        localHistoryPolicyResolved: boolean;
       }) => void;
       retryTranscription: (
         id: number,
@@ -2263,12 +2194,7 @@ declare global {
           remoteTranscriptionType?: SelfHostedType;
           remoteTranscriptionUrl?: string;
           remoteTranscriptionModel?: string;
-          managed?: {
-            kind: "managed";
-            provider: "azure" | "openai-compatible";
-            deployment: string;
-            context: ManagedEnterpriseRequestContext;
-          };
+
         }
       ) => Promise<{
         success: boolean;
@@ -2801,7 +2727,6 @@ declare global {
           localCleanupPrompt?: string;
           keepLocalModelLoaded: boolean;
           unloadTranscriptionModelWhenIdle: boolean;
-          policySettled: boolean;
         }
       ) => Promise<void>;
 
@@ -3430,88 +3355,7 @@ declare global {
           underlyingError?: string;
         };
       }>;
-      getManagedEnterpriseConfig?: (
-        accountId: string,
-        workspaceId: string,
-        expectedAuthGeneration: number,
-        forceRefresh?: boolean
-      ) => Promise<{
-        success: boolean;
-        status?: "network" | "current" | "cached" | "error";
-        accountId?: string | null;
-        workspaceId?: string | null;
-        authGeneration?: number | null;
-        config?: ManagedEnterpriseConfig;
-        code?: string;
-        error?: string;
-        enforcementRequired?: boolean;
-        enforcedScopes?: string[];
-        enforcedAudioOperations?: string[];
-      }>;
-      onManagedEnterpriseConfigChanged?: (
-        callback: (snapshot: {
-          accountId: string;
-          workspaceId: string;
-          authGeneration: number;
-          config: ManagedEnterpriseConfig | null;
-          code: string | null;
-          enforcementRequired?: boolean;
-          enforcedScopes?: string[];
-          enforcedAudioOperations?: string[];
-        }) => void
-      ) => () => void;
-      clearManagedEnterpriseIdentity?: (options?: {
-        next?: { accountId: string; workspaceId: string | null };
-      }) => Promise<void>;
-      getPendingEnterpriseAudioTest?: (
-        consume?: boolean
-      ) => Promise<EnterpriseAudioTestLink | null>;
-      claimEnterpriseAudioTest?: () => Promise<EnterpriseAudioTestLink | null>;
-      onEnterpriseAudioTestRequested?: (callback: () => void) => () => void;
-      enterpriseAudioImportBootstrap?: (data: {
-        provider: "azure" | "openai-compatible";
-        context: EnterpriseAudioSetupContext;
-      }) => Promise<{ success: boolean; imported?: boolean; messageKey?: string }>;
-      enterpriseAudioStatus?: (data: {
-        provider: "azure" | "openai-compatible";
-        context: EnterpriseAudioSetupContext;
-      }) => Promise<{
-        success: boolean;
-        slots?: { slot: string; present: boolean }[];
-        operations?: ("batch" | "realtime")[];
-        configFingerprint?: string;
-        messageKey?: string;
-      }>;
-      enterpriseAudioSaveCredential?: (data: {
-        provider: "azure" | "openai-compatible";
-        context: EnterpriseAudioSetupContext;
-        slot: string;
-        secret?: string;
-        remove?: boolean;
-      }) => Promise<{ success: boolean; messageKey?: string }>;
-      enterpriseAudioTest?: (data: {
-        provider: "azure" | "openai-compatible";
-        context: EnterpriseAudioSetupContext;
-        operation: "batch" | "realtime";
-        allowInferenceValidation: boolean;
-      }) => Promise<{ success: boolean; passed?: boolean; code?: string; messageKey?: string }>;
-      managedTranscribe?: (data: {
-        audioBuffer: ArrayBuffer;
-        fileName: string;
-        mimeType: string;
-        language?: string;
-        prompt?: string;
-        managed: {
-          provider: "azure" | "openai-compatible";
-          context: ManagedEnterpriseRequestContext;
-        };
-      }) => Promise<{
-        text?: string;
-        warning?: string;
-        error?: string;
-        code?: string;
-        messageKey?: string;
-      }>;
+
 
       // Dictation key persistence (file-based for reliable startup)
       getDictationKey?: () => Promise<string | null>;
@@ -3631,102 +3475,6 @@ declare global {
       ) => () => void;
 
       // OpenWhispr Cloud API
-      cloudTranscribe?: (
-        audioBuffer: ArrayBuffer,
-        opts: {
-          fourierAccount?: string;
-          language?: string;
-          prompt?: string;
-          useCase?: string;
-          diarization?: boolean;
-          localDate?: string;
-          analyticsOccurredAt?: string;
-          // Why a managed-streaming user's dictation went batch (rollout metric).
-          streamingFallbackReason?: string;
-        } & SttDetectedLanguageFields &
-          HostedSttTelemetry
-      ) => Promise<
-        {
-          success: boolean;
-          text?: string;
-          warning?: string;
-          clientTranscriptionId?: string;
-          wordsUsed?: number;
-          wordsRemaining?: number;
-          limitReached?: boolean;
-        } & PolicyFailureMetadata
-      >;
-      cancelCloudTranscription?: () => void;
-      cloudReason?: (
-        text: string,
-        opts: {
-          model?: string;
-          agentName?: string;
-          customDictionary?: string[];
-          sharedDictionary?: string[];
-          customPrompt?: string;
-          systemPrompt?: string;
-          requestPurpose?: "agent";
-          promptMode?: "cleanup" | "agent";
-          purpose?: CloudReasonPurpose;
-          screenContext?: ScreenContextImage;
-          tone?: DictationTone;
-          appCategory?: ToneAppCategory;
-          language?: string;
-          locale?: string;
-          cleanupScript?: ChineseScriptTarget;
-          cleanupEnglishVariant?: EnglishVariantTarget;
-          streamingFallbackReason?: string;
-        } & SttDetectedLanguageFields &
-          HostedSttTelemetry
-      ) => Promise<{
-        success: boolean;
-        text?: string;
-        model?: string;
-        provider?: string;
-        promptMode?: string;
-        matchType?: string;
-        screenContextApplied?: boolean;
-        /** Managed cleanup can return the raw transcript after an empty model reply. */
-        cleanupApplied?: boolean;
-        error?: string;
-        code?: string;
-        status?: number;
-      }>;
-      cancelCloudReason?: () => void;
-      cloudStreamingUsage?: (
-        text: string,
-        audioDurationSeconds: number,
-        opts?: {
-          sendLogs?: boolean;
-          sttProvider?: string;
-          sttModel?: string;
-          sttProcessingMs?: number;
-          sttLanguage?: string;
-          audioSizeBytes?: number;
-          audioFormat?: string;
-          clientTotalMs?: number;
-          clientTranscriptionId?: string;
-          localDate?: string;
-          analyticsOccurredAt?: string;
-          analyticsWordCount?: number;
-          analyticsCounterVersion?: number;
-        } & SttDetectedLanguageFields &
-          HostedSttTelemetry
-      ) => Promise<{
-        success: boolean;
-        wordsUsed?: number;
-        wordsRemaining?: number;
-        limitReached?: boolean;
-        error?: string;
-        code?: string;
-      }>;
-      cloudHealthCheck?: () => Promise<{
-        ok: boolean;
-        status?: number;
-        code?: string;
-        messageKey?: string;
-      }>;
       cloudUsage?: () => Promise<
         UsageResponse & {
           success: boolean;
@@ -3809,27 +3557,6 @@ declare global {
         } & PolicyFailureMetadata
       >;
 
-      // Cloud audio file transcription
-      transcribeAudioFileCloud?: (
-        filePath: string,
-        options?: {
-          requestId?: string;
-          purpose?: "dictation" | "upload";
-          fourierAccount?: string;
-          language?: string;
-          prompt?: string;
-        }
-      ) => Promise<
-        {
-          success: boolean;
-          text?: string;
-          segments?: Array<{ text: string; start: number; end: number }>;
-          warning?: string;
-          failedChunks?: number;
-          totalChunks?: number;
-        } & PolicyFailureMetadata
-      >;
-
       cancelUploadTranscription?: (requestId: string) => Promise<{ success: boolean }>;
 
       onUploadTranscriptionProgress?: (
@@ -3858,12 +3585,7 @@ declare global {
         transcriptionMode?: string;
         remoteTranscriptionUrl?: string;
         remoteTranscriptionModel?: string;
-        managed?: {
-          kind: "managed";
-          provider: "azure" | "openai-compatible";
-          deployment: string;
-          context: ManagedEnterpriseRequestContext;
-        };
+
       }) => Promise<{
         success: boolean;
         provider?: string;
@@ -4185,58 +3907,11 @@ declare global {
       onCortiSessionEnd?: (callback: (data: { text?: string }) => void) => () => void;
 
       // Agent cloud streaming (event-based)
-      startAgentStream?: (
-        requestId: string,
-        messages: Array<{ role: string; content: string | Array<unknown> }>,
-        opts?: {
-          systemPrompt?: string;
-          tools?: Array<{ name: string; description: string; parameters: Record<string, unknown> }>;
-          screenContext?: { data: string; mediaType: string };
-        }
-      ) => void;
-      cancelAgentStream?: (requestId: string) => void;
-      onAgentStreamChunk?: (
-        callback: (payload: {
-          requestId: string;
-          chunk: {
-            type: "content" | "tool_call" | "done" | "error";
-            text?: string;
-            id?: string;
-            name?: string;
-            arguments?: string;
-            finishReason?: string;
-            message?: string;
-          };
-        }) => void
-      ) => () => void;
-      onAgentStreamError?: (
-        callback: (payload: PolicyFailureMetadata & { requestId: string; error: string }) => void
-      ) => () => void;
-      onAgentStreamEnd?: (callback: (payload: { requestId: string }) => void) => () => void;
 
-      productHelp: (
-        id: string,
-        input: { topic: string; page?: string }
-      ) => Promise<import("../services/help/productHelp").HelpResult>;
-      cancelProductHelp: (id: string) => void;
       productHelpBasics: () => Promise<import("../services/help/productHelp").HelpBasics>;
 
       // Agent cloud tools
       agentOpenNote?: (noteId: number) => Promise<{ success: boolean; error?: string }>;
-      agentWebSearch?: (
-        query: string,
-        numResults?: number
-      ) => Promise<
-        {
-          success: boolean;
-          results?: Array<{
-            title: string;
-            url: string;
-            text: string;
-            publishedDate?: string;
-          }>;
-        } & PolicyFailureMetadata
-      >;
 
       // Google Calendar
       gcalStartOAuth?: (
@@ -4355,11 +4030,7 @@ declare global {
       // Meeting transcription (streaming, dual-channel)
       meetingTranscriptionPrepare?: (options: {
         sessionId?: string;
-        enterpriseSetupMode?: ManagedEnterpriseRequestContext["setupMode"];
-        enterpriseIdentity?: Pick<
-          ManagedEnterpriseRequestContext,
-          "accountId" | "workspaceId" | "authGeneration"
-        >;
+
         provider?: string;
         mode?: string;
         baseUrl?: string;
@@ -4369,11 +4040,7 @@ declare global {
         keyterms?: string[];
       }) => Promise<{ success: boolean; alreadyPrepared?: boolean } & PolicyFailureMetadata>;
       meetingTranscriptionStart?: (options: {
-        enterpriseSetupMode?: ManagedEnterpriseRequestContext["setupMode"];
-        enterpriseIdentity?: Pick<
-          ManagedEnterpriseRequestContext,
-          "accountId" | "workspaceId" | "authGeneration"
-        >;
+
         provider?: string;
         mode?: string;
         baseUrl?: string;
@@ -4403,46 +4070,6 @@ declare global {
       onMeetingTranscriptionStartProgress?: (
         callback: (sessionId: string, phase: "accepted" | "retrying") => void
       ) => () => void;
-      checkMeetingRecordingStart?: (options: {
-        noteId: number | null;
-        sessionId: string;
-        reuseRecentNotice?: boolean;
-      }) => Promise<MeetingRecordingAdmissionResult>;
-      releaseMeetingRecordingStart?: (sessionId: string) => void;
-      onMeetingRecordingAdmissionRevoked?: (
-        callback: (data: {
-          sessionId: string;
-          code:
-            | "POLICY_EXTERNAL_ATTENDEES"
-            | "POLICY_ATTENDEES_UNVERIFIABLE"
-            | "POLICY_PARTICIPANT_NOTIFICATION_REQUIRED"
-            | "AUDIO_OPERATION_CANCELLED";
-        }) => void
-      ) => () => void;
-      onMeetingParticipantNoticePrompt?: (
-        callback: (prompt: MeetingParticipantNoticePrompt) => void
-      ) => () => void;
-      onMeetingParticipantNoticeDismiss?: (
-        callback: (data: { sessionId: string }) => void
-      ) => () => void;
-      onMeetingParticipantNoticePosted?: (
-        callback: (data: MeetingParticipantNoticePosted) => void
-      ) => () => void;
-      onMeetingParticipantNoticeStatus?: (
-        callback: (data: MeetingParticipantNoticeStatus) => void
-      ) => () => void;
-      answerMeetingParticipantNotice?: (
-        sessionId: string,
-        action: ParticipantNoticePromptAction
-      ) => void;
-      /** An OpenWhispr Cloud meeting that just stopped used up the month's meeting hours. */
-      onMeetingLimitReached?: (callback: () => void) => () => void;
-      isMeetingRecordingDisabled?: () => Promise<boolean>;
-      meetingRecordingRefused?: (details: {
-        noteId: number | null;
-        startSource?: MeetingStartSource;
-        reason: string;
-      }) => Promise<void>;
       meetingTranscriptionSend?: (
         buffer: ArrayBuffer,
         source: "mic" | "system",

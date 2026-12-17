@@ -7,7 +7,6 @@ import {
   teamspaceMatches,
 } from "./utils";
 import { captureNoteWriteGuard, noteScopeCheck, type NoteScope } from "./noteScope";
-import { syncService } from "../SyncService.js";
 import {
   noteAudience,
   othersCanRead,
@@ -310,7 +309,6 @@ export function createUpdateNoteTool(scope: NoteScope): ToolDefinition {
 
         if (!result.success) throw new Error(result.error || "The note was not saved.");
 
-        syncService.debouncedPush("note", id);
 
         const suffix = folderCreated ? ` (moved to new folder "${folderName}")` : "";
         return {
@@ -518,7 +516,6 @@ async function updateWithApproval(
         const changed = /changed|no longer available|deleted|not found/i.test(result.error ?? "");
         return { ok: false, error: changed ? "changed" : "failed" };
       }
-      syncService.debouncedPush("note", note.id);
       return { ok: true };
     } finally {
       release();

@@ -5,21 +5,15 @@ import { Button } from "./ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./ui/select";
 import { useSettingsStore } from "../stores/settingsStore";
 import { ensureConnectorStatus, useConnectorStatusStore } from "../stores/connectorStatusStore";
-import { useConnectorAccess } from "../hooks/useConnectorAccess";
-import { useApiAccessRestriction } from "../hooks/usePolicy";
-import { usePolicyStore } from "../stores/policyStore";
-import { isPolicyActionAllowed } from "../stores/policyRules";
-import ApiKeysSection from "./ApiKeysSection";
 import { ConnectorsSection } from "./ConnectorsSection";
 import { BetaBadge } from "./connectors/BetaBadge";
 import { CONNECTOR_ROWS } from "./connectors/connectorRows";
 import { IntegrationsNav } from "./integrations/IntegrationsNav";
-import { IntegrationsPane, UpsellBar } from "./integrations/IntegrationsPane";
+import { IntegrationsPane } from "./integrations/IntegrationsPane";
 import { CalendarsPane } from "./integrations/CalendarsPane";
 import { SkillsPane } from "./integrations/SkillsPane";
-import { McpPane } from "./integrations/McpPane";
 import { CliPane } from "./integrations/CliPane";
-import { ApiAccessNotice } from "./integrations/ApiAccessNotice";
+
 import type { SkillChatStart, SkillOpenRequest } from "../types/skills";
 import {
   INTEGRATIONS_SECTION_ICONS,
@@ -30,12 +24,7 @@ import {
   type SectionMeta,
 } from "./integrations/integrationsSections";
 
-const API_DOCS_URL = "https://docs.openwhispr.com/api/overview";
-const { mcp: McpIcon, cli: CliIcon } = INTEGRATIONS_SECTION_ICONS;
-
 interface IntegrationsViewProps {
-  isPaid: boolean;
-  onUpgrade: () => void;
   section: IntegrationsSection;
   onSectionChange: (section: IntegrationsSection) => void;
   /** Absent where the assistant isn't allowed: the Skills page then offers no chat. */
@@ -45,8 +34,6 @@ interface IntegrationsViewProps {
 }
 
 export default function IntegrationsView({
-  isPaid,
-  onUpgrade,
   section: requestedSection,
   onSectionChange,
   onStartSkillChat,
@@ -54,15 +41,10 @@ export default function IntegrationsView({
   onOpenSkillRequestHandled,
 }: IntegrationsViewProps): ReactElement {
   const { t } = useTranslation();
-  // A link to a section this build doesn't show (the OpenWhispr API without
-  // accounts) opens the default one instead of an empty pane.
   const section = INTEGRATIONS_SECTIONS.includes(requestedSection)
     ? requestedSection
     : DEFAULT_INTEGRATIONS_SECTION;
   const isMac = window.electronAPI?.getPlatform?.() === "darwin";
-  const connectorAccess = useConnectorAccess();
-  const apiRestriction = useApiAccessRestriction();
-  const policyActionsAllowed = usePolicyStore(isPolicyActionAllowed);
   const readyConnectors = useConnectorStatusStore(
     (state) =>
       CONNECTOR_ROWS.filter((row) => {
@@ -85,8 +67,6 @@ export default function IntegrationsView({
     () => new Set<IntegrationsSection>(["calendars", section])
   );
   if (!mounted.has(section)) setMounted(new Set(mounted).add(section));
-  const [createKeyRequest, setCreateKeyRequest] = useState(0);
-  const [canCreateKey, setCanCreateKey] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
   const paneElements = useRef<Partial<Record<IntegrationsSection, HTMLDivElement | null>>>({});
   const focusOpenedSection = useRef(false);
@@ -114,9 +94,7 @@ export default function IntegrationsView({
     INTEGRATIONS_SECTIONS.map((id) => [
       id,
       sectionMeta(id, {
-        isPaid,
-        apiAccessRestricted: apiRestriction !== null,
-        connectors: { ...connectorAccess, ready: readyConnectors },
+        connectors: { ready: readyConnectors },
         connectedCalendars,
       }),
     ])
@@ -143,91 +121,7 @@ export default function IntegrationsView({
       />
     ),
     calendars: <CalendarsPane title={titleOf("calendars")} />,
-    api: (
-      <IntegrationsPane
-        title={titleOf("api")}
-        description={t("integrations.api.description")}
-        docsUrl={API_DOCS_URL}
-        actions={
-          isPaid &&
-          !apiRestriction && (
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={!canCreateKey}
-              onClick={() => setCreateKeyRequest((request) => request + 1)}
-            >
-              <Plus className="h-3.5 w-3.5 me-1.5" />
-              {t("apiKeysSection.createButton")}
-            </Button>
-          )
-        }
-      >
-        {apiRestriction && <ApiAccessNotice restriction={apiRestriction} />}
-        {/* Existing keys stay listed while access is off, so a leaked one can still be revoked.
-            A policy that refuses actions blocks the list too: hidden, but kept mounted so a
-            remount doesn't replay a settled create request. */}
-        {isPaid ? (
-          <>
-            <ApiKeysSection
-              createRequest={createKeyRequest}
-              onCanCreateChange={setCanCreateKey}
-              allowCreate={!apiRestriction}
-              listBlocked={apiRestriction !== null && !policyActionsAllowed}
-            />
-            {!apiRestriction && (
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 ps-1 text-xs text-secondary">
-                <span>{t("integrations.api.useWith")}</span>
-                {(
-                  [
-                    ["mcp", McpIcon],
-                    ["cli", CliIcon],
-                  ] as const
-                ).map(([id, Icon]) => (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => openSection(id)}
-                    className="inline-flex items-center gap-1 rounded-sm text-brand-solid/80 hover:text-brand-solid outline-none focus-visible:ring-1 focus-visible:ring-brand-solid/30 transition-colors"
-                  >
-                    <Icon size={13} />
-                    {titleOf(id)}
-                  </button>
-                ))}
-              </div>
-            )}
-          </>
-        ) : (
-          !apiRestriction && (
-            <UpsellBar message={t("integrations.api.proRequired")} onUpgrade={onUpgrade} />
-          )
-        )}
-      </IntegrationsPane>
-    ),
-    mcp: apiRestriction ? (
-      <IntegrationsPane title={titleOf("mcp")} description={t("integrations.mcp.description")}>
-        <ApiAccessNotice restriction={apiRestriction} />
-      </IntegrationsPane>
-    ) : (
-      <McpPane
-        title={titleOf("mcp")}
-        isPaid={isPaid}
-        onUpgrade={onUpgrade}
-        onCreateKey={() => {
-          setCreateKeyRequest((request) => request + 1);
-          openSection("api");
-        }}
-      />
-    ),
-    cli: (
-      <CliPane
-        title={titleOf("cli")}
-        active={section === "cli"}
-        isPaid={isPaid}
-        onUpgrade={onUpgrade}
-        apiRestriction={apiRestriction}
-      />
-    ),
+    cli: <CliPane title={titleOf("cli")} active={section === "cli"} />,
   };
 
   return (
@@ -240,7 +134,6 @@ export default function IntegrationsView({
       />
 
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Outside the scroller, so it stays in view and keeps focus after a pick. */}
         <div className="px-5 pt-6 pb-2 @2xl:hidden">
           <Select
             value={section}

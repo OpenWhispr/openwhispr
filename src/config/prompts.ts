@@ -115,8 +115,6 @@ const TOOL_INSTRUCTIONS: Record<string, string> = {
     "Use list_folders to see all folders, subfolders, and note counts before creating, moving, renaming, or cleaning up notes and folders.",
   manage_folder:
     'Use manage_folder to create (action: "create"), rename/nest/unparent/move (action: "update"), or delete (action: "delete") note folders. Call list_folders first to check existing folders and note_count; when deleting a non-empty folder, preserve its notes with unfile_notes: true or move_notes_to unless the user explicitly asked to delete the notes inside too (delete_contents: true).',
-  web_search:
-    "For the user's own or company information, check supplied notes or search_notes before web_search. 'Our' or 'my' plans and prices mean the user's information, not OpenWhispr's unless explicitly named. Use web_search whenever the answer depends on public information that may have changed or that you can't verify from memory: news, prices, weather, scores, releases, public figures, companies and products, product documentation, or anything the user calls latest, current or today. Also use it whenever the user explicitly asks for a web search. For OpenWhispr topics outside the offered help catalog, search official OpenWhispr documentation. If you're unsure whether public information is current, search rather than decline. Don't search for people the user knows personally (colleagues, contacts, meeting attendees), nor for anything the conversation, the user's notes or the context provided here already answers.",
   copy_to_clipboard:
     "Use copy_to_clipboard when the user asks you to copy something to their clipboard.",
   get_snippet:
@@ -176,7 +174,6 @@ const TOOL_GROUPS: Record<string, string> = {
   search_openwhispr_help: "OpenWhispr help",
   read_openwhispr_help: "OpenWhispr help",
   get_openwhispr_context: "Current OpenWhispr settings (read only)",
-  web_search: "Web search",
   search_notes: "The user's notes",
   list_notes: "The user's notes",
   get_note: "The user's notes",

@@ -7,7 +7,7 @@ import { Button } from "../ui/button";
 import { ConfirmDialog } from "../ui/dialog";
 import { SectionLabel, SettingsPanel, SettingsPanelRow } from "../ui/SettingsSection";
 import { useToast } from "../ui/useToast";
-import type { ApiAccessRestriction } from "../../stores/policyRules";
+
 import type {
   AgentSkillActionError,
   AgentSkillAgentId,
@@ -15,13 +15,11 @@ import type {
   AgentSkillId,
   AgentSkillsStatusResult,
 } from "../../types/electron";
-import { ApiAccessNotice } from "./ApiAccessNotice";
 
 interface AgentSkillsSectionProps {
   status: AgentSkillsStatusResult | null;
   loading: boolean;
   loadFailed: boolean;
-  apiRestriction: ApiAccessRestriction | null;
   onRefresh: () => Promise<void>;
 }
 
@@ -34,7 +32,6 @@ interface PendingOverwrite {
 
 const SKILL_OPTIONS: Array<{ id: AgentSkillId; labelKey: string }> = [
   { id: "openwhispr-cli", labelKey: "integrations.cli.agentSkill.skills.cli" },
-  { id: "openwhispr-api", labelKey: "integrations.cli.agentSkill.skills.api" },
 ];
 
 const LOADING_SKELETON_ROWS = 4;
@@ -60,7 +57,6 @@ export function AgentSkillsSection({
   status,
   loading,
   loadFailed,
-  apiRestriction,
   onRefresh,
 }: AgentSkillsSectionProps): ReactElement {
   const { t } = useTranslation();
@@ -216,18 +212,8 @@ export function AgentSkillsSection({
       </div>
 
       <p className="text-xs text-secondary/80 leading-relaxed ps-1 mb-2">
-        {t(
-          selectedSkill === "openwhispr-cli"
-            ? "integrations.cli.agentSkill.cliDescription"
-            : "integrations.cli.agentSkill.apiDescription"
-        )}
+        {t("integrations.cli.agentSkill.cliDescription")}
       </p>
-
-      {selectedSkill === "openwhispr-api" && apiRestriction && (
-        <div className="mb-2">
-          <ApiAccessNotice restriction={apiRestriction} />
-        </div>
-      )}
 
       {status && !skillAvailable && (
         <p className="text-xs text-amber mb-2 ps-1">

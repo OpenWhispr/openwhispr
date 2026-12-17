@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { hasValidatedAuthContext } from "../lib/authRequestContext";
 import { isSpaceInWorkspaceScope } from "../lib/workspaceSelection";
 import { getRunnableSpeechModel, isCatalogPending } from "../models/registryData";
-import { getManagedTranscriptionResolution } from "../services/managedTranscription";
+
 import {
   checkMeetingRecoveryInstallation,
   isMeetingRecoveryCandidateEligible,
@@ -10,8 +10,8 @@ import {
 import type { MeetingRecordingStartOperation } from "../helpers/meetingRecordingSession";
 import type { LocalTranscriptionProvider, NoteItem } from "../types/electron";
 import { getSettings, selectMeetingLocalModel } from "./settingsStore";
-import { isAudioFeatureAllowed, isModeAllowedByPolicy } from "./policyRules";
-import { usePolicyStore } from "./policyStore";
+
+
 import { useWorkspaceStore } from "./workspaceStore";
 
 export interface MeetingModelIssue {
@@ -27,7 +27,7 @@ export interface MeetingModelRecoveryRequest extends MeetingModelIssue {
 
 type RecoveryChoice =
   | { kind: "local"; provider: LocalTranscriptionProvider; modelId: string }
-  | { kind: "cloud" | "retry" | "cancel" };
+  | { kind: "retry" | "cancel" };
 
 export const useMeetingModelRecovery = create<{ request: MeetingModelRecoveryRequest | null }>(
   () => ({
@@ -52,18 +52,7 @@ export function answerMeetingModelRecovery(sessionId: string, choice: RecoveryCh
   resolve?.(choice);
 }
 
-export function canUseMeetingRecoveryCloud(): boolean {
-  const policy = usePolicyStore.getState();
-  return (
-    getSettings().isSignedIn &&
-    hasValidatedAuthContext() &&
-    !policy.localOnly &&
-    navigator.onLine !== false &&
-    isAudioFeatureAllowed(policy, "meeting") &&
-    isModeAllowedByPolicy(policy, "transcription", "openwhispr") &&
-    !getManagedTranscriptionResolution("realtime")
-  );
-}
+
 
 export async function checkMeetingModel(
   provider: LocalTranscriptionProvider | undefined,
@@ -93,18 +82,16 @@ export async function recoverMeetingModel(
   provider: LocalTranscriptionProvider | undefined,
   background: boolean,
   { noteId, canAutoStart }: { noteId: number | null; canAutoStart?: () => boolean }
-): Promise<{ mode: "local" | "cloud"; note: NoteItem | null } | null> {
+): Promise<{ mode: "local"; note: NoteItem | null } | null> {
   const { sessionId } = operation;
-  const accountId = usePolicyStore.getState().accountId;
+  const accountId = undefined;
   const workspaceId = useWorkspaceStore.getState().activeWorkspaceId;
   const current = (): boolean =>
     operation.isCurrent() &&
     (!canAutoStart || canAutoStart()) &&
-    usePolicyStore.getState().accountId === accountId &&
+    undefined === accountId &&
     useWorkspaceStore.getState().activeWorkspaceId === workspaceId &&
-    getSettings().meetingTranscriptionMode === "local" &&
-    !getManagedTranscriptionResolution("realtime") &&
-    isAudioFeatureAllowed(usePolicyStore.getState(), "meeting");
+    getSettings().meetingTranscriptionMode === "local";
   operation.onCancel(() => answerMeetingModelRecovery(sessionId, { kind: "cancel" }));
   while (current()) {
     const choice = await new Promise<RecoveryChoice>((resolve) => {
@@ -147,7 +134,7 @@ export async function recoverMeetingModel(
         break;
     }
     if (!current()) break;
-    if (choice.kind === "cloud" && canUseMeetingRecoveryCloud()) return { mode: "cloud", note };
+
     if (
       choice.kind === "local" &&
       isMeetingRecoveryCandidateEligible(choice.provider, choice.modelId, capability)

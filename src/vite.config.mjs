@@ -36,8 +36,6 @@ export default defineConfig(({ mode }) => {
         writeBundle() {
           const runtimeEnv = {
             VITE_OPENWHISPR_API_URL: env.VITE_OPENWHISPR_API_URL || "",
-            VITE_AUTH_URL: env.VITE_AUTH_URL || "",
-            OPENWHISPR_ACCOUNTS: env.OPENWHISPR_ACCOUNTS === "on" ? "on" : "off",
           };
           fs.writeFileSync(
             path.resolve(__dirname, "dist", "runtime-env.json"),
@@ -46,10 +44,6 @@ export default defineConfig(({ mode }) => {
         },
       },
     ],
-    // OpenWhispr accounts are off unless OPENWHISPR_ACCOUNTS=on (src/config/accounts.ts).
-    define: {
-      __OPENWHISPR_ACCOUNTS__: JSON.stringify(env.OPENWHISPR_ACCOUNTS === "on" ? "on" : "off"),
-    },
     base: "./", // Use relative paths for file:// protocol in Electron
     envDir, // Load .env from project root
     resolve: {

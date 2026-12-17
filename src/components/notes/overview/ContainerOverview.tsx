@@ -1,9 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Plus, UserPlus } from "../../icons";
 import { useTranslation } from "react-i18next";
-import InviteTeammateDialog from "../../InviteTeammateDialog";
-import { useWorkspaceStore } from "../../../stores/workspaceStore";
-import { workspaceCan } from "../../../lib/capabilities";
 import {
   useNotes,
   useNotesByContainer,
@@ -47,7 +44,6 @@ export function ContainerOverview({
   onOpenActionManager,
 }: ContainerOverviewProps) {
   const { t } = useTranslation();
-  const workspaces = useWorkspaceStore((s) => s.workspaces);
   const folders = useFolders();
   const containerNotes = useNotes();
   const notesByContainer = useNotesByContainer();
@@ -57,7 +53,6 @@ export function ContainerOverview({
   const [spaceNotesError, setSpaceNotesError] = useState(false);
   const [folderNotesError, setFolderNotesError] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
-  const [showInviteDialog, setShowInviteDialog] = useState(false);
 
   // Folder overviews mirror the store's active container; space overviews list
   // the whole space (foldered + root), which the store doesn't hold — fetched
@@ -155,19 +150,7 @@ export function ContainerOverview({
     noteCount,
   });
 
-  const workspace = space.workspace_id
-    ? workspaces.find((w) => w.id === space.workspace_id)
-    : undefined;
-  // The invite dialog sends a workspace invitation, which the API refuses
-  // without manage_members, so being a space admin is not enough.
-  const canInvite =
-    space.kind === "team" &&
-    !!space.cloud_space_id &&
-    !!workspace &&
-    workspaceCan(workspace, "manage_members");
-
   const metaParts: string[] = [];
-  if (space.kind === "team" && workspace) metaParts.push(workspace.name);
   if (!folder && spaceFolders.length > 0) {
     metaParts.push(t("notes.overview.meta.folders", { count: spaceFolders.length }));
   }
@@ -247,15 +230,6 @@ export function ContainerOverview({
                 {t("notes.list.newNote")}
               </button>
             )}
-            {canInvite && (
-              <button
-                onClick={() => setShowInviteDialog(true)}
-                className="inline-flex items-center gap-1.5 px-3 h-7 rounded-md border border-default/70 text-xs font-medium text-primary/60 hover:text-primary/85 hover:border-default/70 hover:bg-text-primary/3 transition-colors duration-150 focus:outline-none focus-visible:ring-1 focus-visible:ring-focus/30"
-              >
-                <UserPlus size={12} />
-                {t("notes.overview.invite")}
-              </button>
-            )}
           </div>
         </div>
 
@@ -303,16 +277,6 @@ export function ContainerOverview({
         )}
         {!hasNotes && askSection}
       </div>
-
-      {canInvite && workspace && space.cloud_space_id && (
-        <InviteTeammateDialog
-          open={showInviteDialog}
-          onOpenChange={setShowInviteDialog}
-          workspaceId={workspace.id}
-          workspaceName={workspace.name}
-          spaceIds={[space.cloud_space_id]}
-        />
-      )}
     </div>
   );
 }

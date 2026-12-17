@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { getSettings, useSettingsStore } from "../../stores/settingsStore";
-import { usePolicyStore } from "../../stores/policyStore";
+
 import {
   resolvePreferredMicrophone,
   TRANSCRIPTION_AUDIO_CONSTRAINTS,
@@ -13,18 +13,12 @@ import {
   resolveFileTranscriptionRoute,
   type FileTranscriptionConfig,
 } from "../../services/fileTranscription";
-import {
-  isByokTranscriptionModelAllowed,
-  isManagedTranscriptionActive,
-} from "../../services/managedTranscription";
+
 import i18n from "../../i18n";
 import { analyserRms } from "../../utils/audioLevel";
 import { subscribeAuthBoundary } from "../../lib/authRequestContext";
-import { refreshFourierOffer, savedAudioFourierAccount } from "../../helpers/fourierPilotSelection";
 import {
   canUseStreamingForByokOnlyProvider,
-  ensureVoiceDraftSttConfig,
-  resetVoiceDraftSttConfigCache,
   startVoiceDraftStream,
   type ActiveVoiceDraftStream,
 } from "../../helpers/voiceDraftStreaming";
@@ -156,7 +150,6 @@ export function useVoiceDraft({
     whisperModel,
     parakeetModel,
     cohereModel,
-    isOpenWhisprCloud: isSignedIn && cloudTranscriptionMode === "openwhispr" && !useLocalWhisper,
     getApiKey: () => getTranscriptionApiKey(cloudTranscriptionProvider as string, settings),
     cloudTranscriptionProvider: cloudTranscriptionProvider as string,
     cloudTranscriptionBaseUrl: cloudTranscriptionBaseUrl || "",
@@ -175,7 +168,7 @@ export function useVoiceDraft({
   // take record straight into that failure.
   const config = buildConfig();
   const route =
-    config.isOpenWhisprCloud || config.useLocalWhisper
+    config.useLocalWhisper
       ? null
       : resolveFileTranscriptionRoute(config);
   const assemblyAiDictationModel =
@@ -203,17 +196,7 @@ export function useVoiceDraft({
   const onCaptureEndRef = useRef(onCaptureEnd);
   onCaptureEndRef.current = onCaptureEnd;
 
-  useEffect(() => {
-    if (
-      !allowStreaming ||
-      !isSignedIn ||
-      useLocalWhisper ||
-      cloudTranscriptionMode !== "openwhispr"
-    ) {
-      return;
-    }
-    void ensureVoiceDraftSttConfig();
-  }, [allowStreaming, isSignedIn, useLocalWhisper, cloudTranscriptionMode]);
+
 
   useEffect(() => {
     if (status !== "recording") return;
@@ -296,13 +279,8 @@ export function useVoiceDraft({
       const requestId = crypto.randomUUID();
       signal.onabort = () => void window.electronAPI.cancelUploadTranscription?.(requestId);
       const config = buildConfigRef.current();
-      const fourierAccount =
-        config.isOpenWhisprCloud && config.language === "en"
-          ? savedAudioFourierAccount(getSettings(), usePolicyStore.getState().accountId)
-          : undefined;
       const result = await transcribeFile(tempPath, config, false, {
         purpose: "dictation",
-        ...(fourierAccount ? { fourierAccount, language: config.language } : {}),
         durationSeconds,
         requestId,
         signal,
@@ -339,14 +317,7 @@ export function useVoiceDraft({
     ) {
       return false;
     }
-    if (
-      assemblyAiDictationModel &&
-      !isManagedTranscriptionActive() &&
-      !isByokTranscriptionModelAllowed("assemblyai", assemblyAiDictationModel)
-    ) {
-      onErrorRef.current(i18n.t("common.policyTranscriptionRestricted"));
-      return false;
-    }
+    
     const opening = { abandoned: false };
     openingRef.current = opening;
     try {
@@ -391,7 +362,6 @@ export function useVoiceDraft({
       analyserRef.current = analyser;
       setStatus("recording");
       // Ready main's view of the hosted pilot before this take uploads.
-      void refreshFourierOffer(getSettings(), usePolicyStore.getState().accountId);
       return true;
     } catch (error) {
       activeStreamRef.current?.abort();
@@ -438,7 +408,6 @@ export function useVoiceDraft({
   useEffect(
     () =>
       subscribeAuthBoundary(() => {
-        resetVoiceDraftSttConfigCache();
         cancel();
       }),
     [cancel]

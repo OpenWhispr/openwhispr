@@ -1,8 +1,4 @@
-const {
-  runLocalModelOperation,
-  assertLocalModelOperation,
-  localModelOperationSignal,
-} = require("./localModelPolicyGate");
+
 const { spawn } = require("child_process");
 const EventEmitter = require("events");
 const fs = require("fs");
@@ -595,13 +591,7 @@ class WhisperServerManager extends EventEmitter {
   }
 
   async start(modelPath, options = {}) {
-    return runLocalModelOperation(
-      this,
-      "transcription",
-      this.localModelIdForPath?.(modelPath),
-      () => this._policyAllowedStart(modelPath, options),
-      { memoryOnly: options.policyMemoryOnly === true, onAbort: () => this.stop() }
-    );
+    return (() => this._policyAllowedStart(modelPath, options))();
   }
 
   async _policyAllowedStart(modelPath, options = {}) {
@@ -773,8 +763,8 @@ class WhisperServerManager extends EventEmitter {
     const stopGen = options.stopGen ?? this.stopGeneration;
     this.startGeneration += 1;
     this._stopRequested = false;
-    const usingCuda = options.useCuda || false;
-    const usingVulkan = !usingCuda && (options.useVulkan || false);
+    const usingCuda = options.useCuda;
+    const usingVulkan = !usingCuda && (options.useVulkan);
     const threadResolution = options.threadResolution || resolveWhisperThreads(options);
     const serverBinary = this.getServerBinaryPath(
       usingCuda ? { preferCuda: true } : usingVulkan ? { preferVulkan: true } : {}
@@ -844,7 +834,7 @@ class WhisperServerManager extends EventEmitter {
       threads: threadResolution,
     });
 
-    assertLocalModelOperation(this);
+    
     // A binary the OS refuses to start can throw here (see describeLaunchError),
     // e.g. a GPU pack Smart App Control blocks (#3511). It takes the same GPU
     // fallback below as a server that dies at startup.
@@ -1237,17 +1227,11 @@ class WhisperServerManager extends EventEmitter {
     // ordinary not-running error, not a refusal of a model nobody named.
     if (this.isRemote || !this.ready || !this.process)
       return this._policyAllowedTranscribe(audioBuffer, options);
-    return runLocalModelOperation(
-      this,
-      "transcription",
-      this.localModelIdForPath?.(this.modelPath),
-      () =>
+    return (() =>
         this._policyAllowedTranscribe(audioBuffer, {
           ...options,
-          signal: localModelOperationSignal(this, options.signal),
-        }),
-      { onAbort: () => this.stop() }
-    );
+          signal: options.signal,
+        }))();
   }
 
   async _policyAllowedTranscribe(audioBuffer, options = {}) {
@@ -1374,7 +1358,7 @@ class WhisperServerManager extends EventEmitter {
   }
 
   _postInference(body, boundary, signal) {
-    if (!this.isRemote) signal = localModelOperationSignal(this, signal);
+    if (!this.isRemote) signal = signal;
     // Multipart boilerplate adds under a kilobyte, so body length tracks audio length.
     const timeoutMs = computeTranscriptionTimeoutMs(body.length / PCM16_MONO_16K_BYTES_PER_SECOND);
 
@@ -1514,7 +1498,7 @@ class WhisperServerManager extends EventEmitter {
 
   async _fallbackAndRetry(body, boundary, modelPath, stderrMark, signal) {
     signal?.throwIfAborted();
-    assertLocalModelOperation(this);
+    
     const backend = this.useCuda ? "cuda" : "vulkan";
     const proven = this.transcribedGpuKeys.has(this.gpuProofKey);
     const fallbackToVulkan = backend === "cuda" && this.lastStartOptions.fallbackToVulkan === true;

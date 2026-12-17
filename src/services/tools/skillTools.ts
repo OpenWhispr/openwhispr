@@ -1,6 +1,5 @@
 import { estimateNoteTokens, planNoteChunks } from "../../helpers/noteChunking";
 import i18n from "../../i18n";
-import { syncAfterLocalWrite } from "../syncAfterLocalWrite";
 import { buildSkillBlock, buildSkillFileBlock } from "../../utils/skillContext";
 import { dictionaryWordKey } from "../../utils/snippets";
 import { requestSkillApproval, type SkillApprovalOutcome } from "../../stores/skillApprovalStore";
@@ -603,7 +602,6 @@ export function createDeleteSkillTool(deps: SkillToolDeps): ToolDefinition {
     (async (name: string) => {
       const result = await window.electronAPI?.skillsUninstall?.(name).catch(() => null);
       if (!result?.ok) return false;
-      syncAfterLocalWrite("syncSkillsNow");
       await refreshSkills();
       return true;
     });

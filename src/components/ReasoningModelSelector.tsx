@@ -34,14 +34,8 @@ import { useTypingPause } from "../hooks/useTypingPause";
 import { getCachedPlatform } from "../utils/platform";
 import { isGpuLaunchBlockedByWindows } from "../utils/whisperGpuFailureHint";
 import { useSettingsStore } from "../stores/settingsStore";
-import {
-  filterByokProviderOptionsByPolicy,
-  isModeAllowedByPolicy,
-  isProviderAllowedByPolicy,
-  isLocalModelAllowedByPolicy,
-  reconcileProviderSelection,
-} from "../stores/policyRules";
-import { usePolicySnapshot } from "../hooks/usePolicy";
+import {reconcileProviderSelection} from "../stores/modelSelection";
+
 import type { InferenceScope, ModelCapability } from "../config/inferenceScopes";
 import { OPENWHISPR_TUNED_LOCAL_PROVIDER_ID } from "../config/cleanupPromptProfiles";
 
@@ -594,14 +588,13 @@ export default function ReasoningModelSelector({
   const [selectedMode, setSelectedMode] = useState<"cloud" | "local">(mode || "cloud");
   const [selectedCloudProvider, setSelectedCloudProvider] = useState("openai");
   const [selectedLocalProvider, setSelectedLocalProvider] = useState(defaultLocalProvider);
-  const policyState = usePolicySnapshot();
+  
   const providerAllowed = (providerId: string) =>
-    isProviderAllowedByPolicy(policyState, "llm", providerId);
+    true;
 
   const cloudProviderTabs = useMemo(
     () =>
-      filterByokProviderOptionsByPolicy(
-        CLOUD_PROVIDER_IDS.map((id): ProviderTabItem => ({
+      CLOUD_PROVIDER_IDS.map((id): ProviderTabItem => ({
           id,
           name:
             id === "custom"
@@ -610,21 +603,16 @@ export default function ReasoningModelSelector({
                 ? "OpenRouter"
                 : REASONING_PROVIDERS[id as keyof typeof REASONING_PROVIDERS]?.name || id,
         })),
-        "llm",
-        policyState
-      ),
-    [policyState, t]
+    [null, t]
   );
   const cloudProviders = cloudProviderTabs;
   const cloudProviderFallback = reconcileProviderSelection(selectedCloudProvider, cloudProviders);
   const displayedCloudProvider = cloudProviderFallback ?? selectedCloudProvider;
   const modeTabs = [
-    ...(isModeAllowedByPolicy(policyState, "llm", "providers") && cloudProviders.length > 0
+    ...((cloudProviders.length > 0)
       ? [{ id: "cloud", name: t("reasoning.mode.cloud") }]
       : []),
-    ...(isModeAllowedByPolicy(policyState, "llm", "local")
-      ? [{ id: "local", name: t("reasoning.mode.local") }]
-      : []),
+    ...(([{ id: "local", name: t("reasoning.mode.local") }])),
   ];
   const effectiveMode =
     mode ??
@@ -806,12 +794,7 @@ export default function ReasoningModelSelector({
   // (e.g. a download finishing while another tab is browsed) can never commit
   // a mismatched (provider, model) pair.
   const handleModelSelect = (modelId: string) => {
-    if (
-      effectiveMode === "local" &&
-      modelId &&
-      !isLocalModelAllowedByPolicy(policyState, "llm", modelId)
-    )
-      return;
+    
     if (!modelId) {
       setReasoningModel("");
       return;
@@ -825,8 +808,8 @@ export default function ReasoningModelSelector({
   };
 
   const handleModeChange = (newMode: "cloud" | "local") => {
-    const policyMode = newMode === "local" ? "local" : "providers";
-    if (!isModeAllowedByPolicy(policyState, "llm", policyMode)) return;
+    
+    
     if (newMode === "cloud" && cloudProviders.length === 0) return;
     setSelectedMode(newMode);
     const inferenceMode: InferenceMode = newMode === "local" ? "local" : "providers";
@@ -891,8 +874,7 @@ export default function ReasoningModelSelector({
 
           {providerAllowed(displayedCloudProvider) && (
             <div>
-              {/* A model renders as selected only under its committed provider —
-                free-form custom/OpenRouter ids can collide with registry ids. */}
+              
               {displayedCloudProvider === OPENROUTER_TAB ? (
                 <OpenAICompatiblePanel
                   key={OPENROUTER_TAB}

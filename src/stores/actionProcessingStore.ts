@@ -9,15 +9,9 @@ import {
   selectResolvedNoteFormatting,
   type ResolvedNoteFormatting,
 } from "./settingsStore";
-import {
-  captureInferenceOwner,
-  getManagedScopeResolution,
-  subscribeInferenceRouteChange,
-  useEnterpriseIdentityStore,
-  waitForPendingEnterpriseIdentity,
-} from "./enterpriseIdentityStore";
-import { localModelRefusal } from "./policyRules";
-import { usePolicyStore } from "./policyStore";
+
+
+
 import { appendDictionarySuffix } from "../config/prompts";
 import { getLlmDictionaryWords } from "../utils/snippets";
 import { generateNoteTitle } from "../utils/generateTitle";
@@ -501,7 +495,7 @@ async function runInParts(
 }
 
 export interface RunActionOptions {
-  isCloudMode: boolean;
+
   modelId: string;
   isMeetingNote?: boolean;
   /** The transcript is plain text, with no speaker segments to label its lines (#2666). */
@@ -537,14 +531,11 @@ export function runBackgroundAction(
   if (processingFlags.get(noteId)) return;
 
   const settings = getSettings();
-  const managed = getManagedScopeResolution("noteFormatting", settings.enterpriseSetupMode);
-  if (managed.kind === "error") {
-    pushErrorEvent({ noteId, message: managed.message, messageKey: managed.messageKey });
-    return;
-  }
-  const modelId = managed.kind === "managed" ? managed.model : options.modelId;
-  const isCloudMode = managed.kind === "manual" && options.isCloudMode;
-  if (!modelId && !isCloudMode) {
+  
+  
+  const modelId = (options.modelId);
+
+  if (!modelId) {
     const blocked = settings.policyBlockedLocalScopes?.includes("noteFormatting");
     pushErrorEvent({
       noteId,
@@ -552,7 +543,7 @@ export function runBackgroundAction(
       settingsTarget: "noteFormatting",
       ...(blocked
         ? {
-            messageKey: localModelRefusal(usePolicyStore.getState(), "llm").messageKey,
+            messageKey: undefined,
           }
         : {}),
     });
@@ -561,7 +552,7 @@ export function runBackgroundAction(
 
   const noteFormatting = selectResolvedNoteFormatting(settings);
   // A self-hosted config without a URL would fall through to a cloud provider.
-  if (!isCloudMode && noteFormatting.mode === "self-hosted" && !noteFormatting.remoteUrl) {
+  if (noteFormatting.mode === "self-hosted" && !noteFormatting.remoteUrl) {
     pushErrorEvent({
       noteId,
       message: labels.noEndpoint,
@@ -573,7 +564,7 @@ export function runBackgroundAction(
   const runId = crypto.randomUUID();
   activeRuns.set(noteId, runId);
   const releaseRequests = trackRequest(runId);
-  const sameOwner = captureInferenceOwner("noteFormatting");
+  const sameOwner = () => true;
   let accountChanged = false;
   const cancelWithNotice = (reason: "account" | "route"): void => {
     if (reason === "account") accountChanged = true;
@@ -588,19 +579,8 @@ export function runBackgroundAction(
       });
       return;
     }
-    const nextManaged = getManagedScopeResolution(
-      "noteFormatting",
-      getSettings().enterpriseSetupMode
-    );
-    if (nextManaged.kind === "error") {
-      pushErrorEvent({
-        noteId,
-        message: nextManaged.message,
-        messageKey: nextManaged.messageKey,
-        notice: true,
-      });
-      return;
-    }
+    
+    
     pushErrorEvent({
       noteId,
       message: "Your account or workspace changed while this action was running.",
@@ -609,20 +589,13 @@ export function runBackgroundAction(
     });
   };
   const unsubscribeAuth = subscribeAccountBoundary(() => cancelWithNotice("account"));
-  const unsubscribeOwner = subscribeInferenceRouteChange(() => {
-    if (!sameOwner()) cancelWithNotice("route");
-  }, "noteFormatting");
-  const isCancelled = () => activeRuns.get(noteId) !== runId || !sameOwner();
+  const unsubscribeOwner = () => {};
+  const isCancelled = () => activeRuns.get(noteId) !== runId;
   const ensureOwnerCurrent = async (): Promise<boolean> => {
     if (activeRuns.get(noteId) !== runId) return false;
-    if (!sameOwner() && useEnterpriseIdentityStore.getState().status === "loading") {
-      await waitForPendingEnterpriseIdentity();
-    }
+    
     if (activeRuns.get(noteId) !== runId) return false;
-    if (!sameOwner()) {
-      cancelWithNotice("route");
-      return false;
-    }
+    
     return true;
   };
   processingFlags.set(noteId, true);
@@ -646,7 +619,7 @@ export function runBackgroundAction(
             isMeetingNote: options.isMeetingNote,
             hasPlainTranscript: options.hasPlainTranscript,
           });
-      const providerOverrides = buildNoteFormattingOverrides(noteFormatting, isCloudMode);
+      const providerOverrides = buildNoteFormattingOverrides(noteFormatting);
       const systemPrompt = appendDictionarySuffix(
         instructions,
         // Any transcript is speech-to-text, which misspells names.
@@ -778,7 +751,7 @@ export function runBackgroundAction(
       }
     } catch (err) {
       if (isCancelled()) {
-        if (activeRuns.get(noteId) === runId && !sameOwner()) cancelWithNotice("route");
+        
         return;
       }
       processingFlags.set(noteId, false);

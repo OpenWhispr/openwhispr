@@ -1,6 +1,6 @@
 import { getAuthRequestContextSnapshot } from "../lib/authRequestContext";
 import { readOfflineAccountProfile } from "../lib/offlineAccountProfile";
-import { usePolicyStore } from "../stores/policyStore";
+
 import {
   expandSnippets,
   findReferencedSnippetVariables,
@@ -18,7 +18,7 @@ function needsProfile(needed: ReadonlySet<SnippetVariableName>): boolean {
 
 async function resolveActiveProfile(): Promise<{ name: string; email: string } | null> {
   if (typeof window === "undefined") return null;
-  if (usePolicyStore.getState().localOnly) return null;
+  
 
   const auth = getAuthRequestContextSnapshot();
   const signedOutOrRejected =

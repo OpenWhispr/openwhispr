@@ -7,8 +7,8 @@ const debugLogger = require("./debugLogger");
 const { isPortAvailable } = require("../utils/serverUtils");
 const { broadcastToWindows } = require("./windowBroadcast");
 const { NOTE_TEXT_FIELDS } = require("./noteFieldSync");
-const { isAudioPolicyRefusal } = require("./audioPolicyRefusals");
-const { isLocalModelPolicyRefusal } = require("./localModelPolicyGate");
+
+
 
 const PORT_RANGE_START = 8200;
 const PORT_RANGE_END = 8219;
@@ -320,9 +320,7 @@ class CliBridge {
     }
     // The cloud /v1 API answers every organization policy denial this way.
     if (
-      isAudioPolicyRefusal(err) ||
-      isLocalModelPolicyRefusal(err) ||
-      err.code === "DEVICE_POLICY_BLOCKED"
+      (err.code === "DEVICE_POLICY_BLOCKED")
     ) {
       sendV1Error(res, 403, "forbidden", err.message);
       return;

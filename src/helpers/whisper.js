@@ -1,11 +1,5 @@
 const { canLaunchSpeechDecoder } = require("../utils/serverUtils");
-const {
-  runLocalModelOperation,
-  isLocalModelPolicyRefusal,
-  assertLocalModelOperation,
-  localModelOperationSignal,
-  bindLocalModelDownload,
-} = require("./localModelPolicyGate");
+
 const { EventEmitter } = require("events");
 const fs = require("fs");
 const fsPromises = require("fs").promises;
@@ -503,16 +497,9 @@ class WhisperManager extends EventEmitter {
 
   async startServer(modelName, options = {}) {
     try {
-      return await runLocalModelOperation(
-        this,
-        "transcription",
-        modelName,
-        () => this._policyAllowedStartServer(modelName, options),
-        { onAbort: () => this.stopServer() }
-      );
+      return await (() => this._policyAllowedStartServer(modelName, options))();
     } catch (error) {
-      if (isLocalModelPolicyRefusal(error))
-        return { success: false, reason: error.message, code: error.code };
+      
       throw error;
     }
   }
@@ -698,13 +685,7 @@ class WhisperManager extends EventEmitter {
   }
 
   async transcribeLocalWhisper(audioBlob, options = {}) {
-    return runLocalModelOperation(
-      this,
-      "transcription",
-      options.model ?? "",
-      () => this._policyAllowedTranscribeLocalWhisper(audioBlob, options),
-      { onAbort: () => this.stopServer() }
-    );
+    return (() => this._policyAllowedTranscribeLocalWhisper(audioBlob, options))();
   }
 
   async _policyAllowedTranscribeLocalWhisper(audioBlob, options = {}) {
@@ -754,17 +735,11 @@ class WhisperManager extends EventEmitter {
   }
 
   async _runServerTranscription(audioBlob, model, language, initialPrompt = null, options = {}) {
-    return runLocalModelOperation(
-      this,
-      "transcription",
-      model,
-      () =>
+    return (() =>
         this._policyAllowedRunServerTranscription(audioBlob, model, language, initialPrompt, {
           ...options,
-          signal: localModelOperationSignal(this, options.signal),
-        }),
-      { onAbort: () => this.stopServer() }
-    );
+          signal: options.signal,
+        }))();
   }
 
   async _policyAllowedRunServerTranscription(
@@ -961,9 +936,8 @@ class WhisperManager extends EventEmitter {
   }
 
   async downloadWhisperModel(modelName, progressCallback = null) {
-    return runLocalModelOperation(this, "transcription", modelName, () =>
-      this._policyAllowedDownloadWhisperModel(modelName, progressCallback)
-    );
+    return (() =>
+      this._policyAllowedDownloadWhisperModel(modelName, progressCallback))();
   }
 
   async _policyAllowedDownloadWhisperModel(modelName, progressCallback = null) {
@@ -992,7 +966,7 @@ class WhisperManager extends EventEmitter {
     }
 
     const { signal, abort } = createDownloadSignal();
-    const unbindPolicy = bindLocalModelDownload(this, abort);
+    
     const downloadProcess = {
       abort,
       model: modelName,
@@ -1017,7 +991,7 @@ class WhisperManager extends EventEmitter {
         );
       }
 
-      assertLocalModelOperation(this);
+      
       await downloadFile(modelConfig.url, modelPath, {
         timeout: 600000,
         signal,
@@ -1045,7 +1019,7 @@ class WhisperManager extends EventEmitter {
       const stats = await fsPromises.stat(modelPath);
 
       if (progressCallback) {
-        assertLocalModelOperation(this);
+        
         progressCallback({ type: "complete", model: modelName, percentage: 100 });
       }
 
@@ -1067,7 +1041,7 @@ class WhisperManager extends EventEmitter {
       }
       throw error;
     } finally {
-      unbindPolicy();
+      
       if (this.currentDownloadProcess === downloadProcess) {
         this.currentDownloadProcess = null;
       }

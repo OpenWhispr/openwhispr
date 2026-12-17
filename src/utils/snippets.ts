@@ -1,6 +1,5 @@
 import { dictionaryWordKey } from "./dictionaryWordKey";
 export { dictionaryWordKey } from "./dictionaryWordKey";
-import type { SharedHintWords } from "./sharedDictionaryHints";
 
 export interface Snippet {
   trigger: string;
@@ -368,7 +367,6 @@ export function preservesSnippetExpansions(
 interface DictionaryHintSettings {
   customDictionary?: string[] | null;
   snippets?: Snippet[] | null;
-  sharedDictionaryHints?: SharedHintWords | null;
 }
 
 function wordList(value: unknown): string[] {
@@ -388,27 +386,18 @@ function dedupeBelow(words: string[], seen: Set<string>): string[] {
   return kept;
 }
 
-// The personal dictionary words that apply: all of them, except moved words
-// whose shared copies the member hid (see SharedHintWords.suppressedPersonal).
-// Without suppressed words this is the saved list itself.
 export function getPersonalDictionaryWords(
   settings: DictionaryHintSettings | null | undefined
 ): string[] {
   const dictionary = Array.isArray(settings?.customDictionary) ? settings.customDictionary : [];
-  const suppressed = wordList(settings?.sharedDictionaryHints?.suppressedPersonal);
-  if (suppressed.length === 0) return dictionary;
-  const suppressedKeys = new Set(suppressed.map(dictionaryWordKey));
-  return dictionary.filter((word) => !suppressedKeys.has(dictionaryWordKey(word)));
+  return dictionary;
 }
 
 function sharedTiers(
   settings: DictionaryHintSettings | null | undefined,
   personal: string[]
 ): [string[], string[]] {
-  const seen = new Set(wordList(personal).map(dictionaryWordKey));
-  const space = dedupeBelow(wordList(settings?.sharedDictionaryHints?.space), seen);
-  const workspace = dedupeBelow(wordList(settings?.sharedDictionaryHints?.workspace), seen);
-  return [space, workspace];
+  return [[], []];
 }
 
 /**

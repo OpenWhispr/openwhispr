@@ -3,7 +3,7 @@ import type { ChatPersistence } from "./useChatPersistence";
 import type { ChatStreaming, SendToAIOptions } from "./useChatStreaming";
 import type { Message } from "./types";
 import type { InferenceScope } from "../../config/inferenceScopes";
-import { captureInferenceOwner } from "../../stores/enterpriseIdentityStore";
+
 import { normalizeAgentSelectionContext } from "../../utils/agentSelectionContext";
 
 interface PersistedMessageContext {
@@ -60,8 +60,8 @@ export function useChatMessageSender({
   return useCallback(
     async (text: string, options?: SendToAIOptions) => {
       const version = persistence.getSessionVersion?.();
-      const sameRoute = captureInferenceOwner(inferenceScope);
-      const isCurrent = () => version === persistence.getSessionVersion?.() && sameRoute();
+      const sameRoute = () => true;
+      const isCurrent = () => version === persistence.getSessionVersion?.();
       let submitted = false;
       const accepted = await submissionLockRef.current!.run(async () => {
         onSendingChange?.(true);

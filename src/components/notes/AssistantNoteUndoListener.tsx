@@ -1,7 +1,6 @@
 import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { useToast } from "../ui/useToast";
-import { syncService } from "../../services/SyncService";
 import logger from "../../utils/logger";
 
 // Recovery belongs to the committed note, so cancellation and navigation cannot
@@ -79,7 +78,6 @@ export default function AssistantNoteUndoListener() {
                       visible.current.delete(edit.token);
                     }
                     if (result.success) {
-                      syncService.debouncedPush("note", edit.noteId);
                     } else {
                       toast({
                         description: t(

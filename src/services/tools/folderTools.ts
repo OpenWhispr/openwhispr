@@ -1,6 +1,5 @@
 import { joinFolderPath, splitFolderPath } from "../../components/notes/shared";
 import i18n from "../../i18n";
-import { syncService } from "../SyncService.js";
 import { readActiveWorkspaceId } from "../../stores/workspaceStore";
 import type { FolderItem, NoteItem, NoteWriteGuard, SpaceItem } from "../../types/electron";
 import { confirmDestructiveAction } from "./destructiveConfirmation";
@@ -84,7 +83,6 @@ async function relocateNotesBeforeFolderDelete(
         res.error || `Could not relocate note "${note.title || note.id}" before folder deletion`
       );
     }
-    syncService.debouncedPush("note", note.id);
   }
   return null;
 }
@@ -253,7 +251,6 @@ export function createManageFolderTool(scope: NoteScope): ToolDefinition {
           );
           if (resolved.error) return failure(resolved.error);
 
-          syncService.debouncedPush("folder", resolved.folderId);
           return {
             success: true,
             data: {
@@ -388,8 +385,6 @@ export function createManageFolderTool(scope: NoteScope): ToolDefinition {
             };
           }
 
-          if (destinationSpace) syncService.requestSyncAll("manual");
-          else syncService.debouncedPush("folder", folder.id);
 
           return {
             success: true,
@@ -539,7 +534,6 @@ export function createManageFolderTool(scope: NoteScope): ToolDefinition {
           return failure(deleted.error || `Could not delete folder "${folder.name}"`);
         }
 
-        syncService.requestSyncAll("manual");
 
         const outcomeDetail =
           notesInside.length === 0

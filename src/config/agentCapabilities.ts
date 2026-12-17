@@ -2,7 +2,7 @@ import { DOCS_ORIGIN } from "../helpers/productHelpFallback";
 import type { ConnectionTarget } from "../types/agentInteractions";
 import type { CalendarProvider } from "../utils/calendarConnect";
 import { getCachedPlatform } from "../utils/platform";
-import { ACCOUNTS_ENABLED } from "./accounts";
+
 
 /**
  * What the assistant can't do in this conversation, and why. Named in the
@@ -47,8 +47,8 @@ export interface ConnectorAvailability {
 export interface UnavailableCapabilityInput {
   /** False when the selected model gets no tools at all (a small local model). */
   supportsTools: boolean;
-  isSignedIn: boolean;
-  webSearch: { allowed: boolean; blockedByOrg: boolean };
+
+
   calendarConnected: boolean;
   /** Omitted on surfaces that never offer connectors (container chat, onboarding demo). */
   connectors?: {
@@ -106,7 +106,7 @@ export function resolveUnavailableCapabilities(
 ): UnavailableCapability[] {
   const { locations } = input;
   if (!input.supportsTools) {
-    const tools = ["web search", "calendar", "searching or changing notes"];
+    const tools = ["calendar", "searching or changing notes"];
     if (input.connectors) tools.push("integrations");
     return [
       { name: `Tools (${tools.join(", ")})`, reason: "modelTooSmall", where: locations.models },
@@ -116,20 +116,6 @@ export function resolveUnavailableCapabilities(
   const unavailable: UnavailableCapability[] = [];
   const connectable = (target: ConnectionTarget) =>
     input.connectionTargets?.includes(target) ? { connectTarget: target } : {};
-
-  if (!input.isSignedIn) {
-    // Web search runs on OpenWhispr's servers; a build without accounts can't sign in to reach it.
-    unavailable.push(
-      ACCOUNTS_ENABLED
-        ? { name: "Web search", reason: "signedOut", where: locations.account }
-        : { name: "Web search", reason: "notInThisBuild" }
-    );
-  } else if (!input.webSearch.allowed) {
-    unavailable.push({
-      name: "Web search",
-      reason: input.webSearch.blockedByOrg ? "policyOff" : "policyLoading",
-    });
-  }
 
   if (!input.calendarConnected) {
     unavailable.push({

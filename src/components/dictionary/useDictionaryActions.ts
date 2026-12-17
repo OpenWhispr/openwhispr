@@ -11,7 +11,6 @@ import {
   type ShareTarget,
   type SharedDictionaryActionReason,
 } from "../../services/sharedDictionaryActions";
-import { syncService } from "../../services/SyncService";
 import { useSharedDictionaryStore } from "../../stores/sharedDictionaryStore";
 import { parseDictionaryImportText } from "../../helpers/dictionaryImport";
 import logger from "../../utils/logger";
@@ -579,8 +578,6 @@ export function useDictionaryActions({
     };
     try {
       const results = await Promise.all([
-        syncService.syncSharedDictionaryNow().catch(logFailure),
-        syncService.syncDictionaryNow().catch(logFailure),
       ]);
       if (results.includes("synced") && !results.includes("failed")) {
         useSharedDictionaryStore.getState().markSynced(generation);

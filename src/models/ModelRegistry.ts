@@ -3,7 +3,7 @@ import {
   registryData as modelData,
   subscribeRegistry,
 } from "./registryData.js";
-import { isCloudCleanupMode, getSettings } from "../stores/settingsStore";
+import { getSettings } from "../stores/settingsStore";
 import { isSelectableTinfoilModel } from "../config/retiredCloudModelPolicy.js";
 import { getCloudModelProviders, setTinfoilModelOverlay } from "./cloudModelCatalog";
 import { transcriptionModelsForContext } from "./appTranscriptionProviders.js";
@@ -394,9 +394,7 @@ export function getProviderDisplayName(provider: string): string {
 }
 
 export function getModelProvider(modelId: string): string {
-  if (isCloudCleanupMode()) {
-    return "openwhispr";
-  }
+  
 
   const storedProvider = getSettings().cleanupProvider;
 

@@ -10,7 +10,7 @@ import { createListFoldersTool } from "./listFoldersTool";
 import { createManageFolderTool } from "./folderTools";
 import type { NoteScope } from "./noteScope";
 import { clipboardTool } from "./clipboardTool";
-import { webSearchTool } from "./webSearchTool";
+
 import { calendarTool } from "./calendarTool";
 import { calendarAvailabilityTool } from "./calendarAvailabilityTool";
 import { createSnippetTool, createUpdateSnippetsTool, type SnippetActions } from "./snippetTool";
@@ -63,7 +63,7 @@ interface ToolRegistrySettings {
   privateCreationAllowed?: boolean;
   /** The note a note's chat is about, which that chat's tools reach wherever it is. */
   openNoteId?: number | null;
-  webSearchEnabled: boolean;
+
   /** Live dictionary and snippet access; enables the vocabulary tools. */
   vocabulary?: DictionaryActions & SnippetActions;
   /** Present only when connectors are available (signed in, paid, policy allows). */
@@ -136,9 +136,7 @@ export function createToolRegistry(settings: ToolRegistrySettings): ToolRegistry
     registry.register(createUpdateDictionaryTool(settings.vocabulary));
   }
 
-  if (settings.isSignedIn && settings.webSearchEnabled) {
-    registry.register(webSearchTool);
-  }
+
 
   if (settings.calendarConnected) {
     registry.register(calendarTool);

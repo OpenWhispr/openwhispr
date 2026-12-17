@@ -1,9 +1,4 @@
-import {
-  captureInferenceOwner,
-  getManagedScopeResolution,
-  refreshEnterpriseIdentityForUse,
-  subscribeInferenceRouteChange,
-} from "../../stores/enterpriseIdentityStore";
+
 import type { NoteItem, NoteWriteGuard } from "../../types/electron";
 import i18n from "../../i18n";
 import ReasoningService, { type AgentStreamChunk } from "../../services/ReasoningService";
@@ -25,18 +20,8 @@ import {
 } from "../../helpers/providerHttpErrors.js";
 import { productHelpMetadata } from "../../services/help/productHelp";
 import logger from "../../utils/logger";
-import {
-  isAgentAllowed,
-  isConnectorsAllowed,
-  isConnectorsBlockedByOrg,
-  isHostedProcessingAllowed,
-  isLlmSelectionAllowed,
-  isScreenContextAllowed,
-  isWebSearchAllowed,
-  isWebSearchBlockedByOrg,
-  localChoiceRefusal,
-} from "../../stores/policyRules";
-import { usePolicyStore } from "../../stores/policyStore";
+
+
 import { readSkillCardRecord, SKILL_CARD_TOOLS } from "./skillCardRecord";
 import {
   createdNoteFolder,
@@ -92,7 +77,7 @@ import { executeTool, type ToolRegistry, type ToolResult } from "../../services/
 import { createToolExecutionScope, type ToolExecutionScope } from "./toolExecutionScope";
 import { isQueryResultData } from "../../services/tools/connectors/runQueryAction";
 import type { InteractionToolOptions } from "../../services/tools/interactionTools";
-import { isApiKeySetupAllowed } from "../../helpers/agentApiKeyPolicy";
+
 import { API_KEY_PROVIDERS } from "../../stores/agentInteractionStore";
 import { getAgentToolActivityRemainingMs } from "../../helpers/agentToolPresentation";
 import type { ChatInferenceScope, ConnectionTarget } from "../../types/agentInteractions";
@@ -478,7 +463,7 @@ export function createChatTurnEngine(
     cancel({ explicit: true });
     const turnOptions = getOptions();
     const routeScope = turnOptions.inferenceScope ?? "chatIntelligence";
-    const sameRoute = captureInferenceOwner(routeScope);
+    const sameRoute = () => true;
     const sendNumber = ++latestSend;
     const stopsAtStart = stops;
     const pendingWriteGuard = window.electronAPI.getNoteWriteGuard?.().catch(() => null);
@@ -492,7 +477,7 @@ export function createChatTurnEngine(
       return;
     }
     const holdForNoteReceipt = claim?.holdForNoteReceipt ?? turnOptions.holdForNoteReceipt;
-    if (!sameRoute() || !ownerCurrent() || sendNumber !== latestSend || stops !== stopsAtStart) {
+    if ((!ownerCurrent()) || sendNumber !== latestSend || stops !== stopsAtStart) {
       // A newer send holds the same claim now, and gives it back when it ends.
       if (sendNumber === latestSend) await claim?.release();
       return;
@@ -550,9 +535,7 @@ export function createChatTurnEngine(
     current = control;
     // Leaving the managed route stops the turn like an unmount, so its partial
     // reply is kept: the conversation belongs to the account, which is unchanged.
-    const offRouteChange = subscribeInferenceRouteChange(() => {
-      if (current === control && !sameRoute()) cancel({ explicit: false });
-    }, routeScope);
+    const offRouteChange = () => {};
     const isCurrent = (): boolean => current === control && ownerCurrent();
     const cancelled = (): boolean => control.controller.signal.aborted || !ownerCurrent();
     const setMessages: ChatTurnSink["setMessages"] = (update) => {
@@ -655,7 +638,7 @@ export function createChatTurnEngine(
           },
         ]);
       };
-      const refresh = refreshEnterpriseIdentityForUse();
+      const refresh = undefined;
       if (refresh) {
         try {
           await refresh;
@@ -673,40 +656,16 @@ export function createChatTurnEngine(
         isProviderImageWired: providerSupportsImages,
       });
       const requestedAttachment =
-        attachScreenContext && isScreenContextAllowed(usePolicyStore.getState())
+        attachScreenContext
           ? (options?.attachment ?? null)
           : null;
-      const llmMode = llmConfig.mode || "openwhispr";
-      const policyState = usePolicyStore.getState();
-      if (!isAgentAllowed(policyState)) {
-        answerWithLine(t("common.policyAgentRestricted"));
-        return;
-      }
-      const managedScope = getManagedScopeResolution(inferenceScope, settings.enterpriseSetupMode);
-      if (managedScope.kind === "error") {
-        answerWithLine(managedScope.messageKey ? t(managedScope.messageKey) : managedScope.message);
-        return;
-      }
-      const policyProvider =
-        llmMode === "openwhispr"
-          ? "openwhispr"
-          : llmMode === "local"
-            ? "local"
-            : llmConfig.provider;
-      if (
-        !isLlmSelectionAllowed(policyState, {
-          mode: llmMode,
-          provider: policyProvider,
-          model: llmConfig.model,
-        })
-      ) {
-        const refusal = llmMode === "local" ? localChoiceRefusal(policyState, "llm") : null;
-        answerWithLine(
-          t(refusal?.messageKey ?? "common.policyAiProcessingRestricted"),
-          refusal ? { settingsTarget: refusal.settingsTarget } : undefined
-        );
-        return;
-      }
+      const llmMode = llmConfig.mode || "local";
+      
+      
+      
+      
+      
+      
 
       // Local mode with no model picked (e.g. the assistant was switched off
       // at setup): nothing on this device can answer, and Cloud is not the
@@ -719,7 +678,7 @@ export function createChatTurnEngine(
       }
 
       setAgentState("thinking");
-      const isCloudAgent = llmMode === "openwhispr" && settings.isSignedIn;
+      
       const isLanAgent = llmMode === "self-hosted" && !!llmConfig.remoteUrl;
       const isCustomAgent = llmMode === "providers" && llmConfig.provider === "custom";
       const isLocalProvider =
@@ -739,10 +698,10 @@ export function createChatTurnEngine(
         isLocalProvider &&
         (getLocalModel(llmConfig.model)?.supportsTools ??
           estimateModelSizeB(llmConfig.model) >= LOCAL_TOOL_MIN_PARAMS_B);
-      const supportsTools = isCloudAgent || !isLocalProvider || localModelCanUseTool;
+      const supportsTools = !isLocalProvider || localModelCanUseTool;
       // A local or LAN model may have a 16k context; hosted models have room to spare.
       const contextTier =
-        !isCloudAgent && (isLocalProvider || isLanAgent) ? "selfHosted" : "hosted";
+        isLocalProvider || isLanAgent ? "selfHosted" : "hosted";
 
       let usableSkills: SkillSummary[] = [];
       // The skills this chat may use: the user's, less those taken off it. The creator still
@@ -781,14 +740,13 @@ export function createChatTurnEngine(
         (openNoteSpaceId !== null && scopeSpaceIds.includes(openNoteSpaceId))
           ? currentOpenNote
           : undefined;
-      const policy = usePolicyStore.getState();
+      
       const calendarConnected = selectCalendarConnected(settings);
       const managedAnthropic = llmMode === "enterprise" && llmConfig.provider === "anthropic";
       // Policy rules already gate hosted web search (including Anthropic-only
       // workspaces via keepsTextOffHostedProcessing) and connectors.
-      const webSearchEnabled = isWebSearchAllowed(policy);
       // Connectors need no OpenWhispr plan or account, only the policy's leave.
-      const connectorsAvailable = allowConnectors && isConnectorsAllowed(policy);
+      const connectorsAvailable = allowConnectors;
       let registry: ToolRegistry | null = null;
       let connectorsOffered = false;
       let draftsSendFromGmail = false;
@@ -811,15 +769,12 @@ export function createChatTurnEngine(
                 ? []
                 : API_KEY_PROVIDERS.filter(
                     (provider) =>
-                      isApiKeySetupAllowed(provider, inferenceScope) &&
-                      !settings[`${provider}ApiKey`]
+                      (!settings[`${provider}ApiKey`])
                   ),
               // A screenshot reaches a BYOK model that can see; Cloud's chat
               // path doesn't route images yet.
               screenAccess:
-                !isCloudAgent &&
-                isScreenContextAllowed(policy) &&
-                providerSupportsImages(llmConfig.provider) &&
+                (providerSupportsImages(llmConfig.provider)) &&
                 !!getCloudModel(llmConfig.model, llmConfig.provider)?.supportsVision,
               inferenceScope,
             }
@@ -846,7 +801,7 @@ export function createChatTurnEngine(
         registry = createToolRegistry({
           isSignedIn: settings.isSignedIn,
           cloudBackupEnabled:
-            (!managedAnthropic || isHostedProcessingAllowed(policy)) && settings.cloudBackupEnabled,
+            (settings.cloudBackupEnabled),
           calendarConnected,
           searchScope: scope,
           scopeSpaceIds,
@@ -855,7 +810,6 @@ export function createChatTurnEngine(
           privateWorkspaceId: noteScope.privateWorkspaceId,
           privateCreationAllowed: noteScope.privateCreationAllowed,
           openNoteId: turnOptions.openNoteId,
-          webSearchEnabled,
           productHelpEnabled,
           vocabulary: {
             getDictionary: () => getSettings().customDictionary,
@@ -890,13 +844,11 @@ export function createChatTurnEngine(
       // instead of claiming it can't; built for this send.
       const unavailable = resolveUnavailableCapabilities({
         supportsTools,
-        isSignedIn: settings.isSignedIn,
-        webSearch: { allowed: webSearchEnabled, blockedByOrg: isWebSearchBlockedByOrg(policy) },
         calendarConnected,
         connectors: allowConnectors
           ? {
-              allowed: isConnectorsAllowed(policy),
-              blockedByOrg: isConnectorsBlockedByOrg(policy),
+              allowed: true,
+              blockedByOrg: false,
               statuses: useConnectorStatusStore.getState().statuses,
             }
           : undefined,
@@ -1039,7 +991,7 @@ export function createChatTurnEngine(
       const toolHistory: ToolHistory =
         registry === null
           ? "none"
-          : !isCloudAgent && (isLocalProvider || isLanAgent || isCustomAgent)
+          : isLocalProvider || isLanAgent || isCustomAgent
             ? "text"
             : "parts";
       const offeredTools = registry?.getAll();
@@ -1119,9 +1071,9 @@ export function createChatTurnEngine(
       // models get it as an image part, the cloud agent as a dedicated field
       // the server vision-routes. A dropped one costs nothing but the image —
       // the command still runs.
-      const attachment = requestedAttachment && !isCloudAgent ? requestedAttachment : null;
+      const attachment = (requestedAttachment);
       const cloudScreenContext =
-        requestedAttachment && isCloudAgent
+        requestedAttachment
           ? { data: requestedAttachment.image, mediaType: requestedAttachment.mediaType }
           : null;
       let textOnlySystemPrompt = systemPrompt;
@@ -1455,65 +1407,7 @@ export function createChatTurnEngine(
         // carry only the model-facing output (the cloud path yields it).
         const toolDisplayTexts = new Map<string, string>();
 
-        if (isCloudAgent) {
-          const executeToolCall = registry
-            ? async (name: string, argsJson: string, toolCallId: string) => {
-                const tool = registry.get(name);
-                if (!tool)
-                  return {
-                    data: `Unknown tool: ${name}`,
-                    displayText: t("agentMode.tools.unknownTool", { name }),
-                    isError: true,
-                  };
-                let args: Record<string, unknown>;
-                try {
-                  args = JSON.parse(argsJson);
-                } catch {
-                  return {
-                    data: `Invalid tool arguments for ${name}`,
-                    displayText: t("agentMode.tools.invalidArgs", { name }),
-                    isError: true,
-                  };
-                }
-                const result = await executeTool(tool, args, toolContext(toolCallId), (result) =>
-                  recordExecutedResult(currentToolCallId(toolCallId), result)
-                );
-                const data = result.success
-                  ? typeof result.data === "string"
-                    ? result.data
-                    : JSON.stringify(result.data)
-                  : result.displayText;
-                const metadata =
-                  result.success && result.data && typeof result.data === "object"
-                    ? (result.data as Record<string, unknown> | Array<Record<string, unknown>>)
-                    : undefined;
-                return {
-                  data,
-                  displayText: result.displayText,
-                  metadata,
-                  isError: !result.success,
-                };
-              }
-            : undefined;
-
-          stream = ReasoningService.processTextStreamingCloud(
-            llmMessages,
-            {
-              systemPrompt,
-              tools: offeredTools?.map((t) => ({
-                name: t.name,
-                description: t.description,
-                parameters: t.parameters,
-              })),
-              executeToolCall,
-              ...(cloudScreenContext
-                ? { screenContext: cloudScreenContext, textOnlySystemPrompt }
-                : {}),
-              isUnbackedClaim: isUnbacked,
-            },
-            control.controller.signal
-          );
-        } else {
+        {
           const aiTools = registry?.toAISDKFormat(toolContext, (id, text, result) => {
             toolDisplayTexts.set(currentToolCallId(id), text);
             recordExecutedResult(currentToolCallId(id), result);
