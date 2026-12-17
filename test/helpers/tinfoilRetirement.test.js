@@ -73,7 +73,7 @@ for (const cachedModels of [[flash], [other, flash], [other, flash, glm]]) {
 
 test("live refresh removes Flash and normalizes a selection restored after startup", async (t) => {
   installBrowserGlobals(t, {
-    initialStorage: markers,
+    initialStorage: { ...markers, cleanupMode: "providers" },
     window: {
       electronAPI: { getTinfoilChatModels: async () => [other, flash, glm] },
     },

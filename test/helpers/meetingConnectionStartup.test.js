@@ -4,7 +4,6 @@ const {
   connectMeetingWithRetry,
   isTransientMeetingConnectionError,
 } = require("../../src/helpers/meetingConnectionStartup");
-const { createServerTokenPoster } = require("../../src/helpers/realtimeTokenProviders");
 
 const failure = (fields, message = "failed") => Object.assign(new Error(message), fields);
 const fast = { retryDelays: [1, 1] };
@@ -245,61 +244,4 @@ test("cyclic error causes never overflow transient classification", () => {
   const cyclic = failure({ code: "PROXY_FAILED" });
   cyclic.cause = cyclic;
   assert.equal(isTransientMeetingConnectionError(cyclic), false);
-});
-
-test("createServerTokenPoster rethrows aborts directly instead of wrapping them as NETWORK_ERROR", async () => {
-  let logged = 0;
-  const postServerToken = createServerTokenPoster({
-    getApiUrl: () => "https://api.openwhispr.test",
-    getAuthHeader: async () => ({ Authorization: "Bearer test" }),
-    proxyFetch: (_url, { signal }) =>
-      new Promise((_resolve, reject) => {
-        signal.addEventListener(
-          "abort",
-          () => reject(new DOMException("This operation was aborted", "AbortError")),
-          { once: true }
-        );
-      }),
-    withPolicyHeaders: (headers) => headers,
-    classifyAndLog: () => {
-      logged++;
-      return {
-        code: "AbortError",
-        messageKey: "streaming.errors.cloudUnreachable.timeout",
-        isNetworkError: true,
-      };
-    },
-  });
-
-  // 1. User cancel surfaces AbortError without logging a network failure.
-  const userCancel = new AbortController();
-  setImmediate(() => userCancel.abort());
-  await assert.rejects(
-    connectMeetingWithRetry((signal) => postServerToken("/api/token", {}, { signal }), {
-      ...fast,
-      signal: userCancel.signal,
-    }),
-    { name: "AbortError" }
-  );
-  assert.equal(logged, 0);
-
-  // 2. Budget expiry during token retry exhausts with attempt 1's transient error.
-  let attempts = 0;
-  await assert.rejects(
-    connectMeetingWithRetry(
-      (signal) => {
-        attempts++;
-        if (attempts === 1) return Promise.reject(failure({ code: "ECONNREFUSED" }, "refused"));
-        return postServerToken("/api/token", {}, { signal });
-      },
-      {
-        retryDelays: [1, 1],
-        retryBudgetMs: 60,
-        minRetryWindowMs: 20,
-        signal: new AbortController().signal,
-      }
-    ),
-    { code: "MEETING_CONNECTION_RETRIES_EXHAUSTED", message: "refused" }
-  );
-  assert.equal(logged, 0);
 });

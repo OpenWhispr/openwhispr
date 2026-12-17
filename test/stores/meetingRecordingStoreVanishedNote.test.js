@@ -6,14 +6,12 @@ const {
   installMicCaptureGlobals,
 } = require("../lib/rendererTestHarness");
 
-// A recording's note can vanish while it records: deleted on another device,
+// A recording's note can vanish while it records: deleted in another window,
 // or with its folder (here or elsewhere). Its later saves were refused and only
 // logged, so the meeting was lost. The recording now goes on in a new note in
 // Private holding what this session recorded, and nothing else of the note.
-// A note the user deletes here still takes its transcript with it, kept on its
-// tombstone in case the server denies the delete.
+// A note the user deletes here takes its transcript with it.
 
-const OWNER = "account-1";
 const NOTE_ID = 11;
 const PRIVATE = { id: 1, kind: "private" };
 const TEAM = { id: 2, kind: "team" };
@@ -36,12 +34,10 @@ function createElectronAPI({ spaceId = PRIVATE.id } = {}) {
   };
   const state = {
     stored: { id: NOTE_ID, title: "Standup", space_id: spaceId, folder_id: 5, deleted_at: null },
-    accountId: OWNER,
     nextId: 500,
   };
   const writes = [];
   const saves = [];
-  const kept = [];
   const api = {
     checkSystemAudioAccess: async () => ({
       granted: true,
@@ -49,6 +45,7 @@ function createElectronAPI({ spaceId = PRIVATE.id } = {}) {
       mode: "native",
       strategy: "native",
     }),
+    checkModelStatus: async () => ({ success: true, downloaded: true }),
     meetingTranscriptionStart: async () => ({
       success: true,
       systemAudioMode: "native",
@@ -57,7 +54,6 @@ function createElectronAPI({ spaceId = PRIVATE.id } = {}) {
     meetingTranscriptionSetSystemAudioAvailable: async () => ({ success: true }),
     meetingTranscriptionStop: async () => ({ success: true }),
     meetingTranscriptionSend: () => {},
-    getNoteWriteGuard: async () => ({ accountId: state.accountId, authGeneration: 1 }),
     getNote: async (id) => (id === NOTE_ID ? state.stored : null),
     getSpaces: async () => [PRIVATE, TEAM],
     updateNote: async (id, patch) => {
@@ -67,10 +63,6 @@ function createElectronAPI({ spaceId = PRIVATE.id } = {}) {
         return { success: false, error: "Note was deleted", code: "note_deleted" };
       }
       return { success: true };
-    },
-    keepDeletedNoteTranscript: async (...args) => {
-      kept.push(args);
-      return state.keepAnswer ?? { success: true, id: args[0] };
     },
     saveNote: async (...args) => {
       saves.push(args);
@@ -83,7 +75,6 @@ function createElectronAPI({ spaceId = PRIVATE.id } = {}) {
     onMeetingTranscriptionSegment: capture("segment"),
     onNoteDeleted: capture("noteDeleted"),
     onFolderDeleted: capture("folderDeleted"),
-    onNoteSynced: capture("noteSynced"),
     onMeetingSpeakerIdentified: noopListener,
     onMeetingSpeakersMerged: noopListener,
     onMeetingSessionSpeakerConfigUpdated: noopListener,
@@ -92,7 +83,7 @@ function createElectronAPI({ spaceId = PRIVATE.id } = {}) {
     onMeetingSystemAudioSilent: noopListener,
     onMeetingDiarizationComplete: capture("diarization"),
   };
-  return { api, listeners, state, writes, saves, kept };
+  return { api, listeners, state, writes, saves };
 }
 
 async function loadStore(t, api) {
@@ -133,13 +124,12 @@ test("a note deleted elsewhere mid-recording goes on in a new note in its Privat
   await settle();
 
   assert.equal(saves.length, 1, "one copy");
-  const [title, content, noteType, , , folderId, spaceId, transcript, guard] = saves[0];
+  const [title, content, noteType, , , folderId, spaceId, transcript] = saves[0];
   assert.deepEqual([title, content, noteType], ["", "", "meeting"], "none of the note's fields");
   assert.equal(folderId, null);
   assert.equal(spaceId, PRIVATE.id, "a Private note's copy stays in its Private");
   assert.match(transcript, /said before the delete/);
   assert.doesNotMatch(transcript, /earlier session/, "the note's earlier transcript stays out");
-  assert.deepEqual(guard, { accountId: OWNER, authGeneration: 1 });
 
   const recording = store.useMeetingRecordingStore.getState();
   assert.equal(recording.recordingNoteId, 500, "the recording goes on in the copy");
@@ -215,54 +205,6 @@ test("a note the user deletes here takes its transcript with it", async (t) => {
     "nothing goes elsewhere"
   );
   assert.equal(store.useMeetingRecordingStore.getState().recordingCopy, null);
-});
-
-// The user deleted it here and stopped before its delete was answered.
-async function stopAfterUserDelete(store, listeners, state) {
-  store.markRecordingNoteDeletedByUser(NOTE_ID);
-  state.stored = { ...state.stored, deleted_at: "2026-11-19 10:00:00" };
-  listeners.noteDeleted({ id: NOTE_ID });
-  await settle();
-  listeners.segment(final("said after the delete"));
-  await store.stopRecording();
-}
-
-test("a stop after the user's delete keeps its final transcript on the tombstone", async (t) => {
-  const { api, listeners, state, saves, kept } = createElectronAPI();
-  const store = await loadStore(t, api);
-  await startRecording(store, listeners);
-  await stopAfterUserDelete(store, listeners, state);
-
-  assert.equal(kept.length, 1);
-  const [noteId, transcript, guard] = kept[0];
-  assert.equal(noteId, NOTE_ID);
-  assert.match(transcript, /said before the delete/);
-  assert.match(transcript, /said after the delete/);
-  assert.deepEqual(guard, { accountId: OWNER, authGeneration: 1 });
-  assert.equal(saves.length, 0, "no copy");
-});
-
-test("a deleted note's transcript is kept only for the recording's account", async (t) => {
-  const { api, listeners, state, kept } = createElectronAPI();
-  const store = await loadStore(t, api);
-  await startRecording(store, listeners);
-  state.accountId = "account-2";
-  await stopAfterUserDelete(store, listeners, state);
-
-  assert.deepEqual(kept, []);
-});
-
-test("a note revived before its transcript was kept takes it as a save", async (t) => {
-  const { api, listeners, state, writes, kept } = createElectronAPI();
-  const store = await loadStore(t, api);
-  await startRecording(store, listeners);
-  state.keepAnswer = { success: false, id: NOTE_ID, code: "note_live" };
-  await stopAfterUserDelete(store, listeners, state);
-
-  assert.equal(kept.length, 1);
-  const [target, { transcript }] = transcriptWrites(writes).at(-1);
-  assert.equal(target, NOTE_ID);
-  assert.match(transcript, /said after the delete/);
 });
 
 test("a delete that failed doesn't stop a later delete elsewhere from making a copy", async (t) => {
@@ -341,21 +283,6 @@ test("a stop that finds the note gone saves its transcript and diarization to a 
   assert.doesNotMatch(patch.transcript, /earlier session/);
 });
 
-test("no copy is made for an account other than the one the recording started under", async (t) => {
-  const { api, listeners, state, saves } = createElectronAPI();
-  const store = await loadStore(t, api);
-  await startRecording(store, listeners);
-
-  state.accountId = "account-2";
-  state.stored = null;
-  listeners.noteDeleted({ id: NOTE_ID });
-  await settle();
-
-  assert.equal(saves.length, 0);
-  assert.equal(store.useMeetingRecordingStore.getState().recordingNoteId, NOTE_ID);
-  await store.stopRecording();
-});
-
 test("the editor's edits to the recording's vanished note join the recording's copy", async (t) => {
   const { api, listeners, state, saves } = createElectronAPI();
   const store = await loadStore(t, api);
@@ -382,8 +309,8 @@ test("a folder delete is refused only while it holds the note being recorded", a
   await store.stopRecording();
 });
 
-test("deleting the note while stop is draining keeps tail lines on the tombstone without creating a rescue copy", async (t) => {
-  const { api, listeners, state, saves, kept } = createElectronAPI();
+test("deleting the note while stop is draining creates no rescue copy", async (t) => {
+  const { api, listeners, state, saves } = createElectronAPI();
   const store = await loadStore(t, api);
   await startRecording(store, listeners);
 
@@ -412,9 +339,6 @@ test("deleting the note while stop is draining keeps tail lines on the tombstone
   await stopping;
 
   assert.equal(saves.length, 0, "user delete during stop must not resurrect a rescue copy");
-  assert.equal(kept.length, 1);
-  assert.equal(kept[0][0], NOTE_ID);
-  assert.match(kept[0][1], /closing words during stop/);
   assert.equal(
     store.recordingNoteInFolders(new Set([5])),
     null,

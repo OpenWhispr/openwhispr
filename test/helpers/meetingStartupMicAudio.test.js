@@ -28,9 +28,6 @@ function harness() {
   const handlers = {};
   const spools = [];
   const context = {
-    effectivePolicyManager: { getCurrent: () => ({ success: true, managed: false }) },
-    app: { getVersion: () => "1.11.1" },
-    productOperationAllowed: require("../../src/helpers/productPolicy").productOperationAllowed,
     meetingConnectionOptions: null,
     meetingClockByPcm: new WeakMap(),
     ...require("../../src/helpers/meetingCaptureClock"),
@@ -57,7 +54,6 @@ function harness() {
     meetingAecEnabled: false,
     meetingLocalMode: false,
     meetingSystemAudioHandover: { acceptRendererChunk: () => "send" },
-    _audioFeaturePolicy: { activeFailure: () => null },
     meetingDetectionEngine: null,
     processMeetingMicWithAec: () => false,
     meetingMicNeedsReferenceAlignment: () => true,
@@ -69,13 +65,14 @@ function harness() {
     },
     dispatchMeetingAudioBuffer: (_buffer, source, _synthetic, capturedAt) =>
       events.push(["dispatch", source, capturedAt]),
+    meetingTranscriptionLifecycle: { owns: () => true },
     ipcMain: { on: (channel, handler) => (handlers[channel] = handler) },
   };
   vm.createContext(context);
   vm.runInContext(
     `${sliceBetween("const flushPendingMeetingMicChunks =", "const meetingMicNeedsReferenceAlignment =")}
     ${sliceBetween("const sendMeetingAudio =", "// The Windows helper reports")}
-    ${sliceBetween('ipcMain.on("meeting-transcription-send"', "this._stopMeetingForPolicy =")}`,
+    ${sliceBetween('ipcMain.on("meeting-transcription-send"', "this._stopMeetingForError =")}`,
     context
   );
   return {

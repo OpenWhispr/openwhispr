@@ -24,14 +24,11 @@ function harness({ aec, options = null, detector = null, realDispatch = false } 
   const micWireFrames = [];
   const { sendMeetingStreamingAudio } = require("../../src/helpers/meetingStreamingProviders");
   const context = {
-    effectivePolicyManager: { getCurrent: () => ({ success: true, managed: false }) },
-    app: { getVersion: () => "1.11.1" },
-    productOperationAllowed: require("../../src/helpers/productPolicy").productOperationAllowed,
+    meetingTranscriptionLifecycle: { owns: () => true },
     meetingConnectionOptions: options,
     meetingClockByPcm: new WeakMap(),
     ...require("../../src/helpers/meetingCaptureClock"),
     Buffer,
-    _audioFeaturePolicy: { activeFailure: () => null },
     Date: { now: () => now },
     ...micGate,
     sendMeetingStreamingAudio,
@@ -186,12 +183,9 @@ test("headphone auto-detection skips alignment once system audio is probed with 
   const dispatched = [];
   const analyzed = [];
   const context = {
-    effectivePolicyManager: { getCurrent: () => ({ success: true, managed: false }) },
-    app: { getVersion: () => "1.11.1" },
-    productOperationAllowed: require("../../src/helpers/productPolicy").productOperationAllowed,
+    meetingTranscriptionLifecycle: { owns: () => true },
     meetingConnectionOptions: null,
     Buffer,
-    _audioFeaturePolicy: { activeFailure: () => null },
     Date: { now: () => now },
     ...micGate,
     meetingPendingMicChunks: [],
@@ -354,12 +348,9 @@ test("delayed analysisOnly chunks stay isolated and never block or reorder undis
   const dispatched = [];
   const analyzed = [];
   const context = {
-    effectivePolicyManager: { getCurrent: () => ({ success: true, managed: false }) },
-    app: { getVersion: () => "1.11.1" },
-    productOperationAllowed: require("../../src/helpers/productPolicy").productOperationAllowed,
+    meetingTranscriptionLifecycle: { owns: () => true },
     meetingConnectionOptions: null,
     Buffer,
-    _audioFeaturePolicy: { activeFailure: () => null },
     Date: { now: () => now },
     ...micGate,
     meetingPendingMicChunks: [],

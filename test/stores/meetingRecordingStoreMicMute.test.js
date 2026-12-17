@@ -91,6 +91,7 @@ async function installMuteHarness(t, { connection, withDom = false } = {}) {
       mode: "unsupported",
       strategy: "unsupported",
     }),
+    checkModelStatus: async () => ({ success: true, downloaded: true }),
     meetingTranscriptionStart: async () => {
       await connection?.promise;
       return {

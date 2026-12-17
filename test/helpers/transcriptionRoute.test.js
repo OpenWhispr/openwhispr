@@ -8,24 +8,6 @@ const resolve = async (settings, extra = {}) => {
   return resolveTranscriptionRoute({ settings, ...extra });
 };
 
-const MANAGED_OPENAI_ONLY = {
-  status: "managed",
-  appVersion: "1.8.2",
-  policy: {
-    version: 1,
-    transcription: { allowedModes: ["providers"], allowedByokProviders: ["openai"] },
-    llm: { allowedModes: [], allowedByokProviders: [], allowedEnterpriseProviders: [] },
-    features: { agentEnabled: false, webSearchEnabled: false },
-    sharing: { externalLinkSharing: "disabled" },
-    dataRetention: {
-      audioRetentionMaxDays: null,
-      localHistoryMode: "user_choice",
-      cloudBackupAllowed: false,
-    },
-    minAppVersion: null,
-  },
-};
-
 test("self-hosted routes to the configured server and wins over stale flags", async () => {
   const route = await resolve({
     transcriptionMode: "self-hosted",
@@ -521,41 +503,6 @@ test("OpenRouter uploads go out in pieces, from its tab or a Custom endpoint", a
   }
 });
 
-test("managed policy is a fail-closed floor", async () => {
-  const blocked = await resolve(
-    { transcriptionMode: "providers", cloudTranscriptionProvider: "groq" },
-    { policy: MANAGED_OPENAI_ONLY }
-  );
-  assert.equal(blocked.transport, "error");
-  assert.equal(blocked.code, "POLICY_RESTRICTED");
-
-  const allowed = await resolve(
-    { transcriptionMode: "providers", cloudTranscriptionProvider: "openai" },
-    { policy: MANAGED_OPENAI_ONLY }
-  );
-  assert.equal(allowed.transport, "http-batch");
-
-  // Managed orgs see the policy message for a broken custom endpoint, never
-  // the config hint (pins the Phase 1 precedence).
-  const managedCustom = await resolve(
-    {
-      transcriptionMode: "providers",
-      cloudTranscriptionProvider: "custom",
-      cloudTranscriptionBaseUrl: "",
-    },
-    {
-      policy: {
-        ...MANAGED_OPENAI_ONLY,
-        policy: {
-          ...MANAGED_OPENAI_ONLY.policy,
-          transcription: { allowedModes: ["providers"], allowedByokProviders: ["custom"] },
-        },
-      },
-    }
-  );
-  assert.equal(managedCustom.code, "POLICY_RESTRICTED");
-});
-
 test("request overrides win: explicit model and effective language", async () => {
   const route = await resolve(
     { cloudTranscriptionProvider: "groq", preferredLanguage: "de-DE" },
@@ -649,96 +596,6 @@ test("gpt-transcribe and OpenWhispr Cloud leave out languages only Sarvam transc
     );
   }
   assert.equal(getCloudTranscriptionLanguageHint("auto"), undefined);
-});
-
-const MANAGED_STT = {
-  kind: "managed",
-  provider: "azure",
-  deployment: "gpt-4o-transcribe",
-  context: {
-    accountId: "account-a",
-    workspaceId: "workspace-a",
-    authGeneration: 1,
-    setupMode: "auto",
-    inferenceScope: "transcription",
-    provider: "azure",
-    generation: 3,
-    providerVersion: 2,
-  },
-};
-
-test("a managed resolution outranks every personal setting", async () => {
-  const route = await resolve(
-    {
-      transcriptionMode: "self-hosted",
-      remoteTranscriptionUrl: "http://192.168.1.5:11434/v1",
-      useLocalWhisper: true,
-      cloudTranscriptionProvider: "custom",
-      cloudTranscriptionBaseUrl: "https://example.test/v1",
-      preferredLanguage: "de-DE",
-    },
-    { managed: MANAGED_STT }
-  );
-  assert.equal(route.transport, "managed");
-  assert.equal(route.provider, "azure");
-  assert.equal(route.deployment, "gpt-4o-transcribe");
-  assert.equal(route.context, MANAGED_STT.context);
-  assert.equal(route.language, "de");
-  // Routes never carry secrets — the context is identity metadata only.
-  assert.equal("auth" in route, false);
-});
-
-test("a managed resolution bypasses the personal-selection policy floor", async () => {
-  const enterpriseOnly = structuredClone(MANAGED_OPENAI_ONLY);
-  enterpriseOnly.policy.transcription.allowedModes = ["enterprise"];
-  enterpriseOnly.policy.transcription.allowedByokProviders = [];
-  enterpriseOnly.policy.transcription.allowedEnterpriseProviders = ["azure"];
-  const route = await resolve(
-    { cloudTranscriptionProvider: "openai" },
-    { policy: enterpriseOnly, managed: MANAGED_STT }
-  );
-  assert.equal(route.transport, "managed");
-  // Without the managed resolution the same settings fail closed.
-  const blocked = await resolve(
-    { cloudTranscriptionProvider: "openai" },
-    { policy: enterpriseOnly }
-  );
-  assert.equal(blocked.transport, "error");
-  assert.equal(blocked.code, "POLICY_RESTRICTED");
-});
-
-test("a managed resolution error becomes an error route", async () => {
-  const route = await resolve(
-    { cloudTranscriptionProvider: "openai" },
-    {
-      managed: {
-        kind: "error",
-        message: "Managed access unavailable",
-        code: "MANAGED_CONFIG_UNAVAILABLE",
-      },
-    }
-  );
-  assert.equal(route.transport, "error");
-  assert.equal(route.code, "MANAGED_CONFIG_UNAVAILABLE");
-});
-
-test("an enterprise transcription mode without a managed resolution fails closed", async () => {
-  const route = await resolve({
-    transcriptionMode: "enterprise",
-    cloudTranscriptionProvider: "openai",
-  });
-  assert.equal(route.transport, "error");
-  assert.equal(route.code, "MANAGED_CONFIG_UNAVAILABLE");
-});
-
-test("an enterprise transcription mode WITH a managed resolution takes the managed transport, not the fail-closed guard", async () => {
-  const route = await resolve(
-    { transcriptionMode: "enterprise", cloudTranscriptionProvider: "openai" },
-    { managed: MANAGED_STT }
-  );
-  assert.equal(route.transport, "managed");
-  assert.equal(route.provider, "azure");
-  assert.equal(route.deployment, "gpt-4o-transcribe");
 });
 
 test("Orukeet fallback preserves the custom Bearer key", async () => {

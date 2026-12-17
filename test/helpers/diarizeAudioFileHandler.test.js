@@ -94,6 +94,7 @@ test.before(() => {
   const Ctor = IPCHandlers.default || IPCHandlers;
   const target = {
     _uploadCancelRegistry: { register: () => ({ signal: undefined, release: () => {} }) },
+    runAudioOperation: Ctor.prototype.runAudioOperation,
     diarizationManager: {
       isModelDownloaded: () => true,
       diarize: async (_wavPath, options) => {

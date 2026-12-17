@@ -10,9 +10,7 @@ const modelRegistryData = require("../../src/models/modelRegistryData.json");
 // migrateMeetingFollowFlags() copies the dictation keys into Note Recording once
 // and latches. Until 1.10.0 it ran before migrateProviderSettings() had created
 // `transcriptionMode` / `reasoningMode`, so a profile upgrading straight from
-// ≤1.6.7 copied everything except the two modes. Both mode readers default to
-// "openwhispr" with no fallback, so note recordings and note formatting went to
-// OpenWhispr Cloud for a Local-everywhere user. The store now copies after the
+// ≤1.6.7 copied everything except the two modes. The store now copies after the
 // modes exist and re-derives them for profiles that already latched.
 
 // A ≤1.6.7 profile: no mode keys, no migration sentinels, no follow flags.
@@ -56,7 +54,6 @@ const meetingRoute = (mod, state) => {
     selectedProvider: resolved.cloudTranscriptionProvider,
     selectedModel: resolved.cloudTranscriptionModel,
     byokProviders: [],
-    managedProviders: [],
     keyterms: [],
   });
 };
@@ -155,8 +152,6 @@ test("Note Recording modes survive the follow-flag migration", async (t) => {
       [{ cloudReasoningMode: "byok", reasoningProvider: "vertex" }, "enterprise"],
       [{ cloudReasoningMode: "byok", reasoningProvider: "anthropic" }, "providers"],
       [{ cloudReasoningMode: "byok" }, "providers"],
-      [{ cloudReasoningMode: "openwhispr", reasoningProvider: "llama" }, "openwhispr"],
-      [{ reasoningProvider: "llama" }, "openwhispr"],
     ];
     for (const [seed, expected] of cases) {
       const { state } = await load({
@@ -195,7 +190,7 @@ test("Note Recording modes survive the follow-flag migration", async (t) => {
   });
 
   // Parity with everyone who ran 1.6.8: Note Recording preserves the copied
-  // self-hosted mode and URL rather than silently using OpenWhispr Cloud.
+  // self-hosted mode and URL rather than silently using the default.
   await t.test(
     "a ≤1.6.7 custom-endpoint profile copies self-hosted and its remote type",
     async () => {
@@ -210,17 +205,6 @@ test("Note Recording modes survive the follow-flag migration", async (t) => {
       assert.equal(state.meetingRemoteTranscriptionUrl, "http://stt.lan:8080/v1");
     }
   );
-
-  await t.test("a ≤1.6.7 OpenWhispr Cloud profile stays on OpenWhispr Cloud", async () => {
-    const { state } = await load({
-      useLocalWhisper: "false",
-      cloudTranscriptionMode: "openwhispr",
-      cloudReasoningMode: "openwhispr",
-      isSignedIn: "true",
-    });
-    assert.equal(state.meetingTranscriptionMode, "openwhispr");
-    assert.equal(state.noteFormattingMode, "openwhispr");
-  });
 
   await t.test("a profile that ran 1.6.8 before 1.6.10 was already right", async () => {
     const { state } = await load({
@@ -242,13 +226,13 @@ test("Note Recording modes survive the follow-flag migration", async (t) => {
     "a fresh install gets the default modes from the copy and nothing else",
     async () => {
       const { state } = await load({});
-      assert.equal(storage.getItem("meetingTranscriptionMode"), "openwhispr");
-      assert.equal(storage.getItem("noteFormattingMode"), "openwhispr");
+      assert.equal(storage.getItem("meetingTranscriptionMode"), "local");
+      assert.equal(storage.getItem("noteFormattingMode"), "local");
       assert.equal(storage.getItem("meetingUseLocalWhisper"), null);
       assert.equal(storage.getItem("meetingCloudTranscriptionMode"), null);
       assert.equal(storage.getItem("noteFormattingCloudMode"), null);
       assert.equal(storage.getItem("meetingFollowsTranscription"), "false", "latched empty");
-      assert.equal(state.meetingTranscriptionMode, "openwhispr");
+      assert.equal(state.meetingTranscriptionMode, "local");
       assert.equal(countWrites("meetingTranscriptionMode"), 1, "the copy, nothing after it");
       assert.equal(countWrites("noteFormattingMode"), 1);
     }
@@ -291,23 +275,6 @@ test("Note Recording modes survive the follow-flag migration", async (t) => {
     }
   });
 
-  await t.test("a latched cloud profile keeps the cloud it chose", async () => {
-    const { state } = await load({
-      ...LATCHED_LOCAL,
-      transcriptionMode: "openwhispr",
-      useLocalWhisper: "false",
-      meetingUseLocalWhisper: "false",
-      meetingCloudTranscriptionMode: "openwhispr",
-      noteFormattingCloudMode: "openwhispr",
-    });
-    assert.equal(storage.getItem("meetingTranscriptionMode"), "openwhispr", "persisted");
-    assert.equal(state.meetingTranscriptionMode, "openwhispr", "reconstructed, not localized");
-    // A cloud reasoning snapshot is left absent, so note formatting keeps
-    // following dictation cleanup. Same effective value here, no pin.
-    assert.equal(storage.getItem("noteFormattingMode"), null);
-    assert.equal(state.noteFormattingMode, "openwhispr");
-  });
-
   // groq has no streaming model, so Note Recording will refuse it — parity with
   // the 1.6.8 cohort, and away from our servers. Assert the mode, not the throw.
   await t.test("a latched BYOK profile is re-derived to its own provider", async () => {
@@ -323,35 +290,13 @@ test("Note Recording modes survive the follow-flag migration", async (t) => {
     const resolved = mod.selectResolvedMeetingTranscription(state);
     assert.equal(resolved.transcriptionMode, "providers");
     assert.equal(resolved.cloudTranscriptionProvider, "groq");
-    // The transcription side reconstructs every mode, because an absent
-    // `meetingTranscriptionMode` routes to OpenWhispr Cloud. The reasoning side
-    // does not: an absent `noteFormattingMode` follows dictation cleanup, so
-    // pinning a cloud snapshot would move a since-local user to a third party.
+    // The transcription side reconstructs every mode. The reasoning side does
+    // not: pinning a third-party snapshot would move a since-local user to it.
     assert.equal(storage.getItem("noteFormattingMode"), null, "cloud snapshot not pinned");
     assert.equal(writes.includes("noteFormattingMode"), false);
   });
 
-  // The reasoning-side leak the heal exists to close: the snapshot is local, but
-  // dictation cleanup has since moved to OpenWhispr Cloud, and an absent
-  // `noteFormattingMode` follows it there.
-  await t.test(
-    "a local reasoning snapshot is pinned before cleanup drags it cloud-ward",
-    async () => {
-      const { mod, state } = await load({
-        ...LATCHED_LOCAL,
-        cleanupMode: "openwhispr",
-        cleanupCloudMode: "openwhispr",
-        isSignedIn: "true",
-      });
-      assert.equal(storage.getItem("noteFormattingMode"), "local");
-      assert.equal(mod.selectResolvedNoteFormatting(state).mode, "local");
-      assert.equal(mod.selectIsCloudNoteFormattingMode(state), false, "not our servers");
-      assert.equal(state.cleanupMode, "openwhispr", "dictation cleanup untouched");
-    }
-  );
-
-  // Mirror of the case above, snapshot cloud-ward: leaving the key absent keeps
-  // today's behavior, which is to follow dictation cleanup.
+  // A third-party snapshot is left absent, so note formatting stays local.
   await t.test("a cloud reasoning snapshot never overrides a since-local cleanup", async () => {
     const { mod, state } = await load({
       ...LATCHED_LOCAL,
@@ -362,37 +307,32 @@ test("Note Recording modes survive the follow-flag migration", async (t) => {
       cleanupModel: "qwen3-8b",
     });
     assert.equal(storage.getItem("noteFormattingMode"), null);
-    const overrides = buildNoteFormattingOverrides(
-      mod.selectResolvedNoteFormatting(state),
-      mod.selectIsCloudNoteFormattingMode(state)
-    );
-    // processText treats an override carrying no provider as implicit cleanup
-    // and dispatches from the cleanup scope, which is local.
-    assert.equal(overrides.provider, undefined, "no pin, so no anthropic dispatch");
+    const overrides = buildNoteFormattingOverrides(mod.selectResolvedNoteFormatting(state));
+    assert.equal(overrides.provider, "local", "no anthropic dispatch");
   });
 
   await t.test(
     "the heal reads the Note Recording snapshot, not today's dictation keys",
     async () => {
-      // Dictation moved to the cloud after 1.6.10; Note Recording's copy still says local.
+      // Dictation moved to a provider after 1.6.10; Note Recording's copy still says local.
       const { state } = await load({
         ...LATCHED_LOCAL,
-        transcriptionMode: "openwhispr",
+        transcriptionMode: "providers",
         useLocalWhisper: "false",
-        cloudTranscriptionMode: "openwhispr",
+        cloudTranscriptionMode: "byok",
       });
       assert.equal(state.meetingTranscriptionMode, "local");
-      assert.equal(state.transcriptionMode, "openwhispr", "dictation untouched");
+      assert.equal(state.transcriptionMode, "providers", "dictation untouched");
     }
   );
 
   await t.test("an explicit Note Recording choice is never overwritten", async () => {
-    for (const mode of ["openwhispr", "providers", "local"]) {
+    for (const mode of ["providers", "local"]) {
       const { state } = await load({
         ...LATCHED_LOCAL,
         meetingTranscriptionMode: mode,
         meetingUseLocalWhisper: String(mode === "local"),
-        meetingCloudTranscriptionMode: mode === "openwhispr" ? "openwhispr" : "byok",
+        meetingCloudTranscriptionMode: "byok",
         noteFormattingMode: mode,
       });
       assert.equal(state.meetingTranscriptionMode, mode);
@@ -408,7 +348,7 @@ test("Note Recording modes survive the follow-flag migration", async (t) => {
     const { noteFormattingCloudMode, meetingUseLocalWhisper, ...seed } = LATCHED_LOCAL;
     const { state } = await load({ ...seed, noteFormattingProvider: "anthropic" });
     assert.equal(storage.getItem("noteFormattingMode"), null);
-    assert.equal(state.noteFormattingMode, "openwhispr", "store default, not derived");
+    assert.equal(state.noteFormattingMode, "local", "store default, not derived");
     assert.equal(writes.includes("noteFormattingMode"), false);
   });
 
@@ -435,12 +375,12 @@ test("Note Recording modes survive the follow-flag migration", async (t) => {
   });
 
   await t.test("a copied mode-less-toggle desync follows the deliberate local flag", async () => {
-    for (const mode of ["openwhispr", "providers"]) {
+    for (const mode of ["providers"]) {
       const { mod, state } = await load({
         ...LATCHED_LOCAL,
         meetingTranscriptionMode: mode,
         meetingUseLocalWhisper: "true",
-        meetingCloudTranscriptionMode: mode === "openwhispr" ? "openwhispr" : "byok",
+        meetingCloudTranscriptionMode: "byok",
       });
       assert.equal(state.meetingTranscriptionMode, "local", `${mode} → local`);
       assert.equal(meetingRoute(mod, state).provider, "local");

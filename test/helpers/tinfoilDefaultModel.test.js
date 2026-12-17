@@ -54,55 +54,7 @@ test("tinfoil default model follows the glm-5-3 replacement", async (t) => {
   });
 });
 
-// Tinfoil's catalog is fetched live and cached, so its order is Tinfoil's, not
-// ours. Anything that resolves a default from list position lands on whatever
-// the enclave happens to serve first — deepseek-v4-1-flash today.
-test("a cached catalog does not displace the named Tinfoil default", async (t) => {
-  installBrowserGlobals(t, {
-    initialStorage: {
-      _llmScopeKeysMigrated: "1",
-      tinfoilModels: JSON.stringify({ models: LIVE_CATALOG, fetchedAt: Date.now() }),
-      cleanupMode: "providers",
-      cleanupProvider: "openai",
-      cleanupModel: "gpt-5-mini",
-    },
-  });
-  const vite = await createRendererServer(t, {
-    cachePrefix: "openwhispr-tinfoil-cached-default-test-",
-  });
-  // Loading the registry applies the cached list, exactly as app startup does.
-  await vite.ssrLoadModule("/models/ModelRegistry.ts");
-  const { useSettingsStore, selectPolicyEffectiveSettings } = await vite.ssrLoadModule(
-    "/stores/settingsStore.ts"
-  );
-
-  const effective = selectPolicyEffectiveSettings(useSettingsStore.getState(), {
-    status: "managed",
-    appVersion: "1.9.2",
-    policy: {
-      version: 1,
-      transcription: { allowedModes: ["local"], allowedByokProviders: [] },
-      llm: {
-        allowedModes: ["providers"],
-        allowedByokProviders: ["tinfoil"],
-        allowedEnterpriseProviders: [],
-      },
-      features: { agentEnabled: true, webSearchEnabled: true },
-      sharing: { externalLinkSharing: "allowed" },
-      dataRetention: {
-        audioRetentionMaxDays: null,
-        localHistoryMode: "user_choice",
-        cloudBackupAllowed: true,
-      },
-      minAppVersion: null,
-    },
-  });
-
-  assert.equal(effective.cleanupProvider, "tinfoil");
-  assert.equal(effective.cleanupModel, "glm-5-3");
-});
-
-test("policy fallback and provider memory follow Tinfoil's live catalog when its seed default retires", async (t) => {
+test("provider memory follows Tinfoil's live catalog when its seed default retires", async (t) => {
   const live = [{ id: "live-new-model", name: "Live model", description: "Fixture" }];
   installBrowserGlobals(t, {
     initialStorage: {
@@ -115,39 +67,8 @@ test("policy fallback and provider memory follow Tinfoil's live catalog when its
   });
   const vite = await createRendererServer(t, { cachePrefix: "registry-tinfoil-overlay-" });
   const registry = await vite.ssrLoadModule("/models/ModelRegistry.ts");
-  const { useSettingsStore, selectPolicyEffectiveSettings } = await vite.ssrLoadModule(
-    "/stores/settingsStore.ts"
-  );
-  const snapshot = {
-    status: "managed",
-    appVersion: "1.10.3",
-    policy: {
-      version: 1,
-      transcription: { allowedModes: ["local"], allowedByokProviders: [] },
-      llm: {
-        allowedModes: ["providers"],
-        allowedByokProviders: ["tinfoil"],
-        allowedEnterpriseProviders: [],
-      },
-      features: { agentEnabled: true, webSearchEnabled: true },
-      sharing: { externalLinkSharing: "allowed" },
-      dataRetention: {
-        audioRetentionMaxDays: null,
-        localHistoryMode: "user_choice",
-        cloudBackupAllowed: true,
-      },
-      minAppVersion: null,
-    },
-  };
-  assert.equal(
-    selectPolicyEffectiveSettings(useSettingsStore.getState(), snapshot).cleanupModel,
-    "live-new-model"
-  );
+  const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
   registry.applyTinfoilModels([{ id: "live-next-model", name: "Next", description: "Fixture" }]);
-  assert.equal(
-    selectPolicyEffectiveSettings(useSettingsStore.getState(), snapshot).cleanupModel,
-    "live-next-model"
-  );
   useSettingsStore
     .getState()
     .switchReasoningProvider("dictationCleanup", "tinfoil", "live-next-model");

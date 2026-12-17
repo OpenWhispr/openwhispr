@@ -10,8 +10,6 @@ const GEMINI_4_MODELS = ["gemini-4-neon", "gemini-4-hydrogen"];
 async function setup(t) {
   installBrowserGlobals(t);
   const vite = await createRendererServer(t, { cachePrefix: "openwhispr-custom-gemini-" });
-  const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
-  usePolicyStore.setState({ status: "unmanaged", appVersion: "1.10.4", policy: null });
   // The native catalog advertises fewer effort levels than Google's compatibility endpoint.
   const store = await vite.ssrLoadModule("/models/registryData.js");
   const data = structuredClone(store.getRegistrySnapshot().data);

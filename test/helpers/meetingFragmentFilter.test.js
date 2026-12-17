@@ -24,7 +24,6 @@ const {
   describeLocalChunk,
 } = require("../../src/helpers/meetingLocalChunk");
 const { isSystemEchoCandidate } = require("../../src/helpers/meetingMicHoldback");
-const { createMeetingUsageMeter } = require("../../src/helpers/meetingUsageMeter");
 
 test("a short fragment in a script the meeting language doesn't use is dropped", () => {
   for (const fragment of ["어.", "Да.", "うん。", "是啊。", "음."]) {
@@ -120,7 +119,6 @@ function streamingHarness({ language, spokenLanguages, onSegment = () => {} }) {
   const noSuppression = { suppress: false, reason: null };
   const context = {
     DeepgramStreaming,
-    createMeetingUsageMeter,
     _meetingMicStreaming: streams.mic,
     _meetingSystemStreaming: streams.system,
     windowManager: { controlPanelWindow: win },
@@ -247,6 +245,7 @@ async function recordingHarness(t, { language = "en", spokenLanguages } = {}) {
           systemAudioMode: "native",
           systemAudioStrategy: "native",
         }),
+        checkModelStatus: async () => ({ success: true, downloaded: true }),
         meetingTranscriptionSetSystemAudioAvailable: async () => ({ success: true }),
         meetingTranscriptionStop: streaming.stop,
         updateNote: async (id, patch) => {
@@ -323,7 +322,6 @@ function localHarness({ language, text }) {
   const finals = [];
   const context = {
     self: {
-      _audioFeaturePolicy: { activeFailure: () => null },
       _resolveWhisperVadOptions: () => ({}),
       whisperManager: { transcribeLocalWhisper: async () => ({ success: true, text }) },
       _meetingHallucinationGuard: createMeetingHallucinationGuard({
@@ -352,7 +350,6 @@ function localHarness({ language, text }) {
     resolveMicChunkAction: () => ({ action: "send", reason: null }),
     pcm16ToWav: (pcm) => pcm,
     isSherpaLocalProvider: () => false,
-    assertMeetingAllowed: () => {},
     debugLogger: { debug() {} },
     removePendingMicFinalsFor: () => [],
     removeRacingMicEntriesFor: () => [],

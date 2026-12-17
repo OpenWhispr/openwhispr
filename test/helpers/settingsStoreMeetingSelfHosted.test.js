@@ -124,7 +124,7 @@ test("note recording has its own self-hosted server and never falls back to dict
 
       // A keyed Custom endpoint clears remoteTranscriptionUrl; Note Recording keeps its working mode.
       const keyed = await load({
-        meetingTranscriptionMode: "openwhispr",
+        meetingTranscriptionMode: "local",
         meetingFollowsTranscription: "false",
       });
       keyed.store.getState().setCloudTranscriptionBaseUrl("https://proxy.example.com/v1");
@@ -135,7 +135,7 @@ test("note recording has its own self-hosted server and never falls back to dict
         cloudTranscriptionProvider: "custom",
         cloudTranscriptionModel: "proxy-whisper",
       });
-      assert.equal(keyed.store.getState().meetingTranscriptionMode, "openwhispr");
+      assert.equal(keyed.store.getState().meetingTranscriptionMode, "local");
     }
   );
 });

@@ -37,6 +37,7 @@ test("automatic start revoked during access checks never opens capture", async (
           checking.resolve();
           return access.promise;
         },
+        checkModelStatus: async () => ({ success: true, downloaded: true }),
         meetingTranscriptionStart: async () => {
           captures++;
           throw new Error("unexpected start");
@@ -118,6 +119,7 @@ async function pendingStartup(
       requested.resolve();
       return ready.promise;
     },
+    checkModelStatus: async () => ({ success: true, downloaded: true }),
     meetingTranscriptionStart: (options) => {
       mainStarts += 1;
       sessionId = options.sessionId;
@@ -547,6 +549,7 @@ for (const [name, failure, expectedError] of [
     const stopMain = t.mock.fn(async () => ({ success: true }));
     const api = {
       checkSystemAudioAccess: async () => LOOPBACK,
+      checkModelStatus: async () => ({ success: true, downloaded: true }),
       meetingTranscriptionStart: (args) => {
         sessionId = args.sessionId;
         startedMain.resolve();
@@ -942,6 +945,7 @@ test("automatic consent stays live while both prewarm and microphone selection a
     window: {
       electronAPI: {
         meetingTranscriptionPrepare: () => ready.promise,
+        checkModelStatus: async () => ({ success: true, downloaded: true }),
         meetingTranscriptionStart: async () => {
           captures.push("main");
           return CONNECTED;
@@ -1017,6 +1021,7 @@ for (const nativeCapture of [false, true]) {
             status: nativeCapture ? "granted" : "unsupported",
             granted: nativeCapture,
           }),
+          checkModelStatus: async () => ({ success: true, downloaded: true }),
           meetingTranscriptionStart: async () => {
             mainStarts++;
             return { success: true, systemAudioMode: strategy, systemAudioStrategy: strategy };
@@ -1080,6 +1085,7 @@ for (const automatic of [false, true]) {
               status: "granted",
               granted: true,
             }),
+            checkModelStatus: async () => ({ success: true, downloaded: true }),
             meetingTranscriptionStart: () => {
               calls.push("main");
               connecting.resolve();
@@ -1173,6 +1179,11 @@ test("superseded prepareTranscription awaits meetingTranscriptionCancel before t
 
   installMicCaptureGlobals(t);
   installBrowserGlobals(t, {
+    initialStorage: {
+      meetingFollowsTranscription: "false",
+      meetingTranscriptionMode: "providers",
+      meetingCloudTranscriptionProvider: "corti",
+    },
     window: {
       electronAPI: {
         meetingTranscriptionPrepare: () => {

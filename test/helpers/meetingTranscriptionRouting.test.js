@@ -42,12 +42,6 @@ const baseOptions = {
   selectedProvider: "tinfoil",
   selectedModel: "voxtral-mini-4b-realtime",
   byokProviders,
-  managedProviders: [
-    {
-      id: "assemblyai",
-      models: [{ id: "universal-streaming", default: true }],
-    },
-  ],
   cortiEnvironment: "us",
   cortiTenant: "tenant",
   keyterms: ["OpenWhispr"],
@@ -188,43 +182,6 @@ test("local mode wins over stale cloud provider state", async () => {
   );
 });
 
-test("managed mode ignores stale BYOK state and forwards keyterms", async () => {
-  const { resolveMeetingTranscriptionOptions } = await load();
-
-  assert.deepEqual(
-    resolveMeetingTranscriptionOptions({
-      ...baseOptions,
-      transcriptionMode: "openwhispr",
-    }),
-    {
-      provider: "assemblyai-realtime",
-      model: "universal-streaming",
-      mode: "openwhispr",
-      language: "en",
-      keyterms: ["OpenWhispr"],
-    }
-  );
-});
-
-test("managed mode keeps its established OpenAI default before the catalog loads", async () => {
-  const { resolveMeetingTranscriptionOptions } = await load();
-
-  assert.deepEqual(
-    resolveMeetingTranscriptionOptions({
-      ...baseOptions,
-      transcriptionMode: "openwhispr",
-      managedProviders: null,
-    }),
-    {
-      provider: "openai-realtime",
-      model: "gpt-4o-mini-transcribe",
-      mode: "openwhispr",
-      language: "en",
-      keyterms: ["OpenWhispr"],
-    }
-  );
-});
-
 test("Corti keeps the meeting-specific connection settings", async () => {
   const { resolveMeetingTranscriptionOptions } = await load();
 
@@ -327,21 +284,6 @@ test("gpt-live-transcribe routes Note Recording through BYOK OpenAI Realtime", a
     }).model,
     "gpt-4o-mini-transcribe"
   );
-  const managedCatalogs = [
-    null,
-    [{ id: "openai", models: [{ id: "gpt-4o-mini-transcribe", default: true }] }],
-  ];
-  for (const managedProviders of managedCatalogs) {
-    assert.equal(
-      resolveMeetingTranscriptionOptions({
-        ...baseOptions,
-        transcriptionMode: "openwhispr",
-        managedProviders,
-        selectedModel: "gpt-live-transcribe",
-      }).model,
-      "gpt-4o-mini-transcribe"
-    );
-  }
 });
 
 test("BYOK ElevenLabs streams Scribe Realtime with the dictionary as keyterms", async () => {
@@ -364,7 +306,7 @@ test("BYOK ElevenLabs streams Scribe Realtime with the dictionary as keyterms", 
   );
 });
 
-test("managed and BYOK Gemini route to gemini-realtime and merge dictionary + attendee keyterms", async () => {
+test("BYOK Gemini routes to gemini-realtime and merges dictionary + attendee keyterms", async () => {
   const {
     resolveMeetingTranscriptionOptions,
     mergeMeetingKeyterms,
@@ -373,25 +315,6 @@ test("managed and BYOK Gemini route to gemini-realtime and merge dictionary + at
   const { extractAttendeeKeytermNames } = await import("../../src/utils/noteAttendees.ts");
 
   assert.ok(MEETING_STREAMING_PROVIDER_IDS.includes("gemini"));
-
-  // Managed provider returned as `{ id: "gemini", model: "gemini-3.5-transcribe-live" }`
-  // (without a `models` array) still resolves cleanly.
-  assert.deepEqual(
-    resolveMeetingTranscriptionOptions({
-      ...baseOptions,
-      transcriptionMode: "openwhispr",
-      managedProviders: [{ id: "gemini", model: "gemini-3.5-transcribe-live" }],
-      keyterms: ["OpenWhispr", "Gizmo"],
-      attendeeNames: ["Priya Nair", "openwhispr", "Tomasz Kowalski"],
-    }),
-    {
-      provider: "gemini-realtime",
-      model: "gemini-3.5-transcribe-live",
-      mode: "openwhispr",
-      language: "en",
-      keyterms: ["OpenWhispr", "Gizmo", "Priya Nair", "Tomasz Kowalski"],
-    }
-  );
 
   // BYOK Gemini routes to gemini-realtime with keyterms + attendee names,
   // offering both gemini-transcribe-live-1 (default first streaming entry) and gemini-3.5-transcribe-live.

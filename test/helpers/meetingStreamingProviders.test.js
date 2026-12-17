@@ -87,11 +87,6 @@ test("note recording sends a language only Sarvam transcribes to Sarvam alone", 
     });
     assert.equal(route.language, selectedProvider === "sarvam" ? "or" : undefined);
   }
-  const cloud = resolveMeetingTranscriptionOptions({
-    transcriptionMode: "openwhispr",
-    language: "or",
-  });
-  assert.equal(cloud.language, undefined);
   const local = resolveMeetingTranscriptionOptions({
     transcriptionMode: "local",
     localProvider: "whisper",
@@ -239,34 +234,26 @@ test("connection identity follows key saves exactly when the token comes from a 
   for (const provider of Object.keys(STREAMING_CLIENT_BY_PROVIDER).filter(
     (id) => id !== "enterprise-realtime"
   )) {
-    for (const mode of ["byok", "openwhispr"]) {
-      let readsSavedKey = false;
-      const savedKey = () => {
-        readsSavedKey = true;
-        return "key";
-      };
-      const options = { provider, mode, purpose: "meeting" };
-      const token = fetchRealtimeTokenForProvider(
-        provider,
-        {
-          environmentManager: new Proxy({}, { get: () => savedKey }),
-          proxyFetch: async () => ({ ok: true, json: async () => ({ token: "token" }) }),
-          postServerToken: async () => ({ token: "token", clientSecret: "token" }),
-          mintCortiToken: async () => ({ token: savedKey() }),
-        },
-        options
-      );
-      if (provider === "sarvam-realtime" && mode !== "byok") {
-        await assert.rejects(token, /personal API key/);
-      } else {
-        await token;
-      }
-      assert.equal(
-        getMeetingConnectionKey(options, 1) !== getMeetingConnectionKey(options, 2),
-        readsSavedKey,
-        `${provider} (${mode})`
-      );
-    }
+    let readsSavedKey = false;
+    const savedKey = () => {
+      readsSavedKey = true;
+      return "key";
+    };
+    const options = { provider, mode: "byok", purpose: "meeting" };
+    await fetchRealtimeTokenForProvider(
+      provider,
+      {
+        environmentManager: new Proxy({}, { get: () => savedKey }),
+        proxyFetch: async () => ({ ok: true, json: async () => ({ token: "token" }) }),
+        mintCortiToken: async () => ({ token: savedKey() }),
+      },
+      options
+    );
+    assert.equal(
+      getMeetingConnectionKey(options, 1) !== getMeetingConnectionKey(options, 2),
+      readsSavedKey,
+      provider
+    );
   }
 });
 
@@ -308,35 +295,6 @@ test("elevenlabs-realtime resolves to the ElevenLabs client and Note Recording o
     getMeetingConnectionKey(options, 1),
     getMeetingConnectionKey({ ...options, keyterms: ["B"] }, 1),
     "a dictionary change makes a new connection"
-  );
-});
-
-test("enterprise meeting reuse is scoped to workspace, profile and credential generation", async () => {
-  const { getMeetingConnectionKey } = await load();
-  const options = {
-    provider: "enterprise-realtime",
-    mode: "enterprise",
-    managedContext: { workspaceId: "workspace-a", generation: 1 },
-    enterpriseConnection: {
-      endpoint: "wss://gateway.test/realtime",
-      protocol: "openai-transcription-ga",
-    },
-  };
-  const original = getMeetingConnectionKey(options, 1);
-  assert.notEqual(original, getMeetingConnectionKey(options, 2));
-  assert.notEqual(
-    original,
-    getMeetingConnectionKey(
-      { ...options, managedContext: { workspaceId: "workspace-b", generation: 1 } },
-      1
-    )
-  );
-  assert.notEqual(
-    original,
-    getMeetingConnectionKey(
-      { ...options, managedContext: { workspaceId: "workspace-a", generation: 2 } },
-      1
-    )
   );
 });
 
