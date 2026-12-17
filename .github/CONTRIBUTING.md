@@ -59,31 +59,11 @@ To add, retire or correct a model, follow its
 [`CONTRIBUTING.md`](../model-registry/CONTRIBUTING.md); a model that also needs app code
 goes in the same pull request as that code.
 
-### CI scope and required checks
+### CI
 
-PR checks follow the files changed:
-
-| Changed files                                                                          | Application checks |
-| -------------------------------------------------------------------------------------- | ------------------ |
-| Desktop files at the repository root, including its dependencies and workflows         | Desktop only       |
-| `model-registry/**`                                                                    | Registry, Desktop  |
-| The model registry workflows                                                           | Registry only      |
-| Shared CI routing, CodeQL configuration, Dependabot configuration, or `.gitattributes` | All                |
-
-Small routing and status jobs run on every PR. They let required checks finish
-successfully when an application is unaffected, without installing or building it.
-CodeQL runs only when desktop files change; its weekly scan always runs.
-Desktop documentation changes run quality checks but do not trigger packaging.
-
-Repository maintainers should require **Desktop CI**, **CodeQL CI**,
-and **lockfile-lint** in the GitHub ruleset, replacing individual build/matrix checks.
-Also require GitHub's **CodeQL** code-scanning results check (or a CodeQL code-scanning
-merge-protection rule). **CodeQL CI** only confirms that the selected scans completed;
-it does not enforce alert severity. Retain the security-results check to block new
-high/critical findings. Require review before merging,
-including explicit review of workflow and dependency changes, and enable approval
-for workflows from outside contributors. Ruleset settings are managed on GitHub;
-adding these workflow files does not configure them automatically.
+One workflow, [`ci.yml`](workflows/ci.yml), runs on every pull request and every
+push to `main`: `npm run quality-check` (model registry, lint, format, typecheck)
+and `npm test`.
 
 ## Thanks
 

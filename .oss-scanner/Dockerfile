@@ -1,7 +1,7 @@
 # Build image for Anthropic's OSS Scanner (https://github.com/anthropics/oss-scanner).
 # The scanner builds this with the repository as the build context and network access, then audits the
 # result offline, so everything the tests need is installed here. It mirrors the Linux jobs in
-# .github/workflows/build-and-notarize.yml.
+# .github/workflows/ci.yml.
 FROM node:24-bookworm
 
 # ELECTRON_OVERRIDE_DIST_PATH keeps require("electron") from throwing without the Electron download (tests

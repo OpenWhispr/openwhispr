@@ -41,19 +41,16 @@ A downloadable file is located by its URL or Hugging Face revision and proven by
 
 A file without a hash can be given one first, then moved. File name, folder, engine type, quantization and context length identify the artifact and cannot change.
 
-Request settings (`tokenParam`, `supportsTemperature`, `supportsThinking`, `disableThinking`, `supportsVision`, `supportsTools`, `reasoningEffort`, `thinkingFloor`, `thinkingOff`) can change, but a wrong one breaks every request. CI lists such changes and fails until a maintainer checks them and adds the `capability-change` label. It must be someone other than the pull request's author. The label covers the commits it was added to: after a push, a reopen or another label change the check fails again until a maintainer removes the label and adds it back, so add it last.
+Request settings (`tokenParam`, `supportsTemperature`, `supportsThinking`, `disableThinking`, `supportsVision`, `supportsTools`, `reasoningEffort`, `thinkingFloor`, `thinkingOff`) can change, but a wrong one breaks every request: check each one before merging.
 
 ## What CI checks
 
-On every pull request that changes this folder (the `Model registry` workflow), without access to the signing key:
+This repository's CI (`.github/workflows/ci.yml`) runs `npm run model-registry:verify` as part of `quality-check`: the app's bundled copy equals this folder, the catalog is valid, and every released reader accepts it. `npm test` runs this folder's tests with the app's.
 
-1. `npm test` and `npm run validate`: the catalog is valid, unknown fields are rejected, and every model the app bundles is still present.
-2. `scripts/check-compat.cjs`: every released app's reader (plus this repository's own) accepts the catalog, keeps its bundled models, finds every default, and can read every entry not excluded by `minAppVersion`.
-3. `scripts/check-previous.cjs`: the catalog is a valid next step from the live publication, and request-setting changes carry the `capability-change` label.
-4. `scripts/check-artifacts.cjs`: every new or changed download exists at its source with the declared hash and size. GGUF files must start with the GGUF header, and Hugging Face files must come from a trusted publisher.
-5. A publishing dry run (`REGISTRY_DRY_RUN=1 node scripts/publish.cjs`): the catalog is signed with a key made for that run, verified and committed to a local copy of the published branch. Nothing is pushed, so a change that would break publishing fails before it merges.
+The online checks are not run by CI. Run them by hand before merging a change that adds or moves a download, or changes a request setting:
 
-The desktop checks run on the same pull request: they prove the app's bundled copy equals this folder, then run the app's tests and this folder's tests together.
+- `node model-registry/scripts/check-artifacts.cjs`: every new or changed download exists at its source with the declared hash and size. GGUF files must start with the GGUF header, and Hugging Face files must come from a trusted publisher.
+- `node model-registry/scripts/check-previous.cjs`: the catalog is a valid next step from the live publication.
 
 ## How the app reads a publication
 
@@ -62,6 +59,8 @@ Apps read leniently: a field they do not know is dropped, an entry they cannot u
 When a change alters the reader (`lib/schema.cjs`, `lib/envelope.cjs` or `lib/registrySelection.js`), add the new reader under `compat/clients/` in the same pull request (see CONTRIBUTING.md). `npm run model-registry:verify` fails without it, so the pull request cannot merge.
 
 ## Publication and recovery
+
+This repository does not publish the catalog. Installed apps read the publication on `OpenWhispr/openwhispr`'s `model-registry-published` branch; the rest of this section describes how that upstream repository publishes it.
 
 `Publish model registry` runs when a commit on `main` changes this folder, and never as part of an app release. It repeats the tests, the catalog validation and the reader and download checks in a job that has no key, waits for a reviewer in the protected `registry-publish` environment, then verifies the published branch, signs with Ed25519, and pushes to this repository's `model-registry-published` branch:
 
@@ -83,4 +82,4 @@ A publication must keep testing every reader the last one was tested with. To st
 
 `REGISTRY_SIGNING_KEY` and the two deploy keys (one that may update `model-registry-published`, one for the mirror) live only in the `registry-publish` environment, which is limited to `main` and needs a reviewer's approval for every run; pull requests and other workflows never see them. Only public keys are checked in (`trusted-keys.json`). A second, offline recovery key is held separately by the maintainer; switching the signer to it, or recovering from a stolen key, needs an app release that trusts the new key. Apps refuse a version number more than 10,000 above the one they hold, so a stolen key cannot lock them out with one huge number.
 
-This registry does not replace API inference routing, organisation policy catalogs, admin required-model choices, mobile catalogs or credential storage.
+This registry does not replace API inference routing, organisation policy catalogs, admin required-model choices or credential storage.
