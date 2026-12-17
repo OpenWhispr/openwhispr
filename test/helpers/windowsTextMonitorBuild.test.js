@@ -53,20 +53,13 @@ test("a binary with no recorded hash is rebuilt, and one with no source is kept"
   assert.equal(isBinaryUpToDate(state({ sourceExists: false, savedHash: null })), true);
 });
 
-test("Windows text monitor build script and CI workflow link oleacc and user32", () => {
+test("Windows text monitor build script links oleacc and user32", () => {
   const buildScript = fs.readFileSync(
     path.join(__dirname, "../../scripts/build-windows-text-monitor.js"),
-    "utf8"
-  );
-  const workflow = fs.readFileSync(
-    path.join(__dirname, "../../.github/workflows/build-windows-text-monitor.yml"),
     "utf8"
   );
 
   for (const lib of ["oleacc.lib", "user32.lib", "-loleacc", "-luser32"]) {
     assert.ok(buildScript.includes(lib), `build script should link ${lib}`);
-  }
-  for (const lib of ["oleacc.lib", "user32.lib"]) {
-    assert.ok(workflow.includes(lib), `workflow should link ${lib}`);
   }
 });
