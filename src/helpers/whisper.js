@@ -139,11 +139,20 @@ class WhisperManager extends EventEmitter {
     // Server manager for HTTP-based transcription
     this.serverManager = new WhisperServerManager();
     this.currentServerModel = null;
+    // An idle-unloaded server is gone on purpose: a wake from sleep must not
+    // load it back onto the GPU (onWakeFromSleep keys off currentServerModel).
+    // The next dictation starts it again and sets the model.
+    this.serverManager.on("idle-stop", () => {
+      this.currentServerModel = null;
+      this._giveFailedGpuAFreshStart();
+    });
     this.cachedVadModelPath = undefined;
     // A count, not a flag: dictations, uploads and retries can overlap
     this._activeTranscriptions = 0;
     this._rewarmInFlight = false;
     this._wakeGpuRetryTimer = null;
+    // Set by a wake with unload-when-idle on, until the next transcription
+    this._retryGpuAfterWake = false;
     this._cudaBinaryManager = null;
     this._vulkanBinaryManager = null;
 
@@ -342,6 +351,11 @@ class WhisperManager extends EventEmitter {
   }
 
   async _preWarmServer(settings) {
+    if (this.serverManager.unloadWhenIdle) {
+      debugLogger.debug("Skipping server pre-warm: unload when idle enabled");
+      return;
+    }
+
     // Pre-warm whisper-server if local mode enabled (eliminates 2-5s cold-start delay)
     const { localTranscriptionProvider, whisperModel } = settings;
     const gpuOptions = this.resolveGpuStartOptions();
@@ -537,6 +551,27 @@ class WhisperManager extends EventEmitter {
     const modelName = this.currentServerModel;
     const gpu = this.resolveGpuStartOptions();
     this.cancelWakeGpuRetry();
+    this._retryGpuAfterWake = sm.unloadWhenIdle;
+    // With unload-when-idle on, never reload onto the GPU on wake with nobody
+    // dictating — stop and clear currentServerModel instead so the next
+    // dictation warms it on demand.
+    if (
+      sm.unloadWhenIdle &&
+      !sm.isRemote &&
+      this._activeTranscriptions === 0 &&
+      !sm.hasIdleHolds?.() &&
+      (modelName || sm.process)
+    ) {
+      debugLogger.info(
+        "whisper-server unload-when-idle enabled, stopping on wake instead of re-warming",
+        {
+          model: modelName,
+        }
+      );
+      await this.stopServer();
+      this._giveFailedGpuAFreshStart();
+      return false;
+    }
     if (
       !shouldRewarmOnWake({
         isRemote: sm.isRemote,
@@ -556,8 +591,7 @@ class WhisperManager extends EventEmitter {
         this._scheduleWakeGpuRetry(modelName);
       } else {
         // No local server to reload: its next start tries the GPU
-        this.forgetSessionGpuFailures();
-        this.emit("gpu-status-changed");
+        this._giveFailedGpuAFreshStart();
       }
       return false;
     }
@@ -568,6 +602,14 @@ class WhisperManager extends EventEmitter {
     // from a proven backend, try once more a little later.
     if (rewarmed && this._sessionGpuFailures.size > 0) this._scheduleWakeGpuRetry(modelName);
     return rewarmed;
+  }
+
+  // With no server loaded, the next start is free to try this session's failed
+  // GPUs again. The cards re-read, since they still show the failures.
+  _giveFailedGpuAFreshStart() {
+    if (this._sessionGpuFailures.size === 0) return;
+    this.forgetSessionGpuFailures();
+    this.emit("gpu-status-changed");
   }
 
   _scheduleWakeGpuRetry(modelName) {
@@ -754,6 +796,12 @@ class WhisperManager extends EventEmitter {
       vadConfig: options.vadConfig || null,
     });
     this.currentServerModel = model;
+    // The first load after a wake can find the GPU not ready yet and fall back:
+    // try it again a little later, as a wake re-warm does.
+    if (this._retryGpuAfterWake) {
+      this._retryGpuAfterWake = false;
+      if (this._sessionGpuFailures.size > 0) this._scheduleWakeGpuRetry(model);
+    }
 
     // Convert audioBlob to Buffer if needed
     let audioBuffer;

@@ -1,5 +1,6 @@
 const { BrowserWindow, Menu, screen } = require("electron");
 const debugLogger = require("./debugLogger");
+const { i18nMain } = require("./i18nMain");
 const DragManager = require("./dragManager");
 const { isFromWindow } = require("./ipcSender");
 const { slackWindowTitle } = require("./connectors/slackWindowTitle");
@@ -218,6 +219,7 @@ class AgentWindowManager {
     const wasRecording = this.isRecording();
     this.voiceState = state;
     this.windowManager.syncUserRecording();
+    this.windowManager.onAgentVoiceStateChanged?.(state);
     // The dictation window's own starts (a pill click, its menu) never pass
     // through main's hotkey guard, so it is told when the agent holds the mic.
     const main = this.windowManager.mainWindow;
@@ -226,11 +228,18 @@ class AgentWindowManager {
     }
   }
 
+  refreshLocalizedUi() {
+    if (this.window && !this.window.isDestroyed()) {
+      this.window.setTitle(i18nMain.t("agentWindow.title"));
+    }
+  }
+
   _ensureWindow() {
     if (this.window) return this.window;
     const win = new BrowserWindow({
       ...AGENT_WINDOW_CONFIG,
       ...AGENT_LAYOUT_SIZES.pill,
+      title: i18nMain.t("agentWindow.title"),
       // A macOS panel stays focusable from creation: making it focusable later
       // needs show(), which activates the app and can slide to another Space.
       focusable: this.platform === "darwin",
@@ -239,9 +248,14 @@ class AgentWindowManager {
     this.ready = false;
     win.setContentProtection(true);
     this.windowManager.registerExternalLinkHandlers(win, false);
+    win.webContents.on("did-finish-load", () => {
+      if (this.window === win) this.refreshLocalizedUi();
+    });
     win.webContents.on("context-menu", (_event, params) => {
       if (params?.selectionText?.trim()) {
-        Menu.buildFromTemplate([{ role: "copy" }]).popup({ window: win });
+        Menu.buildFromTemplate([{ role: "copy", label: i18nMain.t("common.copy") }]).popup({
+          window: win,
+        });
       }
     });
     win.on("close", (event) => {

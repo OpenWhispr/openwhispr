@@ -5,6 +5,7 @@ const {
   restoreSavedSnippetExpansions,
   expandSnippets,
   findSnippetTriggerRanges,
+  standaloneSnippetTrigger,
   getDictionaryHintWords,
   getDictionaryHintTiers,
   getEffectiveDictionaryWords,
@@ -224,6 +225,67 @@ test("multiple occurrences and unmatched text are preserved", () => {
 test("expandSnippets leaves the transcript unchanged when snippets is nullish", () => {
   assert.equal(expandSnippets("hello there", null), "hello there");
   assert.equal(expandSnippets("hello there", undefined), "hello there");
+});
+
+test("standaloneSnippetTrigger matches a lone trigger and drops a single trailing full stop", () => {
+  const snippets = [
+    { trigger: "my work email", replacement: "pat@example.com" },
+    { trigger: "メール", replacement: "pat@example.com" },
+    { trigger: "ईमेल", replacement: "pat@example.com" },
+    { trigger: "ایمیل", replacement: "pat@example.com" },
+  ];
+
+  assert.equal(standaloneSnippetTrigger("my work email", snippets), "my work email");
+  assert.equal(standaloneSnippetTrigger("  My work email.  ", snippets), "My work email");
+  assert.equal(standaloneSnippetTrigger("My work email .", snippets), "My work email");
+  assert.equal(standaloneSnippetTrigger("メール。", snippets), "メール");
+  assert.equal(standaloneSnippetTrigger("メール．", snippets), "メール");
+  assert.equal(standaloneSnippetTrigger("メール｡", snippets), "メール");
+  assert.equal(standaloneSnippetTrigger("メール︒", snippets), "メール");
+  assert.equal(standaloneSnippetTrigger("ईमेल।", snippets), "ईमेल");
+  assert.equal(standaloneSnippetTrigger("ایمیل۔", snippets), "ایمیل");
+});
+
+test("standaloneSnippetTrigger keeps meaningful punctuation, ellipses, and surrounding prose", () => {
+  const snippets = [{ trigger: "my work email", replacement: "pat@example.com" }];
+
+  assert.equal(standaloneSnippetTrigger("my work email?", snippets), null);
+  assert.equal(standaloneSnippetTrigger("my work email!", snippets), null);
+  assert.equal(standaloneSnippetTrigger("my work email...", snippets), null);
+  assert.equal(standaloneSnippetTrigger("my work email…", snippets), null);
+  assert.equal(standaloneSnippetTrigger("Send my work email.", snippets), null);
+  assert.equal(standaloneSnippetTrigger("my work email my work email", snippets), null);
+});
+
+test("standaloneSnippetTrigger preserves a period belonging to the matched trigger", () => {
+  const onlyDotted = [{ trigger: "v1.", replacement: "https://v1.example" }];
+  assert.equal(standaloneSnippetTrigger("v1.", onlyDotted), "v1.");
+  assert.equal(standaloneSnippetTrigger("v1..", onlyDotted), "v1.");
+
+  const overlapping = [
+    { trigger: "v1", replacement: "short" },
+    { trigger: "v1.", replacement: "https://v1.example" },
+  ];
+  assert.equal(standaloneSnippetTrigger("v1.", overlapping), "v1.");
+  assert.equal(standaloneSnippetTrigger("v1..", overlapping), "v1.");
+  assert.equal(standaloneSnippetTrigger("v1", overlapping), "v1");
+});
+
+test("standaloneSnippetTrigger matches decomposed Unicode and guards empty or nullish input", () => {
+  const snippets = [
+    { trigger: "café", replacement: "https://cafe.io" },
+    { trigger: "İmza", replacement: "Best regards,\nUmut" },
+  ];
+
+  assert.equal(standaloneSnippetTrigger("café.".normalize("NFD"), snippets), "café");
+  assert.equal(standaloneSnippetTrigger("İmza.".normalize("NFD"), snippets), "İmza");
+  assert.equal(standaloneSnippetTrigger("", snippets), null);
+  assert.equal(standaloneSnippetTrigger("   ", snippets), null);
+  assert.equal(standaloneSnippetTrigger(".", snippets), null);
+  assert.equal(standaloneSnippetTrigger(null, snippets), null);
+  assert.equal(standaloneSnippetTrigger(undefined, snippets), null);
+  assert.equal(standaloneSnippetTrigger("café.", null), null);
+  assert.equal(standaloneSnippetTrigger("café.", []), null);
 });
 
 test("getDictionaryHintWords returns empty list on nullish, empty, or partial settings", () => {

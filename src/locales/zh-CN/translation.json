@@ -7,6 +7,11 @@
       "uiDescription": "选择 OpenWhispr 界面使用的语言",
       "transcriptionLabel": "转录语言",
       "transcriptionDescription": "选择你说话的语言，以提高转录准确率",
+      "englishVariantLabel": "英语拼写（听写）",
+      "englishVariantDescription": "检测到英语时，对听写转录结果使用英式英语或美式英语拼写。",
+      "englishVariantAsTranscribed": "保持转录原样",
+      "englishVariantBritish": "英式英语 (UK)",
+      "englishVariantAmerican": "美式英语 (US)",
       "chineseScriptLabel": "中文书写（听写）",
       "chineseScriptDescription": "检测到中文时，将听写的转录结果转换为简体或繁体。口语听起来一样；Whisper 只会输出一种字形。",
       "chineseScriptAsTranscribed": "保持转录原样",
@@ -82,11 +87,15 @@
     "learnMore": "了解更多",
     "sendFeedback": "发送反馈...",
     "file": "文件",
-    "closeWindow": "关闭窗口"
+    "closeWindow": "关闭窗口",
+    "edit": "编辑",
+    "view": "视图",
+    "window": "窗口"
   },
   "window": {
     "voiceRecorderTitle": "录音器",
-    "controlPanelTitle": "控制面板"
+    "controlPanelTitle": "控制面板",
+    "unavailable": "窗口不可用"
   },
   "dialog": {
     "openLink": {
@@ -118,6 +127,10 @@
         "devHint": "运行 `npm run compile:globe` 并重新构建应用以重新生成监听器。",
         "reinstallHint": "请尝试重新安装 OpenWhispr，如果问题仍然存在请联系技术支持。"
       }
+    },
+    "localDataWipe": {
+      "title": "OpenWhispr 无法删除全部数据",
+      "message": "你的组织要求 OpenWhispr 删除此设备上的数据，但有部分数据无法删除，因此 OpenWhispr 不会打开。请重启电脑后再次打开 OpenWhispr 重试。如果问题持续出现，请联系你的 IT 团队。"
     }
   },
   "hotkey": {
@@ -140,8 +153,11 @@
       "updateFailedCheckFormat": "无法将快捷键更新为 \"{{hotkey}}\"，请检查格式是否有效。",
       "trySuggestions": "建议尝试：{{suggestions}}",
       "slotConflict": "此快捷键已用于{{slot}}。",
-      "cosmicConfigReadOnly": "OpenWhispr 无法将快捷键保存到 COSMIC 配置中。请检查 ~/.config/cosmic 是否可写。"
-    }
+      "cosmicConfigReadOnly": "OpenWhispr 无法将快捷键保存到 COSMIC 配置中。请检查 ~/.config/cosmic 是否可写。",
+      "updateFailed": "无法更新快捷键：{{error}}"
+    },
+    "updated": "快捷键已更新为：{{hotkey}}",
+    "updatedVia": "快捷键已更新为：{{hotkey}}（通过 {{backend}}）"
   },
   "systemSettings": {
     "microphone": "请打开系统设置以配置麦克风权限。",
@@ -1031,6 +1047,10 @@
     }
   },
   "transcription": {
+    "unloadWhenIdle": {
+      "label": "空闲时卸载模型",
+      "help": "空闲 15 分钟后释放内存和显存，让笔记本的显卡可以休眠。启动应用或闲置后的首次转录会因重新加载模型而变慢。适用于所有使用本地 Whisper 的功能。"
+    },
     "modelCard": "模型卡",
     "deleteModel": {
       "title": "删除模型",
@@ -1086,6 +1106,14 @@
     },
     "zoom": {
       "premiumNote": "English Pro 需要 Zoom Scribe 高级模型权限。"
+    },
+    "gemini": {
+      "mode": "输出模式",
+      "verbatim": "逐字转写",
+      "smart": "智能整理",
+      "smartDescription": "直接去除语气词、修正口误并整理格式，无需额外的文本整理。可能会改写或省略部分原话。",
+      "cleanupTitle": "标准听写整理",
+      "cleanupDescription": "已由 Gemini Smart 处理。仅在启用自定义提示词或语气与风格时使用单独的整理模型。"
     }
   },
   "hooks": {
@@ -4479,6 +4507,10 @@
         "title": "尚未检测到会议音频",
         "description": "到目前为止，只有您的麦克风采集到声音。正在进行视频通话？请检查会议音频是否正在此电脑上播放且未被静音。正在进行现场录音？您可以忽略此提示——您的麦克风会采集房间内的声音。"
       },
+      "localTranscriptionLagging": {
+        "title": "本地转录进度落后",
+        "description": "音频仍在持续录制并分段转录，但实时转录可能会延迟出现。如果频繁出现此情况，请在设置中为下次录制选择更快的本地模型。"
+      },
       "micInput2": {
         "title": "您的麦克风可能接在输入 2",
         "description": "输入 1 没有声音，而输入 2 检测到语音。要将笔记录音切换到输入 2 吗？",
@@ -4710,28 +4742,6 @@
       "notAdded_one": "{{count}} 条笔记无法添加",
       "notAdded_other": "{{count}} 条笔记无法添加"
     },
-    "onboarding": {
-      "llm": {
-        "title": "配置 AI 模型",
-        "description": "操作使用 AI 来处理你的笔记。设置一个语言模型以开始使用。",
-        "configured": "AI 模型已配置"
-      },
-      "templates": {
-        "title": "模板和操作",
-        "description": "模板决定 AI 摘要的样式，从详细的会议记录到你自定义的章节。操作在笔记上运行，例如在聊天中起草跟进邮件。",
-        "builtInLabel": "你的模板",
-        "createTitle": "创建你的模板",
-        "createDescription": "描述你想要的摘要。你之后可以添加章节、更多模板和操作。",
-        "created": "已创建！"
-      },
-      "getStarted": "开始使用",
-      "systemAudio": {
-        "title": "系统音频",
-        "description": "在使用麦克风的同时捕获会议和其他应用程序的音频。",
-        "grant": "授予权限",
-        "enabled": "已启用"
-      }
-    },
     "realtimeBanner": {
       "message": "Pro 版可使用实时转录",
       "upgrade": "升级"
@@ -4773,14 +4783,14 @@
       "cancel": "取消",
       "pill": {
         "identifying": "正在识别发言者",
-        "notLabeled": "发言者未标记",
         "finalizing": "正在完成发言者识别…",
         "justYou": "只有你",
         "assumedHint": "默认 2 人——如有更多请调整",
         "assumedHintAuto": "默认 2 人——更多发言人会自动识别",
         "speakersLabel": "发言人数",
-        "labelToggle": "标记发言者",
-        "toggleAria": "切换本次录音的发言者识别",
+        "sharedMic": "共享麦克风",
+        "sharedMicAria": "在本次录音中区分共享同一麦克风的多位发言者",
+        "sharedMicTooltip": "适用于同一房间内有两人或更多人的情况：停止录音后区分各自的声音",
         "incAria": "增加预计发言人数",
         "decAria": "减少预计发言人数"
       },
@@ -4845,6 +4855,16 @@
       "invite": "邀请",
       "author": {
         "you": "你"
+      },
+      "emptyShowcase": {
+        "heading": "每条笔记都能做什么",
+        "customize": "自定义",
+        "templatesDescription": "定制 AI 总结笔记的结构——选择内置格式，或定义自己的章节。",
+        "browseTemplates": "浏览模板",
+        "actionsDescription": "在任意笔记上一键运行操作，起草跟进邮件、提取待办事项或精简摘要。",
+        "browseActions": "浏览操作",
+        "newTemplate": "新建",
+        "newAction": "新建"
       }
     },
     "assistantUndo": {
@@ -4911,7 +4931,6 @@
       "whenISay": "当我说出",
       "insertTextLabel": "插入文本",
       "slashHint": "输入 / 插入变量",
-      "previewLabel": "实时预览",
       "variablesCount_other": "{{count}} 个变量",
       "variables": {
         "buttonLabel": "变量",
@@ -4953,7 +4972,11 @@
       },
       "search": "搜索片段",
       "searchPlaceholder": "搜索片段…",
-      "variablesCount_one": "{{count}} 个变量"
+      "variablesCount_one": "{{count}} 个变量",
+      "expandEditor": "展开编辑器",
+      "collapseEditor": "收起编辑器",
+      "writeTab": "编辑",
+      "previewTab": "预览"
     },
     "emptyTitle": "向词典添加词语",
     "emptyDescription": "添加希望{{agentName}}始终识别正确的词：名字、工具、缩写。",
@@ -5495,6 +5518,10 @@
       "cleanupFailed": {
         "title": "清理失败",
         "description": "你的听写已直接粘贴，未经 AI 清理。"
+      },
+      "localDataWiped": {
+        "title": "你的组织已删除此设备上的 OpenWhispr 数据",
+        "description": "你已被移出组织的工作区，因此 OpenWhispr 已删除此前保存在此设备上的内容，并重新开始。"
       }
     },
     "mic": {
@@ -7392,7 +7419,9 @@
       "failedTitle_one": "无法移除 {{count}} 位成员",
       "failedTitle_other": "无法移除 {{count}} 位成员",
       "transferDone_one": "已将内容和 Teamspace 管理权限重新分配给 {{name}}。已移除 {{count}} 位成员。",
-      "transferDone_other": "已将内容和 Teamspace 管理权限重新分配给 {{name}}。已移除 {{count}} 位成员。"
+      "transferDone_other": "已将内容和 Teamspace 管理权限重新分配给 {{name}}。已移除 {{count}} 位成员。",
+      "wipeDevices": "清除其设备上的 OpenWhispr 数据",
+      "wipeDevicesHint": "下次 OpenWhispr 在此工作区为其管理的设备上连接时，会删除该设备上的所有笔记、录音和设置，包括其他账户的数据。"
     },
     "cancelInvitation": {
       "title": "取消发给 {{email}} 的邀请？",
@@ -7649,7 +7678,102 @@
       "customPrompt": "你正在为文本整理使用自定义提示词，因此这些语气不会应用到你的听写中。助手和聊天仍会使用它们。",
       "turnOnCleanup": "开启文本整理",
       "enabled": "启用语气与声音",
-      "enabledDescription": "文本整理、助手和聊天会为每类应用使用你的语气。关闭时使用标准语气。"
+      "enabledDescription": "文本整理、助手和聊天会为每类应用使用你的语气。关闭时使用标准语气。",
+      "customPromptWithRules": "你正在为文本整理使用自定义提示词，因此分类语气不会应用到你的听写中。下方的应用与网站规则仍会优先应用。"
+    },
+    "rules": {
+      "title": "应用与网站规则",
+      "description": "为特定应用和网站自定义写作风格、语言、翻译或粘贴行为。",
+      "addRule": "添加规则",
+      "emptyTitle": "暂无应用或网站规则",
+      "emptyDescription": "为 Cursor、Terminal 等应用或 github.com 等网站添加规则，自定义风格、跳过文本整理或更改输出方式。",
+      "saved": "规则已保存",
+      "deleted": "规则已删除",
+      "toggleRule": "切换 {{name}} 的规则",
+      "kind": {
+        "app": "应用",
+        "site": "网站"
+      },
+      "summary": {
+        "customStyle": "自定义风格",
+        "raw": "原文（不整理）",
+        "defaultStyle": "分类语气",
+        "translationOff": "关闭翻译",
+        "translateTo": "翻译为 {{language}}",
+        "copyOnly": "仅复制",
+        "autoPaste": "自动粘贴",
+        "keepInClipboard": "保留在剪贴板",
+        "autoLanguage": "自动检测"
+      },
+      "styleModes": {
+        "inherit": "默认",
+        "inheritSub": "分类",
+        "preset": "预设",
+        "presetSub": "语气",
+        "custom": "自定义",
+        "customSub": "风格说明",
+        "raw": "原文",
+        "rawSub": "不整理"
+      },
+      "examples": {
+        "technical": "技术文档",
+        "bullets": "要点列表",
+        "concise": "简洁直接"
+      },
+      "overrides": {
+        "title": "更多覆盖项",
+        "summary": "语言、翻译、粘贴",
+        "language": "语言",
+        "translation": "翻译",
+        "delivery": "输出方式",
+        "deliveryDefault": "默认",
+        "deliveryPaste": "粘贴",
+        "deliveryCopyOnly": "仅复制",
+        "keepInClipboard": "粘贴后保留在剪贴板中",
+        "globalDefault": "全局默认",
+        "forceOff": "强制关闭",
+        "translationRunsOn": "翻译运行位置：{{provider}}",
+        "translationUnavailable": "尚未设置翻译，因此此处的听写会保留原语言。请在 设置 → AI 模型 → 翻译 中设置。"
+      },
+      "dialog": {
+        "addTitle": "添加规则",
+        "editTitle": "编辑规则",
+        "subtitle": "为特定应用或网站自定义写作风格与行为。",
+        "targetLabel": "应用或网站",
+        "targetPlaceholder": "搜索应用或输入网站域名（如 github.com）",
+        "clearTarget": "清除选择",
+        "websites": "网站",
+        "installed": "已安装",
+        "matchWebsite": "匹配网站 {{host}}",
+        "matchCustomApp": "匹配应用“{{name}}”",
+        "websiteHint": "在 macOS 和 Windows 上按域名匹配浏览器标签页，在 Linux 上按网页标题匹配。",
+        "writingStyle": "写作风格",
+        "customPlaceholder": "描述在此处的排版或风格要求（在标准文本整理基础上叠加生效）...",
+        "examplesLabel": "示例：",
+        "rawDescription": "跳过文本整理，直接输出原始转写文本。",
+        "saveRule": "保存规则",
+        "duplicateTarget": "已存在针对 {{name}} 的规则。",
+        "cleanupOffHint": "文本整理当前已关闭——开启后预设和自定义风格才会生效。语言、翻译和输出方式覆盖仍会正常生效。",
+        "customEmptyHint": "请输入风格说明，或切换到“默认”以仅保存覆盖项。",
+        "inheritNeedsOverrideHint": "请选择一种写作风格，或在下方设置至少一项覆盖。",
+        "targetNeededHint": "请选择应用或网站以保存此规则。",
+        "customNeededHint": "请描述风格以保存此规则。",
+        "discardTitle": "您有未保存的更改",
+        "discardDescription": "打开现有规则会放弃你在此处输入的内容。",
+        "discard": "放弃",
+        "keepEditing": "继续编辑"
+      },
+      "edit": "编辑",
+      "undo": "撤销",
+      "limitReached": "已达到最多 {{max}} 条规则上限。请先删除一条现有规则后再添加。",
+      "examplePrompts": {
+        "technical": "使用简洁的技术文本风格。原样保留代码标识符、文件路径和命令行参数。",
+        "bullets": "整理为清晰的 Markdown 要点列表，每条简短且可执行。",
+        "concise": "简短直接，去掉冗余词和客套话。"
+      },
+      "cleanupOff": "文本整理已关闭，因此规则的写作风格不会应用。语言、翻译和输出方式仍会应用。",
+      "customPrompt": "设有写作风格的规则会使用该风格，而不是你的自定义文本整理提示词。",
+      "customStyleLimited": "本地文本整理模型可能会忽略自定义风格。请使用预设语气，或选择云端整理模型。"
     }
   },
   "productHelp": {

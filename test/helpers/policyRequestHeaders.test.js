@@ -5,6 +5,7 @@ const {
   CLIENT_CAPABILITIES,
   POLICY_CAPABILITY_VERSION,
   WORKSPACE_ID_HEADER,
+  WORKSPACE_REMOVAL_CAPABILITY,
   withPolicyRequestHeaders,
   withWorkspaceHeader,
 } = require("../../src/helpers/policyRequestHeaders");
@@ -79,4 +80,16 @@ test("the usage request takes the workspace header without the policy headers", 
     Authorization: "Bearer token",
     "x-openwhispr-workspace-id": WORKSPACE_ID,
   });
+});
+
+test("extra capabilities append to x-openwhispr-capabilities without mutating defaults", () => {
+  const headers = withPolicyRequestHeaders({}, "1.12.7", null, [WORKSPACE_REMOVAL_CAPABILITY]);
+  assert.equal(
+    headers["x-openwhispr-capabilities"],
+    `${CLIENT_CAPABILITIES},${WORKSPACE_REMOVAL_CAPABILITY}`
+  );
+  assert.equal(
+    withPolicyRequestHeaders({}, "1.12.7")["x-openwhispr-capabilities"],
+    CLIENT_CAPABILITIES
+  );
 });

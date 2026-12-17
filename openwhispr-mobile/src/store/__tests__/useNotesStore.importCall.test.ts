@@ -1,6 +1,8 @@
 const mockDeleteAsync = jest.fn(async (): Promise<void> => undefined);
 const mockMoveAsync = jest.fn(async (): Promise<void> => undefined);
+const mockCopyAsync = jest.fn(async (): Promise<void> => undefined);
 const mockGetInfoAsync = jest.fn(async () => ({ exists: true, size: 64_000 }));
+const mockGetFreeDiskStorageAsync = jest.fn(async () => 500_000_000);
 const mockWriteAsStringAsync = jest.fn(async (): Promise<void> => undefined);
 const mockReadAsStringAsync = jest.fn(async (): Promise<string> => '');
 const mockNetworkState = jest.fn(async () => ({ isConnected: true }));
@@ -19,7 +21,9 @@ jest.mock('expo-file-system/legacy', () => ({
   cacheDirectory: 'file:///app/cache/',
   deleteAsync: (...args: unknown[]) => mockDeleteAsync(...(args as [])),
   moveAsync: (...args: unknown[]) => mockMoveAsync(...(args as [])),
+  copyAsync: (...args: unknown[]) => mockCopyAsync(...(args as [])),
   getInfoAsync: (...args: unknown[]) => mockGetInfoAsync(...(args as [])),
+  getFreeDiskStorageAsync: (...args: unknown[]) => mockGetFreeDiskStorageAsync(...(args as [])),
   writeAsStringAsync: (...args: unknown[]) => mockWriteAsStringAsync(...(args as [])),
   readAsStringAsync: (...args: unknown[]) => mockReadAsStringAsync(...(args as [])),
 }));
@@ -541,7 +545,135 @@ describe('useNotesStore.importAudioIntoMeetingNote', () => {
     ).rejects.toThrow('Disk full');
 
     expect(notesRepository.hardDeleteNote).toHaveBeenCalledWith(40);
+    expect(mockCopyAsync).not.toHaveBeenCalled();
     expect(mockAudioCleanup).toHaveBeenCalledWith(['file:///app/cache/transcoded-call.wav']);
+  });
+
+  it('falls back to copyAsync and cleans up source temp WAV when moveAsync hits expo-file-system not-writable error on tmp/', async () => {
+    const tmpWavUri =
+      'file:///private/var/mobile/Containers/Data/Application/123/tmp/audiotools_transcode_1.wav';
+    mockTranscodeToWav.mockResolvedValueOnce({ uri: tmpWavUri, durationMs: 12_500 });
+    mockMoveAsync.mockRejectedValueOnce(
+      new Error(
+        "File '/private/var/mobile/Containers/Data/Application/123/tmp/audiotools_transcode_1.wav/..' is not writable",
+      ),
+    );
+
+    const note = await useNotesStore.getState().importAudioIntoMeetingNote({
+      audioUri: 'file:///app/group/shared-imports/voice-note.opus',
+      fileName: 'PTT-20261215-WA0001.opus',
+    });
+    await flushAsync();
+
+    expect(note.id).toBe(40);
+    expect(note.transcriptionStatus).toBe('transcribing');
+    expect(mockMoveAsync).toHaveBeenCalledWith({
+      from: tmpWavUri,
+      to: 'file:///app/documents/meeting-40.wav',
+    });
+    expect(mockCopyAsync).toHaveBeenCalledWith({
+      from: tmpWavUri,
+      to: 'file:///app/documents/meeting-40.wav',
+    });
+    expect(mockExcludeFromBackup).toHaveBeenCalledWith('file:///app/documents/meeting-40.wav');
+    expect(notesRepository.updateNoteMeta).toHaveBeenCalledWith(40, {
+      sourceFile: 'file:///app/documents/meeting-40.wav',
+      audioDurationSeconds: 13,
+    });
+    expect(mockAudioCleanup).toHaveBeenCalledWith([tmpWavUri]);
+    expect(notesRepository.hardDeleteNote).not.toHaveBeenCalled();
+  });
+
+  it('does not fall back to copyAsync on non-permission moveAsync errors even for tmp/ URIs', async () => {
+    const tmpWavUri =
+      'file:///private/var/mobile/Containers/Data/Application/123/tmp/audiotools_transcode_2.wav';
+    mockTranscodeToWav.mockResolvedValueOnce({ uri: tmpWavUri, durationMs: 12_500 });
+    mockMoveAsync.mockRejectedValueOnce(new Error('Disk full'));
+
+    await expect(
+      useNotesStore.getState().importAudioIntoMeetingNote({
+        audioUri: 'file:///app/group/shared-imports/voice-note.opus',
+        fileName: 'PTT-20261215-WA0002.opus',
+      }),
+    ).rejects.toThrow('Disk full');
+
+    expect(mockCopyAsync).not.toHaveBeenCalled();
+    expect(notesRepository.hardDeleteNote).toHaveBeenCalledWith(40);
+    expect(mockAudioCleanup).toHaveBeenCalledWith([tmpWavUri]);
+  });
+
+  it('rolls back note, destUri, and source temp WAV if copyAsync fallback fails and maps low-disk E_FILE_NOT_COPIED to AUDIO_DISK_FULL_ERROR', async () => {
+    const tmpWavUri =
+      'file:///private/var/mobile/Containers/Data/Application/123/tmp/audiotools_transcode_3.wav';
+    mockTranscodeToWav.mockResolvedValueOnce({ uri: tmpWavUri, durationMs: 12_500 });
+    mockMoveAsync.mockRejectedValueOnce(
+      new Error(
+        "File '/private/var/mobile/Containers/Data/Application/123/tmp/audiotools_transcode_3.wav/..' is not writable",
+      ),
+    );
+    mockCopyAsync.mockRejectedValueOnce(
+      Object.assign(
+        new Error(
+          "File 'file:///private/var/mobile/Containers/Data/Application/123/tmp/audiotools_transcode_3.wav' could not be copied to 'file:///app/documents/meeting-40.wav'.",
+        ),
+        { code: 'E_FILE_NOT_COPIED' },
+      ),
+    );
+    mockGetFreeDiskStorageAsync.mockResolvedValueOnce(16_000);
+
+    await expect(
+      useNotesStore.getState().importAudioIntoMeetingNote({
+        audioUri: 'file:///app/group/shared-imports/voice-note.opus',
+        fileName: 'PTT-20261215-WA0003.opus',
+      }),
+    ).rejects.toMatchObject({ code: 'AUDIO_DISK_FULL_ERROR' });
+
+    expect(notesRepository.hardDeleteNote).toHaveBeenCalledWith(40);
+    expect(mockDeleteAsync).toHaveBeenCalledTimes(2);
+    expect(mockDeleteAsync).toHaveBeenNthCalledWith(2, 'file:///app/documents/meeting-40.wav', {
+      idempotent: true,
+    });
+    expect(mockAudioCleanup).toHaveBeenCalledWith([tmpWavUri]);
+  });
+
+  it('cleans up both destUri and source temp WAV if saving metadata fails after copyAsync fallback', async () => {
+    const tmpWavUri =
+      'file:///private/var/mobile/Containers/Data/Application/123/tmp/audiotools_transcode_4.wav';
+    mockTranscodeToWav.mockResolvedValueOnce({ uri: tmpWavUri, durationMs: 12_500 });
+    mockMoveAsync.mockRejectedValueOnce(
+      new Error(
+        "File '/private/var/mobile/Containers/Data/Application/123/tmp/audiotools_transcode_4.wav/..' is not writable",
+      ),
+    );
+    const updateNoteMetaMock = notesRepository.updateNoteMeta as jest.Mock;
+    const origUpdateNoteMeta = updateNoteMetaMock.getMockImplementation();
+    updateNoteMetaMock.mockImplementation((id: number, meta: Record<string, unknown>) => {
+      if (meta.sourceFile) {
+        throw new Error('SQLite write failed');
+      }
+      return origUpdateNoteMeta?.(id, meta);
+    });
+
+    try {
+      await expect(
+        useNotesStore.getState().importAudioIntoMeetingNote({
+          audioUri: 'file:///app/group/shared-imports/voice-note.opus',
+          fileName: 'PTT-20261215-WA0004.opus',
+        }),
+      ).rejects.toThrow('SQLite write failed');
+    } finally {
+      if (origUpdateNoteMeta) {
+        updateNoteMetaMock.mockImplementation(origUpdateNoteMeta);
+      }
+    }
+
+    expect(mockCopyAsync).toHaveBeenCalledTimes(1);
+    expect(notesRepository.hardDeleteNote).toHaveBeenCalledWith(40);
+    expect(mockDeleteAsync).toHaveBeenCalledTimes(2);
+    expect(mockDeleteAsync).toHaveBeenNthCalledWith(2, 'file:///app/documents/meeting-40.wav', {
+      idempotent: true,
+    });
+    expect(mockAudioCleanup).toHaveBeenCalledWith([tmpWavUri]);
   });
 
   it('preserves keepNamedTitle and skipDiarization on retryMeetingTranscription for imported calls', async () => {

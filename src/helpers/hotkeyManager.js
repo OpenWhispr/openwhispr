@@ -1949,7 +1949,7 @@ class HotkeyManager extends EventEmitter {
         }
         return {
           success: true,
-          message: `Hotkey updated to: ${primary} (via GNOME native shortcut)`,
+          message: i18nMain.t("hotkey.updatedVia", { hotkey: primary, backend: "GNOME" }),
         };
       }
 
@@ -1975,7 +1975,7 @@ class HotkeyManager extends EventEmitter {
         }
         return {
           success: true,
-          message: `Hotkey updated to: ${primary} (via Hyprland native shortcut)`,
+          message: i18nMain.t("hotkey.updatedVia", { hotkey: primary, backend: "Hyprland" }),
         };
       }
 
@@ -2012,7 +2012,7 @@ class HotkeyManager extends EventEmitter {
         }
         return {
           success: true,
-          message: `Hotkey updated to: ${primary} (via COSMIC native shortcut)`,
+          message: i18nMain.t("hotkey.updatedVia", { hotkey: primary, backend: "COSMIC" }),
         };
       }
 
@@ -2053,7 +2053,7 @@ class HotkeyManager extends EventEmitter {
         }
         return {
           success: true,
-          message: `Hotkey updated to: ${primary} (via KDE D-Bus shortcut)`,
+          message: i18nMain.t("hotkey.updatedVia", { hotkey: primary, backend: "KDE D-Bus" }),
         };
       }
 
@@ -2066,7 +2066,7 @@ class HotkeyManager extends EventEmitter {
             "[HotkeyManager] Hotkey registered but failed to persist to localStorage"
           );
         }
-        return { success: true, message: `Hotkey updated to: ${hotkeyStr}` };
+        return { success: true, message: i18nMain.t("hotkey.updated", { hotkey: hotkeyStr }) };
       } else {
         return {
           success: false,
@@ -2078,7 +2078,7 @@ class HotkeyManager extends EventEmitter {
       debugLogger.error("[HotkeyManager] Failed to update hotkey:", error.message);
       return {
         success: false,
-        message: `Failed to update hotkey: ${error.message}`,
+        message: i18nMain.t("hotkey.errors.updateFailed", { error: error.message }),
       };
     }
   }

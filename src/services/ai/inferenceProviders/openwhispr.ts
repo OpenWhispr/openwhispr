@@ -1,5 +1,6 @@
 import type { InferenceProvider } from "./types";
 import { INFERENCE_SCOPES } from "../../../config/inferenceScopes";
+import { resolveCloudCleanupTonePayload } from "../../../config/prompts";
 import { isRequestCancelled, requestCancelledError } from "../requestCancellation";
 import { withSessionRefresh } from "../../../lib/auth";
 import { getSettings } from "../../../stores/settingsStore";
@@ -16,9 +17,21 @@ export const openwhisprProvider: InferenceProvider = {
       hasScreenContext: !!config.screenContext,
     });
 
-    const customPrompt = config.systemPrompt
+    const baseCustomPrompt = config.systemPrompt
       ? undefined
       : (config.cleanupPrompt ?? getSettings().customPrompts.cleanup) || undefined;
+    const cloudTonePayload =
+      config.systemPrompt || config.cleanupPrompt
+        ? {
+            customPrompt: baseCustomPrompt,
+            toneFields: config.toneStyle?.tone
+              ? { appCategory: config.toneStyle.appCategory, tone: config.toneStyle.tone }
+              : {},
+          }
+        : resolveCloudCleanupTonePayload(config.toneStyle, baseCustomPrompt, ctx.getUiLanguage(), {
+            language: config.language || ctx.getPreferredLanguage(),
+            cleanupEnglishVariant: config.cleanupEnglishVariant,
+          });
 
     // "agent" only rides with a screenshot (which already requires the new
     // API) — older servers reject unknown promptMode values, so plain agent
@@ -36,7 +49,7 @@ export const openwhisprProvider: InferenceProvider = {
       const res = await window.electronAPI?.cloudReason?.(text, {
         agentName,
         ...toCloudDictionaryFields(ctx.getCustomDictionary(), getSettings()),
-        customPrompt,
+        customPrompt: cloudTonePayload.customPrompt,
         systemPrompt: config.systemPrompt,
         requestPurpose: config.requiresAgent ? "agent" : undefined,
         promptMode,
@@ -44,9 +57,10 @@ export const openwhisprProvider: InferenceProvider = {
           ? INFERENCE_SCOPES[config.inferenceScope].cloudPurpose
           : undefined,
         screenContext: config.screenContext,
-        ...config.toneStyle,
+        ...cloudTonePayload.toneFields,
         language: config.language || ctx.getPreferredLanguage(),
         cleanupScript: config.cleanupScript,
+        cleanupEnglishVariant: config.cleanupEnglishVariant,
         locale: ctx.getUiLanguage(),
       });
 

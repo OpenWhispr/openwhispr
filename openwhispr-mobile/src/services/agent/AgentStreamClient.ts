@@ -82,12 +82,27 @@ class RetryableStreamError extends Error {
   }
 }
 
+function isTruncatedFinishReason(value: unknown): boolean {
+  if (typeof value !== 'string') return false;
+  const normalized = value.toLowerCase();
+  return normalized === 'length' || normalized === 'max_tokens';
+}
+
+function truncatedResponseError(): ApiError {
+  return new ApiError(
+    'The reply was too long and got cut off. Try selecting a shorter section.',
+    422,
+    'AGENT_RESPONSE_TRUNCATED',
+  );
+}
+
 /**
  * Reads a ReadableStream body via its reader, splits on `\n`, parses each
  * NDJSON line, accumulates `{type:'content', text}` values, and resolves when
  * `{type:'done'}` is received.
  *
  * Throws RetryableStreamError on `{type:'error'}` or stream end without done.
+ * Throws a non-retryable ApiError when the server reports length truncation.
  */
 async function readNdjsonStream(reader: ReadableStreamDefaultReader<Uint8Array>): Promise<string> {
   const decoder = new TextDecoder();
@@ -102,6 +117,9 @@ async function readNdjsonStream(reader: ReadableStreamDefaultReader<Uint8Array>)
         try {
           const parsed = JSON.parse(remaining) as Record<string, unknown>;
           if (parsed.type === 'done') {
+            if (isTruncatedFinishReason(parsed.finishReason)) {
+              throw truncatedResponseError();
+            }
             return parts.join('');
           }
           if (parsed.type === 'error') {
@@ -110,7 +128,7 @@ async function readNdjsonStream(reader: ReadableStreamDefaultReader<Uint8Array>)
             );
           }
         } catch (err) {
-          if (err instanceof RetryableStreamError) throw err;
+          if (err instanceof RetryableStreamError || err instanceof ApiError) throw err;
           // Malformed JSON in the last fragment — fall through to no-done error
         }
       }
@@ -138,6 +156,9 @@ async function readNdjsonStream(reader: ReadableStreamDefaultReader<Uint8Array>)
       if (parsed.type === 'content' && typeof parsed.text === 'string') {
         parts.push(parsed.text);
       } else if (parsed.type === 'done') {
+        if (isTruncatedFinishReason(parsed.finishReason)) {
+          throw truncatedResponseError();
+        }
         return parts.join('');
       } else if (parsed.type === 'error') {
         throw new RetryableStreamError(

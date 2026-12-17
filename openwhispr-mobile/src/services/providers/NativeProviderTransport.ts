@@ -1,4 +1,7 @@
-import type { BackgroundUploader as BackgroundUploaderType } from '../../../modules/background-uploader/src';
+import type {
+  BackgroundUploader as BackgroundUploaderType,
+  ProviderRequestResult,
+} from '../../../modules/background-uploader/src';
 
 // The native transport's timeout is idle-based; whisper decodes of a 25 MB file
 // and long chat completions can stay silent for minutes. Swift clamps it to 300
@@ -30,17 +33,19 @@ function headersToRecord(headers: HeadersInit | undefined): Record<string, strin
   return Object.fromEntries(new Headers(headers).entries());
 }
 
-function nativeResponse(result: {
-  status: number;
-  body: string;
-  url: string;
-  headers: Record<string, string>;
-}): Response {
+const promptUnsupportedResponses = new WeakSet<Response>();
+
+export function isPromptUnsupportedResponse(response: Response): boolean {
+  return promptUnsupportedResponses.has(response);
+}
+
+function nativeResponse(result: ProviderRequestResult): Response {
   const response = new Response(result.body, {
     status: result.status,
     headers: result.headers,
   });
   Object.defineProperty(response, 'url', { value: result.url });
+  if (result.promptUnsupported) promptUnsupportedResponses.add(response);
   return response;
 }
 

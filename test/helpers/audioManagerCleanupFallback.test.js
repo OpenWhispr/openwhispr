@@ -87,22 +87,24 @@ test("cleanup failure details ride the raw result instead of notifying before pa
     },
   });
 
+  const route = { kind: "cleanup", cleanupReachable: true };
+  manager._noteCleanupRoute({}, route, { skipCleanup: true });
+  manager._noteCleanupRoute({}, route, { cleanupStarted: true });
+  assert.deepEqual(stages, []);
   const text = await manager.processTranscriptionCore("original dictation", "local");
 
   assert.equal(text, "original dictation");
   assert.deepEqual(stages, ["cleanup"]);
   assert.deepEqual(globalThis.__cleanupFallbackImmediateNotifications, []);
-  assert.deepEqual(manager._takePendingResultExtras(), {
-    cleanupFailure: {
-      message: failure.message,
-      messageKey: failure.messageKey,
-      action: failure.action,
-      actionKey: failure.actionKey,
-      copyCommand: failure.copyCommand,
-      technicalDetails,
-    },
+  assert.deepEqual(manager._takePendingResultExtras().cleanupFailure, {
+    message: failure.message,
+    messageKey: failure.messageKey,
+    action: failure.action,
+    actionKey: failure.actionKey,
+    copyCommand: failure.copyCommand,
+    technicalDetails,
   });
-  assert.deepEqual(manager._takePendingResultExtras(), {});
+  assert.equal(manager._takePendingResultExtras().cleanupFailure, undefined);
 });
 
 // The chain translates the raw transcript when cleanup fails, so the dropped cleanup
@@ -182,8 +184,9 @@ test("a truncated cleanup inside the translation chain still reports the failure
   const text = await manager.processTranscriptionCore("original dictation", "local");
 
   assert.equal(text, "dictado traducido");
-  assert.deepEqual(manager._takePendingResultExtras(), {
-    cleanupFailure: { message: truncated.message, messageKey: truncated.messageKey },
+  assert.deepEqual(manager._takePendingResultExtras().cleanupFailure, {
+    message: truncated.message,
+    messageKey: truncated.messageKey,
   });
 });
 
@@ -278,10 +281,10 @@ test("translation cleanup failures survive successful and skipped translation fo
       targetLanguage === "en" ? rawText : "Primera frase completa. Última frase completa."
     );
     assert.equal(result.translated, targetLanguage === "es");
-    assert.deepEqual(manager._takePendingResultExtras(), {
-      cleanupFailure: { message: failure.message },
+    assert.deepEqual(manager._takePendingResultExtras().cleanupFailure, {
+      message: failure.message,
     });
-    assert.deepEqual(manager._takePendingResultExtras(), {});
+    assert.equal(manager._takePendingResultExtras().cleanupFailure, undefined);
   }
 });
 
@@ -313,15 +316,13 @@ test("a classified provider cleanup failure keeps the fields its toast needs", a
     cleanup: { mode: "model", model: "cleanup-model" },
   });
 
-  assert.deepEqual(manager._takePendingResultExtras(), {
-    cleanupFailure: {
-      message: failure.message,
-      messageKey: failure.messageKey,
-      messageParams: failure.messageParams,
-      surface: failure.surface,
-      settingsTarget: failure.settingsTarget,
-      technicalDetails: failure.technicalDetails,
-    },
+  assert.deepEqual(manager._takePendingResultExtras().cleanupFailure, {
+    message: failure.message,
+    messageKey: failure.messageKey,
+    messageParams: failure.messageParams,
+    surface: failure.surface,
+    settingsTarget: failure.settingsTarget,
+    technicalDetails: failure.technicalDetails,
   });
 });
 

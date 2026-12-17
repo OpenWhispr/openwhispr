@@ -55,8 +55,10 @@ const EXTENSION_FILES = [
   { name: 'DirectDictationAudio.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
   { name: 'DirectDictationConfig.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
   { name: 'DirectLocalTranscription.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
+  { name: 'DirectAppleCleanup.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
   { name: 'MeetingCaptureLease.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
   { name: 'KeyboardParakeetTranscriber.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
+  { name: 'KeyboardAppleCleanupRunner.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
   { name: 'KeyGeometry.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
   { name: 'TypingLexicon.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
   { name: 'Autocorrector.swift', fileType: 'sourcecode.swift', phase: 'Sources' },
@@ -538,8 +540,8 @@ function withKeyboardExtension(config) {
       TARGETED_DEVICE_FAMILY: '"1,2"',
       // FluidAudio's minimum.
       IPHONEOS_DEPLOYMENT_TARGET: '17.0',
-      // FastClusterWrapper is C++.
-      OTHER_LDFLAGS: '"$(inherited) -lc++"',
+      // FastClusterWrapper is C++; FoundationModels is iOS 26+ so weak-link for iOS 17–18.
+      OTHER_LDFLAGS: '"$(inherited) -lc++ -weak_framework FoundationModels"',
       OTHER_SWIFT_FLAGS: `"$(inherited) ${FLUIDAUDIO_SWIFT_FLAGS}"`,
       // Marks the real keyboard target, so KeyboardParakeetTranscriber.swift fails the build when
       // FluidAudio isn't linked; the swiftc test harnesses compile the same sources without it.

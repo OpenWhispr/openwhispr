@@ -28,6 +28,7 @@ import {
   cloudDictationPrompt,
   dictionaryPromptLength,
   dictionaryPromptLimit,
+  dictionaryReachesTranscriptionModel,
   formatDictionaryPrompt,
   promptLimitKeepingPersonal,
   sharedDictionaryPromptChars,
@@ -1162,16 +1163,19 @@ export class TranscriptionService {
               },
             })
           : undefined;
-        const promptLimit = dictionaryPromptLimit(route);
-        const prompt = formatDictionaryPrompt(
-          buildDictationHintTiers(isDictationContext(request.requestContext)),
-          promptLimit,
-          {
-            sharedChars: sharedDictionaryPromptChars(promptLimit),
-            sharedWords: MAX_SHARED_KEYTERMS,
-            measure: dictionaryPromptLength(route),
-          },
-        );
+        let prompt = '';
+        if (dictionaryReachesTranscriptionModel(route)) {
+          const promptLimit = dictionaryPromptLimit(route);
+          prompt = formatDictionaryPrompt(
+            buildDictationHintTiers(isDictationContext(request.requestContext)),
+            promptLimit,
+            {
+              sharedChars: sharedDictionaryPromptChars(promptLimit),
+              sharedWords: MAX_SHARED_KEYTERMS,
+              measure: dictionaryPromptLength(route),
+            },
+          );
+        }
         const result = await transcribeWithProvider({
           route,
           audioUri,
@@ -1235,6 +1239,13 @@ export class TranscriptionService {
     const { getPickedLocalModel } =
       require('@/lib/inferenceRouting') as typeof import('@/lib/inferenceRouting');
     await LocalTranscriptionService.prepareForLanguage(language, getPickedLocalModel('dictation'));
+  }
+
+  static setLocalRecordingActive(active: boolean): void {
+    if (!LocalTranscriptionService.isAvailable()) {
+      return;
+    }
+    LocalTranscriptionService.setRecordingActive(active);
   }
 }
 

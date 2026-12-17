@@ -139,7 +139,8 @@ contextBridge.exposeInMainWorld("electronAPI", {
   showDictationPanel: () => ipcRenderer.invoke("show-dictation-panel"),
   openSettingsSection: (section) => ipcRenderer.invoke("open-settings-section", section),
   captureDictationTarget: () => ipcRenderer.invoke("capture-dictation-target"),
-  captureDictationAppCategory: () => ipcRenderer.invoke("capture-dictation-app-category"),
+  resolveDictationTarget: (matchers) => ipcRenderer.invoke("resolve-dictation-target", matchers),
+  listDictationTargetApps: () => ipcRenderer.invoke("list-dictation-target-apps"),
   onToggleDictation: registerListener("toggle-dictation", (callback) => () => callback()),
   onToggleVoiceAgent: registerListener("toggle-voice-agent", (callback) => () => callback()),
   onToggleTranslation: registerListener("toggle-translation", (callback) => () => callback()),
@@ -582,6 +583,7 @@ contextBridge.exposeInMainWorld("electronAPI", {
 
   // One-time "GPU pack needs re-downloading" notice
   takeGpuPackMigrationNotice: () => ipcRenderer.invoke("take-gpu-pack-migration-notice"),
+  takeLocalDataWipeNotice: () => ipcRenderer.invoke("take-local-data-wipe-notice"),
   onGpuPackMigrationNoticeReady: registerListener(
     "gpu-pack-migration-notice-ready",
     (callback) => () => callback()
@@ -1172,6 +1174,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
     "meeting-speakers-merged",
     (callback) => (_event, data) => callback(data)
   ),
+  onMeetingSpeakerNameCleared: registerListener(
+    "meeting-speaker-name-cleared",
+    (callback) => (_event, data) => callback(data)
+  ),
   onMeetingSessionSpeakerConfigUpdated: registerListener(
     "meeting-session-speaker-config-updated",
     (callback) => (_event, data) => callback(data)
@@ -1187,6 +1193,14 @@ contextBridge.exposeInMainWorld("electronAPI", {
   onMeetingSystemAudioSilent: registerListener(
     "meeting-system-audio-silent",
     (callback) => (_event, data) => callback(data)
+  ),
+  onMeetingLocalTranscriptionLagging: registerListener(
+    "meeting-local-transcription-lagging",
+    (callback) => (_event, data) => callback(data)
+  ),
+  onMeetingLocalTranscriptionCaughtUp: registerListener(
+    "meeting-local-transcription-caught-up",
+    (callback) => () => callback()
   ),
   onMeetingSystemAudioDegraded: registerListener(
     "meeting-system-audio-degraded",

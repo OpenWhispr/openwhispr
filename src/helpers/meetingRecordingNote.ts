@@ -10,7 +10,6 @@ export function getMeetingNoteRecordingArgs(note: NoteItem | null): StartRecordi
     noteTitle: note?.title ?? null,
     folderId: note?.folder_id ?? null,
     noteTranscript: note?.transcript ?? null,
-    diarizationEnabled: note?.diarization_enabled == null ? null : note.diarization_enabled === 1,
     expectedCount: resolveExpectedSpeakerCount(note),
     expectedCountIsExplicit: isExplicitSpeakerCount(note?.expected_speaker_count),
     attendeeNames: extractAttendeeKeytermNames(note?.participants),

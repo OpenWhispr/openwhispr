@@ -7,6 +7,11 @@
       "uiDescription": "Choose the language used throughout OpenWhispr's interface",
       "transcriptionLabel": "Transcription language",
       "transcriptionDescription": "Choose the language you speak for more accurate transcription",
+      "englishVariantLabel": "English spelling (dictation)",
+      "englishVariantDescription": "When English is detected, use British or American English spelling conventions for dictated transcripts.",
+      "englishVariantAsTranscribed": "Keep as transcribed",
+      "englishVariantBritish": "British English (UK)",
+      "englishVariantAmerican": "American English (US)",
       "chineseScriptLabel": "Chinese script (dictation)",
       "chineseScriptDescription": "When Chinese is detected, convert dictated transcripts to Simplified or Traditional characters. Spoken Chinese is the same either way; Whisper only returns one script.",
       "chineseScriptAsTranscribed": "Keep as transcribed",
@@ -82,11 +87,15 @@
     "learnMore": "Learn More",
     "sendFeedback": "Send Feedback...",
     "file": "File",
-    "closeWindow": "Close Window"
+    "closeWindow": "Close Window",
+    "edit": "Edit",
+    "view": "View",
+    "window": "Window"
   },
   "window": {
     "voiceRecorderTitle": "Voice Recorder",
-    "controlPanelTitle": "Control Panel"
+    "controlPanelTitle": "Control Panel",
+    "unavailable": "Window not available"
   },
   "dialog": {
     "openLink": {
@@ -118,6 +127,10 @@
         "devHint": "Run `npm run compile:globe` and rebuild the app to regenerate the listener binary.",
         "reinstallHint": "Try reinstalling OpenWhispr or contact support if the issue persists."
       }
+    },
+    "localDataWipe": {
+      "title": "OpenWhispr couldn't remove all of its data",
+      "message": "Your organization asked OpenWhispr to remove its data from this device, and some of it couldn't be deleted, so OpenWhispr won't open. Restart your computer and open OpenWhispr again to try once more. If this keeps happening, contact your IT team."
     }
   },
   "hotkey": {
@@ -140,8 +153,11 @@
       "updateFailedCheckFormat": "Failed to update hotkey to \"{{hotkey}}\". Check the format is valid.",
       "trySuggestions": "Try: {{suggestions}}",
       "slotConflict": "This hotkey is already used for {{slot}}.",
-      "cosmicConfigReadOnly": "OpenWhispr couldn't save your shortcut to COSMIC's shortcut config. Check that ~/.config/cosmic is writable."
-    }
+      "cosmicConfigReadOnly": "OpenWhispr couldn't save your shortcut to COSMIC's shortcut config. Check that ~/.config/cosmic is writable.",
+      "updateFailed": "Failed to update hotkey: {{error}}"
+    },
+    "updated": "Hotkey updated to: {{hotkey}}",
+    "updatedVia": "Hotkey updated to: {{hotkey}} (via {{backend}})"
   },
   "systemSettings": {
     "microphone": "Please open your system settings to configure microphone permissions.",
@@ -1031,6 +1047,10 @@
     }
   },
   "transcription": {
+    "unloadWhenIdle": {
+      "label": "Unload model when idle",
+      "help": "Frees RAM and GPU memory after 15 idle minutes so a laptop GPU can sleep. The first transcription after launch or an idle pause will be slower while the model reloads. Applies to all features using local Whisper."
+    },
     "modelCard": "Model card",
     "deleteModel": {
       "title": "Delete Model",
@@ -1086,6 +1106,14 @@
     },
     "zoom": {
       "premiumNote": "English Pro requires Zoom Scribe premium model access."
+    },
+    "gemini": {
+      "mode": "Output mode",
+      "verbatim": "Verbatim",
+      "smart": "Smart",
+      "smartDescription": "Cleans up filler words, self-corrections, and formatting directly without a separate cleanup pass. May reword or omit parts of what you said.",
+      "cleanupTitle": "Standard dictation cleanup",
+      "cleanupDescription": "Handled by Gemini Smart. A separate cleanup model runs only for custom prompts or Tone & Style."
     }
   },
   "hooks": {
@@ -4387,7 +4415,9 @@
       "failedTitle_one": "Couldn't remove {{count}} member",
       "failedTitle_other": "Couldn't remove {{count}} members",
       "transferDone_one": "Reassigned content and teamspace Admin access to {{name}}. Removed {{count}} member.",
-      "transferDone_other": "Reassigned content and teamspace Admin access to {{name}}. Removed {{count}} members."
+      "transferDone_other": "Reassigned content and teamspace Admin access to {{name}}. Removed {{count}} members.",
+      "wipeDevices": "Wipe OpenWhispr data on their devices",
+      "wipeDevicesHint": "Next time OpenWhispr connects on a device this workspace manages for them, it deletes all notes, recordings and settings there, other accounts' included."
     },
     "cancelInvitation": {
       "title": "Cancel the invitation for {{email}}?",
@@ -5063,6 +5093,10 @@
         "title": "No meeting audio detected yet",
         "description": "Only your microphone has picked up sound so far. On a video call? Check that the meeting audio is playing on this computer and isn't muted. Recording in person? You can ignore this — your microphone captures the room."
       },
+      "localTranscriptionLagging": {
+        "title": "Local transcription is falling behind",
+        "description": "Audio is still being recorded and transcribed in chunks, but live lines may appear delayed. If this keeps happening, choose a faster local model in Settings for your next recording."
+      },
       "micInput2": {
         "title": "Your microphone may be on Input 2",
         "description": "Input 1 is silent while Input 2 picks up speech. Switch Note Recording to Input 2?",
@@ -5294,28 +5328,6 @@
       "emptyEditorDescription": "Choose a template from the list or create a new one",
       "outputHint": "Applying a template creates or replaces the AI summary using your notes and transcript."
     },
-    "onboarding": {
-      "llm": {
-        "title": "Configure an AI model",
-        "description": "Actions use AI to transform your notes. Set up a language model to get started.",
-        "configured": "AI model configured"
-      },
-      "templates": {
-        "title": "Templates and Actions",
-        "description": "Templates shape your AI summary, from detailed meeting notes to sections you define. Actions run on a note, like drafting a follow-up email in the chat.",
-        "builtInLabel": "Your templates",
-        "createTitle": "Create your own template",
-        "createDescription": "Describe the summary you want. You can add sections, more templates, and actions later.",
-        "created": "Created!"
-      },
-      "getStarted": "Get Started",
-      "systemAudio": {
-        "title": "System Audio",
-        "description": "Capture audio from meetings and other apps alongside your microphone.",
-        "grant": "Grant Permission",
-        "enabled": "Enabled"
-      }
-    },
     "realtimeBanner": {
       "message": "Real-time transcription available on Pro",
       "upgrade": "Upgrade"
@@ -5357,14 +5369,14 @@
       },
       "pill": {
         "identifying": "Identifying speakers",
-        "notLabeled": "Speakers not labeled",
         "finalizing": "Finalizing speakers…",
         "justYou": "Just you",
         "assumedHint": "assuming 2 — adjust if more",
         "assumedHintAuto": "assuming 2 — more are detected automatically",
         "speakersLabel": "Speakers",
-        "labelToggle": "Label speakers",
-        "toggleAria": "Toggle speaker identification for this recording",
+        "sharedMic": "Shared mic",
+        "sharedMicAria": "Identify multiple speakers sharing your microphone for this recording",
+        "sharedMicTooltip": "For two or more people in the same room: separates their voices after you stop recording",
         "incAria": "Increase expected speaker count",
         "decAria": "Decrease expected speaker count"
       },
@@ -5429,6 +5441,16 @@
       "invite": "Invite",
       "author": {
         "you": "You"
+      },
+      "emptyShowcase": {
+        "heading": "What you can do with every note",
+        "customize": "Customize",
+        "templatesDescription": "Shape how AI summarizes your notes — pick a built-in format or define your own sections.",
+        "browseTemplates": "Browse templates",
+        "actionsDescription": "Run one-click prompts on any note to draft follow-ups, extract to-dos, or tighten a summary.",
+        "browseActions": "Browse actions",
+        "newTemplate": "New",
+        "newAction": "New"
       }
     },
     "assistantUndo": {
@@ -5495,7 +5517,6 @@
       "whenISay": "When I say",
       "insertTextLabel": "Insert text",
       "slashHint": "Type / to insert a variable",
-      "previewLabel": "Live preview",
       "variablesCount_one": "{{count}} variable",
       "variablesCount_other": "{{count}} variables",
       "variables": {
@@ -5537,7 +5558,11 @@
         "quickLinkPrefix": "Check this out:"
       },
       "search": "Search snippets",
-      "searchPlaceholder": "Search snippets…"
+      "searchPlaceholder": "Search snippets…",
+      "expandEditor": "Expand editor",
+      "collapseEditor": "Collapse editor",
+      "writeTab": "Write",
+      "previewTab": "Preview"
     },
     "emptyTitle": "Add words to your dictionary",
     "emptyDescription": "Add words for {{agentName}} to always get right: names, tools, acronyms.",
@@ -5863,6 +5888,10 @@
       "cleanupFailed": {
         "title": "Cleanup failed",
         "description": "Original dictation pasted without AI cleanup."
+      },
+      "localDataWiped": {
+        "title": "Your organization removed this device's OpenWhispr data",
+        "description": "You were removed from your organization's workspace, so OpenWhispr deleted what it stored on this device and started fresh."
       }
     },
     "mic": {
@@ -7649,7 +7678,102 @@
       "customPrompt": "You're using a custom cleanup prompt, so these tones aren't applied to your dictation. The assistant and chats still use them.",
       "turnOnCleanup": "Turn on AI cleanup",
       "enabled": "Tones & voices enabled",
-      "enabledDescription": "AI cleanup, the assistant and chats use your tone for each kind of app. When this is off, they use the standard tone."
+      "enabledDescription": "AI cleanup, the assistant and chats use your tone for each kind of app. When this is off, they use the standard tone.",
+      "customPromptWithRules": "You're using a custom cleanup prompt, so category tones aren't applied to your dictation. Specific app & website rules below still take precedence."
+    },
+    "rules": {
+      "title": "App & website rules",
+      "description": "Override writing style, language, translation, or paste behavior for specific apps and websites.",
+      "addRule": "Add rule",
+      "edit": "Edit",
+      "emptyTitle": "No app or website rules yet",
+      "emptyDescription": "Add a rule for apps like Cursor or Terminal, or websites like github.com, to customize style, skip cleanup, or change delivery.",
+      "saved": "Rule saved",
+      "deleted": "Rule deleted",
+      "toggleRule": "Toggle rule for {{name}}",
+      "kind": {
+        "app": "App",
+        "site": "Website"
+      },
+      "summary": {
+        "customStyle": "Custom style",
+        "raw": "Raw (no cleanup)",
+        "defaultStyle": "Category tone",
+        "translationOff": "Translation off",
+        "translateTo": "Translate to {{language}}",
+        "copyOnly": "Copy only",
+        "autoPaste": "Auto-paste",
+        "keepInClipboard": "Keep in clipboard",
+        "autoLanguage": "Auto-detect"
+      },
+      "styleModes": {
+        "inherit": "Default",
+        "inheritSub": "Category",
+        "preset": "Preset",
+        "presetSub": "Tone",
+        "custom": "Custom",
+        "customSub": "Style note",
+        "raw": "Raw",
+        "rawSub": "No cleanup"
+      },
+      "examples": {
+        "technical": "Technical",
+        "bullets": "Bullet points",
+        "concise": "Concise"
+      },
+      "overrides": {
+        "title": "More overrides",
+        "summary": "Language, translation, paste",
+        "language": "Language",
+        "translation": "Translation",
+        "delivery": "Delivery",
+        "deliveryDefault": "Default",
+        "deliveryPaste": "Paste",
+        "deliveryCopyOnly": "Copy only",
+        "keepInClipboard": "Keep text in clipboard after pasting",
+        "globalDefault": "Global default",
+        "forceOff": "Force off",
+        "translationRunsOn": "Translation runs on: {{provider}}",
+        "translationUnavailable": "Translation isn't set up, so dictation here stays in its original language. Set it up in Settings → AI Models → Translation."
+      },
+      "dialog": {
+        "addTitle": "Add rule",
+        "editTitle": "Edit rule",
+        "subtitle": "Customize writing style and behavior for a specific app or website.",
+        "targetLabel": "App or website",
+        "targetPlaceholder": "Search an app or enter a website (e.g. github.com)",
+        "clearTarget": "Clear selection",
+        "websites": "Websites",
+        "installed": "Installed",
+        "matchWebsite": "Match website {{host}}",
+        "matchCustomApp": "Match app \"{{name}}\"",
+        "websiteHint": "Matches browser tabs by domain on macOS and Windows and by site title on Linux.",
+        "writingStyle": "Writing style",
+        "customPlaceholder": "Describe how cleanup should style text here (applied on top of standard cleanup)...",
+        "examplesLabel": "Examples:",
+        "rawDescription": "Skips AI cleanup and delivers your transcription verbatim.",
+        "saveRule": "Save rule",
+        "duplicateTarget": "A rule for {{name}} already exists.",
+        "cleanupOffHint": "AI cleanup is currently off — preset and custom styles take effect once AI cleanup is enabled. Language, translation, and delivery overrides still apply.",
+        "customEmptyHint": "Add a style note or switch to Default to save overrides only.",
+        "inheritNeedsOverrideHint": "Pick a style or add an override below to save this rule.",
+        "targetNeededHint": "Pick an app or website to save this rule.",
+        "customNeededHint": "Describe a style to save this rule.",
+        "discardTitle": "You have unsaved changes",
+        "discardDescription": "Opening the existing rule discards what you entered here.",
+        "discard": "Discard",
+        "keepEditing": "Keep editing"
+      },
+      "undo": "Undo",
+      "limitReached": "Maximum of {{max}} rules reached. Delete an existing rule to add another.",
+      "examplePrompts": {
+        "technical": "Write concise technical prose. Preserve code identifiers, file paths, and CLI flags verbatim.",
+        "bullets": "Format as clean markdown bullet points. Keep each point short and actionable.",
+        "concise": "Short, direct, no filler words or pleasantries."
+      },
+      "cleanupOff": "AI cleanup is off, so your rules' writing styles aren't applied. Language, translation and delivery still are.",
+      "customPrompt": "Rules with a writing style use it instead of your custom cleanup prompt.",
+      "customStyleLimited": "Local cleanup models may ignore custom styles. Use a preset tone, or choose a cloud cleanup model."
     }
   },
   "productHelp": {

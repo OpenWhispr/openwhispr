@@ -34,7 +34,12 @@ import {
   clearTranscriptions as clearStore,
 } from "../stores/transcriptionStore";
 import { clearInsightsCache } from "../lib/insightsCache";
-import { getSettings, useSettingsStore } from "../stores/settingsStore";
+import {
+  getEffectiveCleanupModel,
+  getSettings,
+  isCloudCleanupMode,
+  useSettingsStore,
+} from "../stores/settingsStore";
 import {
   startNewChat,
   subscribeChatAccountScope,
@@ -48,13 +53,21 @@ import { useEnsureDefaultWorkspace } from "../hooks/useWorkspace";
 import type { EnterpriseAudioTestLink } from "../types/enterpriseAudio";
 import { useMeetingAutoTranscriptionCheck } from "../hooks/usePolicy";
 import {
+  getDictionaryHintWords,
   getEffectiveDictionaryWords,
   getKeytermDictionaryWords,
   limitBatchKeyterms,
 } from "../utils/snippets";
 import { sarvamTranscriptLanguage } from "../utils/sarvam";
+import { resolveEffectiveGeminiMode } from "../utils/gemini";
 import { refreshFourierOffer, savedAudioFourierAccount } from "../helpers/fourierPilotSelection";
 import { providerCleanupStandsIn } from "../helpers/dictationRouting";
+import {
+  applyAppRuleOverrides,
+  findAppRuleById,
+  hasEnabledAppRules,
+  resolveDictationToneStyle,
+} from "../config/toneStyle";
 import { handleMeetingRecordingRequest } from "../helpers/meetingRecordingRequest";
 import { useMeetingNoteSession } from "../hooks/useMeetingNoteSession";
 import {
@@ -69,6 +82,7 @@ import {
 import {
   allowsPersonalDictationCleanup,
   canUseAssemblyAiRewrite,
+  canUseGeminiSmartCleanup,
   getManagedTranscriptionResolution,
 } from "../services/managedTranscription";
 import {
@@ -128,6 +142,11 @@ import {
   getCleanupLanguageContext,
   resolveChineseScriptTarget,
 } from "../utils/chineseScript";
+import {
+  applyEnglishSpelling,
+  resolveDetectedEnglishOutputLanguage,
+  resolveEnglishVariantTarget,
+} from "../utils/englishSpelling";
 import { getAgentName } from "../utils/agentName";
 import HistoryView from "./HistoryView";
 import BackgroundActionToastListener from "./notes/BackgroundActionToastListener";
@@ -888,7 +907,25 @@ export default function ControlPanel({
   const retryTranscription = useCallback(
     async (id: number, options?: { isRecover?: boolean }) => {
       try {
-        const s = getSettings();
+        const savedSettings = getSettings();
+        // The app rule the dictation ran with applies again: its language, style
+        // and translation.
+        const saved = hasEnabledAppRules(savedSettings.appDictationRules)
+          ? await window.electronAPI.getTranscriptionById?.(id)
+          : null;
+        const rule = findAppRuleById(savedSettings.appDictationRules, saved?.app_rule_id);
+        const ruleStopsTranslation = rule?.overrides?.translationTarget === "off";
+        const withRule = (settings: typeof savedSettings) =>
+          applyAppRuleOverrides(
+            settings,
+            rule,
+            saved?.route_kind === "translation" && !rule?.overrides?.translationTarget
+          ).settings;
+        const ruleToneStyle = rule
+          ? resolveDictationToneStyle(savedSettings.toneStyles, null, rule, false)
+          : null;
+        const cleansUp = useCleanupModel && rule?.style.mode !== "raw";
+        const s = withRule(savedSettings);
         const managed = getManagedTranscriptionResolution();
         if (managed?.kind === "error") {
           toast({
@@ -926,13 +963,20 @@ export default function ControlPanel({
           cloudTranscriptionModel: s.cloudTranscriptionModel,
           cloudTranscriptionBaseUrl: s.cloudTranscriptionBaseUrl,
           sarvamMode: s.sarvamMode,
+          geminiTranscriptionMode: resolveEffectiveGeminiMode(s, {
+            providerLlmAllowed: canUseGeminiSmartCleanup(),
+            cleanupReachable: Boolean(getEffectiveCleanupModel() || isCloudCleanupMode()),
+            hasAppRuleStyle: Boolean(ruleToneStyle),
+          }),
           cortiEnvironment: s.cortiEnvironment,
           cortiTenant: s.cortiTenant,
           parakeetModel: s.parakeetModel,
           cohereModel: s.cohereModel,
           whisperModel: s.whisperModel,
           preferredLanguage: s.preferredLanguage,
-          translationSourceLanguage: s.translationSourceLanguage,
+          translationSourceLanguage: ruleStopsTranslation
+            ? s.preferredLanguage
+            : s.translationSourceLanguage,
           keyterms:
             s.cloudTranscriptionProvider === "sarvam"
               ? getEffectiveDictionaryWords(s)
@@ -944,8 +988,9 @@ export default function ControlPanel({
         });
         if (result.success && result.transcription) {
           const rawText = result.transcription.text;
-          const translationRequested = result.transcription.route_kind === "translation";
-          if (!sameOwner() && (translationRequested || useCleanupModel)) return;
+          const translationRequested =
+            result.transcription.route_kind === "translation" && !ruleStopsTranslation;
+          if (!sameOwner() && (translationRequested || cleansUp)) return;
           const requestedLanguage =
             (translationRequested ? s.translationSourceLanguage : s.preferredLanguage) || "auto";
           const transcriptLanguage =
@@ -977,7 +1022,7 @@ export default function ControlPanel({
                 import("../stores/settingsStore"),
               ]);
               if (!sameOwner()) return;
-              const settings = getEffectiveSettings();
+              const settings = withRule(getEffectiveSettings());
               const agentName = getAgentName();
               const route = resolveReasoningRoute(rawText, settings, agentName, false, true);
               if (route.kind === "translation") {
@@ -1006,7 +1051,12 @@ export default function ControlPanel({
                       agentName,
                       {
                         ...route.cleanupConfig,
-                        ...getCleanupLanguageContext(transcriptLanguage, s.chineseScriptPreference),
+                        ...getCleanupLanguageContext(
+                          transcriptLanguage,
+                          settings.chineseScriptPreference,
+                          settings.englishVariantPreference
+                        ),
+                        toneStyle: ruleToneStyle,
                       },
                       markScriptHandled
                     );
@@ -1086,7 +1136,7 @@ export default function ControlPanel({
           }
 
           // Apply AI reasoning if enabled
-          if (!handledTranslation && useCleanupModel && sameOwner()) {
+          if (!handledTranslation && cleansUp && sameOwner()) {
             try {
               const [
                 { default: ReasoningService },
@@ -1116,11 +1166,19 @@ export default function ControlPanel({
                   providerCleanupStandsIn(currentSettings, {
                     cleanupReachable: !!model || isCloud,
                     providerLlmAllowed: canUseAssemblyAiRewrite(),
+                    hasAppRuleStyle: Boolean(ruleToneStyle),
                   })
                     ? result.cleanedText.trim()
                     : "";
+                const geminiSmartStandsIn =
+                  Boolean(result.geminiSmart) &&
+                  providerCleanupStandsIn(currentSettings, {
+                    cleanupReachable: !!model || isCloud,
+                    providerLlmAllowed: canUseGeminiSmartCleanup(),
+                    hasAppRuleStyle: Boolean(ruleToneStyle),
+                  });
                 if (providerCleanedText) assertValidCleanupOutput(rawText, providerCleanedText);
-                if (providerCleanedText || model || isCloud) {
+                if (!geminiSmartStandsIn && (providerCleanedText || model || isCloud)) {
                   const reasonedText =
                     providerCleanedText ||
                     (await ReasoningService.processText(
@@ -1128,10 +1186,15 @@ export default function ControlPanel({
                       model,
                       getAgentName(),
                       {
-                        ...getCleanupLanguageContext(transcriptLanguage, s.chineseScriptPreference),
+                        ...getCleanupLanguageContext(
+                          transcriptLanguage,
+                          currentSettings.chineseScriptPreference,
+                          currentSettings.englishVariantPreference
+                        ),
                         disableThinking: currentSettings.cleanupDisableThinking,
                         reasoningEffort: currentSettings.cleanupReasoningEffort,
                         requireCompleteOutput: true,
+                        toneStyle: ruleToneStyle,
                       },
                       markScriptHandled
                     ));
@@ -1168,19 +1231,34 @@ export default function ControlPanel({
           // translate step moves the text into the target language, so anything else
           // still has to be scripted as the language that was dictated.
           try {
+            const latestSettings = getSettings();
             const target = resolveChineseScriptTarget(
               outputLanguage,
-              s.chineseScriptPreference,
+              latestSettings.chineseScriptPreference,
               finalTranscription.text
             );
             const scripted =
               finalTranscription.text === scriptHandledText
                 ? await applyChineseScriptAfterCleanup(finalTranscription.text, target)
                 : await applyChineseScript(finalTranscription.text, target);
-            if (scripted !== finalTranscription.text) {
+            const englishOutputLanguage = resolveDetectedEnglishOutputLanguage(
+              outputLanguage,
+              result.sttLanguage
+            );
+            const englishTarget = resolveEnglishVariantTarget(
+              englishOutputLanguage,
+              latestSettings.englishVariantPreference,
+              scripted
+            );
+            const normalized = englishTarget
+              ? applyEnglishSpelling(scripted, englishTarget, {
+                  preserveWords: getDictionaryHintWords(latestSettings),
+                })
+              : scripted;
+            if (normalized !== finalTranscription.text) {
               const updated = await window.electronAPI.updateTranscriptionText(
                 id,
-                scripted,
+                normalized,
                 rawText
               );
               if (updated.success && updated.transcription) {

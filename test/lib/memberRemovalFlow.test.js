@@ -41,6 +41,9 @@ test("opening checks first", async () => {
     owners: [],
     transferTo: null,
     defaultOwnerId: SELF.user_id,
+    canWipeDevices: false,
+    wipeDevices: true,
+    wipeLocked: false,
   });
   assert.equal(needsTransfer(state), false);
 });
@@ -326,6 +329,9 @@ test("a preview the server refuses fails with no owners", async () => {
     owners: [],
     transferTo: null,
     defaultOwnerId: SELF.user_id,
+    canWipeDevices: false,
+    wipeDevices: true,
+    wipeLocked: false,
     error: DIRECTORY_MANAGED,
   });
   assert.equal(needsTransfer(state), false);
@@ -390,4 +396,74 @@ test("opening again after a refusal checks again", async () => {
 
   assert.equal(state.kind, "checking");
   assert.equal(state.error, undefined);
+});
+
+test("wipeDevices choice follows preview, toggles before uncertain failures, and locks after", async () => {
+  const { memberRemovalReducer, canChangeWipeChoice } = await load();
+
+  const hidden = run(memberRemovalReducer, [
+    open(),
+    { type: "previewed", owners: [], canWipeDevices: false },
+  ]);
+  assert.equal(hidden.canWipeDevices, false);
+
+  const shown = run(memberRemovalReducer, [
+    open(),
+    { type: "previewed", owners: [], canWipeDevices: true },
+  ]);
+  assert.equal(shown.canWipeDevices, true);
+  assert.equal(shown.wipeDevices, true);
+  assert.equal(canChangeWipeChoice(shown), true);
+
+  const unticked = memberRemovalReducer(shown, { type: "setWipeDevices", wipeDevices: false });
+  assert.equal(unticked.wipeDevices, false);
+
+  const failedUncertain = run(
+    memberRemovalReducer,
+    [{ type: "confirm" }, { type: "failed", error: { kind: "failed" } }],
+    unticked
+  );
+  assert.equal(canChangeWipeChoice(failedUncertain), false);
+  assert.equal(
+    memberRemovalReducer(failedUncertain, { type: "setWipeDevices", wipeDevices: true })
+      .wipeDevices,
+    false
+  );
+
+  // previewFailed still offers the wipe choice; gone locks; rateLimited and transferRequired stay editable.
+  const fromFailedPreview = run(memberRemovalReducer, [open(), { type: "previewFailed" }]);
+  assert.equal(fromFailedPreview.canWipeDevices, true);
+  assert.equal(fromFailedPreview.wipeDevices, true);
+
+  const untickedTransfer = run(
+    memberRemovalReducer,
+    [
+      { type: "setWipeDevices", wipeDevices: false },
+      { type: "confirm" },
+      { type: "failed", error: { kind: "transferRequired", owners: [owns("u-liam")] } },
+    ],
+    fromFailedPreview
+  );
+  assert.equal(untickedTransfer.wipeDevices, false);
+  assert.equal(canChangeWipeChoice(untickedTransfer), true);
+
+  const rateLimited = run(
+    memberRemovalReducer,
+    [{ type: "confirm" }, { type: "failed", error: { kind: "rateLimited" } }],
+    untickedTransfer
+  );
+  assert.equal(canChangeWipeChoice(rateLimited), true);
+
+  const gone = run(
+    memberRemovalReducer,
+    [{ type: "confirm" }, { type: "failed", error: { kind: "gone" } }],
+    shown
+  );
+  assert.equal(canChangeWipeChoice(gone), false);
+
+  const dirManaged = run(memberRemovalReducer, [
+    open(),
+    { type: "previewRefused", error: DIRECTORY_MANAGED },
+  ]);
+  assert.equal(canChangeWipeChoice(dirManaged), false);
 });

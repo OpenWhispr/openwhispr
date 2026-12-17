@@ -17,6 +17,9 @@ const SAMPLE_RATE = 16000;
 const WEBSOCKET_TIMEOUT_MS = 15000;
 // Budget for an in-flight turn finalization after audioStreamEnd.
 const DISCONNECT_TIMEOUT_MS = 3000;
+// Smart mode rewrites and formats the utterance on turn end, so allow a bit
+// more headroom when waiting on an unfinalized turn (no extra cost on early finish).
+const SMART_DISCONNECT_TIMEOUT_MS = 5000;
 // Regional gateway sessions may route a language to pre-streamed gpt-transcribe
 // or MAI-Transcribe-2-Streaming, so allow a wider finalization ceiling there.
 const GATEWAY_DISCONNECT_TIMEOUT_MS = 7500;
@@ -28,16 +31,21 @@ const REOPENED_SILENT_TURN_TIMEOUT_MS = 450;
 const GATEWAY_CLEANUP_TIMEOUT_MS = 6500;
 const KEEPALIVE_INTERVAL_MS = 15000;
 const COLD_START_BUFFER_SECONDS = 3;
+// A rotation drains the open turn, then mints and redials before audio flows again.
+const ROTATION_BUFFER_SECONDS = 10;
 // Meeting mode emits each final segment directly; cap retained turns to ~one
 // upstream session's worth for interim-prefix stripping so multi-hour meetings stay O(1).
 const MAX_MEETING_COMPLETED_SEGMENTS = 300;
+// Google closes a session after 120s without audio (code 1008, no goAway, and
+// WebSocket pings don't reset it), so a warm socket is reused for 90s at most.
+const MAX_WARM_SOCKET_AGE_MS = 90 * 1000;
 // Gemini Live hard-caps sessions at ~10 minutes with no resumption handle.
-// Keep warm socket reuse short enough that a new dictation still gets >=5.5
-// minutes before rotating, rotate on a quiet boundary past 8.5 minutes, and
-// force-rotate at 9.5 minutes even without a pause so active speech isn't cut.
-const MAX_WARM_SOCKET_AGE_MS = 3 * 60 * 1000;
+// Rotate on a quiet boundary past 8.5 minutes, and force-rotate at 9.5 minutes
+// even without a pause so active speech isn't cut.
 const SESSION_ROTATE_AGE_MS = 8.5 * 60 * 1000;
 const SESSION_FORCE_ROTATE_AGE_MS = 9.5 * 60 * 1000;
+// Left of a goAway's notice when speech never paused: room to drain the open turn.
+const GO_AWAY_ROTATE_MARGIN_MS = 5000;
 // Cloud Run enforces a 60-minute max WebSocket request lifetime even though the
 // gateway rotates Vertex sockets every 8 minutes internally; pre-empt at 55 min.
 const GATEWAY_MEETING_PREEMPT_MS = 55 * 60 * 1000;
@@ -109,6 +117,10 @@ function isGeminiLiveModelId(candidate) {
   if (typeof candidate !== "string") return false;
   const trimmed = candidate.trim();
   return trimmed.startsWith("gemini-") && /-live(?:-\d+)?$/i.test(trimmed);
+}
+
+function resolveGeminiLiveTranscriptionMode({ mode, geminiMode, meetingMode } = {}) {
+  return mode === "byok" && !meetingMode && geminiMode === "smart" ? "SMART" : "VERBATIM";
 }
 
 function resolveGeminiLiveModel({ model, resolvedModel, mode } = {}) {
@@ -228,6 +240,8 @@ class GeminiLiveStreaming {
     this.bufferingAudio = false;
     this.audioBytesSent = 0;
     this.meetingMode = false;
+    this._smartMode = false;
+    this._smartSegmentOffset = 0;
     this.inputSampleRate = SAMPLE_RATE;
     this.streamLabel = null;
     this.sessionStartedAt = null;
@@ -244,6 +258,7 @@ class GeminiLiveStreaming {
     this._audioStreamEndSentAt = null;
     this._asrFinalMs = null;
     this._turnEnded = false;
+    this._generationCompletedThisTurn = false;
     this._hasCompletedTurn = false;
     this._reopenedWithoutPartial = false;
     this._reopenedLoudFrames = 0;
@@ -254,6 +269,8 @@ class GeminiLiveStreaming {
     this._gatewayCleanupResolve = null;
     this._hasRotated = false;
     this._rotationPromise = null;
+    this._rotationGeneration = 0;
+    this._goAwayAt = null;
     this._connectOptions = null;
     this._finalizedSnapshot = null;
     this._disconnectPromise = null;
@@ -272,7 +289,16 @@ class GeminiLiveStreaming {
   }
 
   _coldStartBufferMax() {
-    return COLD_START_BUFFER_SECONDS * this.inputSampleRate * 2;
+    const seconds = this.isRotating ? ROTATION_BUFFER_SECONDS : COLD_START_BUFFER_SECONDS;
+    return seconds * this.inputSampleRate * 2;
+  }
+
+  _bufferAudio(pcmBuffer, capturedAt) {
+    if (this.coldStartBufferSize >= this._coldStartBufferMax()) return false;
+    const copy = Buffer.from(pcmBuffer);
+    this.coldStartBuffer.push({ buffer: copy, capturedAt });
+    this.coldStartBufferSize += copy.length;
+    return true;
   }
 
   // Hands back buffered audio that never reached the wire so reconnect replay
@@ -287,7 +313,7 @@ class GeminiLiveStreaming {
   }
 
   isWarmReusable(maxAgeMs = MAX_WARM_SOCKET_AGE_MS) {
-    if (!this.isConnected || this.connectedAt === null) return false;
+    if (!this.isConnected || this.connectedAt === null || this._goAwayAt !== null) return false;
     return this._now() - this.connectedAt < maxAgeMs;
   }
 
@@ -306,6 +332,11 @@ class GeminiLiveStreaming {
   // so any contiguous suffix of completedSegments up to the latest turn is stripped.
   _openTurnText() {
     let text = this.openTurnPartial;
+    if (this._smartMode) {
+      // SMART mode finalizes rewritten text while interim partials remain literal
+      // per-turn speech, so verbatim prefix stripping against completedSegments does not apply.
+      return text.trim();
+    }
     if (!this.meetingMode) {
       for (const segment of this.completedSegments) {
         const rest = text.trimStart();
@@ -364,13 +395,24 @@ class GeminiLiveStreaming {
   }
 
   _buildSetupMessage(options = {}) {
-    const { model, resolvedModel, mode, language, targetLanguage, omitLanguage, keyterms } =
-      options;
+    const {
+      model,
+      resolvedModel,
+      mode,
+      geminiMode,
+      language,
+      targetLanguage,
+      omitLanguage,
+      keyterms,
+    } = options;
     const customVocabulary = (keyterms || [])
       .map((term) => String(term).trim())
       .filter(Boolean)
       .slice(-MAX_CUSTOM_VOCABULARY);
-    const inputAudioTranscription = { mode: "VERBATIM" };
+    const isMeeting = Boolean(options.meetingMode ?? this.meetingMode);
+    const inputAudioTranscription = {
+      mode: resolveGeminiLiveTranscriptionMode({ mode, geminiMode, meetingMode: isMeeting }),
+    };
     // `languageCodes` on its own costs punctuation and sentence casing, and an
     // invalid locale is accepted silently — only ever send a language the user
     // picked explicitly ("auto" is stripped upstream).
@@ -433,6 +475,12 @@ class GeminiLiveStreaming {
     }
 
     this.meetingMode = Boolean(options.meetingMode);
+    this._smartMode =
+      resolveGeminiLiveTranscriptionMode({
+        mode: options.mode,
+        geminiMode: options.geminiMode,
+        meetingMode: this.meetingMode,
+      }) === "SMART";
     const requestedRate = options.inputSampleRate ?? (this.meetingMode ? options.sampleRate : null);
     this.inputSampleRate =
       Number.isFinite(requestedRate) && requestedRate > 0 ? requestedRate : SAMPLE_RATE;
@@ -445,6 +493,7 @@ class GeminiLiveStreaming {
     if (!this.bufferingAudio) this.beginConnecting({ inputSampleRate: this.inputSampleRate });
     if (!options.preserveTranscript) {
       this.completedSegments = [];
+      this._smartSegmentOffset = 0;
       this.openTurnPartial = "";
       this.audioBytesSent = 0;
       this._hasRotated = false;
@@ -453,6 +502,10 @@ class GeminiLiveStreaming {
       this.captureClock = this.meetingMode
         ? createMeetingCaptureClock(() => (this.inputSampleRate * 2) / 1000)
         : null;
+    } else if (this._smartMode) {
+      // A rotated Smart socket starts with empty server-side context, so keep
+      // pre-rotation segments fixed and only replace turns produced by this socket.
+      this._smartSegmentOffset = this.completedSegments.length;
     }
     const gatewayEndpoint = resolveGatewayEndpoint(options);
     this.currentModel =
@@ -462,6 +515,14 @@ class GeminiLiveStreaming {
     this._isGatewaySession = Boolean(mode !== "byok" && gatewayEndpoint);
     if (options.speakerDiarizationOptions !== undefined) {
       this.speakerDiarizationOptions = options.speakerDiarizationOptions;
+      // The next connection is seeded from here, so a voice that stays quiet on this one
+      // must not be forgotten: its speaker number would go to someone else.
+      for (const { speakerId, embedding } of this.speakerDiarizationOptions?.seedSpeakers || []) {
+        const voice = decodeGatewaySpeakerEmbedding(embedding);
+        if (voice && !this._gatewaySpeakerEmbeddings.has(speakerId)) {
+          this._gatewaySpeakerEmbeddings.set(speakerId, voice);
+        }
+      }
     }
     if (
       options.preserveTranscript &&
@@ -490,6 +551,7 @@ class GeminiLiveStreaming {
     this._audioStreamEndSentAt = null;
     this._asrFinalMs = null;
     this._turnEnded = false;
+    this._generationCompletedThisTurn = false;
     this._hasCompletedTurn = false;
     this._reopenedWithoutPartial = false;
     this._reopenedLoudFrames = 0;
@@ -677,6 +739,10 @@ class GeminiLiveStreaming {
         const taggedError = tagWebSocketError(error);
         const wasActive = this.isConnected;
         debugLogger.error("Gemini Live WebSocket error", { error: taggedError?.message });
+        if (wasActive && this.isRotating) {
+          this._failRotation(taggedError);
+          return;
+        }
         this.cleanup();
         this._rejectPending(taggedError);
         if (wasActive && !this.isDisconnecting && !this.isRotating) {
@@ -689,17 +755,30 @@ class GeminiLiveStreaming {
       socket.on("close", (code, reason) => {
         if (this.ws !== socket) return;
         const wasActive = this.isConnected;
-        debugLogger.debug("Gemini Live WebSocket closed", {
-          code,
-          reason: reason?.toString() || "",
-          wasActive,
-        });
+        const reasonText = reason?.toString() || "";
+        const endedRecording =
+          wasActive && !this.isDisconnecting && !this.isRotating && this.audioBytesSent > 0;
+        debugLogger[endedRecording ? "warn" : "debug"](
+          "Gemini Live WebSocket closed",
+          this._logContext({
+            code,
+            reason: reasonText,
+            wasActive,
+            socketAgeMs: this.connectedAt !== null ? this._now() - this.connectedAt : null,
+            audioBytesSent: this.audioBytesSent,
+          })
+        );
+        // The outgoing socket died before it finished its last turn.
+        if (wasActive && this.isRotating) {
+          this._failRotation(new Error(`Connection lost (code: ${code})`));
+          return;
+        }
         this._resolveTurnEnd();
         this._resolveGatewayCleanup();
         this.cleanup();
         if (!wasActive) {
           this._rejectPending(
-            closeFrameError(code, reason?.toString() || "", {
+            closeFrameError(code, reasonText, {
               isByok: options.mode === "byok",
               isGateway: this._isGatewaySession,
             })
@@ -707,8 +786,10 @@ class GeminiLiveStreaming {
         } else if (!this.isDisconnecting && !this.isRotating) {
           if (this.meetingMode) this._emitOpenTurnTail();
           // A session killed mid-dictation (the ~10 minute cap, a dead network)
-          // still hands over what it transcribed; there is no resumption handle
-          // to reconnect with, so the caller finalizes with this text.
+          // is not redialed: audio already sent to it has no acknowledgement, so
+          // a new session would leave a silent gap. The caller hears of the loss
+          // and transcribes the whole recording, with this text as what is left
+          // if that fails.
           this.onSessionEnd?.({ text: this.getFullTranscript() });
           this._notifyConnectionLost(new Error(`Connection lost (code: ${code})`));
         }
@@ -734,8 +815,8 @@ class GeminiLiveStreaming {
 
   // The complete server vocabulary is `setupComplete` plus
   // `serverContent.{speechState, interimInputTranscription, inputTranscription,
-  // generationComplete}` (plus `serverContent.cleanup`, `speakerIdentification`,
-  // and `speakerSummary` on our regional gateway).
+  // generationComplete, turnComplete}` (plus `serverContent.cleanup`,
+  // `speakerIdentification`, and `speakerSummary` on our regional gateway).
   handleMessage(data) {
     try {
       const message = JSON.parse(data.toString());
@@ -749,6 +830,17 @@ class GeminiLiveStreaming {
         this._markConnected();
       }
 
+      if (message.goAway) {
+        const { timeLeft } = message.goAway;
+        debugLogger.debug("Gemini Live received goAway", this._logContext({ timeLeft }));
+        if (this.meetingMode) {
+          this._emitProactiveSessionExpired();
+        } else {
+          // sendAudio rotates at the next pause, or before this runs out.
+          this._goAwayAt = this._now() + (Number.parseFloat(timeLeft) * 1000 || 0);
+        }
+      }
+
       const serverContent = message.serverContent;
       if (!serverContent) return;
 
@@ -757,6 +849,7 @@ class GeminiLiveStreaming {
       const partial = serverContent.interimInputTranscription?.text;
       if (partial) {
         this._turnEnded = false;
+        this._generationCompletedThisTurn = false;
         this._reopenedWithoutPartial = false;
         this._reopenedLoudFrames = 0;
         if (this._turnSpeechStartAt === null) {
@@ -776,8 +869,19 @@ class GeminiLiveStreaming {
         }
       }
 
-      const final = serverContent.inputTranscription?.text?.trim();
-      if (final) {
+      const hasInputTranscription =
+        serverContent.inputTranscription != null &&
+        typeof serverContent.inputTranscription === "object";
+      const final =
+        hasInputTranscription && typeof serverContent.inputTranscription.text === "string"
+          ? serverContent.inputTranscription.text.trim()
+          : "";
+      // In SMART mode, inputTranscription carries the complete cumulative session
+      // transcript (replacing prior turns on this socket), and an unset/empty text
+      // clears the current socket's buffer (e.g. after a "Delete everything" edit).
+      const isSmartFinal = this._smartMode && !this.meetingMode;
+      if (isSmartFinal ? hasInputTranscription : Boolean(final)) {
+        this._generationCompletedThisTurn = false;
         this._reopenedWithoutPartial = false;
         this._reopenedLoudFrames = 0;
         const speechStartOffsetMs = serverContent.inputTranscription?.speechStartOffsetMs;
@@ -803,7 +907,12 @@ class GeminiLiveStreaming {
         const sentenceTimings = this.meetingMode ? this._consumeTurnSentenceTimings(final) : null;
         this._turnSpeechStartAt = null;
         this._turnSpeechEndAt = null;
-        this.completedSegments.push(final);
+        if (isSmartFinal) {
+          this.completedSegments.length = this._smartSegmentOffset;
+          if (final) this.completedSegments.push(final);
+        } else {
+          this.completedSegments.push(final);
+        }
         if (this.meetingMode && this.completedSegments.length > MAX_MEETING_COMPLETED_SEGMENTS) {
           this.completedSegments = this.completedSegments.slice(-MAX_MEETING_COMPLETED_SEGMENTS);
         }
@@ -924,9 +1033,27 @@ class GeminiLiveStreaming {
       }
 
       // The server closes a turn on trailing silence, often before the hotkey is
-      // released; that generationComplete already answers the final. Speech
-      // (a loud frame or a new partial) reopens a turn, so a later stop waits again.
-      if (serverContent.generationComplete) {
+      // released; that generationComplete already answers the final. In SMART mode,
+      // some turns end with turnComplete instead; ignore a single trailing
+      // turnComplete after generationComplete so it cannot close a reopened turn.
+      const isTrailingDuplicateTurnComplete =
+        this._smartMode &&
+        !this.meetingMode &&
+        !serverContent.generationComplete &&
+        Boolean(serverContent.turnComplete) &&
+        this._generationCompletedThisTurn;
+      if (isTrailingDuplicateTurnComplete) {
+        this._generationCompletedThisTurn = false;
+      }
+      const isSmartTurnComplete =
+        this._smartMode &&
+        !this.meetingMode &&
+        Boolean(serverContent.turnComplete) &&
+        !isTrailingDuplicateTurnComplete;
+      if (serverContent.generationComplete || isSmartTurnComplete) {
+        if (serverContent.generationComplete) {
+          this._generationCompletedThisTurn = !serverContent.turnComplete;
+        }
         if (this._audioStreamEndSentAt !== null && this._asrFinalMs === null) {
           this._asrFinalMs = Math.max(0, this._now() - this._audioStreamEndSentAt);
         }
@@ -994,6 +1121,10 @@ class GeminiLiveStreaming {
     this.pendingResolve = null;
   }
 
+  get connectionLost() {
+    return this._connectionLossNotified;
+  }
+
   _notifyConnectionLost(error) {
     if (this._connectionLossNotified) return;
     this._connectionLossNotified = true;
@@ -1048,6 +1179,7 @@ class GeminiLiveStreaming {
         socket.terminate();
       }
     }, KEEPALIVE_INTERVAL_MS);
+    this.keepAliveInterval.unref?.();
   }
 
   stopKeepAlive() {
@@ -1067,6 +1199,8 @@ class GeminiLiveStreaming {
     }
     const opts = this._connectOptions;
     if (opts.mode !== "byok" && !opts.refreshToken) return null;
+    const generation = ++this._rotationGeneration;
+    const abandoned = () => generation !== this._rotationGeneration;
     this.isRotating = true;
     this._hasRotated = true;
     this._expectGatewayCleanup = false;
@@ -1077,6 +1211,7 @@ class GeminiLiveStreaming {
         if (this.ws?.readyState === WebSocket.OPEN && (!this._turnEnded || this.openTurnPartial)) {
           this.finalize({ skipCleanup: true });
           if (!this._turnEnded) await this._awaitTurnEnd();
+          if (abandoned()) return;
         }
         const openTail = this._openTurnText();
         if (openTail) {
@@ -1085,7 +1220,6 @@ class GeminiLiveStreaming {
         }
         this._resetTurnSentenceAnchors();
         this.cleanup();
-        if (this.isDisconnecting) return;
         this.bufferingAudio = true;
         const initialGateway = resolveGatewayEndpoint(opts);
         let nextCreds = {
@@ -1096,10 +1230,7 @@ class GeminiLiveStreaming {
         };
         if (opts.mode !== "byok" && opts.refreshToken) {
           const refreshed = await opts.refreshToken({ rotated: true });
-          if (this.isDisconnecting) {
-            this.bufferingAudio = false;
-            return;
-          }
+          if (abandoned()) return;
           if (refreshed && typeof refreshed === "object") {
             const refreshedGateway = resolveGatewayEndpoint(refreshed);
             nextCreds = {
@@ -1132,17 +1263,51 @@ class GeminiLiveStreaming {
           preserveTranscript: true,
         });
       } catch (err) {
-        if (!this.isDisconnecting) {
-          debugLogger.warn("Gemini Live proactive session rotation failed", { error: err.message });
-          this._notifyConnectionLost(err);
-        }
+        if (!abandoned()) this._failRotation(err);
       } finally {
-        this.isRotating = false;
-        if (this._rotationPromise === run) this._rotationPromise = null;
+        if (generation === this._rotationGeneration) {
+          this.isRotating = false;
+          this._rotationPromise = null;
+        }
       }
     })();
     this._rotationPromise = run;
     return run;
+  }
+
+  // Gives up a rotation in flight, so nothing it still awaits can open a socket
+  // for a recording that has ended.
+  _abandonRotation() {
+    this._rotationGeneration += 1;
+    this._connectGeneration += 1;
+    this._rotationPromise = null;
+    this.isRotating = false;
+    this._rejectPending(new Error("Realtime connection cancelled"));
+    this._resolveTurnEnd();
+    this.cleanup();
+  }
+
+  _failRotation(error) {
+    debugLogger.warn("Gemini Live proactive session rotation failed", { error: error.message });
+    this._abandonRotation();
+    this._notifyConnectionLost(error);
+  }
+
+  // A stop can't wait out a slow mint and redial. Past the budget a final gets,
+  // the loss is reported and the caller transcribes the whole recording.
+  async _settleRotationForStop() {
+    const generation = this._rotationGeneration;
+    let timeoutId;
+    await Promise.race([
+      this._rotationPromise,
+      new Promise((resolve) => {
+        timeoutId = setTimeout(resolve, DISCONNECT_TIMEOUT_MS);
+      }),
+    ]);
+    clearTimeout(timeoutId);
+    if (this.isRotating && generation === this._rotationGeneration) {
+      this._failRotation(new Error("Session rotation did not finish in time"));
+    }
   }
 
   _sendPcm16kWireFrame(pcm16kBuffer) {
@@ -1216,11 +1381,10 @@ class GeminiLiveStreaming {
       if (
         pcmBuffer.length > 0 &&
         this.bufferingAudio &&
-        this.coldStartBufferSize < this._coldStartBufferMax()
+        !this._bufferAudio(pcmBuffer, timestamp) &&
+        this.isRotating
       ) {
-        const copy = Buffer.from(pcmBuffer);
-        this.coldStartBuffer.push({ buffer: copy, capturedAt: timestamp });
-        this.coldStartBufferSize += copy.length;
+        this._failRotation(new Error("Session rotation outlasted its audio buffer"));
       }
       return false;
     }
@@ -1241,19 +1405,19 @@ class GeminiLiveStreaming {
     } else {
       // Rotate on a natural pause past 8.5 min, or force-rotate at 9.5 min before
       // Google/gateway's ~10 minute hard cap disconnects mid-dictation.
-      const socketAgeMs = this.connectedAt !== null ? this._now() - this.connectedAt : 0;
+      // A goAway asks for the same, sooner.
+      const now = this._now();
+      const socketAgeMs = this.connectedAt !== null ? now - this.connectedAt : 0;
+      const goAwayAt = this._goAwayAt ?? Infinity;
       const shouldRotateOnPause =
-        socketAgeMs >= SESSION_ROTATE_AGE_MS &&
+        (socketAgeMs >= SESSION_ROTATE_AGE_MS || goAwayAt !== Infinity) &&
         this._turnEnded &&
         !this.openTurnPartial &&
         computePcm16Rms(pcmBuffer) < TURN_REOPEN_RMS;
-      const shouldForceRotate = socketAgeMs >= SESSION_FORCE_ROTATE_AGE_MS;
+      const shouldForceRotate =
+        socketAgeMs >= SESSION_FORCE_ROTATE_AGE_MS || now >= goAwayAt - GO_AWAY_ROTATE_MARGIN_MS;
       if (shouldRotateOnPause || shouldForceRotate) {
-        if (this.coldStartBufferSize < this._coldStartBufferMax()) {
-          const copy = Buffer.from(pcmBuffer);
-          this.coldStartBuffer.push({ buffer: copy, capturedAt: timestamp });
-          this.coldStartBufferSize += copy.length;
-        }
+        this._bufferAudio(pcmBuffer, timestamp);
         void this._rotateBeforeSessionCap();
         return false;
       }
@@ -1292,6 +1456,7 @@ class GeminiLiveStreaming {
       this._sendPcm16kWireFrame(this._resampler.flush());
     }
     this._audioStreamEndSentAt = this._now();
+    this._generationCompletedThisTurn = false;
     if (this._turnEnded && !this.openTurnPartial) {
       this._asrFinalMs = 0;
     }
@@ -1316,9 +1481,7 @@ class GeminiLiveStreaming {
 
   async finalizeAndWait() {
     if (this._finalizedSnapshot) return this._finalizedSnapshot;
-    if (this._rotationPromise) {
-      await this._rotationPromise;
-    }
+    if (this._rotationPromise) await this._settleRotationForStop();
     if (!this.ws) {
       return { text: this.getFullTranscript(), asrFinalMs: 0, cleanup: null };
     }
@@ -1348,12 +1511,8 @@ class GeminiLiveStreaming {
     this._connectGeneration += 1;
     if (this._disconnectPromise) {
       if (options.commit === false) {
-        if (this.pendingReject) {
-          this._rejectPending(new Error("Realtime connection cancelled"));
-        }
-        this._resolveTurnEnd();
         this._resolveGatewayCleanup();
-        this.cleanup();
+        this._abandonRotation();
       }
       return this._disconnectPromise;
     }
@@ -1383,12 +1542,7 @@ class GeminiLiveStreaming {
     }
 
     this.isDisconnecting = true;
-    if (!commit && this._rotationPromise) {
-      if (this.pendingReject) {
-        this._rejectPending(new Error("Realtime connection cancelled"));
-      }
-      await this._rotationPromise;
-    }
+    if (this._rotationPromise) this._abandonRotation();
 
     const result = this._takeTranscript();
     if (this.pendingReject) {
@@ -1400,7 +1554,11 @@ class GeminiLiveStreaming {
   }
 
   async _awaitTurnEnd() {
-    const budgetMs = this._isGatewaySession ? GATEWAY_DISCONNECT_TIMEOUT_MS : DISCONNECT_TIMEOUT_MS;
+    const budgetMs = this._isGatewaySession
+      ? GATEWAY_DISCONNECT_TIMEOUT_MS
+      : this._smartMode
+        ? SMART_DISCONNECT_TIMEOUT_MS
+        : DISCONNECT_TIMEOUT_MS;
     const remaining = budgetMs - (this._now() - this._audioStreamEndSentAt);
     if (remaining <= 0) return;
 
@@ -1477,6 +1635,7 @@ class GeminiLiveStreaming {
     }
     const text = snapshot?.text ?? this.getFullTranscript();
     this.completedSegments = [];
+    this._smartSegmentOffset = 0;
     this.openTurnPartial = "";
     this._resetTurnSentenceAnchors();
     this._finalizedSnapshot = null;
@@ -1502,6 +1661,7 @@ class GeminiLiveStreaming {
     this.isConnected = false;
     this.isConnecting = false;
     this.connectedAt = null;
+    this._goAwayAt = null;
     this.bufferingAudio = false;
   }
 
@@ -1524,4 +1684,5 @@ module.exports = {
   SESSION_FORCE_ROTATE_AGE_MS,
   GATEWAY_MEETING_PREEMPT_MS,
   resolveGeminiLiveModel,
+  resolveGeminiLiveTranscriptionMode,
 };
