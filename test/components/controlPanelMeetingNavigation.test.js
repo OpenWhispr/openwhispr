@@ -31,9 +31,6 @@ const MOCKS = {
     const toast = () => "1";
     export const useToast = () => ({ toast, dismiss() {} });
   `,
-  "/useAuth": `
-    export const useAuth = () => ({ isLoaded: true, isSignedIn: true, user: null });`,
-  "/hooks/useSignOut": "export const useSignOut = () => ({ signOut() {} });",
   "/hooks/useHotkey": `export const useHotkey = () => ({ hotkey: "F8" });`,
   "/hooks/useUpdater": `
     export const useUpdater = () => ({
@@ -47,12 +44,7 @@ const MOCKS = {
       download() {},
       install() {},
     });`,
-  "/hooks/useJoinableWorkspaces":
-    "export const useJoinableWorkspaces = () => ({ joinable: [], allJoinable: [], actionableCount: 0, pending: false, dismiss() {}, closePrompt() {}, markRequested() {}, removeEntry() {}, reload() {} });",
-  "/services/SyncService.js":
-    "export const syncService = { setNoteOpen() {}, start() {}, stop() {} };",
   "./PostMigrationOnboarding": NULL_COMPONENT,
-  "./RequiredModelsBanner": "export const RequiredModelsBanner = () => null;",
   "./GpuAccelerationBanner": "export const GpuAccelerationBanner = () => null;",
   "./ControlPanelSidebar": NULL_COMPONENT,
   "./ControlPanelTopBar": "export default (props) => props.actions ?? null;",
@@ -65,13 +57,8 @@ const MOCKS = {
       return null;
     }`,
   "./chat/ChatView": NULL_COMPONENT,
-  "./ProfileMenu": NULL_COMPONENT,
   "./notes/BackgroundActionToastListener": NULL_COMPONENT,
   "./notes/AssistantNoteUndoListener": NULL_COMPONENT,
-  "./notes/SpaceSyncToastListener": NULL_COMPONENT,
-  "./SharedDictionaryArrivalToastListener": NULL_COMPONENT,
-  "./AcceptInvitationModal": NULL_COMPONENT,
-  "./JoinYourTeamModal": NULL_COMPONENT,
 };
 
 const NOTE = { id: 9, space_id: 1, folder_id: null, title: "Standup", note_type: "meeting" };
@@ -98,14 +85,7 @@ function electronApi(navigation, calls) {
   });
 }
 
-async function mount(
-  t,
-  navigation,
-  transcriptionStart,
-  features = {},
-  apiOverrides = {},
-  mockModules = {}
-) {
+async function mount(t, navigation, apiOverrides = {}, mockModules = {}) {
   let root;
   const unmount = async () => {
     const mounted = root;
@@ -134,25 +114,6 @@ async function mount(
     mockModules: { ...MOCKS, ...mockModules },
   });
   calls.vite = vite;
-  const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
-  usePolicyStore.setState({
-    status: "managed",
-    appVersion: "1.11.1",
-    policy: {
-      version: 1,
-      transcription: { allowedModes: ["openwhispr", "local"], allowedByokProviders: [] },
-      llm: { allowedModes: ["openwhispr"], allowedByokProviders: [] },
-      features,
-      meetings: { transcriptionStart },
-      sharing: { externalLinkSharing: "allowed" },
-      dataRetention: {
-        audioRetentionMaxDays: null,
-        localHistoryMode: "user_choice",
-        cloudBackupAllowed: true,
-      },
-      minAppVersion: null,
-    },
-  });
   const { SettingsHost } = await vite.ssrLoadModule("/components/SettingsHost.tsx");
   const { default: ControlPanel } = await vite.ssrLoadModule("/components/ControlPanel.tsx");
   let settingsNavigation = null;
@@ -186,35 +147,22 @@ const NOTIFICATION = {
 };
 
 test("a meeting prompt records under automatic policy", async (t) => {
-  const calls = await mount(t, NOTIFICATION, "automatic");
+  const calls = await mount(t, NOTIFICATION);
   await until(() => globalThis.__starts.length > 0);
   assert.deepEqual(globalThis.__starts, [[9, "prompt"]]);
-  assert.equal(globalThis.__createNoteCheck(), true, "New note follows the policy too");
+  assert.equal(globalThis.__createNoteCheck(), true, "New note starts its recording too");
   assert.deepEqual(calls.noteOnly, []);
 });
 
-test("a meeting prompt only opens the note under manual policy", async (t) => {
-  const calls = await mount(t, NOTIFICATION, "manual");
-  await until(() => calls.noteOnly.length > 0);
-  assert.deepEqual(globalThis.__starts, []);
-  assert.deepEqual(calls.noteOnly, ["session"]);
-  assert.deepEqual(calls.restore, [], "suppression leaves the layout alone");
-  assert.equal(globalThis.__createNoteCheck(), false, "New note follows the policy too");
-});
-
 test("a pending navigation hands its trigger, start source and session to the notes view", async (t) => {
-  await mount(
-    t,
-    {
-      noteId: 9,
-      folderId: null,
-      event: null,
-      trigger: "hotkey",
-      startSource: "tray",
-      noteSessionId: "session",
-    },
-    "manual"
-  );
+  await mount(t, {
+    noteId: 9,
+    folderId: null,
+    event: null,
+    trigger: "hotkey",
+    startSource: "tray",
+    noteSessionId: "session",
+  });
   await until(() => globalThis.__notesProps?.meetingRecordingRequest);
   const request = globalThis.__notesProps.meetingRecordingRequest;
   assert.equal(request.trigger, "hotkey");
@@ -225,7 +173,7 @@ test("a pending navigation hands its trigger, start source and session to the no
 
 test("a navigation the panel unmounted before reading closes its session", async (t) => {
   const pending = Promise.withResolvers();
-  const calls = await mount(t, pending.promise, "manual");
+  const calls = await mount(t, pending.promise);
   await calls.unmount();
   pending.resolve({
     noteId: 9,
@@ -246,8 +194,6 @@ test("an older meeting's recording request waits for its saved note to load", as
   const { vite } = await mount(
     t,
     { noteId: 9, spaceId: 1, folderId: 10, trigger: "calendar-join", noteSessionId: "session" },
-    "automatic",
-    {},
     {
       getFolders: async () => [{ id: 10, space_id: 1, name: "Meetings", is_default: 1 }],
       getNotes: async () => {
@@ -268,7 +214,7 @@ test("an older meeting's recording request waits for its saved note to load", as
   assert.equal(store.getNoteFromStore(9)?.transcript, "Previously saved meeting words.");
 });
 
-for (const interruption of ["unmount", "account change", "note switch"]) {
+for (const interruption of ["unmount", "note switch"]) {
   test(`a delayed meeting load cannot request recording after ${interruption}`, async (t) => {
     const saved = Promise.withResolvers();
     t.after(() => saved.resolve(NOTE));
@@ -276,8 +222,6 @@ for (const interruption of ["unmount", "account change", "note switch"]) {
     const calls = await mount(
       t,
       { noteId: 9, spaceId: 1, folderId: null, trigger: "calendar-join", noteSessionId: "session" },
-      "automatic",
-      {},
       {
         getNote: async () => {
           requested = true;
@@ -288,12 +232,7 @@ for (const interruption of ["unmount", "account change", "note switch"]) {
     await until(() => requested && globalThis.__notesProps);
     const store = await calls.vite.ssrLoadModule("/stores/noteStore.ts");
     if (interruption === "unmount") await calls.unmount();
-    else {
-      await React.act(async () => {
-        if (interruption === "account change") store.resetForAccountChange();
-        else store.setActiveNoteId(123);
-      });
-    }
+    else await React.act(async () => store.setActiveNoteId(123));
 
     await React.act(async () => {
       saved.resolve(NOTE);
@@ -302,7 +241,6 @@ for (const interruption of ["unmount", "account change", "note switch"]) {
 
     assert.equal(globalThis.__notesProps.meetingRecordingRequest, null);
     assert.ok(calls.closed.includes("session"));
-    if (interruption === "account change") assert.equal(store.getNoteFromStore(9), null);
   });
 }
 
@@ -311,8 +249,6 @@ for (const unavailable of [null, { ...NOTE, deleted_at: "2026-11-17T10:00:00Z" }
     const calls = await mount(
       t,
       { noteId: 9, spaceId: 1, folderId: null, trigger: "calendar-join", noteSessionId: "session" },
-      "automatic",
-      {},
       { getNote: async () => unavailable }
     );
     await until(() => calls.closed.includes("session") && globalThis.__notesProps);
@@ -332,8 +268,6 @@ for (const recordingSessionId of ["live", "ended", undefined]) {
     const { vite } = await mount(
       t,
       null,
-      "automatic",
-      {},
       {
         getPendingNoteNavigation: async () => ({ noteId: 8, recordingSessionId }),
         getNotes: async (_type, _limit, folderId) => {
@@ -371,8 +305,6 @@ test("hotkey navigation does not snap to side-panel while another note owns a re
       startSource: "hotkey",
       noteSessionId: "s-hotkey",
     },
-    "automatic",
-    { meetingHotkeyLayoutMode: "side-panel" },
     {
       snapToMeetingMode: async () => {
         snaps += 1;
@@ -401,8 +333,6 @@ test("note navigation closes an open Settings modal before showing the recording
   const { vite, settingsNavigation } = await mount(
     t,
     null,
-    "automatic",
-    {},
     {
       getPendingNoteNavigation: async () => null,
       onNoteNavigationPending: (cb) => {
@@ -446,7 +376,7 @@ test("note navigation closes an open Settings modal before showing the recording
 });
 
 test("New chat from the menu opens a new chat, not the conversation Chat had open", async (t) => {
-  const { vite } = await mount(t, null, "automatic", { agentEnabled: true });
+  const { vite } = await mount(t, null);
   const { useChatTurnStore, selectChat } = await vite.ssrLoadModule("/stores/chatTurnStore.ts");
   selectChat({ kind: "conversation", conversationId: 7 });
   await React.act(async () => globalThis.__newNoteMenu.onNewChat());
@@ -472,10 +402,7 @@ test("History retry cleans Sarvam's English output and translates it back to a H
   const { vite } = await mount(
     t,
     null,
-    "automatic",
-    {},
     {
-      getDatabaseAccountScope: async () => ({ visibleAccountId: null }),
       retryTranscription: async (_id, settings) => {
         duringRetry(settings);
         return {
@@ -496,10 +423,8 @@ test("History retry cleans Sarvam's English output and translates it back to a H
     }
   );
   globalThis.window.location = { search: "" };
-  const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
   const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
   await React.act(async () => {
-    usePolicyStore.setState({ status: "unmanaged", policy: null });
     useSettingsStore.setState({
       transcriptionMode: "providers",
       cloudTranscriptionMode: "byok",
@@ -567,116 +492,4 @@ test("History retry cleans Sarvam's English output and translates it back to a H
   updates.length = 0;
   await React.act(async () => globalThis.__historyRetry(1));
   assert.deepEqual(updates, ["会議の資料です。"]);
-});
-
-test("the switcher's Join a workspace dialog closes for good when an invitation link takes over", async (t) => {
-  const join = {
-    sidebar: null,
-    modal: null,
-    invitation: null,
-    pushToken: null,
-    reloads: 0,
-    dismissals: 0,
-    promptEntries: [],
-  };
-  globalThis.__joinTest = join;
-  t.after(() => delete globalThis.__joinTest);
-  await mount(
-    t,
-    null,
-    "automatic",
-    {},
-    {
-      onWorkspaceInvitationToken: (callback) => {
-        globalThis.__joinTest.pushToken = callback;
-        return () => {};
-      },
-    },
-    {
-      "/useAuth": `
-        export const useAuth = () => ({
-          isLoaded: true,
-          isSignedIn: true,
-          isOfflineAccount: false,
-          user: { id: "u1", email: "ada@acme.com", emailVerified: true },
-        });`,
-      // The real hook empties its list while it is disabled (an invitation link is open).
-      "/hooks/useJoinableWorkspaces": `
-        const ENTRY = {
-          source: "domain", mode: "request", request_state: "none", invitation_id: null,
-          workspace_id: "w-eng", workspace_name: "Engineering", workspace_slug: "eng",
-          role: "member", member_count: 3, members: [], inviter_name: null, inviter_email: null,
-        };
-        export const useJoinableWorkspaces = (_userId, enabled) => ({
-          joinable: enabled ? globalThis.__joinTest.promptEntries : [],
-          allJoinable: enabled ? [ENTRY] : [],
-          actionableCount: enabled ? 1 : 0,
-          pending: false,
-          dismiss() {
-            globalThis.__joinTest.dismissals += 1;
-            globalThis.__joinTest.promptEntries = [];
-          },
-          closePrompt() {},
-          markRequested() {},
-          removeEntry() {},
-          reload() { globalThis.__joinTest.reloads += 1; },
-        });`,
-      "./ControlPanelSidebar": `
-        export default function Sidebar(props) {
-          globalThis.__joinTest.sidebar = props;
-          return null;
-        }`,
-      "./JoinYourTeamModal": `
-        export default function Modal(props) {
-          globalThis.__joinTest.modal = props;
-          return null;
-        }`,
-      "./AcceptInvitationModal": `
-        export default function Invitation(props) {
-          globalThis.__joinTest.invitation = props;
-          return null;
-        }`,
-    }
-  );
-  await until(() => join.sidebar?.joinableCount === 1 && join.pushToken !== null);
-
-  await React.act(async () => join.sidebar.onOpenJoinWorkspaces());
-  assert.equal(join.modal.manual, true);
-  assert.equal(join.modal.joinable.length, 1);
-  assert.equal(join.reloads, 1, "opening from the switcher reads the list again");
-
-  await React.act(async () => join.pushToken("invite-token"));
-  assert.equal(join.invitation.token, "invite-token");
-  assert.equal(join.modal.manual, false);
-
-  // The invitation closes and the list comes back: the dialog must not reopen by itself.
-  await React.act(async () => join.invitation.onClose());
-  assert.equal(join.sidebar.joinableCount, 1);
-  assert.equal(join.modal.manual, false);
-  assert.deepEqual(join.modal.joinable, []);
-
-  // Close from the dialog itself ends the manual session too, and dismisses any promptable
-  // entry that loaded while browsing so the dialog doesn't snap back into auto-prompt mode.
-  join.promptEntries = [
-    {
-      source: "invitation",
-      mode: "join",
-      request_state: "none",
-      invitation_id: "inv-1",
-      workspace_id: "w-inv",
-      workspace_name: "Invited",
-      workspace_slug: "invited",
-      role: "member",
-      member_count: 2,
-      members: [],
-      inviter_name: "Grace",
-      inviter_email: "grace@acme.com",
-    },
-  ];
-  await React.act(async () => join.sidebar.onOpenJoinWorkspaces());
-  assert.equal(join.modal.manual, true);
-  await React.act(async () => join.modal.onDismiss());
-  assert.equal(join.modal.manual, false);
-  assert.equal(join.dismissals, 1);
-  assert.deepEqual(join.modal.joinable, []);
 });

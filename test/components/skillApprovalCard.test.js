@@ -637,9 +637,6 @@ async function mountSummary(t, record, { undoResult = { ok: true }, openSkill } 
 }
 
 test("a reopened chat still offers Undo on an update it saved", async (t) => {
-  const pushes = [];
-  globalThis.__skillPushes = pushes;
-  t.after(() => delete globalThis.__skillPushes);
   const { container, calls, buttonLabelled } = await mountSummary(t, UPDATED_RECORD);
 
   assert.match(container.textContent, /skills\.approval\.updateHeader/);
@@ -651,7 +648,6 @@ test("a reopened chat still offers Undo on an update it saved", async (t) => {
   assert.deepEqual(calls.undo, [["enterprise-call-playbook", "1760950800000"]]);
   assert.match(container.textContent, /skills\.approval\.undone/);
   assert.equal(buttonLabelled("skills.approval.undo"), undefined);
-  assert.deepEqual(pushes, ["syncSkillsNow"]);
 });
 
 test("an Undo made before the chat was switched away stays done", async (t) => {

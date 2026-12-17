@@ -140,7 +140,7 @@ function baseProps(enhancement) {
   };
 }
 
-async function loadNoteEditor(t, permission, options = {}) {
+async function loadNoteEditor(t, options = {}) {
   const events = {};
   installBrowserGlobals(t, {
     initialStorage: { customDictionary: '["OpenWhispr"]', ...options.initialStorage },
@@ -198,11 +198,6 @@ async function loadNoteEditor(t, permission, options = {}) {
         export function SelectionBar() { return null; }
       `,
       "/EmbeddedChat": `export default function EmbeddedChat() { return null; }`,
-      "/useAuth": `
-        export function useAuth() {
-          return globalThis.__noteEditorAuth ?? { isSignedIn: false, user: null };
-        }
-      `,
       "/hooks/useEmbeddedChat": `
         export function useEmbeddedChat(options) {
           globalThis.__embeddedChatOptions = options;
@@ -220,34 +215,10 @@ async function loadNoteEditor(t, permission, options = {}) {
           };
         }
       `,
-      "/services/NoteSharingService": `
-        export const NoteSharingService = {
-          fetchAcl: async () => null,
-          // A signed-in cloud note loads its sharing state; unanswered unless a test answers.
-          getShareSettings: (cloudId) =>
-            globalThis.__noteEditorShareSettings?.[cloudId]
-              ? Promise.resolve(globalThis.__noteEditorShareSettings[cloudId])
-              : new Promise(() => {}),
-        };
-      `,
-      "/hooks/useSpaceRoster": `export async function fetchSpaceRoster() { return []; }
-export function useSpaceRoster(cloudSpaceId) {
-  globalThis.__noteEditorRosterId = cloudSpaceId;
-  return globalThis.__noteEditorRoster ? new Map(globalThis.__noteEditorRoster.map(member => [member.user_id, member])) : null;
-}`,
       ...options.mockModules,
     },
   });
 
-  if (permission) {
-    const { updateShareCache } = await vite.ssrLoadModule("/stores/noteStore.ts");
-    updateShareCache("shared-note", () => ({
-      share: { visibility: "private" },
-      invitations: [],
-      rawToken: null,
-      access: { my_permission: permission },
-    }));
-  }
   const mod = await vite.ssrLoadModule("/components/notes/NoteEditor.tsx");
   const NoteEditor = mod.default;
 
@@ -298,7 +269,7 @@ const CUSTOM_TEMPLATE = {
 test("summary pill follows preference changes, renames and deletion without generating automatically", async (t) => {
   let ui;
   t.after(() => ui?.unmount());
-  ui = await loadNoteEditor(t, undefined, { actions: [DEFAULT_TEMPLATE, CUSTOM_TEMPLATE] });
+  ui = await loadNoteEditor(t, { actions: [DEFAULT_TEMPLATE, CUSTOM_TEMPLATE] });
   const { useSettingsStore, initializeSettings } = await ui.vite.ssrLoadModule(
     "/stores/settingsStore.ts"
   );
@@ -340,7 +311,7 @@ for (const templateId of [TEMPLATE.client_id, null, "unavailable-template"]) {
   test(`deleting a summary offers the current default while regeneration retains the note template (${templateId ?? "null"})`, async (t) => {
     let ui;
     t.after(() => ui?.unmount());
-    ui = await loadNoteEditor(t, undefined, {
+    ui = await loadNoteEditor(t, {
       actions: [TEMPLATE, DEFAULT_TEMPLATE, CUSTOM_TEMPLATE],
       initialStorage: { defaultSummaryTemplateId: CUSTOM_TEMPLATE.client_id },
     });
@@ -371,7 +342,7 @@ for (const templateId of [TEMPLATE.client_id, null, "unavailable-template"]) {
 test("an empty template catalog hides the pill and retains the saved default", async (t) => {
   let ui;
   t.after(() => ui?.unmount());
-  ui = await loadNoteEditor(t, undefined, {
+  ui = await loadNoteEditor(t, {
     actions: [],
     initialStorage: { defaultSummaryTemplateId: CUSTOM_TEMPLATE.client_id },
   });
@@ -583,47 +554,23 @@ test("the note's chat gets the note's participants, parsed once", async (t) => {
   await unmount();
 });
 
-test("the note's chat learns who is viewing the note and its calendar event", async (t) => {
+test("the note's chat learns the note is the user's own and its calendar event", async (t) => {
   t.after(() => {
     delete globalThis.__embeddedChatOptions;
-    delete globalThis.__noteEditorAuth;
   });
-  globalThis.__noteEditorAuth = {
-    isSignedIn: true,
-    user: { id: "user-chad", email: "chad@example.com" },
-  };
   const { render, unmount } = await loadNoteEditor(t);
   const options = () => globalThis.__embeddedChatOptions;
 
-  // A local note is the user's own.
   await render(ENHANCEMENT, { note: { ...NOTE, calendar_event_id: "evt-1" } });
   assert.equal(options().noteOwnedByUser, true);
-  assert.equal(options().selfEmail, "chad@example.com");
   assert.equal(options().noteCalendarEventId, "evt-1");
-
-  // A team note someone else recorded is not.
-  await render(ENHANCEMENT, {
-    note: {
-      ...NOTE,
-      cloud_id: "cloud-1",
-      owner_user_id: "user-alice",
-      calendar_event_id: null,
-    },
-  });
-  assert.equal(options().noteOwnedByUser, false);
-  assert.equal(options().noteCalendarEventId, null);
   await unmount();
 });
 
 test("the note's chat labels speakers as get_note does and leaves attendees to the attendee block", async (t) => {
   t.after(() => {
     delete globalThis.__embeddedChatOptions;
-    delete globalThis.__noteEditorAuth;
   });
-  globalThis.__noteEditorAuth = {
-    isSignedIn: true,
-    user: { id: "user-chad", name: "Chad", email: "chad@example.com" },
-  };
   const { render, unmount } = await loadNoteEditor(t);
   const transcript = JSON.stringify([
     { text: "I'll send the deck.", source: "mic", timestamp: 0 },
@@ -635,18 +582,9 @@ test("the note's chat labels speakers as get_note does and leaves attendees to t
   await render(ENHANCEMENT, { note: { ...NOTE, transcript } });
   assert.equal(
     chatTranscript(),
-    `## Meeting Context\nThe note taker ("Note taker" in the transcript) is Chad <chad@example.com>.\n\n${lines}`
+    `## Meeting Context\nThe user took these notes ("Note taker" in the transcript).\n\n${lines}`
   );
   assert.doesNotMatch(chatTranscript(), /Dana Wu|Invited participants/);
-
-  // A teammate's recording: its note taker is the teammate, so the user isn't named.
-  await render(ENHANCEMENT, {
-    note: { ...NOTE, transcript, cloud_id: "cloud-1", owner_user_id: "user-alice" },
-  });
-  assert.equal(
-    chatTranscript(),
-    `## Meeting Context\nSomeone other than the user took these notes ("Note taker" in the transcript).\n\n${lines}`
-  );
   await unmount();
 });
 
@@ -913,27 +851,6 @@ for (const surface of ["picker", "floating", "sidebar", "slash"]) {
   });
 }
 
-test("a read-only shared note offers no action picker, chips, slash menu or summary generation", async (t) => {
-  globalThis.__noteActions = [FOLLOW_UP];
-  t.after(() => delete globalThis.__noteActions);
-  const { render, latest, unmount } = await loadNoteEditor(t, "viewer");
-  try {
-    await render(undefined, {
-      note: { ...NOTE, cloud_id: "shared-note", enhanced_content: null },
-      onRunNoteAction() {
-        throw new Error("must not run");
-      },
-    });
-    const bar = findBottomBar(latest()).props;
-    assert.ok(!bar.actionPicker);
-    assert.ok(!bar.actionChips);
-    assert.equal(bar.slashCommands, undefined);
-    assert.ok(!bar.callout);
-  } finally {
-    await unmount();
-  }
-});
-
 // The body editor (RichTextEditor, mocked) in the tree the component returned.
 function bodyEditor(tree) {
   let editor = null;
@@ -972,82 +889,6 @@ test("the body editor sits under the bottom bar's parent, which the bar publishe
   await unmount();
 });
 
-const CONFLICT = {
-  id: "cloud-1",
-  client_note_id: NOTE.client_note_id,
-  title: "Kickoff",
-  content: "",
-  content_state: "clear",
-  enhanced_content: NOTE.enhanced_content,
-  updated_at: "2026-09-02T00:00:00.000Z",
-  revision: 4,
-  updated_by_user_id: null,
-};
-
-async function loadWithConflict(t, overrides) {
-  const loaded = await loadNoteEditor(t);
-  const store = await loaded.vite.ssrLoadModule("/stores/noteStore.ts");
-  t.after(() => store.clearNoteConflict(NOTE.client_note_id));
-  await loaded.render(ENHANCEMENT, overrides);
-  await React.act(async () => store.setNoteConflict(NOTE.client_note_id, CONFLICT));
-  const keepButton = () => {
-    let button = null;
-    walk(loaded.latest(), (node) => {
-      if (!button && node.props.children === "notes.spaces.conflictKeep") button = node;
-    });
-    return button;
-  };
-  return { ...loaded, keepButton };
-}
-
-test("Keep saves the pending edits before it advances the base", async (t) => {
-  // A debounced save landing after Keep would write the draft's old notes back
-  // over the clear Keep accepted from the other device.
-  const calls = [];
-  const { keepButton, unmount } = await loadWithConflict(t, {
-    onFlushPendingSaves: async (noteId) => calls.push(["flush", noteId]),
-  });
-  globalThis.window.electronAPI.setNoteCloudBase = async (...args) => {
-    calls.push(["base", ...args]);
-    return { success: true, note: { ...NOTE, content: "" } };
-  };
-  await React.act(async () => keepButton().props.onClick());
-  assert.deepEqual(calls, [
-    ["flush", NOTE.id],
-    [
-      "base",
-      NOTE.id,
-      CONFLICT.updated_at,
-      CONFLICT.revision,
-      { keepLocal: true, cloudNote: CONFLICT },
-    ],
-  ]);
-  assert.equal(keepButton(), null, "the banner is gone");
-  await unmount();
-});
-
-for (const failing of ["flush", "base"]) {
-  test(`Keep leaves the banner up for a retry when the ${failing} step fails`, async (t) => {
-    const errors = t.mock.method(console, "error", () => {});
-    const calls = [];
-    const { keepButton, unmount } = await loadWithConflict(t, {
-      onFlushPendingSaves: async () => {
-        calls.push("flush");
-        if (failing === "flush") throw new Error("disk full");
-      },
-    });
-    globalThis.window.electronAPI.setNoteCloudBase = async () => {
-      calls.push("base");
-      throw new Error("database locked");
-    };
-    await React.act(async () => keepButton().props.onClick());
-    assert.deepEqual(calls, failing === "flush" ? ["flush"] : ["flush", "base"]);
-    assert.ok(keepButton(), "the banner stays");
-    assert.equal(errors.mock.callCount(), 1);
-    await unmount();
-  });
-}
-
 // The note header's date and attendees dropdown in the tree the component returned.
 function findElementOfType(tree, type) {
   let found = null;
@@ -1057,587 +898,34 @@ function findElementOfType(tree, type) {
   return found;
 }
 
-test("the note header hands its event link to the dropdown, changeable only by editors", async (t) => {
-  const { render, latest, unmount, vite } = await loadNoteEditor(t, "viewer");
+test("the note header hands its event link to the dropdown", async (t) => {
+  const { render, latest, unmount, vite } = await loadNoteEditor(t);
   const { default: NoteParticipants } = await vite.ssrLoadModule(
     "/components/notes/NoteParticipants.tsx"
   );
   try {
     const linkedEvent = { id: "evt-1", summary: "Standup" };
-    await render(undefined, {
-      note: { ...NOTE, cloud_id: "shared-note", calendar_event_id: "evt-1" },
-      linkedEvent,
-    });
-    const viewer = findElementOfType(latest(), NoteParticipants).props;
-    assert.equal(viewer.canEdit, false, "a viewer of a shared note can't change the link");
-    assert.equal(viewer.ownedByUser, false, "someone else's note");
-    assert.equal(viewer.linkedEventId, "evt-1");
-    assert.equal(viewer.linkedEvent, linkedEvent);
-    assert.equal(viewer.noteCreatedAt, NOTE.created_at);
+    await render(undefined, { note: { ...NOTE, calendar_event_id: "evt-1" }, linkedEvent });
+    const linked = findElementOfType(latest(), NoteParticipants).props;
+    assert.equal(linked.canEdit, true, "the user's own note is editable");
+    assert.equal(linked.ownedByUser, true);
+    assert.equal(linked.linkedEventId, "evt-1");
+    assert.equal(linked.linkedEvent, linkedEvent);
+    assert.equal(linked.noteCreatedAt, NOTE.created_at);
 
     await render(undefined, { note: { ...NOTE, calendar_event_id: "" } });
-    const owner = findElementOfType(latest(), NoteParticipants).props;
-    assert.equal(owner.canEdit, true, "the user's own note is editable");
-    assert.equal(owner.ownedByUser, true);
-    assert.equal(owner.linkedEventId, null, "an unlinked note's blank id reaches it as no link");
+    const unlinked = findElementOfType(latest(), NoteParticipants).props;
+    assert.equal(unlinked.linkedEventId, null, "an unlinked note's blank id reaches it as no link");
   } finally {
     await unmount();
   }
-});
-
-test("transcript exports name the recorder only when the creator, or else the owner, is someone else", async (t) => {
-  const bob = {
-    isSignedIn: true,
-    user: { id: "bob", name: "Bob Viewer", email: "bob@example.com" },
-  };
-  const signedOut = { isSignedIn: false, user: null };
-  globalThis.__noteEditorAuth = bob;
-  t.after(() => {
-    delete globalThis.__noteEditorAuth;
-    delete globalThis.__noteEditorRosterId;
-    delete globalThis.__embeddedChatOptions;
-  });
-  let cleanup = () => {};
-  t.after(() => cleanup());
-  const { render, click, latest, unmount, vite } = await loadNoteEditor(t, "editor");
-  cleanup = unmount;
-  const { default: ShareNoteDialog } = await vite.ssrLoadModule(
-    "/components/notes/ShareNoteDialog.tsx"
-  );
-  const formats = ["txt", "srt", "md", "json"];
-  for (const [viewer, ownerId, creatorId, expectedLabel] of [
-    [bob, "bob", "alice", "Alice Recorder"],
-    [bob, "alice", "bob", undefined],
-    [bob, "bob", null, undefined],
-    [bob, "alice", null, "notes.speaker.noteTaker"],
-    [bob, null, null, undefined],
-    [signedOut, "alice", "alice", undefined],
-  ]) {
-    globalThis.__noteEditorAuth = viewer;
-    const exported = [];
-    await render(undefined, {
-      note: {
-        ...NOTE,
-        cloud_id: "shared-note",
-        owner_user_id: ownerId,
-        created_by_user_id: creatorId,
-        participants: creatorId
-          ? JSON.stringify([
-              { email: "alice@example.com", displayName: "Alice Recorder", self: true },
-            ])
-          : null,
-        transcript: JSON.stringify([{ source: "mic", speaker: "you", text: "Original words" }]),
-      },
-      onExportTranscript: (...args) => exported.push(args),
-    });
-    await click("transcript");
-    const { exportOptions } = findElementOfType(latest(), ShareNoteDialog).props;
-    exportOptions.forEach((option) => option.onSelect());
-    assert.deepEqual(
-      exported,
-      formats.map((format) => [format, expectedLabel])
-    );
-  }
-});
-
-test("a teammate's This is me correction saves their identity for display and generation", async (t) => {
-  globalThis.__noteEditorAuth = {
-    isSignedIn: true,
-    user: { id: "bob", name: "Bob Viewer", email: "bob@example.com" },
-  };
-  t.after(() => delete globalThis.__noteEditorAuth);
-  const { render, click, latest, unmount } = await loadNoteEditor(t, "editor");
-  const saved = [];
-  const mapped = [];
-  globalThis.window.electronAPI.setSpeakerMapping = async (...args) => mapped.push(args);
-  globalThis.window.electronAPI.updateNote = async (_id, patch) => saved.push(patch);
-  await render(undefined, {
-    note: {
-      ...NOTE,
-      cloud_id: "shared-note",
-      owner_user_id: "alice",
-      transcript: JSON.stringify([{ source: "mic", speaker: "speaker_0", text: "I'll send it." }]),
-    },
-  });
-  await click("transcript");
-  await React.act(async () => {
-    let chat;
-    walk(latest(), (node) => {
-      if (node.props.onMapSpeaker) chat = node;
-    });
-    await chat.props.onMapSpeaker("speaker_0", "You");
-  });
-  assert.equal(mapped[0][2], "You", "the global self profile must keep its relative name");
-  assert.equal(JSON.parse(saved[0].transcript)[0].speakerName, "Bob Viewer");
-  const { buildLlmTranscript } = await import("../../src/utils/llmTranscript.ts");
-  assert.equal(
-    buildLlmTranscript(JSON.parse(saved[0].transcript), {}, "Alice", (key) => key),
-    "Bob Viewer: I'll send it."
-  );
-  await React.act(async () => {
-    let chat;
-    walk(latest(), (node) => {
-      if (node.props.onToggleSelect) chat = node;
-    });
-    chat.props.onToggleSelect(chat.props.segments[0].id);
-  });
-  await React.act(async () => {
-    let selection;
-    walk(latest(), (node) => {
-      if (node.props.onAssignName) selection = node;
-    });
-    await selection.props.onAssignName("You");
-  });
-  assert.equal(JSON.parse(saved.at(-1).transcript)[0].speakerName, "Bob Viewer");
-  await unmount();
-});
-
-for (const [session, recorderName, expectedName] of [
-  ["original", undefined, "Alice Recorder"],
-  ["appended", "Carol Recorder", "Carol Recorder"],
-]) {
-  test(`confirming an inherited ${session} self suggestion preserves its recorder`, async (t) => {
-    globalThis.__noteEditorAuth = {
-      isSignedIn: true,
-      user: { id: "bob", name: "Bob Viewer", email: "bob@example.com" },
-    };
-    t.after(() => delete globalThis.__noteEditorAuth);
-    const { render, click, latest, unmount } = await loadNoteEditor(t, "editor");
-    const saved = [];
-    globalThis.window.electronAPI.setSpeakerMapping = async () => {};
-    globalThis.window.electronAPI.updateNote = async (_id, patch) => saved.push(patch);
-    await render(undefined, {
-      note: {
-        ...NOTE,
-        cloud_id: "shared-note",
-        owner_user_id: "alice",
-        participants: JSON.stringify([
-          { email: "alice@example.com", displayName: "Alice Recorder", self: true },
-        ]),
-        transcript: JSON.stringify([
-          {
-            source: "mic",
-            speaker: "speaker_0",
-            text: "I'll send it.",
-            suggestedName: "You",
-            suggestedProfileId: 7,
-            recorderName,
-          },
-        ]),
-      },
-    });
-    await click("transcript");
-    await React.act(async () => {
-      let chat;
-      walk(latest(), (node) => {
-        if (node.props.onConfirmSuggestion) chat = node;
-      });
-      await chat.props.onConfirmSuggestion("speaker_0", "You", 7, recorderName);
-    });
-    assert.equal(JSON.parse(saved.at(-1).transcript)[0].speakerName, expectedName);
-    await unmount();
-  });
-}
-
-test("confirming the current recorder's self suggestion preserves their global self profile", async (t) => {
-  const { createDb } = require("../helpers/harness/db");
-  const db = createDb(t);
-  assert.ok(db);
-  globalThis.__noteEditorAuth = {
-    isSignedIn: true,
-    user: { id: "bob", name: "Bob Viewer", email: "bob@example.com" },
-  };
-  t.after(() => delete globalThis.__noteEditorAuth);
-  let cleanup = () => {};
-  t.after(() => cleanup());
-  const { render, click, latest, unmount } = await loadNoteEditor(t, "editor");
-  cleanup = unmount;
-  const embedding = Buffer.from(new Float32Array([1, 0]).buffer);
-  const selfProfile = db.upsertSpeakerProfile("You", null, embedding);
-  const note = db.saveNote("Shared meeting", "", "meeting").note;
-  Object.assign(globalThis.window.electronAPI, {
-    getSpeakerProfiles: async () => db.getSpeakerProfiles(),
-    setSpeakerMapping: async (noteId, speakerId, displayName, email, profileId) => {
-      const profile = db.upsertSpeakerProfile(displayName, email, embedding, profileId);
-      return db.setSpeakerMapping(noteId, speakerId, profile.id, displayName);
-    },
-    updateNote: async (...args) => db.updateNote(...args),
-  });
-  await render(undefined, {
-    note: {
-      ...NOTE,
-      id: note.id,
-      cloud_id: "shared-note",
-      owner_user_id: "alice",
-      created_by_user_id: "alice",
-      transcript: JSON.stringify([
-        {
-          source: "mic",
-          speaker: "speaker_0",
-          text: "I'll send it.",
-          suggestedName: "You",
-          suggestedProfileId: selfProfile.id,
-          recorderName: "Bob Viewer",
-        },
-      ]),
-    },
-  });
-  await click("transcript");
-  await React.act(async () => {
-    let chat;
-    walk(latest(), (node) => {
-      if (node.props.onConfirmSuggestion) chat = node;
-    });
-    await chat.props.onConfirmSuggestion("speaker_0", "You", selfProfile.id, "Bob Viewer");
-  });
-  assert.equal(JSON.parse(db.getNote(note.id).transcript)[0].speakerName, "Bob Viewer");
-  assert.equal(
-    db.getSpeakerProfiles().find((profile) => profile.id === selfProfile.id).display_name,
-    "You"
-  );
-  assert.equal(db.getSpeakerMappings(note.id)[0].display_name, "You");
-  await unmount();
-  cleanup = () => {};
-});
-
-test("the owner can correct a teammate's self row without renaming earlier sessions", async (t) => {
-  globalThis.__noteEditorAuth = {
-    isSignedIn: true,
-    user: { id: "alice", name: "Alice Owner", email: "alice@example.com" },
-  };
-  t.after(() => delete globalThis.__noteEditorAuth);
-  const { render, click, latest, unmount } = await loadNoteEditor(t, "editor");
-  const saved = [];
-  globalThis.window.electronAPI.setSpeakerMapping = async () => {
-    throw new Error("a cross-session self ID must not create a global mapping");
-  };
-  globalThis.window.electronAPI.updateNote = async (_id, patch) => saved.push(patch);
-  await render(undefined, {
-    note: {
-      ...NOTE,
-      cloud_id: "shared-note",
-      owner_user_id: "alice",
-      transcript: JSON.stringify([
-        {
-          source: "mic",
-          speaker: "you",
-          text: "Old words",
-          speakerName: "Original correction",
-          speakerLocked: true,
-        },
-        { source: "mic", speaker: "you", text: "New words", recorderName: "Bob Viewer" },
-      ]),
-    },
-  });
-  await click("transcript");
-  await React.act(async () => {
-    let chat;
-    walk(latest(), (node) => {
-      if (node.props.onMapSpeaker) chat = node;
-    });
-    await chat.props.onMapSpeaker("you", "You", null, undefined, "Bob Viewer");
-  });
-  const segments = JSON.parse(saved.at(-1).transcript);
-  assert.equal(segments[0].speakerName, "Original correction");
-  assert.equal(segments[1].speakerName, "Alice Owner");
-  const { buildLlmTranscript } = await import("../../src/utils/llmTranscript.ts");
-  assert.equal(
-    buildLlmTranscript(segments, {}, "Alice Owner", (key) => key),
-    "Original correction: Old words\nAlice Owner: New words"
-  );
-  await unmount();
-});
-
-test("the editor resolves the creator separately from custodian permissions and self corrections", async (t) => {
-  globalThis.__noteEditorAuth = {
-    isSignedIn: true,
-    user: { id: "bob", name: "Bob Viewer", email: "bob@example.com" },
-  };
-  globalThis.__noteEditorRoster = [
-    { user_id: "alice", name: "Alice Recorder", email: "alice@example.com" },
-  ];
-  t.after(() => {
-    delete globalThis.__noteEditorAuth;
-    delete globalThis.__noteEditorRoster;
-    delete globalThis.__noteEditorRosterId;
-    delete globalThis.__embeddedChatOptions;
-  });
-  const { render, click, latest, unmount, vite } = await loadNoteEditor(t, "editor");
-  const { loadSpaces } = await vite.ssrLoadModule("/stores/noteStore.ts");
-  globalThis.window.electronAPI.getSpaces = async () => [
-    { id: 1, kind: "team", cloud_space_id: "team" },
-  ];
-  await loadSpaces();
-  const saved = [];
-  globalThis.window.electronAPI.setSpeakerMapping = async () => {};
-  globalThis.window.electronAPI.updateNote = async (_id, patch) => saved.push(patch);
-  const note = {
-    ...NOTE,
-    cloud_id: "shared-note",
-    owner_user_id: "bob",
-    created_by_user_id: "alice",
-    space_id: 1,
-    transcript: JSON.stringify([{ source: "mic", speaker: "you", text: "Original words" }]),
-  };
-  await render(undefined, { note });
-  await click("transcript");
-  let chat;
-  let dropdown;
-  walk(latest(), (node) => {
-    if (node.props.onMapSpeaker) chat = node;
-    if ("ownedByUser" in node.props) dropdown = node;
-  });
-  assert.equal(chat.props.recorderLabel, "Alice Recorder");
-  assert.equal(
-    globalThis.__noteEditorRosterId,
-    "team",
-    "custodians still load the recorder's roster"
-  );
-  assert.equal(dropdown.props.ownedByUser, true, "permission ownership remains the custodian's");
-  assert.equal(globalThis.__embeddedChatOptions.noteOwnedByUser, false);
-  assert.match(
-    globalThis.__embeddedChatOptions.noteTranscript,
-    /Someone other than the user took these notes/
-  );
-  await React.act(async () => chat.props.onMapSpeaker("you", "You"));
-  assert.equal(JSON.parse(saved.at(-1).transcript)[0].speakerName, "Bob Viewer");
-
-  await render(undefined, { note: { ...note, created_by_user_id: null, participants: null } });
-  walk(latest(), (node) => {
-    if (node.props.onMapSpeaker) chat = node;
-  });
-  assert.equal(chat.props.recorderLabel, "notes.speaker.noteTaker");
-  assert.equal(
-    globalThis.__noteEditorRosterId,
-    null,
-    "a cleared creator never uses the owner's roster"
-  );
-  assert.equal(globalThis.__embeddedChatOptions.noteOwnedByUser, false);
-  await unmount();
-});
-
-test("diarization keeps stored recorder labels separate from viewer-local self mappings", async (t) => {
-  globalThis.__noteEditorAuth = {
-    isSignedIn: true,
-    user: { id: "bob", name: "Bob Viewer", email: "bob@example.com" },
-  };
-  t.after(() => {
-    delete globalThis.__noteEditorAuth;
-    delete globalThis.__embeddedChatOptions;
-  });
-  const { render, unmount, vite } = await loadNoteEditor(t, "editor");
-  globalThis.window.electronAPI.getSpeakerMappings = async () => [
-    { speaker_id: "speaker_2", display_name: "You" },
-  ];
-  const segments = [
-    { id: "original", source: "mic", speaker: "speaker_0", speakerName: "You", text: "Original" },
-    {
-      id: "appended",
-      source: "mic",
-      speaker: "speaker_1",
-      speakerName: "You",
-      recorderName: "Carol Recorder",
-      text: "Appended",
-    },
-    { id: "viewer", source: "mic", speaker: "speaker_2", text: "Viewer" },
-  ];
-  await render(undefined, {
-    note: {
-      ...NOTE,
-      cloud_id: "shared-note",
-      owner_user_id: "alice",
-      transcript: JSON.stringify(segments),
-    },
-  });
-  const before = globalThis.__embeddedChatOptions.noteTranscript;
-  assert.match(before, /Note taker: Original\nCarol Recorder: Appended\nYou: Viewer$/);
-  const { useMeetingRecordingStore } = await vite.ssrLoadModule("/stores/meetingRecordingStore.ts");
-  await React.act(async () =>
-    useMeetingRecordingStore.setState({ completedDiarization: { noteId: NOTE.id, segments } })
-  );
-  assert.equal(globalThis.__embeddedChatOptions.noteTranscript, before);
-  await unmount();
-});
-
-test("only the org's meeting switch shows a banner; other restrictions explain themselves on the record button", async (t) => {
-  const { render, latest, unmount, vite } = await loadNoteEditor(t);
-  const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
-  const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
-  const messages = () => {
-    const out = [];
-    walk(latest(), (node) => {
-      if (node.props.role === "status") out.push(node.props.children);
-    });
-    return out;
-  };
-  // The editor reads the policy-effective selection, which needs both sections.
-  const scope = {
-    allowedModes: ["openwhispr", "providers", "local", "self-hosted", "enterprise"],
-    allowedByokProviders: [],
-    allowedEnterpriseProviders: [],
-  };
-  const sections = { transcription: scope, llm: scope };
-  for (const audioUploadEnabled of [true, false]) {
-    await React.act(async () => {
-      usePolicyStore.setState({
-        status: "managed",
-        policy: { ...sections, features: { meetingRecordingEnabled: false, audioUploadEnabled } },
-      });
-    });
-    await render(undefined, { recordingAllowed: false });
-    assert.ok(messages().includes("notes.meeting.recordingDisabledByOrg"));
-    assert.ok(collectEditorValues(latest()).includes(NOTE.content), "saved notes remain readable");
-    await React.act(async () => {
-      usePolicyStore.setState({
-        policy: { ...sections, features: { meetingRecordingEnabled: true, audioUploadEnabled } },
-      });
-    });
-    await render(undefined, { recordingAllowed: true });
-    assert.ok(!messages().includes("notes.meeting.recordingDisabledByOrg"));
-  }
-  const recordReason = () => {
-    let reason;
-    walk(latest(), (node) => {
-      if ("disabledReason" in node.props) reason = node.props.disabledReason;
-    });
-    return reason;
-  };
-  for (const [policy, expected] of [
-    [{ status: "loading", policy: null }, "common.policyUnresolved"],
-    [
-      { status: "managed", policy: { ...sections, features: { meetingRecordingEnabled: true } } },
-      "notes.meeting.restrictedByOrg",
-    ],
-  ]) {
-    await React.act(async () => usePolicyStore.setState(policy));
-    await render(undefined, { recordingAllowed: false });
-    assert.deepEqual(messages(), [], `${policy.status}: no banner`);
-    assert.equal(recordReason(), expected);
-  }
-
-  // A refused local model is fixed in Settings, so it says so and links there.
-  await React.act(async () => {
-    useSettingsStore.setState({
-      meetingTranscriptionMode: "local",
-      meetingLocalTranscriptionProvider: "whisper",
-      meetingWhisperModel: "small",
-    });
-    usePolicyStore.setState({
-      status: "managed",
-      policy: {
-        ...sections,
-        transcription: { ...scope, allowedLocalModels: ["base"] },
-        features: { meetingRecordingEnabled: true },
-      },
-    });
-  });
-  await render(undefined, { recordingAllowed: false });
-  assert.deepEqual(messages(), ["models.policy.modelBlocked"]);
-  assert.equal(recordReason(), "models.policy.modelBlocked");
-  const links = [];
-  walk(latest(), (node) => {
-    if (node.props.children === "providerErrors.openSettings") links.push(node);
-  });
-  assert.equal(links.length, 1);
-  await unmount();
-});
-
-test("the copy-link segment opens sharing in place for Private and team notes", async (t) => {
-  const { render, latest, unmount, vite } = await loadNoteEditor(t);
-  const { loadSpaces } = await vite.ssrLoadModule("/stores/noteStore.ts");
-  globalThis.window.electronAPI.getSpaces = async () => [
-    { id: 1, kind: "team", cloud_space_id: "team", workspace_id: "ws-1", teams: [] },
-    { id: 2, kind: "private", cloud_space_id: null, workspace_id: "ws-1", teams: [] },
-  ];
-  await loadSpaces();
-  const linkSegment = () => {
-    let found = null;
-    walk(latest(), (node) => {
-      if (node.props["aria-label"] === "noteEditor.share.dialog.copyLink") found = node;
-    });
-    return found;
-  };
-
-  for (const note of [
-    { space_id: 2, cloud_id: null, is_shared: 0 },
-    { space_id: 2, cloud_id: "backup-copy", is_shared: 0 },
-    { space_id: 2, cloud_id: "shared-note", is_shared: 1 },
-    { space_id: 1, cloud_id: null, is_shared: 0 },
-  ]) {
-    await render(undefined, { note: { ...NOTE, ...note } });
-    assert.ok(linkSegment(), JSON.stringify(note));
-    await React.act(async () => linkSegment().props.onClick());
-    let dialog = null;
-    walk(latest(), (node) => {
-      if ("copyLinkOnOpen" in node.props) dialog = node;
-    });
-    assert.equal(dialog.props.open, true);
-    assert.equal(dialog.props.copyLinkOnOpen, true);
-    assert.equal(dialog.props.note.space_id, note.space_id);
-    assert.equal(dialog.props.note.cloud_id, note.cloud_id);
-  }
-  await unmount();
-});
-
-test("a Private note's share flag follows server visibility independently of its audience", async (t) => {
-  globalThis.__noteEditorAuth = {
-    isSignedIn: true,
-    user: { id: "me", name: "Me", email: "me@example.com" },
-  };
-  const invited = { visibility: "invited", token_prefix: "ow_share_abc1234" };
-  const owner = { my_permission: "owner", can_manage_access: true, grants: [] };
-  globalThis.__noteEditorShareSettings = {
-    "nobody-left": { share: invited, invitations: [], access: owner },
-    "shared-elsewhere": {
-      share: invited,
-      invitations: [{ id: "inv-1", email: "guest@example.com" }],
-      access: owner,
-    },
-    "sharing-stopped": {
-      share: { visibility: "private", token_prefix: null },
-      invitations: [],
-      access: owner,
-    },
-  };
-  t.after(() => {
-    delete globalThis.__noteEditorAuth;
-    delete globalThis.__noteEditorShareSettings;
-  });
-  const { render, unmount, vite } = await loadNoteEditor(t);
-  const { loadSpaces } = await vite.ssrLoadModule("/stores/noteStore.ts");
-  globalThis.window.electronAPI.getSpaces = async () => [
-    { id: 2, kind: "private", cloud_space_id: null, workspace_id: "ws-1", teams: [] },
-  ];
-  await loadSpaces();
-  const written = [];
-  globalThis.window.electronAPI.updateNoteShareState = async (id, state) =>
-    written.push({ id, state });
-  const settle = () => React.act(() => new Promise((resolve) => setImmediate(resolve)));
-
-  for (const [cloudId, isShared] of [
-    ["nobody-left", 0],
-    ["shared-elsewhere", 0],
-    ["sharing-stopped", 1],
-  ]) {
-    await render(undefined, {
-      note: { ...NOTE, space_id: 2, cloud_id: cloudId, owner_user_id: "me", is_shared: isShared },
-    });
-    await settle();
-  }
-
-  assert.deepEqual(written, [
-    { id: NOTE.id, state: { is_shared: 1 } },
-    { id: NOTE.id, state: { is_shared: 1 } },
-    { id: NOTE.id, state: { is_shared: 0, share_token: null } },
-  ]);
-  await unmount();
 });
 
 test("speaker corrections and recording protect the open note before asynchronous work", async (t) => {
   const edits = [];
   globalThis.__noteUserEdits = edits;
   t.after(() => delete globalThis.__noteUserEdits);
-  const { render, click, latest, unmount } = await loadNoteEditor(t, undefined, {
+  const { render, click, latest, unmount } = await loadNoteEditor(t, {
     mockModules: {
       "/stores/noteStore": `export * from "/stores/noteStore.ts";
         export const markNoteEdited = (id) => globalThis.__noteUserEdits.push(id);`,

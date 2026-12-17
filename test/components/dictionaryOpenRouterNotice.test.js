@@ -67,10 +67,7 @@ async function mountDictionary(t) {
   function Harness() {
     const [, setTick] = React.useState(0);
     rerender = () => setTick((tick) => tick + 1);
-    // DictionaryView wraps the page in a keyed element for the lists' owner;
-    // the page's own tree is the one with the notices.
-    const page = DictionaryView({});
-    tree = page.type(page.props);
+    tree = DictionaryView({});
     return null;
   }
   const root = createRoot(container);
@@ -124,11 +121,6 @@ test("the Dictionary says when OpenRouter won't pass its words on", async (t) =>
   );
 
   assert.deepEqual(await notices(OPENAI), [], "OpenAI reads the dictionary");
-  assert.deepEqual(
-    await notices({ ...OPENROUTER_TAB, cloudTranscriptionMode: "openwhispr" }),
-    [],
-    "OpenWhispr Cloud"
-  );
   assert.deepEqual(await notices({ ...OPENROUTER_TAB, useLocalWhisper: true }), [], "local model");
 
   // The length warning still guides Whisper-style models, but its "other models

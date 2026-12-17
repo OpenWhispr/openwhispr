@@ -10,15 +10,13 @@ const { until } = require("../lib/chatTurnHarness");
 // started from, and the note comes from a faked getNote.
 const MOCKS = {
   "/ui/useToast": `export const useToast = () => ({ toast: () => {} });`,
-  "/hooks/useAuth": `export const useAuth = () => ({ isLoaded: true, isSignedIn: !!globalThis.__user, user: globalThis.__user ?? null });`,
   // Each send records the note the turn was given. Sends named __probe only read it.
   "/chatTurnEngine": `
     export function createChatTurnEngine(getOptions) {
       return {
         async send(text) {
-          const { openNote, openNoteSpaceId } = getOptions();
+          const { openNote } = getOptions();
           globalThis.__chatTurnOpenNote = openNote;
-          globalThis.__chatTurnOpenNoteSpaceId = openNoteSpaceId;
           globalThis.__engineSends = (globalThis.__engineSends ?? 0) + 1;
           if (globalThis.__holdGrounding) await globalThis.__holdGrounding.promise;
           if (text !== "__probe") {
@@ -57,7 +55,7 @@ const NOTE = {
   deleted_at: null,
 };
 
-async function renderChatView(t, { noteId, note, user = null, api = {} }) {
+async function renderChatView(t, { noteId, note, api = {} }) {
   let root = null;
   const opened = [];
   const listeners = new Map();
@@ -67,7 +65,6 @@ async function renderChatView(t, { noteId, note, user = null, api = {} }) {
   let currentNote = note;
   t.after(async () => {
     if (root) await React.act(async () => root.unmount());
-    delete globalThis.__user;
     delete globalThis.__chatInput;
     delete globalThis.__chatTurnOpenNote;
     delete globalThis.__engineSends;
@@ -75,7 +72,6 @@ async function renderChatView(t, { noteId, note, user = null, api = {} }) {
     delete globalThis.__conversationList;
     delete globalThis.__sentContexts;
   });
-  globalThis.__user = user;
   const sent = [];
   globalThis.__sentContexts = sent;
   const subscribe = (event) => (listener) => {
@@ -102,9 +98,7 @@ async function renderChatView(t, { noteId, note, user = null, api = {} }) {
         addAgentMessage: async () => ({ id: 1 }),
         getSpeakerMappings: async () => [],
         onNoteUpdated: subscribe("updated"),
-        onNoteSynced: subscribe("synced"),
         onNoteDeleted: subscribe("deleted"),
-        onSpacePurged: subscribe("spacePurged"),
         onFolderDeleted: subscribe("folderDeleted"),
         ...api,
       },
@@ -126,8 +120,6 @@ async function renderChatView(t, { noteId, note, user = null, api = {} }) {
     );
     await settle();
   };
-  const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
-  usePolicyStore.setState({ status: "unmanaged", policy: null });
   await render();
   await React.act(async () => globalThis.__conversationList.onSelectConversation(3));
   await settle();
@@ -136,10 +128,6 @@ async function renderChatView(t, { noteId, note, user = null, api = {} }) {
     opened,
     sent,
     emit,
-    setUser: async (nextUser) => {
-      globalThis.__user = nextUser;
-      await render();
-    },
     submit: submitAndSettle,
     render,
     // Another conversation opens: undefined while it loads, then its note (or none).
@@ -213,13 +201,6 @@ test("follow-ups in a note chat are grounded in the note", async (t) => {
   assert.equal(globalThis.__chatInput.placeholder, "Ask about Q3 planning sync...");
 });
 
-test("a note chat names its note's space, so a turn outside that workspace leaves it out", async (t) => {
-  await renderChatView(t, { noteId: NOTE.id, note: NOTE });
-
-  assert.equal(typeof (await openNoteNow()), "function");
-  assert.equal(globalThis.__chatTurnOpenNoteSpaceId, NOTE.space_id);
-});
-
 test("a deleted source note is named but not linked or used", async (t) => {
   const { container } = await renderChatView(t, {
     noteId: NOTE.id,
@@ -249,36 +230,13 @@ const MEETING_TRANSCRIPT = JSON.stringify([
 test("grounding says the user took the notes when they recorded them", async (t) => {
   await renderChatView(t, {
     noteId: NOTE.id,
-    note: {
-      ...NOTE,
-      transcript: MEETING_TRANSCRIPT,
-      cloud_id: "cloud-5",
-      created_by_user_id: "u1",
-    },
-    user: { id: "u1", name: "Chad", email: "chad@example.com" },
+    note: { ...NOTE, transcript: MEETING_TRANSCRIPT },
   });
 
   const { text } = (await openNoteNow())(Infinity);
   assert.match(text, /Meeting Context/);
-  assert.match(text, /Chad/);
+  assert.match(text, /The user took these notes/);
   assert.match(text, /I will send the deck/);
-});
-
-test("grounding says someone else took a teammate's notes", async (t) => {
-  await renderChatView(t, {
-    noteId: NOTE.id,
-    note: {
-      ...NOTE,
-      transcript: MEETING_TRANSCRIPT,
-      cloud_id: "cloud-5",
-      created_by_user_id: "u2",
-    },
-    user: { id: "u1", name: "Chad", email: "chad@example.com" },
-  });
-
-  const { text } = (await openNoteNow())(Infinity);
-  assert.match(text, /Someone other than the user took these notes/);
-  assert.doesNotMatch(text, /Chad/);
 });
 
 test("an edit to the note elsewhere reaches the bar and the next send", async (t) => {
@@ -352,10 +310,7 @@ test("a follow-up waits for source-note loading without starting a fake reply", 
   assert.equal(globalThis.__chatInput.sendDisabled, false);
 });
 
-for (const [event, payload] of [
-  ["spacePurged", { spaceId: 2 }],
-  ["folderDeleted", { id: 9 }],
-]) {
+for (const [event, payload] of [["folderDeleted", { id: 9 }]]) {
   test(`${event} clears cached grounding before rechecking the source note`, async (t) => {
     const chat = await renderChatView(t, { noteId: NOTE.id, note: NOTE });
     const cachedContext = await openNoteNow();
@@ -410,22 +365,6 @@ test("a follow-up waits for an edited source note to finish refreshing", async (
   await settle();
   await chat.submit("What is the current decision?");
   assert.match(chat.sent[0].context.text, /Ship the four-step flow/);
-});
-
-test("changing accounts invalidates pending source-note content", async (t) => {
-  const stale = deferred();
-  const chat = await renderChatView(t, {
-    noteId: NOTE.id,
-    note: NOTE,
-    user: { id: "user-a" },
-    api: { getNote: () => stale.promise },
-  });
-  globalThis.window.electronAPI.getNote = async () => null;
-  await chat.setUser({ id: "user-b" });
-  await React.act(async () => stale.resolve(NOTE));
-  await settle();
-  assert.equal(await openNoteNow(), undefined);
-  assert.doesNotMatch(chat.container.textContent, /Q3 planning sync/);
 });
 
 test("switching through an unknown source blocks sending until a plain chat is ready", async (t) => {

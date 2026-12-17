@@ -84,9 +84,7 @@ test("a background refresh keeps the rows and buttons in place", async (t) => {
   const vite = await createRendererServer(t, {
     cachePrefix: "openwhispr-conversation-list-empty-test-",
   });
-  const { useChatTurnStore, resetForAccountChange } = await vite.ssrLoadModule(
-    "/stores/chatTurnStore.ts"
-  );
+  const { useChatTurnStore, resetChatTurns } = await vite.ssrLoadModule("/stores/chatTurnStore.ts");
   const { default: ConversationList } = await vite.ssrLoadModule(
     "/components/chat/ConversationList.tsx"
   );
@@ -121,11 +119,11 @@ test("a background refresh keeps the rows and buttons in place", async (t) => {
   });
 
   held = { promise: new Promise((resolve) => (release = resolve)) };
-  await React.act(async () => resetForAccountChange());
+  await React.act(async () => resetChatTurns());
   assert.equal(
     container.textContent.includes(newChatLabel),
     false,
-    "another account's first load still shows its loading state"
+    "the first load after a reset still shows its loading state"
   );
   await React.act(async () => {
     release([]);

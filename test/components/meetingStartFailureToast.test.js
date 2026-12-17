@@ -23,6 +23,7 @@ async function mountMeetingRecording(t, startResult) {
           mode: "native",
           strategy: "native",
         }),
+        checkModelStatus: async () => ({ success: true, downloaded: true }),
         meetingTranscriptionStart: async () => startResult,
         onMeetingSystemAudioInterrupted: noop,
         onMeetingSystemAudioResumed: noop,

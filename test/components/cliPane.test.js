@@ -72,18 +72,15 @@ function buttonWithText(root, text) {
 function makeStatus({
   onPath = false,
   cliAvailable = true,
-  apiAvailable = true,
   claudeCli = "not_installed",
   codexCli = "outdated",
   opencodeCli = "installed",
   piCli = "not_installed",
-  claudeApi = "not_installed",
 } = {}) {
   return {
     cli: { onPath, resolvedPath: onPath ? "/usr/local/bin/openwhispr" : null },
     skills: {
       "openwhispr-cli": { available: cliAvailable },
-      "openwhispr-api": { available: apiAvailable },
     },
     agents: [
       {
@@ -93,10 +90,6 @@ function makeStatus({
           "openwhispr-cli": {
             state: claudeCli,
             displayPath: "~/.claude/skills/openwhispr-cli",
-          },
-          "openwhispr-api": {
-            state: claudeApi,
-            displayPath: "~/.claude/skills/openwhispr-api",
           },
         },
       },
@@ -108,10 +101,6 @@ function makeStatus({
             state: codexCli,
             displayPath: "~/.agents/skills/openwhispr-cli",
           },
-          "openwhispr-api": {
-            state: "not_installed",
-            displayPath: "~/.agents/skills/openwhispr-api",
-          },
         },
       },
       {
@@ -121,10 +110,6 @@ function makeStatus({
           "openwhispr-cli": {
             state: opencodeCli,
             displayPath: "~/.config/opencode/skills/openwhispr-cli",
-          },
-          "openwhispr-api": {
-            state: "not_installed",
-            displayPath: "~/.config/opencode/skills/openwhispr-api",
           },
         },
       },
@@ -136,20 +121,13 @@ function makeStatus({
             state: piCli,
             displayPath: "~/.pi/agent/skills/openwhispr-cli",
           },
-          "openwhispr-api": {
-            state: "not_installed",
-            displayPath: "~/.pi/agent/skills/openwhispr-api",
-          },
         },
       },
     ],
   };
 }
 
-async function renderCliPane(
-  t,
-  { status, onStatus, onInstall, onRemove, active = true, apiRestriction = null }
-) {
+async function renderCliPane(t, { status, onStatus, onInstall, onRemove, active = true }) {
   let root = null;
   t.after(async () => {
     if (root) await React.act(async () => root.unmount());
@@ -205,9 +183,6 @@ async function renderCliPane(
         createElement(CliPane, {
           title: "Command line",
           active,
-          isPaid: true,
-          onUpgrade: () => {},
-          apiRestriction,
           ...nextProps,
         })
       );
@@ -219,7 +194,7 @@ async function renderCliPane(
   return { container, focusListeners, statusCalls, rerender };
 }
 
-test("CliPane handles install, overwrite cancel/confirm, row-scoped remove, toasts, and API toggle", async (t) => {
+test("CliPane handles install, overwrite cancel/confirm, row-scoped remove and toasts", async (t) => {
   const installCalls = [];
   const removeCalls = [];
 
@@ -246,10 +221,6 @@ test("CliPane handles install, overwrite cancel/confirm, row-scoped remove, toas
           claudeCli: "installed",
           codexCli: agentId === "codex" ? "installed" : "outdated",
           opencodeCli: "installed",
-          claudeApi:
-            agentId === "claude-code" && skillId === "openwhispr-api"
-              ? "installed"
-              : "not_installed",
         }),
       };
     },
@@ -350,22 +321,6 @@ test("CliPane handles install, overwrite cancel/confirm, row-scoped remove, toas
   await React.act(async () => click(refreshBtn));
   assert.equal(statusCalls.length, callsBeforeRefresh + 1);
   assert.deepEqual(statusCalls.at(-1), { refresh: true });
-
-  // Switch to API skill and install for Claude Code
-  await React.act(async () =>
-    click(buttonWithText(container, "integrations.cli.agentSkill.skills.api"))
-  );
-  assert.ok(
-    agentRow(container, "claude-code").textContent.includes("~/.claude/skills/openwhispr-api")
-  );
-  await React.act(async () =>
-    click(buttonWithText(agentRow(container, "claude-code"), "integrations.cli.agentSkill.install"))
-  );
-  assert.deepEqual(installCalls.at(-1), {
-    agentId: "claude-code",
-    skillId: "openwhispr-api",
-    options: { overwrite: false },
-  });
 });
 
 test("CliPane gates focus listener on active prop and shows read-only symlink/invalid/unavailable states", async (t) => {

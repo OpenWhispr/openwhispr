@@ -54,6 +54,7 @@ async function setup(t, { language = "en" } = {}) {
       mode: "native",
       strategy: "native",
     }),
+    checkModelStatus: async () => ({ success: true, downloaded: true }),
     meetingTranscriptionStart: async ({ sessionId }) => {
       sessions.push(sessionId);
       return { success: true, systemAudioMode: "native", systemAudioStrategy: "native" };

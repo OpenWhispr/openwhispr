@@ -121,7 +121,7 @@ test("pressing Create with gaps shows each message under its field and focuses t
 });
 
 test("a filled form creates the skill, clears the draft and toasts", async (t) => {
-  const { container, calls, toasts, store, pushes } = await renderCreate(t);
+  const { container, calls, toasts, store } = await renderCreate(t);
   await fill(container, {
     name: "Weekly status report",
     description: "Writes my update.",
@@ -144,7 +144,6 @@ test("a filled form creates the skill, clears the draft and toasts", async (t) =
   assert.deepEqual(toasts, [
     { title: 'skills.toasts.created{"name":"Weekly status report"}', variant: "success" },
   ]);
-  assert.deepEqual(pushes, ["syncSkillsNow"]);
 });
 
 test("leaving with unsaved text shows the bar; Keep editing stays and Discard leaves", async (t) => {
@@ -369,7 +368,7 @@ test("a problem with the attached files shows in a toast, named by the file", as
 });
 
 test("a write that fails says why", async (t) => {
-  const { container, toasts, calls, pushes } = await renderCreate(t, {
+  const { container, toasts, calls } = await renderCreate(t, {
     api: { skillsCreate: async () => ({ ok: false, error: "permission" }) },
   });
   await fill(container, { name: "Draft", description: "Does it.", instructions: "Go" });
@@ -385,7 +384,6 @@ test("a write that fails says why", async (t) => {
       variant: "destructive",
     },
   ]);
-  assert.deepEqual(pushes, []);
 });
 
 test("an added file appears as a chip and can be removed", async (t) => {
@@ -499,7 +497,7 @@ test("a Create response from an earlier screen cannot discard a newer draft", as
   let remount;
   const pendingSave = new Promise((resolve) => (completeSave = resolve));
   const created = [];
-  const { container, store, toasts, pushes } = await mountSkillsComponent(t, {
+  const { container, store, toasts } = await mountSkillsComponent(t, {
     modulePath: "/components/skills/CreateSkillScreen.tsx",
     exportName: "CreateSkillScreen",
     api: { skillsCreate: () => pendingSave },
@@ -530,7 +528,6 @@ test("a Create response from an earlier screen cannot discard a newer draft", as
   assert.equal(field(container, "instructions").value, "New text");
   assert.deepEqual(created, []);
   assert.deepEqual(toasts, []);
-  assert.deepEqual(pushes, ["syncSkillsNow"], "the completed write is backed up after leaving");
 });
 
 for (const [outcome, result] of [

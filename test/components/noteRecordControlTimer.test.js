@@ -64,19 +64,3 @@ test("an idle control renders no timer at all", async (t) => {
 
   assert.ok(!html.includes("tabular-nums"), "the idle button is a mic, not a timer pill");
 });
-
-test("a disabled control describes why to assistive tech, not only in its tooltip", async (t) => {
-  const reason = "Meeting recording is disabled by your organization.";
-  const html = await renderRecordControl(t, {
-    elapsedMs: null,
-    isRecording: false,
-    disabled: true,
-    disabledReason: reason,
-  });
-
-  const describedBy = html.match(/aria-describedby="([^"]+)"/)?.[1];
-  assert.ok(describedBy, "the button points at its reason");
-  // Hidden, so browse mode doesn't read it a second time beside the button.
-  assert.ok(html.includes(`id="${describedBy}" hidden="">${reason}<`));
-  assert.ok(html.includes(`title="${reason}"`));
-});

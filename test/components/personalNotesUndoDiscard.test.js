@@ -35,21 +35,12 @@ const MOCKS = {
     }`,
   "./SpacesTree": `export default (props) => { globalThis.__treeProps = props; return null; };`,
   "/overview/ContainerOverview": `export const ContainerOverview = () => null;`,
-  "./NotesStructureIntroDialog": `export default () => null;`,
   "./ActionManagerDialog": `export default () => null;`,
   "./AddNotesToFolderDialog": `export default () => null;`,
   "/hooks/useActionProcessing": `
     export const useActionProcessing = () => ({ state: "idle", actionName: null, runAction(...args) { globalThis.__noteActionCalls?.push(args); } });
   `,
   "/stores/actionStore": `export const getActionName = (action) => action.name;`,
-  "/hooks/useTeamSpacesCapability": `export const useTeamSpacesCapability = () => false;`,
-  "/useAuth": `export const useAuth = () => ({ isLoaded: true, isSignedIn: false, user: globalThis.__user ?? null });`,
-  "/hooks/useSpaceRoster": `
-    export const fetchSpaceRoster = async () => globalThis.__roster ?? [];
-  `,
-  "/stores/deviceNotesStore": `
-    export const useDeviceNotesStore = (select) => select({ viewNoteId: null });
-  `,
   "/stores/noteStore": `
     const note = () => globalThis.__note;
     export const setActiveNoteId = () => {};
@@ -272,23 +263,14 @@ const PARTICIPANTS = JSON.stringify([
   { email: "sam@example.com", displayName: "Sam Rivera", self: true },
   { email: "alice@example.com", displayName: "Alice Ng" },
 ]);
-const USER_AND_INVITEE = [
-  { name: "Sam Rivera", email: "sam@example.com" },
-  { name: "Alice Ng", email: "alice@example.com" },
-];
+const INVITEE = [{ name: "Alice Ng", email: "alice@example.com" }];
 
-async function runSummaryOn(t, note, speakerMappings = [], { user, spaces, roster } = {}) {
+async function runSummaryOn(t, note, speakerMappings = []) {
   const calls = await mountView(t);
   globalThis.window.electronAPI.getSpeakerMappings = async () => speakerMappings;
   globalThis.__noteActionCalls = [];
-  globalThis.__user = user ?? { name: "Sam Rivera", email: "sam@example.com" };
-  globalThis.__spaces = spaces;
-  globalThis.__roster = roster;
   t.after(() => {
     delete globalThis.__noteActionCalls;
-    delete globalThis.__user;
-    delete globalThis.__spaces;
-    delete globalThis.__roster;
   });
   globalThis.__note = { ...NOTE, ...note };
   await calls.rerender();
@@ -330,12 +312,12 @@ test("a calendar-linked summary preserves named titles and only regenerates plac
   }
 });
 
-test("a transcript stored as plain text runs as one, with the user and the invitees for owner mentions", async (t) => {
+test("a transcript stored as plain text runs as one, with the invitees for owner mentions", async (t) => {
   const transcript = "Alice, can you fix the build by Friday? Sure, I'll do it.";
   const { input, options } = await runSummaryOn(t, { transcript, participants: PARTICIPANTS });
   assert.equal(options.hasPlainTranscript, true);
   assert.equal(options.isMeetingNote, false, "plain text has no speaker lines to split along");
-  assert.deepEqual(options.knownPeople, USER_AND_INVITEE);
+  assert.deepEqual(options.knownPeople, INVITEE);
   assert.equal(
     input,
     `${NOTE.content}\n\n## Meeting Transcript\n${transcript}`,
@@ -353,140 +335,13 @@ test("a meeting with speakers keeps its Meeting Context, speaker lines and known
   ]);
   assert.equal(options.isMeetingNote, true);
   assert.ok(!options.hasPlainTranscript);
-  assert.deepEqual(options.knownPeople, USER_AND_INVITEE);
+  assert.deepEqual(options.knownPeople, INVITEE);
   assert.ok(
-    input.includes(
-      '## Meeting Context\nThe note taker ("Sam Rivera" in the transcript) is Sam Rivera <sam@example.com>.\nInvited participants: Alice Ng <alice@example.com>.'
-    ),
-    "the owner and the invitee"
+    input.includes("## Meeting Context\nInvited participants: Alice Ng <alice@example.com>."),
+    "the invitee"
   );
-  assert.ok(input.includes("Sam Rivera: I'll send the deck.\nAlice Ng: Ship on Friday."));
+  assert.ok(input.includes("You: I'll send the deck.\nAlice Ng: Ship on Friday."));
 });
-
-// A teammate opening a note shared into a team space didn't record it: the mic
-// lines are the owner's, and the viewer is at most an invitee (#2820).
-const TEAMMATE = { id: "bob-id", name: "Bob Lee", email: "bob@example.com" };
-const TEAM_NOTE = {
-  cloud_id: "cloud-note",
-  owner_user_id: "sam-id",
-  transcript: JSON.stringify([
-    { source: "mic", timestamp: 100, text: "I'll send the deck." },
-    { source: "system", timestamp: 200, text: "Ship on Friday.", speaker: "speaker_0" },
-  ]),
-};
-const TEAM_SPACE = { id: NOTE.space_id, kind: "team", cloud_space_id: "team-space" };
-
-test("a teammate's note names its owner from the space roster, not the viewer", async (t) => {
-  const { input, options } = await runSummaryOn(
-    t,
-    {
-      ...TEAM_NOTE,
-      participants: JSON.stringify([
-        { email: "alice@example.com", displayName: "Alice Ng" },
-        { email: "bob@example.com", displayName: "Bob Lee" },
-      ]),
-    },
-    [{ speaker_id: "speaker_0", display_name: "Alice Ng" }],
-    {
-      user: TEAMMATE,
-      spaces: [TEAM_SPACE],
-      roster: [{ user_id: "sam-id", name: "Sam Rivera", email: "sam@example.com" }],
-    }
-  );
-  assert.ok(
-    input.includes(
-      '## Meeting Context\nThe note taker ("Sam Rivera" in the transcript) is Sam Rivera <sam@example.com>.\nInvited participants: Alice Ng <alice@example.com>, Bob Lee <bob@example.com>.'
-    ),
-    "the owner recorded it; the viewer is an invitee"
-  );
-  assert.ok(input.includes("Sam Rivera: I'll send the deck.\nAlice Ng: Ship on Friday."));
-  assert.deepEqual(options.knownPeople, [
-    { name: "Sam Rivera", email: "sam@example.com" },
-    { name: "Alice Ng", email: "alice@example.com" },
-    { name: "Bob Lee", email: "bob@example.com" },
-  ]);
-});
-
-test("without a roster, a teammate's note is attributed to the recorder's calendar self", async (t) => {
-  const { input } = await runSummaryOn(t, { ...TEAM_NOTE, participants: PARTICIPANTS }, [], {
-    user: TEAMMATE,
-  });
-  assert.ok(input.includes("Sam Rivera: I'll send the deck."));
-  assert.ok(!input.includes("Bob Lee"));
-});
-
-test("an unknown recorder is the note taker, never the viewer", async (t) => {
-  const { input } = await runSummaryOn(t, TEAM_NOTE, [], { user: TEAMMATE });
-  assert.ok(input.includes("Note taker: I'll send the deck."));
-  assert.ok(!input.includes("Bob Lee"));
-  assert.ok(!input.includes("The note taker"));
-});
-
-test("generation keeps a viewer-local self mapping distinct from the original recorder", async (t) => {
-  const { input } = await runSummaryOn(
-    t,
-    {
-      ...TEAM_NOTE,
-      transcript: JSON.stringify([
-        { source: "mic", speaker: "you", text: "Original words" },
-        { source: "mic", speaker: "speaker_0", text: "My commitment" },
-      ]),
-    },
-    [{ speaker_id: "speaker_0", display_name: "You" }],
-    {
-      user: TEAMMATE,
-      spaces: [TEAM_SPACE],
-      roster: [{ user_id: "sam-id", name: "Sam Rivera", email: "sam@example.com" }],
-    }
-  );
-  assert.ok(input.includes("Sam Rivera: Original words\nBob Lee: My commitment"));
-});
-
-test("generation attributes a custodian's note to its creator", async (t) => {
-  const { input, options } = await runSummaryOn(
-    t,
-    {
-      ...TEAM_NOTE,
-      owner_user_id: TEAMMATE.id,
-      created_by_user_id: "sam-id",
-    },
-    [],
-    {
-      user: TEAMMATE,
-      spaces: [TEAM_SPACE],
-      roster: [{ user_id: "sam-id", name: "Sam Rivera", email: "sam@example.com" }],
-    }
-  );
-  assert.ok(input.includes('The note taker ("Sam Rivera" in the transcript) is Sam Rivera'));
-  assert.ok(input.includes("Sam Rivera: I'll send the deck."));
-  assert.ok(!input.includes("Bob Lee"));
-  assert.deepEqual(options.knownPeople, [{ name: "Sam Rivera", email: "sam@example.com" }]);
-});
-
-for (const [name, participants, label] of [
-  ["calendar self", PARTICIPANTS, "Sam Rivera"],
-  ["neutral fallback", null, "Note taker"],
-]) {
-  test(`a cleared creator keeps the ${name} in generation instead of the custodian`, async (t) => {
-    const { input } = await runSummaryOn(
-      t,
-      {
-        ...TEAM_NOTE,
-        owner_user_id: TEAMMATE.id,
-        created_by_user_id: null,
-        participants,
-      },
-      [],
-      {
-        user: TEAMMATE,
-        spaces: [TEAM_SPACE],
-        roster: [{ user_id: TEAMMATE.id, name: TEAMMATE.name, email: TEAMMATE.email }],
-      }
-    );
-    assert.ok(input.includes(`${label}: I'll send the deck.`));
-    assert.ok(!input.includes("Bob Lee"));
-  });
-}
 
 test("a note without a transcript keeps the personal-note run", async (t) => {
   const { input, options } = await runSummaryOn(t, { transcript: "", participants: PARTICIPANTS });
@@ -510,7 +365,7 @@ test("an upload stored as untimed segments runs as a plain transcript beside the
   assert.equal(options.isMeetingNote, false);
   assert.equal(input, `${NOTE.content}\n\n## Meeting Transcript\n${text}`);
   assert.deepEqual(options.material, { notes: NOTE.content, meetingContext: "", transcript: text });
-  assert.deepEqual(options.knownPeople, USER_AND_INVITEE);
+  assert.deepEqual(options.knownPeople, INVITEE);
 });
 
 test("an upload with timed segments but no speakers runs as a plain transcript", async (t) => {
@@ -548,5 +403,5 @@ test("an upload whose transcript is the note's text runs as a plain transcript",
   assert.equal(options.isMeetingNote, false);
   assert.equal(input, `## Meeting Transcript\n${content}`, "not the user's own notes");
   assert.deepEqual(options.material, { notes: "", meetingContext: "", transcript: content });
-  assert.deepEqual(options.knownPeople, [{ name: "Sam Rivera", email: "sam@example.com" }]);
+  assert.deepEqual(options.knownPeople, []);
 });

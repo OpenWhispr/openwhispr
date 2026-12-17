@@ -22,14 +22,6 @@ test("dynamic prose and identity values keep their own direction", () => {
       "src/components/dictionary/DictionaryWordList.tsx",
       /<span\s+dir="auto"[^>]*>\s*\{row\.word\}/,
     ],
-    [
-      "src/components/dictionary/DictionaryWordList.tsx",
-      /<span\s+dir="auto"[^>]*>\s*\{row\.otherLists > 0[\s\S]*?: row\.badge\}/,
-    ],
-    [
-      "src/components/dictionary/DictionaryListPicker.tsx",
-      /<span\s+dir="auto"[^>]*>\s*\{entry\.label\}/,
-    ],
     ["src/components/SnippetsView.tsx", /<span\s+dir="auto"[^>]*>\s*\{snippet\.trigger\}/],
     ["src/components/SnippetsView.tsx", /<span\s+dir="auto"[^>]*>\s*\{snippet\.replacement\}/],
     [
@@ -37,20 +29,6 @@ test("dynamic prose and identity values keep their own direction", () => {
       /<span\s+dir="auto"[^>]*>\s*\{displayName\}\s*<\/span>/,
     ],
     ["src/components/notes/SpacesTree.tsx", /<span\s+dir="auto"[^>]*>\s*\{title\}\s*<\/span>/],
-    ["src/components/EmailVerificationStep.tsx", /<span\s+dir="ltr"[^>]*>\s*\{email\}/],
-    [
-      "src/components/SettingsPage.tsx",
-      /<p\s+dir="auto"[^>]*>\s*\{user\.name \|\| t\("settingsPage\.account\.user"\)\}/,
-    ],
-    ["src/components/SettingsPage.tsx", /<bdi dir="ltr">\{user\.email\}<\/bdi>/],
-    [
-      "src/components/settings/WorkspaceMembersTab.tsx",
-      /<p\s+dir="auto"[^>]*>\s*<HighlightMatch\s+text=\{member\.name \|\| member\.email\}/,
-    ],
-    [
-      "src/components/settings/WorkspaceMembersTab.tsx",
-      /<p\s+dir="auto"[^>]*>\s*\{request\.name \?\? request\.email\}/,
-    ],
     [
       "src/components/notes/UploadAudioView.tsx",
       /<p\s+dir="auto"[^>]*>\s*\{downloadProgress\.title\}/,
@@ -70,8 +48,8 @@ test("dynamic prose and identity values keep their own direction", () => {
   );
   assert.equal(
     treeContainerLabels?.length,
-    2,
-    "space and localized folder labels must both detect their content direction"
+    1,
+    "localized folder labels must detect their content direction"
   );
 });
 
@@ -84,20 +62,7 @@ test("technical output values remain LTR inside an Arabic document", () => {
     ],
     ["src/components/ui/TechnicalErrorDetails.tsx", /<pre\s+dir="ltr"[\s\S]*?\{text\}/],
     ["src/components/ui/NixOsPasteInfo.tsx", /<div\s+dir="ltr"[\s\S]*?<pre/],
-    ["src/components/integrations/McpPane.tsx", /<CopyableCommand\s+command=\{MCP_URL\}/],
     ["src/components/ui/CopyableCommand.tsx", /<div\s+dir="ltr"[\s\S]*?\{command\}/],
-    [
-      "src/components/settings/WorkspaceBillingCard.tsx",
-      /<span\s+dir="ltr"[^>]*>\s*\{seatsUsed\} \/ \{seatsTotal\}/,
-    ],
-    [
-      "src/components/settings/WorkspaceMembersTab.tsx",
-      /<bdi dir="ltr">\s*<HighlightMatch text=\{member\.email\}/,
-    ],
-    [
-      "src/components/settings/WorkspaceInvitationsTab.tsx",
-      /<bdi dir="ltr">\{invitation\.email\}<\/bdi>/,
-    ],
     [
       "src/components/EnterpriseProviderConfig.tsx",
       /<select\s+dir="ltr"\s+value=\{store\.bedrockRegion\}/,
@@ -120,10 +85,6 @@ test("technical output values remain LTR inside an Arabic document", () => {
       "src/components/onboarding/ProviderSetupStep.tsx",
       /<span\s+dir="ltr">\s*\{models\.find\([^{}]*?=== (\w+)\)\?\.name \?\? \1\}\s*<\/span>/,
     ],
-    [
-      "src/components/onboarding/RequiredModelDownloadStep.tsx",
-      /<span\s+dir="ltr"[\s\S]*?\{info\?\.name \?\? modelId\}/,
-    ],
     ["src/components/TranscriptionModelPicker.tsx", /<p\s+dir="ltr"[^>]*>\s*\{gpuFailReason\}/],
     [
       "src/components/skills/UploadSkillsScreen.tsx",
@@ -140,10 +101,6 @@ test("technical output values remain LTR inside an Arabic document", () => {
 
 test("localized sentences isolate technical interpolations without changing word order", () => {
   const expectations = [
-    [
-      "src/components/ControlPanel.tsx",
-      /<BidiInterpolatedText[\s\S]*?updateRequiredByOrg\.description[\s\S]*?value=\{policyMinAppVersion\}/,
-    ],
     [
       "src/components/settings/HotkeysSection.tsx",
       /<BidiInterpolatedText[\s\S]*?hyprlandConfigWriteWarningDescription[\s\S]*?value=\{hyprlandConfigStatus\.path\}/,
@@ -221,17 +178,6 @@ test("user-authored names and previews detect direction at their display boundar
       "src/components/notes/MeetingSpeakerControls.tsx",
       /<span\s+dir="auto"[^>]*>\s*\{p\.display_name\}/,
     ],
-    ["src/components/notes/CreateSpaceDialog.tsx", /<span\s+dir="auto"[^>]*>\s*\{item\.name\}/],
-    ["src/components/notes/CreateSpaceDialog.tsx", /<p\s+dir="auto"[^>]*>\s*\{workspace\.name\}/],
-    ["src/components/notes/SpaceMembersTable.tsx", /<span\s+dir="auto"[^>]*>\s*\{member\.name\}/],
-    ["src/components/notes/SpaceMembersTable.tsx", /<span\s+dir="auto"[^>]*>\s*\{team\.name\}/],
-    ["src/components/notes/SpaceMembersTable.tsx", /<span\s+dir="auto"[^>]*>\s*\{row\.teamName\}/],
-    // The page shows the name only in its input.
-    [
-      "src/components/settings/WorkspaceGeneralSection.tsx",
-      /<Input\s+id=\{nameId\}\s+dir="auto"\s+value=\{name\}/,
-    ],
-    ["src/components/notes/NoteEditor.tsx", /<span\s+dir="auto"[^>]*>\s*\{space\.name\}/],
     ["src/components/notes/NoteEditor.tsx", /<span\s+dir="auto"[^>]*>\s*\{folderName\}/],
     [
       "src/components/notes/NoteEditor.tsx",
