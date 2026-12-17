@@ -1872,11 +1872,9 @@
         "searchPlaceholder": "ابحث في المتغيرات…",
         "noResults": "لا توجد متغيرات مطابقة",
         "emptyClipboard": "الحافظة فارغة",
-        "signInToFill": "سجّل الدخول للتعبئة",
         "categories": {
           "context": "السياق",
-          "datetime": "التاريخ والوقت",
-          "profile": "ملفك الشخصي"
+          "datetime": "التاريخ والوقت"
         },
         "items": {
           "clipboard": "الحافظة",
@@ -1886,10 +1884,7 @@
           "time": "الوقت الحالي",
           "datetime": "التاريخ والوقت",
           "weekday": "يوم الأسبوع",
-          "timezone": "المنطقة الزمنية",
-          "name": "اسمك",
-          "first_name": "الاسم الأول",
-          "email": "بريدك الإلكتروني"
+          "timezone": "المنطقة الزمنية"
         }
       },
       "presets": {

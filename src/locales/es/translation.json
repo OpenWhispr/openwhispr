@@ -3220,11 +3220,9 @@
         "searchPlaceholder": "Buscar variables…",
         "noResults": "No hay variables coincidentes",
         "emptyClipboard": "El portapapeles está vacío",
-        "signInToFill": "Inicia sesión para completar",
         "categories": {
           "context": "Contexto",
-          "datetime": "Fecha y hora",
-          "profile": "Tu perfil"
+          "datetime": "Fecha y hora"
         },
         "items": {
           "clipboard": "Portapapeles",
@@ -3234,10 +3232,7 @@
           "time": "Hora actual",
           "datetime": "Fecha y hora",
           "weekday": "Día de la semana",
-          "timezone": "Zona horaria",
-          "name": "Tu nombre",
-          "first_name": "Nombre",
-          "email": "Tu correo"
+          "timezone": "Zona horaria"
         }
       },
       "presets": {

@@ -3216,11 +3216,9 @@
         "searchPlaceholder": "Поиск переменных…",
         "noResults": "Переменные не найдены",
         "emptyClipboard": "Буфер обмена пуст",
-        "signInToFill": "Войдите, чтобы заполнить",
         "categories": {
           "context": "Контекст",
-          "datetime": "Дата и время",
-          "profile": "Ваш профиль"
+          "datetime": "Дата и время"
         },
         "items": {
           "clipboard": "Буфер обмена",
@@ -3230,10 +3228,7 @@
           "time": "Текущее время",
           "datetime": "Дата и время",
           "weekday": "День недели",
-          "timezone": "Часовой пояс",
-          "name": "Ваше имя",
-          "first_name": "Имя",
-          "email": "Ваша почта"
+          "timezone": "Часовой пояс"
         }
       },
       "presets": {

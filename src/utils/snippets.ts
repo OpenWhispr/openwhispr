@@ -115,14 +115,11 @@ export const SNIPPET_VARIABLE_NAMES = [
   "datetime",
   "weekday",
   "timezone",
-  "name",
-  "first_name",
-  "email",
   "locale",
 ] as const;
 
 export type SnippetVariableName = (typeof SNIPPET_VARIABLE_NAMES)[number];
-export type SnippetVariableCategory = "context" | "datetime" | "profile";
+export type SnippetVariableCategory = "context" | "datetime";
 
 export interface SnippetVariableDefinition {
   name: SnippetVariableName;
@@ -139,9 +136,6 @@ export const SNIPPET_PICKER_VARIABLES: readonly SnippetVariableDefinition[] = [
   { name: "datetime", category: "datetime" },
   { name: "weekday", category: "datetime" },
   { name: "timezone", category: "datetime" },
-  { name: "name", category: "profile" },
-  { name: "first_name", category: "profile" },
-  { name: "email", category: "profile" },
 ];
 
 const KNOWN_VARIABLE_SET = new Set<string>(SNIPPET_VARIABLE_NAMES);
@@ -153,10 +147,6 @@ export interface SnippetVariableContext {
   locale?: string;
   /** Plain text currently on the clipboard; fills `{{clipboard}}` when supplied. */
   clipboard?: string;
-  /** Signed-in user's display name; fills `{{name}}` and `{{first_name}}` when non-empty. */
-  userName?: string;
-  /** Signed-in user's email address; fills `{{email}}` when non-empty. */
-  userEmail?: string;
 }
 
 function runtimeLocale(): string | undefined {
@@ -221,16 +211,6 @@ function snippetVariableValues(
 
   if (timezone) values.set("timezone", timezone);
   if (context.clipboard !== undefined) values.set("clipboard", context.clipboard);
-
-  const trimmedName = context.userName?.trim();
-  if (trimmedName) {
-    values.set("name", trimmedName);
-    values.set("first_name", trimmedName.split(/\s+/)[0]);
-  }
-  const trimmedEmail = context.userEmail?.trim();
-  if (trimmedEmail) {
-    values.set("email", trimmedEmail);
-  }
 
   return values;
 }

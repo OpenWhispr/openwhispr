@@ -3193,11 +3193,9 @@
         "searchPlaceholder": "変数を検索…",
         "noResults": "一致する変数がありません",
         "emptyClipboard": "クリップボードは空です",
-        "signInToFill": "サインインして自動入力",
         "categories": {
           "context": "コンテキスト",
-          "datetime": "日付と時刻",
-          "profile": "プロフィール"
+          "datetime": "日付と時刻"
         },
         "items": {
           "clipboard": "クリップボード",
@@ -3207,10 +3205,7 @@
           "time": "現在時刻",
           "datetime": "日付と時刻",
           "weekday": "曜日",
-          "timezone": "タイムゾーン",
-          "name": "氏名",
-          "first_name": "下の名前",
-          "email": "メールアドレス"
+          "timezone": "タイムゾーン"
         }
       },
       "presets": {

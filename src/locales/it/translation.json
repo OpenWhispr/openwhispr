@@ -3195,11 +3195,9 @@
         "searchPlaceholder": "Cerca variabili…",
         "noResults": "Nessuna variabile trovata",
         "emptyClipboard": "Gli appunti sono vuoti",
-        "signInToFill": "Accedi per compilare",
         "categories": {
           "context": "Contesto",
-          "datetime": "Data e ora",
-          "profile": "Il tuo profilo"
+          "datetime": "Data e ora"
         },
         "items": {
           "clipboard": "Appunti",
@@ -3209,10 +3207,7 @@
           "time": "Ora attuale",
           "datetime": "Data e ora",
           "weekday": "Giorno della settimana",
-          "timezone": "Fuso orario",
-          "name": "Il tuo nome",
-          "first_name": "Nome",
-          "email": "La tua email"
+          "timezone": "Fuso orario"
         }
       },
       "presets": {

@@ -3358,11 +3358,9 @@
         "searchPlaceholder": "Rechercher des variables…",
         "noResults": "Aucune variable correspondante",
         "emptyClipboard": "Le presse-papiers est vide",
-        "signInToFill": "Connectez-vous pour remplir",
         "categories": {
           "context": "Contexte",
-          "datetime": "Date et heure",
-          "profile": "Votre profil"
+          "datetime": "Date et heure"
         },
         "items": {
           "clipboard": "Presse-papiers",
@@ -3372,10 +3370,7 @@
           "time": "Heure actuelle",
           "datetime": "Date et heure",
           "weekday": "Jour de la semaine",
-          "timezone": "Fuseau horaire",
-          "name": "Votre nom",
-          "first_name": "Prénom",
-          "email": "Votre e-mail"
+          "timezone": "Fuseau horaire"
         }
       },
       "presets": {

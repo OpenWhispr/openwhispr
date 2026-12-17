@@ -3195,11 +3195,9 @@
         "searchPlaceholder": "Buscar variáveis…",
         "noResults": "Nenhuma variável encontrada",
         "emptyClipboard": "A área de transferência está vazia",
-        "signInToFill": "Entre para preencher",
         "categories": {
           "context": "Contexto",
-          "datetime": "Data e hora",
-          "profile": "Seu perfil"
+          "datetime": "Data e hora"
         },
         "items": {
           "clipboard": "Área de transferência",
@@ -3209,10 +3207,7 @@
           "time": "Hora atual",
           "datetime": "Data e hora",
           "weekday": "Dia da semana",
-          "timezone": "Fuso horário",
-          "name": "Seu nome",
-          "first_name": "Primeiro nome",
-          "email": "Seu e-mail"
+          "timezone": "Fuso horário"
         }
       },
       "presets": {

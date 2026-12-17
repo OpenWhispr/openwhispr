@@ -16,7 +16,6 @@ import {
   Plus,
   Search,
   Sparkles,
-  User,
   X,
   type IconComponent,
 } from "./icons";
@@ -59,13 +58,10 @@ const VARIABLE_ICONS: Record<SnippetVariableName, IconComponent> = {
   datetime: Clock,
   weekday: Calendar,
   timezone: Globe,
-  name: User,
-  first_name: User,
-  email: Mail,
   locale: Globe,
 };
 
-const CATEGORY_ORDER: readonly SnippetVariableCategory[] = ["context", "datetime", "profile"];
+const CATEGORY_ORDER: readonly SnippetVariableCategory[] = ["context", "datetime"];
 
 function useSnippetPreviewContext(active: boolean): SnippetVariableContext {
   const { i18n } = useTranslation();
@@ -102,10 +98,7 @@ function formatPreviewSample(
     if (!trimmed) return { text: t("dictionary.snippets.variables.emptyClipboard"), muted: true };
     return { text: trimmed.length > 30 ? `${trimmed.slice(0, 29)}…` : trimmed, muted: false };
   }
-  if (resolved === token) {
-    return { text: t("dictionary.snippets.variables.signInToFill"), muted: true };
-  }
-  return { text: resolved, muted: false };
+  return { text: resolved, muted: resolved === token };
 }
 
 function typedSlashTrigger(value: string, selectionStart: number | null): boolean {
@@ -648,7 +641,7 @@ export default function SnippetsView({
         id: "signoff",
         label: t("dictionary.snippets.presets.signoffLabel"),
         trigger: t("dictionary.snippets.presets.signoffTrigger"),
-        replacement: `${t("dictionary.snippets.presets.signoffGreeting")}\n{{first_name}}`,
+        replacement: t("dictionary.snippets.presets.signoffGreeting"),
         icon: Mail,
       },
       {

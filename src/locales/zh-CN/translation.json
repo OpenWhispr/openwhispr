@@ -3193,11 +3193,9 @@
         "searchPlaceholder": "搜索变量…",
         "noResults": "没有匹配的变量",
         "emptyClipboard": "剪贴板为空",
-        "signInToFill": "登录后自动填充",
         "categories": {
           "context": "上下文",
-          "datetime": "日期和时间",
-          "profile": "个人资料"
+          "datetime": "日期和时间"
         },
         "items": {
           "clipboard": "剪贴板",
@@ -3207,10 +3205,7 @@
           "time": "当前时间",
           "datetime": "日期和时间",
           "weekday": "星期几",
-          "timezone": "时区",
-          "name": "你的姓名",
-          "first_name": "名字",
-          "email": "你的邮箱"
+          "timezone": "时区"
         }
       },
       "presets": {

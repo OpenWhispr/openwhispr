@@ -3357,11 +3357,9 @@
         "searchPlaceholder": "Search variables…",
         "noResults": "No matching variables",
         "emptyClipboard": "Clipboard is empty",
-        "signInToFill": "Sign in to fill",
         "categories": {
           "context": "Context",
-          "datetime": "Date & time",
-          "profile": "Your profile"
+          "datetime": "Date & time"
         },
         "items": {
           "clipboard": "Clipboard",
@@ -3371,10 +3369,7 @@
           "time": "Current time",
           "datetime": "Date & time",
           "weekday": "Day of week",
-          "timezone": "Timezone",
-          "name": "Your name",
-          "first_name": "First name",
-          "email": "Your email"
+          "timezone": "Timezone"
         }
       },
       "presets": {

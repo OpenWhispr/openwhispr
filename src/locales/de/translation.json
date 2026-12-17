@@ -3357,11 +3357,9 @@
         "searchPlaceholder": "Variablen durchsuchen…",
         "noResults": "Keine passenden Variablen",
         "emptyClipboard": "Zwischenablage ist leer",
-        "signInToFill": "Zum Ausfüllen anmelden",
         "categories": {
           "context": "Kontext",
-          "datetime": "Datum & Uhrzeit",
-          "profile": "Dein Profil"
+          "datetime": "Datum & Uhrzeit"
         },
         "items": {
           "clipboard": "Zwischenablage",
@@ -3371,10 +3369,7 @@
           "time": "Aktuelle Uhrzeit",
           "datetime": "Datum & Uhrzeit",
           "weekday": "Wochentag",
-          "timezone": "Zeitzone",
-          "name": "Dein Name",
-          "first_name": "Vorname",
-          "email": "Deine E-Mail"
+          "timezone": "Zeitzone"
         }
       },
       "presets": {

@@ -3193,11 +3193,9 @@
         "searchPlaceholder": "搜尋變數…",
         "noResults": "找不到符合的變數",
         "emptyClipboard": "剪貼簿是空的",
-        "signInToFill": "登入後自動填入",
         "categories": {
           "context": "情境",
-          "datetime": "日期與時間",
-          "profile": "個人檔案"
+          "datetime": "日期與時間"
         },
         "items": {
           "clipboard": "剪貼簿",
@@ -3207,10 +3205,7 @@
           "time": "目前時間",
           "datetime": "日期與時間",
           "weekday": "星期幾",
-          "timezone": "時區",
-          "name": "你的姓名",
-          "first_name": "名字",
-          "email": "你的電子郵件"
+          "timezone": "時區"
         }
       },
       "presets": {

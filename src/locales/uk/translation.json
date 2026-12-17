@@ -3385,11 +3385,9 @@
         "searchPlaceholder": "Пошук змінних…",
         "noResults": "Змінних не знайдено",
         "emptyClipboard": "Буфер обміну порожній",
-        "signInToFill": "Увійдіть, щоб заповнити",
         "categories": {
           "context": "Контекст",
-          "datetime": "Дата й час",
-          "profile": "Ваш профіль"
+          "datetime": "Дата й час"
         },
         "items": {
           "clipboard": "Буфер обміну",
@@ -3399,10 +3397,7 @@
           "time": "Поточний час",
           "datetime": "Дата й час",
           "weekday": "День тижня",
-          "timezone": "Часовий пояс",
-          "name": "Ваше ім’я",
-          "first_name": "Ім’я",
-          "email": "Ваша електронна пошта"
+          "timezone": "Часовий пояс"
         }
       },
       "presets": {
