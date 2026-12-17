@@ -14,28 +14,36 @@
  *   NOT_EDITABLE          - Focused element is not safely writable
  *   NO_ELEMENT            - Could not get focused element
  *   NO_VALUE              - Focused element has no text value
+ *   URL_HOST:<host>       - Host of the page a browser window shows (--url-host <hwnd>)
  *
  * Input (stdin):
  *   First line: original pasted text (informational)
  *
  * Compile:
- *   cl /O2 windows-text-monitor.c /Fe:windows-text-monitor.exe ole32.lib oleaut32.lib
- *   or: gcc -O2 windows-text-monitor.c -o windows-text-monitor.exe -lole32 -loleaut32 -luuid
+ *   cl /O2 windows-text-monitor.c /Fe:windows-text-monitor.exe ole32.lib oleaut32.lib oleacc.lib user32.lib
+ *   or: gcc -O2 windows-text-monitor.c -o windows-text-monitor.exe -lole32 -loleaut32 -loleacc -luser32 -luuid
  */
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdint.h>
 #include <string.h>
+#include <wchar.h>
 #include <signal.h>
 
 #define COBJMACROS
 #include <windows.h>
 #include <oleauto.h>
+#include <oleacc.h>
 #include <uiautomation.h>
 
 #define TIMEOUT_MS 30000
 #define POLL_INTERVAL_MS 500
 #define MAX_OUTPUT_CHARS 10240
+#define URL_READ_BUDGET_MS 400
+#define URL_RETRY_DELAY_MS 15
+#define MAX_TOOLBAR_DEPTH 12
+#define NAVRELATION_EMBEDS 0x1009
 
 static volatile int running = 1;
 static const char BASE64_TABLE[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -176,9 +184,199 @@ static int focused_has_selection(IUIAutomationElement *focused) {
     return has_selection;
 }
 
+/* Prints only the host: the rest of the address never leaves this process. */
+static int print_url_host(const WCHAR *address) {
+    static const WCHAR *SCHEMES[] = { L"https://", L"http://" };
+    for (int i = 0; i < 2; i++) {
+        size_t scheme_len = wcslen(SCHEMES[i]);
+        if (_wcsnicmp(address, SCHEMES[i], scheme_len) == 0) {
+            address += scheme_len;
+            break;
+        }
+    }
+
+    size_t user_len = wcscspn(address, L"@/?#");
+    if (address[user_len] == L'@') address += user_len + 1;
+
+    WCHAR host[256];
+    size_t host_len = wcscspn(address, L":/?#");
+    if (host_len == 0 || host_len >= 256) return 0;
+    wmemcpy(host, address, host_len);
+    host[host_len] = L'\0';
+    print_text_output("URL_HOST", host);
+    return 1;
+}
+
+/* Chromium's address bar, found by its class since its name is localized. Tabs
+ * and the page itself are never entered: reading inside the page switches the
+ * browser to full accessibility mode for good, which took Chrome from 1.8 GB to
+ * 3.3 GB on a very large page. */
+static IUIAutomationElement *find_address_bar(
+    IUIAutomationTreeWalker *walker, IUIAutomationCacheRequest *request,
+    IUIAutomationElement *parent, int depth, ULONGLONG deadline
+) {
+    IUIAutomationElement *child = NULL;
+    IUIAutomationElement *found = NULL;
+    IUIAutomationTreeWalker_GetFirstChildElementBuildCache(walker, parent, request, &child);
+
+    while (child && !found && GetTickCount64() < deadline) {
+        CONTROLTYPEID type = 0;
+        BSTR class_name = NULL;
+        IUIAutomationElement_get_CachedControlType(child, &type);
+        IUIAutomationElement_get_CachedClassName(child, &class_name);
+
+        if (class_name && wcscmp(class_name, L"OmniboxViewViews") == 0) {
+            found = child;
+            IUIAutomationElement_AddRef(found);
+        } else if (depth < MAX_TOOLBAR_DEPTH && type != UIA_DocumentControlTypeId &&
+                   type != UIA_TabControlTypeId &&
+                   !(class_name && wcscmp(class_name, L"Chrome_RenderWidgetHostHWND") == 0)) {
+            found = find_address_bar(walker, request, child, depth + 1, deadline);
+        }
+        SysFreeString(class_name);
+
+        IUIAutomationElement *next = NULL;
+        if (!found) {
+            IUIAutomationTreeWalker_GetNextSiblingElementBuildCache(walker, child, request, &next);
+        }
+        IUIAutomationElement_Release(child);
+        child = next;
+    }
+    if (child) IUIAutomationElement_Release(child);
+    return found;
+}
+
+static int has_class(IUIAutomationElement *element, const WCHAR *name) {
+    BSTR class_name = NULL;
+    IUIAutomationElement_get_CachedClassName(element, &class_name);
+    int matches = class_name && wcsstr(class_name, name) != NULL;
+    SysFreeString(class_name);
+    return matches;
+}
+
+/* Text typed in the address bar stays there after a click back into the page. Only
+ * while the bar shows where the tab is does the "View site information" button come
+ * right before it; typing turns that into a plain icon, or a chip when searching
+ * tabs or history. An installed web app's hidden bar stands alone, outside a
+ * LocationBarView. */
+static int shows_page_address(
+    IUIAutomationTreeWalker *walker, IUIAutomationCacheRequest *request, IUIAutomationElement *bar
+) {
+    IUIAutomationElement *before = NULL;
+    IUIAutomationElement *parent = NULL;
+    int shows = 0;
+
+    IUIAutomationTreeWalker_GetPreviousSiblingElementBuildCache(walker, bar, request, &before);
+    if (before) {
+        CONTROLTYPEID type = 0;
+        IUIAutomationElement_get_CachedControlType(before, &type);
+        shows = type == UIA_ButtonControlTypeId && has_class(before, L"LocationIconView");
+        IUIAutomationElement_Release(before);
+        return shows;
+    }
+    IUIAutomationTreeWalker_GetParentElementBuildCache(walker, bar, request, &parent);
+    if (parent) {
+        shows = !has_class(parent, L"LocationBarView");
+        IUIAutomationElement_Release(parent);
+    }
+    return shows;
+}
+
+static BSTR read_chromium_address(HWND window, ULONGLONG deadline) {
+    IUIAutomation *automation = NULL;
+    IUIAutomationElement *root = NULL;
+    IUIAutomationTreeWalker *walker = NULL;
+    IUIAutomationCacheRequest *request = NULL;
+    IUIAutomationElement *bar = NULL;
+    BSTR address = NULL;
+
+    if (FAILED(CoCreateInstance(
+            &CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER,
+            &IID_IUIAutomation, (void **)&automation)) || !automation) {
+        return NULL;
+    }
+    IUIAutomation_ElementFromHandle(automation, window, &root);
+    IUIAutomation_get_ControlViewWalker(automation, &walker);
+    IUIAutomation_CreateCacheRequest(automation, &request);
+    if (root && walker && request) {
+        IUIAutomationCacheRequest_AddProperty(request, UIA_ControlTypePropertyId);
+        IUIAutomationCacheRequest_AddProperty(request, UIA_ClassNamePropertyId);
+        bar = find_address_bar(walker, request, root, 0, deadline);
+    }
+    if (bar) {
+        if (shows_page_address(walker, request, bar)) {
+            VARIANT value;
+            VariantInit(&value);
+            IUIAutomationElement_GetCurrentPropertyValue(bar, UIA_ValueValuePropertyId, &value);
+            if (value.vt == VT_BSTR) address = value.bstrVal;
+            else VariantClear(&value);
+        }
+        IUIAutomationElement_Release(bar);
+    }
+    if (request) IUIAutomationCacheRequest_Release(request);
+    if (walker) IUIAutomationTreeWalker_Release(walker);
+    if (root) IUIAutomationElement_Release(root);
+    IUIAutomation_Release(automation);
+    return address;
+}
+
+/* Firefox's window names the document of its selected tab. */
+static BSTR read_firefox_address(HWND window) {
+    IAccessible *frame = NULL;
+    IAccessible *document = NULL;
+    BSTR address = NULL;
+    VARIANT self, target;
+    self.vt = VT_I4;
+    self.lVal = CHILDID_SELF;
+    VariantInit(&target);
+
+    if (FAILED(AccessibleObjectFromWindow(
+            window, (DWORD)OBJID_CLIENT, &IID_IAccessible, (void **)&frame)) || !frame) {
+        return NULL;
+    }
+    if (SUCCEEDED(IAccessible_accNavigate(frame, NAVRELATION_EMBEDS, self, &target)) &&
+        target.vt == VT_DISPATCH && target.pdispVal) {
+        IDispatch_QueryInterface(target.pdispVal, &IID_IAccessible, (void **)&document);
+    }
+    VariantClear(&target);
+    if (document) {
+        IAccessible_get_accValue(document, self, &address);
+        IAccessible_Release(document);
+    }
+    IAccessible_Release(frame);
+    return address;
+}
+
+static int print_window_url_host(HWND window) {
+    char class_name[64] = "";
+    GetClassNameA(window, class_name, sizeof(class_name));
+    int is_firefox = strcmp(class_name, "MozillaWindowClass") == 0;
+    ULONGLONG deadline = GetTickCount64() + URL_READ_BUDGET_MS;
+
+    BSTR address = is_firefox ? read_firefox_address(window)
+                              : read_chromium_address(window, deadline);
+    /* Firefox builds its accessibility tree on the first read, which fails. */
+    while (is_firefox && !SysStringLen(address) && GetTickCount64() < deadline) {
+        SysFreeString(address);
+        Sleep(URL_RETRY_DELAY_MS);
+        address = read_firefox_address(window);
+    }
+    int printed = SysStringLen(address) && print_url_host(address);
+    SysFreeString(address);
+    return printed;
+}
+
 int main(int argc, char **argv) {
     signal(SIGTERM, signal_handler);
     signal(SIGINT, signal_handler);
+
+    if (argc >= 3 && strcmp(argv[1], "--url-host") == 0) {
+        if (FAILED(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED))) return 1;
+        /* Base 16, as windows-fast-paste prints it with "TARGET %p". */
+        int printed = print_window_url_host((HWND)(uintptr_t)strtoull(argv[2], NULL, 16));
+        CoUninitialize();
+        return printed ? 0 : 1;
+    }
 
     int probe_editable = argc >= 2 && strcmp(argv[1], "--probe-editable") == 0;
 

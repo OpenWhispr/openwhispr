@@ -7753,7 +7753,7 @@
         "installed": "Installées",
         "matchWebsite": "Cibler le site {{host}}",
         "matchCustomApp": "Cibler l'app « {{name}} »",
-        "websiteHint": "Détecte les onglets par domaine sur macOS et par titre du site sur Windows et Linux.",
+        "websiteHint": "Détecte les onglets par domaine sur macOS et Windows et par titre du site sur Linux.",
         "writingStyle": "Style d'écriture",
         "customPlaceholder": "Décrivez le style souhaité (appliqué en plus de la correction standard)...",
         "examplesLabel": "Exemples :",

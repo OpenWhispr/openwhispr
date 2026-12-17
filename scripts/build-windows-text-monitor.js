@@ -82,27 +82,28 @@ function tryCompile() {
 
   log("Attempting local compilation...");
 
+  const GNU_LIBS = ["-lole32", "-loleaut32", "-loleacc", "-luser32", "-luuid"];
   const compilers = [
     {
       name: "MSVC",
       check: { command: "cl", args: [] },
       useShell: true,
       getCommand: () =>
-        `cl /O2 /nologo ${quotePath(cSource)} /Fe:${quotePath(outputBinary)} ole32.lib oleaut32.lib`,
+        `cl /O2 /nologo ${quotePath(cSource)} /Fe:${quotePath(outputBinary)} ole32.lib oleaut32.lib oleacc.lib user32.lib`,
     },
     {
       name: "MinGW-w64",
       check: { command: "gcc", args: ["--version"] },
       useShell: false,
       command: "gcc",
-      args: ["-O2", cSource, "-o", outputBinary, "-lole32", "-loleaut32", "-luuid"],
+      args: ["-O2", cSource, "-o", outputBinary, ...GNU_LIBS],
     },
     {
       name: "Clang",
       check: { command: "clang", args: ["--version"] },
       useShell: false,
       command: "clang",
-      args: ["-O2", cSource, "-o", outputBinary, "-lole32", "-loleaut32", "-luuid"],
+      args: ["-O2", cSource, "-o", outputBinary, ...GNU_LIBS],
     },
   ];
 

@@ -938,7 +938,8 @@ test("restoreWinTarget is true only when the captured window is in front afterwa
   assert.equal(await manager.restoreWinTarget(terminal), false, "no helper, no paste");
 });
 
-test("the app context of a win32 target carries its exe, class and window title", async () => {
+test("a win32 target's app context has its exe, class and title, and a browser's page host", async () => {
+  let exeName = "chrome.exe";
   const SpawningSelectionManager = loadSelectionManager({
     spawn: () => {
       const probe = new EventEmitter();
@@ -947,7 +948,7 @@ test("the app context of a win32 target carries its exe, class and window title"
       process.nextTick(() => {
         probe.stdout.emit(
           "data",
-          "TARGET 00001A2B\nWINDOW_CLASS Chrome_WidgetWin_1\nEXE_NAME chrome.exe\n" +
+          `TARGET 00001A2B\nWINDOW_CLASS Chrome_WidgetWin_1\nEXE_NAME ${exeName}\n` +
             "WINDOW_TITLE Inbox - Gmail - Google Chrome\nIS_TERMINAL false\n"
         );
         probe.emit("close", 0);
@@ -955,23 +956,40 @@ test("the app context of a win32 target carries its exe, class and window title"
       return probe;
     },
   });
+  const hostReads = [];
   const manager = new SpawningSelectionManager({
     clipboardManager: { resolveWindowsFastPasteBinary: () => "/tmp/windows-fast-paste.exe" },
-    textEditMonitor: {},
+    textEditMonitor: {
+      getWindowUrlHost: async (windowId) => {
+        hostReads.push(windowId);
+        return "mail.google.com";
+      },
+    },
     platform: "win32",
     now: () => 1000,
   });
 
-  const capture = manager.captureTarget();
+  await manager.captureTarget();
+  assert.deepEqual(hostReads, [], "a capture, which also runs before a paste, never reads it");
+
+  const capture = manager.captureTarget({ force: true });
   const context = manager.getTargetAppContext();
   await capture;
 
   assert.deepEqual(await context, {
     appSignature: "chrome.exe Chrome_WidgetWin_1",
     windowTitle: "Inbox - Gmail - Google Chrome",
+    urlHost: "mail.google.com",
   });
+  assert.deepEqual(hostReads, ["00001A2B"]);
   // The title stays in the main process: the target itself never carries it.
   assert.equal(JSON.stringify(manager.lastTarget).includes("Inbox"), false);
+
+  // Electron apps share Chrome's window class but show no page address.
+  exeName = "slack.exe";
+  await manager.captureTarget({ force: true });
+  assert.equal("urlHost" in (await manager.getTargetAppContext()), false);
+  assert.equal(hostReads.length, 1);
 });
 
 test("the app context of a macOS target names the app from its pid", async () => {

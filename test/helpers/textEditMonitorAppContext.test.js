@@ -52,3 +52,16 @@ test("a failed --app-context run keeps what it printed before failing", darwinOn
   assert.equal(await monitorPrinting("NO_ELEMENT\n", 1).getAppContext(4242), null);
   assert.equal(await new TextEditMonitor().getAppContext(null), null);
 });
+
+test("--url-host output becomes the page's host, or null when it names none", async () => {
+  const hostFrom = (output) => monitorPrinting(output).getWindowUrlHost("00001A2B");
+
+  assert.equal(await hostFrom("URL_HOST:mail.google.com\r\n"), "mail.google.com");
+  assert.equal(await hostFrom("URL_HOST:www.github.com\n"), "github.com");
+  for (const address of ["chrome", "C", "about", "how to cook rice"]) {
+    assert.equal(await hostFrom(`URL_HOST:${address}\n`), null, address);
+  }
+  // A helper from before the flag prints the focused field instead.
+  assert.equal(await hostFrom("INITIAL_VALUE:github.com\n"), null);
+  assert.equal(await hostFrom(""), null);
+});

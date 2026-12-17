@@ -7723,7 +7723,7 @@
         "installed": "已安装",
         "matchWebsite": "匹配网站 {{host}}",
         "matchCustomApp": "匹配应用“{{name}}”",
-        "websiteHint": "在 macOS 上按域名匹配浏览器标签页，在 Windows 和 Linux 上按网页标题匹配。",
+        "websiteHint": "在 macOS 和 Windows 上按域名匹配浏览器标签页，在 Linux 上按网页标题匹配。",
         "writingStyle": "写作风格",
         "customPlaceholder": "描述在此处的排版或风格要求（在标准文本整理基础上叠加生效）...",
         "examplesLabel": "示例：",

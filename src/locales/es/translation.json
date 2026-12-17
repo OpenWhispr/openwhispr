@@ -7747,7 +7747,7 @@
         "installed": "Instaladas",
         "matchWebsite": "Aplicar al sitio {{host}}",
         "matchCustomApp": "Aplicar a la app \"{{name}}\"",
-        "websiteHint": "Coincide con pestañas del navegador por dominio en macOS y por título del sitio en Windows y Linux.",
+        "websiteHint": "Coincide con pestañas del navegador por dominio en macOS y Windows y por título del sitio en Linux.",
         "writingStyle": "Estilo de escritura",
         "customPlaceholder": "Describe cómo dar estilo al texto aquí (se aplica sobre la corrección estándar)...",
         "examplesLabel": "Ejemplos:",

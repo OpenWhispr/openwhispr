@@ -7753,7 +7753,7 @@
         "installed": "Instalados",
         "matchWebsite": "Corresponder ao site {{host}}",
         "matchCustomApp": "Corresponder ao app \"{{name}}\"",
-        "websiteHint": "Corresponde a abas do navegador por domínio no macOS e por título do site no Windows e Linux.",
+        "websiteHint": "Corresponde a abas do navegador por domínio no macOS e no Windows e por título do site no Linux.",
         "writingStyle": "Estilo de escrita",
         "customPlaceholder": "Descreva como estilizar o texto aqui (aplicado sobre a limpeza padrão)...",
         "examplesLabel": "Exemplos:",

@@ -8309,7 +8309,7 @@
         "installed": "مثبت",
         "matchWebsite": "مطابقة الموقع {{host}}",
         "matchCustomApp": "مطابقة التطبيق \"{{name}}\"",
-        "websiteHint": "يطابق علامات تبويب المتصفح حسب النطاق على macOS وحسب عنوان الموقع على Windows وLinux.",
+        "websiteHint": "يطابق علامات تبويب المتصفح حسب النطاق على macOS وWindows وحسب عنوان الموقع على Linux.",
         "writingStyle": "أسلوب الكتابة",
         "customPlaceholder": "صف كيف يجب أن ينسق التنظيف النص هنا (يُطبّق فوق التنظيف القياسي)...",
         "examplesLabel": "أمثلة:",

@@ -7724,7 +7724,7 @@
         "installed": "Installed",
         "matchWebsite": "Match website {{host}}",
         "matchCustomApp": "Match app \"{{name}}\"",
-        "websiteHint": "Matches browser tabs by domain on macOS and by site title on Windows and Linux.",
+        "websiteHint": "Matches browser tabs by domain on macOS and Windows and by site title on Linux.",
         "writingStyle": "Writing style",
         "customPlaceholder": "Describe how cleanup should style text here (applied on top of standard cleanup)...",
         "examplesLabel": "Examples:",

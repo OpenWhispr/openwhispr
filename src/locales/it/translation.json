@@ -7747,7 +7747,7 @@
         "installed": "Installate",
         "matchWebsite": "Abbina il sito {{host}}",
         "matchCustomApp": "Abbina l'app \"{{name}}\"",
-        "websiteHint": "Riconosce le schede del browser per dominio su macOS e per titolo del sito su Windows e Linux.",
+        "websiteHint": "Riconosce le schede del browser per dominio su macOS e Windows e per titolo del sito su Linux.",
         "writingStyle": "Stile di scrittura",
         "customPlaceholder": "Descrivi come stilizzare il testo qui (applicato oltre alla correzione standard)...",
         "examplesLabel": "Esempi:",

@@ -3,6 +3,7 @@ const path = require("path");
 const EventEmitter = require("events");
 const fs = require("fs");
 const debugLogger = require("./debugLogger");
+const { normalizeSiteHost } = require("../utils/siteHost.js");
 
 const POLL_INTERVAL_MS = 500;
 const INITIAL_QUERY_DELAY_MS = 500; // Wait for paste to settle in target app
@@ -437,6 +438,26 @@ class TextEditMonitor extends EventEmitter {
           }
           resolve(Object.keys(context).length ? context : null);
         }
+      );
+    });
+  }
+
+  /**
+   * Windows: the host of the page a browser window shows, or null when the
+   * helper can't tell (text typed in the address bar hides where the tab is),
+   * leaving the window title to go by.
+   */
+  async getWindowUrlHost(windowId, timeoutMs = 700) {
+    const resolved = this.resolveBinary();
+    if (!resolved) return null;
+
+    return new Promise((resolve) => {
+      execFile(
+        resolved.command,
+        [...resolved.args, "--url-host", windowId],
+        { timeout: timeoutMs, windowsHide: true },
+        (_error, stdout) =>
+          resolve(normalizeSiteHost(stdout?.match(/^URL_HOST:(.+)$/m)?.[1]) || null)
       );
     });
   }

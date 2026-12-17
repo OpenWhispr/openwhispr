@@ -7723,7 +7723,7 @@
         "installed": "Installiert",
         "matchWebsite": "Website {{host}} zuordnen",
         "matchCustomApp": "App \"{{name}}\" zuordnen",
-        "websiteHint": "Erkennt Browser-Tabs per Domain unter macOS und per Seitentitel unter Windows und Linux.",
+        "websiteHint": "Erkennt Browser-Tabs per Domain unter macOS und Windows und per Seitentitel unter Linux.",
         "writingStyle": "Schreibstil",
         "customPlaceholder": "Beschreiben Sie den gewünschten Stil (wird zusätzlich zur Standard-Textbereinigung angewendet)...",
         "examplesLabel": "Beispiele:",

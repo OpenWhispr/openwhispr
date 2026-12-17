@@ -1,6 +1,7 @@
 const crypto = require("crypto");
 const { execFile, spawn } = require("child_process");
 const debugLogger = require("./debugLogger");
+const { isBrowserSignature } = require("./toneAppCategories");
 const { parseWindowHandle } = require("./windowsPasteTarget");
 
 const SESSION_TTL_MS = 5 * 60 * 1000;
@@ -206,7 +207,7 @@ class SelectionManager {
   }
 
   // The dictation target as the Tone & Style classifier reads it: the app's
-  // identity, its window title and, for a macOS browser page, the URL's host.
+  // identity, its window title and, for a macOS or Windows browser page, the URL's host.
   // Titles stay in the main process; only the resulting category leaves it.
   async getTargetAppContext() {
     if (this.platform === "darwin") {
@@ -224,13 +225,17 @@ class SelectionManager {
     }
     const target = this.lastTarget;
     if (!target) return null;
-    return {
+    const context = {
       appSignature:
         target.kind === "atspi-pid"
           ? await this._readTargetNames(target.id)
           : this._targetSignature(target),
       windowTitle: this._targetTitles.get(target) ?? (await this._readWindowTitle(target)),
     };
+    if (target.kind === "win-hwnd" && isBrowserSignature(target.exeName)) {
+      context.urlHost = await this.textEditMonitor.getWindowUrlHost(target.id);
+    }
+    return context;
   }
 
   // X11 and KDE titles are read on demand rather than at capture, which also
