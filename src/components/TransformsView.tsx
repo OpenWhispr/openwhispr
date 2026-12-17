@@ -154,15 +154,11 @@ export default function TransformsView({
   const hasShortcut = Object.keys(transformHotkeys).length > 0;
   const hasTransformAccess = hasShortcut || (showWaylandManualSetup && customTransforms.length > 0);
   const atTransformCap = customTransforms.length >= MAX_CUSTOM_TRANSFORMS;
-  const hasOwnText = !editor.presetId && Boolean(editor.name.trim() || editor.instructions.trim());
 
   const presetName = (preset: (typeof TRANSFORM_PRESETS)[number]) =>
     t(`transforms.presets.${preset.i18nKey}.name`, { defaultValue: preset.defaultName });
-  const applyPreset = (
-    draft: TransformDraft,
-    preset: (typeof TRANSFORM_PRESETS)[number]
-  ): TransformDraft => ({
-    ...draft,
+  const draftFromPreset = (preset: (typeof TRANSFORM_PRESETS)[number]): TransformDraft => ({
+    ...newDraft(),
     name: presetName(preset),
     instructions: preset.instructions,
     respectToneStyle: preset.respectToneStyle,
@@ -370,7 +366,7 @@ export default function TransformsView({
                   variant="outline"
                   size="sm"
                   className="h-7 rounded-full px-3 text-xs font-normal"
-                  onClick={() => openEditor(applyPreset(newDraft(), preset))}
+                  onClick={() => openEditor(draftFromPreset(preset))}
                 >
                   {presetName(preset)}
                 </Button>
@@ -520,36 +516,6 @@ export default function TransformsView({
 
           <form onSubmit={handleSaveEditor} className="flex min-h-0 flex-1 flex-col">
             <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-6 py-6">
-              {editor.isNew && (
-                <div className="space-y-2.5">
-                  <span className="block text-xs font-medium text-secondary">
-                    {t("transforms.editor.templatesLabel")}
-                  </span>
-                  <div className="flex flex-wrap gap-2">
-                    {TRANSFORM_PRESETS.map((preset) => {
-                      const active = editor.presetId === preset.id;
-                      return (
-                        <button
-                          key={preset.id}
-                          type="button"
-                          aria-pressed={active}
-                          disabled={hasOwnText}
-                          onClick={() => setEditor((draft) => applyPreset(draft, preset))}
-                          className={cn(
-                            "rounded-full border px-3 py-1.5 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-solid/30 disabled:pointer-events-none disabled:opacity-50",
-                            active
-                              ? "border-brand-solid/40 bg-brand-solid/10 text-brand-solid"
-                              : "border-default bg-surface-secondary/40 text-secondary hover:border-default/90 hover:text-primary"
-                          )}
-                        >
-                          {presetName(preset)}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
               <div className="space-y-2.5">
                 <Label htmlFor="transform-name" className="block text-xs">
                   {t("transforms.editor.nameLabel")}

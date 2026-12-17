@@ -81,7 +81,6 @@ async function mount(t, { settings = {}, electronAPI = {} } = {}) {
     opened: () => opened,
     text: () => document.body.textContent,
     dialog: () => document.querySelector('[role="dialog"]'),
-    chips: () => all('[role="dialog"] button[aria-pressed]'),
     value: (id) => document.getElementById(id).value,
     commands: () => all('[dir="ltr"] span').map((element) => element.textContent),
     click: (label, scope) => act(() => button(label, scope).click()),
@@ -132,16 +131,14 @@ test("every New transform click opens an empty editor", async (t) => {
   }
 });
 
-test("a template fills an untouched editor and never replaces typed text", async (t) => {
+test("the editor offers no templates, and text typed over the empty page's one is the user's", async (t) => {
   const h = await mount(t, { settings: { customTransforms: [] } });
   await h.click(copy.newTransform);
-  await h.click(copy.presets.concise.name, h.dialog());
-  assert.deepEqual(
-    h.chips().map((chip) => chip.getAttribute("aria-pressed")),
-    ["false", "false", "true", "false"]
-  );
+  assert.equal(h.button(copy.presets.concise.name, h.dialog()), undefined);
+  await h.click("Cancel", h.dialog());
+  await h.click(copy.presets.concise.name);
+  assert.equal(h.value("transform-name"), copy.presets.concise.name);
   await h.type("transform-instructions", "Translate to Spanish");
-  assert.ok(h.chips().every((chip) => chip.disabled));
   await h.type("transform-name", "Spanish");
   await h.click("Create", h.dialog());
   assert.equal(h.dialog(), null);
@@ -260,12 +257,11 @@ test("a card only shows its shortcut, which is changed in the editor and kept on
   assert.deepEqual(h.store.getState().transformHotkeys, { polish: "Control+Shift+K" });
 });
 
-test("a new transform keeps its shortcut when a template is picked after it", async (t) => {
-  const h = await mount(t);
-  await h.click(copy.newTransform);
+test("a template from the empty page is created with the shortcut set in its editor", async (t) => {
+  const h = await mount(t, { settings: { customTransforms: [] } });
+  await h.click(copy.presets.concise.name);
   await h.focus(h.shortcutField());
   await h.press("k", "KeyK", { ctrlKey: true, shiftKey: true });
-  await h.click(copy.presets.concise.name, h.dialog());
   await h.click("Create", h.dialog());
   const created = h.store.getState().customTransforms.at(-1);
   assert.equal(created.presetId, "concise");
