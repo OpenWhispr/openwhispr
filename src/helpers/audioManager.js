@@ -3932,7 +3932,8 @@ class AudioManager {
       return normalizedText;
     }
 
-    const useReasoning = await this.isReasoningAvailable(matchedRule ? settings : null);
+    const useReasoning =
+      this.voiceAgentRequested || (await this.isReasoningAvailable(matchedRule ? settings : null));
     if (wasCancelled()) return normalizedText;
 
     logger.logReasoning("REASONING_CHECK", {

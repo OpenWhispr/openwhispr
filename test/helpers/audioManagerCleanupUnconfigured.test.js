@@ -150,3 +150,16 @@ test("dictation mentioning an assistant name is treated as ordinary dictation, n
   assert.match(text, /CLEANED:/);
   assert.equal(manager.pendingAssistantConversation, undefined);
 });
+
+test("a voice-assistant command goes to the assistant even when no cleanup can run", async (t) => {
+  const { manager, reasoningCalls } = await loadLocalLlmManager(t);
+  manager.isProcessing = true;
+  manager.voiceAgentRequested = true;
+  manager.isReasoningAvailable = async () => false;
+
+  const text = await manager.processTranscription("draft a reply to Bob", "test");
+
+  assert.equal(text, "draft a reply to Bob");
+  assert.deepEqual(reasoningCalls, []);
+  assert.equal(manager.pendingAssistantConversation?.transcript, "draft a reply to Bob");
+});
