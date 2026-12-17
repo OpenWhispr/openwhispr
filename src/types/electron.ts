@@ -1120,6 +1120,7 @@ export interface MemberRemovalPreview {
   members: OwnedMemberContent[];
   already_removed: string[];
   transfer_required: boolean;
+  can_wipe_devices?: boolean;
 }
 
 export interface MemberRemovalResult {
@@ -2906,6 +2907,8 @@ declare global {
       // One-time "GPU pack needs re-downloading" notice, taken by the window that shows it
       takeGpuPackMigrationNotice: () => Promise<{ packs: string[] } | null>;
       onGpuPackMigrationNoticeReady: (callback: () => void) => () => void;
+
+      takeLocalDataWipeNotice: () => Promise<"workspace-removal" | null>;
 
       // Parakeet operations (NVIDIA via sherpa-onnx)
       transcribeLocalParakeet: (
