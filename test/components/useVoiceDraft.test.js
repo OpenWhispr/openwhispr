@@ -62,7 +62,7 @@ async function mountVoiceDraft(
     },
   });
   const container = installHookDom(t);
-  installMicCaptureGlobals(t);
+  const { audioContexts } = installMicCaptureGlobals(t);
   const opened = [];
   const stream = await navigator.mediaDevices.getUserMedia();
   navigator.mediaDevices.getUserMedia = async (constraints) => {
@@ -127,6 +127,7 @@ async function mountVoiceDraft(
     vite,
     emitScope: (scope) => scopes.forEach((listener) => listener(scope)),
     voice: () => voice,
+    audioContexts,
     opened,
     transcribed,
     deleted,
@@ -251,6 +252,12 @@ test("the take records from the chosen microphone with dictation's constraints",
       },
     },
   ]);
+  // The level meter only reads the mic: it must not open an output device,
+  // whose stream would hold Windows' audio power request (#2270).
+  assert.ok(harness.audioContexts.length > 0);
+  for (const context of harness.audioContexts) {
+    assert.deepEqual(context.options?.sinkId, { type: "none" });
+  }
 });
 
 test("a chosen microphone that won't open falls back to the default one", async (t) => {

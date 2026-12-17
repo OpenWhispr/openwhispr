@@ -3611,3 +3611,59 @@ test("streaming onFinal notifies onStreamingCommit when Smart mode trims a fille
 
   await manager.stopStreamingRecording();
 });
+
+// The persistent context outlives the dictation in the always-open dictation
+// window; left running, it kept rendering between dictations (#2270).
+// Lets a scheduled idle suspend (idleSuspendDelayMs: 0) fire, then waits for it.
+const idleSuspendSettled = (manager) =>
+  new Promise((resolve) => setTimeout(resolve, 0)).then(() => manager._idleSuspend?.settled);
+
+function createIdleSuspendTracker() {
+  const ctx = { state: "running", suspendCalls: 0, closeCalls: 0 };
+  ctx.suspend = async () => {
+    ctx.suspendCalls += 1;
+    ctx.state = "suspended";
+  };
+  ctx.close = async () => {
+    ctx.closeCalls += 1;
+    ctx.state = "closed";
+  };
+  return ctx;
+}
+
+test("a finished streaming dictation suspends the persistent context and keeps its worklet", async (t) => {
+  const AudioManager = await loadManagerClass(t);
+  const { manager } = createFinalizingManager(AudioManager);
+  const ctx = createIdleSuspendTracker();
+  manager.persistentAudioContext = ctx;
+  manager.streamingAudioContext = ctx;
+  manager.workletModuleLoaded = true;
+  manager.idleSuspendDelayMs = 0;
+
+  await manager.stopStreamingRecording();
+  await idleSuspendSettled(manager);
+
+  assert.equal(ctx.suspendCalls, 1);
+  assert.equal(ctx.state, "suspended");
+  assert.equal(ctx.closeCalls, 0);
+  assert.equal(manager.persistentAudioContext, ctx);
+  assert.equal(manager.workletModuleLoaded, true);
+});
+
+test("cancelling a streaming dictation suspends the persistent context", async (t) => {
+  const AudioManager = await loadManagerClass(t);
+  const { manager } = createFinalizingManager(AudioManager);
+  const ctx = createIdleSuspendTracker();
+  manager.persistentAudioContext = ctx;
+  manager.streamingAudioContext = ctx;
+  manager.workletModuleLoaded = true;
+  manager.cleanupPreview = async () => null;
+  manager.idleSuspendDelayMs = 0;
+
+  assert.equal(await manager.cancelStreamingRecording(), true);
+  await idleSuspendSettled(manager);
+
+  assert.equal(ctx.suspendCalls, 1);
+  assert.equal(ctx.state, "suspended");
+  assert.equal(manager.persistentAudioContext, ctx);
+});

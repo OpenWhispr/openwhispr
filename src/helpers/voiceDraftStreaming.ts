@@ -22,6 +22,7 @@ import { isStreamingOnlySelection } from "./transcriptionRoute";
 import { getTranscriptionApiKey } from "../services/fileTranscription";
 import { isManagedTranscriptionActive } from "../services/managedTranscription";
 import { getSettings } from "../stores/settingsStore";
+import { createCaptureAudioContext } from "../utils/audioContext";
 import { getBaseLanguageCode } from "../utils/languageSupport";
 import { getPcmStreamingWorkletUrl } from "../utils/pcmStreamingWorklet";
 import { getEffectiveDictionaryWords } from "../utils/snippets";
@@ -425,7 +426,7 @@ export function startVoiceDraftStream(
 
   const setupTask = (async (): Promise<boolean> => {
     try {
-      audioContext = new AudioContext({ sampleRate: SAMPLE_RATE });
+      audioContext = createCaptureAudioContext({ sampleRate: SAMPLE_RATE });
       if (audioContext.state === "suspended") {
         void audioContext.resume().catch(() => {});
       }

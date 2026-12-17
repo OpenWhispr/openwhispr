@@ -37,8 +37,12 @@ async function loadAudioManager(t, { cachePrefix, settingsKey, settings, mockMod
     cachePrefix,
     mockModules: { ...defaultMockModules(settingsKey), ...mockModules },
   });
+  const managers = [];
   addTeardown(t, () => {
     delete globalThis[settingsKey];
+    // Prototype-only managers never run cleanup(), so call off any idle
+    // suspend they armed rather than let its timer outlive the test.
+    for (const manager of managers) manager._cancelIdlePersistentAudioContextSuspend?.();
   });
   globalThis[settingsKey] = settings ?? {};
 
@@ -52,12 +56,15 @@ async function loadAudioManager(t, { cachePrefix, settingsKey, settings, mockMod
     },
     // Prototype-only instance: the constructor wires up media devices the
     // tests don't need.
-    createManager: (overrides = {}) =>
-      Object.assign(
+    createManager: (overrides = {}) => {
+      const manager = Object.assign(
         Object.create(AudioManager.prototype),
         { preparedMicCapture: { active: false } },
         overrides
-      ),
+      );
+      managers.push(manager);
+      return manager;
+    },
   };
 }
 
