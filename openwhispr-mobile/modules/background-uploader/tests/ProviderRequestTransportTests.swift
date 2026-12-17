@@ -76,15 +76,123 @@ struct ProviderRequestTransportTests {
     precondition(responseBody == "{\"text\":\"ok\"}", "Successful response should remain available")
 
     var failedResponseBody: String?
+    var failedPromptUnsupported: Bool?
     transport.request(
       requestId: "error-check", url: URL(string: "\(baseURL)/error")!, method: "GET",
       headers: [:], body: nil, bodyFileURL: nil, timeout: 5
     ) { result in
-      if case .success(let response) = result { failedResponseBody = response.body }
+      if case .success(let response) = result {
+        failedResponseBody = response.body
+        failedPromptUnsupported = response.promptUnsupported
+      }
       semaphore.signal()
     }
     precondition(semaphore.wait(timeout: .now() + 10) == .success, "Error request timed out")
     precondition(failedResponseBody == "", "Provider error bodies must be redacted")
+    precondition(failedPromptUnsupported == false, "401 errors must not flag promptUnsupported")
+
+    for (path, expectedStatus, expectedPromptUnsupported) in [
+      ("/error-prompt-400", 400, true),
+      ("/error-prompt-422", 422, true),
+      ("/error-prompt-400-large-utf8", 400, true),
+      ("/error-unrelated-400", 400, false),
+    ] {
+      var captured: ProviderTransportResponse?
+      transport.request(
+        requestId: "prompt-check-\(path)", url: URL(string: "\(baseURL)\(path)")!, method: "POST",
+        headers: [:], body: Data(), bodyFileURL: nil, timeout: 5
+      ) { result in
+        if case .success(let response) = result { captured = response }
+        semaphore.signal()
+      }
+      precondition(semaphore.wait(timeout: .now() + 10) == .success, "Prompt check \(path) timed out")
+      precondition(captured?.status == expectedStatus, "Unexpected status for \(path)")
+      precondition(captured?.body == "", "Provider error bodies must remain redacted for \(path)")
+      precondition(
+        captured?.promptUnsupported == expectedPromptUnsupported,
+        "Unexpected promptUnsupported classification for \(path)"
+      )
+    }
+
+    for (status, body) in [
+      (400, #"{"error":{"message":"Parakeet TDT does not take a text prompt or hotwords."}}"#),
+      (400, #"{"error":{"message":"prompt is not supported by this model"}}"#),
+      (400, "Unsupported parameter: 'prompt'"),
+      (400, "Unsupported parameters: prompt"),
+      (400, "Unknown parameter: 'prompt'"),
+      (400, "Unknown fields: prompt"),
+      (400, "Unknown form field 'prompt'"),
+      (400, "got an unexpected keyword argument 'prompt'"),
+      (400, "Unrecognized request argument supplied: prompt"),
+      (400, "{\n  \"error\": \"unsupported parameter\",\n  \"param\": \"prompt\"\n}"),
+      (400, #"{"error":{"code":"unsupported_parameter","param":"prompt"}}"#),
+      (400, #"{"error":"unknown_field","field":"prompt"}"#),
+      (400, "Unsupported parameter for nvidia/parakeet-tdt-0.6b-v3: prompt"),
+      (400, "Parakeet TDT doesn't support prompt"),
+      (400, "Parakeet models do not support prompt"),
+      (400, "Parakeet does not allow a text prompt"),
+      (400, "prompt is not a supported parameter"),
+      (400, "UNSUPPORTED PARAMETER: PROMPT"),
+      (400, "prompts are not supported"),
+      (400, "prompt isn't supported by this model"),
+      (400, "This model does not support prompts"),
+      (400, "Unsupported prompt"),
+      (400, "Unsupported: prompt"),
+      (400, "prompt is unknown"),
+      (400, "'prompt' is an invalid keyword argument for transcribe()"),
+      (400, "Additional properties are not allowed ('prompt' was unexpected)"),
+      (400, "unexpected multipart field prompt"),
+      (400, "Unsupported transcription parameter: prompt"),
+      (400, "unsupported option: prompt"),
+      (400, #"Unknown name "prompt": Cannot find field."#),
+      (400, "Unexpected fields in the request: {'prompt'}"),
+      (422, #"{"detail":"unexpected field prompt"}"#),
+      (422, #"{"detail":"Unexpected field: body.prompt"}"#),
+      (422, #"{"detail":"extra_forbidden: body.prompt"}"#),
+      (422, "Extra inputs are not permitted: prompt"),
+      (422, #"{"detail":[{"type":"extra_forbidden","loc":["body","prompt"],"msg":"Extra inputs are not permitted"}]}"#),
+      (422, #"{"detail":[{"loc":["body","prompt"],"msg":"extra fields not permitted","type":"value_error.extra"}]}"#),
+      (422, #"{"detail":[{"type":"value_error.extra","msg":"extra fields not permitted","loc":["body","prompt"]}]}"#),
+    ] {
+      precondition(
+        ProviderRequestTransport.isUnsupportedPromptError(status: status, body: body),
+        "Expected unsupported prompt match for \(status): \(body)"
+      )
+    }
+    for (status, body) in [
+      (200, "Parakeet TDT does not take a text prompt or hotwords."),
+      (401, "Parakeet TDT does not take a text prompt or hotwords."),
+      (404, "Parakeet TDT does not take a text prompt or hotwords."),
+      (429, "Parakeet TDT does not take a text prompt or hotwords."),
+      (500, "Parakeet TDT does not take a text prompt or hotwords."),
+      (400, "Invalid audio file"),
+      (400, "Model not found"),
+      (400, "Prompt must be less than 896 characters"),
+      (400, "Invalid parameter 'prompt': exceeds maximum length of 896 characters"),
+      (400, "prompt: invalid input (must be valid UTF-8)"),
+      (400, #"{"error":"Unknown model","field":"prompt"}"#),
+      (400, "unknown field `foo`, expected one of `file`, `model`, `prompt`"),
+      (400, "Unknown parameter 'foo', allowed: file, model, prompt"),
+      (400, "prompt is optional, model is not supported"),
+      (400, #"{"param":"prompt","error":"model not supported"}"#),
+      (400, "This endpoint does not support streaming when prompt is set"),
+      (400, "Model does not accept mp3 audio with prompt"),
+      (400, "Invalid key for prompt service"),
+      (400, "Unsupported audio format; prompt was ignored."),
+      (400, "Unsupported language for prompt decoding"),
+      (400, "unknown error while processing prompt"),
+      (400, "prompt caused an unknown error"),
+      (400, "prompt: unknown error"),
+      (400, "prompt: unexpected end of input"),
+      (400, "prompt parsing hit unexpected end of input"),
+      (400, "Invalid parameter: language. The prompt is optional."),
+      (400, ""),
+    ] {
+      precondition(
+        !ProviderRequestTransport.isUnsupportedPromptError(status: status, body: body),
+        "Expected non-match for \(status): \(body)"
+      )
+    }
 
     var sameOriginRedirectStatus: Int?
     transport.request(
