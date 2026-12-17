@@ -189,6 +189,7 @@ import {
   dictionaryPromptLimit,
   dictionaryReachesTranscriptionModel,
   formatDictionaryPrompt,
+  isUnsupportedPromptError,
   joinDictionaryPromptTiers,
   PROMPT_HEAD_TERMS,
   selectDictionaryPromptTiers,
@@ -4837,12 +4838,18 @@ class AudioManager {
       }
 
       const endpoint = this.getTranscriptionEndpoint(route);
-      // Self-hosted Parakeet TDT rejects text prompts, including with a namespaced model ID.
-      const isCustomParakeetTdt =
-        (selection.mode === "self-hosted" || route.provider === "custom") &&
-        /^parakeet-tdt(?:-|$)/i.test(model?.split("/").at(-1) ?? "");
-      // OpenRouter also drops the prompt, so neither reply can echo this dictionary.
-      const sendsDictionary = !isCustomParakeetTdt && dictionaryReachesTranscriptionModel(endpoint);
+      const selfHostedRoute =
+        selection.mode === "self-hosted" ||
+        route.provider === "self-hosted" ||
+        route.provider === "custom";
+      const promptRouteKey = `${endpoint}\0${model ?? ""}`;
+      // OpenRouter drops `prompt`, Parakeet / Hosted STT reject or ignore it,
+      // and a self-hosted endpoint that already rejected `prompt` this session
+      // stays prompt-free — in every case nothing can echo the dictionary back.
+      let sendsDictionary =
+        model !== HOSTED_STT_MODEL &&
+        dictionaryReachesTranscriptionModel(endpoint, { model }) &&
+        !(selfHostedRoute && this._promptUnsupportedRoutes?.has(promptRouteKey));
 
       // gpt-transcribe takes the dictionary on its own keywords[] channel (see
       // dictionaryKeywords), highest priority first so the keyword cap only ever
@@ -4889,7 +4896,7 @@ class AudioManager {
       const promptTruncated = (promptDictionary?.length ?? 0) < (uncutDictionary?.length ?? 0);
       // Echoes are classified against this exact string (see dictionaryPromptCap).
       const dictionaryPrompt = this.getWhisperPrompt(apiSettings, promptDictionary);
-      if (dictionaryPrompt && sendsDictionary && model !== HOSTED_STT_MODEL) {
+      if (dictionaryPrompt && sendsDictionary) {
         if (promptTruncated) {
           logger.debug(
             "Custom dictionary prompt truncated",
@@ -4958,6 +4965,8 @@ class AudioManager {
             "file",
             "model",
             formData.has("language") ? "language" : null,
+            formData.has("prompt") ? "prompt" : null,
+            formData.has("keywords[]") ? "keywords[]" : null,
             shouldStream ? "stream" : null,
             requestsSegments ? "response_format" : null,
           ].filter(Boolean),
@@ -4979,25 +4988,29 @@ class AudioManager {
         route.provider === "self-hosted"
           ? selfHostedSttRequest(getSettings().selfHostedSttHeaders?.dictation, headers)
           : { headers, redirect: "follow" };
-      let response;
-      try {
-        response = await fetch(endpoint, {
-          method: "POST",
-          headers: request.headers,
-          body: formData,
-          // Chromium reports a refused redirect as a network failure; "manual" returns it as a
-          // response, so it can be named.
-          redirect: request.redirect === "error" ? "manual" : request.redirect,
-          signal: requestController.signal,
-        });
-      } catch (err) {
-        throw asProviderError(err, providerErrorContext);
-      }
-      if (response.type === "opaqueredirect") {
-        throw providerError(PROVIDER_ERROR_CODES.REDIRECTED, providerErrorContext);
-      }
+      const postTranscription = async () => {
+        let res;
+        try {
+          res = await fetch(endpoint, {
+            method: "POST",
+            headers: request.headers,
+            body: formData,
+            // Chromium reports a refused redirect as a network failure; "manual" returns it as a
+            // response, so it can be named.
+            redirect: request.redirect === "error" ? "manual" : request.redirect,
+            signal: requestController.signal,
+          });
+        } catch (err) {
+          throw asProviderError(err, providerErrorContext);
+        }
+        if (res.type === "opaqueredirect") {
+          throw providerError(PROVIDER_ERROR_CODES.REDIRECTED, providerErrorContext);
+        }
+        return res;
+      };
 
-      const responseContentType = response.headers.get("content-type") || "";
+      let response = await postTranscription();
+      let responseContentType = response.headers.get("content-type") || "";
 
       logger.debug(
         "Transcription API response received",
@@ -5011,24 +5024,47 @@ class AudioManager {
       );
 
       if (!response.ok) {
-        const errorText = await response.text();
-        logger.error(
-          "Transcription API error response",
-          {
-            status: response.status,
-            errorText: redactProviderBody(errorText),
-          },
-          "transcription"
-        );
-        throw Object.assign(
-          providerHttpError({
-            ...providerErrorContext,
-            status: response.status,
-            body: errorText,
-            headers: response.headers,
-          }),
-          batchTranscriptionHttpError(response.status, endpoint)
-        );
+        let errorText = await response.text();
+        if (
+          selfHostedRoute &&
+          formData.has("prompt") &&
+          isUnsupportedPromptError(response.status, errorText)
+        ) {
+          logger.warn(
+            "Self-hosted transcription endpoint rejected prompt; retrying without prompt",
+            { endpoint, model, status: response.status },
+            "transcription"
+          );
+          this._promptUnsupportedRoutes ??= new Set();
+          this._promptUnsupportedRoutes.add(promptRouteKey);
+          formData.delete("prompt");
+          sendsDictionary = false;
+          requestController.signal.throwIfAborted();
+          response = await postTranscription();
+          responseContentType = response.headers.get("content-type") || "";
+          if (!response.ok) {
+            errorText = await response.text();
+          }
+        }
+        if (!response.ok) {
+          logger.error(
+            "Transcription API error response",
+            {
+              status: response.status,
+              errorText: redactProviderBody(errorText),
+            },
+            "transcription"
+          );
+          throw Object.assign(
+            providerHttpError({
+              ...providerErrorContext,
+              status: response.status,
+              body: errorText,
+              headers: response.headers,
+            }),
+            batchTranscriptionHttpError(response.status, endpoint)
+          );
+        }
       }
 
       let result;
@@ -5103,7 +5139,7 @@ class AudioManager {
         timings.transcriptionProcessingDurationMs = Math.round(performance.now() - apiCallStart);
         const rawText = this.stripTrailingDictionaryEcho(
           result.text,
-          model === HOSTED_STT_MODEL || !sendsDictionary ? null : sentDictionaryPrompt
+          sendsDictionary ? sentDictionaryPrompt : null
         );
 
         const reasoningStart = performance.now();
