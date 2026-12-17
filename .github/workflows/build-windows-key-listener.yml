@@ -5,6 +5,7 @@ on:
     paths:
       - 'resources/windows-key-listener.c'
       - '.github/workflows/build-windows-key-listener.yml'
+      - 'test/native/windowsMouseListener.test.c'
     branches:
       - main
   # Build and test only on PRs, so a source or parser regression fails before
@@ -14,6 +15,7 @@ on:
       - 'resources/windows-key-listener.c'
       - '.github/workflows/build-windows-key-listener.yml'
       - 'test/native/windowsKeyListenerHotkey.c'
+      - 'test/native/windowsMouseListener.test.c'
   workflow_dispatch:
     inputs:
       version:
@@ -41,6 +43,17 @@ jobs:
         run: |
           cl /O2 /nologo resources/windows-key-listener.c /Fe:windows-key-listener.exe user32.lib
         shell: cmd
+
+      - name: Test mouse button event handling
+        run: |
+          cl /O2 /nologo test/native/windowsMouseListener.test.c /Fe:windows-mouse-test.exe user32.lib
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $events = @(& ./windows-mouse-test.exe)
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (($events -join ',') -ne 'KEY_DOWN,KEY_UP,KEY_DOWN,KEY_UP,KEY_DOWN,KEY_UP,KEY_DOWN,KEY_UP,KEY_DOWN,KEY_UP') {
+            throw "Unexpected mouse event sequence: $events"
+          }
+        shell: pwsh
 
       - name: Test Windows hotkey parsing
         run: |

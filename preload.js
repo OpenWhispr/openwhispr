@@ -1250,6 +1250,11 @@ contextBridge.exposeInMainWorld("electronAPI", {
   onGlobeKeyPressed: registerListener("globe-key-pressed", (callback) => () => callback()),
   onGlobeKeyReleased: registerListener("globe-key-released", (callback) => () => callback()),
 
+  onMouseShortcutCaptured: registerListener(
+    "mouse-shortcut-captured",
+    (callback) => (_event, button) => callback(button)
+  ),
+
   // Hotkey registration events (for notifying user when hotkey fails)
   onHotkeyFallbackUsed: registerListener(
     "hotkey-fallback-used",

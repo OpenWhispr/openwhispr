@@ -100,10 +100,15 @@ test("hotkey inputs keep native listeners, validation, capture variants and roll
       assert.equal(values.length, count);
       await render();
       await focus();
-      await React.act(async () =>
-        surface().dispatchEvent(new dom.MouseEvent("mousedown", { button: 3, bubbles: true }))
-      );
-      assert.equal(values.at(-1), "MouseButton4");
+      // A mouse shortcut is captured on release, and only where a native listener can hold it.
+      const beforeMouse = values.length;
+      for (const type of ["mousedown", "mouseup"]) {
+        await React.act(async () =>
+          surface().dispatchEvent(new dom.MouseEvent(type, { button: 3, bubbles: true }))
+        );
+      }
+      if (platform === "darwin") assert.equal(values.at(-1), "MouseButton4");
+      else assert.equal(values.length, beforeMouse);
       if (platform === "darwin") {
         await focus();
         await React.act(async () => native.get("down")());
