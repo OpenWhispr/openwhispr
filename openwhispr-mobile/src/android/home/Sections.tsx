@@ -117,6 +117,51 @@ function TipThumbnail({ poster }: { poster: number }) {
   );
 }
 
+/** Mounted only while the sheet is open so no ExoPlayer/MediaCodec sits idle on Home across tabs. */
+function TipVideoPlayer({ tip, foreground }: { tip: (typeof TIPS)[number]; foreground: boolean }) {
+  const [ready, setReady] = useState(false);
+  const player = useVideoPlayer(tip.video, (video) => {
+    video.loop = true;
+    video.muted = true;
+    // Never take audio focus from whatever the person is listening to.
+    video.audioMixingMode = 'mixWithOthers';
+  });
+  useEffect(() => {
+    try {
+      if (foreground) player.play();
+      else player.pause();
+    } catch {
+      // expo-video may release the native player before this effect runs.
+    }
+    return () => {
+      try {
+        player.pause();
+      } catch {
+        // Released on unmount.
+      }
+    };
+  }, [player, foreground]);
+  return (
+    <>
+      <VideoView
+        player={player}
+        nativeControls={false}
+        contentFit="cover"
+        surfaceType="textureView"
+        allowsPictureInPicture={false}
+        onFirstFrameRender={() => setReady(true)}
+        style={{ flex: 1 }}
+      />
+      {!ready && (
+        <Image
+          source={tip.poster}
+          style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 }}
+        />
+      )}
+    </>
+  );
+}
+
 /** The tip's video, large and looping, in a canvas sheet; "Got it" closes it. */
 function TipSheet({
   tip,
@@ -132,21 +177,6 @@ function TipSheet({
   const foreground = useForeground();
   const { width, height } = useWindowDimensions();
   const size = Math.min(width - 32, 360, height * 0.45);
-  const [ready, setReady] = useState(false);
-  const player = useVideoPlayer(tip.video, (video) => {
-    video.loop = true;
-    video.muted = true;
-    // Never take audio focus from whatever the person is listening to.
-    video.audioMixingMode = 'mixWithOthers';
-  });
-  useEffect(() => {
-    try {
-      if (visible && foreground) player.play();
-      else player.pause();
-    } catch {
-      // expo-video may release the native player before this effect runs.
-    }
-  }, [player, visible, foreground]);
   return (
     <BottomSheet
       visible={visible}
@@ -190,16 +220,9 @@ function TipSheet({
           { borderWidth: c.posterFrame ? 6 : 0, borderColor: c.posterFrame ?? 'transparent' },
         ]}
       >
-        <VideoView
-          player={player}
-          nativeControls={false}
-          contentFit="cover"
-          surfaceType="textureView"
-          allowsPictureInPicture={false}
-          onFirstFrameRender={() => setReady(true)}
-          style={{ flex: 1 }}
-        />
-        {!ready && (
+        {visible ? (
+          <TipVideoPlayer tip={tip} foreground={foreground} />
+        ) : (
           <Image
             source={tip.poster}
             style={{ position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 }}

@@ -3,6 +3,7 @@ import { Platform, Alert, PermissionsAndroid } from 'react-native';
 import { act, fireEvent, render } from '@testing-library/react-native';
 import { CloudMeetingScreen as MeetingRecordScreen } from '../CloudMeetingScreen';
 import { CloudMeetingFinishError } from '@/android/useCloudMeeting';
+import { resetActiveMeetingForTests, useActiveMeetingStore } from '@/android/activeMeetingStore';
 import { useCloudFinish } from '@/android/notes/cloudFinishStore';
 
 const mockCreateNote = jest.fn(() => ({ id: 7, content: '' }));
@@ -371,6 +372,7 @@ jest.mock('@/android/useCloudMeeting', () => ({
 }));
 
 beforeEach(() => {
+  resetActiveMeetingForTests();
   useCloudFinish.setState({ jobs: {} });
   jest.clearAllMocks();
   Platform.OS = 'android';
@@ -677,7 +679,7 @@ it('restores Cloud Retry for the original account only after native Stop settles
   expect(mockFinalize).not.toHaveBeenCalled();
 });
 
-it.each(['account', 'mode', 'blur'] as const)(
+it.each(['account', 'mode'] as const)(
   'stops Android Cloud capture on %s without saving into a stale screen',
   async (change) => {
     mockUseRealCloudHook = true;
@@ -688,7 +690,6 @@ it.each(['account', 'mode', 'blur'] as const)(
     await act(async () => mockFeature?.());
     const signal = mockRealtimeStart.mock.calls[0][0].signal;
     await act(async () => {
-      if (change === 'blur') mockBlur?.();
       if (change === 'account') {
         const previous = { user: mockUser };
         mockUser = { id: 'b' };
@@ -706,111 +707,42 @@ it.each(['account', 'mode', 'blur'] as const)(
   },
 );
 
-async function openCancelAlert() {
-  const view = render(<MeetingRecordScreen />);
-  await act(async () => fireEvent.press(view.getByTestId('begin')));
+it('keeps Android Cloud capture running across blur and unmount, exposes banner state, and re-attaches on return', async () => {
+  mockUseRealCloudHook = true;
+  const stop = jest.fn(async () => undefined);
+  const finish = jest.fn(async () => undefined);
+  mockRealtimeStart.mockResolvedValue({ stop, finish, utterances: () => mockParts });
+  const first = render(<MeetingRecordScreen />);
+  await act(async () => fireEvent.press(first.getByTestId('begin')));
   await act(async () => mockFeature?.());
-  const guard = jest
-    .mocked(require('@react-navigation/native').usePreventRemove)
-    .mock.calls.at(-1)![1] as () => void;
-  act(() => guard());
-  // Figma R3·1: Back opens the in-app sheet; Keep only the audio is the old Cancel.
-  const sheet = mockLeaveProps!;
-  return { view, cancel: () => sheet.onKeepOnlyAudio!() };
-}
-it('waits for native Stop before Cancel marks the note retryable or navigates', async () => {
-  let stopped!: () => void;
-  mockCancelCloud.mockImplementationOnce(
-    () =>
-      new Promise<void>((resolve) => {
-        stopped = resolve;
-      }),
-  );
-  const { view, cancel } = await openCancelAlert();
-  await act(async () => cancel());
-  expect(mockNotes.transitionStatus).not.toHaveBeenCalled();
-  expect(mockReplace).not.toHaveBeenCalled();
-  expect(view.queryByTestId('begin')).toBeNull();
-  await act(async () => stopped());
-  // Saved for later (Figma R3·2), not failed, with the recording's length for its card.
-  expect(mockNotes.transitionStatus).toHaveBeenCalledWith(7, 'idle');
-  expect(require('@/data').notesRepository.updateNoteMeta).toHaveBeenCalledWith(7, {
-    audioDurationSeconds: 2,
-  });
-  expect(mockReplace).toHaveBeenCalledWith('/(tabs)/(notes)/7');
-});
-it('ignores a retained Cancel alert after the active account changes', async () => {
-  mockUseRealLocalContext = true;
-  const { cancel } = await openCancelAlert();
-  await act(async () => {
-    mockUser = { id: 'b' };
-    mockAuthListener?.({ user: mockUser }, { user: { id: 'a' } });
-  });
-  await act(async () => cancel());
-  expect(mockNotes.transitionStatus).not.toHaveBeenCalled();
-  expect(mockReplace).not.toHaveBeenCalled();
-});
+  const signal = mockRealtimeStart.mock.calls[0][0].signal;
+  act(() => fireEvent.changeText(first.getByTestId('raw-notes'), 'Standup bullet 1'));
 
-it('returns to setup after blur and refocus only when native cancellation has settled', async () => {
-  let stopped!: () => void;
-  mockCancelCloud.mockImplementationOnce(
-    () =>
-      new Promise<void>((resolve) => {
-        stopped = resolve;
-      }),
-  );
-  const view = render(<MeetingRecordScreen />);
-  await act(async () => fireEvent.press(view.getByTestId('begin')));
-  await act(async () => mockFeature?.());
   await act(async () => mockBlur?.());
-  act(() => {
-    mockFocus?.();
+  first.unmount();
+
+  expect(signal.aborted).toBe(false);
+  expect(stop).not.toHaveBeenCalled();
+  expect(useActiveMeetingStore.getState().banner).toMatchObject({
+    noteId: 7,
+    status: 'live',
   });
-  expect(view.queryByTestId('begin')).toBeNull();
-  await act(async () => stopped());
-  expect(view.getByTestId('begin')).toBeTruthy();
-  expect(view.queryByTestId('stop')).toBeNull();
-});
-it('allows retry after the cancelled recording status could not be saved', async () => {
-  mockNotes.transitionStatus.mockImplementationOnce(() => {
-    throw new Error('database busy');
+  expect(mockNotes.updateNote).toHaveBeenCalledWith(7, { content: 'Standup bullet 1' });
+
+  const returned = render(<MeetingRecordScreen />);
+  expect(mockRealtimeStart).toHaveBeenCalledTimes(1);
+  expect(returned.getByTestId('raw-notes').props.value).toBe('Standup bullet 1');
+  expect(returned.getByTestId('stop')).toBeTruthy();
+
+  await act(async () => fireEvent.press(returned.getByTestId('stop')));
+  expect(finish).toHaveBeenCalledTimes(1);
+  expect(mockFinalize).toHaveBeenCalledWith(7, mockParts, expect.any(Number), {
+    incomplete: false,
   });
-  const { view, cancel } = await openCancelAlert();
-  await act(async () => cancel());
-  expect(mockReplace).not.toHaveBeenCalled();
-  expect(view.getByText('meetingSaveFailedBody')).toBeTruthy();
-  await act(async () => fireEvent.press(view.getByTestId('stop')));
-  expect(mockNotes.transitionStatus).toHaveBeenCalledTimes(2);
-  // Keep only the audio still ends as Saved for later, not Couldn't transcribe.
-  expect(mockNotes.transitionStatus).toHaveBeenLastCalledWith(7, 'idle');
-  expect(mockReplace).toHaveBeenCalledWith('/(tabs)/(notes)/7');
+  expect(useActiveMeetingStore.getState().banner).toBeNull();
 });
 
-it('closes the leave sheet with Keep recording and finishes with Stop and save (Figma R3·1)', async () => {
-  const { view } = await openCancelAlert();
-  expect(mockLeaveProps?.visible).toBe(true);
-  await act(async () => fireEvent.press(view.getByTestId('leave-keep-recording')));
-  expect(mockLeaveProps?.visible).toBe(false);
-  expect(mockCancelCloud).not.toHaveBeenCalled();
-  const guard = jest
-    .mocked(require('@react-navigation/native').usePreventRemove)
-    .mock.calls.at(-1)![1] as () => void;
-  act(() => guard());
-  await act(async () => fireEvent.press(view.getByTestId('leave-stop-save')));
-  expect(mockStopCloud).toHaveBeenCalledTimes(1);
-  expect(mockReplace).toHaveBeenCalledWith('/(tabs)/(notes)/7');
-});
-
-it('offers Keep only the audio for a meeting on a key too (Figma R3·1)', async () => {
-  mockMeetingKey = { providerId: 'openai' };
-  const { cancel } = await openCancelAlert();
-  expect(mockLeaveProps?.visible).toBe(true);
-  // Transcribe now sends it through the key later, in parts when it's over the provider's limit.
-  await act(async () => cancel());
-  expect(mockNotes.transitionStatus).toHaveBeenCalledWith(7, 'idle');
-});
-
-it('stops native capture even when saving the latest draft fails during blur', async () => {
+it('stops Android Cloud capture when the account changes while unmounted on another tab', async () => {
   mockUseRealCloudHook = true;
   const stop = jest.fn(async () => undefined);
   mockRealtimeStart.mockResolvedValue({ stop, utterances: () => mockParts });
@@ -818,15 +750,85 @@ it('stops native capture even when saving the latest draft fails during blur', a
   await act(async () => fireEvent.press(view.getByTestId('begin')));
   await act(async () => mockFeature?.());
   const signal = mockRealtimeStart.mock.calls[0][0].signal;
+  await act(async () => mockBlur?.());
+  view.unmount();
+
+  await act(async () => {
+    const previous = { user: mockUser };
+    mockUser = { id: 'b' };
+    mockAuthListener?.({ user: mockUser }, previous);
+  });
+
+  expect(signal.aborted).toBe(true);
+  expect(stop).toHaveBeenCalledTimes(1);
+  expect(useActiveMeetingStore.getState().banner).toBeNull();
+});
+
+it('finalizes a background Cloud meeting when notification Stop fires while unmounted', async () => {
+  mockUseRealCloudHook = true;
+  let callbacks: { onStopRequested?: () => void } | undefined;
+  const finish = jest.fn(async () => undefined);
+  mockRealtimeStart.mockImplementation(async (_opts: unknown, events: unknown) => {
+    callbacks = events as { onStopRequested?: () => void };
+    return { stop: jest.fn(async () => undefined), finish, utterances: () => mockParts };
+  });
+  const view = render(<MeetingRecordScreen />);
+  await act(async () => fireEvent.press(view.getByTestId('begin')));
+  await act(async () => mockFeature?.());
+  await act(async () => mockBlur?.());
+  view.unmount();
+
+  await act(async () => {
+    callbacks?.onStopRequested?.();
+  });
+
+  expect(finish).toHaveBeenCalledTimes(1);
+  expect(mockFinalize).toHaveBeenCalledWith(7, mockParts, expect.any(Number), {
+    incomplete: false,
+  });
+  expect(mockReplace).not.toHaveBeenCalled();
+  expect(useActiveMeetingStore.getState().banner).toBeNull();
+});
+
+it('keeps recording alive when flushing the draft throws on blur, then retries saving the draft on Stop', async () => {
+  mockUseRealCloudHook = true;
+  const stop = jest.fn(async () => undefined);
+  const finish = jest.fn(async () => undefined);
+  mockRealtimeStart.mockResolvedValue({ stop, finish, utterances: () => mockParts });
+  const view = render(<MeetingRecordScreen />);
+  await act(async () => fireEvent.press(view.getByTestId('begin')));
+  await act(async () => mockFeature?.());
+  const signal = mockRealtimeStart.mock.calls[0][0].signal;
   mockNotes.updateNote.mockImplementationOnce(() => {
-    throw new Error('database full');
+    throw new Error('database temporarily locked');
   });
   act(() => fireEvent.changeText(view.getByTestId('raw-notes'), 'Keep this draft'));
   await act(async () => mockBlur?.());
-  expect(signal.aborted).toBe(true);
-  expect(stop).toHaveBeenCalled();
+  expect(signal.aborted).toBe(false);
+  expect(stop).not.toHaveBeenCalled();
+
+  await act(async () => fireEvent.press(view.getByTestId('stop')));
+  expect(mockNotes.updateNote).toHaveBeenLastCalledWith(7, { content: 'Keep this draft' });
+  expect(mockFinalize).toHaveBeenCalled();
+});
+
+it('allows retry after a cancelled recording status could not be saved', async () => {
+  const view = render(<MeetingRecordScreen />);
+  await act(async () => fireEvent.press(view.getByTestId('begin')));
+  await act(async () => mockFeature?.());
+  mockNotes.transitionStatus.mockImplementationOnce(() => {
+    throw new Error('database busy');
+  });
+  await act(async () => {
+    mockMode = 'private';
+    mockModeListener?.({ activeMode: mockMode }, { activeMode: 'cloud' });
+  });
   expect(mockReplace).not.toHaveBeenCalled();
   expect(view.getByText('meetingSaveFailedBody')).toBeTruthy();
+  await act(async () => fireEvent.press(view.getByTestId('stop')));
+  expect(mockNotes.transitionStatus).toHaveBeenCalledTimes(2);
+  expect(mockNotes.transitionStatus).toHaveBeenLastCalledWith(7, 'failed');
+  expect(mockReplace).toHaveBeenCalledWith('/(tabs)/(notes)/7');
 });
 
 it('never restores a failed-cancellation draft to a different account', async () => {
@@ -838,12 +840,17 @@ it('never restores a failed-cancellation draft to a different account', async ()
         stopped = resolve;
       }),
   );
-  const { view, cancel } = await openCancelAlert();
+  const view = render(<MeetingRecordScreen />);
+  await act(async () => fireEvent.press(view.getByTestId('begin')));
+  await act(async () => mockFeature?.());
   act(() => fireEvent.changeText(view.getByTestId('raw-notes'), 'Account A private draft'));
   mockNotes.updateNote.mockImplementationOnce(() => {
     throw new Error('database full');
   });
-  await act(async () => cancel());
+  await act(async () => {
+    mockMode = 'private';
+    mockModeListener?.({ activeMode: mockMode }, { activeMode: 'cloud' });
+  });
   await act(async () => {
     mockUser = { id: 'b' };
     mockAuthListener?.({ user: mockUser }, { user: { id: 'a' } });
@@ -922,4 +929,46 @@ it('waits for the plan load a sign-in started when it overtakes the start', asyn
   } finally {
     mockUsageOvertaken = false;
   }
+});
+
+it('starts a clean second meeting without leaking utterances or stopRequested from a prior notification-stopped meeting', async () => {
+  mockUseRealCloudHook = true;
+  let callbacks:
+    | {
+        onStopRequested?: () => void;
+        onUtterances?: (u: typeof mockParts) => void;
+      }
+    | undefined;
+  const finish1 = jest.fn(async () => undefined);
+  const finish2 = jest.fn(async () => undefined);
+  let startCount = 0;
+  mockRealtimeStart.mockImplementation(async (_opts: unknown, events: unknown) => {
+    startCount += 1;
+    callbacks = events as typeof callbacks;
+    return {
+      stop: jest.fn(async () => undefined),
+      finish: startCount === 1 ? finish1 : finish2,
+      utterances: () => (startCount === 1 ? mockParts : []),
+    };
+  });
+  mockCreateNote
+    .mockReturnValueOnce({ id: 7, content: '' })
+    .mockReturnValueOnce({ id: 8, content: '' });
+
+  const first = render(<MeetingRecordScreen />);
+  await act(async () => fireEvent.press(first.getByTestId('begin')));
+  await act(async () => mockFeature?.());
+  act(() => callbacks?.onUtterances?.(mockParts));
+  await act(async () => callbacks?.onStopRequested?.());
+  first.unmount();
+  expect(finish1).toHaveBeenCalledTimes(1);
+
+  const second = render(<MeetingRecordScreen />);
+  await act(async () => fireEvent.press(second.getByTestId('begin')));
+  await act(async () => mockFeature?.());
+
+  expect(finish2).not.toHaveBeenCalled();
+  expect(useActiveMeetingStore.getState().utterances).toEqual([]);
+  expect(useActiveMeetingStore.getState().stopRequested).toBe(false);
+  expect(useActiveMeetingStore.getState().banner?.noteId).toBe(8);
 });

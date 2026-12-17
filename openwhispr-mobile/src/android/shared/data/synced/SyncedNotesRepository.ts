@@ -292,6 +292,13 @@ export class SyncedNotesRepository implements NotesRepository {
     this.local.replaceSegments(noteId, segments);
     requestSync('after-write');
   }
+  checkpointLiveTranscript(
+    noteId: number,
+    segments: NewSegment[],
+    speakerRows: NewSpeaker[],
+  ): void {
+    this.local.checkpointLiveTranscript(noteId, segments, speakerRows);
+  }
 
   // Cross-device transcript sync — pass through
   applyRemoteTranscript(noteId: number, raw: string): void {

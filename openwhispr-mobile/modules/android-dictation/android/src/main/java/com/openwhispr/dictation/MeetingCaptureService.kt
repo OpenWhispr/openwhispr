@@ -3,6 +3,7 @@ package com.openwhispr.dictation
 import android.app.*
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.wifi.WifiManager
 import android.os.*
 import android.util.Base64
 import java.io.File
@@ -27,6 +28,9 @@ class MeetingCaptureService : Service() {
   private var run: String? = null
   private var startedAt = 0L
   private var recorder: WavRecorder? = null
+  private var wakeLock: PowerManager.WakeLock? = null
+  private var wifiLock: WifiManager.WifiLock? = null
+  private var heldMeetingAwake = false
   /** Loudness of the meeting's latest read, 0..1; 0 when nothing is recording. */
   val level: Float get() = recorder?.level ?: 0f
   private val handler = Handler(Looper.getMainLooper())
@@ -88,11 +92,13 @@ class MeetingCaptureService : Service() {
           Thread { runCatching { stopCapture(reason, error) }; stopSelf() }.start()
         } }, owner = "meeting", run = run)
       recorder!!.start()
+      acquireKeepAwake(captureRoute)
       startedAt = SystemClock.elapsedRealtime()
       DebugLog.event('I', "meet", "capture.start", "run" to run, "local" to captureRoute.localOnly, "rate" to sampleRate)
       finishStart(null)
     } catch (error: Exception) {
       DebugLog.event('E', "meet", "capture.start_failed", "run" to run, "error" to DebugLogFormat.error(error))
+      releaseKeepAwake()
       finishStart(error)
       recorder?.close(); recorder = null; stopSelf()
     }
@@ -104,13 +110,53 @@ class MeetingCaptureService : Service() {
     route?.let { DictationService.emit?.invoke(it.errorEvent,
       eventIdentity() + ("message" to (error.message ?: getString(R.string.ow_meeting_stopped)))) }
   }
+  @Synchronized private fun acquireKeepAwake(captureRoute: MeetingCaptureRoute) {
+    releaseKeepAwake()
+    val maxHoldMs = (captureRoute.maximumSeconds + 60L) * 1000L
+    runCatching {
+      val power = getSystemService(PowerManager::class.java)
+      wakeLock = power?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "OpenWhispr:MeetingCapture")?.apply {
+        setReferenceCounted(false)
+        acquire(maxHoldMs)
+      }
+    }
+    if (!captureRoute.localOnly) {
+      runCatching {
+        val wifi = applicationContext.getSystemService(WifiManager::class.java)
+        val mode = if (Build.VERSION.SDK_INT >= 29) WifiManager.WIFI_MODE_FULL_LOW_LATENCY else WifiManager.WIFI_MODE_FULL_HIGH_PERF
+        wifiLock = wifi?.createWifiLock(mode, "OpenWhispr:MeetingWifi")?.apply {
+          setReferenceCounted(false)
+          acquire()
+        }
+      }
+      heldMeetingAwake = true
+      HeadlessPipeline.setMeetingAwake(this, this, true)
+    }
+  }
+
+  @Synchronized private fun releaseKeepAwake() {
+    runCatching { wakeLock?.let { if (it.isHeld) it.release() } }
+    wakeLock = null
+    runCatching { wifiLock?.let { if (it.isHeld) it.release() } }
+    wifiLock = null
+    if (heldMeetingAwake) {
+      heldMeetingAwake = false
+      HeadlessPipeline.setMeetingAwake(this, this, false)
+    }
+  }
+
   /** [reason] is for the debug log: `requested` (the app asked), `notification_stop`, a time limit, `error`, `destroyed`. */
   @Synchronized fun stopCapture(reason: String = "requested", error: Throwable? = null) {
-    val active = recorder ?: return
+    val active = recorder
+    if (active == null) {
+      releaseKeepAwake()
+      return
+    }
     recorder = null
     DebugLog.event(if (error == null) 'I' else 'W', "meet", "capture.stop", "run" to run, "reason" to reason,
       "duration_ms" to SystemClock.elapsedRealtime() - startedAt, "error" to error?.let(DebugLogFormat::error))
     try { active.stop(false) } finally {
+      releaseKeepAwake()
       active.close(); stopForeground(STOP_FOREGROUND_REMOVE)
       DebugLog.event('I', "mic", "fgs.stop", "run" to run, "service" to "meeting")
     }
