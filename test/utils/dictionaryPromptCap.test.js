@@ -259,7 +259,19 @@ test("isUnsupportedPromptError matches explicit prompt rejections only", async (
     ],
     [400, '{"error":{"message":"prompt is not supported by this model"}}'],
     [400, "Unsupported parameter: 'prompt'"],
+    [400, "Unrecognized request argument supplied: prompt"],
     [422, '{"detail":"unexpected field prompt"}'],
+    [
+      422,
+      '{"detail":[{"type":"extra_forbidden","loc":["body","prompt"],"msg":"Extra inputs are not permitted","input":"OpenWhispr"}]}',
+    ],
+    [
+      422,
+      '{"detail":[{"loc":["body","prompt"],"msg":"extra fields not permitted","type":"value_error.extra"}]}',
+    ],
+    [422, "Unsupported transcription fields; streaming and prompts are not supported"],
+    [422, "Prompt biasing is not supported."],
+    [400, '{\n  "error": "unsupported parameter",\n  "param": "prompt"\n}'],
   ]) {
     assert.equal(isUnsupportedPromptError(status, body), true, `${status}: ${body}`);
   }
@@ -269,6 +281,9 @@ test("isUnsupportedPromptError matches explicit prompt rejections only", async (
     [400, "Invalid audio file"],
     [400, "Model not found"],
     [400, "Prompt must be less than 896 characters"],
+    [400, "Unsupported response_format. Valid fields: prompt, language"],
+    [400, '{"error":"Unknown model","field":"prompt"}'],
+    [400, '{"error":"unsupported audio codec","request":{"prompt":"OpenWhispr"}}'],
     [400, ""],
   ]) {
     assert.equal(isUnsupportedPromptError(status, body), false, `${status}: ${body}`);

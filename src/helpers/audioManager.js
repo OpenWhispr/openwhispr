@@ -5035,14 +5035,16 @@ class AudioManager {
             { endpoint, model, status: response.status },
             "transcription"
           );
-          this._promptUnsupportedRoutes ??= new Set();
-          this._promptUnsupportedRoutes.add(promptRouteKey);
           formData.delete("prompt");
           sendsDictionary = false;
           requestController.signal.throwIfAborted();
           response = await postTranscription();
           responseContentType = response.headers.get("content-type") || "";
-          if (!response.ok) {
+          if (response.ok) {
+            // Only a prompt-free success shows that the prompt was the problem.
+            this._promptUnsupportedRoutes ??= new Set();
+            this._promptUnsupportedRoutes.add(promptRouteKey);
+          } else {
             errorText = await response.text();
           }
         }
