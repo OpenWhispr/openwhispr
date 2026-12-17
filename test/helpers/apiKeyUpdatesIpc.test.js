@@ -1,6 +1,7 @@
 const { createSessionOwners } = require("./harness/sessionOwners");
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
 const Module = require("node:module");
 const { once } = require("node:events");
 const { BYOK_API_KEYS } = require("../../src/config/secretKeys");
@@ -3029,6 +3030,79 @@ test("a local decode retains its speaker through a later identification and meet
   assert.equal(saved[0].text, "Delayed audio");
   assert.equal(saved[0].speaker, "speaker_0");
 });
+
+// The call is confirmed at 2 s of system audio, when the microphone's recording
+// is dropped unless Shared mic needs it for the people in the room.
+for (const { label, atStart, midCall, micChunks } of [
+  { label: "on from the start", atStart: true, micChunks: 40 },
+  { label: "off", atStart: false, micChunks: null },
+  { label: "turned on mid-call", atStart: false, midCall: true, micChunks: 10 },
+  { label: "turned off mid-call", atStart: true, midCall: false, micChunks: null },
+]) {
+  test(`Shared mic ${label} decides which microphone audio reaches diarization`, async (t) => {
+    resetMeeting(t);
+    invoke("save-deepgram-key", "A");
+    useNoteSpeakerConfig(t, {});
+    t.mock.method(liveSpeakerIdentifier, "isAvailable", () => false);
+    const diarized = [];
+    const stubs = {
+      _setSessionSpeakerConfig: require(modulePath).prototype._setSessionSpeakerConfig,
+      _applyLiveSpeakerLimit: () => {},
+      _ensureLiveSpeakerIdentificationRunning: () => {},
+      _setGatewayLiveSpeakerEnabled: () => {},
+      _resolveMeetingSpeakerIndexBase: () => 0,
+      diarizationManager: { isAvailable: () => true },
+      windowManager: { controlPanelWindow: null },
+      _startOrSkipDiarization: (...args) => diarized.push(args),
+    };
+    Object.assign(target, stubs);
+    t.after(() => {
+      for (const [, systemPath, , , , , , , , , , , , mic] of diarized) {
+        for (const file of [systemPath, mic?.pcmPath]) if (file) fs.rmSync(file, { force: true });
+      }
+      for (const name of Object.keys(stubs)) delete target[name];
+    });
+
+    const chunk = new Int16Array(2400).fill(6000).buffer;
+    const speak = (count) => {
+      const now = Date.now();
+      for (let i = 0; i < count; i++) {
+        for (const source of ["system", "mic"]) {
+          eventHandlers.get("meeting-transcription-send")(
+            { sender: editor },
+            chunk,
+            source,
+            now - (count - i) * 100
+          );
+        }
+      }
+    };
+    const started = await invoke("meeting-transcription-start", {
+      provider: "deepgram-realtime",
+      mode: "byok",
+      noteId: 41,
+      sharedMic: atStart,
+    });
+    assert.equal(started.success, true);
+    for (const stream of meetingStreams()) stream.sendAudio = () => true;
+    speak(30);
+    if (midCall !== undefined) {
+      await invoke("meeting-set-session-speaker-config", {
+        enabled: true,
+        expectedCount: 2,
+        countIsExplicit: false,
+        sharedMic: midCall,
+      });
+    }
+    speak(10);
+    assert.equal((await invoke("meeting-transcription-stop")).success, true);
+
+    const [, systemPath, , , , , , , source, , , , , mic] = diarized[0];
+    assert.equal(source, "system");
+    assert.equal(fs.statSync(systemPath).size, 40 * chunk.byteLength);
+    assert.equal(mic ? fs.statSync(mic.pcmPath).size / chunk.byteLength : null, micChunks);
+  });
+}
 
 test("screen context pre-uploads in parallel, sends screenContextId, and falls back inline on 409", async (t) => {
   const previousApiUrl = process.env.OPENWHISPR_API_URL;

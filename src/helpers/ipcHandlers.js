@@ -22372,6 +22372,7 @@ class IPCHandlers {
     secondaryMic,
     enrichedSegments,
     speakerEmbeddingsMap,
+    remoteTurns = [],
     startMs,
     isEpochMs,
     sessionConfig,
@@ -22381,19 +22382,6 @@ class IPCHandlers {
     profileVoices = [],
     similarity,
   }) {
-    const computeBaseSpeakerIndex = () => {
-      let base = speakerIndexBase;
-      for (const seg of enrichedSegments) {
-        const m = /^speaker_(\d+)$/.exec(seg.speaker || "");
-        if (m) base = Math.max(base, Number(m[1]) + 1);
-      }
-      for (const spkId of Object.keys(speakerEmbeddingsMap || {})) {
-        const m = /^speaker_(\d+)$/.exec(spkId);
-        if (m) base = Math.max(base, Number(m[1]) + 1);
-      }
-      return base;
-    };
-
     const setFinalReservation = (ceiling) => {
       if (noteId != null) {
         this._diarizationSpeakerReservations?.set(sessionId, { noteId, ceiling });
@@ -22404,7 +22392,10 @@ class IPCHandlers {
       return { enrichedSegments, speakerEmbeddingsMap };
     }
 
-    const micSpeakerIndexBase = computeBaseSpeakerIndex();
+    const micSpeakerIndexBase = resolveSpeakerIndexBase(speakerIndexBase, [
+      ...enrichedSegments.map((seg) => seg.speaker),
+      ...Object.keys(speakerEmbeddingsMap || {}),
+    ]);
     let tmpMicWav = null;
     try {
       if (
@@ -22418,6 +22409,7 @@ class IPCHandlers {
       tmpMicWav = await this.diarizationManager.convertRawPcmToWav(secondaryMic.pcmPath, 24000);
       const {
         resolveClusterThreshold,
+        cutRemoteEcho,
         mergeClustersByVoice,
         dropNegligibleClusters,
         isCollapsedDiarization,
@@ -22459,16 +22451,20 @@ class IPCHandlers {
       const micStartMs = Number.isFinite(secondaryMic.startedAt) ? secondaryMic.startedAt : startMs;
       const micOffsetSec = isEpochMs && micStartMs > 1e9 ? (micStartMs - startMs) / 1000 : 0;
       const micClock = secondaryMic.captureClock;
-      const alignMicSegments = (rawSegs) =>
-        rawSegs.map((segment) => ({
-          ...segment,
-          start:
-            micOffsetSec +
-            (micClock ? micClock.elapsedMs(segment.start * 1000) / 1000 : segment.start),
-          end:
-            micOffsetSec +
-            (micClock ? micClock.elapsedMs(segment.end * 1000, true) / 1000 : segment.end),
-        }));
+      micDiarizationSegments = micDiarizationSegments.map((segment) => ({
+        ...segment,
+        start:
+          micOffsetSec +
+          (micClock ? micClock.elapsedMs(segment.start * 1000) / 1000 : segment.start),
+        end:
+          micOffsetSec +
+          (micClock ? micClock.elapsedMs(segment.end * 1000, true) / 1000 : segment.end),
+      }));
+      micDiarizationSegments = cutRemoteEcho(micDiarizationSegments, micCentroids, {
+        remoteTurns,
+        remoteVoices: Object.values(speakerEmbeddingsMap || {}),
+        similarity: sim,
+      });
 
       // Drop unreferenced mic clusters (e.g. remote loudspeaker bleed whose mic text
       // was already stripped by splitMicEchoDuplicates) BEFORE voice merging, share,
@@ -22493,15 +22489,11 @@ class IPCHandlers {
               ...rest
             }) => rest
           );
-        const probed = this.diarizationManager.mergeWithTranscript(
-          micRows,
-          alignMicSegments(rawSegs),
-          {
-            diarizedSource: "mic",
-            speakerIndexBase: 0,
-            diarizationStartSec: micOffsetSec,
-          }
-        );
+        const probed = this.diarizationManager.mergeWithTranscript(micRows, rawSegs, {
+          diarizedSource: "mic",
+          speakerIndexBase: 0,
+          diarizationStartSec: micOffsetSec,
+        });
         const referencedRaw = new Set(
           probed.map((seg) => reverseProbe.get(seg.speaker)).filter(Boolean)
         );
@@ -22572,10 +22564,9 @@ class IPCHandlers {
         return { enrichedSegments, speakerEmbeddingsMap };
       }
 
-      const alignedMicSegments = alignMicSegments(micDiarizationSegments);
       const nextSegments = this.diarizationManager.mergeWithTranscript(
         enrichedSegments,
-        alignedMicSegments,
+        micDiarizationSegments,
         {
           diarizedSource: "mic",
           speakerIndexBase: micSpeakerIndexBase,
@@ -22762,6 +22753,11 @@ class IPCHandlers {
       });
 
     const diarizationEnabled = (sessionConfig?.enabled ?? this.speakerDiarizationEnabled) !== false;
+    // A live speaker's saved name outlives the post-call merge that drops their
+    // id, so room speakers start past every live id or one would inherit it.
+    const secondaryMicIndexBase = secondaryMicDiarization?.pcmPath
+      ? resolveSpeakerIndexBase(speakerIndexBase, Object.keys(liveSpeakerState || {}))
+      : speakerIndexBase;
 
     const useGatewayDiarization =
       diarizationEnabled &&
@@ -22831,15 +22827,10 @@ class IPCHandlers {
           );
         }
 
-        let gatewayMaxNumeric = speakerIndexBase;
-        for (const seg of enrichedSegments) {
-          const m = /^speaker_(\d+)$/.exec(seg.speaker || "");
-          if (m) gatewayMaxNumeric = Math.max(gatewayMaxNumeric, Number(m[1]) + 1);
-        }
-        for (const spkId of Object.keys(speakerEmbeddingsMap || {})) {
-          const m = /^speaker_(\d+)$/.exec(spkId);
-          if (m) gatewayMaxNumeric = Math.max(gatewayMaxNumeric, Number(m[1]) + 1);
-        }
+        const gatewayMaxNumeric = resolveSpeakerIndexBase(secondaryMicIndexBase, [
+          ...enrichedSegments.map((seg) => seg.speaker),
+          ...Object.keys(speakerEmbeddingsMap || {}),
+        ]);
         if (
           noteId != null &&
           (speakerEmbeddingsMap ||
@@ -22920,12 +22911,13 @@ class IPCHandlers {
                   secondaryMic: secondaryMicDiarization,
                   enrichedSegments,
                   speakerEmbeddingsMap,
+                  remoteTurns: gatewayTurnsSec,
                   startMs,
                   isEpochMs,
                   sessionConfig,
                   noteId,
                   sessionId,
-                  speakerIndexBase,
+                  speakerIndexBase: secondaryMicIndexBase,
                   profileVoices,
                   similarity,
                 });
@@ -22973,7 +22965,7 @@ class IPCHandlers {
       if (noteId != null) {
         this._diarizationSpeakerReservations.set(sessionId, {
           noteId,
-          ceiling: speakerIndexBase + MAX_SPEAKER_COUNT,
+          ceiling: secondaryMicIndexBase + MAX_SPEAKER_COUNT,
         });
       }
       (async () => {
@@ -22994,7 +22986,7 @@ class IPCHandlers {
               sessionConfig,
               noteId,
               sessionId,
-              speakerIndexBase,
+              speakerIndexBase: secondaryMicIndexBase,
               profileVoices,
               similarity,
             });
@@ -23035,7 +23027,9 @@ class IPCHandlers {
     // Reserved before the async work so a "record more" started while this runs
     // numbers its speakers past every cluster the result can name. With no count
     // the cap is settled after clustering, and it never exceeds MAX_SPEAKER_COUNT - 1.
-    const secondaryMicReserve = secondaryMicDiarization?.pcmPath ? MAX_SPEAKER_COUNT : 0;
+    const secondaryMicReserve = secondaryMicDiarization?.pcmPath
+      ? secondaryMicIndexBase - speakerIndexBase + MAX_SPEAKER_COUNT
+      : 0;
     if (noteId != null) {
       this._diarizationSpeakerReservations.set(sessionId, {
         noteId,
@@ -23159,17 +23153,17 @@ class IPCHandlers {
           similarity
         );
 
-        const enrichedSegments = this.diarizationManager.mergeWithTranscript(
-          kept,
-          captureClock
-            ? diarizationSegments.map((segment) => ({
-                ...segment,
-                start: captureClock.elapsedMs(segment.start * 1000) / 1000,
-                end: captureClock.elapsedMs(segment.end * 1000, true) / 1000,
-              }))
-            : diarizationSegments,
-          { diarizedSource, speakerIndexBase }
-        );
+        const callTurns = captureClock
+          ? diarizationSegments.map((segment) => ({
+              ...segment,
+              start: captureClock.elapsedMs(segment.start * 1000) / 1000,
+              end: captureClock.elapsedMs(segment.end * 1000, true) / 1000,
+            }))
+          : diarizationSegments;
+        const enrichedSegments = this.diarizationManager.mergeWithTranscript(kept, callTurns, {
+          diarizedSource,
+          speakerIndexBase,
+        });
 
         const speakerSet = new Set(diarizationSegments.map((d) => d.speaker));
         const speakerRenumber = buildSpeakerRenumber(speakerSet, speakerIndexBase);
@@ -23326,12 +23320,13 @@ class IPCHandlers {
               secondaryMic: secondaryMicDiarization,
               enrichedSegments,
               speakerEmbeddingsMap,
+              remoteTurns: callTurns,
               startMs,
               isEpochMs,
               sessionConfig,
               noteId,
               sessionId,
-              speakerIndexBase,
+              speakerIndexBase: secondaryMicIndexBase,
               profileVoices,
               similarity,
             }));

@@ -1914,3 +1914,132 @@ test("gateway hybrid still delivers results if saveNoteSpeakerEmbeddings throws"
   assert.equal(byId["mic-0"], "speaker_1");
   assert.equal(byId["mic-1"], "speaker_2");
 });
+
+// Runs a Shared mic call through the post-call path: rows are
+// [id, source, start, end] in seconds, and the result maps each id to its speaker.
+async function labelSharedMicCall({
+  systemTurns,
+  micTurns,
+  rows,
+  sessionConfig = { enabled: true, expectedCount: 2, auto: true },
+  liveSpeakerState = null,
+}) {
+  embeddingModelAvailable = true;
+  const systemPcmPath = path.join(tmpDir, "shared-sys.pcm");
+  const micPcmPath = path.join(tmpDir, "shared-mic.pcm");
+  fs.writeFileSync(systemPcmPath, Buffer.alloc(1024));
+  fs.writeFileSync(micPcmPath, Buffer.alloc(1024));
+  const handlers = Object.assign(Object.create(IPCHandlers.prototype), {
+    diarizationManager: Object.assign(new DiarizationManager(), {
+      isAvailable: () => true,
+      convertRawPcmToWav: async (pcmPath) => {
+        const wavPath = `${pcmPath}-${Math.random()}.wav`;
+        fs.writeFileSync(wavPath, Buffer.alloc(32000 * 120));
+        return wavPath;
+      },
+      diarize: async (wavPath) => (wavPath.includes("shared-mic") ? micTurns : systemTurns),
+    }),
+    speakerDiarizationEnabled: true,
+    databaseManager: {
+      getNote: () => null,
+      getGoogleAccounts: () => [],
+      getSpeakerProfiles: () => [],
+    },
+    _diarizationSpeakerReservations: new Map(),
+  });
+  const payload = await new Promise((resolve) => {
+    handlers._startOrSkipDiarization(
+      "shared",
+      systemPcmPath,
+      START_MS,
+      rows.map(([id, source, start, end]) => ({
+        id,
+        source,
+        text: `${id} line`,
+        timestamp: START_MS + start * 1000,
+        endTimestamp: START_MS + end * 1000,
+      })),
+      { isDestroyed: () => false, webContents: { send: (_channel, p) => resolve(p) } },
+      liveSpeakerState,
+      { ...sessionConfig, sharedMic: true },
+      null,
+      "system",
+      0,
+      [],
+      null,
+      null,
+      { pcmPath: micPcmPath, startedAt: START_MS, captureClock: null }
+    );
+  });
+  return Object.fromEntries(payload.segments.map((row) => [row.id, row.speaker]));
+}
+
+// The remote side's echo through the room's loudspeaker scores 0.8 against it.
+const ECHO_CALL = {
+  systemTurns: [{ start: 50, end: 90, speaker: "speaker_00" }],
+  micTurns: [
+    { start: 0, end: 20, speaker: "speaker_10" },
+    { start: 22, end: 40, speaker: "speaker_11" },
+    { start: 50, end: 90, speaker: "speaker_12" },
+    { start: 60, end: 61.5, speaker: "speaker_10" },
+  ],
+  rows: [
+    ["owner", "mic", 0, 20],
+    ["guest", "mic", 22, 40],
+    ["remote", "system", 50, 90],
+    ["reply", "mic", 60, 61.5],
+  ],
+};
+const echoCallVoices = () =>
+  new Map([
+    ["speaker_00", [1, 0, 0, 0]],
+    ["speaker_10", [0, 1, 0, 0]],
+    ["speaker_11", [0, 0, 1, 0]],
+    ["speaker_12", [0.8, 0, 0, 0.6]],
+  ]);
+
+for (const [label, sessionConfig] of [
+  ["no count", { enabled: true, expectedCount: 2, auto: true }],
+  ["a count of three", { enabled: true, expectedCount: 3, explicit: true }],
+]) {
+  test(`with ${label}, a reply over the loudspeaker stays with the person who said it`, async () => {
+    voices = echoCallVoices();
+    assert.deepEqual(await labelSharedMicCall({ ...ECHO_CALL, sessionConfig }), {
+      owner: "speaker_1",
+      guest: "speaker_2",
+      remote: "speaker_0",
+      reply: "speaker_1",
+    });
+  });
+}
+
+test("someone alone in the room stays You when they reply over the loudspeaker", async () => {
+  voices = echoCallVoices();
+  const alone = {
+    systemTurns: ECHO_CALL.systemTurns,
+    micTurns: ECHO_CALL.micTurns.filter((turn) => turn.speaker !== "speaker_11"),
+    rows: ECHO_CALL.rows.filter(([id]) => id !== "guest"),
+  };
+  assert.deepEqual(await labelSharedMicCall(alone), {
+    owner: "you",
+    remote: "speaker_0",
+    reply: "you",
+  });
+});
+
+test("a person in the room never takes the id of a live speaker merged away after the call", async () => {
+  voices = echoCallVoices();
+  const labels = await labelSharedMicCall({
+    ...ECHO_CALL,
+    liveSpeakerState: {
+      speaker_0: { displayName: "Ana", embedding: [1, 0, 0, 0] },
+      speaker_1: { displayName: "Ana", embedding: [0.75, 0, 0, 0.66] },
+    },
+  });
+  assert.deepEqual(labels, {
+    owner: "speaker_2",
+    guest: "speaker_3",
+    remote: "speaker_0",
+    reply: "speaker_2",
+  });
+});

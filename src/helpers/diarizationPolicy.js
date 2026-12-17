@@ -145,6 +145,36 @@ function isCollapsedDiarization(segments) {
   );
 }
 
+// A loudspeaker plays the remote side into the room's microphone, where it
+// clusters as one more person. Remote speech is cut out of the turns of any mic
+// voice that matches a remote one, and what is left stays: clustering can put
+// the echo and someone in the room in one turn. With the zh-en CAM++ on
+// synthesized two-in-room calls, echo scored 0.69 or more against the remote
+// voice and people in the room 0.57 at most.
+function cutRemoteEcho(segments, centroids, { remoteTurns, remoteVoices, similarity }) {
+  const echoVoices = new Set(
+    [...centroids.keys()].filter((speaker) =>
+      remoteVoices.some(
+        (voice) => similarity(centroids.get(speaker), voice) >= VOICE_MATCH_SIMILARITY
+      )
+    )
+  );
+  return segments.flatMap((segment) =>
+    echoVoices.has(segment.speaker)
+      ? remoteTurns.reduce(
+          (parts, turn) =>
+            parts
+              .flatMap((part) => [
+                { ...part, end: Math.min(part.end, turn.start) },
+                { ...part, start: Math.max(part.start, turn.end) },
+              ])
+              .filter((part) => part.end - part.start >= MIN_CLUSTER_TOTAL_SECONDS),
+          [segment]
+        )
+      : [segment]
+  );
+}
+
 // Merges clusters that share a voice, closest pair first, until no two voices
 // reach VOICE_MERGE_SIMILARITY. A merged voice is the speech-weighted mean, and
 // the larger cluster keeps its label. Clusters without a centroid stay as they
@@ -425,6 +455,7 @@ module.exports = {
   resolveClusterThreshold,
   dropNegligibleClusters,
   isCollapsedDiarization,
+  cutRemoteEcho,
   mergeClustersByVoice,
   matchVoiceToProfile,
   assignProfilesToVoices,
