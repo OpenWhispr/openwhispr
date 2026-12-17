@@ -46,3 +46,11 @@ export function getTransformModelIssue(): string | null {
     ? null
     : "transforms.errors.noModel";
 }
+
+// Small local models often ignore a style in the user's words, and OpenWhispr's
+// own are trained on the preset tones alone.
+export function cleanupRunsOnLocalModel() {
+  const settings = getSettings();
+  const { mode, model } = selectResolvedLLMConfig(settings, "dictationCleanup");
+  return settings.useCleanupModel && mode === "local" && !!model;
+}

@@ -259,7 +259,26 @@ test("isUnsupportedPromptError matches explicit prompt rejections only", async (
     ],
     [400, '{"error":{"message":"prompt is not supported by this model"}}'],
     [400, "Unsupported parameter: 'prompt'"],
+    [400, "Unrecognized request arguments supplied: prompt, stream"],
+    [400, "unsupported form field 'prompt'"],
+    [400, "Unsupported fields: prompt"],
+    [400, "Parakeet TDT doesn't support prompt"],
+    [400, "Parakeet models do not support prompt"],
+    [400, "prompt isn't supported by this model"],
+    [400, "Additional properties are not allowed ('prompt' was unexpected)"],
+    [400, "prompt for parakeet-tdt-0.6b-v3 is not supported"],
     [422, '{"detail":"unexpected field prompt"}'],
+    [
+      422,
+      '{"detail":[{"type":"extra_forbidden","loc":["body","prompt"],"msg":"Extra inputs are not permitted","input":"OpenWhispr"}]}',
+    ],
+    [
+      422,
+      '{"detail":[{"loc":["body","prompt"],"msg":"extra fields not permitted","type":"value_error.extra"}]}',
+    ],
+    [422, "Unsupported transcription fields; streaming and prompts are not supported"],
+    [422, "Prompt biasing is not supported."],
+    [400, '{\n  "error": "unsupported parameter",\n  "param": "prompt"\n}'],
   ]) {
     assert.equal(isUnsupportedPromptError(status, body), true, `${status}: ${body}`);
   }

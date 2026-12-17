@@ -29,6 +29,7 @@ import { cn } from "./lib/utils";
 import { useDialogs } from "../hooks/useDialogs";
 import { useHotkeyModeInfo } from "../hooks/useHotkeyModeInfo";
 import { useToast } from "./ui/useToast";
+import { hasEnabledAppRules } from "../config/toneStyle";
 import { useSettingsStore, type CustomTransform } from "../stores/settingsStore";
 import { useTransformModelIssue } from "../hooks/useTransformModelIssue";
 import {
@@ -74,7 +75,7 @@ export default function TransformsView({
     translationKey,
     customTransforms,
     transformHotkeys,
-    toneStyleEnabled,
+    followsToneStyle,
     useCleanupModel,
     addCustomTransform,
     updateCustomTransform,
@@ -88,7 +89,7 @@ export default function TransformsView({
       translationKey: s.translationKey,
       customTransforms: s.customTransforms,
       transformHotkeys: s.transformHotkeys,
-      toneStyleEnabled: s.toneStyleEnabled,
+      followsToneStyle: s.toneStyleEnabled || hasEnabledAppRules(s.appDictationRules),
       useCleanupModel: s.useCleanupModel,
       addCustomTransform: s.addCustomTransform,
       updateCustomTransform: s.updateCustomTransform,
@@ -364,7 +365,7 @@ export default function TransformsView({
                     {description}
                   </p>
 
-                  {respectToneStyle && toneStyleEnabled && (
+                  {respectToneStyle && followsToneStyle && (
                     <p className="text-[11px] text-secondary/80">{t("transforms.usesToneStyle")}</p>
                   )}
                 </div>

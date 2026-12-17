@@ -189,6 +189,26 @@ test("a transform replaces the selection, with hotkeys and Escape free before th
   assert.equal(h.names().includes("writeClipboard"), false);
 });
 
+test("a transform that follows Tone & Style looks up the app and the user's rule for it", async (t) => {
+  const target = { appCategory: "email", matchedRuleId: "rule-1" };
+  const match = { kind: "site", urlHost: "mail.example.com" };
+  const lookups = (h) => h.calls.filter(([name]) => name === "resolveDictationTarget");
+  const h = await mount(t, {
+    api: { resolveDictationTarget: target },
+    settings: {
+      appDictationRules: [{ id: "rule-1", enabled: true, match, style: { mode: "raw" } }],
+    },
+  });
+  await h.press();
+  assert.deepEqual(lookups(h), [["resolveDictationTarget", [{ id: "rule-1", match }]]]);
+  assert.deepEqual(h.runs[0].target, target);
+  await h.settle(() => h.runs[0].resolve("the text"));
+
+  await h.press("prompt-engineer");
+  assert.equal(lookups(h).length, 1, "a transform that keeps its own tone asks nothing");
+  assert.equal(h.runs[1].target, null);
+});
+
 test("a rewrite that can't replace its selection is kept on the clipboard", async (t) => {
   const h = await mount(t, {
     api: { replaceSelectedText: { success: false, code: "target_changed" } },

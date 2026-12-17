@@ -5369,14 +5369,14 @@
       },
       "pill": {
         "identifying": "Identifying speakers",
-        "notLabeled": "Speakers not labeled",
         "finalizing": "Finalizing speakers…",
         "justYou": "Just you",
         "assumedHint": "assuming 2 — adjust if more",
         "assumedHintAuto": "assuming 2 — more are detected automatically",
         "speakersLabel": "Speakers",
-        "labelToggle": "Label speakers",
-        "toggleAria": "Toggle speaker identification for this recording",
+        "sharedMic": "Shared mic",
+        "sharedMicAria": "Identify multiple speakers sharing your microphone for this recording",
+        "sharedMicTooltip": "For two or more people in the same room: separates their voices after you stop recording",
         "incAria": "Increase expected speaker count",
         "decAria": "Decrease expected speaker count"
       },
@@ -7664,7 +7664,102 @@
       "customPrompt": "You're using a custom cleanup prompt, so these tones aren't applied to your dictation. The assistant and chats still use them.",
       "turnOnCleanup": "Turn on AI cleanup",
       "enabled": "Tones & voices enabled",
-      "enabledDescription": "AI cleanup, the assistant and chats use your tone for each kind of app. When this is off, they use the standard tone."
+      "enabledDescription": "AI cleanup, the assistant and chats use your tone for each kind of app. When this is off, they use the standard tone.",
+      "customPromptWithRules": "You're using a custom cleanup prompt, so category tones aren't applied to your dictation. Specific app & website rules below still take precedence."
+    },
+    "rules": {
+      "title": "App & website rules",
+      "description": "Override writing style, language, translation, or paste behavior for specific apps and websites.",
+      "addRule": "Add rule",
+      "edit": "Edit",
+      "emptyTitle": "No app or website rules yet",
+      "emptyDescription": "Add a rule for apps like Cursor or Terminal, or websites like github.com, to customize style, skip cleanup, or change delivery.",
+      "saved": "Rule saved",
+      "deleted": "Rule deleted",
+      "toggleRule": "Toggle rule for {{name}}",
+      "kind": {
+        "app": "App",
+        "site": "Website"
+      },
+      "summary": {
+        "customStyle": "Custom style",
+        "raw": "Raw (no cleanup)",
+        "defaultStyle": "Category tone",
+        "translationOff": "Translation off",
+        "translateTo": "Translate to {{language}}",
+        "copyOnly": "Copy only",
+        "autoPaste": "Auto-paste",
+        "keepInClipboard": "Keep in clipboard",
+        "autoLanguage": "Auto-detect"
+      },
+      "styleModes": {
+        "inherit": "Default",
+        "inheritSub": "Category",
+        "preset": "Preset",
+        "presetSub": "Tone",
+        "custom": "Custom",
+        "customSub": "Style note",
+        "raw": "Raw",
+        "rawSub": "No cleanup"
+      },
+      "examples": {
+        "technical": "Technical",
+        "bullets": "Bullet points",
+        "concise": "Concise"
+      },
+      "overrides": {
+        "title": "More overrides",
+        "summary": "Language, translation, paste",
+        "language": "Language",
+        "translation": "Translation",
+        "delivery": "Delivery",
+        "deliveryDefault": "Default",
+        "deliveryPaste": "Paste",
+        "deliveryCopyOnly": "Copy only",
+        "keepInClipboard": "Keep text in clipboard after pasting",
+        "globalDefault": "Global default",
+        "forceOff": "Force off",
+        "translationRunsOn": "Translation runs on: {{provider}}",
+        "translationUnavailable": "Translation isn't set up, so dictation here stays in its original language. Set it up in Settings → AI Models → Translation."
+      },
+      "dialog": {
+        "addTitle": "Add rule",
+        "editTitle": "Edit rule",
+        "subtitle": "Customize writing style and behavior for a specific app or website.",
+        "targetLabel": "App or website",
+        "targetPlaceholder": "Search an app or enter a website (e.g. github.com)",
+        "clearTarget": "Clear selection",
+        "websites": "Websites",
+        "installed": "Installed",
+        "matchWebsite": "Match website {{host}}",
+        "matchCustomApp": "Match app \"{{name}}\"",
+        "websiteHint": "Matches browser tabs by domain on macOS and by site title on Windows and Linux.",
+        "writingStyle": "Writing style",
+        "customPlaceholder": "Describe how cleanup should style text here (applied on top of standard cleanup)...",
+        "examplesLabel": "Examples:",
+        "rawDescription": "Skips AI cleanup and delivers your transcription verbatim.",
+        "saveRule": "Save rule",
+        "duplicateTarget": "A rule for {{name}} already exists.",
+        "cleanupOffHint": "AI cleanup is currently off — preset and custom styles take effect once AI cleanup is enabled. Language, translation, and delivery overrides still apply.",
+        "customEmptyHint": "Add a style note or switch to Default to save overrides only.",
+        "inheritNeedsOverrideHint": "Pick a style or add an override below to save this rule.",
+        "targetNeededHint": "Pick an app or website to save this rule.",
+        "customNeededHint": "Describe a style to save this rule.",
+        "discardTitle": "You have unsaved changes",
+        "discardDescription": "Opening the existing rule discards what you entered here.",
+        "discard": "Discard",
+        "keepEditing": "Keep editing"
+      },
+      "undo": "Undo",
+      "limitReached": "Maximum of {{max}} rules reached. Delete an existing rule to add another.",
+      "examplePrompts": {
+        "technical": "Write concise technical prose. Preserve code identifiers, file paths, and CLI flags verbatim.",
+        "bullets": "Format as clean markdown bullet points. Keep each point short and actionable.",
+        "concise": "Short, direct, no filler words or pleasantries."
+      },
+      "cleanupOff": "AI cleanup is off, so your rules' writing styles aren't applied. Language, translation and delivery still are.",
+      "customPrompt": "Rules with a writing style use it instead of your custom cleanup prompt.",
+      "customStyleLimited": "Local cleanup models may ignore custom styles. Use a preset tone, or choose a cloud cleanup model."
     }
   },
   "productHelp": {

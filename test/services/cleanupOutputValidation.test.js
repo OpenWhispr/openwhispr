@@ -184,6 +184,7 @@ test("cleanup validates completed provider output using the request's prompt set
       getKeytermDictionaryWords,
       user: { id: "account-a" },
       ...(await vite.ssrLoadModule("/helpers/fourierPilotSelection.js")),
+      ...(await vite.ssrLoadModule("/config/toneStyle.ts")),
       limitBatchKeyterms,
       sarvamTranscriptLanguage: (await vite.ssrLoadModule("/utils/sarvam.js"))
         .sarvamTranscriptLanguage,
@@ -305,6 +306,64 @@ test("cleanup validates completed provider output using the request's prompt set
         JSON.stringify(options)
       );
     }
+
+    // The app rule the dictation ran with applies to its retry too.
+    const getTranscriptionById = window.electronAPI.getTranscriptionById;
+    window.electronAPI.getTranscriptionById = async () => ({ ...row, app_rule_id: "r-notes" });
+    window.electronAPI.retryTranscription = async (_id, settings) => {
+      retrySettings = settings;
+      return { success: true, transcription: row };
+    };
+    window.electronAPI.processLocalReasoning = async () =>
+      assert.fail("a raw rule must not clean up");
+    useSettingsStore.setState({
+      appDictationRules: [
+        {
+          id: "r-notes",
+          enabled: true,
+          name: "Notes",
+          match: { kind: "app", appName: "Notes" },
+          style: { mode: "raw" },
+          overrides: { language: "fr" },
+        },
+      ],
+    });
+    await retry(row.id);
+    assert.equal(retrySettings.preferredLanguage, "fr");
+    assert.strictEqual(displayedRow, row);
+
+    // A rule that now turns translation off keeps the retry from translating, and
+    // has the audio read in the dictation language again.
+    const translated = { ...row, route_kind: "translation" };
+    window.electronAPI.getTranscriptionById = async () => ({
+      ...translated,
+      app_rule_id: "r-notes",
+    });
+    window.electronAPI.retryTranscription = async (_id, settings) => {
+      retrySettings = settings;
+      return { success: true, transcription: translated };
+    };
+    useSettingsStore.setState({
+      useDictationTranslation: true,
+      translationTargetLanguage: "de",
+      translationMode: "local",
+      translationModel: "test-model",
+      appDictationRules: [
+        {
+          id: "r-notes",
+          enabled: true,
+          name: "Notes",
+          match: { kind: "app", appName: "Notes" },
+          style: { mode: "raw" },
+          overrides: { translationTarget: "off" },
+        },
+      ],
+    });
+    await retry(row.id);
+    assert.equal(retrySettings.translationSourceLanguage, "en");
+    assert.strictEqual(displayedRow, translated);
+    useSettingsStore.setState({ appDictationRules: [], useDictationTranslation: false });
+    window.electronAPI.getTranscriptionById = getTranscriptionById;
 
     const chineseRaw = "這是繁體中文軟體";
     const chineseClean = "这是为什么？";

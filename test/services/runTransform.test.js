@@ -47,7 +47,6 @@ async function mount(t, settings = {}) {
       runTransformOnText({
         transformId: "polish",
         selectedText: SELECTION,
-        appCategory: null,
         signal: new AbortController().signal,
         ...options,
       }),
@@ -124,4 +123,37 @@ test("a transform with no usable model says why and sends nothing", async (t) =>
     if (issue) await assert.rejects(h.run(), { code: "TRANSFORM_NO_MODEL", messageKey: issue });
   }
   assert.equal(h.requests.length, 0);
+});
+
+test("a transform that follows Tone & Style takes the app's tone, or its rule's style", async (t) => {
+  const rule = (id, style) => ({
+    id,
+    enabled: true,
+    match: { kind: "site", urlHost: "example.com" },
+    style,
+  });
+  const h = await mount(t, {
+    ...OPENAI,
+    toneStyleEnabled: true,
+    toneStyles: { personal: "casual", work: "formal", email: "excited", other: "formal" },
+    appDictationRules: [
+      rule("custom", { mode: "custom", instruction: "Talk like a pirate" }),
+      rule("preset", { mode: "preset", tone: "very_casual" }),
+      rule("raw", { mode: "raw" }),
+    ],
+  });
+  const promptFor = async (matchedRuleId, transformId = "polish") => {
+    await h.run({ transformId, target: { appCategory: "email", matchedRuleId } });
+    return h.requests.at(-1).config.systemPrompt;
+  };
+  assert.match(await promptFor(null), /the user's email style: upbeat/);
+  assert.match(await promptFor("preset"), /the user's email style: very casual/);
+  assert.match(await promptFor("custom"), /in this style: Talk like a pirate\./);
+  assert.doesNotMatch(await promptFor("raw"), /Write the result in/);
+  assert.doesNotMatch(await promptFor("custom", "prompt-engineer"), /Write the result in/);
+
+  // Rules apply on their own, with the tones per kind of app off.
+  h.set({ toneStyleEnabled: false });
+  assert.match(await promptFor("custom"), /Talk like a pirate/);
+  assert.doesNotMatch(await promptFor(null), /Write the result in/);
 });

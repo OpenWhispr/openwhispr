@@ -4707,14 +4707,14 @@
       },
       "pill": {
         "identifying": "話者を識別中",
-        "notLabeled": "話者ラベルなし",
         "finalizing": "話者を確定中…",
         "justYou": "あなたのみ",
         "assumedHint": "2人と想定 — 違う場合は変更してください",
         "assumedHintAuto": "2人と想定 — それ以上は自動で検出されます",
         "speakersLabel": "話者数",
-        "labelToggle": "話者をラベル付け",
-        "toggleAria": "この録音の話者識別を切り替える",
+        "sharedMic": "共有マイク",
+        "sharedMicAria": "この録音でマイクを共有する複数の話者を識別する",
+        "sharedMicTooltip": "同じ部屋に2人以上いる場合に、録音停止後に話者を区別します",
         "incAria": "想定する話者数を増やす",
         "decAria": "想定する話者数を減らす"
       },
@@ -7664,7 +7664,102 @@
       "customPrompt": "テキスト補正にカスタムプロンプトを使用しているため、これらのトーンは音声入力に反映されません。アシスタントとチャットでは引き続き使われます。",
       "turnOnCleanup": "テキスト補正をオンにする",
       "enabled": "トーンとボイスを有効化",
-      "enabledDescription": "テキスト補正、アシスタント、チャットがアプリの種類ごとにあなたのトーンを使います。オフのときは標準のトーンになります。"
+      "enabledDescription": "テキスト補正、アシスタント、チャットがアプリの種類ごとにあなたのトーンを使います。オフのときは標準のトーンになります。",
+      "customPromptWithRules": "テキスト補正にカスタムプロンプトを使用しているため、カテゴリのトーンは音声入力に反映されません。下のアプリ・Webサイト別ルールは引き続き優先されます。"
+    },
+    "rules": {
+      "title": "アプリ・Webサイト別ルール",
+      "description": "特定のアプリやWebサイトごとに、文体・言語・翻訳・貼り付け動作を上書きします。",
+      "addRule": "ルールを追加",
+      "emptyTitle": "アプリやWebサイトのルールはまだありません",
+      "emptyDescription": "CursorやTerminalなどのアプリ、またはgithub.comなどのサイトにルールを追加して、文体の変更、テキスト補正のスキップ、出力方法の変更ができます。",
+      "saved": "ルールを保存しました",
+      "deleted": "ルールを削除しました",
+      "toggleRule": "{{name}}のルールを切り替え",
+      "kind": {
+        "app": "アプリ",
+        "site": "Webサイト"
+      },
+      "summary": {
+        "customStyle": "カスタムスタイル",
+        "raw": "そのまま（補正なし）",
+        "defaultStyle": "カテゴリのトーン",
+        "translationOff": "翻訳オフ",
+        "translateTo": "{{language}}に翻訳",
+        "copyOnly": "コピーのみ",
+        "autoPaste": "自動貼り付け",
+        "keepInClipboard": "クリップボードに保持",
+        "autoLanguage": "自動検出"
+      },
+      "styleModes": {
+        "inherit": "デフォルト",
+        "inheritSub": "カテゴリ",
+        "preset": "プリセット",
+        "presetSub": "トーン",
+        "custom": "カスタム",
+        "customSub": "スタイル指示",
+        "raw": "そのまま",
+        "rawSub": "補正なし"
+      },
+      "examples": {
+        "technical": "技術向け",
+        "bullets": "箇条書き",
+        "concise": "簡潔"
+      },
+      "overrides": {
+        "title": "詳細オーバーライド",
+        "summary": "言語・翻訳・貼り付け",
+        "language": "言語",
+        "translation": "翻訳",
+        "delivery": "出力方法",
+        "deliveryDefault": "デフォルト",
+        "deliveryPaste": "貼り付け",
+        "deliveryCopyOnly": "コピーのみ",
+        "keepInClipboard": "貼り付け後もクリップボードにテキストを保持する",
+        "globalDefault": "グローバル設定",
+        "forceOff": "強制オフ",
+        "translationRunsOn": "翻訳の実行先：{{provider}}",
+        "translationUnavailable": "翻訳が設定されていないため、ここでの音声入力は元の言語のままになります。設定 → AIモデル → 翻訳 で設定してください。"
+      },
+      "dialog": {
+        "addTitle": "ルールを追加",
+        "editTitle": "ルールを編集",
+        "subtitle": "特定のアプリやWebサイト向けの文体と動作を設定します。",
+        "targetLabel": "アプリまたはWebサイト",
+        "targetPlaceholder": "アプリを検索、またはドメインを入力（例: github.com）",
+        "clearTarget": "選択をクリア",
+        "websites": "Webサイト",
+        "installed": "インストール済み",
+        "matchWebsite": "Webサイト {{host}} を対象にする",
+        "matchCustomApp": "アプリ「{{name}}」を対象にする",
+        "websiteHint": "macOSではドメイン名、Windows/Linuxではページタイトルでブラウザタブを一致させます。",
+        "writingStyle": "文体・スタイル",
+        "customPlaceholder": "このアプリでのスタイル指示を入力（通常のテキスト補正に加えて適用されます）...",
+        "examplesLabel": "例:",
+        "rawDescription": "テキスト補正をスキップし、文字起こし結果をそのまま出力します。",
+        "saveRule": "ルールを保存",
+        "duplicateTarget": "{{name}} のルールは既に存在します。",
+        "cleanupOffHint": "テキスト補正が現在オフのため、プリセットとカスタムスタイルはオンにすると有効になります。言語・翻訳・出力設定はそのまま適用されます。",
+        "customEmptyHint": "スタイル指示を入力するか、「デフォルト」に切り替えて詳細設定のみを保存してください。",
+        "inheritNeedsOverrideHint": "スタイルを選択するか、下の詳細オーバーライドを1つ以上設定してください。",
+        "targetNeededHint": "このルールを保存するには、アプリまたはWebサイトを選択してください。",
+        "customNeededHint": "このルールを保存するには、スタイルを入力してください。",
+        "discardTitle": "保存されていない変更があります",
+        "discardDescription": "既存のルールを開くと、ここで入力した内容は破棄されます。",
+        "discard": "破棄",
+        "keepEditing": "編集を続ける"
+      },
+      "edit": "編集",
+      "undo": "元に戻す",
+      "limitReached": "ルールの最大数（{{max}}件）に達しました。追加するには既存のルールを削除してください。",
+      "examplePrompts": {
+        "technical": "簡潔な技術文書として整形してください。コード識別子、ファイルパス、CLIフラグはそのまま維持してください。",
+        "bullets": "見やすいMarkdownの箇条書きで整形し、各項目を短く具体的にしてください。",
+        "concise": "短く簡潔に、余計な言い回しや挨拶を省いてください。"
+      },
+      "cleanupOff": "テキスト補正がオフのため、ルールの文体は適用されません。言語・翻訳・出力の設定は引き続き適用されます。",
+      "customPrompt": "文体を設定したルールでは、テキスト補正のカスタムプロンプトの代わりにその文体が使われます。",
+      "customStyleLimited": "ローカルのテキスト補正モデルでは、カスタムスタイルが反映されないことがあります。プリセットのトーンを使うか、クラウドの補正モデルを選択してください。"
     }
   },
   "productHelp": {

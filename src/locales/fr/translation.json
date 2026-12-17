@@ -5377,14 +5377,14 @@
       },
       "pill": {
         "identifying": "Identification des intervenants",
-        "notLabeled": "Intervenants non étiquetés",
         "finalizing": "Finalisation des intervenants…",
         "justYou": "Juste vous",
         "assumedHint": "2 par défaut — ajustez si plus",
         "assumedHintAuto": "2 par défaut — les autres sont détectés automatiquement",
         "speakersLabel": "Intervenants",
-        "labelToggle": "Étiqueter les intervenants",
-        "toggleAria": "Activer l'identification des intervenants pour cet enregistrement",
+        "sharedMic": "Micro partagé",
+        "sharedMicAria": "Identifier plusieurs personnes partageant votre micro pour cet enregistrement",
+        "sharedMicTooltip": "Pour deux personnes ou plus dans la même pièce : sépare leurs voix une fois l'enregistrement arrêté",
         "incAria": "Augmenter le nombre d'intervenants attendus",
         "decAria": "Diminuer le nombre d'intervenants attendus"
       },
@@ -7694,7 +7694,102 @@
       "customPrompt": "Vous utilisez un prompt personnalisé pour la correction de texte, donc ces tons ne s'appliquent pas à votre dictée. L'assistant et les chats les utilisent toujours.",
       "turnOnCleanup": "Activer la correction de texte",
       "enabled": "Tons et voix activés",
-      "enabledDescription": "La correction de texte, l'assistant et les chats utilisent votre ton pour chaque type d'app. Si c'est désactivé, le ton standard s'applique."
+      "enabledDescription": "La correction de texte, l'assistant et les chats utilisent votre ton pour chaque type d'app. Si c'est désactivé, le ton standard s'applique.",
+      "customPromptWithRules": "Vous utilisez un prompt personnalisé pour la correction de texte, donc les tons par catégorie ne s'appliquent pas à votre dictée. Les règles d'apps et de sites ci-dessous restent prioritaires."
+    },
+    "rules": {
+      "title": "Règles par app et site web",
+      "description": "Personnalisez le style d'écriture, la langue, la traduction ou le collage pour des apps et sites précis.",
+      "addRule": "Ajouter une règle",
+      "emptyTitle": "Aucune règle d'app ou de site",
+      "emptyDescription": "Ajoutez une règle pour des apps comme Cursor ou Terminal, ou des sites comme github.com, afin d'ajuster le style, d'ignorer la correction ou de modifier l'insertion.",
+      "saved": "Règle enregistrée",
+      "deleted": "Règle supprimée",
+      "toggleRule": "Activer/désactiver la règle pour {{name}}",
+      "kind": {
+        "app": "App",
+        "site": "Site web"
+      },
+      "summary": {
+        "customStyle": "Style personnalisé",
+        "raw": "Brut (sans correction)",
+        "defaultStyle": "Ton de catégorie",
+        "translationOff": "Traduction désactivée",
+        "translateTo": "Traduire en {{language}}",
+        "copyOnly": "Copier uniquement",
+        "autoPaste": "Collage automatique",
+        "keepInClipboard": "Garder dans le presse-papiers",
+        "autoLanguage": "Détection auto"
+      },
+      "styleModes": {
+        "inherit": "Par défaut",
+        "inheritSub": "Catégorie",
+        "preset": "Préréglage",
+        "presetSub": "Ton",
+        "custom": "Personnalisé",
+        "customSub": "Consigne",
+        "raw": "Brut",
+        "rawSub": "Sans correction"
+      },
+      "examples": {
+        "technical": "Technique",
+        "bullets": "Puces",
+        "concise": "Concis"
+      },
+      "overrides": {
+        "title": "Plus de paramètres",
+        "summary": "Langue, traduction, collage",
+        "language": "Langue",
+        "translation": "Traduction",
+        "delivery": "Insertion",
+        "deliveryDefault": "Par défaut",
+        "deliveryPaste": "Coller",
+        "deliveryCopyOnly": "Copier seul.",
+        "keepInClipboard": "Garder le texte dans le presse-papiers après le collage",
+        "globalDefault": "Réglage global",
+        "forceOff": "Désactiver",
+        "translationRunsOn": "Traduction effectuée par : {{provider}}",
+        "translationUnavailable": "La traduction n'est pas configurée, donc la dictée reste ici dans sa langue d'origine. Configurez-la dans Paramètres → Modèles IA → Traduction."
+      },
+      "dialog": {
+        "addTitle": "Ajouter une règle",
+        "editTitle": "Modifier la règle",
+        "subtitle": "Personnalisez le style et le comportement pour une app ou un site précis.",
+        "targetLabel": "App ou site web",
+        "targetPlaceholder": "Rechercher une app ou saisir un site (ex. github.com)",
+        "clearTarget": "Effacer la sélection",
+        "websites": "Sites web",
+        "installed": "Installées",
+        "matchWebsite": "Cibler le site {{host}}",
+        "matchCustomApp": "Cibler l'app « {{name}} »",
+        "websiteHint": "Détecte les onglets par domaine sur macOS et par titre du site sur Windows et Linux.",
+        "writingStyle": "Style d'écriture",
+        "customPlaceholder": "Décrivez le style souhaité (appliqué en plus de la correction standard)...",
+        "examplesLabel": "Exemples :",
+        "rawDescription": "Ignore la correction de texte et insère la transcription brute.",
+        "saveRule": "Enregistrer",
+        "duplicateTarget": "Une règle existe déjà pour {{name}}.",
+        "cleanupOffHint": "La correction de texte est désactivée : les styles prédéfinis et personnalisés s'appliqueront dès son activation. La langue, la traduction et l'insertion restent actives.",
+        "customEmptyHint": "Ajoutez une consigne de style ou choisissez Par défaut pour n'enregistrer que les paramètres.",
+        "inheritNeedsOverrideHint": "Choisissez un style ou ajoutez un paramètre ci-dessous pour enregistrer.",
+        "targetNeededHint": "Choisissez une app ou un site pour enregistrer cette règle.",
+        "customNeededHint": "Décrivez un style pour enregistrer cette règle.",
+        "discardTitle": "Vous avez des modifications non enregistrées",
+        "discardDescription": "Ouvrir la règle existante supprime ce que vous avez saisi ici.",
+        "discard": "Abandonner",
+        "keepEditing": "Continuer à modifier"
+      },
+      "edit": "Modifier",
+      "undo": "Annuler",
+      "limitReached": "Limite de {{max}} règles atteinte. Supprimez une règle existante pour en ajouter une.",
+      "examplePrompts": {
+        "technical": "Rédigez un texte technique concis. Conservez exactement les identifiants de code, chemins de fichiers et options CLI.",
+        "bullets": "Formatez en liste à puces Markdown claire, avec des points courts et actionnables.",
+        "concise": "Court, direct, sans mots de remplissage ni formules superflues."
+      },
+      "cleanupOff": "La correction de texte est désactivée, donc les styles d'écriture de vos règles ne s'appliquent pas. La langue, la traduction et l'insertion s'appliquent toujours.",
+      "customPrompt": "Les règles qui ont un style d'écriture l'utilisent à la place de votre prompt personnalisé de correction de texte.",
+      "customStyleLimited": "Les modèles locaux de correction de texte peuvent ignorer les styles personnalisés. Utilisez un ton prédéfini ou choisissez un modèle de correction cloud."
     }
   },
   "productHelp": {

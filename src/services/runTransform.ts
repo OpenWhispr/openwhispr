@@ -22,7 +22,11 @@ import {
 } from "../helpers/transforms";
 import { getLlmDictionaryWords } from "../utils/snippets";
 import { getAgentName } from "../utils/agentName";
-import { resolveDictationToneStyle, type ToneAppCategory } from "../config/toneStyle";
+import {
+  findAppRuleById,
+  resolveDictationToneStyle,
+  type DictationTargetResolution,
+} from "../config/toneStyle";
 import { transformToneSentence } from "../config/prompts/toneStyle";
 import { getTransformModelIssue } from "../components/toneStyle/dictationCleanup";
 import { assertReasoningAllowedByPolicy } from "./reasoningPolicy";
@@ -33,14 +37,15 @@ const MODEL_BUSY_WAIT_MS = 2000;
 export interface RunTransformOptions {
   transformId: string;
   selectedText: string;
-  appCategory?: ToneAppCategory | null;
+  /** The app the selection is in, for a transform that follows Tone & Style. */
+  target?: DictationTargetResolution | null;
   signal: AbortSignal;
 }
 
 export async function runTransformOnText({
   transformId,
   selectedText,
-  appCategory,
+  target,
   signal,
 }: RunTransformOptions): Promise<string> {
   // getSettings() already applies the active policy overlay.
@@ -96,10 +101,16 @@ export async function runTransformOnText({
   const usesJsonResponse = local;
   const marker = usesJsonResponse ? "" : createSelectionCompletionMarker();
   const dictionary = getLlmDictionaryWords(settings, { includeTriggers: true });
-  const toneSentence =
-    transform.respectToneStyle && settings.toneStyleEnabled
-      ? transformToneSentence(resolveDictationToneStyle(settings.toneStyles, appCategory ?? null))
-      : "";
+  const toneSentence = transform.respectToneStyle
+    ? transformToneSentence(
+        resolveDictationToneStyle(
+          settings.toneStyles,
+          target?.appCategory ?? null,
+          findAppRuleById(settings.appDictationRules, target?.matchedRuleId),
+          settings.toneStyleEnabled
+        )
+      )
+    : "";
 
   const systemPrompt = usesJsonResponse
     ? buildLocalTransformSystemPrompt({

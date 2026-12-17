@@ -751,6 +751,26 @@ test("a row with its own speech range that two speakers share becomes a row per 
   );
 });
 
+// Deepgram rows carry no end or speech onset, and their time is rounded while
+// the capture's isn't, so a first row can read as starting just before the audio.
+test("a first row rounded to just before the audio keeps its speaker", () => {
+  const manager = new DiarizationManager();
+  const speakersFrom = (startSec, options) =>
+    manager
+      .mergeWithTranscript(
+        [startSec - 0.0003, startSec + 5].map((timestamp) => ({
+          ...systemSegment(timestamp, "A row."),
+          timestampIsSpeechStart: false,
+        })),
+        [{ start: startSec, end: startSec + 9, speaker: "speaker_00" }],
+        options
+      )
+      .map((row) => row.speaker);
+
+  assert.deepEqual(speakersFrom(0), ["speaker_0", "speaker_0"]);
+  assert.deepEqual(speakersFrom(12, { diarizationStartSec: 12 }), ["speaker_0", "speaker_0"]);
+});
+
 test("a row without its own speech range is never split", () => {
   const manager = new DiarizationManager();
   const laterSpeakers = [

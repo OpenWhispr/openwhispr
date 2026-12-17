@@ -56,6 +56,12 @@ import {
 import { sarvamTranscriptLanguage } from "../utils/sarvam";
 import { refreshFourierOffer, savedAudioFourierAccount } from "../helpers/fourierPilotSelection";
 import { providerCleanupStandsIn } from "../helpers/dictationRouting";
+import {
+  applyAppRuleOverrides,
+  findAppRuleById,
+  hasEnabledAppRules,
+  resolveDictationToneStyle,
+} from "../config/toneStyle";
 import { handleMeetingRecordingRequest } from "../helpers/meetingRecordingRequest";
 import { useMeetingNoteSession } from "../hooks/useMeetingNoteSession";
 import {
@@ -877,7 +883,25 @@ export default function ControlPanel({
   const retryTranscription = useCallback(
     async (id: number, options?: { isRecover?: boolean }) => {
       try {
-        const s = getSettings();
+        const savedSettings = getSettings();
+        // The app rule the dictation ran with applies again: its language, style
+        // and translation.
+        const saved = hasEnabledAppRules(savedSettings.appDictationRules)
+          ? await window.electronAPI.getTranscriptionById?.(id)
+          : null;
+        const rule = findAppRuleById(savedSettings.appDictationRules, saved?.app_rule_id);
+        const ruleStopsTranslation = rule?.overrides?.translationTarget === "off";
+        const withRule = (settings: typeof savedSettings) =>
+          applyAppRuleOverrides(
+            settings,
+            rule,
+            saved?.route_kind === "translation" && !rule?.overrides?.translationTarget
+          ).settings;
+        const ruleToneStyle = rule
+          ? resolveDictationToneStyle(savedSettings.toneStyles, null, rule, false)
+          : null;
+        const cleansUp = useCleanupModel && rule?.style.mode !== "raw";
+        const s = withRule(savedSettings);
         const managed = getManagedTranscriptionResolution();
         if (managed?.kind === "error") {
           toast({
@@ -921,7 +945,9 @@ export default function ControlPanel({
           cohereModel: s.cohereModel,
           whisperModel: s.whisperModel,
           preferredLanguage: s.preferredLanguage,
-          translationSourceLanguage: s.translationSourceLanguage,
+          translationSourceLanguage: ruleStopsTranslation
+            ? s.preferredLanguage
+            : s.translationSourceLanguage,
           keyterms:
             s.cloudTranscriptionProvider === "sarvam"
               ? getEffectiveDictionaryWords(s)
@@ -933,8 +959,9 @@ export default function ControlPanel({
         });
         if (result.success && result.transcription) {
           const rawText = result.transcription.text;
-          const translationRequested = result.transcription.route_kind === "translation";
-          if (!sameOwner() && (translationRequested || useCleanupModel)) return;
+          const translationRequested =
+            result.transcription.route_kind === "translation" && !ruleStopsTranslation;
+          if (!sameOwner() && (translationRequested || cleansUp)) return;
           const requestedLanguage =
             (translationRequested ? s.translationSourceLanguage : s.preferredLanguage) || "auto";
           const transcriptLanguage =
@@ -966,7 +993,7 @@ export default function ControlPanel({
                 import("../stores/settingsStore"),
               ]);
               if (!sameOwner()) return;
-              const settings = getEffectiveSettings();
+              const settings = withRule(getEffectiveSettings());
               const agentName = getAgentName();
               const route = resolveReasoningRoute(rawText, settings, agentName, false, true);
               if (route.kind === "translation") {
@@ -1000,6 +1027,7 @@ export default function ControlPanel({
                           settings.chineseScriptPreference,
                           settings.englishVariantPreference
                         ),
+                        toneStyle: ruleToneStyle,
                       },
                       markScriptHandled
                     );
@@ -1079,7 +1107,7 @@ export default function ControlPanel({
           }
 
           // Apply AI reasoning if enabled
-          if (!handledTranslation && useCleanupModel && sameOwner()) {
+          if (!handledTranslation && cleansUp && sameOwner()) {
             try {
               const [
                 { default: ReasoningService },
@@ -1109,6 +1137,7 @@ export default function ControlPanel({
                   providerCleanupStandsIn(currentSettings, {
                     cleanupReachable: !!model || isCloud,
                     providerLlmAllowed: canUseAssemblyAiRewrite(),
+                    hasAppRuleStyle: Boolean(ruleToneStyle),
                   })
                     ? result.cleanedText.trim()
                     : "";
@@ -1129,6 +1158,7 @@ export default function ControlPanel({
                         disableThinking: currentSettings.cleanupDisableThinking,
                         reasoningEffort: currentSettings.cleanupReasoningEffort,
                         requireCompleteOutput: true,
+                        toneStyle: ruleToneStyle,
                       },
                       markScriptHandled
                     ));
