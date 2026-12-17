@@ -30,12 +30,10 @@ export const localProvider: InferenceProvider = {
         useSettingsStore.getState().customPrompts.cleanup
       ),
     });
-    const hasActiveToneOrStyle = Boolean(
-      config.toneStyle?.tone || config.toneStyle?.customStyle?.trim()
-    );
-    // Profiles that do not append cleanup suffixes (e.g. s1-mini) cannot apply a tone/style.
+    // A profile that can't take a tone (S1-mini) gives way only to one an app
+    // rule names. Tone & Style's own tones leave the model's trained request alone.
     const profile =
-      candidateProfile && (!hasActiveToneOrStyle || candidateProfile.appendsCleanupSuffixes)
+      candidateProfile?.appendsCleanupSuffixes || !config.toneStyle?.fromAppRule
         ? candidateProfile
         : null;
     if (profile) {
