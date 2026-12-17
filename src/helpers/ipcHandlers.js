@@ -2313,9 +2313,7 @@ class IPCHandlers {
     });
 
     ipcMain.handle("get-audio-storage-usage", async () => {
-      return this.audioStorageManager.getStorageUsage({
-        exceptTranscriptionIds: this.databaseManager.getOtherAccountTranscriptionIds(),
-      });
+      return this.audioStorageManager.getStorageUsage();
     });
 
     ipcMain.on(
@@ -2337,10 +2335,7 @@ class IPCHandlers {
     );
 
     ipcMain.handle("delete-all-audio", async () => {
-      // Another account's recordings stay, as with Clear history.
-      const result = this.audioStorageManager.deleteAllAudio({
-        exceptTranscriptionIds: this.databaseManager.getOtherAccountTranscriptionIds(),
-      });
+      const result = this.audioStorageManager.deleteAllAudio();
       // Only a failed directory listing fails without an ID, and it deleted nothing.
       if (result.failed && result.failedIds.length === 0) {
         return { deleted: result.deleted, failed: true };
@@ -7002,19 +6997,6 @@ class IPCHandlers {
     };
 
     handleProduct("retry-transcription", async (event, id, settings) => {
-      // The account, not its token: a rotated token is the same owner, and a
-      // local retry needs no sign-in at all.
-      const accountId = this.databaseManager.activeAccountId;
-      const assertRetryCurrent = () => {
-        if (this.databaseManager.activeAccountId !== accountId) {
-          throw Object.assign(
-            new Error("Authentication context changed during transcription retry"),
-            {
-              code: "AUTH_CONTEXT_CHANGED",
-            }
-          );
-        }
-      };
       const recording = this.databaseManager.getTranscriptionById(id);
       if (!recording) {
         return { success: false, error: "Audio file not found" };
@@ -7034,7 +7016,6 @@ class IPCHandlers {
             : undefined;
         const { resolveTranscriptionRoute, batchTranscriptionHttpError } =
           await import("./transcriptionRoute.ts");
-        assertRetryCurrent();
         const { convertBufferToWav, isWavFormat } = require("./ffmpegUtils");
         // Renderer pre-flight owns policy; retry re-routes stored audio through
         // whatever is selected NOW.
@@ -7286,7 +7267,6 @@ class IPCHandlers {
             }
           }
 
-          assertRetryCurrent();
           const formData = new FormData();
           formData.append("file", new Blob([uploadBuffer], { type: uploadType }), uploadName);
           if (provider === "xai") {
@@ -7338,7 +7318,6 @@ class IPCHandlers {
           };
         }
 
-        assertRetryCurrent();
         if (result?.success === false) {
           throw localTranscriptionFailure(result);
         }
@@ -7354,7 +7333,6 @@ class IPCHandlers {
 
         const operation = this._productRequestContext.getStore();
         operation.signal.throwIfAborted();
-        // A token rotated mid-decode leaves the verdict loading until its own lands.
         this.databaseManager.updateTranscriptionText(id, result.text, result.text);
         this.databaseManager.updateTranscriptionStatus(id, "completed");
         const providerName = result.source || "local";
@@ -7369,11 +7347,7 @@ class IPCHandlers {
         const updated = this.databaseManager.getTranscriptionById(id);
         if (updated) {
           setImmediate(() => {
-            if (
-              this.databaseManager.activeAccountId !== accountId ||
-              operation.dictationCleanupSignal?.aborted
-            )
-              return;
+            if (operation.dictationCleanupSignal?.aborted) return;
             const transcription = this.databaseManager.getTranscriptionById(id);
             if (!transcription) return;
             broadcastToWindows("transcription-updated", transcription);

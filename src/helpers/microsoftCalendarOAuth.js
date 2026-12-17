@@ -30,10 +30,7 @@ class MicrosoftCalendarOAuth {
     return process.env.MICROSOFT_CALENDAR_CLIENT_ID;
   }
 
-  // The login belongs to the account signed in when the connect started; one
-  // that finishes after a sign-out or account switch is dropped unsaved.
   startOAuthFlow({ signal } = {}) {
-    const accountId = this.databaseManager.activeAccountId ?? null;
     if (!this.getClientId()) {
       // Fail fast instead of opening the browser on a client_id=undefined URL
       // and hanging until the loopback flow times out.
@@ -79,17 +76,10 @@ class MicrosoftCalendarOAuth {
           );
         }
 
-        if ((this.databaseManager.activeAccountId ?? null) !== accountId) {
-          throw new OAuthFlowError(
-            "account_changed",
-            "The OpenWhispr account changed before the calendar connected"
-          );
-        }
         const fields = this._tokenFields(tokenData);
         const result = this.databaseManager.saveMicrosoftTokens({
           ...fields,
           microsoft_email: email,
-          account_id: accountId,
         });
         if (result?.success === false) {
           throw new OAuthFlowError(result.error, result.error);
