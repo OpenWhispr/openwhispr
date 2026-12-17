@@ -63,7 +63,8 @@ function ensureVoiceSchema(db) {
     CREATE TABLE IF NOT EXISTS voice_pending_confirmations (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       note_id INTEGER NOT NULL,
-      profile_id INTEGER NOT NULL,
+      profile_id INTEGER,
+      person TEXT,
       scope TEXT NOT NULL,
       lines TEXT NOT NULL,
       other_lines TEXT,
@@ -309,12 +310,19 @@ class VoiceStore {
     );
   }
 
-  queueConfirmation({ noteId, profileId, scope, lines, otherLines = [] }) {
+  queueConfirmation({ noteId, person = {}, scope, lines, otherLines = [] }) {
     const info = this.db
       .prepare(
-        "INSERT INTO voice_pending_confirmations (note_id, profile_id, scope, lines, other_lines) VALUES (?, ?, ?, ?, ?)"
+        "INSERT INTO voice_pending_confirmations (note_id, profile_id, person, scope, lines, other_lines) VALUES (?, ?, ?, ?, ?, ?)"
       )
-      .run(noteId, profileId, scope, JSON.stringify(lines || []), JSON.stringify(otherLines || []));
+      .run(
+        noteId,
+        person.profileId ?? null,
+        JSON.stringify(person),
+        scope,
+        JSON.stringify(lines || []),
+        JSON.stringify(otherLines || [])
+      );
     return Number(info.lastInsertRowid);
   }
 
@@ -325,7 +333,7 @@ class VoiceStore {
       .map((row) => ({
         id: row.id,
         noteId: row.note_id,
-        profileId: row.profile_id,
+        person: { ...safeParseObject(row.person), profileId: row.profile_id ?? null },
         scope: row.scope,
         lines: safeParse(row.lines),
         otherLines: safeParse(row.other_lines),
@@ -335,6 +343,15 @@ class VoiceStore {
 
   finishConfirmation(id) {
     this.db.prepare("DELETE FROM voice_pending_confirmations WHERE id = ?").run(id);
+  }
+
+  setConfirmationProfile(noteId, profileId, matches) {
+    for (const pending of this.pendingConfirmations(noteId)) {
+      if (pending.person.profileId != null || !matches(pending.person)) continue;
+      this.db
+        .prepare("UPDATE voice_pending_confirmations SET profile_id = ? WHERE id = ?")
+        .run(profileId, pending.id);
+    }
   }
 
   dropConfirmationsForNote(noteId) {
@@ -375,6 +392,15 @@ class VoiceStore {
       this.db.prepare("UPDATE speaker_profiles SET is_self = 0 WHERE is_self = 1").run();
       this.db.prepare("UPDATE speaker_profiles SET is_self = 1 WHERE id = ?").run(profileId);
     })();
+  }
+}
+
+function safeParseObject(value) {
+  try {
+    const parsed = JSON.parse(value || "{}");
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
   }
 }
 

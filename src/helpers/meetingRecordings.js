@@ -259,24 +259,16 @@ class MeetingRecordings {
     const manifest = this.getManifest(noteId, recordingId);
     const track = manifest?.tracks?.[source];
     if (!track || !(durationMs > 0)) return null;
-    const dir = this._dir(manifest.noteId, manifest.id);
-    const encoded = path.join(dir, track.file);
-    const raw = path.join(dir, `${source}.pcm`);
-    const input = fs.existsSync(encoded)
-      ? ["-i", encoded]
-      : fs.existsSync(raw)
-        ? ["-f", "s16le", "-ar", String(CAPTURE_RATE), "-ac", "1", "-i", raw]
-        : null;
-    if (!input) return null;
     const startSec = Math.max(0, offsetMs) / 1000;
     const durationSec = durationMs / 1000;
     const output =
       format === "f32"
         ? ["-f", "s16le", "-acodec", "pcm_s16le"]
         : ["-f", "wav", "-acodec", "pcm_s16le"];
-    const buffer = await runFfmpeg(
-      this._ffmpeg(),
-      [
+    const result = await this._runOnTrack(
+      manifest,
+      source,
+      (input) => [
         "-hide_banner",
         "-loglevel",
         "error",
@@ -294,18 +286,39 @@ class MeetingRecordings {
       ],
       { collect: true }
     );
-    if (format === "f32") return pcm16ToFloat32(buffer);
-    return buffer;
+    if (!result) return null;
+    return format === "f32" ? pcm16ToFloat32(result.output) : result.output;
+  }
+
+  async _runOnTrack(manifest, source, buildArgs, options) {
+    const input = this._inputArgs(manifest, source);
+    if (!input) return null;
+    try {
+      return { output: await runFfmpeg(this._ffmpeg(), buildArgs(input), options) };
+    } catch (error) {
+      const retry = this._inputArgs(manifest, source);
+      if (!retry || retry.join(" ") === input.join(" ")) throw error;
+      return { output: await runFfmpeg(this._ffmpeg(), buildArgs(retry), options) };
+    }
+  }
+
+  _inputArgs(manifest, source) {
+    const track = manifest?.tracks?.[source];
+    if (!track) return null;
+    const dir = this._dir(manifest.noteId, manifest.id);
+    const raw = path.join(dir, `${source}.pcm`);
+    if (fs.existsSync(raw)) {
+      return ["-f", "s16le", "-ar", String(CAPTURE_RATE), "-ac", "1", "-i", raw];
+    }
+    const encoded = path.join(dir, track.file);
+    return fs.existsSync(encoded) ? ["-i", encoded] : null;
   }
 
   async writeClip(noteId, recordingId, source, offsetMs, durationMs, outPath) {
     const manifest = this.getManifest(noteId, recordingId);
-    const track = manifest?.tracks?.[source];
-    if (!track) return false;
-    const encoded = path.join(this._dir(manifest.noteId, manifest.id), track.file);
-    if (!fs.existsSync(encoded)) return false;
+    if (!this._inputArgs(manifest, source)) return false;
     fs.mkdirSync(path.dirname(outPath), { recursive: true });
-    await runFfmpeg(this._ffmpeg(), [
+    const result = await this._runOnTrack(manifest, source, (input) => [
       "-hide_banner",
       "-loglevel",
       "error",
@@ -314,8 +327,7 @@ class MeetingRecordings {
       (Math.max(0, offsetMs) / 1000).toFixed(3),
       "-t",
       (durationMs / 1000).toFixed(3),
-      "-i",
-      encoded,
+      ...input,
       "-ac",
       "1",
       "-c:a",
@@ -326,7 +338,7 @@ class MeetingRecordings {
       "voip",
       outPath,
     ]);
-    return true;
+    return Boolean(result);
   }
 
   deleteNote(noteId) {

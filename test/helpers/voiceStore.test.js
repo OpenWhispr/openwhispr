@@ -76,7 +76,12 @@ test("deleting a person's voice data removes clips, rejections and queued confir
   const { store, profileId } = setup(t);
   store.addClip(clip(profileId, vec(1, 0, 0, 0)));
   store.addRejection({ profileId, noteId: 1, lineKey: "system|3|hi" });
-  store.queueConfirmation({ noteId: 1, profileId, scope: "line", lines: [{ text: "hi" }] });
+  store.queueConfirmation({
+    noteId: 1,
+    person: { profileId },
+    scope: "line",
+    lines: [{ text: "hi" }],
+  });
   store.addReview({ noteId: 1, lineKey: "k", appProfileId: profileId, answerProfileId: profileId });
   const removed = store.deleteClipsForProfile(profileId);
   assert.equal(removed.length, 1);
@@ -116,13 +121,15 @@ test("queued confirmations round-trip their lines", (t) => {
   const { store, profileId } = setup(t);
   const id = store.queueConfirmation({
     noteId: 7,
-    profileId,
+    person: { profileId, displayName: "Tomas" },
     scope: "speaker",
     lines: [{ source: "system", start: 1765900000000, end: 1765900003000, text: "a" }],
     otherLines: [{ source: "mic", start: 1765900001000, end: 1765900002000 }],
   });
   const [pending] = store.pendingConfirmations(7);
   assert.equal(pending.id, id);
+  assert.equal(pending.person.profileId, profileId);
+  assert.equal(pending.person.displayName, "Tomas");
   assert.equal(pending.scope, "speaker");
   assert.equal(pending.lines[0].text, "a");
   assert.equal(pending.otherLines.length, 1);
