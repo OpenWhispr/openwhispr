@@ -7,7 +7,6 @@ const {
   installBrowserGlobals,
   installHappyDom,
   installHookDom,
-  SIGNED_OUT_AUTH_MOCK,
 } = require("../lib/rendererTestHarness");
 const { installInteractiveDom } = require("../lib/interactiveDom");
 
@@ -101,7 +100,6 @@ for (const [boundary, nextScope] of [
     const container = installHookDom(t);
     const vite = await createRendererServer(t, {
       cachePrefix: "openwhispr-agent-chat-scope-test-",
-      mockModules: SIGNED_OUT_AUTH_MOCK,
     });
     const service = (await vite.ssrLoadModule("/services/ReasoningService.ts")).default;
     t.after(() => service.destroy());

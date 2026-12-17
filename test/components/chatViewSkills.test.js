@@ -2,11 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const React = require("react");
 const { until } = require("../lib/chatTurnHarness");
-const {
-  createRendererServer,
-  installBrowserGlobals,
-  SIGNED_OUT_AUTH_MOCK,
-} = require("../lib/rendererTestHarness");
+const { createRendererServer, installBrowserGlobals } = require("../lib/rendererTestHarness");
 const { installInteractiveDom } = require("../lib/interactiveDom");
 const { SKILLS_MOCKS, ariaLabel, click, findAll, settle } = require("../lib/skillsHarness");
 
@@ -16,7 +12,6 @@ const MOCKS = {
   "/ui/useToast": `export const useToast = () => ({ toast: () => {} });`,
   "/useInterruptedInteractions": `export function useInterruptedInteractions() {}`,
   "react-i18next": SKILLS_MOCKS["react-i18next"],
-  ...SIGNED_OUT_AUTH_MOCK,
   "/chatTurnEngine": `
     export function createChatTurnEngine(getOptions, sink) {
       globalThis.__chatStreamingOptions = getOptions();

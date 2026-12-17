@@ -5,7 +5,6 @@ const path = require("node:path");
 const React = require("react");
 const { renderToStaticMarkup } = require("react-dom/server");
 const {
-  SIGNED_OUT_AUTH_MOCK,
   addTeardown,
   createRendererServer,
   installBrowserGlobals,
@@ -27,7 +26,7 @@ async function renderChatStreaming(
   });
   const vite = await createRendererServer(t, {
     cachePrefix: "openwhispr-chat-streaming-tools-test-",
-    mockModules: { ...SIGNED_OUT_AUTH_MOCK, ...mockModules },
+    mockModules,
   });
   const [{ default: viteI18next }, { initReactI18next }] = await Promise.all([
     vite.ssrLoadModule("i18next"),

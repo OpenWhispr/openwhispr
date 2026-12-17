@@ -1,9 +1,5 @@
 const assert = require("node:assert/strict");
-const {
-  createRendererServer,
-  installBrowserGlobals,
-  SIGNED_OUT_AUTH_MOCK,
-} = require("./rendererTestHarness");
+const { createRendererServer, installBrowserGlobals } = require("./rendererTestHarness");
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 function deferred() {
   let resolve, reject;
@@ -62,17 +58,14 @@ async function setupChatTurns(t, electronAPI = {}, mockModules = {}, rendererOpt
   });
   const vite = await createRendererServer(t, {
     ...rendererOptions,
-    mockModules: { ...SIGNED_OUT_AUTH_MOCK, ...mockModules },
+    mockModules,
   });
   const store = await vite.ssrLoadModule("/stores/chatTurnStore.ts");
-  const policy = (await vite.ssrLoadModule("/stores/policyStore.ts")).usePolicyStore;
-  policy.setState({ status: "unmanaged", policy: null });
   (await vite.ssrLoadModule("/stores/settingsStore.ts")).useSettingsStore.setState({
     chatAgentMode: "self-hosted",
     chatAgentProvider: "lan",
     chatAgentModel: "qwen3-4b",
     chatAgentRemoteUrl: "http://127.0.0.1:11434/v1",
-    isSignedIn: false,
   });
   const reasoning = (await vite.ssrLoadModule("/services/ReasoningService.ts")).default;
   const streams = [];
@@ -88,7 +81,7 @@ async function setupChatTurns(t, electronAPI = {}, mockModules = {}, rendererOpt
     }
   );
   cleanup = () => {
-    store.resetForAccountChange();
+    store.resetChatTurns();
     streams.forEach((stream) => stream.resolve("late"));
     reasoning.destroy();
   };
@@ -102,6 +95,6 @@ async function setupChatTurns(t, electronAPI = {}, mockModules = {}, rendererOpt
       userName: null,
       ...overrides,
     });
-  return { store, state, send, streams, writes, rows, vite, policy, unmounts, reasoning };
+  return { store, state, send, streams, writes, rows, vite, unmounts, reasoning };
 }
 module.exports = { setupChatTurns, deferred, until, flush };

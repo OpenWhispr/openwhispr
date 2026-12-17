@@ -1,4 +1,4 @@
-const { withDevicePolicy } = require("./harness/devicePolicy");
+const { withHandlerState } = require("./harness/handlerState");
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const Module = require("node:module");
@@ -323,7 +323,7 @@ test.before(async (t) => {
   fakeThis.transcribeLocalFile = Ctor.prototype.transcribeLocalFile.bind(fakeThis);
   fakeThis._retireDisallowedProductWork =
     Ctor.prototype._retireDisallowedProductWork.bind(fakeThis);
-  Ctor.prototype.setupHandlers.call(withDevicePolicy(fakeThis));
+  Ctor.prototype.setupHandlers.call(withHandlerState(fakeThis));
   await fakeThis.refreshEffectivePolicy();
   retryHandler = handlers.get("retry-transcription");
   assert.ok(retryHandler, "retry-transcription must be registered");

@@ -1,4 +1,4 @@
-const { withDevicePolicy } = require("./harness/devicePolicy");
+const { withHandlerState } = require("./harness/handlerState");
 const { createSessionOwners } = require("./harness/sessionOwners");
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -108,7 +108,7 @@ test.before(() => {
   handlerThis = new Proxy(target, {
     get: (value, property) => (property in value ? value[property] : anything()),
   });
-  Ctor.prototype.setupHandlers.call(withDevicePolicy(handlerThis));
+  Ctor.prototype.setupHandlers.call(withHandlerState(handlerThis));
 });
 
 test.after(() => {
@@ -204,7 +204,7 @@ function setupOrukeet(t, accountId = "first-account") {
     t.mock.method(Ctor.prototype, method, () => {});
   }
   const ipc = new Ctor(
-    withDevicePolicy({
+    withHandlerState({
       databaseManager,
       parakeetManager,
       windowManager: { retireMeetingNotificationScope() {}, showDictationPanel() {} },

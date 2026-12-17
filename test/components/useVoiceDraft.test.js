@@ -4,7 +4,6 @@ const React = require("react");
 const path = require("node:path");
 const sourceRoot = process.env.OPENWHISPR_TEST_SOURCE || path.resolve(__dirname, "../..");
 const {
-  SIGNED_OUT_AUTH_MOCK,
   createRendererServer,
   installBrowserGlobals,
   installHookDom,
@@ -85,7 +84,6 @@ async function mountVoiceDraft(
   const vite = await createRendererServer(t, {
     cachePrefix: "openwhispr-voice-draft-test-",
     mockModules: {
-      ...SIGNED_OUT_AUTH_MOCK,
       "/services/fileTranscription": `
         export const transcribeFile = async (_path, config, _diarize, options) => {
           globalThis.__voiceDraftTranscribed.push({ ...config, requestId: options.requestId });

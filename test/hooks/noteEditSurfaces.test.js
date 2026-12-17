@@ -5,7 +5,6 @@ const { createRoot } = require("react-dom/client");
 const {
   createRendererServer,
   installBrowserGlobals,
-  SIGNED_OUT_AUTH_MOCK,
   userTextOf,
 } = require("../lib/rendererTestHarness");
 const { installInteractiveDom } = require("../lib/interactiveDom");
@@ -112,7 +111,6 @@ for (const surface of ["note chat", "agent window"]) {
         const container = installInteractiveDom(t);
         const vite = await createRendererServer(t, {
           mockModules: {
-            ...SIGNED_OUT_AUTH_MOCK,
             "/ui/useToast": `export function useToast() { return { toast() {} }; }`,
             "/chat/ChatInput": `export function ChatInput() { return null; }`,
           },

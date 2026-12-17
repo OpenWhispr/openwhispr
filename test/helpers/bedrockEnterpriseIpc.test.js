@@ -1,4 +1,4 @@
-const { withDevicePolicy } = require("./harness/devicePolicy");
+const { withHandlerState } = require("./harness/handlerState");
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const Module = require("node:module");
@@ -186,7 +186,7 @@ test.before(() => {
   const IPCHandlers = require(handlersModulePath);
   const Ctor = IPCHandlers.default || IPCHandlers;
   handlerContext = buildFakeThis();
-  Ctor.prototype.setupHandlers.call(withDevicePolicy(handlerContext));
+  Ctor.prototype.setupHandlers.call(withHandlerState(handlerContext));
   assert.ok(handlers.get("test-enterprise-connection"));
   assert.ok(handlers.get("process-enterprise-reasoning"));
   assert.ok(listeners.get("enterprise-reasoning-cancel"));

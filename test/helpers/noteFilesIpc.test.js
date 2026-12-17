@@ -2,7 +2,7 @@
 // Most cases use an in-memory stand-in; deletion-result coverage also runs the
 // real SQLite database so tombstones and relocated rows follow production rules.
 const { createSessionOwners } = require("./harness/sessionOwners");
-const { withDevicePolicy } = require("./harness/devicePolicy");
+const { withHandlerState } = require("./harness/handlerState");
 const { readSource } = require("./harness/sourceText");
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -244,7 +244,7 @@ test.before(() => {
   target = Object.create(IPCHandlers.prototype);
   // Device policy and outside any product request, as set-active-account-scope
   // runs in the app, so it can ask the auth server whose bearer this is.
-  withDevicePolicy(target);
+  withHandlerState(target);
   target._productRequestContext = new (require("node:async_hooks").AsyncLocalStorage)();
   target._buildSpeakerMappings = () => ({});
   registerHandlers();

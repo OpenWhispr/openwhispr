@@ -613,7 +613,6 @@ class IPCHandlers {
     this.microsoftCalendarManager = managers.microsoftCalendarManager;
     this.appleCalendarManager = managers.appleCalendarManager;
     this.meetingDetectionEngine = managers.meetingDetectionEngine;
-    this._remoteProductRetirement = new AbortController();
     this.audioTapManager = managers.audioTapManager;
     this.linuxPortalAudioManager = managers.linuxPortalAudioManager;
     this.windowsLoopbackAudioManager = managers.windowsLoopbackAudioManager;
@@ -5682,11 +5681,7 @@ class IPCHandlers {
               maxOutputTokens: config?.maxTokens || 4096,
               ...(useTemperature ? { temperature: config?.temperature ?? 0.3 } : {}),
               abortSignal: AbortSignal.any(
-                [
-                  abortSignal,
-                  this._productRequestContext.getStore()?.signal,
-                  this._remoteProductRetirement.signal,
-                ].filter(Boolean)
+                [abortSignal, this._productRequestContext.getStore()?.signal].filter(Boolean)
               ),
               ...(disableNestedRetries ? { maxRetries: 0 } : {}),
             });

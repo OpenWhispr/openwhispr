@@ -14,7 +14,7 @@ const Module = require("node:module");
 // First: its electron stub is what DatabaseManager loads against.
 const { createDb } = require("./harness/db.js");
 const { call } = require("./harness/cliBridge.js");
-const { withDevicePolicy } = require("./harness/devicePolicy");
+const { withHandlerState } = require("./harness/handlerState");
 
 const handlersModulePath = require.resolve("../../src/helpers/ipcHandlers");
 const originalLoad = Module._load;
@@ -132,7 +132,7 @@ test.before(() => {
   const fakeThis = new Proxy(target, {
     get: (value, property) => (property in value ? value[property] : anything()),
   });
-  Ctor.prototype.setupHandlers.call(withDevicePolicy(fakeThis));
+  Ctor.prototype.setupHandlers.call(withHandlerState(fakeThis));
   backgroundProductRequest = target.productEvents.request;
   handleAuthTokenChange = (state) => Ctor.prototype._handleAuthTokenChange.call(fakeThis, state);
 });

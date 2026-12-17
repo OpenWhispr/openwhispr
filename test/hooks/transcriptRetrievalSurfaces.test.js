@@ -5,7 +5,6 @@ const { createRoot } = require("react-dom/client");
 const {
   createRendererServer,
   installBrowserGlobals,
-  SIGNED_OUT_AUTH_MOCK,
   userTextOf,
 } = require("../lib/rendererTestHarness");
 const { installInteractiveDom } = require("../lib/interactiveDom");
@@ -78,7 +77,6 @@ for (const surface of ["note chat", "agent window"]) {
       const container = installInteractiveDom(t);
       const vite = await createRendererServer(t, {
         mockModules: {
-          ...SIGNED_OUT_AUTH_MOCK,
           "/ui/useToast": `export function useToast() { return { toast() {} }; }`,
           "/chat/ChatInput": `export function ChatInput() { return null; }`,
         },
@@ -253,7 +251,7 @@ for (const boundary of ["grounding", "tool"]) {
       },
     });
     const container = installInteractiveDom(t);
-    const vite = await createRendererServer(t, { mockModules: SIGNED_OUT_AUTH_MOCK });
+    const vite = await createRendererServer(t, {});
     const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
     const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
     usePolicyStore.setState({ status: "unmanaged", policy: null });
@@ -333,7 +331,7 @@ test("the note chat sends a transcript whole when it fits the model, else a prev
     },
   });
   const container = installInteractiveDom(t);
-  const vite = await createRendererServer(t, { mockModules: SIGNED_OUT_AUTH_MOCK });
+  const vite = await createRendererServer(t, {});
   const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
   const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
   usePolicyStore.setState({ status: "unmanaged", policy: null });

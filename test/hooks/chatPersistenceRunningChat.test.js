@@ -5,7 +5,6 @@ const {
   createRendererServer,
   installBrowserGlobals,
   installHookDom,
-  SIGNED_OUT_AUTH_MOCK,
 } = require("../lib/rendererTestHarness");
 
 // useChatPersistence mounted for real against an in-memory stand-in for the
@@ -138,7 +137,6 @@ async function mountPersistence(
   const container = installHookDom(t);
   const vite = await createRendererServer(t, {
     cachePrefix: "openwhispr-chat-persistence-test-",
-    mockModules: SIGNED_OUT_AUTH_MOCK,
   });
   if (mockStreaming) await (await vite.ssrLoadModule("/i18n.ts")).default.changeLanguage("en");
   const { useChatPersistence } = await vite.ssrLoadModule("/components/chat/useChatPersistence.ts");

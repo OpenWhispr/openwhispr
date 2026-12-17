@@ -2,11 +2,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const React = require("react");
 const { createRoot } = require("react-dom/client");
-const {
-  createRendererServer,
-  installBrowserGlobals,
-  SIGNED_OUT_AUTH_MOCK,
-} = require("../lib/rendererTestHarness");
+const { createRendererServer, installBrowserGlobals } = require("../lib/rendererTestHarness");
 const { installInteractiveDom } = require("../lib/interactiveDom");
 
 for (const boundary of [
@@ -90,7 +86,7 @@ for (const boundary of [
       },
     });
     const container = installInteractiveDom(t);
-    const vite = await createRendererServer(t, { mockModules: SIGNED_OUT_AUTH_MOCK });
+    const vite = await createRendererServer(t, {});
     const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
     const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
     usePolicyStore.setState({ status: "unmanaged", policy: null });

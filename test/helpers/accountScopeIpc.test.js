@@ -1,4 +1,4 @@
-const { withDevicePolicy } = require("./harness/devicePolicy");
+const { withHandlerState } = require("./harness/handlerState");
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -173,7 +173,7 @@ test.before(() => {
   const Ctor = IPCHandlers.default || IPCHandlers;
   ipcPrototype = Ctor.prototype;
   fakeThis = buildFakeThis();
-  Ctor.prototype.setupHandlers.call(withDevicePolicy(fakeThis));
+  Ctor.prototype.setupHandlers.call(withHandlerState(fakeThis));
   handleAuthTokenChange = (state) => {
     tokenState = { ...state };
     return Ctor.prototype._handleAuthTokenChange.call(fakeThis, state);

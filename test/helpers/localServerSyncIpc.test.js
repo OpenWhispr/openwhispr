@@ -1,4 +1,4 @@
-const { withDevicePolicy } = require("./harness/devicePolicy");
+const { withHandlerState } = require("./harness/handlerState");
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -100,7 +100,7 @@ test.before(() => {
   };
   target._hasActiveAccountScope = () => target.signedIn;
   Ctor.prototype.setupHandlers.call(
-    withDevicePolicy(
+    withHandlerState(
       new Proxy(target, {
         get: (value, property) => (property in value ? value[property] : anything()),
       })

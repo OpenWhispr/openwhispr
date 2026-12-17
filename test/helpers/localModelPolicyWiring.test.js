@@ -6,7 +6,7 @@ const path = require("node:path");
 const Module = require("node:module");
 const { managedPolicy } = require("./harness/policyFixtures");
 const { deferred } = require("./harness/deferred");
-const { withDevicePolicy } = require("./harness/devicePolicy");
+const { withHandlerState } = require("./harness/handlerState");
 const { createSessionOwners } = require("./harness/sessionOwners");
 const { productOperationAllowed } = require("../../src/helpers/productPolicy");
 
@@ -181,7 +181,7 @@ function build({ device } = {}) {
   const IPCHandlers = require(handlersModulePath);
   const Ctor = IPCHandlers.default || IPCHandlers;
   Ctor.prototype._initLocalModelPolicy.call(fakeThis, llmManager);
-  withDevicePolicy(fakeThis);
+  withHandlerState(fakeThis);
   if (device) target.managedDevicePolicy = { getSnapshot: () => device, subscribe: () => () => {} };
   Ctor.prototype.setupHandlers.call(fakeThis);
   target._stopMeetingForPolicy = (reason) => stoppedMeetings.push(reason);

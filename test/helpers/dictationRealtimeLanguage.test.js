@@ -1,4 +1,4 @@
-const { withDevicePolicy } = require("./harness/devicePolicy");
+const { withHandlerState } = require("./harness/handlerState");
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { EventEmitter } = require("node:events");
@@ -160,7 +160,7 @@ function scenario(t) {
   };
   const IPCHandlers = require(handlersModulePath);
   IPCHandlers.prototype.setupHandlers.call(
-    withDevicePolicy(
+    withHandlerState(
       new Proxy(target, {
         get: (value, property) => (property in value ? value[property] : anything()),
       })
