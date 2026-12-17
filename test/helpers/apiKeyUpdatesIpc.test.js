@@ -1103,6 +1103,35 @@ test("gemini: idle warm connection closes on timeout and active start cancels th
   assert.equal(target.geminiStreaming.isConnected, false);
 });
 
+test("gemini: repeat warmup clamps idle timer to remaining warm lifetime and idle closes never emit renderer errors", async () => {
+  target.geminiStreaming = null;
+  invoke("save-gemini-key", "A");
+  notifications.length = 0;
+
+  await invoke("gemini-streaming-warmup", { mode: "byok", idleTimeoutMs: 5000 });
+  assert.equal(target.geminiStreaming.isConnected, true);
+
+  // Backdate connectedAt so only ~35ms of the 90s warm window remains; a repeat
+  // warmup requesting 5000ms must clamp to the remaining warm age instead of extending.
+  const { MAX_WARM_SOCKET_AGE_MS } = require("../../src/helpers/geminiLiveStreaming");
+  target.geminiStreaming.connectedAt = Date.now() - (MAX_WARM_SOCKET_AGE_MS - 35);
+  const repeat = await invoke("gemini-streaming-warmup", { mode: "byok", idleTimeoutMs: 5000 });
+  assert.equal(repeat.alreadyWarm, true);
+
+  // An unexpected error/session-end on an idle warm socket must not reach the renderer.
+  target.geminiStreaming.onSessionEnd?.({ text: "" });
+  target.geminiStreaming.onError?.(new Error("Connection lost (code: 1008)"));
+  assert.deepEqual(
+    notifications.filter(
+      ([, channel]) => channel === "gemini-error" || channel === "gemini-session-end"
+    ),
+    []
+  );
+
+  await new Promise((resolve) => setTimeout(resolve, 90));
+  assert.equal(target.geminiStreaming.isConnected, false);
+});
+
 test("gemini: a warm socket never crosses between managed and BYOK", async (t) => {
   withManagedApi(t);
   target.geminiStreaming = null;

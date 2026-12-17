@@ -11,6 +11,7 @@ const {
   GEMINI_GATEWAY_PROTOCOL,
   MAX_MEETING_COMPLETED_SEGMENTS,
   MAX_WARM_SOCKET_AGE_MS,
+  GEMINI_WARM_IDLE_TIMEOUT_MS,
   SESSION_ROTATE_AGE_MS,
   SESSION_FORCE_ROTATE_AGE_MS,
   GATEWAY_MEETING_PREEMPT_MS,
@@ -679,26 +680,19 @@ test("errors: byok never retries a 1011 close (there is no token to re-mint)", a
   );
 });
 
-test("an unexpected close hands the transcript over and reports the loss once", async () => {
-  await withServer(
-    async ({ streaming }) => {
-      const errors = [];
-      const sessionEnds = [];
-      streaming.onError = (err) => errors.push(err.message);
-      streaming.onSessionEnd = (data) => sessionEnds.push(data);
-
-      await streaming.connect({ token: "t", mode: "byok" });
-      streaming.sendAudio(FRAME);
-      await new Promise((resolve) => setTimeout(resolve, 60));
-
-      // The open turn's partial is handed over with the finalized text.
-      assert.deepEqual(sessionEnds, [{ text: "half a sentence and the rest" }]);
-      // Distinct from the pre-ready failure, and without the raw server reason.
-      assert.deepEqual(errors, ["Connection lost (code: 1011)"]);
-      assert.equal(streaming.isConnected, false);
-    },
-    (socket, message) => {
+test("an unexpected close hands the transcript over and reports the loss once after reconnect retries exhaust", async () => {
+  const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  await new Promise((resolve) => server.once("listening", resolve));
+  let connections = 0;
+  server.on("connection", (socket) => {
+    const conn = ++connections;
+    socket.on("message", (data) => {
+      const message = JSON.parse(data.toString());
       if (message.setup) {
+        if (conn > 1) {
+          socket.close(1011, "Upstream still unavailable");
+          return;
+        }
         socket.send(JSON.stringify({ setupComplete: {} }));
         return;
       }
@@ -710,8 +704,32 @@ test("an unexpected close hands the transcript over and reports the loss once", 
         JSON.stringify({ serverContent: { interimInputTranscription: { text: "and the rest" } } })
       );
       setTimeout(() => socket.close(1011, "Token has expired"), 10);
-    }
-  );
+    });
+  });
+
+  const streaming = new GeminiLiveStreaming({ reconnectBackoffMs: [0, 0, 0] });
+  streaming.buildWebSocketUrl = ({ token }) =>
+    `ws://127.0.0.1:${server.address().port}/?t=${token}`;
+
+  try {
+    const errors = [];
+    const sessionEnds = [];
+    streaming.onError = (err) => errors.push(err.message);
+    streaming.onSessionEnd = (data) => sessionEnds.push(data);
+
+    await streaming.connect({ token: "t", mode: "byok" });
+    streaming.sendAudio(FRAME);
+    await new Promise((resolve) => setTimeout(resolve, 120));
+
+    // Initial socket + 3 bounded reconnect attempts, then hands over accumulated text once.
+    assert.equal(connections, 4);
+    assert.deepEqual(sessionEnds, [{ text: "half a sentence and the rest" }]);
+    assert.deepEqual(errors, ["Connection lost (code: 1011)"]);
+    assert.equal(streaming.isConnected, false);
+  } finally {
+    streaming.cleanup();
+    await new Promise((resolve) => server.close(resolve));
+  }
 });
 
 test("a transient hotkey click after a completed turn settles in ~450ms instead of stalling 3s", async () => {
@@ -2199,6 +2217,332 @@ test("online speakerDiarization extension: sent only on gateway, omitted on dire
     ]);
 
     await client.disconnect({ commit: false });
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("warm socket age and idle timeout stay safely below Google's 120s inactivity timeout", () => {
+  assert.equal(MAX_WARM_SOCKET_AGE_MS, 90 * 1000);
+  assert.equal(GEMINI_WARM_IDLE_TIMEOUT_MS, 90 * 1000);
+  assert.ok(MAX_WARM_SOCKET_AGE_MS < 120 * 1000);
+});
+
+test("mid-dictation 1008 inactivity close transparently reconnects in BYOK mode, preserves partial, and replays buffered audio", async () => {
+  const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  await new Promise((resolve) => server.once("listening", resolve));
+  let connections = 0;
+  let conn2AudioFrames = 0;
+  server.on("connection", (socket) => {
+    const conn = ++connections;
+    socket.on("message", (raw) => {
+      const msg = JSON.parse(raw.toString());
+      if (msg.setup) {
+        // Delay setupComplete slightly on conn 2 so audio sent mid-recovery buffers and replays.
+        const delay = conn === 2 ? 35 : 0;
+        setTimeout(() => socket.send(JSON.stringify({ setupComplete: {} })), delay);
+        return;
+      }
+      if (conn === 1 && msg.realtimeInput?.audio) {
+        socket.send(
+          JSON.stringify({ serverContent: { inputTranscription: { text: "First minute." } } })
+        );
+        socket.send(
+          JSON.stringify({
+            serverContent: { interimInputTranscription: { text: "Second minute in flight" } },
+          })
+        );
+        setTimeout(() => socket.close(1008, "Session closed due to client inactivity."), 10);
+      }
+      if (conn === 2 && msg.realtimeInput?.audio) {
+        conn2AudioFrames += 1;
+        if (conn2AudioFrames === 1) {
+          socket.send(
+            JSON.stringify({
+              serverContent: { inputTranscription: { text: "and keeps going smoothly." } },
+            })
+          );
+          socket.send(JSON.stringify({ serverContent: { generationComplete: true } }));
+        }
+      }
+    });
+  });
+
+  const streaming = new GeminiLiveStreaming({ reconnectBackoffMs: [0, 10, 20] });
+  streaming.buildWebSocketUrl = () => `ws://127.0.0.1:${server.address().port}/ws`;
+  const finals = [];
+  const errors = [];
+  streaming.onFinalTranscript = (text) => finals.push(text);
+  streaming.onError = (err) => errors.push(err.message);
+
+  try {
+    await streaming.connect({ mode: "byok", token: "byok-key" });
+    streaming.sendAudio(LOUD_FRAME);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+
+    // Audio arriving while socket 2 is still handshaking buffers and flushes once ready.
+    assert.equal(streaming.isRotating, true);
+    assert.equal(streaming.sendAudio(LOUD_FRAME), false);
+
+    await new Promise((resolve) => setTimeout(resolve, 90));
+    assert.equal(connections, 2);
+    assert.equal(streaming.isConnected, true);
+    assert.equal(errors.length, 0);
+    assert.ok(conn2AudioFrames >= 1, "buffered audio must replay onto recovered socket");
+    assert.ok(
+      finals.includes("First minute. Second minute in flight"),
+      "open partial is promoted to final so live preview never drops pre-drop words"
+    );
+
+    const result = await streaming.disconnect();
+    assert.equal(result.text, "First minute. Second minute in flight and keeps going smoothly.");
+  } finally {
+    streaming.cleanup();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("mid-dictation 1006 close in managed mode re-mints token with rotated=true and disables partial inline cleanup", async () => {
+  const server = new WebSocketServer({
+    host: "127.0.0.1",
+    port: 0,
+    handleProtocols: (protocols) =>
+      protocols.has(GEMINI_GATEWAY_PROTOCOL) ? GEMINI_GATEWAY_PROTOCOL : false,
+  });
+  await new Promise((resolve) => server.once("listening", resolve));
+  let connections = 0;
+  server.on("connection", (socket) => {
+    const conn = ++connections;
+    socket.on("message", (raw) => {
+      const msg = JSON.parse(raw.toString());
+      if (msg.setup) {
+        socket.send(JSON.stringify({ setupComplete: {} }));
+        return;
+      }
+      if (conn === 1 && msg.realtimeInput?.audio) {
+        socket.send(
+          JSON.stringify({ serverContent: { inputTranscription: { text: "Before drop." } } })
+        );
+        setTimeout(() => socket.terminate(), 10);
+      }
+      if (conn === 2 && msg.realtimeInput?.audio) {
+        socket.send(
+          JSON.stringify({ serverContent: { inputTranscription: { text: "After recovery." } } })
+        );
+        socket.send(JSON.stringify({ serverContent: { generationComplete: true } }));
+      }
+    });
+  });
+
+  const gatewayUrl = `ws://127.0.0.1:${server.address().port}/v1/gemini/live`;
+  const streaming = new GeminiLiveStreaming({ reconnectBackoffMs: [0, 10, 20] });
+  const refreshCalls = [];
+  const errors = [];
+  streaming.onError = (err) => errors.push(err.message);
+
+  try {
+    await streaming.connect({
+      mode: "openwhispr",
+      token: "gw_token_drop_1_123456",
+      websocketUrl: gatewayUrl,
+      expectCleanup: true,
+      refreshToken: async (opts) => {
+        refreshCalls.push(opts);
+        return { token: "gw_token_drop_2_123456", websocketUrl: gatewayUrl, cleanup: true };
+      },
+    });
+    streaming.sendAudio(LOUD_FRAME);
+    await new Promise((resolve) => setTimeout(resolve, 90));
+
+    assert.equal(connections, 2);
+    assert.deepEqual(refreshCalls, [{ rotated: true }]);
+    assert.equal(streaming._expectGatewayCleanup, false);
+    assert.equal(errors.length, 0);
+
+    streaming.sendAudio(LOUD_FRAME);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    const finalized = await streaming.finalizeAndWait();
+    assert.equal(finalized.text, "Before drop. After recovery.");
+    assert.equal(finalized.cleanup, null);
+  } finally {
+    streaming.cleanup();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("non-recoverable close code (1007) fails immediately without retrying and preserves transcript", async () => {
+  const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  await new Promise((resolve) => server.once("listening", resolve));
+  let connections = 0;
+  server.on("connection", (socket) => {
+    connections += 1;
+    socket.on("message", (raw) => {
+      const msg = JSON.parse(raw.toString());
+      if (msg.setup) {
+        socket.send(JSON.stringify({ setupComplete: {} }));
+        return;
+      }
+      if (msg.realtimeInput?.audio) {
+        socket.send(
+          JSON.stringify({ serverContent: { inputTranscription: { text: "Kept before 1007." } } })
+        );
+        setTimeout(() => socket.close(1007, "Invalid payload"), 10);
+      }
+    });
+  });
+
+  const streaming = new GeminiLiveStreaming({ reconnectBackoffMs: [0, 0, 0] });
+  streaming.buildWebSocketUrl = () => `ws://127.0.0.1:${server.address().port}/ws`;
+  const errors = [];
+  const sessionEnds = [];
+  streaming.onError = (err) => errors.push(err.message);
+  streaming.onSessionEnd = (data) => sessionEnds.push(data);
+
+  try {
+    await streaming.connect({ mode: "byok", token: "byok-key" });
+    streaming.sendAudio(LOUD_FRAME);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+
+    assert.equal(connections, 1, "1007 must not trigger reconnect attempts");
+    assert.deepEqual(sessionEnds, [{ text: "Kept before 1007." }]);
+    assert.deepEqual(errors, ["Connection lost (code: 1007)"]);
+  } finally {
+    streaming.cleanup();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("goAway proactively rotates active dictation, closes idle warm socket quietly, and signals meeting expiry", async () => {
+  const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  await new Promise((resolve) => server.once("listening", resolve));
+  let connections = 0;
+  server.on("connection", (socket) => {
+    const conn = ++connections;
+    socket.on("message", (raw) => {
+      const msg = JSON.parse(raw.toString());
+      if (msg.setup) {
+        socket.send(JSON.stringify({ setupComplete: {} }));
+        return;
+      }
+      if (conn === 1 && msg.realtimeInput?.audio) {
+        socket.send(
+          JSON.stringify({
+            serverContent: { interimInputTranscription: { text: "Before goAway" } },
+          })
+        );
+        socket.send(JSON.stringify({ goAway: { timeLeft: "50s" } }));
+      }
+      if (conn === 1 && msg.realtimeInput?.audioStreamEnd) {
+        socket.send(
+          JSON.stringify({ serverContent: { inputTranscription: { text: "Before goAway." } } })
+        );
+        socket.send(JSON.stringify({ serverContent: { generationComplete: true } }));
+      }
+      if (conn === 2 && msg.realtimeInput?.audio) {
+        socket.send(
+          JSON.stringify({ serverContent: { inputTranscription: { text: "After goAway." } } })
+        );
+        socket.send(JSON.stringify({ serverContent: { generationComplete: true } }));
+      }
+    });
+  });
+
+  const makeClient = () => {
+    const client = new GeminiLiveStreaming();
+    client.buildWebSocketUrl = () => `ws://127.0.0.1:${server.address().port}/ws`;
+    return client;
+  };
+
+  try {
+    // 1. Active dictation rotates proactively on goAway.
+    const dictation = makeClient();
+    await dictation.connect({ mode: "byok", token: "k" });
+    dictation.sendAudio(LOUD_FRAME);
+    await new Promise((resolve) => setTimeout(resolve, 90));
+    assert.equal(connections, 2);
+    assert.equal(dictation.isConnected, true);
+    dictation.sendAudio(LOUD_FRAME);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.deepEqual(await dictation.disconnect(), { text: "Before goAway. After goAway." });
+
+    // 2. Idle warm socket closes quietly on goAway without emitting errors.
+    const idle = makeClient();
+    const idleErrors = [];
+    idle.onError = (err) => idleErrors.push(err);
+    await idle.connect({ mode: "byok", token: "k" });
+    const connsBeforeIdleGoAway = connections;
+    idle.handleMessage(JSON.stringify({ goAway: { timeLeft: "30s" } }));
+    assert.equal(idle.isConnected, false);
+    assert.equal(connections, connsBeforeIdleGoAway);
+    assert.equal(idleErrors.length, 0);
+
+    // 3. Meeting mode emits proactive onSessionExpired on goAway.
+    const meeting = makeClient();
+    const expiredEvents = [];
+    meeting.onSessionExpired = (info) => expiredEvents.push(info);
+    await meeting.connect({ mode: "byok", token: "k", meetingMode: true });
+    meeting.handleMessage(JSON.stringify({ goAway: { timeLeft: "50s" } }));
+    assert.deepEqual(expiredEvents, [{ proactive: true }]);
+    await meeting.disconnect({ commit: false });
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("disconnect(commit: false) cancels reconnect backoff without opening a rogue socket, and close after finalize settles without reconnecting", async () => {
+  const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  await new Promise((resolve) => server.once("listening", resolve));
+  let connections = 0;
+  server.on("connection", (socket) => {
+    const conn = ++connections;
+    socket.on("message", (raw) => {
+      const msg = JSON.parse(raw.toString());
+      if (msg.setup) {
+        if (conn === 2) {
+          socket.close(1011, "Temporary error");
+          return;
+        }
+        socket.send(JSON.stringify({ setupComplete: {} }));
+        return;
+      }
+      if (conn === 1 && msg.realtimeInput?.audio) {
+        setTimeout(() => socket.close(1008, "Session closed due to client inactivity."), 10);
+      }
+      if (conn === 3 && msg.realtimeInput?.audioStreamEnd) {
+        socket.close(1008, "Closed right after audioStreamEnd");
+      }
+    });
+  });
+
+  const makeClient = (opts) => {
+    const client = new GeminiLiveStreaming(opts);
+    client.buildWebSocketUrl = () => `ws://127.0.0.1:${server.address().port}/ws`;
+    return client;
+  };
+
+  try {
+    // Attempt 1 fails immediately (conn 2), then attempt 2 sleeps in 200ms backoff.
+    // Cancelling during backoff must resolve promptly and never dial conn 3.
+    const cancelling = makeClient({ reconnectBackoffMs: [0, 200, 200] });
+    await cancelling.connect({ mode: "byok", token: "k" });
+    cancelling.sendAudio(LOUD_FRAME);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    assert.equal(connections, 2);
+
+    const t0 = Date.now();
+    await cancelling.disconnect({ commit: false });
+    assert.ok(Date.now() - t0 < 150, "cancel should interrupt backoff immediately");
+    await new Promise((resolve) => setTimeout(resolve, 230));
+    assert.equal(connections, 2, "cancelled recovery must not open a rogue socket");
+
+    // Close arriving after finalize() (audioStreamEnd sent) must settle without reconnecting.
+    const finalizing = makeClient({ reconnectBackoffMs: [0, 0, 0] });
+    await finalizing.connect({ mode: "byok", token: "k" });
+    finalizing.sendAudio(LOUD_FRAME);
+    assert.equal(connections, 3);
+    const result = await finalizing.disconnect({ commit: true });
+    assert.equal(result.text, "");
+    assert.equal(connections, 3, "close after audioStreamEnd must not trigger reconnect");
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

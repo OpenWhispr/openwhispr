@@ -338,6 +338,8 @@ const DeepgramStreaming = require("./deepgramStreaming");
 const {
   GeminiLiveStreaming,
   GEMINI_LIVE_MODEL,
+  MAX_WARM_SOCKET_AGE_MS,
+  GEMINI_WARM_IDLE_TIMEOUT_MS,
   resolveGeminiLiveModel,
 } = require("./geminiLiveStreaming");
 const CortiStreaming = require("./cortiStreaming");
@@ -20115,6 +20117,7 @@ class IPCHandlers {
     });
 
     let geminiStreamingStartInProgress = false;
+    let geminiRecordingActive = false;
     let geminiSendDropCount = 0;
     let geminiStartAudio = [];
     let geminiStartAudioBytes = 0;
@@ -20148,8 +20151,14 @@ class IPCHandlers {
       };
       streaming.onPartialTranscript = (text) => emit("gemini-partial-transcript", text);
       streaming.onFinalTranscript = (text) => emit("gemini-final-transcript", text);
-      streaming.onError = (error) => emit("gemini-error", error.message);
-      streaming.onSessionEnd = (data) => emit("gemini-session-end", data);
+      streaming.onError = (error) => {
+        if (!geminiRecordingActive || geminiStreamingStartInProgress) return;
+        emit("gemini-error", error.message);
+      };
+      streaming.onSessionEnd = (data) => {
+        if (!geminiRecordingActive || geminiStreamingStartInProgress) return;
+        emit("gemini-session-end", data);
+      };
       return streaming;
     };
 
@@ -20275,8 +20284,6 @@ class IPCHandlers {
       return geminiConnectInFlight;
     };
 
-    let geminiRecordingActive = false;
-
     const clearGeminiIdleTimer = () => {
       if (this._geminiIdleTimer) {
         clearTimeout(this._geminiIdleTimer);
@@ -20287,8 +20294,21 @@ class IPCHandlers {
     const startGeminiIdleTimer = (timeoutMs) => {
       clearGeminiIdleTimer();
       if (geminiRecordingActive) return;
-      const effectiveTimeout = timeoutMs === undefined ? DICTATION_IDLE_TIMEOUT_MS : timeoutMs;
-      if (effectiveTimeout === null || effectiveTimeout <= 0) return;
+      const requested = timeoutMs === undefined ? GEMINI_WARM_IDLE_TIMEOUT_MS : timeoutMs;
+      if (requested === null || requested <= 0) return;
+      let effectiveTimeout = requested;
+      const connectedAt = this.geminiStreaming?.connectedAt;
+      if (typeof connectedAt === "number") {
+        const remainingWarmMs = Math.max(0, MAX_WARM_SOCKET_AGE_MS - (Date.now() - connectedAt));
+        effectiveTimeout = Math.min(effectiveTimeout, remainingWarmMs);
+      }
+      if (effectiveTimeout <= 0) {
+        if (this.geminiStreaming?.isConnected) {
+          debugLogger.debug("Closing expired Gemini Live warmup connection", {}, "streaming");
+          this.geminiStreaming.disconnect({ commit: false }).catch(() => {});
+        }
+        return;
+      }
       this._geminiIdleTimer = setTimeout(() => {
         this._geminiIdleTimer = null;
         if (geminiRecordingActive || !this.geminiStreaming?.isConnected) return;
@@ -20415,6 +20435,9 @@ class IPCHandlers {
         if (!this.geminiStreaming) return;
         const sent = this.geminiStreaming.sendAudio(Buffer.from(audioBuffer));
         if (!sent) {
+          if (this.geminiStreaming.isRotating && this.geminiStreaming.bufferingAudio) {
+            return;
+          }
           geminiSendDropCount++;
           if (geminiSendDropCount <= 3 || geminiSendDropCount % 50 === 0) {
             debugLogger.warn(
