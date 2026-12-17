@@ -2510,11 +2510,6 @@ class DatabaseManager {
       if (!this.db) throw new Error("Database not initialized");
       // Grouped in SQL so the row count is bounded by distinct days rather than
       // by dictations; summarizeAnalyticsDays still owns every derived figure.
-      // Whatever the history above it can show: the active account's and
-      // unattributed counters, and signed out only the unattributed ones.
-      const accountFilter = null
-        ? "AND (account_id IS NULL OR account_id = ?)"
-        : "AND account_id IS NULL";
       const days = this.db
         .prepare(
           `SELECT local_date AS date,
@@ -2525,10 +2520,10 @@ class DatabaseManager {
                   SUM(CASE WHEN spoken_duration_ms > 0 THEN word_count ELSE 0 END)
                     AS coveredWords
            FROM analytics_events
-           WHERE deleted_at IS NULL ${accountFilter}
+           WHERE deleted_at IS NULL
            GROUP BY local_date`
         )
-        .all(...(null ? [null] : []));
+        .all();
       return summarizeAnalyticsDays(days);
     } catch (error) {
       debugLogger.error("Error reading analytics summary", { error: error.message }, "database");
@@ -2558,74 +2553,22 @@ class DatabaseManager {
       if (!this.db) {
         throw new Error("Database not initialized");
       }
-      // Clear history clears the active account's history. Another account's
-      // rows, and the cloud copies only its token can delete, stay.
-      const clearedIds = this.db.prepare(`SELECT id FROM transcriptions WHERE deleted_at IS NULL`);
-      // A tombstone is the clearing account's to push. Its token can only delete
-      // its own cloud's copy, so a legacy row's copy in another account's stays.
-      const tombstone = this.db.prepare(
-        `UPDATE transcriptions SET deleted_at = datetime('now'), sync_status = 'pending', account_id = COALESCE(account_id, ?) WHERE cloud_id IS NOT NULL AND deleted_at IS NULL`
-      );
-      const hardDelete = this.db.prepare(`DELETE FROM transcriptions WHERE cloud_id IS NULL`);
-      // One rule decides every row: a counter the cloud never received is
-      // erased outright, and only a counter it did receive leaves a tombstone
-      // behind for the delete pusher.
-      //
-      // It matters in both directions. Tombstoning a row that was never
-      // uploaded sent its event id to the server on the next pass — for an
-      // account that never turned Insights sync on, that was the only
-      // analytics traffic it ever produced, and the server stores a row per id
-      // it is asked to delete. Hard-deleting a row that *was* uploaded stranded
-      // it in the cloud with nothing left on the device to erase it, which is
-      // what signing out before clearing used to do.
-      //
-      // Like the history itself, only the active account's counters (and
-      // unattributed ones) are cleared; another account's stay with its history.
-      const hardDeleteLocalAnalytics = this.db.prepare(
-        `DELETE FROM analytics_events
-         WHERE account_id IS NULL
-            OR (account_id = ? AND sync_status <> 'synced' AND deleted_at IS NULL)`
-      );
-      const tombstoneSyncedAnalytics = this.db.prepare(
-        `UPDATE analytics_events
-         SET deleted_at = ?, sync_status = 'pending'
-         WHERE account_id = ? AND sync_status = 'synced' AND deleted_at IS NULL`
-      );
-      const countSyncedAnalytics = this.db.prepare(
-        "SELECT COUNT(*) AS count FROM analytics_events WHERE account_id = ? AND sync_status = 'synced'"
-      );
-      const queueAnalyticsClear = this.db.prepare(
-        `INSERT INTO analytics_clear_requests (account_id, cleared_through, synced)
-         VALUES (?, ?, 0)
-         ON CONFLICT(account_id) DO UPDATE SET
-           cleared_through = MAX(analytics_clear_requests.cleared_through, excluded.cleared_through),
-           synced = 0`
-      );
-      // The cutoff keeps the history backfill from rebuilding cleared counters.
-      // Unattributed rows were cleared too, so they get one of their own.
-      const updateClearState = this.db.prepare(
-        `INSERT INTO analytics_account_clear_state (account_scope, cleared_through)
-         VALUES (?, ?)
-         ON CONFLICT(account_scope) DO UPDATE SET
-           cleared_through = MAX(analytics_account_clear_state.cleared_through, excluded.cleared_through)`
-      );
       const clearedThrough = new Date().toISOString();
       const clearAll = this.db.transaction(() => {
-        const ids = clearedIds.all().map((row) => row.id);
-        const cleared = tombstone.run(null).changes + hardDelete.run().changes;
-        updateClearState.run("", clearedThrough);
-        if (null) updateClearState.run(null, clearedThrough);
-        // The account-wide cutoff is what erases rows this device no longer
-        // has — another device's uploads. It is only meaningful once this
-        // account has actually put something in the cloud; queueing it for an
-        // account that never synced would be a bare request to the analytics
-        // API from a user who never opted in.
-        const hasSyncedRows = null && countSyncedAnalytics.get(null).count > 0;
-        tombstoneSyncedAnalytics.run(clearedThrough, null);
-        hardDeleteLocalAnalytics.run(null);
-        if (hasSyncedRows) {
-          queueAnalyticsClear.run(null, clearedThrough);
-        }
+        const ids = this.db
+          .prepare("SELECT id FROM transcriptions WHERE deleted_at IS NULL")
+          .all()
+          .map((row) => row.id);
+        const cleared = this.db.prepare("DELETE FROM transcriptions").run().changes;
+        this.db
+          .prepare(
+            `INSERT INTO analytics_account_clear_state (account_scope, cleared_through)
+             VALUES ('', ?)
+             ON CONFLICT(account_scope) DO UPDATE SET
+               cleared_through = MAX(analytics_account_clear_state.cleared_through, excluded.cleared_through)`
+          )
+          .run(clearedThrough);
+        this.db.prepare("DELETE FROM analytics_events").run();
         return { cleared, ids };
       });
       return { ...clearAll(), success: true };
@@ -2643,48 +2586,20 @@ class DatabaseManager {
       if (!this.db) {
         throw new Error("Database not initialized");
       }
-      // Resolve the cutoff once so the ids we report are exactly the rows we purge.
       const cutoff = this.db
         .prepare("SELECT datetime('now', ?) AS cutoff")
         .get(`-${retentionDays} days`).cutoff;
-      // As with Clear history: another account's rows wait for that account.
-      const expired = this.db
-        .prepare(`SELECT id FROM transcriptions WHERE deleted_at IS NULL AND created_at < ?`)
-        .all(cutoff)
-        .map((row) => row.id);
-
-      const tombstone = this.db.prepare(
-        `UPDATE transcriptions SET deleted_at = datetime('now'), sync_status = 'pending', account_id = COALESCE(account_id, ?) WHERE cloud_id IS NOT NULL AND deleted_at IS NULL AND created_at < ?`
-      );
-      const hardDelete = this.db.prepare(
-        `DELETE FROM transcriptions WHERE cloud_id IS NULL AND created_at < ?`
-      );
-      // Counters follow the transcripts they describe, on the same cutoff and
-      // in the same transaction. Matched on created_at, never occurred_at:
-      // created_at uses the same SQLite timestamp format as the cutoff.
-      //
-      // Same rule as clearTranscriptions: only a row the cloud actually holds
-      // leaves a tombstone. Attribution alone is not enough — every dictation
-      // made while signed in carries an account_id whether or not Insights
-      // sync was ever turned on, so tombstoning on that basis shipped the event
-      // ids of a user who never opted in.
-      const tombstoneSyncedAnalytics = this.db.prepare(
-        `UPDATE analytics_events
-         SET deleted_at = datetime('now'), sync_status = 'pending'
-         WHERE sync_status = 'synced' AND deleted_at IS NULL AND created_at < ? AND account_id = ?`
-      );
-      const purgeUnsyncedAnalytics = this.db.prepare(
-        `DELETE FROM analytics_events
-         WHERE (account_id IS NULL OR (account_id = ? AND sync_status <> 'synced'))
-           AND deleted_at IS NULL AND created_at < ?`
-      );
+      let expired = [];
       let analyticsPurged = 0;
       this.db.transaction(() => {
-        tombstone.run(null, cutoff);
-        hardDelete.run(cutoff);
-        analyticsPurged =
-          tombstoneSyncedAnalytics.run(cutoff, null).changes +
-          purgeUnsyncedAnalytics.run(null, cutoff).changes;
+        expired = this.db
+          .prepare("SELECT id FROM transcriptions WHERE deleted_at IS NULL AND created_at < ?")
+          .all(cutoff)
+          .map((row) => row.id);
+        this.db.prepare("DELETE FROM transcriptions WHERE created_at < ?").run(cutoff);
+        analyticsPurged = this.db
+          .prepare("DELETE FROM analytics_events WHERE created_at < ?")
+          .run(cutoff).changes;
       })();
       return { ids: expired, analyticsPurged };
     } catch (error) {
@@ -2702,18 +2617,9 @@ class DatabaseManager {
       if (!this.db) {
         throw new Error("Database not initialized");
       }
-      const row = this.db
-        .prepare(`SELECT cloud_id, deleted_at FROM transcriptions WHERE id = ?`)
-        .get(id);
-      if (!row || row.deleted_at) return { success: false, id };
-      // As with Clear history, the tombstone is the deleter's to push.
-      const result = row.cloud_id
-        ? this.db
-            .prepare(
-              "UPDATE transcriptions SET deleted_at = datetime('now'), sync_status = 'pending', account_id = COALESCE(account_id, ?) WHERE id = ? AND deleted_at IS NULL"
-            )
-            .run(null, id)
-        : this.db.prepare("DELETE FROM transcriptions WHERE id = ?").run(id);
+      const result = this.db
+        .prepare("DELETE FROM transcriptions WHERE id = ? AND deleted_at IS NULL")
+        .run(id);
       return { success: result.changes > 0, id };
     } catch (error) {
       debugLogger.error("Error deleting transcription", { error: error.message }, "database");
@@ -4083,11 +3989,6 @@ class DatabaseManager {
     }
   }
 
-  // that workspace's. A row made for it meanwhile (the active workspace was
-  // The row is marked as the account's default, which it stays across
-  // ownership moved on, and the server made a new one) takes the mark; the
-  // v8 supersedes the old per-account split. Keep note and conversation ids
-  // stable so attachments, links, messages and the file ledger remain valid.
   _foldLocalData() {
     const db = this.db;
     const target = this.getPrivateSpaceId();
@@ -4182,7 +4083,52 @@ class DatabaseManager {
      DROP TABLE IF EXISTS device_accounts;
      UPDATE google_calendar_tokens SET account_id=NULL,legacy_unattributed=0;
      UPDATE microsoft_calendar_tokens SET account_id=NULL,legacy_unattributed=0;
-     UPDATE transcriptions SET account_id=NULL;
+     DELETE FROM transcriptions WHERE deleted_at IS NOT NULL;
+     UPDATE transcriptions SET account_id=NULL,legacy_unattributed=0,cloud_id=NULL;
+     UPDATE agent_conversations SET legacy_unattributed=0;
+     DELETE FROM analytics_events WHERE deleted_at IS NOT NULL;
+     UPDATE analytics_events SET account_id=NULL;
+     DELETE FROM analytics_clear_requests;
+     INSERT INTO analytics_account_clear_state (account_scope, cleared_through)
+       SELECT '', MAX(cleared_through) FROM analytics_account_clear_state WHERE true
+       HAVING MAX(cleared_through) IS NOT NULL
+       ON CONFLICT(account_scope) DO UPDATE SET cleared_through = excluded.cleared_through;
+     DELETE FROM analytics_account_clear_state WHERE account_scope <> '';
+     DELETE FROM assistant_note_undo;
+     UPDATE connector_actions SET account_id='local-device';
+     DELETE FROM skills WHERE deleted_at IS NOT NULL;
+     UPDATE skills SET cloud_id=NULL;
+     DELETE FROM custom_dictionary WHERE deleted_at IS NOT NULL;
+     DELETE FROM snippets WHERE deleted_at IS NOT NULL;
+    `);
+    const dictionary = new Map();
+    for (const row of db
+      .prepare("SELECT id,word,source FROM custom_dictionary ORDER BY id")
+      .all()) {
+      const keeper = dictionary.get(foldKey(row.word));
+      if (!keeper) {
+        dictionary.set(foldKey(row.word), row);
+        continue;
+      }
+      if (row.source === "manual" && keeper.source !== "manual") {
+        db.prepare("UPDATE custom_dictionary SET source='manual' WHERE id=?").run(keeper.id);
+        keeper.source = "manual";
+      }
+      db.prepare("DELETE FROM custom_dictionary WHERE id=?").run(row.id);
+    }
+    const snippets = new Set();
+    for (const row of db
+      .prepare("SELECT id,trigger FROM snippets ORDER BY julianday(updated_at) DESC, id DESC")
+      .all()) {
+      if (snippets.has(foldKey(row.trigger))) {
+        db.prepare("DELETE FROM snippets WHERE id=?").run(row.id);
+      } else {
+        snippets.add(foldKey(row.trigger));
+      }
+    }
+    db.exec(`
+     UPDATE custom_dictionary SET account_id=NULL,legacy_unattributed=0,cloud_id=NULL,shared_at=NULL,shared_at_dirty=0;
+     UPDATE snippets SET account_id=NULL,legacy_unattributed=0,cloud_id=NULL;
     `);
     db.prepare("DELETE FROM spaces WHERE id<>?").run(target);
     this.ensureDefaultFolders(target);
