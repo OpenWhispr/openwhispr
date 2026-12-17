@@ -97,7 +97,7 @@ export function isParakeetModel(model) {
 // supported". Broad on purpose: a false match costs one more request, a missed
 // one fails every dictation.
 const UNSUPPORTED_PROMPT_ERROR_RE =
-  /\bprompts?\b.{0,40}\b(?:not\s+(?:supported|accepted|allowed|permitted)|unsupported|unrecognized|unknown|unexpected|forbidden|invalid\s+(?:field|parameter|argument))\b|\b(?:does\s+not\s+(?:take|accept|support)|unsupported|unknown|unexpected|unrecognized)\b.{0,40}\bprompts?\b/is;
+  /\bprompts?\b.{0,40}\b(?:(?:not|(?:is|are)n't)\s+(?:supported|accepted|allowed|permitted)|unsupported|unrecognized|unknown|unexpected|forbidden|invalid\s+(?:field|parameter|argument))\b|\b(?:do(?:es)?(?:\s+not|n't)\s+(?:take|accept|support)|unsupported|unknown|unexpected|unrecognized)\b.{0,40}\bprompts?\b/is;
 
 export function isUnsupportedPromptError(status, body) {
   return (
