@@ -414,3 +414,20 @@ test("quitting stops starts still in progress and leaves a live recording to its
   await startPromise;
   assert.deepEqual(await quitting, [{ status: "fulfilled", value: { success: true } }]);
 });
+
+test("audio from the main process belongs to the live session; a renderer must own it", async () => {
+  const owner = createOwnerWebContents();
+  const other = createOwnerWebContents();
+  const lifecycle = createMeetingTranscriptionLifecycle({
+    start: async () => ({ success: true }),
+    stop: async () => ({ success: true }),
+  });
+
+  assert.equal(lifecycle.owns(null), false);
+  await lifecycle.startSession({ sessionId: "meeting-1", ownerWebContents: owner, options: {} });
+  assert.equal(lifecycle.owns(null), true);
+  assert.equal(lifecycle.owns(owner), true);
+  assert.equal(lifecycle.owns(other), false);
+  await lifecycle.stopSession("meeting-1");
+  assert.equal(lifecycle.owns(null), false);
+});

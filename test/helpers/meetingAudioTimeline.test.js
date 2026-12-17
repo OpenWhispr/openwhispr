@@ -26,6 +26,7 @@ function harness({ native = true, local = false } = {}) {
   let now = 0;
   let onChunk;
   const ipc = {};
+  const owner = {};
   const pcm = [];
   const live = [];
   const streamed = [];
@@ -47,9 +48,6 @@ function harness({ native = true, local = false } = {}) {
     recordChunk(audible);
   };
   const context = {
-    effectivePolicyManager: { getCurrent: () => ({ success: true, managed: false }) },
-    app: { getVersion: () => "1.11.1" },
-    productOperationAllowed: require("../../src/helpers/productPolicy").productOperationAllowed,
     meetingConnectionOptions: null,
     meetingClockByPcm: new WeakMap(),
     ...require("../../src/helpers/meetingCaptureClock"),
@@ -60,7 +58,6 @@ function harness({ native = true, local = false } = {}) {
         : imported;
     },
     Buffer,
-    _audioFeaturePolicy: { failure: () => null, activeFailure: () => null },
     path,
     Date: { now: () => now },
     performance: { now: () => now },
@@ -130,6 +127,7 @@ function harness({ native = true, local = false } = {}) {
     meetingMicStatsLogCount: 0,
     MEETING_MIC_STATS_LOG_LIMIT: 0,
     MEETING_STARTUP_AUDIO_MAX_AGE_MS,
+    meetingTranscriptionLifecycle: { owns: (sender) => !sender || sender === owner },
     ipcMain: { on: (channel, handler) => (ipc[channel] = handler) },
     capture,
   };
@@ -140,7 +138,7 @@ function harness({ native = true, local = false } = {}) {
     ${section("const dispatchMeetingAudioBuffer =", "const stopMeetingAec =")}
     ${section("const sendMeetingAudio =", "// The Windows helper reports capture_silent")}
     ${section("const startManagedMeetingSystemAudio =", "const fallBackToMicOnly =")}
-    ${section('ipcMain.on("meeting-transcription-send"', "this._stopMeetingForPolicy =")}
+    ${section('ipcMain.on("meeting-transcription-send"', "this._stopMeetingForError =")}
     globalThis.dispatchMicAudio = (buffer, capturedAt) =>
       dispatchMeetingAudioBuffer(buffer, "mic", false, capturedAt);
     globalThis.startCapture = () => startManagedMeetingSystemAudio({ sender: {} }, capture, "warning");
@@ -165,7 +163,7 @@ function harness({ native = true, local = false } = {}) {
     },
     start: context.startCapture,
     rendererSend: (buffer, source, capturedAt) =>
-      ipc["meeting-transcription-send"]({}, buffer, source, capturedAt),
+      ipc["meeting-transcription-send"]({ sender: owner }, buffer, source, capturedAt),
     chunk: (durationMs = 100, silent = false, nativeClock) =>
       onChunk(Buffer.alloc(durationMs * 48, silent ? 0 : 1), nativeClock),
     restart: async () => {
@@ -940,19 +938,6 @@ test("recovery silence plus AssemblyAI's pending partial packet stays within its
   assert.ok(output.subarray(0, 960).every((value) => value === 1));
   assert.ok(output.subarray(960, 96960).every((value) => value === 0));
   assert.ok(output.subarray(96960).every((value) => value === 2));
-});
-
-test("a meeting restriction drops native audio before transcription, speaker analysis or disk capture", async () => {
-  const h = harness();
-  await h.start();
-  h.context._audioFeaturePolicy.activeFailure = () => ({
-    code: "POLICY_MEETING_RECORDING_DISABLED",
-  });
-  h.chunk();
-  assert.equal(bytes(h.streamed), 0);
-  assert.equal(bytes(h.pcm), 0);
-  assert.equal(bytes(h.live), 0);
-  assert.equal(bytes(h.observed), 0);
 });
 
 test("a local system chunk with no capture time starts at its receipt time minus its length", async () => {
