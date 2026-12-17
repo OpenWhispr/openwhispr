@@ -1,6 +1,5 @@
-// Test harnesses install partial browser stubs (see
-// test/helpers/harness/browserGlobals.js): a `window` with addEventListener but
-// no setInterval and no electronAPI, and not every environment defines a bare
+// Test harnesses install partial browser stubs: a `window` with
+// addEventListener but no setInterval and no electronAPI, and not every environment defines a bare
 // `localStorage` global. Stores must survive being imported into such an
 // environment.
 
