@@ -120,7 +120,7 @@ async function mount(t, props = {}) {
         rule: null,
         existingRules: [],
         useCleanupModel: true,
-        mayIgnoreCustomStyles: false,
+        localCleanup: false,
         onSave: (rule) => calls.saved.push(rule),
         onEditExisting: (rule) => calls.edited.push(rule),
         ...props,
@@ -231,7 +231,7 @@ test("a translating rule says where the translation runs, or that it can't", asy
   assert.ok(bodyText().includes("toneStyle.rules.overrides.translationRunsOn"));
 });
 
-test("only a custom style says the cleanup model may ignore it", async (t) => {
+test("only a custom style says a local cleanup model may ignore it", async (t) => {
   const notice = "toneStyle.rules.customStyleLimited";
   const pick = (mode) =>
     click(
@@ -239,7 +239,7 @@ test("only a custom style says the cleanup model may ignore it", async (t) => {
         b.textContent.includes(`toneStyle.rules.styleModes.${mode}`)
       )
     );
-  await mount(t, { mayIgnoreCustomStyles: true });
+  await mount(t, { localCleanup: true });
   await pick("custom");
   assert.ok(bodyText().includes(notice));
   await pick("raw");

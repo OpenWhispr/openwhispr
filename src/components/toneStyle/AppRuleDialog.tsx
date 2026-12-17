@@ -48,7 +48,7 @@ interface AppRuleDialogProps {
   rule: AppDictationRule | null;
   existingRules: readonly AppDictationRule[];
   useCleanupModel: boolean;
-  mayIgnoreCustomStyles: boolean;
+  localCleanup: boolean;
   onSave: (rule: AppDictationRule) => void;
   onEditExisting?: (rule: AppDictationRule) => void;
   onDelete?: (ruleId: string) => void;
@@ -128,7 +128,7 @@ export default function AppRuleDialog({
   rule,
   existingRules,
   useCleanupModel,
-  mayIgnoreCustomStyles,
+  localCleanup,
   onSave,
   onEditExisting,
   onDelete,
@@ -887,7 +887,7 @@ export default function AppRuleDialog({
                       </span>
                     )}
                   </div>
-                  {mayIgnoreCustomStyles && (
+                  {localCleanup && (
                     <InfoBox variant="warning" className="p-2.5">
                       <p className="text-xs text-primary">
                         {t("toneStyle.rules.customStyleLimited")}

@@ -7750,7 +7750,7 @@
       },
       "cleanupOff": "AI cleanup is off, so your rules' writing styles aren't applied. Language, translation and delivery still are.",
       "customPrompt": "Rules with a writing style use it instead of your custom cleanup prompt.",
-      "customStyleLimited": "OpenWhispr's local cleanup model may ignore custom styles. Use a preset tone, or choose another cleanup model."
+      "customStyleLimited": "Local cleanup models may ignore custom styles. Use a preset tone, or choose a cloud cleanup model."
     }
   },
   "productHelp": {

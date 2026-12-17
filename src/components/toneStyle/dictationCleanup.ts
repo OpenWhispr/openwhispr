@@ -1,4 +1,3 @@
-import { isTunedCleanupOnlyModel } from "../../config/cleanupPromptProfiles";
 import {
   getEffectiveCleanupModel,
   getSettings,
@@ -18,10 +17,10 @@ export function dictationCleanupHasModel() {
   return !!getEffectiveCleanupModel() || isCloudCleanupMode();
 }
 
-// OpenWhispr's own local models are trained on the preset tones alone and mostly
-// ignore a style in the user's words.
-export function cleanupMayIgnoreCustomStyles() {
+// Small local models often ignore a style in the user's words, and OpenWhispr's
+// own are trained on the preset tones alone.
+export function cleanupRunsOnLocalModel() {
   const settings = getSettings();
   const { mode, model } = selectResolvedLLMConfig(settings, "dictationCleanup");
-  return settings.useCleanupModel && mode === "local" && isTunedCleanupOnlyModel(model);
+  return settings.useCleanupModel && mode === "local" && !!model;
 }

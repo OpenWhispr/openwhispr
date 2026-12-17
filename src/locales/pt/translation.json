@@ -7780,7 +7780,7 @@
       },
       "cleanupOff": "A limpeza de texto está desativada, então os estilos de escrita das suas regras não são aplicados. Idioma, tradução e entrega continuam valendo.",
       "customPrompt": "Regras com um estilo de escrita usam esse estilo no lugar do seu prompt personalizado de limpeza de texto.",
-      "customStyleLimited": "O modelo local de limpeza de texto do OpenWhispr pode ignorar estilos personalizados. Use um tom predefinido ou escolha outro modelo de limpeza."
+      "customStyleLimited": "Modelos locais de limpeza de texto podem ignorar estilos personalizados. Use um tom predefinido ou escolha um modelo de limpeza na nuvem."
     }
   },
   "productHelp": {

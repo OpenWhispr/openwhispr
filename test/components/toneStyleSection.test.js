@@ -14,6 +14,9 @@ const MOCKS = {
   "/ui/useToast": `
     export const useToast = () => ({ toast() {} });
   `,
+  "/toneStyle/AppRuleDialog": `
+    export default ({ localCleanup }) => localCleanup ? "dialog: local cleanup" : null;
+  `,
 };
 
 const click = (element) =>
@@ -248,44 +251,33 @@ test("app & website rules remain usable when category tones are off and enforce 
   assert.ok(hasText(container, "toneStyle.rules.limitReached"));
 });
 
-test("a rule's custom style is flagged only while a cleanup model that may ignore it is in use", async (t) => {
-  const notice = "toneStyle.rules.customStyleLimited";
-  const ruleWith = (style, enabled = true) => [
-    { id: "r", enabled, name: "Mail", match: { kind: "app", appName: "Mail" }, style },
-  ];
-  const custom = { mode: "custom", instruction: "Use bullets." };
+test("only the rule dialog hears that cleanup runs on a local model", async (t) => {
   const { container, store } = await renderSection(t, {
     useCleanupModel: true,
     cleanupMode: "local",
-    cleanupModel: "openwhispr-text-edit-2b-v1-q4_k_m",
-    toneStyleEnabled: false,
+    cleanupModel: "qwen3.5-0.8b-q4_k_m",
+    toneStyleEnabled: true,
     toneStyles: DEFAULTS,
-    appDictationRules: ruleWith(custom),
+    appDictationRules: [
+      {
+        id: "r",
+        enabled: true,
+        name: "Mail",
+        match: { kind: "app", appName: "Mail" },
+        style: { mode: "custom", instruction: "Use bullets." },
+      },
+    ],
   });
-  const flaggedWith = async (settings) => {
+  const localWith = async (settings) => {
     await React.act(async () => store.setState(settings));
-    return hasText(container, notice);
+    return container.textContent.includes("dialog: local cleanup");
   };
 
-  assert.ok(hasText(container, notice));
-  assert.ok(await flaggedWith({ toneStyleEnabled: true }));
-  assert.equal(await flaggedWith({ cleanupModel: "qwen3.5-0.8b-q4_k_m" }), false);
+  assert.ok(await localWith({}));
+  assert.equal(container.textContent.includes("toneStyle.rules.customStyleLimited"), false);
+  assert.ok(await localWith({ cleanupModel: "openwhispr-text-edit-2b-v1-q4_k_m" }));
   // A mode switch keeps the local model, which then isn't the one in use.
-  assert.equal(
-    await flaggedWith({
-      cleanupMode: "openwhispr",
-      cleanupModel: "openwhispr-text-edit-2b-v1-q4_k_m",
-    }),
-    false
-  );
-  assert.ok(await flaggedWith({ cleanupMode: "local" }));
-  assert.equal(await flaggedWith({ useCleanupModel: false }), false);
-  assert.equal(
-    await flaggedWith({
-      useCleanupModel: true,
-      appDictationRules: ruleWith({ mode: "preset", tone: "formal" }),
-    }),
-    false
-  );
-  assert.equal(await flaggedWith({ appDictationRules: ruleWith(custom, false) }), false);
+  assert.equal(await localWith({ cleanupMode: "openwhispr" }), false);
+  assert.equal(await localWith({ cleanupMode: "local", useCleanupModel: false }), false);
+  assert.equal(await localWith({ useCleanupModel: true, cleanupModel: "" }), false);
 });

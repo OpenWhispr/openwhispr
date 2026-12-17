@@ -7774,7 +7774,7 @@
       },
       "cleanupOff": "La corrección de texto está desactivada, así que los estilos de escritura de tus reglas no se aplican. El idioma, la traducción y la entrega sí se aplican.",
       "customPrompt": "Las reglas con un estilo de escritura lo usan en lugar de tu prompt personalizado de corrección de texto.",
-      "customStyleLimited": "El modelo local de corrección de texto de OpenWhispr puede ignorar los estilos personalizados. Usa un tono preajustado o elige otro modelo de corrección."
+      "customStyleLimited": "Los modelos locales de corrección de texto pueden ignorar los estilos personalizados. Usa un tono preajustado o elige un modelo de corrección en la nube."
     }
   },
   "productHelp": {

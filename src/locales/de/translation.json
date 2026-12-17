@@ -7750,7 +7750,7 @@
       },
       "cleanupOff": "Die Textbereinigung ist deaktiviert, daher werden die Schreibstile Ihrer Regeln nicht angewendet. Sprache, Übersetzung und Ausgabe gelten weiterhin.",
       "customPrompt": "Regeln mit einem Schreibstil verwenden diesen anstelle Ihres benutzerdefinierten Prompts für die Textbereinigung.",
-      "customStyleLimited": "Das lokale Textbereinigungsmodell von OpenWhispr ignoriert eigene Stile möglicherweise. Verwenden Sie einen vorgegebenen Ton oder wählen Sie ein anderes Bereinigungsmodell."
+      "customStyleLimited": "Lokale Textbereinigungsmodelle ignorieren eigene Stile möglicherweise. Verwenden Sie einen vorgegebenen Ton oder wählen Sie ein Cloud-Bereinigungsmodell."
     }
   },
   "productHelp": {
