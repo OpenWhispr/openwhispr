@@ -36,25 +36,17 @@ function captureSelectionLease(scope: InferenceScope) {
     const config = selectResolvedLLMConfig(state, scope);
     return JSON.stringify([config.mode, config.provider, config.model, "manual"]);
   };
-  const allowed = () => true;
   const initial = snapshot();
   const initialState = useSettingsStore.getState();
   const startedEnabled = isScopeEnabled(initialState, scope);
   const stillEnabled = (state: SettingsSnapshot) => !startedEnabled || isScopeEnabled(state, scope);
-  let current = selectResolvedLLMConfig(initialState, scope).mode === "local" && allowed();
+  let current = selectResolvedLLMConfig(initialState, scope).mode === "local";
   const unsubscribeSettings = useSettingsStore.subscribe((state) => {
     if (snapshot() !== initial || !stillEnabled(state)) current = false;
   });
-  const unsubscribePolicy = () => {};
-  const unsubscribeIdentity = () => {};
   return {
-    isCurrent: () =>
-      current && snapshot() === initial && stillEnabled(useSettingsStore.getState()) && allowed(),
-    release: () => {
-      unsubscribeSettings();
-      unsubscribePolicy();
-      unsubscribeIdentity();
-    },
+    isCurrent: () => current && snapshot() === initial && stillEnabled(useSettingsStore.getState()),
+    release: unsubscribeSettings,
   };
 }
 

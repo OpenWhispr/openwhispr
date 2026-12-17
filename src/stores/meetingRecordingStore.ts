@@ -275,7 +275,6 @@ const getMeetingTranscriptionOptions = (attendeeNames?: readonly string[]) => {
       remoteTranscriptionUrl: resolved.remoteTranscriptionUrl,
       remoteTranscriptionModel: resolved.remoteTranscriptionModel,
       byokProviders: getMeetingStreamingTranscriptionProviders(),
-      managedProviders: undefined,
       sarvamMode: state.meetingSarvamMode,
       cortiEnvironment: state.cortiEnvironment,
       cortiTenant: state.cortiTenant,

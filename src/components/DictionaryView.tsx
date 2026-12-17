@@ -47,7 +47,6 @@ import {
   SORT_LABEL_KEYS,
   type SortKey,
 } from "./dictionary/dictionaryViewModel";
-import { useListsOwnerRevision } from "../hooks/useListsOwnerRevision";
 import { getSettings, useSettingsStore } from "../stores/settingsStore";
 import { useAgentName } from "../utils/agentName";
 import { parseDictionaryImportText } from "../helpers/dictionaryImport";
@@ -106,27 +105,11 @@ interface DictionaryViewProps {
   requestedTab?: { id: number; tab: "dictionary" | "snippets" } | null;
 }
 
-// Remounted when the lists start belonging to another account, which closes
-// any open editor or selection; an edit from the old instance carries its
-// owner and is refused.
 export default function DictionaryView({ requestedTab }: DictionaryViewProps): ReactElement {
-  const listsOwner = useListsOwnerRevision();
-  return <DictionaryPage key={listsOwner} listsOwner={listsOwner} requestedTab={requestedTab} />;
-}
-
-function DictionaryPage({
-  requestedTab,
-  listsOwner,
-}: DictionaryViewProps & { listsOwner: number }): ReactElement {
   const { t, i18n } = useTranslation();
   const customDictionary = useSettingsStore((settings) => settings.customDictionary);
-  const updateStoredDictionary = useSettingsStore((settings) => settings.updateCustomDictionary);
+  const updateCustomDictionary = useSettingsStore((settings) => settings.updateCustomDictionary);
   const snippets = useSettingsStore((settings) => settings.snippets);
-  const updateCustomDictionary = useCallback(
-    (changes: { add?: string[]; remove?: string[] }): void =>
-      updateStoredDictionary(changes, listsOwner),
-    [updateStoredDictionary, listsOwner]
-  );
   const { agentName } = useAgentName();
   const { toast } = useToast();
 
@@ -296,7 +279,6 @@ function DictionaryPage({
 
   const confirmDragonImport = useCallback((): void => {
     if (!dragonPreview) return;
-    // A sync broadcast may update the store before React renders the new preview.
     const { add } = planDragonImport(dragonPreview.add, getSettings().customDictionary);
     if (add.length === 0) return;
     updateCustomDictionary({ add });

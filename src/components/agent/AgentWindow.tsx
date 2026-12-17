@@ -215,7 +215,6 @@ export default function AgentWindow() {
   
   
   // An i18n key explaining why the assistant can't run, shown in the modal.
-  const [refusal, setRefusal] = useState<string | null>(null);
 
   const onRegenerateFailed = useCallback(
     () => dispatch({ type: "notice", notice: "agentWindow.notices.regenerateFailed" }),
@@ -456,17 +455,8 @@ export default function AgentWindow() {
   const busyRef = useRef(busy);
   busyRef.current = busy;
 
-  const refuseIfRestricted = useCallback(() => {
-    const reason = null;
-    if (!reason) return false;
-    setRefusal(reason);
-    dispatch({ type: "show", layout: "modal", input: "keyboard" });
-    return true;
-  }, [true, dispatch, false]);
-
   const submit = useCallback(
     (text: string, typed: boolean, extras?: RequestExtras) => {
-      if (refuseIfRestricted()) return;
       cancelCaretDelivery();
       pressRef.current += 1;
       pressCaptureRef.current = null;
@@ -555,7 +545,7 @@ export default function AgentWindow() {
         if (!sent) restoreUnsent();
       }, restoreUnsent);
     },
-    [cancelCaretDelivery, dispatch, refuseIfRestricted, stopReading]
+    [cancelCaretDelivery, dispatch, stopReading]
   );
 
   const handleTranscript = useCallback(
@@ -840,7 +830,6 @@ export default function AgentWindow() {
 
   const startListening = useCallback(
     async ({ external = false } = {}) => {
-      if (refuseIfRestricted()) return;
       const card = external ? null : selectedApprovalField();
       // While a turn runs, a take only edits a selected draft field or answers the waiting card.
       const replyTo = busy && !card ? replyCard : null;
@@ -891,7 +880,6 @@ export default function AgentWindow() {
       capturePressContext,
       dispatch,
       editingSelection,
-      refuseIfRestricted,
       replyCard,
       stopReading,
       voice,
@@ -944,15 +932,12 @@ export default function AgentWindow() {
     newChat();
     pressRef.current += 1;
     openedByTakeRef.current = false;
-    setRefusal(null);
     await hideSurface();
     dispatch({ type: "hide" });
   }, [dispatch, hideSurface, newChat]);
 
   const handleHotkey = useCallback(
     ({ external }: { external: boolean }) => {
-      if (refuseIfRestricted()) return;
-      setRefusal(null);
       // The second press sends what was said.
       if (listening) {
         voice.stop("submit");
@@ -981,7 +966,6 @@ export default function AgentWindow() {
       dispatch,
       editingSelection,
       listening,
-      refuseIfRestricted,
       replyCard,
       startListening,
       voice,
@@ -1023,8 +1007,6 @@ export default function AgentWindow() {
     hotkey: handleHotkey,
     escape: handleEscape,
     open: (layout) => {
-      if (refuseIfRestricted()) return;
-      setRefusal(null);
       // Typing shows no take: what was said so far starts the draft, as Keyboard does.
       if (listening) voice.stop("draft");
       openedByTakeRef.current = false;
@@ -1033,8 +1015,6 @@ export default function AgentWindow() {
     command: (command) => {
       // Spoken on a managed route this window has since left: it says so rather than answer.
       
-      if (refuseIfRestricted()) return;
-      setRefusal(null);
       if (!stateRef.current.visible) dispatch({ type: "show", layout: "pill", input: "voice" });
       submit(command.text, false, {
         selectedContext: command.selectedContext
@@ -1046,7 +1026,6 @@ export default function AgentWindow() {
     dismiss: () => {
       newChat();
       pressRef.current += 1;
-      setRefusal(null);
       surface.forgetBounds();
       dispatch({ type: "hide" });
     },
@@ -1134,11 +1113,10 @@ export default function AgentWindow() {
 
   const regenerate = useCallback(
     (message: Message) => {
-      if (refuseIfRestricted()) return;
       stopReading();
       regenerateReply(message);
     },
-    [refuseIfRestricted, regenerateReply, stopReading]
+    [regenerateReply, stopReading]
   );
 
   const followUp = useCallback(
@@ -1230,7 +1208,7 @@ export default function AgentWindow() {
   // faint while a draft is typed into it, or while listening or working in a
   // chat; none at rest or while a card waits on the user.
   const glow: AgentModalGlow =
-    messages.length === 0 && !refusal
+    messages.length === 0
       ? state.draft.trim()
         ? "soft"
         : "strong"
@@ -1344,12 +1322,8 @@ export default function AgentWindow() {
     );
   };
 
-  const emptyState = refusal ? (
-    <div className="flex flex-1 flex-col items-center justify-center gap-2 px-8 text-center text-sm text-secondary">
-      <BrandMarkIcon size={22} className="text-brand-solid" />
-      <p dir="auto">{t(refusal)}</p>
-    </div>
-  ) : state.input === "keyboard" && !forkOrigin?.parentTitle ? (
+  const emptyState =
+    state.input === "keyboard" && !forkOrigin?.parentTitle ? (
     // A fork with nothing of its own yet shows just its chip.
     <div className="flex flex-1 flex-col items-center justify-center gap-2 text-center">
       <BrandMarkIcon size={22} className="text-brand-solid" />
@@ -1375,7 +1349,7 @@ export default function AgentWindow() {
       >
         {state.layout === "modal" ? (
           <AgentModal
-            bare={messages.length === 0 && state.input === "voice" && !refusal}
+            bare={messages.length === 0 && state.input === "voice"}
             glow={glow}
             conversationId={conversationId}
             onNewChat={newChat}
@@ -1397,7 +1371,7 @@ export default function AgentWindow() {
           >
             <AgentMessageList
               key={openedChat}
-              messages={refusal ? [] : shown}
+              messages={shown}
               forkOrigin={forkOrigin}
               onOpenParent={switchChat}
               busy={busy}

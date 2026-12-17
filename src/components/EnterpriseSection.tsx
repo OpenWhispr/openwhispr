@@ -6,8 +6,6 @@ import { registryData } from "../models/registryData.js";
 import { LLM_ENTERPRISE_POLICY_PROVIDER_IDS, useSettingsStore } from "../stores/settingsStore";
 import { adjustBedrockModelForRegion } from "../utils/bedrockRegions";
 
-
-
 const ENTERPRISE_PROVIDER_TABS = [
   { id: "bedrock", name: "AWS Bedrock" },
   { id: "azure", name: "Azure OpenAI" },
@@ -30,18 +28,14 @@ export default function EnterpriseSection({
   useRegistryVersion();
   const azureDeploymentName = useSettingsStore((s) => s.azureDeploymentName);
   const bedrockRegion = useSettingsStore((s) => s.bedrockRegion);
-  
-  const providerAllowed = (providerId: string) =>
-    true;
 
-  const providerTabs = (ENTERPRISE_PROVIDER_TABS);
+  const providerTabs = ENTERPRISE_PROVIDER_TABS;
   const selectedEnterprise = providerTabs.some((provider) => provider.id === currentProvider)
     ? currentProvider
     : "";
 
   const handleEnterpriseSelect = (providerId: string) => {
     if (selectedEnterprise === providerId) return;
-    if (!providerAllowed(providerId)) return;
     setLocalReasoningProvider(providerId);
 
     const providerData = REASONING_PROVIDERS[providerId];

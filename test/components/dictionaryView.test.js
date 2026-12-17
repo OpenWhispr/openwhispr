@@ -16,13 +16,6 @@ const MOCKS = {
     export const getSettings = () => globalThis.__settings;
     // The page reads its words through store selectors.
     export const useSettingsStore = (selector) => selector(globalThis.__settings ?? {});
-    // Whose lists the page shows: a test moves them to another account by
-    // bumping the revision, as main's account-scope broadcast does.
-    export const getListsOwnerRevision = () => globalThis.__listsOwner.revision;
-    export const subscribeListsOwner = (listener) => {
-      globalThis.__listsOwner.listeners.add(listener);
-      return () => globalThis.__listsOwner.listeners.delete(listener);
-    };
   `,
   "/utils/agentName": `
     export const getAgentName = () => "Whispr";
@@ -97,18 +90,16 @@ function setState(t, { initialStorage = {}, settings = {} } = {}) {
   globalThis.__toasts = [];
   globalThis.__settings = {
     customDictionary: ["OpenWhispr", "Supabase", "Whispr"],
-    updateCustomDictionary: (changes, listsOwner) => {
+    updateCustomDictionary: (changes) => {
       calls.push(["updateCustomDictionary", changes]);
-      globalThis.__listsOwner.writes.push(listsOwner);
     },
     snippets: [],
     // Local dictation always gets the dictionary, so no dictation notice shows.
     useLocalWhisper: true,
     ...settings,
   };
-  globalThis.__listsOwner = { revision: 0, listeners: new Set(), writes: [] };
   t.after(() => {
-    for (const key of ["__calls", "__toasts", "__settings", "__tabs", "__listsOwner"]) {
+    for (const key of ["__calls", "__toasts", "__settings", "__tabs"]) {
       delete globalThis[key];
     }
   });
@@ -223,16 +214,6 @@ const deferred = () => {
   });
   return { promise, resolve };
 };
-
-// React keeps an element's current props on the node; a handler read before
-// the account change is the one an in-flight keypress or click would still run.
-const reactProps = (node) => node[Object.keys(node).find((key) => key.startsWith("__reactProps$"))];
-
-const changeListsOwner = () =>
-  React.act(async () => {
-    globalThis.__listsOwner.revision += 1;
-    for (const listener of globalThis.__listsOwner.listeners) listener();
-  });
 
 test("the page is one personal list, with Clear all and Export", async (t) => {
   const { container } = await renderView(t);
@@ -394,40 +375,6 @@ test("a rename saves through the settings store; another casing of the same word
   ]);
 });
 
-test("a rename opened under one account never saves into the next one's list", async (t) => {
-  const { container, calls } = await renderView(t);
-  await openEditor(container, "Supabase");
-  const editor = editorIn(container, "Supabase");
-  await type(editor, "Supabase Cloud");
-  const staleKeyDown = reactProps(editor).onKeyDown;
-
-  // Another account takes over the lists while the editor is open.
-  await changeListsOwner();
-  assert.equal(
-    editorIn(container, "Supabase"),
-    null,
-    "the editor opened for the previous account is closed"
-  );
-
-  await React.act(async () => staleKeyDown(domEvent("keydown", { key: "Enter" })));
-  assert.deepEqual(
-    globalThis.__listsOwner.writes,
-    [0],
-    "the late save names the account it was opened under, which the store refuses"
-  );
-
-  // The page the next account sees saves under that account.
-  await openEditor(container, "Supabase");
-  const fresh = editorIn(container, "Supabase");
-  await type(fresh, "Supabase Cloud");
-  await pressEnter(fresh);
-  assert.deepEqual(globalThis.__listsOwner.writes, [0, 1]);
-  assert.deepEqual(calls.filter(([name]) => name === "updateCustomDictionary").at(-1), [
-    "updateCustomDictionary",
-    { add: ["Supabase Cloud"], remove: ["Supabase"] },
-  ]);
-});
-
 test("Clear all removes every word but the agent name; Export keeps it", async (t) => {
   const { container, calls, exported } = await renderView(t);
   await click(byAttribute(container, "aria-label", "dictionary.clearAll"));
@@ -572,15 +519,6 @@ test("a ticked row that leaves the list isn't still ticked when it comes back", 
   };
   await rerender();
   assert.deepEqual(checkedWords(container), ["Tiptap"], "Piha left the list, so it was unticked");
-});
-
-test("an account change clears the selection", async (t) => {
-  const { container } = await renderView(t, { settings: FIVE_WORDS });
-  await click(checkboxFor(container, "Piha"));
-  assert.ok(toolbar(container));
-  await changeListsOwner();
-  assert.equal(toolbar(container), null);
-  assert.deepEqual(checkedWords(container), []);
 });
 
 const dragonDialog = (container) =>
@@ -750,28 +688,6 @@ test("Dragon imports preserve commas and long written forms", async (t) => {
   await pickDragon(container, `<3\\\\heart\nAcme, Inc.\n${longWord}`);
   await click(dragonConfirm(container));
   assert.deepEqual(personalUpdates(calls), [{ add: ["<3", "Acme, Inc.", longWord] }]);
-});
-
-test("Dragon picker and preview are withdrawn after an account change", async (t) => {
-  const { container, calls } = await renderView(t);
-  const picker = deferred();
-  globalThis.window.electronAPI.dragonImportPickFile = () => picker.promise;
-  await click(buttonWithText(container, "dictionary.importFromDragon"));
-  await changeListsOwner();
-  await React.act(async () => {
-    picker.resolve({ success: true, bytes: Buffer.from("alpha") });
-    await picker.promise;
-  });
-  assert.equal(dragonDialog(container), null);
-  assert.deepEqual(personalUpdates(calls), []);
-  assert.deepEqual(globalThis.__toasts, []);
-
-  await pickDragon(container, "alpha");
-  assert.ok(dragonDialog(container));
-  await changeListsOwner();
-  assert.equal(dragonDialog(container), null);
-  assert.deepEqual(personalUpdates(calls), []);
-  assert.deepEqual(globalThis.__toasts, []);
 });
 
 test("the dictionary follows Arabic direction through its tab container", async (t) => {

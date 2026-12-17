@@ -319,7 +319,9 @@ test("Ukrainian counts resolve locally for every translated CLDR category", asyn
 
   const en = flatten(load("en", "translation"));
   const uk = flatten(load("uk", "translation"));
-  const bases = [...new Set([...en.keys()].filter((key) => PLURAL_SUFFIX.test(key)).map(stripPlural))];
+  const bases = [
+    ...new Set([...en.keys()].filter((key) => PLURAL_SUFFIX.test(key)).map(stripPlural)),
+  ];
   const rules = new Intl.PluralRules("uk");
   const categories = rules.resolvedOptions().pluralCategories;
   assert.ok(bases.length > 0);
@@ -398,8 +400,7 @@ const OLD_TEAM_NOUN = {
   ar: /مجموع/,
 };
 const GROUP_FREE_PREFIXES = ["settingsPage.workspace.", "notes.spaces."];
-const GROUP_FREE_KEYS = [
-];
+const GROUP_FREE_KEYS = [];
 const GROUP_VERB_PREFIXES = ["settingsPage.workspace.teams.paywall"];
 
 test("no workspace copy says group", () => {

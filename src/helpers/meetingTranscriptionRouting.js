@@ -150,7 +150,6 @@ export function resolveMeetingTranscriptionOptions({
   remoteTranscriptionUrl,
   remoteTranscriptionModel,
   byokProviders,
-  managedProviders,
   sarvamMode,
   cortiEnvironment,
   cortiTenant,

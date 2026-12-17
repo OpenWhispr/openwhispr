@@ -55,7 +55,6 @@ import {
 } from "../../models/ModelRegistry";
 import {
   useSettingsStore,
-  
   selectResolvedNoteFormatting,
   selectResolvedUploadTranscription,
   getSettings,
@@ -78,8 +77,6 @@ import BatchQueueView from "./BatchQueueView";
 import { generateNoteTitle } from "../../utils/generateTitle";
 import { getBaseLanguageCode } from "../../utils/languageSupport";
 
-
-
 import {
   byokFileSizeLimit,
   resolveTranscriptionRoute,
@@ -87,12 +84,10 @@ import {
 } from "../../helpers/transcriptionRoute";
 import { saveUploadNote, uploadTitleFallback } from "../../services/uploadNotes";
 
-
 import { UploadCompleteWarnings, UploadModelSettingsButton } from "./UploadAudioFeedback";
 import { isSupportedUploadFile, uploadFileUrlPattern } from "../../utils/uploadAudioFormats";
 
 type UploadState = "idle" | "selected" | "downloading" | "transcribing" | "complete" | "error";
-
 
 const MAX_BATCH_URLS = 50;
 
@@ -277,7 +272,6 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
 
   const [providerReady, setProviderReady] = useState<boolean | null>(null);
 
-
   const apiKeys = useSettingsStore(
     useShallow((settings) => ({
       openaiApiKey: settings.openaiApiKey,
@@ -312,7 +306,6 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
     zoomScribeApiKey,
     customTranscriptionApiKey,
   } = apiKeys;
-  
 
   const {
     useLocalWhisper,
@@ -327,15 +320,10 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
     transcriptionMode,
     remoteTranscriptionUrl,
     remoteTranscriptionModel,
-  } = useSettingsStore(
-    useShallow((settings) =>
-      selectResolvedUploadTranscription(settings)
-    )
-  );
-  
-  
+  } = useSettingsStore(useShallow((settings) => selectResolvedUploadTranscription(settings)));
+
   // The org's upload switch, which the banner explains and the inputs follow.
-  
+
   const uploadRestrictionId = useId();
   const uploadRestrictionDescription = undefined;
 
@@ -347,25 +335,16 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
   const cortiEnvironment = useSettingsStore((s) => s.cortiEnvironment);
   const cortiTenant = useSettingsStore((s) => s.cortiTenant);
   const preferredLanguage = useSettingsStore((s) => s.preferredLanguage);
-  
-  
+
   const noteFormatting = useSettingsStore(
     useShallow((settings) => {
       const effectiveSettings = settings;
       return {
-
-        modelId:
-          (selectResolvedNoteFormatting(effectiveSettings).model),
+        modelId: selectResolvedNoteFormatting(effectiveSettings).model,
       };
     })
   );
-  const enterpriseTranscriptionSetupMode = useSettingsStore(
-    (s) => "manual"
-  );
-  
-  
-
-
+  const enterpriseTranscriptionSetupMode = useSettingsStore((s) => "manual");
 
   // Mode detection
   const isSelfHosted = transcriptionMode === "self-hosted" && !useLocalWhisper;
@@ -373,25 +352,23 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
   // OpenRouter uploads (its tab, or a Custom endpoint on its host) go out in
   // 4-minute pieces and Sarvam's in 30-second ones, so no whole-file cap applies
   // and progress is per piece.
-  const byokRoute =
-    isByok
-      ? resolveTranscriptionRoute({
-          settings: {
-            transcriptionMode,
-            remoteTranscriptionUrl,
-            cloudTranscriptionProvider,
-            cloudTranscriptionModel,
-            cloudTranscriptionBaseUrl,
-          },
-        })
-      : null;
+  const byokRoute = isByok
+    ? resolveTranscriptionRoute({
+        settings: {
+          transcriptionMode,
+          remoteTranscriptionUrl,
+          cloudTranscriptionProvider,
+          cloudTranscriptionModel,
+          cloudTranscriptionBaseUrl,
+        },
+      })
+    : null;
   const uploadInPieces =
     useLocalWhisper ||
     (!!byokRoute &&
       ((!isSelfHosted && cloudTranscriptionProvider === "sarvam") || uploadsInChunks(byokRoute)));
   // Managed audio never reaches the saved personal provider, so its diarize notes don't apply.
-  const byokDiarizeProvider =
-    isByok && !isSelfHosted ? cloudTranscriptionProvider : null;
+  const byokDiarizeProvider = isByok && !isSelfHosted ? cloudTranscriptionProvider : null;
 
   // Mode-aware file size validation
   // Local: no limits at all
@@ -402,7 +379,7 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
   let byokTooLarge = false;
 
   if (file) {
-    if ((useLocalWhisper)) {
+    if (useLocalWhisper) {
       // Managed audio is prepared/chunked to its endpoint cap; local decoding has no size limit.
     } else if (isSelfHosted || cloudTranscriptionProvider === "custom" || uploadInPieces) {
       // Self-hosted / custom endpoints set their own limits; OpenRouter and Sarvam
@@ -473,8 +450,6 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
   useEffect(() => {
     let cancelled = false;
     const checkProviderReady = async (): Promise<void> => {
-      
-      
       if (!useLocalWhisper) {
         if (isSelfHosted) {
           if (!cancelled) setProviderReady(!!remoteTranscriptionUrl?.trim());
@@ -540,8 +515,6 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
       cancelled = true;
     };
   }, [
-    false,
-
     isSelfHosted,
     remoteTranscriptionUrl,
     useLocalWhisper,
@@ -570,10 +543,7 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
   ]);
 
   const getActiveModelLabel = (): string => {
-    
-    
     if (useLocalWhisper) {
-      
       if (localTranscriptionProvider === "nvidia")
         return getParakeetModelInfo(parakeetModel)?.name ?? parakeetModel;
       if (localTranscriptionProvider === "cohere") return `Cohere · ${cohereModel || "default"}`;
@@ -627,7 +597,6 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
 
   // Batch counterpart of the single-file size gating above; returns keys under notes.upload.*.
   const getBatchSizeErrorKey = (sizeBytes: number): string | null => {
-    
     if (
       useLocalWhisper ||
       isSelfHosted ||
@@ -648,7 +617,6 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
   };
 
   const handleBrowse = async () => {
-    
     const res = await window.electronAPI.selectAudioFile({ multiple: true });
     if (res.canceled) return;
 
@@ -676,7 +644,6 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
   };
 
   const handleDroppedFiles = (files: File[]) => {
-    
     const validFiles: Array<{ name: string; path: string; sizeBytes: number }> = [];
     const skippedNames: string[] = [];
     for (const f of files) {
@@ -751,19 +718,12 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
     runIdRef.current++;
     reset();
   };
-  useEffect(() => {
-    return () => {};
-  }, [t]);
 
   const handleTranscribe = async () => {
     if (!file || batch.isProcessing) return;
-    const policy = null;
-    
-    
     const currentFile = file;
     const currentTempPath = downloadedTempPath;
     const runId = ++runIdRef.current;
-    const sameTitleOwner = () => true;
     const requestId = crypto.randomUUID();
     activeRequestIdRef.current = requestId;
     setState("transcribing");
@@ -772,15 +732,12 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
     setChunkProgress(null);
     setDiarizationWarning(false);
 
-    // Managed, local, OpenRouter and Sarvam uploads go out in pieces, and a single piece
+    // Local, OpenRouter and Sarvam uploads go out in pieces, and a single piece
     // reports nothing until it is done, so the simulated bar covers it.
-    const uploadsPieces = (uploadInPieces);
-    const useChunkProgress = uploadsPieces;
-
-    if (useChunkProgress) {
+    if (uploadInPieces) {
       progressCleanupRef.current =
         window.electronAPI.onUploadTranscriptionProgress?.((data) => {
-          if (data.chunksTotal === 0 || (uploadsPieces && data.chunksTotal === 1)) return;
+          if (data.chunksTotal <= 1) return;
           if (progressRef.current) clearInterval(progressRef.current);
           setChunkProgress({
             chunksTotal: data.chunksTotal,
@@ -789,17 +746,15 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
           setProgress((prev) => Math.max(prev, (data.chunksCompleted / data.chunksTotal) * 90));
         }) ?? null;
     }
-    if (!useChunkProgress || uploadsPieces) {
-      progressRef.current = setInterval(() => {
-        setProgress((prev) => {
-          if (prev >= 90) {
-            if (progressRef.current) clearInterval(progressRef.current);
-            return prev;
-          }
-          return prev + Math.random() * 6;
-        });
-      }, 500);
-    }
+    progressRef.current = setInterval(() => {
+      setProgress((prev) => {
+        if (prev >= 90) {
+          if (progressRef.current) clearInterval(progressRef.current);
+          return prev;
+        }
+        return prev + Math.random() * 6;
+      });
+    }, 500);
 
     try {
       const diarization = await buildDiarizationSettings();
@@ -834,7 +789,7 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
         if (currentFile.fromUrl) {
           title = currentFile.name;
         } else {
-          const aiTitle = sameTitleOwner() ? await generateTitle(res.text, requestId) : "";
+          const aiTitle = await generateTitle(res.text, requestId);
           if (runId !== runIdRef.current) return;
           title = aiTitle || uploadTitleFallback(res.text, currentFile.name);
         }
@@ -893,7 +848,6 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
   };
 
   const handleUrlSubmit = async () => {
-    
     const trimmed = urlInput.trim();
     if (!trimmed) return;
 
@@ -994,7 +948,6 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
   };
 
   const handleBatchUrlSubmit = () => {
-    
     const { valid, skipped } = parseBatchUrls(urlInput);
     if (valid.length > 0) {
       batch.addUrls(valid);
@@ -1011,18 +964,13 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
 
   const startBatchProcessing = async () => {
     if (state === "downloading" || state === "transcribing") return;
-    const policy = null;
-    
-    
     setSkippedNotice(null);
 
-    const sameTitleOwner = () => true;
     const transcribeOpts: TranscribeOptions = {
       transcription: buildTranscriptionConfig(),
       folderId: batchFolderId ? Number(batchFolderId) : null,
       validateSize: getBatchSizeErrorKey,
       generateTitle: async (text) => (await generateTitle(text)) || null,
-      sameTitleOwner,
     };
 
     batch.processQueue(transcribeOpts, await buildDiarizationSettings());
@@ -1064,10 +1012,7 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
     }
   };
 
-
   const getTranscribingLabel = (): string => {
-    
-    
     if (useLocalWhisper) return t("notes.upload.transcribingLocal");
     if (isSelfHosted) {
       return t("notes.upload.transcribingProvider", {
@@ -1083,7 +1028,6 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
         className={cn(PAGE_CONTENT_WIDTH_CLASS, "px-6 py-8 shrink-0 my-auto")}
         style={{ animation: "float-up 0.4s ease-out" }}
       >
-        
         {state === "idle" && providerReady === false && (
           <NoProviderView t={t} onOpenSettings={() => onOpenSettings?.("uploadTranscription")} />
         )}
@@ -1191,12 +1135,12 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
                 />
                 <button
                   onClick={handleUrlSubmit}
-                  disabled={(!urlInput.trim())}
+                  disabled={!urlInput.trim()}
                   aria-label={t("notes.upload.urlSubmit")}
                   className={cn(
                     "absolute right-1.5 top-1/2 flex size-8 -translate-y-1/2 items-center justify-center rounded-full transition-[filter,transform] duration-100",
                     "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus/30",
-                    (urlInput.trim())
+                    urlInput.trim()
                       ? cn(GRADIENT_CIRCLE, "hover:brightness-110 active:scale-95")
                       : "bg-surface-secondary text-secondary"
                   )}
@@ -1242,9 +1186,7 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
                 )}
                 <Button
                   onClick={startBatchProcessing}
-                  disabled={
-                    (state === "downloading") || state === "transcribing"
-                  }
+                  disabled={state === "downloading" || state === "transcribing"}
                   className={PRIMARY_ACTION_CLASS}
                 >
                   {t("notes.upload.transcribe")}
@@ -1336,9 +1278,7 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
             error={error}
             reset={reset}
             onRetry={handleRetry}
-            onOpenSettings={
-              undefined
-            }
+            onOpenSettings={undefined}
           />
         )}
 
@@ -1376,8 +1316,6 @@ export default function UploadAudioView({ onNoteCreated, onOpenSettings }: Uploa
                       {t("notes.upload.downloadingModels")}
                     </p>
                   )}
-
-                  
                 </div>
               </div>
               <Toggle
@@ -1641,7 +1579,6 @@ function SelectedView({
         </button>
       </div>
 
-      
       {byokTooLarge && (
         <div className="rounded-xl border border-brand-solid/15 bg-brand-solid/5 px-4 py-3 dark:bg-brand-solid/10">
           <p className="text-[13px] leading-relaxed text-primary/80">
@@ -1653,7 +1590,6 @@ function SelectedView({
         </div>
       )}
 
-      
       <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
         {canTranscribe && (
           <Button
@@ -1665,7 +1601,6 @@ function SelectedView({
           </Button>
         )}
 
-        
         <Button variant="ghost" onClick={reset} className={SECONDARY_ACTION_CLASS}>
           {t("notes.upload.cancel")}
         </Button>

@@ -38,7 +38,6 @@ import { Input } from "./ui/input";
 import { Label } from "./ui/label";
 import { Textarea } from "./ui/textarea";
 import { useSettingsStore } from "../stores/settingsStore";
-import { useListsOwnerRevision } from "../hooks/useListsOwnerRevision";
 import {
   SNIPPET_PICKER_VARIABLES,
   findTemplateVariables,
@@ -623,18 +622,10 @@ export interface SnippetsViewProps {
   createRequest?: number;
 }
 
-// Remounted when the snippets start belonging to another account, which drops
-// any open draft; a save from the old instance carries its owner and is refused.
-export default function SnippetsView(props: SnippetsViewProps): React.ReactElement {
-  const listsOwner = useListsOwnerRevision();
-  return <SnippetsEditor key={listsOwner} listsOwner={listsOwner} {...props} />;
-}
-
-function SnippetsEditor({
-  listsOwner,
+export default function SnippetsView({
   search = "",
   createRequest = 0,
-}: SnippetsViewProps & { listsOwner: number }): React.ReactElement {
+}: SnippetsViewProps): React.ReactElement {
   const { t } = useTranslation();
   const snippets = useSettingsStore((settings) => settings.snippets);
   const setSnippets = useSettingsStore((settings) => settings.setSnippets);
@@ -692,21 +683,15 @@ function SnippetsEditor({
 
   const handleSave = (saved: Snippet) => {
     if (editorState.snippet) {
-      setSnippets(
-        snippets.map((s) => (s.trigger === editorState.snippet?.trigger ? saved : s)),
-        listsOwner
-      );
+      setSnippets(snippets.map((s) => (s.trigger === editorState.snippet?.trigger ? saved : s)));
     } else {
-      setSnippets([...snippets, saved], listsOwner);
+      setSnippets([...snippets, saved]);
     }
     setEditorState({ open: false, snippet: null });
   };
 
   const handleRemove = (removed: string) => {
-    setSnippets(
-      snippets.filter((s) => s.trigger !== removed),
-      listsOwner
-    );
+    setSnippets(snippets.filter((s) => s.trigger !== removed));
   };
 
   return (

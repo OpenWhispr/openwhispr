@@ -2,15 +2,9 @@ import { create } from "zustand";
 import i18n from "../i18n";
 import { transcribeFileWithSpeakers } from "../services/fileTranscription";
 import type { FileTranscriptionConfig, DiarizationSettings } from "../services/fileTranscription";
-import {
-  DOWNLOAD_ERROR_KEYS,
-  transcriptionErrorKey,
-} from "../components/notes/shared";
+import { DOWNLOAD_ERROR_KEYS, transcriptionErrorKey } from "../components/notes/shared";
 import { saveUploadNote, uploadTitleFallback } from "../services/uploadNotes";
 import { getSettings } from "./settingsStore";
-
-
-
 
 import { describeProviderError } from "../utils/describeProviderError";
 
@@ -43,7 +37,6 @@ export interface TranscribeOptions {
   // mode-aware size limit, null when acceptable.
   validateSize?: (sizeBytes: number) => string | null;
   generateTitle?: (text: string) => Promise<string | null>;
-  sameTitleOwner?: () => boolean;
 }
 
 interface BatchQueueStoreState {
@@ -140,14 +133,10 @@ export function processBatchQueue(
   diarization: DiarizationSettings
 ): void {
   if (useBatchQueueStore.getState().isProcessing) return;
-  
-  
-  const personalSettings = (getSettings());
-  
+
+  const personalSettings = getSettings();
+
   const run = ++runId;
-  // Fence AI title generation for the whole batch to the workspace/route active
-  // when the user started the batch, so queued files never adopt another workspace.
-  const sameTitleOwner = transcribeOpts.sameTitleOwner ?? (() => true);
   useBatchQueueStore.setState((s) => ({
     isProcessing: true,
     queue: s.queue.map((item) =>
@@ -161,7 +150,6 @@ export function processBatchQueue(
   const usesSarvamKey =
     config.cloudTranscriptionProvider === "sarvam" &&
     !config.useLocalWhisper &&
-
     config.transcriptionMode !== "self-hosted";
   const snapshotApiKey = usesSarvamKey ? "" : config.getApiKey();
   const transcription: FileTranscriptionConfig = {
@@ -181,8 +169,7 @@ export function processBatchQueue(
   let retryRequired = false;
   const failItem = (id: string, error: string, failure: unknown, runWide = false) => {
     const retryOnNextRun =
-      runWide ||
-      (failure as { code?: string } | null)?.code === "PROVIDER_CREDENTIAL_CHANGED";
+      runWide || (failure as { code?: string } | null)?.code === "PROVIDER_CREDENTIAL_CHANGED";
     if (retryOnNextRun) retryRequired = true;
     updateItem(id, { status: "error", error, ...(retryOnNextRun ? { retryOnNextRun } : {}) });
   };
@@ -247,7 +234,7 @@ export function processBatchQueue(
       activeUploadRequestId = requestId;
       let cleanupTranscriptionProgress: (() => void) | undefined;
       // Managed, local Sherpa, and Sarvam uploads report each piece as it finishes.
-      if ((usesSarvamKey) || transcription.useLocalWhisper) {
+      if (usesSarvamKey || transcription.useLocalWhisper) {
         cleanupTranscriptionProgress = window.electronAPI.onUploadTranscriptionProgress?.(
           ({ chunksCompleted, chunksTotal }) => {
             if (chunksTotal > 0)
@@ -294,7 +281,7 @@ export function processBatchQueue(
       // titles as the single-file flow unless the managed note-formatting route changed.
       let noteTitle = noteName;
       if (item.source === "file") {
-        const aiTitle = sameTitleOwner() ? await transcribeOpts.generateTitle?.(finalText) : null;
+        const aiTitle = await transcribeOpts.generateTitle?.(finalText);
         if (run !== runId) return;
         noteTitle = aiTitle || uploadTitleFallback(finalText, noteName);
       }
@@ -368,7 +355,6 @@ export function processBatchQueue(
 
 // A settled verdict refusing uploads stops the run: the item in flight shows the same
 // reason as the page banner, and Transcribe retries it with the rest once allowed.
-
 
 // Same composed shape the queue UI consumed when this lived in a hook.
 export function useBatchQueue() {

@@ -317,20 +317,6 @@ function snapMeetingMicChannel(value: number): MeetingMicChannel {
   return value === 1 ? 1 : 0;
 }
 
-let listsOwnerRevision = 0;
-const listsOwnerListeners = new Set<() => void>();
-
-export function getListsOwnerRevision(): number {
-  return listsOwnerRevision;
-}
-
-export function subscribeListsOwner(listener: () => void): () => void {
-  listsOwnerListeners.add(listener);
-  return () => {
-    listsOwnerListeners.delete(listener);
-  };
-}
-
 async function adoptStoredDictionary(): Promise<void> {
   const stored = await window.electronAPI?.getDictionary?.();
   if (!stored) return;
@@ -1375,12 +1361,9 @@ export interface SettingsState
   setCleanupCloudMode: (value: string) => void;
   setCleanupCloudBaseUrl: (value: string) => void;
   setCustomDictionary: (words: string[]) => void;
-  updateCustomDictionary: (
-    changes: { add?: string[]; remove?: string[] },
-    listsOwner?: number
-  ) => void;
+  updateCustomDictionary: (changes: { add?: string[]; remove?: string[] }) => void;
   applyCustomDictionaryFromExternal: (words: string[]) => void;
-  setSnippets: (snippets: Snippet[], listsOwner?: number) => void;
+  setSnippets: (snippets: Snippet[]) => void;
   applySnippetsFromExternal: (snippets: Snippet[]) => void;
   setAssemblyAiStreaming: (value: boolean) => void;
   setAutoGenerateNoteTitle: (value: boolean) => void;
@@ -2320,7 +2303,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
       providerId !== s.cloudTranscriptionProvider &&
       providerId !== "openwhispr" &&
       !canInheritDictationProviderForMeeting(providerId) &&
-      (meetingProviders.includes(meetingProvider))
+      meetingProviders.includes(meetingProvider)
     ) {
       preserveInheritedMeetingSelection(s);
     }
@@ -2418,7 +2401,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     });
   },
 
-  updateCustomDictionary: ({ add = [], remove = [] }, listsOwner) => {
+  updateCustomDictionary: ({ add = [], remove = [] }) => {
     const removeLower = new Set(remove.map((w) => w.toLowerCase()));
     const addLower = new Set(add.map((w) => w.toLowerCase()));
     // Optimistic so the UI updates immediately; the stored list replaces it below.
@@ -2440,7 +2423,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
       : api.setDictionary(optimistic);
 
     written
-      .then(async (result) => {
+      .then(async () => {
         // SQLite owns ordering, casing and dedupe — adopt what it stored.
         await adoptStoredDictionary();
       })
@@ -2459,7 +2442,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
     set({ customDictionary: words });
   },
 
-  setSnippets: (snippets: Snippet[], listsOwner?: number) => {
+  setSnippets: (snippets: Snippet[]) => {
     if (isBrowser) localStorage.setItem("snippets", JSON.stringify(snippets));
     set({ snippets });
     window.electronAPI?.setSnippets?.(snippets).catch((err) => {
@@ -2822,7 +2805,6 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   setKeepTranscriptionInClipboard: createBooleanSetter("keepTranscriptionInClipboard"),
   setNoteFilesEnabled: createBooleanSetter("noteFilesEnabled"),
   setNoteFilesPath: createStringSetter("noteFilesPath"),
-
 
   setChatAgentModel: createStringSetter("chatAgentModel"),
   setChatAgentProvider: createStringSetter("chatAgentProvider"),
