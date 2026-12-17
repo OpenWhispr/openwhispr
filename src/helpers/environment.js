@@ -8,7 +8,6 @@ const secretCrypto = require("./secretCrypto");
 const { BYOK_API_KEYS, SECRET_STORE_KEYS_BY_ENV } = require("../config/secretKeys");
 const { broadcastToWindows } = require("./windowBroadcast");
 const { isValidTransformId } = require("./transformSlots");
-const { normalizeTransformHotkeys } = require("./transforms");
 
 const SECRET_KEYS = Object.keys(SECRET_STORE_KEYS_BY_ENV);
 
@@ -510,14 +509,29 @@ class EnvironmentManager {
       }
     }
     try {
-      return normalizeTransformHotkeys(JSON.parse(raw));
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+      const result = {};
+      for (const [id, hotkey] of Object.entries(parsed)) {
+        if (!isValidTransformId(id) || typeof hotkey !== "string") continue;
+        const trimmed = hotkey.trim();
+        if (trimmed) result[id] = trimmed;
+      }
+      return result;
     } catch {
       return {};
     }
   }
 
   saveTransformHotkeys(map) {
-    const cleaned = normalizeTransformHotkeys(map);
+    const cleaned = {};
+    if (map && typeof map === "object" && !Array.isArray(map)) {
+      for (const [id, hotkey] of Object.entries(map)) {
+        if (!isValidTransformId(id) || typeof hotkey !== "string") continue;
+        const trimmed = hotkey.trim();
+        if (trimmed) cleaned[id] = trimmed;
+      }
+    }
     const serialized = Object.keys(cleaned).length > 0 ? JSON.stringify(cleaned) : "";
     const result = this._saveKey("TRANSFORM_HOTKEYS", serialized);
     this.saveAllKeysToEnvFile().catch(() => {});
