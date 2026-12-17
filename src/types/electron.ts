@@ -217,8 +217,6 @@ export interface DictationLanguageMetadata {
 
 export type NoteRecordingConfigFailure = { success: false } & PolicyFailureMetadata;
 
-export type NoteRecordingConfigResult =
-  { success: true; providers: NoteRecordingProvider[] } | NoteRecordingConfigFailure;
 
 export type TranscriptionErrorCode =
   | "TIMEOUT"
@@ -360,10 +358,6 @@ export interface AuthTokenState {
   generation: number;
 }
 
-export interface AuthTokenMutationResult extends AuthTokenState {
-  success: boolean;
-  code?: string;
-}
 
 /** The validated account scope the main process holds, as seen by any window. */
 export interface ActiveAccountScope {
@@ -371,12 +365,6 @@ export interface ActiveAccountScope {
   authGeneration: number;
 }
 
-// What main's database is scoped to: the signed-in account (null signed out),
-// and whose rows are in view (signed out, the device's only account, if any).
-export interface DatabaseAccountScope {
-  accountId: string | null;
-  visibleAccountId: string | null;
-}
 
 export interface TranscriptionItem {
   id: number;
@@ -414,26 +402,8 @@ export interface AnalyticsEventInput {
   model?: string | null;
 }
 
-export interface PendingAnalyticsEvent {
-  event_id: string;
-  occurred_at: string;
-  local_date: string;
-  word_count: number;
-  spoken_duration_ms: number | null;
-  mode: AnalyticsMode;
-  provider: string | null;
-  model: string | null;
-  counter_version: number;
-}
 
-export interface PendingAnalyticsClear {
-  cleared_through: string;
-}
 
-export interface AnalyticsSyncContext {
-  accountId: string;
-  authGeneration: number;
-}
 
 export interface AnalyticsDailyBucket {
   date: string;
@@ -466,11 +436,6 @@ export type LeaderboardRange =
   | "quarter_to_date"
   | "all";
 
-export interface AnalyticsParticipation {
-  configured: boolean;
-  enabled: boolean;
-  updatedAt: string | null;
-}
 
 export interface LeaderboardMember {
   userId: string;
@@ -500,23 +465,6 @@ export interface LeaderboardAccessScope {
   role: WorkspaceRole | null;
 }
 
-export interface LeaderboardAccess {
-  state: LeaderboardAccessState;
-  scopes: LeaderboardAccessScope[];
-  domain: string | null;
-  colleagueCount: number;
-  invitation: {
-    workspaceId: string;
-    workspaceName: string;
-    inviterName: string | null;
-  } | null;
-  joinableWorkspace: {
-    id: string;
-    name: string;
-    memberCount: number;
-    requestState: "none" | "pending";
-  } | null;
-}
 
 export interface Leaderboard {
   scope: {
@@ -562,31 +510,8 @@ export interface DeviceNoteSummary {
   note_type: NoteItem["note_type"];
 }
 
-export interface DeviceNotesList {
-  folders: DeviceNoteFolder[];
-  notes: DeviceNoteSummary[];
-}
 
-export type DeviceNote = Pick<
-  NoteItem,
-  | "id"
-  | "title"
-  | "content"
-  | "enhanced_content"
-  | "transcript"
-  | "participants"
-  | "note_type"
-  | "created_at"
-  | "updated_at"
-  | "audio_duration_seconds"
-  | "folder_id"
->;
 
-export interface DeviceNotesFailure {
-  success: false;
-  code: string;
-  error: string;
-}
 
 export interface NoteItem {
   id: number;
@@ -679,8 +604,7 @@ export type NotePushSnapshot = Pick<
   | "left_team"
 >;
 
-export type NoteCreateSnapshot = NotePushSnapshot;
-export type NoteUpdateSnapshot = NotePushSnapshot;
+
 
 // The copy a pulled delete decided from. Must mirror NOTE_PULLED_DELETE_FIELDS
 // in src/helpers/database.js.
@@ -689,31 +613,7 @@ export type NoteDeleteExpectation = Pick<
   "client_note_id" | "cloud_id" | "sync_status" | "deleted_at" | "updated_at"
 >;
 
-export interface NoteCreateAckResult {
-  success: boolean;
-  outcome:
-    | "synced"
-    | "pending"
-    | "already-linked"
-    | "orphaned"
-    | "unresolved"
-    | "awaiting-cloud"
-    | "conflict";
-  note?: NoteItem;
-}
 
-export interface NoteCreateAckWriteOptions {
-  expectedAuthGeneration?: number;
-  settleIfUnchanged?: boolean;
-  cloudRevision?: number | null;
-  // The server refused the create without writing it (write_applied: false).
-  writeRejected?: boolean;
-  cloudNote?: NoteCloudText;
-  requiresReconciliation?: boolean;
-  reconcilePending?: boolean;
-  localFolderId?: number | null;
-  localSpaceId?: number;
-}
 
 // A cloud note row's text fields, as a pull or a write response carries them.
 export interface NoteCloudText {
@@ -726,21 +626,7 @@ export interface NoteCloudText {
   enhanced_content_state?: "set" | "clear" | null;
 }
 
-export interface NoteCloudBaseOptions {
-  // The user chose Keep on the conflict banner.
-  keepLocal?: boolean;
-  // The conflicting cloud copy Keep merges against: fields this device never
-  // edited take its values.
-  cloudNote?: NoteCloudText;
-}
 
-export interface NoteUpdateAckResult {
-  success: boolean;
-  outcome: "synced" | "pending" | "identity-changed";
-  changes: number;
-  // Present when the ack took the server's copy of a text field.
-  note?: NoteItem;
-}
 
 export type ShareVisibility = "private" | "link" | "domain" | "invited";
 
@@ -769,31 +655,8 @@ export interface NoteAccessGrant {
   updated_at: string;
 }
 
-export interface NoteAccessState {
-  owner: NoteAccessPrincipal;
-  grants: NoteAccessGrant[];
-  my_permission: NotePermission;
-  can_manage_access: boolean;
-  can_manage_inherited_access: boolean;
-}
 
-export interface ShareSettings {
-  visibility: ShareVisibility;
-  token_prefix: string | null;
-  domain_allowlist: string[];
-  updated_by_user_id: string | null;
-  updated_at: string | null;
-}
 
-export interface NoteShareInvitation {
-  id: string;
-  email: string;
-  invited_by_user_id: string;
-  accepted_at: string | null;
-  revoked_at: string | null;
-  last_emailed_at: string | null;
-  created_at: string;
-}
 
 export interface FolderItem {
   id: number;
@@ -816,26 +679,7 @@ export interface FolderItem {
   left_team?: number;
 }
 
-export type FolderPushSnapshot = Pick<
-  FolderItem,
-  | "client_folder_id"
-  | "name"
-  | "is_default"
-  | "sort_order"
-  | "space_id"
-  | "parent_folder_id"
-  | "created_at"
-  | "updated_at"
-  | "sync_status"
-  | "deleted_at"
-  | "left_team"
->;
 
-export interface FolderAckResult {
-  success: boolean;
-  outcome: "synced" | "pending" | "already-linked" | "identity-changed" | "unresolved";
-  changes: number;
-}
 
 /** A team assigned to a space, as mirrored from GET /api/me/spaces. */
 export interface SpaceTeamRef {
@@ -894,43 +738,8 @@ export interface NoteMutationResult {
   code?: MoveRefusalCode;
 }
 
-export interface WorkspaceScope {
-  activeWorkspaceId: string | null;
-  defaultWorkspaceId: string | null;
-  accountId?: string | null;
-}
 
-export interface DictionaryEntryItem {
-  id: number;
-  account_id?: string | null;
-  word: string;
-  source: "manual" | "learned";
-  created_at: string;
-  updated_at: string;
-  client_dict_id: string;
-  cloud_id: string | null;
-  sync_status: "synced" | "pending" | "error";
-  deleted_at: string | null;
-  // Set once the word was shared into a team list; the row stays live.
-  shared_at: string | null;
-  // 1 while a local set or clear of shared_at awaits its push.
-  shared_at_dirty?: number;
-  // 1 on a local tombstone of a moved word whose shared copy went.
-  fallback_retired?: number;
-}
 
-export interface SnippetEntryItem {
-  id: number;
-  account_id?: string | null;
-  trigger: string;
-  replacement: string;
-  created_at: string;
-  updated_at: string;
-  client_snippet_id: string;
-  cloud_id: string | null;
-  sync_status: "synced" | "pending" | "error";
-  deleted_at: string | null;
-}
 
 export type WorkspaceRole = "owner" | "admin" | "member";
 
@@ -967,36 +776,7 @@ export interface SpaceAdminContact {
   image: string | null;
 }
 
-// A row of the workspace's space directory, which lists spaces the caller may not be in (yet).
-export interface WorkspaceSpace {
-  id: string;
-  workspace_id: string;
-  name: string;
-  description: string | null;
-  emoji: string | null;
-  member_count: number;
-  teams: { id: string; name: string; access?: TeamRole }[];
-  // Everything below is absent from an older API.
-  is_default?: boolean;
-  is_open?: boolean;
-  admins?: SpaceAdminContact[];
-  my_role?: TeamRole | null;
-  my_direct_role?: TeamRole | null;
-  capabilities?: SpaceCapabilities | null;
-  can_join?: boolean;
-  // The caller is the only admin, so leaving or demoting themselves is refused.
-  sole_admin?: boolean;
-}
 
-export interface SpaceInvitation {
-  id: string;
-  email: string;
-  role: TeamRole;
-  /** The role accepting gives across the workspace. An older API leaves it out. */
-  workspace_role?: TeamRole;
-  expires_at: string;
-  created_at: string;
-}
 
 export interface Workspace {
   id: string;
@@ -1049,46 +829,17 @@ export interface OwnedMemberContent {
   owned_spaces: number;
 }
 
-export interface MemberRemovalPreview {
-  members: OwnedMemberContent[];
-  already_removed: string[];
-  transfer_required: boolean;
-}
 
-export interface MemberRemovalResult {
-  removed: string[];
-  already_removed: string[];
-  transferred: { to: string; notes: number; spaces: number } | null;
-}
 
 export type InvitationBatchStatus =
   "invited" | "invalid_email" | "already_member" | "already_invited" | "directory_required";
 
-export interface InvitationBatchResult {
-  results: Array<{
-    email: string;
-    status: InvitationBatchStatus;
-    email_sent?: boolean;
-    /** With already_invited: that invitation now carries what the request named. Older APIs leave it out. */
-    grants_added?: boolean;
-  }>;
-}
 
 export interface MemberTeamRef {
   id: string;
   name: string;
 }
 
-export interface WorkspaceMember {
-  user_id: string;
-  role: WorkspaceRole;
-  is_billable?: boolean;
-  joined_at: string;
-  email: string;
-  name: string | null;
-  image: string | null;
-  teams?: MemberTeamRef[]; // absent from APIs before release 3
-}
 
 export type TeamRole = "admin" | "member";
 
@@ -1118,13 +869,6 @@ export interface Team {
   spaces?: { id: string; name: string; emoji: string | null; access: TeamRole }[];
 }
 
-export interface TeamInvitation {
-  id: string;
-  email: string;
-  workspace_role: "admin" | "member";
-  expires_at: string;
-  created_at: string;
-}
 
 export interface WorkspaceGuestNote {
   id: string;
@@ -1133,40 +877,9 @@ export interface WorkspaceGuestNote {
   visibility: "link" | "domain" | "invited";
 }
 
-export interface WorkspaceGuest {
-  email: string;
-  name: string | null;
-  image: string | null;
-  notes: WorkspaceGuestNote[];
-}
 
-export interface GuestRemoval {
-  removed: string[];
-  not_found: string[];
-  skipped_members: string[];
-  link_shared_note_ids: string[];
-}
 
-export interface TeamMember {
-  user_id: string;
-  role: TeamRole;
-  joined_at: string;
-  email: string;
-  name: string | null;
-  image: string | null;
-}
 
-export interface WorkspaceInvitation {
-  id: string;
-  email: string;
-  workspace_role: WorkspaceRole;
-  team_ids: string[];
-  invited_by_user_id: string;
-  expires_at: string;
-  created_at: string;
-  accepted_at: string | null;
-  revoked_at: string | null;
-}
 
 export interface JoinableMember {
   name: string | null;
@@ -1174,52 +887,8 @@ export interface JoinableMember {
   image: string | null;
 }
 
-/**
- * A workspace the signed-in user can act on, from GET /api/me/joinable.
- * `source` is why they can see it, `mode` is what the button does: a direct
- * invitation joins, while a company-domain match only earns the right to ask
- * an admin. Enterprise SSO and SCIM provision through the SSO callback.
- */
-export interface JoinableWorkspace {
-  source: "invitation" | "domain";
-  mode: "join" | "request";
-  request_state: "none" | "pending";
-  invitation_id: string | null;
-  workspace_id: string;
-  workspace_name: string;
-  workspace_slug: string;
-  icon_url?: string | null;
-  matched_domain?: string | null;
-  role: WorkspaceRole;
-  member_count: number;
-  members: JoinableMember[];
-  inviter_name: string | null;
-  inviter_email: string | null;
-}
 
-export interface WorkspaceJoinRequest {
-  id: string;
-  user_id: string;
-  name: string | null;
-  email: string;
-  image: string | null;
-  created_at: string;
-}
 
-export interface InvitationPreview {
-  id: string;
-  email: string;
-  workspace_role: WorkspaceRole;
-  team_ids: string[];
-  /** Live spaces the invite grants directly; absent from APIs that predate space grants. */
-  space_names?: string[];
-  expires_at: string;
-  workspace_id: string;
-  workspace_name: string;
-  workspace_slug: string;
-  inviter_name: string | null;
-  inviter_email: string | null;
-}
 
 export interface WorkspaceApiKey {
   id: string;
@@ -1233,9 +902,6 @@ export interface WorkspaceApiKey {
   description: string | null;
 }
 
-export interface NewWorkspaceApiKey extends WorkspaceApiKey {
-  key: string;
-}
 
 export interface TemplateSection {
   heading: string;
@@ -1798,42 +1464,11 @@ export interface AgentConversationWithMessages {
   messages: AgentMessageRow[];
 }
 
-export interface ConversationCreateSnapshot {
-  client_conversation_id?: string | null;
-  title: string;
-  updated_at: string;
-  message_count: number;
-}
 
-export interface ConversationCreateAckResult {
-  success: boolean;
-  outcome: "synced" | "changed" | "already-linked" | "delete-pending" | "orphaned" | "unresolved";
-  cloud_id?: string | null;
-}
 
-export interface CloudRowWriteOptions {
-  newKeyIfTaken?: boolean;
-}
 
-// Main refused a sync write because the sign-in that read or fetched it was
-// replaced.
-export interface StaleSyncWrite {
-  success: false;
-  changes: 0;
-  stale: true;
-}
 
-export interface PrivatePlacementBackupCandidates {
-  notes: string[];
-  folders: string[];
-}
 
-export interface PrivatePlacementBackupRow {
-  id: number;
-  cloud_id: string;
-  client_id: string;
-  workspace_id: string;
-}
 
 export type OnboardingDemoKind = "dictation" | "assistant";
 /**
@@ -1879,18 +1514,9 @@ export interface AgentWindowCommand {
   spokenAt?: string;
 }
 
-export interface ReferralItem {
-  id: string;
-  email: string;
-  name: string | null;
-  status: "pending" | "completed" | "rewarded";
-  created_at: string;
-  first_payment_at: string | null;
-}
 
 declare global {
   interface Window {
-    commitHeldSpaceDeletes?: () => Promise<void>;
     electronAPI: {
       // Basic window operations
       setOnboardingWindowMode?: (

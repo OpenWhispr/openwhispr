@@ -55,24 +55,6 @@ test("self-hosted is reachable with no model and forwards the LAN url", async ()
   assert.equal(result.config.customApiKey, "test-key");
 });
 
-test("cloud is reachable with no model", async () => {
-  const { resolveDictationAgentInference } = await load();
-
-  const result = resolveDictationAgentInference(
-    {
-      ...baseSettings,
-      dictationAgentMode: "openwhispr",
-      dictationAgentProvider: "openai",
-      dictationAgentModel: "",
-    },
-    { isCloudAgent: true }
-  );
-
-  assert.equal(result.reachable, true);
-  assert.equal(result.model, "");
-  assert.equal(result.config.provider, "openwhispr");
-});
-
 test("a custom provider forwards its base url and api key", async () => {
   const { resolveDictationAgentInference } = await load();
 
@@ -202,7 +184,7 @@ test("local mode wins over an inconsistent cloud flag", async () => {
   assert.equal(result.config.provider, "local");
 });
 
-test("managed mode never falls through to a stale provider when signed out", async () => {
+test("a saved Cloud mode never falls through to a stale provider", async () => {
   const { resolveDictationAgentInference } = await load();
 
   const result = resolveDictationAgentInference({
@@ -213,7 +195,6 @@ test("managed mode never falls through to a stale provider when signed out", asy
   });
 
   assert.equal(result.reachable, false);
-  assert.equal(result.displayProvider, "openwhispr");
   assert.equal(result.config.provider, undefined);
 });
 
@@ -337,24 +318,6 @@ test("an unreachable Voice Assistant scope falls the panel back to the Chat scop
   assert.equal(config.provider, "anthropic");
   assert.equal(config.model, "claude-sonnet-4-5");
   assert.equal(attachScreenContext, true, "the fallback is gated on Chat's model, not the agent's");
-});
-
-test("a signed-in cloud Voice Assistant scope is reachable without a model and takes screenshots", () => {
-  const { config, attachScreenContext } = panel(
-    {
-      ...panelSettings,
-      isSignedIn: true,
-      dictationAgentMode: "openwhispr",
-      dictationAgentCloudMode: "openwhispr",
-      dictationAgentProvider: "openwhispr",
-      dictationAgentModel: "",
-    },
-    { hasScreenContext: true }
-  );
-
-  assert.equal(config.scope, "dictationAgent");
-  assert.equal(config.mode, "openwhispr");
-  assert.equal(attachScreenContext, true, "cloud vision-routes server-side");
 });
 
 test("a signed-out cloud Voice Assistant scope is unreachable and falls back to Chat", () => {
@@ -517,31 +480,4 @@ test("another scope's block doesn't hold an unreachable assistant back from Chat
   });
 
   assert.equal(config.scope, "chatIntelligence");
-});
-
-test("a held managed agent scope stays reachable so the command reports why", async (t) => {
-  const { resolveDictationAgentInference } = await load();
-  const { useEnterpriseIdentityStore } =
-    await import("../../src/stores/enterpriseIdentityStore.ts");
-  const previous = useEnterpriseIdentityStore.getState();
-  t.after(() => useEnterpriseIdentityStore.setState(previous));
-  useEnterpriseIdentityStore.setState({
-    accountId: "member",
-    workspaceId: "workspace-a",
-    authGeneration: 1,
-    status: "error",
-    config: null,
-    managedScopes: ["dictationAgent"],
-    enforcedScopes: ["dictationAgent"],
-  });
-
-  const result = resolveDictationAgentInference({
-    ...baseSettings,
-    dictationAgentMode: "openwhispr",
-    enterpriseSetupMode: "auto",
-  });
-
-  assert.equal(result.reachable, true);
-  assert.equal(result.config.provider, undefined);
-  assert.equal(result.config.inferenceScope, "dictationAgent");
 });

@@ -443,7 +443,6 @@ const BOOLEAN_SETTINGS = new Set([
   "meetingSileroEnabled",
   "meetingAecEnabled",
   "meetingMicChannelHintDismissed",
-  "isSignedIn",
   "autoPasteEnabled",
   "keepTranscriptionInClipboard",
   "dataRetentionEnabled",
@@ -1122,7 +1121,6 @@ export interface SettingsState
     ChatAgentSettings {
   agentName: string;
   /** Derived only: preserve a denied blank instead of inheriting a different saved model. */
-  isSignedIn: boolean;
   audioCuesEnabled: boolean;
   pauseMediaOnDictation: boolean;
   floatingIconAutoHide: boolean;
@@ -1511,7 +1509,6 @@ export interface SettingsState
   setKeepTranscriptionInClipboard: (value: boolean) => void;
   setNoteFilesEnabled: (value: boolean) => void;
   setNoteFilesPath: (value: string) => void;
-  setIsSignedIn: (value: boolean) => void;
 
   setChatAgentModel: (value: string) => void;
   setChatAgentProvider: (value: string) => void;
@@ -2010,7 +2007,6 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   keepTranscriptionInClipboard: readBoolean("keepTranscriptionInClipboard", false),
   noteFilesEnabled: readBoolean("noteFilesEnabled", false),
   noteFilesPath: readString("noteFilesPath", ""),
-  isSignedIn: readBoolean("isSignedIn", false),
 
   transcriptionMode: (() => {
     const v = readString("transcriptionMode", "local");
@@ -2827,10 +2823,6 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   setNoteFilesEnabled: createBooleanSetter("noteFilesEnabled"),
   setNoteFilesPath: createStringSetter("noteFilesPath"),
 
-  setIsSignedIn: (value: boolean) => {
-    if (isBrowser) localStorage.setItem("isSignedIn", String(value));
-    set({ isSignedIn: value });
-  },
 
   setChatAgentModel: createStringSetter("chatAgentModel"),
   setChatAgentProvider: createStringSetter("chatAgentProvider"),
@@ -4498,6 +4490,8 @@ const CLOUD_FREE_LLM_SCOPES: InferenceScope[] = [
 ];
 
 export function moveCloudSelectionsToDevice(): void {
+  if (!isBrowser) return;
+  localStorage.removeItem("isSignedIn");
   const state = useSettingsStore.getState();
   const moved: string[] = [];
   if (localStorage.getItem("transcriptionMode") === "openwhispr") {

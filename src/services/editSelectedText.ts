@@ -55,7 +55,7 @@ export async function editSelectedText(
     isProviderImageWired: providerSupportsImages,
   });
   const provider = resolveModeProvider({
-    isCloud: settings.isSignedIn,
+    isCloud: false,
     mode: target.mode,
     provider: target.provider,
   });

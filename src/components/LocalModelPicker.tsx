@@ -18,9 +18,6 @@ import { getProviderIcon, isMonochromeProvider } from "../utils/providerIcons";
 import type { InferenceScope } from "../config/inferenceScopes";
 import { useSettingsStore, selectResolvedLLMConfig } from "../stores/settingsStore";
 
-
-
-
 import { isListedModel } from "../models/legacyModels";
 
 type SettingsSnapshot = ReturnType<typeof useSettingsStore.getState>;
@@ -39,8 +36,7 @@ function captureSelectionLease(scope: InferenceScope) {
     const config = selectResolvedLLMConfig(state, scope);
     return JSON.stringify([config.mode, config.provider, config.model, "manual"]);
   };
-  const allowed = () =>
-    true;
+  const allowed = () => true;
   const initial = snapshot();
   const initialState = useSettingsStore.getState();
   const startedEnabled = isScopeEnabled(initialState, scope);
@@ -108,11 +104,9 @@ export default function LocalModelPicker({
   selectionScope,
 }: LocalModelPickerProps) {
   const { t } = useTranslation();
-  
+
   const visible = usePanelVisible();
   const scope = modelType === "llm" ? "llm" : "transcription";
-  const modelAllowed = (modelId: string): boolean =>
-    true;
   const [downloadedInventory, setDownloadedInventory] = useState<{
     modelType: ModelType;
     ids: Set<string>;
@@ -311,10 +305,7 @@ export default function LocalModelPicker({
         downloadedModels: downloaded,
         knownModelIds: known,
       } = selectionStateRef.current;
-      if (
-        current !== selectedWhenStarted
-      )
-        return;
+      if (current !== selectedWhenStarted) return;
 
       const selectionGone = downloaded && known.has(current) && !downloaded.has(current);
       if (!current || selectionGone) {
@@ -344,10 +335,8 @@ export default function LocalModelPicker({
   const isModelDownloaded = (model: LocalModel) =>
     downloadedModels?.has(model.id) || model.isDownloaded || model.downloaded;
   const listedProviders = providers.filter((provider) =>
-    provider.models.some(
-      (model) =>
-        (modelAllowed(model.id) || isModelDownloaded(model)) &&
-        isListedModel(model, model.id === selectedModel, isModelDownloaded(model))
+    provider.models.some((model) =>
+      isListedModel(model, model.id === selectedModel, isModelDownloaded(model))
     )
   );
   // A provider left with nothing to list (its selected legacy model was deleted)
@@ -390,28 +379,23 @@ export default function LocalModelPicker({
         </div>
       )}
 
-      
       <div className="mt-2">
         <h5 className={`${styles.header} mb-2`}>{t("common.availableModels")}</h5>
 
         <ModelCardList
-          models={models
-            .filter((model) => modelAllowed(model.id) || isModelDownloaded(model))
-            .map((model): ModelCardOption => ({
-              value: model.id,
-              label: model.name,
-              description: model.size,
-              specUrl: model.specUrl,
-              icon: getProviderIcon(displayedProviderId),
-              invertInDark: isMonochromeProvider(displayedProviderId),
-              recommended: model.recommended,
-              legacy: model.legacy,
-              policyBlocked: !modelAllowed(model.id),
-              policyRefusal: null,
-              isDownloaded: isModelDownloaded(model),
-              isDownloading: isDownloadingModel(model.id),
-              isCancelling: isCancellingModel(model.id),
-            }))}
+          models={models.map((model): ModelCardOption => ({
+            value: model.id,
+            label: model.name,
+            description: model.size,
+            specUrl: model.specUrl,
+            icon: getProviderIcon(displayedProviderId),
+            invertInDark: isMonochromeProvider(displayedProviderId),
+            recommended: model.recommended,
+            legacy: model.legacy,
+            isDownloaded: isModelDownloaded(model),
+            isDownloading: isDownloadingModel(model.id),
+            isCancelling: isCancellingModel(model.id),
+          }))}
           selectedModel={selectedModel}
           onModelSelect={(modelId) => {
             onModelSelect(modelId);

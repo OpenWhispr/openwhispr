@@ -136,21 +136,16 @@ function captureTranscriptionSelectionLease(context: TranscriptionPolicyContext)
   };
   const snapshot = () => JSON.stringify(readSelection());
   const operation = context === "meeting" ? "realtime" : "batch";
-  const allowed = () => true;
   const initial = snapshot();
   const initialSelection = readSelection();
-  let current = initialSelection.mode === "local" && allowed();
+  let current = initialSelection.mode === "local";
   const unsubscribeSettings = useSettingsStore.subscribe(() => {
     if (snapshot() !== initial) current = false;
   });
-  const unsubscribePolicy = () => {};
-  const unsubscribeIdentity = () => {};
   return {
-    isCurrent: () => current && snapshot() === initial && allowed(),
+    isCurrent: () => current && snapshot() === initial,
     release: () => {
       unsubscribeSettings();
-      unsubscribePolicy();
-      unsubscribeIdentity();
     },
   };
 }
@@ -167,8 +162,6 @@ interface LocalModelCardProps {
   isDownloading: boolean;
   isCancelling: boolean;
   isInstalling: boolean;
-  policyBlocked?: boolean;
-  policyRefusal?: { labelKey: string; hintKey: string };
   unavailable?: boolean;
   recommended?: boolean;
   legacy?: boolean;
@@ -195,8 +188,6 @@ function LocalModelCard({
   isDownloading,
   isCancelling,
   isInstalling,
-  policyBlocked = false,
-  policyRefusal,
   unavailable = false,
   recommended,
   legacy,
@@ -692,7 +683,6 @@ export default function TranscriptionModelPicker({
   const setZoomScribeApiKey = useSettingsStore((s) => s.setZoomScribeApiKey);
   const customTranscriptionApiKey = useSettingsStore((s) => s.customTranscriptionApiKey);
   const setCustomTranscriptionApiKey = useSettingsStore((s) => s.setCustomTranscriptionApiKey);
-  const isSignedIn = useSettingsStore((s) => s.isSignedIn);
   const preferredLanguage = useSettingsStore((s) => s.preferredLanguage);
   const spokenLanguages = useSettingsStore((s) => s.spokenLanguages);
   const uiLanguage = i18n?.language || "en";
@@ -825,8 +815,6 @@ export default function TranscriptionModelPicker({
   const assemblyAiCleanup = useAssemblyAiDictationCleanup();
 
   const cleanupEnabled = useSettingsStore((state) => state.useCleanupModel);
-  const modelAllowed = () => true;
-  const providerAllowed = useCallback((providerId: string) => true, [null]);
   // streamingOnly is Note Recording's picker, so it offers the streaming
   // providers note recording can actually run — not every streaming provider.
   // Upload is the only screen that offers upload-only models.
@@ -836,7 +824,7 @@ export default function TranscriptionModelPicker({
     return getUploadTranscriptionProviders();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the catalog changes in place; its version is the signal
   }, [streamingOnly, transcriptionContext, registryVersion]);
-  const cloudProviders = useMemo(() => availableCloudProviders, [availableCloudProviders, null]);
+  const cloudProviders = availableCloudProviders;
   const cloudProviderTabs = useMemo(() => {
     const availableIds = new Set(availableCloudProviders.map((p) => p.id));
     if (!streamingOnly) availableIds.add("custom");
@@ -847,7 +835,7 @@ export default function TranscriptionModelPicker({
           : provider
     );
     return tabs;
-  }, [availableCloudProviders, null, streamingOnly, t]);
+  }, [availableCloudProviders, streamingOnly, t]);
 
   const localProviderTabs = useMemo(() => {
     const installedInFamily = (providerId: string): boolean =>
@@ -856,14 +844,7 @@ export default function TranscriptionModelPicker({
             (model) => hasModelFiles(model) && getASRModelOrganization(model.model) === providerId
           )
         : localModels.some(hasModelFiles);
-    const approvedInFamily = (providerId: string): boolean =>
-      (usesParakeetManager(providerId)
-        ? Object.keys(PARAKEET_MODEL_INFO).filter(
-            (id) => getASRModelOrganization(id) === providerId
-          )
-        : Object.keys(WHISPER_MODEL_INFO)
-      ).some((id) => true);
-    return LOCAL_PROVIDER_TABS.filter((provider) => true).map((provider) =>
+    return LOCAL_PROVIDER_TABS.map((provider) =>
       usesParakeetManager(provider.id) &&
       parakeetCapability?.supported === false &&
       !installedInFamily(provider.id)
@@ -1033,7 +1014,7 @@ export default function TranscriptionModelPicker({
         selectedProvider: browsedCloudProvider ?? committedCloudProvider,
         selectedModel: normalizedCommittedModel,
         allowedProviders: cloudProviders,
-        customAllowed: !streamingOnly && providerAllowed("custom"),
+        customAllowed: !streamingOnly,
         hasCustomUrl,
       }) ?? {
         provider: browsedCloudProvider ?? committedCloudProvider,
@@ -1046,7 +1027,6 @@ export default function TranscriptionModelPicker({
     browsedCloudProvider,
     committedCloudProvider,
     committedCloudModel,
-    providerAllowed,
     streamingOnly,
   ]);
   const displayedCloudProvider = effectiveCloudSelection.provider;
@@ -1089,10 +1069,8 @@ export default function TranscriptionModelPicker({
     effectiveCloudSelection,
     effectiveLocal,
     browsedCloudProvider,
-    isSignedIn,
     onCloudModelSelect,
     onCloudProviderSelect,
-    null,
     savesCorrectedSelection,
     selectedCloudModel,
     selectedCloudProvider,
@@ -1484,13 +1462,9 @@ export default function TranscriptionModelPicker({
     [onModeChange]
   );
 
-  const handleCloudProviderChange = useCallback(
-    (providerId: string) => {
-      if (!providerAllowed(providerId)) return;
-      setBrowsedCloudProvider(providerId);
-    },
-    [providerAllowed]
-  );
+  const handleCloudProviderChange = useCallback((providerId: string) => {
+    setBrowsedCloudProvider(providerId);
+  }, []);
 
   const handleLocalProviderChange = useCallback(
     (providerId: string) => {
@@ -1707,8 +1681,7 @@ export default function TranscriptionModelPicker({
     config: connection.config,
     // A hidden panel is not ready to ask; a shown one asks again, and the main process answers
     // a check it remembers at once.
-    ready:
-      !effectiveLocal && providerAllowed(displayedCloudProvider) && connection.ready && visible,
+    ready: !effectiveLocal && connection.ready && visible,
     // A half-typed address may belong to someone else: nothing is sent while it is edited.
     hold: isCustom && endpointHold.held,
     delayMs,
@@ -1739,7 +1712,7 @@ export default function TranscriptionModelPicker({
   const cloudModelOptions = useMemo(() => {
     if (!currentCloudProvider) return [];
     const providerIcon = getRemoteProviderIcon(displayedCloudProvider);
-    const allowedModels = currentCloudProvider.models.filter((model) => true);
+    const allowedModels = [...currentCloudProvider.models];
     // Promote GPT-Live in the picker independently of Note Recording's fallback order.
     if (displayedCloudProvider === "openai") {
       allowedModels.sort(
@@ -1778,7 +1751,7 @@ export default function TranscriptionModelPicker({
           legacy: m.legacy,
         };
       });
-  }, [currentCloudProvider, displayedCloudProvider, displayedCloudModel, modelAllowed, t]);
+  }, [currentCloudProvider, displayedCloudProvider, displayedCloudModel, t]);
 
   const progressDisplay = useMemo(() => {
     if (!effectiveLocal) return null;
@@ -1940,8 +1913,6 @@ export default function TranscriptionModelPicker({
               size={info.size}
               actualSizeMb={model.size_mb}
               isSelected={modelId === selectedLocalModel}
-              policyBlocked={false}
-              policyRefusal={null}
               isDownloaded={model.downloaded ?? false}
               filesPresent={hasModelFiles(model)}
               unavailable={model.success === false}
@@ -2008,7 +1979,6 @@ export default function TranscriptionModelPicker({
           recommended: false,
           legacy: false,
         };
-        const policyBlocked = false;
         const unavailable =
           model.success === false ||
           parakeetCapability?.supported === false ||
@@ -2025,10 +1995,10 @@ export default function TranscriptionModelPicker({
               spokenLanguages
             )
           : [];
-        return { model, modelId, info, policyBlocked, unavailable, unsupported };
+        return { model, modelId, info, unavailable, unsupported };
       });
 
-    const availableRows = rows.filter((row) => !row.policyBlocked && !row.unavailable);
+    const availableRows = rows.filter((row) => !row.unavailable);
     const unsupportedKey = (codes: readonly string[]) =>
       [...new Set(codes.map((code) => code.toLowerCase()))].sort().join(",");
     const firstUnsupported = availableRows[0]?.unsupported ?? [];
@@ -2041,7 +2011,7 @@ export default function TranscriptionModelPicker({
     return (
       <div className="space-y-0.5">
         {useTabBanner && renderLanguageUnsupportedBanner(firstUnsupported)}
-        {rows.map(({ model, modelId, info, policyBlocked, unavailable, unsupported }) => (
+        {rows.map(({ model, modelId, info, unavailable, unsupported }) => (
           <LocalModelCard
             key={modelId}
             modelId={modelId}
@@ -2050,8 +2020,6 @@ export default function TranscriptionModelPicker({
             size={info.size}
             actualSizeMb={model.size_mb}
             isSelected={modelId === selectedLocalModel}
-            policyBlocked={false}
-            policyRefusal={null}
             unavailable={unavailable}
             isDownloaded={model.downloaded ?? false}
             filesPresent={hasModelFiles(model)}
@@ -2114,246 +2082,242 @@ export default function TranscriptionModelPicker({
             </p>
           )}
 
-          {providerAllowed(displayedCloudProvider) && (
-            <div className="space-y-2">
-              {displayedCloudProvider === "custom" ? (
-                <div className="space-y-2" onFocus={editing.onFocus} onBlur={editing.onBlur}>
-                  <div className="space-y-1.5">
-                    <label className="block text-xs font-medium text-primary">
-                      {t("transcription.endpointUrl")}
-                    </label>
-                    <ProviderCheckField
-                      aria-label={t("transcription.endpointUrl")}
-                      value={cloudTranscriptionBaseUrl}
-                      onChange={(e) => setCloudTranscriptionBaseUrl?.(e.target.value)}
-                      onFocus={endpointHold.onFocus}
-                      onBlur={(event) => {
-                        endpointHold.onBlur(event);
-                        handleBaseUrlBlur();
-                      }}
-                      placeholder="https://your-api.example.com/v1"
-                      autoComplete="off"
-                      spellCheck={false}
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <label className="block text-xs font-medium text-primary">
-                      {t("transcription.apiKeyOptional")}
-                    </label>
-                    <ProviderCheckField
-                      aria-label={t("transcription.apiKeyOptional")}
-                      type="password"
-                      value={customKey}
-                      onChange={(e) =>
-                        keyDraft.change(
-                          "customTranscriptionApiKey",
-                          e.target.value.trim(),
-                          setCustomTranscriptionApiKey
-                        )
-                      }
-                      onBlur={keyDraft.save}
-                      placeholder={t("apiKeyInput.placeholder")}
-                      autoComplete="off"
-                      spellCheck={false}
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <label className="block text-xs font-medium text-primary">
-                      {t("common.model")}
-                    </label>
-                    <ProviderCheckField
-                      aria-label={t("common.model")}
-                      check={check}
-                      invalidOn="modelNotFound"
-                      failureReason={customFailureReason}
-                      value={panelModel}
-                      onChange={(e) => handleCloudModelSelect(e.target.value)}
-                      placeholder="whisper-1"
-                      autoComplete="off"
-                      spellCheck={false}
-                    />
-                  </div>
-
-                  {/azure\.com/i.test(cloudTranscriptionBaseUrl || "") && (
-                    <p className="text-xs text-secondary">{t("transcription.azureHint")}</p>
-                  )}
+          <div className="space-y-2">
+            {displayedCloudProvider === "custom" ? (
+              <div className="space-y-2" onFocus={editing.onFocus} onBlur={editing.onBlur}>
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-medium text-primary">
+                    {t("transcription.endpointUrl")}
+                  </label>
+                  <ProviderCheckField
+                    aria-label={t("transcription.endpointUrl")}
+                    value={cloudTranscriptionBaseUrl}
+                    onChange={(e) => setCloudTranscriptionBaseUrl?.(e.target.value)}
+                    onFocus={endpointHold.onFocus}
+                    onBlur={(event) => {
+                      endpointHold.onBlur(event);
+                      handleBaseUrlBlur();
+                    }}
+                    placeholder="https://your-api.example.com/v1"
+                    autoComplete="off"
+                    spellCheck={false}
+                  />
                 </div>
-              ) : (
-                <div className="space-y-2">
-                  {providerCredentials.fields.map((field, index) => {
-                    const label = field.labelKey ? t(field.labelKey) : t("common.apiKey");
-                    return (
-                      <div key={field.key} className="space-y-1.5">
-                        <div className="flex items-center justify-between">
-                          <label className="text-xs font-medium text-primary">{label}</label>
-                          {index === 0 && (
-                            <GetApiKeyLink
-                              url={providerCredentials.consoleUrl}
-                              labelKey="transcription.getKey"
-                              className="text-xs text-brand/80 hover:text-brand transition-colors cursor-pointer"
-                            />
-                          )}
-                        </div>
-                        {field.input === "select" ? (
-                          <Select
-                            value={credentialValues[field.key]}
-                            onValueChange={credentialSetters[field.key]}
-                          >
-                            <SelectTrigger className="h-8 text-sm">
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              {field.options?.map((option) => (
-                                <SelectItem key={option.value} value={option.value}>
-                                  {option.label}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                        ) : (
-                          <ProviderCheckField
-                            aria-label={label}
-                            check={field.key === checkedCredential ? check : undefined}
-                            invalidOn="credentialsRejected"
-                            type={field.input === "secret" ? "password" : "text"}
-                            value={credentialValues[field.key]}
-                            onChange={(e) =>
-                              keyDraft.change(
-                                field.key,
-                                e.target.value.trim(),
-                                credentialSetters[field.key]
-                              )
-                            }
-                            onFocus={editing.onFocus}
-                            onBlur={(event) => {
-                              editing.onBlur(event);
-                              keyDraft.save();
-                            }}
-                            placeholder={
-                              field.input === "secret"
-                                ? t("apiKeyInput.placeholder")
-                                : field.placeholder
-                            }
-                            autoComplete="off"
-                            spellCheck={false}
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-medium text-primary">
+                    {t("transcription.apiKeyOptional")}
+                  </label>
+                  <ProviderCheckField
+                    aria-label={t("transcription.apiKeyOptional")}
+                    type="password"
+                    value={customKey}
+                    onChange={(e) =>
+                      keyDraft.change(
+                        "customTranscriptionApiKey",
+                        e.target.value.trim(),
+                        setCustomTranscriptionApiKey
+                      )
+                    }
+                    onBlur={keyDraft.save}
+                    placeholder={t("apiKeyInput.placeholder")}
+                    autoComplete="off"
+                    spellCheck={false}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-medium text-primary">
+                    {t("common.model")}
+                  </label>
+                  <ProviderCheckField
+                    aria-label={t("common.model")}
+                    check={check}
+                    invalidOn="modelNotFound"
+                    failureReason={customFailureReason}
+                    value={panelModel}
+                    onChange={(e) => handleCloudModelSelect(e.target.value)}
+                    placeholder="whisper-1"
+                    autoComplete="off"
+                    spellCheck={false}
+                  />
+                </div>
+
+                {/azure\.com/i.test(cloudTranscriptionBaseUrl || "") && (
+                  <p className="text-xs text-secondary">{t("transcription.azureHint")}</p>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {providerCredentials.fields.map((field, index) => {
+                  const label = field.labelKey ? t(field.labelKey) : t("common.apiKey");
+                  return (
+                    <div key={field.key} className="space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <label className="text-xs font-medium text-primary">{label}</label>
+                        {index === 0 && (
+                          <GetApiKeyLink
+                            url={providerCredentials.consoleUrl}
+                            labelKey="transcription.getKey"
+                            className="text-xs text-brand/80 hover:text-brand transition-colors cursor-pointer"
                           />
                         )}
                       </div>
-                    );
-                  })}
-
-                  {displayedCloudProvider === "sarvam" && (
-                    <div className="space-y-1.5">
-                      <label className="text-xs font-medium text-primary" htmlFor={sarvamModeId}>
-                        {t("transcription.sarvam.outputMode")}
-                      </label>
-                      <Select
-                        value={sarvamMode}
-                        onValueChange={(mode) => setSarvamMode(mode, transcriptionContext)}
-                      >
-                        <SelectTrigger className="h-8 text-sm" id={sarvamModeId}>
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {SARVAM_MODES.map((mode) => (
-                            <SelectItem key={mode} value={mode}>
-                              {t(`transcription.sarvam.${mode}`)}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                  )}
-
-                  {displayedCloudProvider === "gemini" && transcriptionContext === "dictation" && (
-                    <div className="space-y-1.5">
-                      <label className="text-xs font-medium text-primary" htmlFor={geminiModeId}>
-                        {t("transcription.gemini.mode")}
-                      </label>
-                      <Select
-                        value={geminiTranscriptionMode}
-                        onValueChange={setGeminiTranscriptionMode}
-                      >
-                        <SelectTrigger className="h-8 text-sm" id={geminiModeId}>
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {GEMINI_TRANSCRIPTION_MODES.map((mode) => (
-                            <SelectItem key={mode} value={mode}>
-                              {t(`transcription.gemini.${mode}`)}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                      {geminiTranscriptionMode === "smart" && (
-                        <p className="text-xs text-secondary/70">
-                          {t("transcription.gemini.smartDescription")}
-                        </p>
-                      )}
-                    </div>
-                  )}
-
-                  <div className="space-y-1.5">
-                    <label className="text-xs font-medium text-primary">{t("common.model")}</label>
-                    <ModelCardList
-                      models={cloudModelOptions}
-                      selectedModel={panelModel}
-                      onModelSelect={handleCloudModelSelect}
-                      colorScheme="purple"
-                      truncateDescription={displayedCloudProvider === "zoom"}
-                      renderModelAccessory={(model) =>
-                        displayedCloudProvider === "zoom" &&
-                        isZoomScribeSingleLanguageModel(model.value) ? (
-                          <ZoomScribeLanguageSelect
-                            value={model.value}
-                            onValueChange={handleCloudModelSelect}
-                            isModelAllowed={(id) => true}
-                            disabled={model.policyBlocked || model.legacy}
-                          />
-                        ) : null
-                      }
-                    />
-                    {displayedCloudProvider === "zoom" &&
-                      displayedCloudModel === "zoom-scribe-en-pro" && (
-                        <p className="text-xs text-secondary/70">
-                          {t("transcription.zoom.premiumNote")}
-                        </p>
-                      )}
-                    {displayedCloudProvider === "tinfoil" && (
-                      <p className="text-xs text-secondary/70">
-                        {t("transcription.tinfoil.transportNote")}{" "}
-                        <a
-                          href={TINFOIL_AUDIO_DOCS_URL}
-                          onClick={createExternalLinkHandler(TINFOIL_AUDIO_DOCS_URL)}
-                          className="text-brand/80 hover:text-brand transition-colors"
+                      {field.input === "select" ? (
+                        <Select
+                          value={credentialValues[field.key]}
+                          onValueChange={credentialSetters[field.key]}
                         >
-                          {t("transcription.tinfoil.docsLink")}
-                        </a>
+                          <SelectTrigger className="h-8 text-sm">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {field.options?.map((option) => (
+                              <SelectItem key={option.value} value={option.value}>
+                                {option.label}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      ) : (
+                        <ProviderCheckField
+                          aria-label={label}
+                          check={field.key === checkedCredential ? check : undefined}
+                          invalidOn="credentialsRejected"
+                          type={field.input === "secret" ? "password" : "text"}
+                          value={credentialValues[field.key]}
+                          onChange={(e) =>
+                            keyDraft.change(
+                              field.key,
+                              e.target.value.trim(),
+                              credentialSetters[field.key]
+                            )
+                          }
+                          onFocus={editing.onFocus}
+                          onBlur={(event) => {
+                            editing.onBlur(event);
+                            keyDraft.save();
+                          }}
+                          placeholder={
+                            field.input === "secret"
+                              ? t("apiKeyInput.placeholder")
+                              : field.placeholder
+                          }
+                          autoComplete="off"
+                          spellCheck={false}
+                        />
+                      )}
+                    </div>
+                  );
+                })}
+
+                {displayedCloudProvider === "sarvam" && (
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-primary" htmlFor={sarvamModeId}>
+                      {t("transcription.sarvam.outputMode")}
+                    </label>
+                    <Select
+                      value={sarvamMode}
+                      onValueChange={(mode) => setSarvamMode(mode, transcriptionContext)}
+                    >
+                      <SelectTrigger className="h-8 text-sm" id={sarvamModeId}>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {SARVAM_MODES.map((mode) => (
+                          <SelectItem key={mode} value={mode}>
+                            {t(`transcription.sarvam.${mode}`)}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                )}
+
+                {displayedCloudProvider === "gemini" && transcriptionContext === "dictation" && (
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-primary" htmlFor={geminiModeId}>
+                      {t("transcription.gemini.mode")}
+                    </label>
+                    <Select
+                      value={geminiTranscriptionMode}
+                      onValueChange={setGeminiTranscriptionMode}
+                    >
+                      <SelectTrigger className="h-8 text-sm" id={geminiModeId}>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {GEMINI_TRANSCRIPTION_MODES.map((mode) => (
+                          <SelectItem key={mode} value={mode}>
+                            {t(`transcription.gemini.${mode}`)}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    {geminiTranscriptionMode === "smart" && (
+                      <p className="text-xs text-secondary/70">
+                        {t("transcription.gemini.smartDescription")}
                       </p>
                     )}
-                    {displayedCloudProvider === "elevenlabs" &&
-                      transcriptionContext !== "upload" && (
-                        <p className="text-xs text-secondary/70">
-                          {t("transcription.elevenlabs.keytermsNote")}
-                        </p>
-                      )}
                   </div>
-                </div>
-              )}
-              {transcriptionContext === "dictation" &&
-                assemblyAiCleanup &&
-                displayedCloudProvider === "assemblyai" && (
-                  <p className="text-xs text-secondary">
-                    {t(
-                      cleanupEnabled
-                        ? "settingsPage.aiModels.assemblyAiCleanup.pickerOn"
-                        : "settingsPage.aiModels.assemblyAiCleanup.pickerOff"
-                    )}
-                  </p>
                 )}
-              {browsedHint && <p className="text-xs text-secondary">{browsedHint}</p>}
-            </div>
-          )}
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-primary">{t("common.model")}</label>
+                  <ModelCardList
+                    models={cloudModelOptions}
+                    selectedModel={panelModel}
+                    onModelSelect={handleCloudModelSelect}
+                    colorScheme="purple"
+                    truncateDescription={displayedCloudProvider === "zoom"}
+                    renderModelAccessory={(model) =>
+                      displayedCloudProvider === "zoom" &&
+                      isZoomScribeSingleLanguageModel(model.value) ? (
+                        <ZoomScribeLanguageSelect
+                          value={model.value}
+                          onValueChange={handleCloudModelSelect}
+                          disabled={model.legacy}
+                        />
+                      ) : null
+                    }
+                  />
+                  {displayedCloudProvider === "zoom" &&
+                    displayedCloudModel === "zoom-scribe-en-pro" && (
+                      <p className="text-xs text-secondary/70">
+                        {t("transcription.zoom.premiumNote")}
+                      </p>
+                    )}
+                  {displayedCloudProvider === "tinfoil" && (
+                    <p className="text-xs text-secondary/70">
+                      {t("transcription.tinfoil.transportNote")}{" "}
+                      <a
+                        href={TINFOIL_AUDIO_DOCS_URL}
+                        onClick={createExternalLinkHandler(TINFOIL_AUDIO_DOCS_URL)}
+                        className="text-brand/80 hover:text-brand transition-colors"
+                      >
+                        {t("transcription.tinfoil.docsLink")}
+                      </a>
+                    </p>
+                  )}
+                  {displayedCloudProvider === "elevenlabs" && transcriptionContext !== "upload" && (
+                    <p className="text-xs text-secondary/70">
+                      {t("transcription.elevenlabs.keytermsNote")}
+                    </p>
+                  )}
+                </div>
+              </div>
+            )}
+            {transcriptionContext === "dictation" &&
+              assemblyAiCleanup &&
+              displayedCloudProvider === "assemblyai" && (
+                <p className="text-xs text-secondary">
+                  {t(
+                    cleanupEnabled
+                      ? "settingsPage.aiModels.assemblyAiCleanup.pickerOn"
+                      : "settingsPage.aiModels.assemblyAiCleanup.pickerOff"
+                  )}
+                </p>
+              )}
+            {browsedHint && <p className="text-xs text-secondary">{browsedHint}</p>}
+          </div>
         </>
       ) : (
         <>
@@ -2519,25 +2483,24 @@ export default function TranscriptionModelPicker({
 
           {afterLocalModels && <div className="pt-2">{afterLocalModels}</div>}
 
-          {internalLocalProvider === "whisper" &&
-            Object.keys(WHISPER_MODEL_INFO).some((id) => true) && (
-              <div className="pt-2">
-                <SettingsPanel>
-                  <SettingsPanelRow>
-                    <SettingsRow
-                      label={t("transcription.unloadWhenIdle.label")}
-                      description={t("transcription.unloadWhenIdle.help")}
-                    >
-                      <Toggle
-                        checked={unloadTranscriptionModelWhenIdle}
-                        onChange={setUnloadTranscriptionModelWhenIdle}
-                        ariaLabel={t("transcription.unloadWhenIdle.label")}
-                      />
-                    </SettingsRow>
-                  </SettingsPanelRow>
-                </SettingsPanel>
-              </div>
-            )}
+          {internalLocalProvider === "whisper" && (
+            <div className="pt-2">
+              <SettingsPanel>
+                <SettingsPanelRow>
+                  <SettingsRow
+                    label={t("transcription.unloadWhenIdle.label")}
+                    description={t("transcription.unloadWhenIdle.help")}
+                  >
+                    <Toggle
+                      checked={unloadTranscriptionModelWhenIdle}
+                      onChange={setUnloadTranscriptionModelWhenIdle}
+                      ariaLabel={t("transcription.unloadWhenIdle.label")}
+                    />
+                  </SettingsRow>
+                </SettingsPanelRow>
+              </SettingsPanel>
+            </div>
+          )}
         </>
       )}
 

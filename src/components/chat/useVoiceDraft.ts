@@ -70,9 +70,6 @@ export function useVoiceDraft({
   onCaptureEnd,
   allowStreaming = false,
 }: UseVoiceDraftOptions) {
-  // The settings copy, not useAuth(): a sandboxed window (the agent window)
-  // can't resolve a session, and would send Cloud users down the BYOK route.
-  const isSignedIn = useSettingsStore((s) => s.isSignedIn);
   const settings = useSettingsStore(
     useShallow((state) => ({
       useLocalWhisper: state.useLocalWhisper,

@@ -242,20 +242,12 @@ export function ByokProviderStep({
   const { t } = useTranslation();
   const store = useSettingsStore();
 
-  const modelAllowed = () => true;
   const assistant = stepId === "byok-assistant";
-  const scope = assistant ? "llm" : "transcription";
 
   const providers = useMemo(
-    () =>
-      assistant
-        ? modelRegistry.getCloudProviders()
-        : getDictationTranscriptionProviders().map((provider) => ({
-            ...provider,
-            models: provider.models.filter((model) => true),
-          })),
+    () => (assistant ? modelRegistry.getCloudProviders() : getDictationTranscriptionProviders()),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the catalog changes in place; its version is the signal
-    [assistant, modelAllowed, null, scope, registryVersion]
+    [assistant, registryVersion]
   );
   // The session's draft wins; without one (onboarding was restarted, or an older build
   // left it blank) the step reopens on what the user already saved. The draft never
@@ -631,11 +623,7 @@ export function ByokProviderStep({
               isZoomScribeSingleLanguageModel(selectedModel) && (
                 <div className="flex items-center justify-between gap-2">
                   <FieldLabel>{t("settings.language.transcriptionLabel")}</FieldLabel>
-                  <ZoomScribeLanguageSelect
-                    value={selectedModel}
-                    onValueChange={chooseModel}
-                    isModelAllowed={(id) => true}
-                  />
+                  <ZoomScribeLanguageSelect value={selectedModel} onValueChange={chooseModel} />
                 </div>
               )}
             {!assistant &&

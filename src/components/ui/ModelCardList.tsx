@@ -24,8 +24,6 @@ export interface ModelCardOption {
   recommended?: boolean;
   // Shown grayed out and can't be picked; a downloaded one can still be deleted.
   legacy?: boolean;
-  policyBlocked?: boolean;
-  policyRefusal?: { labelKey: string; hintKey: string };
 }
 
 const COLOR_CONFIG: Record<
@@ -86,8 +84,7 @@ export function ModelCard({
   const isDownloading = model.isDownloading;
   const modelIsCancelling = model.isCancelling ?? false;
   const isLegacy = Boolean(model.legacy);
-  const isBlocked = Boolean(model.policyBlocked);
-  const isSelectable = !isLegacy && !isBlocked && (!isLocalMode || (isDownloaded && !isSelected));
+  const isSelectable = !isLegacy && (!isLocalMode || (isDownloaded && !isSelected));
   const specHref = model.specUrl ? withUtm(model.specUrl, "model_spec") : undefined;
 
   const handleCardClick = () => {
@@ -114,26 +111,16 @@ export function ModelCard({
 
   return (
     <div
-      title={
-        isBlocked
-          ? t(model.policyRefusal?.hintKey ?? "models.policy.modelBlocked")
-          : isLegacy
-            ? t("models.legacyHint")
-            : undefined
-      }
+      title={isLegacy ? t("models.legacyHint") : undefined}
       className={`relative w-full p-2 rounded-md border text-start transition-colors duration-200 group overflow-hidden ${
-        isSelected && !isBlocked
-          ? styles.selected
-          : isLegacy || isBlocked
-            ? LEGACY_CARD_CLASS
-            : styles.default
+        isSelected ? styles.selected : isLegacy ? LEGACY_CARD_CLASS : styles.default
       }`}
     >
       <button
         type="button"
         aria-label={model.label}
-        aria-pressed={isSelected && !isBlocked}
-        aria-disabled={isLegacy || isBlocked || undefined}
+        aria-pressed={isSelected}
+        aria-disabled={isLegacy || undefined}
         disabled={isLocalMode && !isDownloaded}
         onClick={handleCardClick}
         tabIndex={tabStop ? undefined : -1}
@@ -191,14 +178,9 @@ export function ModelCard({
           </a>
         )}
 
-        {model.recommended && !isBlocked && (
+        {model.recommended && (
           <span className="text-xs font-medium text-brand px-1.5 py-0.5 bg-brand-solid/10 rounded-sm shrink-0">
             {t("common.recommended")}
-          </span>
-        )}
-        {isBlocked && (
-          <span className="text-xs text-secondary">
-            {t(model.policyRefusal?.labelKey ?? "models.policy.notApproved")}
           </span>
         )}
         {isLegacy && (
@@ -209,7 +191,7 @@ export function ModelCard({
 
         <div className="relative z-10 pointer-events-none ms-auto flex items-center gap-1.5 shrink-0">
           {accessory && <div className="pointer-events-auto">{accessory}</div>}
-          {isSelected && !isBlocked && (
+          {isSelected && (
             <span className="text-xs font-medium text-brand px-2 py-0.5 bg-brand-solid/10 rounded-sm">
               {t("common.active")}
             </span>
@@ -223,7 +205,7 @@ export function ModelCard({
                   aria-label={t("common.delete")}
                   size="icon"
                   variant="ghost"
-                  className={`pointer-events-auto size-6 text-secondary/70 hover:text-red-solid ${isBlocked ? "" : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"} transition-[color,opacity,transform] active:scale-95`}
+                  className={`pointer-events-auto size-6 text-secondary/70 hover:text-red-solid opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 transition-[color,opacity,transform] active:scale-95`}
                 >
                   <Trash2 size={12} />
                 </Button>
@@ -238,7 +220,7 @@ export function ModelCard({
                   <X size={11} className="me-0.5" />
                   {modelIsCancelling ? "..." : t("common.cancel")}
                 </Button>
-              ) : isLegacy || isBlocked ? null : (
+              ) : isLegacy ? null : (
                 <Button
                   onClick={() => onDownload?.(model.value)}
                   size="sm"
@@ -298,7 +280,7 @@ export default function ModelCardList({
         <ModelCard
           key={model.value}
           model={model}
-          isSelected={selectedModel === model.value && !model.policyBlocked}
+          isSelected={selectedModel === model.value}
           onSelect={onModelSelect}
           colorScheme={colorScheme}
           truncateDescription={truncateDescription}

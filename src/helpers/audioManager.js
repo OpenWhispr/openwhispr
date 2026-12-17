@@ -489,9 +489,7 @@ function resolveReasoningRoute(
     };
   }
   if (kind === "agent") {
-    const vision = resolveDictationAgentVisionInference(settings, {
-      isSignedIn: settings.isSignedIn,
-    });
+    const vision = resolveDictationAgentVisionInference(settings);
     const { attach, useVisionOverride } = resolveAgentImageTarget({
       hasScreenContext: !!screenContext,
       visionOverrideActive: vision.active,
@@ -1456,7 +1454,7 @@ class AudioManager {
     }
     const usesStreaming = this.shouldUseStreaming();
     return languages.some(
-      (language) => this.shouldUseStreaming(undefined, language) !== usesStreaming
+      (language) => this.shouldUseStreaming(language) !== usesStreaming
     );
   }
 
@@ -5487,7 +5485,7 @@ class AudioManager {
     };
   }
 
-  shouldUseStreaming(isSignedInOverride, sttLanguage) {
+  shouldUseStreaming(sttLanguage) {
     const s = getSettings();
     const language = sttLanguage ?? this.getEffectiveSttLanguage(s);
     if (s.useLocalWhisper) return false;
@@ -5556,8 +5554,8 @@ class AudioManager {
     return false;
   }
 
-  async warmupStreamingConnection({ isSignedIn: isSignedInOverride, warmMic = true } = {}) {
-    if (!this.shouldUseStreaming(isSignedInOverride)) {
+  async warmupStreamingConnection({ warmMic = true } = {}) {
+    if (!this.shouldUseStreaming()) {
       logger.debug("Streaming warmup skipped - not in streaming mode", {}, "streaming");
       return false;
     }

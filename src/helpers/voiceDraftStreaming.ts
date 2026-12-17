@@ -237,9 +237,7 @@ function resolveEligibleStreamingProvider(
 
   if (settings.cloudTranscriptionProvider === "gemini" && isGeminiLiveSelection(settings)) {
     const allowed =
-      settings.cloudTranscriptionMode === "byok"
-        ? Boolean(settings.geminiApiKey)
-        : Boolean(settings.isSignedIn);
+      settings.cloudTranscriptionMode === "byok" && Boolean(settings.geminiApiKey);
     return allowed && getStreamingAdapter("gemini") ? "gemini" : null;
   }
 
