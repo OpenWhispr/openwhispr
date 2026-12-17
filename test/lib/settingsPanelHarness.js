@@ -49,16 +49,7 @@ const domNode = (trail, page) => ({
  */
 async function mountSettingsPanel(
   t,
-  {
-    module,
-    props,
-    settings = {},
-    secrets = {},
-    visible = true,
-    electronAPI = {},
-    fetch,
-    policy,
-  } = {}
+  { module, props, settings = {}, secrets = {}, visible = true, electronAPI = {}, fetch } = {}
 ) {
   let unmount = async () => {};
   // After hooks run in order: unmount while the window still exists, then stop the clock.
@@ -101,8 +92,6 @@ async function mountSettingsPanel(
   });
   const { useSettingsStore } = await vite.ssrLoadModule("/stores/settingsStore.ts");
   useSettingsStore.setState(secrets);
-  const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
-  if (policy) usePolicyStore.setState(policy);
   const { default: Panel } = await vite.ssrLoadModule(module);
   const { PanelVisibleProvider } = await vite.ssrLoadModule("/components/ui/usePanelVisible.ts");
   const { ToastContext } = await vite.ssrLoadModule("/components/ui/useToast.ts");
@@ -185,7 +174,6 @@ async function mountSettingsPanel(
     vite,
     state: () => useSettingsStore.getState(),
     setStore: (patch) => act(() => useSettingsStore.setState(patch)),
-    setPolicy: (patch) => act(() => usePolicyStore.setState(patch)),
     setProps: (patch) => {
       current = { ...current, ...patch };
       return render();

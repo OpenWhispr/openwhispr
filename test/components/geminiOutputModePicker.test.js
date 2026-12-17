@@ -2,7 +2,6 @@ const assert = require("node:assert/strict");
 const test = require("node:test");
 const { act } = require("react");
 const { mountSettingsPanel } = require("../lib/settingsPanelHarness");
-const { managedPolicy } = require("../helpers/harness/policyFixtures");
 
 const PICKER = "/components/TranscriptionModelPicker.tsx";
 const DOWNLOADS = {
@@ -79,18 +78,3 @@ for (const transcriptionContext of ["meeting", "upload"]) {
     assert.equal(hasText(panel, "transcription.gemini.mode"), false);
   });
 }
-
-test("Gemini output mode selector is hidden when workspace policy disallows Gemini LLM", async (t) => {
-  const panel = await mount(t, {
-    secrets: { geminiApiKey: "gem-key" },
-    policy: {
-      status: "managed",
-      policy: managedPolicy({
-        transcription: { allowedModes: ["providers"], allowedByokProviders: ["gemini"] },
-        llm: { allowedModes: ["local"] },
-      }),
-    },
-  });
-  await panel.wait(0);
-  assert.equal(hasText(panel, "transcription.gemini.mode"), false);
-});

@@ -28,7 +28,6 @@ test("retained Bedrock catalogs invalidate on shared effective configuration and
     mockModules: {
       "react-i18next": translator,
       ...enterpriseProviderMocks("__bedrockOwned.store"),
-      "/stores/policyStore": `import {create} from "zustand"; export const usePolicyStore=create(()=>({accountId:"fake-account",authGeneration:1})); globalThis.__bedrockOwned.policy=usePolicyStore;`,
       "/TestConnectionButton": `export default ()=>null;`,
       "/ui/SearchableModelList": `import React,{useState} from "react"; export default function List({models}){const [draft,setDraft]=useState(""); globalThis.__bedrockOwned.leaves.push({models,draft,setDraft}); return React.createElement("span",null,models.map(m=>m.label).join(" "));}`,
     },
@@ -100,9 +99,7 @@ test("retained Bedrock catalogs invalidate on shared effective configuration and
   assert.deepEqual(leaf().models, [], "ABA cannot resurrect an old loaded catalog");
   await browse();
   await finish(reads.length - 1, "current-again");
-  await React.act(async () =>
-    globalThis.__bedrockOwned.policy.setState({ accountId: "replacement", authGeneration: 2 })
-  );
+  await change({ bedrockProfile: "third" });
   await browse();
   await React.act(async () => reads.at(-1).reject(new Error("fake native rejection")));
   assert.match(container.textContent, /modelListError/);
@@ -116,19 +113,17 @@ test("retained Bedrock catalogs invalidate on shared effective configuration and
   assert.doesNotMatch(container.textContent, /removed|fresh/);
 });
 
-test("connection feedback follows tested configuration/auth, not callback identity, with locale-reactive failures and owned timers", async (t) => {
+test("connection feedback follows tested configuration, not callback identity, with locale-reactive failures and owned timers", async (t) => {
   const { dom, container, render } = await mountAuditDom(t);
   globalThis.__feedbackLocale = "en";
   t.after(() => delete globalThis.__feedbackLocale);
   const requests = [];
   const timers = new Map();
-  const callbacks = [];
   let nextTimer = 0;
   const realTimeout = globalThis.setTimeout;
   const realClearTimeout = globalThis.clearTimeout;
   t.mock.method(globalThis, "setTimeout", (callback, delay, ...args) => {
     if (delay !== 8000) return realTimeout(callback, delay, ...args);
-    callbacks.push(callback);
     const id = ++nextTimer;
     timers.set(id, callback);
     return id;
@@ -156,7 +151,6 @@ test("connection feedback follows tested configuration/auth, not callback identi
   const { default: TestConnection } = await vite.ssrLoadModule(
     "/components/TestConnectionButton.tsx"
   );
-  const auth = await vite.ssrLoadModule("/lib/authRequestContext.ts");
   let configuration = { model: "one", apiKey: "fake-one" };
   let provider = "azure";
   const draw = () =>
@@ -191,15 +185,8 @@ test("connection feedback follows tested configuration/auth, not callback identi
     /testSuccess/,
     "fresh factory identity does not clear feedback"
   );
-  await React.act(async () => auth.observeAuthTokenStateEvent({ generation: 99, hasToken: true }));
-  assert.doesNotMatch(container.textContent, /testSuccess/);
-  assert.equal(timers.size, 0, "auth replacement cancels its pending timer");
-  await React.act(async () => callbacks[0]());
   await click();
-  configuration = {
-    model: "two",
-    managedContext: { accountId: "fake", workspaceId: "w", generation: 1, providerVersion: 1 },
-  };
+  configuration = { model: "two", apiKey: "fake-bedrock" };
   provider = "bedrock";
   await draw();
   await click();
@@ -210,10 +197,7 @@ test("connection feedback follows tested configuration/auth, not callback identi
   globalThis.__feedbackLocale = "fr";
   await draw();
   assert.match(container.textContent, /fr:reasoning.enterprise.testFailed/);
-  configuration = {
-    ...configuration,
-    managedContext: { ...configuration.managedContext, generation: 2 },
-  };
+  configuration = { ...configuration, apiKey: "fake-bedrock-rotated" };
   await draw();
   assert.doesNotMatch(container.textContent, /testFailed/);
   await click();

@@ -34,12 +34,8 @@ test("the production host and ControlPanel isolate 150 History rows, and retry p
       "/MeetingRecordingMount",
       "/notes/MeetingRecordingPill",
       "/notes/NewNoteMenu",
-      "/ProfileMenu",
       "/notes/BackgroundActionToastListener",
       "/notes/AssistantNoteUndoListener",
-      "/notes/SpaceSyncToastListener",
-      "/AcceptInvitationModal",
-      "/JoinYourTeamModal",
       "/UpcomingMeetings",
       "/toneStyle/ToneStyleSetupDialog",
     ].map((name) => [name, empty])
@@ -49,22 +45,15 @@ test("the production host and ControlPanel isolate 150 History rows, and retry p
     mockModules: {
       ...mocks,
       "react-i18next": `const t = key => key; export const useTranslation = () => ({t, i18n: {language: "en"}}); export const initReactI18next = {type: "3rdParty", init() {}};`,
-      "/hooks/useAuth": `export const useAuth = () => ({isSignedIn: false, isLoaded: true, user: null});`,
-      "/hooks/useSignOut": `export const useSignOut = () => ({requestSignOut() {}});`,
-      "/services/SyncService.js": `export const syncService = {setNoteOpen() {}, start() {}, stop() {}};`,
-      "/lib/auth": `export const authClient = null; export const getAuthToken = async () => null; export const signOut = async () => {};`,
       "/hooks/useHotkey": `export const useHotkey = () => ({hotkey: "F8"});`,
       "/hooks/useUpdater": `export const useUpdater = () => ({status: {isDevelopment: true}});`,
       "/hooks/useUpcomingEvents": `export const useUpcomingEvents = () => ({events: [], isConnected: false});`,
       "/hooks/useToneStylePrompt": `export const useToneStylePrompt = () => ({});`,
       "/hooks/useUiLocale": `export const useUiLocale = () => "en";`,
-      "/hooks/useJoinableWorkspaces": `export const useJoinableWorkspaces = () => ({ joinable: [], allJoinable: [], actionableCount: 0, pending: false, dismiss() {}, closePrompt() {}, markRequested() {}, removeEntry() {}, reload() {} });`,
       "/hooks/useCollapsibleSidebar": `export const useCollapsibleSidebar = () => ({collapsed: false, peek: false});`,
       "/hooks/useCreateNote": `export const useCreateNote = () => ({}); export const startRecordingForNote = async () => false;`,
       "/stores/noteStore": `export const subscribeMeetingNotificationFolders = () => () => {}; export const initializeNotes = async () => {}; export const useActiveNoteId = () => null; export const setActiveNoteId = () => {}; export const setActiveFolderId = () => {}; export const navigateToContainer = () => {};`,
-      "/stores/streamingProvidersStore": `export const fetchProviders = async () => {};`,
       "/stores/meetingRecordingStore": `export const getActiveRecordingSessionId = () => null; export const useIsMeetingMode = () => false; export const useIsNarrowWindow = () => false; const state = {isRecording: false}; export const useMeetingRecordingStore = fn => fn(state); useMeetingRecordingStore.getState = () => state; export const stopRecording = async () => {};`,
-      "/RequiredModelsBanner": `export const RequiredModelsBanner = () => null;`,
       "/GpuAccelerationBanner": `export const GpuAccelerationBanner = () => null;`,
       "/ui/useToast": `const toast = value => globalThis.__controlPanelIsolation.toasts.push(value); export const useToast = () => ({toast});`,
       "/utils/logger": `export default {warn() {}, info() {}, debug() {}, error() {}, logReasoning() {}};`,
@@ -75,8 +64,6 @@ test("the production host and ControlPanel isolate 150 History rows, and retry p
     },
   });
   const { useSettingsStore: store } = await vite.ssrLoadModule("/stores/settingsStore.ts");
-  const { usePolicyStore } = await vite.ssrLoadModule("/stores/policyStore.ts");
-  usePolicyStore.setState({ status: "unmanaged", policy: null });
   store.setState({
     useCleanupModel: true,
     cleanupMode: "local",

@@ -58,7 +58,6 @@ test("SettingsHost routes opens and releases its main-process listeners", async 
         export function useTranslation() { return { t: (key) => key }; }
         export const initReactI18next = { type: "3rdParty", init() {} };
       `,
-      "/hooks/usePolicy": `export function usePolicySnapshot() { return {}; }`,
       "/hooks/useGpuBannerAvailability": `
         const EMPTY = { transcription: false, intelligence: null };
         export function useGpuBannerAvailability(options) {
@@ -66,17 +65,15 @@ test("SettingsHost routes opens and releases its main-process listeners", async 
           return EMPTY;
         }
       `,
-      "/stores/policyStore": `import {create} from "zustand"; export const usePolicyStore = create(() => ({status: "unmanaged", policy: null, appVersion: null}));`,
       "/stores/settingsStore": `
         const settings = {
           useLocalWhisper: false,
           localTranscriptionProvider: "whisper",
           useCleanupModel: false,
-          cleanupMode: "openwhispr",
+          cleanupMode: "providers",
           useDictationAgent: false,
-          dictationAgentMode: "openwhispr"
+          dictationAgentMode: "providers"
         };
-        export function selectPolicyEffectiveSettings() { return settings; }
         export function useSettingsStore(selector) { return selector(settings); }
       `,
       "/SettingsModal": `
@@ -126,7 +123,7 @@ test("SettingsHost routes opens and releases its main-process listeners", async 
     assert.equal(prevented, true);
     await flush();
   });
-  assert.equal(globalThis.__settingsModalProps.navigation.getState().section, "account");
+  assert.equal(globalThis.__settingsModalProps.navigation.getState().section, "general");
 
   await React.act(async () => globalThis.__settingsModalProps.onOpenChange(false));
   await React.act(async () => {
@@ -187,17 +184,6 @@ test("SettingsHost routes opens and releases its main-process listeners", async 
   assert.deepEqual(openedIntegrations, ["calendars"]);
   assert.equal(modal.navigation.getState().section, null, "integrations route closes Settings");
 
-  // upgradePrompt opens the control panel's limit dialog, with Settings closed over it.
-  let upgradePrompts = 0;
-  modal.navigation.setState({ openUpgradePrompt: () => (upgradePrompts += 1) });
-  await React.act(async () => openSettings("llms"));
-  await React.act(async () => {
-    showSettingsFromMain({ hostId: readyHost, requestId: 7, section: "upgradePrompt" });
-    await flush();
-  });
-  assert.equal(upgradePrompts, 1);
-  assert.equal(modal.navigation.getState().section, null, "the limit dialog closes Settings");
-
   await React.act(async () => openSettings("help"));
   assert.equal(modal.navigation.getState().section, "help");
   await React.act(async () => openSettings("toneStyle"));
@@ -255,10 +241,10 @@ test("SettingsHost routes opens and releases its main-process listeners", async 
     await flush();
   });
   assert.equal(readyLog.filter((entry) => entry.value).length, 1);
-  assert.equal(stores.at(-1).getState().section, "account");
+  assert.equal(stores.at(-1).getState().section, "general");
   assert.deepEqual(
     acknowledgements.map((item) => item.requestId),
-    [2, 3, 4, 5, 6, 7, 10]
+    [2, 3, 4, 5, 6, 10]
   );
   const queuedHostId = readyLog.find((entry) => entry.value).id;
   await React.act(async () => root.render(null));
@@ -271,7 +257,7 @@ test("SettingsHost routes opens and releases its main-process listeners", async 
   root = null;
   assert.deepEqual(
     acknowledgements.map((item) => item.requestId),
-    [2, 3, 4, 5, 6, 7, 10]
+    [2, 3, 4, 5, 6, 10]
   );
 });
 
@@ -303,7 +289,6 @@ test("named navigation dismisses open child dialogs for both IPC and in-app trig
     noExternal: ["react-i18next"],
     mockModules: {
       "react-i18next": `export function useTranslation() { return { t: (key) => key }; }`,
-      "/stores/policyStore": `import {create} from "zustand"; export const usePolicyStore = create(() => ({status: "unmanaged", policy: null, appVersion: null}));`,
       "/SettingsModal": `
         import React, { useState } from "react";
         import { ConfirmDialog } from "/components/ui/dialog.tsx";

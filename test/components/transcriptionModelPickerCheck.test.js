@@ -2,12 +2,6 @@ const assert = require("node:assert/strict");
 const test = require("node:test");
 const { act } = require("react");
 const { mountSettingsPanel } = require("../lib/settingsPanelHarness");
-const {
-  managedPolicy,
-  assemblyAiPolicy,
-  loadAssemblyAiDictationCatalog,
-  setManagedBedrockCleanup,
-} = require("../helpers/harness/policyFixtures");
 const { BYOK_API_KEYS } = require("../../src/config/secretKeys");
 const { bundledRegistryData } = require("../../src/models/registryData.js");
 
@@ -538,14 +532,13 @@ test("Corti: leaving a field that was already saved lets no answer save one stil
 
 function localPicker(
   t,
-  { policy, whisper = [], parakeet = [], capability = { supported: true }, overrides }
+  { whisper = [], parakeet = [], capability = { supported: true }, overrides }
 ) {
   const list = (ids) => async () => ({
     success: true,
     models: ids.map((model) => ({ model, downloaded: true })),
   });
   return mount(t, {
-    policy,
     overrides: { mode: "local", useLocalWhisper: true, ...overrides },
     electronAPI: {
       ...DOWNLOADS,
@@ -556,13 +549,6 @@ function localPicker(
     },
   });
 }
-const managedTranscription = (transcription) => ({
-  status: "managed",
-  appVersion: "1.11.1",
-  policy: managedPolicy({ transcription }),
-});
-const managedSpeech = (allowedLocalModels) =>
-  managedTranscription({ allowedModes: ["local", "providers"], allowedLocalModels });
 const localTabs = (panel) => panel.find((node) => node.props?.selectedId !== undefined)[0];
 const tabIds = (panel) => localTabs(panel).props.providers.map((tab) => tab.id);
 
@@ -667,30 +653,6 @@ test("a failed inventory does not offer to download over unknown files", async (
   }
 });
 
-test("an unsupported, unapproved family remains browsable to delete its known files", async (t) => {
-  const model = "parakeet-tdt-0.6b-v3";
-  const panel = await mount(t, {
-    policy: managedSpeech(["base"]),
-    overrides: { mode: "local", selectedLocalProvider: "whisper" },
-    electronAPI: {
-      ...DOWNLOADS,
-      checkParakeetInstallation: async () => ({ supported: false }),
-      listWhisperModels: async () => ({ success: true, models: [] }),
-      listParakeetModels: async () => ({
-        success: true,
-        models: [{ model, downloaded: false, success: false, filesPresent: true }],
-      }),
-    },
-  });
-  assert.deepEqual(tabIds(panel), ["whisper", "nvidia"]);
-  await panel.selectTab("nvidia");
-  const card = panel.find((node) => node.props?.modelId === model)[0];
-  assert.match(
-    require("react-dom/server").renderToStaticMarkup(card),
-    /aria-label="common.delete"/
-  );
-});
-
 test("opening Note Recording leaves a missing Whisper selection for the user to replace", async (t) => {
   const selections = [];
   const panel = await mount(t, {
@@ -718,47 +680,7 @@ test("opening Note Recording leaves a missing Whisper selection for the user to 
   assert.deepEqual(selections, ["tiny"]);
 });
 
-test("a restricted member sees only families with an approved or installed model", async (t) => {
-  const panel = await localPicker(t, {
-    policy: managedSpeech(["base"]),
-    parakeet: ["parakeet-tdt-0.6b-v3"],
-    overrides: { selectedLocalProvider: "whisper", selectedLocalModel: "base" },
-  });
-  assert.deepEqual(tabIds(panel), ["whisper", "nvidia"]);
-  await panel.selectTab("nvidia");
-  assert.equal(localTabs(panel).props.selectedId, "nvidia", "the blocked model can be deleted");
-  const card = panel.find((node) => node.props?.modelId === "parakeet-tdt-0.6b-v3")[0];
-  assert.equal(card.props.policyBlocked, true);
-});
-
-test("a saved family with nothing approved opens on an approved tab without saving", async (t) => {
-  const selected = [];
-  const panel = await localPicker(t, {
-    policy: managedSpeech(["base"]),
-    overrides: {
-      selectedLocalProvider: "nvidia",
-      selectedLocalModel: "orukeet-v0.1.0",
-      onLocalProviderSelect: (id) => selected.push(id),
-      onLocalModelSelect: (id) => selected.push(id),
-    },
-  });
-  assert.deepEqual(tabIds(panel), ["whisper"]);
-  assert.equal(localTabs(panel).props.selectedId, "whisper");
-  assert.deepEqual(selected, []);
-});
-
-for (const transcriptionContext of ["meeting", "upload"]) {
-  test(`the ${transcriptionContext} picker filters its tabs the same way`, async (t) => {
-    const panel = await localPicker(t, {
-      policy: managedSpeech(["orukeet-v0.1.0"]),
-      overrides: { transcriptionContext, selectedLocalProvider: "whisper", selectedLocalModel: "" },
-    });
-    assert.deepEqual(tabIds(panel), ["oruk"]);
-    assert.equal(localTabs(panel).props.selectedId, "oruk");
-  });
-}
-
-test("a guest keeps every tab", async (t) => {
+test("every local family gets a tab", async (t) => {
   const panel = await localPicker(t, {
     overrides: { selectedLocalProvider: "whisper", selectedLocalModel: "" },
   });
@@ -778,20 +700,6 @@ test("an unsupported Mac reroutes a blank sherpa selection to Whisper", async (t
   assert.equal(selected[0], "whisper");
 });
 
-test("an unsupported Mac leaves a policy-blocked sherpa selection saved", async (t) => {
-  const selected = [];
-  await localPicker(t, {
-    policy: managedSpeech(["base"]),
-    capability: { supported: false, minimumMacOSVersion: "15.5" },
-    overrides: {
-      selectedLocalProvider: "nvidia",
-      selectedLocalModel: "parakeet-tdt-0.6b-v3",
-      onLocalProviderSelect: (id) => selected.push(id),
-    },
-  });
-  assert.deepEqual(selected, []);
-});
-
 // Settings mounts the Dictation, Note Recording and Upload pickers at once, so a picker
 // that saved its own correction rewrote a tab nobody opened (#3100). Note Recording and
 // Upload save nothing until a model is picked: a blank provider runs on dictation's, and
@@ -800,7 +708,6 @@ const dictating = (provider, model, extra = {}) => ({
   // Latched, or loading the store copies dictation's provider into Note Recording.
   meetingFollowsTranscription: "false",
   meetingFollowsReasoning: "false",
-  isSignedIn: "false",
   transcriptionMode: "providers",
   cloudTranscriptionMode: "byok",
   cloudTranscriptionProvider: provider,
@@ -930,22 +837,6 @@ test("a provider the tab can't use is named, not replaced", async (t) => {
       'transcription.providerUnavailable {"provider":"Deepgram"}'
     );
   });
-  for (const context of ["meeting", "upload"]) {
-    await t.test(`${context} left on OpenWhispr Cloud by onboarding`, async (t) => {
-      const { panel, saves } = await scopePicker(t, context, {
-        provider: "openwhispr",
-        settings: dictating("groq", "whisper-large-v3-turbo", {
-          [`${context}CloudTranscriptionProvider`]: "openwhispr",
-        }),
-      });
-      assert.deepEqual(saves, []);
-      assert.deepEqual(savedPair(panel, context), ["openwhispr", ""]);
-      assert.equal(
-        unavailableNotice(panel),
-        'transcription.providerUnavailable {"provider":"settingsPage.transcription.modes.openwhispr"}'
-      );
-    });
-  }
 });
 
 test("picking a model on an inherited tab saves the provider with it", async (t) => {
@@ -955,20 +846,6 @@ test("picking a model on an inherited tab saves the provider with it", async (t)
   await panel.selectModel("nova-3");
   assert.equal(panel.state().meetingCloudTranscriptionProvider, "deepgram");
   assert.deepEqual(saves, [["model", "nova-3"]]);
-});
-
-test("a managed policy shows the provider it runs for a blank Note Recording one", async (t) => {
-  const { panel, saves } = await scopePicker(t, "meeting", {
-    settings: dictating("groq", "whisper-large-v3-turbo", { isSignedIn: "true" }),
-    policy: managedTranscription({
-      allowedModes: ["providers"],
-      allowedByokProviders: ["deepgram"],
-    }),
-  });
-  assert.deepEqual(saves, []);
-  assert.equal(shownTab(panel), "deepgram");
-  assert.equal(shownModel(panel), "nova-3");
-  assert.equal(unavailableNotice(panel), undefined);
 });
 
 // The harness's `t` returns the key followed by its interpolation values.
@@ -983,8 +860,6 @@ const hint = (panel) =>
       typeof node.props?.children === "string" &&
       HINT_KEYS.some((key) => node.props.children.startsWith(key))
   )[0]?.props.children;
-const managedProviders = (allowedByokProviders) =>
-  managedTranscription({ allowedModes: ["providers"], allowedByokProviders });
 
 test("a browsed tab says the saved provider stays in use until a model is picked", async (t) => {
   const panel = await mount(t, {
@@ -1018,28 +893,11 @@ test("a browsed tab says the saved provider stays in use until a model is picked
   assert.equal(hint(panel), undefined, "a picked model saves the tab");
 });
 
-test("under a managed policy, the line names the provider the policy runs", async (t) => {
-  // OpenAI stays saved, but the policy refuses it and runs Groq, the first one it allows.
-  const panel = await mount(t, {
-    policy: managedProviders(["groq", "deepgram"]),
-    settings: { transcriptionMode: "providers" },
-    overrides: { selectedCloudProvider: "openai", selectedCloudModel: "gpt-4o-mini-transcribe" },
-  });
-  await panel.selectTab("deepgram");
-  assert.equal(
-    hint(panel),
-    'transcription.browsedProviderHint {"current":"Groq","provider":"Deepgram"}'
-  );
-  await panel.selectTab("groq");
-  assert.equal(hint(panel), undefined, "Groq is already in use");
-});
-
 test("a blank Note Recording provider names the dictation provider it runs on", async (t) => {
   // Note Recording was never set, so it runs on dictation's Deepgram while the picker
-  // shows its first tab; a managed policy leaves that unsaved. The latched flag keeps
-  // the store's load from copying dictation's provider in.
+  // shows its first tab. The latched flag keeps the store's load from copying
+  // dictation's provider in.
   const panel = await mount(t, {
-    policy: managedProviders(["openai", "deepgram"]),
     settings: {
       meetingFollowsTranscription: "false",
       meetingTranscriptionMode: "providers",
@@ -1230,37 +1088,6 @@ test("Scribe v3 Live appears in the ElevenLabs dictation and Note Recording pick
   assert.ok(!modelIds().includes(model));
 });
 
-test("AssemblyAI Dictation needs LLM approval to appear or save, while realtime stays selectable", async (t) => {
-  const selected = [];
-  const panel = await mount(t, {
-    policy: assemblyAiPolicy(true, true),
-    overrides: {
-      selectedCloudProvider: "assemblyai",
-      selectedCloudModel: "dictation",
-      onCloudModelSelect: (id) => selected.push(id),
-    },
-  });
-  await require("react").act(() => loadAssemblyAiDictationCatalog(panel.vite));
-  const list = () => panel.find((node) => typeof node.props?.onModelSelect === "function")[0].props;
-  const ids = () => list().models.map((model) => model.value);
-  assert.ok(ids().includes("dictation"));
-  const staleSelect = list().onModelSelect;
-  await panel.selectModel("dictation");
-  await panel.setPolicy(assemblyAiPolicy(true, false));
-  assert.ok(!ids().includes("dictation"));
-  staleSelect("dictation");
-  assert.ok(ids().includes("universal-3-6-pro"));
-  await panel.selectModel("universal-3-6-pro");
-  await panel.setPolicy(assemblyAiPolicy(false, true));
-  staleSelect("dictation");
-  await panel.setPolicy(assemblyAiPolicy(true, true));
-  await require("react").act(() => setManagedBedrockCleanup(panel.vite));
-  assert.ok(!ids().includes("dictation"));
-  staleSelect("dictation");
-  await panel.selectModel("universal-3-6-pro");
-  assert.deepEqual(selected, ["dictation", "universal-3-6-pro", "universal-3-6-pro"]);
-});
-
 test("the dictation picker explains the current cleanup setting only for selected AssemblyAI batch dictation", async (t) => {
   const panel = await mount(t, {
     overrides: { selectedCloudProvider: "assemblyai", selectedCloudModel: "dictation" },
@@ -1273,7 +1100,6 @@ test("the dictation picker explains the current cleanup setting only for selecte
       useCleanupModel: true,
     },
   });
-  await require("react").act(() => loadAssemblyAiDictationCatalog(panel.vite));
   const hint = () =>
     panel.find(
       (n) =>
@@ -1313,22 +1139,6 @@ test("Zoom keeps three model rows and preserves the selected language when the s
   assert.equal(modelList().props.models.length, 3);
   assert.ok(modelList().props.models.some((model) => model.value === "zoom-scribe-zh"));
   assert.equal(selected.filter((model) => model === "zoom-scribe-multilingual").length, 0);
-  const staleLanguageSelect = modelList().props.renderModelAccessory(
-    modelList().props.models.find((model) => model.value === "zoom-scribe-zh")
-  ).props.onValueChange;
-  const beforeRevocation = [...selected];
-  await panel.setPolicy(
-    managedTranscription({
-      allowedModes: ["providers"],
-      allowedByokProviders: ["openai"],
-    })
-  );
-  staleLanguageSelect("zoom-scribe-fr");
-  assert.deepEqual(
-    selected,
-    beforeRevocation,
-    "a stale language selector cannot save a revoked provider"
-  );
 });
 
 test("Sarvam defaults to code-mixed output and saves the selected mode", async (t) => {

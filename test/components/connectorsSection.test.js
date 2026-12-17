@@ -8,16 +8,8 @@ const { createRendererServer, installBrowserGlobals } = require("../lib/renderer
 const { findElement, installInteractiveDom } = require("../lib/interactiveDom");
 
 const MOCKS = {
-  "/stores/policyStore": `
-    export function usePolicyStore(selector) { return selector({}); }
-  `,
-  "/stores/policyRules": `
-    export function isConnectorsBlockedByOrg() { return globalThis.__connectorsBlocked; }
-    export function isConnectorsAllowed() { return globalThis.__connectorsAllowed; }
-  `,
   "/stores/settingsStore": `
     const state = {
-      isSignedIn: true,
       emailDraftTarget: globalThis.__emailDraftTarget ?? "auto",
       setEmailDraftTarget() {},
       gcalConnected: false,
@@ -70,33 +62,23 @@ const SLACK = {
 const buttonWithText = (container, text) =>
   findElement(container, (node) => node.tagName === "BUTTON" && node.textContent === text);
 
-// An org block is a resolved policy that disallows connectors, so it implies
-// not allowed; `allowed: false` alone is a policy that is loading or failed.
-// No plan is involved: every connector is available whatever the account has.
-function setPolicy(
-  t,
-  { blocked = false, allowed = !blocked, statuses = {}, emailDraftTarget } = {}
-) {
+function setFixture(t, { statuses = {}, emailDraftTarget } = {}) {
   globalThis.__emailDraftTarget = emailDraftTarget;
-  globalThis.__connectorsBlocked = blocked;
-  globalThis.__connectorsAllowed = allowed;
   globalThis.__connectorStatuses = statuses;
   t.after(() => {
     delete globalThis.__emailDraftTarget;
-    delete globalThis.__connectorsBlocked;
-    delete globalThis.__connectorsAllowed;
     delete globalThis.__connectorStatuses;
   });
 }
 
-async function renderSection(t, plan, electronAPI = {}) {
+async function renderSection(t, fixture, electronAPI = {}) {
   // Registered first so it runs before the globals it needs are torn down.
   let root = null;
   t.after(async () => {
     if (root) await React.act(async () => root.unmount());
   });
   installBrowserGlobals(t, { window: { electronAPI } });
-  setPolicy(t, plan);
+  setFixture(t, fixture);
   const container = installInteractiveDom(t);
   const vite = await createRendererServer(t, {
     cachePrefix: "openwhispr-connectors-section-test-",
@@ -105,7 +87,7 @@ async function renderSection(t, plan, electronAPI = {}) {
   });
   const { ConnectorsSection } = await vite.ssrLoadModule("/components/ConnectorsSection.tsx");
   root = createRoot(container);
-  await React.act(async () => root.render(createElement(ConnectorsSection, { onUpgrade() {} })));
+  await React.act(async () => root.render(createElement(ConnectorsSection)));
   return container;
 }
 
@@ -137,34 +119,6 @@ test("automatic names the app it resolved to", async (t) => {
   );
 });
 
-test("an org that turned connectors off sees why, under the card's header", async (t) => {
-  const { textContent } = await renderSection(t, { blocked: true });
-  assert.match(textContent, /connectors\.email\.title/);
-  assert.match(textContent, /connectors\.policyOff/);
-  assert.doesNotMatch(textContent, /connectors\.email\.targets/);
-  assert.doesNotMatch(textContent, /integrations\.api\.viewPlans/);
-});
-
-test("while the policy is unresolved, the card says drafts are unavailable", async (t) => {
-  let fetches = 0;
-  const container = await renderSection(
-    t,
-    { allowed: false },
-    {
-      connectorRecentActions: async () => {
-        fetches += 1;
-        return [receipt("a", "gabe@example.com")];
-      },
-    }
-  );
-  assert.match(container.textContent, /connectors\.email\.unavailable/);
-  assert.doesNotMatch(container.textContent, /connectors\.email\.description/);
-  assert.doesNotMatch(container.textContent, /connectors\.email\.targets/);
-  assert.doesNotMatch(container.textContent, /connectors\.policyOff/);
-  assert.doesNotMatch(container.textContent, /integrations\.api\.viewPlans/);
-  assert.equal(fetches, 0);
-});
-
 test("Connectors shows no recent actions or receipt content and never fetches history", async (t) => {
   let fetches = 0;
   const container = await renderSection(
@@ -184,7 +138,6 @@ test("Connectors shows no recent actions or receipt content and never fetches hi
 
 test("a connected Slack shows the account and Disconnect", async (t) => {
   const container = await renderSection(t, {
-    blocked: false,
     statuses: { slack: SLACK },
   });
   const markup = container.textContent;
@@ -200,7 +153,7 @@ test("a connected Slack shows the account and Disconnect", async (t) => {
 // the same test tears down the first call's globals out from under its
 // still-pending root.unmount() cleanup.
 test("a disconnected Slack offers Connect", async (t) => {
-  const disconnected = await renderSection(t, { blocked: false });
+  const disconnected = await renderSection(t, {});
   assert.ok(buttonWithText(disconnected, "connectors.slack.connect"));
   assert.match(disconnected.textContent, /connectors\.slack\.description/);
 });
@@ -217,30 +170,12 @@ test("no plan is asked for: every row offers Connect and nothing mentions plans"
 
 test("a stale login offers Reconnect and Disconnect", async (t) => {
   const stale = await renderSection(t, {
-    blocked: false,
     statuses: { slack: { ...SLACK, needsReconnect: true } },
   });
   const staleMarkup = stale.textContent;
   assert.match(staleMarkup, /connectors\.slack\.reconnect/);
   assert.match(staleMarkup, /connectors\.slack\.disconnect/);
   assert.match(staleMarkup, /connectors\.slack\.needsReconnect/);
-});
-
-test("an org that turned connectors off still lets the user remove a login", async (t) => {
-  const connected = await renderSection(t, {
-    blocked: true,
-    statuses: { slack: SLACK },
-  });
-  const connectedMarkup = connected.textContent;
-  assert.match(connectedMarkup, /connectors\.policyOff/);
-  assert.match(connectedMarkup, /connectors\.slack\.disconnect/);
-  assert.equal(buttonWithText(connected, "connectors.slack.connect"), null);
-  assert.doesNotMatch(connectedMarkup, /connectors\.slack\.reconnect/);
-});
-
-test("an org that turned connectors off hides the Slack row when there's no login", async (t) => {
-  const none = await renderSection(t, { blocked: true });
-  assert.doesNotMatch(none.textContent, /connectors\.slack\.title/);
 });
 
 const GMAIL = {
@@ -372,7 +307,7 @@ test("every CONNECTOR_ROWS entry renders after the email row, in list order", as
     if (root) await React.act(async () => root.unmount());
   });
   installBrowserGlobals(t, { window: { electronAPI: {} } });
-  setPolicy(t, {});
+  setFixture(t, {});
   const container = installInteractiveDom(t);
   const vite = await createRendererServer(t, {
     cachePrefix: "openwhispr-connectors-section-row-order-test-",
@@ -384,7 +319,7 @@ test("every CONNECTOR_ROWS entry renders after the email row, in list order", as
     vite.ssrLoadModule("/components/connectors/connectorRows.tsx"),
   ]);
   root = createRoot(container);
-  await React.act(async () => root.render(createElement(ConnectorsSection, { onUpgrade() {} })));
+  await React.act(async () => root.render(createElement(ConnectorsSection)));
 
   assert.ok(CONNECTOR_ROWS.length > 0, "there is at least one row to check");
   const markup = container.textContent;

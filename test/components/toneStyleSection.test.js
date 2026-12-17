@@ -137,9 +137,9 @@ test("with cleanup off, the section says so and turns it on", async (t) => {
       useCleanupModel: false,
       toneStyleEnabled: true,
       toneStyles: DEFAULTS,
-      isSignedIn: true,
-      cleanupMode: "openwhispr",
-      cleanupCloudMode: "openwhispr",
+      cleanupMode: "providers",
+      cleanupProvider: "openai",
+      cleanupModel: "gpt-5-mini",
     },
     { onOpenCleanupSettings: () => opened++ }
   );
@@ -148,7 +148,7 @@ test("with cleanup off, the section says so and turns it on", async (t) => {
   await React.act(async () => click(button(container, "toneStyle.settings.turnOnCleanup")));
   assert.equal(store.getState().useCleanupModel, true);
   assert.equal(hasText(container, "toneStyle.settings.cleanupOff"), false);
-  // Cloud cleanup needs no model, so the user stays here.
+  // Cleanup already has a model, so the user stays here.
   assert.equal(opened, 0);
 });
 
@@ -173,7 +173,6 @@ test("turning cleanup on without a usable model opens its settings", async (t) =
       useCleanupModel: false,
       toneStyleEnabled: true,
       toneStyles: DEFAULTS,
-      isSignedIn: false,
       cleanupMode: "providers",
       cleanupProvider: "openai",
       cleanupModel: "",
@@ -277,7 +276,7 @@ test("only the rule dialog hears that cleanup runs on a local model", async (t) 
   assert.equal(container.textContent.includes("toneStyle.rules.customStyleLimited"), false);
   assert.ok(await localWith({ cleanupModel: "openwhispr-text-edit-2b-v1-q4_k_m" }));
   // A mode switch keeps the local model, which then isn't the one in use.
-  assert.equal(await localWith({ cleanupMode: "openwhispr" }), false);
+  assert.equal(await localWith({ cleanupMode: "providers" }), false);
   assert.equal(await localWith({ cleanupMode: "local", useCleanupModel: false }), false);
   assert.equal(await localWith({ useCleanupModel: true, cleanupModel: "" }), false);
 });

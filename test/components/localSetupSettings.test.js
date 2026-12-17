@@ -4,9 +4,8 @@ const { createRendererServer, installBrowserGlobals } = require("../lib/renderer
 
 const table = require("../../src/models/localSetupTable.json");
 
-// Josh's must-have: a switched-off, unavailable or policy-hidden feature ends up
-// off, on this device with no model — never on OpenWhispr Cloud, even for a
-// signed-in user and after a restart.
+// Josh's must-have: a switched-off or unavailable feature ends up off, on this
+// device with no model, even after a restart.
 
 const mac = (o) => ({
   platform: "darwin",
@@ -22,64 +21,28 @@ const mac = (o) => ({
   systemLanguages: ["en"],
   ...o,
 });
-const UNMANAGED = { status: "unmanaged", policy: null, appVersion: null };
-const NO_AGENT_POLICY = {
-  status: "managed",
-  appVersion: "1.0.0",
-  policy: {
-    version: 1,
-    transcription: { allowedModes: ["openwhispr", "local"], allowedByokProviders: [] },
-    llm: {
-      allowedModes: ["openwhispr", "local"],
-      allowedByokProviders: [],
-      allowedEnterpriseProviders: [],
-    },
-    features: { agentEnabled: false, webSearchEnabled: true },
-    sharing: { externalLinkSharing: "allowed" },
-    dataRetention: {
-      audioRetentionMaxDays: null,
-      localHistoryMode: "user_choice",
-      cloudBackupAllowed: true,
-    },
-    minAppVersion: null,
-  },
-};
-
 const DICTATION_CLEANUP_SCOPES = ["dictationCleanup"];
 const GENERAL_CLEANUP_SCOPES = ["noteFormatting", "dictationTranslation"];
 const ASSISTANT_SCOPES = ["dictationAgent", "chatIntelligence"];
 const ASSISTANT_OWNED_SCOPES = [...ASSISTANT_SCOPES, ...GENERAL_CLEANUP_SCOPES];
 const SCOPES = [...DICTATION_CLEANUP_SCOPES, ...ASSISTANT_OWNED_SCOPES];
-const CLOUD_SELECTORS = [
-  "selectIsCloudCleanupMode",
-  "selectIsCloudChatAgentMode",
-  "selectIsCloudDictationAgentMode",
-  "selectIsCloudTranslationMode",
-  "selectIsCloudNoteFormattingMode",
-];
 
 async function loadStore(vite) {
   return vite.ssrLoadModule("/stores/settingsStore.ts");
 }
 
-// A fresh, signed-in profile with the real store and the module under test.
+// A fresh profile with the real store and the module under test.
 async function setup(t) {
   const { storage } = installBrowserGlobals(t);
   const vite = await createRendererServer(t, {
     cachePrefix: "openwhispr-local-setup-settings-test-",
   });
   const store = await loadStore(vite);
-  store.useSettingsStore.getState().setIsSignedIn(true);
   const { applyLocalSetupSettings, rememberPendingLocalSetupRows, activatePendingLocalSetupModel } =
     await vite.ssrLoadModule("/components/onboarding/localSetupSettings.ts");
   const { buildLocalSetupPlan } = await vite.ssrLoadModule("/config/localSetup.ts");
-  const plan = (profile, { languages = ["en-US"], policy = UNMANAGED, required } = {}) =>
-    buildLocalSetupPlan({
-      profile,
-      spokenLanguages: languages,
-      policy,
-      requiredSpeechModelId: required,
-    });
+  const plan = (profile, { languages = ["en-US"] } = {}) =>
+    buildLocalSetupPlan({ profile, spokenLanguages: languages });
   return {
     storage,
     vite,
@@ -91,15 +54,11 @@ async function setup(t) {
   };
 }
 
-function assertNoCloud(store, label) {
+function assertLocal(store, label) {
   const state = store.useSettingsStore.getState();
-  assert.equal(state.isSignedIn, true, `${label}: signed in`);
   for (const scope of SCOPES) {
     const cfg = store.selectResolvedLLMConfig(state, scope);
     assert.equal(cfg.mode, "local", `${label}: ${scope} mode`);
-  }
-  for (const selector of CLOUD_SELECTORS) {
-    assert.equal(store[selector](state), false, `${label}: ${selector}`);
   }
 }
 
@@ -118,15 +77,13 @@ for (const switches of [
   { cleanup: true, assistant: false },
   { cleanup: false, assistant: false },
 ]) {
-  test(`no scope routes to Cloud: ${JSON.stringify(switches)}`, async (t) => {
+  test(`every scope stays on this device: ${JSON.stringify(switches)}`, async (t) => {
     const { store, applyLocalSetupSettings, plan } = await setup(t);
-    // Left alone, a signed-in profile's chat runs on Cloud — the case this guards.
-    assert.equal(store.selectIsCloudChatAgentMode(store.useSettingsStore.getState()), true);
 
     applyLocalSetupSettings(plan(mac({})), switches);
 
     const label = JSON.stringify(switches);
-    assertNoCloud(store, label);
+    assertLocal(store, label);
     const state = store.useSettingsStore.getState();
     assert.equal(state.useCleanupModel, switches.cleanup);
     assert.equal(state.useDictationAgent, switches.assistant);
@@ -163,7 +120,7 @@ test("Proceed drops an older build's pending pick, so it cannot switch the assis
   assert.equal(state.useDictationAgent, false);
   assert.equal(state.useCleanupModel, true);
   assertRow(store, ASSISTANT_SCOPES, false, "", "legacy pending");
-  assertNoCloud(store, "legacy pending");
+  assertLocal(store, "legacy pending");
 });
 
 test("an unavailable assistant is written off, even if its switch was on", async (t) => {
@@ -175,37 +132,12 @@ test("an unavailable assistant is written off, even if its switch was on", async
 
   applyLocalSetupSettings(small, { cleanup: true, assistant: true });
 
-  assertNoCloud(store, "mac-under-16");
+  assertLocal(store, "mac-under-16");
   const state = store.useSettingsStore.getState();
   assert.equal(state.useCleanupModel, false);
   assert.equal(state.useDictationAgent, false);
   assertRow(store, DICTATION_CLEANUP_SCOPES, false, "", "mac-under-16");
   assertRow(store, ASSISTANT_OWNED_SCOPES, false, "", "mac-under-16");
-});
-
-test("a policy-hidden row is written off", async (t) => {
-  const { store, applyLocalSetupSettings, plan } = await setup(t);
-  const hidden = plan(mac({}), { policy: NO_AGENT_POLICY });
-  assert.deepEqual(
-    hidden.rows.map((r) => r.id),
-    ["dictation", "cleanup"]
-  );
-
-  applyLocalSetupSettings(hidden, { cleanup: true, assistant: true });
-
-  assertNoCloud(store, "no-agent policy");
-  const state = store.useSettingsStore.getState();
-  assert.equal(state.useCleanupModel, true);
-  assert.equal(state.useDictationAgent, false);
-  assertRow(
-    store,
-    DICTATION_CLEANUP_SCOPES,
-    true,
-    table.models.cleanup,
-    "no-agent policy",
-    "openwhispr-local"
-  );
-  assertRow(store, ASSISTANT_OWNED_SCOPES, false, "", "no-agent policy");
 });
 
 test("restart keeps every switched-off scope local", async (t) => {
@@ -222,7 +154,7 @@ test("restart keeps every switched-off scope local", async (t) => {
   const restarted = await loadStore(vite);
   await restarted.initializeSettings();
 
-  assertNoCloud(restarted, "after restart");
+  assertLocal(restarted, "after restart");
   const state = restarted.useSettingsStore.getState();
   assert.equal(state.useCleanupModel, false);
   assert.equal(state.useDictationAgent, false);
@@ -262,14 +194,6 @@ test("dictation writes the engine and model for all three transcription contexts
   assert.equal(state.whisperModel, "small");
   assert.equal(state.meetingLocalTranscriptionProvider, "whisper");
   assert.equal(state.uploadLocalTranscriptionProvider, "whisper");
-
-  // An organisation-required Cohere model runs on its own engine slot.
-  const cohere = "cohere-transcribe-03-2026";
-  applyLocalSetupSettings(plan(mac({}), { required: cohere }), switches);
-  state = store.useSettingsStore.getState();
-  assert.equal(state.localTranscriptionProvider, "cohere");
-  assert.equal(state.cohereModel, cohere);
-  assert.equal(state.uploadLocalTranscriptionProvider, "cohere");
 });
 
 test("the vision override stays inactive", async (t) => {
@@ -297,7 +221,7 @@ test("a row still downloading at Proceed is off until its model lands, then on",
   applyLocalSetupSettings(p, { cleanup: true, assistant: false });
   rememberPendingLocalSetupRows(p, ["assistant"]);
 
-  assertNoCloud(store, "pending assistant");
+  assertLocal(store, "pending assistant");
   assertRow(store, ASSISTANT_OWNED_SCOPES, false, "", "pending assistant");
   assert.equal(store.useSettingsStore.getState().useDictationAgent, false);
   assert.equal(storage.getItem("localSetupPending"), "true", "the tray may apply it");
@@ -307,7 +231,7 @@ test("a row still downloading at Proceed is off until its model lands, then on",
   assert.equal(store.useSettingsStore.getState().useDictationAgent, false);
 
   activatePendingLocalSetupModel(table.models.assistant);
-  assertNoCloud(store, "assistant landed");
+  assertLocal(store, "assistant landed");
   assertRow(store, ASSISTANT_OWNED_SCOPES, true, table.models.assistant, "assistant landed");
   assertRow(
     store,
@@ -350,7 +274,7 @@ test("a pending row never overrides what the user chose in Settings meanwhile", 
   assert.equal(state.useCleanupModel, false, "their switch stays as it was");
 });
 
-test("a scope inheriting cleanup's local model keeps it when cleanup moves to Cloud", async (t) => {
+test("a scope inheriting cleanup's local model keeps it when cleanup moves to another mode", async (t) => {
   const { store } = await setup(t);
   // How an existing install looks: Note Formatting on Local with no model of its own.
   store.setResolvedLLMConfig("dictationCleanup", {
@@ -364,7 +288,7 @@ test("a scope inheriting cleanup's local model keeps it when cleanup moves to Cl
   assert.equal(noteFormatting().model, "qwen3.5-2b-q4_k_m");
 
   // A mode switch keeps the stored model, so the local one is still there to lend.
-  store.useSettingsStore.setState({ cleanupMode: "openwhispr" });
+  store.useSettingsStore.setState({ cleanupMode: "providers" });
   assert.equal(noteFormatting().mode, "local");
   assert.equal(noteFormatting().provider, "qwen");
   assert.equal(noteFormatting().model, "qwen3.5-2b-q4_k_m");
@@ -390,10 +314,6 @@ test("note formatting left off never borrows a cleanup model from another mode",
     },
     { mode: "local", provider: "", model: "" }
   );
-
-  store.setResolvedLLMConfig("dictationCleanup", { mode: "openwhispr", provider: "", model: "" });
-  assert.equal(noteFormatting().model, "");
-  assert.equal(store.selectIsCloudNoteFormattingMode(store.useSettingsStore.getState()), false);
 
   // A general local cleanup model is one note formatting can run, so it still inherits it.
   store.setResolvedLLMConfig("dictationCleanup", {
