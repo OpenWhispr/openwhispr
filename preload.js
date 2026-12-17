@@ -1186,6 +1186,14 @@ contextBridge.exposeInMainWorld("electronAPI", {
     "meeting-system-audio-silent",
     (callback) => (_event, data) => callback(data)
   ),
+  onMeetingLocalTranscriptionLagging: registerListener(
+    "meeting-local-transcription-lagging",
+    (callback) => (_event, data) => callback(data)
+  ),
+  onMeetingLocalTranscriptionCaughtUp: registerListener(
+    "meeting-local-transcription-caught-up",
+    (callback) => () => callback()
+  ),
   onMeetingSystemAudioDegraded: registerListener(
     "meeting-system-audio-degraded",
     (callback) => () => callback()

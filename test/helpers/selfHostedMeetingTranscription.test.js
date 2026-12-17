@@ -22,7 +22,13 @@ const { PROVIDER_ERROR_CODES } = require("../../src/helpers/providerHttpErrors.j
 const { pcm16ToWav } = require("../../src/utils/audioUtils");
 const { joinTranscriptSegments } = require("../../src/utils/transcriptJoiner.js");
 const { computeChunkStats, resolveMicChunkAction } = require("../../src/helpers/meetingMicGate");
-const { localBufferEntry, describeLocalChunk } = require("../../src/helpers/meetingLocalChunk");
+const {
+  bufferEntriesDurationMs,
+  MAX_FRESH_CHUNK_MS,
+  silenceEchoWindows,
+  localBufferEntry,
+  describeLocalChunk,
+} = require("../../src/helpers/meetingLocalChunk");
 const {
   fragmentFilterLanguages,
   isWrongScriptFragment,
@@ -561,6 +567,10 @@ function createSelfHostedMeetingHarness({ fetchImpl, localOnly = false, storedHe
     win,
     ALLOWED_MEETING_PROVIDERS: new Set(["local", "self-hosted"]),
     LOCAL_MEETING_CHUNK_INTERVAL_MS: 5000,
+    LOCAL_MEETING_STOP_DRAIN_ERROR_LIMIT: 2,
+    bufferEntriesDurationMs,
+    MAX_FRESH_CHUNK_MS,
+    silenceEchoWindows,
     localBufferEntry,
     describeLocalChunk,
     pcm16ToWav,
@@ -599,7 +609,7 @@ function createSelfHostedMeetingHarness({ fetchImpl, localOnly = false, storedHe
     let meetingLocalLanguage = null;
     let meetingSelfHostedConfig = null;
     let meetingLocalTranscribePromise = null;
-    let decodingSystemAudioStart = null;
+    const decodingLocalAudioStart = { mic: null, system: null };
     let meetingDiarizationSegments = [];
     let meetingLiveIdentifications = [];
     let meetingRetractedMicSegments = [];
@@ -825,7 +835,7 @@ test("live self-hosted meeting loop attributes dual channels, skips silence, ded
   assert.equal(h.api.state().meetingLocalMode, false);
   assert.equal(h.api.state().meetingConnectionOptions, null);
 
-  // Transient 503 requeues once and deduplicates repeated error toasts; 401 drops without retry.
+  // The flush retries a transient 503 once, then drops it, with one toast for both; 401 never retries.
   fetchCalls = 0;
   responses = [
     async () => new Response("server restarting", { status: 503 }),
@@ -838,14 +848,10 @@ test("live self-hosted meeting loop attributes dual channels, skips silence, ded
   h.api.startSelfHosted(route, options);
   h.api.pushAudio("system", audible);
   await h.api.flush();
-  assert.equal(h.api.state().pendingSystem, 1, "requeued once on transient 503");
-  assert.equal(h.sent.length, 1, "first error reported once");
-  assert.doesNotMatch(h.sent[0].payload, /server restarting/);
-
-  // Second consecutive 503 drops the already-retried entry and does not fire a duplicate toast.
-  await h.api.flush();
+  assert.equal(fetchCalls, 2, "retried once on transient 503");
   assert.equal(h.api.state().pendingSystem, 0, "dropped after single retry");
   assert.equal(h.sent.length, 1, "same error code suppressed while server stays down");
+  assert.doesNotMatch(h.sent[0].payload, /server restarting/);
 
   // Once a chunk succeeds, a subsequent error is reported again; 401 never requeues.
   h.api.pushAudio("system", audible);

@@ -7,6 +7,11 @@
       "uiDescription": "OpenWhispr のインターフェースで使用する言語を選択",
       "transcriptionLabel": "文字起こし言語",
       "transcriptionDescription": "より正確な文字起こしのために話す言語を選択",
+      "englishVariantLabel": "英語のスペル（ディクテーション）",
+      "englishVariantDescription": "英語が検出されたとき、ディクテーションの文字起こしにイギリス英語またはアメリカ英語のスペルを使用します。",
+      "englishVariantAsTranscribed": "文字起こしのまま",
+      "englishVariantBritish": "イギリス英語 (UK)",
+      "englishVariantAmerican": "アメリカ英語 (US)",
       "chineseScriptLabel": "中国語の字体（ディクテーション）",
       "chineseScriptDescription": "中国語が検出されたとき、ディクテーションの文字起こしを簡体字または繁体字に変換します。話し言葉は同じでも、Whisperはどちらか一方の字体だけを返します。",
       "chineseScriptAsTranscribed": "文字起こしのまま",
@@ -4565,6 +4570,10 @@
       "systemAudioSilent": {
         "title": "会議の音声がまだ検出されていません",
         "description": "これまでのところ、音声を拾っているのはマイクのみです。ビデオ会議中の場合は、会議の音声がこのコンピューターで再生されており、ミュートになっていないことを確認してください。対面で録音している場合は、この通知は無視してかまいません。マイクが室内の音を拾います。"
+      },
+      "localTranscriptionLagging": {
+        "title": "ローカル文字起こしが遅れています",
+        "description": "音声は引き続き録音され、チャンクごとに文字起こしされますが、リアルタイムの表示が遅れる場合があります。続く場合は、次回の録音に向けて、設定でより高速なローカルモデルを選択してください。"
       },
       "micInput2": {
         "title": "マイクが入力 2 に接続されている可能性があります",

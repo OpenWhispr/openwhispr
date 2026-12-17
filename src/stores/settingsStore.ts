@@ -18,6 +18,7 @@ import logger from "../utils/logger";
 import whisperVadConstants from "../constants/whisperVad.json";
 import type {
   ChineseScriptPreference,
+  EnglishVariantPreference,
   LocalTranscriptionProvider,
   InferenceMode,
   LocalServerPrefs,
@@ -52,6 +53,7 @@ import {
   normalizeChineseScriptPreference,
   resolveChineseScriptTarget,
 } from "../utils/chineseScript";
+import { normalizeEnglishVariantPreference } from "../utils/englishSpelling";
 import { adjustBedrockModelForRegion } from "../utils/bedrockRegions";
 import {
   getRetiredModel,
@@ -1548,6 +1550,7 @@ export interface SettingsState
   setFallbackWhisperModel: (value: string) => void;
   setPreferredLanguage: (value: string) => void;
   setChineseScriptPreference: (value: ChineseScriptPreference) => void;
+  setEnglishVariantPreference: (value: EnglishVariantPreference) => void;
   setCloudTranscriptionProvider: (value: string) => void;
   setCloudTranscriptionModel: (value: string) => void;
   setCloudTranscriptionBaseUrl: (value: string) => void;
@@ -2038,6 +2041,9 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   preferredLanguage: readString("preferredLanguage", "auto"),
   chineseScriptPreference: normalizeChineseScriptPreference(
     readString("chineseScriptPreference", "as-transcribed")
+  ),
+  englishVariantPreference: normalizeEnglishVariantPreference(
+    readString("englishVariantPreference", "as-transcribed")
   ),
   cloudTranscriptionProvider: readString(
     "cloudTranscriptionProvider",
@@ -2570,6 +2576,8 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
   setPreferredLanguage: createStringSetter("preferredLanguage"),
   setChineseScriptPreference: (value: ChineseScriptPreference) =>
     createStringSetter("chineseScriptPreference")(normalizeChineseScriptPreference(value)),
+  setEnglishVariantPreference: (value: EnglishVariantPreference) =>
+    createStringSetter("englishVariantPreference")(normalizeEnglishVariantPreference(value)),
   setCloudTranscriptionProvider: (providerId) => {
     const s = get();
     const meetingProviders = MEETING_TRANSCRIPTION_POLICY_CATALOG.byokProviders;
@@ -3268,6 +3276,8 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
       s.setPreferredLanguage(settings.preferredLanguage);
     if (settings.chineseScriptPreference !== undefined)
       s.setChineseScriptPreference(settings.chineseScriptPreference);
+    if (settings.englishVariantPreference !== undefined)
+      s.setEnglishVariantPreference(settings.englishVariantPreference);
     if (settings.cloudTranscriptionProvider !== undefined)
       s.setCloudTranscriptionProvider(settings.cloudTranscriptionProvider);
     if (settings.cloudTranscriptionModel !== undefined)
@@ -5277,6 +5287,8 @@ export async function initializeSettings(): Promise<void> {
       value = normalizeEmailDraftTarget(newValue);
     } else if (key === "toneStyles") {
       value = normalizeToneStyles(newValue);
+    } else if (key === "englishVariantPreference") {
+      value = normalizeEnglishVariantPreference(newValue);
     } else {
       value = newValue;
     }

@@ -188,6 +188,10 @@ interface MeetingRecordingState {
   errorNonce: number;
   /** Latched once per recording when main reports the system-audio tap has produced only silence. */
   systemAudioSilentWarning: boolean;
+  /** True while local meeting transcription is far behind real time; clears once it catches up. */
+  localTranscriptionLaggingWarning: boolean;
+  /** Limits the lag toast to one per recording, across later lags and component remounts. */
+  localTranscriptionLaggingWarningDelivered: boolean;
   /** Most recent interruption; quiet warnings clear when audible system audio resumes. */
   systemAudioInterrupted: { recovering: boolean; reason: string } | null;
   /** Bumped on every interruption report so a repeated one still re-notifies. */
@@ -706,6 +710,8 @@ export const useMeetingRecordingStore = create<MeetingRecordingState>()(() => ({
   error: null,
   errorNonce: 0,
   systemAudioSilentWarning: false,
+  localTranscriptionLaggingWarning: false,
+  localTranscriptionLaggingWarningDelivered: false,
   systemAudioInterrupted: null,
   systemAudioInterruptedNonce: 0,
   systemAudioInterruptedDeliveredNonce: 0,
@@ -1347,7 +1353,12 @@ async function cleanup(): Promise<void> {
     micStream?.getTracks().forEach((t) => t.stop());
   } catch {}
   micStream = null;
-  useMeetingRecordingStore.setState({ micCaptureStatus: "inactive", micInput2Suggested: false });
+  useMeetingRecordingStore.setState({
+    micCaptureStatus: "inactive",
+    micInput2Suggested: false,
+    localTranscriptionLaggingWarning: false,
+    localTranscriptionLaggingWarningDelivered: false,
+  });
 
   try {
     await micContext?.close();
@@ -1922,6 +1933,8 @@ async function startRecordingAttempt(
         completedDiarization: null,
         error: null,
         systemAudioSilentWarning: false,
+        localTranscriptionLaggingWarning: false,
+        localTranscriptionLaggingWarningDelivered: false,
         systemAudioInterrupted: null,
         micCaptureStatus: "inactive",
         micMuted: false,
@@ -2143,10 +2156,28 @@ async function startRecordingAttempt(
           useMeetingRecordingStore.setState({ systemAudioInterrupted: null });
         }
       });
+      const localLaggingCleanup = window.electronAPI?.onMeetingLocalTranscriptionLagging?.(
+        (data) => {
+          if (activeRecordingSessionId !== sessionId || !isRecordingFlag) return;
+          if (useMeetingRecordingStore.getState().localTranscriptionLaggingWarning) return;
+          logger.warn(
+            "Local meeting transcription is falling behind real time",
+            { backlogSeconds: data?.backlogSeconds },
+            "meeting"
+          );
+          useMeetingRecordingStore.setState({ localTranscriptionLaggingWarning: true });
+        }
+      );
+      const localCaughtUpCleanup = window.electronAPI?.onMeetingLocalTranscriptionCaughtUp?.(() => {
+        if (activeRecordingSessionId !== sessionId || !isRecordingFlag) return;
+        useMeetingRecordingStore.setState({ localTranscriptionLaggingWarning: false });
+      });
       ipcCleanups.push(() => {
         pendingSystemAudioInterruption = null;
         interruptedCleanup?.();
         resumedCleanup?.();
+        localLaggingCleanup?.();
+        localCaughtUpCleanup?.();
       });
 
       const startTime = performance.now();
@@ -3397,6 +3428,8 @@ export async function stopRecording(
         systemPartialSpeakerId: null,
         systemPartialSpeakerName: null,
         systemAudioSilentWarning: false,
+        localTranscriptionLaggingWarning: false,
+        localTranscriptionLaggingWarningDelivered: false,
         systemAudioInterrupted: null,
         currentMicLevel: 0,
         micMuted: false,
@@ -3616,6 +3649,8 @@ export async function stopRecording(
         systemPartialSpeakerId: null,
         systemPartialSpeakerName: null,
         systemAudioSilentWarning: false,
+        localTranscriptionLaggingWarning: false,
+        localTranscriptionLaggingWarningDelivered: false,
         systemAudioInterrupted: null,
         currentMicLevel: 0,
         micMuted: false,

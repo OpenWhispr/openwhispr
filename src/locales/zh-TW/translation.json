@@ -7,6 +7,11 @@
       "uiDescription": "選擇 OpenWhispr 介面使用的語言",
       "transcriptionLabel": "轉錄語言",
       "transcriptionDescription": "選擇你說話的語言，以提高轉錄準確度",
+      "englishVariantLabel": "英語拼寫（語音輸入）",
+      "englishVariantDescription": "偵測到英語時，對語音輸入的轉錄結果使用英式英語或美式英語拼寫。",
+      "englishVariantAsTranscribed": "保持轉錄原樣",
+      "englishVariantBritish": "英式英語 (UK)",
+      "englishVariantAmerican": "美式英語 (US)",
       "chineseScriptLabel": "中文書寫（語音輸入）",
       "chineseScriptDescription": "偵測到中文時，將語音輸入的轉錄結果轉換為簡體或繁體。口語聽起來一樣；Whisper 只會輸出一種字形。",
       "chineseScriptAsTranscribed": "保持轉錄原樣",
@@ -4481,6 +4486,10 @@
       "systemAudioSilent": {
         "title": "尚未偵測到會議音訊",
         "description": "到目前為止，只有您的麥克風收到聲音。正在進行視訊通話？請檢查會議音訊是否正在此電腦上播放且未被靜音。正在進行現場錄音？您可以忽略此提示——您的麥克風會收錄房間內的聲音。"
+      },
+      "localTranscriptionLagging": {
+        "title": "本機轉錄進度落後",
+        "description": "音訊仍在持續錄製並分段轉錄，但即時轉錄可能會延遲出現。如果頻繁出現此情況，請在設定中為下次錄製選擇更快的本機模型。"
       },
       "micInput2": {
         "title": "您的麥克風可能接在輸入 2",
