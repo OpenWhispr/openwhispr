@@ -16,6 +16,7 @@ const ACTIVATE_CONFIRM_DELAY_MS = 25;
 // across that burst. Kept short so back-to-back dictations in different apps
 // still get a fresh capture.
 const TARGET_CAPTURE_FRESHNESS_MS = 250;
+const isValidPid = (pid) => Number.isInteger(pid) && pid > 0 && pid <= 0x7fffffff;
 // Must outlast the binary's retry ladder (5 attempts, 300ms apart, ~1.25s): a
 // killed run's verdict is discarded, so a tighter timeout means the app below is
 // never learned and every read pays the full ladder.
@@ -102,6 +103,17 @@ class TextEditMonitor extends EventEmitter {
     this._captureTargetPromise = null;
     this._lastCaptureAt = 0;
     this._windowBounds = null;
+    this._nativeFrontmostPid = null;
+    if (this.platform === "darwin" && process.platform === "darwin") {
+      const addon = this._findFile("macos-frontmost.node");
+      try {
+        if (addon) this._nativeFrontmostPid = require(addon).frontmostPid;
+      } catch (error) {
+        debugLogger.debug("[TextEditMonitor] Native PID helper unavailable", {
+          error: error.message,
+        });
+      }
+    }
     this._urlHostUnsupported = false;
     // PIDs whose AX tree never yields a focused element (see
     // isPersistentAxNoValueFailure). A recycled PID only costs a detour via
@@ -118,8 +130,7 @@ class TextEditMonitor extends EventEmitter {
    * Resolves with the captured PID (or null). At most one lookup runs at a
    * time: concurrent calls share the in-flight lookup, so an older lookup can
    * never overwrite a newer target, and a just-captured result is reused
-   * briefly so the press-time and recording-start captures of one dictation
-   * cost a single osascript spawn instead of several.
+   * briefly across press-time and recording-start captures.
    */
   captureTargetPid() {
     if (process.platform !== "darwin") return Promise.resolve(null);
@@ -145,11 +156,15 @@ class TextEditMonitor extends EventEmitter {
    * macOS: resolve the frontmost app's PID, or null if it can't be read.
    */
   _readFrontmostPid() {
+    if (process.platform !== "darwin") return Promise.resolve(null);
+    try {
+      const pid = this._nativeFrontmostPid?.();
+      if (isValidPid(pid)) return Promise.resolve(pid);
+    } catch (error) {
+      this._nativeFrontmostPid = null;
+      debugLogger.debug("[TextEditMonitor] Native PID lookup failed", { error: error.message });
+    }
     return new Promise((resolve) => {
-      if (process.platform !== "darwin") {
-        resolve(null);
-        return;
-      }
       const script =
         'ObjC.import("AppKit"); $.NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier';
       execFile(
@@ -157,10 +172,13 @@ class TextEditMonitor extends EventEmitter {
         ["-l", "JavaScript", "-e", script],
         { timeout: 2000 },
         (err, stdout) => {
-          const pid = err ? NaN : parseInt(stdout.trim(), 10);
-          resolve(isNaN(pid) ? null : pid);
+          const pid = err ? null : Number(stdout.trim());
+          resolve(isValidPid(pid) ? pid : null);
         }
       );
+    }).catch((error) => {
+      debugLogger.debug("[TextEditMonitor] PID fallback unavailable", { error: error.message });
+      return null;
     });
   }
 

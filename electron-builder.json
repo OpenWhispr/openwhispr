@@ -126,6 +126,7 @@
         "macos-managed-policy",
         "macos-calendar-listener",
         "macos-text-monitor",
+        "macos-frontmost.node",
         "macos-meeting-chat",
         "macos-window-bounds",
         "macos-media-remote",
