@@ -67,7 +67,9 @@ type ListRowItem =
 
 /**
  * Draws one virtualized row slice so the FlatList items form a single continuous Fable card:
- * rounded 16 dp corners at the top and bottom, 1 px hairline border, and inset dividers between.
+ * rounded 16 dp corners at the top and bottom, 1 px hairline border, outer lift shadow on the
+ * ends, and inset dividers between. Keeping `{!first && <Divider />}` in slot 0 across all rows
+ * preserves `{children}`'s child slot when row 0 is promoted or demoted.
  */
 function CardRowFrame({
   first,
@@ -79,75 +81,27 @@ function CardRowFrame({
   children: React.ReactNode;
 }) {
   const n = useNotesLook();
-  if (first && last) return <View style={n.edgeCard}>{children}</View>;
-  if (first) {
-    return (
-      <View
-        style={{
-          borderTopLeftRadius: 16,
-          borderTopRightRadius: 16,
-          overflow: 'hidden',
-          backgroundColor: n.surface,
-        }}
-      >
-        {children}
-        <View
-          pointerEvents="none"
-          style={[
-            n.edge,
-            {
-              position: 'absolute',
-              top: 0,
-              left: 0,
-              right: 0,
-              bottom: -16,
-              borderRadius: 16,
-              backgroundColor: 'transparent',
-            },
-          ]}
-        />
-      </View>
-    );
-  }
-  if (last) {
-    return (
-      <View
-        style={{
-          borderBottomLeftRadius: 16,
-          borderBottomRightRadius: 16,
-          overflow: 'hidden',
-          backgroundColor: n.surface,
-        }}
-      >
-        <Divider />
-        {children}
-        <View
-          pointerEvents="none"
-          style={{
-            position: 'absolute',
-            top: -16,
-            left: 0,
-            right: 0,
-            bottom: 0,
-            borderRadius: 16,
-            borderWidth: 1,
-            borderColor: n.hairline,
-          }}
-        />
-      </View>
-    );
-  }
+  const outerShadow =
+    !first && last && typeof n.edge.boxShadow === 'string'
+      ? n.edge.boxShadow.replace(/^inset[^,]+,\s*/, '')
+      : undefined;
   return (
     <View
-      style={{
-        backgroundColor: n.surface,
-        borderLeftWidth: 1,
-        borderRightWidth: 1,
-        borderColor: n.hairline,
-        overflow: 'hidden',
-      }}
+      style={[
+        n.edge,
+        {
+          borderTopWidth: first ? 1 : 0,
+          borderBottomWidth: last ? 1 : 0,
+          borderTopLeftRadius: first ? 16 : 0,
+          borderTopRightRadius: first ? 16 : 0,
+          borderBottomLeftRadius: last ? 16 : 0,
+          borderBottomRightRadius: last ? 16 : 0,
+          overflow: 'hidden',
+          ...(first ? null : { boxShadow: last ? outerShadow : 'none' }),
+        },
+      ]}
     >
-      <Divider />
+      {!first && <Divider />}
       {children}
     </View>
   );
@@ -193,6 +147,27 @@ function wordLine(
     : t('learned');
 }
 
+type WordRowProps = {
+  entry: DictionaryEntry;
+  keptAt: number | null;
+  hiddenForYou: boolean;
+  language: string;
+  onEdit: (entry: DictionaryEntry) => void;
+};
+
+function areWordRowsEqual(prev: WordRowProps, next: WordRowProps): boolean {
+  return (
+    prev.entry.word === next.entry.word &&
+    prev.entry.source === next.entry.source &&
+    prev.entry.addedAt === next.entry.addedAt &&
+    prev.entry.sharedAt === next.entry.sharedAt &&
+    prev.keptAt === next.keptAt &&
+    prev.hiddenForYou === next.hiddenForYou &&
+    prev.language === next.language &&
+    prev.onEdit === next.onEdit
+  );
+}
+
 /** A word in the list: tap to edit (C3), swipe left to delete with Undo (C4). */
 const WordRow = memo(function WordRow({
   entry,
@@ -200,13 +175,7 @@ const WordRow = memo(function WordRow({
   hiddenForYou,
   language,
   onEdit,
-}: {
-  entry: DictionaryEntry;
-  keptAt: number | null;
-  hiddenForYou: boolean;
-  language: string;
-  onEdit: (entry: DictionaryEntry) => void;
-}) {
+}: WordRowProps) {
   const n = useNotesLook();
   const k = n.theme.tokens;
   const t = useDictionaryT();
@@ -244,15 +213,22 @@ const WordRow = memo(function WordRow({
       </Pressable>
     </SwipeRow>
   );
-});
+}, areWordRowsEqual);
 
-const SnippetRow = memo(function SnippetRow({
-  snippet,
-  onEdit,
-}: {
+type SnippetRowProps = {
   snippet: Snippet;
   onEdit: (snippet: Snippet) => void;
-}) {
+};
+
+function areSnippetRowsEqual(prev: SnippetRowProps, next: SnippetRowProps): boolean {
+  return (
+    prev.snippet.trigger === next.snippet.trigger &&
+    prev.snippet.replacement === next.snippet.replacement &&
+    prev.onEdit === next.onEdit
+  );
+}
+
+const SnippetRow = memo(function SnippetRow({ snippet, onEdit }: SnippetRowProps) {
   const n = useNotesLook();
   const k = n.theme.tokens;
   const restored = useRef(consumeRestoredRow(`snippet:${snippet.trigger}`)).current;
@@ -302,7 +278,7 @@ const SnippetRow = memo(function SnippetRow({
       </Pressable>
     </SwipeRow>
   );
-});
+}, areSnippetRowsEqual);
 
 /** Words that apply from a shared list; managed on desktop, so the row only says so. */
 function TeamWordsRow({ moved, topSpacing = 0 }: { moved: string[]; topSpacing?: number }) {

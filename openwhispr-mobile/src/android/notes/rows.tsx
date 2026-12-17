@@ -352,9 +352,9 @@ export function SwipeRow({
       onLayout={(event) => {
         const { width, height: measuredHeight } = event.nativeEvent.layout;
         rowWidth.value = width;
-        if (restoring.current && height.value < 0) {
+        if (restoring.current && measuredHeight > 0 && height.value < 0) {
           restoring.current = false;
-          if (!reduceMotion && measuredHeight > 0) {
+          if (!reduceMotion) {
             // Undo plays the delete backwards: the gap opens, then the row slides in from the left.
             phase.value = 2;
             height.value = 0;

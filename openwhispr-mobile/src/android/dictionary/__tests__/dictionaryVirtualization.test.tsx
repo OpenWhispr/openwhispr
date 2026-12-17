@@ -1,5 +1,5 @@
 import React from 'react';
-import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { act, render, screen } from '@testing-library/react-native';
 import { AccessibilityInfo, StyleSheet, useColorScheme } from 'react-native';
 
 const mockPrepare = jest.fn(async () => true);
@@ -82,7 +82,17 @@ jest.mock('react-native-reanimated', () => {
 jest.mock('@/android/store/useDictionaryStore', () => {
   const { create } = require('zustand') as typeof import('zustand');
   return {
-    useDictionaryStore: create(() => ({
+    useDictionaryStore: create<{
+      entries: import('@/android/store/createDictionaryStore').DictionaryEntry[];
+      isLoaded: boolean;
+      load: () => Promise<void>;
+      reset: () => void;
+      addWords: (input: string) => void;
+      addLearnedWords: (words: string[]) => void;
+      removeWord: (word: string) => void;
+      renameWord: (from: string, to: string, source: 'manual' | 'learned') => void;
+      clearAll: () => void;
+    }>(() => ({
       entries: [],
       isLoaded: true,
       load: jest.fn(async () => undefined),
@@ -132,6 +142,7 @@ import DictionaryRoot from '../DictionaryRoot';
 import { useLearnedWords } from '../learned';
 import { renameWord } from '../sheets';
 import { dictionaryT } from '../strings';
+import { shortDate } from '../time';
 
 const mockScheme = useColorScheme as jest.MockedFunction<typeof useColorScheme>;
 const flat = (style: unknown) => StyleSheet.flatten(style as never) as Record<string, unknown>;
@@ -153,7 +164,7 @@ describe('DictionaryRoot virtualization at 1,000 words', () => {
     useDictionaryStore.setState({ entries: buildThousandWords(), isLoaded: true });
   });
 
-  it('mounts only a small virtualized window instead of all 1,000 word rows and shares reduce-motion queries', () => {
+  it('mounts only a small virtualized window instead of all 1,000 word rows and shares reduce-motion queries', async () => {
     const isReduceSpy = jest
       .spyOn(AccessibilityInfo, 'isReduceMotionEnabled')
       .mockResolvedValue(false);
@@ -163,6 +174,7 @@ describe('DictionaryRoot virtualization at 1,000 words', () => {
         <DictionaryRoot />
       </ThemeProvider>,
     );
+    await act(async () => {});
 
     // First word (Arabic phrase) is rendered, while the 999th off-screen word is NOT mounted.
     expect(screen.getByText('شوف، يب، ساوي')).toBeTruthy();
@@ -172,21 +184,43 @@ describe('DictionaryRoot virtualization at 1,000 words', () => {
     isReduceSpy.mockRestore();
   });
 
-  it('keeps mounted rows in place across light/dark switch and toast notifications', async () => {
+  it('keeps mounted rows in place across light/dark switch, toast notifications, and inserting a new top word', async () => {
+    const base = Date.parse('2026-12-15T10:00:00.000Z');
+    useDictionaryStore.setState({
+      entries: [
+        { word: 'Alpha', source: 'manual', addedAt: base, sharedAt: null },
+        { word: 'Beta', source: 'manual', addedAt: base - 1000, sharedAt: null },
+      ],
+      isLoaded: true,
+    });
+
     const view = render(
       <ThemeProvider>
         <DictionaryRoot />
       </ThemeProvider>,
     );
 
-    const firstWord = screen.getByText('شوف، يب، ساوي');
-    expect(flat(firstWord.props.style).color).toBe(lightTheme.ink);
+    const alphaNode = screen.getByText('Alpha');
+    expect(flat(alphaNode.props.style).color).toBe(lightTheme.ink);
+
+    // Inserting a newer word at index 0 demotes Alpha from first=true to first=false without remounting it.
+    act(() => {
+      useDictionaryStore.setState({
+        entries: [
+          { word: 'Newest', source: 'manual', addedAt: base + 1000, sharedAt: null },
+          // Fresh object reference mimicking readAllActiveEntries()
+          { word: 'Alpha', source: 'manual', addedAt: base, sharedAt: null },
+          { word: 'Beta', source: 'manual', addedAt: base - 1000, sharedAt: null },
+        ],
+      });
+    });
+    expect(screen.getByText('Alpha')).toBe(alphaNode);
 
     // Firing a toast hides the floating button without unmounting or disturbing rows.
     act(() => {
       showToast('Added 1 word');
     });
-    expect(screen.getByText('شوف، يب، ساوي')).toBe(firstWord);
+    expect(screen.getByText('Alpha')).toBe(alphaNode);
 
     // Live theme switch repaints ink in place without remounting.
     mockScheme.mockReturnValue('dark');
@@ -197,8 +231,8 @@ describe('DictionaryRoot virtualization at 1,000 words', () => {
         </ThemeProvider>,
       );
     });
-    expect(screen.getByText('شوف، يب، ساوي')).toBe(firstWord);
-    expect(flat(screen.getByText('شوف، يب، ساوي').props.style).color).toBe(darkTheme.ink);
+    expect(screen.getByText('Alpha')).toBe(alphaNode);
+    expect(flat(screen.getByText('Alpha').props.style).color).toBe(darkTheme.ink);
   });
 
   it('uses single-pass store.renameWord when editing a word', () => {
@@ -208,7 +242,7 @@ describe('DictionaryRoot virtualization at 1,000 words', () => {
       entries: [{ word: 'Synty', source: 'manual', addedAt: 1000, sharedAt: null }],
       renameWord: renameSpy,
       removeWord: removeSpy,
-    } as never);
+    });
 
     const err = renameWord(
       { word: 'Synty', source: 'manual', addedAt: 1000, sharedAt: null },
@@ -219,5 +253,12 @@ describe('DictionaryRoot virtualization at 1,000 words', () => {
     expect(renameSpy).toHaveBeenCalledTimes(1);
     expect(renameSpy).toHaveBeenCalledWith('Synty', 'Synthesia', 'manual');
     expect(removeSpy).not.toHaveBeenCalled();
+  });
+
+  it('guards out-of-range timestamps and invalid locale tags in shortDate', () => {
+    expect(shortDate(Number.NaN, 'en')).toBe('');
+    expect(shortDate(1e20, 'en')).toBe('');
+    expect(() => shortDate(1700000000000, 'en_US')).not.toThrow();
+    expect(shortDate(1700000000000, 'en_US').length).toBeGreaterThan(0);
   });
 });

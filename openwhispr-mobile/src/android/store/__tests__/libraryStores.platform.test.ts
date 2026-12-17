@@ -123,4 +123,41 @@ describe.each([
       });
     }
   });
+
+  if (platform === 'android') {
+    it('renames dictionary words in one store update for both casing and spelling changes', () => {
+      androidDictionary.getState().addWords('synty');
+      let emissions = 0;
+      const unsub = androidDictionary.subscribe(() => {
+        emissions += 1;
+      });
+      try {
+        // Casing-only edit updates in place without creating a tombstone.
+        androidDictionary.getState().renameWord('synty', 'Synty', 'manual');
+        expect(emissions).toBe(1);
+        expect(androidDictionary.getState().entries.map((e) => e.word)).toEqual(['Synty']);
+        expect(
+          raw
+            .prepare(
+              'SELECT count(*) AS count FROM dictionary_entries WHERE deleted_at IS NOT NULL',
+            )
+            .get(),
+        ).toEqual({ count: 0 });
+
+        // Spelling edit soft-deletes old and inserts new in a single emission.
+        androidDictionary.getState().renameWord('Synty', 'Synthesia', 'manual');
+        expect(emissions).toBe(2);
+        expect(androidDictionary.getState().entries.map((e) => e.word)).toEqual(['Synthesia']);
+        expect(
+          raw
+            .prepare(
+              'SELECT count(*) AS count FROM dictionary_entries WHERE deleted_at IS NOT NULL',
+            )
+            .get(),
+        ).toEqual({ count: 1 });
+      } finally {
+        unsub();
+      }
+    });
+  }
 });

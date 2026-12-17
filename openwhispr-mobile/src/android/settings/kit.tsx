@@ -55,6 +55,7 @@ export const settings = settingsFor(themeFor('light'));
 
 let reduceMotionValue = false;
 let reduceMotionLoaded = false;
+let reduceMotionQuerying = false;
 let reduceMotionSub: { remove: () => void } | null = null;
 const reduceMotionListeners = new Set<(value: boolean) => void>();
 
@@ -70,24 +71,29 @@ export function useReduceMotion(): boolean {
   useEffect(() => {
     reduceMotionListeners.add(setReduce);
     if (reduceMotionLoaded) setReduce(reduceMotionValue);
-    if (!reduceMotionSub) {
+    if (!reduceMotionQuerying && !reduceMotionLoaded) {
+      reduceMotionQuerying = true;
       AccessibilityInfo.isReduceMotionEnabled?.()
         ?.then((value) => {
+          reduceMotionQuerying = false;
           if (reduceMotionListeners.size > 0) notifyReduceMotion(value);
-          else {
-            reduceMotionValue = value;
-            reduceMotionLoaded = true;
-          }
         })
-        ?.catch(() => undefined);
+        ?.catch(() => {
+          reduceMotionQuerying = false;
+        });
+    }
+    if (!reduceMotionSub) {
       reduceMotionSub =
         AccessibilityInfo.addEventListener?.('reduceMotionChanged', notifyReduceMotion) ?? null;
     }
     return () => {
       reduceMotionListeners.delete(setReduce);
-      if (reduceMotionListeners.size === 0 && reduceMotionSub) {
-        reduceMotionSub.remove();
+      if (reduceMotionListeners.size === 0) {
+        reduceMotionSub?.remove();
         reduceMotionSub = null;
+        reduceMotionValue = false;
+        reduceMotionLoaded = false;
+        reduceMotionQuerying = false;
       }
     };
   }, []);

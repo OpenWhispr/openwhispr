@@ -19,12 +19,14 @@ function getShortDateFormatter(language: string): Intl.DateTimeFormat | null {
   }
 }
 
+const MAX_DATE_MS = 8.64e15;
+
 /** "3 Nov": a word's date in the list. */
 export function shortDate(ms: number, language: string): string {
-  if (!Number.isFinite(ms)) return '';
+  if (!Number.isFinite(ms) || Math.abs(ms) > MAX_DATE_MS) return '';
   const formatter = getShortDateFormatter(language);
   if (formatter) return formatter.format(ms);
-  return new Date(ms).toLocaleDateString(language, { day: 'numeric', month: 'short' });
+  return new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 }
 
 const WEEK = 7 * 24 * 60 * 60 * 1000;
