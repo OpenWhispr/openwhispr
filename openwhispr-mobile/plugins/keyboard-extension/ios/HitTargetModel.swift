@@ -106,10 +106,13 @@ final class HitTargetModel {
       let squared = squaredDistance(index, x, y)
       guard squared <= reach else { continue }
       var mass = codes[index] == UInt16(HitTargetModel.apostrophe) ? elided : 0.0
-      // A letter held on this key is typed here too.
-      for letter in [codes[index], geometry.heldLetters[codes[index]]].compactMap({ $0 }) {
-        for node in prefixNodes {
-          guard let child = lexicon.child(of: node, character: letter) else { continue }
+      let held = geometry.heldLetters[codes[index]]
+      for node in prefixNodes {
+        lexicon.forEachChild(of: node, typing: codes[index], doubleS: lexicon.writesDoubleS) { child in
+          mass += lexicon.probability(ofWordsIn: lexicon.words(under: child), after: previousID)
+        }
+        // A letter held on this key is typed here too; Swiss ß, typed ss, was counted above.
+        if let held, !lexicon.writesDoubleS || held != 0xDF, let child = lexicon.child(of: node, character: held) {
           mass += lexicon.probability(ofWordsIn: lexicon.words(under: child), after: previousID)
         }
       }

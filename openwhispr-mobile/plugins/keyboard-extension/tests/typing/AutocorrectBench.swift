@@ -101,7 +101,7 @@ enum AutocorrectBench {
 
     // Accents: words typed with their plain letters, as a keyboard without accent keys
     // (Spanish, French, German's without umlaut keys) is typed, in their sentence.
-    if corrector.lexicon.foldsAccents || environment.layout == .qwertzWithoutUmlauts {
+    if corrector.lexicon.foldsAccents || corrector.geometry.lacksUmlautKeys {
       right = 0; total = 0; unchanged = 0; missing = 0
       for line in environment.lines("accents.\(language).\(environment.split).tsv") {
         let fields = line.components(separatedBy: "\t")
@@ -153,6 +153,20 @@ enum AutocorrectBench {
       }
     }
     print("over-correction \(language) \(environment.split): \(percent(changed, words)) of words changed (\(changed)/\(words)); capitalisation only \(percent(caseOnly, words)) (\(caseOnly), of which the pronoun I \(pronoun)); other changes \(percent(changed - caseOnly, words)) (\(changed - caseOnly))")
+
+    // The same sentences typed all in lower case, as in a chat: a word still may gain its
+    // capital, but not become another word ("wein" → "sein").
+    changed = 0; words = 0
+    for sentence in environment.lines("sentences.\(language).\(environment.split).txt") {
+      session.reset()
+      var document = BenchDocument()
+      for character in sentence.lowercased() + " " { document.apply(session.insert(String(character))) }
+      let original = sentence.lowercased().split(separator: " ")
+      words += original.count
+      changed += original.count - commonWords(original, document.text.lowercased().split(separator: " "))
+      if verbose, document.text.lowercased() != sentence.lowercased() + " " { print("  over-lower  \(sentence)\n           →  \(document.text)") }
+    }
+    print("over-correction in lower case \(language) \(environment.split): \(percent(changed, words)) of words became another (\(changed)/\(words))")
     print(String(format: "autocorrect bench took %.1f s", Date().timeIntervalSince(started)))
   }
 }
@@ -193,7 +207,7 @@ enum TapSentencesBench {
         var document = BenchDocument()
         var fixedDoc = ""
         var dynamicDoc = ""
-        let chars = Array(sentence + " ")
+        let chars = Array((sentence + " ").map(geometry.plainlyTyped).joined())
         for ch in chars {
           let lower = String(ch).lowercased()
           let isUpper = ch.isLetter && ch.isUppercase

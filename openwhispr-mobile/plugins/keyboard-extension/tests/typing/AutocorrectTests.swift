@@ -8,6 +8,7 @@ extension TypingTests {
     runEnglishAutocorrectTests(BenchEnvironment(plugin: plugin, language: .english, layout: .qwerty, split: "dev"))
     runGermanAutocorrectTests(BenchEnvironment(plugin: plugin, language: .german, layout: .qwertz, split: "dev"))
     runHeldUmlautTests(plugin: plugin)
+    runSwissGermanTests(plugin: plugin)
     runSpanishTests(BenchEnvironment(plugin: plugin, language: .spanish, layout: .qwerty, split: "dev"))
     runFrenchTests(BenchEnvironment(plugin: plugin, language: .french, layout: .azerty, split: "dev"))
     runDocumentAndLearningTests(plugin: plugin)
@@ -466,14 +467,74 @@ extension TypingTests {
       let kept = corrector.correct("harten", previous: "1", sentenceStart: false, tapPoints: centred, wantsAlternatives: false).replacement
       check("de: dead-centre taps keep 'harten' (\(String(describing: kept)))", kept == nil)
     }
-    // Swiss German has no ß.
-    let swiss = environment.corrector()
-    swiss.keepsDoubleS = true
-    for word in ["Strasse", "heisst", "grosse"] {
-      let result = swiss.correct(word, previous: nil, sentenceStart: false)
-      check("de-CH: \(word) stays", result.typedIsKnown && result.replacement == nil)
+    // Nouns typed without their capital are still themselves, not a slip for a commoner word.
+    for word in ["bus", "wind", "wein", "mut", "bein", "ohr", "wolken", "saft", "uhren", "kassen", "genre", "wirt", "fass", "seil"] {
+      expect(word, word, "1")
     }
-    check("de-CH: other slips are still corrected", swiss.correct("nciht", previous: nil, sentenceStart: false).replacement == "nicht")
+    for word in ["bus", "wirt", "bach", "bier"] { expect(word, word, "der") }
+    for word in ["see", "ernte"] { expect(word, word, "eine") }
+    // A held ß or a typed umlaut was meant; the surname "Grosse" doesn't vouch for "grosse".
+    for word in ["ißt", "biß", "sähen"] { expect(word, word, "1") }
+    expect("grosse", "große", "eine")
+    expect("Füssen", "Füssen", "in")
+    // “ closes a German quotation, so the sentence after it starts with a capital.
+    for (text, starts) in [("„Das ist gut.“ ", true), ("Das ist „gut“ ", false)] {
+      let session = TypingSession(corrector: corrector)
+      for letter in text { _ = session.insert(String(letter)) }
+      check("de: \(starts ? "a" : "no") sentence starts after \(text)", session.nextLetterContext().sentenceStart == starts)
+    }
+  }
+
+  /// German as Switzerland and Liechtenstein write it: every ß is ss, typed, offered and swiped.
+  static func runSwissGermanTests(plugin: URL) {
+    check("Swiss spelling: by region", ["CH", "LI", "ch"].allSatisfy { TypingLanguage.german.writesDoubleS(in: $0) })
+    check(
+      "Swiss spelling: nowhere else",
+      !["DE", "AT", "LU", nil].contains { TypingLanguage.german.writesDoubleS(in: $0) }
+        && !TypingLanguage.french.writesDoubleS(in: "CH")
+    )
+    for layout in [KeyLayoutKind.qwertz, .qwertzWithoutUmlauts] {
+      let environment = BenchEnvironment(plugin: plugin, language: .german, layout: layout, split: "dev")
+      let corrector = environment.corrector()
+      let lexicon = corrector.lexicon
+      lexicon.writesDoubleS = true
+      let name = "de-CH-\(layout.rawValue)"
+      func correct(_ word: String) -> CorrectionResult {
+        corrector.correct(word, previous: nil, sentenceStart: false)
+      }
+      for word in ["gross", "heiss", "weiss", "Strasse", "heisst", "grosse", "Strassenfussball"] {
+        let result = correct(word)
+        check("\(name): \(word) stays", result.typedIsKnown && result.replacement == nil)
+        check("\(name): \(word) offers no ß", !result.alternatives.contains { $0.contains("ß") })
+      }
+      for (typed, meant) in [("Strase", "Strasse"), ("strasse", "Strasse"), ("nciht", "nicht"), ("gorsse", "grosse")] {
+        let got = correct(typed).replacement
+        check("\(name): \(typed) → \(meant) (\(got ?? "stays"))", got == meant)
+      }
+      check("\(name): a held ß stays", correct("Straße").replacement == nil)
+      for start in ["Stra", "gros", "gross", "Fuss"] {
+        let completions = corrector.completions(
+          ofKey: lexicon.key(of: start), previousID: nil, shape: .lower, sentenceStart: false, limit: 5
+        )
+        check(
+          "\(name): \(start)… completes without ß (\(completions))",
+          !completions.isEmpty && !completions.contains { $0.contains("ß") }
+        )
+      }
+      if layout == .qwertzWithoutUmlauts {
+        for (typed, meant) in [("grosste", "grösste"), ("suss", "süss"), ("aussern", "äussern"), ("Begrussung", "Begrüssung")] {
+          let got = correct(typed).replacement
+          check("\(name): \(typed) → \(meant) (\(got ?? "stays"))", got == meant)
+        }
+      }
+      let geometry = environment.geometry()
+      let decoder = SwipeDecoder(lexicon: lexicon, geometry: geometry)
+      var generator = SeededGenerator(seed: 5)
+      if let path = SwipeSimulator.path(for: "strasse", geometry: geometry, noise: 0, folding: false, generator: &generator) {
+        let decoded = decoder.decode(path: path)
+        check("\(name): swiping Strasse gives it without ß (\(decoded))", decoded.first == "Strasse" && !decoded.contains { $0.contains("ß") })
+      }
+    }
   }
 
   /// German on the layout without umlaut keys, where the plain letters stand for them.
@@ -506,6 +567,29 @@ extension TypingTests {
     // Compounds the lexicon lacks get their umlauts too.
     expect("Friedenslosung", "Friedenslösung", "eine")
     expect("Hundeschulbesitzer", "Hundeschulbesitzer", "der")
+    for (typed, meant) in [
+      ("Grosshauser", "Großhäuser"), ("Grosstadt", "Großstadt"), ("grossbild", "Großbild"), ("fussleiste", "Fußleiste"),
+      ("massanzug", "Maßanzug"), ("Masskruge", "Masskrüge"), ("Turgriff", "Türgriff"), ("Barlauch", "Bärlauch"),
+    ] { expect(typed, meant, "1") }
+    // A compound that is right as typed doesn't become another word.
+    for word in ["Holzware", "Kurzhalt", "Blutgabe", "Terrassenfliesen", "Johannesburger"] { expect(word, word, "1") }
+    // A capital mid-sentence says the noun was meant, not the umlaut of another word.
+    for word in ["Ware", "Erhalt", "Halt", "Gabe", "Weisen", "Verrat", "Fliesen", "Hort", "Mus", "Langer", "Weiss"] {
+      expect(word, word, "1")
+    }
+    for word in ["bus", "wein", "ohr", "wolken", "uhren", "kuss"] { expect(word, word, "1") }
+    for word in ["bus", "wirt", "bach"] { expect(word, word, "der") }
+    // ß is written ss when its key isn't held, so one s is an s.
+    expect("Weise", "Weise", "eine")
+    expect("weise", "Weise", "eine")
+    expect("reisen", "reisen", "wir")
+    // ae, oe and ue stand for umlauts only where the word list says so.
+    expect("schoen", "schön", "sehr")
+    expect("Maedchen", "Mädchen", "das")
+    for word in ["neue", "Feuer", "Poesie", "aktuell", "Israel", "Duett"] { expect(word, word, "1") }
+    // Between two words the one before decides.
+    expect("schon", "schön", "sehr")
+    expect("mochte", "möchte", "ich")
 
     // A letter only an umlaut continues still pulls on its key, and completions reach over it.
     let corrector = environment.corrector()
@@ -521,5 +605,27 @@ extension TypingTests {
     _ = session.backspace()
     check("no umlaut keys: backspace takes the umlaut back", session.tail == "danke fur ")
     check("no umlaut keys: fur is corrected again next time", !corrector.keptAsTyped.contains("fur"))
+    for (first, second, alike) in [
+      ("fur", "für", true), ("fuer", "für", true), ("grosse", "große", true), ("Maedchen", "Mädchen", true),
+      ("schon", "schon", true), ("fur", "vor", false), ("fue", "für", false), ("Masse", "Maße", true),
+    ] {
+      check("no umlaut keys: \(first) and \(second) are \(alike ? "" : "not ")typed alike", corrector.areTypedAlike(first, second) == alike)
+    }
+
+    // Held letters are German's alone, and their words pull on the key they are held on.
+    for language in TypingLanguage.allCases {
+      let held = KeyGeometry.nominal(language: language, layout: layout).heldLetters
+      check("held letters: \(language.rawValue)", held.isEmpty == (language != .german))
+    }
+    let geometry = environment.geometry()
+    let model = HitTargetModel(lexicon: corrector.lexicon, geometry: geometry)
+    if let u = geometry.centresByCode[0x75], let z = geometry.centresByCode[0x7A] {
+      let between = CGPoint(x: (u.x + z.x) / 2 - 1, y: u.y)
+      check("held letters: the fixed target is z", model.fixedLetter(at: between) == 0x7A)
+      check(
+        "held letters: after zur… the border leans to u for zurück",
+        model.letter(at: between, prefix: corrector.lexicon.key(of: "zur"), previousID: nil) == 0x75
+      )
+    }
   }
 }

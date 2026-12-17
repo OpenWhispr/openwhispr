@@ -69,7 +69,7 @@ extension TypingTests {
     }
     let folding = lexicon.foldsAccents
     // Without umlaut keys "schön" is swiped as the likelier "schon" is.
-    for word in words where geometry.heldLetters[0x6F] == nil || word != "schön" {
+    for word in words where !geometry.lacksUmlautKeys || word != "schön" {
       guard let path = SwipeSimulator.path(for: word, geometry: geometry, noise: 0, folding: folding, generator: &generator) else {
         check("\(name): \(word) has a path", false)
         continue

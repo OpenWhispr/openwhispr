@@ -99,6 +99,8 @@ FOLD = {
     **dict.fromkeys("ìíîï", "i"), **dict.fromkeys("òóôõö", "o"), "œ": "oe",
     **dict.fromkeys("ùúûü", "u"), **dict.fromkeys("ýÿ", "y"),
 }
+# Towns whose ss is no ß, beside a commoner word that has one ("Füßen").
+SHARP_S_NAMES = {"Füssen"}
 MIN_COUNT = 12
 MIN_PAIR_COUNT = 3
 MAX_PAIRS = 1_400_000
@@ -253,14 +255,16 @@ def choose_vocabulary(language, config):
                 counts[form] = count
 
     counts = drop_likely_typos(counts, config, web, edited, curated, totals)
+    merged = {}
     if language == "de":
-        counts = merge_sharp_s(counts)
+        counts, merged = merge_sharp_s(counts)
     if config.get("fold"):
         counts = merge_missing_accents(counts, config, curated)
     if "ñ" in config["letters"]:
         counts = merge_missing_tildes(counts, curated)
     ranked = sorted(counts.items(), key=lambda item: (-item[1], item[0]))[: config["max_words"]]
-    return dict(ranked)
+    counts = dict(ranked)
+    return counts, {form: target for form, target in merged.items() if target in counts}
 
 
 def drop_likely_typos(counts, config, web, edited, curated, totals):
@@ -326,15 +330,34 @@ def drop_likely_typos(counts, config, web, edited, curated, totals):
 def merge_sharp_s(counts):
     """German words written with ss for ß ("grosse", "heisst"), as Swiss text and hurried typing
     have them, count as the ß spelling when that is at least 5 times as common, so the keyboard
-    doesn't take them for words of their own. "Masse" and "Maße" are two words and stay."""
-    merged = dict(counts)
+    doesn't take them for words of their own. "Masse" and "Maße" are two words and stay, as do
+    names ("Grosse", "Weiss"), which the capital tells apart. Returns the counts and what each
+    spelling was merged into."""
+    target = {}
     for form, count in counts.items():
-        sharp = [form[: m.start()] + "ß" + form[m.end() :] for m in re.finditer("ss", form)]
-        best = max(sharp, key=lambda other: counts.get(other, 0), default=None)
-        if best and counts.get(best, 0) >= 5 * count:
-            merged[best] += merged.pop(form)
-    print(f"  merged {len(counts) - len(merged)} ss spellings into their ß forms")
-    return merged
+        if form in SHARP_S_NAMES:
+            continue
+        places = [m.start() for m in re.finditer("ss", form)]
+        best = form
+        # Any of the ss may be a ß ("Strassenfussball").
+        for chosen in range(1, 1 << len(places)):
+            other = form
+            for index in reversed(range(len(places))):
+                if chosen >> index & 1:
+                    other = other[: places[index]] + "ß" + other[places[index] + 2 :]
+            if counts.get(other, 0) >= 5 * count and counts[other] > counts[best]:
+                best = other
+        if best != form:
+            target[form] = best
+    # Each target is commoner than what is merged into it, so following them always ends.
+    for form in target:
+        while target[form] in target:
+            target[form] = target[target[form]]
+    merged = {form: count for form, count in counts.items() if form not in target}
+    for form, best in target.items():
+        merged[best] += counts[form]
+    print(f"  merged {len(target)} ss spellings into their ß forms")
+    return merged, target
 
 
 def doubled_misspelling(key, count, key_counts, curated, dominant, config):
@@ -444,7 +467,7 @@ def merge_missing_tildes(counts, curated):
     return merged
 
 
-def count_pairs(config, ids, forms_by_key):
+def count_pairs(config, ids, forms_by_key, merged):
     letters = set(config["letters"])
     elisions = frozenset(config.get("elisions", ()))
     pairs = Counter()
@@ -457,13 +480,15 @@ def count_pairs(config, ids, forms_by_key):
             if form is None:
                 previous = None
                 continue
-            word = ids.get(form)
+            word = ids.get(merged.get(form, form))
             if word is None:
                 # A sentence start or shouting: the spelling it has mid-sentence.
                 options = forms_by_key.get(trie_key(form, config))
                 if options:
                     lowered = form[0].lower() + form[1:]
                     word = ids.get(lowered, options[0])
+                elif (lowered := form[0].lower() + form[1:]) in merged:
+                    word = ids[merged[lowered]]
             if word is not None and previous is not None:
                 pairs[previous * shift + word] += 1
             previous = word
@@ -473,7 +498,7 @@ def count_pairs(config, ids, forms_by_key):
 def build(language):
     config = CONFIG[language]
     print(f"{language}: choosing the vocabulary")
-    counts = choose_vocabulary(language, config)
+    counts, merged = choose_vocabulary(language, config)
     total = sum(counts.values())
 
     ordered = sorted(counts, key=lambda form: (trie_key(form, config), -counts[form], form))
@@ -486,7 +511,7 @@ def build(language):
     print(f"  {len(ordered)} words, {total} tokens")
 
     print(f"{language}: counting word pairs")
-    pairs = count_pairs(config, ids, forms_by_key)
+    pairs = count_pairs(config, ids, forms_by_key, merged)
     kept = [(pair, count) for pair, count in pairs.items() if count >= MIN_PAIR_COUNT]
     kept.sort(key=lambda item: (-item[1], item[0]))
     kept = kept[:MAX_PAIRS]

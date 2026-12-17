@@ -164,6 +164,16 @@ describe('startKeyboardTypingSync', () => {
     stop();
   });
 
+  it('adopts the layout without umlaut keys', async () => {
+    setConfig({ keyboardTypingLanguage: 'de', keyboardTypingLayout: 'qwertz' });
+    store.keyboard_typing_layout = 'qwertz_no_umlauts';
+    const stop = startKeyboardTypingSync();
+    await settle();
+    expect(useConfigStore.getState().config?.keyboardTypingLayout).toBe('qwertz_no_umlauts');
+    expect(store.keyboard_typing_layout).toBe('qwertz_no_umlauts');
+    stop();
+  });
+
   it('adopts a keyboard change when the app comes to the foreground', async () => {
     setConfig({ keyboardTypingLanguage: 'en' });
     const stop = startKeyboardTypingSync();

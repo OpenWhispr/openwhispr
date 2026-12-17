@@ -93,6 +93,12 @@ private extension KeyboardViewController {
   func uiTestSwipe(_ path: [CGPoint]) { commitSwipe(path: path) }
   func uiTestPickLanguage(_ language: TypingLanguage) { pickTypingLanguage(language) }
   func uiTestPickSwissFrench() { pickSwissFrench() }
+  var uiTestTypingMenuTitles: [String] {
+    func titles(_ element: UIMenuElement) -> [String] {
+      [element.title] + ((element as? UIMenu)?.children.flatMap(titles) ?? [])
+    }
+    return titles(typingLanguageMenu())
+  }
   func uiTestSymbolAlternates(for output: String) -> [String] { symbolAlternates(for: output) }
   func uiTestSwitchToNumbers() {
     layoutMode = .numbers
@@ -145,7 +151,7 @@ private extension KeyboardViewController {
 private func makeTypingKeyboard(
   language: TypingLanguage = .english, layout: KeyLayoutKind? = nil, barStyle: SuggestionBarStyle = .strip,
   haptics: Bool = true, suggestions: Bool = true, width: CGFloat = 402, swissFrench: Bool = false,
-  configure: (TestTextProxy) -> Void = { _ in }
+  region: String? = nil, configure: (TestTextProxy) -> Void = { _ in }
 ) -> (KeyboardViewController, TestTextProxy, CountingKeyFeedback) {
   let defaults = KeyboardTypingTestDefaults()
   if swissFrench {
@@ -164,7 +170,7 @@ private func makeTypingKeyboard(
   configure(proxy)
   TestEnvironment.proxy = proxy
   let keyboard = KeyboardViewController.makeLaidOutKeyboard(width: width) {
-    $0.typingPreferencesOverride = (defaults, [language.rawValue])
+    $0.typingPreferencesOverride = (defaults, [language.rawValue], region)
   }
   let feedback = CountingKeyFeedback()
   keyboard.keyFeedback = feedback
@@ -190,7 +196,7 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
     proxy.documentContextBeforeInput = ""
     TestEnvironment.proxy = proxy
     let keyboard = KeyboardViewController.makeLaidOutKeyboard(width: 402) {
-      $0.typingPreferencesOverride = (defaults, ["en"])
+      $0.typingPreferencesOverride = (defaults, ["en"], nil)
     }
     keyboard.viewWillAppear(false)
     let loadedEarly = keyboard.uiTestEngineLoaded
@@ -246,7 +252,7 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
     proxy.documentContextBeforeInput = ""
     TestEnvironment.proxy = proxy
     let keyboard = KeyboardViewController.makeLaidOutKeyboard(width: 402) {
-      $0.typingPreferencesOverride = (defaults, ["en"])
+      $0.typingPreferencesOverride = (defaults, ["en"], nil)
     }
     keyboard.viewWillAppear(false)
     keyboard.uiTestType("Teh lekker")
@@ -521,6 +527,24 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
     )
     plain.uiTestType("Fur ")
     checks.check("de/QWERTZ without umlaut keys: fur → Für", plainProxy.documentContextBeforeInput == "Für ")
+    checks.check("German: holding \" offers „ and “", german.uiTestSymbolAlternates(for: "\"") == ["\u{201E}", "\u{201C}"])
+
+    // Only German has umlaut keys to leave out, so only it is offered the layout, unless it is on.
+    let plainTitle = "QWERTZ (no umlaut keys)"
+    checks.check("layout menu: German offers no umlaut keys", german.uiTestTypingMenuTitles.contains(plainTitle))
+    checks.check("layout menu: English doesn't", !englishZ.uiTestTypingMenuTitles.contains(plainTitle))
+    let (kept, _, _) = makeTypingKeyboard(language: .english, layout: .qwertzWithoutUmlauts)
+    checks.check("layout menu: a chosen layout stays listed", kept.uiTestTypingMenuTitles.contains(plainTitle))
+
+    // Switzerland writes ss for ß; held letters are German's alone.
+    let (swissGerman, swissGermanProxy, _) = makeTypingKeyboard(language: .german, region: "CH")
+    swissGerman.uiTestType("Die Strase ")
+    checks.check("de in Switzerland: Strase → Strasse", swissGermanProxy.documentContextBeforeInput == "Die Strasse ")
+    let (abroad, abroadProxy, _) = makeTypingKeyboard(language: .german, region: "AT")
+    abroad.uiTestType("Die Strase ")
+    checks.check("de in Austria: Strase → Straße", abroadProxy.documentContextBeforeInput == "Die Straße ")
+    checks.check("held letters: German without umlaut keys", plain.uiTestGeometry?.heldLetters.count == 4)
+    checks.check("held letters: none in English", englishZ.uiTestGeometry?.heldLetters.isEmpty == true)
 
     // Switching the typing language from the keyboard rebuilds the keys.
     let (switching, _, _) = makeTypingKeyboard()
@@ -836,7 +860,7 @@ private func checkTypingHelp(_ checks: inout TouchChecks) {
     TypingSettings.store(language: language, in: defaults)
     TypingSettings.store(layout: layout, in: defaults)
     let prepare: (KeyboardViewController) -> Void = {
-      $0.typingPreferencesOverride = (defaults, [language.rawValue])
+      $0.typingPreferencesOverride = (defaults, [language.rawValue], nil)
     }
     KeyboardTouchTests.checkProductionLayout("\(name) portrait with globe", width: 375, globe: true, prepare: prepare, &checks)
     KeyboardTouchTests.checkProductionLayout("\(name) portrait", width: 440, prepare: prepare, &checks)
@@ -965,7 +989,7 @@ private enum KeyboardScreenshots {
     let page: TestPage = state == "numbers" ? .numbers : (state == "symbols" ? .symbols : .letters)
     hostWindow?.overrideUserInterfaceStyle = dark ? .dark : .light
     let keyboard = KeyboardViewController.makeLaidOutKeyboard(width: device.width, page: page) {
-      $0.typingPreferencesOverride = (defaults, [language.rawValue])
+      $0.typingPreferencesOverride = (defaults, [language.rawValue], nil)
       $0.overrideUserInterfaceStyle = dark ? .dark : .light
       // In a window before its keys are built, so every colour resolves for the appearance.
       // Its view only: as a child controller the keyboard would ask its parent for the host

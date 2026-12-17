@@ -35,6 +35,17 @@ export const KEYBOARD_TYPING_LAYOUTS: { value: KeyboardTypingLayout; label: stri
   { value: 'azerty', label: 'AZERTY' },
 ];
 
+/** The layouts to offer: only German has umlaut keys to leave out, and Automatic may be German. */
+export function offeredKeyboardTypingLayouts(
+  language: KeyboardTypingLanguage | null,
+  layout: KeyboardTypingLayout | null,
+): typeof KEYBOARD_TYPING_LAYOUTS {
+  return KEYBOARD_TYPING_LAYOUTS.filter(
+    ({ value }) =>
+      value !== 'qwertz_no_umlauts' || !language || language === 'de' || layout === value,
+  );
+}
+
 // Anything else in a saved config reads as unset, so the keyboard's own default applies.
 function knownValue<Value extends string>(
   options: { value: Value }[],

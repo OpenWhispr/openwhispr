@@ -57,6 +57,11 @@ enum TypingLanguage: String, CaseIterable {
     "l", "d", "j", "n", "s", "c", "m", "t", "qu", "jusqu", "lorsqu", "puisqu", "quoiqu", "quelqu", "presqu",
   ]
 
+  /// Whether ß is written ss where the phone is set to: German in Switzerland and Liechtenstein.
+  func writesDoubleS(in region: String?) -> Bool {
+    self == .german && ["CH", "LI"].contains(region?.uppercased())
+  }
+
   var elisions: Set<String> { self == .french ? TypingLanguage.frenchElisions : [] }
 
   /// The quotation marks the suggestion bar offers around a quoted word.
@@ -155,7 +160,9 @@ struct KeyGeometry {
   /// Distance between row centres.
   let rowPitch: CGFloat
 
-  init(centres: [Character: CGPoint], pitch: CGFloat, keySize: CGSize, rowPitch: CGFloat) {
+  init(
+    centres: [Character: CGPoint], pitch: CGFloat, keySize: CGSize, rowPitch: CGFloat, language: TypingLanguage
+  ) {
     self.centres = centres
     self.pitch = pitch
     self.keySize = keySize
@@ -166,17 +173,21 @@ struct KeyGeometry {
     }
     centresByCode = codes
     var held: [UInt16: UInt16] = [:]
-    for letter in "äöüß".utf16 where codes[letter] == nil && codes[KeyGeometry.unaccented(letter)] != nil {
+    for letter in (language == .german ? "äöüß" : "").utf16 where codes[letter] == nil && codes[KeyGeometry.unaccented(letter)] != nil {
       held[KeyGeometry.unaccented(letter)] = letter
     }
     heldLetters = held
+    heldUmlauts = held.filter { $0.value != 0xDF }
   }
 
   let centresByCode: [UInt16: CGPoint]
   /// Plain letter → the German letter typed by holding its key, where it has no key of its own.
+  /// Empty in every other language.
   let heldLetters: [UInt16: UInt16]
+  /// `heldLetters` without ß, which is written ss when its key isn't held, never one s.
+  let heldUmlauts: [UInt16: UInt16]
   /// The umlauts are typed by holding a, o and u, or left for autocorrect to add.
-  var lacksUmlautKeys: Bool { heldLetters[0x61] != nil }
+  var lacksUmlautKeys: Bool { !heldUmlauts.isEmpty }
 
   /// The keyboard's portrait geometry at `width` points: Apple's 6 pt gaps, rows centred.
   static func nominal(
@@ -203,7 +214,7 @@ struct KeyGeometry {
     }
     return KeyGeometry(
       centres: centres, pitch: pitch, keySize: CGSize(width: keyWidth, height: keyHeight),
-      rowPitch: keyHeight + rowGap
+      rowPitch: keyHeight + rowGap, language: language
     )
   }
 

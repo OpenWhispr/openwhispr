@@ -340,10 +340,18 @@ def unaccented(word):
     return plain
 
 
+# Where ß stood until 1996 and ss does now: after a short vowel ("daß", "mußte", "Prozeß"). The
+# vowels of "Spaß", "Gefäß", "weiß" and "müßig" are long, and theirs stays.
+OLD_SHARP_S = re.compile(
+    r"(?<!e)iß|(?:d|l|f|h|n|(?<!s)p)aß|(?:l|h|n|p|(?<!ge)f)äß|(?:m|w|l|g|k|n|sch)uß|rußland"
+    r"|(?:m|w|l|g|k|n|sch)üß(?!ig)|schl[oö]ß|(?:z|str|pr|kr|m)eß|\beß"
+)
+
+
 def accents(sentences, language, seed, count):
     """`up to three words before<TAB>the word without its accents<TAB>the word`, for the words
-    of the sentences that have one: what a keyboard without accent
-    keys is typed and has to turn back into the word."""
+    of the sentences that have one: what a keyboard without accent keys is typed and has to
+    turn back into the word. Words spelled as before 1996 are left out: "dass" is right."""
     rng = random.Random(seed)
     rows = []
     for sentence in sentences:
@@ -356,6 +364,8 @@ def accents(sentences, language, seed, count):
             if not plain_word(word, language) or (len(word) > 1 and word.isupper()):
                 continue
             typed = unaccented(word)
+            if language == "de" and OLD_SHARP_S.search(word.lower()):
+                continue
             if typed != word:
                 rows.append(f"{context}\t{typed}\t{word}")
     rng.shuffle(rows)

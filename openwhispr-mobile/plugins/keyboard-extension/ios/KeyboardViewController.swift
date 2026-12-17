@@ -1167,7 +1167,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
   /// Where the lexicons are, when not in the extension's bundle (tests, the harness).
   static var typingResourcesOverride: URL?
   /// Lets each test keyboard use its own preferences and device languages.
-  var typingPreferencesOverride: (defaults: UserDefaults, preferredLanguages: [String])?
+  var typingPreferencesOverride: (defaults: UserDefaults, preferredLanguages: [String], region: String?)?
   private let suggestionBar = SuggestionBarView()
   private var isSuggestionBarShown = false
   private var suggestionRefreshScheduled = false
@@ -2862,6 +2862,10 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     typingPreferencesOverride?.defaults ?? KeyboardHandoffProvider.shared.sharedDefaults()
   }
 
+  private var typingRegion: String? {
+    typingPreferencesOverride.map(\.region) ?? Locale.current.region?.identifier
+  }
+
   private func loadTypingSettings() -> TypingSettings {
     TypingSettings(
       defaults: hasFullAccess ? typingDefaults : nil,
@@ -2922,8 +2926,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       language: typingSettings.language, layout: typingSettings.layout, resources: resources, storage: storage
     )
     guard let engine = typingEngine else { return nil }
-    engine.corrector.keepsDoubleS = typingSettings.language == .german
-      && ["CH", "LI"].contains(Locale.current.region?.identifier)
+    engine.lexicon.writesDoubleS = typingSettings.language.writesDoubleS(in: typingRegion)
     attachTypingSession(engine.session)
     suggestionBar.quotes = typingSettings.language.quotes
     let language = typingSettings.language
@@ -3069,7 +3072,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
       centres: centres,
       pitch: first.bounds.width + metrics.keyGap,
       keySize: first.bounds.size,
-      rowPitch: first.bounds.height + metrics.rowGap
+      rowPitch: first.bounds.height + metrics.rowGap,
+      language: typingSettings.language
     )
   }
 
@@ -3670,8 +3674,8 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     switch (typingSettings.language, output) {
     case (.spanish, "?"): return ["\u{00BF}"]
     case (.spanish, "!"): return ["\u{00A1}"]
-    case (.german, "\""): return ["\u{201E}", "\u{201C}"]
-    case (.spanish, "\""), (.french, "\""): return ["\u{00AB}", "\u{00BB}"]
+    case (.german, "\""), (.spanish, "\""), (.french, "\""):
+      return [typingSettings.language.quotes.open, typingSettings.language.quotes.close]
     default: return []
     }
   }
@@ -3866,7 +3870,7 @@ final class KeyboardViewController: UIInputViewController, UIGestureRecognizerDe
     return button
   }
 
-  private func typingLanguageMenu() -> UIMenu {
+  func typingLanguageMenu() -> UIMenu {
     let languages: [(TypingLanguage, String)] = [
       (.english, "English"), (.german, "Deutsch"), (.spanish, "Español"), (.french, "Français"),
     ]
