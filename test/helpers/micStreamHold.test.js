@@ -168,3 +168,141 @@ test("drop is idempotent and silent when nothing is held", async () => {
 
   assert.deepEqual(events, []);
 });
+
+test("while-active hold (-1) is ignored without a getRemaining callback", async () => {
+  const { hold, events } = await makeHold({ holdSeconds: -1 });
+  const track = fakeTrack();
+  const stream = fakeStream(track);
+
+  assert.equal(hold.holdSeconds, 0);
+  assert.equal(hold.adoptAndClone(stream, "key"), stream);
+  assert.equal(hold.active, false);
+  assert.deepEqual(events, []);
+});
+
+test("while-active hold (-1) re-arms for remaining active seconds and drops on idle", async () => {
+  let remaining = 14;
+  let queries = 0;
+  const { hold, timers, events } = await makeHold({
+    holdSeconds: -1,
+    getRemaining: async () => {
+      queries += 1;
+      return remaining;
+    },
+  });
+  const track = fakeTrack();
+  hold.adoptAndClone(fakeStream(track), "key");
+
+  assert.equal(timers.armed.length, 1);
+  assert.equal(timers.armed[0].ms, 20000);
+
+  await timers.armed[0].fn();
+  assert.equal(queries, 1);
+  assert.equal(hold.active, true);
+  assert.equal(track.stopped, 0);
+  // armed[1] is the 1000ms fail-safe expiry; armed[2] is the re-armed remaining window.
+  assert.equal(timers.armed[1].ms, 1000);
+  assert.equal(timers.armed[2].ms, 14000);
+
+  remaining = 0;
+  await timers.armed[2].fn();
+  assert.equal(queries, 2);
+  assert.equal(track.stopped, 1);
+  assert.equal(hold.active, false);
+  assert.deepEqual(events, [true, false]);
+});
+
+test("while-active hold (-1) drops if getRemaining throws or returns out-of-range values", async () => {
+  for (const getRemaining of [
+    async () => {
+      throw new Error("ipc failed");
+    },
+    async () => 25,
+    async () => Number.NaN,
+  ]) {
+    const { hold, timers } = await makeHold({ holdSeconds: -1, getRemaining });
+    const track = fakeTrack();
+    hold.adoptAndClone(fakeStream(track), "key");
+
+    await timers.armed[0].fn();
+    assert.equal(track.stopped, 1);
+    assert.equal(hold.active, false);
+  }
+});
+
+test("while-active hold (-1) drops via 1s fail-safe when getRemaining stalls", async () => {
+  let resolveQuery;
+  const { hold, timers, events } = await makeHold({
+    holdSeconds: -1,
+    getRemaining: () =>
+      new Promise((resolve) => {
+        resolveQuery = resolve;
+      }),
+  });
+  const track = fakeTrack();
+  hold.adoptAndClone(fakeStream(track), "key");
+
+  const pendingCheck = timers.armed[0].fn();
+  assert.equal(timers.armed[1].ms, 1000);
+
+  // Fire the 1s fail-safe timer before getRemaining resolves.
+  timers.armed[1].fn();
+  assert.equal(track.stopped, 1);
+  assert.equal(hold.active, false);
+  assert.deepEqual(events, [true, false]);
+
+  resolveQuery(15);
+  await pendingCheck;
+  assert.equal(hold.active, false);
+});
+
+test("setBlocked(true) drops immediately and blocks adopting until unblocked", async () => {
+  const { hold, events } = await makeHold({
+    holdSeconds: -1,
+    getRemaining: async () => 15,
+  });
+  const first = fakeTrack();
+  hold.adoptAndClone(fakeStream(first), "key");
+  assert.equal(hold.active, true);
+
+  hold.setBlocked(true);
+  assert.equal(first.stopped, 1);
+  assert.equal(hold.active, false);
+  assert.deepEqual(events, [true, false]);
+
+  const blockedTrack = fakeTrack();
+  const blockedStream = fakeStream(blockedTrack);
+  assert.equal(hold.adoptAndClone(blockedStream, "key"), blockedStream);
+  assert.equal(hold.active, false);
+
+  hold.setBlocked(false);
+  const resumedTrack = fakeTrack();
+  hold.adoptAndClone(fakeStream(resumedTrack), "key");
+  assert.equal(hold.active, true);
+  assert.deepEqual(events, [true, false, true]);
+});
+
+test("while-active hold (-1) defers while busy without querying getRemaining", async () => {
+  let busy = true;
+  let queries = 0;
+  const { hold, timers } = await makeHold({
+    holdSeconds: -1,
+    isBusy: () => busy,
+    getRemaining: async () => {
+      queries += 1;
+      return 0;
+    },
+  });
+  const track = fakeTrack();
+  hold.adoptAndClone(fakeStream(track), "key");
+
+  await timers.armed[0].fn();
+  assert.equal(queries, 0);
+  assert.equal(hold.active, true);
+  assert.equal(timers.armed[1].ms, 20000);
+
+  busy = false;
+  await timers.armed[1].fn();
+  assert.equal(queries, 1);
+  assert.equal(hold.active, false);
+});

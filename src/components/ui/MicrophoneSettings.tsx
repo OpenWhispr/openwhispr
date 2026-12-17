@@ -257,7 +257,10 @@ export const MicrophoneSettings: React.FC<MicrophoneSettingsProps> = ({
           ))}
         </select>
       </SettingsRow>
-      {micWarmHoldSeconds > 0 && (
+      {micWarmHoldSeconds === -1 && (
+        <p className="text-xs text-secondary">{t("microphoneSettings.warmHold.activityNote")}</p>
+      )}
+      {micWarmHoldSeconds !== 0 && (
         <p className="text-xs text-secondary">{t("microphoneSettings.warmHold.privacyNote")}</p>
       )}
     </div>

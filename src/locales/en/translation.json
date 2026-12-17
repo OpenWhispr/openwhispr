@@ -1746,11 +1746,13 @@
       "label": "Keep Microphone Warm",
       "description": "After a dictation ends, keep the microphone open briefly so the next one starts instantly with nothing clipped",
       "privacyNote": "While the microphone is held, your system's mic-in-use indicator stays on. Nothing is recorded between dictations.",
+      "activityNote": "After dictation, keep the microphone open while you use your Mac. Release it after 20 seconds of inactivity, on screen lock, or on sleep.",
       "options": {
         "0": "Off",
         "10": "10 seconds",
         "60": "1 minute",
-        "900": "15 minutes"
+        "900": "15 minutes",
+        "-1": "While active"
       }
     }
   },

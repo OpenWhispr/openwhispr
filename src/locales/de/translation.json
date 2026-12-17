@@ -1746,11 +1746,13 @@
       "label": "Mikrofon warmhalten",
       "description": "Nach einem Diktat das Mikrofon kurz geöffnet lassen, damit das nächste sofort und ohne abgeschnittene Wörter startet",
       "privacyNote": "Solange das Mikrofon gehalten wird, bleibt die Mikrofonanzeige des Systems aktiv. Zwischen den Diktaten wird nichts aufgezeichnet.",
+      "activityNote": "Nach einem Diktat bleibt das Mikrofon geöffnet, solange du deinen Mac nutzt. Es wird nach 20 Sekunden Inaktivität, beim Sperren des Bildschirms oder im Ruhezustand freigegeben.",
       "options": {
         "0": "Aus",
         "10": "10 Sekunden",
         "60": "1 Minute",
-        "900": "15 Minuten"
+        "900": "15 Minuten",
+        "-1": "Solange aktiv"
       }
     }
   },

@@ -2131,6 +2131,8 @@ declare global {
         callback: (payload?: { reason?: "timeout" | "reset" | "manual" }) => void
       ) => () => void;
       micWarmHoldChanged?: (active: boolean) => void;
+      getMicHoldRemaining?: () => Promise<number>;
+      onMicHoldBlocked?: (callback: (blocked: boolean) => void) => () => void;
       dictationLifecycleStateChanged: (
         state: "idle" | "preparing" | "recording" | "processing",
         attempt: string,
