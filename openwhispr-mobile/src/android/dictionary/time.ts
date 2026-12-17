@@ -1,11 +1,30 @@
 import { settingsT } from '../settings/strings';
 import { relativeTime } from '../settings/kit';
 
+const shortDateFormatters = new Map<string, Intl.DateTimeFormat>();
+
+function getShortDateFormatter(language: string): Intl.DateTimeFormat | null {
+  const key = language || 'default';
+  const cached = shortDateFormatters.get(key);
+  if (cached) return cached;
+  try {
+    const formatter = new Intl.DateTimeFormat(language || undefined, {
+      day: 'numeric',
+      month: 'short',
+    });
+    shortDateFormatters.set(key, formatter);
+    return formatter;
+  } catch {
+    return null;
+  }
+}
+
 /** "3 Nov": a word's date in the list. */
 export function shortDate(ms: number, language: string): string {
-  const date = new Date(ms);
-  if (!Number.isFinite(date.getTime())) return '';
-  return date.toLocaleDateString(language, { day: 'numeric', month: 'short' });
+  if (!Number.isFinite(ms)) return '';
+  const formatter = getShortDateFormatter(language);
+  if (formatter) return formatter.format(ms);
+  return new Date(ms).toLocaleDateString(language, { day: 'numeric', month: 'short' });
 }
 
 const WEEK = 7 * 24 * 60 * 60 * 1000;

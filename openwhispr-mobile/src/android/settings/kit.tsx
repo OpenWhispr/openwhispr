@@ -53,18 +53,42 @@ export function useSettings(): SettingsTokens {
 /** @deprecated Light only, for files not moved yet: read `useSettings()`. */
 export const settings = settingsFor(themeFor('light'));
 
+let reduceMotionValue = false;
+let reduceMotionLoaded = false;
+let reduceMotionSub: { remove: () => void } | null = null;
+const reduceMotionListeners = new Set<(value: boolean) => void>();
+
+function notifyReduceMotion(value: boolean) {
+  reduceMotionValue = value;
+  reduceMotionLoaded = true;
+  for (const listener of reduceMotionListeners) listener(value);
+}
+
 /** Android's "Remove animations": every motion jumps to its end state while it is on. */
 export function useReduceMotion(): boolean {
-  const [reduce, setReduce] = useState(false);
+  const [reduce, setReduce] = useState(reduceMotionValue);
   useEffect(() => {
-    let mounted = true;
-    AccessibilityInfo.isReduceMotionEnabled()
-      .then((value) => mounted && setReduce(value))
-      .catch(() => undefined);
-    const sub = AccessibilityInfo.addEventListener('reduceMotionChanged', setReduce);
+    reduceMotionListeners.add(setReduce);
+    if (reduceMotionLoaded) setReduce(reduceMotionValue);
+    if (!reduceMotionSub) {
+      AccessibilityInfo.isReduceMotionEnabled?.()
+        ?.then((value) => {
+          if (reduceMotionListeners.size > 0) notifyReduceMotion(value);
+          else {
+            reduceMotionValue = value;
+            reduceMotionLoaded = true;
+          }
+        })
+        ?.catch(() => undefined);
+      reduceMotionSub =
+        AccessibilityInfo.addEventListener?.('reduceMotionChanged', notifyReduceMotion) ?? null;
+    }
     return () => {
-      mounted = false;
-      sub.remove();
+      reduceMotionListeners.delete(setReduce);
+      if (reduceMotionListeners.size === 0 && reduceMotionSub) {
+        reduceMotionSub.remove();
+        reduceMotionSub = null;
+      }
     };
   }, []);
   return reduce;

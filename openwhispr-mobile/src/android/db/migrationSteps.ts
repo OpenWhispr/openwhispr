@@ -430,6 +430,14 @@ export function migrateSchema(rawDb: SQLite.SQLiteDatabase): void {
   );
   tryAlter(
     rawDb,
+    'CREATE INDEX IF NOT EXISTS idx_dictionary_remote_id ON dictionary_entries(remote_id) WHERE remote_id IS NOT NULL',
+  );
+  tryAlter(
+    rawDb,
+    'CREATE INDEX IF NOT EXISTS idx_dictionary_word_lower_all ON dictionary_entries(lower(word))',
+  );
+  tryAlter(
+    rawDb,
     'CREATE UNIQUE INDEX IF NOT EXISTS idx_snippets_client_id ON snippets(client_snippet_id) WHERE client_snippet_id IS NOT NULL',
   );
   tryAlter(

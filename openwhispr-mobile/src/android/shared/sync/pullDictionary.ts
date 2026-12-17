@@ -168,15 +168,24 @@ async function walkPages(
     checkpoint();
     if (entries.length === 0) return true;
 
-    for (const remote of entries) {
-      applyRemote(remote);
-      pulledThisPass += 1;
-      if (remote.updated_at > maxes.updatedAt) {
-        maxes.updatedAt = remote.updated_at;
-        maxes.id = remote.id;
-      } else if (remote.updated_at === maxes.updatedAt && remote.id > maxes.id) {
-        maxes.id = remote.id;
+    const applyPage = () => {
+      for (const remote of entries) {
+        applyRemote(remote);
+        pulledThisPass += 1;
+        if (remote.updated_at > maxes.updatedAt) {
+          maxes.updatedAt = remote.updated_at;
+          maxes.id = remote.id;
+        } else if (remote.updated_at === maxes.updatedAt && remote.id > maxes.id) {
+          maxes.id = remote.id;
+        }
       }
+    };
+    if (typeof db.transaction === 'function') {
+      db.transaction(() => {
+        applyPage();
+      });
+    } else {
+      applyPage();
     }
 
     if (!hasMore) return true;

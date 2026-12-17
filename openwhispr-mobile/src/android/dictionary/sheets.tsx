@@ -225,9 +225,13 @@ export function renameWord(entry: DictionaryEntry, next: string, t: DictionaryT)
   const sameWord = word.toLowerCase() === entry.word.toLowerCase();
   if (!sameWord && store.entries.some((other) => other.word.toLowerCase() === word.toLowerCase()))
     return t('alreadyHave', { word });
-  if (!sameWord) store.removeWord(entry.word);
-  if (entry.source === 'learned') store.addLearnedWords([word]);
-  else store.addWords(word);
+  if (typeof store.renameWord === 'function') {
+    store.renameWord(entry.word, word, entry.source);
+  } else {
+    if (!sameWord) store.removeWord(entry.word);
+    if (entry.source === 'learned') store.addLearnedWords([word]);
+    else store.addWords(word);
+  }
   renameLearned(entry.word, word);
   return null;
 }

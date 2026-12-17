@@ -24,6 +24,7 @@ interface DictionaryStore {
   addWords: (input: string) => void;
   addLearnedWords: (words: string[]) => void;
   removeWord: (word: string) => void;
+  renameWord: (from: string, to: string, source: DictionarySource) => void;
   clearAll: () => void;
 }
 
@@ -34,8 +35,11 @@ type Row = typeof dictionaryEntries.$inferSelect;
 // Date — replace space with T, strip any trailing Z, then append exactly one.
 function parseStoredTimestamp(value: string | null | undefined): number | null {
   if (!value) return null;
-  const normalized = value.replace(' ', 'T').replace(/Z$/, '') + 'Z';
-  const ms = new Date(normalized).getTime();
+  const iso =
+    value.includes('T') && value.endsWith('Z')
+      ? value
+      : value.replace(' ', 'T').replace(/Z$/, '') + 'Z';
+  const ms = Date.parse(iso);
   return Number.isNaN(ms) ? null : ms;
 }
 
@@ -229,6 +233,23 @@ export function createDictionaryStore(createLoad: CreateLibraryLoad = createLibr
       const entries = readAllActiveEntries();
       set({ entries });
       dlog.info('words', 'changed', { action: 'remove', words: entries.length });
+      triggerSync();
+    },
+
+    renameWord: (from: string, to: string, source: DictionarySource) => {
+      const trimmed = to.trim();
+      if (!trimmed) return;
+      let changed = false;
+      db.transaction((_tx) => {
+        if (from.trim().toLowerCase() !== trimmed.toLowerCase()) {
+          if (softDeleteOne(from)) changed = true;
+        }
+        if (applyAddOne(trimmed, source)) changed = true;
+      });
+      if (!changed) return;
+      const entries = readAllActiveEntries();
+      set({ entries });
+      dlog.info('words', 'changed', { action: 'rename', words: entries.length });
       triggerSync();
     },
 

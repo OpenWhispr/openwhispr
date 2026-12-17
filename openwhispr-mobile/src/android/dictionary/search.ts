@@ -1,20 +1,31 @@
 import type { DictionaryEntry } from '@/android/store/useDictionaryStore';
 import type { Snippet } from '@/android/dictation/snippets';
 
+let scratchPrev = new Int32Array(64);
+let scratchCurr = new Int32Array(64);
+
 function distance(a: string, b: string): number {
   if (a === b) return 0;
-  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
-  for (let i = 1; i <= a.length; i++) {
-    const curr = [i];
-    for (let j = 1; j <= b.length; j++)
-      curr[j] = Math.min(
-        prev[j] + 1,
-        curr[j - 1] + 1,
-        prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1),
-      );
-    prev = curr;
+  const cols = b.length + 1;
+  if (scratchPrev.length < cols) {
+    scratchPrev = new Int32Array(cols);
+    scratchCurr = new Int32Array(cols);
   }
-  return prev[b.length];
+  for (let j = 0; j < cols; j++) scratchPrev[j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    scratchCurr[0] = i;
+    const ca = a.charCodeAt(i - 1);
+    for (let j = 1; j <= b.length; j++) {
+      const sub = scratchPrev[j - 1] + (ca === b.charCodeAt(j - 1) ? 0 : 1);
+      const del = scratchPrev[j] + 1;
+      const ins = scratchCurr[j - 1] + 1;
+      scratchCurr[j] = Math.min(del, ins, sub);
+    }
+    const swap = scratchPrev;
+    scratchPrev = scratchCurr;
+    scratchCurr = swap;
+  }
+  return scratchPrev[b.length];
 }
 
 export type WordSearch = {
@@ -31,20 +42,25 @@ export type WordSearch = {
 export function searchWords(entries: DictionaryEntry[], query: string): WordSearch {
   const q = query.trim().toLowerCase();
   if (!q) return { exact: null, matches: [] };
-  const exact = entries.find((entry) => entry.word.toLowerCase() === q) ?? null;
+  let exact: DictionaryEntry | null = null;
   const scored: { entry: DictionaryEntry; score: number }[] = [];
+  const allowNear = q.length >= 3;
+  const headLen = Math.max(q.length, 3);
+  const maxNear = Math.max(1, Math.floor(q.length * 0.4));
   for (const entry of entries) {
-    if (entry === exact) continue;
     const word = entry.word.toLowerCase();
+    if (exact === null && word === q) {
+      exact = entry;
+      continue;
+    }
     if (word.includes(q)) {
       scored.push({ entry, score: word.startsWith(q) ? 0 : 1 });
       continue;
     }
+    if (!allowNear) continue;
     // Compare against the start of the word, so a short query can match a longer word.
-    const head = word.slice(0, Math.max(q.length, 3));
-    const near = distance(head, q);
-    if (q.length >= 3 && near <= Math.max(1, Math.floor(q.length * 0.4)))
-      scored.push({ entry, score: 2 + near });
+    const near = distance(word.slice(0, headLen), q);
+    if (near <= maxNear) scored.push({ entry, score: 2 + near });
   }
   scored.sort((a, b) => a.score - b.score || a.entry.word.localeCompare(b.entry.word));
   return { exact, matches: scored.map((item) => item.entry) };
