@@ -50,6 +50,9 @@ const HEALTH_CHECK_INTERVAL_MS = 5000;
 const HEALTH_CHECK_TIMEOUT_MS = 2000;
 const PROCESS_EXIT_WAIT_MS = 2000;
 const PROCESS_EXIT_POLL_INTERVAL_MS = 50;
+// With "unload when idle" on, a local server with no request for this long is
+// stopped so its model leaves VRAM/RAM and a laptop dGPU can power down.
+const IDLE_UNLOAD_TIMEOUT_MS = 15 * 60 * 1000;
 // How long a startup failure waits for an exited child's stdio to drain
 const CHILD_CLOSE_WAIT_MS = 1000;
 const DEFAULT_WHISPER_THREADS = 4;
@@ -386,6 +389,7 @@ class WhisperServerManager extends EventEmitter {
     this.useVulkan = false;
     this.activeGpuBackend = null;
     this.startGeneration = 0;
+    this.stopGeneration = 0;
     this._stopRequested = false;
     this.vadSignature = "vad:off";
     this.threadSignature = "threads:default";
@@ -395,6 +399,13 @@ class WhisperServerManager extends EventEmitter {
     // Output and exit of the last spawned server, read when a GPU server that
     // started fine dies mid-transcription (_fallbackAndRetry). See #1736.
     this._lastProcessInfo = null;
+    // Off by default: the model stays resident between dictations (#766).
+    this.unloadWhenIdle = false;
+    this.idleTimer = null;
+    this._activeTranscriptions = 0;
+    this._idleHolds = new Set();
+    this.stopPromise = null;
+    this._startingModelPath = null;
     // GPU setups (getGpuProofKey) that started, and that completed a
     // transcription, since launch. A later failure at the same stage is passing
     // (sleep, a driver reset), not a GPU that can never work, so the fallback
@@ -559,6 +570,10 @@ class WhisperServerManager extends EventEmitter {
       throw new Error(`Remote whisper-server unreachable at ${hostname}:${port}`);
     }
 
+    this.clearIdleTimer();
+    if (this.stopPromise) {
+      await this.stopPromise;
+    }
     if (this.process) {
       await this.stop();
     }
@@ -568,6 +583,7 @@ class WhisperServerManager extends EventEmitter {
     this.ready = true;
     this.isRemote = true;
     this.canConvert = !!this.getFFmpegPath();
+    this.clearIdleTimer();
 
     this.startHealthCheck();
 
@@ -589,7 +605,45 @@ class WhisperServerManager extends EventEmitter {
   }
 
   async _policyAllowedStart(modelPath, options = {}) {
-    if (this.startupPromise) return this.startupPromise;
+    const stopGen = this.stopGeneration;
+    const threadResolution = resolveWhisperThreads(options);
+    const nextThreadSignature = getThreadSignature(threadResolution);
+    const nextVadSignature = getVadSignature(options);
+    const nextGpuSignature = getGpuSignature(options);
+
+    for (;;) {
+      if (this.stopPromise) {
+        await this.stopPromise;
+        if (this.stopGeneration !== stopGen) throw startupStoppedError();
+        continue;
+      }
+      if (this.startupPromise) {
+        // Share an in-flight load for the same model so overlapping callers with
+        // differing VAD/options do not restart the server before the first caller
+        // uses it. Different-model callers wait and abort if stop() lands meanwhile.
+        if (!this._startingModelPath || this._startingModelPath === modelPath) {
+          return this.startupPromise;
+        }
+        await this.startupPromise.catch(() => {});
+        // Let the caller that loaded this model send its request first
+        await new Promise((resolve) => setImmediate(resolve));
+        if (this.stopGeneration !== stopGen) throw startupStoppedError();
+        continue;
+      }
+      // Never replace a model while it is serving a request. A GPU fallback
+      // restarts from inside its own request, so it can't wait for that to end.
+      if (
+        !this.isRemote &&
+        this._activeTranscriptions > 0 &&
+        this.modelPath !== modelPath &&
+        options.pinGpuFallback === undefined
+      ) {
+        await new Promise((resolve) => this.once("transcriptions-settled", resolve));
+        if (this.stopGeneration !== stopGen) throw startupStoppedError();
+        continue;
+      }
+      break;
+    }
 
     // Remember the options so a wake re-warm can reload with the same VAD/thread
     // signature and survive start()'s no-op guard on the next dictation. See #766.
@@ -597,11 +651,9 @@ class WhisperServerManager extends EventEmitter {
     delete this.lastStartOptions.policyMemoryOnly;
     // Belongs to this one fallback: a later start judges its GPU afresh
     delete this.lastStartOptions.cascadeProven;
+    delete this.lastStartOptions.pinGpuFallback;
+    delete this.lastStartOptions.stopGen;
 
-    const threadResolution = resolveWhisperThreads(options);
-    const nextThreadSignature = getThreadSignature(threadResolution);
-    const nextVadSignature = getVadSignature(options);
-    const nextGpuSignature = getGpuSignature(options);
     // gpuFallbackActive pins a fallback session to its working CPU server: a
     // later request that still resolves to a GPU backend must not tear the
     // session down for a GPU cold start mid-dictation. stop() clears the pin,
@@ -615,26 +667,110 @@ class WhisperServerManager extends EventEmitter {
       this.threadSignature === nextThreadSignature &&
       (this.gpuSignature === nextGpuSignature || this.gpuFallbackActive)
     ) {
+      this.resetIdleTimer();
       return;
     }
 
-    if (this.process || this.isRemote) {
-      await this.stop();
-    }
-
-    this.isRemote = false;
-    this.hostname = "127.0.0.1";
-    this.vadSignature = nextVadSignature;
-    this.threadSignature = nextThreadSignature;
-    this.startupPromise = this._doStart(modelPath, { ...options, threadResolution });
+    this._startingModelPath = modelPath;
+    // Assigned before any await so concurrent callers cannot both spawn a server.
+    this.startupPromise = (async () => {
+      if (this.process || this.isRemote) {
+        await this._stopForRestart(stopGen);
+      }
+      this._stopRequested = false;
+      this.isRemote = false;
+      this.hostname = "127.0.0.1";
+      this.vadSignature = nextVadSignature;
+      this.threadSignature = nextThreadSignature;
+      await this._doStart(modelPath, { ...options, threadResolution, stopGen });
+      // Set the CPU fallback pin before startupPromise resolves so callers
+      // waiting on a mismatched GPU signature hit the fast-path instead of
+      // tearing down the new fallback server.
+      if (options.pinGpuFallback === true && !this.useVulkan) {
+        this.gpuFallbackActive = true;
+      }
+    })();
     try {
       await this.startupPromise;
     } finally {
       this.startupPromise = null;
+      this._startingModelPath = null;
+    }
+    this.resetIdleTimer();
+  }
+
+  async _stopForRestart(stopGen) {
+    await this.stop({ internal: true });
+    if (this.stopGeneration !== stopGen) throw startupStoppedError();
+  }
+
+  // The "Unload transcription model when idle" setting. Every window resends it,
+  // so only a change may touch the timer.
+  setUnloadWhenIdle(enabled) {
+    if (this.unloadWhenIdle === enabled) return;
+    this.unloadWhenIdle = enabled;
+    if (!enabled) this.clearIdleTimer();
+    else this.resetIdleTimer();
+  }
+
+  setIdleHold(key, active) {
+    if (!key) return;
+    if (active) {
+      this._idleHolds.add(key);
+      this.clearIdleTimer();
+      return;
+    }
+    if (this._idleHolds.delete(key) && this._idleHolds.size === 0) {
+      this.resetIdleTimer();
     }
   }
 
+  hasIdleHolds() {
+    return this._idleHolds.size > 0;
+  }
+
+  clearIdleTimer() {
+    if (this.idleTimer) {
+      clearTimeout(this.idleTimer);
+      this.idleTimer = null;
+    }
+  }
+
+  _canIdleStop() {
+    return (
+      this.unloadWhenIdle &&
+      !this.isRemote &&
+      Boolean(this.process) &&
+      !this.stopPromise &&
+      !this.startupPromise &&
+      this._activeTranscriptions === 0 &&
+      this._idleHolds.size === 0
+    );
+  }
+
+  resetIdleTimer() {
+    this.clearIdleTimer();
+    if (!this._canIdleStop()) return;
+    const timer = setTimeout(() => {
+      if (this.idleTimer !== timer) return;
+      this.idleTimer = null;
+      if (!this._canIdleStop()) return;
+      debugLogger.info("whisper-server idle timeout reached, stopping to free GPU/RAM", {
+        timeoutMs: IDLE_UNLOAD_TIMEOUT_MS,
+        model: this.modelPath ? path.basename(this.modelPath) : null,
+      });
+      this.emit("idle-stop");
+      this.stop().catch((error) => {
+        debugLogger.warn("Failed to stop idle whisper-server", { error: error.message });
+      });
+    }, IDLE_UNLOAD_TIMEOUT_MS);
+    // Freeing an idle server is housekeeping; it must never hold the process open.
+    timer.unref?.();
+    this.idleTimer = timer;
+  }
+
   async _doStart(modelPath, options = {}) {
+    const stopGen = options.stopGen ?? this.stopGeneration;
     this.startGeneration += 1;
     this._stopRequested = false;
     const usingCuda = options.useCuda || false;
@@ -773,6 +909,7 @@ class WhisperServerManager extends EventEmitter {
           this.ready = false;
           this.process = null;
           this.activeGpuBackend = null;
+          this.clearIdleTimer();
           this.stopHealthCheck();
           sidecarPidFile.clear("whisper");
         }
@@ -805,7 +942,7 @@ class WhisperServerManager extends EventEmitter {
       if (err.isStopped) throw err;
       // Changing backends or thread counts cannot resolve a port failure.
       if (err.portConflict) {
-        await this.stop();
+        await this.stop({ internal: true });
         throw err;
       }
       if (usingCuda || usingVulkan) {
@@ -839,7 +976,7 @@ class WhisperServerManager extends EventEmitter {
         if (fallbackToVulkan) {
           this.emit("cuda-fallback", { reason, fallbackBackend: "vulkan", proven });
         }
-        await this.stop();
+        await this._stopForRestart(stopGen);
         this.gpuFallbackActive = !fallbackToVulkan;
         const fallbackOptions = { ...options, useCuda: false, useVulkan: fallbackToVulkan };
         delete fallbackOptions.fallbackToVulkan;
@@ -875,7 +1012,7 @@ class WhisperServerManager extends EventEmitter {
           availableParallelism: threadResolution.availableParallelism,
           stderr: stderrBuffer.slice(0, 200),
         });
-        await this.stop();
+        await this._stopForRestart(stopGen);
         this.threadSignature = getThreadSignature(threadResolution);
         return this._doStart(modelPath, {
           ...options,
@@ -883,7 +1020,7 @@ class WhisperServerManager extends EventEmitter {
         });
       }
       // A final CPU startup timeout can leave a live child with no health monitor.
-      if (isLiveChild(this.process)) await this.stop();
+      if (isLiveChild(this.process)) await this.stop({ internal: true });
       throw err;
     }
 
@@ -897,7 +1034,7 @@ class WhisperServerManager extends EventEmitter {
         index: pinAction.index,
       });
       this.emit("vulkan-device-pinned", { index: pinAction.index });
-      await this.stop();
+      await this._stopForRestart(stopGen);
       return this._doStart(modelPath, {
         ...options,
         vulkanDeviceIndex: pinAction.index,
@@ -909,7 +1046,7 @@ class WhisperServerManager extends EventEmitter {
         appliedPin: vulkanDeviceIndex,
       });
       this.emit("vulkan-device-pin-cleared");
-      await this.stop();
+      await this._stopForRestart(stopGen);
       return this._doStart(modelPath, {
         ...options,
         vulkanDeviceIndex: -1,
@@ -1083,6 +1220,19 @@ class WhisperServerManager extends EventEmitter {
   }
 
   async transcribe(audioBuffer, options = {}) {
+    // No idle stop while a request runs; the next one counts from its end.
+    this._activeTranscriptions += 1;
+    this.clearIdleTimer();
+    try {
+      return await this._transcribeTracked(audioBuffer, options);
+    } finally {
+      this._activeTranscriptions -= 1;
+      this.resetIdleTimer();
+      if (this._activeTranscriptions === 0) this.emit("transcriptions-settled");
+    }
+  }
+
+  async _transcribeTracked(audioBuffer, options = {}) {
     // Nothing to authorize once stopped, which clears the model: that's the
     // ordinary not-running error, not a refusal of a model nobody named.
     if (this.isRemote || !this.ready || !this.process)
@@ -1394,6 +1544,7 @@ class WhisperServerManager extends EventEmitter {
       ...this.lastStartOptions,
       useCuda: false,
       useVulkan: fallbackToVulkan,
+      pinGpuFallback: !fallbackToVulkan,
     };
     delete fallbackOptions.fallbackToVulkan;
     if (fallbackToVulkan) fallbackOptions.cascadeProven = proven;
@@ -1441,15 +1592,27 @@ class WhisperServerManager extends EventEmitter {
     }
   }
 
-  async stop() {
+  async stop({ internal = false } = {}) {
+    if (!internal) this.stopGeneration += 1;
+    if (this.stopPromise) return this.stopPromise;
+    this.stopPromise = this._stop();
+    try {
+      await this.stopPromise;
+    } finally {
+      this.stopPromise = null;
+    }
+  }
+
+  async _stop() {
     this._stopRequested = true;
+    this.ready = false;
+    this.clearIdleTimer();
     this.gpuFallbackActive = false;
     this.activeGpuBackend = null;
     this.stopHealthCheck();
 
     if (this.isRemote) {
       debugLogger.debug("Disconnecting from remote whisper-server");
-      this.ready = false;
       this.isRemote = false;
       this.hostname = "127.0.0.1";
       this.port = null;
@@ -1457,7 +1620,6 @@ class WhisperServerManager extends EventEmitter {
     }
 
     if (!this.process) {
-      this.ready = false;
       return;
     }
 
@@ -1487,7 +1649,7 @@ class WhisperServerManager extends EventEmitter {
       }
     }
 
-    if (this.process === proc) {
+    if (this.process === proc || this.process === null) {
       this.process = null;
       this.ready = false;
       this.port = null;
@@ -1495,6 +1657,7 @@ class WhisperServerManager extends EventEmitter {
       this.activeGpuBackend = null;
       sidecarPidFile.clear("whisper");
     }
+    this.clearIdleTimer();
   }
 
   getStatus() {
@@ -1517,6 +1680,7 @@ class WhisperServerManager extends EventEmitter {
 }
 
 module.exports = WhisperServerManager;
+module.exports.IDLE_UNLOAD_TIMEOUT_MS = IDLE_UNLOAD_TIMEOUT_MS;
 module.exports.buildWhisperServerArgs = buildWhisperServerArgs;
 module.exports.buildWhisperSpawnEnv = buildWhisperSpawnEnv;
 module.exports.INFERENCE_DECODER_FIELDS = INFERENCE_DECODER_FIELDS;

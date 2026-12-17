@@ -1003,6 +1003,10 @@
     }
   },
   "transcription": {
+    "unloadWhenIdle": {
+      "label": "Descarregar o modelo em inatividade",
+      "help": "Libera a RAM e a memória da GPU após 15 minutos de inatividade para que a GPU de um notebook possa entrar em suspensão. A primeira transcrição após abrir o app ou após uma pausa será mais lenta enquanto o modelo recarrega. Aplica-se a todos os recursos que usam Whisper local."
+    },
     "modelCard": "Ficha do modelo",
     "deleteModel": {
       "title": "Excluir modelo",
@@ -4793,14 +4797,14 @@
       "cancel": "Cancelar",
       "pill": {
         "identifying": "Identificando participantes",
-        "notLabeled": "Participantes sem rótulo",
         "finalizing": "Finalizando participantes…",
         "justYou": "Só você",
         "assumedHint": "assumindo 2 — ajuste se houver mais",
         "assumedHintAuto": "assumindo 2 — os demais são detectados automaticamente",
         "speakersLabel": "Participantes",
-        "labelToggle": "Rotular participantes",
-        "toggleAria": "Alternar identificação de participantes para esta gravação",
+        "sharedMic": "Microfone compartilhado",
+        "sharedMicAria": "Identificar várias pessoas compartilhando seu microfone nesta gravação",
+        "sharedMicTooltip": "Para duas ou mais pessoas na mesma sala: separa as vozes depois que você para a gravação",
         "incAria": "Aumentar número esperado de participantes",
         "decAria": "Diminuir número esperado de participantes"
       },

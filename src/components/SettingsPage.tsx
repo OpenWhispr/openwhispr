@@ -646,7 +646,10 @@ function TranscriptionSection({
     </SettingsPanel>
   );
 
-  const renderTranscriptionPicker = (mode?: "cloud" | "local") => (
+  const renderTranscriptionPicker = (
+    mode?: "cloud" | "local",
+    afterLocalModels?: React.ReactNode
+  ) => (
     <TranscriptionModelPicker
       selectedCloudProvider={cloudTranscriptionProvider}
       onCloudProviderSelect={setCloudTranscriptionProvider}
@@ -673,6 +676,7 @@ function TranscriptionSection({
             }
       }
       mode={mode}
+      afterLocalModels={afterLocalModels}
       cloudTranscriptionBaseUrl={cloudTranscriptionBaseUrl}
       setCloudTranscriptionBaseUrl={setCloudTranscriptionBaseUrl}
       variant="settings"
@@ -774,8 +778,12 @@ function TranscriptionSection({
             <FourierPilotOption key={accountId} account={accountId} />
           )}
           {effectiveTranscriptionMode === "providers" && renderTranscriptionPicker("cloud")}
-          {effectiveTranscriptionMode === "local" && renderTranscriptionPicker("local")}
-          {previewAvailable && renderPreviewToggle()}
+          {effectiveTranscriptionMode === "local" &&
+            renderTranscriptionPicker(
+              "local",
+              previewAvailable ? renderPreviewToggle() : undefined
+            )}
+          {previewAvailable && effectiveTranscriptionMode !== "local" && renderPreviewToggle()}
 
           {effectiveTranscriptionMode === "self-hosted" && (
             <SelfHostedPanel

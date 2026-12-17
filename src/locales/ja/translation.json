@@ -1039,6 +1039,10 @@
     }
   },
   "transcription": {
+    "unloadWhenIdle": {
+      "label": "アイドル時にモデルをアンロード",
+      "help": "15分間使用されないとRAMとGPUメモリを解放し、ノートPCのGPUがスリープできるようにします。起動後や休止後の最初の文字起こしはモデルの再読み込みのため遅くなります。ローカルWhisperを使うすべての機能に適用されます。"
+    },
     "modelCard": "モデルカード",
     "deleteModel": {
       "title": "モデルを削除",
@@ -4707,14 +4711,14 @@
       },
       "pill": {
         "identifying": "話者を識別中",
-        "notLabeled": "話者ラベルなし",
         "finalizing": "話者を確定中…",
         "justYou": "あなたのみ",
         "assumedHint": "2人と想定 — 違う場合は変更してください",
         "assumedHintAuto": "2人と想定 — それ以上は自動で検出されます",
         "speakersLabel": "話者数",
-        "labelToggle": "話者をラベル付け",
-        "toggleAria": "この録音の話者識別を切り替える",
+        "sharedMic": "共有マイク",
+        "sharedMicAria": "この録音でマイクを共有する複数の話者を識別する",
+        "sharedMicTooltip": "同じ部屋に2人以上いる場合に、録音停止後に話者を区別します",
         "incAria": "想定する話者数を増やす",
         "decAria": "想定する話者数を減らす"
       },

@@ -1511,13 +1511,23 @@ class AudioManager {
   }
 
   // A rule's language can move a Cloud dictation between streaming and batch
-  // (Hosted STT covers 25 languages). Only then does the start have to know the
-  // app before the microphone opens; every other route settles the language with
-  // the audio already running.
-  appRuleMayChangeStreaming() {
+  // (Hosted STT covers 25 languages), and a Cohere server runs one language, so a
+  // live preview in another would reload the model for the final transcript. Only
+  // then does the start have to know the app before the microphone opens; every
+  // other route settles the language with the audio already running.
+  appRuleMayChangeStart() {
     if (!this.toneStylePromise) return false;
+    const languages = this._ruleSttLanguages();
+    const { showTranscriptionPreview, localTranscriptionProvider } = getSettings();
+    if (
+      showTranscriptionPreview &&
+      localTranscriptionProvider === "cohere" &&
+      this._runsLocalPreview()
+    ) {
+      return languages.length > 0;
+    }
     const usesStreaming = this.shouldUseStreaming();
-    return this._ruleSttLanguages().some(
+    return languages.some(
       (language) => this.shouldUseStreaming(undefined, language) !== usesStreaming
     );
   }
@@ -2603,6 +2613,7 @@ class AudioManager {
       chunks: this.audioChunks,
       segments: this._batchSegments,
       mimeType: this.recordingMimeType,
+      historyRoute: this._discardedHistoryRoute(),
     };
   }
 
@@ -2629,6 +2640,7 @@ class AudioManager {
     chunks,
     segments,
     mimeType,
+    historyRoute,
   }) {
     // This must run after MediaRecorder's final dataavailable event, so decide
     // whether to retain the discarded audio from the snapshot rather than live
@@ -2644,7 +2656,12 @@ class AudioManager {
           const current = new Blob(chunks, { type: mimeType });
           const blob = await this.mergeRecordedSegments([...segments, current]);
           if (blob)
-            await this.saveDiscardedTranscription(blob, durationSeconds, analyticsOccurredAt);
+            await this.saveDiscardedTranscription(
+              blob,
+              durationSeconds,
+              analyticsOccurredAt,
+              await historyRoute
+            );
         } catch (error) {
           const fallback = this.getLargestRecordedSegment([
             ...segments,
@@ -2652,7 +2669,12 @@ class AudioManager {
           ]);
           if (fallback) {
             try {
-              await this.saveDiscardedTranscription(fallback, durationSeconds, analyticsOccurredAt);
+              await this.saveDiscardedTranscription(
+                fallback,
+                durationSeconds,
+                analyticsOccurredAt,
+                await historyRoute
+              );
             } catch (fallbackError) {
               logger.warn(
                 "Failed to save discarded recording fallback",
@@ -3689,18 +3711,37 @@ class AudioManager {
 
   // What History keeps so a Retry runs the dictation the same way: whether it
   // was translated, which a rule can decide either way, and the rule itself.
-  _historyRoute() {
-    const rule = this.resolvedDictationTarget?.matchedRule ?? null;
-    const { translationRequested } = applyAppRuleOverrides(
+  _historyRoute(
+    rule = this.resolvedDictationTarget?.matchedRule ?? null,
+    { translationRequested, voiceAgentRequested } = this
+  ) {
+    const effective = applyAppRuleOverrides(
       getSettings(),
       rule,
-      this.translationRequested,
-      this.voiceAgentRequested
+      translationRequested,
+      voiceAgentRequested
     );
     return {
-      routeKind: translationRequested ? "translation" : null,
+      routeKind: effective.translationRequested ? "translation" : null,
       ...(rule ? { appRuleId: rule.id } : {}),
     };
+  }
+
+  // A cancelled dictation is saved once the manager may belong to the next one,
+  // and its app lookup was usually never read, so everything is taken from this
+  // one before the first await.
+  async _discardedHistoryRoute() {
+    const { resolvedDictationTarget, toneStylePromise } = this;
+    const { translationRequested, voiceAgentRequested } = this;
+    let rule = resolvedDictationTarget?.matchedRule ?? null;
+    if (!resolvedDictationTarget && toneStylePromise) {
+      const target = await Promise.race([
+        toneStylePromise,
+        new Promise((resolve) => setTimeout(() => resolve(null), TARGET_WAIT_BUDGET_MS)),
+      ]);
+      rule = findAppRuleById(getSettings().appDictationRules, target?.matchedRuleId);
+    }
+    return this._historyRoute(rule, { translationRequested, voiceAgentRequested });
   }
 
   // Consume the directives banked during reasoning so that exactly one
@@ -3715,7 +3756,7 @@ class AudioManager {
       ...(this.pendingDeliveryOverrides
         ? { deliveryOverrides: this.pendingDeliveryOverrides }
         : {}),
-      ...(this.resolvedDictationTarget?.matchedRule ? { historyRoute: this._historyRoute() } : {}),
+      historyRoute: this._historyRoute(),
     };
     this.pendingAssistantConversation = null;
     this.pendingSelectionEdit = null;
@@ -5316,14 +5357,16 @@ class AudioManager {
             { endpoint, model, status: response.status },
             "transcription"
           );
-          this._promptUnsupportedRoutes ??= new Set();
-          this._promptUnsupportedRoutes.add(promptRouteKey);
           formData.delete("prompt");
           sendsDictionary = false;
           requestController.signal.throwIfAborted();
           response = await postTranscription();
           responseContentType = response.headers.get("content-type") || "";
-          if (!response.ok) {
+          if (response.ok) {
+            // Only a prompt-free success shows that the prompt was the problem.
+            this._promptUnsupportedRoutes ??= new Set();
+            this._promptUnsupportedRoutes.add(promptRouteKey);
+          } else {
             errorText = await response.text();
           }
         }
@@ -5927,12 +5970,12 @@ class AudioManager {
     }
   }
 
-  async saveDiscardedTranscription(blob, durationSeconds, analyticsOccurredAt = null) {
+  async saveDiscardedTranscription(blob, durationSeconds, analyticsOccurredAt, historyRoute) {
     let savedId = null;
     try {
       const result = await window.electronAPI.saveTranscription("", null, {
         status: "discarded",
-        ...this._historyRoute(),
+        ...historyRoute,
         ...(analyticsOccurredAt ? { analyticsOccurredAt } : {}),
       });
       if (!result?.id) return;

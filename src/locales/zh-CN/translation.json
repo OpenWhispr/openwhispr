@@ -1039,6 +1039,10 @@
     }
   },
   "transcription": {
+    "unloadWhenIdle": {
+      "label": "空闲时卸载模型",
+      "help": "空闲 15 分钟后释放内存和显存，让笔记本的显卡可以休眠。启动应用或闲置后的首次转录会因重新加载模型而变慢。适用于所有使用本地 Whisper 的功能。"
+    },
     "modelCard": "模型卡",
     "deleteModel": {
       "title": "删除模型",
@@ -4785,14 +4789,14 @@
       "cancel": "取消",
       "pill": {
         "identifying": "正在识别发言者",
-        "notLabeled": "发言者未标记",
         "finalizing": "正在完成发言者识别…",
         "justYou": "只有你",
         "assumedHint": "默认 2 人——如有更多请调整",
         "assumedHintAuto": "默认 2 人——更多发言人会自动识别",
         "speakersLabel": "发言人数",
-        "labelToggle": "标记发言者",
-        "toggleAria": "切换本次录音的发言者识别",
+        "sharedMic": "共享麦克风",
+        "sharedMicAria": "在本次录音中区分共享同一麦克风的多位发言者",
+        "sharedMicTooltip": "适用于同一房间内有两人或更多人的情况：停止录音后区分各自的声音",
         "incAria": "增加预计发言人数",
         "decAria": "减少预计发言人数"
       },

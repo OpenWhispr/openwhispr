@@ -5,6 +5,7 @@ import { Check, GitFork, Loader2, MicOff, Sparkles, Users, X } from "../icons";
 import { useStickToBottom } from "../../hooks/useStickToBottom";
 import { Popover, PopoverTrigger, PopoverContent } from "../ui/popover";
 import { Toggle } from "../ui/toggle";
+import { Tooltip } from "../ui/tooltip";
 import { cn } from "../lib/utils";
 import { MAX_SPEAKER_COUNT } from "../../constants/speakerDetection.json";
 import type { TranscriptSegment } from "../../stores/meetingRecordingStore";
@@ -1002,9 +1003,10 @@ interface MeetingTranscriptChatProps {
   isDiarizing?: boolean;
   sessionDiarizationEnabled?: boolean;
   sessionExpectedCount?: number;
+  sessionSharedMic?: boolean;
   userTouchedStepper?: boolean;
   liveSpeakerDetectionActive?: boolean;
-  onSetSessionDiarizationEnabled?: (enabled: boolean) => void;
+  onSetSessionSharedMic?: (sharedMic: boolean) => void;
   onSetSessionExpectedCount?: (count: number) => void;
   onMapSpeaker?: (
     speakerId: string,
@@ -1072,9 +1074,10 @@ export function MeetingTranscriptChat({
   isDiarizing,
   sessionDiarizationEnabled = true,
   sessionExpectedCount = 2,
+  sessionSharedMic = false,
   userTouchedStepper = false,
   liveSpeakerDetectionActive = false,
-  onSetSessionDiarizationEnabled,
+  onSetSessionSharedMic,
   onSetSessionExpectedCount,
   onMapSpeaker,
   onRenameRosterEntry,
@@ -1138,7 +1141,7 @@ export function MeetingTranscriptChat({
   const rowMeta = useMemo(
     () =>
       segments.map((segment) => ({
-        key: `${getEffectiveSpeakerKey(segment, speakerMappings)}:${segment.recorderName ?? ""}`,
+        key: `${getEffectiveSpeakerKey(segment, speakerMappings, youLabel)}:${segment.recorderName ?? ""}`,
         activeName: resolveSegmentSpeakerName(segment, speakerMappings),
         isNameFromMapping: !!resolveMappedSpeakerName(segment, speakerMappings),
         selfSide: isSelfSideSegment(segment, speakerMappings, youLabel),
@@ -1210,113 +1213,114 @@ export function MeetingTranscriptChat({
     </span>
   );
 
+  const showSpeakerBar = Boolean(isDiarizing || (isRecording && sessionDiarizationEnabled));
+
+  const showAssumedHint =
+    !isDiarizing &&
+    sessionExpectedCount === 2 &&
+    !(participants && participants.length > 0) &&
+    !userTouchedStepper;
+
+  const speakerBar = showSpeakerBar && (
+    <div className={cn("shrink-0 px-4 pt-2 mb-1.5", contentClassName)}>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-1.5 rounded-lg border border-default/70 bg-surface-primary/40 text-xs text-primary">
+        <div className="flex items-center gap-1.5 min-w-0">
+          {isDiarizing ? (
+            <Loader2 size={12} className="animate-spin text-secondary shrink-0" />
+          ) : (
+            <Sparkles size={12} className="shrink-0 text-brand-solid" />
+          )}
+          <span className="truncate">
+            {isDiarizing ? t("notes.speaker.pill.finalizing") : t("notes.speaker.pill.identifying")}
+          </span>
+          {showAssumedHint && (
+            <span className="text-secondary truncate">
+              {/* The capture device can be active while the room is silent or
+                  the identification model is unavailable. */}
+              {t(
+                liveSpeakerDetectionActive
+                  ? "notes.speaker.pill.assumedHintAuto"
+                  : "notes.speaker.pill.assumedHint"
+              )}
+            </span>
+          )}
+        </div>
+        {micMutedStatus}
+        <div className="flex-1" />
+        {!isDiarizing && (
+          <div className="flex items-center gap-1.5">
+            <span className="text-secondary">{t("notes.speaker.pill.speakersLabel")}</span>
+            <div className="flex items-center gap-0.5 rounded-md border border-default bg-surface-primary/60">
+              <button
+                type="button"
+                onClick={() => onSetSessionExpectedCount?.(sessionExpectedCount - 1)}
+                disabled={sessionExpectedCount <= 1}
+                className="px-1.5 py-0.5 rounded-s-md cursor-pointer hover:bg-state-hover active:scale-95 focus-visible:bg-state-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-focus disabled:text-secondary/35 disabled:pointer-events-none transition-colors"
+                aria-label={t("notes.speaker.pill.decAria")}
+              >
+                −
+              </button>
+              <span className="px-1.5 tabular-nums" aria-live="polite">
+                {sessionExpectedCount === 1
+                  ? t("notes.speaker.pill.justYou")
+                  : sessionExpectedCount}
+              </span>
+              <button
+                type="button"
+                onClick={() => onSetSessionExpectedCount?.(sessionExpectedCount + 1)}
+                disabled={sessionExpectedCount >= MAX_SPEAKER_COUNT}
+                className="px-1.5 py-0.5 rounded-e-md cursor-pointer hover:bg-state-hover active:scale-95 focus-visible:bg-state-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-focus disabled:text-secondary/35 disabled:pointer-events-none transition-colors"
+                aria-label={t("notes.speaker.pill.incAria")}
+              >
+                +
+              </button>
+            </div>
+          </div>
+        )}
+        {!isDiarizing && (
+          <Tooltip content={t("notes.speaker.pill.sharedMicTooltip")}>
+            <div className="flex items-center gap-1.5">
+              <span
+                onClick={() => onSetSessionSharedMic?.(!sessionSharedMic)}
+                className="inline-flex items-center gap-1 text-secondary hover:text-primary active:scale-[0.98] cursor-pointer select-none transition-colors"
+              >
+                <Users size={11} className="shrink-0" />
+                <span>{t("notes.speaker.pill.sharedMic")}</span>
+              </span>
+              <div className="scale-75 -my-1">
+                <Toggle
+                  ariaLabel={t("notes.speaker.pill.sharedMicAria")}
+                  checked={sessionSharedMic}
+                  onChange={(next) => onSetSessionSharedMic?.(next)}
+                />
+              </div>
+            </div>
+          </Tooltip>
+        )}
+      </div>
+    </div>
+  );
+
   if (!hasContent) {
     return (
       <div className="h-full flex flex-col">
+        {speakerBar}
         <div className="flex-1 flex flex-col items-center justify-center gap-2 px-5">
           <p className="text-xs text-secondary/70 select-none">
             {t("notes.editor.conversationWillAppear")}
           </p>
-          {micMutedStatus}
+          {!showSpeakerBar && micMutedStatus}
         </div>
       </div>
     );
   }
 
-  const showAssumedHint =
-    !isDiarizing &&
-    sessionDiarizationEnabled &&
-    sessionExpectedCount === 2 &&
-    !(participants && participants.length > 0) &&
-    !userTouchedStepper;
-
   return (
     <div className="h-full flex flex-col">
-      {(isRecording || isDiarizing) && (
-        <div className={cn("shrink-0 px-4 pt-2 mb-1.5", contentClassName)}>
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-1.5 rounded-lg border border-default/70 bg-surface-primary/40 text-xs text-primary">
-            <div className="flex items-center gap-1.5 min-w-0">
-              {isDiarizing ? (
-                <Loader2 size={12} className="animate-spin text-secondary shrink-0" />
-              ) : (
-                <Sparkles
-                  size={12}
-                  className={cn(
-                    "shrink-0",
-                    sessionDiarizationEnabled ? "text-brand-solid" : "text-secondary"
-                  )}
-                />
-              )}
-              <span className="truncate">
-                {isDiarizing
-                  ? t("notes.speaker.pill.finalizing")
-                  : sessionDiarizationEnabled
-                    ? t("notes.speaker.pill.identifying")
-                    : t("notes.speaker.pill.notLabeled")}
-              </span>
-              {showAssumedHint && (
-                <span className="text-secondary truncate">
-                  {/* The capture device can be active while the room is silent or
-                      the identification model is unavailable. */}
-                  {t(
-                    liveSpeakerDetectionActive
-                      ? "notes.speaker.pill.assumedHintAuto"
-                      : "notes.speaker.pill.assumedHint"
-                  )}
-                </span>
-              )}
-            </div>
-            {micMutedStatus}
-            <div className="flex-1" />
-            {!isDiarizing && sessionDiarizationEnabled && (
-              <div className="flex items-center gap-1.5">
-                <span className="text-secondary">{t("notes.speaker.pill.speakersLabel")}</span>
-                <div className="flex items-center gap-0.5 rounded-md border border-default bg-surface-primary/60">
-                  <button
-                    type="button"
-                    onClick={() => onSetSessionExpectedCount?.(sessionExpectedCount - 1)}
-                    disabled={sessionExpectedCount <= 1}
-                    className="px-1.5 py-0.5 rounded-s-md cursor-pointer hover:bg-state-hover active:scale-95 focus-visible:bg-state-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-focus disabled:text-secondary/35 disabled:pointer-events-none transition-colors"
-                    aria-label={t("notes.speaker.pill.decAria")}
-                  >
-                    −
-                  </button>
-                  <span className="px-1.5 tabular-nums" aria-live="polite">
-                    {sessionExpectedCount === 1
-                      ? t("notes.speaker.pill.justYou")
-                      : sessionExpectedCount}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => onSetSessionExpectedCount?.(sessionExpectedCount + 1)}
-                    disabled={sessionExpectedCount >= MAX_SPEAKER_COUNT}
-                    className="px-1.5 py-0.5 rounded-e-md cursor-pointer hover:bg-state-hover active:scale-95 focus-visible:bg-state-hover focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-focus disabled:text-secondary/35 disabled:pointer-events-none transition-colors"
-                    aria-label={t("notes.speaker.pill.incAria")}
-                  >
-                    +
-                  </button>
-                </div>
-              </div>
-            )}
-            {!isDiarizing && (
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => onSetSessionDiarizationEnabled?.(!sessionDiarizationEnabled)}
-                  className="text-secondary hover:text-primary active:scale-[0.98] cursor-pointer transition-colors focus-visible:outline-none focus-visible:underline"
-                  aria-label={t("notes.speaker.pill.toggleAria")}
-                >
-                  {t("notes.speaker.pill.labelToggle")}
-                </button>
-                <div className="scale-75 -my-1">
-                  <Toggle
-                    checked={sessionDiarizationEnabled}
-                    onChange={(next) => onSetSessionDiarizationEnabled?.(next)}
-                  />
-                </div>
-              </div>
-            )}
-          </div>
+      {speakerBar}
+      {!showSpeakerBar && micMutedStatus && (
+        <div className={cn("shrink-0 px-4 pt-2 mb-1.5 flex", contentClassName)}>
+          {micMutedStatus}
         </div>
       )}
       {shouldRenderRoster && (

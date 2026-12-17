@@ -446,7 +446,7 @@ export const useAudioRecording = (toast, options = {}) => {
         }
         if (!current()) return false;
 
-        if (hasRules && manager.appRuleMayChangeStreaming()) {
+        if (hasRules && manager.appRuleMayChangeStart()) {
           const remainingMs = Math.max(0, manager.toneStyleStartDeadline - performance.now());
           await manager.resolveActiveDictationTarget(remainingMs);
           if (!current()) return false;
@@ -544,7 +544,8 @@ export const useAudioRecording = (toast, options = {}) => {
           setIsPreparing(false);
           setIsAssistantVoice(false);
           manager?.cancelPreparedMicCapture?.();
-          manager?._clearDictationTargetState?.();
+          // A start refused while another dictation runs leaves that one's app rule alone.
+          if (attempt) manager._clearDictationTargetState?.();
         }
         if (manager) reportManagerLifecycle(manager, attempt ?? recordingAttemptRef.current);
       }
