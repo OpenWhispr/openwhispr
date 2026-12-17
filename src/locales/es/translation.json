@@ -5769,7 +5769,8 @@
       "delete_skillName": "Eliminar habilidad",
       "delete_skillStatus": "Eliminando habilidad…",
       "manageFolderName": "Gestionar carpeta",
-      "manageFolderStatus": "Actualizando carpetas"
+      "manageFolderStatus": "Actualizando carpetas",
+      "send_capture_to_appStatus": "Enviando captura de pantalla…"
     },
     "turn": {
       "reasoning": "Razonamiento",
@@ -5936,7 +5937,8 @@
       "close": "Cerrar",
       "regenerate": "Regenerar",
       "readAloud": "Leer en voz alta",
-      "stopReading": "Dejar de leer"
+      "stopReading": "Dejar de leer",
+      "selectScreenRegion": "Seleccionar región de pantalla"
     },
     "notices": {
       "nothingHeard": "No te he entendido",
@@ -5944,7 +5946,9 @@
       "micUnavailable": "No se pudo abrir el micrófono",
       "regenerateFailed": "No se pudo regenerar la respuesta",
       "dictationActive": "El dictado está usando el micrófono",
-      "answerAgain": "Vuelve a responder esta pregunta"
+      "answerAgain": "Vuelve a responder esta pregunta",
+      "screenRecordingRequired": "Permite la grabación de pantalla para seleccionar una región",
+      "screenRecordingRelaunch": "Reinicia OpenWhispr para activar la selección de pantalla"
     },
     "composer": {
       "placeholder": "Dicta o escribe tu pregunta…",
@@ -5984,7 +5988,16 @@
       "steps_one": "{{count}} paso",
       "steps_other": "{{count}} pasos"
     },
-    "waitingForAnswer": "Esperando respuesta"
+    "waitingForAnswer": "Esperando respuesta",
+    "attachedScreen": {
+      "region": "Región de pantalla",
+      "fullScreen": "Pantalla completa",
+      "cleanCrop": "Recorte limpio",
+      "annotated": "Anotada",
+      "preview": "Previsualizar captura adjunta",
+      "edit": "Volver a seleccionar región",
+      "remove": "Quitar captura adjunta"
+    }
   },
   "integrations": {
     "apiAccessDisabled": "Tu organización ha desactivado el acceso a la API y a MCP.",
@@ -7962,7 +7975,14 @@
         "amber": "Ámbar",
         "green": "Verde"
       },
-      "moreTargets": "Más"
+      "moreTargets": "Más",
+      "attachHint": "Arrastra para seleccionar una región · Enter para adjuntar · Esc para cancelar",
+      "attach": "Adjuntar",
+      "attaching": "Adjuntando…",
+      "attachFullScreen": "Adjuntar pantalla completa",
+      "annotateToggle": "Anotar",
+      "fullScreenAction": "Pantalla completa",
+      "cropRegionAction": "Recortar región"
     },
     "targets": {
       "previousApp": "App anterior",
@@ -7981,7 +8001,10 @@
       "copySublabel": "Guardar PNG y copiar al portapapeles",
       "fallbackCli": "CLI",
       "fallbackTerminal": "Terminal",
-      "fallbackBrowser": "Navegador"
+      "fallbackBrowser": "Navegador",
+      "assistant": "Asistente de OpenWhispr",
+      "assistantShort": "Asistente",
+      "assistantSublabel": "Asistente de voz integrado"
     },
     "errors": {
       "unsupportedPlatform": "La anotación de pantalla aún no está disponible en Wayland",
@@ -7997,6 +8020,7 @@
       "pasteUnavailableBody": "El pegado automático no está disponible. Pulsa {{pasteKey}} para pegar manualmente.",
       "pasteFailedBody": "El pegado automático falló. Pulsa {{pasteKey}} para pegar tu captura.",
       "activationFailedBody": "No se pudo cambiar a {{target}}. Pulsa {{pasteKey}} para pegar tu captura allí."
-    }
+    },
+    "assistantDefaultPrompt": "Mira esta captura de pantalla."
   }
 }

@@ -3103,7 +3103,8 @@
       "delete_skillName": "حذف المهارة",
       "delete_skillStatus": "جارٍ حذف المهارة…",
       "manageFolderName": "إدارة المجلد",
-      "manageFolderStatus": "جارٍ تحديث المجلدات"
+      "manageFolderStatus": "جارٍ تحديث المجلدات",
+      "send_capture_to_appStatus": "جارٍ إرسال لقطة الشاشة…"
     },
     "turn": {
       "reasoning": "الاستدلال",
@@ -3314,7 +3315,8 @@
       "close": "إغلاق",
       "regenerate": "إعادة الإنشاء",
       "readAloud": "قراءة بصوت عالٍ",
-      "stopReading": "إيقاف القراءة"
+      "stopReading": "إيقاف القراءة",
+      "selectScreenRegion": "تحديد منطقة من الشاشة"
     },
     "notices": {
       "nothingHeard": "لم أسمع شيئًا",
@@ -3322,7 +3324,9 @@
       "micUnavailable": "تعذّر فتح الميكروفون",
       "regenerateFailed": "تعذّرت إعادة إنشاء الإجابة",
       "dictationActive": "الإملاء يستخدم الميكروفون",
-      "answerAgain": "أجب عن هذا السؤال مرة أخرى"
+      "answerAgain": "أجب عن هذا السؤال مرة أخرى",
+      "screenRecordingRequired": "اسمح بتسجيل الشاشة لتحديد منطقة من الشاشة",
+      "screenRecordingRelaunch": "أعد تشغيل OpenWhispr لتفعيل تحديد الشاشة"
     },
     "composer": {
       "placeholder": "أملِ سؤالك أو اكتبه…",
@@ -3370,7 +3374,16 @@
       "steps_many": "{{count}} خطوة",
       "steps_other": "{{count}} خطوة"
     },
-    "waitingForAnswer": "في انتظار الإجابة"
+    "waitingForAnswer": "في انتظار الإجابة",
+    "attachedScreen": {
+      "region": "منطقة الشاشة",
+      "fullScreen": "ملء الشاشة",
+      "cleanCrop": "اقتصاص نظيف",
+      "annotated": "مُعلَّم",
+      "preview": "معاينة لقطة الشاشة المرفقة",
+      "edit": "إعادة تحديد منطقة الشاشة",
+      "remove": "إزالة لقطة الشاشة المرفقة"
+    }
   },
   "noteEditor": {
     "saved": "تم الحفظ",
@@ -8524,7 +8537,14 @@
         "amber": "كهرماني",
         "green": "أخضر"
       },
-      "moreTargets": "المزيد"
+      "moreTargets": "المزيد",
+      "attachHint": "اسحب لتحديد منطقة · Enter للإرفاق · Esc للإلغاء",
+      "attach": "إرفاق",
+      "attaching": "جارٍ الإرفاق…",
+      "attachFullScreen": "إرفاق ملء الشاشة",
+      "annotateToggle": "توضيح",
+      "fullScreenAction": "ملء الشاشة",
+      "cropRegionAction": "اقتصاص منطقة"
     },
     "targets": {
       "previousApp": "التطبيق السابق",
@@ -8543,7 +8563,10 @@
       "copySublabel": "حفظ PNG والنسخ إلى الحافظة",
       "fallbackCli": "CLI",
       "fallbackTerminal": "الطرفية",
-      "fallbackBrowser": "المتصفح"
+      "fallbackBrowser": "المتصفح",
+      "assistant": "مساعد OpenWhispr",
+      "assistantShort": "المساعد",
+      "assistantSublabel": "المساعد الصوتي المدمج"
     },
     "errors": {
       "unsupportedPlatform": "التعليق على الشاشة غير متاح بعد على Wayland",
@@ -8559,6 +8582,7 @@
       "pasteUnavailableBody": "اللصق التلقائي غير متاح. اضغط {{pasteKey}} للصق يدويًا.",
       "pasteFailedBody": "فشل اللصق التلقائي. اضغط {{pasteKey}} للصق لقطة الشاشة.",
       "activationFailedBody": "تعذّر التبديل إلى {{target}}. اضغط {{pasteKey}} للصق لقطة الشاشة هناك."
-    }
+    },
+    "assistantDefaultPrompt": "انظر إلى لقطة الشاشة هذه."
   }
 }

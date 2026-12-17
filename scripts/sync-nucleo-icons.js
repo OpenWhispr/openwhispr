@@ -117,6 +117,7 @@ export {
   Office,
   Quote,
   RubyText,
+  SelectRegion,
   SkillStack,
   Square,
   SquareSlash,

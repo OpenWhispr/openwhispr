@@ -98,6 +98,9 @@ function loadCapture(
             return [{ display_id: "1", thumbnail: image }];
           },
         },
+        nativeImage: {
+          createFromBuffer: () => image,
+        },
         systemPreferences: { getMediaAccessStatus: () => currentAccessStatus },
       };
     }
@@ -275,4 +278,19 @@ test("32:9 ultrawide displays preserve vertical detail and crop around the activ
   assert.ok(crops[0].x > 0 && crops[0].x < 4096);
   assert.ok(crops[0].width > 1200 && crops[0].width < 2000);
   assert.equal(crops[0].height, 1140);
+});
+
+test("encodePngBufferWithinBudget downscales oversized PNGs and returns JPEG within budget", (t) => {
+  const resizes = [];
+  const { capture } = loadCapture(t, {
+    image: fakeImage(() => 220_000, { width: 3200, height: 1800, resizes }),
+  });
+
+  const encoded = capture.encodePngBufferWithinBudget(Buffer.from("png-bytes"));
+  assert.ok(encoded);
+  assert.equal(encoded.mediaType, "image/jpeg");
+  assert.equal(Buffer.from(encoded.data, "base64").toString(), "jpeg-82");
+  assert.deepEqual(resizes, [2048]);
+  assert.equal(capture.encodePngBufferWithinBudget(Buffer.alloc(0)), null);
+  assert.equal(capture.encodePngBufferWithinBudget(null), null);
 });

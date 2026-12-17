@@ -123,6 +123,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
     ipcRenderer.invoke("annotate-window-voice-state", state, attempt),
   annotateWindowCancel: () => ipcRenderer.invoke("annotate-window-cancel"),
   annotateWindowSubmit: (payload) => ipcRenderer.invoke("annotate-window-submit", payload),
+  annotateOpenForAssistant: () => ipcRenderer.invoke("annotate-open-for-assistant"),
+  annotateClearAttachedCapture: (captureId) =>
+    ipcRenderer.invoke("annotate-clear-attached-capture", captureId),
+  annotateSendToApp: (payload) => ipcRenderer.invoke("annotate-send-to-app", payload),
   getSavedCapturesCount: () => ipcRenderer.invoke("get-saved-captures-count"),
   deleteAllSavedCaptures: () => ipcRenderer.invoke("delete-all-saved-captures"),
   onSavedCapturesChanged: registerListener(

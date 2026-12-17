@@ -1,6 +1,8 @@
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { GitFork, TextSelect, X } from "../icons";
+import { Edit3, GitFork, TextSelect, X } from "../icons";
 import { cn } from "../lib/utils";
+import type { ChatImageAttachment } from "../chat/types";
 import type { AgentSelectionSource } from "../../utils/agentSelectionContext";
 
 /** Selected text a request is (or was) about, quoted the way the request carries it. */
@@ -80,5 +82,147 @@ export function ForkOriginChip({ title, onOpen }: { title: string; onOpen: () =>
         {t("chat.forkedFrom", { title })}
       </span>
     </button>
+  );
+}
+
+/**
+ * Removable screen-region attachment chip shown in the composer/modal before a
+ * request is sent. Matches SelectedContextBlock's surface treatment and offers
+ * a quick preview lightbox, re-select (Edit), and remove (✕).
+ */
+export function AttachedScreenChip({
+  attachment,
+  onEdit,
+  onRemove,
+  compact = false,
+  className,
+}: {
+  attachment: ChatImageAttachment;
+  onEdit?: () => void;
+  onRemove?: () => void;
+  compact?: boolean;
+  className?: string;
+}) {
+  const { t } = useTranslation();
+  const [previewOpen, setPreviewOpen] = useState(false);
+
+  useEffect(() => {
+    if (!previewOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        setPreviewOpen(false);
+      }
+    };
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => document.removeEventListener("keydown", onKeyDown, true);
+  }, [previewOpen]);
+
+  const dataUrl = `data:${attachment.mediaType};base64,${attachment.image}`;
+  const title =
+    attachment.cropMode === "full"
+      ? t("agentWindow.attachedScreen.fullScreen")
+      : t("agentWindow.attachedScreen.region");
+  const modeLabel = attachment.annotated
+    ? t("agentWindow.attachedScreen.annotated")
+    : t("agentWindow.attachedScreen.cleanCrop");
+  const dims =
+    attachment.width && attachment.height ? `${attachment.width}×${attachment.height}` : null;
+  const meta = dims ? `${modeLabel} · ${dims}` : modeLabel;
+
+  return (
+    <>
+      <div
+        className={cn(
+          "flex items-center gap-2.5 rounded-2xl px-2.5",
+          compact
+            ? "bg-surface-primary py-1.5 dark:bg-surface-tertiary"
+            : "bg-surface-secondary py-2",
+          className
+        )}
+      >
+        <button
+          type="button"
+          onClick={() => setPreviewOpen(true)}
+          aria-label={t("agentWindow.attachedScreen.preview")}
+          title={t("agentWindow.attachedScreen.preview")}
+          className={cn(
+            "relative shrink-0 overflow-hidden rounded-lg border border-default/60 bg-black/10 transition-opacity hover:opacity-90 focus:outline-none focus-visible:ring-1 focus-visible:ring-focus/40",
+            compact ? "h-8 w-12" : "h-9 w-14"
+          )}
+        >
+          <img src={dataUrl} alt="" draggable={false} className="h-full w-full object-cover" />
+        </button>
+
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-[13px] font-medium text-primary">{title}</div>
+          <div className="truncate text-[11px] text-secondary">{meta}</div>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-0.5">
+          {onEdit && (
+            <button
+              type="button"
+              onClick={onEdit}
+              aria-label={t("agentWindow.attachedScreen.edit")}
+              title={t("agentWindow.attachedScreen.edit")}
+              className="flex size-6 items-center justify-center rounded-full text-secondary transition-colors hover:bg-text-primary/10 hover:text-primary focus:outline-none focus-visible:ring-1 focus-visible:ring-focus/40"
+            >
+              <Edit3 size={12} />
+            </button>
+          )}
+          {onRemove && (
+            <button
+              type="button"
+              onClick={onRemove}
+              aria-label={t("agentWindow.attachedScreen.remove")}
+              title={t("agentWindow.attachedScreen.remove")}
+              className="flex size-6 items-center justify-center rounded-full text-secondary transition-colors hover:bg-text-primary/10 hover:text-primary focus:outline-none focus-visible:ring-1 focus-visible:ring-focus/40"
+            >
+              <X size={12} />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {previewOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={title}
+          onClick={() => setPreviewOpen(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+        >
+          <div
+            onClick={(event) => event.stopPropagation()}
+            className="relative flex max-h-[calc(100vh-16px)] max-w-[calc(100vw-16px)] flex-col overflow-hidden rounded-2xl border border-default bg-surface-primary shadow-2xl"
+          >
+            <div className="flex items-center justify-between gap-3 border-b border-default/60 px-3 py-2">
+              <div className="min-w-0">
+                <div className="truncate text-xs font-medium text-primary">{title}</div>
+                <div className="truncate text-[11px] text-secondary">{meta}</div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewOpen(false)}
+                aria-label={t("agentWindow.actions.close")}
+                className="flex size-6 items-center justify-center rounded-full text-secondary transition-colors hover:bg-text-primary/10 hover:text-primary"
+              >
+                <X size={13} />
+              </button>
+            </div>
+            <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-black/40 p-2">
+              <img
+                src={dataUrl}
+                alt=""
+                draggable={false}
+                className="max-h-full max-w-full rounded-lg object-contain"
+              />
+            </div>
+          </div>
+        </div>
+      )}
+    </>
   );
 }

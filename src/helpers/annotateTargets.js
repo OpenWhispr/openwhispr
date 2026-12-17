@@ -390,7 +390,10 @@ function isOpenWhisprWindow(win) {
  * Resolve the list of selectable targets for the Annotate overlay from the
  * currently running windows and the previously focused app.
  */
-function matchAgentTargets(runningWindows = [], { previousTarget = null } = {}) {
+function matchAgentTargets(
+  runningWindows = [],
+  { previousTarget = null, includeAssistant = false } = {}
+) {
   const windows = (Array.isArray(runningWindows) ? runningWindows : []).filter(
     (win) => win && !isOpenWhisprWindow(win)
   );
@@ -556,6 +559,23 @@ function matchAgentTargets(runningWindows = [], { previousTarget = null } = {}) 
     }
   }
 
+  if (includeAssistant) {
+    targets.push({
+      id: "assistant",
+      label: t("annotate.targets.assistant"),
+      shortLabel: t("annotate.targets.assistantShort"),
+      sublabel: t("annotate.targets.assistantSublabel"),
+      running: true,
+      variant: "assistant",
+      deliveryMode: "assistant-direct",
+      pid: null,
+      windowId: null,
+      bundleId: null,
+      appName: "OpenWhispr",
+      isTerminal: false,
+    });
+  }
+
   // Any other open terminal: one target per app, since its windows share a process.
   const offeredPids = new Set(targets.map((target) => target.pid).filter(Boolean));
   for (const win of windows) {
@@ -598,6 +618,87 @@ function matchAgentTargets(runningWindows = [], { previousTarget = null } = {}) 
   });
 
   return targets;
+}
+
+/**
+ * Resolve a natural-language app/agent name (e.g. "Claude", "Claude Code",
+ * "Cursor", "Ghostty", "ChatGPT") against the discovered Annotate targets.
+ */
+function resolveTargetForAppQuery(targets = [], query = "") {
+  const list = Array.isArray(targets) ? targets : [];
+  const raw = String(query || "")
+    .trim()
+    .toLowerCase();
+  if (!raw || list.length === 0) return null;
+
+  const byId = (id) => list.find((item) => item.id === id) || null;
+  const compact = raw.replace(/[^a-z0-9]+/g, " ").trim();
+
+  if (
+    compact === "claude code" ||
+    compact === "claudecode" ||
+    compact === "claude cli" ||
+    raw === "claude-code"
+  ) {
+    const cli = byId("claude-code");
+    if (cli?.running) return cli;
+    return byId("claude");
+  }
+  if (compact === "claude" || compact === "claude desktop" || compact === "claude ai") {
+    const desktopOrWeb = byId("claude");
+    if (desktopOrWeb?.running) return desktopOrWeb;
+    const cli = byId("claude-code");
+    if (cli?.running) return cli;
+    return desktopOrWeb;
+  }
+  if (
+    compact === "chatgpt" ||
+    compact === "chat gpt" ||
+    compact === "codex" ||
+    compact === "openai"
+  ) {
+    return byId("chatgpt");
+  }
+  if (
+    compact === "gemini" ||
+    compact === "google gemini" ||
+    compact === "gemini cli" ||
+    compact === "google ai studio" ||
+    compact === "ai studio"
+  ) {
+    return byId("gemini");
+  }
+  if (compact === "cursor") return byId("cursor");
+  if (compact === "antigravity" || compact === "google antigravity") return byId("antigravity");
+  if (compact === "grok") return byId("grok");
+  if (compact === "clipboard" || compact === "copy" || compact === "copy only") {
+    return byId("clipboard");
+  }
+  if (compact === "previous" || compact === "previous app" || compact === "last app") {
+    return byId("previous");
+  }
+
+  // Exact match on id, label, shortLabel, or appName (preferring running targets).
+  const ordered = [...list.filter((item) => item.running), ...list.filter((item) => !item.running)];
+  const exact = ordered.find((item) => {
+    const fields = [item.id, item.label, item.shortLabel, item.appName]
+      .filter(Boolean)
+      .map((value) => String(value).trim().toLowerCase());
+    return fields.includes(raw) || fields.includes(compact);
+  });
+  if (exact) return exact;
+
+  // Substring / token match for terminals & apps (e.g. "Ghostty", "iTerm", "Warp").
+  return (
+    ordered.find((item) => {
+      if (item.id === "assistant" || item.id === "clipboard") return false;
+      const haystack = [item.label, item.shortLabel, item.appName]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      return haystack.includes(compact);
+    }) || null
+  );
 }
 
 /**
@@ -923,6 +1024,7 @@ module.exports = {
   isBrowserWindow,
   cliCommandName,
   matchAgentTargets,
+  resolveTargetForAppQuery,
   formatTerminalPrompt,
   discoverRunningWindows,
 };

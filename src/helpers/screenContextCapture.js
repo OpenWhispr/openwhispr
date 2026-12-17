@@ -1,4 +1,4 @@
-const { screen, desktopCapturer, systemPreferences } = require("electron");
+const { screen, desktopCapturer, nativeImage, systemPreferences } = require("electron");
 const debugLogger = require("./debugLogger");
 
 // Matches OpenAI's 2048px high-detail vision bounding box so small Retina UI
@@ -65,6 +65,27 @@ function encodeWithinBudget(image) {
   const resized = image.resize({ width: FALLBACK_EDGE_PX, quality: "good" });
   const smallest = resized.toJPEG(QUALITY_LADDER.at(-1));
   return smallest.length <= MAX_ENCODED_BYTES ? smallest : null;
+}
+
+// Re-encodes a lossless PNG buffer (e.g. a cropped screen region from the
+// Annotate overlay) within the Assistant vision budget (<= 2048px, JPEG <= 1.5MB).
+function encodePngBufferWithinBudget(pngBuffer) {
+  if (!Buffer.isBuffer(pngBuffer) || pngBuffer.length === 0) return null;
+  if (typeof nativeImage?.createFromBuffer !== "function") return null;
+  let image = nativeImage.createFromBuffer(pngBuffer);
+  if (!image || image.isEmpty()) return null;
+  const size = image.getSize?.();
+  if (size?.width > 0 && size?.height > 0 && Math.max(size.width, size.height) > MAX_EDGE_PX) {
+    const scale = MAX_EDGE_PX / Math.max(size.width, size.height);
+    image = image.resize({
+      width: Math.max(1, Math.round(size.width * scale)),
+      height: Math.max(1, Math.round(size.height * scale)),
+      quality: "good",
+    });
+  }
+  const encoded = encodeWithinBudget(image);
+  if (!encoded) return null;
+  return { mediaType: "image/jpeg", data: encoded.toString("base64") };
 }
 
 function isUltrawideWindowFramingCandidate(display, targetBounds) {
@@ -286,5 +307,6 @@ module.exports = {
   getAccessResult,
   captureActiveDisplay,
   captureDisplayForAnnotation,
+  encodePngBufferWithinBudget,
   requestAccess,
 };

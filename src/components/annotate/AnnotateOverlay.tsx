@@ -2,10 +2,12 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next";
 import {
   ArrowRight,
+  Check,
   ChevronUp,
   Circle,
   Code2,
   Copy,
+  Edit3,
   Globe,
   Maximize,
   MessageSquareText,
@@ -20,6 +22,7 @@ import {
   Undo2,
   X,
 } from "../icons";
+import { BrandMarkIcon } from "../dictation/BrandMarkIcon";
 import { cn } from "../lib/utils";
 import { mirrorActiveAccountScope } from "../../lib/accountScopeMirror";
 import { useSettingsStore } from "../../stores/settingsStore";
@@ -29,12 +32,15 @@ import {
   ANNOTATE_COLORS,
   DEFAULT_STROKE_WIDTH_PX,
   clamp01,
+  drawCleanSelectionOnContext,
   drawStrokesOnContext,
   flattenAnnotatedImage,
   isClosedCircleLoop,
   type AnnotateCropMode,
   type AnnotateStroke,
   type AnnotateTool,
+  type NormalizedPoint,
+  type NormalizedRect,
 } from "./annotateGeometry";
 import {
   resolveInitialAnnotateTarget,
@@ -63,6 +69,7 @@ function formatElapsed(seconds: number): string {
 }
 
 function targetIcon(target: AnnotateTarget) {
+  if (target.variant === "assistant") return BrandMarkIcon;
   if (target.variant === "cli") return Terminal;
   if (target.variant === "ide") return Code2;
   if (target.variant === "web") return Globe;
@@ -143,11 +150,19 @@ export default function AnnotateOverlay() {
   const [dockAtTop, setDockAtTop] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [viewportTick, setViewportTick] = useState(0);
+  // Clean-crop state for `assistant-attach` mode (native macOS Cmd+Shift+4 feel).
+  const [selectionRect, setSelectionRect] = useState<NormalizedRect | null>(null);
+  const [annotateDrawerOpen, setAnnotateDrawerOpen] = useState(false);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const veilCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const paintedSessionIdRef = useRef<string | null>(null);
   const activeStrokeRef = useRef<AnnotateStroke | null>(null);
+  const selectionStartRef = useRef<NormalizedPoint | null>(null);
+  const selectionRectRef = useRef<NormalizedRect | null>(null);
+  selectionRectRef.current = selectionRect;
+  const annotateDrawerOpenRef = useRef(annotateDrawerOpen);
+  annotateDrawerOpenRef.current = annotateDrawerOpen;
   const submittingRef = useRef(false);
   const submitGenRef = useRef(0);
   const sessionRef = useRef<AnnotateOpenPayload | null>(null);
@@ -181,9 +196,12 @@ export default function AnnotateOverlay() {
 
   const resetSessionState = useCallback(() => {
     activeStrokeRef.current = null;
+    selectionStartRef.current = null;
     submittingRef.current = false;
     setActiveStroke(null);
     setStrokes([]);
+    setSelectionRect(null);
+    setAnnotateDrawerOpen(false);
     setTool("box");
     setTypedNote("");
     setNoteOpen(false);
@@ -223,6 +241,56 @@ export default function AnnotateOverlay() {
       setActiveStroke(null);
       if (pending && pending.points.length >= 2) {
         setStrokes(finalStrokes);
+      }
+
+      const isAttachMode = currentSession.mode === "assistant-attach";
+      if (isAttachMode) {
+        const hasRegion =
+          cropModeRef.current === "region" &&
+          Boolean(
+            selectionRectRef.current &&
+            selectionRectRef.current.width > 0 &&
+            selectionRectRef.current.height > 0
+          );
+        const effectiveCropMode: AnnotateCropMode = hasRegion ? "region" : "full";
+        const flattened = await flattenAnnotatedImage({
+          dataUrl: currentSession.screenshot.dataUrl,
+          strokes: finalStrokes,
+          cropMode: effectiveCropMode,
+          explicitCropRect: hasRegion ? selectionRectRef.current : null,
+        });
+        if (submitGenRef.current !== myGen) return;
+
+        const result = await window.electronAPI?.annotateWindowSubmit?.({
+          sessionId: currentSession.sessionId,
+          pngBase64: flattened.pngBase64,
+          width: flattened.width,
+          height: flattened.height,
+          cropMode: effectiveCropMode,
+          annotated: finalStrokes.length > 0,
+          annotations: summarizeStrokeAnnotations(finalStrokes),
+          transcript: "",
+          targetId: "assistant",
+          autoSubmit: false,
+          saveCapture: false,
+        });
+        if (submitGenRef.current !== myGen) return;
+        if (!result?.success) {
+          const terminalError =
+            result?.sessionEnded ||
+            result?.error === "stale_session" ||
+            result?.error === "policy_blocked" ||
+            result?.error === "unauthorized";
+          if (terminalError) {
+            resetSessionState();
+            setSession(null);
+            return;
+          }
+          throw new Error(result?.error);
+        }
+        resetSessionState();
+        setSession(null);
+        return;
       }
 
       const settings = useSettingsStore.getState();
@@ -317,18 +385,36 @@ export default function AnnotateOverlay() {
       voiceRef.current.cancel();
       resetSessionState();
       setSession(payload);
+      paintedSessionIdRef.current = null;
+
+      if (payload.mode === "assistant-attach") {
+        setCropMode("region");
+        return;
+      }
+
       const settings = useSettingsStore.getState();
       setCropMode(settings.annotateCropMode);
-      const initial = resolveInitialAnnotateTarget({
-        targets: payload.targets,
-        sourceContext: payload.sourceContext,
-        defaultTarget: settings.annotateDefaultTarget,
-        lastTargetId: settings.annotateLastTargetId,
-        targetByContext: settings.annotateTargetByContext,
-      });
-      setSelectedTargetId(initial.targetId);
-      setSuggestedContextLabel(initial.suggestedLabel);
-      paintedSessionIdRef.current = null;
+      const forcedTarget = payload.initialTargetId
+        ? payload.targets.find((item) => item.id === payload.initialTargetId)
+        : null;
+      if (forcedTarget) {
+        setSelectedTargetId(forcedTarget.id);
+        setSuggestedContextLabel(null);
+      } else {
+        const initial = resolveInitialAnnotateTarget({
+          targets: payload.targets,
+          sourceContext: payload.sourceContext,
+          defaultTarget: settings.annotateDefaultTarget,
+          lastTargetId: settings.annotateLastTargetId,
+          targetByContext: settings.annotateTargetByContext,
+        });
+        setSelectedTargetId(initial.targetId);
+        setSuggestedContextLabel(initial.suggestedLabel);
+      }
+      if (payload.initialNote) {
+        setTypedNote(payload.initialNote);
+        setNoteOpen(true);
+      }
       if (voiceRef.current.streamingOnlyProvider) {
         setNoteOpen(true);
       } else {
@@ -376,12 +462,26 @@ export default function AnnotateOverlay() {
     if (!veilCanvasRef.current && typeof document !== "undefined") {
       veilCanvasRef.current = document.createElement("canvas");
     }
-    drawStrokesOnContext(ctx, allStrokes, cssWidth, cssHeight, {
-      spotlight: true,
-      dpr,
-      veilCanvas: veilCanvasRef.current,
-    });
-  }, [activeStroke, session, strokes, viewportTick]);
+    if (session.mode === "assistant-attach") {
+      drawCleanSelectionOnContext(ctx, selectionRect, cssWidth, cssHeight, {
+        fullScreenSelected: cropMode === "full",
+        dpr,
+        veilCanvas: veilCanvasRef.current,
+      });
+      if (allStrokes.length > 0) {
+        drawStrokesOnContext(ctx, allStrokes, cssWidth, cssHeight, {
+          spotlight: false,
+          dpr,
+        });
+      }
+    } else {
+      drawStrokesOnContext(ctx, allStrokes, cssWidth, cssHeight, {
+        spotlight: true,
+        dpr,
+        veilCanvas: veilCanvasRef.current,
+      });
+    }
+  }, [activeStroke, cropMode, selectionRect, session, strokes, viewportTick]);
 
   // Global overlay keyboard shortcuts — Escape is ALWAYS active (even while
   // loading or transcribing) so the user can never be trapped behind the overlay.
@@ -417,11 +517,28 @@ export default function AnnotateOverlay() {
         !inTextInput
       ) {
         event.preventDefault();
-        setStrokes((prev) => prev.slice(0, -1));
+        if (currentSession.mode === "assistant-attach" && strokesRef.current.length === 0) {
+          setSelectionRect(null);
+        } else {
+          setStrokes((prev) => prev.slice(0, -1));
+        }
         return;
       }
 
       if (inTextInput) return;
+
+      if (currentSession.mode === "assistant-attach") {
+        if (event.metaKey || event.ctrlKey || event.altKey) return;
+        if ((letter === "f" || letter === "c") && !event.repeat) {
+          setCropMode((prev) => (prev === "full" ? "region" : "full"));
+        } else if (annotateDrawerOpenRef.current) {
+          if (letter === "d") setTool("circle");
+          else if (letter === "r") setTool("box");
+          else if (letter === "a") setTool("arrow");
+          else if (event.key === "Backspace" && event.shiftKey) setStrokes([]);
+        }
+        return;
+      }
 
       if (event.key === "Tab") {
         event.preventDefault();
@@ -479,6 +596,13 @@ export default function AnnotateOverlay() {
     setMoreOpen(false);
     event.currentTarget.setPointerCapture(event.pointerId);
     const point = toNormalized(event);
+
+    if (sessionRef.current?.mode === "assistant-attach" && !annotateDrawerOpenRef.current) {
+      selectionStartRef.current = point;
+      if (cropModeRef.current === "full") setCropMode("region");
+      return;
+    }
+
     if (point.y > 0.82 && !dockAtTop) setDockAtTop(true);
     else if (point.y < 0.18 && dockAtTop) setDockAtTop(false);
 
@@ -494,6 +618,19 @@ export default function AnnotateOverlay() {
   };
 
   const handlePointerMove = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    if (selectionStartRef.current) {
+      const start = selectionStartRef.current;
+      const point = toNormalized(event);
+      const x = Math.min(start.x, point.x);
+      const y = Math.min(start.y, point.y);
+      const width = Math.abs(point.x - start.x);
+      const height = Math.abs(point.y - start.y);
+      if (width >= 0.004 && height >= 0.004) {
+        setSelectionRect({ x, y, width, height });
+      }
+      return;
+    }
+
     const current = activeStrokeRef.current;
     if (!current) return;
     const point = toNormalized(event);
@@ -509,6 +646,14 @@ export default function AnnotateOverlay() {
   };
 
   const handlePointerUp = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    if (selectionStartRef.current) {
+      selectionStartRef.current = null;
+      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+        event.currentTarget.releasePointerCapture(event.pointerId);
+      }
+      return;
+    }
+
     const current = activeStrokeRef.current;
     if (!current) return;
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
@@ -548,6 +693,7 @@ export default function AnnotateOverlay() {
     return <div className={BACKDROP_CLASS} />;
   }
 
+  const isAttachMode = session.mode === "assistant-attach";
   const isListening = voice.status === "recording" || voice.opening;
   const visibleError = submitFailed
     ? t("annotate.errors.sendFailed")
@@ -569,6 +715,262 @@ export default function AnnotateOverlay() {
   const panel = "bg-surface-primary/90 shadow-2xl ring-1 ring-border-default backdrop-blur-xl";
   const idleButton = "text-secondary hover:bg-state-hover hover:text-primary";
   const iconButton = cn("rounded-lg p-1.5 transition-colors disabled:opacity-30", idleButton);
+
+  if (isAttachMode) {
+    const hasRegion =
+      cropMode === "region" &&
+      Boolean(selectionRect && selectionRect.width > 0 && selectionRect.height > 0);
+    const scaleFactor = session.screenshot.scaleFactor || 1;
+    const regionPxW = hasRegion
+      ? Math.max(1, Math.round((selectionRect!.width * session.screenshot.width) / scaleFactor))
+      : Math.round(session.screenshot.width / scaleFactor);
+    const regionPxH = hasRegion
+      ? Math.max(1, Math.round((selectionRect!.height * session.screenshot.height) / scaleFactor))
+      : Math.round(session.screenshot.height / scaleFactor);
+    const viewW = typeof window !== "undefined" ? window.innerWidth : 1440;
+    const viewH = typeof window !== "undefined" ? window.innerHeight : 900;
+    const selBottomPx = hasRegion ? (selectionRect!.y + selectionRect!.height) * viewH : viewH;
+    const selCenterPx = hasRegion
+      ? (selectionRect!.x + selectionRect!.width / 2) * viewW
+      : viewW / 2;
+    const anchorBelowSelection = hasRegion && selBottomPx + 76 < viewH && !annotateDrawerOpen;
+    const barLeft = Math.max(180, Math.min(viewW - 180, selCenterPx));
+
+    return (
+      <div className={cn(BACKDROP_CLASS, "select-none overflow-hidden")}>
+        <img
+          src={session.screenshot.dataUrl}
+          alt=""
+          draggable={false}
+          onLoad={(event) => {
+            const sid = session.sessionId;
+            if (paintedSessionIdRef.current === sid) return;
+            paintedSessionIdRef.current = sid;
+            const notifyPainted = () => {
+              requestAnimationFrame(() => {
+                window.electronAPI?.annotateWindowFrameReady?.(sid);
+              });
+            };
+            const decodePromise = event.currentTarget.decode?.();
+            if (decodePromise) {
+              decodePromise.then(notifyPainted, notifyPainted);
+            } else {
+              notifyPainted();
+            }
+          }}
+          className="pointer-events-none fixed inset-0 h-full w-full object-fill"
+        />
+
+        <canvas
+          ref={canvasRef}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
+          className="fixed inset-0 h-full w-full cursor-crosshair touch-none"
+        />
+
+        {!hasRegion && cropMode === "region" && !submitting && (
+          <div
+            className={cn(
+              "pointer-events-none fixed top-5 left-1/2 -translate-x-1/2 rounded-full px-4 py-1.5 text-xs font-medium text-primary",
+              panel
+            )}
+          >
+            {t("annotate.overlay.attachHint")}
+          </div>
+        )}
+
+        {hasRegion && (
+          <div
+            className="pointer-events-none fixed z-10 rounded-md bg-black/75 px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums text-white shadow-sm"
+            style={{
+              left: `${Math.min(viewW - 96, Math.max(8, selectionRect!.x * viewW))}px`,
+              top: `${Math.max(8, selectionRect!.y * viewH - 26)}px`,
+            }}
+          >
+            {regionPxW} × {regionPxH}
+          </div>
+        )}
+
+        <div
+          className="fixed z-20 flex -translate-x-1/2 flex-col items-center gap-2 transition-all duration-150"
+          style={
+            anchorBelowSelection
+              ? { left: `${barLeft}px`, top: `${selBottomPx + 12}px` }
+              : { left: "50%", bottom: "20px" }
+          }
+        >
+          {submitFailed && (
+            <div
+              role="alert"
+              className="max-w-[420px] rounded-xl bg-red-surface px-3.5 py-1.5 text-xs font-medium text-red shadow-lg ring-1 ring-red-border"
+            >
+              {t("annotate.errors.sendFailed")}
+            </div>
+          )}
+
+          {annotateDrawerOpen && (
+            <div className={cn("flex items-center gap-1.5 rounded-2xl px-2.5 py-1.5", panel)}>
+              {tools.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    disabled={submitting}
+                    onMouseDown={preventFocus}
+                    onClick={() => setTool(item.id)}
+                    title={item.label}
+                    aria-label={item.label}
+                    aria-pressed={tool === item.id}
+                    className={cn(
+                      "rounded-lg p-1.5 transition-colors",
+                      tool === item.id ? "bg-text-primary text-surface-primary" : idleButton
+                    )}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                  </button>
+                );
+              })}
+
+              <div className="mx-0.5 h-4 w-px bg-border-default" />
+
+              <div className="flex items-center gap-1 px-0.5">
+                {ANNOTATE_COLORS.map((swatch) => {
+                  const label = t(`annotate.overlay.colors.${swatch.id}`);
+                  return (
+                    <button
+                      key={swatch.id}
+                      type="button"
+                      disabled={submitting}
+                      onMouseDown={preventFocus}
+                      onClick={() => setColor(swatch.value)}
+                      title={label}
+                      aria-label={label}
+                      aria-pressed={color === swatch.value}
+                      className={cn(
+                        "h-3.5 w-3.5 rounded-full transition-transform",
+                        color === swatch.value
+                          ? "scale-115 ring-2 ring-text-primary ring-offset-1 ring-offset-surface-primary"
+                          : "opacity-75 hover:opacity-100"
+                      )}
+                      style={{ backgroundColor: swatch.value }}
+                    />
+                  );
+                })}
+              </div>
+
+              <div className="mx-0.5 h-4 w-px bg-border-default" />
+
+              <button
+                type="button"
+                disabled={submitting || strokes.length === 0}
+                onMouseDown={preventFocus}
+                onClick={() => setStrokes((prev) => prev.slice(0, -1))}
+                title={undoLabel}
+                aria-label={undoLabel}
+                className={iconButton}
+              >
+                <Undo2 className="h-3.5 w-3.5" />
+              </button>
+
+              <button
+                type="button"
+                disabled={submitting || strokes.length === 0}
+                onMouseDown={preventFocus}
+                onClick={() => setStrokes([])}
+                title={t("annotate.overlay.clear")}
+                aria-label={t("annotate.overlay.clear")}
+                className={iconButton}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
+          <div
+            className={cn(
+              "flex items-center gap-1.5 rounded-2xl px-2.5 py-1.5 text-primary",
+              panel
+            )}
+          >
+            <button
+              type="button"
+              disabled={submitting}
+              onMouseDown={preventFocus}
+              onClick={() => void handleSubmit()}
+              className="flex items-center gap-1.5 rounded-xl bg-brand-solid px-3 py-1.5 text-xs font-semibold text-on-solid shadow-sm transition-colors hover:bg-brand-solid/90 disabled:opacity-60"
+            >
+              <Check className="h-3.5 w-3.5" />
+              <span>
+                {submitting
+                  ? t("annotate.overlay.attaching")
+                  : hasRegion
+                    ? t("annotate.overlay.attach")
+                    : t("annotate.overlay.attachFullScreen")}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              disabled={submitting}
+              onMouseDown={preventFocus}
+              onClick={() => setAnnotateDrawerOpen((prev) => !prev)}
+              aria-pressed={annotateDrawerOpen}
+              title={t("annotate.overlay.annotateToggle")}
+              className={cn(
+                "flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-medium transition-colors",
+                annotateDrawerOpen || strokes.length > 0
+                  ? "bg-text-primary/15 text-primary"
+                  : idleButton
+              )}
+            >
+              <Edit3 className="h-3.5 w-3.5" />
+              <span>{t("annotate.overlay.annotateToggle")}</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={submitting}
+              onMouseDown={preventFocus}
+              onClick={() => setCropMode((prev) => (prev === "full" ? "region" : "full"))}
+              title={cropLabel}
+              aria-label={cropLabel}
+              className={cn(
+                "flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-medium transition-colors",
+                cropMode === "full" ? "bg-text-primary/15 text-primary" : idleButton
+              )}
+            >
+              {cropMode === "full" ? (
+                <Minimize className="h-3.5 w-3.5" />
+              ) : (
+                <Maximize className="h-3.5 w-3.5" />
+              )}
+              <span>
+                {cropMode === "full"
+                  ? t("annotate.overlay.cropRegionAction")
+                  : t("annotate.overlay.fullScreenAction")}
+              </span>
+            </button>
+
+            <div className="mx-0.5 h-4 w-px bg-border-default" />
+
+            <button
+              type="button"
+              onMouseDown={preventFocus}
+              onClick={handleCancel}
+              title={t("annotate.overlay.cancel")}
+              aria-label={t("annotate.overlay.cancel")}
+              className={cn("rounded-xl p-1.5", idleButton)}
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className={cn(BACKDROP_CLASS, "select-none overflow-hidden")}>

@@ -4,9 +4,14 @@ const debugLogger = require("./debugLogger");
 const { isFromWindow } = require("./ipcSender");
 const { ANNOTATE_WINDOW_CONFIG, WindowPositionUtil } = require("./windowConfig");
 const screenContextCapture = require("./screenContextCapture");
-const { discoverRunningWindows, matchAgentTargets } = require("./annotateTargets");
+const {
+  discoverRunningWindows,
+  matchAgentTargets,
+  resolveTargetForAppQuery,
+} = require("./annotateTargets");
 const { deliverAnnotation } = require("./annotateDelivery");
 const { saveCaptureFiles, deleteCaptureFiles } = require("./captureStorage");
+const { i18nMain } = require("./i18nMain");
 
 const VOICE_STATES = new Set(["idle", "recording", "transcribing"]);
 const MAX_SUBMIT_PNG_BYTES = 20 * 1024 * 1024;
@@ -53,6 +58,7 @@ class AnnotateWindowManager {
       clipboardManager = null,
       databaseManager = null,
       isScreenContextBlocked = () => false,
+      isAgentBlocked = () => false,
       platform = process.platform,
     } = {}
   ) {
@@ -60,6 +66,7 @@ class AnnotateWindowManager {
     this.clipboardManager = clipboardManager;
     this.databaseManager = databaseManager;
     this.isScreenContextBlocked = isScreenContextBlocked;
+    this.isAgentBlocked = isAgentBlocked;
     this.platform = platform;
     this.window = null;
     this.ready = false;
@@ -73,6 +80,20 @@ class AnnotateWindowManager {
     this.opening = false;
     this.delivering = false;
     this.openGeneration = 0;
+    this._attachedCapture = null;
+    this._pendingAttach = null;
+  }
+
+  clearAttachedCapture(captureId = null) {
+    if (!captureId || this._attachedCapture?.id === captureId) {
+      this._attachedCapture = null;
+    }
+  }
+
+  clearAttachedCaptureFromRenderer(event, captureId = null) {
+    if (!isFromWindow(event, this.windowManager.agentWindow?.window)) return false;
+    this.clearAttachedCapture(typeof captureId === "string" ? captureId : null);
+    return true;
   }
 
   isRecording() {
@@ -91,6 +112,7 @@ class AnnotateWindowManager {
 
   // Clearing the hotkey: the prewarmed renderer would otherwise live until quit.
   destroy() {
+    this.clearAttachedCapture();
     this._destroy(this.window);
   }
 
@@ -182,65 +204,296 @@ class AnnotateWindowManager {
         linuxTarget,
         runningWindows,
       });
-      const targets = matchAgentTargets(runningWindows, { previousTarget });
+      const targets = matchAgentTargets(runningWindows, {
+        previousTarget,
+        includeAssistant: !this.isAgentBlocked(),
+      });
 
-      const sessionId = crypto.randomUUID();
-      this.activeSession = {
-        id: sessionId,
+      this._openOverlayWindow({
+        mode: "deliver",
+        capture,
         targets,
-        rawDataUrl: capture.dataUrl,
-        width: capture.width,
-        height: capture.height,
         sourceContext: {
           appName: previousTarget?.appName || null,
           bundleId: previousTarget?.bundleId || null,
           contextKey: hostContextKey(appContext?.urlHost),
         },
         sourceUrlHost: appContext?.urlHost || null,
-      };
-
-      const win = this._ensureWindow();
-      const bounds = capture.displayBounds || screen.getPrimaryDisplay().bounds;
-      const targetRect = {
-        x: Math.round(bounds.x),
-        y: Math.round(bounds.y),
-        width: Math.round(bounds.width),
-        height: Math.round(bounds.height),
-      };
-      // Temporarily allow resizing so GTK/X11 does not clamp setBounds to the
-      // initial 800x600 size; call twice on Windows for mixed-DPI convergence.
-      win.setResizable?.(true);
-      win.setBounds(targetRect);
-      if (this.platform === "win32") win.setBounds(targetRect);
-      win.setResizable?.(false);
-
-      this.pendingOpen = {
-        sessionId,
-        screenshot: {
-          dataUrl: capture.dataUrl,
-          width: capture.width,
-          height: capture.height,
-          scaleFactor: capture.scaleFactor,
-          displayBounds: bounds,
-        },
-        targets,
-        sourceContext: this.activeSession.sourceContext,
-      };
-      if (this.ready) {
-        this._showPendingOpen();
-      } else {
-        // A screen-saver-level window with no renderer behind it would trap the
-        // screen, so it is shown only once the renderer answers.
-        this.readyTimer = setTimeout(() => {
-          debugLogger.warn("Annotate renderer did not signal ready, closing", {}, "annotate");
-          this._destroy(win);
-        }, READY_TIMEOUT_MS);
-      }
+      });
       return true;
     } catch (error) {
       debugLogger.error("Annotate open failed", { error: error.message }, "annotate");
       this._endSession();
       return false;
+    } finally {
+      this.opening = false;
+    }
+  }
+
+  /**
+   * Launch the Annotate overlay in clean-crop `assistant-attach` mode from the
+   * Voice Assistant window. Resolves with the cropped/annotated JPEG attachment
+   * + `captureId` (for lossless PNG handoff), or `{ success: false, cancelled }`.
+   */
+  async openForAssistantAttach(event) {
+    if (!isFromWindow(event, this.windowManager.agentWindow?.window)) {
+      return { success: false, error: "unauthorized" };
+    }
+    const wm = this.windowManager;
+    if (
+      wm._onboardingActive ||
+      wm.hotkeyManager?.isInListeningMode?.() ||
+      this.opening ||
+      this.delivering ||
+      this.isOpen() ||
+      wm.isDictationActive?.()
+    ) {
+      return { success: false, error: "busy" };
+    }
+    if (this.isScreenContextBlocked() || this.isAgentBlocked()) {
+      debugLogger.warn("Assistant screen attach blocked by org policy", {}, "annotate");
+      return { success: false, error: "policy_blocked" };
+    }
+
+    this.opening = true;
+    const myGen = ++this.openGeneration;
+    let hidAgentForLinux = false;
+    try {
+      const access = screenContextCapture.getAccessResult();
+      if (!access.supported) return { success: false, error: "unsupported" };
+      if (!access.granted || access.needsRelaunch) {
+        if (this.platform === "darwin" && !access.granted) {
+          await screenContextCapture.requestAccess();
+        }
+        wm.openSettings?.("hotkeys");
+        return {
+          success: false,
+          error: access.needsRelaunch ? "needs_relaunch" : "permission_required",
+        };
+      }
+
+      const agentBounds = wm.agentWindow?.window?.getBounds?.() || null;
+      hidAgentForLinux = await this._hideAgentWindowIfLinux();
+      const capture = await screenContextCapture.captureDisplayForAnnotation(agentBounds);
+      if (!capture?.success) {
+        this._restoreAgentWindow(hidAgentForLinux, false);
+        return { success: false, error: capture?.error || "capture_failed" };
+      }
+
+      if (
+        myGen !== this.openGeneration ||
+        wm.isQuitting ||
+        wm._onboardingActive ||
+        wm.hotkeyManager?.isInListeningMode?.() ||
+        wm.isDictationActive?.() ||
+        this.isScreenContextBlocked() ||
+        this.isAgentBlocked()
+      ) {
+        this._restoreAgentWindow(hidAgentForLinux, false);
+        return { success: false, cancelled: true };
+      }
+
+      const sessionId = this._openOverlayWindow({
+        mode: "assistant-attach",
+        capture,
+        targets: [],
+        sourceContext: { appName: null, bundleId: null, contextKey: null },
+        sourceUrlHost: null,
+      });
+
+      this.opening = false;
+      return await new Promise((resolve) => {
+        this._pendingAttach = {
+          sessionId,
+          resolve,
+          restoreLinuxHidden: hidAgentForLinux,
+          focusAgentOnExit: true,
+        };
+      });
+    } catch (error) {
+      debugLogger.error("Assistant screen attach failed", { error: error.message }, "annotate");
+      this._restoreAgentWindow(hidAgentForLinux, false);
+      this._endSession();
+      return { success: false, error: "attach_failed" };
+    } finally {
+      this.opening = false;
+    }
+  }
+
+  /**
+   * Voice handoff ("Send this to Claude"): if an attached region captureId is
+   * stashed for the current account, delivers the native lossless PNG directly
+   * via `deliverAnnotation()`. Otherwise opens `AnnotateOverlay` in standard
+   * `deliver` mode pre-targeted to that app with the spoken prompt pre-filled.
+   */
+  async deliverAttachedCapture(event, payload) {
+    if (!isFromWindow(event, this.windowManager.agentWindow?.window)) {
+      return { success: false, error: "unauthorized" };
+    }
+    if (this.isScreenContextBlocked() || this.isAgentBlocked()) {
+      return { success: false, error: "policy_blocked" };
+    }
+    const access = screenContextCapture.getAccessResult();
+    if (!access.supported) {
+      return { success: false, error: "unsupported" };
+    }
+
+    const wm = this.windowManager;
+    const targetQuery = typeof payload?.target === "string" ? payload.target.trim() : "";
+    const prompt = typeof payload?.prompt === "string" ? payload.prompt.trim() : "";
+    const captureId = typeof payload?.captureId === "string" ? payload.captureId.trim() : "";
+    const autoSubmit = payload?.autoSubmit === true;
+    const currentAccountId = this._getActiveAccountId();
+
+    const stashed =
+      captureId &&
+      this._attachedCapture &&
+      this._attachedCapture.id === captureId &&
+      this._attachedCapture.accountId === currentAccountId
+        ? this._attachedCapture
+        : null;
+
+    if (stashed) {
+      if (this.delivering) return { success: false, error: "busy" };
+      const runningWindows = await discoverRunningWindows({
+        textEditMonitor: wm.textEditMonitor,
+        clipboardManager: this.clipboardManager,
+        platform: this.platform,
+      });
+      const targets = matchAgentTargets(runningWindows, {
+        previousTarget: null,
+        includeAssistant: false,
+      });
+      const resolvedTarget =
+        resolveTargetForAppQuery(targets, targetQuery) ||
+        (targetQuery ? null : targets.find((t) => t.running && t.id !== "clipboard") || null);
+      if (!resolvedTarget) {
+        return {
+          success: false,
+          error: "target_not_found",
+          availableTargets: targets
+            .filter((t) => t.running && t.id !== "clipboard")
+            .map((t) => t.label),
+        };
+      }
+
+      this.delivering = true;
+      try {
+        const result = await deliverAnnotation({
+          pngBuffer: stashed.pngBuffer,
+          existingFilePath: null,
+          transcript: prompt,
+          target: resolvedTarget,
+          autoSubmit,
+          clipboardManager: this.clipboardManager,
+          textEditMonitor: wm.textEditMonitor,
+          selectionManager: wm.selectionManager,
+          platform: this.platform,
+        });
+        return {
+          ...result,
+          deliveredVia: "attached_capture",
+          targetId: resolvedTarget.id,
+          targetLabel: resolvedTarget.label,
+        };
+      } finally {
+        this.delivering = false;
+      }
+    }
+
+    return this._openForTarget({ targetQuery, initialNote: prompt });
+  }
+
+  async _openForTarget({ targetQuery = "", initialNote = "" } = {}) {
+    const wm = this.windowManager;
+    if (
+      wm._onboardingActive ||
+      wm.hotkeyManager?.isInListeningMode?.() ||
+      this.opening ||
+      this.delivering ||
+      this.isOpen() ||
+      wm.isDictationActive?.()
+    ) {
+      return { success: false, error: "busy" };
+    }
+    if (this.isScreenContextBlocked()) {
+      return { success: false, error: "policy_blocked" };
+    }
+
+    this.opening = true;
+    const myGen = ++this.openGeneration;
+    let hidAgentForLinux = false;
+    try {
+      const access = screenContextCapture.getAccessResult();
+      if (!access.supported) return { success: false, error: "unsupported" };
+      if (!access.granted || access.needsRelaunch) {
+        if (this.platform === "darwin" && !access.granted) {
+          await screenContextCapture.requestAccess();
+        }
+        wm.openSettings?.("hotkeys");
+        return {
+          success: false,
+          error: access.needsRelaunch ? "needs_relaunch" : "permission_required",
+        };
+      }
+
+      const agentBounds = wm.agentWindow?.window?.getBounds?.() || null;
+      hidAgentForLinux = await this._hideAgentWindowIfLinux();
+      const [runningWindows, capture] = await Promise.all([
+        discoverRunningWindows({
+          textEditMonitor: wm.textEditMonitor,
+          clipboardManager: this.clipboardManager,
+          platform: this.platform,
+        }),
+        screenContextCapture.captureDisplayForAnnotation(agentBounds),
+      ]);
+      // Restore Linux window inactive right after capture so renderer visibility stays in sync.
+      if (hidAgentForLinux) {
+        this._restoreAgentWindow(true, false);
+        hidAgentForLinux = false;
+      }
+
+      if (!capture?.success) {
+        return { success: false, error: capture?.error || "capture_failed" };
+      }
+      if (
+        myGen !== this.openGeneration ||
+        wm.isQuitting ||
+        wm._onboardingActive ||
+        wm.hotkeyManager?.isInListeningMode?.() ||
+        wm.isDictationActive?.() ||
+        this.isScreenContextBlocked()
+      ) {
+        return { success: false, error: "cancelled" };
+      }
+
+      const targets = matchAgentTargets(runningWindows, {
+        previousTarget: null,
+        includeAssistant: !this.isAgentBlocked(),
+      });
+      const matched = targetQuery ? resolveTargetForAppQuery(targets, targetQuery) : null;
+
+      this._openOverlayWindow({
+        mode: "deliver",
+        capture,
+        targets,
+        sourceContext: { appName: null, bundleId: null, contextKey: null },
+        sourceUrlHost: null,
+        initialTargetId: matched?.id || null,
+        initialNote: initialNote || null,
+      });
+
+      return {
+        success: true,
+        awaitingSelection: true,
+        targetId: matched?.id || null,
+        targetLabel: matched?.label || targetQuery || null,
+      };
+    } catch (error) {
+      debugLogger.error("Annotate open for target failed", { error: error.message }, "annotate");
+      if (hidAgentForLinux) this._restoreAgentWindow(true, false);
+      this._endSession();
+      return { success: false, error: "open_failed" };
     } finally {
       this.opening = false;
     }
@@ -308,6 +561,51 @@ class AnnotateWindowManager {
     const pngBuffer = Buffer.from(rawBase64, "base64");
     if (pngBuffer.length === 0 || pngBuffer.length > MAX_SUBMIT_PNG_BYTES) {
       return { success: false, error: "invalid_image_size" };
+    }
+
+    // Streamlined Voice Assistant clean-crop attach mode: encode within vision
+    // budget, stash native lossless PNG for coding-agent voice handoff, and
+    // resolve the pending attach promise back to AgentWindow without touching
+    // the clipboard or external apps.
+    if (session.mode === "assistant-attach") {
+      if (this.isAgentBlocked()) {
+        this._endSession();
+        return { success: false, error: "policy_blocked" };
+      }
+      const encoded = screenContextCapture.encodePngBufferWithinBudget(pngBuffer);
+      if (!encoded) {
+        return { success: false, error: "encode_failed" };
+      }
+      const captureId = crypto.randomUUID();
+      const width = toDimension(payload?.width, session.width) || session.width;
+      const height = toDimension(payload?.height, session.height) || session.height;
+      const annotated = payload?.annotated === true;
+      const cropMode = payload?.cropMode === "full" ? "full" : "region";
+      this._attachedCapture = {
+        id: captureId,
+        pngBuffer,
+        width,
+        height,
+        annotated,
+        cropMode,
+        accountId: this._getActiveAccountId(),
+        createdAt: Date.now(),
+      };
+      this._settlePendingAttach({
+        success: true,
+        attachment: {
+          captureId,
+          image: encoded.data,
+          mediaType: encoded.mediaType,
+          width,
+          height,
+          annotated,
+          cropMode,
+          manual: true,
+        },
+      });
+      this._endSession();
+      return { success: true, mode: "assistant-attach" };
     }
 
     const targetId = typeof payload?.targetId === "string" ? payload.targetId : "previous";
@@ -388,6 +686,63 @@ class AnnotateWindowManager {
         }
         debugLogger.warn("Failed to persist saved capture", { error: error.message }, "annotate");
       }
+    }
+
+    // Built-in OpenWhispr Assistant target: direct IPC handoff with encoded
+    // JPEG attachment + stashed lossless PNG (never touches the clipboard).
+    if (resolvedTarget?.deliveryMode === "assistant-direct") {
+      if (this.isAgentBlocked()) {
+        return { success: false, error: "policy_blocked", sessionEnded: true };
+      }
+      const encoded = screenContextCapture.encodePngBufferWithinBudget(pngBuffer);
+      if (!encoded) {
+        return { success: false, error: "encode_failed", sessionEnded: true };
+      }
+      const captureId = crypto.randomUUID();
+      const width = toDimension(payload?.width, session.width) || session.width;
+      const height = toDimension(payload?.height, session.height) || session.height;
+      const annotated =
+        payload?.annotated === true ||
+        (Array.isArray(payload?.annotations) && payload.annotations.length > 0);
+      const cropMode = isRegionCrop ? "region" : "full";
+      this._attachedCapture = {
+        id: captureId,
+        pngBuffer,
+        width,
+        height,
+        annotated,
+        cropMode,
+        accountId: this._getActiveAccountId(),
+        createdAt: Date.now(),
+      };
+      const text =
+        transcript.trim() ||
+        i18nMain.t("annotate.assistantDefaultPrompt", {
+          defaultValue: "Look at this screenshot.",
+        });
+      const delivered = Boolean(
+        await this.windowManager.agentWindow?.deliverCommand({
+          text,
+          attachment: {
+            image: encoded.data,
+            mediaType: encoded.mediaType,
+            captureId,
+            width,
+            height,
+            annotated,
+            cropMode,
+            manual: true,
+          },
+        })
+      );
+      const result = {
+        success: delivered,
+        delivered,
+        mode: "assistant-direct",
+        targetLabel: resolvedTarget.label,
+        ...(delivered ? {} : { error: "assistant_unavailable", sessionEnded: true }),
+      };
+      return savedCapture ? { ...result, captureId: savedCapture.id } : result;
     }
 
     this.delivering = true;
@@ -600,6 +955,105 @@ class AnnotateWindowManager {
     win.moveTop?.();
   }
 
+  _getActiveAccountId() {
+    return this.databaseManager?.activeAccountId ?? null;
+  }
+
+  async _hideAgentWindowIfLinux() {
+    if (this.platform !== "linux") return false;
+    const agentWin = this.windowManager.agentWindow?.window;
+    if (!agentWin || agentWin.isDestroyed() || !agentWin.isVisible()) return false;
+    agentWin.hide();
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    return true;
+  }
+
+  _restoreAgentWindow(restoreHidden, focus) {
+    const agent = this.windowManager.agentWindow;
+    const agentWin = agent?.window;
+    if (!agentWin || agentWin.isDestroyed()) return;
+    if (restoreHidden && !agentWin.isVisible()) {
+      if (focus) agentWin.show();
+      else agentWin.showInactive?.() ?? agentWin.show();
+    }
+    if (focus && agentWin.isVisible()) {
+      if (this.platform === "linux") agent._focusLinux?.();
+      else agentWin.focus();
+    }
+  }
+
+  _settlePendingAttach(result) {
+    const pending = this._pendingAttach;
+    if (!pending) return;
+    this._pendingAttach = null;
+    this._restoreAgentWindow(pending.restoreLinuxHidden, pending.focusAgentOnExit);
+    pending.resolve(result);
+  }
+
+  _openOverlayWindow({
+    mode = "deliver",
+    capture,
+    targets,
+    sourceContext,
+    sourceUrlHost,
+    initialTargetId = null,
+    initialNote = null,
+  }) {
+    const sessionId = crypto.randomUUID();
+    this.activeSession = {
+      id: sessionId,
+      mode,
+      targets,
+      rawDataUrl: capture.dataUrl,
+      width: capture.width,
+      height: capture.height,
+      sourceContext,
+      sourceUrlHost,
+    };
+
+    const win = this._ensureWindow();
+    const bounds = capture.displayBounds || screen.getPrimaryDisplay().bounds;
+    const targetRect = {
+      x: Math.round(bounds.x),
+      y: Math.round(bounds.y),
+      width: Math.round(bounds.width),
+      height: Math.round(bounds.height),
+    };
+    // Temporarily allow resizing so GTK/X11 does not clamp setBounds to the
+    // initial 800x600 size; call twice on Windows for mixed-DPI convergence.
+    win.setResizable?.(true);
+    win.setBounds(targetRect);
+    if (this.platform === "win32") win.setBounds(targetRect);
+    win.setResizable?.(false);
+
+    this.pendingOpen = {
+      sessionId,
+      mode,
+      screenshot: {
+        dataUrl: capture.dataUrl,
+        width: capture.width,
+        height: capture.height,
+        scaleFactor: capture.scaleFactor,
+        displayBounds: bounds,
+      },
+      targets,
+      sourceContext,
+      ...(initialTargetId ? { initialTargetId } : {}),
+      ...(initialNote ? { initialNote } : {}),
+    };
+    if (this.ready) {
+      this._showPendingOpen();
+    } else {
+      // A screen-saver-level window with no renderer behind it would trap the
+      // screen, so it is shown only once the renderer answers.
+      this.readyTimer = setTimeout(() => {
+        debugLogger.warn("Annotate renderer did not signal ready, closing", {}, "annotate");
+        this._destroy(win);
+      }, READY_TIMEOUT_MS);
+    }
+    return sessionId;
+  }
+
   // Every way a session ends goes through here, so none can leave the voice
   // state recording (which keeps dictation and the agent off the microphone).
   _endSession() {
@@ -613,6 +1067,7 @@ class AnnotateWindowManager {
     this.activeSession = null;
     this._applyVoiceState("idle");
     this._hide();
+    this._settlePendingAttach({ success: false, cancelled: true });
   }
 
   _forget() {

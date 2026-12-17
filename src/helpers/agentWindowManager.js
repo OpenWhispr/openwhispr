@@ -118,7 +118,24 @@ class AgentWindowManager {
     const attachment =
       typeof command.attachment?.image === "string" &&
       typeof command.attachment?.mediaType === "string"
-        ? { image: command.attachment.image, mediaType: command.attachment.mediaType }
+        ? {
+            image: command.attachment.image,
+            mediaType: command.attachment.mediaType,
+            ...(typeof command.attachment.captureId === "string"
+              ? { captureId: command.attachment.captureId }
+              : {}),
+            ...(Number.isInteger(command.attachment.width) && command.attachment.width > 0
+              ? { width: command.attachment.width }
+              : {}),
+            ...(Number.isInteger(command.attachment.height) && command.attachment.height > 0
+              ? { height: command.attachment.height }
+              : {}),
+            ...(command.attachment.annotated === true ? { annotated: true } : {}),
+            ...(command.attachment.cropMode === "full" || command.attachment.cropMode === "region"
+              ? { cropMode: command.attachment.cropMode }
+              : {}),
+            ...(command.attachment.manual === true ? { manual: true } : {}),
+          }
         : null;
     const selectedText =
       typeof command.selectedContext?.text === "string" ? command.selectedContext.text : "";

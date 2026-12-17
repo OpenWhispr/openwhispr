@@ -1927,8 +1927,13 @@ export interface AnnotateTarget {
   shortLabel: string;
   sublabel: string;
   running: boolean;
-  variant: "cli" | "desktop" | "web" | "ide" | "app" | "clipboard";
-  deliveryMode: "image-then-text" | "path-and-text" | "open-url-clipboard" | "clipboard-only";
+  variant: "cli" | "desktop" | "web" | "ide" | "app" | "assistant" | "clipboard";
+  deliveryMode:
+    | "image-then-text"
+    | "path-and-text"
+    | "open-url-clipboard"
+    | "assistant-direct"
+    | "clipboard-only";
   launchUrl?: string;
   pid: number | null;
   windowId: string | null;
@@ -1948,8 +1953,11 @@ export interface AnnotateSourceContext {
   contextKey: string | null;
 }
 
+export type AnnotateSessionMode = "deliver" | "assistant-attach";
+
 export interface AnnotateOpenPayload {
   sessionId: string;
+  mode?: AnnotateSessionMode;
   screenshot: {
     dataUrl: string;
     width: number;
@@ -1959,6 +1967,40 @@ export interface AnnotateOpenPayload {
   };
   targets: AnnotateTarget[];
   sourceContext: AnnotateSourceContext;
+  initialTargetId?: string;
+  initialNote?: string;
+}
+
+export interface AnnotateAssistantAttachment {
+  captureId: string;
+  image: string;
+  mediaType: string;
+  width: number;
+  height: number;
+  annotated: boolean;
+  cropMode: "full" | "region";
+  manual: true;
+}
+
+export interface AnnotateAssistantAttachResult {
+  success: boolean;
+  cancelled?: boolean;
+  error?: string;
+  attachment?: AnnotateAssistantAttachment;
+}
+
+export interface AnnotateSendToAppPayload {
+  captureId?: string | null;
+  target: string;
+  prompt?: string;
+  autoSubmit?: boolean;
+}
+
+export interface AnnotateSendToAppResult extends AnnotateDeliveryResult {
+  awaitingSelection?: boolean;
+  deliveredVia?: "attached_capture";
+  targetId?: string | null;
+  availableTargets?: string[];
 }
 
 export interface AnnotateStrokeSummary {
@@ -1973,6 +2015,7 @@ export interface AnnotateSubmitPayload {
   width?: number;
   height?: number;
   cropMode?: "full" | "region";
+  annotated?: boolean;
   fullPngBase64?: string;
   fullWidth?: number;
   fullHeight?: number;
@@ -2006,7 +2049,16 @@ export interface AgentWindowCommand {
   /** The originating workspace when the command was spoken, checked again before dispatch. */
   workspaceId?: string | null;
   /** Base64 screenshot without a data-URL prefix. */
-  attachment: { image: string; mediaType: string } | null;
+  attachment: {
+    image: string;
+    mediaType: string;
+    captureId?: string;
+    width?: number;
+    height?: number;
+    annotated?: boolean;
+    cropMode?: "full" | "region";
+    manual?: boolean;
+  } | null;
   /** Text selected in another app when the command was spoken. */
   selectedContext: { text: string; source: "external" } | null;
   /** When the command was spoken (ISO), so main can refuse it after an account change. */
@@ -2068,6 +2120,9 @@ declare global {
       annotateWindowSetVoiceState?: (state: AgentVoiceState, attempt: string) => Promise<boolean>;
       annotateWindowCancel?: () => Promise<boolean>;
       annotateWindowSubmit?: (payload: AnnotateSubmitPayload) => Promise<AnnotateDeliveryResult>;
+      annotateOpenForAssistant?: () => Promise<AnnotateAssistantAttachResult>;
+      annotateClearAttachedCapture?: (captureId?: string | null) => Promise<boolean>;
+      annotateSendToApp?: (payload: AnnotateSendToAppPayload) => Promise<AnnotateSendToAppResult>;
       getSavedCapturesCount?: () => Promise<number>;
       deleteAllSavedCaptures?: () => Promise<{ success: boolean; deleted: number }>;
       onSavedCapturesChanged?: (callback: () => void) => () => void;

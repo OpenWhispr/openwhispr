@@ -92,6 +92,16 @@ Module._load = function (request, _parent, _isMain) {
       systemPreferences: {
         getMediaAccessStatus: () => "granted",
       },
+      nativeImage: {
+        createFromBuffer: (buf) => ({
+          isEmpty: () => !buf || buf.length === 0,
+          getSize: () => ({ width: 800, height: 600 }),
+          resize: () => ({
+            toJPEG: () => Buffer.from("jpeg-small"),
+          }),
+          toJPEG: () => Buffer.from("jpeg-encoded"),
+        }),
+      },
       shell: { openExternal: async () => {} },
     };
   }
@@ -395,4 +405,160 @@ test("Windows _buildPreviousTarget matches winTarget against runningWindows to a
   assert.equal(prev.pid, 4242);
   assert.deepEqual(prev.windowTitles, ["✳ Claude Code"]);
   assert.equal(prev.activeWindowTitle, "✳ Claude Code");
+});
+
+test("openForAssistantAttach returns encoded attachment, stashes lossless PNG, and cancels cleanly on Esc", async () => {
+  createdWindows.length = 0;
+  const agentWin = new FakeBrowserWindow({});
+  agentWin.show();
+  let focusCount = 0;
+  agentWin.focus = () => {
+    focusCount += 1;
+  };
+  const wm = makeWindowManager({
+    agentWindow: { window: agentWin, isRecording: () => false },
+  });
+  const manager = new AnnotateWindowManager(wm, {
+    databaseManager: { activeAccountId: "acct-1" },
+    platform: "darwin",
+  });
+
+  // Rejects requests from windows other than agentWindow.
+  assert.deepEqual(await manager.openForAssistantAttach({ sender: {}, senderFrame: {} }), {
+    success: false,
+    error: "unauthorized",
+  });
+
+  const pendingAttach = manager.openForAssistantAttach(eventFrom(agentWin));
+  await new Promise((r) => setImmediate(r));
+  const overlayWin = createdWindows[1];
+  const overlayEvent = eventFrom(overlayWin);
+  manager.markReady(overlayEvent);
+  const openMsg = overlayWin.sent.find((m) => m.channel === "annotate-window-open");
+  assert.equal(openMsg.payload.mode, "assistant-attach");
+
+  const submitRes = await manager.submit(overlayEvent, {
+    sessionId: openMsg.payload.sessionId,
+    pngBase64: PNG_BASE64,
+    width: 640,
+    height: 360,
+    cropMode: "region",
+    annotated: false,
+    transcript: "",
+    targetId: "assistant",
+    autoSubmit: false,
+  });
+  assert.equal(submitRes.success, true);
+  assert.equal(submitRes.mode, "assistant-attach");
+
+  const attachResult = await pendingAttach;
+  assert.equal(attachResult.success, true);
+  assert.equal(attachResult.attachment.mediaType, "image/jpeg");
+  assert.equal(attachResult.attachment.width, 640);
+  assert.equal(attachResult.attachment.height, 360);
+  assert.equal(attachResult.attachment.manual, true);
+  assert.equal(attachResult.attachment.annotated, false);
+  assert.ok(attachResult.attachment.captureId);
+  assert.equal(focusCount, 1);
+
+  // Second attach cancelled via Esc resolves cleanly with cancelled: true.
+  const pendingCancel = manager.openForAssistantAttach(eventFrom(agentWin));
+  await new Promise((r) => setImmediate(r));
+  manager.cancel(overlayEvent);
+  assert.deepEqual(await pendingCancel, { success: false, cancelled: true });
+});
+
+test("assistant-direct target delivers directly via agentWindow.deliverCommand without clipboard", async () => {
+  const deliveredCommands = [];
+  const { manager, event, sessionId } = await openSession(
+    { databaseManager: { activeAccountId: "acct-1" } },
+    {
+      agentWindow: {
+        isRecording: () => false,
+        deliverCommand: async (cmd) => {
+          deliveredCommands.push(cmd);
+          return true;
+        },
+      },
+    }
+  );
+
+  const res = await manager.submit(event, {
+    sessionId,
+    pngBase64: PNG_BASE64,
+    width: 800,
+    height: 600,
+    cropMode: "region",
+    transcript: "Explain this error",
+    targetId: "assistant",
+    autoSubmit: false,
+  });
+
+  assert.equal(res.success, true);
+  assert.equal(res.mode, "assistant-direct");
+  assert.equal(deliveredCommands.length, 1);
+  assert.equal(deliveredCommands[0].text, "Explain this error");
+  assert.equal(deliveredCommands[0].attachment.mediaType, "image/jpeg");
+  assert.equal(deliveredCommands[0].attachment.manual, true);
+  assert.ok(deliveredCommands[0].attachment.captureId);
+});
+
+test("deliverAttachedCapture opens pre-targeted overlay when no capture is stashed or after account change", async () => {
+  createdWindows.length = 0;
+  const agentWin = new FakeBrowserWindow({});
+  const db = { activeAccountId: "acct-1" };
+  const wm = makeWindowManager({
+    agentWindow: { window: agentWin, isRecording: () => false },
+    textEditMonitor: {
+      captureTargetPid: async () => 123,
+      getTargetWindowBounds: async () => ({ x: 0, y: 0, width: 1440, height: 900 }),
+      listRunningWindows: async () => [
+        {
+          pid: 555,
+          appName: "Claude",
+          bundleId: "com.anthropic.claudefordesktop",
+          windowTitles: ["Claude"],
+        },
+      ],
+    },
+  });
+  const manager = new AnnotateWindowManager(wm, { databaseManager: db, platform: "darwin" });
+
+  // No captureId -> opens AnnotateOverlay pre-targeted to Claude with note pre-filled.
+  const openRes = await manager.deliverAttachedCapture(eventFrom(agentWin), {
+    target: "Claude",
+    prompt: "Fix the padding here",
+  });
+  assert.equal(openRes.success, true);
+  assert.equal(openRes.awaitingSelection, true);
+  assert.equal(openRes.targetId, "claude");
+
+  const overlayWin = createdWindows[1];
+  manager.markReady(eventFrom(overlayWin));
+  const openMsg = overlayWin.sent.find((m) => m.channel === "annotate-window-open");
+  assert.equal(openMsg.payload.mode, "deliver");
+  assert.equal(openMsg.payload.initialTargetId, "claude");
+  assert.equal(openMsg.payload.initialNote, "Fix the padding here");
+  manager.cancel(eventFrom(overlayWin));
+
+  // Stash under acct-1, then switch to acct-2 -> stale stash must NOT be delivered.
+  manager._attachedCapture = {
+    id: "cap-1",
+    pngBuffer: Buffer.from("png"),
+    width: 400,
+    height: 300,
+    annotated: false,
+    cropMode: "region",
+    accountId: "acct-1",
+    createdAt: Date.now(),
+  };
+  db.activeAccountId = "acct-2";
+  const switchedRes = await manager.deliverAttachedCapture(eventFrom(agentWin), {
+    captureId: "cap-1",
+    target: "Claude",
+    prompt: "Check this",
+  });
+  assert.equal(switchedRes.success, true);
+  assert.equal(switchedRes.awaitingSelection, true);
+  manager.cancel(eventFrom(overlayWin));
 });

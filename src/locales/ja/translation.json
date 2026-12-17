@@ -5693,7 +5693,8 @@
       "delete_skillName": "スキルを削除",
       "delete_skillStatus": "スキルを削除中…",
       "manageFolderName": "フォルダを管理",
-      "manageFolderStatus": "フォルダを更新中"
+      "manageFolderStatus": "フォルダを更新中",
+      "send_capture_to_appStatus": "スクリーンショットを送信中…"
     },
     "turn": {
       "reasoning": "推論",
@@ -5860,7 +5861,8 @@
       "close": "閉じる",
       "regenerate": "再生成",
       "readAloud": "読み上げ",
-      "stopReading": "読み上げを停止"
+      "stopReading": "読み上げを停止",
+      "selectScreenRegion": "画面の領域を選択"
     },
     "notices": {
       "nothingHeard": "聞き取れませんでした",
@@ -5868,7 +5870,9 @@
       "micUnavailable": "マイクを開けませんでした",
       "regenerateFailed": "回答を再生成できませんでした",
       "dictationActive": "音声入力がマイクを使用中です",
-      "answerAgain": "この質問にもう一度答えてください"
+      "answerAgain": "この質問にもう一度答えてください",
+      "screenRecordingRequired": "画面領域を選択するには画面収録を許可してください",
+      "screenRecordingRelaunch": "画面選択を有効にするにはOpenWhisprを再起動してください"
     },
     "composer": {
       "placeholder": "質問を話すか入力してください…",
@@ -5908,7 +5912,16 @@
       "steps_one": "{{count}}ステップ",
       "steps_other": "{{count}}ステップ"
     },
-    "waitingForAnswer": "回答を待っています"
+    "waitingForAnswer": "回答を待っています",
+    "attachedScreen": {
+      "region": "画面の領域",
+      "fullScreen": "画面全体",
+      "cleanCrop": "切り抜き",
+      "annotated": "注釈付き",
+      "preview": "添付スクリーンショットをプレビュー",
+      "edit": "画面の領域を再選択",
+      "remove": "添付スクリーンショットを削除"
+    }
   },
   "integrations": {
     "apiAccessDisabled": "組織により API と MCP へのアクセスが無効になっています。",
@@ -7938,7 +7951,14 @@
         "amber": "オレンジ",
         "green": "緑"
       },
-      "moreTargets": "その他"
+      "moreTargets": "その他",
+      "attachHint": "ドラッグして領域を選択 · Enterで添付 · Escでキャンセル",
+      "attach": "添付",
+      "attaching": "添付中…",
+      "attachFullScreen": "画面全体を添付",
+      "annotateToggle": "注釈",
+      "fullScreenAction": "画面全体",
+      "cropRegionAction": "領域を切り抜き"
     },
     "targets": {
       "previousApp": "直前のアプリ",
@@ -7957,7 +7977,10 @@
       "copySublabel": "PNG を保存してクリップボードにコピー",
       "fallbackCli": "CLI",
       "fallbackTerminal": "ターミナル",
-      "fallbackBrowser": "ブラウザ"
+      "fallbackBrowser": "ブラウザ",
+      "assistant": "OpenWhisprアシスタント",
+      "assistantShort": "アシスタント",
+      "assistantSublabel": "内蔵音声アシスタント"
     },
     "errors": {
       "unsupportedPlatform": "画面注釈は Wayland ではまだ利用できません",
@@ -7973,6 +7996,7 @@
       "pasteUnavailableBody": "自動貼り付けは利用できません。{{pasteKey}} を押して手動で貼り付けてください。",
       "pasteFailedBody": "自動貼り付けに失敗しました。{{pasteKey}} を押してスクリーンショットを貼り付けてください。",
       "activationFailedBody": "{{target}} に切り替えられませんでした。{{pasteKey}} を押してそこにスクリーンショットを貼り付けてください。"
-    }
+    },
+    "assistantDefaultPrompt": "このスクリーンショットを見てください。"
   }
 }

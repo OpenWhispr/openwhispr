@@ -6091,7 +6091,8 @@
       "delete_skillName": "Supprimer la compétence",
       "delete_skillStatus": "Suppression de la compétence…",
       "manageFolderName": "Gérer le dossier",
-      "manageFolderStatus": "Mise à jour des dossiers"
+      "manageFolderStatus": "Mise à jour des dossiers",
+      "send_capture_to_appStatus": "Envoi de la capture d’écran…"
     },
     "turn": {
       "reasoning": "Raisonnement",
@@ -6258,7 +6259,8 @@
       "close": "Fermer",
       "regenerate": "Régénérer",
       "readAloud": "Lire à voix haute",
-      "stopReading": "Arrêter la lecture"
+      "stopReading": "Arrêter la lecture",
+      "selectScreenRegion": "Sélectionner une zone d’écran"
     },
     "notices": {
       "nothingHeard": "Je n'ai rien entendu",
@@ -6266,7 +6268,9 @@
       "micUnavailable": "Micro inaccessible",
       "regenerateFailed": "Impossible de régénérer la réponse",
       "dictationActive": "La dictée utilise le micro",
-      "answerAgain": "Répondez de nouveau à cette question"
+      "answerAgain": "Répondez de nouveau à cette question",
+      "screenRecordingRequired": "Autorisez l’enregistrement d’écran pour sélectionner une zone",
+      "screenRecordingRelaunch": "Relancez OpenWhispr pour activer la sélection d’écran"
     },
     "composer": {
       "placeholder": "Dictez ou tapez votre question…",
@@ -6306,7 +6310,16 @@
       "steps_one": "{{count}} étape",
       "steps_other": "{{count}} étapes"
     },
-    "waitingForAnswer": "En attente de réponse"
+    "waitingForAnswer": "En attente de réponse",
+    "attachedScreen": {
+      "region": "Zone d’écran",
+      "fullScreen": "Plein écran",
+      "cleanCrop": "Recadrage net",
+      "annotated": "Annotée",
+      "preview": "Aperçu de la capture jointe",
+      "edit": "Resélectionner la zone d’écran",
+      "remove": "Retirer la capture jointe"
+    }
   },
   "integrations": {
     "apiAccessDisabled": "Votre organisation a désactivé l’accès à l’API et à MCP.",
@@ -7968,7 +7981,14 @@
         "amber": "Ambre",
         "green": "Vert"
       },
-      "moreTargets": "Plus"
+      "moreTargets": "Plus",
+      "attachHint": "Faites glisser pour sélectionner une zone · Entrée pour joindre · Échap pour annuler",
+      "attach": "Joindre",
+      "attaching": "Ajout…",
+      "attachFullScreen": "Joindre le plein écran",
+      "annotateToggle": "Annoter",
+      "fullScreenAction": "Plein écran",
+      "cropRegionAction": "Recadrer la zone"
     },
     "targets": {
       "previousApp": "App précédente",
@@ -7987,7 +8007,10 @@
       "copySublabel": "Enregistrer le PNG et copier dans le presse-papiers",
       "fallbackCli": "CLI",
       "fallbackTerminal": "Terminal",
-      "fallbackBrowser": "Navigateur"
+      "fallbackBrowser": "Navigateur",
+      "assistant": "Assistant OpenWhispr",
+      "assistantShort": "Assistant",
+      "assistantSublabel": "Assistant vocal intégré"
     },
     "errors": {
       "unsupportedPlatform": "L'annotation d'écran n'est pas encore disponible sous Wayland",
@@ -8003,6 +8026,7 @@
       "pasteUnavailableBody": "Collage automatique indisponible. Appuyez sur {{pasteKey}} pour coller manuellement.",
       "pasteFailedBody": "Le collage automatique a échoué. Appuyez sur {{pasteKey}} pour coller votre capture.",
       "activationFailedBody": "Impossible de passer à {{target}}. Appuyez sur {{pasteKey}} pour y coller votre capture."
-    }
+    },
+    "assistantDefaultPrompt": "Regarde cette capture d’écran."
   }
 }

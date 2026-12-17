@@ -23,6 +23,13 @@ export interface PixelRect {
   height: number;
 }
 
+export interface NormalizedRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
 export const ANNOTATE_COLORS = [
   { id: "red", value: "#FF3B30" },
   { id: "blue", value: "#0A84FF" },
@@ -118,6 +125,105 @@ export function computeUnionBoundsNormalized(
   }
 
   return found ? { minX, minY, maxX, maxY } : null;
+}
+
+export function normalizedRectToPixelRect(
+  rect: NormalizedRect,
+  imageWidth: number,
+  imageHeight: number
+): PixelRect {
+  if (imageWidth <= 0 || imageHeight <= 0) {
+    return { x: 0, y: 0, width: Math.max(0, imageWidth), height: Math.max(0, imageHeight) };
+  }
+  const x1 = clamp01(rect.x);
+  const y1 = clamp01(rect.y);
+  const x2 = clamp01(rect.x + rect.width);
+  const y2 = clamp01(rect.y + rect.height);
+  const left = Math.max(0, Math.min(imageWidth - 1, Math.floor(Math.min(x1, x2) * imageWidth)));
+  const top = Math.max(0, Math.min(imageHeight - 1, Math.floor(Math.min(y1, y2) * imageHeight)));
+  const right = Math.max(left + 1, Math.min(imageWidth, Math.ceil(Math.max(x1, x2) * imageWidth)));
+  const bottom = Math.max(
+    top + 1,
+    Math.min(imageHeight, Math.ceil(Math.max(y1, y2) * imageHeight))
+  );
+  return {
+    x: left,
+    y: top,
+    width: right - left,
+    height: bottom - top,
+  };
+}
+
+export function drawCleanSelectionOnContext(
+  ctx: CanvasRenderingContext2D,
+  selectionRect: NormalizedRect | null,
+  fullWidth: number,
+  fullHeight: number,
+  options: {
+    fullScreenSelected?: boolean;
+    dpr?: number;
+    veilCanvas?: HTMLCanvasElement | null;
+  } = {}
+) {
+  if (fullWidth <= 0 || fullHeight <= 0) return;
+
+  if (options.fullScreenSelected) {
+    ctx.save();
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.85)";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(1, 1, Math.max(0, fullWidth - 2), Math.max(0, fullHeight - 2));
+    ctx.restore();
+    return;
+  }
+
+  if (!selectionRect || selectionRect.width <= 0 || selectionRect.height <= 0) {
+    ctx.save();
+    ctx.fillStyle = "rgba(0, 0, 0, 0.22)";
+    ctx.fillRect(0, 0, fullWidth, fullHeight);
+    ctx.restore();
+    return;
+  }
+
+  const x = selectionRect.x * fullWidth;
+  const y = selectionRect.y * fullHeight;
+  const w = Math.max(2, selectionRect.width * fullWidth);
+  const h = Math.max(2, selectionRect.height * fullHeight);
+
+  if (typeof document !== "undefined") {
+    const veilDpr =
+      typeof options.dpr === "number" && Number.isFinite(options.dpr) && options.dpr > 0
+        ? options.dpr
+        : 1;
+    const veilWidth = Math.max(1, Math.round(fullWidth * veilDpr));
+    const veilHeight = Math.max(1, Math.round(fullHeight * veilDpr));
+    const veil = options.veilCanvas ?? document.createElement("canvas");
+    if (veil.width !== veilWidth || veil.height !== veilHeight) {
+      veil.width = veilWidth;
+      veil.height = veilHeight;
+    }
+    const vctx = veil.getContext("2d");
+    if (vctx) {
+      vctx.setTransform(veilDpr, 0, 0, veilDpr, 0, 0);
+      vctx.globalCompositeOperation = "source-over";
+      vctx.clearRect(0, 0, fullWidth, fullHeight);
+      vctx.fillStyle = "rgba(0, 0, 0, 0.36)";
+      vctx.fillRect(0, 0, fullWidth, fullHeight);
+      vctx.globalCompositeOperation = "destination-out";
+      vctx.fillStyle = "#000";
+      vctx.fillRect(x, y, w, h);
+      ctx.drawImage(veil, 0, 0, fullWidth, fullHeight);
+    }
+  }
+
+  // Crisp native-crop hairline guide (never baked into the exported PNG).
+  ctx.save();
+  ctx.strokeStyle = "rgba(0, 0, 0, 0.45)";
+  ctx.lineWidth = 2.5;
+  ctx.strokeRect(x, y, w, h);
+  ctx.strokeStyle = "rgba(255, 255, 255, 0.94)";
+  ctx.lineWidth = 1.25;
+  ctx.strokeRect(x, y, w, h);
+  ctx.restore();
 }
 
 export function computeCropRect(
@@ -382,12 +488,14 @@ export async function flattenAnnotatedImage({
   dataUrl,
   strokes,
   cropMode,
+  explicitCropRect = null,
   alsoExportFull = false,
   maxBytes = DEFAULT_MAX_EXPORT_PNG_BYTES,
 }: {
   dataUrl: string;
   strokes: AnnotateStroke[];
   cropMode: AnnotateCropMode;
+  explicitCropRect?: NormalizedRect | null;
   alsoExportFull?: boolean;
   maxBytes?: number;
 }): Promise<{
@@ -408,8 +516,15 @@ export async function flattenAnnotatedImage({
   const fullWidth = img.naturalWidth || img.width;
   const fullHeight = img.naturalHeight || img.height;
   const fullRect: PixelRect = { x: 0, y: 0, width: fullWidth, height: fullHeight };
-  const isRegionCrop = cropMode === "region" && strokes.length > 0;
-  const cropRect = isRegionCrop ? computeCropRect(strokes, fullWidth, fullHeight) : fullRect;
+  const hasExplicitCrop =
+    cropMode === "region" &&
+    Boolean(explicitCropRect && explicitCropRect.width > 0 && explicitCropRect.height > 0);
+  const isRegionCrop = hasExplicitCrop || (cropMode === "region" && strokes.length > 0);
+  const cropRect = hasExplicitCrop
+    ? normalizedRectToPixelRect(explicitCropRect!, fullWidth, fullHeight)
+    : isRegionCrop
+      ? computeCropRect(strokes, fullWidth, fullHeight)
+      : fullRect;
 
   const primary = renderExportPngWithinBudget(
     img,

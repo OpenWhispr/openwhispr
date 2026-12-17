@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const {
   isClosedCircleLoop,
   computeCropRect,
+  normalizedRectToPixelRect,
   clamp01,
 } = require("../../src/components/annotate/annotateGeometry.ts");
 
@@ -149,4 +150,15 @@ test("isClosedCircleLoop recognizes visually round loops on ultrawide 32:9 monit
   const points = makeCirclePoints(0.5, 0.5, 0.1 / aspect, 0.1);
   assert.equal(isClosedCircleLoop(points, 1), false);
   assert.equal(isClosedCircleLoop(points, aspect), true);
+});
+
+test("normalizedRectToPixelRect converts clean-crop drag rectangles accurately and clamps bounds", () => {
+  assert.deepEqual(
+    normalizedRectToPixelRect({ x: 0.25, y: 0.1, width: 0.5, height: 0.4 }, 2000, 1000),
+    { x: 500, y: 100, width: 1000, height: 400 }
+  );
+  assert.deepEqual(
+    normalizedRectToPixelRect({ x: -0.2, y: 0.9, width: 1.5, height: 0.5 }, 1000, 800),
+    { x: 0, y: 720, width: 1000, height: 80 }
+  );
 });

@@ -6061,7 +6061,8 @@
       "delete_skillName": "Skill löschen",
       "delete_skillStatus": "Skill wird gelöscht…",
       "manageFolderName": "Ordner verwalten",
-      "manageFolderStatus": "Ordner werden aktualisiert"
+      "manageFolderStatus": "Ordner werden aktualisiert",
+      "send_capture_to_appStatus": "Screenshot wird gesendet…"
     },
     "turn": {
       "reasoning": "Gedankengang",
@@ -6228,7 +6229,8 @@
       "close": "Schließen",
       "regenerate": "Neu generieren",
       "readAloud": "Vorlesen",
-      "stopReading": "Vorlesen beenden"
+      "stopReading": "Vorlesen beenden",
+      "selectScreenRegion": "Bildschirmbereich auswählen"
     },
     "notices": {
       "nothingHeard": "Nichts verstanden",
@@ -6236,7 +6238,9 @@
       "micUnavailable": "Mikrofon nicht verfügbar",
       "regenerateFailed": "Antwort konnte nicht neu generiert werden",
       "dictationActive": "Das Diktat nutzt das Mikrofon",
-      "answerAgain": "Diese Frage erneut beantworten"
+      "answerAgain": "Diese Frage erneut beantworten",
+      "screenRecordingRequired": "Bildschirmaufnahme erlauben, um einen Bereich auszuwählen",
+      "screenRecordingRelaunch": "OpenWhispr neu starten, um die Bildschirm-Auswahl zu aktivieren"
     },
     "composer": {
       "placeholder": "Frage diktieren oder eintippen…",
@@ -6276,7 +6280,16 @@
       "steps_one": "{{count}} Schritt",
       "steps_other": "{{count}} Schritte"
     },
-    "waitingForAnswer": "Warte auf Antwort"
+    "waitingForAnswer": "Warte auf Antwort",
+    "attachedScreen": {
+      "region": "Bildschirmbereich",
+      "fullScreen": "Vollbild",
+      "cleanCrop": "Ausschnitt",
+      "annotated": "Markiert",
+      "preview": "Angehängten Screenshot anzeigen",
+      "edit": "Bildschirmbereich neu auswählen",
+      "remove": "Angehängten Screenshot entfernen"
+    }
   },
   "integrations": {
     "apiAccessDisabled": "Ihre Organisation hat den Zugriff auf die API und MCP deaktiviert.",
@@ -7938,7 +7951,14 @@
         "amber": "Bernstein",
         "green": "Grün"
       },
-      "moreTargets": "Mehr"
+      "moreTargets": "Mehr",
+      "attachHint": "Ziehen, um einen Bereich auszuwählen · Enter zum Anhängen · Esc zum Abbrechen",
+      "attach": "Anhängen",
+      "attaching": "Wird angehängt…",
+      "attachFullScreen": "Vollbild anhängen",
+      "annotateToggle": "Markieren",
+      "fullScreenAction": "Vollbild",
+      "cropRegionAction": "Bereich zuschneiden"
     },
     "targets": {
       "previousApp": "Vorherige App",
@@ -7957,7 +7977,10 @@
       "copySublabel": "PNG speichern und in die Zwischenablage kopieren",
       "fallbackCli": "CLI",
       "fallbackTerminal": "Terminal",
-      "fallbackBrowser": "Browser"
+      "fallbackBrowser": "Browser",
+      "assistant": "OpenWhispr-Assistent",
+      "assistantShort": "Assistent",
+      "assistantSublabel": "Integrierter Sprachassistent"
     },
     "errors": {
       "unsupportedPlatform": "Bildschirmanmerkungen sind unter Wayland noch nicht verfügbar",
@@ -7973,6 +7996,7 @@
       "pasteUnavailableBody": "Automatisches Einfügen nicht verfügbar. Drücken Sie {{pasteKey}}, um manuell einzufügen.",
       "pasteFailedBody": "Automatisches Einfügen fehlgeschlagen. Drücken Sie {{pasteKey}}, um Ihren Screenshot einzufügen.",
       "activationFailedBody": "Wechsel zu {{target}} nicht möglich. Drücken Sie {{pasteKey}}, um Ihren Screenshot dort einzufügen."
-    }
+    },
+    "assistantDefaultPrompt": "Schau dir diesen Screenshot an."
   }
 }

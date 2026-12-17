@@ -6061,7 +6061,8 @@
       "delete_skillName": "Delete skill",
       "delete_skillStatus": "Deleting skill…",
       "manageFolderName": "Manage folder",
-      "manageFolderStatus": "Updating folders"
+      "manageFolderStatus": "Updating folders",
+      "send_capture_to_appStatus": "Sending screenshot…"
     },
     "turn": {
       "reasoning": "Reasoning",
@@ -6228,7 +6229,8 @@
       "close": "Close",
       "regenerate": "Regenerate",
       "readAloud": "Read aloud",
-      "stopReading": "Stop reading"
+      "stopReading": "Stop reading",
+      "selectScreenRegion": "Select screen region"
     },
     "notices": {
       "nothingHeard": "Didn't catch that",
@@ -6236,7 +6238,9 @@
       "micUnavailable": "Couldn't open the mic",
       "regenerateFailed": "Couldn't regenerate that answer",
       "dictationActive": "Dictation is using the mic",
-      "answerAgain": "Answer this question again"
+      "answerAgain": "Answer this question again",
+      "screenRecordingRequired": "Allow Screen Recording to select a screen region",
+      "screenRecordingRelaunch": "Relaunch OpenWhispr to enable screen selection"
     },
     "composer": {
       "placeholder": "Dictate or type your question…",
@@ -6276,7 +6280,16 @@
       "steps_one": "{{count}} step",
       "steps_other": "{{count}} steps"
     },
-    "waitingForAnswer": "Waiting for answer"
+    "waitingForAnswer": "Waiting for answer",
+    "attachedScreen": {
+      "region": "Screen region",
+      "fullScreen": "Full screen",
+      "cleanCrop": "Clean crop",
+      "annotated": "Annotated",
+      "preview": "Preview attached screenshot",
+      "edit": "Re-select screen region",
+      "remove": "Remove attached screenshot"
+    }
   },
   "integrations": {
     "apiAccessDisabled": "Your organization has turned off API and MCP access.",
@@ -7938,7 +7951,14 @@
         "amber": "Amber",
         "green": "Green"
       },
-      "moreTargets": "More"
+      "moreTargets": "More",
+      "attachHint": "Drag to select a region · Enter to attach · Esc to cancel",
+      "attach": "Attach",
+      "attaching": "Attaching…",
+      "attachFullScreen": "Attach full screen",
+      "annotateToggle": "Annotate",
+      "fullScreenAction": "Full screen",
+      "cropRegionAction": "Crop region"
     },
     "targets": {
       "previousApp": "Previous App",
@@ -7957,7 +7977,10 @@
       "copySublabel": "Save PNG & copy to clipboard",
       "fallbackCli": "CLI",
       "fallbackTerminal": "Terminal",
-      "fallbackBrowser": "Browser"
+      "fallbackBrowser": "Browser",
+      "assistant": "OpenWhispr Assistant",
+      "assistantShort": "Assistant",
+      "assistantSublabel": "Built-in voice assistant"
     },
     "errors": {
       "unsupportedPlatform": "Screen annotation isn't available on Wayland yet",
@@ -7973,6 +7996,7 @@
       "pasteUnavailableBody": "Automatic paste unavailable. Press {{pasteKey}} to paste manually.",
       "pasteFailedBody": "Automatic paste failed. Press {{pasteKey}} to paste your screenshot.",
       "activationFailedBody": "Couldn't switch to {{target}}. Press {{pasteKey}} to paste your screenshot there."
-    }
+    },
+    "assistantDefaultPrompt": "Look at this screenshot."
   }
 }

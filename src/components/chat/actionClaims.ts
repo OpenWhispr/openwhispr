@@ -35,6 +35,7 @@ const KINDS: Record<
       "github_comment",
       "salesforce_export_conversation",
       "salesforce_update_fields",
+      "send_capture_to_app",
     ],
     did: wentOut,
   },

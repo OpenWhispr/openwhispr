@@ -6,6 +6,7 @@ const {
   isBrowserWindow,
   cliCommandName,
   matchAgentTargets,
+  resolveTargetForAppQuery,
   formatTerminalPrompt,
   discoverRunningWindows,
 } = require("../../src/helpers/annotateTargets");
@@ -474,4 +475,61 @@ test("formatTerminalPrompt strips Unicode line separators and C0 control charact
     "claude-code"
   );
   assert.equal(primaryText, "/tmp/a.png fix this now[31m");
+});
+
+test("includeAssistant adds built-in OpenWhispr Assistant target with assistant-direct delivery", () => {
+  const withoutAssistant = matchAgentTargets([]);
+  assert.equal(
+    withoutAssistant.some((t) => t.id === "assistant"),
+    false
+  );
+
+  const withAssistant = matchAgentTargets([], { includeAssistant: true });
+  const assistant = withAssistant.find((t) => t.id === "assistant");
+  assert.ok(assistant);
+  assert.equal(assistant.running, true);
+  assert.equal(assistant.variant, "assistant");
+  assert.equal(assistant.deliveryMode, "assistant-direct");
+});
+
+test("resolveTargetForAppQuery resolves coding agents, Claude fallback to CLI, and terminals", () => {
+  const cliOnly = matchAgentTargets([
+    {
+      pid: 201,
+      appName: "Ghostty",
+      bundleId: "com.mitchellh.ghostty",
+      windowTitles: ["✳ Claude Code"],
+      childCommands: ["claude"],
+    },
+    {
+      pid: 202,
+      appName: "Cursor",
+      bundleId: "com.todesktop.230313mzl4w4u92",
+      windowTitles: ["App.tsx — Cursor"],
+    },
+  ]);
+
+  assert.equal(resolveTargetForAppQuery(cliOnly, "Claude")?.id, "claude-code");
+  assert.equal(resolveTargetForAppQuery(cliOnly, "Claude Code")?.id, "claude-code");
+  assert.equal(resolveTargetForAppQuery(cliOnly, "Cursor")?.id, "cursor");
+  assert.equal(resolveTargetForAppQuery(cliOnly, "Codex")?.id, "chatgpt");
+  assert.equal(resolveTargetForAppQuery(cliOnly, "NonexistentApp"), null);
+
+  const withDesktopClaude = matchAgentTargets([
+    {
+      pid: 301,
+      appName: "Claude",
+      bundleId: "com.anthropic.claudefordesktop",
+      windowTitles: ["Claude"],
+    },
+    {
+      pid: 302,
+      appName: "Ghostty",
+      bundleId: "com.mitchellh.ghostty",
+      windowTitles: ["✳ Claude Code"],
+      childCommands: ["claude"],
+    },
+  ]);
+  assert.equal(resolveTargetForAppQuery(withDesktopClaude, "Claude")?.id, "claude");
+  assert.equal(resolveTargetForAppQuery(withDesktopClaude, "Claude Code")?.id, "claude-code");
 });

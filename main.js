@@ -341,6 +341,7 @@ const { sweepStaleAnnotationTempFiles } = require("./src/helpers/annotateDeliver
 const screenContextCapture = require("./src/helpers/screenContextCapture");
 const {
   isScreenContextBlocked: isOrgScreenContextBlocked,
+  isAgentBlocked: isOrgAgentBlocked,
 } = require("./src/helpers/workspacePolicyManager");
 const WhisperCudaManager = require("./src/helpers/whisperCudaManager");
 const WhisperVulkanManager = require("./src/helpers/whisperVulkanManager");
@@ -774,6 +775,11 @@ function initializeCoreManagers() {
       return (
         held.status === "error" || held.status === "loading" || isOrgScreenContextBlocked(held)
       );
+    },
+    isAgentBlocked: () => {
+      const held = ipcHandlers?.effectivePolicyManager?.getCurrent?.();
+      if (!held) return true;
+      return held.status === "error" || held.status === "loading" || isOrgAgentBlocked(held);
     },
   });
   if (process.platform === "linux") {

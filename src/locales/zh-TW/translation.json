@@ -5693,7 +5693,8 @@
       "delete_skillName": "刪除技能",
       "delete_skillStatus": "正在刪除技能…",
       "manageFolderName": "管理資料夾",
-      "manageFolderStatus": "正在更新資料夾"
+      "manageFolderStatus": "正在更新資料夾",
+      "send_capture_to_appStatus": "正在傳送截圖…"
     },
     "turn": {
       "reasoning": "推理過程",
@@ -5860,7 +5861,8 @@
       "close": "關閉",
       "regenerate": "重新產生",
       "readAloud": "朗讀",
-      "stopReading": "停止朗讀"
+      "stopReading": "停止朗讀",
+      "selectScreenRegion": "選取螢幕區域"
     },
     "notices": {
       "nothingHeard": "沒有聽清楚",
@@ -5868,7 +5870,9 @@
       "micUnavailable": "無法開啟麥克風",
       "regenerateFailed": "無法重新產生回答",
       "dictationActive": "聽寫正在使用麥克風",
-      "answerAgain": "請重新回答這個問題"
+      "answerAgain": "請重新回答這個問題",
+      "screenRecordingRequired": "請允許螢幕錄製權限以選取螢幕區域",
+      "screenRecordingRelaunch": "請重新啟動 OpenWhispr 以啟用螢幕區域選取"
     },
     "composer": {
       "placeholder": "說出或輸入你的問題…",
@@ -5908,7 +5912,16 @@
       "steps_one": "{{count}} 個步驟",
       "steps_other": "{{count}} 個步驟"
     },
-    "waitingForAnswer": "等待回答"
+    "waitingForAnswer": "等待回答",
+    "attachedScreen": {
+      "region": "螢幕區域",
+      "fullScreen": "全螢幕",
+      "cleanCrop": "純淨裁切",
+      "annotated": "已標註",
+      "preview": "預覽已附加截圖",
+      "edit": "重新選取螢幕區域",
+      "remove": "移除已附加截圖"
+    }
   },
   "integrations": {
     "apiAccessDisabled": "您的組織已關閉 API 和 MCP 的存取權限。",
@@ -7938,7 +7951,14 @@
         "amber": "琥珀色",
         "green": "綠色"
       },
-      "moreTargets": "更多"
+      "moreTargets": "更多",
+      "attachHint": "拖曳選取區域 · 按 Enter 附加 · 按 Esc 取消",
+      "attach": "附加",
+      "attaching": "正在附加…",
+      "attachFullScreen": "附加全螢幕",
+      "annotateToggle": "標註",
+      "fullScreenAction": "全螢幕",
+      "cropRegionAction": "裁切區域"
     },
     "targets": {
       "previousApp": "上一個 App",
@@ -7957,7 +7977,10 @@
       "copySublabel": "儲存 PNG 並複製到剪貼簿",
       "fallbackCli": "CLI",
       "fallbackTerminal": "終端機",
-      "fallbackBrowser": "瀏覽器"
+      "fallbackBrowser": "瀏覽器",
+      "assistant": "OpenWhispr 助理",
+      "assistantShort": "助理",
+      "assistantSublabel": "內建語音助理"
     },
     "errors": {
       "unsupportedPlatform": "螢幕標註尚不支援 Wayland",
@@ -7973,6 +7996,7 @@
       "pasteUnavailableBody": "無法自動貼上。請按 {{pasteKey}} 手動貼上。",
       "pasteFailedBody": "自動貼上失敗。請按 {{pasteKey}} 貼上截圖。",
       "activationFailedBody": "無法切換至 {{target}}。請按 {{pasteKey}} 在該處貼上截圖。"
-    }
+    },
+    "assistantDefaultPrompt": "請查看這張截圖。"
   }
 }

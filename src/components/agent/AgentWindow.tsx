@@ -65,7 +65,7 @@ import { AgentModal, type AgentModalGlow } from "./AgentModal";
 import { AgentMessageList } from "./AgentMessages";
 import { ToolCallCard } from "../chat/ChatMessage";
 import { SkillChip } from "../chat/SkillChip";
-import { SelectedContextBlock } from "./AgentContext";
+import { AttachedScreenChip, SelectedContextBlock } from "./AgentContext";
 
 // How long a spoken request waits for the press-time selection and screenshot.
 const PRESS_CAPTURE_WAIT_MS = 3000;
@@ -210,11 +210,35 @@ export default function AgentWindow() {
     setState(stateRef.current);
   }, []);
   const agentAllowed = usePolicyStore(isAgentAllowed);
+  const screenContextAllowed = usePolicyStore(isScreenContextAllowed);
   const policyStatus = usePolicyStore((policy) => policy.status);
   const policyResolved =
     policyStatus === "idle" || policyStatus === "managed" || policyStatus === "unmanaged";
   // An i18n key explaining why the assistant can't run, shown in the modal.
   const [refusal, setRefusal] = useState<string | null>(null);
+  const [screenCaptureSupported, setScreenCaptureSupported] = useState(true);
+  const [selectingRegion, setSelectingRegion] = useState(false);
+  const lastCaptureIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void window.electronAPI
+      ?.checkScreenRecordingAccess?.()
+      .then((access) => {
+        if (active && access) setScreenCaptureSupported(access.supported !== false);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const canSelectRegion =
+    agentAllowed && screenContextAllowed && screenCaptureSupported && !refusal;
+  const getActiveCaptureId = useCallback(
+    () => stateRef.current.attachment?.captureId ?? lastCaptureIdRef.current,
+    []
+  );
 
   // The sandboxed window can't resolve a session; policy follows main's account.
   useEffect(() => mirrorActiveAccountScope(), []);
@@ -223,7 +247,10 @@ export default function AgentWindow() {
     () => dispatch({ type: "notice", notice: "agentWindow.notices.regenerateFailed" }),
     [dispatch]
   );
-  const chat = useAgentChat({ onRegenerateFailed });
+  const chat = useAgentChat({
+    onRegenerateFailed,
+    getActiveCaptureId,
+  });
   const {
     busy: chatBusy,
     cancel: cancelTurn,
@@ -477,6 +504,9 @@ export default function AgentWindow() {
       const current = stateRef.current;
       const selectedContext = extras ? extras.selectedContext : current.selectedContext;
       const attachment = extras ? extras.attachment : current.attachment;
+      if (attachment?.captureId) {
+        lastCaptureIdRef.current = attachment.captureId;
+      }
       // A wake-word command can arrive while a reply runs; it waits rather
       // than being lost or cutting the reply off. A question waiting
       // meanwhile is answered on its card, never with the command, as with
@@ -757,10 +787,13 @@ export default function AgentWindow() {
     layout: state.layout,
     focus: surfaceFocus,
     ...(standalone ? { contentHeight: cardHeight } : {}),
-    // Only the pill that reads "Waiting for answer", or a notice, needs the wider window.
+    // Only the pill that reads "Waiting for answer", a notice, or the listening
+    // pill with the screen-region button needs the wider window.
     wide:
       state.layout === "pill" &&
-      (state.notice !== null || (pendingCard !== null && !listening && !transcribing)),
+      (state.notice !== null ||
+        (listening && canSelectRegion) ||
+        (pendingCard !== null && !listening && !transcribing)),
   });
 
   // Another app's selection and a screenshot, read at the press, ride with
@@ -772,7 +805,12 @@ export default function AgentWindow() {
       editTargetRef.current = card;
       cancelCaretDelivery();
       if (external) dispatch({ type: "setContext", context: null });
-      dispatch({ type: "setAttachment", attachment: null });
+      // An explicit user-attached region always supersedes automatic full-screen
+      // capture for this turn — never wipe it or double-capture the full desktop.
+      const hasManualAttachment = Boolean(stateRef.current.attachment?.manual);
+      if (!hasManualAttachment) {
+        dispatch({ type: "setAttachment", attachment: null });
+      }
       const selection = Promise.resolve(
         external
           ? window.electronAPI?.captureSelectedText?.({
@@ -824,9 +862,13 @@ export default function AgentWindow() {
               notice: "hooks.audioRecording.selectionEditing.unavailable",
             });
         });
-      const screenshot = captureRequestScreen().then((attachment) => {
-        if (isCurrent() && attachment) dispatch({ type: "setAttachment", attachment });
-      });
+      const screenshot = hasManualAttachment
+        ? Promise.resolve()
+        : captureRequestScreen().then((attachment) => {
+            if (isCurrent() && attachment && !stateRef.current.attachment?.manual) {
+              dispatch({ type: "setAttachment", attachment });
+            }
+          });
       pressCaptureRef.current = Promise.all([selection, screenshot]);
     },
     [cancelCaretDelivery, dispatch]
@@ -904,6 +946,10 @@ export default function AgentWindow() {
     droppedTakeRef.current = takeRef.current;
     pressRef.current += 1;
     pressCaptureRef.current = null;
+    if (lastCaptureIdRef.current || stateRef.current.attachment?.captureId) {
+      lastCaptureIdRef.current = null;
+      void window.electronAPI?.annotateClearAttachedCapture?.().catch(() => {});
+    }
     dispatch({ type: "setAttachment", attachment: null });
     dispatch({ type: "setContext", context: null });
     cancelTake();
@@ -1054,6 +1100,9 @@ export default function AgentWindow() {
       if (refuseIfRestricted()) return;
       setRefusal(null);
       if (!stateRef.current.visible) dispatch({ type: "show", layout: "pill", input: "voice" });
+      if (command.attachment?.captureId) {
+        lastCaptureIdRef.current = command.attachment.captureId;
+      }
       submit(command.text, false, {
         selectedContext: command.selectedContext
           ? { text: command.selectedContext.text, sourceMessageId: "", source: "external" }
@@ -1194,12 +1243,60 @@ export default function AgentWindow() {
     [readAloud.available, readAloud.speakingId, readAloud.toggle]
   );
 
+  const removeManualAttachment = useCallback(() => {
+    const captureId = stateRef.current.attachment?.captureId ?? null;
+    if (captureId && lastCaptureIdRef.current === captureId) {
+      lastCaptureIdRef.current = null;
+    }
+    dispatch({ type: "setAttachment", attachment: null });
+    if (captureId) {
+      void window.electronAPI?.annotateClearAttachedCapture?.(captureId).catch(() => {});
+    }
+  }, [dispatch]);
+
+  const handleSelectRegion = useCallback(async () => {
+    if (refuseIfRestricted() || !canSelectRegion || selectingRegion || busy) return;
+    // Reuse Keyboard's exact handoff: words spoken so far become the draft.
+    if (listening) voice.stop("draft");
+    openedByTakeRef.current = false;
+    nudge.cancel();
+    setSelectingRegion(true);
+    try {
+      const result = await window.electronAPI?.annotateOpenForAssistant?.();
+      if (result?.success && result.attachment) {
+        lastCaptureIdRef.current = result.attachment.captureId;
+        dispatch({ type: "setAttachment", attachment: result.attachment });
+        if (stateRef.current.input !== "keyboard") {
+          dispatch({ type: "useKeyboard", pending: Boolean(pendingCardRef.current) });
+        }
+      } else if (result?.error === "needs_relaunch") {
+        dispatch({ type: "notice", notice: "agentWindow.notices.screenRecordingRelaunch" });
+      } else if (result?.error === "permission_required") {
+        dispatch({ type: "notice", notice: "agentWindow.notices.screenRecordingRequired" });
+      }
+    } finally {
+      setSelectingRegion(false);
+    }
+  }, [
+    busy,
+    canSelectRegion,
+    dispatch,
+    listening,
+    nudge,
+    refuseIfRestricted,
+    selectingRegion,
+    voice,
+  ]);
+
   const handlePillAction = (button: AgentPillButton) => {
     switch (button) {
       case "expand":
         openedByTakeRef.current = false;
         nudge.cancel();
         dispatch({ type: "expand" });
+        return;
+      case "region":
+        void handleSelectRegion();
         return;
       case "mic":
         void startListening();
@@ -1272,9 +1369,21 @@ export default function AgentWindow() {
       />
     );
 
+  const pendingAttachment = (compact: boolean) =>
+    state.attachment?.manual ? (
+      <AttachedScreenChip
+        attachment={state.attachment}
+        onEdit={canSelectRegion && !busy ? () => void handleSelectRegion() : undefined}
+        onRemove={removeManualAttachment}
+        compact={compact}
+      />
+    ) : null;
+
   const pill = (placement: "compact" | "typing" | "modal") => (
     <AgentPill
-      controls={resolveAgentPillControls(placement, pillStatus(placement))}
+      controls={resolveAgentPillControls(placement, pillStatus(placement), {
+        canSelectRegion,
+      })}
       recording={voice.status === "recording"}
       readLevel={voice.readLevel}
       notice={placement === "typing" ? null : notice}
@@ -1286,6 +1395,7 @@ export default function AgentWindow() {
       }
       micUnavailableHint={micHint}
       micDisabled={micBlocked}
+      regionDisabled={selectingRegion || busy}
       expandCue={placement === "compact" && nudge.cue}
       inModal={placement === "modal"}
       onAction={handlePillAction}
@@ -1316,13 +1426,18 @@ export default function AgentWindow() {
   const composer = (inModal: boolean) => {
     const card = cardFor(inModal);
     const answering = card?.interaction === "questions" && card.key !== draftHeldCard;
+    const hasManualAttachment = Boolean(state.attachment?.manual);
     return (
       <AgentComposer
         draft={state.draft}
         onDraftChange={(draft) => dispatch({ type: "setDraft", draft })}
-        onSubmit={(text) =>
-          card && answering ? answerQuestion(card.key, text) : submit(text, true)
-        }
+        onSubmit={(text) => {
+          const finalText =
+            text.trim() || (hasManualAttachment ? t("annotate.assistantDefaultPrompt") : "");
+          if (!finalText) return;
+          if (card && answering) answerQuestion(card.key, finalText);
+          else submit(finalText, true);
+        }}
         placeholder={
           answering
             ? t("agentWindow.composer.answerPlaceholder")
@@ -1338,6 +1453,10 @@ export default function AgentWindow() {
         onStop={editingSelection || offersStop ? stopRequest : undefined}
         onClose={inModal ? () => void close() : undefined}
         onMic={inModal ? () => void startListening() : undefined}
+        onSelectRegion={canSelectRegion ? () => void handleSelectRegion() : undefined}
+        regionDisabled={selectingRegion || busy}
+        hasAttachment={hasManualAttachment}
+        onBackspaceEmpty={hasManualAttachment ? removeManualAttachment : undefined}
         micDisabled={micBlocked}
         micUnavailableHint={micHint}
         focused={
@@ -1352,6 +1471,9 @@ export default function AgentWindow() {
                 <SkillChip name={chat.pickedSkill.displayName} onRemove={chat.removePickedSkill} />
               </div>
             )}
+            {!inModal && state.attachment?.manual ? (
+              <div className="pb-2">{pendingAttachment(true)}</div>
+            ) : null}
             {!inModal && state.selectedContext ? (
               <div className="pb-2">{pendingContext(true)}</div>
             ) : null}
@@ -1403,6 +1525,9 @@ export default function AgentWindow() {
               <div className="flex flex-col items-center gap-2">
                 {state.input === "keyboard" && notice && (
                   <p className="self-start px-1 text-xs text-secondary">{notice}</p>
+                )}
+                {state.attachment?.manual && (
+                  <div className="w-full">{pendingAttachment(false)}</div>
                 )}
                 {state.selectedContext && <div className="w-full">{pendingContext(false)}</div>}
                 {state.input === "keyboard" ? (

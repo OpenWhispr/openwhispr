@@ -1,6 +1,6 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { CornerDownLeft, Mic, Square, X } from "../icons";
+import { CornerDownLeft, Mic, SelectRegion, Square, X } from "../icons";
 import { cn } from "../lib/utils";
 import { ICON_BUTTON } from "../chat/interactions/cardStyles";
 
@@ -18,6 +18,13 @@ interface AgentComposerProps {
   /** In the modal the composer carries Close and Mic; above the pill they are the pill's. */
   onClose?: () => void;
   onMic?: () => void;
+  /** Opens clean-crop screen region selection for this request. */
+  onSelectRegion?: () => void;
+  regionDisabled?: boolean;
+  /** True when a manual screen region is attached so Send works even with an empty draft. */
+  hasAttachment?: boolean;
+  /** Called on Backspace with an empty draft to clear the pending screen attachment. */
+  onBackspaceEmpty?: () => void;
   /** A take is still transcribing, or a reply is running. */
   micDisabled: boolean;
   /** Voice input is unavailable with this transcription provider. */
@@ -40,6 +47,10 @@ export function AgentComposer({
   onStop,
   onClose,
   onMic,
+  onSelectRegion,
+  regionDisabled = false,
+  hasAttachment = false,
+  onBackspaceEmpty,
   micDisabled,
   micUnavailableHint,
   focused,
@@ -48,7 +59,7 @@ export function AgentComposer({
 }: AgentComposerProps) {
   const { t } = useTranslation();
   const inputRef = useRef<HTMLTextAreaElement>(null);
-  const canSend = (answering || !busy) && draft.trim().length > 0;
+  const canSend = (answering || !busy) && (draft.trim().length > 0 || hasAttachment);
 
   useEffect(() => {
     if (!focused) return;
@@ -85,6 +96,15 @@ export function AgentComposer({
           if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
             event.preventDefault();
             submit();
+          } else if (
+            event.key === "Backspace" &&
+            !draft &&
+            hasAttachment &&
+            onBackspaceEmpty &&
+            !event.nativeEvent.isComposing
+          ) {
+            event.preventDefault();
+            onBackspaceEmpty();
           }
         }}
         placeholder={placeholder}
@@ -104,6 +124,18 @@ export function AgentComposer({
             className={ICON_BUTTON}
           >
             <X size={16} />
+          </button>
+        )}
+        {onSelectRegion && (
+          <button
+            type="button"
+            onClick={onSelectRegion}
+            disabled={regionDisabled}
+            aria-label={t("agentWindow.actions.selectScreenRegion")}
+            title={t("agentWindow.actions.selectScreenRegion")}
+            className={ICON_BUTTON}
+          >
+            <SelectRegion size={16} />
           </button>
         )}
         <div className="ms-auto flex items-center gap-2">

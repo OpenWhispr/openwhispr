@@ -1466,7 +1466,10 @@ class IPCHandlers {
     // different account or workspace retires it once it is learned.
     if (!token) {
       if (!provenGuest) this._retireAccountProductStreams?.(this.databaseManager.activeAccountId);
-      if (!provenGuest) this.windowManager.annotateWindow?.dismiss();
+      if (!provenGuest) {
+        this.windowManager.annotateWindow?.dismiss();
+        this.windowManager.annotateWindow?.clearAttachedCapture();
+      }
       this._retireEnterpriseAudio?.(false, "accountChanged");
       this._enterpriseAudioOwner = null;
     }
@@ -3106,6 +3109,25 @@ class IPCHandlers {
           error: "unavailable",
         }
     );
+    ipcMain.handle(
+      "annotate-open-for-assistant",
+      (event) =>
+        this.windowManager.annotateWindow?.openForAssistantAttach(event) ?? {
+          success: false,
+          error: "unavailable",
+        }
+    );
+    ipcMain.handle("annotate-clear-attached-capture", (event, captureId) =>
+      Boolean(this.windowManager.annotateWindow?.clearAttachedCaptureFromRenderer(event, captureId))
+    );
+    ipcMain.handle(
+      "annotate-send-to-app",
+      (event, payload) =>
+        this.windowManager.annotateWindow?.deliverAttachedCapture(event, payload) ?? {
+          success: false,
+          error: "unavailable",
+        }
+    );
     ipcMain.handle("get-saved-captures-count", (event) => {
       if (!isFromWindow(event, this.windowManager.controlPanelWindow)) return 0;
       try {
@@ -4641,6 +4663,7 @@ class IPCHandlers {
         }
         this.windowManager.retireMeetingNotificationScope();
         this.windowManager.annotateWindow?.dismiss();
+        this.windowManager.annotateWindow?.clearAttachedCapture();
         this._cancelCalendarAuthorizations();
       }
       if (accountChanged) {

@@ -474,6 +474,18 @@ const ChevronsUpDownMark = glyph(
   </>
 );
 
+// Voice Assistant screen-region selector: viewfinder corners with a subtle center crosshair.
+const SelectRegionMark = glyph(
+  <>
+    <path d="M3.5 8V5.5a2 2 0 0 1 2-2H8" />
+    <path d="M16 3.5h2.5a2 2 0 0 1 2 2V8" />
+    <path d="M20.5 16v2.5a2 2 0 0 1-2 2H16" />
+    <path d="M8 20.5H5.5a2 2 0 0 1-2-2V16" />
+    <path d="M9.5 12h5" />
+    <path d="M12 9.5v5" />
+  </>
+);
+
 export const ChevronsUpDown = createIcon("chevrons-up-down", ChevronsUpDownMark);
 export const Circle = createIcon("circle", CircleMark);
 export const ArrowUp = createIcon("arrow-up", ArrowUpMark);
@@ -500,6 +512,7 @@ export const ListChecks = createIcon("list-checks", ListChecksMark);
 export const ListEnd = createIcon("list-end", ListEndMark);
 export const ListOrdered = createIcon("list-ordered", ListOrderedMark);
 export const Quote = createIcon("quote", QuoteMark);
+export const SelectRegion = createIcon("select-region", SelectRegionMark);
 export const SkillStack = createIcon("skill-stack", SkillStackMark);
 export const Strikethrough = createIcon("strikethrough", StrikethroughMark);
 export const Table = createIcon("table", TableMark);
