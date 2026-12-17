@@ -135,5 +135,5 @@ export type InferenceScope = keyof typeof INFERENCE_SCOPES;
  * keep an old cloud provider, so catalog repairs must leave them alone.
  */
 export function usesCloudModelCatalog(mode: unknown): boolean {
-  return mode === "providers" || false;
+  return mode === "providers";
 }

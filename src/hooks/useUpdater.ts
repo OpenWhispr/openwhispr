@@ -218,11 +218,7 @@ export function useUpdater() {
 
     updateGlobalState({ isDownloading: true, downloadProgress: 0 });
     try {
-      const result = await window.electronAPI.downloadUpdate();
-      if (!result.success && result.code) {
-        throw Object.assign(new Error(result.message), { code: result.code });
-      }
-      return result;
+      return await window.electronAPI.downloadUpdate();
     } catch (error) {
       updateGlobalState({ isDownloading: false });
       throw error;
@@ -242,10 +238,7 @@ export function useUpdater() {
     }, 10000);
     installTimeout = timer;
     try {
-      const result = await window.electronAPI.installUpdate();
-      if (!result.success && result.code) {
-        throw Object.assign(new Error(result.message), { code: result.code });
-      }
+      await window.electronAPI.installUpdate();
     } catch (error) {
       if (installTimeout === timer) updateGlobalState({ isInstalling: false });
       throw error;
