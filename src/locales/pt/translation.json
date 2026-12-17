@@ -1948,11 +1948,11 @@
         "standard": "Revisão padrão do ditado",
         "included": "Incluída no modelo de ditado. Não é necessário um modelo de revisão separado.",
         "advanced": "Revisão avançada",
-        "summary": "Provedor salvo para instruções personalizadas e tom e estilo",
-        "advancedHelp": "O AssemblyAI faz a revisão padrão. Escolha o provedor que o OpenWhispr usa quando suas instruções ou seu tom e estilo exigem uma revisão adicional.",
+        "summary": "Provedor salvo para instruções personalizadas, tom e estilo e transformações",
+        "advancedHelp": "O AssemblyAI faz a revisão padrão. Escolha o provedor que o OpenWhispr usa quando suas instruções, seu tom e estilo ou as transformações exigem um modelo separado.",
         "saved": "Salvo",
         "modelNeeded": "É necessário um modelo de revisão local",
-        "modelHelp": "Escolha e baixe um modelo local para aplicar seu tom ou suas instruções. O AssemblyAI faz a revisão padrão."
+        "modelHelp": "Escolha e baixe um modelo local para aplicar seu tom, suas instruções ou as transformações. O AssemblyAI faz a revisão padrão."
       },
       "enableTextCleanup": "Ativar limpeza de texto",
       "enableTextCleanupDescription": "A IA remove palavras de preenchimento, corrige gramática e pontuação",
@@ -2303,6 +2303,11 @@
       "translationHotkey": {
         "title": "Atalho de Tradução",
         "description": "Dite em qualquer idioma: o texto colado sai traduzido"
+      },
+      "transformHotkeys": {
+        "title": "Atalhos de transformações",
+        "description": "Atalhos ativos atribuídos a transformações de texto em Escrita.",
+        "manage": "Gerenciar em Escrita"
       }
     },
     "permissions": {
@@ -8080,7 +8085,10 @@
       "replaceFailedTitle": "Não foi possível substituir a seleção",
       "heldKeys": "Solte as teclas e clique em Tentar novamente para colar o texto reescrito.",
       "copiedToClipboard": "O texto reescrito foi copiado para a área de transferência.",
-      "replaceFailed": "Não foi possível colar sobre a seleção. Você pode ver e copiar o resultado abaixo."
+      "replaceFailed": "Não foi possível colar sobre a seleção. Você pode ver e copiar o resultado abaixo.",
+      "removeShortcutTitle": "Não foi possível remover o atalho",
+      "removeShortcutFailed": "Falha ao remover o atalho. Tente novamente.",
+      "deleteFailed": "Não foi possível excluir esta transformação porque não foi possível remover o atalho dela. Tente novamente."
     },
     "presets": {
       "polish": {

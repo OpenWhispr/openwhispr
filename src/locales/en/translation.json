@@ -2756,11 +2756,11 @@
         "standard": "Standard dictation cleanup",
         "included": "Included with your dictation model. No separate cleanup model is needed.",
         "advanced": "Advanced cleanup",
-        "summary": "Saved provider for custom prompts and Tone & Style",
-        "advancedHelp": "AssemblyAI handles standard dictation cleanup. Choose which provider OpenWhispr uses when a custom prompt or Tone & Style needs a separate cleanup pass.",
+        "summary": "Saved provider for custom prompts, Tone & Style, and transforms",
+        "advancedHelp": "AssemblyAI handles standard dictation cleanup. Choose which provider OpenWhispr uses when a custom prompt, Tone & Style, or a transform needs a separate cleanup model.",
         "saved": "Saved",
         "modelNeeded": "Local cleanup model needed",
-        "modelHelp": "Choose and download a local cleanup model to apply your tone or custom prompt. AssemblyAI provides standard cleanup."
+        "modelHelp": "Choose and download a local cleanup model to apply your tone, custom prompt, or transforms. AssemblyAI provides standard cleanup."
       },
       "enableTextCleanup": "Enable text cleanup",
       "enableTextCleanupDescription": "Use AI to remove filler words, fix grammar, and polish punctuation",
@@ -3111,6 +3111,11 @@
       "translationHotkey": {
         "title": "Translation Hotkey",
         "description": "Dictate in any language — the pasted text comes out translated"
+      },
+      "transformHotkeys": {
+        "title": "Transform Shortcuts",
+        "description": "Active shortcuts assigned to text transforms in Writing.",
+        "manage": "Manage in Writing"
       }
     },
     "permissions": {
@@ -8050,7 +8055,10 @@
       "replaceFailedTitle": "Couldn't replace selection",
       "heldKeys": "Release held keys and click Retry to paste the rewritten text.",
       "copiedToClipboard": "The rewritten text was copied to your clipboard instead.",
-      "replaceFailed": "Couldn't paste over the selection. You can view and copy the rewrite below."
+      "replaceFailed": "Couldn't paste over the selection. You can view and copy the rewrite below.",
+      "removeShortcutTitle": "Couldn’t Remove Shortcut",
+      "removeShortcutFailed": "Failed to remove the shortcut. Please try again.",
+      "deleteFailed": "Couldn’t delete this transform because its shortcut couldn’t be removed. Please try again."
     },
     "presets": {
       "polish": {

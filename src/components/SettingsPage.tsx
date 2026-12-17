@@ -3811,6 +3811,11 @@ EOF`,
         active={activeSection === "hotkeys"}
         linuxPttAvailable={linuxPttAvailable}
         showAlertDialog={showAlertDialog}
+        onOpenTransforms={() => {
+          const { openVocabulary, setSettingsOpen } = navigation.getState();
+          openVocabulary?.("transforms");
+          setSettingsOpen(false);
+        }}
       />
       <LlmsKeepAlive navigation={navigation} />
       <SystemUpdates

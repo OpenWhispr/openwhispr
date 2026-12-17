@@ -493,16 +493,43 @@ class HotkeyManager extends EventEmitter {
     return result;
   }
 
-  unregisterSlot(slotName) {
+  unregisterSlot(slotName, { forceBackendCleanup = false } = {}) {
     const slot = this.slots.get(slotName);
-    if (!slot || !(slot.hotkeys?.length || slot.accelerators?.length)) return;
+    const hasInMemoryBinding = Boolean(slot && (slot.hotkeys?.length || slot.accelerators?.length));
+    const hasPersistentBackend =
+      slotName !== "cancel" &&
+      Boolean(
+        (this.useKDE && typeof this.kdeManager?.unregisterKeybinding === "function") ||
+        (this.useGnome && typeof this.gnomeManager?.unregisterKeybinding === "function") ||
+        (this.useCosmic && typeof this.cosmicManager?.unregisterKeybinding === "function") ||
+        (this.useHyprland && typeof this.hyprlandManager?.unregisterKeybinding === "function")
+      );
+    if (!hasInMemoryBinding && !(forceBackendCleanup && hasPersistentBackend)) {
+      if (isTransformSlot(slotName)) {
+        this.slots.delete(slotName);
+        this.gnomeManager?.slotCallbacks?.delete?.(slotName);
+        this.linuxDbusService?.clearSlotCallback?.(slotName);
+      }
+      return;
+    }
+
+    const cleanupSlotState = () => {
+      if (slot) {
+        slot.hotkeys = [];
+        slot.accelerators = [];
+      }
+      if (isTransformSlot(slotName)) {
+        this.slots.delete(slotName);
+        this.gnomeManager?.slotCallbacks?.delete?.(slotName);
+        this.linuxDbusService?.clearSlotCallback?.(slotName);
+      }
+    };
 
     const clearOnResult = (promise, backendLabel) =>
       promise
         .then((result) => {
           if (result === false) return false;
-          slot.hotkeys = [];
-          slot.accelerators = [];
+          cleanupSlotState();
           return true;
         })
         .catch((err) => {
@@ -514,11 +541,11 @@ class HotkeyManager extends EventEmitter {
         });
 
     if (slotName !== "cancel") {
-      if (this.useKDE && this.kdeManager) {
+      if (this.useKDE && typeof this.kdeManager?.unregisterKeybinding === "function") {
         return clearOnResult(this.kdeManager.unregisterKeybinding(slotName), "KDE");
       }
 
-      if (this.useGnome && this.gnomeManager) {
+      if (this.useGnome && typeof this.gnomeManager?.unregisterKeybinding === "function") {
         const unbind =
           slotName === "dictation"
             ? this.gnomeManager
@@ -528,11 +555,11 @@ class HotkeyManager extends EventEmitter {
         return clearOnResult(unbind, "GNOME");
       }
 
-      if (this.useCosmic && this.cosmicManager) {
+      if (this.useCosmic && typeof this.cosmicManager?.unregisterKeybinding === "function") {
         return clearOnResult(this.cosmicManager.unregisterKeybinding(slotName), "COSMIC");
       }
 
-      if (this.useHyprland && this.hyprlandManager) {
+      if (this.useHyprland && typeof this.hyprlandManager?.unregisterKeybinding === "function") {
         return clearOnResult(this.hyprlandManager.unregisterKeybinding(slotName), "Hyprland");
       }
     }
@@ -544,7 +571,7 @@ class HotkeyManager extends EventEmitter {
     }
 
     // Release what was actually registered; native-listener entries are null.
-    for (const accel of slot.accelerators || []) {
+    for (const accel of slot?.accelerators || []) {
       if (!accel) continue;
       try {
         globalShortcut.unregister(accel);
@@ -552,8 +579,7 @@ class HotkeyManager extends EventEmitter {
         // already unregistered
       }
     }
-    slot.hotkeys = [];
-    slot.accelerators = [];
+    cleanupSlotState();
   }
 
   // Primary (first) hotkey for a slot — back-compat for callers that expect a
@@ -1881,6 +1907,12 @@ class HotkeyManager extends EventEmitter {
       `[HotkeyManager] ${backend} keybinding failed for "${hotkey}", trying fallbacks via ${backend} native...`
     );
     for (const fallback of FALLBACK_HOTKEYS) {
+      if (this._findSlotConflict("dictation", fallback)) {
+        debugLogger.log(
+          `[HotkeyManager] Skipping ${backend} fallback hotkey "${fallback}" (used by another slot)`
+        );
+        continue;
+      }
       const success = await registerFn(fallback);
       if (success) {
         this.currentHotkey = fallback;

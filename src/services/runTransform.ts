@@ -12,6 +12,7 @@ import {
 } from "../stores/enterpriseIdentityStore";
 import { resolveModeProvider } from "../helpers/dictationRouting";
 import { createSelectionCompletionMarker } from "../helpers/selectionEditing";
+import { stripThinkingTags } from "../helpers/stripThinking";
 import {
   TRANSFORM_LOCAL_RESPONSE_FORMAT,
   buildHostedTransformSystemPrompt,
@@ -98,8 +99,7 @@ export async function runTransformOnText({
   }
 
   const local = provider === "local";
-  const usesJsonResponse = local;
-  const marker = usesJsonResponse ? "" : createSelectionCompletionMarker();
+  const marker = local ? "" : createSelectionCompletionMarker();
   const dictionary = getLlmDictionaryWords(settings, { includeTriggers: true });
   const toneSentence = transform.respectToneStyle
     ? transformToneSentence(
@@ -112,7 +112,7 @@ export async function runTransformOnText({
       )
     : "";
 
-  const systemPrompt = usesJsonResponse
+  const systemPrompt = local
     ? buildLocalTransformSystemPrompt({
         instruction: transform.instruction,
         dictionary,
@@ -124,6 +124,7 @@ export async function runTransformOnText({
         completionMarker: marker,
       });
 
+  const requestId = crypto.randomUUID();
   const config: ReasoningConfig = {
     inferenceScope: "dictationCleanup",
     provider,
@@ -148,29 +149,30 @@ export async function runTransformOnText({
           },
         }
       : {}),
-    requestId: crypto.randomUUID(),
+    requestId,
   };
 
-  const requestId = config.requestId!;
   const releaseRequest = trackRequest(requestId);
   const cancel = (): void => {
     cancelRequest(requestId);
     if (local) void window.electronAPI?.cancelLocalReasoning?.(requestId);
     if (provider === "openwhispr") void window.electronAPI?.cancelCloudReason?.();
+    if (provider === "anthropic") window.electronAPI?.cancelAnthropicReasoning?.(requestId);
   };
 
   try {
     signal.throwIfAborted();
     signal.addEventListener("abort", cancel, { once: true });
     const result = await ReasoningService.processText(
-      buildTransformUserPrompt(transform.instruction, selectedText, { local: usesJsonResponse }),
+      buildTransformUserPrompt(transform.instruction, selectedText, { local }),
       model,
       getAgentName(),
       config
     );
     signal.throwIfAborted();
-    return extractTransformReplacement(result, {
-      local: usesJsonResponse,
+    const cleaned = local ? result : stripThinkingTags(result);
+    return extractTransformReplacement(cleaned, {
+      local,
       completionMarker: marker,
     });
   } finally {

@@ -2756,11 +2756,11 @@
         "standard": "Standardbereinigung für Diktate",
         "included": "Im Diktiermodell enthalten. Ein separates Modell ist dafür nicht erforderlich.",
         "advanced": "Erweiterte Bereinigung",
-        "summary": "Gespeicherter Anbieter für eigene Prompts und Ton & Stil",
-        "advancedHelp": "AssemblyAI übernimmt die Standardbereinigung. Wähle den Anbieter, den OpenWhispr für eigene Prompts oder Ton & Stil verwendet.",
+        "summary": "Gespeicherter Anbieter für eigene Prompts, Ton & Stil und Transforms",
+        "advancedHelp": "AssemblyAI übernimmt die Standardbereinigung. Wähle den Anbieter, den OpenWhispr für eigene Prompts, Ton & Stil oder Transforms verwendet.",
         "saved": "Gespeichert",
         "modelNeeded": "Lokales Bereinigungsmodell erforderlich",
-        "modelHelp": "Wähle ein lokales Modell und lade es herunter, um deinen Ton oder eigenen Prompt anzuwenden. AssemblyAI übernimmt die Standardbereinigung."
+        "modelHelp": "Wähle ein lokales Modell und lade es herunter, um deinen Ton, eigenen Prompt oder Transforms anzuwenden. AssemblyAI übernimmt die Standardbereinigung."
       },
       "enableTextCleanup": "Textbereinigung aktivieren",
       "enableTextCleanupDescription": "KI entfernt Füllwörter, korrigiert Grammatik und Zeichensetzung",
@@ -3111,6 +3111,11 @@
       "translationHotkey": {
         "title": "Übersetzungs-Hotkey",
         "description": "Diktiere in beliebiger Sprache — der eingefügte Text kommt übersetzt heraus"
+      },
+      "transformHotkeys": {
+        "title": "Transform-Tastenkürzel",
+        "description": "Aktive Tastenkürzel für Text-Transforms unter Schreiben.",
+        "manage": "In Schreiben verwalten"
       }
     },
     "permissions": {
@@ -8027,7 +8032,7 @@
     },
     "deleteDialog": {
       "title": "„{{name}}“ löschen?",
-      "description": "Dieser Transform und sein Kurzbefehl werden entfernt."
+      "description": "Dieser Transform und sein Tastenkürzel werden entfernt."
     },
     "toasts": {
       "created": "Transform „{{name}}“ erstellt",
@@ -8050,7 +8055,10 @@
       "replaceFailedTitle": "Auswahl konnte nicht ersetzt werden",
       "heldKeys": "Lasse gedrückte Tasten los und klicke auf Wiederholen, um den Text einzufügen.",
       "copiedToClipboard": "Der umgeschriebene Text wurde stattdessen in die Zwischenablage kopiert.",
-      "replaceFailed": "Konnte die Auswahl nicht ersetzen. Du kannst das Ergebnis unten ansehen und kopieren."
+      "replaceFailed": "Konnte die Auswahl nicht ersetzen. Du kannst das Ergebnis unten ansehen und kopieren.",
+      "removeShortcutTitle": "Tastenkürzel konnte nicht entfernt werden",
+      "removeShortcutFailed": "Das Tastenkürzel konnte nicht entfernt werden. Bitte versuche es erneut.",
+      "deleteFailed": "Dieser Transform konnte nicht gelöscht werden, da sein Tastenkürzel nicht entfernt werden konnte. Bitte versuche es erneut."
     },
     "presets": {
       "polish": {

@@ -51,6 +51,7 @@ async function mount(t, { settings = {}, api = {} } = {}) {
   const runs = [];
   const scopeListeners = new Set();
   let runTransform = null;
+  let cancelPreparation = null;
   globalThis.__transform = {
     manager: null,
     run(options) {
@@ -97,6 +98,10 @@ async function mount(t, { settings = {}, api = {} } = {}) {
         onStopDictation: noopDispose,
         onRunTransform: (handler) => {
           runTransform = handler;
+          return () => {};
+        },
+        onCancelDictationPreparation: (handler) => {
+          cancelPreparation = handler;
           return () => {};
         },
         onActiveAccountScopeChanged: (listener) => {
@@ -157,6 +162,7 @@ async function mount(t, { settings = {}, api = {} } = {}) {
     lifecycles: () =>
       calls.filter(([name]) => name === "dictationLifecycleStateChanged").map(([, state]) => state),
     press: (transformId = "polish") => settle(() => runTransform({ transformId })),
+    cancelPreparation: () => settle(() => cancelPreparation?.()),
     broadcastScope: (scope) => settle(() => scopeListeners.forEach((listener) => listener(scope))),
   };
 }
@@ -332,3 +338,15 @@ for (const floatingIconAutoHide of [false, true]) {
     assert.deepEqual(h.calls, floatingIconAutoHide ? [["hideWindow", { onlyIfIdle: true }]] : []);
   });
 }
+
+test("cancel-dictation-preparation does not poison an active transform run", async (t) => {
+  const h = await mount(t);
+  await h.press();
+  await h.cancelPreparation();
+  assert.equal(h.runs[0].signal.aborted, false);
+  await h.settle(() => h.runs[0].resolve("the text"));
+  assert.deepEqual(
+    h.calls.filter(([name]) => name === "replaceSelectedText"),
+    [["replaceSelectedText", "session-1", "the text", { restoreClipboard: true }]]
+  );
+});

@@ -86,7 +86,7 @@ test("renaming a transform tells main the name its shortcut goes by", async (t) 
   store.getState().updateCustomTransform("custom_formal", { name: "Formal" });
   store.getState().updateCustomTransform("custom_formal", { instructions: "Be formal." });
 
-  assert.deepEqual(updates, [["custom_formal", "F7", "Formal"]]);
+  assert.deepEqual(updates, [["custom_formal", "F7", "Formal", { labelOnly: true }]]);
 });
 
 test("a transform whose shortcut can't be released isn't deleted", async (t) => {
@@ -124,11 +124,60 @@ test("launch names the user's transforms for main and drops shortcuts with no tr
   await initializeSettings();
 
   assert.deepEqual(updates, [
-    ["custom_formal", "F7", "Make formal"],
-    ["custom_polish", "F8", "Polish copy"],
+    ["custom_formal", "F7", "Make formal", { labelOnly: true }],
+    ["custom_polish", "F8", "Polish copy", { labelOnly: true }],
     ["custom_gone", ""],
   ]);
   const kept = { polish: "F6", custom_formal: "F7", custom_polish: "F8" };
   assert.deepEqual(store.getState().transformHotkeys, kept);
   assert.deepEqual(saved("transformHotkeys"), kept);
+});
+
+test("addCustomTransform returns null once at the 50-transform cap", async (t) => {
+  const full = Array.from({ length: 50 }, (_, index) => ({
+    id: `custom_${index}`,
+    name: `T${index}`,
+    instructions: "Rewrite",
+    respectToneStyle: false,
+  }));
+  const { store } = await loadStore(t, { transforms: full });
+
+  const added = store.getState().addCustomTransform({
+    name: "Overflow",
+    instructions: "Should not persist",
+    respectToneStyle: false,
+  });
+
+  assert.equal(added, null);
+  assert.equal(store.getState().customTransforms.length, 50);
+});
+
+test("launch keeps a transform created in another window during hydration instead of pruning its shortcut", async (t) => {
+  let resolveHotkeys;
+  const { store, initializeSettings, updates } = await loadStore(t, {
+    transforms: [POLISH],
+    api: {
+      getTransformHotkeys: () =>
+        new Promise((resolve) => {
+          resolveHotkeys = resolve;
+        }),
+    },
+  });
+
+  const initPromise = initializeSettings();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+
+  // Another window writes a new transform to localStorage before getTransformHotkeys resolves.
+  const added = {
+    id: "custom_other_window",
+    name: "Other Window",
+    instructions: "Rewrite",
+    respectToneStyle: false,
+  };
+  globalThis.localStorage.setItem("customTransforms", JSON.stringify([POLISH, added]));
+  resolveHotkeys({ custom_other_window: "F9" });
+  await initPromise;
+
+  assert.deepEqual(updates, [["custom_other_window", "F9", "Other Window", { labelOnly: true }]]);
+  assert.deepEqual(store.getState().transformHotkeys, { custom_other_window: "F9" });
 });

@@ -946,7 +946,7 @@ function DictionaryPage({
       <div
         className={cn(
           PAGE_CONTENT_WIDTH_CLASS,
-          "flex flex-col items-stretch justify-between gap-3 px-6 pt-6 @[880px]/dictionary:flex-row @[880px]/dictionary:items-center"
+          "flex flex-col items-stretch justify-between gap-3 px-6 pt-6 @[880px]/dictionary:flex-row @[880px]/dictionary:flex-wrap @[880px]/dictionary:items-center"
         )}
       >
         <TabsList
@@ -1001,18 +1001,20 @@ function DictionaryPage({
             onNewSnippet={() => setCreateSnippetRequest((count) => count + 1)}
           />
         )}
-        {tab === "transforms" && customTransformCount < MAX_CUSTOM_TRANSFORMS && (
-          <div className="flex min-w-0 items-center justify-end">
-            <Button
-              size="sm"
-              onClick={() => setCreateTransformRequest((count) => count + 1)}
-              className="h-8 gap-1.5 px-3.5 text-xs"
-            >
-              <Plus size={14} />
-              {t("transforms.newTransform")}
-            </Button>
-          </div>
-        )}
+        {tab === "transforms" &&
+          customTransformCount > 0 &&
+          customTransformCount < MAX_CUSTOM_TRANSFORMS && (
+            <div className="flex min-w-0 items-center justify-end">
+              <Button
+                size="sm"
+                onClick={() => setCreateTransformRequest((count) => count + 1)}
+                className="h-8 gap-1.5 px-3.5 text-xs"
+              >
+                <Plus size={14} />
+                {t("transforms.newTransform")}
+              </Button>
+            </div>
+          )}
       </div>
 
       <TabsContent
@@ -1200,6 +1202,7 @@ function DictionaryPage({
             <TransformsView
               onOpenCleanupSettings={() => onOpenCleanupSettings?.()}
               createRequest={createTransformRequest}
+              onCreateRequestHandled={() => setCreateTransformRequest(0)}
             />
           </Suspense>
         )}

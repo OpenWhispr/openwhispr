@@ -7,16 +7,18 @@ interface WaylandShortcutSetupInfoProps {
   /** Null when the caller shows the commands itself. */
   command?: string | null;
   description?: string;
+  className?: string;
 }
 
 export default function WaylandShortcutSetupInfo({
   command = "open-whispr --toggle-dictation",
   description,
+  className = "mt-3",
 }: WaylandShortcutSetupInfoProps) {
   const { t } = useTranslation();
 
   return (
-    <InfoBox variant="warning" className="mt-3">
+    <InfoBox variant="warning" className={className}>
       <div className="flex items-start gap-3">
         <Info className="w-5 h-5 flex-shrink-0 mt-0.5 text-amber-solid" />
         <div className="flex-1 min-w-0">

@@ -262,10 +262,23 @@ test("mapTransformCaptureFailure maps capture statuses and error codes cleanly",
 });
 
 test("the compositor command shown for a transform is the one the D-Bus service answers", async () => {
-  const { buildTransformBindCommand } = await loadTransforms();
+  const { buildTransformBindCommand, buildTransformConflictSlots } = await loadTransforms();
   const { buildToggleCommand } = require("../../src/helpers/linuxDbusService");
   assert.equal(
     buildTransformBindCommand("custom_1"),
     buildToggleCommand(transformSlots.toTransformSlot("custom_1"))
   );
+  assert.throws(() => buildTransformBindCommand("bad;id"));
+
+  const t = (_k, o) => o?.defaultValue ?? _k;
+  const slots = buildTransformConflictSlots(
+    { polish: "F6", custom_1: "F7" },
+    [
+      { id: "polish", name: "Polish", instructions: "x", presetId: "polish" },
+      { id: "custom_1", name: "Formal", instructions: "y" },
+    ],
+    t,
+    "polish"
+  );
+  assert.deepEqual(slots, [{ label: "Formal", hotkey: "F7" }]);
 });

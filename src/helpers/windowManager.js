@@ -1178,13 +1178,19 @@ class WindowManager {
     this._sendDictationToggle("toggle-translation", "translation");
   }
 
+  canRunTransform(transformId) {
+    if (!isValidTransformId(transformId)) return false;
+    if (this._onboardingActive) return false;
+    if (this.hotkeyManager.isInListeningMode()) return false;
+    if (this.isDictationActive()) return false;
+    if (this.macCompoundPushState?.active || this.winPushState?.active) return false;
+    if (this.agentWindow?.blocksSelectionTransforms()) return false;
+    if (!this.mainWindow || this.mainWindow.isDestroyed()) return false;
+    return true;
+  }
+
   async sendRunTransform(transformId) {
-    if (!isValidTransformId(transformId)) return;
-    if (this._onboardingActive) return;
-    if (this.hotkeyManager.isInListeningMode()) return;
-    if (this.isDictationActive()) return;
-    if (this.agentWindow?.blocksSelectionTransforms()) return;
-    if (!this.mainWindow || this.mainWindow.isDestroyed()) return;
+    if (!this.canRunTransform(transformId)) return;
 
     const targetPidPromise = this.textEditMonitor?.captureTargetPid?.();
     void this.selectionManager?.captureTarget?.({ force: true });
@@ -1195,7 +1201,7 @@ class WindowManager {
     if (targetPidPromise) {
       await targetPidPromise.catch(() => {});
     }
-    if (!this.mainWindow || this.mainWindow.isDestroyed()) return;
+    if (!this.canRunTransform(transformId)) return;
     this.mainWindow.webContents.send("run-transform", { transformId });
   }
 

@@ -1984,11 +1984,11 @@
         "standard": "標準聽寫整理",
         "included": "已包含在聽寫模型中，無需另外設定整理模型。",
         "advanced": "進階整理",
-        "summary": "為自訂提示詞和語氣與風格儲存的服務供應商",
-        "advancedHelp": "AssemblyAI 負責標準聽寫整理。請選擇 OpenWhispr 在套用自訂提示詞或語氣與風格時使用的服務供應商。",
+        "summary": "為自訂提示詞、語氣與風格以及文字變換儲存的服務供應商",
+        "advancedHelp": "AssemblyAI 負責標準聽寫整理。請選擇 OpenWhispr 在套用自訂提示詞、語氣與風格或文字變換時使用的服務供應商。",
         "saved": "已儲存",
         "modelNeeded": "需要本機整理模型",
-        "modelHelp": "請選擇並下載本機整理模型，以套用所選語氣或自訂提示詞。標準整理由 AssemblyAI 提供。"
+        "modelHelp": "請選擇並下載本機整理模型，以套用所選語氣、自訂提示詞或文字變換。標準整理由 AssemblyAI 提供。"
       },
       "enableTextCleanup": "啟用文字整理",
       "enableTextCleanupDescription": "AI 移除語助詞，修正文法和標點",
@@ -2339,6 +2339,11 @@
       "translationHotkey": {
         "title": "翻譯快捷鍵",
         "description": "用任何語言聽寫——貼上的文字會自動翻譯"
+      },
+      "transformHotkeys": {
+        "title": "文字變換快捷鍵",
+        "description": "在「寫作」中為文字變換指派的作用中快捷鍵。",
+        "manage": "在寫作中管理"
       }
     },
     "permissions": {
@@ -8027,7 +8032,7 @@
     },
     "deleteDialog": {
       "title": "刪除「{{name}}」？",
-      "description": "將刪除此變換及其快速鍵。"
+      "description": "將刪除此變換及其快捷鍵。"
     },
     "toasts": {
       "created": "已建立變換「{{name}}」",
@@ -8050,7 +8055,10 @@
       "replaceFailedTitle": "無法取代選取文字",
       "heldKeys": "請放開按鍵並點擊「重試」以貼上改寫結果。",
       "copiedToClipboard": "改寫後的文字已複製到剪貼簿。",
-      "replaceFailed": "無法貼上覆蓋選取範圍。你可以在下方檢視並複製改寫結果。"
+      "replaceFailed": "無法貼上覆蓋選取範圍。你可以在下方檢視並複製改寫結果。",
+      "removeShortcutTitle": "無法移除快捷鍵",
+      "removeShortcutFailed": "移除快捷鍵失敗，請再試一次。",
+      "deleteFailed": "由於無法移除其快捷鍵，無法刪除此文字變換，請再試一次。"
     },
     "presets": {
       "polish": {

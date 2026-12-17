@@ -332,7 +332,7 @@ for (const [label, backend, hotkey] of [
   });
 }
 
-test("a transform rename relabels its slot without rebinding the key", async () => {
+test("a transform rename relabels its slot without rebinding the key or emitting hotkey-loaded", async () => {
   const bindings = [];
   hotkeyManager = Object.assign(new HotkeyManager(), {
     useKDE: true,
@@ -342,12 +342,13 @@ test("a transform rename relabels its slot without rebinding the key", async () 
   });
   const loaded = [];
   hotkeyManager.on("hotkey-loaded", () => loaded.push(true));
-  const update = (label) => handlers.get("update-transform-hotkey")({}, "custom_1", "F7", label);
+  const update = (label, options) =>
+    handlers.get("update-transform-hotkey")({}, "custom_1", "F7", label, options);
 
   assert.deepEqual(await update("Formal"), { success: true });
-  assert.deepEqual(await update("Very formal"), { success: true });
+  assert.deepEqual(await update("Very formal", { labelOnly: true }), { success: true });
 
   assert.deepEqual(bindings, [["transform:custom_1", "F7"]]);
-  assert.equal(loaded.length, 1, "a held dictation hotkey survives the rename");
+  assert.equal(loaded.length, 0, "transform updates never consume the startup hotkey-loaded event");
   assert.equal(hotkeyManager.slots.get("transform:custom_1").label, "Very formal");
 });

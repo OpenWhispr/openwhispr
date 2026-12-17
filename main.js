@@ -1743,6 +1743,26 @@ async function startApp() {
     ipcHandlers.dictationSpeechPrewarm.setAgentVoiceState(state);
   };
 
+  // Register transform callback factory before renderer windows mount so
+  // initializeSettings() never races startup hotkey restoration.
+  const transformCallbacks = new Map();
+  const getTransformHotkeyCallback = (transformId) => {
+    if (transformCallbacks.has(transformId)) {
+      return transformCallbacks.get(transformId);
+    }
+    const isTransformPress = createHotkeyRepeatGate();
+    const callback = () => {
+      if (!isTransformPress()) return;
+      void windowManager.sendRunTransform(transformId);
+    };
+    transformCallbacks.set(transformId, callback);
+    return callback;
+  };
+  windowManager._getTransformHotkeyCallback = getTransformHotkeyCallback;
+  windowManager._deleteTransformHotkeyCallback = (transformId) => {
+    transformCallbacks.delete(transformId);
+  };
+
   // Create windows FIRST so the user sees UI as soon as possible.
   // A login launch goes to the tray whatever the preference says: the user asked
   // the OS to start us, not to put a window in front of them at every login.
@@ -1836,22 +1856,6 @@ async function startApp() {
   }
 
   // Dynamic transform hotkeys (built-in Polish, Prompt Engineer, and custom transforms)
-  const transformCallbacks = new Map();
-  const getTransformHotkeyCallback = (transformId) => {
-    if (transformCallbacks.has(transformId)) {
-      return transformCallbacks.get(transformId);
-    }
-    const isTransformPress = createHotkeyRepeatGate();
-    const callback = () => {
-      if (!isTransformPress()) return;
-      void windowManager.sendRunTransform(transformId);
-    };
-    transformCallbacks.set(transformId, callback);
-    return callback;
-  };
-  windowManager._getTransformHotkeyCallback = getTransformHotkeyCallback;
-
-  const savedTransformHotkeys = environmentManager.getTransformHotkeys?.() || {};
   const defaultTransformLabel = (transformId) => {
     if (transformId === "polish") {
       return i18nMain.t("transforms.presets.polish.name", { defaultValue: "Polish" });
@@ -1863,25 +1867,32 @@ async function startApp() {
     }
     return undefined;
   };
-  for (const [transformId, savedKey] of Object.entries(savedTransformHotkeys)) {
-    if (!savedKey) continue;
-    const slotName = toTransformSlot(transformId);
-    const label = defaultTransformLabel(transformId);
-    const result = await hotkeyManager.registerSlot(
-      slotName,
-      savedKey,
-      getTransformHotkeyCallback(transformId),
-      label ? { label } : undefined
-    );
-    if (!result.success) {
-      debugLogger.warn(
-        "Failed to restore transform hotkey",
-        { transformId, hotkey: savedKey },
-        "hotkey"
+  const restoreTransformHotkeys = async () => {
+    const savedTransformHotkeys = environmentManager.getTransformHotkeys?.() || {};
+    for (const [transformId, savedKey] of Object.entries(savedTransformHotkeys)) {
+      if (!savedKey) continue;
+      const slotName = toTransformSlot(transformId);
+      const label = defaultTransformLabel(transformId);
+      if (hotkeyManager.slotHasHotkey(slotName, savedKey)) continue;
+      const result = await hotkeyManager.registerSlot(
+        slotName,
+        savedKey,
+        getTransformHotkeyCallback(transformId),
+        label ? { label } : undefined
       );
+      if (!result.success) {
+        debugLogger.warn(
+          "Failed to restore transform hotkey",
+          { transformId, hotkey: savedKey },
+          "hotkey"
+        );
+      }
+      hotkeyManager.notifyRestoreFailures(savedKey, result);
     }
-    hotkeyManager.notifyRestoreFailures(savedKey, result);
-  }
+  };
+  await (hotkeyManager.runExclusive
+    ? hotkeyManager.runExclusive(restoreTransformHotkeys)
+    : restoreTransformHotkeys());
 
   // Set up meeting mode hotkey
   const isMeetingPress = createHotkeyRepeatGate();

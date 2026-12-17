@@ -75,6 +75,14 @@ class LinuxDbusService {
     }
   }
 
+  clearSlotCallback(slotName) {
+    if (parseTransformSlot(slotName)) {
+      delete this.callbacks[slotName];
+    } else if (slotName in this.callbacks) {
+      this.callbacks[slotName] = null;
+    }
+  }
+
   setDefaultSlotCallback(slotName, callback) {
     if (slotName in this.defaultCallbacks || parseTransformSlot(slotName)) {
       this.defaultCallbacks[slotName] = callback;

@@ -157,3 +157,9 @@ test("a transform that follows Tone & Style takes the app's tone, or its rule's 
   assert.match(await promptFor("custom"), /Talk like a pirate/);
   assert.doesNotMatch(await promptFor(null), /Write the result in/);
 });
+
+test("hosted transform strips leaked thinking tags before extracting the replacement", async (t) => {
+  const h = await mount(t, { ...OPENAI, cleanupDisableThinking: false });
+  h.replyWith(({ marker }) => `<think>internal reasoning</think>Clean sentence.${marker}`);
+  assert.equal(await h.run(), "Clean sentence.");
+});

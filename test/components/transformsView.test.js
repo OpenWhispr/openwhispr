@@ -189,3 +189,36 @@ test("a compositor OpenWhispr can't bind in gets each transform's own command", 
   assert.equal(h.text().includes("--toggle-dictation"), false);
   assert.ok(h.button("Copy the command for Mine custom_1"));
 });
+
+test("Wayland XWayland-only shows model warning and settings link even with cleanup off and no in-app shortcut", async (t) => {
+  const h = await mount(t, {
+    settings: { cleanupModel: "", useCleanupModel: false, transformHotkeys: {} },
+    electronAPI: {
+      getPlatform: () => "linux",
+      getHotkeyModeInfo: async () => ({ waylandXWaylandOnly: true, supportsPushToTalk: true }),
+    },
+  });
+  assert.ok(h.text().includes(copy.errors.noModel));
+  assert.ok(h.button(copy.configureModel));
+  assert.ok(h.button(copy.openModelSettings));
+});
+
+test("renaming a starter transform keeps its localized description when instructions are unchanged", async (t) => {
+  const h = await mount(t);
+  await h.click("Edit Polish");
+  await h.type("transform-name", "Email Polish");
+  await h.click("Save", h.dialog());
+  assert.ok(h.text().includes("Email Polish"));
+  assert.ok(h.text().includes(copy.presets.polish.description));
+});
+
+test("failing to delete a transform shows delete-specific error copy instead of registration copy", async (t) => {
+  const h = await mount(t, {
+    settings: { transformHotkeys: { polish: "Control+Alt+P" } },
+    electronAPI: { updateTransformHotkey: async () => ({ success: false }) },
+  });
+  await h.click("Delete Polish");
+  await h.click("Delete", h.dialog());
+  assert.ok(h.text().includes(copy.errors.removeShortcutTitle));
+  assert.ok(h.text().includes(copy.errors.deleteFailed));
+});

@@ -187,6 +187,7 @@ export default function App() {
   const {
     isRecording,
     isProcessing,
+    isPasting,
     isAssistantVoice,
     isPreparing,
     isStopping,
@@ -341,6 +342,8 @@ export default function App() {
     [toast, t]
   );
 
+  const prevToastCountRef = useRef(toastCount);
+
   // Auto-hide the floating icon when idle (setting enabled or dictation cycle completed)
   useEffect(() => {
     let hideTimeout;
@@ -349,6 +352,7 @@ export default function App() {
       floatingIconAutoHide &&
       !isRecording &&
       !isVisuallyProcessing &&
+      !isPasting &&
       toastCount === 0 &&
       !dictationErrorPillHandoffActive &&
       !liveTranscript.mounted
@@ -359,15 +363,20 @@ export default function App() {
       hideTimeout = setTimeout(() => {
         window.electronAPI?.hideWindow?.({ onlyIfIdle: true });
       }, 500);
-    } else if (!floatingIconAutoHide && prevAutoHideRef.current) {
+    } else if (
+      (!floatingIconAutoHide && prevAutoHideRef.current) ||
+      (floatingIconAutoHide && toastCount > 0 && prevToastCountRef.current === 0)
+    ) {
       window.electronAPI?.showDictationPanel?.();
     }
 
     prevAutoHideRef.current = floatingIconAutoHide;
+    prevToastCountRef.current = toastCount;
     return () => clearTimeout(hideTimeout);
   }, [
     isRecording,
     isVisuallyProcessing,
+    isPasting,
     floatingIconAutoHide,
     toastCount,
     dictationErrorPillHandoffActive,

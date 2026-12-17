@@ -33,6 +33,48 @@ test("LinuxDbusService accepts dynamic transform slot callbacks", () => {
 
   service.setSlotCallback("transform:../bad", () => {});
   assert.equal(service.callbacks["transform:../bad"], undefined);
+
+  service.clearSlotCallback("transform:custom_1");
+  assert.equal("transform:custom_1" in service.callbacks, false);
+});
+
+test("HotkeyManager forceBackendCleanup unregisters stranded GNOME/COSMIC slots and tryNativeFallbacks skips transform-owned keys", async () => {
+  const HotkeyManager = require("../../src/helpers/hotkeyManager");
+  const manager = new HotkeyManager();
+  const unbound = [];
+  manager.useGnome = true;
+  manager.gnomeManager = {
+    unregisterKeybinding: async (slotName) => {
+      unbound.push(slotName);
+      return true;
+    },
+    slotCallbacks: new Map([["transform:custom_stale", () => {}]]),
+  };
+
+  await manager.unregisterSlot("transform:custom_stale", { forceBackendCleanup: true });
+  assert.deepEqual(unbound, ["transform:custom_stale"]);
+  assert.equal(manager.slots.has("transform:custom_stale"), false);
+  assert.equal(manager.gnomeManager.slotCallbacks.has("transform:custom_stale"), false);
+
+  // tryNativeFallbacks must skip F8 when a transform slot already holds it.
+  manager.useGnome = false;
+  manager.gnomeManager = null;
+  manager.slots.set("transform:polish", {
+    hotkeys: ["F8"],
+    accelerators: ["F8"],
+    callback: () => {},
+  });
+  manager._persistHotkeyToEnvFile = async () => {};
+  manager.notifyActiveHotkey = () => {};
+  manager.notifyHotkeyFallback = () => {};
+
+  const attempted = [];
+  const ok = await manager.tryNativeFallbacks("Control+Super", "KDE", async (fallback) => {
+    attempted.push(fallback);
+    return true;
+  });
+  assert.equal(ok, true);
+  assert.deepEqual(attempted, ["F9"]);
 });
 
 test("EnvironmentManager base64-encodes TRANSFORM_HOTKEYS in .env and round-trips special characters", async () => {

@@ -25,8 +25,6 @@ function isTransformSlot(slotName) {
 }
 
 module.exports = {
-  TRANSFORM_SLOT_PREFIX,
-  TRANSFORM_ID_PATTERN,
   isValidTransformId,
   toTransformSlot,
   parseTransformSlot,

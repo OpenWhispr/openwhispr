@@ -855,3 +855,34 @@ test("unavailable dictation and control panel windows return a localized message
   assert.deepEqual(manager.resizeDictationErrorWindowToContent(100), expected);
   assert.deepEqual(await manager.startControlPanelDrag(), expected);
 });
+
+test("sendRunTransform skips during active push-to-talk hold and re-checks guards after awaiting targetPid", async () => {
+  const { manager } = makeManager({ visible: false, focused: false });
+  const sent = [];
+  manager.mainWindow.webContents = { send: (channel, payload) => sent.push([channel, payload]) };
+  manager.showDictationPanel = () => undefined;
+
+  manager.macCompoundPushState = { active: true };
+  await manager.sendRunTransform("polish");
+  assert.deepEqual(sent, []);
+  manager.macCompoundPushState = { active: false };
+
+  let resolveTargetPid;
+  manager.textEditMonitor = {
+    captureTargetPid: () =>
+      new Promise((resolve) => {
+        resolveTargetPid = resolve;
+      }),
+  };
+
+  const pending = manager.sendRunTransform("polish");
+  manager.setOnboardingActive(true);
+  resolveTargetPid(1234);
+  await pending;
+
+  assert.deepEqual(
+    sent.filter(([channel]) => channel === "run-transform"),
+    [],
+    "onboarding starting during target capture blocks run-transform"
+  );
+});

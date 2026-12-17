@@ -232,6 +232,19 @@ test("Gemini Smart collapses advanced cleanup, stays visible when cleanup is off
   assert.ok(missingNotice(panel));
   await panel.setStore({ transformHotkeys: {} });
 
+  // A downloaded cleanup-only local model also expands Advanced cleanup when transforms are bound.
+  await panel.setStore({
+    ...geminiSettings,
+    cleanupMode: "local",
+    cleanupModel: "s1-mini-q4_k_m",
+    transformHotkeys: { polish: "Control+Alt+P" },
+  });
+  assert.equal(advanced(panel).props["aria-expanded"], true);
+  assert.ok(
+    panel.find((node) => node.props?.children === "transforms.errors.cleanupOnlyModel").length > 0
+  );
+  await panel.setStore({ transformHotkeys: {} });
+
   // Policy blocking Gemini LLM restores the ordinary editor and hides the Gemini Smart row.
   await panel.setStore({ ...geminiSettings, toneStyleEnabled: false });
   await panel.setPolicy({

@@ -165,7 +165,7 @@ export function selectionEditToneSentence(
 // For in-place transforms that opt into Tone & Style (such as Polish): applies
 // unconditionally and takes priority over default capitalization/punctuation rules.
 export function transformToneSentence(toneStyle: DictationToneStyle | null): string {
-  if (toneStyle?.customStyle) {
+  if (toneStyle?.customStyle?.trim()) {
     return `Write the result in this style: ${asSentence(toneStyle.customStyle)} This style takes priority over generic capitalization or punctuation rules while keeping meaning and intent intact. ${KEEP_NAMES} ${KEEP_CODE}`;
   }
   if (!toneStyle?.tone) return "";

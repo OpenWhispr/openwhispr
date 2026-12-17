@@ -7,12 +7,13 @@ import { useSettingsStore, type HotkeyRegistrationResult } from "../../stores/se
 import { usePolicyStore } from "../../stores/policyStore";
 import { isAgentAllowed } from "../../stores/policyRules";
 import { validateHotkeyForSlot, type LabeledHotkeySlot } from "../../utils/hotkeyValidation";
-import { getTransformDisplayName } from "../../helpers/transforms";
+import { buildTransformConflictSlots } from "../../helpers/transforms";
 import { getCachedPlatform } from "../../utils/platform";
 import { formatHotkeyLabel } from "../../utils/hotkeys";
 import logger from "../../utils/logger";
 import { Info } from "../icons";
 import { Alert, AlertTitle, AlertDescription } from "../ui/alert";
+import { Button } from "../ui/button";
 import { BIDI_VALUE_TOKEN, BidiInterpolatedText } from "../ui/BidiInterpolatedText";
 import { HotkeyListInput } from "../ui/HotkeyListInput";
 import { ActivationModeSelector } from "../ui/ActivationModeSelector";
@@ -26,6 +27,7 @@ interface Props {
   active: boolean;
   linuxPttAvailable: boolean;
   showAlertDialog: (options: { title: string; description?: string }) => void;
+  onOpenTransforms?: () => void;
 }
 
 const meetingRegisterFn = async (hotkey: string) => {
@@ -34,7 +36,7 @@ const meetingRegisterFn = async (hotkey: string) => {
   return result ?? { success: false };
 };
 
-function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) {
+function HotkeysControls({ active, linuxPttAvailable, showAlertDialog, onOpenTransforms }: Props) {
   const { t } = useTranslation();
   const {
     dictationKey,
@@ -112,12 +114,11 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) 
     }
   };
 
-  const transformConflictSlots: LabeledHotkeySlot[] = Object.entries(transformHotkeys)
-    .filter(([, hotkey]) => Boolean(hotkey))
-    .map(([id, hotkey]) => ({
-      label: getTransformDisplayName(id, customTransforms, t),
-      hotkey,
-    }));
+  const transformConflictSlots: LabeledHotkeySlot[] = buildTransformConflictSlots(
+    transformHotkeys,
+    customTransforms,
+    t
+  );
 
   const validateDictationHotkey = (hotkey: string) =>
     validateHotkeyForSlot(
@@ -414,6 +415,35 @@ function HotkeysControls({ active, linuxPttAvailable, showAlertDialog }: Props) 
           </SettingsPanelRow>
         </SettingsPanel>
       </div>
+
+      {transformConflictSlots.length > 0 && (
+        <div>
+          <SectionHeader
+            title={t("settingsPage.general.transformHotkeys.title")}
+            description={t("settingsPage.general.transformHotkeys.description")}
+          />
+          <SettingsPanel>
+            {transformConflictSlots.map((slot) => (
+              <SettingsPanelRow
+                key={`${slot.label}:${slot.hotkey}`}
+                className="flex items-center justify-between gap-3"
+              >
+                <span className="min-w-0 truncate text-xs text-primary">{slot.label}</span>
+                <kbd className="shrink-0 rounded-md border border-default bg-surface-secondary px-2 py-0.5 font-mono text-[11px] text-secondary">
+                  {formatHotkeyLabel(slot.hotkey)}
+                </kbd>
+              </SettingsPanelRow>
+            ))}
+            {onOpenTransforms && (
+              <SettingsPanelRow className="flex justify-end border-t border-default/70">
+                <Button type="button" variant="outline" size="sm" onClick={onOpenTransforms}>
+                  {t("settingsPage.general.transformHotkeys.manage")}
+                </Button>
+              </SettingsPanelRow>
+            )}
+          </SettingsPanel>
+        </div>
+      )}
     </div>
   );
 }

@@ -86,6 +86,13 @@ test("a bound transform keeps the local cleanup model with cleanup off", async (
   assert.deepEqual(models(), []);
   s.useSettingsStore.setState({ transformHotkeys: { polish: "Control+Alt+P" } });
   assert.deepEqual(models(), [MODEL]);
+
+  // A cleanup-only local model cannot run transforms, so transforms do not keep it loaded.
+  s.useSettingsStore.setState({ cleanupModel: "s1-mini-q4_k_m" });
+  const prefs = s.selectLocalServerPrefs(s.useSettingsStore.getState(), UNMANAGED);
+  assert.equal(prefs.usesTransforms, false);
+  assert.equal(prefs.hasEligibleTransforms, false);
+  assert.deepEqual(models(), []);
 });
 
 test("the server stops once the last local scope leaves", async (t) => {

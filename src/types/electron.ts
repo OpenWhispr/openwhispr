@@ -147,6 +147,7 @@ export interface LocalServerPrefs {
   cleanupMode: InferenceMode;
   cleanupModel: string;
   usesTransforms: boolean;
+  hasEligibleTransforms?: boolean;
   useDictationAgent: boolean;
   dictationAgentMode: InferenceMode;
   dictationAgentModel: string;
@@ -3007,6 +3008,7 @@ declare global {
         agentName: string | null,
         config: any
       ) => Promise<{ success: boolean; text?: string } & Partial<IpcErrorFields>>;
+      cancelAnthropicReasoning?: (requestId?: string) => void;
 
       // Enterprise reasoning (Bedrock, Azure, Vertex, Managed Anthropic)
       processEnterpriseReasoning: (
@@ -3694,6 +3696,8 @@ declare global {
         error?: string;
         code?: string;
         status?: number;
+        messageKey?: string;
+        messageParams?: Record<string, string | number>;
       }>;
       cancelCloudReason?: () => void;
       cloudStreamingUsage?: (
@@ -3969,7 +3973,8 @@ declare global {
       updateTransformHotkey?: (
         transformId: string,
         hotkey: string,
-        label?: string
+        label?: string,
+        options?: { labelOnly?: boolean }
       ) => Promise<{ success: boolean; message?: string }>;
       getTransformHotkeys?: () => Promise<Record<string, string>>;
       createAgentConversation?: (

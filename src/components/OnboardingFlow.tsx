@@ -51,7 +51,7 @@ import {
   resolveOnboardingDictationHotkey,
 } from "./onboarding/hotkeyPresentation";
 import { validateHotkeyForSlot, type LabeledHotkeySlot } from "../utils/hotkeyValidation";
-import { getTransformDisplayName } from "../helpers/transforms";
+import { buildTransformConflictSlots } from "../helpers/transforms";
 import { getPlatform } from "../utils/platform";
 import {
   ACCESSIBILITY_SKIPPED_KEY,
@@ -686,12 +686,7 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
 
   const transformConflictSlots = useMemo<LabeledHotkeySlot[]>(
     () =>
-      Object.entries(settings.transformHotkeys || {})
-        .filter(([, hotkey]) => Boolean(hotkey))
-        .map(([id, hotkey]) => ({
-          label: getTransformDisplayName(id, settings.customTransforms || [], t),
-          hotkey,
-        })),
+      buildTransformConflictSlots(settings.transformHotkeys, settings.customTransforms || [], t),
     [settings.customTransforms, settings.transformHotkeys, t]
   );
 

@@ -2762,11 +2762,11 @@
         "standard": "Nettoyage standard de la dictée",
         "included": "Inclus dans votre modèle de dictée. Aucun modèle de nettoyage supplémentaire n’est nécessaire.",
         "advanced": "Nettoyage avancé",
-        "summary": "Fournisseur enregistré pour les instructions personnalisées et le ton et le style",
-        "advancedHelp": "AssemblyAI assure le nettoyage standard. Choisissez le fournisseur utilisé par OpenWhispr quand vos instructions ou votre ton et votre style nécessitent un traitement supplémentaire.",
+        "summary": "Fournisseur enregistré pour les instructions personnalisées, le ton et le style et les transformations",
+        "advancedHelp": "AssemblyAI assure le nettoyage standard. Choisissez le fournisseur utilisé par OpenWhispr quand vos instructions, votre ton et votre style ou vos transformations nécessitent un modèle distinct.",
         "saved": "Enregistré",
         "modelNeeded": "Modèle de nettoyage local nécessaire",
-        "modelHelp": "Choisissez et téléchargez un modèle local pour appliquer votre ton ou vos instructions. AssemblyAI assure le nettoyage standard."
+        "modelHelp": "Choisissez et téléchargez un modèle local pour appliquer votre ton, vos instructions ou vos transformations. AssemblyAI assure le nettoyage standard."
       },
       "enableTextCleanup": "Activer la correction de texte",
       "enableTextCleanupDescription": "L'IA supprime les mots de remplissage, corrige la grammaire et la ponctuation",
@@ -3117,6 +3117,11 @@
       "translationHotkey": {
         "title": "Raccourci de Traduction",
         "description": "Dictez dans n'importe quelle langue : le texte collé ressort traduit"
+      },
+      "transformHotkeys": {
+        "title": "Raccourcis de transformations",
+        "description": "Raccourcis actifs attribués aux transformations de texte dans Écriture.",
+        "manage": "Gérer dans Écriture"
       }
     },
     "permissions": {
@@ -8080,7 +8085,10 @@
       "replaceFailedTitle": "Impossible de remplacer la sélection",
       "heldKeys": "Relâchez les touches et cliquez sur Réessayer pour coller le texte réécrit.",
       "copiedToClipboard": "Le texte réécrit a été copié dans votre presse-papiers.",
-      "replaceFailed": "Impossible de coller sur la sélection. Vous pouvez voir et copier le texte ci-dessous."
+      "replaceFailed": "Impossible de coller sur la sélection. Vous pouvez voir et copier le texte ci-dessous.",
+      "removeShortcutTitle": "Impossible de supprimer le raccourci",
+      "removeShortcutFailed": "Impossible de supprimer le raccourci. Veuillez réessayer.",
+      "deleteFailed": "Impossible de supprimer cette transformation car son raccourci n’a pas pu être retiré. Veuillez réessayer."
     },
     "presets": {
       "polish": {

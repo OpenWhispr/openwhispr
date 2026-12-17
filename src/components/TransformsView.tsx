@@ -30,7 +30,7 @@ import { useDialogs } from "../hooks/useDialogs";
 import { useHotkeyModeInfo } from "../hooks/useHotkeyModeInfo";
 import { useToast } from "./ui/useToast";
 import { hasEnabledAppRules } from "../config/toneStyle";
-import { useSettingsStore, type CustomTransform } from "../stores/settingsStore";
+import { useSettingsStore } from "../stores/settingsStore";
 import { useTransformModelIssue } from "../hooks/useTransformModelIssue";
 import {
   MAX_CUSTOM_TRANSFORMS,
@@ -38,6 +38,7 @@ import {
   MAX_TRANSFORM_NAME_LENGTH,
   TRANSFORM_PRESETS,
   buildTransformBindCommand,
+  buildTransformConflictSlots,
   getTransformDisplayDescription,
   getTransformDisplayName,
 } from "../helpers/transforms";
@@ -47,6 +48,7 @@ import { getCachedPlatform } from "../utils/platform";
 interface TransformsViewProps {
   onOpenCleanupSettings: () => void;
   createRequest?: number;
+  onCreateRequestHandled?: () => void;
 }
 
 interface TransformDraft {
@@ -63,6 +65,7 @@ const EMPTY_DRAFT: TransformDraft = { name: "", instructions: "", respectToneSty
 export default function TransformsView({
   onOpenCleanupSettings,
   createRequest = 0,
+  onCreateRequestHandled,
 }: TransformsViewProps): ReactElement {
   const { t } = useTranslation();
   const { toast } = useToast();
@@ -108,9 +111,13 @@ export default function TransformsView({
   const [editor, setEditor] = useState<TransformDraft>(EMPTY_DRAFT);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState({ id: "", name: "" });
-  const lastCreateRequest = useRef(createRequest);
-  // With cleanup off, Settings shows the model only once a shortcut uses it.
+  const lastCreateRequest = useRef(0);
+  const savingRef = useRef(false);
+  const showWaylandManualSetup = getCachedPlatform() === "linux" && waylandXWaylandOnly;
+  // With cleanup off, Settings shows the model while a shortcut (or Wayland D-Bus
+  // compositor binding) can invoke a transform.
   const hasShortcut = Object.keys(transformHotkeys).length > 0;
+  const hasTransformAccess = hasShortcut || (showWaylandManualSetup && customTransforms.length > 0);
   const atTransformCap = customTransforms.length >= MAX_CUSTOM_TRANSFORMS;
   const isEditing = editor.id !== undefined;
   const hasOwnText = !editor.presetId && Boolean(editor.name.trim() || editor.instructions.trim());
@@ -125,14 +132,18 @@ export default function TransformsView({
   });
 
   const openEditor = (draft: TransformDraft) => {
+    savingRef.current = false;
     setEditor(draft);
     setEditorOpen(true);
   };
 
   useEffect(() => {
-    if (createRequest > lastCreateRequest.current) openEditor(EMPTY_DRAFT);
+    if (createRequest > lastCreateRequest.current) {
+      openEditor(EMPTY_DRAFT);
+      onCreateRequestHandled?.();
+    }
     lastCreateRequest.current = createRequest;
-  }, [createRequest]);
+  }, [createRequest, onCreateRequestHandled]);
 
   const cards = useMemo(
     () =>
@@ -146,12 +157,12 @@ export default function TransformsView({
   );
 
   const makeValidate = (selfId: string) => (hotkey: string) => {
-    const otherTransformSlots: LabeledHotkeySlot[] = Object.entries(transformHotkeys)
-      .filter(([id, key]) => id !== selfId && Boolean(key))
-      .map(([id, key]) => ({
-        label: getTransformDisplayName(id, customTransforms, t),
-        hotkey: key,
-      }));
+    const otherTransformSlots: LabeledHotkeySlot[] = buildTransformConflictSlots(
+      transformHotkeys,
+      customTransforms,
+      t,
+      selfId
+    );
     return validateHotkeyForSlot(
       hotkey,
       {
@@ -170,9 +181,20 @@ export default function TransformsView({
     try {
       const result = await setTransformHotkey(transformId, hotkey, label);
       if (!result.success) {
+        const clearing = hotkey.trim() === "";
         showAlertDialog({
-          title: t("hooks.hotkeyRegistration.titles.notRegistered"),
-          description: result.message || t("hooks.hotkeyRegistration.errors.failedToRegister"),
+          title: t(
+            clearing
+              ? "transforms.errors.removeShortcutTitle"
+              : "hooks.hotkeyRegistration.titles.notRegistered"
+          ),
+          description:
+            result.message ||
+            t(
+              clearing
+                ? "transforms.errors.removeShortcutFailed"
+                : "hooks.hotkeyRegistration.errors.failedToRegister"
+            ),
         });
       }
       return result.success;
@@ -185,13 +207,23 @@ export default function TransformsView({
     event?.preventDefault();
     const name = editor.name.trim();
     const instructions = editor.instructions.trim();
-    if (!editorOpen || !name || !instructions) return;
+    if (!editorOpen || savingRef.current || !name || !instructions) return;
 
-    const { id, respectToneStyle, presetId } = editor;
-    const transform = { name, instructions, respectToneStyle, presetId };
+    savingRef.current = true;
+    const { id, respectToneStyle } = editor;
+    const matchedPreset =
+      editor.presetId ??
+      TRANSFORM_PRESETS.find(
+        (preset) =>
+          preset.instructions === instructions &&
+          (name === presetName(preset) || name === preset.defaultName)
+      )?.id;
+    const transform = { name, instructions, respectToneStyle, presetId: matchedPreset };
     if (id === undefined) {
-      addCustomTransform(transform);
-      toast({ title: t("transforms.toasts.created", { name }) });
+      const created = addCustomTransform(transform);
+      if (created) {
+        toast({ title: t("transforms.toasts.created", { name }) });
+      }
     } else {
       updateCustomTransform(id, transform);
       toast({ title: t("transforms.toasts.updated", { name }) });
@@ -206,8 +238,8 @@ export default function TransformsView({
       const result = await deleteCustomTransform(deleteTarget.id);
       if (!result.success) {
         showAlertDialog({
-          title: t("hooks.hotkeyRegistration.titles.notRegistered"),
-          description: result.message || t("hooks.hotkeyRegistration.errors.couldNotRegister"),
+          title: t("transforms.errors.removeShortcutTitle"),
+          description: result.message || t("transforms.errors.deleteFailed"),
         });
         return;
       }
@@ -246,14 +278,15 @@ export default function TransformsView({
         </Alert>
       )}
 
-      {getCachedPlatform() === "linux" && waylandXWaylandOnly && (
+      {showWaylandManualSetup && (
         <WaylandShortcutSetupInfo
           description={t("transforms.waylandBindDescription")}
           command={null}
+          className=""
         />
       )}
 
-      {modelIssue && hasShortcut && (
+      {modelIssue && hasTransformAccess && (
         <InfoBox variant="warning" className="flex items-center justify-between gap-4 p-3">
           <p className="text-[13px] text-primary">{t(modelIssue)}</p>
           <Button variant="outline" size="sm" className="shrink-0" onClick={onOpenCleanupSettings}>
@@ -360,7 +393,7 @@ export default function TransformsView({
 
                   <p
                     dir="auto"
-                    className="line-clamp-3 text-xs leading-relaxed text-secondary whitespace-pre-wrap"
+                    className="line-clamp-3 text-xs leading-relaxed text-secondary whitespace-pre-wrap break-words"
                   >
                     {description}
                   </p>
@@ -383,7 +416,7 @@ export default function TransformsView({
                     disabled={isBusy}
                     maxHotkeys={1}
                   />
-                  {waylandXWaylandOnly && (
+                  {showWaylandManualSetup && (
                     <CopyableCommand
                       command={buildTransformBindCommand(item.id)}
                       copyLabel={t("transforms.copyBindCommand", { name })}
@@ -422,7 +455,7 @@ export default function TransformsView({
 
       <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-secondary">
         <span>{t("transforms.modelFootnote")}</span>
-        {(useCleanupModel || hasShortcut) && (
+        {(useCleanupModel || hasTransformAccess) && (
           <button
             type="button"
             onClick={onOpenCleanupSettings}
@@ -509,7 +542,12 @@ export default function TransformsView({
                   setEditor({ ...editor, instructions: e.target.value, presetId: undefined })
                 }
                 onKeyDown={(e) => {
-                  if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                  if (
+                    (e.metaKey || e.ctrlKey) &&
+                    e.key === "Enter" &&
+                    !e.repeat &&
+                    !e.nativeEvent.isComposing
+                  ) {
                     handleSaveEditor(e);
                   }
                 }}

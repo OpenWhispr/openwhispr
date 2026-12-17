@@ -1984,11 +1984,11 @@
         "standard": "标准听写整理",
         "included": "已包含在听写模型中，无需单独的整理模型。",
         "advanced": "高级整理",
-        "summary": "为自定义提示词和语气与风格保存的服务商",
-        "advancedHelp": "AssemblyAI 负责标准听写整理。请选择 OpenWhispr 在应用自定义提示词或语气与风格时使用的服务商。",
+        "summary": "为自定义提示词、语气与风格以及文本变换保存的服务商",
+        "advancedHelp": "AssemblyAI 负责标准听写整理。请选择 OpenWhispr 在应用自定义提示词、语气与风格或文本变换时使用的服务商。",
         "saved": "已保存",
         "modelNeeded": "需要本地整理模型",
-        "modelHelp": "请选择并下载本地整理模型，以应用所选语气或自定义提示词。标准整理由 AssemblyAI 提供。"
+        "modelHelp": "请选择并下载本地整理模型，以应用所选语气、自定义提示词或文本变换。标准整理由 AssemblyAI 提供。"
       },
       "enableTextCleanup": "启用文本整理",
       "enableTextCleanupDescription": "AI 去除语气词，修正语法和标点",
@@ -2339,6 +2339,11 @@
       "translationHotkey": {
         "title": "翻译快捷键",
         "description": "用任何语言听写——粘贴的文本会自动翻译"
+      },
+      "transformHotkeys": {
+        "title": "文本变换快捷键",
+        "description": "在“写作”中为文本变换设置的活动快捷键。",
+        "manage": "在写作中管理"
       }
     },
     "permissions": {
@@ -8050,7 +8055,10 @@
       "replaceFailedTitle": "无法替换选中文本",
       "heldKeys": "请松开按键并点击“重试”以粘贴改写结果。",
       "copiedToClipboard": "改写后的文本已复制到剪贴板。",
-      "replaceFailed": "无法粘贴覆盖选区。你可以在下方查看并复制改写结果。"
+      "replaceFailed": "无法粘贴覆盖选区。你可以在下方查看并复制改写结果。",
+      "removeShortcutTitle": "无法移除快捷键",
+      "removeShortcutFailed": "移除快捷键失败，请重试。",
+      "deleteFailed": "由于无法移除其快捷键，未能删除此文本变换，请重试。"
     },
     "presets": {
       "polish": {

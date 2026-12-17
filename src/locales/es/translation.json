@@ -2036,11 +2036,11 @@
         "standard": "Limpieza estándar del dictado",
         "included": "Incluida en tu modelo de dictado. No necesitas otro modelo de limpieza.",
         "advanced": "Limpieza avanzada",
-        "summary": "Proveedor guardado para instrucciones personalizadas y Tono y estilo",
-        "advancedHelp": "AssemblyAI se encarga de la limpieza estándar. Elige qué proveedor usa OpenWhispr cuando tus instrucciones o Tono y estilo requieren una limpieza adicional.",
+        "summary": "Proveedor guardado para instrucciones personalizadas, Tono y estilo y transformaciones",
+        "advancedHelp": "AssemblyAI se encarga de la limpieza estándar. Elige qué proveedor usa OpenWhispr cuando tus instrucciones, Tono y estilo o las transformaciones requieren un modelo de limpieza aparte.",
         "saved": "Guardado",
         "modelNeeded": "Se necesita un modelo de limpieza local",
-        "modelHelp": "Elige y descarga un modelo de limpieza local para aplicar tu tono o tus instrucciones. AssemblyAI realiza la limpieza estándar."
+        "modelHelp": "Elige y descarga un modelo de limpieza local para aplicar tu tono, tus instrucciones o las transformaciones. AssemblyAI realiza la limpieza estándar."
       },
       "enableTextCleanup": "Activar corrección de texto",
       "enableTextCleanupDescription": "La IA elimina muletillas, corrige gramática y puntuación",
@@ -2391,6 +2391,11 @@
       "translationHotkey": {
         "title": "Atajo de Traducción",
         "description": "Dicta en cualquier idioma: el texto pegado sale traducido"
+      },
+      "transformHotkeys": {
+        "title": "Atajos de transformaciones",
+        "description": "Atajos activos asignados a transformaciones de texto en Escritura.",
+        "manage": "Gestionar en Escritura"
       }
     },
     "permissions": {
@@ -8074,7 +8079,10 @@
       "replaceFailedTitle": "No se pudo reemplazar la selección",
       "heldKeys": "Suelta las teclas y pulsa Reintentar para pegar el texto reescrito.",
       "copiedToClipboard": "El texto reescrito se copió al portapapeles.",
-      "replaceFailed": "No se pudo pegar sobre la selección. Puedes ver y copiar el resultado abajo."
+      "replaceFailed": "No se pudo pegar sobre la selección. Puedes ver y copiar el resultado abajo.",
+      "removeShortcutTitle": "No se pudo quitar el atajo",
+      "removeShortcutFailed": "No se pudo quitar el atajo. Inténtalo de nuevo.",
+      "deleteFailed": "No se pudo eliminar esta transformación porque no se pudo quitar su atajo. Inténtalo de nuevo."
     },
     "presets": {
       "polish": {

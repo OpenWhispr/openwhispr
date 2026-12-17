@@ -1740,6 +1740,9 @@ export const useAudioRecording = (toast, options = {}) => {
         !canStartDictation(state) ||
         state.isPreparing
       ) {
+        if (getSettings().floatingIconAutoHide) {
+          window.electronAPI.hideWindow?.({ onlyIfIdle: true });
+        }
         return;
       }
       const settings = getSettings();
@@ -1812,7 +1815,7 @@ export const useAudioRecording = (toast, options = {}) => {
         run.sessionId = null;
       } catch (error) {
         if (!isActive()) return;
-        if (error.code === "LIMIT_REACHED") {
+        if (error?.code === "LIMIT_REACHED") {
           cloudLimitSeenRef.current = true;
           showCloudLimitPill(getRecordingErrorDescription(error, t));
           return;
@@ -1877,6 +1880,7 @@ export const useAudioRecording = (toast, options = {}) => {
     });
 
     const disposeCancelPreparation = window.electronAPI.onCancelDictationPreparation?.(() => {
+      if (activeTransformRef.current) return;
       preparationGenerationRef.current += 1;
       if (recordingAttemptRef.current) recordingAttemptRef.current.abandoned = true;
       setIsPreparing(false);

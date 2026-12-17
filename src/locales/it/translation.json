@@ -1984,11 +1984,11 @@
         "standard": "Pulizia standard della dettatura",
         "included": "Inclusa nel modello di dettatura. Non serve un modello di pulizia separato.",
         "advanced": "Pulizia avanzata",
-        "summary": "Fornitore salvato per istruzioni personalizzate e tono e stile",
-        "advancedHelp": "AssemblyAI gestisce la pulizia standard. Scegli il fornitore che OpenWhispr usa quando le istruzioni personalizzate o il tono e lo stile richiedono un passaggio aggiuntivo.",
+        "summary": "Fornitore salvato per istruzioni personalizzate, tono e stile e trasformazioni",
+        "advancedHelp": "AssemblyAI gestisce la pulizia standard. Scegli il fornitore che OpenWhispr usa quando le istruzioni personalizzate, il tono e lo stile o le trasformazioni richiedono un modello dedicato.",
         "saved": "Salvato",
         "modelNeeded": "Serve un modello di pulizia locale",
-        "modelHelp": "Scegli e scarica un modello locale per applicare il tono o le istruzioni personalizzate. AssemblyAI gestisce la pulizia standard."
+        "modelHelp": "Scegli e scarica un modello locale per applicare il tono, le istruzioni personalizzate o le trasformazioni. AssemblyAI gestisce la pulizia standard."
       },
       "enableTextCleanup": "Attiva correzione testo",
       "enableTextCleanupDescription": "L'IA rimuove parole superflue, corregge grammatica e punteggiatura",
@@ -2339,6 +2339,11 @@
       "translationHotkey": {
         "title": "Hotkey Traduzione",
         "description": "Detta in qualsiasi lingua: il testo incollato esce tradotto"
+      },
+      "transformHotkeys": {
+        "title": "Scorciatoie trasformazioni",
+        "description": "Scorciatoie attive assegnate alle trasformazioni di testo in Scrittura.",
+        "manage": "Gestisci in Scrittura"
       }
     },
     "permissions": {
@@ -8074,7 +8079,10 @@
       "replaceFailedTitle": "Impossibile sostituire la selezione",
       "heldKeys": "Rilascia i tasti premuti e fai clic su Riprova per incollare il testo riscritto.",
       "copiedToClipboard": "Il testo riscritto è stato copiato negli appunti.",
-      "replaceFailed": "Impossibile incollare sulla selezione. Puoi vedere e copiare il risultato qui sotto."
+      "replaceFailed": "Impossibile incollare sulla selezione. Puoi vedere e copiare il risultato qui sotto.",
+      "removeShortcutTitle": "Impossibile rimuovere la scorciatoia",
+      "removeShortcutFailed": "Impossibile rimuovere la scorciatoia. Riprova.",
+      "deleteFailed": "Impossibile eliminare questa trasformazione perché non è stato possibile rimuovere la sua scorciatoia. Riprova."
     },
     "presets": {
       "polish": {
