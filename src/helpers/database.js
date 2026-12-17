@@ -34,6 +34,7 @@ const {
 } = require("./analytics");
 const { EMBEDDING_VERSION } = require("../constants/speakerDetection.json");
 const { bufferToFloat32, normalizeEmbedding } = require("./speakerEmbeddings");
+const { VoiceStore, ensureVoiceSchema } = require("./voiceStore");
 const { app } = require("electron");
 
 const float32ToBuffer = (vec) => Buffer.from(vec.buffer, vec.byteOffset, vec.byteLength);
@@ -1455,6 +1456,8 @@ class DatabaseManager {
           FOREIGN KEY (note_id) REFERENCES notes(id) ON DELETE CASCADE
         )
       `);
+
+      ensureVoiceSchema(this.db);
 
       // A cloud folder delete is optimistic until the API answers. Keep the
       // exact pre-delete row state in a durable journal so a permission denial
@@ -6385,6 +6388,14 @@ class DatabaseManager {
     }
   }
 
+  get voice() {
+    if (!this._voice || this._voice.db !== this.db) {
+      ensureVoiceSchema(this.db);
+      this._voice = new VoiceStore(this.db);
+    }
+    return this._voice;
+  }
+
   _normalizeEmail(email) {
     const trimmed = (email || "").trim().toLowerCase();
     return trimmed || null;
@@ -6801,7 +6812,10 @@ class DatabaseManager {
       winner.display_name,
       loser.display_name,
     ]);
+    this.voice.moveProfileData(loser.id, winner.id);
+    if (loser.is_self) this.voice.setSelf(winner.id);
     this.db.prepare("DELETE FROM speaker_profiles WHERE id = ?").run(loser.id);
+    this.voice.recomputeProfileVoice(winner.id, EMBEDDING_VERSION);
 
     const profile = this.db.prepare("SELECT * FROM speaker_profiles WHERE id = ?").get(winner.id);
     return { profile, updatedNoteIds };
@@ -6982,15 +6996,17 @@ class DatabaseManager {
     try {
       if (!this.db) throw new Error("Database not initialized");
       let changes = 0;
+      let clipFiles = [];
       const tx = this.db.transaction(() => {
         this.db
           .prepare("UPDATE speaker_mappings SET profile_id = NULL WHERE profile_id = ?")
           .run(profileId);
+        clipFiles = this.voice.deleteClipsForProfile(profileId).map((clip) => clip.file_path);
         const info = this.db.prepare("DELETE FROM speaker_profiles WHERE id = ?").run(profileId);
         changes = info.changes;
       });
       tx();
-      return { success: true, deleted: changes > 0 };
+      return { success: true, deleted: changes > 0, clipFiles };
     } catch (error) {
       debugLogger.error("Error deleting speaker profile", { error: error.message }, "database");
       throw error;
@@ -7004,12 +7020,18 @@ class DatabaseManager {
       // current feature-extraction version. Legacy-space embeddings would produce
       // meaningless cosine scores; the profile survives (name/email) and is matched
       // again once re-enrolled. The name-only listing keeps every profile.
+      const voice = this.voice;
       const query = includeEmbedding
         ? "SELECT * FROM speaker_profiles WHERE embedding_version = ?"
-        : `SELECT id, display_name, email, sample_count, created_at, updated_at
+        : `SELECT id, display_name, email, sample_count, is_self, created_at, updated_at
            FROM speaker_profiles`;
       const stmt = this.db.prepare(query);
-      return includeEmbedding ? stmt.all(EMBEDDING_VERSION) : stmt.all();
+      if (!includeEmbedding) return stmt.all();
+      const clipsByProfile = voice.clipEmbeddingsByProfile(EMBEDDING_VERSION);
+      return stmt.all(EMBEDDING_VERSION).map((profile) => ({
+        ...profile,
+        clipEmbeddings: clipsByProfile.get(profile.id) ?? [],
+      }));
     } catch (error) {
       debugLogger.error("Error getting speaker profiles", { error: error.message }, "database");
       throw error;
