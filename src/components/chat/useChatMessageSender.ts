@@ -3,7 +3,6 @@ import type { ChatPersistence } from "./useChatPersistence";
 import type { ChatStreaming, SendToAIOptions } from "./useChatStreaming";
 import type { Message } from "./types";
 import type { InferenceScope } from "../../config/inferenceScopes";
-
 import { normalizeAgentSelectionContext } from "../../utils/agentSelectionContext";
 
 interface PersistedMessageContext {
@@ -48,7 +47,6 @@ export function useChatMessageSender({
   persistence,
   streaming,
   createConversation,
-  inferenceScope = "chatIntelligence",
   onMessagePersisted,
   onSendingChange,
 }: UseChatMessageSenderOptions): (text: string, options?: SendToAIOptions) => Promise<boolean> {
@@ -121,7 +119,6 @@ export function useChatMessageSender({
     [
       conversationId,
       createConversation,
-      inferenceScope,
       onMessagePersisted,
       onSendingChange,
       persistence,

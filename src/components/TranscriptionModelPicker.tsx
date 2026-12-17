@@ -859,7 +859,7 @@ export default function TranscriptionModelPicker({
           }
         : provider
     );
-  }, [localModels, parakeetCapability, parakeetModels, false, null, t]);
+  }, [localModels, parakeetCapability, parakeetModels, t]);
 
   useEffect(() => {
     selectionOwnerRef.current = {

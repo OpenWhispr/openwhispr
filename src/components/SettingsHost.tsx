@@ -4,8 +4,6 @@ import {
   createSettingsNavigationStore,
   type SettingsNavigationStore,
 } from "../stores/settingsNavigationStore";
-
-
 import { DialogDismissalsContext } from "./ui/useDismissGuard";
 import { getCachedPlatform } from "../utils/platform";
 
@@ -37,13 +35,9 @@ export function SettingsHost({
   const setSettingsOpen = useStore(navigation, (state) => state.setSettingsOpen);
 
   useEffect(() => {
-    const reconcile = navigation.getState().reconcilePolicy;
-    const unsubscribe = () => {};
-    reconcile();
     // Initial preferences were read during pure construction. Writes belong
     // after commit; subsequent navigation actions persist their own changes.
     navigation.getState().persistCurrentTab();
-    return unsubscribe;
   }, [navigation]);
 
   // The store/action identity is stable. Host-only open/close updates must not
@@ -91,8 +85,8 @@ export function SettingsHost({
       }
       window.electronAPI?.acknowledgeSettingsOpen?.(hostId, request.requestId);
     });
-    // This host exists only after AppRouter's auth/policy/onboarding gates and
-    // the normal panel's Suspense commit. Subscribe before announcing readiness.
+    // This host exists only after AppRouter's onboarding gate and the normal
+    // panel's Suspense commit. Subscribe before announcing readiness.
     void window.electronAPI
       ?.getSettingsDocumentId?.()
       .then((id) => {

@@ -1,24 +1,17 @@
 import { useState, useRef, useEffect, useMemo, useCallback, type ComponentProps } from "react";
 import { useTranslation } from "react-i18next";
 import { useUiLocale } from "../../hooks/useUiLocale";
-
-import { openProviderSettings } from "../../utils/describeProviderError";
-
 import {
   Loader2,
-  FileText,
   Sparkles,
   AlignLeft,
   MessageSquareText,
-  Link2,
-  Lock,
   FolderOpen,
   Search,
   Plus,
   Check,
   ChevronDown,
   ShieldCheck,
-  Users,
   AlertTriangle,
   X,
 } from "../icons";
@@ -44,11 +37,6 @@ import {
 } from "../ui/dropdown-menu";
 import { cn } from "../lib/utils";
 import { PAGE_CONTENT_WIDTH_CLASS } from "../ui/pageWidth";
-import {
-  SPLIT_BUTTON_DIVIDER_CLASS,
-  SPLIT_BUTTON_GROUP_CLASS,
-  SPLIT_BUTTON_SEGMENT_CLASS,
-} from "../ui/splitButton";
 import type { CalendarEvent } from "../../types/calendar";
 import type { NoteItem, FolderItem, ActionItem, ActionKind } from "../../types/electron";
 import type { ActionProcessingState } from "../../hooks/useActionProcessing";
@@ -81,13 +69,9 @@ import {
 } from "../../stores/actionStore";
 import { compileChatActionPrompt } from "../../helpers/templatePrompts";
 import type { SlashCommand } from "../chat/slashCommands";
-import { formatNoteDate, formatRelativeTime, formatShortDate } from "../../utils/dateFormatting";
+import { formatNoteDate, formatShortDate } from "../../utils/dateFormatting";
 import { collectKnownPeople, type MeetingIdentity } from "../../utils/llmTranscript";
-import {
-  recorderTranscriptLabel,
-  resolveNoteRecorder,
-  resolveSpeakerAssignmentName,
-} from "../../utils/noteRecorder";
+import { resolveSpeakerAssignmentName } from "../../utils/noteRecorder";
 import { noteChatTranscript } from "../../utils/transcriptEvidence";
 import { parseTranscriptSegments } from "../../utils/parseTranscriptSegments";
 import {
@@ -223,8 +207,7 @@ interface NoteEditorProps {
   onStartRecording: () => void;
   onStopRecording: () => void;
   onExportNote?: (format: "md" | "txt") => void;
-  /** recorderLabel names the original recorder when someone else exports the note. */
-  onExportTranscript?: (format: "txt" | "srt" | "json" | "md", recorderLabel?: string) => void;
+  onExportTranscript?: (format: "txt" | "srt" | "json" | "md") => void;
   enhancement?: Enhancement;
   /** Runs a template, or an action that edits the summary, on this note. */
   onRunNoteAction?: (action: ActionItem) => void;
@@ -252,10 +235,6 @@ interface NoteEditorProps {
   folders?: FolderItem[];
   onMoveToFolder?: (noteId: number, folderId: number) => void;
   onCreateFolderAndMove?: (noteId: number, folderName: string) => void;
-  /** Cancels the owner's debounced autosaves before an external copy is applied. */
-  onCancelPendingSaves?: (noteId: number) => void;
-  /** Saves the owner's debounced autosaves now; rejects when a save fails. */
-  onFlushPendingSaves?: (noteId: number) => Promise<void>;
   pendingSummaryAction?: ActionItem | null;
   onQueuePendingSummary?: (noteId: number, action: ActionItem) => void;
   onClearPendingSummary?: (noteId: number) => void;
@@ -293,8 +272,6 @@ export default function NoteEditor({
   folders,
   onMoveToFolder,
   onCreateFolderAndMove,
-  onCancelPendingSaves,
-  onFlushPendingSaves,
   pendingSummaryAction,
   onQueuePendingSummary,
   onClearPendingSummary,
@@ -304,8 +281,6 @@ export default function NoteEditor({
   const connectionStartStatus = useMeetingRecordingStore((state) =>
     state.recordingNoteId === note.id ? state.connectionStartStatus : null
   );
-  
-  
   // An upload's transcription lives in its transcript, so until the user writes
   // notes it opens there rather than on an empty "Your notes".
   const opensOnTranscript =
@@ -385,14 +360,8 @@ export default function NoteEditor({
     noteId: number;
     previousContent: string;
   } | null>(null);
-  const canEditNote = true,
-    canMoveToFolders = true;
   // While this note shows its connection banner, a failed start is told there, not in a toast.
-  const showsConnectionFailure = canEditNote;
-  useEffect(
-    () => (showsConnectionFailure ? watchConnectionStartStatus(note.id) : undefined),
-    [note.id, showsConnectionFailure]
-  );
+  useEffect(() => watchConnectionStartStatus(note.id), [note.id]);
   const [diarizedSegments, setDiarizedSegments] = useState<TranscriptSegment[] | null>(null);
   const isLiveTranscript = isRecording || isProcessing;
   if (isLiveTranscript && diarizedSegments !== null) {
@@ -455,7 +424,7 @@ export default function NoteEditor({
   const isWaitingForSummaryDiarization = Boolean(activePendingSummary && isDiarizing);
   const hasNoteMaterial = !!note.content.trim() || hasMeetingTranscript;
   const canRunTemplate =
-    !!onRunNoteAction && !!noteTemplate && canEditNote && !isLiveTranscript && hasNoteMaterial;
+    !!onRunNoteAction && !!noteTemplate && !isLiveTranscript && hasNoteMaterial;
   // The AI Summary tab names the template that wrote the summary, when it still exists.
   const summaryLabel =
     noteTemplate && noteTemplate.client_id === note.enhancement_template_id
@@ -474,7 +443,6 @@ export default function NoteEditor({
       isRecording,
       hasTranscriptSegments: hasNoteMaterial,
       hasSummary: !!enhancement,
-      canEdit: canEditNote,
       isProcessingAction:
         isProcessing || actionProcessingState === "processing" || isWaitingForSummaryDiarization,
     });
@@ -484,19 +452,11 @@ export default function NoteEditor({
     [displaySegments, speakerMappings, speakerProfiles]
   );
 
-  const recordedByUser = true;
-  const exportRecorderLabel = undefined;
   const meetingIdentity = useMemo<MeetingIdentity>(
-    () =>
-      resolveNoteRecorder({
-        recordedByUser,
-        user: {},
-        recorder: undefined,
-        participants: parsedParticipants,
-      }),
-    [recordedByUser, parsedParticipants]
+    () => ({ selfName: null, selfEmail: null, participants: parsedParticipants }),
+    [parsedParticipants]
   );
-  const recorderLabel = recorderTranscriptLabel(meetingIdentity, recordedByUser, t);
+  const recorderLabel = t("notes.speaker.you");
 
   const mentionPeople = useMemo(
     () => collectKnownPeople(meetingIdentity, speakerMappings, displaySegments),
@@ -507,14 +467,10 @@ export default function NoteEditor({
   // for, and says whether the note taker is the user.
   const chatTranscript = useMemo(
     () =>
-      noteChatTranscript(
-        displaySegments,
-        speakerMappings,
-        recordedByUser ? meetingIdentity : null
-      ) ??
+      noteChatTranscript(displaySegments, speakerMappings, meetingIdentity) ??
       note.transcript ??
       undefined,
-    [displaySegments, meetingIdentity, note.transcript, recordedByUser, speakerMappings]
+    [displaySegments, meetingIdentity, note.transcript, speakerMappings]
   );
 
   const embeddedChat = useEmbeddedChat({
@@ -525,8 +481,7 @@ export default function NoteEditor({
     noteTranscript: chatTranscript,
     noteSummary: enhancement?.content,
     noteParticipants: parsedParticipants,
-    noteOwnedByUser: recordedByUser,
-    selfEmail: null,
+    noteOwnedByUser: true,
     noteCalendarEventId: note.calendar_event_id,
     onNewChatUnsent: setChatDraft,
   });
@@ -645,7 +600,7 @@ export default function NoteEditor({
   }, [refreshSpeakerMappings, refreshSpeakerProfiles]);
 
   // Sync open editor state when note.transcript changes externally (e.g., speaker profile
-  // rename/merge in Settings or cloud sync) without clobbering in-editor saves.
+  // rename/merge in Settings) without clobbering in-editor saves.
   useEffect(() => {
     const prev = prevExternalTranscriptRef.current;
     const currentTranscript = note.transcript ?? null;
@@ -710,8 +665,7 @@ export default function NoteEditor({
       completedDiarization?.noteId === note.id ||
       isRecording ||
       isProcessing ||
-      isActionRunning ||
-      !canEditNote
+      isActionRunning
     ) {
       return;
     }
@@ -719,7 +673,6 @@ export default function NoteEditor({
     onRunNoteAction?.(activePendingSummary);
   }, [
     activePendingSummary,
-    canEditNote,
     clearPendingSummaryForNote,
     completedDiarization?.noteId,
     isActionRunning,
@@ -742,18 +695,9 @@ export default function NoteEditor({
     [isDiarizing, note.id, onRunNoteAction, queuePendingSummaryForNote]
   );
 
-  const youLabel = t("notes.speaker.you");
   const resolveSummaryTargetIdentity = useCallback(
-    (nextLabel: string, email?: string | null) => {
-      if (isYouSpeakerName(nextLabel, youLabel)) {
-        return {
-          label: meetingIdentity.selfName || nextLabel,
-          email: email ?? meetingIdentity.selfEmail ?? null,
-        };
-      }
-      return { label: nextLabel, email: email ?? null };
-    },
-    [meetingIdentity.selfEmail, meetingIdentity.selfName, youLabel]
+    (nextLabel: string, email?: string | null) => ({ label: nextLabel, email: email ?? null }),
+    []
   );
 
   const recordSummarySpeakerRename = useCallback(
@@ -763,7 +707,7 @@ export default function NoteEditor({
       email?: string | null,
       speakerKey?: string
     ) => {
-      if (!canEditNote || !enhancement?.content || !previousLabel) return;
+      if (!enhancement?.content || !previousLabel) return;
       const trimmedPrev = previousLabel.trim();
       const trimmedRawNext = nextLabel.trim();
       if (
@@ -797,7 +741,7 @@ export default function NoteEditor({
         };
       });
     },
-    [canEditNote, enhancement?.content, note.id, resolveSummaryTargetIdentity]
+    [enhancement?.content, note.id, resolveSummaryTargetIdentity]
   );
 
   const recordSummarySpeakerMerge = useCallback(
@@ -808,7 +752,7 @@ export default function NoteEditor({
       target: Pick<SpeakerMergeTarget, "displayName" | "isMapped" | "isSuggested">,
       email?: string | null
     ) => {
-      if (!canEditNote || !enhancement?.content) return;
+      if (!enhancement?.content) return;
       const trimmedPrev = previousLabel?.trim() ?? "";
       // Never queue an unconfirmed suggestion name (or unmapped cluster) into Summary Sync.
       const canQueueTargetRename = target.isMapped && !target.isSuggested;
@@ -838,18 +782,17 @@ export default function NoteEditor({
         return { noteId: note.id, renames: nextRenames };
       });
     },
-    [canEditNote, enhancement?.content, note.id, resolveSummaryTargetIdentity]
+    [enhancement?.content, note.id, resolveSummaryTargetIdentity]
   );
 
   const activeSummaryRenames = useMemo(() => {
-    if (!canEditNote) return [];
     const renames = summaryRenameState.noteId === note.id ? summaryRenameState.renames : [];
     if (!enhancement?.content || renames.length === 0) return [];
     return renames.filter((entry) => summaryMentionsSpeaker(enhancement.content, entry.from));
-  }, [canEditNote, enhancement?.content, note.id, summaryRenameState]);
+  }, [enhancement?.content, note.id, summaryRenameState]);
 
   const handleApplySummarySpeakerSync = useCallback(() => {
-    if (!canEditNote || !enhancement || activeSummaryRenames.length === 0) return;
+    if (!enhancement || activeSummaryRenames.length === 0) return;
     const previousContent = enhancement.content;
     const { content, replacedCount } = replaceSpeakerNameInSummary(
       previousContent,
@@ -860,15 +803,15 @@ export default function NoteEditor({
       enhancement.onChange(note.id, content);
     }
     setSummaryRenameState({ noteId: note.id, renames: [] });
-  }, [activeSummaryRenames, canEditNote, enhancement, note.id]);
+  }, [activeSummaryRenames, enhancement, note.id]);
 
   const handleUndoSummarySpeakerSync = useCallback(() => {
-    if (!canEditNote || !enhancement || !summarySyncUndo || summarySyncUndo.noteId !== note.id) {
+    if (!enhancement || !summarySyncUndo || summarySyncUndo.noteId !== note.id) {
       return;
     }
     enhancement.onChange(note.id, summarySyncUndo.previousContent);
     setSummarySyncUndo(null);
-  }, [canEditNote, enhancement, note.id, summarySyncUndo]);
+  }, [enhancement, note.id, summarySyncUndo]);
 
   const resolveCurrentClusterLabel = useCallback(
     (speakerId: string, segments: TranscriptSegment[]) => {
@@ -932,11 +875,7 @@ export default function NoteEditor({
       const previousLabel = resolveCurrentClusterLabel(speakerId, segments);
       const hasOtherRecorders = segments.some((segment) => segment.recorderName);
       const scopeSelfSpeaker = speakerId === "you" && hasOtherRecorders;
-      displayName = resolveSpeakerAssignmentName(
-        displayName,
-        recordedByUser && !hasOtherRecorders,
-        t
-      );
+      displayName = resolveSpeakerAssignmentName(displayName, !hasOtherRecorders, t);
       if (isLiveTranscript) {
         // Apply the lock before awaiting setSpeakerMapping so an in-flight stop
         // persists it instead of racing past the speaker-mapping IPC.
@@ -1026,7 +965,6 @@ export default function NoteEditor({
     },
     [
       displaySegments,
-      recordedByUser,
       t,
       isLiveTranscript,
       note.id,
@@ -1128,12 +1066,10 @@ export default function NoteEditor({
         const isYou = isYouSpeakerName(rawDisplayName, t("notes.speaker.you"));
         const resolvedDisplayName = resolveSpeakerAssignmentName(
           rawDisplayName,
-          recordedByUser && !hasOtherLiveRecorders,
+          !hasOtherLiveRecorders,
           t
         );
-        const recorderName = isYou
-          ? targetSeg.recorderName || recorderLabel
-          : undefined;
+        const recorderName = isYou ? targetSeg.recorderName || recorderLabel : undefined;
         const previousSpeakerId = targetSeg.speaker;
         const previousLabel = previousSpeakerId
           ? resolveCurrentClusterLabel(previousSpeakerId, liveSegments)
@@ -1169,11 +1105,7 @@ export default function NoteEditor({
       }
       markNoteEdited(note.id);
       const hasOtherRecorders = displaySegments.some((segment) => segment.recorderName);
-      const displayName = resolveSpeakerAssignmentName(
-        rawDisplayName,
-        recordedByUser && !hasOtherRecorders,
-        t
-      );
+      const displayName = resolveSpeakerAssignmentName(rawDisplayName, !hasOtherRecorders, t);
 
       // If every turn of an affected speaker cluster is being reassigned, update
       // its speaker_mappings entry as well so cluster-level identity stays consistent.
@@ -1261,7 +1193,6 @@ export default function NoteEditor({
       onLiveSegmentLock,
       persistDisplaySegments,
       recordSummarySpeakerRename,
-      recordedByUser,
       recorderLabel,
       refreshSpeakerProfiles,
       resolveCurrentClusterLabel,
@@ -1287,11 +1218,7 @@ export default function NoteEditor({
       if (entry.segmentIds.length === 0) return;
       const targetIds = new Set(entry.segmentIds);
       const hasOtherRecorders = displaySegments.some((segment) => segment.recorderName);
-      const resolvedDisplayName = resolveSpeakerAssignmentName(
-        displayName,
-        recordedByUser && !hasOtherRecorders,
-        t
-      );
+      const resolvedDisplayName = resolveSpeakerAssignmentName(displayName, !hasOtherRecorders, t);
       await assignSegmentsSpeaker(targetIds, displayName, email, profileId, {
         recordSummaryRename: false,
       });
@@ -1317,7 +1244,6 @@ export default function NoteEditor({
       handleMapSpeaker,
       isLiveTranscript,
       recordSummarySpeakerMerge,
-      recordedByUser,
       t,
     ]
   );
@@ -1583,7 +1509,7 @@ export default function NoteEditor({
       if (!secondSpeaker.speakerId) {
         const resolvedName = resolveSpeakerAssignmentName(
           secondSpeaker.speakerName,
-          recordedByUser && !hasOtherRecorders,
+          !hasOtherRecorders,
           t
         );
         const isAssigningSelf = isYouSpeakerName(resolvedName, t("notes.speaker.you"));
@@ -1617,15 +1543,7 @@ export default function NoteEditor({
       if (nextSegments === displaySegments) return;
       await persistDisplaySegments(nextSegments);
     },
-    [
-      displaySegments,
-      isLiveTranscript,
-      note.id,
-      persistDisplaySegments,
-      recordedByUser,
-      speakerMappings,
-      t,
-    ]
+    [displaySegments, isLiveTranscript, note.id, persistDisplaySegments, speakerMappings, t]
   );
 
   const handleTitleInput = useCallback(() => {
@@ -1738,9 +1656,7 @@ export default function NoteEditor({
     [chatMode, closeChat, handleChatAction, requestNoteAction]
   );
   const offersActions =
-    !isLiveTranscript &&
-    canEditNote &&
-    !(viewMode === "transcript" && !hasMeetingTranscript && !hasChatSegments);
+    !isLiveTranscript && !(viewMode === "transcript" && !hasMeetingTranscript && !hasChatSegments);
   // A summary action waits for a run already writing the summary; a chat action
   // for the reply the chat is still writing.
   const canRunAction = (action: ActionItem) =>
@@ -1774,9 +1690,6 @@ export default function NoteEditor({
     }
   }, [chatMode]);
 
-  // Apply the newer cloud copy over the local edits, keeping the note's
-  // current local placement.
-
   const noteDate = formatNoteDate(note.created_at, locale);
   const shortDate = formatShortDate(note.created_at, locale);
 
@@ -1785,7 +1698,7 @@ export default function NoteEditor({
       return (["txt", "srt", "md", "json"] as const).map((format) => ({
         id: format,
         label: t(TRANSCRIPT_EXPORT_LABEL_KEYS[format]),
-        onSelect: () => onExportTranscript(format, exportRecorderLabel),
+        onSelect: () => onExportTranscript(format),
       }));
     }
     if (!onExportNote) return [];
@@ -1794,7 +1707,7 @@ export default function NoteEditor({
       label: t(NOTE_EXPORT_LABEL_KEYS[format]),
       onSelect: () => onExportNote(format),
     }));
-  }, [viewMode, onExportTranscript, onExportNote, exportRecorderLabel, t]);
+  }, [viewMode, onExportTranscript, onExportNote, t]);
 
   return (
     <div className="flex h-full min-h-0">
@@ -1803,7 +1716,7 @@ export default function NoteEditor({
           <div
             dir="auto"
             ref={titleRef}
-            contentEditable={canEditNote}
+            contentEditable
             suppressContentEditableWarning
             onInput={handleTitleInput}
             onKeyDown={handleTitleKeyDown}
@@ -1822,18 +1735,10 @@ export default function NoteEditor({
               noteCreatedAt={note.created_at}
               linkedEventId={note.calendar_event_id || null}
               linkedEvent={linkedEvent}
-              canEdit={canEditNote}
+              canEdit
               ownedByUser
             />
-            {folders && onMoveToFolder && !canMoveToFolders && folderName && (
-              <span className={cn(NOTE_META_CHIP_CLASS, "cursor-default")}>
-                <FolderOpen size={14} className="shrink-0 text-primary/60" />
-                <span dir="auto" className="truncate">
-                  {folderName}
-                </span>
-              </span>
-            )}
-            {folders && onMoveToFolder && canMoveToFolders && (
+            {folders && onMoveToFolder && (
               <DropdownMenu
                 onOpenChange={(open) => {
                   if (!open) {
@@ -2046,15 +1951,13 @@ export default function NoteEditor({
               </div>
             </div>
             <div className="flex w-full shrink-0 flex-wrap items-center gap-2 @[650px]/note-editor:w-auto">
-              {canEditNote && (
-                <NoteRecordControl
-                  isRecording={isRecording}
-                  isProcessing={isProcessing}
-                  onStart={handleStartRecording}
-                  onStop={onStopRecording}
-                />
-              )}
-              {canEditNote && isRecording && <MicMuteButton />}
+              <NoteRecordControl
+                isRecording={isRecording}
+                isProcessing={isProcessing}
+                onStart={handleStartRecording}
+                onStop={onStopRecording}
+              />
+              {isRecording && <MicMuteButton />}
               {exportOptions.length > 0 && (
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
@@ -2093,8 +1996,7 @@ export default function NoteEditor({
           </div>
         )}
 
-        
-        {connectionStartStatus === "failed" && showsConnectionFailure && (
+        {connectionStartStatus === "failed" && (
           <div className="h-8 mt-2 shrink-0 border-y border-amber-solid/20 bg-amber-solid/8 dark:bg-amber-solid/10">
             <div className={cn(PAGE_CONTENT_WIDTH_CLASS, "flex h-full items-center gap-2 px-5")}>
               <AlertTriangle aria-hidden="true" className="w-3 h-3 shrink-0 text-amber-solid" />
@@ -2125,10 +2027,7 @@ export default function NoteEditor({
           </div>
         )}
 
-        
-
-        {canEditNote &&
-          enhancement &&
+        {enhancement &&
           !isActionRunning &&
           (activeSummaryRenames.length > 0 || summarySyncUndo?.noteId === note.id) && (
             <div className="h-8 mt-2 shrink-0 border-y border-default/60 bg-surface-secondary/50">
@@ -2193,7 +2092,6 @@ export default function NoteEditor({
             </div>
           )}
 
-        
         <NoteBacklinks
           noteId={note.id}
           title={note.title || ""}
@@ -2277,7 +2175,7 @@ export default function NoteEditor({
                 <p className="mt-2 max-w-xs text-base leading-6 text-secondary">
                   {t("notes.editor.transcriptEmptyDescription")}
                 </p>
-                {canEditNote && connectionStartStatus !== "failed" && (
+                {connectionStartStatus !== "failed" && (
                   <Button
                     className="mt-6 rounded-full px-5 font-medium"
                     onClick={handleStartRecording}
@@ -2292,7 +2190,6 @@ export default function NoteEditor({
                 key="enhanced"
                 value={enhancement.content}
                 onChange={handleEnhancedChange}
-                disabled={!canEditNote}
                 mentionPeople={mentionPeople}
               />
             ) : (
@@ -2302,11 +2199,7 @@ export default function NoteEditor({
                 onChange={handleContentChange}
                 editorRef={editorRef}
                 placeholder={t("notes.editor.startWriting")}
-                disabled={
-                  !canEditNote ||
-                  actionProcessingState === "processing" ||
-                  isWaitingForSummaryDiarization
-                }
+                disabled={actionProcessingState === "processing" || isWaitingForSummaryDiarization}
                 mentionPeople={mentionPeople}
               />
             )}
@@ -2327,7 +2220,7 @@ export default function NoteEditor({
             }
             progress={actionProgress ?? null}
             onRunNow={
-              isWaitingForSummaryDiarization && activePendingSummary && canEditNote
+              isWaitingForSummaryDiarization && activePendingSummary
                 ? () => {
                     clearPendingSummaryForNote(note.id);
                     onRunNoteAction?.(activePendingSummary);

@@ -1,13 +1,10 @@
 import {
   buildStreamingSessionOptions,
-  evaluateHostedSttLanguageRouting,
-  hostedSttDetectedLanguageFields,
   HOSTED_STT_PROVIDER,
   isElevenLabsRealtimeDictationSelection,
   isGeminiLiveSelection,
   isOpenAiRealtimeSelection,
   isRegistryStreamingModel,
-  resolveHostedSttLanguageRoutingMode,
   resolveStreamingProviderName,
 } from "./dictationStreamingRouting";
 import {
@@ -19,20 +16,17 @@ import { isHostedSttStreaming, isSelfHostedTranscription } from "./selfHostedTra
 import { isByokLiveCaptureStream } from "./transcriptionFallback";
 import { isStreamingOnlySelection } from "./transcriptionRoute";
 import { getTranscriptionApiKey } from "../services/fileTranscription";
-
 import { getSettings } from "../stores/settingsStore";
 import { getBaseLanguageCode } from "../utils/languageSupport";
 import { getPcmStreamingWorkletUrl } from "../utils/pcmStreamingWorklet";
 import { getEffectiveDictionaryWords } from "../utils/snippets";
 
 const SAMPLE_RATE = 16000;
-const STT_CONFIG_TTL_MS = 30_000;
 const MAX_HELD_FRAMES = 250; // ~12.5s of 50ms PCM16 frames during handshake
 const WORKLET_FLUSH_WATCHDOG_MS = 500;
 const CONNECT_SETTLE_TIMEOUT_MS = 2500;
 const STREAMING_QUIET_MS = 180;
 const STREAMING_CEILING_MS = 1200;
-
 
 interface StreamingAdapter {
   finalizeAcknowledged?: boolean;
@@ -57,7 +51,6 @@ interface StreamingAdapter {
   onSessionEnd?: (cb: (data: { text?: string }) => void) => () => void;
   release?: () => void;
 }
-
 
 function getStreamingAdapter(
   providerName: string,
@@ -196,17 +189,11 @@ export function canUseStreamingForByokOnlyProvider(
       ? Boolean(settings.cortiClientId && settings.cortiClientSecret)
       : Boolean(getTranscriptionApiKey(settings.cloudTranscriptionProvider, settings));
   if (!hasKey) return false;
-  const providerName = resolveStreamingProviderName({
-    settings,
-    context: "dictation",
-    language: getBaseLanguageCode(settings.preferredLanguage) || "auto",
-  });
+  const providerName = resolveStreamingProviderName({ settings, context: "dictation" });
   return Boolean(getStreamingAdapter(providerName));
 }
 
-function resolveEligibleStreamingProvider(
-  settings: ReturnType<typeof getSettings>,
-): string | null {
+function resolveEligibleStreamingProvider(settings: ReturnType<typeof getSettings>): string | null {
   if (typeof AudioWorkletNode === "undefined") return null;
   if (settings.useLocalWhisper) return null;
 
@@ -215,8 +202,6 @@ function resolveEligibleStreamingProvider(
       ? HOSTED_STT_PROVIDER
       : null;
   }
-
-  const language = getBaseLanguageCode(settings.preferredLanguage) || "auto";
 
   if (
     settings.cloudTranscriptionProvider === "corti" &&
@@ -236,8 +221,7 @@ function resolveEligibleStreamingProvider(
   }
 
   if (settings.cloudTranscriptionProvider === "gemini" && isGeminiLiveSelection(settings)) {
-    const allowed =
-      settings.cloudTranscriptionMode === "byok" && Boolean(settings.geminiApiKey);
+    const allowed = settings.cloudTranscriptionMode === "byok" && Boolean(settings.geminiApiKey);
     return allowed && getStreamingAdapter("gemini") ? "gemini" : null;
   }
 
@@ -252,16 +236,9 @@ function resolveEligibleStreamingProvider(
     isStreamingOnlySelection(settings.cloudTranscriptionProvider, settings.cloudTranscriptionModel)
   ) {
     if (!getTranscriptionApiKey(settings.cloudTranscriptionProvider, settings)) return null;
-    const providerName = resolveStreamingProviderName({
-      settings,
-      context: "dictation",
-
-      language,
-    });
+    const providerName = resolveStreamingProviderName({ settings, context: "dictation" });
     return getStreamingAdapter(providerName) ? providerName : null;
   }
-
-  
 
   if (
     isOpenAiRealtimeSelection(settings) &&
@@ -456,7 +433,6 @@ export function startVoiceDraftStream(
         language,
         keyterms: getEffectiveDictionaryWords(currentSettings),
         voiceAgentRequested: true,
-        pipelineOptions: undefined,
       });
 
       const startRes = await adapter.start(sessionOptions);
@@ -516,7 +492,6 @@ export function startVoiceDraftStream(
 
     async finish(durationSeconds, { hasFallbackBlob = true } = {}) {
       if (aborted) return null;
-      const tStopStart = performance.now();
 
       // 1. Flush any remaining samples in the 50ms worklet ring buffer.
       if (workletNode && !workletFlushed) {
@@ -614,10 +589,6 @@ export function startVoiceDraftStream(
         return { text: (stopResult.text || "").trim() };
       }
 
-      const settingsSnapshot = getSettings();
-      const requestedLang = getBaseLanguageCode(settingsSnapshot.preferredLanguage) || "auto";
-
-
       let resolvedText =
         (adapter.preferStopTranscript && stopResult?.text) ||
         finalText ||
@@ -636,7 +607,6 @@ export function startVoiceDraftStream(
       ) {
         return null;
       }
-
 
       return { text: resolvedText };
     },

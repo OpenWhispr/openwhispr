@@ -1,32 +1,8 @@
 import { pickDefaultModelId } from "../models/providerDefaultModel.ts";
-import type { InferenceMode, ShareVisibility } from "../types/electron";
 import type { SettingsState } from "./settingsStore";
-import {
-  listRunnableLocalModels,
-  registryData as modelRegistryData,
-} from "../models/registryData.js";
 import { isUploadOnlyTranscriptionModel } from "../models/appTranscriptionProviders.js";
-export function isKnownLocalModelId(scope: "llm" | "transcription", modelId: string): boolean {
-  const sections =
-    scope === "transcription"
-      ? (["whisperModels", "parakeetModels"] as const)
-      : (["localProviders"] as const);
-  return sections.some((section) =>
-    listRunnableLocalModels(section).some(([id]) => id === modelId)
-  );
-}
-export interface LlmSelection {
-  mode: InferenceMode;
-  provider: string;
-  model?: string;
-}
 
 export const ASSEMBLYAI_DICTATION_MODEL = "dictation";
-export interface TranscriptionSelection {
-  mode: InferenceMode;
-  provider: string;
-  model?: string;
-}
 
 export type TranscriptionPolicyContext = "dictation" | "meeting" | "upload";
 
@@ -43,45 +19,12 @@ export function getLocalTranscriptionModel(
   };
   const provider = read("localTranscriptionProvider");
   return read(
-        provider === "whisper"
-          ? "whisperModel"
-          : provider === "cohere"
-            ? "cohereModel"
-            : "parakeetModel"
-      );
-}
-
-export function getTranscriptionSelection(
-  settings: SettingsState,
-  context: TranscriptionPolicyContext
-): TranscriptionSelection {
-  const localModel = getLocalTranscriptionModel(settings, context);
-  if (context === "meeting") {
-    return {
-      model:
-        settings.meetingTranscriptionMode === "providers"
-          ? settings.meetingCloudTranscriptionModel || settings.cloudTranscriptionModel
-          : localModel,
-      mode: settings.meetingTranscriptionMode,
-      provider: settings.meetingCloudTranscriptionProvider || settings.cloudTranscriptionProvider,
-    };
-  }
-  if (context === "upload") {
-    return {
-      model:
-        settings.uploadTranscriptionMode === "providers"
-          ? settings.uploadCloudTranscriptionModel
-          : localModel,
-      mode: settings.uploadTranscriptionMode,
-      provider: settings.uploadCloudTranscriptionProvider || settings.cloudTranscriptionProvider,
-    };
-  }
-  return {
-    model:
-      settings.transcriptionMode === "providers" ? settings.cloudTranscriptionModel : localModel,
-    mode: settings.transcriptionMode,
-    provider: settings.cloudTranscriptionProvider,
-  };
+    provider === "whisper"
+      ? "whisperModel"
+      : provider === "cohere"
+        ? "cohereModel"
+        : "parakeetModel"
+  );
 }
 
 export function reconcileProviderSelection<T extends { id: string; disabled?: boolean }>(

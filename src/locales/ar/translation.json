@@ -27,10 +27,7 @@
         "title": "لم نتمكن من التقاط الصوت",
         "description": "تحقق من الميكروفون وحاول مرة أخرى."
       },
-      "commandWorkspaceChanged": {
-        "title": "لم تتم الإجابة عن الأمر",
-        "description": "تغيّر حسابك أو مساحة عملك قبل أن يتمكن المساعد من الإجابة. قله مرة أخرى لتسأل الآن."
-      },
+      "commandNotAnswered": "لم تتم الإجابة عن الأمر",
       "micDisconnected": {
         "title": "تم فصل الميكروفون",
         "description": "التسجيل لا يزال نشطًا وسيتم استئنافه عند توفر ميكروفون.",
@@ -665,9 +662,7 @@
       "shortcutHint": "اضغط على {{shortcut}} وابدأ في التحدث.",
       "dataRetentionDisabled": "الاحتفاظ بالبيانات قيد الإيقاف. لا يتم حفظ النصوص المفرَّغة والصوت في السجل.",
       "welcomeBack": "مرحبًا بك مرة أخرى",
-      "welcomeBackNamed": "مرحبًا بك مرة أخرى، {{name}}",
       "welcome": "مرحبًا بك",
-      "welcomeNamed": "مرحبًا بك، {{name}}",
       "dateGroups": {
         "today": "اليوم",
         "yesterday": "أمس"
@@ -2634,9 +2629,9 @@
       "spaceRoot": "جذر المساحة",
       "noteAlreadyInTeam": "“{{title}}” موجودة بالفعل في {{space}}. استخدم “نسخ إلى خاص” للاحتفاظ بنسخة خاصة.",
       "moved": "تم نقل “{{title}}” إلى {{target}}",
+      "couldNotMove": "تعذر نقل المجلد",
       "couldNotMoveNote": "تعذر نقل الملاحظة",
       "undo": "تراجع",
-      "emptySpace": "لا توجد ملاحظات بعد. الملاحظات هنا مرئية للجميع في {{space}}.",
       "noteCount_zero": "{{count}} ملاحظات",
       "noteCount_one": "{{count}} ملاحظة",
       "noteCount_two": "{{count}} ملاحظتان",

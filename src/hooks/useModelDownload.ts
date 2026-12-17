@@ -7,7 +7,6 @@ import type {
   LocalModelDownloadStatus,
   WhisperDownloadProgressData,
 } from "../types/electron";
-
 import {
   clearMissingLocalModelSelections,
   meetingUsesLocalModel,
@@ -196,7 +195,6 @@ export function useModelDownload({
   const [downloadErrorCodes, setDownloadErrorCodes] = useState<Record<string, string | undefined>>(
     {}
   );
-  const policyScope = modelType === "llm" ? "llm" : "transcription";
   const ownedRequestsRef = useRef(new Map<string, ModelDownloadTerminalEvent | null>());
   const settlingDownloadsRef = useRef(new Set<string>());
   const lastProgressUpdateRef = useRef<Record<string, number>>({});
@@ -439,11 +437,7 @@ export function useModelDownload({
         if (result?.success) {
           succeeded = true;
           notifyLocalModelsChanged(modelType, "download");
-
-          // Only the account matters: a rotated token is the same member.
-          {
-            onSelectAfterDownload?.(modelId);
-          }
+          onSelectAfterDownload?.(modelId);
         } else if (result?.code === "DOWNLOAD_IN_PROGRESS") {
           isDuplicateRequest = true;
           const activeDownloads = await window.electronAPI?.modelGetActiveDownloads?.();
@@ -493,7 +487,6 @@ export function useModelDownload({
     [
       downloads,
       handleTerminalDownload,
-      policyScope,
       modelType,
       reportError,
       reportInProgress,

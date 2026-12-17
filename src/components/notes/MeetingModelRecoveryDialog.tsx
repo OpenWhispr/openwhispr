@@ -1,33 +1,20 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactElement } from "react";
+import { useEffect, useRef, useState, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
 import {
   loadMeetingRecoveryCandidates,
   type MeetingRecoveryCandidate,
 } from "../../helpers/meetingRecoveryCandidates";
 import { LOCAL_MODELS_CHANGED_EVENT } from "../../hooks/useModelDownload";
-
-
-import {
-  getRegistryData,
-  getRunnableSpeechModel,
-  subscribeRegistry,
-} from "../../models/registryData";
-
+import { getRunnableSpeechModel, subscribeRegistry } from "../../models/registryData";
 import {
   answerMeetingModelRecovery,
-
   type MeetingModelRecoveryRequest,
 } from "../../stores/meetingModelRecovery";
-
-
 import { useSettingsStore } from "../../stores/settingsStore";
 import { openProviderSettings } from "../../utils/describeProviderError";
-
 import { Button } from "../ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "../ui/dialog";
 import { useToast } from "../ui/useToast";
-
-
 
 function RecoveryChoices({ request }: { request: MeetingModelRecoveryRequest }): ReactElement {
   const { t, i18n } = useTranslation();
@@ -36,12 +23,6 @@ function RecoveryChoices({ request }: { request: MeetingModelRecoveryRequest }):
   const [candidates, setCandidates] = useState<MeetingRecoveryCandidate[] | null>(null);
   const [listFailed, setListFailed] = useState(false);
   const [selectedId, setSelectedId] = useState("");
-
-  
-  
-  const { whisperModels, parakeetModels } = getRegistryData();
-  const canDownload =
-    true;
   const { modelId, sessionId, inventoryError } = request;
   const model =
     getRunnableSpeechModel("parakeetModels", modelId)?.name ??
@@ -69,12 +50,7 @@ function RecoveryChoices({ request }: { request: MeetingModelRecoveryRequest }):
       );
     };
     refresh();
-    const unsubscribe = [
-      useSettingsStore.subscribe(refresh),
-      () => {},
-      () => {},
-      subscribeRegistry(refresh),
-    ];
+    const unsubscribe = [useSettingsStore.subscribe(refresh), subscribeRegistry(refresh)];
     window.addEventListener(LOCAL_MODELS_CHANGED_EVENT, refresh);
     window.addEventListener("openwhispr-models-cleared", refresh);
     return () => {
@@ -175,11 +151,7 @@ function RecoveryChoices({ request }: { request: MeetingModelRecoveryRequest }):
             {t("common.retry")}
           </Button>
         )}
-
-        {!canDownload && candidates?.length === 0 && (
-          null
-        )}
-        {canDownload && !inventoryFailed && candidates !== null && (
+        {!inventoryFailed && candidates !== null && (
           <Button
             variant={selected ? "outline" : "default"}
             onClick={() => {

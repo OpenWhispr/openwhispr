@@ -157,20 +157,6 @@ export interface PolicyFailureMetadata {
   messageParams?: Record<string, unknown>;
 }
 
-export interface NoteRecordingProviderModel {
-  id: string;
-  name: string;
-  default?: boolean;
-}
-
-export interface NoteRecordingProvider {
-  id: string;
-  name: string;
-  model?: string;
-  defaultModel?: string;
-  models: NoteRecordingProviderModel[];
-}
-
 // Session options every dictation streaming channel takes — the shared
 // dictation-realtime-* set and the per-provider ones. `provider` is
 // what fetchRealtimeToken's allowlist keys on — the renderer must always send
@@ -214,9 +200,6 @@ export interface DictationLanguageMetadata {
   languageSupportedScore?: number;
   languageAudioSeconds?: number;
 }
-
-export type NoteRecordingConfigFailure = { success: false } & PolicyFailureMetadata;
-
 
 export type TranscriptionErrorCode =
   | "TIMEOUT"
@@ -286,9 +269,7 @@ export interface MeetingExistingNote {
 }
 export interface MeetingDestinationContext {
   folders: FolderItem[];
-  // The active workspace's Private and its teamspaces.
   spaces: SpaceItem[];
-  // The active workspace's Private, where a new folder goes unless the user picks another space.
   privateSpaceId: number | null;
   defaultDestination: MeetingFolderRef | null;
   selectedDestination: MeetingFolderRef | null;
@@ -353,19 +334,6 @@ export type ProxyTranscriptionResult<SuccessFields = unknown> =
   | ({ text: string; model?: string; error?: undefined } & SuccessFields)
   | (IpcErrorFields & { text?: undefined });
 
-export interface AuthTokenState {
-  token: string | null;
-  generation: number;
-}
-
-
-/** The validated account scope the main process holds, as seen by any window. */
-export interface ActiveAccountScope {
-  accountId: string;
-  authGeneration: number;
-}
-
-
 export interface TranscriptionItem {
   id: number;
   text: string;
@@ -402,9 +370,6 @@ export interface AnalyticsEventInput {
   model?: string | null;
 }
 
-
-
-
 export interface AnalyticsDailyBucket {
   date: string;
   words: number;
@@ -424,68 +389,6 @@ export interface AnalyticsSummary {
   historyBackfillRetryRequired?: boolean;
 }
 
-export type LeaderboardMetric =
-  "total_words" | "words_per_minute" | "current_daily_streak" | "desktop_words" | "mobile_words";
-
-export type LeaderboardRange =
-  | "today"
-  | "last_7_days"
-  | "last_4_weeks"
-  | "last_6_months"
-  | "month_to_date"
-  | "quarter_to_date"
-  | "all";
-
-
-export interface LeaderboardMember {
-  userId: string;
-  name: string | null;
-  // Withheld (null) on a domain board, where a shared mail suffix is the only
-  // thing the listed people have in common.
-  email: string | null;
-  image: string | null;
-  totalWords: number;
-  desktopWords: number;
-  mobileWords: number;
-  averageWpm: number | null;
-  currentStreakDays: number;
-  rank: number;
-}
-
-export type LeaderboardAccessState =
-  "ready" | "invite" | "accept_invite" | "request_join" | "create";
-
-export interface LeaderboardAccessScope {
-  key: string;
-  kind: "workspace" | "domain";
-  id: string;
-  name: string;
-  memberCount: number;
-  state: "ready" | "invite";
-  role: WorkspaceRole | null;
-}
-
-
-export interface Leaderboard {
-  scope: {
-    key: string;
-    kind: "workspace" | "domain";
-    id: string;
-    name: string;
-  };
-  viewerUserId: string | null;
-  metric: LeaderboardMetric;
-  range: LeaderboardRange;
-  leaders: LeaderboardMember[];
-  members: LeaderboardMember[];
-  totalMembers: number;
-  viewerRank: number | null;
-  page: number;
-  pageSize: number;
-  generatedAt: string;
-  refreshAfterSeconds: number;
-}
-
 // Where a folder name is already used in the space: a parent's id, or null at the
 // top level. Or a default folder's name, which no subfolder in Private takes.
 export interface FolderNameClash {
@@ -493,25 +396,6 @@ export interface FolderNameClash {
   takenInFolderId?: number | null;
   reservedName?: string;
 }
-
-export interface DeviceNoteFolder {
-  id: number;
-  name: string;
-  is_default: number;
-  noteCount: number;
-}
-
-export interface DeviceNoteSummary {
-  id: number;
-  title: string;
-  folder_id: number | null;
-  created_at: string;
-  updated_at: string;
-  note_type: NoteItem["note_type"];
-}
-
-
-
 
 export interface NoteItem {
   id: number;
@@ -569,95 +453,6 @@ export interface NoteItem {
   left_team?: number;
 }
 
-// Immutable view of every local field that affects a note push. The main
-// process compares this atomically when the cloud response returns, so an
-// in-flight create/PATCH cannot settle a newer edit or a purged identity.
-export type NotePushSnapshot = Pick<
-  NoteItem,
-  | "client_note_id"
-  | "title"
-  | "content"
-  | "enhanced_content"
-  | "enhancement_prompt"
-  | "enhancement_template_id"
-  | "enhanced_at_content_hash"
-  | "note_type"
-  | "source_file"
-  | "audio_duration_seconds"
-  | "folder_id"
-  | "space_id"
-  | "transcript"
-  | "calendar_event_id"
-  | "participants"
-  | "diarization_enabled"
-  | "expected_speaker_count"
-  | "created_at"
-  | "updated_at"
-  | "sync_status"
-  | "deleted_at"
-  | "cloud_updated_at"
-  | "cloud_revision"
-  | "content_sync_operation"
-  | "enhanced_content_sync_operation"
-  | "content_edit_generation"
-  | "enhanced_content_edit_generation"
-  | "left_team"
->;
-
-
-
-// The copy a pulled delete decided from. Must mirror NOTE_PULLED_DELETE_FIELDS
-// in src/helpers/database.js.
-export type NoteDeleteExpectation = Pick<
-  NoteItem,
-  "client_note_id" | "cloud_id" | "sync_status" | "deleted_at" | "updated_at"
->;
-
-
-
-// A cloud note row's text fields, as a pull or a write response carries them.
-export interface NoteCloudText {
-  content?: string | null;
-  enhanced_content?: string | null;
-  enhancement_prompt?: string | null;
-  enhanced_at_content_hash?: string | null;
-  enhancement_template_id?: string | null;
-  content_state?: "set" | "clear" | null;
-  enhanced_content_state?: "set" | "clear" | null;
-}
-
-
-
-export type ShareVisibility = "private" | "link" | "domain" | "invited";
-
-export type NotePermission = "owner" | "editor" | "viewer";
-
-// "space" only appears as the implicit grant of a teamspace note's members.
-export type NoteAccessPrincipalType = "user" | "email" | "team" | "space" | "folder" | "workspace";
-
-export interface NoteAccessPrincipal {
-  type: NoteAccessPrincipalType;
-  id: string | null;
-  email: string | null;
-  name: string | null;
-  image: string | null;
-  member_count: number | null;
-}
-
-export interface NoteAccessGrant {
-  id: string;
-  principal: NoteAccessPrincipal;
-  permission: Exclude<NotePermission, "owner">;
-  source: "direct" | "team" | "space" | "folder" | "workspace";
-  inherited: boolean;
-  pending: boolean;
-  created_at: string;
-  updated_at: string;
-}
-
-
-
-
 export interface FolderItem {
   id: number;
   name: string;
@@ -678,8 +473,6 @@ export interface FolderItem {
   // retraction push (D6); cleared when the row settles.
   left_team?: number;
 }
-
-
 
 /** A team assigned to a space, as mirrored from GET /api/me/spaces. */
 export interface SpaceTeamRef {
@@ -738,9 +531,6 @@ export interface NoteMutationResult {
   code?: MoveRefusalCode;
 }
 
-
-
-
 export type WorkspaceRole = "owner" | "admin" | "member";
 
 // Server-computed permissions, snake_case as sent by the API.
@@ -767,16 +557,6 @@ export interface SpaceCapabilities {
   manage_settings: boolean;
   leave: boolean;
 }
-
-// Who to ask for access to a space: its admins, as GET /api/workspaces/:id/spaces lists them.
-export interface SpaceAdminContact {
-  user_id: string;
-  name: string | null;
-  email: string;
-  image: string | null;
-}
-
-
 
 export interface Workspace {
   id: string;
@@ -823,24 +603,6 @@ export interface Workspace {
   require_sso?: boolean;
 }
 
-export interface OwnedMemberContent {
-  user_id: string;
-  owned_notes: number;
-  owned_spaces: number;
-}
-
-
-
-export type InvitationBatchStatus =
-  "invited" | "invalid_email" | "already_member" | "already_invited" | "directory_required";
-
-
-export interface MemberTeamRef {
-  id: string;
-  name: string;
-}
-
-
 export type TeamRole = "admin" | "member";
 
 export interface TeamCapabilities {
@@ -868,40 +630,6 @@ export interface Team {
   sole_admin?: boolean;
   spaces?: { id: string; name: string; emoji: string | null; access: TeamRole }[];
 }
-
-
-export interface WorkspaceGuestNote {
-  id: string;
-  title: string | null;
-  permission: "viewer" | "editor";
-  visibility: "link" | "domain" | "invited";
-}
-
-
-
-
-
-export interface JoinableMember {
-  name: string | null;
-  email: string;
-  image: string | null;
-}
-
-
-
-
-export interface WorkspaceApiKey {
-  id: string;
-  name: string;
-  key_prefix: string;
-  scopes: string[];
-  last_used_at: string | null;
-  expires_at: string | null;
-  created_at: string;
-  created_by_user_id: string | null;
-  description: string | null;
-}
-
 
 export interface TemplateSection {
   heading: string;
@@ -1096,44 +824,6 @@ export interface ScreenRecordingAccessResult {
   needsRelaunch?: boolean;
 }
 
-// Hosted STT's audio language estimate, reported for the backend's per-user gate.
-export interface HostedSttLanguageRoutingTelemetry {
-  version: 1;
-  mode: "shadow" | "supported-0.30" | "supported-0.10";
-  auto: boolean;
-  eligible: boolean;
-  analyzedSeconds: number | null;
-  topLanguage: string | null;
-  topScore: number | null;
-  supportedScore: number | null;
-  legacyFallback: boolean;
-  top05Fallback: boolean;
-  candidate030: boolean | null;
-  candidate010: boolean | null;
-  selectedFallback: boolean;
-  fallbackAvailable: boolean;
-}
-export interface HostedSttCleanupTelemetry {
-  status: "complete" | "fallback" | "skipped";
-  model?: string;
-  processingMs?: number;
-  queueMs?: number;
-  firstTextMs?: number;
-  inputTokens?: number;
-  outputTokens?: number;
-}
-export interface HostedSttTelemetry {
-  hostedSttLanguageRouting?: HostedSttLanguageRoutingTelemetry;
-  hostedSttCleanup?: HostedSttCleanupTelemetry;
-}
-
-export interface SttDetectedLanguageFields {
-  sttDetectedLanguage?: string;
-  sttDetectedLanguageConfidence?: number;
-  sttDetectedLanguageAudioSeconds?: number;
-  sttDetectedLanguageStatus?: "detected" | "unknown";
-}
-
 export interface ScreenContextActiveWindow {
   appName?: string;
   windowTitle?: string;
@@ -1160,8 +850,6 @@ export interface UpdateCheckResult {
 }
 
 export interface UpdateStatusResult {
-  /** null while no verdict allows updates. */
-  /** The policy lookup failed with no verdict held; a check retries it. */
   effectiveAutoUpdatesEnabled?: boolean;
   stagedUpdate?: boolean;
   updateAvailable: boolean;
@@ -1464,12 +1152,6 @@ export interface AgentConversationWithMessages {
   messages: AgentMessageRow[];
 }
 
-
-
-
-
-
-
 export type OnboardingDemoKind = "dictation" | "assistant";
 /**
  * "partial" streams the transcript, "processing" carries the final transcript,
@@ -1502,18 +1184,11 @@ export type AgentVoiceState = "idle" | "recording" | "transcribing";
 /** A conversational wake-word command, sent from the dictation window to the agent window. */
 export interface AgentWindowCommand {
   text: string;
-  /** Where the command's text inference was routed when it was spoken (`inferenceRoutingKey`). */
-  inferenceRoute?: string;
-  /** The originating workspace when the command was spoken, checked again before dispatch. */
-  workspaceId?: string | null;
   /** Base64 screenshot without a data-URL prefix. */
   attachment: { image: string; mediaType: string } | null;
   /** Text selected in another app when the command was spoken. */
   selectedContext: { text: string; source: "external" } | null;
-  /** When the command was spoken (ISO), so main can refuse it after an account change. */
-  spokenAt?: string;
 }
-
 
 declare global {
   interface Window {
@@ -1787,21 +1462,17 @@ declare global {
       // Dictionary operations
       getDictionary: () => Promise<string[]>;
       /** Replaces the whole dictionary — omitted words are deleted. Prefer applyDictionaryChanges. */
-      setDictionary: (
-        words: string[],
-        listsAccountId?: string | null
-      ) => Promise<{ success: boolean; stale?: boolean }>;
+      setDictionary: (words: string[]) => Promise<{ success: boolean; stale?: boolean }>;
       /** Writes the cached list only into a database that has never held one. */
       seedDictionary?: (words: string[]) => Promise<{ success: boolean; seeded: boolean }>;
-      applyDictionaryChanges?: (
-        changes: { add?: string[]; remove?: string[] },
-        listsAccountId?: string | null
-      ) => Promise<{ success: boolean; added: number; removed: number; stale?: boolean }>;
+      applyDictionaryChanges?: (changes: {
+        add?: string[];
+        remove?: string[];
+      }) => Promise<{ success: boolean; added: number; removed: number; stale?: boolean }>;
       onDictionaryUpdated?: (callback: (words: string[]) => void) => () => void;
       getSnippets?: () => Promise<Array<{ trigger: string; replacement: string }>>;
       setSnippets?: (
-        snippets: Array<{ trigger: string; replacement: string }>,
-        listsAccountId?: string | null
+        snippets: Array<{ trigger: string; replacement: string }>
       ) => Promise<{ success: boolean; stale?: boolean }>;
       seedSnippets?: (
         snippets: Array<{ trigger: string; replacement: string }>
@@ -1976,12 +1647,7 @@ declare global {
 
       // Space operations
       getSpaces?: () => Promise<SpaceItem[]>;
-      // The active workspace's private space, or the named workspace's. Null
-      // for an invalid id.
-      getPrivateSpaceId?: (
-        workspaceId?: string | null,
-        expectedAuthGeneration?: number
-      ) => Promise<number | null>;
+      getPrivateSpaceId?: () => Promise<number | null>;
 
       // Note files (markdown mirror)
       noteFilesSetEnabled?: (
@@ -2587,7 +2253,7 @@ declare global {
       acknowledgeSettingsOpen?: (hostId: string, requestId: number) => void;
 
       // Accessibility permission events (macOS)
-      markMacAccessibilityFeaturesReady?: (expectedAccountScope?: ActiveAccountScope) => void;
+      markMacAccessibilityFeaturesReady?: () => void;
       onAccessibilityMissing?: (callback: () => void) => () => void;
       checkAccessibilityTrusted?: () => Promise<boolean>;
 
@@ -3246,14 +2912,6 @@ declare global {
       searchContacts: (query: string) => Promise<{
         success: boolean;
         contacts: Array<{ email: string; display_name: string | null }>;
-      }>;
-      /** People to invite: the same calendars and contacts the assistant's find_contact reads. */
-      searchInviteContacts: (
-        query: string,
-        exclude: string[]
-      ) => Promise<{
-        success: boolean;
-        contacts: Array<{ email: string; name: string | null }>;
       }>;
       upsertContact: (contact: {
         email: string;

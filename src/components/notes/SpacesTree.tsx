@@ -1,21 +1,18 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Check,
   ChevronRight,
-  Copy,
   ExternalLink,
   FileText,
   Folder,
   FolderOpen,
-  Info,
   Loader2,
   Lock,
   MoreHorizontal,
   Pencil,
   Plus,
   Search,
-  Settings,
   Share2,
   Trash2,
   Users,
@@ -23,9 +20,6 @@ import {
 import { FolderNotesPopover } from "./FolderNotesPopover";
 import { sidebarFolderNotes } from "./sidebarFolderNotes";
 import { Button } from "../ui/button";
-import ThemedEmptyIllustration from "../ui/ThemedEmptyIllustration";
-import sharedSpaceEmptyLight from "../../assets/empty-states/notes-shared-space-light.svg";
-import sharedSpaceEmptyDark from "../../assets/empty-states/notes-shared-space-dark.svg";
 import {
   DropdownMenu,
   DropdownMenuTrigger,
@@ -37,7 +31,6 @@ import {
   DropdownMenuSeparator,
 } from "../ui/dropdown-menu";
 import { ConfirmDialog } from "../ui/dialog";
-import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover";
 import { useDialogs } from "../../hooks/useDialogs";
 import { useToast } from "../ui/useToast";
 import { useNoteDragAndDrop, type NoteMoveTarget } from "../../hooks/useNoteDragAndDrop";
@@ -46,7 +39,6 @@ import {
   privateSectionDropTarget,
   privateSectionFolders,
   privateSectionSpaces,
-  privateSectionTarget,
   spaceFolderRows,
   type PrivateFolderGroup,
 } from "../../lib/privateSection";
@@ -64,15 +56,12 @@ import {
   joinFolderPath,
 } from "./shared";
 import type {
-  DeviceNoteFolder,
-  DeviceNoteSummary,
   FolderItem,
   FolderNameClash,
   MoveRefusalCode,
   NoteItem,
   NoteMutationResult,
   SpaceItem,
-  Workspace,
 } from "../../types/electron";
 import {
   folderContainerKey,
@@ -80,7 +69,6 @@ import {
   useSpaces,
   useFolders,
   useFolderCounts,
-  useSpaceRootCounts,
   useNotesByContainer,
   useExpandedContainers,
   useActiveContext,
@@ -99,7 +87,6 @@ import {
   getNoteFromStore,
   getFoldersValue,
   getSpacesValue,
-  openNote,
 } from "../../stores/noteStore";
 import { recordingNoteInFolders } from "../../stores/meetingRecordingStore";
 
@@ -162,20 +149,10 @@ export type TreeLevel = 1 | 2 | 3 | 4;
 // Inline-start indent by row kind and depth inside its space (0 = directly in
 // the space). A subfolder sits with its parent's notes, and its own rows sit
 // 24px further in. Inline folder inputs take the folder indent.
-const ROW_INDENT: Record<
-  "personal" | "team",
-  Record<"folder" | "note" | "more", Record<number, string>>
-> = {
-  personal: {
-    folder: { 0: "ps-2", 1: "ps-8" },
-    note: { 0: "ps-[30px]", 1: "ps-8", 2: "ps-14" },
-    more: { 1: "ps-8", 2: "ps-14" },
-  },
-  team: {
-    folder: { 0: "ps-[14px]", 1: "ps-10" },
-    note: { 0: "ps-[14px]", 1: "ps-10", 2: "ps-16" },
-    more: { 1: "ps-[42px]", 2: "ps-16" },
-  },
+const ROW_INDENT: Record<"folder" | "note" | "more", Record<number, string>> = {
+  folder: { 0: "ps-2", 1: "ps-8" },
+  note: { 0: "ps-[30px]", 1: "ps-8", 2: "ps-14" },
+  more: { 1: "ps-8", 2: "ps-14" },
 };
 
 type TreeRow =
@@ -199,7 +176,6 @@ export interface RowA11yProps {
 }
 
 interface SpacesTreeProps {
-  onFlushPendingSaves?: (noteId: number) => Promise<void>;
   onDeleteNote: (id: number) => void;
   /** Moves the note; a result with `success: false` is a move main refused. */
   onMoveNote: (noteId: number, target: NoteMoveTarget) => Promise<NoteMutationResult | void>;
@@ -488,8 +464,6 @@ function FolderRow({
   level,
   indentClassName,
   folders,
-  spaces,
-  currentSpaceId,
   isExpanded,
   isActive,
   count,
@@ -498,7 +472,6 @@ function FolderRow({
   dropHandlers,
   noteFilesEnabled,
   fileManagerName,
-  canManageDestructive,
   onActivate,
   onToggle,
   onNewNote,
@@ -513,9 +486,6 @@ function FolderRow({
   level: TreeLevel;
   indentClassName: string;
   folders: FolderItem[];
-  spaces: SpaceItem[];
-  /** The space the menu marks as the folder's own: the Private section's, for its folders. */
-  currentSpaceId: number;
   isExpanded: boolean;
   isActive: boolean;
   count: number;
@@ -524,7 +494,6 @@ function FolderRow({
   dropHandlers: DropHandlers;
   noteFilesEnabled: boolean;
   fileManagerName: string;
-  canManageDestructive: boolean;
   onActivate: () => void;
   onToggle: () => void;
   onNewNote: () => void;
@@ -736,24 +705,17 @@ function FolderRow({
                     )}
                   </SearchableMoveSubmenu>
                 )}
-                {canManageDestructive && (
-                  <>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onDelete();
-                      }}
-                      className={cn(
-                        MENU_ITEM_CLASS,
-                        "text-red focus:text-red focus:bg-red-solid/10"
-                      )}
-                    >
-                      <Trash2 size={11} />
-                      {t("notes.context.delete")}
-                    </DropdownMenuItem>
-                  </>
-                )}
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onDelete();
+                  }}
+                  className={cn(MENU_ITEM_CLASS, "text-red focus:text-red focus:bg-red-solid/10")}
+                >
+                  <Trash2 size={11} />
+                  {t("notes.context.delete")}
+                </DropdownMenuItem>
               </>
             )}
           </DropdownMenuContent>
@@ -798,8 +760,6 @@ function NoteLeaf({
   folderRows,
   noteFilesEnabled,
   fileManagerName,
-  canDelete,
-  canMove,
   onOpen,
   onMove,
   onCreateFolderAndMove,
@@ -820,11 +780,8 @@ function NoteLeaf({
   spaces: SpaceItem[];
   /** The folder rows of each space in `spaces`, by space id. */
   folderRows: Map<number, FolderRowGroup[]>;
-  /** For a private note: the other workspaces whose Private it can move to. */
   noteFilesEnabled: boolean;
   fileManagerName: string;
-  canDelete: boolean;
-  canMove: boolean;
   onOpen: () => void;
   onMove: (target: NoteMoveTarget) => void;
   onCreateFolderAndMove: (noteId: number, folderName: string) => void;
@@ -890,8 +847,6 @@ function NoteLeaf({
   );
 
   const title = note.title || t("notes.list.untitled");
-  const hasTransfers = canMove;
-  const hasActions = noteFilesEnabled || hasTransfers || canDelete;
 
   return (
     <div
@@ -904,8 +859,8 @@ function NoteLeaf({
       onFocus={a11y.onFocus}
       onClick={onOpen}
       title={title}
-      {...(canMove ? dragHandlers : {})}
-      style={hasActions ? treeRowActionClearanceStyle(1) : undefined}
+      {...dragHandlers}
+      style={treeRowActionClearanceStyle(1)}
       className={cn(
         ROW_BASE_CLASS,
         "h-7 pe-2",
@@ -940,138 +895,115 @@ function NoteLeaf({
           className="text-primary/45 shrink-0 transition-opacity group-hover:opacity-0"
         />
       )}
-      {hasActions && (
-        <DropdownMenu
-          onOpenChange={(open) => {
-            if (!open) setMoveSearch("");
-          }}
-        >
-          <DropdownMenuTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label={t("common.actions")}
-              onClick={(e) => e.stopPropagation()}
-              className={KEBAB_TRIGGER_CLASS}
-            >
-              <MoreHorizontal size={12} />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" sideOffset={4} className="min-w-40">
-            {noteFilesEnabled && (
-              <>
-                <DropdownMenuItem
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    window.electronAPI?.showNoteFile?.(note.id);
-                  }}
-                  className={MENU_ITEM_CLASS}
-                >
-                  <ExternalLink size={11} className="text-secondary/70" />
-                  {t("notes.context.showInFileManager", { manager: fileManagerName })}
-                </DropdownMenuItem>
-                {(hasTransfers || canDelete) && <DropdownMenuSeparator />}
-              </>
-            )}
-            {canMove && (
-              <SearchableMoveSubmenu
-                icon={<FolderOpen size={11} className="text-secondary/70" />}
-                label={multiSpace ? t("notes.spaces.moveTo") : t("notes.context.moveToFolder")}
-                itemCount={moveOptions.length}
-                search={moveSearch}
-                onSearchChange={setMoveSearch}
-                searchPlaceholder={t("notes.context.searchFolders")}
-                footer={
-                  <NewFolderMenuFooter onCreate={(name) => onCreateFolderAndMove(note.id, name)} />
-                }
+      <DropdownMenu
+        onOpenChange={(open) => {
+          if (!open) setMoveSearch("");
+        }}
+      >
+        <DropdownMenuTrigger asChild>
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label={t("common.actions")}
+            onClick={(e) => e.stopPropagation()}
+            className={KEBAB_TRIGGER_CLASS}
+          >
+            <MoreHorizontal size={12} />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" sideOffset={4} className="min-w-40">
+          {noteFilesEnabled && (
+            <>
+              <DropdownMenuItem
+                onClick={(e) => {
+                  e.stopPropagation();
+                  window.electronAPI?.showNoteFile?.(note.id);
+                }}
+                className={MENU_ITEM_CLASS}
               >
-                {moveSearch ? (
-                  <>
-                    {filteredOptions.map((option) =>
-                      renderOption(
-                        option,
-                        multiSpace && option.target.folderId != null
-                          ? `${spaceDisplayName(option.space, t)} / ${option.label}`
-                          : option.label
-                      )
-                    )}
-                    {filteredOptions.length === 0 && (
-                      <p className="text-xs text-primary/50 text-center py-1.5">
-                        {t("notes.context.noResults")}
-                      </p>
-                    )}
-                  </>
-                ) : multiSpace ? (
-                  spaces.map((space) => {
-                    const spaceOptions = moveOptions.filter(
-                      (option) => option.space.id === space.id
-                    );
-                    if (spaceOptions.length === 0) return null;
-                    return (
-                      <DropdownMenuSub key={space.id}>
-                        <DropdownMenuSubTrigger className={SUB_TRIGGER_CLASS}>
-                          <SpaceMenuIcon space={space} />
-                          <span dir="auto" className="truncate flex-1">
-                            {spaceDisplayName(space, t)}
-                          </span>
-                        </DropdownMenuSubTrigger>
-                        <DropdownMenuSubContent
-                          sideOffset={4}
-                          className={cn(SUB_CONTENT_CLASS, "max-h-40 overflow-y-auto")}
-                        >
-                          {spaceOptions.map((option) =>
-                            renderOption(
-                              option,
-                              option.target.folderId == null
-                                ? t("notes.spaces.spaceRoot")
-                                : option.label
-                            )
-                          )}
-                        </DropdownMenuSubContent>
-                      </DropdownMenuSub>
-                    );
-                  })
-                ) : (
-                  moveOptions.map((option) => renderOption(option, option.label))
-                )}
-              </SearchableMoveSubmenu>
-            )}
-            {canDelete && (
+                <ExternalLink size={11} className="text-secondary/70" />
+                {t("notes.context.showInFileManager", { manager: fileManagerName })}
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+            </>
+          )}
+          <SearchableMoveSubmenu
+            icon={<FolderOpen size={11} className="text-secondary/70" />}
+            label={multiSpace ? t("notes.spaces.moveTo") : t("notes.context.moveToFolder")}
+            itemCount={moveOptions.length}
+            search={moveSearch}
+            onSearchChange={setMoveSearch}
+            searchPlaceholder={t("notes.context.searchFolders")}
+            footer={
+              <NewFolderMenuFooter onCreate={(name) => onCreateFolderAndMove(note.id, name)} />
+            }
+          >
+            {moveSearch ? (
               <>
-                {hasTransfers && <DropdownMenuSeparator />}
-                <DropdownMenuItem
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onDelete(note.id);
-                  }}
-                  className={cn(MENU_ITEM_CLASS, "text-red focus:text-red focus:bg-red-solid/10")}
-                >
-                  <Trash2 size={11} />
-                  {t("notes.context.delete")}
-                </DropdownMenuItem>
+                {filteredOptions.map((option) =>
+                  renderOption(
+                    option,
+                    multiSpace && option.target.folderId != null
+                      ? `${spaceDisplayName(option.space, t)} / ${option.label}`
+                      : option.label
+                  )
+                )}
+                {filteredOptions.length === 0 && (
+                  <p className="text-xs text-primary/50 text-center py-1.5">
+                    {t("notes.context.noResults")}
+                  </p>
+                )}
               </>
+            ) : multiSpace ? (
+              spaces.map((space) => {
+                const spaceOptions = moveOptions.filter((option) => option.space.id === space.id);
+                if (spaceOptions.length === 0) return null;
+                return (
+                  <DropdownMenuSub key={space.id}>
+                    <DropdownMenuSubTrigger className={SUB_TRIGGER_CLASS}>
+                      <SpaceMenuIcon space={space} />
+                      <span dir="auto" className="truncate flex-1">
+                        {spaceDisplayName(space, t)}
+                      </span>
+                    </DropdownMenuSubTrigger>
+                    <DropdownMenuSubContent
+                      sideOffset={4}
+                      className={cn(SUB_CONTENT_CLASS, "max-h-40 overflow-y-auto")}
+                    >
+                      {spaceOptions.map((option) =>
+                        renderOption(
+                          option,
+                          option.target.folderId == null
+                            ? t("notes.spaces.spaceRoot")
+                            : option.label
+                        )
+                      )}
+                    </DropdownMenuSubContent>
+                  </DropdownMenuSub>
+                );
+              })
+            ) : (
+              moveOptions.map((option) => renderOption(option, option.label))
             )}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      )}
-    </div>
-  );
-}
-
-function SkeletonRows() {
-  return (
-    <div className="space-y-px" aria-hidden="true">
-      {["w-3/5", "w-2/5", "w-1/2"].map((width) => (
-        <div key={width} className="flex items-center h-7 ps-[18px] pe-2">
-          <div className={cn("h-2.5 rounded-full bg-text-primary/6 animate-pulse", width)} />
-        </div>
-      ))}
+          </SearchableMoveSubmenu>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem
+            onClick={(e) => {
+              e.stopPropagation();
+              onDelete(note.id);
+            }}
+            className={cn(MENU_ITEM_CLASS, "text-red focus:text-red focus:bg-red-solid/10")}
+          >
+            <Trash2 size={11} />
+            {t("notes.context.delete")}
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
     </div>
   );
 }
 
 export default function SpacesTree({
-  onFlushPendingSaves,
   onDeleteNote,
   onMoveNote,
   onCreateFolderAndMove,
@@ -1081,10 +1013,9 @@ export default function SpacesTree({
   const { toast, dismiss } = useToast();
   const fileManagerName = getFileManagerName();
 
-  const allSpaces = useSpaces();
+  const spaces = useSpaces();
   const folders = useFolders();
   const folderCounts = useFolderCounts();
-  const spaceRootCounts = useSpaceRootCounts();
   const notesByContainer = useNotesByContainer();
   const [openFolderId, setOpenFolderId] = useState<number | null>(null);
   const expanded = useExpandedContainers();
@@ -1093,7 +1024,6 @@ export default function SpacesTree({
   const activeNote = useActiveNote();
 
   const isTreeLoading = useIsTreeLoading();
-  const spaces = allSpaces;
   const noteFilesEnabled = useSettingsStore((s) => s.noteFilesEnabled);
 
   const [creatingFolder, setCreatingFolder] = useState<{
@@ -1110,9 +1040,8 @@ export default function SpacesTree({
 
   const { confirmDialog, showConfirmDialog, hideConfirmDialog } = useDialogs();
 
-  // One Private section stands for every Private in scope: the workspace's own
-  // and, until main binds it into the default's, the pending one. Its header,
-  // expansion and drops are the first's; folders of one name are one row.
+  // One Private section stands for every Private space. Its header, expansion
+  // and drops are the first's; folders of one name are one row.
   const privateSpaces = useMemo(() => privateSectionSpaces(spaces), [spaces]);
   const privateSpace: SpaceItem | undefined = privateSpaces[0];
   const privateFolderGroups = useMemo(
@@ -1126,29 +1055,31 @@ export default function SpacesTree({
   const privateSectionExpanded = privateSpace
     ? expanded.has(spaceContainerKey(privateSpace.id))
     : false;
-  const visibleSpaces = spaces;
-  const spacesById = useMemo(() => new Map(spaces.map((space) => [space.id, space])), [spaces]);
   const folderNodes = useMemo(() => folderTree(folders), [folders]);
   const folderRowsBySpace = useMemo(() => {
     const rows = new Map<number, FolderRowGroup[]>();
-    for (const space of visibleSpaces) {
+    for (const space of spaces) {
       rows.set(
         space.id,
         space === privateSpace ? privateFolderGroups : spaceFolderRows(space, folders)
       );
     }
     return rows;
-  }, [visibleSpaces, privateSpace, privateFolderGroups, folders]);
-  const inPrivateSection = (spaceId: number): boolean =>
-    privateSpaces.some((space) => space.id === spaceId);
+  }, [spaces, privateSpace, privateFolderGroups, folders]);
 
   const toastMoveRefusal = (
     kind: "note" | "folder",
     name: string,
-    fromSpaceId: number | null,
-    refusal: { code?: MoveRefusalCode; error?: string } & FolderNameClash
+    refusal: { error?: string } & FolderNameClash
   ): void => {
-    toast({ title: refusal.error || t("notes.spaces.couldNotMoveNote"), variant: "destructive" });
+    toast({
+      title: t(kind === "note" ? "notes.spaces.couldNotMoveNote" : "notes.spaces.couldNotMove"),
+      description:
+        kind === "folder"
+          ? folderMutationErrorDescription(refusal, folders, t, { name, nested: false })
+          : t(localMutationErrorKey(refusal.error)),
+      variant: "destructive",
+    });
   };
 
   const requestDeleteNote = (note: NoteItem): void => {
@@ -1209,7 +1140,7 @@ export default function SpacesTree({
     }
     if (!result || result.success !== false) return true;
     const title = note?.title || t("notes.list.untitled");
-    toastMoveRefusal("note", title, note?.space_id ?? null, result);
+    toastMoveRefusal("note", title, result);
     return false;
   };
 
@@ -1260,7 +1191,7 @@ export default function SpacesTree({
       success: false,
       error: (err as Error).message,
     }));
-    if (!result.success) toastMoveRefusal("folder", folder.name, folder.space_id, result);
+    if (!result.success) toastMoveRefusal("folder", folder.name, result);
     return result;
   };
 
@@ -1343,7 +1274,6 @@ export default function SpacesTree({
     privateSpace,
     privateFolderGroups,
     privateRootNotes,
-    folderRowsBySpace,
     notesByContainer,
     expanded,
     activeNote,
@@ -1601,8 +1531,6 @@ export default function SpacesTree({
       folderRows={folderRowsBySpace}
       noteFilesEnabled={noteFilesEnabled}
       fileManagerName={fileManagerName}
-      canDelete
-      canMove
       onOpen={() => activateRow({ type: "note", key: `n:${note.id}`, note, parentKey, level })}
       onMove={(target) => void commitMoveNote(note.id, target)}
       onCreateFolderAndMove={onCreateFolderAndMove}
@@ -1639,14 +1567,12 @@ export default function SpacesTree({
   const renderFolder = (
     row: FolderRowGroup,
     subfolders: FolderRowGroup[],
-    flattened: boolean,
     depth: 0 | 1,
     parentKey?: string
   ) => {
     const { folder, members } = row;
     const folderKey = folderContainerKey(folder.id);
-    const indent = ROW_INDENT[flattened ? "personal" : "team"];
-    const level = (depth + (flattened ? 1 : 2)) as TreeLevel;
+    const level = (depth + 1) as TreeLevel;
     const childLevel = (level + 1) as TreeLevel;
     const isExpanded = expanded.has(folderKey);
     const isRenaming = renamingFolderId === folder.id;
@@ -1659,7 +1585,7 @@ export default function SpacesTree({
 
     if (isRenaming) {
       return (
-        <div key={folder.id} role="none" className={cn(indent.folder[depth], "pe-2")}>
+        <div key={folder.id} role="none" className={cn(ROW_INDENT.folder[depth], "pe-2")}>
           <input
             dir="auto"
             autoFocus
@@ -1689,12 +1615,8 @@ export default function SpacesTree({
         <FolderRow
           folder={folder}
           level={level}
-          indentClassName={indent.folder[depth]}
+          indentClassName={ROW_INDENT.folder[depth]}
           folders={folders}
-          spaces={spaces}
-          currentSpaceId={
-            privateSpace && inPrivateSection(folder.space_id) ? privateSpace.id : folder.space_id
-          }
           isExpanded={isExpanded}
           isActive={
             activeNoteId == null && members.some((member) => member.id === activeContext?.folderId)
@@ -1710,7 +1632,6 @@ export default function SpacesTree({
           })}
           noteFilesEnabled={noteFilesEnabled}
           fileManagerName={fileManagerName}
-          canManageDestructive={!folder.is_default}
           onActivate={() =>
             activateRow({ type: "folder", key: folderKey, folder, parentKey, level })
           }
@@ -1725,11 +1646,11 @@ export default function SpacesTree({
         />
         <TreeChildren open={isExpanded}>
           <div className="space-y-px">
-            {subfolders.map((subfolder) => renderFolder(subfolder, [], flattened, 1, folderKey))}
+            {subfolders.map((subfolder) => renderFolder(subfolder, [], 1, folderKey))}
             {creatingFolder?.parentFolderId === folder.id &&
-              renderNewFolderInput(indent.folder[depth + 1], () => focusRowSoon(folderKey))}
+              renderNewFolderInput(ROW_INDENT.folder[depth + 1], () => focusRowSoon(folderKey))}
             {shownNotes.map((note) =>
-              renderNote(note, childLevel, folderKey, indent.note[depth + 1])
+              renderNote(note, childLevel, folderKey, ROW_INDENT.note[depth + 1])
             )}
             {hiddenCount > 0 && (
               <FolderNotesPopover
@@ -1739,7 +1660,7 @@ export default function SpacesTree({
                 hiddenCount={hiddenCount}
                 activeNoteId={activeNoteId}
                 level={childLevel}
-                indentClassName={indent.more[depth + 1]}
+                indentClassName={ROW_INDENT.more[depth + 1]}
                 open={openFolderId === folder.id}
                 onOpenChange={(open) => setOpenFolderId(open ? folder.id : null)}
                 a11y={a11yFor(`more:${folder.id}`)}
@@ -1760,57 +1681,17 @@ export default function SpacesTree({
     );
   };
 
-  const renderSpaceContents = (space: SpaceItem, flattened = false) => {
-    const spaceKey = spaceContainerKey(space.id);
-    const rootNotes = notesByContainer[spaceKey];
-    const indent = ROW_INDENT[flattened ? "personal" : "team"];
-    const parentKey = flattened ? undefined : spaceKey;
-    // Flattened, this is the Private section: every Private it stands for.
-    const folderRows = flattened
-      ? privateFolderGroups
-      : (folderRowsBySpace.get(space.id) ?? spaceFolderRows(space, folders));
-    const shownRootNotes = flattened ? privateRootNotes : (rootNotes ?? []);
-    const showSkeletons =
-      space.kind === "team" &&
-      space.sync_status === "pending" &&
-      folderRows.length === 0 &&
-      rootNotes === undefined;
-    const showEmptySpace =
-      space.kind === "team" && folderRows.length === 0 && rootNotes?.length === 0;
-
-    return (
-      <div className="space-y-px">
-        {folderRowTree(folderRows).map(({ group, subfolders }) =>
-          renderFolder(group, subfolders, flattened, 0, parentKey)
-        )}
-        {creatingFolder?.spaceId === space.id &&
-          creatingFolder.parentFolderId == null &&
-          renderNewFolderInput(indent.folder[0], () =>
-            flattened ? privateSectionToggleRef.current?.focus() : focusRowSoon(spaceKey)
-          )}
-        {shownRootNotes.map((note) =>
-          renderNote(note, flattened ? 1 : 2, parentKey, indent.note[0])
-        )}
-        {showSkeletons && <SkeletonRows />}
-        {showEmptySpace && (
-          <div className="ps-[18px] pe-2 py-1">
-            <p className="text-xs text-primary/60 leading-relaxed mb-1.5">
-              {t("notes.spaces.emptySpace", { space: space.name })}
-            </p>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => onNewNote(space.id, null)}
-              className="h-6 px-2 text-xs gap-1 text-brand-solid/70 hover:text-brand-solid hover:bg-brand-solid/8"
-            >
-              <Plus size={11} />
-              {t("notes.list.newNote")}
-            </Button>
-          </div>
-        )}
-      </div>
-    );
-  };
+  const renderSpaceContents = (space: SpaceItem) => (
+    <div className="space-y-px">
+      {folderRowTree(privateFolderGroups).map(({ group, subfolders }) =>
+        renderFolder(group, subfolders, 0)
+      )}
+      {creatingFolder?.spaceId === space.id &&
+        creatingFolder.parentFolderId == null &&
+        renderNewFolderInput(ROW_INDENT.folder[0], () => privateSectionToggleRef.current?.focus())}
+      {privateRootNotes.map((note) => renderNote(note, 1, undefined, ROW_INDENT.note[0]))}
+    </div>
+  );
 
   if (isTreeLoading && spaces.length === 0) {
     return (
@@ -1863,8 +1744,7 @@ export default function SpacesTree({
           />
           {privateSpace && (
             <TreeChildren open={privateSectionExpanded} grouped={false}>
-              {/* The private space remains the storage/sync boundary but is flattened in the UI. */}
-              {renderSpaceContents(privateSpace, true)}
+              {renderSpaceContents(privateSpace)}
             </TreeChildren>
           )}
         </div>

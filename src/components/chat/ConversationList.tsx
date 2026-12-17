@@ -114,10 +114,7 @@ export default function ConversationList({
             : undefined,
       });
       const shownArchived = archived ?? [];
-      setConversations([
-        ...(active ?? []).map(toPreview),
-        ...shownArchived.map(toPreview),
-      ]);
+      setConversations([...(active ?? []), ...shownArchived].map(toPreview));
       // The Archived toggle hides once nothing is archived; leave that view with it.
       if (!shownArchived.length) setShowArchived(false);
     } catch {

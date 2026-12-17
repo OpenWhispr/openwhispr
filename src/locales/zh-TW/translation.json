@@ -699,9 +699,7 @@
       "shortcutHint": "按 {{shortcut}} 開始說話。",
       "dataRetentionDisabled": "資料保留已關閉。轉錄和音訊不會儲存至歷史記錄。",
       "welcomeBack": "歡迎回來",
-      "welcomeBackNamed": "歡迎回來，{{name}}",
       "welcome": "歡迎",
-      "welcomeNamed": "歡迎，{{name}}",
       "dateGroups": {
         "today": "今天",
         "yesterday": "昨天"
@@ -1016,10 +1014,7 @@
         "title": "我們沒聽清楚",
         "description": "請檢查麥克風後再試一次。"
       },
-      "commandWorkspaceChanged": {
-        "title": "指令未獲回應",
-        "description": "助理回應前，你的帳戶或工作區已切換。請再說一次，以便現在提問。"
-      },
+      "commandNotAnswered": "指令未獲回應",
       "micDisconnected": {
         "title": "麥克風已中斷",
         "description": "錄音仍在進行中，麥克風可用後將自動恢復。",
@@ -2450,9 +2445,9 @@
       "spaceRoot": "空間根目錄",
       "noteAlreadyInTeam": "「{{title}}」已在 {{space}} 中。如需保留私人副本，請使用「複製到私人」。",
       "moved": "已將「{{title}}」移動到 {{target}}",
+      "couldNotMove": "無法移動資料夾",
       "couldNotMoveNote": "無法移動筆記",
       "undo": "復原",
-      "emptySpace": "還沒有筆記。這裡的筆記對 {{space}} 中的所有人可見。",
       "noteCount_one": "{{count}} 則筆記",
       "noteCount_other": "{{count}} 則筆記"
     },

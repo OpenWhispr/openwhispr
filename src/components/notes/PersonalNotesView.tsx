@@ -1,6 +1,5 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { useShallow } from "zustand/react/shallow";
 import { Plus, Sparkles } from "../icons";
 import { useToast } from "../ui/useToast";
 import { PanelResizeHandle } from "../ui/PanelResizeHandle";
@@ -26,7 +25,6 @@ import type {
 } from "../../types/electron";
 import { buildNoteRunInput } from "../../helpers/templatePrompts";
 import { useSettingsStore, selectResolvedNoteFormatting } from "../../stores/settingsStore";
-
 import { cn } from "../lib/utils";
 import logger from "../../utils/logger";
 import {
@@ -40,7 +38,6 @@ import {
   collectKnownPeople,
   type MeetingIdentity,
 } from "../../utils/llmTranscript";
-import { recorderLlmLabel, resolveNoteRecorder } from "../../utils/noteRecorder";
 import type { MentionPerson } from "../../utils/mentionMarkdown";
 import type { CalendarAttendee, CalendarEvent } from "../../types/calendar";
 import {
@@ -51,7 +48,6 @@ import {
   useActiveNoteId,
   useActiveFolderId,
   useActiveContext,
-  useIsTreeLoading,
   initializeNotes,
   initializeNotesTree,
   loadFolders,
@@ -79,7 +75,6 @@ import {
   rescueRecordingNote,
 } from "../../stores/meetingRecordingStore";
 import { startRecordingForNote, useCreateNote } from "../../hooks/useCreateNote";
-
 import {
   folderMutationErrorDescription,
   folderPathLabel,
@@ -89,8 +84,6 @@ import {
 import { isRegenerableNoteTitle } from "../../helpers/regenerableNoteTitle";
 import { getMeetingNoteRecordingArgs } from "../../helpers/meetingRecordingNote";
 import { handleMeetingRecordingRequest } from "../../helpers/meetingRecordingRequest";
-import { markIntroSeen, NOTES_STRUCTURE_INTRO, shouldShowIntro } from "../../lib/versionedIntro";
-import { useModalGate } from "../../stores/modalGateStore";
 import {
   applyNoteDraftMutation,
   collectPendingNoteWrites,
@@ -164,9 +157,6 @@ interface PersonalNotesViewProps {
   } | null;
   onMeetingRecordingRequestHandled?: () => void;
   canAutoStartMeeting: () => boolean;
-  /** ControlPanel holds the workspace intro until this view has mounted after a join. */
-  notesHandOff?: boolean;
-  onNotesHandOffDone?: () => void;
 }
 
 // The list's CSS cap: 30% of the view it shares with the note.
@@ -180,8 +170,6 @@ export default function PersonalNotesView({
   meetingRecordingRequest,
   onMeetingRecordingRequestHandled,
   canAutoStartMeeting,
-  notesHandOff = false,
-  onNotesHandOffDone,
 }: PersonalNotesViewProps) {
   const isMeetingMode = useIsMeetingMode();
   const isNarrowWindow = useIsNarrowWindow();
@@ -339,9 +327,6 @@ export default function PersonalNotesView({
     [lostNoteContext, rescueLostNoteWrite]
   );
 
-  // Conflict-banner Refresh applies an external cloud copy: a queued
-  // debounced save would clobber it with the pre-refresh buffer, so the
-  // editor cancels pending saves for that note before the copy is applied.
   const cancelPendingSaves = useCallback((noteId: number) => {
     const document = pendingDocumentRef.current;
     if (document?.noteId === noteId) {
@@ -350,29 +335,6 @@ export default function PersonalNotesView({
     }
     const enhanced = pendingEnhancedRef.current;
     if (enhanced?.noteId === noteId) {
-      clearTimeout(enhanced.timer);
-      pendingEnhancedRef.current = null;
-    }
-  }, []);
-
-  // Conflict-banner Keep saves the note's pending edits before advancing the
-  // base. They stay pending until written, so a failed save is retried by its
-  // own timer and the draft is never replaced by the store copy meanwhile.
-  const savePendingNow = useCallback(async (noteId: number) => {
-    const document =
-      pendingDocumentRef.current?.noteId === noteId ? pendingDocumentRef.current : null;
-    const enhanced =
-      pendingEnhancedRef.current?.noteId === noteId ? pendingEnhancedRef.current : null;
-    for (const write of collectPendingNoteWrites(document, enhanced)) {
-      const result = await window.electronAPI.updateNote(write.noteId, write.updates);
-      if (!result?.success) throw new Error(result?.error ?? "Note save failed");
-    }
-    // Retire only the saves just written; an edit made meanwhile stays pending.
-    if (document && pendingDocumentRef.current === document) {
-      clearTimeout(document.timer);
-      pendingDocumentRef.current = null;
-    }
-    if (enhanced && pendingEnhancedRef.current === enhanced) {
       clearTimeout(enhanced.timer);
       pendingEnhancedRef.current = null;
     }
@@ -426,16 +388,9 @@ export default function PersonalNotesView({
     [commitDraft, persistPendingWrites, takePendingSnapshots]
   );
 
-  const noteFormatting = useSettingsStore(
-    useShallow((settings) => {
-      const effectiveSettings = settings;
-      return {
-        modelId: selectResolvedNoteFormatting(effectiveSettings).model,
-      };
-    })
+  const effectiveModelId = useSettingsStore(
+    (settings) => selectResolvedNoteFormatting(settings).model
   );
-
-  const effectiveModelId = noteFormatting.modelId;
 
   const isTranscribing = useMeetingRecordingStore((s) => s.isRecording);
   const isStoppingRecording = useMeetingRecordingStore((s) => Boolean(s.isStopping));
@@ -447,7 +402,6 @@ export default function PersonalNotesView({
   const sessionSharedMic = useMeetingRecordingStore((s) => s.sessionSharedMic);
   const userTouchedStepper = useMeetingRecordingStore((s) => s.userTouchedStepper);
   const liveSpeakerDetectionActive = useMeetingRecordingStore((s) => s.liveSpeakerDetectionActive);
-
   const recordingCopy = useMeetingRecordingStore((s) => s.recordingCopy);
 
   // The recording's note vanished and the recording went on in a new note: said once, here.
@@ -574,7 +528,7 @@ export default function PersonalNotesView({
 
   // A save leaves the draft behind any store update it held off (see the
   // effect above). Once nothing is pending for the note, the draft takes the
-  // saved row: fields the save did not write carry what a pull or ack applied.
+  // saved row: fields the save did not write carry what an external update applied.
   const resyncDraftAfterSave = useCallback(
     (noteId: number, saved: NoteItem | undefined) => {
       if (
@@ -844,9 +798,9 @@ export default function PersonalNotesView({
   );
 
   const handleExportTranscript = useCallback(
-    async (format: "txt" | "srt" | "json" | "md", recorderLabel?: string) => {
+    async (format: "txt" | "srt" | "json" | "md") => {
       if (!activeNoteId) return;
-      await window.electronAPI.exportTranscript(activeNoteId, format, { recorderLabel });
+      await window.electronAPI.exportTranscript(activeNoteId, format);
     },
     [activeNoteId]
   );
@@ -943,14 +897,11 @@ export default function PersonalNotesView({
       let hasPlainTranscript = false;
       let knownPeople: MentionPerson[] = [];
       if (transcriptText) {
-        const recordedByUser = true,
-          recorder = undefined;
-        const identity: MeetingIdentity = resolveNoteRecorder({
-          recordedByUser,
-          user: {},
-          recorder,
+        const identity: MeetingIdentity = {
+          selfName: null,
+          selfEmail: null,
           participants: parseNoteParticipants(targetNote.participants),
-        });
+        };
         if (segments.length > 0 && speakerlessText === null) {
           isMeetingNote = true;
           const mappingRows =
@@ -958,16 +909,17 @@ export default function PersonalNotesView({
           const speakerMappings: Record<string, string> = {};
           for (const m of mappingRows) speakerMappings[m.speaker_id] = m.display_name;
 
-          const selfLabel = recorderLlmLabel(identity, recordedByUser, t);
-          const viewerLabel = t("notes.speaker.you");
+          const selfLabel = t("notes.speaker.you");
           meetingContext = buildMeetingContext(identity, selfLabel);
           formattedTranscript = buildLlmTranscript(
             segments,
             speakerMappings,
             selfLabel,
             t,
-            viewerLabel,
-            { coalesceTurns: true }
+            selfLabel,
+            {
+              coalesceTurns: true,
+            }
           );
           knownPeople = collectKnownPeople(identity, speakerMappings, segments);
         } else {
@@ -1019,7 +971,7 @@ export default function PersonalNotesView({
         actionFailed: t("notes.actions.errors.actionFailed"),
       });
     },
-    [activeNoteId, effectiveModelId, runAction, spaces, t]
+    [activeNoteId, effectiveModelId, runAction, t]
   );
 
   const runNoteAction = useCallback(
@@ -1126,7 +1078,6 @@ export default function PersonalNotesView({
           </div>
 
           <SpacesTree
-            onFlushPendingSaves={savePendingNow}
             onDeleteNote={handleDelete}
             onMoveNote={handleMoveNote}
             onCreateFolderAndMove={handleCreateFolderAndMove}
@@ -1172,8 +1123,6 @@ export default function PersonalNotesView({
             folders={editorFolders}
             onMoveToFolder={handleMoveToFolder}
             onCreateFolderAndMove={handleCreateFolderAndMove}
-            onCancelPendingSaves={cancelPendingSaves}
-            onFlushPendingSaves={savePendingNow}
             actionProcessingState={actionProcessingState}
             actionName={actionName}
             actionProgress={actionProgress}
@@ -1312,7 +1261,6 @@ export default function PersonalNotesView({
                     <Plus size={11} />
                     {t("notes.empty.createNote")}
                   </button>
-
                   {activeFolderId != null && (
                     <button
                       onClick={() => setShowAddNotesDialog(true)}

@@ -5,65 +5,50 @@
 // dictationStreamingRouting.js respectively. Dependencies are injected so the
 // table is unit-testable without Electron.
 
-
 const dual = (streams, factory) =>
   streams === 2 ? Promise.all([factory(), factory()]) : factory();
 const duplicate = (streams, value) => (streams === 2 ? [value, value] : value);
 
-
 const REALTIME_TOKEN_PROVIDERS = {
-  "assemblyai-realtime": async (
-    { environmentManager, proxyFetch },
-    options,
-    streams,
-    signal
-  ) => {
-
-      const apiKey = environmentManager.getAssemblyAIKey();
-      if (!apiKey) {
-        throw new Error("No AssemblyAI API key configured. Add your key in Settings.");
-      }
-      return dual(streams, async () => {
-        const response = await proxyFetch(
-          "https://streaming.assemblyai.com/v3/token?expires_in_seconds=60",
-          { headers: { Authorization: apiKey }, ...(signal ? { signal } : {}) }
+  "assemblyai-realtime": async ({ environmentManager, proxyFetch }, options, streams, signal) => {
+    const apiKey = environmentManager.getAssemblyAIKey();
+    if (!apiKey) {
+      throw new Error("No AssemblyAI API key configured. Add your key in Settings.");
+    }
+    return dual(streams, async () => {
+      const response = await proxyFetch(
+        "https://streaming.assemblyai.com/v3/token?expires_in_seconds=60",
+        { headers: { Authorization: apiKey }, ...(signal ? { signal } : {}) }
+      );
+      if (!response.ok) {
+        const err = await response.json().catch(() => ({}));
+        throw Object.assign(
+          new Error(err.error || `AssemblyAI token request failed: ${response.status}`),
+          { status: response.status }
         );
-        if (!response.ok) {
-          const err = await response.json().catch(() => ({}));
-          throw Object.assign(
-            new Error(err.error || `AssemblyAI token request failed: ${response.status}`),
-            { status: response.status }
-          );
-        }
-        const data = await response.json();
-        if (!data.token) throw new Error("No AssemblyAI token received");
-        return data.token;
-      });
+      }
+      const data = await response.json();
+      if (!data.token) throw new Error("No AssemblyAI token received");
+      return data.token;
+    });
   },
 
-  "deepgram-realtime": async (
-    { environmentManager },
-    options,
-    streams,
-    signal
-  ) => {
-
-      const apiKey = environmentManager.getDeepgramKey();
-      if (!apiKey) {
-        throw new Error("No Deepgram API key configured. Add your key in Settings.");
-      }
-      return duplicate(streams, apiKey);
+  "deepgram-realtime": async ({ environmentManager }, options, streams) => {
+    const apiKey = environmentManager.getDeepgramKey();
+    if (!apiKey) {
+      throw new Error("No Deepgram API key configured. Add your key in Settings.");
+    }
+    return duplicate(streams, apiKey);
   },
 
-  "gemini-realtime": async ({ environmentManager }, options, streams, signal) => {
-
-      const apiKey = environmentManager.getGeminiKey();
-      if (!apiKey) {
-        throw new Error("No Gemini API key configured. Add your key in Settings.");
-      }
-      // The raw key opens the Live socket directly (BidiGenerateContent?key=)
-      // and is not consumed by a handshake, so both streams can share it.
-      return duplicate(streams, apiKey);
+  "gemini-realtime": async ({ environmentManager }, options, streams) => {
+    const apiKey = environmentManager.getGeminiKey();
+    if (!apiKey) {
+      throw new Error("No Gemini API key configured. Add your key in Settings.");
+    }
+    // The raw key opens the Live socket directly (BidiGenerateContent?key=)
+    // and is not consumed by a handshake, so both streams can share it.
+    return duplicate(streams, apiKey);
   },
 
   "corti-realtime": async ({ mintCortiToken }, options, streams, signal) => {
@@ -81,8 +66,8 @@ const REALTIME_TOKEN_PROVIDERS = {
     return duplicate(streams, apiKey);
   },
 
-  // OpenWhispr Cloud has no ElevenLabs session to mint, so the saved key is the
-  // credential for BYOK dictation and meeting transcription. The server-side socket sends it as a header.
+  // The saved key is the credential for BYOK dictation and meeting transcription.
+  // The server-side socket sends it as a header.
   "elevenlabs-realtime": async ({ environmentManager }, options, streams) => {
     const allowed =
       options.purpose === "meeting" || (options.purpose === "dictation" && options.mode === "byok");
@@ -119,11 +104,10 @@ const REALTIME_TOKEN_PROVIDERS = {
     return duplicate(streams, apiKey);
   },
 
-  "openai-realtime": async ({ environmentManager }, options, streams, signal) => {
-
-      const apiKey = environmentManager.getOpenAIKey();
-      if (!apiKey) throw new Error("No OpenAI API key configured. Add your key in Settings.");
-      return duplicate(streams, apiKey);
+  "openai-realtime": async ({ environmentManager }, options, streams) => {
+    const apiKey = environmentManager.getOpenAIKey();
+    if (!apiKey) throw new Error("No OpenAI API key configured. Add your key in Settings.");
+    return duplicate(streams, apiKey);
   },
 };
 
@@ -134,9 +118,8 @@ async function fetchRealtimeTokenForProvider(provider, deps, options, { streams,
   }
   return acquire(deps, options, streams, signal);
 }
+
 module.exports = {
   REALTIME_TOKEN_PROVIDERS,
-
   fetchRealtimeTokenForProvider,
-
 };

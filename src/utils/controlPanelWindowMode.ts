@@ -9,11 +9,7 @@ export interface SettledControlPanelWindowState {
 export function resolveSettledControlPanelWindowMode(
   state: SettledControlPanelWindowState
 ): ControlPanelWindowMode | null {
-  if (
-    !state.isControlPanel ||
-    state.isLoading ||
-    state.showOnboarding
-  ) {
+  if (!state.isControlPanel || state.isLoading || state.showOnboarding) {
     return null;
   }
 

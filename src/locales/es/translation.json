@@ -708,9 +708,7 @@
       "shortcutHint": "Pulsa {{shortcut}} y empieza a hablar.",
       "dataRetentionDisabled": "La retención de datos está desactivada. Las transcripciones y el audio no se guardan en el historial.",
       "welcomeBack": "Bienvenido de nuevo",
-      "welcomeBackNamed": "Bienvenido de nuevo, {{name}}",
       "welcome": "Bienvenido",
-      "welcomeNamed": "Bienvenido, {{name}}",
       "dateGroups": {
         "today": "Hoy",
         "yesterday": "Ayer"
@@ -1016,10 +1014,7 @@
         "title": "No hemos entendido eso",
         "description": "Comprueba el micrófono e inténtalo de nuevo."
       },
-      "commandWorkspaceChanged": {
-        "title": "Comando sin responder",
-        "description": "Tu cuenta o espacio de trabajo cambió antes de que el asistente pudiera responder. Dilo de nuevo para preguntar ahora."
-      },
+      "commandNotAnswered": "Comando sin responder",
       "micDisconnected": {
         "title": "Micrófono desconectado",
         "description": "La grabación sigue activa y se reanudará cuando haya un micrófono disponible.",
@@ -2475,9 +2470,9 @@
       "spaceRoot": "Raíz del espacio",
       "noteAlreadyInTeam": "«{{title}}» ya está en {{space}}. Usa «Copiar a Privado» para conservar una copia privada.",
       "moved": "«{{title}}» se movió a {{target}}",
+      "couldNotMove": "No se pudo mover la carpeta",
       "couldNotMoveNote": "No se pudo mover la nota",
       "undo": "Deshacer",
-      "emptySpace": "Aún no hay notas. Las notas aquí son visibles para todos en {{space}}.",
       "noteCount_one": "{{count}} nota",
       "noteCount_other": "{{count}} notas"
     },

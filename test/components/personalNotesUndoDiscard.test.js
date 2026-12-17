@@ -133,27 +133,6 @@ test("editing either document retires the assistant's Undo before the delayed sa
   assert.deepEqual(globalThis.__editedNotes, [NOTE.id, NOTE.id]);
 });
 
-// Keep on the conflict banner saves the draft first: a delayed save landing
-// after Keep would write it back over a clear Keep accepted.
-test("a flush before Keep saves the pending edits at once, and nothing lands later", async (t) => {
-  const calls = await mountView(t);
-
-  await React.act(async () => globalThis.__editorProps.onTitleChange(NOTE.id, "Retitled"));
-  await React.act(async () => globalThis.__editorProps.onFlushPendingSaves(NOTE.id));
-  assert.deepEqual(saves(calls), [["save", NOTE.id, { title: "Retitled" }]]);
-  await React.act(() => settle(1100));
-  assert.equal(saves(calls).length, 1, "the delayed save was retired");
-});
-
-test("a flush that fails rejects and leaves the edits pending", async (t) => {
-  const calls = await mountView(t, () => ({ success: false, error: "Note not found" }));
-
-  await React.act(async () => globalThis.__editorProps.onTitleChange(NOTE.id, "Retitled"));
-  await assert.rejects(globalThis.__editorProps.onFlushPendingSaves(NOTE.id), /Note not found/);
-  await React.act(() => settle(1100));
-  assert.equal(saves(calls).length, 2, "the delayed save still runs");
-});
-
 // A pull or ack can apply a clear made elsewhere while a title save waits.
 // The editor's notes are then stale: the save writes only the title, and the
 // editor then shows the stored notes instead of bringing the cleared text back.
@@ -570,21 +549,4 @@ test("an upload whose transcript is the note's text runs as a plain transcript",
   assert.equal(input, `## Meeting Transcript\n${content}`, "not the user's own notes");
   assert.deepEqual(options.material, { notes: "", meetingContext: "", transcript: content });
   assert.deepEqual(options.knownPeople, [{ name: "Sam Rivera", email: "sam@example.com" }]);
-});
-
-test("the tree copy flush writes all pending title, text and summary edits", async (t) => {
-  const calls = await mountView(t);
-  await React.act(async () => globalThis.__editorProps.onTitleChange(NOTE.id, "Latest title"));
-  await React.act(async () => globalThis.__editorProps.onContentChange(NOTE.id, "Latest text"));
-  await React.act(async () =>
-    globalThis.__editorProps.enhancement.onChange(NOTE.id, "Latest summary")
-  );
-  await React.act(async () => globalThis.__treeProps.onFlushPendingSaves(NOTE.id));
-  assert.deepEqual(saves(calls), [
-    [
-      "save",
-      NOTE.id,
-      { title: "Latest title", content: "Latest text", enhanced_content: "Latest summary" },
-    ],
-  ]);
 });

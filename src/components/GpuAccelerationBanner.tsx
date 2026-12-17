@@ -1,10 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
 import { useShallow } from "zustand/react/shallow";
-
 import { useGpuBannerAvailability } from "../hooks/useGpuBannerAvailability";
-
-
 import { useSettingsStore } from "../stores/settingsStore";
 import type { SettingsNavigationStore } from "../stores/settingsNavigationStore";
 import { getCachedPlatform } from "../utils/platform";
@@ -27,25 +24,20 @@ export function GpuAccelerationBanner({
   const settingsOpen = useStore(navigation, (state) => state.section !== null);
   const dismissed = useStore(navigation, (state) => state.gpuBannerDismissed);
   const dismiss = useStore(navigation, (state) => state.dismissGpuBanner);
-  
-  const agentAllowedByPolicy = true;
   const settings = useSettingsStore(
-    useShallow((settings) => {
-      const effective = settings;
-      return {
-        useLocalWhisper: effective.useLocalWhisper,
-        localTranscriptionProvider: effective.localTranscriptionProvider,
-        useCleanupModel: effective.useCleanupModel,
-        cleanupMode: effective.cleanupMode,
-        useDictationAgent: effective.useDictationAgent,
-        dictationAgentMode: effective.dictationAgentMode,
-      };
-    })
+    useShallow((settings) => ({
+      useLocalWhisper: settings.useLocalWhisper,
+      localTranscriptionProvider: settings.localTranscriptionProvider,
+      useCleanupModel: settings.useCleanupModel,
+      cleanupMode: settings.cleanupMode,
+      useDictationAgent: settings.useDictationAgent,
+      dictationAgentMode: settings.dictationAgentMode,
+    }))
   );
   // Native availability belongs to its visible offer, not the modal host.
   const banner = useGpuBannerAvailability({
     settings,
-    agentAllowedByPolicy,
+    agentAllowedByPolicy: true,
     dismissed,
     settingsOpen,
     platform,

@@ -29,7 +29,6 @@ import {
   type StoredChatConversation,
 } from "./chatPersistence";
 import type { SendToAIOptions, TurnDetails } from "./chatTurnEngine";
-
 import { useSourceNote, type SourceNote } from "./useSourceNote";
 import type { ChatSkills } from "./chatSkillMemory";
 import type { AgentState, Message, ToolCallInfo } from "./types";
@@ -429,13 +428,7 @@ export function useMainChatSession(): MainChatSession {
       }
       return started;
     },
-    [
-      loaded,
-      source.isLoading,
-      source.openNote,
-      source.sourceNote?.spaceId,
-      releaseConversation,
-    ]
+    [loaded, source.isLoading, source.openNote, releaseConversation]
   );
 
   const setSkills = useCallback((next: ChatSkills): void => {

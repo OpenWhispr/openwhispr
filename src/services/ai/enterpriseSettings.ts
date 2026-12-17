@@ -3,7 +3,6 @@ import { getSettings } from "../../stores/settingsStore";
 import type { EnterpriseProvider } from "../../models/ModelRegistry";
 import type { InferenceScope } from "../../config/inferenceScopes";
 
-
 const ENTERPRISE_SECRET_KEYS: Record<string, readonly string[]> = {
   bedrock: ["bedrockAccessKeyId", "bedrockSecretAccessKey", "bedrockSessionToken"],
   azure: ["azureApiKey"],
@@ -21,19 +20,18 @@ export async function waitForEnterpriseSecretPublication(
   await Promise.all(keys.map((key) => wait(key)));
 }
 
-export type EnterpriseCallSettings =
-{
-      apiKey: string;
-      bedrockRegion: string;
-      bedrockProfile: string;
-      bedrockAccessKeyId: string;
-      bedrockSecretAccessKey: string;
-      bedrockSessionToken: string;
-      azureEndpoint: string;
-      azureApiVersion: string;
-      vertexProject: string;
-      vertexLocation: string;
-    };
+export type EnterpriseCallSettings = {
+  apiKey: string;
+  bedrockRegion: string;
+  bedrockProfile: string;
+  bedrockAccessKeyId: string;
+  bedrockSecretAccessKey: string;
+  bedrockSessionToken: string;
+  azureEndpoint: string;
+  azureApiVersion: string;
+  vertexProject: string;
+  vertexLocation: string;
+};
 
 export function getEnterpriseCallSettings(
   provider: EnterpriseProvider,
@@ -51,6 +49,5 @@ export function getEnterpriseCallSettings(
     azureApiVersion: s.azureApiVersion,
     vertexProject: s.vertexProject,
     vertexLocation: s.vertexLocation,
-
   };
 }

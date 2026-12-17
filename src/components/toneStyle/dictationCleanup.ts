@@ -1,7 +1,6 @@
 import {
   getEffectiveCleanupModel,
   getSettings,
-
   selectResolvedLLMConfig,
   useSettingsStore,
 } from "../../stores/settingsStore";
@@ -12,7 +11,7 @@ export function turnOnDictationCleanup() {
   useSettingsStore.getState().updateCleanupSettings({ useCleanupModel: true });
 }
 
-// Turning cleanup on doesn't give it a model; Cloud needs none.
+// Turning cleanup on doesn't give it a model.
 export function dictationCleanupHasModel() {
   return !!getEffectiveCleanupModel();
 }

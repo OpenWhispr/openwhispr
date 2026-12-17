@@ -4,8 +4,6 @@ import { useChatStreaming } from "../components/chat/useChatStreaming";
 import { resolveAssistantDemoEmailKey } from "../components/onboarding/assistantDemoScenario";
 import { resolveChatStreamingInference } from "../helpers/dictationAgentInference.js";
 import { providerSupportsImages } from "../services/ai/inferenceProviders";
-
-
 import { getSettings, selectCalendarConnected } from "../stores/settingsStore";
 import { buildAssistantDemoRequest } from "../utils/onboardingDemo";
 import type { ChatImageAttachment, Message } from "../components/chat/types";

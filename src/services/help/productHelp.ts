@@ -1,9 +1,7 @@
 import topics from "../../config/productHelpTopics.json";
 import { getSettings, selectResolvedLLMConfig } from "../../stores/settingsStore";
-
 import { projectHelpSettings } from "./helpContext";
 import { bundledHelp, DOCS_ORIGIN } from "../../helpers/productHelpFallback";
-
 
 export type HelpTopic = keyof typeof topics;
 export const HELP_TOPICS = Object.keys(topics) as HelpTopic[];
@@ -51,7 +49,6 @@ export interface HelpContext {
 export async function getHelpContext(topic: HelpTopic): Promise<HelpContext> {
   const basics = await window.electronAPI.productHelpBasics();
   const state = getSettings();
-  const policy = null;
   const values = projectHelpSettings(
     topic,
     state as unknown as Record<string, unknown>,

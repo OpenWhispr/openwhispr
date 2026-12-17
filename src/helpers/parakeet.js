@@ -1,5 +1,4 @@
 const { canLaunchSpeechDecoder } = require("../utils/serverUtils");
-
 const fs = require("fs");
 const fsPromises = require("fs").promises;
 const path = require("path");
@@ -163,7 +162,7 @@ class ParakeetManager {
 
         try {
           const serverStartTime = Date.now();
-          await (() => this.serverManager.startServer(parakeetModel, language))();
+          await this.serverManager.startServer(parakeetModel, language);
           debugLogger.info("Parakeet server pre-warmed successfully", {
             model: parakeetModel,
             startupTimeMs: Date.now() - serverStartTime,
@@ -173,16 +172,6 @@ class ParakeetManager {
             error: err.message,
             model: parakeetModel,
           });
-          if (err.code === "POLICY_UNRESOLVABLE") {
-            this.localModelPolicy?.runOnceVerdictSettles(() => {
-              // A dictation in the meantime already started what it needs.
-              const { running, starting } = this.getServerStatus();
-              if (running || starting) return;
-              this._preWarmServer(settings).catch((error) => {
-                debugLogger.warn("Resumed parakeet pre-warm failed", { error: error.message });
-              });
-            });
-          }
         }
       } else {
         debugLogger.debug("Skipping parakeet server pre-warm: model not downloaded", {
@@ -301,15 +290,6 @@ class ParakeetManager {
   }
 
   async startServer(modelName, language) {
-    try {
-      return await (() => this._policyAllowedStartServer(modelName, language))();
-    } catch (error) {
-      
-      throw error;
-    }
-  }
-
-  async _policyAllowedStartServer(modelName, language) {
     this.validateModelName(modelName);
     const capability = getParakeetCapability();
     if (!capability.supported) {
@@ -340,10 +320,6 @@ class ParakeetManager {
   }
 
   async createOnlineStream(modelName, options = {}) {
-    return (() => this._policyAllowedCreateOnlineStream(modelName, options))();
-  }
-
-  async _policyAllowedCreateOnlineStream(modelName, options = {}) {
     this.validateModelName(modelName);
     assertParakeetSupported();
     const started = await this.serverManager.startServer(modelName);
@@ -357,14 +333,6 @@ class ParakeetManager {
   }
 
   async transcribeLocalParakeet(audioBlob, options = {}) {
-    return (() =>
-        this._policyAllowedTranscribeLocalParakeet(audioBlob, {
-          ...options,
-          signal: options.signal,
-        }))();
-  }
-
-  async _policyAllowedTranscribeLocalParakeet(audioBlob, options = {}) {
     const model = options.model || "parakeet-tdt-0.6b-v3";
     assertParakeetSupported();
     // An unknown model has no engine metadata; guessing one could run the wrong decoder.
@@ -470,11 +438,6 @@ class ParakeetManager {
   }
 
   async downloadParakeetModel(modelName, progressCallback = null) {
-    return (() =>
-      this._policyAllowedDownloadParakeetModel(modelName, progressCallback))();
-  }
-
-  async _policyAllowedDownloadParakeetModel(modelName, progressCallback = null) {
     this.validateModelName(modelName);
     assertParakeetSupported();
     const modelConfig = getParakeetModelConfig(modelName);
@@ -516,7 +479,6 @@ class ParakeetManager {
 
     const archivePath = path.join(modelsDir, `${modelName}.tar.bz2`);
     const { signal, abort } = createDownloadSignal();
-    
     const downloadProcess = {
       abort,
       model: modelName,
@@ -575,7 +537,6 @@ class ParakeetManager {
           signal,
           onProgress,
           beforePublish: () => {
-            
             downloadProcess.phase = "installing";
             progressCallback?.({ type: "installing", model: modelName, percentage: 100 });
           },
@@ -641,8 +602,6 @@ class ParakeetManager {
             await this._extractModel(archivePath, modelName, modelConfig);
             break;
           } catch (extractError) {
-            // A revocation isn't a bad archive: no retry, and the finished file stays.
-            
             debugLogger.warn("Model extraction failed", {
               attempt,
               maxAttempts: MAX_EXTRACT_RETRIES,
@@ -660,7 +619,6 @@ class ParakeetManager {
         await fsPromises.unlink(archivePath).catch(() => {});
       }
       if (progressCallback) {
-        
         progressCallback({ type: "complete", model: modelName, percentage: 100 });
       }
 
@@ -693,18 +651,7 @@ class ParakeetManager {
 
       rememberInstalledModel("parakeetModels", "", modelName);
       return { model: modelName, downloaded: true, path: modelPath, success: true };
-    } catch (caught) {
-      let error = caught;
-      // A revocation reaches the transfer and the archive check as an abort.
-      if (error.isAbort || signal.aborted) {
-        try {
-          
-        } catch (policyRefusal) {
-          
-        }
-      }
-      // A policy revocation says nothing about the archive, and it may be allowed again.
-      
+    } catch (error) {
       if (error.isAbort || signal.aborted) {
         await fsPromises.unlink(archivePath).catch(() => {});
         if (modelType === "qwen3-asr") {
@@ -721,7 +668,6 @@ class ParakeetManager {
       if (archiveRejected) await fsPromises.unlink(archivePath).catch(() => {});
       throw error;
     } finally {
-      
       if (this.currentDownloadProcess === downloadProcess) {
         this.currentDownloadProcess = null;
       }
@@ -731,7 +677,6 @@ class ParakeetManager {
   async _downloadCoreMlParakeetModel(modelName, modelPath, spec, progressCallback = null) {
     const modelsDir = this.getModelsDir();
     const { signal, abort } = createDownloadSignal();
-    
     const downloadProcess = {
       abort,
       model: modelName,
@@ -779,7 +724,6 @@ class ParakeetManager {
       });
 
       if (progressCallback) {
-        
         progressCallback({ type: "complete", model: modelName, percentage: 100 });
       }
 
@@ -820,16 +764,7 @@ class ParakeetManager {
         success: true,
         backend: "coreml-ane",
       };
-    } catch (caught) {
-      let error = caught;
-      if (error.isAbort || signal.aborted) {
-        try {
-          
-        } catch (policyRefusal) {
-          
-        }
-      }
-      
+    } catch (error) {
       if (error.isAbort || signal.aborted) {
         throw Object.assign(new Error("Download interrupted by user"), {
           code: "DOWNLOAD_CANCELLED",
@@ -842,7 +777,6 @@ class ParakeetManager {
       });
       throw error;
     } finally {
-      
       if (this.currentDownloadProcess === downloadProcess) {
         this.currentDownloadProcess = null;
       }
@@ -959,7 +893,6 @@ class ParakeetManager {
     const modelPath = this.getModelPath(modelName);
     const modelsDir = this.getModelsDir();
     const { signal, abort } = createDownloadSignal();
-    
     let resolveDone;
     const promise = new Promise((resolve) => {
       resolveDone = resolve;
@@ -968,144 +901,130 @@ class ParakeetManager {
     this.backgroundUpgradeProcess = upgradeProcess;
 
     try {
-      await (async () => {
-        
-        if (backend === "coreml") {
-          const requiredBytes =
-            (coreMlSpec.expectedSizeBytes || 600_000_000) * PARAKEET_DISK_SPACE_FACTOR;
-          const spaceCheck = await checkDiskSpace(modelsDir, requiredBytes);
-          if (!spaceCheck.ok) {
-            debugLogger.warn("Skipping background CoreML upgrade due to low disk space", {
-              modelName,
-              availableBytes: spaceCheck.availableBytes,
-              requiredBytes,
-            });
-            return;
-          }
-          await downloadCoreMlModel({
-            modelName,
-            modelDir: modelPath,
-            spec: coreMlSpec,
-            signal,
-            beforeActivate: async () => {
-              
-              await this.serverManager?.coreMlServer?.startupPromise?.catch(() => {});
-            },
-          });
-          this.serverManager?.reloadCoreMlSoon?.(modelName);
-          const cfg = getParakeetModelConfig(modelName);
-          if (
-            !signal.aborted &&
-            coreMlSpec.manifestArtifact &&
-            (coreMlSpec.manifestUrl || cfg?.manifestUrl)
-          ) {
-            this._saveModelManifest(cfg, modelPath, coreMlSpec, { overwriteSidecar: true }).catch(
-              (error) => {
-                debugLogger.debug("Optional model manifest unavailable after upgrade", {
-                  modelName,
-                  error: error.message,
-                });
-              }
-            );
-          }
-          debugLogger.info("Completed background CoreML model upgrade", { modelName });
-          return;
-        }
-
-        const requiredBytes = parakeetDownloadSpace(
-          modelConfig.size,
-          getModelType(modelName),
-          PARAKEET_DISK_SPACE_FACTOR
-        );
+      if (backend === "coreml") {
+        const requiredBytes =
+          (coreMlSpec.expectedSizeBytes || 600_000_000) * PARAKEET_DISK_SPACE_FACTOR;
         const spaceCheck = await checkDiskSpace(modelsDir, requiredBytes);
         if (!spaceCheck.ok) {
-          debugLogger.warn("Skipping background ONNX upgrade due to low disk space", {
+          debugLogger.warn("Skipping background CoreML upgrade due to low disk space", {
             modelName,
             availableBytes: spaceCheck.availableBytes,
             requiredBytes,
           });
           return;
         }
-
-        const archivePath = path.join(modelsDir, `${modelName}-upgrade.tar.bz2`);
-        const extractDir = path.join(modelsDir, `temp-extract-upgrade-${modelName}`);
-        const backupDir = path.join(modelsDir, `.onnx-previous-${modelName}`);
-        try {
-          await downloadFile(modelConfig.url, archivePath, {
-            expectedSha256: modelConfig.sha256,
-            timeout: 600000,
-            signal,
-          });
-          await validateModelArchive(archivePath, modelConfig.extractDir, signal, modelConfig.size);
-          if (signal.aborted) {
-            throw Object.assign(new Error("Upgrade cancelled"), { isAbort: true });
-          }
-
-          const stagedModelDir = await this._stageExtractedModel(
-            archivePath,
-            extractDir,
-            modelName,
-            modelConfig
-          );
-          const wsServer = this.serverManager?.wsServer;
-          let wasServingModel = false;
-          while (
-            wsServer &&
-            (wsServer.process || wsServer.startupPromise) &&
-            (wsServer.modelName === modelName || wsServer.starting?.modelName === modelName)
-          ) {
-            await this._waitForIdleWsServer(modelName, signal);
-            if (signal.aborted) {
-              throw Object.assign(new Error("Upgrade cancelled"), { isAbort: true });
-            }
-            
-            wasServingModel = true;
-            await wsServer.stop();
-          }
-          if (!wasServingModel) {
-            
-          }
-
-          await swapDirectoryAtomically(stagedModelDir, modelPath, backupDir);
-
-          if (
-            wasServingModel &&
-            !signal.aborted &&
-            !this.serverManager.getServerStatus().running &&
-            !this.serverManager.getServerStatus().starting
-          ) {
-            this.serverManager.startServer(modelName, settings?.language).catch((error) => {
-              debugLogger.warn("Post-upgrade WS server warm failed (non-fatal)", {
+        await downloadCoreMlModel({
+          modelName,
+          modelDir: modelPath,
+          spec: coreMlSpec,
+          signal,
+          beforeActivate: async () => {
+            await this.serverManager?.coreMlServer?.startupPromise?.catch(() => {});
+          },
+        });
+        this.serverManager?.reloadCoreMlSoon?.(modelName);
+        const cfg = getParakeetModelConfig(modelName);
+        if (
+          !signal.aborted &&
+          coreMlSpec.manifestArtifact &&
+          (coreMlSpec.manifestUrl || cfg?.manifestUrl)
+        ) {
+          this._saveModelManifest(cfg, modelPath, coreMlSpec, { overwriteSidecar: true }).catch(
+            (error) => {
+              debugLogger.debug("Optional model manifest unavailable after upgrade", {
                 modelName,
                 error: error.message,
               });
-            });
-          }
-
-          if (!signal.aborted && modelConfig.manifestUrl) {
-            this._saveModelManifest(modelConfig, modelPath, null, { overwriteSidecar: true }).catch(
-              (error) => {
-                debugLogger.debug("Optional model manifest unavailable after upgrade", {
-                  modelName,
-                  error: error.message,
-                });
-              }
-            );
-          }
-          debugLogger.info("Completed background ONNX model upgrade", { modelName });
-        } finally {
-          await fsPromises.unlink(archivePath).catch(() => {});
-          await removeExtractDir(extractDir).catch(() => {});
-          await fsPromises.rm(backupDir, { recursive: true, force: true }).catch(() => {});
+            }
+          );
         }
-      })();
-    } catch (error) {
-      if (error?.code === "POLICY_UNRESOLVABLE") {
-        this.localModelPolicy?.runOnceVerdictSettles(() => {
-          this._scheduleBackgroundUpgrades(settings);
+        debugLogger.info("Completed background CoreML model upgrade", { modelName });
+        return;
+      }
+
+      const requiredBytes = parakeetDownloadSpace(
+        modelConfig.size,
+        getModelType(modelName),
+        PARAKEET_DISK_SPACE_FACTOR
+      );
+      const spaceCheck = await checkDiskSpace(modelsDir, requiredBytes);
+      if (!spaceCheck.ok) {
+        debugLogger.warn("Skipping background ONNX upgrade due to low disk space", {
+          modelName,
+          availableBytes: spaceCheck.availableBytes,
+          requiredBytes,
         });
         return;
       }
+
+      const archivePath = path.join(modelsDir, `${modelName}-upgrade.tar.bz2`);
+      const extractDir = path.join(modelsDir, `temp-extract-upgrade-${modelName}`);
+      const backupDir = path.join(modelsDir, `.onnx-previous-${modelName}`);
+      try {
+        await downloadFile(modelConfig.url, archivePath, {
+          expectedSha256: modelConfig.sha256,
+          timeout: 600000,
+          signal,
+        });
+        await validateModelArchive(archivePath, modelConfig.extractDir, signal, modelConfig.size);
+        if (signal.aborted) {
+          throw Object.assign(new Error("Upgrade cancelled"), { isAbort: true });
+        }
+
+        const stagedModelDir = await this._stageExtractedModel(
+          archivePath,
+          extractDir,
+          modelName,
+          modelConfig
+        );
+        const wsServer = this.serverManager?.wsServer;
+        let wasServingModel = false;
+        while (
+          wsServer &&
+          (wsServer.process || wsServer.startupPromise) &&
+          (wsServer.modelName === modelName || wsServer.starting?.modelName === modelName)
+        ) {
+          await this._waitForIdleWsServer(modelName, signal);
+          if (signal.aborted) {
+            throw Object.assign(new Error("Upgrade cancelled"), { isAbort: true });
+          }
+          wasServingModel = true;
+          await wsServer.stop();
+        }
+
+        await swapDirectoryAtomically(stagedModelDir, modelPath, backupDir);
+
+        if (
+          wasServingModel &&
+          !signal.aborted &&
+          !this.serverManager.getServerStatus().running &&
+          !this.serverManager.getServerStatus().starting
+        ) {
+          this.serverManager.startServer(modelName, settings?.language).catch((error) => {
+            debugLogger.warn("Post-upgrade WS server warm failed (non-fatal)", {
+              modelName,
+              error: error.message,
+            });
+          });
+        }
+
+        if (!signal.aborted && modelConfig.manifestUrl) {
+          this._saveModelManifest(modelConfig, modelPath, null, { overwriteSidecar: true }).catch(
+            (error) => {
+              debugLogger.debug("Optional model manifest unavailable after upgrade", {
+                modelName,
+                error: error.message,
+              });
+            }
+          );
+        }
+        debugLogger.info("Completed background ONNX model upgrade", { modelName });
+      } finally {
+        await fsPromises.unlink(archivePath).catch(() => {});
+        await removeExtractDir(extractDir).catch(() => {});
+        await fsPromises.rm(backupDir, { recursive: true, force: true }).catch(() => {});
+      }
+    } catch (error) {
       if (!error?.isAbort && !signal.aborted) {
         debugLogger.warn("Background Parakeet model upgrade failed (keeping existing model)", {
           modelName,
@@ -1114,7 +1033,6 @@ class ParakeetManager {
         });
       }
     } finally {
-      
       if (this.backgroundUpgradeProcess === upgradeProcess) {
         this.backgroundUpgradeProcess = null;
       }
@@ -1144,9 +1062,7 @@ class ParakeetManager {
   async _stageExtractedModel(archivePath, extractDir, modelName, modelConfig) {
     await resetExtractDir(extractDir);
     debugLogger.info("Extracting parakeet archive", { archivePath, extractDir });
-    
     await this._runTarExtract(archivePath, extractDir);
-    
     debugLogger.info("Tar extraction completed", { extractDir });
 
     let resolvedDir = path.join(extractDir, modelConfig.extractDir);
@@ -1227,7 +1143,6 @@ class ParakeetManager {
       await this._runSystemTar(archivePath, extractDir);
       return;
     } catch (err) {
-      
       debugLogger.debug("System tar failed, falling back to JS extraction", {
         error: err.message,
       });
@@ -1235,17 +1150,11 @@ class ParakeetManager {
 
     // Start the fallback from an empty directory too, not from what tar left.
     await resetExtractDir(extractDir);
-    try {
-      await extractModelArchive(archivePath, extractDir, undefined);
-    } catch (err) {
-      // A revoked lease ends the worker; report that, not a bad archive to retry.
-      
-      throw err;
-    }
+    await extractModelArchive(archivePath, extractDir);
   }
 
   _runSystemTar(archivePath, extractDir) {
-    return runSystemTar(archivePath, extractDir, { signal: undefined });
+    return runSystemTar(archivePath, extractDir);
   }
 
   async cancelDownload() {

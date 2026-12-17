@@ -1,7 +1,7 @@
 // Single source of truth for batch speech-to-text routing across dictation,
 // retry, and upload. Callers resolve their scope's settings into the flat base
-// names and handle the OpenWhispr-cloud pipeline upstream; streaming provider
-// selection is a live-recorder concern and stays in audioManager.
+// names; streaming provider selection is a live-recorder concern and stays in
+// audioManager.
 //
 // Loaded by the renderer and the main process alike (main uses dynamic import):
 // erasable TypeScript syntax only, explicit import extensions, no store imports.
@@ -71,7 +71,6 @@ const OPENAI_COMPATIBLE_TRANSCRIPTION_BASES: Record<string, string> = {
 
 const CUSTOM_ENDPOINT_INVALID_MESSAGE_KEY =
   "hooks.audioRecording.errorDescriptions.customEndpointInvalid";
-
 
 const STREAMING_ONLY_PROVIDER_MESSAGE_KEY =
   "hooks.audioRecording.errorDescriptions.streamingOnlyProvider";
@@ -195,8 +194,7 @@ export type TranscriptionRoute =
       auth: { scheme: "bearer" | "azure-api-key" | "none"; keyRef: string | null };
       sizeCapBytes: number | null;
       language?: string;
-    }
-;
+    };
 
 // Cohere Transcribe 2 supports 14 languages plus "auto" detection.
 export const COHERE_STT_LANGUAGES = new Set([
@@ -369,7 +367,8 @@ function buildBatchEndpoint(rawUrl: string, base: string, model: string | null):
   return buildAzureTranscriptionUrl(rawUrl, model || "") || fallback;
 }
 
-function customEndpointError(): TranscriptionRoute { return error(
+function customEndpointError(): TranscriptionRoute {
+  return error(
     "Custom transcription endpoint is invalid or unsupported",
     "CUSTOM_ENDPOINT_INVALID",
     CUSTOM_ENDPOINT_INVALID_MESSAGE_KEY
@@ -518,7 +517,6 @@ export function resolveTranscriptionRoute({
       );
     }
     if (!isStreamingOnlySelection(provider, model)) {
-
       return {
         transport: "proxied",
         provider: "assemblyai",

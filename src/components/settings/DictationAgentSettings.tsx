@@ -2,9 +2,6 @@ import { useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { Monitor } from "../icons";
 import { useSettingsStore } from "../../stores/settingsStore";
-
-
-
 import { useScreenRecordingPermission } from "../../hooks/useScreenRecordingPermission";
 import { Toggle } from "../ui/toggle";
 import { SettingsPanel, SettingsPanelRow, SettingsRow, SectionHeader } from "../ui/SettingsSection";
@@ -29,14 +26,6 @@ export default function DictationAgentSettings() {
     needsRelaunch: screenNeedsRelaunch,
     request: requestScreenAccess,
   } = useScreenRecordingPermission();
-  
-  
-  
-  
-  
-  // Display the effective value: an org that forces the feature off shows the
-  // toggle off while the raw preference survives for when the policy lifts.
-  const screenContextActive = voiceAgentScreenContext;
 
   const handleScreenContextToggle = useCallback(
     (enabled: boolean) => {
@@ -56,15 +45,12 @@ export default function DictationAgentSettings() {
         <SettingsPanelRow>
           <SettingsRow
             label={t("dictationAgent.enabled")}
-            description={
-              (t("dictationAgent.enabledDescription"))
-            }
+            description={t("dictationAgent.enabledDescription")}
           >
             <Toggle
               ariaLabel={t("dictationAgent.enabled")}
               checked={useDictationAgent}
               onChange={setUseDictationAgent}
-              disabled={false}
             />
           </SettingsRow>
         </SettingsPanelRow>
@@ -72,7 +58,6 @@ export default function DictationAgentSettings() {
 
       {useDictationAgent && <InferenceConfigEditor scope="dictationAgent" />}
 
-      
       {useDictationAgent && (
         <div className="border-t border-default/70 pt-6 space-y-3">
           <SectionHeader
@@ -84,20 +69,20 @@ export default function DictationAgentSettings() {
               <SettingsRow
                 label={t("dictationAgent.screenContext.enable")}
                 description={
-                  (screenSupported
-                      ? t("dictationAgent.screenContext.enableDescription")
-                      : t("dictationAgent.screenContext.unsupported"))
+                  screenSupported
+                    ? t("dictationAgent.screenContext.enableDescription")
+                    : t("dictationAgent.screenContext.unsupported")
                 }
               >
                 <Toggle
                   ariaLabel={t("dictationAgent.screenContext.enable")}
-                  checked={screenContextActive}
+                  checked={voiceAgentScreenContext}
                   onChange={handleScreenContextToggle}
                   disabled={!screenSupported}
                 />
               </SettingsRow>
             </SettingsPanelRow>
-            {screenContextActive && (
+            {voiceAgentScreenContext && (
               <SettingsPanelRow>
                 <SettingsRow
                   label={t("dictationAgent.screenContext.visionModel")}
@@ -112,7 +97,7 @@ export default function DictationAgentSettings() {
               </SettingsPanelRow>
             )}
           </SettingsPanel>
-          {screenContextActive && isMacOS && !screenGranted && (
+          {voiceAgentScreenContext && isMacOS && !screenGranted && (
             <PermissionCard
               icon={Monitor}
               title={t("dictationAgent.screenContext.permissionTitle")}
@@ -122,12 +107,12 @@ export default function DictationAgentSettings() {
               buttonText={t("onboarding.permissions.grantAccess")}
             />
           )}
-          {screenContextActive && isMacOS && screenNeedsRelaunch && (
+          {voiceAgentScreenContext && isMacOS && screenNeedsRelaunch && (
             <p className="text-[11px] text-amber/80 leading-snug">
               {t("dictationAgent.screenContext.relaunchHint")}
             </p>
           )}
-          {screenContextActive && useDictationAgentVisionModel && (
+          {voiceAgentScreenContext && useDictationAgentVisionModel && (
             <InferenceConfigEditor scope="dictationAgentVision" allowedModes={["providers"]} />
           )}
         </div>

@@ -2,22 +2,7 @@ import React, { useEffect, useMemo } from "react";
 import { useStore } from "zustand";
 import type { SettingsNavigationStore } from "../stores/settingsNavigationStore";
 import { useTranslation } from "react-i18next";
-import { useShallow } from "zustand/react/shallow";
-import {
-  Sliders,
-  Mic,
-  Brain,
-  UserCircle,
-  Wrench,
-  Keyboard,
-  Shield,
-  ShieldCheck,
-  Users,
-  SquareSparkle,
-  Settings,
-  Office,
-  HelpCircle,
-} from "./icons";
+import { Sliders, Mic, Brain, Wrench, Keyboard, Shield, SquareSparkle, HelpCircle } from "./icons";
 import SidebarModal, { type SidebarItem } from "./ui/SidebarModal";
 import SettingsPage from "./SettingsPage";
 import {
@@ -51,9 +36,8 @@ export default function SettingsModal({
   const requestedSection = useStore(navigation, (state) => state.section);
   const requestedSubTab = useStore(navigation, (state) => state.requestedSubTab);
   const openSettings = useStore(navigation, (state) => state.openSettings);
-  // Takes the user to a teamspace in Notes; the control panel closes Settings.
   const { t } = useTranslation();
-const nav=useMemo(buildSettingsNav,[]);
+  const nav = useMemo(buildSettingsNav, []);
 
   const sidebarItems: SidebarItem<SettingsSectionType>[] = useMemo(
     () =>

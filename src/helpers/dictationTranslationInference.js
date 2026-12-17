@@ -5,24 +5,17 @@ import {
 } from "./dictationRouting.js";
 import { isProviderValidForMode } from "../models/ModelRegistry";
 
-
 // Shared by live dictation and Prompt Studio so both translation entry points
 // use the same provider, endpoint, and credentials.
 export function resolveDictationTranslationInference(
   settings,
   { isCloudTranslation = false } = {}
 ) {
-  
-  // A held managed scope is still the translation's route: ReasoningService
-  // reports why, rather than the dictation silently skipping translation.
-  
-
   const mode = settings.translationMode;
   const model = settings.translationModel?.trim() || "";
   const storedProvider = settings.translationProvider?.trim() || "";
   const providerForMode = isProviderValidForMode(storedProvider, mode) ? storedProvider : undefined;
   const provider = resolveTranslationProviderId({
-    isCloudTranslation,
     translationMode: mode,
     translationProvider: providerForMode,
   });
@@ -36,7 +29,6 @@ export function resolveDictationTranslationInference(
       translationMode: mode,
       translationProvider: provider,
       translationModel: model,
-      isCloudTranslation,
       isSelfHostedTranslation: isSelfHosted,
     }),
     model,

@@ -66,7 +66,6 @@ type ComboboxOption =
 const STYLE_EXAMPLE_KEYS = ["technical", "bullets", "concise"] as const;
 
 const MODE_LABEL_KEYS: Record<string, string> = {
-
   local: "local",
   "self-hosted": "selfHosted",
   enterprise: "enterprise",
@@ -74,10 +73,11 @@ const MODE_LABEL_KEYS: Record<string, string> = {
 
 /** Where a rule's translation would run with today's translation settings. */
 function ruleTranslationRoute(translationTargetLanguage: string) {
-  return resolveDictationTranslationInference(
-    { ...getSettings(), useDictationTranslation: true, translationTargetLanguage },
-    { isCloudTranslation: false }
-  );
+  return resolveDictationTranslationInference({
+    ...getSettings(),
+    useDictationTranslation: true,
+    translationTargetLanguage,
+  });
 }
 
 interface TargetOptionProps {

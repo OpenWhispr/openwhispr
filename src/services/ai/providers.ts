@@ -3,12 +3,9 @@ import { createGroq } from "@ai-sdk/groq";
 import { createAnthropic } from "@ai-sdk/anthropic";
 import { createGoogleGenerativeAI } from "@ai-sdk/google";
 import type { LanguageModel } from "ai";
-import type { LanguageModelV3 } from "@ai-sdk/provider";
-import type { InferenceMode } from "../../types/electron";
 import { getTinfoilLanguageModel } from "./tinfoilClient";
 import { API_ENDPOINTS } from "../../config/constants";
 import { openCodeSessionHeaders } from "./openCodeSession";
-
 
 // Renderer-side AI SDK factory. Cloud + local only — enterprise providers
 // (bedrock/azure/vertex) run in the main process via the
@@ -31,7 +28,7 @@ const withReasoning =
     return fetch(input, init);
   };
 
-async function createAIModel(
+export async function getAIModel(
   provider: string,
   model: string,
   apiKey: string,
@@ -40,9 +37,6 @@ async function createAIModel(
     disableThinking?: boolean;
     reasoningEffort?: string;
     fetch?: typeof fetch;
-    mode?: InferenceMode;
-    requiresAgent?: boolean;
-    signal?: AbortSignal;
   }
 ): Promise<LanguageModel> {
   switch (provider) {
@@ -95,10 +89,4 @@ async function createAIModel(
     default:
       throw new Error(`Unsupported AI SDK provider for renderer: ${provider}`);
   }
-}
-
-export async function getAIModel(
-  ...args: Parameters<typeof createAIModel>
-): Promise<LanguageModel> {
-  return createAIModel(...args);
 }

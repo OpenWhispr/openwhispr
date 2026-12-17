@@ -9,13 +9,6 @@ test("live transcription preview remains available for local transcription", asy
   assert.equal(supportsLiveTranscriptionPreview("local"), true);
 });
 
-test("managed OpenWhispr Cloud advertises live transcription preview", async () => {
-  const { supportsLiveTranscriptionPreview } = await load();
-
-  assert.equal(supportsLiveTranscriptionPreview("openwhispr", false), true);
-  assert.equal(supportsLiveTranscriptionPreview("openwhispr", true), true);
-});
-
 test("BYOK preview availability follows the selected model's streaming capability", async () => {
   const { supportsLiveTranscriptionPreview } = await load();
 
@@ -47,15 +40,11 @@ test("live preview keeps Chinese turns together while keeping Latin word spaces"
   assert.equal(buildLiveTranscriptionPreview("用 Gemini 3.5", "很快"), "用 Gemini 3.5 很快");
 });
 
-test("streaming preview runs for BYOK and live-partial OpenWhispr Cloud routes, while suppressing micro-batched routes", async () => {
+test("streaming preview runs for BYOK routes only", async () => {
   const { shouldShowByokStreamingPreview, shouldShowStreamingPreview } = await load();
 
-  assert.equal(shouldShowStreamingPreview(true, "byok", false, true), true);
-  assert.equal(shouldShowStreamingPreview(true, "byok", false, false), true);
-  assert.equal(shouldShowStreamingPreview(true, "openwhispr", false, true), true);
-  assert.equal(shouldShowStreamingPreview(true, "openwhispr"), true);
-  assert.equal(shouldShowStreamingPreview(true, "openwhispr", false, false), false);
-  assert.equal(shouldShowStreamingPreview(false, "openwhispr", false, true), false);
+  assert.equal(shouldShowStreamingPreview(true, "byok"), true);
+  assert.equal(shouldShowStreamingPreview(true, "openwhispr"), false);
   assert.equal(shouldShowStreamingPreview(false, "byok"), false);
 
   // Backwards-compatible BYOK helper remains intact.
@@ -76,9 +65,9 @@ test("assistant-routed recordings never show the dictation preview", async () =>
   assert.equal(shouldDisplayDictationPreview(true, true), false);
   assert.equal(shouldDisplayDictationPreview(false, false), false);
 
-  // Cloud & BYOK streaming previews follow the same rule.
-  assert.equal(shouldShowStreamingPreview(true, "openwhispr", true, true), false);
-  assert.equal(shouldShowStreamingPreview(true, "openwhispr", false, true), true);
+  // BYOK streaming previews follow the same rule.
+  assert.equal(shouldShowStreamingPreview(true, "byok", true), false);
+  assert.equal(shouldShowStreamingPreview(true, "byok", false), true);
   assert.equal(shouldShowByokStreamingPreview(true, "byok", true), false);
   assert.equal(shouldShowByokStreamingPreview(true, "byok", false), true);
 });

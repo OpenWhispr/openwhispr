@@ -12,7 +12,6 @@ import { API_ENDPOINTS, TOKEN_LIMITS, buildApiUrl, ensureV1Suffix } from "../con
 import { resolveRetiredCloudModel } from "../config/retiredCloudModelPolicy.js";
 import logger from "../utils/logger";
 import { assertValidCleanupOutput } from "../utils/cleanupOutput";
-import { shouldRetryWithoutScreenContext } from "../utils/screenContextFallback";
 import { getSettings, waitForSecretPublication } from "../stores/settingsStore";
 import {
   CLAIM_CHECK_NOTE,
@@ -31,7 +30,6 @@ import { compactTranscriptHistory } from "./ai/transcriptHistory";
 import { getAIModel } from "./ai/providers";
 import { localServerFetch, startLocalServer } from "./ai/localServerFetch";
 import { createEnterpriseChatModel } from "./ai/enterpriseChatModel";
-
 import type { InferenceScope } from "../config/inferenceScopes";
 import { PROVIDER_REGISTRY, type ProviderContext } from "./ai/inferenceProviders";
 import {
@@ -55,17 +53,13 @@ import {
 } from "./ai/thinkingSuppressionDialects";
 import {
   abortOnCancel,
-  cancelRequest,
   isRequestCancelled,
   requestCancelledError,
   requestSignal,
   trackRequest,
 } from "./ai/requestCancellation";
 import { openCodeSessionHeaders } from "./ai/openCodeSession";
-import {
-  createStreamingChannelFilter,
-  createStreamingThinkFilter,
-} from "./ai/streamingThinkFilter";
+import { createStreamingThinkFilter } from "./ai/streamingThinkFilter";
 import { extractApiErrorMessage } from "./ai/apiErrorMessage";
 import {
   PROVIDER_ERROR_CODES,
@@ -76,9 +70,7 @@ import {
 } from "../helpers/providerHttpErrors.js";
 import { clearTinfoilClientCache } from "./ai/tinfoilClient";
 import { resolveChatRoute } from "../helpers/chatRouting";
-
 import type { InferenceMode } from "../types/electron";
-
 import i18n from "../i18n";
 import type { ChatImageAttachment } from "../components/chat/types";
 
@@ -165,17 +157,6 @@ function withStepImages(
       ],
     },
   ];
-}
-
-function resolveLlmDispatchMode(
-  provider: string,
-  config: Pick<ReasoningConfig, "lanUrl">
-): InferenceMode {
-  if (config.lanUrl || provider === "lan") return "self-hosted";
-
-  if (provider === "local") return "local";
-  if (isEnterpriseProvider(provider)) return "enterprise";
-  return "providers";
 }
 
 // Null when the turn was cancelled while main waited out another model's answer.
@@ -1010,15 +991,8 @@ class ReasoningService extends BaseReasoningService {
       let aiModel: LanguageModel;
       try {
         aiModel = isEnterprise
-          ? createEnterpriseChatModel(
-              provider as EnterpriseProvider,
-              model,
-              config.inferenceScope
-            )
+          ? createEnterpriseChatModel(provider as EnterpriseProvider, model, config.inferenceScope)
           : await getAIModel(aiProvider, model, apiKey, baseURL, {
-              mode,
-              signal: abortController.signal,
-              requiresAgent: true,
               disableThinking: openrouterDisableThinking,
               reasoningEffort: provider === "openrouter" ? reasoningEffort : undefined,
               ...(isLocalProvider ? { fetch: localServerFetch(model) } : {}),
@@ -1318,7 +1292,7 @@ class ReasoningService extends BaseReasoningService {
 
   /**
    * Aborts everything in flight in this renderer: the chat stream plus every
-   * single-shot request (cleanup, selection edit, titles) and the cloud-reason
+   * single-shot request (cleanup, selection edit, titles) and the enterprise reasoning
    * IPC jobs. Used by the dictation cancel path, never by chat lifecycle —
    * a note or tab switch must not kill unrelated reasoning work.
    */

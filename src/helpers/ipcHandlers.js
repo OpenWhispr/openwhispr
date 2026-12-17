@@ -3157,7 +3157,6 @@ class IPCHandlers {
             return { success: false, error: "Invalid URL", code: "INVALID_URL" };
           }
           const { download } = require("./urlAudioDownloader");
-          const allowSelfUpdate = true;
           const result = await download(
             url,
             (progress) => {
@@ -3165,8 +3164,7 @@ class IPCHandlers {
                 event.sender.send("url-download-progress", { ...progress, downloadId: id });
               }
             },
-            signal,
-            { allowSelfUpdate }
+            signal
           );
           return { success: true, ...result };
         } catch (error) {

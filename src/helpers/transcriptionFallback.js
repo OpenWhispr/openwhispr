@@ -56,7 +56,6 @@ export function holdsAudioUntilConnected({
   return (
     providerName === "sarvam" ||
     providerName === "gemini" ||
-
     isByokLiveCaptureStream({ providerName, cloudTranscriptionMode, cloudTranscriptionModel })
   );
 }
@@ -71,7 +70,6 @@ export function failsOverStreamingSession({
   return (
     providerName === "sarvam" ||
     providerName === "gemini" ||
-
     isByokLiveCaptureStream({ providerName, cloudTranscriptionMode, cloudTranscriptionModel })
   );
 }

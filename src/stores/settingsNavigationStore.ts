@@ -1,9 +1,5 @@
 import { createStore } from "zustand/vanilla";
-import {
-  LEGACY_SUB_TAB,
-  SECTION_ALIASES,
-  type SettingsSectionType,
-} from "../lib/settingsNav";
+import { LEGACY_SUB_TAB, SECTION_ALIASES, type SettingsSectionType } from "../lib/settingsNav";
 
 export type { SettingsSectionType };
 export const SPEECH_TABS = ["dictation", "noteRecording", "upload"] as const;

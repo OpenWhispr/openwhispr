@@ -274,9 +274,7 @@ export function isEnterpriseProvider(value: unknown): value is EnterpriseProvide
   return typeof value === "string" && (ENTERPRISE_PROVIDERS as readonly string[]).includes(value);
 }
 
-export function enterpriseProviderName(
-  provider: EnterpriseProvider | "openai-compatible"
-): string {
+export function enterpriseProviderName(provider: EnterpriseProvider | "openai-compatible"): string {
   if (provider === "openai-compatible") return "OpenAI-compatible";
   return modelRegistry.getEnterpriseProviders().find((p) => p.id === provider)?.name ?? provider;
 }
@@ -392,8 +390,6 @@ export function getProviderDisplayName(provider: string): string {
 }
 
 export function getModelProvider(modelId: string): string {
-  
-
   const storedProvider = getSettings().cleanupProvider;
 
   if (storedProvider === "custom") {

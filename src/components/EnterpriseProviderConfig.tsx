@@ -12,7 +12,6 @@ import CustomModelInput from "./ui/CustomModelInput";
 import TestConnectionButton from "./TestConnectionButton";
 import { REASONING_PROVIDERS } from "../models/ModelRegistry";
 import { useSettingsStore } from "../stores/settingsStore";
-
 import { getProviderIcon, isMonochromeProvider } from "../utils/providerIcons";
 import { adjustBedrockModelForRegion, BEDROCK_REGIONS } from "../utils/bedrockRegions";
 
@@ -161,8 +160,6 @@ function BedrockConfig({ reasoningModel, setReasoningModel }: EnterpriseProvider
   const [catalogVisited, setCatalogVisited] = useState(false);
   const catalogRequestRef = useRef(0);
   const reloadCatalogRef = useRef(false);
-  const accountId = null;
-  const authGeneration = null;
 
   const regionModels = useMemo(
     () =>
@@ -181,12 +178,7 @@ function BedrockConfig({ reasoningModel, setReasoningModel }: EnterpriseProvider
     bedrockSessionToken: store.bedrockAuthMode === "keys" ? store.bedrockSessionToken : "",
   });
 
-  const catalogOwner = JSON.stringify([
-    accountId,
-    authGeneration,
-    store.bedrockAuthMode,
-    getConnectionConfig(),
-  ]);
+  const catalogOwner = JSON.stringify([store.bedrockAuthMode, getConnectionConfig()]);
   const [configuration, setConfiguration] = useState({ key: catalogOwner });
   if (configuration.key !== catalogOwner) setConfiguration({ key: catalogOwner });
   const catalog: BedrockCatalogState =

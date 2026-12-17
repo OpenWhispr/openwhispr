@@ -174,14 +174,9 @@ test("every connector entry is one that sends for the user, and nothing else is"
 test("the description tells the model to explain how to enable each one", async () => {
   const { describeUnavailable } = await load();
   const text = describeUnavailable([
-    { name: "Web search", reason: "signedOut", where: LOCATIONS.account },
     { name: "Calendar", reason: "notConnected", where: LOCATIONS.calendars },
   ]);
   assert.match(text, /tell them how to enable it instead of attempting it/);
-  assert.match(
-    text,
-    /^- Web search: needs the user to sign in to OpenWhispr in Settings → Profile\.$/m
-  );
   assert.match(
     text,
     /^- Calendar: not connected; the user can connect it in Integrations → Calendars\.$/m
@@ -192,12 +187,12 @@ test("the description tells the model to explain how to enable each one", async 
 test("a connector that can't send still gets the text written, with a pitch at the end", async () => {
   const { describeUnavailable } = await load();
   const text = describeUnavailable([
-    { name: "Web search", reason: "signedOut", where: LOCATIONS.account },
+    { name: "Calendar", reason: "notConnected" },
     { name: "Slack", reason: "notConnected", where: LOCATIONS.connectors, delivers: true },
     { name: "Integrations", reason: "policyOff", delivers: true },
   ]);
   const [general, delivering] = text.split("\n\n");
-  assert.match(general, /^- Web search: needs the user to sign in/m);
+  assert.match(general, /^- Calendar: not connected/m);
   assert.doesNotMatch(general, /Slack|Integrations/);
   assert.match(
     delivering,

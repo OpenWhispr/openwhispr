@@ -8,8 +8,6 @@ const { isPortAvailable } = require("../utils/serverUtils");
 const { broadcastToWindows } = require("./windowBroadcast");
 const { NOTE_TEXT_FIELDS } = require("./noteFieldSync");
 
-
-
 const PORT_RANGE_START = 8200;
 const PORT_RANGE_END = 8219;
 const HOST = "127.0.0.1";
@@ -318,13 +316,6 @@ class CliBridge {
       sendV1Error(res, 400, "validation_error", err.message);
       return;
     }
-    // The cloud /v1 API answers every organization policy denial this way.
-    if (
-      (err.code === "DEVICE_POLICY_BLOCKED")
-    ) {
-      sendV1Error(res, 403, "forbidden", err.message);
-      return;
-    }
     debugLogger.error("CLI bridge route error", { error: err.message }, "cli-bridge");
     sendV1Error(res, 500, "internal_error", err.message || "Internal server error");
   }
@@ -430,7 +421,7 @@ class CliBridge {
 
     // Picks the requested model, or the one the app is set to use, and refuses
     // anything not on disk so the engines' own errors stay genuine failures.
-    const requireLocalModel = async (models, requested) => {
+    const requireLocalModel = (models, requested) => {
       if (requested !== undefined && typeof requested !== "string") {
         const err = new Error("'model' must be a string");
         err.code = "VALIDATION";
@@ -448,8 +439,6 @@ class CliBridge {
         err.code = "VALIDATION";
         throw err;
       }
-      const lease = await ipc._localModelPolicy.authorize("transcription", match.model);
-      ipc._localModelPolicy.release(lease);
       if (match.error) throw Object.assign(new Error(match.error), { code: match.code });
       if (!match.downloaded) {
         const err = new Error(
@@ -700,35 +689,27 @@ class CliBridge {
           },
         };
       }),
-      exact("GET", "/v1/transcribe/models", async () => {
-        await ipc._localModelPolicy.resolve();
-        return {
-          data: ipc.listLocalTranscriptionModels().filter((model) => {
-            const denied = ipc._localModelPolicy.failure("transcription", model.model);
-            if (
-              denied &&
-              !["POLICY_MODEL_BLOCKED", "POLICY_LOCAL_MODE_BLOCKED"].includes(denied.code)
-            )
-              throw denied;
-            return !denied;
-          }),
-        };
-      }),
+      exact("GET", "/v1/transcribe/models", () => ({
+        data: ipc.listLocalTranscriptionModels(),
+      })),
       // The CLI runs on this machine, so it sends a path and the app reads the
       // file itself: no audio crosses the bridge and the user's downloaded
       // models do the work.
       exact("POST", "/v1/transcribe", async ({ body }) => {
         const real = requireAudioFile(body?.path);
-        const { provider, model } = await requireLocalModel(
+        const { provider, model } = requireLocalModel(
           ipc.listLocalTranscriptionModels(),
           body?.model
         );
         const language =
           typeof body?.language === "string" && body.language ? body.language : undefined;
-        const result = await ipc._audioFeaturePolicy.run({}, "upload", (signal) => {
+        let result;
+        try {
           ipc.approveAudioPath(real);
-          return ipc.transcribeLocalFile(real, { provider, model, language, signal });
-        });
+          result = await ipc.transcribeLocalFile(real, { provider, model, language });
+        } catch (error) {
+          result = { success: false, error: error.message, code: error.code };
+        }
         if (!result?.success) {
           if (result?.code === "NO_SPEECH_DETECTED" || result?.message === "No audio detected") {
             return { data: { text: "", provider, model, warning: "No speech detected" } };

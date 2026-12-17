@@ -769,35 +769,6 @@ test("small negative-origin displays bound the full surface and its input region
   }
 });
 
-test("credential replacement fences ownership before database account reconciliation", async () => {
-  const manager = createNormalWindowManager();
-  try {
-    const { owner } = await showOwned(manager);
-    manager.retireMeetingNotificationScope();
-    assert.equal(manager.isMeetingNotificationOwner(owner), false);
-    assert.equal(manager.notificationWindow, null);
-    assert.deepEqual(manager.meetingRecentDestinations, []);
-  } finally {
-    manager.dismissMeetingNotification();
-  }
-});
-
-test("retiring the account releases a reminder only while its card is still loading", async () => {
-  const manager = createNormalWindowManager();
-  const { owner } = await showOwned(manager);
-  const retired = [];
-  manager.meetingDetectionEngine.retireNotificationScope = (pending) => retired.push(pending);
-  manager.retireMeetingNotificationScope();
-  assert.deepEqual(retired, [null]);
-
-  const loading = manager.showMeetingNotification(owner.prompt);
-  const win = manager.notificationWindow;
-  manager.retireMeetingNotificationScope();
-  win.loadDeferred.resolve();
-  assert.equal(await loading, false);
-  assert.equal(retired[1], owner.detection);
-});
-
 test("a stored token without an account binding scopes the prompt as signed out", async () => {
   tokenState = { token: "signed-out-token", generation: 0 };
   const manager = createNormalWindowManager();
@@ -927,28 +898,23 @@ test("an absent editor times out and late confirmation cannot authorize recordin
   }
 });
 
-test("panel destruction and account retirement cancel pending navigation", async () => {
-  for (const cause of ["panel", "account"]) {
-    const f = await navigationFixture();
-    const contents = f.panel.webContents;
-    try {
-      const pending = f.start();
-      await new Promise(setImmediate);
-      if (cause === "panel") {
-        // Electron's getter throws once the window is destroyed.
-        Object.defineProperty(f.panel, "webContents", {
-          get() {
-            throw new Error("Object has been destroyed");
-          },
-        });
-        f.panel.emit("closed");
-      }
-      if (cause === "account") f.manager.retireMeetingNotificationScope();
-      assert.equal((await pending).success, false);
-      assert.equal(f.manager.confirmMeetingNoteNavigation(contents, "navigate-one").success, false);
-    } finally {
-      f.manager.dismissMeetingNotification();
-    }
+test("panel destruction cancels pending navigation", async () => {
+  const f = await navigationFixture();
+  const contents = f.panel.webContents;
+  try {
+    const pending = f.start();
+    await new Promise(setImmediate);
+    // Electron's getter throws once the window is destroyed.
+    Object.defineProperty(f.panel, "webContents", {
+      get() {
+        throw new Error("Object has been destroyed");
+      },
+    });
+    f.panel.emit("closed");
+    assert.equal((await pending).success, false);
+    assert.equal(f.manager.confirmMeetingNoteNavigation(contents, "navigate-one").success, false);
+  } finally {
+    f.manager.dismissMeetingNotification();
   }
 });
 

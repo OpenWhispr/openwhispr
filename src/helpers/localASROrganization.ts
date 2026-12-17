@@ -27,6 +27,7 @@ export function getSelectedASROrganization(backend: string, modelId: string): st
 
 export function usesParakeetManager(organizationId: string): boolean {
   return (
+    organizationId === "openwhispr" ||
     organizationId === "oruk" ||
     organizationId === "nvidia" ||
     organizationId === "cohere"

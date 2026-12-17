@@ -3,7 +3,6 @@ import type { ConnectionTarget } from "../types/agentInteractions";
 import type { CalendarProvider } from "../utils/calendarConnect";
 import { getCachedPlatform } from "../utils/platform";
 
-
 /**
  * What the assistant can't do in this conversation, and why. Named in the
  * system prompt so the model tells the user how to turn a capability on
@@ -11,13 +10,7 @@ import { getCachedPlatform } from "../utils/platform";
  */
 
 export type UnavailableReason =
-  | "signedOut"
-  | "notInThisBuild"
-  | "policyOff"
-  | "policyLoading"
-  | "notConnected"
-  | "needsReconnect"
-  | "modelTooSmall";
+  "policyOff" | "policyLoading" | "notConnected" | "needsReconnect" | "modelTooSmall";
 
 export interface UnavailableCapability {
   name: string;
@@ -46,8 +39,6 @@ export interface ConnectorAvailability {
 export interface UnavailableCapabilityInput {
   /** False when the selected model gets no tools at all (a small local model). */
   supportsTools: boolean;
-
-
   calendarConnected: boolean;
   /** Omitted on surfaces that never offer connectors (container chat, onboarding demo). */
   connectors?: {
@@ -144,7 +135,6 @@ export function resolveUnavailableCapabilities(
     });
   };
 
-  // Connectors need no OpenWhispr account or plan: only a policy keeps them off.
   if (connectors.blockedByOrg) {
     unavailableConnector(CONNECTORS_NAME, "policyOff");
   } else if (!connectors.allowed) {
@@ -174,10 +164,6 @@ export function resolveUnavailableCapabilities(
 function describeOne({ name, reason, where }: UnavailableCapability): string {
   const at = where ? ` in ${where}` : "";
   switch (reason) {
-    case "signedOut":
-      return `${name}: needs the user to sign in to OpenWhispr${at}.`;
-    case "notInThisBuild":
-      return `${name}: not available in this version of the app.`;
     case "policyOff":
       return `${name}: turned off by the user's organization; only their admin can turn it back on.`;
     case "policyLoading":

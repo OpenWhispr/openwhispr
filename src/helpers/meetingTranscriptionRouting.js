@@ -24,11 +24,6 @@ export function filterMeetingStreamingProviders(providers) {
   return providers.filter((provider) => MEETING_STREAMING_PROVIDER_IDS.includes(provider.id));
 }
 
-const DEFAULT_MANAGED_PROVIDER = {
-  id: "openai",
-  models: [{ id: "gpt-4o-mini-transcribe", default: true }],
-};
-
 export function mergeMeetingKeyterms(
   keyterms,
   attendeeNames,
@@ -173,8 +168,6 @@ export function resolveMeetingTranscriptionOptions({
       language,
     };
   }
-
-  
 
   if (transcriptionMode === "self-hosted") {
     const rawUrl = typeof remoteTranscriptionUrl === "string" ? remoteTranscriptionUrl.trim() : "";

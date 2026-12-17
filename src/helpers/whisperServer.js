@@ -1,4 +1,3 @@
-
 const { spawn } = require("child_process");
 const EventEmitter = require("events");
 const fs = require("fs");
@@ -591,10 +590,6 @@ class WhisperServerManager extends EventEmitter {
   }
 
   async start(modelPath, options = {}) {
-    return (() => this._policyAllowedStart(modelPath, options))();
-  }
-
-  async _policyAllowedStart(modelPath, options = {}) {
     const stopGen = this.stopGeneration;
     const threadResolution = resolveWhisperThreads(options);
     const nextThreadSignature = getThreadSignature(threadResolution);
@@ -638,7 +633,6 @@ class WhisperServerManager extends EventEmitter {
     // Remember the options so a wake re-warm can reload with the same VAD/thread
     // signature and survive start()'s no-op guard on the next dictation. See #766.
     this.lastStartOptions = { ...options };
-    delete this.lastStartOptions.policyMemoryOnly;
     // Belongs to this one fallback: a later start judges its GPU afresh
     delete this.lastStartOptions.cascadeProven;
     delete this.lastStartOptions.pinGpuFallback;
@@ -764,7 +758,7 @@ class WhisperServerManager extends EventEmitter {
     this.startGeneration += 1;
     this._stopRequested = false;
     const usingCuda = options.useCuda;
-    const usingVulkan = !usingCuda && (options.useVulkan);
+    const usingVulkan = !usingCuda && options.useVulkan;
     const threadResolution = options.threadResolution || resolveWhisperThreads(options);
     const serverBinary = this.getServerBinaryPath(
       usingCuda ? { preferCuda: true } : usingVulkan ? { preferVulkan: true } : {}
@@ -834,7 +828,6 @@ class WhisperServerManager extends EventEmitter {
       threads: threadResolution,
     });
 
-    
     // A binary the OS refuses to start can throw here (see describeLaunchError),
     // e.g. a GPU pack Smart App Control blocks (#3511). It takes the same GPU
     // fallback below as a server that dies at startup.
@@ -1223,18 +1216,6 @@ class WhisperServerManager extends EventEmitter {
   }
 
   async _transcribeTracked(audioBuffer, options = {}) {
-    // Nothing to authorize once stopped, which clears the model: that's the
-    // ordinary not-running error, not a refusal of a model nobody named.
-    if (this.isRemote || !this.ready || !this.process)
-      return this._policyAllowedTranscribe(audioBuffer, options);
-    return (() =>
-        this._policyAllowedTranscribe(audioBuffer, {
-          ...options,
-          signal: options.signal,
-        }))();
-  }
-
-  async _policyAllowedTranscribe(audioBuffer, options = {}) {
     if (!this.ready || (!this.process && !this.isRemote)) {
       throw new Error("whisper-server is not running");
     }
@@ -1358,7 +1339,6 @@ class WhisperServerManager extends EventEmitter {
   }
 
   _postInference(body, boundary, signal) {
-    if (!this.isRemote) signal = signal;
     // Multipart boilerplate adds under a kilobyte, so body length tracks audio length.
     const timeoutMs = computeTranscriptionTimeoutMs(body.length / PCM16_MONO_16K_BYTES_PER_SECOND);
 
@@ -1498,7 +1478,6 @@ class WhisperServerManager extends EventEmitter {
 
   async _fallbackAndRetry(body, boundary, modelPath, stderrMark, signal) {
     signal?.throwIfAborted();
-    
     const backend = this.useCuda ? "cuda" : "vulkan";
     const proven = this.transcribedGpuKeys.has(this.gpuProofKey);
     const fallbackToVulkan = backend === "cuda" && this.lastStartOptions.fallbackToVulkan === true;

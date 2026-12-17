@@ -251,7 +251,6 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
     settings.gcalAccounts.length > 0 ||
     settings.mcalAccounts.length > 0 ||
     (platform === "darwin" && settings.appleCalendarConnected);
-  const screenContextEligible = true;
 
   // The setting turns on only once the permission is actually granted, so an
   // Enable click whose System Settings grant is abandoned can't leave screen
@@ -279,11 +278,11 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
   // complete the opt-in the Enable click started. A system grant alone must
   // not enable Screen Context without the user's explicit opt-in.
   useEffect(() => {
-    if (!screenRecordingGranted || !screenContextEligible) return;
+    if (!screenRecordingGranted) return;
     if (screenContextRequested) {
       applyScreenContext();
     }
-  }, [applyScreenContext, screenContextEligible, screenContextRequested, screenRecordingGranted]);
+  }, [applyScreenContext, screenContextRequested, screenRecordingGranted]);
 
   const computedLocalSetupPlan = useMemo(
     () =>
@@ -318,19 +317,18 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
   );
   const compact = COMPACT_STEPS.has(currentStepId);
   const windowMode = getOnboardingWindowMode(currentStepId);
-  const setupDecisionPending = false;
-  const notesFooterAction = getNotesFooterAction({ setupDecisionPending, hasConnectedCalendar });
+  const notesFooterAction = getNotesFooterAction({
+    setupDecisionPending: false,
+    hasConnectedCalendar,
+  });
   const assistantHotkeyFooterAction = getAssistantHotkeyFooterAction({
-    setupDecisionPending,
+    setupDecisionPending: false,
     assistantHotkeyConfirmed,
   });
   // Screen context only reaches the model once macOS has been relaunched after
   // the grant; until then the demo must not promise the assistant can see the card.
   const screenContextActive =
-    screenContextEligible &&
-    settings.voiceAgentScreenContext &&
-    screenRecordingGranted &&
-    !screenRecordingNeedsRelaunch;
+    settings.voiceAgentScreenContext && screenRecordingGranted && !screenRecordingNeedsRelaunch;
   const permissions = usePermissions(
     (dialog) => setPermissionAlert({ title: dialog.title, description: dialog.description }),
     {
@@ -388,21 +386,20 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
       },
       openSettings: openSettings(window.electronAPI.openSystemAudioSettings),
     });
-  if (screenContextEligible)
-    guideRows.push({
-      id: "screen-context",
-      request: async () => {
-        setScreenContextRequested(true);
-        return requestScreenRecordingAccess();
-      },
-      onGranted: applyScreenContext,
-      check: async () => {
-        const result = await window.electronAPI.checkScreenRecordingAccess();
-        await checkScreenRecording();
-        return result;
-      },
-      openSettings: openSettings(window.electronAPI.openScreenRecordingSettings),
-    });
+  guideRows.push({
+    id: "screen-context",
+    request: async () => {
+      setScreenContextRequested(true);
+      return requestScreenRecordingAccess();
+    },
+    onGranted: applyScreenContext,
+    check: async () => {
+      const result = await window.electronAPI.checkScreenRecordingAccess();
+      await checkScreenRecording();
+      return result;
+    },
+    openSettings: openSettings(window.electronAPI.openScreenRecordingSettings),
+  });
   const guideReady = platform === "darwin" && systemAudio.loaded && screenRecordingLoaded;
   const supportsPermissionGuide =
     currentStepId === "permissions" || currentStepId === "assistant-demo";
@@ -671,7 +668,6 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
   const continueFromCurrentStep = useCallback(async () => {
     // An error from an earlier failed attempt must not outlive the retry.
     showFatalError(null);
-    if (setupDecisionPending) return;
     if (currentStepId === "permissions") {
       if (platform === "darwin" && !permissions.accessibilityPermissionGranted) {
         setAccessibilitySkipped(true);
@@ -751,7 +747,6 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
     showFatalError,
     t,
     withExtraDictationHotkeys,
-    setupDecisionPending,
   ]);
 
   const canContinue = (() => {
@@ -788,16 +783,12 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
             permissions={permissions}
             guide={{ ...permissionGuide, ready: guideReady }}
             systemAudio={systemAudio}
-            screenContext={
-              screenContextEligible
-                ? {
-                    enabled: settings.voiceAgentScreenContext,
-                    granted: screenRecordingGranted,
-                    needsRelaunch: screenRecordingNeedsRelaunch,
-                    request: enableScreenContext,
-                  }
-                : undefined
-            }
+            screenContext={{
+              enabled: settings.voiceAgentScreenContext,
+              granted: screenRecordingGranted,
+              needsRelaunch: screenRecordingNeedsRelaunch,
+              request: enableScreenContext,
+            }}
             onContinue={() => void continueFromCurrentStep()}
           />
         );
@@ -967,7 +958,6 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
           screenRecordingNeedsRelaunch;
         const showScreenContextPrompt =
           assistant &&
-          screenContextEligible &&
           supportsOnboardingScreenContext(platform) &&
           screenRecordingLoaded &&
           (!screenContextActive || enabledScreenContextInDemo);
@@ -1167,18 +1157,16 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
     hasShellNavigation &&
     !choiceStep &&
     !inlineProviderStep &&
-    (!inlineGatedStep || canContinue || setupDecisionPending) &&
+    (!inlineGatedStep || canContinue) &&
     (!notesStep || notesFooterAction !== "skip") &&
     (!assistantHotkeyStep || assistantHotkeyFooterAction !== "skip");
   // Practice remains skippable if it cannot complete. Calendar connections and the
   // Assistant shortcut are optional, so both start with Skip and replace it with
-  // Continue once configured. While the setup decision is pending, a disabled
-  // Continue stands in for Skip.
+  // Continue once configured.
   const showsSkip =
-    !setupDecisionPending &&
-    ((demoStep && !canContinue) ||
-      (notesStep && notesFooterAction === "skip") ||
-      (assistantHotkeyStep && assistantHotkeyFooterAction === "skip"));
+    (demoStep && !canContinue) ||
+    (notesStep && notesFooterAction === "skip") ||
+    (assistantHotkeyStep && assistantHotkeyFooterAction === "skip");
 
   return (
     <>
@@ -1202,7 +1190,7 @@ export default function OnboardingFlow({ onComplete }: OnboardingFlowProps) {
         }
         skipLabel={t("common.skip")}
         continueDisabled={!canContinue}
-        continueLoading={isFinishing || isRegistering || setupDecisionPending}
+        continueLoading={isFinishing || isRegistering}
         progress={getOnboardingProgress(currentStepId, route)}
         // Label Back only when it is the sole footer action. Unlike the source
         // commit, this branch also has demo Skip, so Back stays icon-only there.

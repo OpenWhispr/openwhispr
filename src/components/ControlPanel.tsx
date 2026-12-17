@@ -634,7 +634,7 @@ export default function ControlPanel({
           sarvamMode: s.sarvamMode,
           geminiTranscriptionMode: resolveEffectiveGeminiMode(s, {
             providerLlmAllowed: true,
-            cleanupReachable: Boolean(getEffectiveCleanupModel() || false),
+            cleanupReachable: Boolean(getEffectiveCleanupModel()),
             hasAppRuleStyle: Boolean(ruleToneStyle),
           }),
           cortiEnvironment: s.cortiEnvironment,

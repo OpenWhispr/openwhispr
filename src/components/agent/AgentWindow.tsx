@@ -3,11 +3,7 @@ import { useTranslation } from "react-i18next";
 import { cn } from "../lib/utils";
 import { BrandMarkIcon } from "../dictation/BrandMarkIcon";
 import AssistantNoteUndoListener from "../notes/AssistantNoteUndoListener";
-
-
-
-import { getSettings, } from "../../stores/settingsStore";
-
+import { getSettings } from "../../stores/settingsStore";
 import { resolveDictationAgentInference } from "../../helpers/dictationAgentInference";
 import {
   CARDS_WITHOUT_DISMISS,
@@ -177,12 +173,10 @@ function replyToCard(card: PendingCard, text: string, take: ReplyTake): boolean 
 }
 
 async function captureRequestScreen(): Promise<ChatImageAttachment | null> {
-  if (!getSettings().voiceAgentScreenContext)
-    return null;
+  if (!getSettings().voiceAgentScreenContext) return null;
   try {
-    
     const image = await Promise.race([
-      (window.electronAPI?.captureScreenContext?.()),
+      window.electronAPI?.captureScreenContext?.(),
       delay(PRESS_CAPTURE_WAIT_MS).then(() => null),
     ]);
     return image
@@ -211,10 +205,6 @@ export default function AgentWindow() {
     stateRef.current = agentWindowReducer(stateRef.current, action);
     setState(stateRef.current);
   }, []);
-  
-  
-  
-  // An i18n key explaining why the assistant can't run, shown in the modal.
 
   const onRegenerateFailed = useCallback(
     () => dispatch({ type: "notice", notice: "agentWindow.notices.regenerateFailed" }),
@@ -601,9 +591,7 @@ export default function AgentWindow() {
         !target ||
         (target.kind === "external" &&
           (extras.selectedContext?.text !== target.text ||
-            !resolveDictationAgentInference(getSettings(), {
-              isCloudAgent: false,
-            }).reachable))
+            !resolveDictationAgentInference(getSettings()).reachable))
       ) {
         submit(text, false, caret ? { ...extras, caretSessionId: caret.sessionId } : extras);
         return;
@@ -961,15 +949,7 @@ export default function AgentWindow() {
       }
       void startListening({ external });
     },
-    [
-      busy,
-      dispatch,
-      editingSelection,
-      listening,
-      replyCard,
-      startListening,
-      voice,
-    ]
+    [busy, dispatch, editingSelection, listening, replyCard, startListening, voice]
   );
 
   const handleEscape = useCallback(() => {
@@ -1013,8 +993,6 @@ export default function AgentWindow() {
       dispatch({ type: "show", layout, input: "keyboard" });
     },
     command: (command) => {
-      // Spoken on a managed route this window has since left: it says so rather than answer.
-      
       if (!stateRef.current.visible) dispatch({ type: "show", layout: "pill", input: "voice" });
       submit(command.text, false, {
         selectedContext: command.selectedContext
@@ -1324,13 +1302,13 @@ export default function AgentWindow() {
 
   const emptyState =
     state.input === "keyboard" && !forkOrigin?.parentTitle ? (
-    // A fork with nothing of its own yet shows just its chip.
-    <div className="flex flex-1 flex-col items-center justify-center gap-2 text-center">
-      <BrandMarkIcon size={22} className="text-brand-solid" />
-      <p className="text-lg font-medium text-primary">{t("agentWindow.empty.title")}</p>
-      <p className="text-sm text-secondary">{t("agentWindow.empty.description")}</p>
-    </div>
-  ) : null;
+      // A fork with nothing of its own yet shows just its chip.
+      <div className="flex flex-1 flex-col items-center justify-center gap-2 text-center">
+        <BrandMarkIcon size={22} className="text-brand-solid" />
+        <p className="text-lg font-medium text-primary">{t("agentWindow.empty.title")}</p>
+        <p className="text-sm text-secondary">{t("agentWindow.empty.description")}</p>
+      </div>
+    ) : null;
 
   return (
     <div className="agent-window">
@@ -1385,13 +1363,11 @@ export default function AgentWindow() {
           </AgentModal>
         ) : state.layout === "typing" ? (
           <>
-            
             <div onKeyDown={nudge.cancel}>{composer(false)}</div>
             {pill("typing")}
           </>
         ) : standalone && pendingCard ? (
           <>
-            
             <div
               ref={cardFrameRef}
               onPointerMove={(event) => {
@@ -1407,7 +1383,6 @@ export default function AgentWindow() {
           pill("compact")
         )}
       </div>
-      
       <AssistantNoteUndoListener />
     </div>
   );

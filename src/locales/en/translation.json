@@ -699,9 +699,7 @@
       "shortcutHint": "Press {{shortcut}} and start speaking.",
       "dataRetentionDisabled": "Data retention is off. Transcriptions and audio are not saved to history.",
       "welcomeBack": "Welcome Back",
-      "welcomeBackNamed": "Welcome Back, {{name}}",
       "welcome": "Welcome",
-      "welcomeNamed": "Welcome, {{name}}",
       "dateGroups": {
         "today": "Today",
         "yesterday": "Yesterday"
@@ -1016,10 +1014,7 @@
         "title": "We didn’t catch that",
         "description": "Check your microphone and try again."
       },
-      "commandWorkspaceChanged": {
-        "title": "Command not answered",
-        "description": "Your account or workspace changed before the assistant could answer. Say it again to ask now."
-      },
+      "commandNotAnswered": "Command not answered",
       "micDisconnected": {
         "title": "Microphone disconnected",
         "description": "Recording is still active and will resume when a microphone is available.",
@@ -2613,9 +2608,9 @@
       "spaceRoot": "Space root",
       "noteAlreadyInTeam": "“{{title}}” is already in {{space}}. Use Copy to Private to keep a private copy.",
       "moved": "Moved “{{title}}” to {{target}}",
+      "couldNotMove": "Couldn't move folder",
       "couldNotMoveNote": "Couldn't move note",
       "undo": "Undo",
-      "emptySpace": "No notes yet. Notes here are visible to everyone in {{space}}.",
       "noteCount_one": "{{count}} note",
       "noteCount_other": "{{count}} notes"
     },

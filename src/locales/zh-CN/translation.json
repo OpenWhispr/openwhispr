@@ -699,9 +699,7 @@
       "shortcutHint": "按 {{shortcut}} 开始说话。",
       "dataRetentionDisabled": "数据保留已关闭。转录和音频不会保存到历史记录。",
       "welcomeBack": "欢迎回来",
-      "welcomeBackNamed": "欢迎回来，{{name}}",
       "welcome": "欢迎",
-      "welcomeNamed": "欢迎，{{name}}",
       "dateGroups": {
         "today": "今天",
         "yesterday": "昨天"
@@ -1016,10 +1014,7 @@
         "title": "我们没听清",
         "description": "请检查麦克风后重试。"
       },
-      "commandWorkspaceChanged": {
-        "title": "指令未获回答",
-        "description": "助手回答前，你的账户或工作区已切换。请再说一遍，以便现在提问。"
-      },
+      "commandNotAnswered": "指令未获回答",
       "micDisconnected": {
         "title": "麦克风已断开",
         "description": "录音仍在进行中，麦克风可用后将自动恢复。",
@@ -2450,9 +2445,9 @@
       "spaceRoot": "空间根目录",
       "noteAlreadyInTeam": "“{{title}}”已在 {{space}} 中。如需保留私密副本，请使用“复制到私密”。",
       "moved": "已将“{{title}}”移动到 {{target}}",
+      "couldNotMove": "无法移动文件夹",
       "couldNotMoveNote": "无法移动笔记",
       "undo": "撤销",
-      "emptySpace": "还没有笔记。这里的笔记对 {{space}} 中的所有人可见。",
       "noteCount_one": "{{count}} 条笔记",
       "noteCount_other": "{{count}} 条笔记"
     },

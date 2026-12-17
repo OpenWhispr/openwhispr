@@ -16,7 +16,6 @@ import {
 } from "../utils/permissions";
 import { getCachedPlatform } from "../utils/platform";
 import { holdsAudioUntilConnected, isByokAssemblyAiStream } from "../helpers/transcriptionFallback";
-
 import { getOnboardingDemoKind } from "../utils/onboardingDemo";
 import {
   buildLiveTranscriptionPreview,
@@ -166,17 +165,14 @@ export const useAudioRecording = (toast, options = {}) => {
     if (recordingAttemptRef.current) {
       // Main keeps a cancelled attempt until its mic open settles and refuses
       // any other id, so a new press takes it over. The cancelled flow stays
-      // stale through its preparation generation, while the takeover captures
-      // the current inference route owner.
+      // stale through its preparation generation.
       recordingAttemptRef.current.abandoned = false;
-      recordingAttemptRef.current.sameOwner = () => true;
       return recordingAttemptRef.current;
     }
     const attempt = {
       id: crypto.randomUUID(),
       abandoned: false,
       admission: null,
-      sameOwner: () => true,
     };
     recordingAttemptRef.current = attempt;
     reportedLifecycleRef.current = null;
@@ -221,7 +217,6 @@ export const useAudioRecording = (toast, options = {}) => {
           recordingAttemptRef.current === attempt &&
           audioManagerRef.current === manager &&
           preparationGeneration === preparationGenerationRef.current &&
-          attempt.sameOwner() &&
           !attempt.abandoned;
         setIsStopping(false);
         setIsPreparing(true);
@@ -258,9 +253,6 @@ export const useAudioRecording = (toast, options = {}) => {
             "reasoning"
           );
         }
-        // getSettings() already reflects a managed policy that forces the
-        // setting off; the predicate additionally fails closed while the
-        // policy is still loading or errored.
         if (voiceAgentRequested && getSettings().voiceAgentScreenContext) {
           audioManagerRef.current.beginScreenContextCapture();
         }
@@ -280,8 +272,6 @@ export const useAudioRecording = (toast, options = {}) => {
           audioManagerRef.current.beginToneStyleCapture();
         }
 
-        // Retry STT config fetch if it wasn't loaded on mount (e.g. auth wasn't ready),
-        // and refresh a copy older than its TTL so a server-side rollout change
         if (!current()) return false;
 
         if (hasRules && manager.appRuleMayChangeStart()) {
@@ -310,8 +300,8 @@ export const useAudioRecording = (toast, options = {}) => {
         startEffectsOnReportRef.current = connectsPerRecording;
         startCuePendingRef.current = connectsPerRecording;
         const didStart = usesStreaming
-          ? await manager.startStreamingRecording(false, attempt.sameOwner)
-          : await manager.startRecording(false, attempt.sameOwner);
+          ? await manager.startStreamingRecording(false)
+          : await manager.startRecording(false);
         if (!current()) {
           if (manager.getState().isStreaming || manager.getState().isStreamingStartInProgress) {
             await manager.cancelStreamingRecording();
@@ -378,8 +368,6 @@ export const useAudioRecording = (toast, options = {}) => {
       }
     },
     [
-      t,
-      toast,
       dismissDictationError,
       reserveRecording,
       reportManagerLifecycle,
@@ -476,7 +464,6 @@ export const useAudioRecording = (toast, options = {}) => {
       onRetry,
       settingsTarget,
       technicalDetails,
-      offerTranscript = true,
     }) => {
       const errorGeneration = ++dictationErrorGenerationRef.current;
       const isCurrent = () => errorGeneration === dictationErrorGenerationRef.current;
@@ -568,7 +555,7 @@ export const useAudioRecording = (toast, options = {}) => {
         });
         return;
       }
-      const recoverableTranscript = offerTranscript ? getRecoverableTranscript(transcript) : "";
+      const recoverableTranscript = getRecoverableTranscript(transcript);
       // A retried paste can wait on held keys with no visible progress, so a
       // second click is ignored until it settles, and a paste that lands after
       // a newer pill or recording leaves that one alone.
@@ -642,8 +629,7 @@ export const useAudioRecording = (toast, options = {}) => {
         shouldShowStreamingPreview(
           settings.showTranscriptionPreview,
           settings.cloudTranscriptionMode,
-          !!audioManagerRef.current?.voiceAgentRequested,
-          audioManagerRef.current?.streamingSupportsLivePartials !== false
+          !!audioManagerRef.current?.voiceAgentRequested
         )
       ) {
         const previewText = buildLiveTranscriptionPreview(
@@ -769,8 +755,7 @@ export const useAudioRecording = (toast, options = {}) => {
             duration: error?.code === "AUTH_EXPIRED" ? 8000 : undefined,
             code: error?.code,
             transcript: error?.transcript,
-            // Main's refusals name the model, not where to choose another.
-            settingsTarget: error?.settingsTarget ?? undefined,
+            settingsTarget: error?.settingsTarget,
             technicalDetails: error?.technicalDetails,
           });
         }
@@ -855,12 +840,9 @@ export const useAudioRecording = (toast, options = {}) => {
               onOnboardingAssistantCommandRef.current?.(command);
             } else {
               // A conversational wake-word command is answered in the agent window.
-              const inferenceRoute = "personal";
               void Promise.resolve(
                 window.electronAPI?.submitAgentCommand?.({
                   ...command,
-                  spokenAt: result.analyticsOccurredAt,
-                  inferenceRoute,
                   selectedContext: selectedContext
                     ? { text: selectedContext.text, source: "external" }
                     : null,
@@ -869,8 +851,7 @@ export const useAudioRecording = (toast, options = {}) => {
                 .then((delivered) => {
                   if (delivered !== false) return;
                   toast({
-                    title: t("hooks.audioRecording.commandWorkspaceChanged.title"),
-                    description: t("hooks.audioRecording.commandWorkspaceChanged.description"),
+                    title: t("hooks.audioRecording.commandNotAnswered"),
                     variant: "destructive",
                   });
                 })
@@ -1271,7 +1252,7 @@ export const useAudioRecording = (toast, options = {}) => {
       const attempt = reserveRecording();
       setIsAssistantVoice(false);
       setIsPreparing(true);
-      if (!(await attempt.admission) || !attempt.sameOwner()) {
+      if (!(await attempt.admission)) {
         if (generation === preparationGenerationRef.current) setIsPreparing(false);
         reportManagerLifecycle(manager, attempt);
         return;

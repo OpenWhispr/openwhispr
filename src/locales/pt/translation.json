@@ -693,9 +693,7 @@
       "shortcutHint": "Pressione {{shortcut}} e comece a falar.",
       "dataRetentionDisabled": "A retenção de dados está desativada. Transcrições e áudio não são salvos no histórico.",
       "welcomeBack": "Que bom ter você de volta",
-      "welcomeBackNamed": "Que bom ter você de volta, {{name}}",
       "welcome": "Boas-vindas",
-      "welcomeNamed": "Boas-vindas, {{name}}",
       "dateGroups": {
         "today": "Hoje",
         "yesterday": "Ontem"
@@ -1010,10 +1008,7 @@
         "title": "Não conseguimos entender",
         "description": "Verifique o microfone e tente novamente."
       },
-      "commandWorkspaceChanged": {
-        "title": "Comando não respondido",
-        "description": "Sua conta ou espaço de trabalho mudou antes que o assistente pudesse responder. Fale de novo para perguntar agora."
-      },
+      "commandNotAnswered": "Comando não respondido",
       "micDisconnected": {
         "title": "Microfone desconectado",
         "description": "A gravação continua ativa e será retomada quando um microfone estiver disponível.",
@@ -2450,9 +2445,9 @@
       "spaceRoot": "Raiz do espaço",
       "noteAlreadyInTeam": "“{{title}}” já está em {{space}}. Use “Copiar para Privado” para manter uma cópia privada.",
       "moved": "“{{title}}” movida para {{target}}",
+      "couldNotMove": "Não foi possível mover a pasta",
       "couldNotMoveNote": "Não foi possível mover a nota",
       "undo": "Desfazer",
-      "emptySpace": "Nenhuma nota ainda. As notas aqui são visíveis para todos em {{space}}.",
       "noteCount_one": "{{count}} nota",
       "noteCount_other": "{{count}} notas"
     },

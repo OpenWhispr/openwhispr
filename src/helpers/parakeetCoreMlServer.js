@@ -1,7 +1,6 @@
 const { spawn } = require("child_process");
 const fs = require("fs");
 const http = require("http");
-
 const debugLogger = require("./debugLogger");
 const {
   findAvailablePort,
@@ -92,11 +91,6 @@ class ParakeetCoreMlServer {
 
   async start(modelName, coreMlDir) {
     const stopSignal = this.stopSignal;
-    return (() =>
-        this._policyAllowedStart(modelName, coreMlDir, stopSignal))();
-  }
-
-  async _policyAllowedStart(modelName, coreMlDir, stopSignal) {
     while (this.startupPromise || this.stoppingPromise) {
       if (this.stoppingPromise) {
         await this.stoppingPromise;
@@ -159,7 +153,6 @@ class ParakeetCoreMlServer {
       startAfter: this.takenPort,
     });
     stopSignal.throwIfAborted();
-    
 
     this.port = port;
     this.modelName = modelName;
@@ -314,12 +307,10 @@ class ParakeetCoreMlServer {
       } else if (exitCode === null && !stopSignal.aborted) {
         await this._killProcess(child);
       }
-      {
-        debugLogger.warn("parakeet CoreML server failed to start", {
-          modelName,
-          error: error.message,
-        });
-      }
+      debugLogger.warn("parakeet CoreML server failed to start", {
+        modelName,
+        error: error.message,
+      });
       throw error;
     } finally {
       clearTimeout(startupTimer);
@@ -471,15 +462,6 @@ class ParakeetCoreMlServer {
 
   async reload(modelName, coreMlDir) {
     const stopSignal = this.stopSignal;
-    return (() =>
-        this._policyAllowedReload(
-          modelName,
-          coreMlDir,
-          stopSignal
-        ))();
-  }
-
-  async _policyAllowedReload(modelName, coreMlDir, stopSignal) {
     if (stopSignal.aborted) {
       throw createAbortError("Parakeet CoreML server stopped");
     }

@@ -699,9 +699,7 @@
       "shortcutHint": "{{shortcut}} を押して話し始めてください。",
       "dataRetentionDisabled": "データ保持が無効です。文字起こしと音声は履歴に保存されません。",
       "welcomeBack": "おかえりなさい",
-      "welcomeBackNamed": "おかえりなさい、{{name}}さん",
       "welcome": "ようこそ",
-      "welcomeNamed": "ようこそ、{{name}}さん",
       "dateGroups": {
         "today": "今日",
         "yesterday": "昨日"
@@ -1016,10 +1014,7 @@
         "title": "聞き取れませんでした",
         "description": "マイクを確認して、もう一度お試しください。"
       },
-      "commandWorkspaceChanged": {
-        "title": "コマンドに応答できませんでした",
-        "description": "アシスタントが応答する前にアカウントまたはワークスペースが切り替わりました。今すぐ尋ねるには、もう一度話しかけてください。"
-      },
+      "commandNotAnswered": "コマンドに応答できませんでした",
       "micDisconnected": {
         "title": "マイクが切断されました",
         "description": "録音は継続中です。マイクが利用可能になると自動的に再開されます。",
@@ -2450,9 +2445,9 @@
       "spaceRoot": "スペースのルート",
       "noteAlreadyInTeam": "「{{title}}」はすでに{{space}}にあります。プライベートなコピーを残すには「プライベートにコピー」を使ってください。",
       "moved": "「{{title}}」を{{target}}に移動しました",
+      "couldNotMove": "フォルダを移動できませんでした",
       "couldNotMoveNote": "ノートを移動できませんでした",
       "undo": "元に戻す",
-      "emptySpace": "まだノートがありません。ここのノートは{{space}}の全員に表示されます。",
       "noteCount_one": "{{count}} 件のノート",
       "noteCount_other": "{{count}} 件のノート"
     },

@@ -395,26 +395,9 @@ class DatabaseManager {
     this.db.function("fold_key", { deterministic: true }, foldKey);
   }
 
-  // signed-out copy of that key with it. Otherwise the copy would surface as
-  // account's cloud. Only a copy no cloud has ever held goes.
-  _dropHiddenDuplicates(tableName, keyValue) {
-    const accountId = null;
-    if (!accountId) return;
-    const key = PERSONAL_ROW_KEYS[tableName];
-    this.db
-      .prepare(
-        `DELETE FROM ${tableName}
-         WHERE account_id IS NULL AND cloud_id IS NULL AND fold_key(${key}) = fold_key(?)
-           AND ${this._ownedDuplicateSql(tableName)}`
-      )
-      .run(keyValue, accountId);
-  }
-
   // may hold can't be dropped, so a tombstone that nothing pushes keeps hiding
-  // removed, so one re-added since is left to surface.
   _hardDeleteKeyedRow(tableName, id, row) {
     const key = PERSONAL_ROW_KEYS[tableName];
-    if (!row.deleted_at) this._dropHiddenDuplicates(tableName, row[key]);
     const hiddenCopy =
       row.account_id &&
       this.db
@@ -2824,7 +2807,6 @@ class DatabaseManager {
   _deleteDictionaryRow(stmts, existing) {
     if (!existing || existing.deleted_at) return false;
     if (existing.cloud_id) {
-      this._dropHiddenDuplicates("custom_dictionary", existing.word);
       stmts.tombstone.run(null, existing.id);
     } else {
       this._hardDeleteKeyedRow("custom_dictionary", existing.id, existing);
@@ -2967,7 +2949,6 @@ class DatabaseManager {
           if (incomingLower.has(foldKey(existing.trigger))) continue;
           if (existing.deleted_at) continue;
           if (existing.cloud_id) {
-            this._dropHiddenDuplicates("snippets", existing.trigger);
             tombstone.run(null, existing.id);
           } else {
             this._hardDeleteKeyedRow("snippets", existing.id, existing);
@@ -3233,9 +3214,8 @@ class DatabaseManager {
         }
       }
       const clientNoteId = randomUUID();
-      const accountId = null;
       const stmt = this.db.prepare(
-        "INSERT INTO notes (title, content, content_sync_operation, note_type, source_file, audio_duration_seconds, folder_id, space_id, client_note_id, account_id, transcript) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        "INSERT INTO notes (title, content, content_sync_operation, note_type, source_file, audio_duration_seconds, folder_id, space_id, client_note_id, transcript) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
       );
       const result = stmt.run(
         title,
@@ -3247,7 +3227,6 @@ class DatabaseManager {
         folderId,
         spaceId,
         clientNoteId,
-        accountId,
         transcript
       );
 
@@ -3275,7 +3254,6 @@ class DatabaseManager {
     try {
       if (!this.db) throw new Error("Database not initialized");
       const spaceId = this.getPrivateSpaceId();
-      const accountId = null;
 
       let folderId = null;
       try {
@@ -3298,8 +3276,8 @@ class DatabaseManager {
 
       const insert = this.db.prepare(`
         INSERT INTO notes (client_note_id, title, content, content_sync_operation, note_type, source_file,
-          folder_id, space_id, account_id, transcript, participants, sync_status, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending',
+          folder_id, space_id, transcript, participants, sync_status, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending',
           COALESCE(?, datetime('now')), COALESCE(?, datetime('now')))
         ON CONFLICT(client_note_id) DO NOTHING
       `);
@@ -3331,7 +3309,6 @@ class DatabaseManager {
               row.sourceFile,
               folderId,
               spaceId,
-              accountId,
               row.transcript,
               row.participants,
               row.createdAt,
@@ -3770,12 +3747,11 @@ class DatabaseManager {
         .get(spaceId);
       const sortOrder = (maxOrder?.max_order ?? 0) + 1;
       const clientFolderId = randomUUID();
-      const accountId = null;
       const result = this.db
         .prepare(
-          "INSERT INTO folders (name, sort_order, space_id, parent_folder_id, client_folder_id, account_id) VALUES (?, ?, ?, ?, ?, ?)"
+          "INSERT INTO folders (name, sort_order, space_id, parent_folder_id, client_folder_id) VALUES (?, ?, ?, ?, ?)"
         )
-        .run(trimmed, sortOrder, spaceId, parentFolderId, clientFolderId, accountId);
+        .run(trimmed, sortOrder, spaceId, parentFolderId, clientFolderId);
       const folder = this.db
         .prepare("SELECT * FROM folders WHERE id = ?")
         .get(result.lastInsertRowid);

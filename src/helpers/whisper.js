@@ -1,5 +1,4 @@
 const { canLaunchSpeechDecoder } = require("../utils/serverUtils");
-
 const { EventEmitter } = require("events");
 const fs = require("fs");
 const fsPromises = require("fs").promises;
@@ -373,7 +372,7 @@ class WhisperManager extends EventEmitter {
 
         try {
           const serverStartTime = Date.now();
-          await this.serverManager.start(modelPath, { ...gpuOptions, policyMemoryOnly: true });
+          await this.serverManager.start(modelPath, gpuOptions);
           this.currentServerModel = whisperModel;
 
           debugLogger.info("whisper-server pre-warmed successfully", {
@@ -387,15 +386,6 @@ class WhisperManager extends EventEmitter {
             model: whisperModel,
           });
           // Non-fatal: server will start on first transcription
-          if (err.code === "POLICY_UNRESOLVABLE") {
-            this.localModelPolicy?.runOnceVerdictSettles(() => {
-              // A dictation in the meantime already started what it needs.
-              if (this.serverManager.ready || this.serverManager.startupPromise) return;
-              this._preWarmServer(settings).catch((error) => {
-                debugLogger.warn("Resumed server pre-warm failed", { error: error.message });
-              });
-            });
-          }
         }
       } else {
         debugLogger.debug("Skipping server pre-warm: model not downloaded", {
@@ -496,15 +486,6 @@ class WhisperManager extends EventEmitter {
   }
 
   async startServer(modelName, options = {}) {
-    try {
-      return await (() => this._policyAllowedStartServer(modelName, options))();
-    } catch (error) {
-      
-      throw error;
-    }
-  }
-
-  async _policyAllowedStartServer(modelName, options = {}) {
     if (!this.serverManager.isAvailable()) {
       return { success: false, reason: "whisper-server binary not found" };
     }
@@ -685,10 +666,6 @@ class WhisperManager extends EventEmitter {
   }
 
   async transcribeLocalWhisper(audioBlob, options = {}) {
-    return (() => this._policyAllowedTranscribeLocalWhisper(audioBlob, options))();
-  }
-
-  async _policyAllowedTranscribeLocalWhisper(audioBlob, options = {}) {
     debugLogger.logWhisperPipeline("transcribeLocalWhisper - start", {
       options,
       audioBlobType: audioBlob?.constructor?.name,
@@ -735,20 +712,6 @@ class WhisperManager extends EventEmitter {
   }
 
   async _runServerTranscription(audioBlob, model, language, initialPrompt = null, options = {}) {
-    return (() =>
-        this._policyAllowedRunServerTranscription(audioBlob, model, language, initialPrompt, {
-          ...options,
-          signal: options.signal,
-        }))();
-  }
-
-  async _policyAllowedRunServerTranscription(
-    audioBlob,
-    model,
-    language,
-    initialPrompt = null,
-    options = {}
-  ) {
     // An already-cancelled upload skips the server boot entirely.
     if (options.signal?.aborted) {
       throw createAbortError("whisper-server transcription cancelled");
@@ -936,11 +899,6 @@ class WhisperManager extends EventEmitter {
   }
 
   async downloadWhisperModel(modelName, progressCallback = null) {
-    return (() =>
-      this._policyAllowedDownloadWhisperModel(modelName, progressCallback))();
-  }
-
-  async _policyAllowedDownloadWhisperModel(modelName, progressCallback = null) {
     this.validateModelName(modelName);
     const modelConfig = getWhisperModelConfig(modelName);
     if (!modelConfig) throw new Error(`Whisper model "${modelName}" is retired.`);
@@ -966,7 +924,6 @@ class WhisperManager extends EventEmitter {
     }
 
     const { signal, abort } = createDownloadSignal();
-    
     const downloadProcess = {
       abort,
       model: modelName,
@@ -991,7 +948,6 @@ class WhisperManager extends EventEmitter {
         );
       }
 
-      
       await downloadFile(modelConfig.url, modelPath, {
         timeout: 600000,
         signal,
@@ -1019,7 +975,6 @@ class WhisperManager extends EventEmitter {
       const stats = await fsPromises.stat(modelPath);
 
       if (progressCallback) {
-        
         progressCallback({ type: "complete", model: modelName, percentage: 100 });
       }
 
@@ -1041,7 +996,6 @@ class WhisperManager extends EventEmitter {
       }
       throw error;
     } finally {
-      
       if (this.currentDownloadProcess === downloadProcess) {
         this.currentDownloadProcess = null;
       }

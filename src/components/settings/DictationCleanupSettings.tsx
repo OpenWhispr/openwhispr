@@ -2,7 +2,10 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
 import { LOCAL_MODELS_CHANGED_EVENT } from "../../hooks/useModelDownload";
-import {useAssemblyAiDictationCleanup,useGeminiSmartDictationCleanup} from "../../hooks/useDictationCleanup";
+import {
+  useAssemblyAiDictationCleanup,
+  useGeminiSmartDictationCleanup,
+} from "../../hooks/useDictationCleanup";
 import { useSettingsStore } from "../../stores/settingsStore";
 import type { InferenceMode } from "../../types/electron";
 import { ChevronDown } from "../icons";
@@ -60,19 +63,15 @@ export default function DictationCleanupSettings({
   children,
 }: Props): React.JSX.Element {
   const { t } = useTranslation();
-  
   const included = useAssemblyAiDictationCleanup();
   const geminiSmartIncluded = useGeminiSmartDictationCleanup();
   const providerIncluded = included || geminiSmartIncluded;
   const { mode, model, customized } = useSettingsStore(
-    useShallow((state) => {
-      const settings = state;
-      return {
-        mode: settings.cleanupMode,
-        model: settings.cleanupModel,
-        customized: settings.toneStyleEnabled || Boolean(settings.customPrompts?.cleanup),
-      };
-    })
+    useShallow((settings) => ({
+      mode: settings.cleanupMode,
+      model: settings.cleanupModel,
+      customized: settings.toneStyleEnabled || Boolean(settings.customPrompts?.cleanup),
+    }))
   );
   const visible = usePanelVisible();
   const missing = useMissingLocalModel(

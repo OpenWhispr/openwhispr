@@ -1,8 +1,6 @@
 import { cn } from "../lib/utils";
 import { localMutationErrorKey } from "../../lib/localMutationError";
 import type { FolderItem, FolderNameClash } from "../../types/electron";
-
-
 import {
   DEFAULT_FOLDER_NAME,
   MEETINGS_FOLDER_NAME,
@@ -40,8 +38,8 @@ export function folderMatchesQuery(
   );
 }
 
-// A subfolder whose parent isn't a loaded top-level folder of its space (a
-// transient sync state) shows as top level, so no folder is ever hidden.
+// A subfolder whose parent isn't a loaded top-level folder of its space shows
+// as top level, so no folder is ever hidden.
 function loadedParent(folder: FolderItem, folders: FolderItem[]): FolderItem | undefined {
   if (folder.parent_folder_id == null) return undefined;
   return folders.find(
@@ -124,19 +122,15 @@ export function folderMutationErrorDescription(
   return t(localMutationErrorKey(result.error));
 }
 
-// Folders arrive account-scoped, so an attributed default is the active
-// account's own; a device-owned (NULL account) one only stands in for it.
 export function findDefaultFolder(folders: FolderItem[]): FolderItem | undefined {
-  const defaults = folders.filter((f) => f.name === DEFAULT_FOLDER_NAME && f.is_default);
-  return defaults.find((f) => f.account_id) ?? defaults[0];
+  return folders.find((f) => f.name === DEFAULT_FOLDER_NAME && f.is_default);
 }
 
 // URL downloads route to "Videos" by name: a pre-existing user-created folder with
 // that name is used as-is (the migration never promotes or replaces it), but only
 // at the top level, so a "Videos" subfolder of Meetings never takes uploads.
 export function findVideosFolder(folders: FolderItem[]): FolderItem | undefined {
-  const videos = folders.filter((f) => f.name === VIDEOS_FOLDER_NAME && f.parent_folder_id == null);
-  return videos.find((f) => f.account_id) ?? videos[0];
+  return folders.find((f) => f.name === VIDEOS_FOLDER_NAME && f.parent_folder_id == null);
 }
 
 // URL-download error codes → notes.upload.* i18n keys.
@@ -176,16 +170,14 @@ export function shouldOfferMeetingSummary({
   isRecording,
   hasTranscriptSegments,
   hasSummary,
-  canEdit,
   isProcessingAction,
 }: {
   isRecording: boolean;
   hasTranscriptSegments: boolean;
   hasSummary: boolean;
-  canEdit: boolean;
   isProcessingAction: boolean;
 }): boolean {
-  return !isRecording && hasTranscriptSegments && !hasSummary && canEdit && !isProcessingAction;
+  return !isRecording && hasTranscriptSegments && !hasSummary && !isProcessingAction;
 }
 
 // Folder scopes get the folder-specific empty title; space roots keep the generic one.

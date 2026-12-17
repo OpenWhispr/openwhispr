@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { getSettings, useSettingsStore } from "../../stores/settingsStore";
-
 import {
   resolvePreferredMicrophone,
   TRANSCRIPTION_AUDIO_CONSTRAINTS,
@@ -13,8 +12,6 @@ import {
   resolveFileTranscriptionRoute,
   type FileTranscriptionConfig,
 } from "../../services/fileTranscription";
-
-import i18n from "../../i18n";
 import { analyserRms } from "../../utils/audioLevel";
 import {
   canUseStreamingForByokOnlyProvider,
@@ -111,7 +108,6 @@ export function useVoiceDraft({
     localTranscriptionProvider,
     parakeetModel,
     cohereModel,
-    cloudTranscriptionMode,
     cloudTranscriptionProvider,
     cloudTranscriptionBaseUrl,
     cloudTranscriptionModel,
@@ -163,12 +159,7 @@ export function useVoiceDraft({
   // provider cannot serve; the caller disables the mic rather than letting a
   // take record straight into that failure.
   const config = buildConfig();
-  const route =
-    config.useLocalWhisper
-      ? null
-      : resolveFileTranscriptionRoute(config);
-  const assemblyAiDictationModel =
-    route?.transport === "proxied" && route.provider === "assemblyai" ? route.model : null;
+  const route = config.useLocalWhisper ? null : resolveFileTranscriptionRoute(config);
   const batchStreamingOnlyProvider =
     route?.transport === "error" && route.code === "STREAMING_ONLY_PROVIDER";
   const canStreamRealtimeOnly =
@@ -191,8 +182,6 @@ export function useVoiceDraft({
   onMicErrorRef.current = onMicError;
   const onCaptureEndRef = useRef(onCaptureEnd);
   onCaptureEndRef.current = onCaptureEnd;
-
-
 
   useEffect(() => {
     if (status !== "recording") return;
@@ -313,7 +302,6 @@ export function useVoiceDraft({
     ) {
       return false;
     }
-    
     const opening = { abandoned: false };
     openingRef.current = opening;
     try {
@@ -357,7 +345,6 @@ export function useVoiceDraft({
       contextRef.current = context;
       analyserRef.current = analyser;
       setStatus("recording");
-      // Ready main's view of the hosted pilot before this take uploads.
       return true;
     } catch (error) {
       activeStreamRef.current?.abort();
@@ -370,13 +357,7 @@ export function useVoiceDraft({
     } finally {
       openingRef.current = null;
     }
-  }, [
-    allowStreaming,
-    assemblyAiDictationModel,
-    canStreamRealtimeOnly,
-    finishRecording,
-    teardownCapture,
-  ]);
+  }, [allowStreaming, canStreamRealtimeOnly, finishRecording, teardownCapture]);
 
   const stop = useCallback(() => {
     if (openingRef.current) openingRef.current.abandoned = true;

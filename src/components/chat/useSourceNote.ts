@@ -5,7 +5,6 @@ import { buildOpenNoteContext } from "./openNoteContext";
 import { noteChatTranscript } from "../../utils/transcriptEvidence";
 import { parseTranscriptSegments } from "../../utils/parseTranscriptSegments";
 import { parseNoteParticipants } from "../../utils/noteAttendees";
-import { resolveNoteRecorder } from "../../utils/noteRecorder";
 
 export interface SourceNote {
   id: number;
@@ -35,7 +34,7 @@ interface UseSourceNoteResult {
  */
 export function useSourceNote(noteId: number | null | undefined): UseSourceNoteResult {
   const [loaded, setLoaded] = useState<LoadedNote | null>(null);
-  // Bumped when the note changes elsewhere (an assistant edit, a sync pull, a delete).
+  // Bumped when the note changes elsewhere (an assistant edit, a delete).
   const [revision, setRevision] = useState(0);
   const revisionRef = useRef(0);
   const noteRevisionsRef = useRef(new Map<number, number>());
@@ -100,8 +99,7 @@ export function useSourceNote(noteId: number | null | undefined): UseSourceNoteR
     // than flashing; only a note loaded for this conversation grounds a send.
     const isLoading =
       noteId === undefined ||
-      (noteId !== null &&
-        (!loaded || loaded.noteId !== noteId || loaded.revision !== revision));
+      (noteId !== null && (!loaded || loaded.noteId !== noteId || loaded.revision !== revision));
     if (!loaded?.note || noteId === null || loaded.revision !== revision) {
       return { sourceNote: null, isLoading };
     }
@@ -118,12 +116,11 @@ export function useSourceNote(noteId: number | null | undefined): UseSourceNoteR
     if (deleted || loaded.noteId !== noteId) return { sourceNote, isLoading };
 
     // As the note's own chat (NoteEditor): the transcript says who took the notes.
-    const owner = resolveNoteRecorder({
-      recordedByUser: true,
-      user: {},
-      recorder: undefined,
+    const owner = {
+      selfName: null,
+      selfEmail: null,
       participants: parseNoteParticipants(note.participants),
-    });
+    };
     const transcript =
       noteChatTranscript(parseTranscriptSegments(note.transcript || ""), speakerMappings, owner) ??
       note.transcript ??

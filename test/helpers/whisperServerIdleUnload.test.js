@@ -52,8 +52,7 @@ function makeManager(serverManager = new WhisperServerManager()) {
     serverManager.clearIdleTimer();
     serverManager.process = null;
   };
-  const start = (options = {}) =>
-    serverManager._policyAllowedStart("/models/ggml-turbo.bin", options);
+  const start = (options = {}) => serverManager.start("/models/ggml-turbo.bin", options);
   return { manager: serverManager, stops, start };
 }
 
@@ -208,7 +207,7 @@ test("real async stop marks server not-ready immediately and serializes concurre
     manager.port = 8178 + spawns;
   };
 
-  await manager._policyAllowedStart("/models/ggml-turbo.bin", {});
+  await manager.start("/models/ggml-turbo.bin", {});
   assert.equal(manager.getStatus().running, true);
 
   // Start a real async stop whose child has not emitted "close" yet.
@@ -219,7 +218,7 @@ test("real async stop marks server not-ready immediately and serializes concurre
 
   // A concurrent start must wait for stop() to finish rather than hitting the fast-path
   // on the dying process or spawning concurrently.
-  const restart = manager._policyAllowedStart("/models/ggml-turbo.bin", {});
+  const restart = manager.start("/models/ggml-turbo.bin", {});
   await Promise.resolve();
   assert.equal(spawns, 1, "replacement does not spawn while old process is still exiting");
 
@@ -303,14 +302,14 @@ test("overlapping same-model requests with different VAD share the load so neith
 
   // Upload/meeting starts loading with VAD on; dictation arrives mid-load with VAD off.
   const uploadFlow = (async () => {
-    await manager._policyAllowedStart("/models/ggml-turbo.bin", {
+    await manager.start("/models/ggml-turbo.bin", {
       vadEnabled: true,
       vadModelPath: "/vad.bin",
     });
     return manager.transcribe(Buffer.alloc(0));
   })();
   const dictationFlow = (async () => {
-    await manager._policyAllowedStart("/models/ggml-turbo.bin", { vadEnabled: false });
+    await manager.start("/models/ggml-turbo.bin", { vadEnabled: false });
     return manager.transcribe(Buffer.alloc(0));
   })();
 
@@ -353,7 +352,7 @@ function makeModelSwapManager() {
     return { text: path.basename(request.model) };
   };
   const transcribe = async (modelPath) => {
-    await manager._policyAllowedStart(modelPath);
+    await manager.start(modelPath);
     // The policy gate puts a few async steps between the load and its request
     for (let i = 0; i < 5; i++) await null;
     return manager.transcribe(Buffer.alloc(0));
@@ -413,13 +412,13 @@ test("an external stop() cancels a caller waiting for another model's request", 
 
 test("a GPU fallback restarts from inside its own request without waiting for it", async () => {
   const { manager, loads } = makeModelSwapManager();
-  await manager._policyAllowedStart(TURBO, { useCuda: true });
+  await manager.start(TURBO, { useCuda: true });
   manager._transcribeTracked = async () => {
     // The crashed server's model is gone by the time the fallback starts
     manager.process = null;
     manager.ready = false;
     manager.modelPath = null;
-    await manager._policyAllowedStart(TURBO, { pinGpuFallback: true });
+    await manager.start(TURBO, { pinGpuFallback: true });
     return { text: "ok" };
   };
   assert.deepEqual(await manager.transcribe(Buffer.alloc(0)), { text: "ok" });
@@ -447,8 +446,8 @@ test("different-model request waits for the first load, and an external stop() c
   };
 
   // First load (base) is in progress while a second caller asks for turbo.
-  const baseLoad = manager._policyAllowedStart("/models/ggml-base.bin", {});
-  const turboWaiter = manager._policyAllowedStart("/models/ggml-turbo.bin", {});
+  const baseLoad = manager.start("/models/ggml-base.bin", {});
+  const turboWaiter = manager.start("/models/ggml-turbo.bin", {});
 
   // External stop() arrives while turboWaiter is waiting in the loop.
   const stopping = manager.stop();
@@ -482,7 +481,7 @@ test("a caller waiting on stopPromise aborts if another external stop() lands be
   manager.modelPath = "/models/ggml-base.bin";
 
   const firstStop = manager.stop();
-  const waitingStart = manager._policyAllowedStart("/models/ggml-turbo.bin", {});
+  const waitingStart = manager.start("/models/ggml-turbo.bin", {});
   await Promise.resolve();
 
   // Second external stop() lands while waitingStart is suspended on stopPromise.
@@ -530,12 +529,12 @@ test("a concurrent GPU caller waiting on a CPU fallback startup reuses the pinne
   };
 
   // Fallback starts CPU with pinGpuFallback while a second caller requests CUDA.
-  const fallbackStart = manager._policyAllowedStart("/models/ggml-turbo.bin", {
+  const fallbackStart = manager.start("/models/ggml-turbo.bin", {
     useCuda: false,
     useVulkan: false,
     pinGpuFallback: true,
   });
-  const concurrentCudaCaller = manager._policyAllowedStart("/models/ggml-turbo.bin", {
+  const concurrentCudaCaller = manager.start("/models/ggml-turbo.bin", {
     useCuda: true,
     useVulkan: false,
   });
@@ -560,11 +559,11 @@ test("an external stop() during an internal restart teardown aborts the restart"
     manager.modelPath = modelPath;
   };
 
-  await manager._policyAllowedStart("/models/ggml-base.bin", {});
+  await manager.start("/models/ggml-base.bin", {});
   assert.equal(spawns, 1);
 
-  // Switch model: _policyAllowedStart begins awaiting internal stop of proc1.
-  const restart = manager._policyAllowedStart("/models/ggml-turbo.bin", {});
+  // Switch model: start begins awaiting internal stop of proc1.
+  const restart = manager.start("/models/ggml-turbo.bin", {});
   await Promise.resolve();
   assert.ok(manager.stopPromise, "internal teardown is in progress");
 

@@ -11,7 +11,6 @@
 
 import { TRUNCATED_OUTPUT_MESSAGE_KEY } from "../services/ai/chatRequestBody";
 
-
 export interface LocalInferenceFailure {
   error?: string;
   code?: string;
@@ -22,7 +21,6 @@ export interface LocalInferenceError extends Error {
   code?: string;
   messageKey?: string;
   messageParams?: Record<string, string | number>;
-  settingsTarget?: string;
 }
 
 const asPositiveInteger = (value: unknown): number | null =>

@@ -1,5 +1,4 @@
-export function resolveModeReachability({ mode, provider, model, isCloud, isSelfHosted }) {
-  
+export function resolveModeReachability({ mode, provider, model, isSelfHosted }) {
   if (mode === "self-hosted") return isSelfHosted;
 
   const hasModel = (model?.trim()?.length ?? 0) > 0;
@@ -15,7 +14,6 @@ export function resolveDictationAgentReachability({
   dictationAgentMode,
   dictationAgentProvider,
   dictationAgentModel,
-  isCloudAgent,
   isSelfHostedAgent,
 }) {
   if (!useDictationAgent) return false;
@@ -23,7 +21,6 @@ export function resolveDictationAgentReachability({
     mode: dictationAgentMode,
     provider: dictationAgentProvider,
     model: dictationAgentModel,
-    isCloud: isCloudAgent,
     isSelfHosted: isSelfHostedAgent,
   });
 }
@@ -40,7 +37,6 @@ export function resolveAgentImageTarget({
   visionOverrideActive,
   visionProviderImageWired,
   baseProviderImageWired,
-  isCloudAgent,
   baseModelSupportsVision,
 }) {
   if (!hasScreenContext) {
@@ -53,8 +49,7 @@ export function resolveAgentImageTarget({
       ? { attach: true, useVisionOverride: true }
       : { attach: false, useVisionOverride: false };
   }
-  // Cloud defers the vision-model choice to the server's vision chain.
-  if (baseProviderImageWired && (baseModelSupportsVision)) {
+  if (baseProviderImageWired && baseModelSupportsVision) {
     return { attach: true, useVisionOverride: false };
   }
   return { attach: false, useVisionOverride: false };
@@ -69,7 +64,6 @@ export function resolveDictationTranslationReachability({
   translationMode,
   translationProvider,
   translationModel,
-  isCloudTranslation,
   isSelfHostedTranslation,
 }) {
   if (!useDictationTranslation) return false;
@@ -78,14 +72,12 @@ export function resolveDictationTranslationReachability({
     mode: translationMode,
     provider: translationProvider,
     model: translationModel,
-    isCloud: isCloudTranslation,
     isSelfHosted: isSelfHostedTranslation,
   });
 }
 
-export function resolveModeProvider({ isCloud, mode, provider }) {
+export function resolveModeProvider({ mode, provider }) {
   switch (mode) {
-
     case "local":
       return "local";
     case "self-hosted":
@@ -98,20 +90,14 @@ export function resolveModeProvider({ isCloud, mode, provider }) {
   }
 }
 
-export function resolveDictationAgentProvider({
-  isCloudAgent,
-  dictationAgentMode,
-  dictationAgentProvider,
-}) {
+export function resolveDictationAgentProvider({ dictationAgentMode, dictationAgentProvider }) {
   return resolveModeProvider({
-    isCloud: isCloudAgent,
     mode: dictationAgentMode,
     provider: dictationAgentProvider,
   });
 }
 
 function resolveModeDisplayProvider(mode, provider) {
-  
   if (mode === "local") return "local";
   if (mode === "self-hosted") return "self-hosted";
   return provider?.trim() || "none";
@@ -124,13 +110,8 @@ export function resolveDictationAgentDisplayProvider({
   return resolveModeDisplayProvider(dictationAgentMode, dictationAgentProvider);
 }
 
-export function resolveTranslationProviderId({
-  isCloudTranslation,
-  translationMode,
-  translationProvider,
-}) {
+export function resolveTranslationProviderId({ translationMode, translationProvider }) {
   return resolveModeProvider({
-    isCloud: isCloudTranslation,
     mode: translationMode,
     provider: translationProvider,
   });
@@ -173,8 +154,7 @@ export function resolveDictationRouteKind({
 // stands in for the app's own cleanup, sparing a second model call. The user's
 // cleanup prompt and Tone & Style only reach the app's cleanup, so that runs
 // when it can; with nothing to run it, the provider's text still beats the raw
-// transcript. `providerLlmAllowed` is the org's verdict on a provider-run model:
-// a workspace that keeps AI processing on the device gets no cloud rewrite.
+// transcript.
 export function providerCleanupStandsIn(
   settings,
   { cleanupReachable, providerLlmAllowed, hasAppRuleStyle = false }
@@ -188,10 +168,8 @@ export function providerCleanupStandsIn(
 // A dictation skipped while cleanup is switched on goes out raw, which looks like
 // a cleanup that changed nothing, so it carries a notice. `shownKey` names the
 // broken setup the user was last warned about: the same one warns once, while a
-// different mode or provider, or signing out, warns again. Once cleanup is off or
-// reachable the warning is forgotten (`forget`), so the next broken setup warns.
-// Signed out of OpenWhispr Cloud gets its own message, since the fix is signing in,
-// and so does a model the org blocked, since the fix is choosing an approved one.
+// different mode or provider warns again. Once cleanup is off or reachable the
+// warning is forgotten (`forget`), so the next broken setup warns.
 // The "llm" surface gives it the same friendly cleanup toast as a provider failure.
 export function cleanupUnconfiguredNotice(shownKey, { skipped, cleanupReachable, settings }) {
   if (!settings.useCleanupModel || cleanupReachable) return { forget: true, notice: null };
