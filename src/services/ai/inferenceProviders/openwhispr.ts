@@ -45,6 +45,7 @@ export const openwhisprProvider: InferenceProvider = {
         ...config.toneStyle,
         language: config.language || ctx.getPreferredLanguage(),
         cleanupScript: config.cleanupScript,
+        cleanupEnglishVariant: config.cleanupEnglishVariant,
         locale: ctx.getUiLanguage(),
       });
 

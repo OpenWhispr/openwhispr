@@ -3548,6 +3548,22 @@ test("batch Cloud translation cleans up in Cloud only when the cleanup scope is 
   }
 });
 
+test("a streamed dictation applies the English spelling preference to the language it detected", async (t) => {
+  const AudioManager = await loadManagerClass(t);
+  // "Color" alone doesn't show which language it is, so only the detector can tell.
+  for (const [language, expected] of [
+    ["en", "Colour"],
+    ["es", "Color"],
+  ]) {
+    const { published } = await stopManagedDictation(AudioManager, {
+      final: { ...JA_FINAL, text: "Color", language },
+      settings: { englishVariantPreference: "en-GB" },
+    });
+    assert.equal(published[0].text, expected, language);
+    assert.equal(published[0].rawText, "Color", language);
+  }
+});
+
 test("streaming onFinal notifies onStreamingCommit when Smart mode trims a filler-only partial or rewrites text", async (t) => {
   const AudioManager = await loadManagerClass(t);
   installCapture(t);

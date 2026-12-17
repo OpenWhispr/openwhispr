@@ -212,3 +212,65 @@ test("a cut never splits a surrogate pair, however the provider counts", async (
     "😀"
   );
 });
+
+test("isParakeetModel and dictionaryReachesTranscriptionModel exclude Parakeet variants", async () => {
+  const { isParakeetModel, dictionaryReachesTranscriptionModel } = await load();
+  const selfHosted = "http://192.168.0.217:8000/v1/audio/transcriptions";
+
+  for (const model of [
+    "nvidia/parakeet-tdt-0.6b-v3",
+    "parakeet-tdt-0.6b-v3",
+    "nvidia/parakeet-tdt_ctc-1.1b",
+    "nvidia/parakeet-ctc-0.6b",
+    "nvidia/parakeet-rnnt-1.1b",
+    "parakeet_tdt_0.6b_v3",
+    "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
+    "C:\\models\\parakeet-tdt-0.6b-v3",
+    "  nvidia/parakeet-tdt-0.6b-v3  ",
+    "parakeet",
+  ]) {
+    assert.equal(isParakeetModel(model), true, model);
+    assert.equal(dictionaryReachesTranscriptionModel(selfHosted, { model }), false, model);
+  }
+
+  for (const model of [
+    "whisper-1",
+    "gpt-4o-mini-transcribe",
+    "openai/whisper-large-v3",
+    "parakeets-custom",
+    "",
+  ]) {
+    assert.equal(isParakeetModel(model), false, model);
+    assert.equal(dictionaryReachesTranscriptionModel(selfHosted, { model }), true, model);
+  }
+
+  // OpenRouter stays excluded with or without a model argument.
+  const openRouter = "https://openrouter.ai/api/v1/audio/transcriptions";
+  assert.equal(dictionaryReachesTranscriptionModel(openRouter), false);
+  assert.equal(dictionaryReachesTranscriptionModel(openRouter, { model: "whisper-1" }), false);
+});
+
+test("isUnsupportedPromptError matches explicit prompt rejections only", async () => {
+  const { isUnsupportedPromptError } = await load();
+  for (const [status, body] of [
+    [
+      400,
+      '{"error":{"message":"Parakeet TDT does not take a text prompt or hotwords.","type":"BadRequestError","code":400}}',
+    ],
+    [400, '{"error":{"message":"prompt is not supported by this model"}}'],
+    [400, "Unsupported parameter: 'prompt'"],
+    [422, '{"detail":"unexpected field prompt"}'],
+  ]) {
+    assert.equal(isUnsupportedPromptError(status, body), true, `${status}: ${body}`);
+  }
+
+  for (const [status, body] of [
+    [500, "Parakeet TDT does not take a text prompt or hotwords."],
+    [400, "Invalid audio file"],
+    [400, "Model not found"],
+    [400, "Prompt must be less than 896 characters"],
+    [400, ""],
+  ]) {
+    assert.equal(isUnsupportedPromptError(status, body), false, `${status}: ${body}`);
+  }
+});

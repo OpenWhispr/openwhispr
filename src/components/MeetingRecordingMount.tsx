@@ -108,6 +108,9 @@ export default function MeetingRecordingMount(): ReactElement | null {
   const error = useMeetingRecordingStore((s) => s.error);
   const errorNonce = useMeetingRecordingStore((s) => s.errorNonce);
   const systemAudioSilentWarning = useMeetingRecordingStore((s) => s.systemAudioSilentWarning);
+  const localTranscriptionLaggingWarning = useMeetingRecordingStore(
+    (s) => s.localTranscriptionLaggingWarning
+  );
   const systemAudioInterrupted = useMeetingRecordingStore((s) => s.systemAudioInterrupted);
   const systemAudioInterruptedNonce = useMeetingRecordingStore(
     (s) => s.systemAudioInterruptedNonce
@@ -301,14 +304,53 @@ export default function MeetingRecordingMount(): ReactElement | null {
         systemAudioInterruptedDeliveredNonce: state.systemAudioInterruptedNonce,
       });
     };
-    deliverInterruption();
-    document.addEventListener("visibilitychange", deliverInterruption);
-    window.addEventListener("focus", deliverInterruption);
-    return (): void => {
-      document.removeEventListener("visibilitychange", deliverInterruption);
-      window.removeEventListener("focus", deliverInterruption);
+    const deliverLocalLagWarning = (): void => {
+      const state = useMeetingRecordingStore.getState();
+      if (
+        !state.isRecording ||
+        !state.localTranscriptionLaggingWarning ||
+        state.localTranscriptionLaggingWarningDelivered
+      ) {
+        return;
+      }
+      if (document.visibilityState !== "visible" || !document.hasFocus()) return;
+
+      let unsubscribe: (() => void) | undefined;
+      const toastId = toast({
+        title: t("notes.meeting.localTranscriptionLagging.title"),
+        description: t("notes.meeting.localTranscriptionLagging.description"),
+        duration: 8000,
+        actions: providerErrorActions({ settingsTarget: "noteRecording" }, t),
+        onSettled: () => unsubscribe?.(),
+      });
+      unsubscribe = useMeetingRecordingStore.subscribe((next) => {
+        if (!next.isRecording || !next.localTranscriptionLaggingWarning) {
+          unsubscribe?.();
+          dismiss(toastId);
+        }
+      });
+      useMeetingRecordingStore.setState({ localTranscriptionLaggingWarningDelivered: true });
     };
-  }, [isRecording, systemAudioInterrupted, systemAudioInterruptedNonce, toast, dismiss, t]);
+    const deliverVisibleWarnings = (): void => {
+      deliverInterruption();
+      deliverLocalLagWarning();
+    };
+    deliverVisibleWarnings();
+    document.addEventListener("visibilitychange", deliverVisibleWarnings);
+    window.addEventListener("focus", deliverVisibleWarnings);
+    return (): void => {
+      document.removeEventListener("visibilitychange", deliverVisibleWarnings);
+      window.removeEventListener("focus", deliverVisibleWarnings);
+    };
+  }, [
+    isRecording,
+    systemAudioInterrupted,
+    systemAudioInterruptedNonce,
+    localTranscriptionLaggingWarning,
+    toast,
+    dismiss,
+    t,
+  ]);
 
   useEffect(() => {
     if (micCaptureStatus === "unavailable" && !wasMicUnavailable.current) {

@@ -53,6 +53,7 @@ import { useEnsureDefaultWorkspace } from "../hooks/useWorkspace";
 import type { EnterpriseAudioTestLink } from "../types/enterpriseAudio";
 import { useMeetingAutoTranscriptionCheck } from "../hooks/usePolicy";
 import {
+  getDictionaryHintWords,
   getEffectiveDictionaryWords,
   getKeytermDictionaryWords,
   limitBatchKeyterms,
@@ -135,6 +136,11 @@ import {
   getCleanupLanguageContext,
   resolveChineseScriptTarget,
 } from "../utils/chineseScript";
+import {
+  applyEnglishSpelling,
+  resolveDetectedEnglishOutputLanguage,
+  resolveEnglishVariantTarget,
+} from "../utils/englishSpelling";
 import { getAgentName } from "../utils/agentName";
 import HistoryView from "./HistoryView";
 import BackgroundActionToastListener from "./notes/BackgroundActionToastListener";
@@ -995,7 +1001,11 @@ export default function ControlPanel({
                       agentName,
                       {
                         ...route.cleanupConfig,
-                        ...getCleanupLanguageContext(transcriptLanguage, s.chineseScriptPreference),
+                        ...getCleanupLanguageContext(
+                          transcriptLanguage,
+                          settings.chineseScriptPreference,
+                          settings.englishVariantPreference
+                        ),
                       },
                       markScriptHandled
                     );
@@ -1123,7 +1133,11 @@ export default function ControlPanel({
                       model,
                       getAgentName(),
                       {
-                        ...getCleanupLanguageContext(transcriptLanguage, s.chineseScriptPreference),
+                        ...getCleanupLanguageContext(
+                          transcriptLanguage,
+                          currentSettings.chineseScriptPreference,
+                          currentSettings.englishVariantPreference
+                        ),
                         disableThinking: currentSettings.cleanupDisableThinking,
                         reasoningEffort: currentSettings.cleanupReasoningEffort,
                         requireCompleteOutput: true,
@@ -1163,19 +1177,34 @@ export default function ControlPanel({
           // translate step moves the text into the target language, so anything else
           // still has to be scripted as the language that was dictated.
           try {
+            const latestSettings = getSettings();
             const target = resolveChineseScriptTarget(
               outputLanguage,
-              s.chineseScriptPreference,
+              latestSettings.chineseScriptPreference,
               finalTranscription.text
             );
             const scripted =
               finalTranscription.text === scriptHandledText
                 ? await applyChineseScriptAfterCleanup(finalTranscription.text, target)
                 : await applyChineseScript(finalTranscription.text, target);
-            if (scripted !== finalTranscription.text) {
+            const englishOutputLanguage = resolveDetectedEnglishOutputLanguage(
+              outputLanguage,
+              result.sttLanguage
+            );
+            const englishTarget = resolveEnglishVariantTarget(
+              englishOutputLanguage,
+              latestSettings.englishVariantPreference,
+              scripted
+            );
+            const normalized = englishTarget
+              ? applyEnglishSpelling(scripted, englishTarget, {
+                  preserveWords: getDictionaryHintWords(latestSettings),
+                })
+              : scripted;
+            if (normalized !== finalTranscription.text) {
               const updated = await window.electronAPI.updateTranscriptionText(
                 id,
-                scripted,
+                normalized,
                 rawText
               );
               if (updated.success && updated.transcription) {

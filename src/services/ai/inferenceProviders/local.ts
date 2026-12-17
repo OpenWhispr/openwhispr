@@ -29,10 +29,11 @@ export const localProvider: InferenceProvider = {
       const systemPrompt = profile.appendsCleanupSuffixes
         ? appendCleanupSuffixes(profile.systemPrompt, {
             customDictionary: ctx.getCustomDictionary(),
-            language: ctx.getPreferredLanguage(),
+            language: config.language ?? ctx.getPreferredLanguage(),
             uiLanguage: ctx.getUiLanguage(),
             toneStyle: config.toneStyle,
             cleanupScript: config.cleanupScript,
+            cleanupEnglishVariant: config.cleanupEnglishVariant,
           })
         : profile.systemPrompt;
       let parts = 0;

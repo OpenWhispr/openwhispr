@@ -15,6 +15,7 @@ import { getLlmDictionaryWords, type Snippet } from "../utils/snippets";
 import { useLocalStorage } from "./useLocalStorage";
 import type {
   ChineseScriptPreference,
+  EnglishVariantPreference,
   LocalTranscriptionProvider,
   InferenceMode,
   SelfHostedType,
@@ -44,6 +45,8 @@ export interface TranscriptionSettings {
   preferredLanguage: string;
   /** When transcription language is Auto, force Chinese output script. See #975. */
   chineseScriptPreference: ChineseScriptPreference;
+  /** When transcription language is Auto, prefer British or American English spelling. See #889. */
+  englishVariantPreference: EnglishVariantPreference;
   cloudTranscriptionProvider: string;
   cloudTranscriptionModel: string;
   geminiTranscriptionMode?: GeminiTranscriptionMode;
@@ -263,9 +266,10 @@ function useSettingsLifecycle(): AutoLearnCorrectionsValue {
       state.useDictationTranslation && state.translationTargetLanguage?.trim()
         ? state.translationSourceLanguage
         : state.preferredLanguage;
-    const { language, cleanupScript } = getCleanupLanguageContext(
+    const { language, cleanupScript, cleanupEnglishVariant } = getCleanupLanguageContext(
       sourceLanguage,
-      state.chineseScriptPreference
+      state.chineseScriptPreference,
+      state.englishVariantPreference
     );
     const dictionaryWords = getLlmDictionaryWords(state, { includeTriggers: true });
     const uiLanguage = state.uiLanguage || "en";
@@ -281,6 +285,7 @@ function useSettingsLifecycle(): AutoLearnCorrectionsValue {
             uiLanguage,
             toneStyle: null,
             cleanupScript,
+            cleanupEnglishVariant,
           })
         : profile.systemPrompt;
     }
@@ -290,7 +295,9 @@ function useSettingsLifecycle(): AutoLearnCorrectionsValue {
       language,
       uiLanguage,
       null,
-      cleanupScript
+      cleanupScript,
+      undefined,
+      cleanupEnglishVariant
     );
   });
   const policySettled = isPolicySettled(policySnapshot);

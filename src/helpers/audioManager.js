@@ -38,6 +38,11 @@ import {
   getCleanupLanguageContext,
 } from "../utils/chineseScript";
 import {
+  applyEnglishSpelling,
+  resolveDetectedEnglishOutputLanguage,
+  resolveEnglishVariantTarget,
+} from "../utils/englishSpelling";
+import {
   createLocalSpeechGateState,
   getLocalSpeechGateDecision,
   recordLocalSpeechWindow,
@@ -191,6 +196,7 @@ import {
   dictionaryPromptLimit,
   dictionaryReachesTranscriptionModel,
   formatDictionaryPrompt,
+  isUnsupportedPromptError,
   joinDictionaryPromptTiers,
   PROMPT_HEAD_TERMS,
   selectDictionaryPromptTiers,
@@ -210,6 +216,7 @@ import {
   getKeytermDictionaryWords,
   limitBatchKeyterms,
   getCloudLlmDictionaryFields,
+  getDictionaryHintWords,
   getKeywordDictionaryWords,
   getLlmDictionaryWords,
   MAX_SHARED_KEYTERMS,
@@ -489,7 +496,8 @@ function resolveReasoningRoute(
     ...getCleanupLanguageContext(
       transcriptLanguage ??
         (translationRequested ? settings.translationSourceLanguage : settings.preferredLanguage),
-      settings.chineseScriptPreference
+      settings.chineseScriptPreference,
+      settings.englishVariantPreference
     ),
     inferenceScope: /** @type {const} */ ("dictationCleanup"),
     disableThinking: settings.cleanupDisableThinking,
@@ -1160,7 +1168,8 @@ class AudioManager {
   getEffectiveCleanupLanguageContext(settings, transcriptLanguage) {
     return getCleanupLanguageContext(
       transcriptLanguage ?? this.getEffectiveSttLanguage(settings),
-      settings.chineseScriptPreference
+      settings.chineseScriptPreference,
+      settings.englishVariantPreference
     );
   }
 
@@ -1180,6 +1189,27 @@ class AudioManager {
     return afterCleanup
       ? applyChineseScriptAfterCleanup(text, target)
       : applyChineseScript(text, target);
+  }
+
+  finalizeEnglishSpelling(
+    text,
+    settings = getSettings(),
+    { transcriptLanguage, detectedLanguage } = {}
+  ) {
+    if (this.pendingSelectionEdit) return text;
+    const outputLanguage = resolveDetectedEnglishOutputLanguage(
+      this.getEffectiveOutputLanguage(settings, transcriptLanguage),
+      detectedLanguage
+    );
+    const target = resolveEnglishVariantTarget(
+      outputLanguage,
+      settings.englishVariantPreference,
+      text
+    );
+    if (!target) return text;
+    return applyEnglishSpelling(text, target, {
+      preserveWords: getDictionaryHintWords(settings),
+    });
   }
 
   // Check the dictionary on its own as well as the full prompt: the echo filter needs
@@ -3965,8 +3995,12 @@ class AudioManager {
         },
       });
       if (wasCancelled()) return result;
-      return this.finalizeChineseScript(result, getSettings(), {
+      const latestSettings = getSettings();
+      const scripted = await this.finalizeChineseScript(result, latestSettings, {
         afterCleanup: scriptHandled,
+        transcriptLanguage: options.transcriptLanguage,
+      });
+      return this.finalizeEnglishSpelling(scripted, latestSettings, {
         transcriptLanguage: options.transcriptLanguage,
       });
     } catch (error) {
@@ -4571,10 +4605,13 @@ class AudioManager {
       timings.reasoningProcessingDurationMs = Math.round(performance.now() - reasoningStart);
     }
 
+    const scriptedText = await this.finalizeChineseScript(processedText, settings, {
+      afterCleanup: scriptHandled,
+    });
     return {
       success: true,
-      text: await this.finalizeChineseScript(processedText, settings, {
-        afterCleanup: scriptHandled,
+      text: this.finalizeEnglishSpelling(scriptedText, settings, {
+        detectedLanguage: result.sttLanguage,
       }),
       rawText,
       source: "openwhispr",
@@ -4869,9 +4906,18 @@ class AudioManager {
       }
 
       const endpoint = this.getTranscriptionEndpoint(route);
-      // OpenRouter drops `prompt` on this path (see dictionaryPromptCap), so the
-      // dictionary stays on the device there and nothing can echo it back.
-      const sendsDictionary = dictionaryReachesTranscriptionModel(endpoint);
+      const selfHostedRoute =
+        selection.mode === "self-hosted" ||
+        route.provider === "self-hosted" ||
+        route.provider === "custom";
+      const promptRouteKey = `${endpoint}\0${model ?? ""}`;
+      // OpenRouter drops `prompt`, Parakeet / Hosted STT reject or ignore it,
+      // and a self-hosted endpoint that already rejected `prompt` this session
+      // stays prompt-free — in every case nothing can echo the dictionary back.
+      let sendsDictionary =
+        model !== HOSTED_STT_MODEL &&
+        dictionaryReachesTranscriptionModel(endpoint, { model }) &&
+        !(selfHostedRoute && this._promptUnsupportedRoutes?.has(promptRouteKey));
 
       // gpt-transcribe takes the dictionary on its own keywords[] channel (see
       // dictionaryKeywords), highest priority first so the keyword cap only ever
@@ -4918,7 +4964,7 @@ class AudioManager {
       const promptTruncated = (promptDictionary?.length ?? 0) < (uncutDictionary?.length ?? 0);
       // Echoes are classified against this exact string (see dictionaryPromptCap).
       const dictionaryPrompt = this.getWhisperPrompt(apiSettings, promptDictionary);
-      if (dictionaryPrompt && sendsDictionary && model !== HOSTED_STT_MODEL) {
+      if (dictionaryPrompt && sendsDictionary) {
         if (promptTruncated) {
           logger.debug(
             "Custom dictionary prompt truncated",
@@ -4987,6 +5033,8 @@ class AudioManager {
             "file",
             "model",
             formData.has("language") ? "language" : null,
+            formData.has("prompt") ? "prompt" : null,
+            formData.has("keywords[]") ? "keywords[]" : null,
             shouldStream ? "stream" : null,
             requestsSegments ? "response_format" : null,
           ].filter(Boolean),
@@ -5008,25 +5056,29 @@ class AudioManager {
         route.provider === "self-hosted"
           ? selfHostedSttRequest(getSettings().selfHostedSttHeaders?.dictation, headers)
           : { headers, redirect: "follow" };
-      let response;
-      try {
-        response = await fetch(endpoint, {
-          method: "POST",
-          headers: request.headers,
-          body: formData,
-          // Chromium reports a refused redirect as a network failure; "manual" returns it as a
-          // response, so it can be named.
-          redirect: request.redirect === "error" ? "manual" : request.redirect,
-          signal: requestController.signal,
-        });
-      } catch (err) {
-        throw asProviderError(err, providerErrorContext);
-      }
-      if (response.type === "opaqueredirect") {
-        throw providerError(PROVIDER_ERROR_CODES.REDIRECTED, providerErrorContext);
-      }
+      const postTranscription = async () => {
+        let res;
+        try {
+          res = await fetch(endpoint, {
+            method: "POST",
+            headers: request.headers,
+            body: formData,
+            // Chromium reports a refused redirect as a network failure; "manual" returns it as a
+            // response, so it can be named.
+            redirect: request.redirect === "error" ? "manual" : request.redirect,
+            signal: requestController.signal,
+          });
+        } catch (err) {
+          throw asProviderError(err, providerErrorContext);
+        }
+        if (res.type === "opaqueredirect") {
+          throw providerError(PROVIDER_ERROR_CODES.REDIRECTED, providerErrorContext);
+        }
+        return res;
+      };
 
-      const responseContentType = response.headers.get("content-type") || "";
+      let response = await postTranscription();
+      let responseContentType = response.headers.get("content-type") || "";
 
       logger.debug(
         "Transcription API response received",
@@ -5040,24 +5092,47 @@ class AudioManager {
       );
 
       if (!response.ok) {
-        const errorText = await response.text();
-        logger.error(
-          "Transcription API error response",
-          {
-            status: response.status,
-            errorText: redactProviderBody(errorText),
-          },
-          "transcription"
-        );
-        throw Object.assign(
-          providerHttpError({
-            ...providerErrorContext,
-            status: response.status,
-            body: errorText,
-            headers: response.headers,
-          }),
-          batchTranscriptionHttpError(response.status, endpoint)
-        );
+        let errorText = await response.text();
+        if (
+          selfHostedRoute &&
+          formData.has("prompt") &&
+          isUnsupportedPromptError(response.status, errorText)
+        ) {
+          logger.warn(
+            "Self-hosted transcription endpoint rejected prompt; retrying without prompt",
+            { endpoint, model, status: response.status },
+            "transcription"
+          );
+          this._promptUnsupportedRoutes ??= new Set();
+          this._promptUnsupportedRoutes.add(promptRouteKey);
+          formData.delete("prompt");
+          sendsDictionary = false;
+          requestController.signal.throwIfAborted();
+          response = await postTranscription();
+          responseContentType = response.headers.get("content-type") || "";
+          if (!response.ok) {
+            errorText = await response.text();
+          }
+        }
+        if (!response.ok) {
+          logger.error(
+            "Transcription API error response",
+            {
+              status: response.status,
+              errorText: redactProviderBody(errorText),
+            },
+            "transcription"
+          );
+          throw Object.assign(
+            providerHttpError({
+              ...providerErrorContext,
+              status: response.status,
+              body: errorText,
+              headers: response.headers,
+            }),
+            batchTranscriptionHttpError(response.status, endpoint)
+          );
+        }
       }
 
       let result;
@@ -5132,7 +5207,7 @@ class AudioManager {
         timings.transcriptionProcessingDurationMs = Math.round(performance.now() - apiCallStart);
         const rawText = this.stripTrailingDictionaryEcho(
           result.text,
-          model === HOSTED_STT_MODEL || !sendsDictionary ? null : sentDictionaryPrompt
+          sendsDictionary ? sentDictionaryPrompt : null
         );
 
         const reasoningStart = performance.now();
@@ -6472,10 +6547,10 @@ class AudioManager {
         }
         logger.error("Streaming provider error", { error }, "streaming");
         assemblyAiAudioQueue?.cancel();
-        // Managed Hosted STT refuses a second concurrent recording on the account
-        // and can drop a socket mid-recording. The fallback recorder has the
-        // whole capture, so keep recording and let stop upload it to Cloud
-        // rather than cutting the user off behind an error.
+        // Managed Hosted STT refuses a second concurrent recording on the account,
+        // and any of these sockets can drop mid-recording. The fallback recorder
+        // has the whole capture, so keep recording and let stop upload it rather
+        // than cutting the user off behind an error.
         if (failsOver) {
           this._streamingFailoverReason ??= "stream_no_final";
           return;
@@ -7141,6 +7216,8 @@ class AudioManager {
     let cancelledSocketStop;
     let fallbackBlob = null;
     let finalText = "";
+    // What a dropped Gemini session had heard, kept in case the upload fails too.
+    let droppedStreamText = "";
     const durationSeconds = this.recordingStartTime
       ? ((this._connectingCaptureStop?.endedAt ??
           this._earlyStreamingCaptureStop?.stoppedAt ??
@@ -7345,6 +7422,7 @@ class AudioManager {
       if (!result?.success) {
         if (providerName === "sarvam" && result && isSarvamAccountFailure(result))
           this._activeStreamingConfig.sarvamFailure = errorFromIpcResult(result);
+        if (providerName === "gemini") this._streamingFailoverReason ??= "stream_no_final";
         logger.warn("Streaming finalization failed", { error: result?.error }, "streaming");
       }
     } else if (provider.awaitsFinalTranscript) {
@@ -7378,6 +7456,12 @@ class AudioManager {
     } else if (this._streamingFailoverReason) {
       // Discard any partial pre-drop transcript so the full fallback recording is uploaded.
       finalText = "";
+      if (providerName === "gemini") {
+        const heardText =
+          stopResult?.text || this.streamingFinalText || this.streamingPartialText || "";
+        if (fallbackBlob?.size) droppedStreamText = heardText;
+        else finalText = heardText;
+      }
     } else {
       finalText =
         (provider.preferStopTranscript && stopResult?.text) || this.streamingFinalText || "";
@@ -7635,6 +7719,7 @@ class AudioManager {
           combinedCleanup =
             pipelineFinal?.cleanupStatus === "complete" &&
             pipelineFinal.cleanupOptions?.cleanupScript === context.cleanupScript &&
+            pipelineFinal.cleanupOptions?.cleanupEnglishVariant === context.cleanupEnglishVariant &&
             JSON.stringify(pipelineFinal.cleanupOptions) ===
               JSON.stringify(this._activePipelineOptions) &&
             typeof pipelineFinal.cleanupText === "string" &&
@@ -7784,6 +7869,7 @@ class AudioManager {
     const failoverSilent =
       Boolean(failoverReason) &&
       !liveHadPreview &&
+      !droppedStreamText &&
       getLocalSpeechGateDecision(this._streamingSpeechGateState).reason === "silence";
     if (failoverSilent) {
       logger.info("Speech gate skipped the failed-over upload", { failoverReason }, "streaming");
@@ -7797,8 +7883,9 @@ class AudioManager {
       // A transcript the fallback produced before a later step failed is
       // reported and kept like the batch pipeline's.
       if (!failoverReason && outcome.report && !error.transcript) return;
+      const transcript = error.transcript || droppedStreamText;
       failureReport = limitRefusalReport(
-        outcome.report,
+        outcome.report && transcript ? { ...outcome.report, transcript } : outcome.report,
         outcome.keepAudio && fallbackBlob?.size > 0
       );
       if (error.code === "AUTH_CONTEXT_CHANGED") this.lastAudioBlob = null;
@@ -7807,7 +7894,7 @@ class AudioManager {
           error.message,
           error.code || null,
           { durationSeconds, analyticsOccurredAt: analyticsOccurredAt.toISOString() },
-          { transcript: error.transcript, clientTranscriptionId: error.transcriptClientId }
+          { transcript, clientTranscriptionId: error.transcriptClientId }
         );
       }
     };
@@ -7907,6 +7994,10 @@ class AudioManager {
         finalText = await this.finalizeChineseScript(finalText, stSettings, {
           afterCleanup: scriptHandled,
           transcriptLanguage,
+        });
+        finalText = this.finalizeEnglishSpelling(finalText, stSettings, {
+          transcriptLanguage,
+          detectedLanguage: detectedLanguageFields.sttDetectedLanguage,
         });
         if (wasCancelled()) return keepFencedTranscript();
       }

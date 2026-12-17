@@ -7,6 +7,11 @@
       "uiDescription": "Elige el idioma usado en la interfaz de OpenWhispr",
       "transcriptionLabel": "Idioma de transcripción",
       "transcriptionDescription": "Elige el idioma que hablas para mejorar la precisión",
+      "englishVariantLabel": "Ortografía en inglés (dictado)",
+      "englishVariantDescription": "Cuando se detecte inglés, usar la ortografía del inglés británico o estadounidense en las transcripciones dictadas.",
+      "englishVariantAsTranscribed": "Mantener como se transcribió",
+      "englishVariantBritish": "Inglés británico (UK)",
+      "englishVariantAmerican": "Inglés estadounidense (US)",
       "chineseScriptLabel": "Escritura china (dictado)",
       "chineseScriptDescription": "Cuando se detecte chino, convierte las transcripciones dictadas a caracteres simplificados o tradicionales. El chino hablado suena igual; Whisper solo devuelve una escritura.",
       "chineseScriptAsTranscribed": "Mantener como se transcribió",
@@ -4543,6 +4548,10 @@
       "systemAudioSilent": {
         "title": "Aún no se detecta el audio de la reunión",
         "description": "Hasta ahora solo tu micrófono ha captado sonido. ¿Estás en una videollamada? Comprueba que el audio de la reunión se reproduce en este equipo y no está silenciado. ¿Estás grabando en persona? Puedes ignorar este aviso: tu micrófono capta la sala."
+      },
+      "localTranscriptionLagging": {
+        "title": "La transcripción local se está retrasando",
+        "description": "El audio sigue grabándose y transcribiéndose por fragmentos, pero las líneas en vivo pueden aparecer con retraso. Si continúa ocurriendo, elige en Ajustes un modelo local más rápido para tu próxima grabación."
       },
       "micInput2": {
         "title": "Puede que tu micrófono esté en la Entrada 2",

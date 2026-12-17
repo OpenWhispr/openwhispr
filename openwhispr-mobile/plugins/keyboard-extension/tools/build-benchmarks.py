@@ -8,8 +8,8 @@ tests/benchmarks/README.md, and this script refuses to overwrite a test split th
 Sources (see data/LICENSES.md):
 - Universal Dependencies English-EWT, German-GSD, Spanish-GSD and French-GSD (CC BY-SA 4.0):
   sentences.
-- Wikipedia "Lists of common misspellings/For machines", "Liste von Tippfehlern", "Corrector
-  ortográfico/Listado" and "Liste de fautes d'orthographe courantes" (CC BY-SA 4.0).
+- Wikipedia "Lists of common misspellings/For machines", "Liste von Tippfehlern",
+  "Helferlein/Rechtschreibprüfung/Wortliste", "Corrector ortográfico/Listado" and "Liste de fautes d'orthographe courantes" (CC BY-SA 4.0).
 - OpenSubtitles 2018 frequency lists from hermitdave/FrequencyWords (CC BY-SA 4.0): swipe words.
 """
 
@@ -29,9 +29,11 @@ LETTERS = {
     "es": "abcdefghijklmnopqrstuvwxyzáéíóúüñ",
     "fr": "abcdefghijklmnopqrstuvwxyzàâæçéèêëîïôœùûüÿ",
 }
-# The letter a key types for an accented one on a keyboard without accent keys (Spanish and
-# French). ñ has a key of its own on the Spanish keyboard.
+# The letter a key types for an accented one on a keyboard without accent keys (Spanish, French
+# and the German layout without umlaut keys, where ß is ss as Germans write it without one). ñ
+# has a key of its own on the Spanish keyboard.
 UNACCENTED = {
+    "ä": "a", "ö": "o", "ß": "ss",
     **dict.fromkeys("àáâ", "a"), "æ": "ae", "ç": "c", **dict.fromkeys("èéêë", "e"), **dict.fromkeys("íîï", "i"),
     **dict.fromkeys("óô", "o"), "œ": "oe", **dict.fromkeys("ùúûü", "u"), "ÿ": "y",
 }
@@ -42,6 +44,7 @@ ROWS = {
     ("en", "qwerty"): ["qwertyuiop", "asdfghjkl", "zxcvbnm"],
     ("en", "qwertz"): ["qwertzuiop", "asdfghjkl", "yxcvbnm"],
     ("de", "qwertz"): ["qwertzuiopü", "asdfghjklöä", "yxcvbnm"],
+    ("de", "qwertz_no_umlauts"): ["qwertzuiop", "asdfghjkl", "yxcvbnm"],
     ("de", "qwerty"): ["qwertyuiopü", "asdfghjklöä", "zxcvbnm"],
     # Spanish has an ñ key. French AZERTY also has an apostrophe key beside n; it is left out
     # here, so a slip never puts an apostrophe in a word.
@@ -131,9 +134,15 @@ def english_misspellings():
     return pairs
 
 
-def german_misspellings():
+def common_words(language):
+    """The 50,000 most common words of the OpenSubtitles list."""
+    lines = (CACHE / f"opensubtitles-freq/{language}_50k.txt").read_text(encoding="utf-8").splitlines()
+    return {line.partition(" ")[0] for line in lines}
+
+
+def german_misspellings(template="Tippfehler"):
     pairs = {}
-    pattern = re.compile(r"\{\{Tippfehler\|([^|{}]+)\|([^|{}]+)\}\}(.*)")
+    pattern = re.compile(r"\{\{" + template + r"\|([^|{}]+)\|([^|{}]+)\}\}(.*)")
     for path in sorted((CACHE / "wikipedia-tippfehler-de").glob("*.txt")):
         for line in path.read_text(encoding="utf-8").splitlines():
             match = pattern.search(line)
@@ -153,10 +162,38 @@ def german_misspellings():
     return pairs
 
 
+def german_common_misspellings():
+    """The entries `german_misspellings` leaves out, its template being written in lower case
+    in most of them, and the word list of Wikipedia's spelling gadget: lines
+    " wrong|parameter|right". Kept as the Spanish ones are: no parameter ("ch" and "at" mark
+    what is correct in Switzerland or Austria), and a correction among the common words."""
+    known = {wrong.lower() for wrong in german_misspellings()}
+    common = common_words("de")
+    found = list(german_misspellings("tippfehler").items())
+    for line in (CACHE / "wikipedia-rechtschreibpruefung-de/list.txt").read_text(encoding="utf-8").splitlines():
+        fields = [field.strip() for field in line.split("|")]
+        if line.startswith(" ") and len(fields) == 3 and not fields[1]:
+            found.append((fields[0], fields[2]))
+    pairs, spelled = {}, {}
+    for wrong, right in found:
+        if not plain_word(wrong, "de") or not plain_word(right, "de"):
+            continue
+        if wrong.lower() == right.lower() or wrong.lower() in known or right.lower() not in common:
+            continue
+        # The two sources overlap; where they disagree the list can't say which was meant.
+        if spelled.setdefault(wrong.lower(), (wrong, right))[1].lower() == right.lower():
+            continue
+        spelled[wrong.lower()] = (wrong, "")
+    for wrong, right in spelled.values():
+        if right:
+            pairs[wrong] = right
+    return pairs
+
+
 def spanish_misspellings():
     """Lines " wrong|parameter|right (note), other (note)" of the spell-checker gadget's list."""
     pairs = {}
-    common = {line.partition(" ")[0] for line in (CACHE / "opensubtitles-freq/es_50k.txt").read_text(encoding="utf-8").splitlines()}
+    common = common_words("es")
     for line in (CACHE / "wikipedia-corrector-es/list.txt").read_text(encoding="utf-8").splitlines():
         fields = line.split("|")
         if not line.startswith(" ") or len(fields) != 3:
@@ -303,10 +340,18 @@ def unaccented(word):
     return plain
 
 
+# Where ß stood until 1996 and ss does now: after a short vowel ("daß", "mußte", "Prozeß"). The
+# vowels of "Spaß", "Gefäß", "weiß" and "müßig" are long, and theirs stays.
+OLD_SHARP_S = re.compile(
+    r"(?<!e)iß|(?:d|l|f|h|n|(?<!s)p)aß|(?:l|h|n|p|(?<!ge)f)äß|(?:m|w|l|g|k|n|sch)uß|rußland"
+    r"|(?:m|w|l|g|k|n|sch)üß(?!ig)|schl[oö]ß|(?:z|str|pr|kr|m)eß|\beß"
+)
+
+
 def accents(sentences, language, seed, count):
     """`up to three words before<TAB>the word without its accents<TAB>the word`, for the words
-    of the sentences that have one: what a Spanish or French keyboard, which has no accent
-    keys, is typed and has to turn back into the word."""
+    of the sentences that have one: what a keyboard without accent keys is typed and has to
+    turn back into the word. Words spelled as before 1996 are left out: "dass" is right."""
     rng = random.Random(seed)
     rows = []
     for sentence in sentences:
@@ -319,6 +364,8 @@ def accents(sentences, language, seed, count):
             if not plain_word(word, language) or (len(word) > 1 and word.isupper()):
                 continue
             typed = unaccented(word)
+            if language == "de" and OLD_SHARP_S.search(word.lower()):
+                continue
             if typed != word:
                 rows.append(f"{context}\t{typed}\t{word}")
     rng.shuffle(rows)
@@ -358,13 +405,20 @@ def main(only):
         write(f"typos.{language}-{layout}.dev.tsv", typos(dev, language, layout, 1101, 5000), frozen=False)
         write(f"typos.{language}-{layout}.test.tsv", typos(test, language, layout, 2202, 5000), frozen=True)
 
-        if language in ("es", "fr"):
+        if language == "de":
+            plain = "qwertz_no_umlauts"
+            write(f"typos.de-{plain}.dev.tsv", typos(dev, language, plain, 1101, 5000), frozen=False)
+            write(f"typos.de-{plain}.test.tsv", typos(test, language, plain, 2202, 5000), frozen=True)
+        if language != "en":
             write(f"accents.{language}.dev.tsv", accents(dev, language, 3303, 5000), frozen=False)
             write(f"accents.{language}.test.tsv", accents(test, language, 4404, 5000), frozen=True)
-        pairs = misspellings[language]()
-        for split in ("dev", "test"):
-            rows = [f"{wrong}\t{right}" for wrong, right in sorted(pairs.items()) if split_of(wrong) == split]
-            write(f"misspellings.{language}.{split}.tsv", rows, frozen=split == "test")
+        lists = {"misspellings": misspellings[language]()}
+        if language == "de":
+            lists["misspellings-common"] = german_common_misspellings()
+        for name, pairs in lists.items():
+            for split in ("dev", "test"):
+                rows = [f"{wrong}\t{right}" for wrong, right in sorted(pairs.items()) if split_of(wrong) == split]
+                write(f"{name}.{language}.{split}.tsv", rows, frozen=split == "test")
         write(f"swipe-words.{language}.tsv", swipe_words(language), frozen=True)
 
 
