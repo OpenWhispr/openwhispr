@@ -135,6 +135,30 @@ test("each channel reaches the manager, with policy only where something can lea
   assert.equal(policyCalls.length, 3);
 });
 
+test("registered as the app registers it, with no policy resolver, every action reaches the manager", async () => {
+  const { registerConnectorIpc } = await load();
+  const ipcMain = fakeIpcMain();
+  const manager = { ...fakeManager(), connect: (...args) => ({ connect: args }) };
+  registerConnectorIpc({
+    ipcMain,
+    manager,
+    getAccountScope: () => ({ accountId: "local-device", authGeneration: 0 }),
+  });
+  const event = { sender: "renderer-1" };
+  const h = (channel) => ipcMain.handlers.get(channel);
+  const local = { policyState: "allowed", accountId: "local-device" };
+
+  await h("connector-prepare")(event, "slack", "send_message", { text: "hi" });
+  await h("connector-commit")(event, "action-1", { body: "hi!" });
+  await h("connector-run-direct")(event, "email", "draft", { to: ["a@b.co"] });
+  const connected = await h("connector-connect")(event, "slack", {});
+
+  assert.deepEqual(manager.calls[0].args[3], { ...local, slackWindowTitle: null });
+  assert.deepEqual(manager.calls[1].args[2], local);
+  assert.deepEqual(manager.calls[2].args[3], local);
+  assert.deepEqual(connected, { connect: ["slack", "allowed", {}] });
+});
+
 test("the Slack window the hotkey was pressed over reaches only Slack's prepare", async () => {
   const { registerConnectorIpc } = await load();
   const ipcMain = fakeIpcMain();

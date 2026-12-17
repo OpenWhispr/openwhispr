@@ -130,7 +130,7 @@ function sameAccountScope(left, right) {
 function registerConnectorIpc({
   ipcMain,
   manager,
-  getPolicyState,
+  getPolicyState = async () => "allowed",
   getAccountScope,
   getSlackWindowTitle = () => null,
   findContacts,
