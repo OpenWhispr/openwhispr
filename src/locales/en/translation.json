@@ -1105,7 +1105,7 @@
       "smart": "Smart",
       "smartDescription": "Cleans up filler words, self-corrections, and formatting directly without a separate cleanup pass. May reword or omit parts of what you said.",
       "cleanupTitle": "Standard dictation cleanup",
-      "cleanupDescription": "Handled by Gemini Smart. A separate cleanup model runs only for custom prompts or Tone & Style."
+      "cleanupDescription": "Handled by Gemini Smart. A separate cleanup model runs only for custom prompts, Tone & Style or transforms."
     }
   },
   "hooks": {

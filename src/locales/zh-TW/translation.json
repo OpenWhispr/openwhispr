@@ -1105,7 +1105,7 @@
       "smart": "智慧整理",
       "smartDescription": "直接去除語氣詞、修正口誤並整理格式，無需額外的文字整理。可能會改寫或省略部分原話。",
       "cleanupTitle": "標準聽寫整理",
-      "cleanupDescription": "已由 Gemini Smart 處理。僅在啟用自訂提示詞或語氣與風格時使用單獨的整理模型。"
+      "cleanupDescription": "已由 Gemini Smart 處理。僅在使用自訂提示詞、語氣與風格或文字變換時使用單獨的整理模型。"
     }
   },
   "hooks": {

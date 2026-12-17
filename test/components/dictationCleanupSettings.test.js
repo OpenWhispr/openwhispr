@@ -225,6 +225,12 @@ test("Gemini Smart collapses advanced cleanup, stays visible when cleanup is off
   });
   assert.equal(advanced(panel).props["aria-expanded"], true);
   assert.ok(missingNotice(panel));
+  // So does a transform shortcut, which Gemini Smart can't run.
+  await panel.setStore({ toneStyleEnabled: false });
+  assert.equal(missingNotice(panel), undefined);
+  await panel.setStore({ transformHotkeys: { polish: "Control+Alt+P" } });
+  assert.ok(missingNotice(panel));
+  await panel.setStore({ transformHotkeys: {} });
 
   // Policy blocking Gemini LLM restores the ordinary editor and hides the Gemini Smart row.
   await panel.setStore({ ...geminiSettings, toneStyleEnabled: false });

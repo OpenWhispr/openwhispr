@@ -1105,7 +1105,7 @@
       "smart": "Smart",
       "smartDescription": "Rimuove intercalari, applica le autocorrezioni e formatta direttamente senza un passaggio di pulizia separato. Può riformulare o omettere parte di ciò che hai detto.",
       "cleanupTitle": "Pulizia standard della dettatura",
-      "cleanupDescription": "Gestita da Gemini Smart. Un modello di pulizia separato viene usato solo per istruzioni personalizzate o tono e stile."
+      "cleanupDescription": "Gestita da Gemini Smart. Un modello di pulizia separato viene usato solo per istruzioni personalizzate, tono e stile o trasformazioni."
     }
   },
   "hooks": {
