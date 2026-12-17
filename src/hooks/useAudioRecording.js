@@ -1,4 +1,3 @@
-
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { hasEnabledAppRules } from "../config/toneStyle";
@@ -17,8 +16,6 @@ import {
 } from "../utils/permissions";
 import { getCachedPlatform } from "../utils/platform";
 import { holdsAudioUntilConnected, isByokAssemblyAiStream } from "../helpers/transcriptionFallback";
-
-
 
 import { getOnboardingDemoKind } from "../utils/onboardingDemo";
 import {
@@ -45,13 +42,6 @@ const WAYLAND_CLIPBOARD_REASON_KEYS = {
 };
 const DEMO_AUDIO_LEVEL_INTERVAL_MS = 80;
 const EXCLUSIVE_MODE_STEPS_DURATION_MS = 15000;
-
-function isDictationRecordingAllowed(policyState = null) {
-  return (
-    true
-  );
-}
-
 
 export const useAudioRecording = (toast, options = {}) => {
   const { t } = useTranslation();
@@ -211,7 +201,6 @@ export const useAudioRecording = (toast, options = {}) => {
     [reportLifecycle]
   );
 
-
   const performStartRecording = useCallback(
     async ({ voiceAgentRequested = false, translationRequested = false } = {}) => {
       if (startLockRef.current) return false;
@@ -224,18 +213,6 @@ export const useAudioRecording = (toast, options = {}) => {
       let attempt = null;
       try {
         if (!manager || agentRecordingRef.current) return false;
-        let policyState = null;
-        if (!isDictationRecordingAllowed(null)) {
-          
-          toast({
-            title: t("common.managedByOrg"),
-            variant: "default",
-            ...(({})),
-          });
-          return false;
-        }
-        
-
         if (!canStartDictation(manager.getState())) return false;
 
         const preparationGeneration = ++preparationGenerationRef.current;
@@ -252,21 +229,6 @@ export const useAudioRecording = (toast, options = {}) => {
         // microphone; AudioManager confirms the same value once recording.
         setIsAssistantVoice(voiceAgentRequested);
         if (!(await attempt.admission) || !current()) return false;
-        const refresh = undefined;
-        if (refresh) {
-          try {
-            await refresh;
-          } catch (error) {
-            if (error?.name === "AbortError") return false;
-            throw error;
-          }
-          null = null;
-          if (
-            !current() ||
-            !isDictationRecordingAllowed(null)
-          )
-            return false;
-        }
 
         // Both routes reuse the prepared mic. Batch dictation buffers pre-roll
         // once audio arrives, and streaming starts collecting PCM in its worklet.
@@ -299,10 +261,7 @@ export const useAudioRecording = (toast, options = {}) => {
         // getSettings() already reflects a managed policy that forces the
         // setting off; the predicate additionally fails closed while the
         // policy is still loading or errored.
-        if (
-          voiceAgentRequested &&
-          getSettings().voiceAgentScreenContext
-        ) {
+        if (voiceAgentRequested && getSettings().voiceAgentScreenContext) {
           audioManagerRef.current.beginScreenContextCapture();
         }
 
@@ -673,37 +632,6 @@ export const useAudioRecording = (toast, options = {}) => {
       });
     };
 
-    // A dictation on a managed route ends when the route is left; it says so instead of vanishing.
-    const reportWorkspaceChanged = (saved = false, kind = saved ? "transcript" : "none") => {
-      window.electronAPI?.dismissDictationPreview?.();
-      const setupMode = "manual";
-      const managedError = DICTATION_INFERENCE_SCOPES.map((scope) =>
-        getManagedScopeResolution(scope, setupMode)
-      ).find((resolution) => resolution.kind === "error");
-      if (managedError) {
-        toast({
-          title: t("hooks.audioRecording.workspaceChanged.title"),
-          ...providerErrorToastProps(managedError, t),
-          variant: "destructive",
-        });
-        return;
-      }
-      const canShowSaved =
-        saved &&
-        getSettings().dataRetentionEnabled;
-      toast({
-        title: t("hooks.audioRecording.workspaceChanged.title"),
-        description: t(
-          !canShowSaved
-            ? "hooks.audioRecording.workspaceChanged.description"
-            : kind === "audio"
-              ? "hooks.audioRecording.workspaceChanged.descriptionAudioSaved"
-              : "hooks.audioRecording.workspaceChanged.descriptionSaved"
-        ),
-        variant: "destructive",
-      });
-    };
-
     const syncStreamingPreview = (partialText = "") => {
       const settings = getSettings();
       const activeProvider =
@@ -842,9 +770,7 @@ export const useAudioRecording = (toast, options = {}) => {
             code: error?.code,
             transcript: error?.transcript,
             // Main's refusals name the model, not where to choose another.
-            settingsTarget:
-              error?.settingsTarget ??
-              undefined,
+            settingsTarget: error?.settingsTarget ?? undefined,
             technicalDetails: error?.technicalDetails,
           });
         }
@@ -874,7 +800,7 @@ export const useAudioRecording = (toast, options = {}) => {
         setPartialTranscript("");
         syncStreamingPreview("");
       },
-      onTranscriptionComplete: async (result, sameOwner) => {
+      onTranscriptionComplete: async (result) => {
         if (result.success) {
           dictationErrorGenerationRef.current += 1;
           dismissDictationError?.();
@@ -886,26 +812,6 @@ export const useAudioRecording = (toast, options = {}) => {
               title: t("hooks.audioRecording.noAudio.title"),
               description: t("hooks.audioRecording.noAudio.description"),
             });
-            return;
-          }
-
-
-          if (sameOwner && !sameOwner()) {
-            // Its managed route was left, so it is neither pasted nor answered on
-            // another one. The transcript stays on this device, as any dictation's does.
-            const persisted = await audioManagerRef.current
-              .saveTranscription(result.text, result.rawText ?? result.text, {
-                clientTranscriptionId: result.clientTranscriptionId,
-                ...(result.historyRoute ? { historyRoute: result.historyRoute } : {}),
-                ...(result.analyticsOccurredAt
-                  ? { analyticsOccurredAt: result.analyticsOccurredAt }
-                  : {}),
-              })
-              .catch(() => false);
-            reportWorkspaceChanged(
-              persisted &&
-                getSettings().dataRetentionEnabled
-            );
             return;
           }
 
@@ -1306,50 +1212,13 @@ export const useAudioRecording = (toast, options = {}) => {
           variant: "destructive",
         });
       },
-      onRouteFenced: ({ saved, kind }) => {
-        reportWorkspaceChanged(saved, kind);
-      },
     });
 
     // Keep overlay content protection in sync with the screen-context setting
     // so the dictation pill stays out of captures (survives window recreation).
     window.electronAPI.setScreenContextEnabled?.(getSettings().voiceAgentScreenContext);
-    // A policy refresh can flip the effective screen-context value mid-session;
-    // re-sync overlay content protection when it does.
-    const unsubscribePolicy = () => {};
-    const stopIfRecordingOwnerChanged = () => {
-      const attempt = recordingAttemptRef.current;
-      if (!attempt || attempt.abandoned || attempt.sameOwner()) return;
-      attempt.abandoned = true;
-      const manager = audioManagerRef.current;
-      const state = manager.getState();
-      if (state.isProcessing) {
-        const defersNoticeToPipeline =
-          typeof manager._keepRouteFencedDictation === "function" &&
-          Boolean(
-            manager._activeProcessingPipeline ||
-            (manager._streamingStopPromise && manager._streamingStopMode === "finalize")
-          );
-        manager.cancelProcessing();
-        // Real AudioManager reports the actual save outcome via onRouteFenced once
-        // _keepRouteFencedDictation finishes; connecting/early-stop paths and stubs toast now.
-        if (defersNoticeToPipeline) return;
-      } else if (state.isStreaming || state.isStreamingStartInProgress) {
-        void manager.cancelStreamingRecording().catch((error) => {
-          logger.warn("Failed to stop the previous recording session", { error: error?.message });
-        });
-      } else if (state.isRecording) {
-        // Cancelling releases the microphone and keeps the audio as a discarded
-        // recording where retention allows, instead of transcribing it.
-        manager.cancelRecording();
-      } else {
-        manager.cancelPreparedMicCapture?.();
-      }
-      reportWorkspaceChanged(false);
-    };
-    const unsubscribeRecordingOwner = () => {};
-
-    if (audioManagerRef.current.shouldUseStreaming()) audioManagerRef.current.warmupStreamingConnection();
+    if (audioManagerRef.current.shouldUseStreaming())
+      audioManagerRef.current.warmupStreamingConnection();
     const handleToggle = async ({
       voiceAgentRequested = false,
       translationRequested = false,
@@ -1414,7 +1283,6 @@ export const useAudioRecording = (toast, options = {}) => {
       )
         return;
       try {
-        if (!isDictationRecordingAllowed()) return;
         await manager.prepareMicCapture?.();
       } catch (error) {
         logger.warn("Mic preparation failed", { error: error?.message });
@@ -1454,8 +1322,6 @@ export const useAudioRecording = (toast, options = {}) => {
     return () => {
       preparationGenerationRef.current += 1;
       if (recordingAttemptRef.current) recordingAttemptRef.current.abandoned = true;
-      unsubscribePolicy();
-      unsubscribeRecordingOwner();
       disposeToggle?.();
       disposeVoiceAgentToggle?.();
       disposeTranslationToggle?.();

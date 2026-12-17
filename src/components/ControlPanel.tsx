@@ -103,7 +103,6 @@ import BackgroundActionToastListener from "./notes/BackgroundActionToastListener
 import AssistantNoteUndoListener from "./notes/AssistantNoteUndoListener";
 import { assertValidCleanupOutput } from "../utils/cleanupOutput";
 import { providerErrorActions, providerErrorToastProps } from "../utils/describeProviderError";
-import SharedDictionaryArrivalToastListener from "./SharedDictionaryArrivalToastListener";
 import logger from "../utils/logger";
 import { GpuAccelerationBanner } from "./GpuAccelerationBanner";
 import { useModalGate } from "../stores/modalGateStore";

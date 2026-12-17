@@ -16,9 +16,6 @@ import { useListeningEntrancePhase } from "./hooks/useListeningEntrancePhase";
 import { useWindowResizeCompensation } from "./hooks/useWindowResizeCompensation";
 import { useSettingsStore } from "./stores/settingsStore";
 
-
-
-
 import { VoicePill } from "./components/dictation/VoicePill";
 import { LiveTranscriptPanel } from "./components/dictation/LiveTranscriptPanel";
 import { VoiceModePanelCore } from "./components/dictation/VoiceModePanelCore";
@@ -110,9 +107,6 @@ export default function App() {
 
   useWindowResizeCompensation();
   useMainProcessNotifications({ toast, dismiss, t });
-
-  const agentAllowed = true;
-  const meetingAllowed = true;
 
   const mainWindowResizeCoordinatorRef = useRef(null);
   useEffect(() => {
@@ -304,23 +298,6 @@ export default function App() {
     });
     return () => unsubscribe?.();
   }, [isRecording, isPreparing, isProcessing, cancelRecording, cancelProcessing]);
-
-  // Every tray refusal surfaces the pill first, so the message is visible even
-  // when the pill was hidden. useTrayQuickActions decides when one is needed.
-  const refuse = useCallback(
-    (messageKey) => {
-      void window.electronAPI?.showDictationPanel?.();
-      toast({ title: t(messageKey), variant: "default" });
-    },
-    [toast, t]
-  );
-
-  // The meeting hotkey and tray item start in main, which refuses under policy.
-  useEffect(
-    () =>
-      window.electronAPI?.onMeetingStartRefused?.((code) => refuse(meetingStartRefusalKey(code))),
-    [refuse]
-  );
 
   // A meeting start that stopped another note's recording names that note here,
   // over the call the user just joined.
@@ -644,16 +621,7 @@ export default function App() {
               }}
               onStartMeeting={() => {
                 setIsCommandMenuOpen(false);
-                // Main refuses under policy before the start reaches the
-                // engine, so it never sends meeting-start-refused for this.
-                void window.electronAPI?.startManualMeeting?.().then((result) => {
-                  if (
-                    result?.code === "POLICY_MEETING_RECORDING_DISABLED" ||
-                    result?.code === "POLICY_UNRESOLVABLE"
-                  ) {
-                    refuse(meetingStartRefusalKey(result.code));
-                  }
-                });
+                void window.electronAPI?.startManualMeeting?.();
               }}
               onHide={() => {
                 setIsCommandMenuOpen(false);

@@ -61,17 +61,8 @@ import type {
   SkillUploadPreview,
   SkillWriteError,
 } from "./skills";
-import type {
-  CloudSharedEntry,
-  SharedDictionaryHideRecord,
-  SharedDictionaryMeta,
-  SharedDictionarySnapshot,
-} from "./sharedDictionary";
-import type { ScopedSharedHintWords, SharedHintWords } from "../utils/sharedDictionaryHints";
 import type { ChineseScriptTarget } from "../utils/chineseScript";
 import type { EnglishVariantTarget } from "../utils/englishSpelling";
-
-export type { SharedDictionarySnapshot } from "./sharedDictionary";
 
 export type AgentSkillId = "openwhispr-cli";
 
