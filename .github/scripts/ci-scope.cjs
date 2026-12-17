@@ -10,25 +10,18 @@ const sharedPaths = new Set([
 
 const registryWorkflows = /^\.github\/workflows\/model-registry[^/]*\.yml$/;
 
-/** @param {string[]} paths @returns {{desktop: boolean, mobile: boolean, build: boolean, registry: boolean}} */
+/** @param {string[]} paths @returns {{desktop: boolean, build: boolean, registry: boolean}} */
 function classifyPaths(paths) {
   let desktop = false;
-  let mobile = false;
   let build = false;
   let registry = false;
   for (const path of paths) {
     if (sharedPaths.has(path) || path.startsWith(".github/scripts/")) {
       desktop = true;
-      mobile = true;
       build = true;
       registry = true;
     } else if (registryWorkflows.test(path)) {
       registry = true;
-    } else if (
-      path.startsWith("openwhispr-mobile/") ||
-      path === ".github/workflows/mobile-ci.yml"
-    ) {
-      mobile = true;
     } else {
       // The app bundles a copy of the registry, so a registry change runs the app's checks too.
       if (path.startsWith("model-registry/")) registry = true;
@@ -42,7 +35,7 @@ function classifyPaths(paths) {
       }
     }
   }
-  return { desktop, mobile, build, registry };
+  return { desktop, build, registry };
 }
 
 /** @param {string} eventName @param {{before?: string}} event @returns {string | null} */
@@ -63,10 +56,9 @@ function diffBase(eventName, event) {
 function main() {
   const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8"));
   const base = diffBase(process.env.GITHUB_EVENT_NAME, event);
-  let scope = { desktop: true, mobile: true, build: true, registry: true };
+  let scope = { desktop: true, build: true, registry: true };
   if (base) {
     try {
-      // Disabling rename detection includes both sides of moves between apps.
       const paths = execFileSync(
         "git",
         ["diff", "--no-renames", "--name-only", "-z", base, "HEAD", "--"],

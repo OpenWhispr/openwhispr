@@ -58,7 +58,7 @@ Out of scope:
 
 [`.oss-scanner/`](.oss-scanner/) holds the build image and threat model for Anthropic's
 [OSS Scanner](https://github.com/anthropics/oss-scanner), which sends its model-generated
-vulnerability reports for both the desktop and mobile apps to security@openwhispr.com.
+vulnerability reports to security@openwhispr.com.
 
 ## Disclosure Policy
 
