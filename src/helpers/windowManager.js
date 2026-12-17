@@ -1072,6 +1072,15 @@ class WindowManager {
     }
     if (this.mainWindow && !this.mainWindow.isDestroyed()) {
       const isStarting = !this._isDictatingToggle;
+      // About-to-start guess: open the mic ahead of target capture and panel
+      // positioning so audio pre-warm overlaps with main-process work. A wrong
+      // guess (renderer declines) is bounded by the prepared capture's max-age
+      // expiry, and the renderer dedups its own prepare call. Pass the toggle's
+      // own kind so the pre-warm survives the assistant demo, whose gate
+      // rejects "dictation".
+      if (isStarting) {
+        this.sendPrepareDictation({ inputKind });
+      }
       // Capture the paste target and any selection before the overlay steals
       // focus — the paste can't refocus the target otherwise (#668). A stop
       // press keeps the macOS app captured when recording began, so a user who
@@ -1091,14 +1100,6 @@ class WindowManager {
         reposition: isStarting,
         targetPidPromise,
       });
-      // About-to-start guess: open the mic one IPC message ahead of the toggle.
-      // A wrong guess (renderer declines) is bounded by the prepared capture's
-      // max-age expiry, and the renderer dedups its own prepare call. Pass the
-      // toggle's own kind so the pre-warm survives the assistant demo, whose
-      // gate rejects "dictation".
-      if (isStarting) {
-        this.sendPrepareDictation({ inputKind });
-      }
       this.mainWindow.webContents.send(channel);
     }
   }
@@ -1777,6 +1778,13 @@ class WindowManager {
   // Falls back to the cursor when the target has no readable window (non-macOS,
   // no target captured yet, or an app with no ordinary window).
   async _resolveActiveDisplay(targetPidPromise, { useLastTarget = true } = {}) {
+    if (process.platform === "darwin" && screen?.getAllDisplays) {
+      const displays = screen.getAllDisplays();
+      if (displays.length === 1) {
+        targetPidPromise?.catch?.(() => undefined);
+        return plasmaWorkAreas.resolve(displays[0]);
+      }
+    }
     let pid = useLastTarget ? this.textEditMonitor?.lastTargetPid : null;
     if (targetPidPromise) {
       try {

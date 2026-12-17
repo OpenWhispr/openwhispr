@@ -563,3 +563,30 @@ test("Windows cross-DPI display moves apply setBounds twice so WM_DPICHANGED set
     WindowPositionUtil.getMainWindowPosition(activeDisplays[1], WINDOW_SIZES.BASE)
   );
 });
+
+test("macOS single-display desks resolve the active display without awaiting target PID or window bounds", async (t) => {
+  const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform");
+  Object.defineProperty(process, "platform", { value: "darwin", configurable: true });
+  activeDisplays = [DISPLAYS[0]];
+  t.after(() => {
+    Object.defineProperty(process, "platform", originalPlatform);
+    activeDisplays = DISPLAYS;
+  });
+
+  plasmaAnswered = false;
+  const { manager } = makeManager(anchoredOn(DISPLAYS[0].workArea));
+  let boundsLookups = 0;
+  manager.textEditMonitor = {
+    lastTargetPid: 42,
+    getTargetWindowBounds: async () => {
+      boundsLookups += 1;
+      return { x: 100, y: 100, width: 800, height: 600 };
+    },
+  };
+
+  const neverResolves = new Promise(() => {});
+  const display = await manager._resolveActiveDisplay(neverResolves);
+
+  assert.equal(display.id, DISPLAYS[0].id);
+  assert.equal(boundsLookups, 0);
+});

@@ -672,6 +672,29 @@ test("a tap stop press captures the app in front when none was captured", () => 
   assert.equal(monitor.captures, 1);
 });
 
+test("starting a toggle dictation sends prepare-dictation before target capture and panel show", () => {
+  const order = [];
+  const monitor = {
+    lastTargetPid: null,
+    captureTargetPid() {
+      order.push("captureTargetPid");
+      return Promise.resolve(EDITOR_PID);
+    },
+  };
+  const { manager } = dictationManager(monitor);
+  manager.mainWindow.webContents = { send: (channel) => order.push(channel) };
+  manager.showDictationPanel = () => order.push("showDictationPanel");
+
+  manager.sendToggleDictation();
+
+  assert.deepEqual(order, [
+    "prepare-dictation",
+    "captureTargetPid",
+    "showDictationPanel",
+    "toggle-dictation",
+  ]);
+});
+
 // Runs main.js's macOS native hotkey handlers (Globe, right-side modifiers,
 // mouse buttons) against a real WindowManager.
 function loadMacHotkeyHandlers({ manager, monitor, hotkey }) {
