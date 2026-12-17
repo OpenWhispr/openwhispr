@@ -18,6 +18,7 @@ import {
   isManagedTranscriptionActive,
 } from "../../services/managedTranscription";
 import i18n from "../../i18n";
+import { createCaptureAudioContext } from "../../utils/audioContext";
 import { analyserRms } from "../../utils/audioLevel";
 import { subscribeAuthBoundary } from "../../lib/authRequestContext";
 import { refreshFourierOffer, savedAudioFourierAccount } from "../../helpers/fourierPilotSelection";
@@ -366,7 +367,7 @@ export function useVoiceDraft({
         teardownCapture();
         return false;
       }
-      const context = new AudioContext();
+      const context = createCaptureAudioContext();
       contextRef.current = context;
       const source = context.createMediaStreamSource(stream);
       const analyser = context.createAnalyser();

@@ -170,3 +170,218 @@ test("devicechange recycles idle persistentAudioContext without cancelling an in
     manager.cleanup();
   }
 });
+
+// The persistent streaming context lives in the always-open dictation window.
+// On a real output its pull nodes kept the device's stream started after a
+// dictation, which held Windows' audio power request and blocked sleep (#2270).
+function createSuspendableContext({ suspend = "immediate" } = {}) {
+  const ctx = {
+    state: "running",
+    suspendCalls: 0,
+    resumeCalls: 0,
+    closeCalls: 0,
+    finishSuspend: null,
+  };
+  ctx.suspend = () => {
+    ctx.suspendCalls += 1;
+    if (suspend === "never") return new Promise(() => {});
+    if (suspend === "deferred") {
+      return new Promise((resolve) => {
+        ctx.finishSuspend = () => {
+          ctx.state = "suspended";
+          resolve();
+        };
+      });
+    }
+    ctx.state = "suspended";
+    return Promise.resolve();
+  };
+  ctx.resume = async () => {
+    ctx.resumeCalls += 1;
+    ctx.state = "running";
+  };
+  ctx.close = async () => {
+    ctx.closeCalls += 1;
+    ctx.state = "closed";
+  };
+  return ctx;
+}
+
+// Lets a scheduled idle suspend (idleSuspendDelayMs: 0) fire, then waits for it.
+const idleSuspendSettled = (manager) =>
+  new Promise((resolve) => setTimeout(resolve, 0)).then(() => manager._idleSuspend?.settled);
+
+function installFreshAudioContext(t) {
+  const created = [];
+  const OriginalAudioContext = globalThis.AudioContext;
+  globalThis.AudioContext = class FreshAudioContext {
+    constructor(options) {
+      this.options = options;
+      this.state = "running";
+      created.push(this);
+    }
+    async resume() {}
+    async close() {}
+  };
+  t.after(() => {
+    globalThis.AudioContext = OriginalAudioContext;
+  });
+  return created;
+}
+
+test("getOrCreateAudioContext opens the streaming context on the silent sink", async (t) => {
+  const { createManager } = await load(t);
+  const created = installFreshAudioContext(t);
+  const manager = createManager({ persistentAudioContext: null });
+
+  await manager.getOrCreateAudioContext();
+
+  assert.equal(created.length, 1);
+  assert.deepEqual(created[0].options, { sampleRate: 16000, sinkId: { type: "none" } });
+});
+
+test("tearing down a streaming session's audio suspends the idle persistent context", async (t) => {
+  const { createManager } = await load(t);
+  const ctx = createSuspendableContext();
+  const manager = createManager({
+    persistentAudioContext: ctx,
+    streamingAudioContext: ctx,
+    workletModuleLoaded: true,
+    streamingStartInProgress: false,
+    idleSuspendDelayMs: 0,
+  });
+
+  manager.cleanupStreamingAudio();
+  await idleSuspendSettled(manager);
+
+  assert.equal(ctx.suspendCalls, 1);
+  assert.equal(ctx.state, "suspended");
+  assert.equal(manager.persistentAudioContext, ctx, "kept for the next dictation");
+  assert.equal(manager.workletModuleLoaded, true, "the worklet module survives a suspend");
+  assert.equal(ctx.closeCalls, 0);
+});
+
+test("the idle suspend waits out its delay, and using the context again calls it off", async (t) => {
+  const { createManager } = await load(t);
+  const ctx = createSuspendableContext();
+  const manager = createManager({ persistentAudioContext: ctx, idleSuspendDelayMs: 20 });
+
+  manager._scheduleIdlePersistentAudioContextSuspend();
+  assert.equal(ctx.suspendCalls, 0, "a stop's last worklet frames may still be on their way");
+  // The next dictation reaches for the context before the delay runs out.
+  assert.equal(await manager.getOrCreateAudioContext(), ctx);
+  await new Promise((resolve) => setTimeout(resolve, 40));
+
+  assert.equal(ctx.suspendCalls, 0);
+  assert.equal(ctx.state, "running");
+  assert.equal(manager._idleSuspendTimer, null);
+});
+
+test("the persistent context is suspended again after every dictation", async (t) => {
+  const { createManager } = await load(t);
+  const ctx = createSuspendableContext();
+  const manager = createManager({ persistentAudioContext: ctx, idleSuspendDelayMs: 0 });
+
+  for (let dictation = 1; dictation <= 2; dictation += 1) {
+    assert.equal(await manager.getOrCreateAudioContext(), ctx);
+    assert.equal(ctx.state, "running");
+    manager.streamingAudioContext = ctx;
+    manager.cleanupStreamingAudio();
+    await idleSuspendSettled(manager);
+
+    assert.equal(ctx.suspendCalls, dictation);
+    assert.equal(ctx.state, "suspended");
+    assert.equal(manager._idleSuspend, null);
+  }
+  assert.equal(ctx.closeCalls, 0);
+});
+
+test("a start that ends without a session suspends the context once it settles", async (t) => {
+  const { createManager } = await load(t);
+  const ctx = createSuspendableContext();
+  const manager = createManager({
+    persistentAudioContext: ctx,
+    streamingStartInProgress: true,
+    _streamingStartSettlementWaiters: [],
+    idleSuspendDelayMs: 0,
+  });
+
+  // A suspend armed by the previous dictation fires while the start runs.
+  manager._scheduleIdlePersistentAudioContextSuspend();
+  await idleSuspendSettled(manager);
+  assert.equal(ctx.suspendCalls, 0);
+
+  manager._settleStreamingStart();
+  await idleSuspendSettled(manager);
+
+  assert.equal(ctx.suspendCalls, 1);
+  assert.equal(ctx.state, "suspended");
+});
+
+test("the persistent context is not suspended while a start or a session still uses it", async (t) => {
+  const { createManager } = await load(t);
+  const ctx = createSuspendableContext();
+
+  const starting = createManager({ persistentAudioContext: ctx, streamingStartInProgress: true });
+  starting._suspendIdlePersistentAudioContext();
+  const recording = createManager({ persistentAudioContext: ctx, streamingAudioContext: ctx });
+  recording._suspendIdlePersistentAudioContext();
+
+  assert.equal(ctx.suspendCalls, 0);
+  assert.equal(ctx.state, "running");
+});
+
+test("a start racing an idle suspend waits for it, then resumes the same context", async (t) => {
+  const { createManager } = await load(t);
+  const created = installFreshAudioContext(t);
+  const ctx = createSuspendableContext({ suspend: "deferred" });
+  const manager = createManager({ persistentAudioContext: ctx, workletModuleLoaded: true });
+
+  manager._suspendIdlePersistentAudioContext();
+  // The context still reads "running" until the suspend lands. Returning it now
+  // would let that suspend land under the graph the start is about to wire.
+  const acquiring = manager.getOrCreateAudioContext();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(ctx.resumeCalls, 0, "must not resume before the pending suspend lands");
+  ctx.finishSuspend();
+
+  assert.equal(await acquiring, ctx);
+  assert.equal(ctx.state, "running");
+  assert.equal(ctx.resumeCalls, 1);
+  assert.equal(ctx.closeCalls, 0);
+  assert.equal(created.length, 0);
+  assert.equal(manager.workletModuleLoaded, true);
+  assert.equal(manager._idleSuspend, null, "a later dictation can suspend it again");
+});
+
+test("a persistent context whose suspend never lands is recycled", async (t) => {
+  const { createManager } = await load(t);
+  const created = installFreshAudioContext(t);
+  const ctx = createSuspendableContext({ suspend: "never" });
+  const manager = createManager({
+    persistentAudioContext: ctx,
+    workletModuleLoaded: true,
+    idleSuspendTimeoutMs: 5,
+  });
+
+  manager._suspendIdlePersistentAudioContext();
+  const fresh = await manager.getOrCreateAudioContext();
+
+  assert.equal(ctx.closeCalls, 1);
+  assert.notEqual(fresh, ctx);
+  assert.equal(created.length, 1);
+  assert.equal(manager.persistentAudioContext, fresh);
+  assert.equal(manager.workletModuleLoaded, false);
+});
+
+test("an idle persistent context without suspend() is left running", async (t) => {
+  const { createManager } = await load(t);
+  const ctx = { state: "running", close: async () => {} };
+  const manager = createManager({ persistentAudioContext: ctx });
+
+  manager._suspendIdlePersistentAudioContext();
+  await manager._idleSuspend?.settled;
+
+  assert.equal(manager.persistentAudioContext, ctx);
+  assert.equal(ctx.state, "running");
+});

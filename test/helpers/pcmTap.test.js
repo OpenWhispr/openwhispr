@@ -13,8 +13,9 @@ function installFakes(
   const contexts = [];
   const nodes = [];
   class FakeAudioContext {
-    constructor({ sampleRate }) {
+    constructor({ sampleRate, sinkId }) {
       this.sampleRate = sampleRate;
+      this.sinkId = sinkId;
       this.state = state;
       this.resumed = 0;
       this.sources = [];
@@ -111,6 +112,8 @@ test("stop returns a 16 kHz mono PCM16 WAV of every chunk in order", async (t) =
   assert.equal(header.readUInt16LE(34), 16, "PCM16");
   assert.deepEqual(samples, [1, 2, 3, 4, 5]);
   assert.equal(contexts[0].sampleRate, 16000);
+  // Capture only: an output stream would hold the device (and Windows sleep) open (#2270).
+  assert.deepEqual(contexts[0].sinkId, { type: "none" });
   assert.equal(contexts[0].closed, 1);
 });
 
