@@ -20908,9 +20908,17 @@ class IPCHandlers {
           return { success: true };
         }
 
+        const slotLabel = typeof label === "string" && label.trim() ? label.trim() : undefined;
+        // A rename, or a window syncing names at load, must not rebind a working
+        // key: that resets a held dictation hotkey.
+        if (hotkeyManager.slotHasHotkey(slotName, hotkey)) {
+          hotkeyManager.setSlotLabel(slotName, slotLabel);
+          return { success: true };
+        }
+
         const result = await hotkeyManager.registerSlot(slotName, hotkey, callback, {
           atomic: true,
-          label: typeof label === "string" && label.trim() ? label.trim() : undefined,
+          label: slotLabel,
         });
         this.windowManager.reconcileNativeKeyListeners();
         if (result.success) {

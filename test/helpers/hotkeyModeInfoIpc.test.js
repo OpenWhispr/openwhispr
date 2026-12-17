@@ -48,7 +48,8 @@ Module._load = function loadWithMocks(request, parent, isMain) {
   if (
     parent?.filename === handlersModulePath &&
     (request.startsWith("./") || request.startsWith("../")) &&
-    request !== "./hotkeyList"
+    request !== "./hotkeyList" &&
+    request !== "./transformSlots"
   ) {
     return anything();
   }
@@ -86,6 +87,8 @@ test.before(() => {
       isUsingKDEHotkeys: () => hotkeyManager.isUsingKDE(),
       isUsingNativeShortcutHotkeys: () => hotkeyManager.isUsingNativeShortcut(),
       getActivationMode: () => "tap",
+      reconcileNativeKeyListeners: () => {},
+      _getTransformHotkeyCallback: () => () => {},
     },
     environmentManager: { getActivationMode: () => "push" },
   };
@@ -328,3 +331,23 @@ for (const [label, backend, hotkey] of [
     assert.equal(info.gnomeHoldInputAccessDenied, false);
   });
 }
+
+test("a transform rename relabels its slot without rebinding the key", async () => {
+  const bindings = [];
+  hotkeyManager = Object.assign(new HotkeyManager(), {
+    useKDE: true,
+    kdeManager: {
+      registerKeybinding: async (hotkey, slotName) => bindings.push([slotName, hotkey]) > 0,
+    },
+  });
+  const loaded = [];
+  hotkeyManager.on("hotkey-loaded", () => loaded.push(true));
+  const update = (label) => handlers.get("update-transform-hotkey")({}, "custom_1", "F7", label);
+
+  assert.deepEqual(await update("Formal"), { success: true });
+  assert.deepEqual(await update("Very formal"), { success: true });
+
+  assert.deepEqual(bindings, [["transform:custom_1", "F7"]]);
+  assert.equal(loaded.length, 1, "a held dictation hotkey survives the rename");
+  assert.equal(hotkeyManager.slots.get("transform:custom_1").label, "Very formal");
+});

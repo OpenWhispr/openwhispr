@@ -68,3 +68,27 @@ test("re-registering a slot replaces its previous accelerators", async () => {
   assert.equal(registered.has("F6"), true);
   assert.equal(registered.has("F5"), true);
 });
+
+test("a KDE rebind the desktop refuses keeps the slot's previous hotkey bound", async () => {
+  const bound = new Map();
+  const mgr = Object.assign(new HotkeyManager(), {
+    useKDE: true,
+    kdeManager: {
+      registerKeybinding: async (hotkey, slotName) => {
+        if (hotkey.includes("BAD")) return "conflict";
+        bound.set(slotName, hotkey);
+        return true;
+      },
+      unregisterKeybinding: async (slotName) => {
+        bound.delete(slotName);
+      },
+    },
+  });
+
+  await mgr.registerSlot("transform:polish", "F7", noop);
+  const refused = await mgr.registerSlot("transform:polish", "Control+BAD", noop);
+
+  assert.equal(refused.success, false);
+  assert.equal(bound.get("transform:polish"), "F7");
+  assert.deepEqual(mgr.getSlotHotkeys("transform:polish"), ["F7"]);
+});

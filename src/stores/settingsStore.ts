@@ -551,7 +551,6 @@ function parseIgnoredApps(stored: string | null): MeetingDetectionApp[] {
 
 type MicrophoneSelectionMode = "system" | "built-in" | "specific";
 
-// `message` is main's translated reason, when it gave one.
 export interface CustomTransform {
   id: string;
   name: string;
@@ -560,6 +559,7 @@ export interface CustomTransform {
   presetId?: string;
 }
 
+// `message` is main's translated reason, when it gave one.
 export type HotkeyRegistrationResult = { success: boolean; message?: string };
 
 function migrateMicrophoneSelectionMode() {
@@ -2929,31 +2929,16 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
       respectToneStyle: transform.respectToneStyle === true,
       ...(transform.presetId ? { presetId: transform.presetId } : {}),
     };
-    const next = normalizeCustomTransforms([...get().customTransforms, candidate]);
-    if (isBrowser) localStorage.setItem("customTransforms", JSON.stringify(next));
-    set({ customTransforms: next });
-    return next.find((item) => item.id === id) ?? candidate;
+    get().setCustomTransforms([...get().customTransforms, candidate]);
+    return get().customTransforms.find((item) => item.id === id) ?? candidate;
   },
   updateCustomTransform: (id, patch) => {
-    const previous = get().customTransforms.find((item) => item.id === id);
-    const next = normalizeCustomTransforms(
-      get().customTransforms.map((item) =>
-        item.id === id
-          ? {
-              ...item,
-              ...(patch.name !== undefined ? { name: patch.name } : {}),
-              ...(patch.instructions !== undefined ? { instructions: patch.instructions } : {}),
-              ...(patch.respectToneStyle !== undefined
-                ? { respectToneStyle: patch.respectToneStyle }
-                : {}),
-              presetId: undefined,
-            }
-          : item
-      )
+    const transforms = get().customTransforms;
+    const previous = transforms.find((item) => item.id === id);
+    get().setCustomTransforms(
+      transforms.map((item) => (item.id === id ? { ...item, ...patch } : item))
     );
-    if (isBrowser) localStorage.setItem("customTransforms", JSON.stringify(next));
-    set({ customTransforms: next });
-    const updated = next.find((item) => item.id === id);
+    const updated = get().customTransforms.find((item) => item.id === id);
     const boundHotkey = get().transformHotkeys[id];
     if (boundHotkey && updated && previous && updated.name !== previous.name) {
       void window.electronAPI?.updateTransformHotkey?.(id, boundHotkey, updated.name);
@@ -2967,9 +2952,7 @@ export const useSettingsStore = create<SettingsState>()((set, get) => ({
         return unregistered;
       }
     }
-    const next = get().customTransforms.filter((item) => item.id !== id);
-    if (isBrowser) localStorage.setItem("customTransforms", JSON.stringify(next));
-    set({ customTransforms: next });
+    get().setCustomTransforms(get().customTransforms.filter((item) => item.id !== id));
     return { success: true };
   },
   setTransformHotkey: async (
@@ -4964,15 +4947,15 @@ export async function initializeSettings(): Promise<void> {
       const envTransformHotkeys = await window.electronAPI.getTransformHotkeys?.();
       if (envTransformHotkeys && typeof envTransformHotkeys === "object") {
         const currentState = useSettingsStore.getState();
-        const validIds = new Set(currentState.customTransforms.map((item) => item.id));
         const normalized = normalizeTransformHotkeys(envTransformHotkeys) as Record<string, string>;
         const kept: Record<string, string> = {};
         for (const [id, key] of Object.entries(normalized)) {
-          if (validIds.has(id)) {
+          const item = currentState.customTransforms.find((entry) => entry.id === id);
+          if (item) {
             kept[id] = key;
-            // Refresh customized transform conflict labels in main after app restart.
-            const item = currentState.customTransforms.find((entry) => entry.id === id);
-            if (item && !item.presetId) {
+            // Main restores the key without its name, which conflict messages use; an
+            // unchanged built-in is the one name main has itself.
+            if (item.presetId !== id) {
               void window.electronAPI.updateTransformHotkey?.(id, key, item.name);
             }
           } else {

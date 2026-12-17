@@ -240,6 +240,7 @@ export default function TransformsView({
         name,
         instructions,
         respectToneStyle: editor.respectToneStyle,
+        presetId: editor.presetId,
       });
       toast({ title: t("transforms.toasts.updated", { name }) });
     }
@@ -389,6 +390,7 @@ export default function TransformsView({
                             name,
                             instructions: item.instructions,
                             respectToneStyle,
+                            presetId: item.presetId,
                           })
                         }
                         className="grid size-6 place-items-center rounded-md text-primary/45 transition-colors hover:bg-text-primary/5 hover:text-primary/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-solid/30 disabled:pointer-events-none disabled:opacity-50"

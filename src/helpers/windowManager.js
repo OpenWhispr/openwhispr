@@ -1181,17 +1181,9 @@ class WindowManager {
   async sendRunTransform(transformId) {
     if (!isValidTransformId(transformId)) return;
     if (this._onboardingActive) return;
-    if (this._shouldBlockDictationInput()) return;
     if (this.hotkeyManager.isInListeningMode()) return;
     if (this.isDictationActive()) return;
-    const agentBusy = Boolean(
-      this.agentWindow &&
-      (this.agentWindow.voiceState !== "idle" ||
-        (this.agentWindow.window &&
-          !this.agentWindow.window.isDestroyed() &&
-          this.agentWindow.window.isVisible()))
-    );
-    if (agentBusy) return;
+    if (this.agentWindow?.blocksSelectionTransforms()) return;
     if (!this.mainWindow || this.mainWindow.isDestroyed()) return;
 
     const targetPidPromise = this.textEditMonitor?.captureTargetPid?.();

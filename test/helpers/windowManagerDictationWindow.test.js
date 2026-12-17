@@ -672,6 +672,51 @@ test("a tap stop press captures the app in front when none was captured", () => 
   assert.equal(monitor.captures, 1);
 });
 
+function transformManager() {
+  const monitor = fakeTargetMonitor(EDITOR_PID);
+  const { manager } = dictationManager(monitor);
+  const sent = [];
+  manager.mainWindow.webContents = { send: (...args) => sent.push(args) };
+  manager.agentWindow = { blocksSelectionTransforms: () => false, isRecording: () => false };
+  return { manager, monitor, sent };
+}
+
+test("a transform press names its transform once the app in front is captured", async () => {
+  const { manager, monitor, sent } = transformManager();
+  monitor.captureTargetPid = async () => {
+    assert.deepEqual(sent, [], "the renderer reads the selection of the captured app");
+    monitor.lastTargetPid = EDITOR_PID;
+  };
+
+  await manager.sendRunTransform("polish");
+
+  assert.equal(monitor.lastTargetPid, EDITOR_PID);
+  assert.deepEqual(sent, [["run-transform", { transformId: "polish" }]]);
+});
+
+for (const [when, block] of [
+  ["during onboarding", (manager) => (manager._onboardingActive = true)],
+  ["while a hotkey is being recorded", (m) => (m.hotkeyManager.isInListeningMode = () => true)],
+  ["during a dictation", (manager) => startRecording(manager, "attempt-1")],
+  [
+    "while the agent window needs the selection or the keyboard",
+    (manager) => (manager.agentWindow.blocksSelectionTransforms = () => true),
+  ],
+]) {
+  test(`a transform press does nothing ${when}`, async () => {
+    const { manager, monitor, sent } = transformManager();
+    block(manager);
+
+    await manager.sendRunTransform("polish");
+
+    assert.equal(monitor.captures, 0);
+    assert.deepEqual(
+      sent.filter(([channel]) => channel === "run-transform"),
+      []
+    );
+  });
+}
+
 // Runs main.js's macOS native hotkey handlers (Globe, right-side modifiers,
 // mouse buttons) against a real WindowManager.
 function loadMacHotkeyHandlers({ manager, monitor, hotkey }) {

@@ -149,9 +149,9 @@ class HotkeyManager extends EventEmitter {
     this.useCosmic = false;
     this.linuxDbusService = null;
     this._exclusiveQueue = Promise.resolve();
-    // While the GNOME, Hyprland, or COSMIC registration waits to read the saved hotkey, the
-    // dictation slot holds a placeholder, so a mode change must not re-register it:
-    // the registration takes the mode right after that read.
+    // While the GNOME, Hyprland, KDE, or COSMIC registration waits to read the saved hotkey,
+    // the dictation slot holds a placeholder, so a mode change must not re-register it
+    // (the registration takes the mode right after that read) and no slot conflicts with it.
     this.nativeRegistrationPending = false;
     // Injected by main.js: LinuxKeyManager or WindowsKeyManager checkAvailability.
     // Kept as a function so this module never requires the manager it asks about.
@@ -375,15 +375,28 @@ class HotkeyManager extends EventEmitter {
       const conflict = this._findSlotConflict(slotName, hotkey);
       if (conflict) return conflict;
 
+      const previousHotkey = this.getSlotHotkey(slotName);
       await this.unregisterSlot(slotName);
 
-      const result = await this.kdeManager.registerKeybinding(
-        hotkey,
-        slotName,
-        callback,
-        slotName === "dictation" && this.activationMode === "push"
-      );
+      const registerOnKDE = (key) =>
+        this.kdeManager.registerKeybinding(
+          key,
+          slotName,
+          callback,
+          slotName === "dictation" && this.activationMode === "push"
+        );
+      const result = await registerOnKDE(hotkey);
       if (result !== true) {
+        // Settings still shows the key the slot had, so it has to keep working.
+        if (
+          previousHotkey &&
+          previousHotkey !== hotkey &&
+          (await registerOnKDE(previousHotkey)) === true
+        ) {
+          const slot = this._ensureSlot(slotName);
+          slot.hotkeys = [previousHotkey];
+          slot.callback = callback;
+        }
         const reason =
           KDE_FAILURE_REASONS[result]?.(hotkey) ||
           i18nMain.t("hotkey.errors.registrationFailed", { hotkey });
@@ -558,6 +571,12 @@ class HotkeyManager extends EventEmitter {
   slotHasHotkey(slotName, key) {
     if (!key) return false;
     return (this.slots.get(slotName)?.hotkeys ?? []).includes(key);
+  }
+
+  // The name a conflict message gives a slot that has no fixed Settings title.
+  setSlotLabel(slotName, label) {
+    const slot = this.slots.get(slotName);
+    if (slot && label) slot.label = label;
   }
 
   getTransformSlotNames() {
@@ -1155,6 +1174,7 @@ class HotkeyManager extends EventEmitter {
 
     for (const [otherSlotName, otherSlot] of this.slots) {
       if (otherSlotName === slotName) continue;
+      if (otherSlotName === "dictation" && this.nativeRegistrationPending) continue;
       const otherHotkeys = otherSlot.hotkeys || [];
       const otherAccelerators = otherSlot.accelerators || [];
       const hasEquivalentHyprlandBinding =
@@ -1488,6 +1508,7 @@ class HotkeyManager extends EventEmitter {
         const registerKDEHotkey = async () => {
           try {
             const hotkey = await this.getSavedDictationHotkey();
+            this.nativeRegistrationPending = false;
             const result = await this.kdeManager.registerKeybinding(
               hotkey,
               "dictation",
@@ -1531,6 +1552,7 @@ class HotkeyManager extends EventEmitter {
           }
         };
 
+        this.nativeRegistrationPending = true;
         this.registrationReady = new Promise((resolve) =>
           setTimeout(resolve, HOTKEY_REGISTRATION_DELAY_MS)
         ).then(registerKDEHotkey);
