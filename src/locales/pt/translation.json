@@ -4734,28 +4734,6 @@
       "notAdded_one": "Não foi possível adicionar {{count}} nota",
       "notAdded_other": "Não foi possível adicionar {{count}} notas"
     },
-    "onboarding": {
-      "llm": {
-        "title": "Configure um modelo de IA",
-        "description": "As ações usam IA para transformar suas notas. Configure um modelo de linguagem para começar.",
-        "configured": "Modelo de IA configurado"
-      },
-      "templates": {
-        "title": "Modelos e ações",
-        "description": "Os modelos dão forma ao seu resumo com IA, de notas de reunião detalhadas a seções que você define. As ações rodam sobre uma nota, como escrever um e-mail de acompanhamento no chat.",
-        "builtInLabel": "Seus modelos",
-        "createTitle": "Crie seu próprio modelo",
-        "createDescription": "Descreva o resumo que você quer. Você pode adicionar seções, mais modelos e ações depois.",
-        "created": "Criado!"
-      },
-      "getStarted": "Começar",
-      "systemAudio": {
-        "title": "Áudio do sistema",
-        "description": "Capture o áudio de reuniões e outros aplicativos junto com o microfone.",
-        "grant": "Conceder permissão",
-        "enabled": "Ativado"
-      }
-    },
     "realtimeBanner": {
       "message": "Transcrição em tempo real disponível no Pro",
       "upgrade": "Fazer upgrade"
@@ -4869,6 +4847,16 @@
       "invite": "Convidar",
       "author": {
         "you": "Você"
+      },
+      "emptyShowcase": {
+        "heading": "O que você pode fazer com cada nota",
+        "customize": "Personalizar",
+        "templatesDescription": "Defina como a IA resume suas notas — escolha um formato pronto ou crie suas próprias seções.",
+        "browseTemplates": "Explorar modelos",
+        "actionsDescription": "Execute ações com um clique em qualquer nota para redigir acompanhamentos, extrair tarefas ou encurtar um resumo.",
+        "browseActions": "Explorar ações",
+        "newTemplate": "Novo",
+        "newAction": "Nova"
       }
     },
     "assistantUndo": {

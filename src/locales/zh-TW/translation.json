@@ -4726,28 +4726,6 @@
       "notAdded_one": "{{count}} 則筆記無法加入",
       "notAdded_other": "{{count}} 則筆記無法加入"
     },
-    "onboarding": {
-      "llm": {
-        "title": "設定 AI 模型",
-        "description": "動作使用 AI 來處理你的筆記。設定語言模型以開始使用。",
-        "configured": "AI 模型已設定"
-      },
-      "templates": {
-        "title": "範本與動作",
-        "description": "範本決定 AI 摘要的樣式，從詳細的會議記錄到你自訂的段落。動作在筆記上執行，例如在聊天中草擬跟進郵件。",
-        "builtInLabel": "你的範本",
-        "createTitle": "建立你的範本",
-        "createDescription": "描述你想要的摘要。你之後可以新增段落、更多範本與動作。",
-        "created": "已建立！"
-      },
-      "getStarted": "開始使用",
-      "systemAudio": {
-        "title": "系統音訊",
-        "description": "在使用麥克風的同時擷取會議和其他應用程式的音訊。",
-        "grant": "授予權限",
-        "enabled": "已啟用"
-      }
-    },
     "realtimeBanner": {
       "message": "Pro 方案可使用即時轉錄",
       "upgrade": "升級"
@@ -4861,6 +4839,16 @@
       "invite": "邀請",
       "author": {
         "you": "你"
+      },
+      "emptyShowcase": {
+        "heading": "每則筆記都能做什麼",
+        "customize": "自訂",
+        "templatesDescription": "自訂 AI 摘要筆記的方式——選擇內建格式，或定義自己的章節。",
+        "browseTemplates": "瀏覽範本",
+        "actionsDescription": "在任何筆記上一鍵執行動作，草擬後續郵件、整理待辦事項或精簡摘要。",
+        "browseActions": "瀏覽動作",
+        "newTemplate": "新增",
+        "newAction": "新增"
       }
     },
     "assistantUndo": {

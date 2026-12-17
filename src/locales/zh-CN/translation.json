@@ -4726,28 +4726,6 @@
       "notAdded_one": "{{count}} 条笔记无法添加",
       "notAdded_other": "{{count}} 条笔记无法添加"
     },
-    "onboarding": {
-      "llm": {
-        "title": "配置 AI 模型",
-        "description": "操作使用 AI 来处理你的笔记。设置一个语言模型以开始使用。",
-        "configured": "AI 模型已配置"
-      },
-      "templates": {
-        "title": "模板和操作",
-        "description": "模板决定 AI 摘要的样式，从详细的会议记录到你自定义的章节。操作在笔记上运行，例如在聊天中起草跟进邮件。",
-        "builtInLabel": "你的模板",
-        "createTitle": "创建你的模板",
-        "createDescription": "描述你想要的摘要。你之后可以添加章节、更多模板和操作。",
-        "created": "已创建！"
-      },
-      "getStarted": "开始使用",
-      "systemAudio": {
-        "title": "系统音频",
-        "description": "在使用麦克风的同时捕获会议和其他应用程序的音频。",
-        "grant": "授予权限",
-        "enabled": "已启用"
-      }
-    },
     "realtimeBanner": {
       "message": "Pro 版可使用实时转录",
       "upgrade": "升级"
@@ -4861,6 +4839,16 @@
       "invite": "邀请",
       "author": {
         "you": "你"
+      },
+      "emptyShowcase": {
+        "heading": "每条笔记都能做什么",
+        "customize": "自定义",
+        "templatesDescription": "定制 AI 总结笔记的结构——选择内置格式，或定义自己的章节。",
+        "browseTemplates": "浏览模板",
+        "actionsDescription": "在任意笔记上一键运行操作，起草跟进邮件、提取待办事项或精简摘要。",
+        "browseActions": "浏览操作",
+        "newTemplate": "新建",
+        "newAction": "新建"
       }
     },
     "assistantUndo": {

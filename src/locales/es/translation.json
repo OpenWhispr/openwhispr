@@ -4780,28 +4780,6 @@
       "notAdded_one": "No se pudo añadir {{count}} nota",
       "notAdded_other": "No se pudieron añadir {{count}} notas"
     },
-    "onboarding": {
-      "llm": {
-        "title": "Configurar un modelo de IA",
-        "description": "Las acciones usan IA para transformar tus notas. Configura un modelo de lenguaje para comenzar.",
-        "configured": "Modelo de IA configurado"
-      },
-      "templates": {
-        "title": "Plantillas y acciones",
-        "description": "Las plantillas dan forma a tu resumen con IA, desde notas de reunión detalladas hasta secciones que tú defines. Las acciones se ejecutan sobre una nota, como redactar un correo de seguimiento en el chat.",
-        "builtInLabel": "Tus plantillas",
-        "createTitle": "Crea tu propia plantilla",
-        "createDescription": "Describe el resumen que quieres. Puedes añadir secciones, más plantillas y acciones después.",
-        "created": "¡Creada!"
-      },
-      "getStarted": "Comenzar",
-      "systemAudio": {
-        "title": "Audio del sistema",
-        "description": "Captura audio de reuniones y otras aplicaciones junto con tu micrófono.",
-        "grant": "Conceder permiso",
-        "enabled": "Activado"
-      }
-    },
     "realtimeBanner": {
       "message": "Transcripción en tiempo real disponible con Pro",
       "upgrade": "Mejorar"
@@ -4915,6 +4893,16 @@
       "invite": "Invitar",
       "author": {
         "you": "Tú"
+      },
+      "emptyShowcase": {
+        "heading": "Lo que puedes hacer con cada nota",
+        "customize": "Personalizar",
+        "templatesDescription": "Define cómo la IA resume tus notas: elige un formato integrado o crea tus propias secciones.",
+        "browseTemplates": "Ver plantillas",
+        "actionsDescription": "Ejecuta acciones con un clic en cualquier nota para redactar seguimientos, extraer tareas o acortar un resumen.",
+        "browseActions": "Ver acciones",
+        "newTemplate": "Nueva",
+        "newAction": "Nueva"
       }
     },
     "assistantUndo": {

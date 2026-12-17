@@ -5318,28 +5318,6 @@
       "emptyEditorDescription": "Choisissez un modèle dans la liste ou créez-en un nouveau",
       "outputHint": "Appliquer un modèle crée ou remplace le résumé IA à partir de vos notes et de la transcription."
     },
-    "onboarding": {
-      "llm": {
-        "title": "Configurer un modèle IA",
-        "description": "Les actions utilisent l'IA pour transformer vos notes. Configurez un modèle de langage pour commencer.",
-        "configured": "Modèle IA configuré"
-      },
-      "templates": {
-        "title": "Modèles et actions",
-        "description": "Les modèles façonnent votre résumé IA, des notes de réunion détaillées aux sections que vous définissez. Les actions s'exécutent sur une note, comme la rédaction d'un e-mail de suivi dans le chat.",
-        "builtInLabel": "Vos modèles",
-        "createTitle": "Créez votre propre modèle",
-        "createDescription": "Décrivez le résumé souhaité. Vous pourrez ajouter des sections, d'autres modèles et des actions plus tard.",
-        "created": "Créé !"
-      },
-      "getStarted": "Commencer",
-      "systemAudio": {
-        "title": "Audio système",
-        "description": "Capturez le son des réunions et autres applications en plus de votre microphone.",
-        "grant": "Accorder l'autorisation",
-        "enabled": "Activé"
-      }
-    },
     "realtimeBanner": {
       "message": "Transcription en temps réel disponible avec Pro",
       "upgrade": "Passer à Pro"
@@ -5453,6 +5431,16 @@
       "invite": "Inviter",
       "author": {
         "you": "Vous"
+      },
+      "emptyShowcase": {
+        "heading": "Ce que vous pouvez faire avec chaque note",
+        "customize": "Personnaliser",
+        "templatesDescription": "Choisissez comment l’IA résume vos notes : utilisez un modèle intégré ou définissez vos propres sections.",
+        "browseTemplates": "Parcourir les modèles",
+        "actionsDescription": "Lancez des actions en un clic sur n’importe quelle note pour rédiger un suivi, extraire des tâches ou raccourcir un résumé.",
+        "browseActions": "Parcourir les actions",
+        "newTemplate": "Nouveau",
+        "newAction": "Nouvelle"
       }
     },
     "assistantUndo": {
