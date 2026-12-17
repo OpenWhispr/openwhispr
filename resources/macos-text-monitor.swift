@@ -194,10 +194,9 @@ if windowBoundsMode {
 // even while its tree is dormant, else from the focused element's web area.
 // Only the URL's host is printed. Anything unreadable is left out.
 if appContextMode {
-    if let app = NSRunningApplication(processIdentifier: targetPid) {
-        if let name = app.localizedName { writeTextOutput("APP_NAME", name) }
-        if let bundleId = app.bundleIdentifier { writeTextOutput("BUNDLE_ID", bundleId) }
-    }
+    let runningApp = NSRunningApplication(processIdentifier: targetPid)
+    if let name = runningApp?.localizedName { writeTextOutput("APP_NAME", name) }
+    if let bundleId = runningApp?.bundleIdentifier { writeTextOutput("BUNDLE_ID", bundleId) }
 
     // Set on the system-wide element, the timeout covers every element read
     // below, so a busy app can't hold the dictation for the 6 s default.
@@ -223,7 +222,17 @@ if appContextMode {
         exit(0)
     }
 
-    var element = attribute(app, kAXFocusedUIElementAttribute).map { $0 as! AXUIElement }
+    // The first read after Safari opens gets no answer but wakes it. Other apps
+    // may never answer, and waiting on them would hold up the dictation.
+    var focused = attribute(app, kAXFocusedUIElementAttribute)
+    if runningApp?.bundleIdentifier?.hasPrefix("com.apple.Safari") == true {
+        for _ in 0..<5 where focused == nil {
+            usleep(30_000)
+            focused = attribute(app, kAXFocusedUIElementAttribute)
+        }
+    }
+
+    var element = focused.map { $0 as! AXUIElement }
     for _ in 0..<40 {
         guard let current = element else { break }
         if elementRole(current) == "AXWebArea" {
