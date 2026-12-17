@@ -5,6 +5,7 @@ struct ProviderTransportResponse {
   let body: String
   let url: String
   let headers: [String: String]
+  let promptUnsupported: Bool
 }
 
 enum ProviderTransportError: Error {
@@ -78,6 +79,21 @@ final class ProviderRequestTransport: NSObject, URLSessionTaskDelegate {
     NSURLErrorClientCertificateRejected,
     NSURLErrorClientCertificateRequired,
   ]
+  // Narrow match for 400/422 error bodies where a self-hosted server explicitly
+  // rejects `prompt` (e.g. vLLM Parakeet, FastAPI/Pydantic extra_forbidden).
+  // Kept in lockstep with UNSUPPORTED_PROMPT_ERROR_RE in transcriptionPromptCap.ts
+  // so raw error bodies stay redacted while JS can still retry without `prompt`.
+  private static let unsupportedPromptErrorRegex: NSRegularExpression = {
+    let pattern =
+      #"\bprompt\b[^{};.]{0,50}\b(?:not\s+(?:supported|accepted|allowed|permitted)|unsupported|unrecognized|forbidden|(?:unknown|unexpected|invalid)\s+(?:field|parameter|param|argument|keyword|input|key))\b|\b(?:does\s+not\s+(?:take|accept|support)|(?:unsupported|unknown|unexpected|unrecognized|invalid|forbidden)\s+(?:field|parameter|param|argument|keyword(?:\s+argument)?|input|key|request\s+argument)|extra_forbidden)\b[^{};.]{0,50}\bprompt\b"#
+    return try! NSRegularExpression(pattern: pattern, options: [.caseInsensitive])
+  }()
+
+  static func isUnsupportedPromptError(status: Int, body: String) -> Bool {
+    guard status == 400 || status == 422, !body.isEmpty else { return false }
+    let range = NSRange(body.startIndex..., in: body)
+    return unsupportedPromptErrorRegex.firstMatch(in: body, range: range) != nil
+  }
 
   // Ten minutes in total covers a 25 MB upload over slow cellular plus a long decode.
   init(resourceTimeout: TimeInterval = 600) {
@@ -207,11 +223,21 @@ final class ProviderRequestTransport: NSObject, URLSessionTaskDelegate {
       }
       guard let response = response as? HTTPURLResponse else { completion(.failure(.network)); return }
       let text = (200..<300).contains(response.statusCode) ? String(data: data ?? Data(), encoding: .utf8) ?? "" : ""
+      let rawErrorBody = (response.statusCode == 400 || response.statusCode == 422)
+        ? String(decoding: (data ?? Data()).prefix(4096), as: UTF8.self)
+        : ""
+      let promptUnsupported = Self.isUnsupportedPromptError(status: response.statusCode, body: rawErrorBody)
       var safeHeaders: [String: String] = [:]
       for name in ["Content-Type", "Retry-After"] {
         if let value = response.value(forHTTPHeaderField: name) { safeHeaders[name.lowercased()] = value }
       }
-      completion(.success(ProviderTransportResponse(status: response.statusCode, body: text, url: url.absoluteString, headers: safeHeaders)))
+      completion(.success(ProviderTransportResponse(
+        status: response.statusCode,
+        body: text,
+        url: url.absoluteString,
+        headers: safeHeaders,
+        promptUnsupported: promptUnsupported
+      )))
     }
     lock.lock()
     if let stopReason = stopReasons.removeValue(forKey: requestId) {

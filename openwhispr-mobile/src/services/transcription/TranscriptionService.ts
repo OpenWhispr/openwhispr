@@ -1163,18 +1163,19 @@ export class TranscriptionService {
               },
             })
           : undefined;
-        const promptLimit = dictionaryPromptLimit(route);
-        const prompt = dictionaryReachesTranscriptionModel(route)
-          ? formatDictionaryPrompt(
-              buildDictationHintTiers(isDictationContext(request.requestContext)),
-              promptLimit,
-              {
-                sharedChars: sharedDictionaryPromptChars(promptLimit),
-                sharedWords: MAX_SHARED_KEYTERMS,
-                measure: dictionaryPromptLength(route),
-              },
-            )
-          : '';
+        let prompt = '';
+        if (dictionaryReachesTranscriptionModel(route)) {
+          const promptLimit = dictionaryPromptLimit(route);
+          prompt = formatDictionaryPrompt(
+            buildDictationHintTiers(isDictationContext(request.requestContext)),
+            promptLimit,
+            {
+              sharedChars: sharedDictionaryPromptChars(promptLimit),
+              sharedWords: MAX_SHARED_KEYTERMS,
+              measure: dictionaryPromptLength(route),
+            },
+          );
+        }
         const result = await transcribeWithProvider({
           route,
           audioUri,

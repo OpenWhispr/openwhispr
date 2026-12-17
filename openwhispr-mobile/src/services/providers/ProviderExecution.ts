@@ -27,6 +27,7 @@ import {
 } from './ProviderCredentials';
 import {
   abortError,
+  isPromptUnsupportedResponse,
   requestProviderFileNative,
   requestProviderNative,
 } from './NativeProviderTransport';
@@ -489,12 +490,14 @@ async function transcribe(
   const promptRouteKey = `${url}\0${route.modelId}`;
   const baseParameters: Record<string, string> = { model: route.modelId };
   if (input.language && input.language !== 'auto') baseParameters.language = input.language;
-  const shouldSendPrompt =
-    Boolean(input.prompt) &&
-    dictionaryReachesTranscriptionModel(route) &&
-    !(route.providerId === 'custom' && promptUnsupportedRoutes.has(promptRouteKey));
-  const parameters: Record<string, string> = shouldSendPrompt
-    ? { ...baseParameters, prompt: input.prompt! }
+  const promptToSend =
+    input.prompt &&
+    dictionaryReachesTranscriptionModel({ ...route, endpoint }) &&
+    !(route.providerId === 'custom' && promptUnsupportedRoutes.has(promptRouteKey))
+      ? input.prompt
+      : undefined;
+  const parameters: Record<string, string> = promptToSend
+    ? { ...baseParameters, prompt: promptToSend }
     : baseParameters;
   const fileName = (input.fileName || input.audioUri.split('/').pop() || 'recording.m4a').replace(
     /["\\\r\n]/g,
@@ -524,15 +527,18 @@ async function transcribe(
   let response = await upload(parameters);
   if (
     route.providerId === 'custom' &&
-    shouldSendPrompt &&
+    promptToSend &&
     !isRedirectedResponse(url, response) &&
     (response.status === 400 || response.status === 422)
   ) {
-    const errorBody = await response.text().catch(() => '');
-    if (isUnsupportedPromptError(response.status, errorBody)) {
-      promptUnsupportedRoutes.add(promptRouteKey);
-      if (input.signal?.aborted) throw abortError();
+    const promptRejected =
+      isPromptUnsupportedResponse(response) ||
+      isUnsupportedPromptError(response.status, await response.text().catch(() => ''));
+    if (promptRejected) {
       response = await upload(baseParameters);
+      if (response.ok && !isRedirectedResponse(url, response)) {
+        promptUnsupportedRoutes.add(promptRouteKey);
+      }
     }
   }
   const payload = await parseJson(checkResponse(route, url, response), route.providerId);

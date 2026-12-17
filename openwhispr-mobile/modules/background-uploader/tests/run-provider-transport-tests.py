@@ -70,6 +70,25 @@ def main():
                     self.send_response(401)
                     self.end_headers()
                     self.wfile.write(b"synthetic-sensitive-provider-error")
+                elif self.path == "/error-prompt-400":
+                    self.send_response(400)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(
+                        b'{"error":{"message":"Parakeet TDT does not take a text prompt or hotwords.","type":"BadRequestError","code":400}}'
+                    )
+                elif self.path == "/error-prompt-422":
+                    self.send_response(422)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(
+                        b'{"detail":[{"type":"extra_forbidden","loc":["body","prompt"],"msg":"Extra inputs are not permitted"}]}'
+                    )
+                elif self.path == "/error-unrelated-400":
+                    self.send_response(400)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(b'{"error":{"message":"Invalid audio file"}}')
                 else:
                     self.send_response(200)
                     self.end_headers()

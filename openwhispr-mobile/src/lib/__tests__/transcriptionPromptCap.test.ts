@@ -285,13 +285,19 @@ describe('isParakeetModel and dictionaryReachesTranscriptionModel', () => {
   it('excludes Parakeet variants and OpenRouter endpoints', (): void => {
     for (const modelId of [
       'nvidia/parakeet-tdt-0.6b-v3',
+      'nvidia/parakeet-tdt-0.6b-v3/',
+      'NVIDIA/PARAKEET-TDT-0.6B-V3',
       'parakeet-tdt-0.6b-v3',
+      'parakeet-tdt-0.6b-v3:fp16',
       'nvidia/parakeet-tdt_ctc-1.1b',
       'nvidia/parakeet-ctc-0.6b',
       'nvidia/parakeet-rnnt-1.1b',
       'parakeet_tdt_0.6b_v3',
       'sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8',
       'C:\\models\\parakeet-tdt-0.6b-v3',
+      'C:\\models\\parakeet-tdt-0.6b-v3\\',
+      'Parakeet TDT 0.6B v3',
+      'parakeet@v3',
       '  nvidia/parakeet-tdt-0.6b-v3  ',
       'parakeet',
     ]) {
@@ -326,6 +332,7 @@ describe('isParakeetModel and dictionaryReachesTranscriptionModel', () => {
       'whisper-1',
       'gpt-4o-mini-transcribe',
       'openai/whisper-large-v3',
+      'C:\\parakeet\\whisper-1',
       'parakeets-custom',
       '',
     ]) {
@@ -338,6 +345,16 @@ describe('isParakeetModel and dictionaryReachesTranscriptionModel', () => {
         }),
       ).toBe(true);
     }
+
+    expect(isParakeetModel(null)).toBe(false);
+    expect(isParakeetModel(undefined)).toBe(false);
+  });
+
+  it('handles malformed or empty endpoints safely without throwing', (): void => {
+    const malformed = { providerId: 'custom', endpoint: 'not-a-url', modelId: 'whisper-1' };
+    expect(dictionaryReachesTranscriptionModel(malformed)).toBe(true);
+    expect(dictionaryPromptLimit(malformed)).toBe(WHISPER_PROMPT_CHARS);
+    expect(dictionaryPromptLength(malformed)('привіт')).toBe(6);
   });
 });
 
@@ -350,7 +367,19 @@ describe('isUnsupportedPromptError', () => {
       ],
       [400, '{"error":{"message":"prompt is not supported by this model"}}'],
       [400, "Unsupported parameter: 'prompt'"],
+      [400, "Unknown parameter: 'prompt'"],
+      [400, "Invalid parameter: 'prompt'"],
+      [400, "got an unexpected keyword argument 'prompt'"],
+      [400, '{\n  "error": "unsupported parameter",\n  "param": "prompt"\n}'],
       [422, '{"detail":"unexpected field prompt"}'],
+      [
+        422,
+        '{"detail":[{"type":"extra_forbidden","loc":["body","prompt"],"msg":"Extra inputs are not permitted"}]}',
+      ],
+      [
+        422,
+        '{"detail":[{"loc":["body","prompt"],"msg":"extra fields not permitted","type":"value_error.extra"}]}',
+      ],
     ] as const) {
       expect(isUnsupportedPromptError(status, body)).toBe(true);
     }
@@ -360,6 +389,13 @@ describe('isUnsupportedPromptError', () => {
       [400, 'Invalid audio file'],
       [400, 'Model not found'],
       [400, 'Prompt must be less than 896 characters'],
+      [400, '{"error":"Unknown model","field":"prompt"}'],
+      [400, 'Unsupported audio format; prompt was ignored.'],
+      [400, 'Unsupported language for prompt decoding'],
+      [400, 'unknown error while processing prompt'],
+      [400, 'prompt caused an unknown error'],
+      [400, 'prompt parsing hit unexpected end of input'],
+      [400, 'Invalid parameter: language. The prompt is optional.'],
       [400, ''],
     ] as const) {
       expect(isUnsupportedPromptError(status, body)).toBe(false);

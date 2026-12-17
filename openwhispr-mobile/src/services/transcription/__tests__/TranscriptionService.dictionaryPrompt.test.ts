@@ -292,6 +292,11 @@ test('custom Parakeet and OpenRouter BYOK routes omit the dictionary prompt', as
       endpoint: 'https://openrouter.ai/api/v1',
       modelId: 'openai/gpt-transcribe',
     },
+    {
+      providerId: 'custom',
+      endpoint: 'https://openrouter.ai/api/v1',
+      modelId: 'openai/gpt-transcribe',
+    },
   ]) {
     jest.mocked(transcribeWithProvider).mockClear();
     expect(await byokPrompt(route)).toBeUndefined();

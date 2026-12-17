@@ -76,15 +76,76 @@ struct ProviderRequestTransportTests {
     precondition(responseBody == "{\"text\":\"ok\"}", "Successful response should remain available")
 
     var failedResponseBody: String?
+    var failedPromptUnsupported: Bool?
     transport.request(
       requestId: "error-check", url: URL(string: "\(baseURL)/error")!, method: "GET",
       headers: [:], body: nil, bodyFileURL: nil, timeout: 5
     ) { result in
-      if case .success(let response) = result { failedResponseBody = response.body }
+      if case .success(let response) = result {
+        failedResponseBody = response.body
+        failedPromptUnsupported = response.promptUnsupported
+      }
       semaphore.signal()
     }
     precondition(semaphore.wait(timeout: .now() + 10) == .success, "Error request timed out")
     precondition(failedResponseBody == "", "Provider error bodies must be redacted")
+    precondition(failedPromptUnsupported == false, "401 errors must not flag promptUnsupported")
+
+    for (path, expectedStatus, expectedPromptUnsupported) in [
+      ("/error-prompt-400", 400, true),
+      ("/error-prompt-422", 422, true),
+      ("/error-unrelated-400", 400, false),
+    ] {
+      var captured: ProviderTransportResponse?
+      transport.request(
+        requestId: "prompt-check-\(path)", url: URL(string: "\(baseURL)\(path)")!, method: "POST",
+        headers: [:], body: Data(), bodyFileURL: nil, timeout: 5
+      ) { result in
+        if case .success(let response) = result { captured = response }
+        semaphore.signal()
+      }
+      precondition(semaphore.wait(timeout: .now() + 10) == .success, "Prompt check \(path) timed out")
+      precondition(captured?.status == expectedStatus, "Unexpected status for \(path)")
+      precondition(captured?.body == "", "Provider error bodies must remain redacted for \(path)")
+      precondition(
+        captured?.promptUnsupported == expectedPromptUnsupported,
+        "Unexpected promptUnsupported classification for \(path)"
+      )
+    }
+
+    for (status, body) in [
+      (400, #"{"error":{"message":"Parakeet TDT does not take a text prompt or hotwords."}}"#),
+      (400, #"{"error":{"message":"prompt is not supported by this model"}}"#),
+      (400, "Unsupported parameter: 'prompt'"),
+      (400, "Invalid parameter: 'prompt'"),
+      (422, #"{"detail":"unexpected field prompt"}"#),
+      (422, #"{"detail":[{"type":"extra_forbidden","loc":["body","prompt"],"msg":"Extra inputs are not permitted"}]}"#),
+      (422, #"{"detail":[{"loc":["body","prompt"],"msg":"extra fields not permitted"}]}"#),
+      (400, "{\n  \"error\": \"unsupported parameter\",\n  \"param\": \"prompt\"\n}"),
+    ] {
+      precondition(
+        ProviderRequestTransport.isUnsupportedPromptError(status: status, body: body),
+        "Expected unsupported prompt match for \(status): \(body)"
+      )
+    }
+    for (status, body) in [
+      (500, "Parakeet TDT does not take a text prompt or hotwords."),
+      (400, "Invalid audio file"),
+      (400, "Prompt must be less than 896 characters"),
+      (400, #"{"error":"Unknown model","field":"prompt"}"#),
+      (400, "Unsupported audio format; prompt was ignored."),
+      (400, "Unsupported language for prompt decoding"),
+      (400, "unknown error while processing prompt"),
+      (400, "prompt caused an unknown error"),
+      (400, "prompt parsing hit unexpected end of input"),
+      (400, "Invalid parameter: language. The prompt is optional."),
+      (400, ""),
+    ] {
+      precondition(
+        !ProviderRequestTransport.isUnsupportedPromptError(status: status, body: body),
+        "Expected non-match for \(status): \(body)"
+      )
+    }
 
     var sameOriginRedirectStatus: Int?
     transport.request(

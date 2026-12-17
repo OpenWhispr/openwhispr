@@ -18,35 +18,43 @@ interface PromptRoute {
   endpoint: string;
 }
 
-const isGroqRoute = (route: PromptRoute): boolean =>
-  route.providerId === 'groq' || new URL(route.endpoint).hostname === 'api.groq.com';
-
-const isOpenRouterRoute = (route: PromptRoute): boolean => {
-  if (route.providerId === 'openrouter') return true;
+const matchesHost = (endpoint: string, host: string, includeSubdomains = false): boolean => {
   try {
-    const host = new URL(route.endpoint).hostname.toLowerCase();
-    return host === 'openrouter.ai' || host.endsWith('.openrouter.ai');
+    const actual = new URL(endpoint).hostname.toLowerCase();
+    return actual === host || (includeSubdomains && actual.endsWith(`.${host}`));
   } catch {
     return false;
   }
 };
 
+const isGroqRoute = (route: PromptRoute): boolean =>
+  route.providerId === 'groq' || matchesHost(route.endpoint, 'api.groq.com');
+
+const isOpenRouterRoute = (route: PromptRoute): boolean =>
+  route.providerId === 'openrouter' || matchesHost(route.endpoint, 'openrouter.ai', true);
+
 // Transducer/CTC Parakeet models (TDT, TDT-CTC, CTC, RNNT) cannot take a text
 // prompt or hotwords; servers such as vLLM's Parakeet plugin reject `prompt`
-// with HTTP 400. Mirrors desktop's dictionaryPromptCap.js.
-const PARAKEET_MODEL_RE = /(?:^|[-_.:])parakeet(?:$|[-_.:])/i;
+// with HTTP 400.
+const PARAKEET_MODEL_RE = /(?:^|[-_.:\s@])parakeet(?:$|[-_.:\s@])/i;
 
 export function isParakeetModel(modelId: string | null | undefined): boolean {
   if (typeof modelId !== 'string') return false;
-  const basename = modelId.trim().split(/[/\\]/).at(-1) ?? '';
+  const basename =
+    modelId
+      .trim()
+      .replace(/[/\\]+$/, '')
+      .split(/[/\\]/)
+      .at(-1) ?? '';
   return PARAKEET_MODEL_RE.test(basename);
 }
 
 // Matches 400/422 error bodies where a custom/self-hosted STT server explicitly
-// rejects the `prompt` field. Narrow so unrelated errors (bad audio, unknown
-// model, prompt-too-long) never trigger a retry. Mirrors desktop's dictionaryPromptCap.js.
+// rejects the `prompt` field. Kept in lockstep with
+// ProviderRequestTransport.swift's unsupportedPromptErrorRegex so native iOS
+// transport can classify while keeping raw error bodies redacted.
 const UNSUPPORTED_PROMPT_ERROR_RE =
-  /\bprompt\b.{0,40}\b(?:not\s+(?:supported|accepted|allowed)|unsupported|unrecognized|unknown|unexpected|forbidden|invalid\s+(?:field|parameter|argument))\b|\b(?:does\s+not\s+(?:take|accept|support)|unsupported|unknown|unexpected|unrecognized)\b.{0,40}\bprompt\b/i;
+  /\bprompt\b[^{};.]{0,50}\b(?:not\s+(?:supported|accepted|allowed|permitted)|unsupported|unrecognized|forbidden|(?:unknown|unexpected|invalid)\s+(?:field|parameter|param|argument|keyword|input|key))\b|\b(?:does\s+not\s+(?:take|accept|support)|(?:unsupported|unknown|unexpected|unrecognized|invalid|forbidden)\s+(?:field|parameter|param|argument|keyword(?:\s+argument)?|input|key|request\s+argument)|extra_forbidden)\b[^{};.]{0,50}\bprompt\b/i;
 
 export function isUnsupportedPromptError(status: number, body: string): boolean {
   return (
@@ -57,7 +65,7 @@ export function isUnsupportedPromptError(status: number, body: string): boolean 
 }
 
 // OpenRouter drops `prompt` on multipart /audio/transcriptions, and Parakeet
-// models do not accept text prompts at all. Mirrors desktop's dictionaryReachesTranscriptionModel.
+// models do not accept text prompts at all.
 export function dictionaryReachesTranscriptionModel(
   input: PromptRoute & { modelId: string },
 ): boolean {

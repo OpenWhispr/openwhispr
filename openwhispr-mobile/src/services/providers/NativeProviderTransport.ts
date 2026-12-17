@@ -30,17 +30,25 @@ function headersToRecord(headers: HeadersInit | undefined): Record<string, strin
   return Object.fromEntries(new Headers(headers).entries());
 }
 
+const promptUnsupportedResponses = new WeakSet<Response>();
+
+export function isPromptUnsupportedResponse(response: Response): boolean {
+  return promptUnsupportedResponses.has(response);
+}
+
 function nativeResponse(result: {
   status: number;
   body: string;
   url: string;
   headers: Record<string, string>;
+  promptUnsupported?: boolean;
 }): Response {
   const response = new Response(result.body, {
     status: result.status,
     headers: result.headers,
   });
   Object.defineProperty(response, 'url', { value: result.url });
+  if (result.promptUnsupported) promptUnsupportedResponses.add(response);
   return response;
 }
 
