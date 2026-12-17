@@ -587,7 +587,9 @@ function createNoteFilesSync({ getDatabase, getSpeakerMappings, mirror = default
     ensureFolder(folderId) {
       whenEnabled(() => {
         const location = preparePlacements().folderLocation(folderId);
-        if (location) mirror.ensureFolder(location, folderId);
+        if (!location) return;
+        mirror.ensureFolder(location, folderId);
+        reconciledContainers = null;
       });
     },
 
@@ -595,7 +597,10 @@ function createNoteFilesSync({ getDatabase, getSpeakerMappings, mirror = default
     folderPath(folderId) {
       const location = preparePlacements().folderLocation(folderId);
       if (!location) return null;
-      if (enabled) mirror.ensureFolder(location, folderId);
+      if (enabled) {
+        mirror.ensureFolder(location, folderId);
+        reconciledContainers = null;
+      }
       return mirror.getFolderPath(location);
     },
 

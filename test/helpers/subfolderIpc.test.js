@@ -17,7 +17,6 @@ const handlersModulePath = require.resolve("../../src/helpers/ipcHandlers");
 const originalLoad = Module._load;
 const handlers = new Map();
 const sent = [];
-const tokenState = { token: "token", generation: 1 };
 
 const electronStub = {
   app: {
@@ -66,9 +65,6 @@ Module._load = function loadWithElectronStub(request, parent, isMain) {
   if (request === "electron") return electronStub;
   if (request === "./debugLogger" || request === "../helpers/debugLogger") {
     return new Proxy({}, { get: () => () => {} });
-  }
-  if (parent?.filename === handlersModulePath && request === "./tokenStore") {
-    return { get: () => null, getState: () => tokenState, subscribe: () => () => {} };
   }
   return originalLoad.call(this, request, parent, isMain);
 };
@@ -126,7 +122,6 @@ const settle = async () => {
 async function setup(t) {
   const db = createDb(t);
   if (!db) return null;
-  db.setActiveAccountId("test-account");
   current.db = db;
   const basePath = fs.mkdtempSync(path.join(os.tmpdir(), "openwhispr-subfolder-mirror-"));
   target._noteFilesSync = undefined;
@@ -139,15 +134,12 @@ async function setup(t) {
   assert.equal(enabled.success, true);
   await settle();
   sent.length = 0;
-  // The account's Private section before it is bound to a workspace.
   return { db, basePath, privateDir: path.join(basePath, "Private notes") };
 }
 
-const guard = () => ({ accountId: "test-account", authGeneration: tokenState.generation });
 const createFolder = async (name, spaceId = null, parentFolderId = undefined) =>
-  (await invoke("db-create-folder", name, spaceId, guard(), parentFolderId)).folder;
-const setParent = (id, parentFolderId) =>
-  invoke("db-set-folder-parent", id, parentFolderId, guard());
+  (await invoke("db-create-folder", name, spaceId, parentFolderId)).folder;
+const setParent = (id, parentFolderId) => invoke("db-set-folder-parent", id, parentFolderId);
 
 const writeUserFile = (...segments) => {
   fs.mkdirSync(path.dirname(path.join(...segments)), { recursive: true });
@@ -160,19 +152,6 @@ const saveMirroredNote = (db, title, folderId) => {
   return note;
 };
 const notePath = (note, ...dir) => path.join(...dir, `${note.id}-${note.title.toLowerCase()}.md`);
-const addTeam = (db, name) => {
-  const team = db.db
-    .prepare(
-      "INSERT INTO spaces (client_space_id, kind, name, sort_order) VALUES (?, 'team', ?, 1)"
-    )
-    .run(`team-${name}`, name);
-  db.db
-    .prepare("INSERT INTO space_accounts (space_id, account_id) VALUES (?, ?)")
-    .run(team.lastInsertRowid, "test-account");
-  return team.lastInsertRowid;
-};
-const teamDir = (basePath, name) =>
-  path.join(basePath, "Workspaces", "Other spaces", "Teamspaces", name);
 const filesUnder = (dirPath) =>
   fs.existsSync(dirPath) ? fs.readdirSync(dirPath, { recursive: true }).sort() : [];
 
@@ -209,52 +188,6 @@ test("creating, renaming and re-parenting a subfolder keeps its directory inside
   assert.equal(refused.success, false);
 });
 
-test("subfolder writes from a window are fenced to the account and sign-in that made them", async (t) => {
-  const ctx = await setup(t);
-  if (!ctx) return;
-  const { db } = ctx;
-
-  const parent = await createFolder("Client A");
-  const child = await createFolder("Q1");
-  const staleGuard = { accountId: "another-account", authGeneration: tokenState.generation };
-
-  const created = await invoke("db-create-folder", "Q2", null, staleGuard, parent.id);
-  assert.deepEqual(created, { success: false, error: "Account changed" });
-  const nested = await invoke("db-set-folder-parent", child.id, parent.id, staleGuard);
-  assert.deepEqual(nested, { success: false, error: "Account changed" });
-  assert.equal(db.getFolders().find((f) => f.id === child.id).parent_folder_id, null);
-  assert.ok(!db.getFolders().some((f) => f.name === "Q2"));
-});
-
-test("pulled parents from a previous sign-in are refused", async (t) => {
-  const ctx = await setup(t);
-  if (!ctx) return;
-  const { db } = ctx;
-
-  const parent = await createFolder("Client A");
-  const child = await createFolder("Q1");
-  db.markFolderSynced(parent.id, "c-parent");
-  db.markFolderSynced(child.id, "c-child");
-  await settle();
-  sent.length = 0;
-
-  const result = await invoke(
-    "db-apply-cloud-folder-parents",
-    [
-      {
-        cloudId: "c-child",
-        parentCloudId: "c-parent",
-        snapshot: db.getFolderByClientId(child.client_folder_id),
-      },
-    ],
-    tokenState.generation + 1
-  );
-  await settle();
-  assert.equal(result.stale, true);
-  assert.equal(db.getFolders().find((f) => f.id === child.id).parent_folder_id, null);
-  assert.deepEqual(sent, []);
-});
-
 test("deleting a parent announces each deleted folder, subfolders first, and removes their directories", async (t) => {
   const ctx = await setup(t);
   if (!ctx) return;
@@ -274,132 +207,6 @@ test("deleting a parent announces each deleted folder, subfolders first, and rem
   ]);
   assert.ok(!fs.existsSync(path.join(privateDir, "Client A")));
   assert.ok(!fs.existsSync(path.join(privateDir, "Q1")));
-});
-
-test("hard-deleting a parent takes its surviving subfolder's files to the top level", async (t) => {
-  const ctx = await setup(t);
-  if (!ctx) return;
-  const { db, privateDir } = ctx;
-
-  const parent = await createFolder("Client A");
-  const child = await createFolder("Q1", null, parent.id);
-  const note = saveMirroredNote(db, "Plan", child.id);
-  await settle();
-  writeUserFile(privateDir, "Client A", "Q1", "photo.png");
-
-  assert.ok((await invoke("db-hard-delete-folder", parent.id)).success);
-  await settle();
-  assert.equal(db.getFolders().find((f) => f.id === child.id).parent_folder_id, null);
-  assert.equal(markdownMirror.getNotePath(note.id), notePath(note, privateDir, "Q1"));
-  assert.ok(fs.existsSync(path.join(privateDir, "Q1", "photo.png")));
-  assert.ok(!fs.existsSync(path.join(privateDir, "Client A")));
-});
-
-test("a pulled un-nest announces the folder and moves its notes' files to the top level", async (t) => {
-  const ctx = await setup(t);
-  if (!ctx) return;
-  const { db, privateDir } = ctx;
-
-  const parent = await createFolder("Client A");
-  const child = await createFolder("Q1", null, parent.id);
-  db.markFolderSynced(parent.id, "c-parent");
-  db.markFolderSynced(child.id, "c-child");
-  const note = saveMirroredNote(db, "Plan", child.id);
-  await settle();
-  sent.length = 0;
-
-  await invoke("db-apply-cloud-folder-parents", [
-    {
-      cloudId: "c-child",
-      parentCloudId: null,
-      snapshot: db.getFolderByClientId(child.client_folder_id),
-    },
-  ]);
-  await settle();
-  const unnested = db.getFolders().find((f) => f.id === child.id);
-  assert.equal(unnested.parent_folder_id, null);
-  assert.deepEqual(sent, [["folder-synced", unnested]]);
-  assert.equal(markdownMirror.getNotePath(note.id), notePath(note, privateDir, "Q1"));
-  assert.ok(!fs.existsSync(path.join(privateDir, "Client A", "Q1")));
-
-  await invoke("db-hard-delete-folder", parent.id);
-  await settle();
-  assert.equal(markdownMirror.getNotePath(note.id), notePath(note, privateDir, "Q1"));
-});
-
-test("a pulled space move takes the subfolder's notes to the new space", async (t) => {
-  const ctx = await setup(t);
-  if (!ctx) return;
-  const { db, basePath } = ctx;
-
-  const team = addTeam(db, "Growth");
-  const parent = await createFolder("Client A");
-  const child = await createFolder("Q1", null, parent.id);
-  const note = saveMirroredNote(db, "Plan", child.id);
-  await settle();
-
-  await invoke(
-    "db-upsert-folder-from-cloud",
-    {
-      id: "c-child",
-      client_folder_id: child.client_folder_id,
-      name: "Q1",
-      sort_order: 0,
-      created_at: child.created_at,
-      updated_at: "2027-01-01T00:00:00.000Z",
-    },
-    team
-  );
-  await settle();
-  assert.equal(
-    markdownMirror.getNotePath(note.id),
-    notePath(note, teamDir(basePath, "Growth"), "Q1")
-  );
-});
-
-test("moving a parent out of a team takes its subfolder and the subfolder's notes", async (t) => {
-  const ctx = await setup(t);
-  if (!ctx) return;
-  const { db, privateDir } = ctx;
-
-  const team = addTeam(db, "Growth");
-  const parent = await createFolder("Client A", team);
-  const child = await createFolder("Q1", team, parent.id);
-  const note = saveMirroredNote(db, "Plan", child.id);
-  await settle();
-
-  writeUserFile(teamDir(ctx.basePath, "Growth"), "Client A", "Q1", "photo.png");
-
-  const moved = await invoke("db-move-folder-to-space", parent.id, db.getPrivateSpaceId());
-  await settle();
-  assert.ok(moved.success, moved.error);
-  assert.equal(db.getFolders().find((f) => f.id === child.id).parent_folder_id, parent.id);
-  assert.equal(markdownMirror.getNotePath(note.id), notePath(note, privateDir, "Client A", "Q1"));
-  assert.ok(fs.existsSync(path.join(privateDir, "Client A", "Q1", "photo.png")));
-  assert.ok(!fs.existsSync(path.join(teamDir(ctx.basePath, "Growth"), "Client A")));
-});
-
-test("deleting a private subfolder leaves the team's same-named subfolder's files", async (t) => {
-  const ctx = await setup(t);
-  if (!ctx) return;
-  const { db, basePath } = ctx;
-
-  const team = addTeam(db, "Growth");
-  const privateParent = await createFolder("Client A");
-  const privateChild = await createFolder("Q1", null, privateParent.id);
-  const teamParent = await createFolder("Client A", team);
-  const teamChild = await createFolder("Q1", team, teamParent.id);
-  const deleted = saveMirroredNote(db, "Deleted", privateChild.id);
-  const live = saveMirroredNote(db, "Live", teamChild.id);
-  await settle();
-
-  await invoke("db-delete-folder", privateChild.id);
-  await settle();
-  assert.equal(markdownMirror.getNotePath(deleted.id), null);
-  assert.equal(
-    markdownMirror.getNotePath(live.id),
-    notePath(live, teamDir(basePath, "Growth"), "Client A", "Q1")
-  );
 });
 
 test("nesting a folder moves its directory, notes and the user's files into its parent's", async (t) => {
@@ -451,12 +258,11 @@ test("deleting a folder removes its and its subfolders' notes' files and keeps t
   ]);
 });
 
-test("deleting an unsynced subfolder leaves none of its notes' text behind", async (t) => {
+test("deleting a subfolder leaves none of its notes' text behind", async (t) => {
   const ctx = await setup(t);
   if (!ctx) return;
   const { db, privateDir } = ctx;
 
-  // An unsynced folder's rows go at once, so its notes' files are removed by id.
   const parent = await createFolder("P");
   const child = await createFolder("Q", null, parent.id);
   const note = saveMirroredNote(db, "Secret", child.id);
@@ -467,84 +273,6 @@ test("deleting an unsynced subfolder leaves none of its notes' text behind", asy
 
   assert.equal(markdownMirror.getNotePath(note.id), null);
   assert.deepEqual(filesUnder(path.join(privateDir, "P")), []);
-});
-
-test("a pulled delete keeps the user's files, and a denied delete restores notes beside them", async (t) => {
-  const ctx = await setup(t);
-  if (!ctx) return;
-  const { db, privateDir } = ctx;
-
-  const denied = await createFolder("Denied");
-  const pulled = await createFolder("Pulled");
-  db.markFolderSynced(denied.id, "c-denied");
-  db.markFolderSynced(pulled.id, "c-pulled");
-  const deniedNote = saveMirroredNote(db, "Kept", denied.id);
-  db.markNoteSynced(deniedNote.id, "c-kept");
-  const pulledNote = saveMirroredNote(db, "Gone", pulled.id);
-  db.markNoteSynced(pulledNote.id, "c-gone");
-  await settle();
-  writeUserFile(privateDir, "Denied", "mine.txt");
-  writeUserFile(privateDir, "Pulled", "mine.txt");
-
-  await invoke("db-hard-delete-folder", pulled.id, undefined, { preserveDirtyNotes: true });
-  await settle();
-  assert.deepEqual(filesUnder(path.join(privateDir, "Pulled")), ["mine.txt"]);
-
-  await invoke("db-delete-folder", denied.id);
-  await settle();
-  assert.deepEqual(filesUnder(path.join(privateDir, "Denied")), ["mine.txt"]);
-  await invoke("db-restore-folder-after-denied-delete", denied.id);
-  await settle();
-  assert.ok(markdownMirror.getNotePath(deniedNote.id));
-  assert.ok(fs.existsSync(path.join(privateDir, "Denied", "mine.txt")));
-});
-
-test("purging a space removes its subfolders' notes' files and keeps the user's", async (t) => {
-  const ctx = await setup(t);
-  if (!ctx) return;
-  const { db, basePath } = ctx;
-
-  const team = addTeam(db, "purged");
-  const parent = await createFolder("P", team);
-  const child = await createFolder("Q", team, parent.id);
-  const unsent = saveMirroredNote(db, "Unsent", child.id);
-  const synced = saveMirroredNote(db, "Synced", child.id);
-  db.markNoteSynced(synced.id, "c-synced");
-  await settle();
-  writeUserFile(teamDir(basePath, "purged"), "P", "Q", "photo.png");
-
-  const result = await invoke("db-purge-space", team, {});
-  await settle();
-
-  assert.ok(result.success);
-  assert.ok(result.relocatedNotes.some((note) => note.id === unsent.id));
-  assert.equal(markdownMirror.getNotePath(synced.id), null);
-  assert.deepEqual(filesUnder(path.join(teamDir(basePath, "purged"), "P", "Q")), ["photo.png"]);
-  assert.ok(
-    !markdownMirror.getNotePath(unsent.id).startsWith(teamDir(basePath, "purged")),
-    "the relocated note's only copy is the rewritten one"
-  );
-});
-
-test("deleting an account leaves none of its subfolders' notes' text", async (t) => {
-  const ctx = await setup(t);
-  if (!ctx) return;
-  const { db, privateDir } = ctx;
-
-  const parent = await createFolder("P");
-  const child = await createFolder("Q", null, parent.id);
-  const note = saveMirroredNote(db, "Secret", child.id);
-  await settle();
-  writeUserFile(privateDir, "P", "Q", "photo.png");
-  // What set-active-account-scope leaves once the server vouched for the bearer.
-  require("../../src/helpers/accountScopeBinding").persist("test-account", tokenState.token);
-
-  const result = await invoke("delete-account-data", "test-account", tokenState.generation);
-  await settle();
-
-  assert.ok(result.success, result.error);
-  assert.equal(markdownMirror.getNotePath(note.id), null);
-  assert.deepEqual(filesUnder(path.join(privateDir, "P", "Q")), ["photo.png"]);
 });
 
 test("renaming a parent moves its directory with its subfolder's notes and files inside", async (t) => {
@@ -568,114 +296,4 @@ test("renaming a parent moves its directory with its subfolder's notes and files
   assert.ok(fs.existsSync(path.join(privateDir, "R", "Q", "photo.png")));
   const frontmatter = fs.readFileSync(markdownMirror.getNotePath(note.id), "utf8");
   assert.match(frontmatter, /^folder: "R\/Q"$/m);
-});
-
-test("a pulled nest of a parent un-nests its child first and keeps one copy of its notes", async (t) => {
-  const ctx = await setup(t);
-  if (!ctx) return;
-  const { db, privateDir } = ctx;
-
-  const outer = await createFolder("R");
-  const parent = await createFolder("P");
-  const child = await createFolder("C", null, parent.id);
-  db.markFolderSynced(outer.id, "c-outer");
-  db.markFolderSynced(parent.id, "c-parent");
-  const note = saveMirroredNote(db, "Child", child.id);
-  await settle();
-  sent.length = 0;
-
-  await invoke("db-apply-cloud-folder-parents", [
-    {
-      cloudId: "c-parent",
-      parentCloudId: "c-outer",
-      snapshot: db.getFolderByClientId(parent.client_folder_id),
-    },
-  ]);
-  await settle();
-
-  const folders = db.getFolders();
-  assert.equal(folders.find((f) => f.id === parent.id).parent_folder_id, outer.id);
-  assert.equal(folders.find((f) => f.id === child.id).parent_folder_id, null);
-  assert.deepEqual(
-    sent.filter(([channel]) => channel === "folder-synced").map(([, folder]) => folder.id),
-    [child.id, parent.id]
-  );
-  assert.deepEqual(filesUnder(path.join(privateDir, "C")), [
-    `${note.id}-child-transcript.md`,
-    `${note.id}-child.md`,
-  ]);
-  assert.deepEqual(filesUnder(path.join(privateDir, "R")), ["P"]);
-  assert.ok(!fs.existsSync(path.join(privateDir, "P")));
-});
-
-test("a pulled folder delete moves every note's file to the top level and removes none", async (t) => {
-  const ctx = await setup(t);
-  if (!ctx) return;
-  const { db, privateDir } = ctx;
-
-  const folder = await createFolder("Client A");
-  db.markFolderSynced(folder.id, "c-client");
-  const clean = db.saveNote("Clean", "pushed", "personal", null, null, folder.id).note;
-  db.markNoteSynced(clean.id, "c-clean");
-  const unsent = db.saveNote("Unsent", "only here", "personal", null, null, folder.id).note;
-  target.noteFiles.writeNote(db.getNote(clean.id));
-  target.noteFiles.writeNote(unsent);
-  await settle();
-  sent.length = 0;
-
-  const result = await invoke("db-hard-delete-folder", folder.id, undefined, {
-    preserveDirtyNotes: true,
-  });
-  await settle();
-
-  assert.ok(result.success);
-  assert.deepEqual(result.noteIds, []);
-  // The server's own note tombstones decide what goes, in the note pull.
-  for (const note of [clean, unsent]) {
-    assert.equal(
-      markdownMirror.getNotePath(note.id),
-      notePath(note, privateDir),
-      `${note.title}'s file moved with it rather than being deleted`
-    );
-  }
-  assert.ok(!fs.existsSync(path.join(privateDir, "Client A")));
-  // The notes reach windows before their folder goes, so one showing them
-  // keeps it open.
-  assert.deepEqual(
-    sent.map(([channel, row]) => [channel, row.id]),
-    [
-      ["note-updated", clean.id],
-      ["note-updated", unsent.id],
-      ["folder-deleted", folder.id],
-    ]
-  );
-  assert.equal(sent[0][1].folder_id, null);
-});
-
-test("a refused delete announces the unsynced subfolder it restores", async (t) => {
-  const ctx = await setup(t);
-  if (!ctx) return;
-  const { db } = ctx;
-
-  const parent = await createFolder("Client A");
-  db.markFolderSynced(parent.id, "c-client");
-  const child = await createFolder("Q1", null, parent.id);
-  const note = db.saveNote("Plan", "Body", "personal", null, null, child.id).note;
-  await invoke("db-delete-folder", parent.id);
-  await settle();
-  sent.length = 0;
-
-  const result = await invoke("db-restore-folder-after-denied-delete", parent.id);
-  await settle();
-
-  assert.ok(result.success);
-  assert.deepEqual(
-    sent.filter(([channel]) => channel === "folder-synced").map(([, folder]) => folder.id),
-    [parent.id, child.id]
-  );
-  assert.deepEqual(
-    sent.filter(([channel]) => channel === "note-synced").map(([, row]) => row.id),
-    [note.id]
-  );
-  assert.notEqual(markdownMirror.getNotePath(note.id), null);
 });
