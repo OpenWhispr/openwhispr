@@ -411,11 +411,18 @@ function verifyUnpackedBinaries(context) {
 
   if (context.electronPlatformName === "darwin") {
     const binDir = path.join(resolveResourcesDir(context), "bin");
+    const targetArch = Arch[context.arch];
     verifyMacDesktopHelper(
       binDir,
       "macos-app-launcher",
-      Arch[context.arch],
+      targetArch,
       "npm run compile:app-launcher"
+    );
+    verifyMacDesktopHelper(
+      binDir,
+      "macos-desktop-agent",
+      targetArch,
+      "npm run compile:macos-desktop-agent"
     );
   }
 

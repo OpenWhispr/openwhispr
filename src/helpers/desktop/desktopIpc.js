@@ -1,6 +1,7 @@
 const { BrowserWindow, ipcMain: electronIpcMain, screen: electronScreen } = require("electron");
 const { parseDesktopStep } = require("./actionSchema");
 const { DesktopAppLauncher } = require("./appLauncher");
+const { DesktopObserver } = require("./desktopObserver");
 const { desktopPolicyRefusal } = require("./desktopPolicy");
 const { DesktopSafetyGate, RollingInputBuffer } = require("./desktopSafetyGate");
 const {
@@ -60,6 +61,7 @@ function registerDesktopAgentIpc({
   globeKeyManager = null,
   windowsKeyManager = null,
   appLauncher = null,
+  observer = null,
   warmCatalogOnStart = Boolean(process.versions.electron),
   executeStep = null,
   now = () => Date.now(),
@@ -69,6 +71,7 @@ function registerDesktopAgentIpc({
   const inputBuffer = new RollingInputBuffer();
   const heldModifiers = new Set();
   const launcher = appLauncher || new DesktopAppLauncher();
+  const desktopObserver = observer || new DesktopObserver({ now });
   const activeGates = new Set();
 
   if (warmCatalogOnStart) {
@@ -158,6 +161,44 @@ function registerDesktopAgentIpc({
     return { stopped: false };
   });
 
+  registerChannel("desktop-agent:start-observer", async (event, options = {}) => {
+    if (!isAllowedSender(event)) {
+      return { ok: false, reason: "unauthorized" };
+    }
+    const policyRefusal = desktopPolicyRefusal(getPolicySnapshot());
+    if (policyRefusal) {
+      return { ok: false, reason: policyRefusal };
+    }
+    return desktopObserver.start({
+      fps: typeof options?.fps === "number" ? options.fps : 2,
+      maxEdge: typeof options?.maxEdge === "number" ? options.maxEdge : 1280,
+      scopedApp: options?.scopedApp || null,
+      includeElements: options?.includeElements !== false,
+    });
+  });
+
+  registerChannel("desktop-agent:stop-observer", async (event) => {
+    if (!isAllowedSender(event)) {
+      return { ok: false, reason: "unauthorized" };
+    }
+    return desktopObserver.stop();
+  });
+
+  registerChannel("desktop-agent:get-observation", async (event, options = {}) => {
+    if (!isAllowedSender(event)) {
+      return { ok: false, reason: "unauthorized" };
+    }
+    const policyRefusal = desktopPolicyRefusal(getPolicySnapshot());
+    if (policyRefusal) {
+      return { ok: false, reason: policyRefusal };
+    }
+    return desktopObserver.getObservation({
+      maxAgeMs: typeof options?.maxAgeMs === "number" ? options.maxAgeMs : 1500,
+      forceFresh: Boolean(options?.forceFresh),
+      scopedApp: options?.scopedApp,
+    });
+  });
+
   registerChannel("desktop-agent:open-target", async (event, request = {}) => {
     if (!isAllowedSender(event)) {
       return { ok: false, reason: "unauthorized" };
@@ -232,7 +273,10 @@ function registerDesktopAgentIpc({
 
     const mode = request?.mode || "preview";
     const platform = resolveDesktopPlatform(request?.platform);
-    const activeApp = request?.scopedApp || request?.activeApp || null;
+    const latestElSnap = desktopObserver.elements.latest();
+    const activeApp =
+      request?.scopedApp || request?.activeApp || latestElSnap?.frontmostApp || null;
+    const activeBundleId = request?.activeBundleId || latestElSnap?.frontmostBundleId || null;
     const currentNow = now();
     const recentScroll = scrollRepeat.read(currentNow);
     const action = matchInstantVoiceCommand(rawText, {
@@ -365,7 +409,7 @@ function registerDesktopAgentIpc({
 
         const assessed = await gate.assessStep(step, {
           userPrompt: rawText,
-          activeBundleId: request?.activeBundleId || null,
+          activeBundleId,
         });
         const verdict = await gate.commitStep(step, assessed, { executeLive: live });
         verdicts.push(verdict);
@@ -452,11 +496,21 @@ function registerDesktopAgentIpc({
     };
   });
 
+  const resetSession = () => {
+    inputBuffer.reset();
+    heldModifiers.clear();
+    scrollRepeat.clear();
+    killswitch.reset();
+    desktopObserver.stop().catch(() => {});
+  };
+
   const dispose = () => {
     attachGlobeKeyManager(null);
     attachWindowsKeyManager(null);
     heldModifiers.clear();
     killswitch.removeAllListeners();
+    desktopObserver.stop().catch(() => {});
+    desktopObserver.destroy?.();
     if (typeof ipcMain?.removeHandler === "function") {
       for (const channel of registeredChannels) {
         ipcMain.removeHandler(channel);
@@ -470,8 +524,10 @@ function registerDesktopAgentIpc({
     inputBuffer,
     heldModifiers,
     launcher,
+    observer: desktopObserver,
     attachGlobeKeyManager,
     attachWindowsKeyManager,
+    resetSession,
     dispose,
   };
 }

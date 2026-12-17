@@ -252,6 +252,53 @@ export type InstantEvaluateResult =
       executionReason?: string;
     };
 
+export interface DesktopObservedFrame {
+  frameId: string;
+  capturedAt: number;
+  width: number;
+  height: number;
+  displayId?: number | null;
+  monitorBounds?: DesktopRect | null;
+  scaleFactor?: number;
+  cropRegion?: [number, number, number, number] | null;
+  jpegBase64: string;
+  maskedRects?: DesktopRect[];
+  scopedApp?: string | null;
+  scopedPid?: number | null;
+  elementSnapshotId?: string | null;
+  holdGeneration: number;
+  suppressedBusyChurn?: boolean;
+  busyTiles?: number[];
+}
+
+export interface DesktopObservationRequest {
+  maxAgeMs?: number;
+  forceFresh?: boolean;
+  scopedApp?: string | null;
+}
+
+export interface DesktopObservationResult {
+  ok: boolean;
+  reason?: string;
+  held?: boolean;
+  holdReason?: string | null;
+  holdGeneration?: number;
+  frame?: DesktopObservedFrame | null;
+  elements?: DesktopUiElement[];
+  elementSummary?: string;
+  frontmostApp?: string | null;
+  frontmostBundleId?: string | null;
+  windowTitle?: string | null;
+  focusedElementId?: number | null;
+}
+
+export interface DesktopObserverStartOptions {
+  fps?: number;
+  maxEdge?: number;
+  scopedApp?: string | null;
+  includeElements?: boolean;
+}
+
 export interface KillswitchTriggerEvent {
   reason: string;
   at: number;
@@ -261,6 +308,11 @@ export interface KillswitchTriggerEvent {
 export interface DesktopAgentBridge {
   evaluateInstant: (request: InstantEvaluateRequest) => Promise<InstantEvaluateResult>;
   openTarget: (request: OpenDesktopTargetRequest) => Promise<OpenDesktopTargetResult>;
+  startObserver: (
+    options?: DesktopObserverStartOptions
+  ) => Promise<{ ok: boolean; reason?: string }>;
+  stopObserver: () => Promise<{ ok: boolean; reason?: string }>;
+  getObservation: (request?: DesktopObservationRequest) => Promise<DesktopObservationResult>;
   reportEscape: () => Promise<{ triggered: boolean; stopped: boolean }>;
   getKillswitchState: () => Promise<{ stopped: boolean; reason: string | null }>;
   resetKillswitch: () => Promise<{ stopped: boolean }>;

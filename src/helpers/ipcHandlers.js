@@ -2676,6 +2676,7 @@ class IPCHandlers {
       this.googleCalendarManager?.stop();
       this.microsoftCalendarManager?.stop();
       this._remoteCalendarsStarted = false;
+      this.desktopAgent?.resetSession?.({ reason: "account_changed" });
     }
   }
 
@@ -2859,6 +2860,7 @@ class IPCHandlers {
       this.googleCalendarManager?.stop();
       this.microsoftCalendarManager?.stop();
       this._remoteCalendarsStarted = false;
+      this.desktopAgent?.resetSession?.({ reason: "account_changed" });
       for (const [property, operation] of this._remoteStreamPolicies) {
         if (operation.accountId !== accountId) continue;
         if (operation.pending) {
@@ -4989,6 +4991,7 @@ class IPCHandlers {
             productEventsFailure = error;
           }
           this._calendarAccountsChanged();
+          this.desktopAgent?.resetSession?.({ reason: "account_deleted" });
           this.audioStorageManager.deleteAudioForTranscriptions(result.deletedTranscriptionIds);
           if (Array.isArray(result.deletedCaptureFiles) && result.deletedCaptureFiles.length > 0) {
             const { deleteCaptureFiles } = require("./captureStorage");
@@ -9747,6 +9750,16 @@ class IPCHandlers {
       // A verdict still on its way is waited for below.
       const held = this.effectivePolicyManager.getCurrent();
       if (held.status === "error" || isScreenContextBlocked(held)) return null;
+      const rawInitialMode = this.desktopAgent?.guideOverlay?.mode;
+      const initialDesktopMode = typeof rawInitialMode === "string" ? rawInitialMode : "assist";
+      if (
+        initialDesktopMode !== "assist" &&
+        this.desktopAgent?.observer?.framesHeld === true &&
+        this.desktopAgent?.observer?.client?.isRunning === true &&
+        (this.desktopAgent?.observer?._config?.fps ?? 0) > 0
+      ) {
+        return null;
+      }
       const panel = this.windowManager.controlPanelWindow;
       const panelVisible =
         Boolean(panel) && !panel.isDestroyed?.() && panel.isVisible() && !panel.isMinimized();
@@ -9785,12 +9798,53 @@ class IPCHandlers {
         // A look the assistant takes mid-turn (atCursor) has no press of its own: the last
         // press's target may be on another display by now, so the cursor's display is used.
         const targetPid = options?.atCursor ? null : this.textEditMonitor?.lastTargetPid;
-        const capturePromise = Promise.resolve(
-          panelBounds ??
-            (targetPid ? this.textEditMonitor.getTargetWindowBounds?.(targetPid) : null)
-        )
-          .catch(() => null)
-          .then((targetBounds) => screenContextCapture.captureActiveDisplay(targetBounds));
+        const capturePromise = (async () => {
+          const rawObserverScoped = this.desktopAgent?.observer?._config?.scopedApp;
+          const rawOverlayScoped = this.desktopAgent?.guideOverlay?.scopedApp;
+          const activeScopedApp =
+            typeof rawObserverScoped === "string" && rawObserverScoped
+              ? rawObserverScoped
+              : typeof rawOverlayScoped === "string" && rawOverlayScoped
+                ? rawOverlayScoped
+                : null;
+          const rawActiveMode = this.desktopAgent?.guideOverlay?.mode;
+          const activeDesktopMode = typeof rawActiveMode === "string" ? rawActiveMode : "assist";
+          const useDesktopObserver =
+            !panelBounds &&
+            activeDesktopMode !== "assist" &&
+            (this.desktopAgent?.observer?.client?.isRunning === true ||
+              Boolean(activeScopedApp) ||
+              this.desktopAgent?.observer?.isAvailable?.() === true);
+          if (useDesktopObserver) {
+            const obs = await this.desktopAgent.observer
+              .getObservation({
+                maxAgeMs: 1200,
+                ...(activeScopedApp ? { scopedApp: activeScopedApp } : {}),
+              })
+              .catch(() => null);
+            const hasJpeg =
+              obs?.ok === true &&
+              typeof obs.frame?.jpegBase64 === "string" &&
+              obs.frame.jpegBase64.length > 0;
+            if (obs?.held === true || activeScopedApp) {
+              if (!hasJpeg) return null;
+            }
+            if (hasJpeg) {
+              return {
+                mediaType: "image/jpeg",
+                data: obs.frame.jpegBase64,
+                ...(typeof obs.elementSummary === "string" && obs.elementSummary
+                  ? { elementSummary: obs.elementSummary }
+                  : {}),
+              };
+            }
+          }
+          const targetBounds = await Promise.resolve(
+            panelBounds ??
+              (targetPid ? this.textEditMonitor.getTargetWindowBounds?.(targetPid) : null)
+          ).catch(() => null);
+          return screenContextCapture.captureActiveDisplay(targetBounds);
+        })();
         const appContextPromise = panelBounds
           ? Promise.resolve(null)
           : Promise.resolve(

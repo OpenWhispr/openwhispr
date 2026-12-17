@@ -1552,6 +1552,7 @@ export interface ScreenContextImage {
   mediaType: string;
   /** Base64 image bytes, no data-URL prefix. */
   data: string;
+  elementSummary?: string;
   activeWindow?: ScreenContextActiveWindow;
 }
 

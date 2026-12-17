@@ -1,0 +1,385 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const EventEmitter = require("node:events");
+const { PassThrough } = require("node:stream");
+
+const {
+  DesktopAgentClient,
+  PROTOCOL_VERSION,
+  resolveDesktopAgentBinary,
+} = require("../../src/helpers/desktop/desktopAgentClient");
+const {
+  BusyRegionGate,
+  DesktopObserver,
+  ElementSnapshotStore,
+  FrameRing,
+  ScopedFrameLeakGuard,
+  formatElementSummary,
+} = require("../../src/helpers/desktop/desktopObserver");
+const { registerDesktopAgentIpc } = require("../../src/helpers/desktop/desktopIpc");
+
+function createMockDaemonChild({ onLine } = {}) {
+  const child = new EventEmitter();
+  child.pid = 42424;
+  child.stdin = new PassThrough();
+  child.stdout = new PassThrough();
+  child.stderr = new PassThrough();
+  child.kill = () => {
+    child.emit("close", 0, "SIGTERM");
+  };
+
+  let buf = "";
+  child.stdin.on("data", (chunk) => {
+    buf += chunk.toString("utf8");
+    let idx = buf.indexOf("\n");
+    while (idx !== -1) {
+      const line = buf.slice(0, idx).trim();
+      buf = buf.slice(idx + 1);
+      if (line && onLine) {
+        onLine(JSON.parse(line), child);
+      }
+      idx = buf.indexOf("\n");
+    }
+  });
+  child.stdin.on("end", () => {
+    queueMicrotask(() => child.emit("close", 0, null));
+  });
+
+  queueMicrotask(() => {
+    child.stdout.write(
+      `${JSON.stringify({
+        type: "hello",
+        protocol: PROTOCOL_VERSION,
+        platform: "macos",
+        pid: child.pid,
+      })}\n`
+    );
+  });
+
+  return child;
+}
+
+test("DesktopAgentClient correlates NDJSON requests, emits pushed events, tracks sidecar PID, and exits on stop", async () => {
+  const trackedPids = [];
+  let activeMock = null;
+
+  const client = new DesktopAgentClient({
+    platform: "macos",
+    binaryPath: "/mock/macos-desktop-agent",
+    pidTracker: {
+      write: (pid) => trackedPids.push(["write", pid]),
+      clear: () => trackedPids.push(["clear"]),
+    },
+    spawnProcess: () => {
+      activeMock = createMockDaemonChild({
+        onLine: (msg, proc) => {
+          if (msg.type === "configure") {
+            proc.stdout.write(
+              `${JSON.stringify({ ok: true, reqId: msg.reqId, streaming: true })}\n`
+            );
+          } else if (msg.type === "snapshot") {
+            proc.stdout.write(
+              `${JSON.stringify({
+                ok: true,
+                reqId: msg.reqId,
+                frame: {
+                  type: "frame",
+                  frameId: "f1",
+                  capturedAt: 1000,
+                  width: 1280,
+                  height: 800,
+                  jpegBase64: "AAA=",
+                  elements: [{ id: 1, role: "AXButton", name: "Submit", enabled: true }],
+                },
+              })}\n`
+            );
+          }
+        },
+      });
+      return activeMock;
+    },
+  });
+
+  const frames = [];
+  client.on("frame", (f) => frames.push(f));
+
+  const started = await client.start({ fps: 2, maxEdge: 1280 });
+  assert.equal(started.ok, true);
+  assert.equal(client.isRunning, true);
+  assert.deepEqual(trackedPids[0], ["write", 42424]);
+
+  activeMock.stdout.write(
+    `${JSON.stringify({
+      type: "frame",
+      frameId: "f-stream",
+      capturedAt: 1100,
+      width: 1280,
+      height: 800,
+      jpegBase64: "BBB=",
+    })}\n`
+  );
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(frames.length, 1);
+  assert.equal(frames[0].frameId, "f-stream");
+
+  const snap = await client.snapshot();
+  assert.equal(snap.ok, true);
+  assert.equal(snap.frame.frameId, "f1");
+
+  await client.stop();
+  assert.equal(client.isRunning, false);
+  assert.deepEqual(trackedPids.at(-1), ["clear"]);
+});
+
+test("DesktopObserver enforces FrameRing capacity, holdGeneration on password holds, ScopedFrameLeakGuard, and BusyRegionGate", () => {
+  const ring = new FrameRing(3);
+  ring.push({ frameId: "f1" });
+  ring.push({ frameId: "f2" });
+  ring.push({ frameId: "f3" });
+  ring.push({ frameId: "f4" });
+  assert.equal(ring.size, 3);
+  assert.equal(ring.all()[0].frameId, "f2");
+
+  const store = new ElementSnapshotStore(4);
+  const snap = store.push({
+    snapshotId: "e1",
+    frontmostApp: "Safari",
+    windowTitle: "Dashboard",
+    focusedElementId: 2,
+    elements: [
+      {
+        id: 1,
+        role: "AXButton",
+        name: "New Issue",
+        enabled: true,
+        bounds: { x: 20, y: 40, width: 90, height: 28 },
+      },
+      {
+        id: 2,
+        role: "AXSearchField",
+        name: "Filter",
+        enabled: true,
+        bounds: { x: 140, y: 40, width: 220, height: 28 },
+      },
+    ],
+  });
+  const summary = formatElementSummary(snap);
+  assert.match(summary, /Active window: Safari — Dashboard/);
+  assert.match(summary, /#2 \[AXSearchField\] "Filter" \[focused\] @\(140,40 220x28\)/);
+
+  // ScopedFrameLeakGuard blocks >0.5% non-black pixels outside scoped window rects and blocks PID reuse
+  const guard = new ScopedFrameLeakGuard();
+  const cleanSamples = new Array(160).fill(0);
+  cleanSamples[0] = 200; // inside allowed top-left rect (0,0 400x300)
+  const okScoped = guard.verifyFrame({
+    width: 1280,
+    height: 800,
+    scopedApp: "Notes",
+    scopedPid: 900,
+    scopedProcessStart: "170000:123",
+    allowedRects: [{ x: 0, y: 0, width: 400, height: 300 }],
+    lumaGrid: { cols: 16, rows: 10, samples: cleanSamples },
+  });
+  assert.equal(okScoped.ok, true);
+
+  const reusedPid = guard.verifyFrame({
+    width: 1280,
+    height: 800,
+    scopedApp: "Notes",
+    scopedPid: 900,
+    scopedProcessStart: "170099:999",
+    allowedRects: [{ x: 0, y: 0, width: 400, height: 300 }],
+    lumaGrid: { cols: 16, rows: 10, samples: cleanSamples },
+  });
+  assert.equal(reusedPid.ok, false);
+  assert.equal(reusedPid.reason, "scoped_pid_reused");
+
+  const leakySamples = new Array(160).fill(0);
+  leakySamples[159] = 180; // bottom-right corner outside allowed rect -> 1/160 = 0.625% > 0.5%!
+  const leakyGuard = new ScopedFrameLeakGuard();
+  const leaked = leakyGuard.verifyFrame({
+    width: 1280,
+    height: 800,
+    scopedApp: "Notes",
+    scopedPid: 901,
+    scopedProcessStart: "170000:123",
+    allowedRects: [{ x: 0, y: 0, width: 400, height: 300 }],
+    lumaGrid: { cols: 16, rows: 10, samples: leakySamples },
+  });
+  assert.equal(leaked.ok, false);
+  assert.equal(leaked.reason, "scoped_frame_pixel_leak");
+
+  // BusyRegionGate suppresses localized video-tile churn while UI elements stay identical
+  const busy = new BusyRegionGate();
+  let lastEval;
+  for (let i = 0; i < 5; i += 1) {
+    lastEval = busy.evaluate([3], "ui-hash-1");
+  }
+  assert.equal(lastEval.suppressed, true);
+  assert.deepEqual(lastEval.busyTiles, [3]);
+
+  // As soon as UI elements change, BusyRegionGate lifts suppression immediately
+  const onUiChange = busy.evaluate([3], "ui-hash-2");
+  assert.equal(onUiChange.suppressed, false);
+
+  // DesktopObserver increments holdGeneration monotonically whenever frames_held fires
+  const mockClient = new EventEmitter();
+  mockClient.isAvailable = () => true;
+  mockClient.isRunning = true;
+  const observer = new DesktopObserver({ client: mockClient });
+  assert.equal(observer.holdGeneration, 0);
+  assert.equal(observer.isGenerationCurrent(0), true);
+
+  mockClient.emit("frames_held", { reason: "secure_input" });
+  assert.equal(observer.holdGeneration, 1);
+  assert.equal(observer.framesHeld, true);
+  assert.equal(observer.isGenerationCurrent(0), false);
+  assert.equal(observer.isGenerationCurrent(1), false); // still held!
+
+  mockClient.emit("frame", {
+    frameId: "f-after-hold",
+    width: 1280,
+    height: 800,
+    jpegBase64: "CCC=",
+    changedTiles: [0],
+  });
+  assert.equal(observer.framesHeld, false);
+  assert.equal(observer.isGenerationCurrent(1), true);
+});
+
+test("registerDesktopAgentIpc exposes observer start, stop, and get-observation channels with policy enforcement", async () => {
+  const handlers = new Map();
+  let policy = { success: true, status: "unmanaged", managed: false, policy: null };
+
+  const fakeClient = new EventEmitter();
+  fakeClient.isAvailable = () => true;
+  fakeClient.isRunning = false;
+  fakeClient.start = async () => {
+    fakeClient.isRunning = true;
+    return { ok: true };
+  };
+  fakeClient.stop = async () => {
+    fakeClient.isRunning = false;
+    return { ok: true };
+  };
+  fakeClient.snapshot = async () => ({
+    ok: true,
+    frame: {
+      frameId: "f-snap",
+      capturedAt: 5000,
+      width: 1280,
+      height: 800,
+      jpegBase64: "DDD=",
+      frontmostApp: "Finder",
+      windowTitle: "Downloads",
+      elements: [
+        { id: 1, role: "AXButton", name: "Share", enabled: true },
+        {
+          id: 2,
+          role: "AXSearchField",
+          placeholder: "Search",
+          value: "OpenWhispr",
+          focused: true,
+          enabled: true,
+        },
+      ],
+      focusedElementId: 2,
+    },
+  });
+
+  const observer = new DesktopObserver({ client: fakeClient, now: () => 5000 });
+  const controller = registerDesktopAgentIpc({
+    ipcMain: { handle: (ch, fn) => handlers.set(ch, fn) },
+    BrowserWindowClass: { getAllWindows: () => [] },
+    getPolicySnapshot: () => policy,
+    observer,
+    warmCatalogOnStart: false,
+  });
+
+  const startObs = handlers.get("desktop-agent:start-observer");
+  const getObs = handlers.get("desktop-agent:get-observation");
+  const stopObs = handlers.get("desktop-agent:stop-observer");
+
+  const startRes = await startObs({}, { fps: 2 });
+  assert.equal(startRes.ok, true);
+
+  const obsRes = await getObs({}, { forceFresh: true });
+  assert.equal(obsRes.ok, true);
+  assert.equal(obsRes.frame.frameId, "f-snap");
+  assert.match(obsRes.elementSummary, /#1 \[AXButton\] "Share"/);
+  assert.match(
+    obsRes.elementSummary,
+    /#2 \[AXSearchField\] "Search" value="OpenWhispr" \[focused\]/
+  );
+
+  // Fallback to Accessibility-only collectElements when Screen Recording permission is missing
+  fakeClient.snapshot = async () => ({
+    ok: false,
+    reason: "screen_recording_permission_required",
+  });
+  fakeClient.collectElements = async () => ({
+    ok: true,
+    snapshotId: "e-ax-only",
+    frontmostApp: "Slack",
+    windowTitle: "Gabe, Josh — Slack",
+    elements: [{ id: 1, role: "AXRow", name: "Gabe, Josh", enabled: true }],
+  });
+  const axFallbackObs = await getObs({}, { forceFresh: true });
+  assert.equal(axFallbackObs.ok, true);
+  assert.equal(axFallbackObs.screenRecordingRequired, true);
+  assert.equal(axFallbackObs.frontmostApp, "Slack");
+  assert.match(axFallbackObs.elementSummary, /#1 \[AXRow\] "Gabe, Josh"/);
+
+  policy = {
+    success: true,
+    status: "managed",
+    managed: true,
+    policy: { features: { agentEnabled: true, screenContextEnabled: false } },
+  };
+  const blockedObs = await getObs({}, {});
+  assert.equal(blockedObs.ok, false);
+  assert.equal(blockedObs.reason, "policy_blocked");
+
+  await stopObs({});
+  controller.dispose();
+});
+
+test(
+  "Live macos-desktop-agent native binary passes capabilities, selftest, collect_elements, and <250ms stdin-EOF auto-exit",
+  { skip: process.platform !== "darwin" },
+  async (t) => {
+    if (!resolveDesktopAgentBinary("macos")) {
+      t.skip("macos-desktop-agent binary not compiled");
+      return;
+    }
+    const client = new DesktopAgentClient({ platform: "macos" });
+
+    const caps = await client.probeCapabilities();
+    assert.equal(caps.ok, true);
+    assert.equal(caps.capabilities.protocol, PROTOCOL_VERSION);
+    assert.equal(caps.capabilities.platform, "macos");
+
+    const selfTest = await client.runSelfTest();
+    assert.equal(selfTest.ok, true);
+    assert.ok(selfTest.testsPassed >= 4);
+
+    // Verify daemon handshake, ping/pong, collect_elements serialization, and rapid stdin-EOF auto-exit
+    const started = await client.start({ fps: 0 });
+    assert.equal(started.ok, true);
+
+    const pong = await client.request("ping");
+    assert.equal(pong.ok, true);
+    assert.equal(pong.type, "pong");
+
+    const elementsReply = await client.request("collect_elements");
+    assert.equal(typeof elementsReply.ok, "boolean");
+
+    const t0 = performance.now();
+    await client.stop();
+    const stopElapsed = performance.now() - t0;
+    assert.ok(
+      stopElapsed < 250,
+      `Expected macos-desktop-agent to exit rapidly on stdin EOF, took ${stopElapsed.toFixed(1)}ms`
+    );
+  }
+);

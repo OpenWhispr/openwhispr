@@ -74,6 +74,7 @@ export type AgentState =
 export interface ChatImageAttachment {
   image: string;
   mediaType: string;
+  elementSummary?: string;
   activeWindow?: {
     appName?: string;
     windowTitle?: string;

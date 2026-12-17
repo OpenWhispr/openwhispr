@@ -1,0 +1,1844 @@
+import AppKit
+import ApplicationServices
+import Carbon
+import CoreGraphics
+import CoreMedia
+import CoreVideo
+import Darwin
+import Foundation
+import ImageIO
+@preconcurrency import ScreenCaptureKit
+
+private let PROTOCOL_VERSION = "desktop-agent-v1"
+private let LUMA_COLS = 16
+private let LUMA_ROWS = 10
+private let TILE_COLS = 4
+private let TILE_ROWS = 4
+private let MAX_AX_VISITED_NODES = 4000
+private let MAX_AX_DEPTH = 28
+private let MAX_EMITTED_ELEMENTS = 150
+
+// MARK: - Output Serialization
+
+private let stdoutLock = NSLock()
+
+func writeJsonLine(_ dict: [String: Any]) {
+    guard JSONSerialization.isValidJSONObject(dict),
+          let data = try? JSONSerialization.data(withJSONObject: dict, options: []),
+          let line = String(data: data, encoding: .utf8) else {
+        return
+    }
+    stdoutLock.lock()
+    defer { stdoutLock.unlock() }
+    print(line)
+    fflush(stdout)
+}
+
+// MARK: - Process Start-Time Verification (TOCTOU Guard)
+
+func processStartTimeKey(pid: pid_t) -> String? {
+    guard pid > 0 else { return nil }
+    var info = kinfo_proc()
+    var size = MemoryLayout<kinfo_proc>.stride
+    var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+    let status = sysctl(&mib, 4, &info, &size, nil, 0)
+    guard status == 0, size > 0 else { return nil }
+    let tv = info.kp_proc.p_starttime
+    if tv.tv_sec == 0 && tv.tv_usec == 0 { return nil }
+    return "\(tv.tv_sec):\(tv.tv_usec)"
+}
+
+// MARK: - Unicode Format Spoofing Strip
+
+func stripZeroWidthFormatChars(_ raw: String) -> String {
+    var scalars = String.UnicodeScalarView()
+    scalars.reserveCapacity(raw.unicodeScalars.count)
+    for scalar in raw.unicodeScalars {
+        let v = scalar.value
+        let isInvisibleFormat =
+            v == 0x00AD ||
+            v == 0x034F ||
+            v == 0x061C ||
+            (v >= 0x200B && v <= 0x200F) ||
+            (v >= 0x202A && v <= 0x202E) ||
+            (v >= 0x2060 && v <= 0x206F) ||
+            v == 0xFEFF
+        if !isInvisibleFormat {
+            scalars.append(scalar)
+        }
+    }
+    return String(scalars)
+        .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+}
+
+// MARK: - Crash-Safe AXManualAccessibility Ledger
+
+final class ManualAccessibilityLedger {
+    let filePath: String
+    private var optedIn = [pid_t: String]()
+    private let lock = NSLock()
+
+    init(customPath: String? = nil) {
+        if let customPath = customPath {
+            self.filePath = customPath
+        } else {
+            let uid = getuid()
+            self.filePath = (NSTemporaryDirectory() as NSString)
+                .appendingPathComponent("openwhispr-ax-manual-\(uid).ledger")
+        }
+        recoverStaleEntries()
+    }
+
+    func recoverStaleEntries() {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let content = try? String(contentsOfFile: filePath, encoding: .utf8) else { return }
+        for line in content.split(separator: "\n") {
+            let parts = line.split(separator: "=", maxSplits: 1)
+            guard parts.count == 2, let pid = Int32(parts[0]) else { continue }
+            let savedKey = String(parts[1])
+            if processStartTimeKey(pid: pid) == savedKey {
+                let appEl = AXUIElementCreateApplication(pid)
+                AXUIElementSetAttributeValue(appEl, "AXManualAccessibility" as CFString, kCFBooleanFalse)
+            }
+        }
+        try? FileManager.default.removeItem(atPath: filePath)
+    }
+
+    @discardableResult
+    func ensureEnabled(for pid: pid_t) -> Bool {
+        guard pid > 0, AXIsProcessTrusted() else { return false }
+        lock.lock()
+        defer { lock.unlock() }
+        if optedIn[pid] != nil { return false }
+        guard let startKey = processStartTimeKey(pid: pid) else { return false }
+
+        let appEl = AXUIElementCreateApplication(pid)
+        var existing: CFTypeRef?
+        let readErr = AXUIElementCopyAttributeValue(appEl, "AXManualAccessibility" as CFString, &existing)
+        if readErr == .success, let boolVal = existing as? Bool, boolVal == true {
+            return false
+        }
+
+        if AXUIElementSetAttributeValue(appEl, "AXManualAccessibility" as CFString, kCFBooleanTrue) == .success {
+            optedIn[pid] = startKey
+            persistLocked()
+            return true
+        }
+        return false
+    }
+
+    func restoreAll() {
+        lock.lock()
+        defer { lock.unlock() }
+        for (pid, startKey) in optedIn {
+            if processStartTimeKey(pid: pid) == startKey {
+                let appEl = AXUIElementCreateApplication(pid)
+                AXUIElementSetAttributeValue(appEl, "AXManualAccessibility" as CFString, kCFBooleanFalse)
+            }
+        }
+        optedIn.removeAll()
+        try? FileManager.default.removeItem(atPath: filePath)
+    }
+
+    private func persistLocked() {
+        if optedIn.isEmpty {
+            try? FileManager.default.removeItem(atPath: filePath)
+            return
+        }
+        let body = optedIn.map { "\($0.key)=\($0.value)" }.joined(separator: "\n")
+        try? body.write(toFile: filePath, atomically: true, encoding: .utf8)
+    }
+}
+
+// MARK: - Accessibility Helpers & Element Collection
+
+struct AccessibilitySnapshotResult {
+    let frontmostPid: pid_t?
+    let frontmostApp: String?
+    let frontmostBundleId: String?
+    let windowTitle: String?
+    let focusedElementId: Int?
+    let elements: [[String: Any]]
+    let passwordScreenRects: [CGRect]
+    let holdReason: String?
+}
+
+private let INTERACTIVE_AX_ROLES: Set<String> = [
+    "AXButton",
+    "AXLink",
+    "AXTextField",
+    "AXSearchField",
+    "AXTextArea",
+    "AXCheckBox",
+    "AXRadioButton",
+    "AXPopUpButton",
+    "AXComboBox",
+    "AXMenuItem",
+    "AXMenuButton",
+    "AXTab",
+    "AXRow",
+    "AXCell",
+    "AXSlider",
+    "AXIncrementor",
+    "AXDisclosureTriangle",
+    "AXColorWell",
+]
+
+private let TRANSIENT_CONTAINER_ROLES: Set<String> = [
+    "AXMenu",
+    "AXPopover",
+    "AXSheet",
+]
+
+func axString(_ el: AXUIElement, _ attr: String) -> String? {
+    var val: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(el, attr as CFString, &val) == .success,
+          let str = val as? String else {
+        return nil
+    }
+    let clean = stripZeroWidthFormatChars(str)
+    return clean.isEmpty ? nil : clean
+}
+
+func axBool(_ el: AXUIElement, _ attr: String, default defaultVal: Bool = true) -> Bool {
+    var val: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(el, attr as CFString, &val) == .success,
+          let b = val as? Bool else {
+        return defaultVal
+    }
+    return b
+}
+
+func axChildren(_ el: AXUIElement, _ attr: String = kAXChildrenAttribute as String) -> [AXUIElement] {
+    var val: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(el, attr as CFString, &val) == .success,
+          let arr = val as? [AXUIElement] else {
+        return []
+    }
+    return arr
+}
+
+func axScreenRect(_ el: AXUIElement) -> CGRect? {
+    var posRef: CFTypeRef?
+    var sizeRef: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(el, kAXPositionAttribute as CFString, &posRef) == .success,
+          AXUIElementCopyAttributeValue(el, kAXSizeAttribute as CFString, &sizeRef) == .success,
+          let posVal = posRef,
+          let sizeVal = sizeRef,
+          CFGetTypeID(posVal) == AXValueGetTypeID(),
+          CFGetTypeID(sizeVal) == AXValueGetTypeID() else {
+        return nil
+    }
+    var pt = CGPoint.zero
+    var sz = CGSize.zero
+    guard AXValueGetValue(posVal as! AXValue, .cgPoint, &pt),
+          AXValueGetValue(sizeVal as! AXValue, .cgSize, &sz),
+          sz.width > 1, sz.height > 1 else {
+        return nil
+    }
+    return CGRect(origin: pt, size: sz)
+}
+
+func isPasswordAxElement(role: String, subrole: String?, roleDesc: String?) -> Bool {
+    if role == "AXSecureTextField" || subrole == "AXSecureTextField" {
+        return true
+    }
+    if let desc = roleDesc?.lowercased(), desc.contains("secure") || desc.contains("password") {
+        return true
+    }
+    return false
+}
+
+func mapScreenRectToFrame(
+    _ screenRect: CGRect,
+    displayOrigin: CGPoint,
+    displaySizePt: CGSize,
+    frameWidth: Int,
+    frameHeight: Int
+) -> CGRect? {
+    guard displaySizePt.width > 0, displaySizePt.height > 0 else { return nil }
+    let scaleX = CGFloat(frameWidth) / displaySizePt.width
+    let scaleY = CGFloat(frameHeight) / displaySizePt.height
+    let fx = (screenRect.origin.x - displayOrigin.x) * scaleX
+    let fy = (screenRect.origin.y - displayOrigin.y) * scaleY
+    let fw = screenRect.size.width * scaleX
+    let fh = screenRect.size.height * scaleY
+    let frameBounds = CGRect(x: 0, y: 0, width: CGFloat(frameWidth), height: CGFloat(frameHeight))
+    let clipped = CGRect(x: fx, y: fy, width: fw, height: fh).intersection(frameBounds)
+    if clipped.isNull || clipped.width < 1 || clipped.height < 1 {
+        return nil
+    }
+    return clipped
+}
+
+private let SECURE_INPUT_FIELD_ROLES: Set<String> = [
+    "AXTextField",
+    "AXSecureTextField",
+    "AXSearchField",
+    "AXTextArea",
+    "AXComboBox",
+]
+
+private let CHILD_LABEL_FALLBACK_ROLES: Set<String> = [
+    "AXButton",
+    "AXLink",
+    "AXTab",
+    "AXMenuItem",
+    "AXRow",
+    "AXCell",
+    "AXRadioButton",
+]
+
+func isOwnOpenWhisprApp(_ app: NSRunningApplication, excludedPids: Set<pid_t>) -> Bool {
+    if excludedPids.contains(app.processIdentifier) {
+        return true
+    }
+    if let bundleId = app.bundleIdentifier?.lowercased(),
+       bundleId.contains("openwhispr") {
+        return true
+    }
+    if let name = app.localizedName?.lowercased(),
+       name == "openwhispr" || name == "open-whispr" {
+        return true
+    }
+    return false
+}
+
+func queryRawLiveFrontmostApplication(excludedPids: Set<pid_t> = []) -> NSRunningApplication? {
+    var appRef: CFTypeRef?
+    if AXUIElementCopyAttributeValue(
+        AXUIElementCreateSystemWide(),
+        kAXFocusedApplicationAttribute as CFString,
+        &appRef
+    ) == .success,
+       let val = appRef,
+       CFGetTypeID(val) == AXUIElementGetTypeID() {
+        var pid: pid_t = 0
+        if AXUIElementGetPid(val as! AXUIElement, &pid) == .success,
+           pid > 0,
+           let running = NSRunningApplication(processIdentifier: pid),
+           !running.isTerminated,
+           isOwnOpenWhisprApp(running, excludedPids: excludedPids) || running.activationPolicy == .regular {
+            return running
+        }
+    }
+    if let infoList = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] {
+        for entry in infoList {
+            let layer = (entry[kCGWindowLayer as String] as? Int) ?? 0
+            if layer != 0 { continue }
+            let alpha = (entry[kCGWindowAlpha as String] as? Double) ?? 1.0
+            if alpha <= 0.01 { continue }
+            guard let ownerPid = entry[kCGWindowOwnerPID as String] as? Int32,
+                  ownerPid > 0,
+                  let boundsDict = entry[kCGWindowBounds as String] as? NSDictionary,
+                  let winRect = CGRect(dictionaryRepresentation: boundsDict),
+                  winRect.width >= 80, winRect.height >= 80,
+                  let running = NSRunningApplication(processIdentifier: ownerPid),
+                  !running.isTerminated,
+                  isOwnOpenWhisprApp(running, excludedPids: excludedPids) || running.activationPolicy == .regular else {
+                continue
+            }
+            return running
+        }
+    }
+    return NSWorkspace.shared.frontmostApplication
+}
+
+func resolveActiveTargetApplication(
+    explicitTarget: NSRunningApplication?,
+    excludedPids: Set<pid_t>
+) -> NSRunningApplication? {
+    if let explicitTarget = explicitTarget {
+        return explicitTarget
+    }
+    let frontmost = queryRawLiveFrontmostApplication(excludedPids: excludedPids)
+    if let front = frontmost, !isOwnOpenWhisprApp(front, excludedPids: excludedPids) {
+        return front
+    }
+    if let infoList = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] {
+        for entry in infoList {
+            let layer = (entry[kCGWindowLayer as String] as? Int) ?? 0
+            if layer != 0 { continue }
+            let alpha = (entry[kCGWindowAlpha as String] as? Double) ?? 1.0
+            if alpha <= 0.01 { continue }
+            guard let ownerPid = entry[kCGWindowOwnerPID as String] as? Int32,
+                  !excludedPids.contains(ownerPid),
+                  let boundsDict = entry[kCGWindowBounds as String] as? NSDictionary,
+                  let winRect = CGRect(dictionaryRepresentation: boundsDict),
+                  winRect.width >= 80, winRect.height >= 80,
+                  let running = NSRunningApplication(processIdentifier: ownerPid),
+                  !running.isTerminated,
+                  running.activationPolicy == .regular,
+                  !isOwnOpenWhisprApp(running, excludedPids: excludedPids) else {
+                continue
+            }
+            return running
+        }
+    }
+    return frontmost
+}
+
+func axFallbackChildText(_ node: AXUIElement) -> String {
+    var parts: [String] = []
+    for child in axChildren(node).prefix(6) {
+        let cRole = axString(child, kAXRoleAttribute as String) ?? ""
+        let cSub = axString(child, kAXSubroleAttribute as String)
+        let cDesc = axString(child, kAXRoleDescriptionAttribute as String)
+        if isPasswordAxElement(role: cRole, subrole: cSub, roleDesc: cDesc) { continue }
+        if cRole == "AXStaticText" {
+            if let text = axString(child, kAXValueAttribute as String) ?? axString(child, kAXTitleAttribute as String) {
+                parts.append(text)
+            }
+        } else {
+            if let direct = axString(child, kAXTitleAttribute as String) ?? axString(child, kAXDescriptionAttribute as String) {
+                parts.append(direct)
+            } else {
+                for grand in axChildren(child).prefix(4) {
+                    let gRole = axString(grand, kAXRoleAttribute as String) ?? ""
+                    if gRole == "AXStaticText",
+                       let gText = axString(grand, kAXValueAttribute as String) ?? axString(grand, kAXTitleAttribute as String) {
+                        parts.append(gText)
+                    }
+                }
+            }
+        }
+        if parts.count >= 3 { break }
+    }
+    let joined = parts.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+    return joined.count > 80 ? String(joined.prefix(80)) : joined
+}
+
+func collectAccessibilitySnapshot(
+    targetApp: NSRunningApplication?,
+    excludedPids: Set<pid_t> = [],
+    displayOrigin: CGPoint,
+    displaySizePt: CGSize,
+    frameWidth: Int,
+    frameHeight: Int,
+    includeElements: Bool,
+    ledger: ManualAccessibilityLedger
+) -> AccessibilitySnapshotResult {
+    let secureInputOn = IsSecureEventInputEnabled()
+    let frontmost = queryRawLiveFrontmostApplication(excludedPids: excludedPids)
+    let app = resolveActiveTargetApplication(explicitTarget: targetApp, excludedPids: excludedPids)
+
+    guard let activeApp = app else {
+        return AccessibilitySnapshotResult(
+            frontmostPid: nil,
+            frontmostApp: nil,
+            frontmostBundleId: nil,
+            windowTitle: nil,
+            focusedElementId: nil,
+            elements: [],
+            passwordScreenRects: [],
+            holdReason: secureInputOn ? "secure_input" : nil
+        )
+    }
+
+    let pid = activeApp.processIdentifier
+    let appName = activeApp.localizedName
+    let bundleId = activeApp.bundleIdentifier
+
+    // Secure Event Input is system-wide; if another app holds foreground focus while inspecting `activeApp`, hold immediately.
+    if secureInputOn, activeApp.processIdentifier != frontmost?.processIdentifier {
+        return AccessibilitySnapshotResult(
+            frontmostPid: pid,
+            frontmostApp: appName,
+            frontmostBundleId: bundleId,
+            windowTitle: nil,
+            focusedElementId: nil,
+            elements: [],
+            passwordScreenRects: [],
+            holdReason: "secure_input"
+        )
+    }
+
+    if !AXIsProcessTrusted() {
+        return AccessibilitySnapshotResult(
+            frontmostPid: pid,
+            frontmostApp: appName,
+            frontmostBundleId: bundleId,
+            windowTitle: nil,
+            focusedElementId: nil,
+            elements: [],
+            passwordScreenRects: [],
+            holdReason: secureInputOn ? "secure_input" : nil
+        )
+    }
+
+    let newlyOptedIn = ledger.ensureEnabled(for: pid)
+    if newlyOptedIn {
+        usleep(180_000)
+    }
+    let appEl = AXUIElementCreateApplication(pid)
+
+    var passwordRects: [CGRect] = []
+    var focusedRef: CFTypeRef?
+    var focusedEl: AXUIElement?
+    if AXUIElementCopyAttributeValue(appEl, kAXFocusedUIElementAttribute as CFString, &focusedRef) == .success,
+       let fVal = focusedRef,
+       CFGetTypeID(fVal) == AXUIElementGetTypeID() {
+        focusedEl = (fVal as! AXUIElement)
+    }
+
+    if secureInputOn {
+        guard let fEl = focusedEl,
+              let fRole = axString(fEl, kAXRoleAttribute as String),
+              SECURE_INPUT_FIELD_ROLES.contains(fRole),
+              let rect = axScreenRect(fEl) else {
+            // Secure Event Input is active on macOS and the focused field bounds cannot be localized -> fail closed!
+            return AccessibilitySnapshotResult(
+                frontmostPid: pid,
+                frontmostApp: appName,
+                frontmostBundleId: bundleId,
+                windowTitle: nil,
+                focusedElementId: nil,
+                elements: [],
+                passwordScreenRects: [],
+                holdReason: "secure_input"
+            )
+        }
+        passwordRects.append(rect.insetBy(dx: -4, dy: -4))
+    }
+
+    var focusedWindowRef: CFTypeRef?
+    var windowTitle: String?
+    var rootWindows: [AXUIElement] = []
+    if AXUIElementCopyAttributeValue(appEl, kAXFocusedWindowAttribute as CFString, &focusedWindowRef) == .success,
+       let wVal = focusedWindowRef,
+       CFGetTypeID(wVal) == AXUIElementGetTypeID() {
+        let winEl = wVal as! AXUIElement
+        windowTitle = axString(winEl, kAXTitleAttribute as String)
+        rootWindows.append(winEl)
+    }
+    for win in axChildren(appEl, kAXWindowsAttribute as String) {
+        if !rootWindows.contains(where: { CFEqual($0, win) }) {
+            rootWindows.append(win)
+        }
+    }
+    if rootWindows.isEmpty && !newlyOptedIn {
+        usleep(80_000)
+        for win in axChildren(appEl, kAXWindowsAttribute as String) {
+            if !rootWindows.contains(where: { CFEqual($0, win) }) {
+                rootWindows.append(win)
+            }
+        }
+        if windowTitle == nil, let firstWin = rootWindows.first {
+            windowTitle = axString(firstWin, kAXTitleAttribute as String)
+        }
+    }
+    if windowTitle == nil, let firstWin = rootWindows.first {
+        windowTitle = axString(firstWin, kAXTitleAttribute as String)
+    }
+
+    var visited = 0
+    var rawCandidates: [(priority: Int, role: String, subrole: String?, name: String, desc: String, placeholder: String, value: String, container: String, dialog: String, layer: String, enabled: Bool, isFocused: Bool, frameRect: CGRect)] = []
+
+    func walk(
+        _ node: AXUIElement,
+        depth: Int,
+        layer: String,
+        containerName: String,
+        dialogText: String
+    ) {
+        if visited >= MAX_AX_VISITED_NODES || depth > MAX_AX_DEPTH { return }
+        visited += 1
+
+        let role = axString(node, kAXRoleAttribute as String) ?? ""
+        let subrole = axString(node, kAXSubroleAttribute as String)
+        let roleDesc = axString(node, kAXRoleDescriptionAttribute as String)
+
+        let isSecureFocusedField = secureInputOn && (focusedEl.map { CFEqual($0, node) } ?? false)
+        if isSecureFocusedField || isPasswordAxElement(role: role, subrole: subrole, roleDesc: roleDesc) {
+            if let sRect = axScreenRect(node) {
+                passwordRects.append(sRect.insetBy(dx: -4, dy: -4))
+            }
+            // Never read AXValue or descend into password / secure-input fields.
+            return
+        }
+
+        var nextLayer = layer
+        var nextDialog = dialogText
+        var nextContainer = containerName
+
+        if TRANSIENT_CONTAINER_ROLES.contains(role) {
+            nextLayer = role.replacingOccurrences(of: "AX", with: "").lowercased()
+        } else if subrole == "AXDialog" || subrole == "AXSystemDialog" {
+            nextLayer = "dialog"
+            if nextDialog.isEmpty {
+                nextDialog = axString(node, kAXTitleAttribute as String)
+                    ?? axString(node, kAXDescriptionAttribute as String)
+                    ?? "Dialog"
+            }
+        }
+
+        let title = axString(node, kAXTitleAttribute as String) ?? ""
+        let desc = axString(node, kAXDescriptionAttribute as String) ?? ""
+        if role == "AXGroup" || role == "AXToolbar" || role == "AXWindow" {
+            let groupLabel = !title.isEmpty ? title : desc
+            if !groupLabel.isEmpty {
+                nextContainer = groupLabel
+            }
+        }
+
+        let isReadoutStaticText =
+            role == "AXStaticText"
+            && !desc.isEmpty
+            && (desc.localizedCaseInsensitiveContains("field")
+                || desc.localizedCaseInsensitiveContains("display")
+                || desc.localizedCaseInsensitiveContains("result")
+                || desc.localizedCaseInsensitiveContains("status"))
+
+        if includeElements && (INTERACTIVE_AX_ROLES.contains(role) || isReadoutStaticText),
+           let sRect = axScreenRect(node),
+           let fRect = mapScreenRectToFrame(
+               sRect,
+               displayOrigin: displayOrigin,
+               displaySizePt: displaySizePt,
+               frameWidth: frameWidth,
+               frameHeight: frameHeight
+           ) {
+            let placeholder = axString(node, kAXPlaceholderValueAttribute as String) ?? ""
+            var valText = ""
+            if isReadoutStaticText || role == "AXTextField" || role == "AXSearchField" || role == "AXComboBox" || role == "AXTextArea" {
+                valText = (axString(node, kAXValueAttribute as String) ?? "")
+                if valText.count > 280 {
+                    valText = String(valText.prefix(280))
+                }
+            }
+            let enabled = axBool(node, kAXEnabledAttribute as String, default: true)
+            let isFocused = focusedEl.map { CFEqual($0, node) } ?? false
+            var primaryName = !title.isEmpty ? title : desc
+            if primaryName.isEmpty && CHILD_LABEL_FALLBACK_ROLES.contains(role) {
+                primaryName = axFallbackChildText(node)
+            }
+            let isRowRole = (role == "AXRow" || role == "AXCell")
+            let eligibleRow = !isRowRole || (!primaryName.isEmpty && sRect.height <= 120)
+
+            if eligibleRow && (!primaryName.isEmpty || !placeholder.isEmpty || role == "AXTextField" || role == "AXSearchField" || role == "AXTextArea" || isFocused) {
+                let priority = isFocused ? 0 : (nextLayer != "window" ? 1 : 2)
+                rawCandidates.append((
+                    priority: priority,
+                    role: role,
+                    subrole: subrole,
+                    name: primaryName,
+                    desc: desc,
+                    placeholder: placeholder,
+                    value: valText,
+                    container: nextContainer,
+                    dialog: nextDialog,
+                    layer: nextLayer,
+                    enabled: enabled,
+                    isFocused: isFocused,
+                    frameRect: fRect
+                ))
+            }
+        }
+
+        let children = axChildren(node)
+        // Visit transient child containers first so open menus/sheets/dialogs always win node budget
+        var transientKids: [AXUIElement] = []
+        var normalKids: [AXUIElement] = []
+        for child in children {
+            let cRole = axString(child, kAXRoleAttribute as String) ?? ""
+            let cSub = axString(child, kAXSubroleAttribute as String)
+            if TRANSIENT_CONTAINER_ROLES.contains(cRole) || cSub == "AXDialog" || cSub == "AXSystemDialog" {
+                transientKids.append(child)
+            } else {
+                normalKids.append(child)
+            }
+        }
+        for child in transientKids {
+            walk(child, depth: depth + 1, layer: nextLayer, containerName: nextContainer, dialogText: nextDialog)
+        }
+        for child in normalKids {
+            walk(child, depth: depth + 1, layer: nextLayer, containerName: nextContainer, dialogText: nextDialog)
+        }
+    }
+
+    // Walk application menu bar extras / open menus if any
+    if let menuBar = axChildren(appEl, kAXMenuBarAttribute as String).first {
+        for item in axChildren(menuBar) {
+            for openMenu in axChildren(item) {
+                walk(openMenu, depth: 1, layer: "menu", containerName: "Menu Bar", dialogText: "")
+            }
+        }
+    }
+
+    for win in rootWindows.prefix(4) {
+        walk(win, depth: 0, layer: "window", containerName: windowTitle ?? "", dialogText: "")
+    }
+
+    rawCandidates.sort { a, b in
+        if a.priority != b.priority { return a.priority < b.priority }
+        if abs(a.frameRect.origin.y - b.frameRect.origin.y) > 8 {
+            return a.frameRect.origin.y < b.frameRect.origin.y
+        }
+        return a.frameRect.origin.x < b.frameRect.origin.x
+    }
+
+    var serializedElements: [[String: Any]] = []
+    var focusedId: Int?
+    for (idx, item) in rawCandidates.prefix(MAX_EMITTED_ELEMENTS).enumerated() {
+        let elId = idx + 1
+        if item.isFocused { focusedId = elId }
+        var dict: [String: Any] = [
+            "id": elId,
+            "role": item.role,
+            "enabled": item.enabled,
+            "layer": item.layer,
+            "bounds": [
+                "x": Int(item.frameRect.origin.x.rounded()),
+                "y": Int(item.frameRect.origin.y.rounded()),
+                "width": Int(item.frameRect.size.width.rounded()),
+                "height": Int(item.frameRect.size.height.rounded()),
+            ],
+        ]
+        if let sub = item.subrole { dict["subrole"] = sub }
+        if !item.name.isEmpty { dict["name"] = item.name }
+        if !item.desc.isEmpty && item.desc != item.name { dict["description"] = item.desc }
+        if !item.placeholder.isEmpty { dict["placeholder"] = item.placeholder }
+        if !item.value.isEmpty { dict["value"] = item.value }
+        if !item.container.isEmpty { dict["containerName"] = item.container }
+        if !item.dialog.isEmpty { dict["dialogText"] = item.dialog }
+        serializedElements.append(dict)
+    }
+
+    return AccessibilitySnapshotResult(
+        frontmostPid: pid,
+        frontmostApp: appName,
+        frontmostBundleId: bundleId,
+        windowTitle: windowTitle,
+        focusedElementId: focusedId,
+        elements: serializedElements,
+        passwordScreenRects: passwordRects,
+        holdReason: nil
+    )
+}
+
+// MARK: - Bitmap Password Redaction, Luma Grid & JPEG Encoding
+
+struct ProcessedFrame {
+    let width: Int
+    let height: Int
+    let jpegBase64: String
+    let lumaSamples: [Int]
+    let maskedFrameRects: [[String: Int]]
+}
+
+func processAndEncodeFrame(
+    cgImage: CGImage,
+    maskedFrameRects: [CGRect],
+    jpegQuality: CGFloat = 0.72
+) -> ProcessedFrame? {
+    let width = cgImage.width
+    let height = cgImage.height
+    guard width > 0, height > 0 else { return nil }
+
+    let bytesPerRow = width * 4
+    var pixelBuffer = [UInt8](repeating: 0, count: height * bytesPerRow)
+    let colorSpace = CGColorSpaceCreateDeviceRGB()
+    let bitmapInfo = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+
+    let maskedMetadata: [[String: Int]] = maskedFrameRects.map { r in
+        [
+            "x": Int(r.origin.x.rounded()),
+            "y": Int(r.origin.y.rounded()),
+            "width": Int(r.size.width.rounded()),
+            "height": Int(r.size.height.rounded()),
+        ]
+    }
+
+    let finalImage: CGImage? = pixelBuffer.withUnsafeMutableBytes { rawPtr in
+        guard let baseAddr = rawPtr.baseAddress,
+              let ctx = CGContext(
+                  data: baseAddr,
+                  width: width,
+                  height: height,
+                  bitsPerComponent: 8,
+                  bytesPerRow: bytesPerRow,
+                  space: colorSpace,
+                  bitmapInfo: bitmapInfo
+              ) else {
+            return nil
+        }
+
+        ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+
+        // CoreGraphics context origin is bottom-left; convert top-left frame rects to CGContext coordinates
+        if !maskedFrameRects.isEmpty {
+            ctx.setFillColor(red: 0, green: 0, blue: 0, alpha: 1)
+            for rect in maskedFrameRects {
+                let flippedY = CGFloat(height) - rect.origin.y - rect.size.height
+                ctx.fill(CGRect(x: rect.origin.x, y: flippedY, width: rect.size.width, height: rect.size.height))
+            }
+        }
+
+        return ctx.makeImage()
+    }
+
+    guard let outImage = finalImage else { return nil }
+
+    // Sample 16x10 Rec.601 luma grid (byteOrder32Little + premultipliedFirst => BGRA in memory)
+    var lumaSamples = [Int](repeating: 0, count: LUMA_COLS * LUMA_ROWS)
+    for row in 0..<LUMA_ROWS {
+        let py = min(height - 1, max(0, Int(((Double(row) + 0.5) / Double(LUMA_ROWS)) * Double(height))))
+        for col in 0..<LUMA_COLS {
+            let px = min(width - 1, max(0, Int(((Double(col) + 0.5) / Double(LUMA_COLS)) * Double(width))))
+            let offset = py * bytesPerRow + px * 4
+            let b = Int(pixelBuffer[offset])
+            let g = Int(pixelBuffer[offset + 1])
+            let r = Int(pixelBuffer[offset + 2])
+            let luma = (77 * r + 150 * g + 29 * b) >> 8
+            lumaSamples[row * LUMA_COLS + col] = luma
+        }
+    }
+
+    let jpegData = NSMutableData()
+    guard let dest = CGImageDestinationCreateWithData(jpegData as CFMutableData, "public.jpeg" as CFString, 1, nil) else {
+        return nil
+    }
+    let options: [CFString: Any] = [kCGImageDestinationLossyCompressionQuality: jpegQuality]
+    CGImageDestinationAddImage(dest, outImage, options as CFDictionary)
+    guard CGImageDestinationFinalize(dest) else { return nil }
+
+    return ProcessedFrame(
+        width: width,
+        height: height,
+        jpegBase64: (jpegData as Data).base64EncodedString(),
+        lumaSamples: lumaSamples,
+        maskedFrameRects: maskedMetadata
+    )
+}
+
+func computeChangedTiles(previousLuma: [Int]?, currentLuma: [Int], threshold: Int = 8) -> [Int] {
+    guard let prev = previousLuma, prev.count == currentLuma.count else {
+        return Array(0..<(TILE_COLS * TILE_ROWS))
+    }
+    var changedSet = Set<Int>()
+    for row in 0..<LUMA_ROWS {
+        let tileRow = min(TILE_ROWS - 1, (row * TILE_ROWS) / LUMA_ROWS)
+        for col in 0..<LUMA_COLS {
+            let idx = row * LUMA_COLS + col
+            if abs(currentLuma[idx] - prev[idx]) >= threshold {
+                let tileCol = min(TILE_COLS - 1, (col * TILE_COLS) / LUMA_COLS)
+                changedSet.insert(tileRow * TILE_COLS + tileCol)
+            }
+        }
+    }
+    return changedSet.sorted()
+}
+
+// MARK: - Daemon Session (ScreenCaptureKit + Snapshot + AX)
+
+private final class OneShotStreamSink: NSObject, SCStreamOutput, @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<CGImage?, Never>?
+
+    init(continuation: CheckedContinuation<CGImage?, Never>) {
+        self.continuation = continuation
+    }
+
+    func finish(_ image: CGImage?) {
+        lock.lock()
+        let cont = continuation
+        continuation = nil
+        lock.unlock()
+        cont?.resume(returning: image)
+    }
+
+    func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard type == .screen,
+              let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        var cgImageOut: CGImage?
+        CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly)
+        let width = CVPixelBufferGetWidth(pixelBuffer)
+        let height = CVPixelBufferGetHeight(pixelBuffer)
+        let bytesPerRow = CVPixelBufferGetBytesPerRow(pixelBuffer)
+        if let baseAddress = CVPixelBufferGetBaseAddress(pixelBuffer) {
+            let colorSpace = CGColorSpaceCreateDeviceRGB()
+            let bitmapInfo = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+            if let ctx = CGContext(
+                data: baseAddress,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: bytesPerRow,
+                space: colorSpace,
+                bitmapInfo: bitmapInfo
+            ) {
+                cgImageOut = ctx.makeImage()
+            }
+        }
+        CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly)
+        if cgImageOut != nil {
+            finish(cgImageOut)
+        }
+    }
+}
+
+private func captureOneShotStreamImage(filter: SCContentFilter, configuration: SCStreamConfiguration) async -> CGImage? {
+    let oneShotQueue = DispatchQueue(label: "com.openwhispr.desktop-agent.oneshot")
+    let tempStream = SCStream(filter: filter, configuration: configuration, delegate: nil)
+    let image: CGImage? = await withCheckedContinuation { (cont: CheckedContinuation<CGImage?, Never>) in
+        let sink = OneShotStreamSink(continuation: cont)
+        do {
+            try tempStream.addStreamOutput(sink, type: .screen, sampleHandlerQueue: oneShotQueue)
+        } catch {
+            sink.finish(nil)
+            return
+        }
+        Task {
+            do {
+                try await tempStream.startCapture()
+                try? await Task.sleep(nanoseconds: 450_000_000)
+                sink.finish(nil)
+            } catch {
+                sink.finish(nil)
+            }
+        }
+    }
+    try? await tempStream.stopCapture()
+    return image
+}
+
+private func computeDynamicAllowedRects(
+    pid: pid_t,
+    displayOrigin: CGPoint,
+    displaySizePt: CGSize,
+    targetW: Int,
+    targetH: Int
+) -> [[String: Int]] {
+    guard let infoList = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] else {
+        return []
+    }
+    var rects: [[String: Int]] = []
+    for entry in infoList {
+        guard let ownerPid = entry[kCGWindowOwnerPID as String] as? Int32, ownerPid == pid,
+              let boundsDict = entry[kCGWindowBounds as String] as? NSDictionary,
+              let winRect = CGRect(dictionaryRepresentation: boundsDict),
+              winRect.width > 1, winRect.height > 1,
+              let mapped = mapScreenRectToFrame(
+                  winRect,
+                  displayOrigin: displayOrigin,
+                  displaySizePt: displaySizePt,
+                  frameWidth: targetW,
+                  frameHeight: targetH
+              ) else {
+            continue
+        }
+        rects.append([
+            "x": max(0, Int(mapped.origin.x.floor) - 2),
+            "y": max(0, Int(mapped.origin.y.floor) - 2),
+            "width": Int(mapped.size.width.ceil) + 4,
+            "height": Int(mapped.size.height.ceil) + 4,
+        ])
+    }
+    return rects
+}
+
+final class MacDesktopAgentDaemon: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
+    private struct ConfigSnapshot {
+        let fps: Double
+        let maxEdge: Int
+        let scopedAppName: String?
+        let includeElements: Bool
+        let displayId: UInt32
+        let displayOrigin: CGPoint
+        let displaySizePt: CGSize
+        let pinnedScopedPid: pid_t?
+        let pinnedScopedStartKey: String?
+        let streamGeneration: UInt64
+    }
+
+    private let parentPid: pid_t
+    private let ledger = ManualAccessibilityLedger()
+    private let captureQueue = DispatchQueue(label: "com.openwhispr.desktop-agent.capture")
+    private let axQueue = DispatchQueue(label: "com.openwhispr.desktop-agent.ax", qos: .userInitiated)
+    private let stateLock = NSLock()
+    private var stream: SCStream?
+    private var streamGeneration: UInt64 = 0
+    private var didShutdown = false
+    private var fps: Double = 2.0
+    private var maxEdge: Int = 1280
+    private var scopedAppName: String?
+    private var includeElements: Bool = true
+    private var previousLuma: [Int]?
+    private var frameCounter: Int = 0
+    private var elementCounter: Int = 0
+    private var activeDisplayOrigin: CGPoint
+    private var activeDisplaySizePt: CGSize
+    private var activeDisplayId: UInt32
+    private var pinnedScopedPid: pid_t?
+    private var pinnedScopedStartKey: String?
+
+    init(parentPid: pid_t) {
+        self.parentPid = parentPid
+        let mainId = CGMainDisplayID()
+        let mainBounds = CGDisplayBounds(mainId)
+        self.activeDisplayId = mainId
+        self.activeDisplayOrigin = mainBounds.origin
+        self.activeDisplaySizePt =
+            (mainBounds.size.width > 0 && mainBounds.size.height > 0)
+            ? mainBounds.size
+            : CGSize(width: 1440, height: 900)
+        super.init()
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.25)
+    }
+
+    private func snapshotConfig() -> ConfigSnapshot {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return ConfigSnapshot(
+            fps: fps,
+            maxEdge: maxEdge,
+            scopedAppName: scopedAppName,
+            includeElements: includeElements,
+            displayId: activeDisplayId,
+            displayOrigin: activeDisplayOrigin,
+            displaySizePt: activeDisplaySizePt,
+            pinnedScopedPid: pinnedScopedPid,
+            pinnedScopedStartKey: pinnedScopedStartKey,
+            streamGeneration: streamGeneration
+        )
+    }
+
+    func shutdown() {
+        var activeStream: SCStream?
+        stateLock.lock()
+        if didShutdown {
+            stateLock.unlock()
+            return
+        }
+        didShutdown = true
+        streamGeneration &+= 1
+        activeStream = stream
+        stream = nil
+        stateLock.unlock()
+
+        if let s = activeStream {
+            let sema = DispatchSemaphore(value: 0)
+            s.stopCapture { _ in sema.signal() }
+            _ = sema.wait(timeout: .now() + 0.15)
+        }
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 0.05)
+        ledger.restoreAll()
+    }
+
+    private func resolveScopedRunningApp(_ query: String) -> NSRunningApplication? {
+        let low = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !low.isEmpty else { return nil }
+        let matchesQuery: (NSRunningApplication) -> Bool = { app in
+            guard !app.isTerminated, app.activationPolicy == .regular else { return false }
+            if app.localizedName?.lowercased() == low { return true }
+            if app.bundleIdentifier?.lowercased() == low { return true }
+            if app.bundleURL?.deletingPathExtension().lastPathComponent.lowercased() == low {
+                return true
+            }
+            return false
+        }
+        var checkedPids = Set<pid_t>()
+        if let infoList = CGWindowListCopyWindowInfo([.excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] {
+            for entry in infoList {
+                guard let ownerPid = entry[kCGWindowOwnerPID as String] as? Int32,
+                      ownerPid > 0,
+                      checkedPids.insert(ownerPid).inserted,
+                      let app = NSRunningApplication(processIdentifier: ownerPid) else {
+                    continue
+                }
+                if matchesQuery(app) { return app }
+            }
+        }
+        for app in NSWorkspace.shared.runningApplications where checkedPids.insert(app.processIdentifier).inserted {
+            if matchesQuery(app) { return app }
+        }
+        return nil
+    }
+
+    private func selectTargetDisplay(content: SCShareableContent, targetPid: pid_t?) -> SCDisplay? {
+        guard !content.displays.isEmpty else { return nil }
+        let ownPids: Set<pid_t> = [getpid(), parentPid]
+        let focusPid =
+            targetPid ??
+            resolveActiveTargetApplication(explicitTarget: nil, excludedPids: ownPids)?.processIdentifier
+        if let pid = focusPid {
+            let candidateWindows = content.windows.filter {
+                $0.owningApplication?.processID == pid && $0.isOnScreen && $0.frame.width > 1 && $0.frame.height > 1
+            }
+            var bestDisplay: SCDisplay?
+            var bestArea: CGFloat = 0
+            for disp in content.displays {
+                let dBounds = CGDisplayBounds(disp.displayID)
+                var overlap: CGFloat = 0
+                for win in candidateWindows {
+                    let inter = dBounds.intersection(win.frame)
+                    if !inter.isNull {
+                        overlap += inter.width * inter.height
+                    }
+                }
+                if overlap > bestArea {
+                    bestArea = overlap
+                    bestDisplay = disp
+                }
+            }
+            if let chosen = bestDisplay {
+                return chosen
+            }
+        }
+        let mainId = CGMainDisplayID()
+        return content.displays.first(where: { $0.displayID == mainId }) ?? content.displays.first
+    }
+
+    func configure(dict: [String: Any], reqId: String?) {
+        var myGen: UInt64 = 0
+        stateLock.lock()
+        if let f = dict["fps"] as? Double { fps = max(0.0, min(8.0, f)) }
+        else if let fInt = dict["fps"] as? Int { fps = max(0.0, min(8.0, Double(fInt))) }
+        if let edge = dict["maxEdge"] as? Int, edge >= 320, edge <= 2560 { maxEdge = edge }
+        if let inc = dict["includeElements"] as? Bool { includeElements = inc }
+        if dict.keys.contains("scopedApp") {
+            let nextScope = (dict["scopedApp"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let normalizedScope = (nextScope?.isEmpty == false) ? nextScope : nil
+            if normalizedScope != scopedAppName {
+                scopedAppName = normalizedScope
+                pinnedScopedPid = nil
+                pinnedScopedStartKey = nil
+                previousLuma = nil
+            }
+        }
+        streamGeneration &+= 1
+        myGen = streamGeneration
+        stateLock.unlock()
+
+        Task {
+            let result = await restartStreamIfNeeded(expectedGen: myGen)
+            if let reqId = reqId {
+                var reply = result
+                reply["reqId"] = reqId
+                writeJsonLine(reply)
+            }
+        }
+    }
+
+    private func restartStreamIfNeeded(expectedGen: UInt64) async -> [String: Any] {
+        let (existingStream, targetFps, targetMaxEdge, currentScope, abortedEarly) =
+            stateLock.withLock { () -> (SCStream?, Double, Int, String?, Bool) in
+                let prev = stream
+                stream = nil
+                return (
+                    prev,
+                    fps,
+                    maxEdge,
+                    scopedAppName,
+                    didShutdown || streamGeneration != expectedGen
+                )
+            }
+
+        if let existing = existingStream {
+            try? await existing.stopCapture()
+        }
+        if abortedEarly {
+            return ["ok": true, "streaming": false, "superseded": true]
+        }
+        guard targetFps > 0 else {
+            return ["ok": true, "streaming": false]
+        }
+
+        guard CGPreflightScreenCaptureAccess() else {
+            return ["ok": false, "reason": "screen_recording_permission_required"]
+        }
+
+        do {
+            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            let targetRunning = currentScope.flatMap { resolveScopedRunningApp($0) }
+            guard let display = selectTargetDisplay(content: content, targetPid: targetRunning?.processIdentifier) else {
+                return ["ok": false, "reason": "no_display_found"]
+            }
+
+            let filterResult = buildContentFilter(content: content, display: display, scopeOverride: currentScope)
+            guard let filter = filterResult.filter else {
+                let pendingReason = filterResult.errorReason ?? "scoped_app_not_running"
+                if pendingReason == "scoped_app_not_running" || pendingReason == "scoped_app_no_visible_windows" {
+                    scheduleScopedStreamRetry(expectedGen: expectedGen)
+                    return [
+                        "ok": true,
+                        "streaming": false,
+                        "pendingScope": currentScope ?? "",
+                        "reason": pendingReason,
+                    ]
+                }
+                return ["ok": false, "reason": pendingReason]
+            }
+
+            let scale = min(1.0, Double(targetMaxEdge) / Double(max(display.width, display.height)))
+            let targetW = max(2, Int((Double(display.width) * scale).rounded()))
+            let targetH = max(2, Int((Double(display.height) * scale).rounded()))
+            let bounds = CGDisplayBounds(display.displayID)
+
+            let cfg = SCStreamConfiguration()
+            cfg.width = targetW
+            cfg.height = targetH
+            cfg.pixelFormat = kCVPixelFormatType_32BGRA
+            cfg.showsCursor = false
+            cfg.backgroundColor = .black
+            cfg.minimumFrameInterval = CMTime(seconds: 1.0 / targetFps, preferredTimescale: 600)
+
+            let newStream = SCStream(filter: filter, configuration: cfg, delegate: self)
+            try newStream.addStreamOutput(self, type: .screen, sampleHandlerQueue: captureQueue)
+            try await newStream.startCapture()
+
+            let shouldDiscard: Bool = stateLock.withLock {
+                if didShutdown || streamGeneration != expectedGen {
+                    return true
+                }
+                activeDisplayId = display.displayID
+                activeDisplayOrigin = bounds.origin
+                activeDisplaySizePt = bounds.size
+                stream = newStream
+                return false
+            }
+
+            if shouldDiscard {
+                try? await newStream.stopCapture()
+                return ["ok": true, "streaming": false, "superseded": true]
+            }
+
+            // Quiet-stream startup kick on macOS 14+ so static desktops immediately populate FrameRing
+            if #available(macOS 14.0, *) {
+                captureQueue.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                    guard let self = self else { return }
+                    self.stateLock.lock()
+                    let needsKick = !self.didShutdown && self.streamGeneration == expectedGen && self.frameCounter == 0 && self.stream != nil
+                    self.stateLock.unlock()
+                    guard needsKick else { return }
+                    Task {
+                        if let image = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg) {
+                            self.captureQueue.async {
+                                self.handleCapturedCGImage(image)
+                            }
+                        }
+                    }
+                }
+            }
+
+            return ["ok": true, "streaming": true, "width": targetW, "height": targetH]
+        } catch {
+            return ["ok": false, "reason": "stream_start_failed", "message": error.localizedDescription]
+        }
+    }
+
+    private func scheduleScopedStreamRetry(expectedGen: UInt64) {
+        captureQueue.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            guard let self = self else { return }
+            let shouldRetry: Bool = self.stateLock.withLock {
+                !self.didShutdown &&
+                    self.streamGeneration == expectedGen &&
+                    self.fps > 0 &&
+                    self.stream == nil &&
+                    self.scopedAppName != nil
+            }
+            guard shouldRetry else { return }
+            Task {
+                _ = await self.restartStreamIfNeeded(expectedGen: expectedGen)
+            }
+        }
+    }
+
+    private struct FilterSelection {
+        let filter: SCContentFilter?
+        let scopedPid: pid_t?
+        let errorReason: String?
+    }
+
+    private func buildContentFilter(
+        content: SCShareableContent,
+        display: SCDisplay,
+        scopeOverride: String?
+    ) -> FilterSelection {
+        let ownPids: Set<pid_t> = [getpid(), parentPid]
+
+        if let scope = scopeOverride {
+            guard let running = resolveScopedRunningApp(scope) else {
+                return FilterSelection(filter: nil, scopedPid: nil, errorReason: "scoped_app_not_running")
+            }
+            let pid = running.processIdentifier
+            guard let startKey = processStartTimeKey(pid: pid) else {
+                return FilterSelection(filter: nil, scopedPid: nil, errorReason: "scoped_app_exited")
+            }
+
+            stateLock.lock()
+            if let pinnedPid = pinnedScopedPid, pinnedPid == pid,
+               let pinnedKey = pinnedScopedStartKey, pinnedKey != startKey {
+                stateLock.unlock()
+                return FilterSelection(filter: nil, scopedPid: nil, errorReason: "scoped_pid_reused")
+            }
+            pinnedScopedPid = pid
+            pinnedScopedStartKey = startKey
+            stateLock.unlock()
+
+            let appWindows = content.windows.filter { win in
+                win.owningApplication?.processID == pid && win.isOnScreen && win.frame.width > 1 && win.frame.height > 1
+            }
+            guard !appWindows.isEmpty else {
+                return FilterSelection(filter: nil, scopedPid: pid, errorReason: "scoped_app_no_visible_windows")
+            }
+            if let scApp = content.applications.first(where: { $0.processID == pid }) {
+                let filter = SCContentFilter(display: display, including: [scApp], exceptingWindows: [])
+                return FilterSelection(filter: filter, scopedPid: pid, errorReason: nil)
+            }
+            let filter = SCContentFilter(display: display, including: appWindows)
+            return FilterSelection(filter: filter, scopedPid: pid, errorReason: nil)
+        }
+
+        let excludedWindows = content.windows.filter { win in
+            guard let ownerPid = win.owningApplication?.processID else { return false }
+            return ownPids.contains(ownerPid)
+        }
+        let filter = SCContentFilter(display: display, excludingWindows: excludedWindows)
+        return FilterSelection(filter: filter, scopedPid: nil, errorReason: nil)
+    }
+
+    func captureImmediateSnapshot(options: [String: Any] = [:], reqId: String) {
+        guard CGPreflightScreenCaptureAccess() else {
+            writeJsonLine(["ok": false, "reqId": reqId, "reason": "screen_recording_permission_required"])
+            return
+        }
+
+        let cfgSnap = snapshotConfig()
+        let reqMaxEdge: Int = {
+            if let edge = options["maxEdge"] as? Int, edge >= 320, edge <= 2560 { return edge }
+            return cfgSnap.maxEdge
+        }()
+        let reqIncludeElements: Bool = (options["includeElements"] as? Bool) ?? cfgSnap.includeElements
+        let reqScope: String? = {
+            if options.keys.contains("scopedApp") {
+                let raw = (options["scopedApp"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                return (raw?.isEmpty == false) ? raw : nil
+            }
+            return cfgSnap.scopedAppName
+        }()
+
+        Task {
+            do {
+                let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+                let targetRunning = reqScope.flatMap { resolveScopedRunningApp($0) }
+                guard let display = selectTargetDisplay(content: content, targetPid: targetRunning?.processIdentifier) else {
+                    writeJsonLine(["ok": false, "reqId": reqId, "reason": "no_display_found"])
+                    return
+                }
+
+                let filterRes = buildContentFilter(content: content, display: display, scopeOverride: reqScope)
+                guard let filter = filterRes.filter else {
+                    writeJsonLine([
+                        "ok": false,
+                        "reqId": reqId,
+                        "reason": filterRes.errorReason ?? "scoped_app_not_running",
+                    ])
+                    return
+                }
+
+                let scale = min(1.0, Double(reqMaxEdge) / Double(max(display.width, display.height)))
+                let targetW = max(2, Int((Double(display.width) * scale).rounded()))
+                let targetH = max(2, Int((Double(display.height) * scale).rounded()))
+                let bounds = CGDisplayBounds(display.displayID)
+
+                let (pinnedPid, pinnedKey) = stateLock.withLock { () -> (pid_t?, String?) in
+                    activeDisplayId = display.displayID
+                    activeDisplayOrigin = bounds.origin
+                    activeDisplaySizePt = bounds.size
+                    return (pinnedScopedPid, pinnedScopedStartKey)
+                }
+
+                let cfg = SCStreamConfiguration()
+                cfg.width = targetW
+                cfg.height = targetH
+                cfg.pixelFormat = kCVPixelFormatType_32BGRA
+                cfg.showsCursor = false
+                cfg.backgroundColor = .black
+
+                var cgImg: CGImage?
+                if #available(macOS 14.0, *) {
+                    cgImg = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: cfg)
+                } else {
+                    cgImg = await captureOneShotStreamImage(filter: filter, configuration: cfg)
+                }
+
+                guard let capturedImage = cgImg else {
+                    writeJsonLine(["ok": false, "reqId": reqId, "reason": "capture_failed"])
+                    return
+                }
+
+                // Post-capture TOCTOU check for scoped process identity
+                if reqScope != nil,
+                   let pid = pinnedPid,
+                   let expectedKey = pinnedKey,
+                   processStartTimeKey(pid: pid) != expectedKey {
+                    writeJsonLine(["ok": false, "reqId": reqId, "held": true, "reason": "scoped_pid_reused"])
+                    return
+                }
+
+                let built = buildFrameEnvelope(
+                    from: capturedImage,
+                    forceEmitEvenIfUnchanged: true,
+                    scopeOverride: reqScope,
+                    includeElementsOverride: reqIncludeElements
+                )
+                if let holdReason = built.holdReason {
+                    writeJsonLine(["ok": false, "reqId": reqId, "held": true, "reason": holdReason])
+                } else if let frameDict = built.frame {
+                    writeJsonLine(["ok": true, "reqId": reqId, "frame": frameDict])
+                } else {
+                    writeJsonLine(["ok": false, "reqId": reqId, "reason": "encode_failed"])
+                }
+            } catch {
+                writeJsonLine([
+                    "ok": false,
+                    "reqId": reqId,
+                    "reason": "snapshot_failed",
+                    "message": error.localizedDescription,
+                ])
+            }
+        }
+    }
+
+    func collectElementsOnly(reqId: String) {
+        axQueue.async { [weak self] in
+            guard let self = self else { return }
+            let cfg = self.snapshotConfig()
+            let targetRunningApp = cfg.scopedAppName.flatMap { self.resolveScopedRunningApp($0) }
+            let dispW = max(2.0, Double(cfg.displaySizePt.width))
+            let dispH = max(2.0, Double(cfg.displaySizePt.height))
+            let scale = min(1.0, Double(cfg.maxEdge) / max(dispW, dispH))
+            let targetW = max(2, Int((dispW * scale).rounded()))
+            let targetH = max(2, Int((dispH * scale).rounded()))
+
+            let snap = collectAccessibilitySnapshot(
+                targetApp: targetRunningApp,
+                excludedPids: [getpid(), self.parentPid],
+                displayOrigin: cfg.displayOrigin,
+                displaySizePt: cfg.displaySizePt,
+                frameWidth: targetW,
+                frameHeight: targetH,
+                includeElements: true,
+                ledger: self.ledger
+            )
+            if let hold = snap.holdReason {
+                writeJsonLine(["ok": false, "reqId": reqId, "held": true, "reason": hold])
+                return
+            }
+
+            self.stateLock.lock()
+            self.elementCounter += 1
+            let elCounter = self.elementCounter
+            self.stateLock.unlock()
+
+            var reply: [String: Any] = [
+                "ok": true,
+                "reqId": reqId,
+                "snapshotId": "e\(elCounter)",
+                "axPermissionGranted": AXIsProcessTrusted(),
+                "elements": snap.elements,
+            ]
+            if let fPid = snap.frontmostPid { reply["frontmostPid"] = Int(fPid) }
+            if let fApp = snap.frontmostApp { reply["frontmostApp"] = fApp }
+            if let fBundle = snap.frontmostBundleId { reply["frontmostBundleId"] = fBundle }
+            if let wTitle = snap.windowTitle { reply["windowTitle"] = wTitle }
+            if let focusId = snap.focusedElementId { reply["focusedElementId"] = focusId }
+            writeJsonLine(reply)
+        }
+    }
+
+    func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard type == .screen,
+              let pixelBuffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+
+        var cgImageOut: CGImage?
+        CVPixelBufferLockBaseAddress(pixelBuffer, .readOnly)
+        let width = CVPixelBufferGetWidth(pixelBuffer)
+        let height = CVPixelBufferGetHeight(pixelBuffer)
+        let bytesPerRow = CVPixelBufferGetBytesPerRow(pixelBuffer)
+        if let baseAddress = CVPixelBufferGetBaseAddress(pixelBuffer) {
+            let colorSpace = CGColorSpaceCreateDeviceRGB()
+            let bitmapInfo = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+            if let ctx = CGContext(
+                data: baseAddress,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: bytesPerRow,
+                space: colorSpace,
+                bitmapInfo: bitmapInfo
+            ) {
+                cgImageOut = ctx.makeImage()
+            }
+        }
+        CVPixelBufferUnlockBaseAddress(pixelBuffer, .readOnly)
+
+        if let cgImage = cgImageOut {
+            handleCapturedCGImage(cgImage)
+        }
+    }
+
+    private func handleCapturedCGImage(_ cgImage: CGImage) {
+        let cfg = snapshotConfig()
+        if cfg.scopedAppName != nil,
+           let pid = cfg.pinnedScopedPid,
+           let expectedKey = cfg.pinnedScopedStartKey,
+           processStartTimeKey(pid: pid) != expectedKey {
+            writeJsonLine(["type": "frames_held", "reason": "scoped_pid_reused"])
+            return
+        }
+
+        let built = buildFrameEnvelope(from: cgImage, forceEmitEvenIfUnchanged: false)
+        if let holdReason = built.holdReason {
+            writeJsonLine(["type": "frames_held", "reason": holdReason])
+        } else if let frameDict = built.frame {
+            writeJsonLine(frameDict)
+        }
+    }
+
+    private func buildFrameEnvelope(
+        from cgImage: CGImage,
+        forceEmitEvenIfUnchanged: Bool,
+        scopeOverride: String? = nil,
+        includeElementsOverride: Bool? = nil
+    ) -> (frame: [String: Any]?, holdReason: String?) {
+        let cfg = snapshotConfig()
+        let effectiveScope = scopeOverride ?? cfg.scopedAppName
+        let effectiveIncludeElements = includeElementsOverride ?? cfg.includeElements
+        let targetRunningApp = effectiveScope.flatMap { resolveScopedRunningApp($0) }
+
+        let axSnap = collectAccessibilitySnapshot(
+            targetApp: targetRunningApp,
+            excludedPids: [getpid(), parentPid],
+            displayOrigin: cfg.displayOrigin,
+            displaySizePt: cfg.displaySizePt,
+            frameWidth: cgImage.width,
+            frameHeight: cgImage.height,
+            includeElements: effectiveIncludeElements,
+            ledger: ledger
+        )
+
+        if let hold = axSnap.holdReason {
+            return (nil, hold)
+        }
+
+        let maskedFrameRects: [CGRect] = axSnap.passwordScreenRects.compactMap { sRect in
+            mapScreenRectToFrame(
+                sRect,
+                displayOrigin: cfg.displayOrigin,
+                displaySizePt: cfg.displaySizePt,
+                frameWidth: cgImage.width,
+                frameHeight: cgImage.height
+            )
+        }
+
+        guard let encoded = processAndEncodeFrame(cgImage: cgImage, maskedFrameRects: maskedFrameRects) else {
+            return (nil, nil)
+        }
+
+        stateLock.lock()
+        let changedTiles = computeChangedTiles(previousLuma: previousLuma, currentLuma: encoded.lumaSamples)
+        if !forceEmitEvenIfUnchanged && previousLuma != nil && changedTiles.isEmpty {
+            stateLock.unlock()
+            return (nil, nil)
+        }
+        previousLuma = encoded.lumaSamples
+        frameCounter += 1
+        elementCounter += 1
+        let fNum = frameCounter
+        let eNum = elementCounter
+        let pinnedPid = pinnedScopedPid
+        let pinnedKey = pinnedScopedStartKey
+        stateLock.unlock()
+
+        let nowMs = Int64((Date().timeIntervalSince1970 * 1000.0).rounded())
+        let elId = "e\(eNum)"
+
+        let backingScale: Double = {
+            for screen in NSScreen.screens {
+                if let num = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? UInt32,
+                   num == cfg.displayId {
+                    return Double(screen.backingScaleFactor)
+                }
+            }
+            return Double(NSScreen.main?.backingScaleFactor ?? 1.0)
+        }()
+
+        var dict: [String: Any] = [
+            "type": "frame",
+            "frameId": "f\(fNum)",
+            "elementSnapshotId": elId,
+            "capturedAt": nowMs,
+            "width": encoded.width,
+            "height": encoded.height,
+            "displayId": Int(cfg.displayId),
+            "scaleFactor": backingScale,
+            "axPermissionGranted": AXIsProcessTrusted(),
+            "monitorBounds": [
+                "x": Int(cfg.displayOrigin.x.rounded()),
+                "y": Int(cfg.displayOrigin.y.rounded()),
+                "width": Int(cfg.displaySizePt.width.rounded()),
+                "height": Int(cfg.displaySizePt.height.rounded()),
+            ],
+            "jpegBase64": encoded.jpegBase64,
+            "maskedRects": encoded.maskedFrameRects,
+            "changedTiles": changedTiles,
+            "lumaGrid": [
+                "cols": LUMA_COLS,
+                "rows": LUMA_ROWS,
+                "samples": encoded.lumaSamples,
+            ],
+            "elements": axSnap.elements,
+        ]
+        if let fPid = axSnap.frontmostPid { dict["frontmostPid"] = Int(fPid) }
+        if let fApp = axSnap.frontmostApp { dict["frontmostApp"] = fApp }
+        if let fBundle = axSnap.frontmostBundleId { dict["frontmostBundleId"] = fBundle }
+        if let wTitle = axSnap.windowTitle { dict["windowTitle"] = wTitle }
+        if let focusId = axSnap.focusedElementId { dict["focusedElementId"] = focusId }
+        if let scope = effectiveScope {
+            dict["scopedApp"] = scope
+            let resolvedPid = pinnedPid ?? targetRunningApp?.processIdentifier
+            if let sPid = resolvedPid {
+                dict["scopedPid"] = Int(sPid)
+                dict["allowedRects"] = computeDynamicAllowedRects(
+                    pid: sPid,
+                    displayOrigin: cfg.displayOrigin,
+                    displaySizePt: cfg.displaySizePt,
+                    targetW: encoded.width,
+                    targetH: encoded.height
+                )
+            } else {
+                dict["allowedRects"] = [[String: Int]]()
+            }
+            if let sKey = pinnedKey { dict["scopedProcessStart"] = sKey }
+        }
+
+        return (dict, nil)
+    }
+}
+
+private extension CGFloat {
+    var floor: CGFloat { Foundation.floor(self) }
+    var ceil: CGFloat { Foundation.ceil(self) }
+}
+
+// MARK: - Deterministic CI Self-Test (--selftest)
+
+func runSelfTest() -> Never {
+    var passed = 0
+
+    // 1. Format-character sanitization
+    let spoofed = "Pay\u{200B}ment\u{202E} Button\u{FEFF}"
+    guard stripZeroWidthFormatChars(spoofed) == "Payment Button" else {
+        writeJsonLine(["ok": false, "failedTest": "format_char_strip"])
+        exit(1)
+    }
+    passed += 1
+
+    // 2. sysctl process start-time verification
+    guard let ownStart = processStartTimeKey(pid: getpid()), !ownStart.isEmpty,
+          processStartTimeKey(pid: -1) == nil else {
+        writeJsonLine(["ok": false, "failedTest": "process_start_time"])
+        exit(1)
+    }
+    passed += 1
+
+    // 3. Password rect solid-black pixel masking BEFORE JPEG encoding + luma grid diff
+    let testW = 320
+    let testH = 200
+    let colorSpace = CGColorSpaceCreateDeviceRGB()
+    let bmpInfo = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+    guard let srcCtx = CGContext(
+        data: nil,
+        width: testW,
+        height: testH,
+        bitsPerComponent: 8,
+        bytesPerRow: testW * 4,
+        space: colorSpace,
+        bitmapInfo: bmpInfo
+    ) else {
+        writeJsonLine(["ok": false, "failedTest": "cgcontext_init"])
+        exit(1)
+    }
+    srcCtx.setFillColor(red: 0.85, green: 0.85, blue: 0.9, alpha: 1.0)
+    srcCtx.fill(CGRect(x: 0, y: 0, width: testW, height: testH))
+    guard let syntheticImage = srcCtx.makeImage() else {
+        writeJsonLine(["ok": false, "failedTest": "cgimage_create"])
+        exit(1)
+    }
+
+    let secretRect = CGRect(x: 0, y: 0, width: 160, height: 100)
+    guard let encoded = processAndEncodeFrame(cgImage: syntheticImage, maskedFrameRects: [secretRect]),
+          !encoded.jpegBase64.isEmpty,
+          encoded.lumaSamples.count == LUMA_COLS * LUMA_ROWS else {
+        writeJsonLine(["ok": false, "failedTest": "frame_encode"])
+        exit(1)
+    }
+
+    // Top-left quadrant (cols 0..7, rows 0..4) was masked black -> luma must be 0, unmasked bottom-right > 180
+    let maskedSample = encoded.lumaSamples[1 * LUMA_COLS + 2]
+    let unmaskedSample = encoded.lumaSamples[8 * LUMA_COLS + 12]
+    guard maskedSample == 0 && unmaskedSample > 180 else {
+        writeJsonLine([
+            "ok": false,
+            "failedTest": "password_mask_luma",
+            "maskedSample": maskedSample,
+            "unmaskedSample": unmaskedSample,
+        ])
+        exit(1)
+    }
+    let diffSame = computeChangedTiles(previousLuma: encoded.lumaSamples, currentLuma: encoded.lumaSamples)
+    guard diffSame.isEmpty else {
+        writeJsonLine(["ok": false, "failedTest": "luma_diff_gate"])
+        exit(1)
+    }
+    passed += 1
+
+    // 4. Crash-safe ledger lifecycle
+    let tempLedger = (NSTemporaryDirectory() as NSString)
+        .appendingPathComponent("openwhispr-selftest-\(getpid()).ledger")
+    let ledger = ManualAccessibilityLedger(customPath: tempLedger)
+    ledger.restoreAll()
+    guard !FileManager.default.fileExists(atPath: tempLedger) else {
+        writeJsonLine(["ok": false, "failedTest": "ledger_cleanup"])
+        exit(1)
+    }
+    passed += 1
+
+    writeJsonLine([
+        "ok": true,
+        "protocol": PROTOCOL_VERSION,
+        "platform": "macos",
+        "testsPassed": passed,
+    ])
+    exit(0)
+}
+
+// MARK: - CLI Entry Point
+
+// Retain DispatchSources across RunLoop.main.run() under `swiftc -O` ARC optimization
+private var retainedSignalSources: [DispatchSourceSignal] = []
+private var retainedParentExitSource: DispatchSourceProcess?
+
+let cliArgs = Array(CommandLine.arguments.dropFirst())
+let modeArg = cliArgs.first ?? "--capabilities"
+
+if modeArg == "--capabilities" {
+    writeJsonLine([
+        "protocol": PROTOCOL_VERSION,
+        "platform": "macos",
+        "features": ["screen_capture", "password_mask", "ax_elements", "scoped_app"],
+    ])
+    exit(0)
+}
+
+if modeArg == "--selftest" {
+    runSelfTest()
+}
+
+if modeArg == "--daemon" {
+    var parentPid: pid_t = getppid()
+    if let pIdx = cliArgs.firstIndex(of: "--parent-pid"),
+       pIdx + 1 < cliArgs.count,
+       let parsedPid = Int32(cliArgs[pIdx + 1]) {
+        parentPid = parsedPid
+    }
+
+    let daemon = MacDesktopAgentDaemon(parentPid: parentPid)
+
+    signal(SIGTERM, SIG_IGN)
+    signal(SIGINT, SIG_IGN)
+    let termSource = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+    termSource.setEventHandler {
+        daemon.shutdown()
+        exit(0)
+    }
+    termSource.resume()
+
+    let intSource = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
+    intSource.setEventHandler {
+        daemon.shutdown()
+        exit(0)
+    }
+    intSource.resume()
+    retainedSignalSources = [termSource, intSource]
+
+    if parentPid > 1 {
+        if kill(parentPid, 0) != 0 && errno == ESRCH {
+            daemon.shutdown()
+            exit(0)
+        }
+        let parentSource = DispatchSource.makeProcessSource(
+            identifier: parentPid,
+            eventMask: .exit,
+            queue: .main
+        )
+        parentSource.setEventHandler {
+            daemon.shutdown()
+            exit(0)
+        }
+        parentSource.resume()
+        retainedParentExitSource = parentSource
+    }
+
+    writeJsonLine([
+        "type": "hello",
+        "protocol": PROTOCOL_VERSION,
+        "platform": "macos",
+        "pid": Int(getpid()),
+    ])
+
+    DispatchQueue.global(qos: .userInitiated).async {
+        while let line = readLine(strippingNewline: true) {
+            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty { continue }
+            guard let data = trimmed.data(using: .utf8),
+                  let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let msgType = json["type"] as? String else {
+                writeJsonLine(["type": "error", "reason": "invalid_json"])
+                continue
+            }
+            let reqId = json["reqId"] as? String
+
+            switch msgType {
+            case "ping":
+                var pong: [String: Any] = ["ok": true, "type": "pong"]
+                if let reqId = reqId { pong["reqId"] = reqId }
+                writeJsonLine(pong)
+            case "configure":
+                let cfg = (json["config"] as? [String: Any]) ?? json
+                daemon.configure(dict: cfg, reqId: reqId)
+            case "snapshot":
+                if let reqId = reqId {
+                    daemon.captureImmediateSnapshot(options: json, reqId: reqId)
+                }
+            case "collect_elements":
+                if let reqId = reqId {
+                    daemon.collectElementsOnly(reqId: reqId)
+                }
+            case "shutdown":
+                daemon.shutdown()
+                if let reqId = reqId {
+                    writeJsonLine(["ok": true, "reqId": reqId])
+                }
+                exit(0)
+            default:
+                if let reqId = reqId {
+                    writeJsonLine(["ok": false, "reqId": reqId, "reason": "unsupported_command"])
+                }
+            }
+        }
+
+        // stdin EOF reached: clean up immediately within < 50 ms
+        daemon.shutdown()
+        exit(0)
+    }
+
+    RunLoop.main.run()
+}
+
+writeJsonLine(["ok": false, "error": "unknown_argument"])
+exit(2)

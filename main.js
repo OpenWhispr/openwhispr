@@ -876,6 +876,7 @@ function registerSidecars() {
   sidecarRegistry.register("onnx", () => onnxWorkerClient.stop());
   const voiceWorkerClient = require("./src/helpers/voiceWorkerClient");
   sidecarRegistry.register("voice", () => voiceWorkerClient.stop());
+  sidecarRegistry.register("desktopAgent", () => ipcHandlers?.desktopAgent?.observer?.stop());
 }
 
 // Phase 2: Non-critical setup after windows are visible
@@ -3004,7 +3005,10 @@ function performSyncTeardown() {
   if (windowsLoopbackAudioManager) windowsLoopbackAudioManager.stop().catch(() => {});
   if (meetingAecManager) meetingAecManager.stop().catch(() => {});
   require("./src/helpers/mediaPlayer").close();
-  if (ipcHandlers) ipcHandlers._cleanupTextEditMonitor();
+  if (ipcHandlers) {
+    ipcHandlers._cleanupTextEditMonitor();
+    ipcHandlers.desktopAgent?.dispose?.();
+  }
   if (textEditMonitor) textEditMonitor.stopMonitoring();
   if (updateManager) updateManager.cleanup();
 }

@@ -136,6 +136,7 @@
         "macos-meeting-chat",
         "macos-window-bounds",
         "macos-app-launcher",
+        "macos-desktop-agent",
         "macos-media-remote",
         "MediaRemoteAdapter.framework/**",
         "linux-fast-paste",
