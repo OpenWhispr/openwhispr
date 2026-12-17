@@ -95,7 +95,7 @@ function getSlotConfig(slotName) {
   if (transformId) {
     return {
       path: `/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/openwhispr-transform-${transformId}/`,
-      name: `OpenWhispr Transform (${transformId})`,
+      name: `OpenWhispr Rewrite (${transformId})`,
     };
   }
   throw new Error(`[GnomeShortcut] Unknown slot: "${slotName}"`);

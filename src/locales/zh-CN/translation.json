@@ -1105,7 +1105,7 @@
       "smart": "智能整理",
       "smartDescription": "直接去除语气词、修正口误并整理格式，无需额外的文本整理。可能会改写或省略部分原话。",
       "cleanupTitle": "标准听写整理",
-      "cleanupDescription": "已由 Gemini Smart 处理。仅在使用自定义提示词、语气与风格或文本变换时使用单独的整理模型。"
+      "cleanupDescription": "已由 Gemini Smart 处理。仅在使用自定义提示词、语气与风格或改写时使用单独的整理模型。"
     }
   },
   "hooks": {
@@ -1984,11 +1984,11 @@
         "standard": "标准听写整理",
         "included": "已包含在听写模型中，无需单独的整理模型。",
         "advanced": "高级整理",
-        "summary": "为自定义提示词、语气与风格以及文本变换保存的服务商",
-        "advancedHelp": "AssemblyAI 负责标准听写整理。请选择 OpenWhispr 在应用自定义提示词、语气与风格或文本变换时使用的服务商。",
+        "summary": "为自定义提示词、语气与风格以及改写保存的服务商",
+        "advancedHelp": "AssemblyAI 负责标准听写整理。请选择 OpenWhispr 在应用自定义提示词、语气与风格或改写时使用的服务商。",
         "saved": "已保存",
         "modelNeeded": "需要本地整理模型",
-        "modelHelp": "请选择并下载本地整理模型，以应用所选语气、自定义提示词或文本变换。标准整理由 AssemblyAI 提供。"
+        "modelHelp": "请选择并下载本地整理模型，以应用所选语气、自定义提示词或改写。标准整理由 AssemblyAI 提供。"
       },
       "enableTextCleanup": "启用文本整理",
       "enableTextCleanupDescription": "AI 去除语气词，修正语法和标点",
@@ -2341,8 +2341,8 @@
         "description": "用任何语言听写——粘贴的文本会自动翻译"
       },
       "transformHotkeys": {
-        "title": "文本变换快捷键",
-        "description": "在“写作”中为文本变换设置的活动快捷键。",
+        "title": "改写快捷键",
+        "description": "在“写作”中为改写设置的活动快捷键。",
         "manage": "在写作中管理"
       }
     },
@@ -7996,31 +7996,31 @@
   },
   "writing": {
     "tabs": {
-      "transforms": "文本变换",
+      "transforms": "改写",
       "toneStyle": "语气与风格"
     }
   },
   "transforms": {
-    "title": "文本变换",
+    "title": "改写",
     "description": "在任意应用中选中文本并按下快捷键，即可就地使用 AI 改写。",
     "configureModel": "选择模型",
     "usesToneStyle": "应用语气与风格",
     "shortcutLabel": "快捷键",
     "noShortcut": "无快捷键",
-    "newTransform": "新建变换",
+    "newTransform": "新建改写",
     "newTransformDescription": "创建可复用的自定义改写提示词并绑定快捷键。",
     "editAction": "编辑 {{name}}",
     "deleteAction": "删除 {{name}}",
-    "limitReached": "已达到 {{max}} 个变换的上限。删除一个后才能新增。",
-    "waylandBindDescription": "在此 Wayland 桌面上，OpenWhispr 仅在 XWayland 窗口聚焦时才能捕获快捷键。要在任意应用中运行变换，请在合成器配置中绑定其命令。编辑变换时可以看到该命令。",
+    "limitReached": "已达到 {{max}} 个改写的上限。删除一个后才能新增。",
+    "waylandBindDescription": "在此 Wayland 桌面上，OpenWhispr 仅在 XWayland 窗口聚焦时才能捕获快捷键。要在任意应用中运行改写，请在合成器配置中绑定其命令。编辑改写时可以看到该命令。",
     "modelFootnote": "使用你的听写清理模型运行，即使关闭了自动听写清理也可用。",
     "openModelSettings": "模型设置",
-    "cleanupOffModelNotice": "自动听写清理已关闭，但你的文本变换快捷键仍会使用此模型。",
-    "cleanupOnlyModelsNotice": "仅用于听写清理的模型（例如 OpenWhispr Text Edit）无法运行文本变换。",
+    "cleanupOffModelNotice": "自动听写清理已关闭，但你的改写快捷键仍会使用此模型。",
+    "cleanupOnlyModelsNotice": "仅用于听写清理的模型（例如 OpenWhispr Text Edit）无法运行改写。",
     "editor": {
-      "createTitle": "新建变换",
-      "editTitle": "编辑变换",
-      "description": "定义触发此变换时如何改写选中的文本。",
+      "createTitle": "新建改写",
+      "editTitle": "编辑改写",
+      "description": "描述此改写应如何修改你选中的文本。",
       "nameLabel": "名称",
       "namePlaceholder": "例如：要点总结",
       "instructionsLabel": "指令",
@@ -8031,12 +8031,12 @@
     },
     "deleteDialog": {
       "title": "删除“{{name}}”？",
-      "description": "将删除此变换及其快捷键。"
+      "description": "将删除此改写及其快捷键。"
     },
     "toasts": {
-      "created": "已创建变换“{{name}}”",
-      "updated": "已更新变换“{{name}}”",
-      "deleted": "已删除变换“{{name}}”"
+      "created": "已创建改写“{{name}}”",
+      "updated": "已更新改写“{{name}}”",
+      "deleted": "已删除改写“{{name}}”"
     },
     "errors": {
       "didntRunTitle": "无法运行{{name}}",
@@ -8044,21 +8044,21 @@
       "selectionTooLarge": "选中的文本过长（最多 {{max}} 个字符）。",
       "targetChanged": "在应用改写前，焦点或选区已发生变化。",
       "accessibilityUnavailable": "请授予辅助功能权限，以便 OpenWhispr 读取并替换选中文本。",
-      "modifiersHeld": "请先松开按住的快捷键再运行变换。",
+      "modifiersHeld": "请先松开按住的快捷键再运行改写。",
       "captureFailed": "无法从此应用读取选中的文本。",
-      "noModel": "请在设置中选择一个听写清理模型以运行文本变换。",
-      "cleanupOnlyModel": "你的听写清理模型只能用于清理听写内容。请选择其他模型来运行文本变换。",
-      "modelNotDownloaded": "你的听写清理模型尚未下载。请在设置中下载该模型，或选择其他模型来运行文本变换。",
+      "noModel": "请在设置中选择一个听写清理模型以运行改写。",
+      "cleanupOnlyModel": "你的听写清理模型只能用于清理听写内容。请选择其他模型来运行改写。",
+      "modelNotDownloaded": "你的听写清理模型尚未下载。请在设置中下载该模型，或选择其他模型来运行改写。",
       "workspaceChanged": "在完成之前，你的账户或工作区已切换。",
       "failedTitle": "{{name}} 失败",
-      "failedGeneric": "文本变换未能完成，请重试。",
+      "failedGeneric": "改写未能完成，请重试。",
       "replaceFailedTitle": "无法替换选中文本",
       "heldKeys": "请松开按键并点击“重试”以粘贴改写结果。",
       "copiedToClipboard": "改写后的文本已复制到剪贴板。",
       "replaceFailed": "无法粘贴覆盖选区。你可以在下方查看并复制改写结果。",
       "removeShortcutTitle": "无法移除快捷键",
       "removeShortcutFailed": "移除快捷键失败，请重试。",
-      "deleteFailed": "由于无法移除其快捷键，未能删除此文本变换，请重试。"
+      "deleteFailed": "由于无法移除其快捷键，未能删除此改写，请重试。"
     },
     "presets": {
       "polish": {
@@ -8079,7 +8079,7 @@
       }
     },
     "empty": {
-      "title": "暂无文本变换",
+      "title": "暂无改写",
       "description": "创建你自己的改写提示词，或从下方模板开始。"
     }
   }

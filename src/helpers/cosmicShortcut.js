@@ -504,7 +504,7 @@ class CosmicShortcutManager {
     }
 
     const description =
-      SLOT_DESCRIPTIONS[slotName] || (isTransformSlot(slotName) ? "OpenWhispr Transform" : null);
+      SLOT_DESCRIPTIONS[slotName] || (isTransformSlot(slotName) ? "OpenWhispr Rewrite" : null);
     if (!description) {
       debugLogger.log?.(`[CosmicShortcut] Unknown slot "${slotName}"`);
       return false;

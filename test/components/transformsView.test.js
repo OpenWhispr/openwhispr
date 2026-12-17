@@ -121,7 +121,7 @@ async function mount(t, { settings = {}, electronAPI = {} } = {}) {
   };
 }
 
-test("every New transform click opens an empty editor", async (t) => {
+test("every New rewrite click opens an empty editor", async (t) => {
   const h = await mount(t);
   for (let clicks = 1; clicks <= 6; clicks++) {
     await h.click(copy.newTransform);
@@ -146,7 +146,7 @@ test("the editor offers no templates, and text typed over the empty page's one i
   assert.equal(created.name, "Spanish");
   assert.equal(created.instructions, "Translate to Spanish");
   assert.equal(created.presetId, undefined);
-  assert.deepEqual(h.toasts, ["Created transform “Spanish”"]);
+  assert.deepEqual(h.toasts, ["Created rewrite “Spanish”"]);
 });
 
 test("changing only a starter's tone keeps its translated name and description", async (t) => {
@@ -168,7 +168,7 @@ test("deleting a transform removes its card and its shortcut", async (t) => {
     false
   );
   assert.deepEqual(h.store.getState().transformHotkeys, {});
-  assert.deepEqual(h.toasts, ["Deleted transform “Polish”"]);
+  assert.deepEqual(h.toasts, ["Deleted rewrite “Polish”"]);
 });
 
 test("a shortcut with no usable model says why, and Settings opens only where it helps", async (t) => {

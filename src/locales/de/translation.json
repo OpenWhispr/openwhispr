@@ -1105,7 +1105,7 @@
       "smart": "Smart",
       "smartDescription": "Entfernt Füllwörter, übernimmt Selbstkorrekturen und formatiert direkt ohne separate Bereinigung. Formulierungen können leicht geändert oder gekürzt werden.",
       "cleanupTitle": "Standardbereinigung für Diktate",
-      "cleanupDescription": "Wird von Gemini Smart übernommen. Ein separates Bereinigungsmodell läuft nur bei eigenen Prompts, Ton & Stil oder Transforms."
+      "cleanupDescription": "Wird von Gemini Smart übernommen. Ein separates Bereinigungsmodell läuft nur bei eigenen Prompts, Ton & Stil oder Umformulierungen."
     }
   },
   "hooks": {
@@ -2756,11 +2756,11 @@
         "standard": "Standardbereinigung für Diktate",
         "included": "Im Diktiermodell enthalten. Ein separates Modell ist dafür nicht erforderlich.",
         "advanced": "Erweiterte Bereinigung",
-        "summary": "Gespeicherter Anbieter für eigene Prompts, Ton & Stil und Transforms",
-        "advancedHelp": "AssemblyAI übernimmt die Standardbereinigung. Wähle den Anbieter, den OpenWhispr für eigene Prompts, Ton & Stil oder Transforms verwendet.",
+        "summary": "Gespeicherter Anbieter für eigene Prompts, Ton & Stil und Umformulierungen",
+        "advancedHelp": "AssemblyAI übernimmt die Standardbereinigung. Wähle den Anbieter, den OpenWhispr für eigene Prompts, Ton & Stil oder Umformulierungen verwendet.",
         "saved": "Gespeichert",
         "modelNeeded": "Lokales Bereinigungsmodell erforderlich",
-        "modelHelp": "Wähle ein lokales Modell und lade es herunter, um deinen Ton, eigenen Prompt oder Transforms anzuwenden. AssemblyAI übernimmt die Standardbereinigung."
+        "modelHelp": "Wähle ein lokales Modell und lade es herunter, um deinen Ton, eigenen Prompt oder Umformulierungen anzuwenden. AssemblyAI übernimmt die Standardbereinigung."
       },
       "enableTextCleanup": "Textbereinigung aktivieren",
       "enableTextCleanupDescription": "KI entfernt Füllwörter, korrigiert Grammatik und Zeichensetzung",
@@ -3113,8 +3113,8 @@
         "description": "Diktiere in beliebiger Sprache — der eingefügte Text kommt übersetzt heraus"
       },
       "transformHotkeys": {
-        "title": "Transform-Tastenkürzel",
-        "description": "Aktive Tastenkürzel für Text-Transforms unter Schreiben.",
+        "title": "Tastenkürzel für Umformulierungen",
+        "description": "Aktive Tastenkürzel für Umformulierungen unter Schreiben.",
         "manage": "In Schreiben verwalten"
       }
     },
@@ -7996,31 +7996,31 @@
   },
   "writing": {
     "tabs": {
-      "transforms": "Transforms",
+      "transforms": "Umformulierungen",
       "toneStyle": "Ton & Stil"
     }
   },
   "transforms": {
-    "title": "Transforms",
+    "title": "Umformulierungen",
     "description": "Markiere Text in einer beliebigen App und drücke ein Tastenkürzel, um ihn direkt mit KI umzuschreiben.",
     "configureModel": "Modell wählen",
     "usesToneStyle": "Nutzt Ton & Stil",
     "shortcutLabel": "Tastenkürzel",
     "noShortcut": "Kein Tastenkürzel",
-    "newTransform": "Neuer Transform",
+    "newTransform": "Neue Umformulierung",
     "newTransformDescription": "Erstelle eine eigene Umschreibungsanweisung mit Tastenkürzel.",
     "editAction": "{{name}} bearbeiten",
     "deleteAction": "{{name}} löschen",
-    "limitReached": "Du hast das Limit von {{max}} Transforms erreicht. Lösche einen, um einen weiteren hinzuzufügen.",
-    "waylandBindDescription": "Auf diesem Wayland-Desktop erkennt OpenWhispr Tastenkürzel nur, solange ein XWayland-Fenster fokussiert ist. Um einen Transform überall auszuführen, binde seinen Befehl in deiner Compositor-Konfiguration. Du findest ihn, wenn du den Transform bearbeitest.",
+    "limitReached": "Du hast das Limit von {{max}} Umformulierungen erreicht. Lösche eine, um eine weitere hinzuzufügen.",
+    "waylandBindDescription": "Auf diesem Wayland-Desktop erkennt OpenWhispr Tastenkürzel nur, solange ein XWayland-Fenster fokussiert ist. Um eine Umformulierung überall auszuführen, binde ihren Befehl in deiner Compositor-Konfiguration. Du findest ihn, wenn du die Umformulierung bearbeitest.",
     "modelFootnote": "Läuft über dein Diktatbereinigungs-Modell, auch wenn automatische Bereinigung aus ist.",
     "openModelSettings": "Modelleinstellungen",
-    "cleanupOffModelNotice": "Automatische Diktatbereinigung ist aus, dieses Modell wird aber weiterhin für deine Transforms verwendet.",
-    "cleanupOnlyModelsNotice": "Modelle, die nur für die Diktatbereinigung gemacht sind, etwa OpenWhispr Text Edit, können keine Transforms ausführen.",
+    "cleanupOffModelNotice": "Automatische Diktatbereinigung ist aus, dieses Modell wird aber weiterhin für deine Umformulierungen verwendet.",
+    "cleanupOnlyModelsNotice": "Modelle, die nur für die Diktatbereinigung gemacht sind, etwa OpenWhispr Text Edit, können keine Umformulierungen ausführen.",
     "editor": {
-      "createTitle": "Neuer Transform",
-      "editTitle": "Transform bearbeiten",
-      "description": "Lege fest, wie markierter Text umgeschrieben werden soll.",
+      "createTitle": "Neue Umformulierung",
+      "editTitle": "Umformulierung bearbeiten",
+      "description": "Beschreibe, wie diese Umformulierung den markierten Text ändern soll.",
       "nameLabel": "Name",
       "namePlaceholder": "z. B. Kurzfassung",
       "instructionsLabel": "Anweisungen",
@@ -8031,12 +8031,12 @@
     },
     "deleteDialog": {
       "title": "„{{name}}“ löschen?",
-      "description": "Dieser Transform und sein Tastenkürzel werden entfernt."
+      "description": "Diese Umformulierung und ihr Tastenkürzel werden entfernt."
     },
     "toasts": {
-      "created": "Transform „{{name}}“ erstellt",
-      "updated": "Transform „{{name}}“ aktualisiert",
-      "deleted": "Transform „{{name}}“ gelöscht"
+      "created": "Umformulierung „{{name}}“ erstellt",
+      "updated": "Umformulierung „{{name}}“ aktualisiert",
+      "deleted": "Umformulierung „{{name}}“ gelöscht"
     },
     "errors": {
       "didntRunTitle": "{{name}} wurde nicht ausgeführt",
@@ -8044,21 +8044,21 @@
       "selectionTooLarge": "Der markierte Text ist zu lang (maximal {{max}} Zeichen).",
       "targetChanged": "Fokus oder Auswahl haben sich geändert, bevor der Text ersetzt werden konnte.",
       "accessibilityUnavailable": "Erteile die Bedienungshilfen-Berechtigung, damit OpenWhispr markierten Text lesen und ersetzen kann.",
-      "modifiersHeld": "Lasse gedrückte Tasten los, bevor du den Transform startest.",
+      "modifiersHeld": "Lasse gedrückte Tasten los, bevor du die Umformulierung startest.",
       "captureFailed": "Der markierte Text konnte aus dieser App nicht gelesen werden.",
-      "noModel": "Wähle in den Einstellungen ein Diktatbereinigungs-Modell für Transforms aus.",
-      "cleanupOnlyModel": "Dein Modell für die Diktatbereinigung kann nur Diktate bereinigen. Wähle ein anderes Modell, um Transforms auszuführen.",
-      "modelNotDownloaded": "Dein Modell für die Diktatbereinigung ist nicht heruntergeladen. Lade es herunter oder wähle in den Einstellungen ein anderes Modell, um Transforms auszuführen.",
+      "noModel": "Wähle in den Einstellungen ein Diktatbereinigungs-Modell für Umformulierungen aus.",
+      "cleanupOnlyModel": "Dein Modell für die Diktatbereinigung kann nur Diktate bereinigen. Wähle ein anderes Modell, um Umformulierungen auszuführen.",
+      "modelNotDownloaded": "Dein Modell für die Diktatbereinigung ist nicht heruntergeladen. Lade es herunter oder wähle in den Einstellungen ein anderes Modell, um Umformulierungen auszuführen.",
       "workspaceChanged": "Dein Konto oder Workspace hat gewechselt, bevor er fertig war.",
       "failedTitle": "{{name}} fehlgeschlagen",
-      "failedGeneric": "Der Transform konnte nicht abgeschlossen werden. Bitte versuche es erneut.",
+      "failedGeneric": "Die Umformulierung konnte nicht abgeschlossen werden. Bitte versuche es erneut.",
       "replaceFailedTitle": "Auswahl konnte nicht ersetzt werden",
       "heldKeys": "Lasse gedrückte Tasten los und klicke auf Wiederholen, um den Text einzufügen.",
       "copiedToClipboard": "Der umgeschriebene Text wurde stattdessen in die Zwischenablage kopiert.",
       "replaceFailed": "Konnte die Auswahl nicht ersetzen. Du kannst das Ergebnis unten ansehen und kopieren.",
       "removeShortcutTitle": "Tastenkürzel konnte nicht entfernt werden",
       "removeShortcutFailed": "Das Tastenkürzel konnte nicht entfernt werden. Bitte versuche es erneut.",
-      "deleteFailed": "Dieser Transform konnte nicht gelöscht werden, da sein Tastenkürzel nicht entfernt werden konnte. Bitte versuche es erneut."
+      "deleteFailed": "Diese Umformulierung konnte nicht gelöscht werden, da ihr Tastenkürzel nicht entfernt werden konnte. Bitte versuche es erneut."
     },
     "presets": {
       "polish": {
@@ -8079,7 +8079,7 @@
       }
     },
     "empty": {
-      "title": "Noch keine Transforms",
+      "title": "Noch keine Umformulierungen",
       "description": "Erstelle deinen eigenen Umschreibungs-Prompt oder starte mit einer Vorlage."
     }
   }

@@ -214,7 +214,7 @@ test("getTransformDisplayName and getTransformDisplayDescription resolve localiz
     "transforms.presets.polish.name": "Peaufiner",
     "transforms.presets.polish.description": "Améliorer la clarté.",
     "transforms.presets.promptEngineer.name": "Prompt Engineer",
-    "transforms.title": "Transforms",
+    "transforms.title": "Rewrites",
   };
   const t = (key, opts) => labels[key] || opts?.defaultValue || key;
   const list = [
@@ -227,7 +227,7 @@ test("getTransformDisplayName and getTransformDisplayDescription resolve localiz
   assert.equal(getTransformDisplayName(PROMPT_ENGINEER_TRANSFORM_ID, list, t), "Prompt Engineer");
   assert.equal(getTransformDisplayName("custom_1", list, t), "Exec Summary");
   assert.equal(getTransformDisplayDescription(list[2], t), "Summarize concisely");
-  assert.equal(getTransformDisplayName("missing_id", list, t), "Transforms");
+  assert.equal(getTransformDisplayName("missing_id", list, t), "Rewrites");
 
   // Once edited (presetId cleared), literal saved name and instructions are displayed.
   const edited = [

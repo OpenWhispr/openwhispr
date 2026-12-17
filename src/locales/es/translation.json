@@ -1105,7 +1105,7 @@
       "smart": "Smart",
       "smartDescription": "Elimina muletillas, aplica autocorrecciones y da formato directamente sin una limpieza adicional. Puede reformular u omitir parte de lo que dijiste.",
       "cleanupTitle": "Limpieza estándar del dictado",
-      "cleanupDescription": "A cargo de Gemini Smart. Solo se usa un modelo de limpieza adicional para instrucciones personalizadas, Tono y estilo o transformaciones."
+      "cleanupDescription": "A cargo de Gemini Smart. Solo se usa un modelo de limpieza adicional para instrucciones personalizadas, Tono y estilo o reescrituras."
     }
   },
   "hooks": {
@@ -2036,11 +2036,11 @@
         "standard": "Limpieza estándar del dictado",
         "included": "Incluida en tu modelo de dictado. No necesitas otro modelo de limpieza.",
         "advanced": "Limpieza avanzada",
-        "summary": "Proveedor guardado para instrucciones personalizadas, Tono y estilo y transformaciones",
-        "advancedHelp": "AssemblyAI se encarga de la limpieza estándar. Elige qué proveedor usa OpenWhispr cuando tus instrucciones, Tono y estilo o las transformaciones requieren un modelo de limpieza aparte.",
+        "summary": "Proveedor guardado para instrucciones personalizadas, Tono y estilo y reescrituras",
+        "advancedHelp": "AssemblyAI se encarga de la limpieza estándar. Elige qué proveedor usa OpenWhispr cuando tus instrucciones, Tono y estilo o las reescrituras requieren un modelo de limpieza aparte.",
         "saved": "Guardado",
         "modelNeeded": "Se necesita un modelo de limpieza local",
-        "modelHelp": "Elige y descarga un modelo de limpieza local para aplicar tu tono, tus instrucciones o las transformaciones. AssemblyAI realiza la limpieza estándar."
+        "modelHelp": "Elige y descarga un modelo de limpieza local para aplicar tu tono, tus instrucciones o las reescrituras. AssemblyAI realiza la limpieza estándar."
       },
       "enableTextCleanup": "Activar corrección de texto",
       "enableTextCleanupDescription": "La IA elimina muletillas, corrige gramática y puntuación",
@@ -2393,8 +2393,8 @@
         "description": "Dicta en cualquier idioma: el texto pegado sale traducido"
       },
       "transformHotkeys": {
-        "title": "Atajos de transformaciones",
-        "description": "Atajos activos asignados a transformaciones de texto en Escritura.",
+        "title": "Atajos de reescrituras",
+        "description": "Atajos activos asignados a reescrituras en Escritura.",
         "manage": "Gestionar en Escritura"
       }
     },
@@ -8020,31 +8020,31 @@
   },
   "writing": {
     "tabs": {
-      "transforms": "Transformaciones",
+      "transforms": "Reescrituras",
       "toneStyle": "Tono y estilo"
     }
   },
   "transforms": {
-    "title": "Transformaciones",
+    "title": "Reescrituras",
     "description": "Selecciona texto en cualquier app y pulsa un atajo para reescribirlo en el lugar con IA.",
     "configureModel": "Elegir modelo",
     "usesToneStyle": "Usa Tono y estilo",
     "shortcutLabel": "Atajo",
     "noShortcut": "Sin atajo",
-    "newTransform": "Nueva transformación",
+    "newTransform": "Nueva reescritura",
     "newTransformDescription": "Crea tus propias instrucciones de reescritura y asígnales un atajo.",
     "editAction": "Editar {{name}}",
     "deleteAction": "Eliminar {{name}}",
-    "limitReached": "Has alcanzado el límite de {{max}} transformaciones. Elimina una para añadir otra.",
-    "waylandBindDescription": "En este escritorio Wayland, OpenWhispr solo detecta los atajos mientras una ventana XWayland tiene el foco. Para usar una transformación en cualquier aplicación, asigna su comando en la configuración de tu compositor. Lo encontrarás al editar la transformación.",
+    "limitReached": "Has alcanzado el límite de {{max}} reescrituras. Elimina una para añadir otra.",
+    "waylandBindDescription": "En este escritorio Wayland, OpenWhispr solo detecta los atajos mientras una ventana XWayland tiene el foco. Para usar una reescritura en cualquier aplicación, asigna su comando en la configuración de tu compositor. Lo encontrarás al editar la reescritura.",
     "modelFootnote": "Usa tu modelo de limpieza de dictado, incluso cuando la limpieza automática está desactivada.",
     "openModelSettings": "Ajustes del modelo",
-    "cleanupOffModelNotice": "La limpieza automática está desactivada, pero este modelo sigue usándose para tus transformaciones.",
-    "cleanupOnlyModelsNotice": "Los modelos creados solo para limpiar dictados, como OpenWhispr Text Edit, no pueden ejecutar transformaciones.",
+    "cleanupOffModelNotice": "La limpieza automática está desactivada, pero este modelo sigue usándose para tus reescrituras.",
+    "cleanupOnlyModelsNotice": "Los modelos creados solo para limpiar dictados, como OpenWhispr Text Edit, no pueden ejecutar reescrituras.",
     "editor": {
-      "createTitle": "Nueva transformación",
-      "editTitle": "Editar transformación",
-      "description": "Define cómo debe reescribirse el texto seleccionado al activar esta transformación.",
+      "createTitle": "Nueva reescritura",
+      "editTitle": "Editar reescritura",
+      "description": "Describe cómo debe cambiar esta reescritura el texto que selecciones.",
       "nameLabel": "Nombre",
       "namePlaceholder": "p. ej. Resumen ejecutivo",
       "instructionsLabel": "Instrucciones",
@@ -8055,12 +8055,12 @@
     },
     "deleteDialog": {
       "title": "¿Eliminar «{{name}}»?",
-      "description": "Se eliminará esta transformación y su atajo."
+      "description": "Se eliminará esta reescritura y su atajo."
     },
     "toasts": {
-      "created": "Transformación «{{name}}» creada",
-      "updated": "Transformación «{{name}}» actualizada",
-      "deleted": "Transformación «{{name}}» eliminada"
+      "created": "Reescritura «{{name}}» creada",
+      "updated": "Reescritura «{{name}}» actualizada",
+      "deleted": "Reescritura «{{name}}» eliminada"
     },
     "errors": {
       "didntRunTitle": "{{name}} no se ejecutó",
@@ -8068,21 +8068,21 @@
       "selectionTooLarge": "El texto seleccionado es demasiado largo (máximo {{max}} caracteres).",
       "targetChanged": "El foco o la selección cambiaron antes de aplicar el reemplazo.",
       "accessibilityUnavailable": "Concede permiso de Accesibilidad para que OpenWhispr pueda leer y reemplazar texto seleccionado.",
-      "modifiersHeld": "Suelta las teclas presionadas antes de ejecutar la transformación.",
+      "modifiersHeld": "Suelta las teclas presionadas antes de ejecutar la reescritura.",
       "captureFailed": "No se pudo leer el texto seleccionado en esta app.",
-      "noModel": "Elige un modelo de limpieza de dictado en Ajustes para usar transformaciones.",
-      "cleanupOnlyModel": "Tu modelo de limpieza de dictado solo sirve para limpiar dictados. Elige otro modelo para ejecutar transformaciones.",
-      "modelNotDownloaded": "Tu modelo de limpieza de dictado no está descargado. Descárgalo o elige otro modelo en Ajustes para ejecutar transformaciones.",
+      "noModel": "Elige un modelo de limpieza de dictado en Ajustes para usar reescrituras.",
+      "cleanupOnlyModel": "Tu modelo de limpieza de dictado solo sirve para limpiar dictados. Elige otro modelo para ejecutar reescrituras.",
+      "modelNotDownloaded": "Tu modelo de limpieza de dictado no está descargado. Descárgalo o elige otro modelo en Ajustes para ejecutar reescrituras.",
       "workspaceChanged": "Tu cuenta o espacio de trabajo cambió antes de que terminara.",
       "failedTitle": "Error en {{name}}",
-      "failedGeneric": "No se pudo completar la transformación. Inténtalo de nuevo.",
+      "failedGeneric": "No se pudo completar la reescritura. Inténtalo de nuevo.",
       "replaceFailedTitle": "No se pudo reemplazar la selección",
       "heldKeys": "Suelta las teclas y pulsa Reintentar para pegar el texto reescrito.",
       "copiedToClipboard": "El texto reescrito se copió al portapapeles.",
       "replaceFailed": "No se pudo pegar sobre la selección. Puedes ver y copiar el resultado abajo.",
       "removeShortcutTitle": "No se pudo quitar el atajo",
       "removeShortcutFailed": "No se pudo quitar el atajo. Inténtalo de nuevo.",
-      "deleteFailed": "No se pudo eliminar esta transformación porque no se pudo quitar su atajo. Inténtalo de nuevo."
+      "deleteFailed": "No se pudo eliminar esta reescritura porque no se pudo quitar su atajo. Inténtalo de nuevo."
     },
     "presets": {
       "polish": {
@@ -8103,7 +8103,7 @@
       }
     },
     "empty": {
-      "title": "Aún no hay transformaciones",
+      "title": "Aún no hay reescrituras",
       "description": "Crea tu propio prompt de reescritura o empieza desde una plantilla."
     }
   }
