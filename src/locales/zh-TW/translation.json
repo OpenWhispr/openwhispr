@@ -7736,7 +7736,7 @@
         "installed": "已安裝",
         "matchWebsite": "套用至網站 {{host}}",
         "matchCustomApp": "符合應用程式「{{name}}」",
-        "websiteHint": "在 macOS 上依網域比對瀏覽器分頁，在 Windows 與 Linux 上依網頁標題比對。",
+        "websiteHint": "在 macOS 與 Windows 上依網域比對瀏覽器分頁，在 Linux 上依網頁標題比對。",
         "writingStyle": "寫作風格",
         "customPlaceholder": "描述在此處的排版或風格要求（於標準文字整理基礎上套用）...",
         "examplesLabel": "範例：",

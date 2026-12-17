@@ -8014,7 +8014,7 @@
         "installed": "Установленные",
         "matchWebsite": "Выбрать сайт {{host}}",
         "matchCustomApp": "Выбрать приложение «{{name}}»",
-        "websiteHint": "Определяет вкладки браузера по домену в macOS и по заголовку сайта в Windows и Linux.",
+        "websiteHint": "Определяет вкладки браузера по домену в macOS и Windows и по заголовку сайта в Linux.",
         "writingStyle": "Стиль текста",
         "customPlaceholder": "Опишите стиль оформления (применяется поверх стандартной очистки)...",
         "examplesLabel": "Примеры:",

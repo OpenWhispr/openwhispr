@@ -7736,7 +7736,7 @@
         "installed": "インストール済み",
         "matchWebsite": "Webサイト {{host}} を対象にする",
         "matchCustomApp": "アプリ「{{name}}」を対象にする",
-        "websiteHint": "macOSではドメイン名、Windows/Linuxではページタイトルでブラウザタブを一致させます。",
+        "websiteHint": "macOSとWindowsではドメイン名、Linuxではページタイトルでブラウザタブを一致させます。",
         "writingStyle": "文体・スタイル",
         "customPlaceholder": "このアプリでのスタイル指示を入力（通常のテキスト補正に加えて適用されます）...",
         "examplesLabel": "例:",
