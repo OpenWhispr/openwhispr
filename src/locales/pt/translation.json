@@ -4490,6 +4490,10 @@
         "title": "Nenhum áudio da reunião detectado até agora",
         "description": "Até agora, apenas o seu microfone captou som. Está em uma videochamada? Verifique se o áudio da reunião está sendo reproduzido neste computador e não está silenciado. Está gravando presencialmente? Você pode ignorar este aviso: seu microfone capta o ambiente."
       },
+      "localTranscriptionLagging": {
+        "title": "A transcrição local está ficando para trás",
+        "description": "O áudio continua sendo gravado e transcrito em blocos, mas as linhas ao vivo podem aparecer com atraso. Se isso continuar acontecendo, escolha nas Configurações um modelo local mais rápido para a próxima gravação."
+      },
       "micInput2": {
         "title": "Seu microfone pode estar na Entrada 2",
         "description": "A Entrada 1 está em silêncio enquanto a Entrada 2 capta fala. Mudar a Gravação de notas para a Entrada 2?",

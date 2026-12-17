@@ -5074,6 +5074,10 @@
         "title": "Aucun son de réunion détecté pour le moment",
         "description": "Seul votre microphone a capté du son jusqu'à présent. Vous êtes en visioconférence ? Vérifiez que le son de la réunion est diffusé sur cet ordinateur et qu'il n'est pas coupé. Vous enregistrez en présentiel ? Vous pouvez ignorer ce message : votre microphone capte la salle."
       },
+      "localTranscriptionLagging": {
+        "title": "La transcription locale prend du retard",
+        "description": "L'audio continue d'être enregistré et transcrit par segments, mais les lignes en direct peuvent apparaître avec du retard. Si cela persiste, choisissez dans les Paramètres un modèle local plus rapide pour votre prochain enregistrement."
+      },
       "micInput2": {
         "title": "Votre microphone est peut-être sur l’entrée 2",
         "description": "L’entrée 1 est silencieuse alors que l’entrée 2 capte de la voix. Passer l’enregistrement de notes sur l’entrée 2 ?",

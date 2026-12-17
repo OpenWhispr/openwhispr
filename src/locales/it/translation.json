@@ -4484,6 +4484,10 @@
         "title": "Nessun audio della riunione rilevato finora",
         "description": "Finora solo il tuo microfono ha captato suoni. Sei in una videochiamata? Verifica che l'audio della riunione venga riprodotto su questo computer e non sia disattivato. Stai registrando di persona? Puoi ignorare questo avviso: il tuo microfono cattura la stanza."
       },
+      "localTranscriptionLagging": {
+        "title": "La trascrizione locale sta rimanendo indietro",
+        "description": "L'audio continua a essere registrato e trascritto a blocchi, ma le righe in diretta potrebbero apparire in ritardo. Se il problema persiste, scegli nelle Impostazioni un modello locale più veloce per la prossima registrazione."
+      },
       "micInput2": {
         "title": "Il microfono potrebbe essere sull’ingresso 2",
         "description": "L’ingresso 1 è silenzioso mentre l’ingresso 2 capta la voce. Usare l’ingresso 2 per Registrazione note?",

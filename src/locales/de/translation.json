@@ -5066,6 +5066,10 @@
         "title": "Noch kein Meeting-Ton erkannt",
         "description": "Bisher hat nur Ihr Mikrofon Ton aufgenommen. Sie sind in einem Videoanruf? Prüfen Sie, ob der Meeting-Ton auf diesem Computer wiedergegeben wird und nicht stummgeschaltet ist. Sie nehmen vor Ort auf? Dann können Sie diesen Hinweis ignorieren – Ihr Mikrofon nimmt den Raum auf."
       },
+      "localTranscriptionLagging": {
+        "title": "Lokale Transkription hängt hinterher",
+        "description": "Audio wird weiterhin aufgenommen und abschnittsweise transkribiert, aber Live-Zeilen können verzögert erscheinen. Wenn das anhält, wählen Sie in den Einstellungen ein schnelleres lokales Modell für Ihre nächste Aufnahme."
+      },
       "micInput2": {
         "title": "Ihr Mikrofon ist möglicherweise an Eingang 2",
         "description": "Eingang 1 ist stumm, während Eingang 2 Sprache aufnimmt. Notizaufnahme auf Eingang 2 umstellen?",

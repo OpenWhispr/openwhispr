@@ -4536,6 +4536,10 @@
         "title": "Aún no se detecta el audio de la reunión",
         "description": "Hasta ahora solo tu micrófono ha captado sonido. ¿Estás en una videollamada? Comprueba que el audio de la reunión se reproduce en este equipo y no está silenciado. ¿Estás grabando en persona? Puedes ignorar este aviso: tu micrófono capta la sala."
       },
+      "localTranscriptionLagging": {
+        "title": "La transcripción local se está retrasando",
+        "description": "El audio sigue grabándose y transcribiéndose por fragmentos, pero las líneas en vivo pueden aparecer con retraso. Si continúa ocurriendo, elige en Ajustes un modelo local más rápido para tu próxima grabación."
+      },
       "micInput2": {
         "title": "Puede que tu micrófono esté en la Entrada 2",
         "description": "La Entrada 1 está en silencio mientras la Entrada 2 capta voz. ¿Cambiar la grabación de notas a la Entrada 2?",
