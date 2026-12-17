@@ -127,7 +127,7 @@ test("denials the user must act on do not fall back", async () => {
   }
 });
 
-test("self-hosted Hosted STT, BYOK Gemini, and managed Deepgram keep their session failures", async () => {
+test("self-hosted Hosted STT, BYOK Gemini, and managed Deepgram keep their start failures", async () => {
   const { failsOverStreamingSession, holdsAudioUntilConnected, resolveStreamingStartFallback } =
     await import("../../src/helpers/transcriptionFallback.js");
   const result = { success: false, status: 503 };
@@ -181,7 +181,7 @@ test("self-hosted Hosted STT, BYOK Gemini, and managed Deepgram keep their sessi
       providerName: "gemini",
       cloudTranscriptionMode: "byok",
     }),
-    false
+    true
   );
   assert.equal(
     resolveStreamingStartFallback({

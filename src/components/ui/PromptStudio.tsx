@@ -326,7 +326,8 @@ export default function PromptStudio({ className = "", kind = "cleanup" }: Promp
         inferenceScope: "dictationCleanup",
         ...getCleanupLanguageContext(
           effectiveSettings.preferredLanguage,
-          effectiveSettings.chineseScriptPreference
+          effectiveSettings.chineseScriptPreference,
+          effectiveSettings.englishVariantPreference
         ),
         requireCompleteOutput: true,
         disableThinking: effectiveSettings.cleanupDisableThinking,

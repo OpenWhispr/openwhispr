@@ -5,6 +5,7 @@ import {
   type ToneAppCategory,
   type ToneStyles,
 } from "../toneStyle";
+import type { EnglishVariantTarget } from "../../utils/englishSpelling";
 import { getDefaultPromptText } from "./index";
 
 // What each tone does. Cleanup wraps it into the exact TONE_INSTRUCTIONS
@@ -161,6 +162,32 @@ export function selectionEditToneSentence(
   return `If the instruction asks you to rewrite, reword or draft the text and names no tone, write it in the user's ${WRITING_KINDS[toneStyle.appCategory].style} style: ${TONE_RULES[toneStyle.tone]} ${KEEP_NAMES} ${KEEP_CODE}`;
 }
 
+interface CleanupLanguage {
+  language?: string;
+  cleanupEnglishVariant?: EnglishVariantTarget;
+}
+
+// British dictation habits that aren't spelling. Cleanup only, and never with a
+// custom cleanup prompt. A verbatim copy of openwhispr-api's
+// BRITISH_DICTATION_INSTRUCTION (lib/prompts.ts); change both together.
+const BRITISH_DICTATION_INSTRUCTION =
+  'In English text, write dates as 15 January 2026, write money in pounds or quid with £, and handle a dictated "full stop" as you would "period".';
+
+export function appendDefaultCleanupLines(
+  prompt: string,
+  {
+    language,
+    cleanupEnglishVariant,
+    toneStyle,
+  }: CleanupLanguage & { toneStyle?: DictationToneStyle | null }
+): string {
+  const isBritish = language === "en-GB" || cleanupEnglishVariant === "en-GB";
+  return appendToneStyleSuffix(
+    isBritish ? `${prompt}\n\n${BRITISH_DICTATION_INSTRUCTION}` : prompt,
+    toneStyle
+  );
+}
+
 /**
  * Resolves the `customPrompt` and `{ appCategory, tone }` fields sent to
  * OpenWhispr Cloud `/api/reason` so per-app custom styles layer onto the full
@@ -171,7 +198,8 @@ export function selectionEditToneSentence(
 export function resolveCloudCleanupTonePayload(
   toneStyle: DictationToneStyle | null | undefined,
   globalCustomPrompt: string | undefined,
-  uiLanguage?: string
+  uiLanguage?: string,
+  languageContext: CleanupLanguage = {}
 ): {
   customPrompt: string | undefined;
   usesSavedPrompt: boolean;
@@ -179,7 +207,10 @@ export function resolveCloudCleanupTonePayload(
 } {
   if (toneStyle?.customStyle?.trim()) {
     return {
-      customPrompt: appendToneStyleSuffix(getDefaultPromptText("cleanup", uiLanguage), toneStyle),
+      customPrompt: appendDefaultCleanupLines(getDefaultPromptText("cleanup", uiLanguage), {
+        ...languageContext,
+        toneStyle,
+      }),
       usesSavedPrompt: false,
       toneFields: {},
     };

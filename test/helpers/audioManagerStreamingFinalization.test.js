@@ -3085,6 +3085,7 @@ test("combined cleanup is reused once, while changed options or failed cleanup u
       customDictionary: ["Orukeet"],
       language: "auto",
       cleanupScript: "simplified",
+      cleanupEnglishVariant: "en-GB",
     };
     const finalizations = [];
     const { reasonCalls, usage, published } = await stopManagedDictation(AudioManager, {
@@ -3109,6 +3110,7 @@ test("combined cleanup is reused once, while changed options or failed cleanup u
         cleanupCloudMode: "openwhispr",
         customPrompts: {},
         chineseScriptPreference: "simplified",
+        englishVariantPreference: "en-GB",
       },
       overrides: {
         _activePipelineOptions: changed ? { ...options, language: "fr" } : options,
@@ -3545,5 +3547,21 @@ test("batch Cloud translation cleans up in Cloud only when the cleanup scope is 
       assert.equal(chainCleanups.length, 1);
       assertChainCleanup(chainCleanups[0], routing);
     });
+  }
+});
+
+test("a streamed dictation applies the English spelling preference to the language it detected", async (t) => {
+  const AudioManager = await loadManagerClass(t);
+  // "Color" alone doesn't show which language it is, so only the detector can tell.
+  for (const [language, expected] of [
+    ["en", "Colour"],
+    ["es", "Color"],
+  ]) {
+    const { published } = await stopManagedDictation(AudioManager, {
+      final: { ...JA_FINAL, text: "Color", language },
+      settings: { englishVariantPreference: "en-GB" },
+    });
+    assert.equal(published[0].text, expected, language);
+    assert.equal(published[0].rawText, "Color", language);
   }
 });
