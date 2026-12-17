@@ -757,8 +757,8 @@ class WhisperServerManager extends EventEmitter {
     const stopGen = options.stopGen ?? this.stopGeneration;
     this.startGeneration += 1;
     this._stopRequested = false;
-    const usingCuda = options.useCuda;
-    const usingVulkan = !usingCuda && options.useVulkan;
+    const usingCuda = options.useCuda || false;
+    const usingVulkan = !usingCuda && (options.useVulkan || false);
     const threadResolution = options.threadResolution || resolveWhisperThreads(options);
     const serverBinary = this.getServerBinaryPath(
       usingCuda ? { preferCuda: true } : usingVulkan ? { preferVulkan: true } : {}
