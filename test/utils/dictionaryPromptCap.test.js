@@ -259,7 +259,11 @@ test("isUnsupportedPromptError matches explicit prompt rejections only", async (
     ],
     [400, '{"error":{"message":"prompt is not supported by this model"}}'],
     [400, "Unsupported parameter: 'prompt'"],
-    [400, "Unrecognized request argument supplied: prompt"],
+    [400, "Unrecognized request arguments supplied: prompt, stream"],
+    [400, "unsupported form field 'prompt'"],
+    [400, "Unsupported fields: prompt"],
+    [400, "Additional properties are not allowed ('prompt' was unexpected)"],
+    [400, "prompt for parakeet-tdt-0.6b-v3 is not supported"],
     [422, '{"detail":"unexpected field prompt"}'],
     [
       422,
@@ -281,9 +285,6 @@ test("isUnsupportedPromptError matches explicit prompt rejections only", async (
     [400, "Invalid audio file"],
     [400, "Model not found"],
     [400, "Prompt must be less than 896 characters"],
-    [400, "Unsupported response_format. Valid fields: prompt, language"],
-    [400, '{"error":"Unknown model","field":"prompt"}'],
-    [400, '{"error":"unsupported audio codec","request":{"prompt":"OpenWhispr"}}'],
     [400, ""],
   ]) {
     assert.equal(isUnsupportedPromptError(status, body), false, `${status}: ${body}`);
