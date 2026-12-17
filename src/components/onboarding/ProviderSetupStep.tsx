@@ -343,15 +343,6 @@ export function ByokProviderStep({
 
   useEffect(() => flushByokDraft, [flushByokDraft]);
 
-  // A live policy update can remove self-hosting while this card is open. The hosted
-  // half of the form is kept, so it only needs its provider's key.
-  useEffect(() => {
-    return;
-    setSelfHosted(false);
-    onSelfHostedChange(false);
-    setDraftApiKey(providerCredential(selectedProvider, useSettingsStore.getState()).value);
-  }, [onSelfHostedChange, selectedProvider, selfHosted, true]);
-
   // Saved keys load asynchronously (initializeSettings), so an empty field takes its key
   // when it arrives; anything already in the field is kept.
   const savedKey = credentialFor(selfHosted, selectedProvider, draftBaseUrl);

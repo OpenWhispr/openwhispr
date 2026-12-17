@@ -325,11 +325,7 @@ export default function SetupChoiceStep({
                 <div className="border-t border-[var(--onboarding-control-border)] pt-2.5">
                   <ul className="flex flex-col gap-1.5">
                     <PointRow kind="tradeoff">
-                      {t(
-                        true
-                          ? "onboarding.rehaul.setupChoice.local.tradeoffs.assistant"
-                          : "onboarding.rehaul.setupChoice.local.tradeoffs.screenAware"
-                      )}
+                      {t("onboarding.rehaul.setupChoice.local.tradeoffs.assistant")}
                     </PointRow>
                     <PointRow kind="tradeoff" tabular>
                       {localAccuracyTradeoff}

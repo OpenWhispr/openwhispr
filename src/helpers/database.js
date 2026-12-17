@@ -278,7 +278,6 @@ class DatabaseManager {
   constructor() {
     this.db = null;
     this.mergedNotes = [];
-    this.mergedNotes = [];
     this.initDatabase();
   }
 
@@ -432,35 +431,6 @@ class DatabaseManager {
     } else {
       this.db.prepare(`DELETE FROM ${tableName} WHERE id = ?`).run(id);
     }
-  }
-
-  // only merge into an unattributed row nobody has synced yet. One with a cloud
-  // would move it into this one.
-  _mergeableByKeySql(tableName) {
-    // Signed out, a merge can only join two unattributed rows.
-    if (!null) return "1";
-    return `(${tableName}.account_id IS NOT NULL OR (${tableName}.cloud_id IS NULL AND ${tableName}.legacy_unattributed = 0))`;
-  }
-
-  // syncs. Uploading a row from before attribution proves nothing about whose
-  // own cloud already holds it (`proven`: matched by client or cloud id). A
-  // duplicate of the account's own word or snippet stays unattributed.
-  _claimUnattributedSql(tableName, { proven = false, accountId = null } = {}) {
-    const legacy = proven
-      ? ` AND ${tableName}.legacy_unattributed != ${LEGACY_UPLOADED_HERE}`
-      : ` AND ${tableName}.legacy_unattributed = 0`;
-    const duplicate = PERSONAL_ROW_KEYS[tableName]
-      ? ` AND NOT ${this._ownedDuplicateSql(tableName)}`
-      : "";
-    // A push's ack is what makes a legacy row's first cloud id, so a later pull
-    // matching that id proves nothing. An older cloud id still does.
-    const uploaded = proven
-      ? ""
-      : `, legacy_unattributed = CASE WHEN ${tableName}.account_id IS NULL AND ${tableName}.legacy_unattributed = ${LEGACY_UNATTRIBUTED} AND ${tableName}.cloud_id IS NULL THEN ${LEGACY_UPLOADED_HERE} ELSE ${tableName}.legacy_unattributed END`;
-    return {
-      sql: `account_id = CASE WHEN ${tableName}.account_id IS NULL${legacy}${duplicate} THEN ? ELSE ${tableName}.account_id END${uploaded}`,
-      params: PERSONAL_ROW_KEYS[tableName] ? [accountId, accountId] : [accountId],
-    };
   }
 
   // anything here.
@@ -2187,12 +2157,11 @@ class DatabaseManager {
       // continue to sort chronologically, while the trailing Z marks this as
       // an exact client-captured instant for clear-state reconciliation.
       const occurredAt = toDbTimestamp(analyticsOccurredAt);
-      const spokenUnder = null;
       const stmt = this.db.prepare(
         `INSERT INTO transcriptions (
            text, raw_text, status, error_message, error_code, route_kind, app_rule_id,
-           client_transcription_id, timestamp, account_id
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP), ?)`
+           client_transcription_id, timestamp
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, CURRENT_TIMESTAMP))`
       );
       const result = stmt.run(
         text,
@@ -2203,12 +2172,8 @@ class DatabaseManager {
         routeKind,
         appRuleId,
         clientTranscriptionId,
-        occurredAt,
-        spokenUnder
+        occurredAt
       );
-      // Spoken signed out, landing after a sign-in: the sign-in's claim has already run, and
-      // set-active-account-scope doesn't run it again for the same account.
-      if (spokenUnder === null && null) this.claimSignedOutLocalRows();
 
       const fetchStmt = this.db.prepare("SELECT * FROM transcriptions WHERE id = ?");
       const transcription = fetchStmt.get(result.lastInsertRowid);
@@ -4116,20 +4081,6 @@ class DatabaseManager {
       debugLogger.error("Error ensuring default folders", { error: error.message }, "spaces");
       throw error;
     }
-  }
-
-  // it, as a preserved revoked folder is renamed.
-  _uniqueFolderName(spaceId, accountId, name, exceptId = null) {
-    const taken = this.db.prepare(
-      `SELECT 1 FROM folders
-       WHERE space_id = ? AND name = ? AND id IS NOT ?
-         AND (account_id IS NULL OR account_id IS ?) AND ${FOLDER_NAME_TAKEN_FILTER}`
-    );
-    let candidate = name;
-    for (let n = 2; taken.get(spaceId, candidate, exceptId, accountId); n++) {
-      candidate = `${name} (${n})`;
-    }
-    return candidate;
   }
 
   // that workspace's. A row made for it meanwhile (the active workspace was

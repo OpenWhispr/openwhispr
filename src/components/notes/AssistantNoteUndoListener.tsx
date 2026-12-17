@@ -75,8 +75,7 @@ export default function AssistantNoteUndoListener() {
                       dismissRef.current(id);
                       visible.current.delete(edit.token);
                     }
-                    if (result.success) {
-                    } else {
+                    if (!result.success) {
                       toast({
                         description: t(
                           gone ? "notes.assistantUndo.changed" : "notes.assistantUndo.failed"

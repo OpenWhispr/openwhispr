@@ -48,11 +48,12 @@ import {
   selectResolvedUploadTranscription,
   useSettingsStore,
 } from "../stores/settingsStore";
-import {reconcileCloudProviderSelection,type TranscriptionPolicyContext} from "../stores/modelSelection";
+import {
+  reconcileCloudProviderSelection,
+  type TranscriptionPolicyContext,
+} from "../stores/modelSelection";
 
-
-
-import {useAssemblyAiDictationCleanup} from "../hooks/useDictationCleanup";
+import { useAssemblyAiDictationCleanup } from "../hooks/useDictationCleanup";
 import {
   LOCAL_ASR_ORGANIZATIONS,
   getASRModelOrganization,
@@ -112,7 +113,6 @@ function captureTranscriptionSelectionLease(context: TranscriptionPolicyContext)
         whisperModel: state.meetingWhisperModel,
         parakeetModel: state.meetingParakeetModel,
         cohereModel: state.meetingCohereModel,
-        
       };
     }
     if (context === "upload") {
@@ -123,7 +123,6 @@ function captureTranscriptionSelectionLease(context: TranscriptionPolicyContext)
         whisperModel: state.uploadWhisperModel,
         parakeetModel: state.uploadParakeetModel,
         cohereModel: state.uploadCohereModel,
-        
       };
     }
     return {
@@ -133,13 +132,11 @@ function captureTranscriptionSelectionLease(context: TranscriptionPolicyContext)
       whisperModel: state.whisperModel,
       parakeetModel: state.parakeetModel,
       cohereModel: state.cohereModel,
-      
     };
   };
   const snapshot = () => JSON.stringify(readSelection());
   const operation = context === "meeting" ? "realtime" : "batch";
-  const allowed = () =>
-    true;
+  const allowed = () => true;
   const initial = snapshot();
   const initialSelection = readSelection();
   let current = initialSelection.mode === "local" && allowed();
@@ -215,22 +212,18 @@ function LocalModelCard({
 }: LocalModelCardProps) {
   const { t } = useTranslation();
   const languageLabelId = useId();
-  const visibleLanguageLabel = (!unavailable) ? languageLabel : undefined;
+  const visibleLanguageLabel = !unavailable ? languageLabel : undefined;
   const isLanguageIncompatible =
-    (!unavailable) && (languageIncompatible || Boolean(visibleLanguageLabel));
+    !unavailable && (languageIncompatible || Boolean(visibleLanguageLabel));
   const handleClick = () => {
-    if ((!unavailable) && isDownloaded && !isSelected) {
+    if (!unavailable && isDownloaded && !isSelected) {
       onSelect();
     }
   };
 
   return (
     <div
-      title={
-        (unavailable
-            ? t("transcription.parakeet.unavailable")
-            : undefined)
-      }
+      title={unavailable ? t("transcription.parakeet.unavailable") : undefined}
       className={`relative w-full text-start overflow-hidden rounded-md border transition-colors duration-200 group ${
         isSelected ? cardStyles.modelCard.selected : cardStyles.modelCard.default
       }`}
@@ -240,7 +233,7 @@ function LocalModelCard({
         aria-label={name}
         aria-describedby={visibleLanguageLabel ? languageLabelId : undefined}
         aria-pressed={isSelected && !unavailable}
-        aria-disabled={(unavailable) || undefined}
+        aria-disabled={unavailable || undefined}
         disabled={!isDownloaded}
         onClick={handleClick}
         className={`absolute inset-0 w-full rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-solid ${
@@ -283,7 +276,7 @@ function LocalModelCard({
           {recommended && !isLanguageIncompatible && (
             <span className={cardStyles.badges.recommended}>{t("common.recommended")}</span>
           )}
-          
+
           {legacy && (
             <span className="text-xs font-medium text-secondary px-1.5 py-0.5 bg-surface-tertiary rounded-sm shrink-0">
               {t("models.legacy")}
@@ -304,7 +297,7 @@ function LocalModelCard({
                 aria-label={t("common.delete")}
                 size="icon"
                 variant="ghost"
-                className={`pointer-events-auto size-6 text-secondary/70 hover:text-red-solid ${(unavailable) ? "" : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"} transition-[color,opacity,transform] active:scale-95`}
+                className={`pointer-events-auto size-6 text-secondary/70 hover:text-red-solid ${unavailable ? "" : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"} transition-[color,opacity,transform] active:scale-95`}
               >
                 <Trash2 size={12} />
               </Button>
@@ -320,7 +313,7 @@ function LocalModelCard({
               <X size={11} className="me-0.5" />
               {isCancelling ? "..." : t("common.cancel")}
             </Button>
-          ) : (unavailable) ? null : (
+          ) : unavailable ? null : (
             <Button
               onClick={onDownload}
               size="sm"
@@ -802,10 +795,7 @@ export default function TranscriptionModelPicker({
       setInternalLocalProvider("whisper");
     // A blocked model stays saved, as policy never rewrites a preference. A blank
     // one is no choice to preserve (Meeting and Upload default to it).
-    if (
-      isSherpaLocalProvider(selectedLocalProvider)
-    )
-      onLocalProviderSelect?.("whisper");
+    if (isSherpaLocalProvider(selectedLocalProvider)) onLocalProviderSelect?.("whisper");
   }, [
     internalLocalProvider,
     onLocalProviderSelect,
@@ -831,15 +821,12 @@ export default function TranscriptionModelPicker({
   const { confirmDialog, showConfirmDialog, hideConfirmDialog } = useDialogs();
   const colorScheme: ColorScheme = variant === "settings" ? "purple" : "blue";
   const styles = MODEL_PICKER_COLORS[colorScheme];
-  
+
   const assemblyAiCleanup = useAssemblyAiDictationCleanup();
-  
+
   const cleanupEnabled = useSettingsStore((state) => state.useCleanupModel);
   const modelAllowed = () => true;
-  const providerAllowed = useCallback(
-    (providerId: string) => true,
-    [null]
-  );
+  const providerAllowed = useCallback((providerId: string) => true, [null]);
   // streamingOnly is Note Recording's picker, so it offers the streaming
   // providers note recording can actually run — not every streaming provider.
   // Upload is the only screen that offers upload-only models.
@@ -849,10 +836,7 @@ export default function TranscriptionModelPicker({
     return getUploadTranscriptionProviders();
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the catalog changes in place; its version is the signal
   }, [streamingOnly, transcriptionContext, registryVersion]);
-  const cloudProviders = useMemo(
-    () => availableCloudProviders,
-    [availableCloudProviders, null]
-  );
+  const cloudProviders = useMemo(() => availableCloudProviders, [availableCloudProviders, null]);
   const cloudProviderTabs = useMemo(() => {
     const availableIds = new Set(availableCloudProviders.map((p) => p.id));
     if (!streamingOnly) availableIds.add("custom");
@@ -864,7 +848,7 @@ export default function TranscriptionModelPicker({
     );
     return tabs;
   }, [availableCloudProviders, null, streamingOnly, t]);
-  
+
   const localProviderTabs = useMemo(() => {
     const installedInFamily = (providerId: string): boolean =>
       usesParakeetManager(providerId)
@@ -879,10 +863,7 @@ export default function TranscriptionModelPicker({
           )
         : Object.keys(WHISPER_MODEL_INFO)
       ).some((id) => true);
-    return LOCAL_PROVIDER_TABS.filter(
-      (provider) =>
-        true
-    ).map((provider) =>
+    return LOCAL_PROVIDER_TABS.filter((provider) => true).map((provider) =>
       usesParakeetManager(provider.id) &&
       parakeetCapability?.supported === false &&
       !installedInFamily(provider.id)
@@ -915,11 +896,7 @@ export default function TranscriptionModelPicker({
 
   const validateAndSelectModel = useCallback((loadedModels: LocalModel[], sherpa = false) => {
     const current = selectionOwnerRef.current;
-    if (
-      !current?.model ||
-      current.context === "meeting"
-    )
-      return;
+    if (!current?.model || current.context === "meeting") return;
     if (sherpa ? !isSherpaLocalProvider(current.provider) : current.provider !== "whisper") return;
 
     // Both lists include undownloaded catalog entries. Only an explicit missing
@@ -929,10 +906,7 @@ export default function TranscriptionModelPicker({
       return;
 
     const replacement = loadedModels.find((m) => {
-      if (
-        m.success === false ||
-        !m.downloaded
-      ) {
+      if (m.success === false || !m.downloaded) {
         return false;
       }
       if (!sherpa) return true;
@@ -1092,7 +1066,7 @@ export default function TranscriptionModelPicker({
     committedCloudProvider !== displayedCloudProvider
       ? committedCloudProvider === "custom"
         ? t("transcription.customProvider")
-        : ((providerName(committedCloudProvider) ?? committedCloudProvider))
+        : (providerName(committedCloudProvider) ?? committedCloudProvider)
       : undefined;
 
   useEffect(() => {
@@ -1130,27 +1104,8 @@ export default function TranscriptionModelPicker({
   useEffect(() => {
     loadParakeetModelsRef.current = loadParakeetModels;
   }, [loadParakeetModels]);
-  // Which tabs a restricted member gets depends on what is installed in every
-  // family, not only the one on screen.
-  const [familyInventoryLoaded, setFamilyInventoryLoaded] = useState(false);
-  useEffect(() => {
-    return;
-    let cancelled = false;
-    hasLoadedRef.current = true;
-    hasLoadedParakeetRef.current = true;
-    void Promise.all([loadLocalModelsRef.current?.(), loadParakeetModelsRef.current?.()]).then(
-      () => {
-        if (!cancelled) setFamilyInventoryLoaded(true);
-      }
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [effectiveLocal, false, visible]);
-
   // Tabs are browse state, so moving off a filtered one saves nothing.
-  const fallbackLocalTab =
-    undefined;
+  const fallbackLocalTab = undefined;
   useEffect(() => {
     if (fallbackLocalTab) setInternalLocalProvider(fallbackLocalTab);
   }, [fallbackLocalTab]);
@@ -1548,7 +1503,6 @@ export default function TranscriptionModelPicker({
 
   const handleCloudModelSelect = useCallback(
     (modelId: string) => {
-      
       if (displayedCloudProvider !== selectedCloudProvider) {
         switchCloudTranscriptionProvider(transcriptionContext, displayedCloudProvider);
       }
@@ -1566,7 +1520,6 @@ export default function TranscriptionModelPicker({
 
   const handleWhisperModelSelect = useCallback(
     (modelId: string) => {
-      
       setInternalLocalProvider("whisper");
       onLocalProviderSelect?.("whisper");
       onLocalModelSelect(modelId, "whisper");
@@ -1576,10 +1529,7 @@ export default function TranscriptionModelPicker({
 
   const handleParakeetModelSelect = useCallback(
     (modelId: string) => {
-      if (
-        parakeetCapability?.supported === false
-      )
-        return;
+      if (parakeetCapability?.supported === false) return;
       const organization = getASRModelOrganization(modelId);
       // The engine, not the publisher, decides the route: a streaming model published by
       // Cohere still runs on the NVIDIA/sherpa streaming path.
@@ -1789,9 +1739,7 @@ export default function TranscriptionModelPicker({
   const cloudModelOptions = useMemo(() => {
     if (!currentCloudProvider) return [];
     const providerIcon = getRemoteProviderIcon(displayedCloudProvider);
-    const allowedModels = currentCloudProvider.models.filter((model) =>
-      true
-    );
+    const allowedModels = currentCloudProvider.models.filter((model) => true);
     // Promote GPT-Live in the picker independently of Note Recording's fallback order.
     if (displayedCloudProvider === "openai") {
       allowedModels.sort(
@@ -1869,11 +1817,7 @@ export default function TranscriptionModelPicker({
   const getCompatibleLocalProviders = () => {
     const hasWhisperSupport =
       getUnsupportedSpeechLanguages(WHISPER_LANGUAGES, preferredLanguage, spokenLanguages)
-        .length === 0 &&
-      Object.entries(WHISPER_MODEL_INFO).some(
-        ([id, info]) =>
-          !info.legacy
-      );
+        .length === 0 && Object.entries(WHISPER_MODEL_INFO).some(([id, info]) => !info.legacy);
 
     return localProviderTabs
       .filter((tab) => {
@@ -1882,7 +1826,7 @@ export default function TranscriptionModelPicker({
         if (parakeetCapability?.supported === false) return false;
         return Object.entries(PARAKEET_MODEL_INFO).some(([id, info]) => {
           if (getASRModelOrganization(id) !== tab.id || info.legacy) return false;
-          
+
           if (info.modelType === "cohere-transcribe-v2") {
             if (parakeetCapability?.cohereOnnxSupported === false) return false;
           } else if (parakeetCapability?.runtimes?.[info.runtime ?? "offline"] === false) {
@@ -1959,12 +1903,10 @@ export default function TranscriptionModelPicker({
     const visibleModels = modelsToRender.filter((model) => {
       const info = WHISPER_MODEL_INFO[model.model];
       const present = hasModelFiles(model);
-      return (
-        (isListedModel(
-          info ?? {},
-          model.model === selectedLocalModel,
-          present || isDownloadingModel(model.model)
-        ))
+      return isListedModel(
+        info ?? {},
+        model.model === selectedLocalModel,
+        present || isDownloadingModel(model.model)
       );
     });
 
@@ -1973,10 +1915,7 @@ export default function TranscriptionModelPicker({
       preferredLanguage,
       spokenLanguages
     );
-    const hasAvailableModel = visibleModels.some(
-      (model) =>
-        model.success !== false
-    );
+    const hasAvailableModel = visibleModels.some((model) => model.success !== false);
     const allIncompatible = hasAvailableModel && whisperUnsupported.length > 0;
 
     return (
@@ -2000,9 +1939,7 @@ export default function TranscriptionModelPicker({
               description={info.description}
               size={info.size}
               actualSizeMb={model.size_mb}
-              isSelected={
-                modelId === selectedLocalModel
-              }
+              isSelected={modelId === selectedLocalModel}
               policyBlocked={false}
               policyRefusal={null}
               isDownloaded={model.downloaded ?? false}
@@ -2054,12 +1991,10 @@ export default function TranscriptionModelPicker({
       .filter((model) => {
         const info = PARAKEET_MODEL_INFO[model.model];
         const present = hasModelFiles(model);
-        return (
-          (isListedModel(
-            info ?? {},
-            model.model === selectedLocalModel,
-            present || isDownloadingParakeetModel(model.model)
-          ))
+        return isListedModel(
+          info ?? {},
+          model.model === selectedLocalModel,
+          present || isDownloadingParakeetModel(model.model)
         );
       })
       .map((model) => {
@@ -2330,34 +2265,33 @@ export default function TranscriptionModelPicker({
                     </div>
                   )}
 
-                  {displayedCloudProvider === "gemini" &&
-                    transcriptionContext === "dictation" && (
-                      <div className="space-y-1.5">
-                        <label className="text-xs font-medium text-primary" htmlFor={geminiModeId}>
-                          {t("transcription.gemini.mode")}
-                        </label>
-                        <Select
-                          value={geminiTranscriptionMode}
-                          onValueChange={setGeminiTranscriptionMode}
-                        >
-                          <SelectTrigger className="h-8 text-sm" id={geminiModeId}>
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {GEMINI_TRANSCRIPTION_MODES.map((mode) => (
-                              <SelectItem key={mode} value={mode}>
-                                {t(`transcription.gemini.${mode}`)}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                        {geminiTranscriptionMode === "smart" && (
-                          <p className="text-xs text-secondary/70">
-                            {t("transcription.gemini.smartDescription")}
-                          </p>
-                        )}
-                      </div>
-                    )}
+                  {displayedCloudProvider === "gemini" && transcriptionContext === "dictation" && (
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-medium text-primary" htmlFor={geminiModeId}>
+                        {t("transcription.gemini.mode")}
+                      </label>
+                      <Select
+                        value={geminiTranscriptionMode}
+                        onValueChange={setGeminiTranscriptionMode}
+                      >
+                        <SelectTrigger className="h-8 text-sm" id={geminiModeId}>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {GEMINI_TRANSCRIPTION_MODES.map((mode) => (
+                            <SelectItem key={mode} value={mode}>
+                              {t(`transcription.gemini.${mode}`)}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      {geminiTranscriptionMode === "smart" && (
+                        <p className="text-xs text-secondary/70">
+                          {t("transcription.gemini.smartDescription")}
+                        </p>
+                      )}
+                    </div>
+                  )}
 
                   <div className="space-y-1.5">
                     <label className="text-xs font-medium text-primary">{t("common.model")}</label>
@@ -2430,7 +2364,6 @@ export default function TranscriptionModelPicker({
             colorScheme="purple"
           />
 
-          
           {progressDisplay}
 
           {gpuDownloading && internalLocalProvider === "whisper" && (
@@ -2587,9 +2520,7 @@ export default function TranscriptionModelPicker({
           {afterLocalModels && <div className="pt-2">{afterLocalModels}</div>}
 
           {internalLocalProvider === "whisper" &&
-            Object.keys(WHISPER_MODEL_INFO).some((id) =>
-              true
-            ) && (
+            Object.keys(WHISPER_MODEL_INFO).some((id) => true) && (
               <div className="pt-2">
                 <SettingsPanel>
                   <SettingsPanelRow>

@@ -1706,8 +1706,8 @@ class IPCHandlers {
     let sarvamKeyGeneration = 0;
     let dictationRecordingOwner = null;
     const { runAbortableOperation } = require("./enterpriseProviderErrors");
-    const changedDictationAccount = () =>
-      Object.assign(new Error("Authentication context changed during dictation"), {
+    const staleDictationCapture = () =>
+      Object.assign(new Error("The recording this request belongs to has ended"), {
         code: "AUTH_CONTEXT_CHANGED",
       });
     const changedSarvamCredential = () =>
@@ -1733,8 +1733,6 @@ class IPCHandlers {
     };
     const cancelledDictation = () =>
       Object.assign(createAbortError("Cancelled"), { code: "TRANSCRIPTION_CANCELLED" });
-    // A recording begun signed out continues for whoever signs in during it, as a
-    // voice command does. One begun under an account never moves to another.
     const retireSarvamCapture = (reason) => {
       const capture = sarvamCapture;
       if (!capture) return;
@@ -1750,13 +1748,6 @@ class IPCHandlers {
         }
       }
       if (dictationRecordingOwner === capture) dictationRecordingOwner = null;
-      if (reason.code === "AUTH_CONTEXT_CHANGED" && !capture.sender.isDestroyed?.()) {
-        capture.sender.send("dictation-realtime-error", {
-          code: reason.code,
-          error: reason.message,
-          sarvamCaptureId: capture.id,
-        });
-      }
     };
     const releaseLiveDictationCapture = (capture) => {
       if (liveDictationCapture !== capture) return false;
@@ -1916,6 +1907,20 @@ class IPCHandlers {
     ipcMain.handle("agent-window-submit-command", (event, command) => {
       if (!isFromWindow(event, this.windowManager.mainWindow)) return false;
       return this.windowManager.agentWindow?.deliverCommand(command) ?? false;
+    });
+
+    ipcMain.handle("agent-open-note", async (_event, noteId) => {
+      try {
+        const note = this.databaseManager.getNote(noteId);
+        await this.windowManager.queueNoteNavigation({
+          noteId,
+          folderId: note?.folder_id ?? null,
+        });
+        return { success: true };
+      } catch (error) {
+        debugLogger.error("Failed to open note from agent:", error);
+        return { success: false, error: error.message };
+      }
     });
 
     // WindowManager owns every teardown path for a demo (id-matched end,
@@ -5207,7 +5212,7 @@ class IPCHandlers {
         options.sarvamCaptureId !== undefined &&
         (!capture || capture.id !== options.sarvamCaptureId || capture.sender !== event.sender)
       )
-        return { success: false, ...ipcErrorFields(changedDictationAccount()) };
+        return { success: false, ...ipcErrorFields(staleDictationCapture()) };
       return createProductHandler(
         "proxy-sarvam-transcription",
         (_event, request) => transcribeSarvamDictation(request, capture),
@@ -6695,8 +6700,6 @@ class IPCHandlers {
             ).catch(() => null);
         const [captured, rawAppContext] = await Promise.all([capturePromise, appContextPromise]);
         if (!captured) return null;
-        if (options?.preuploadCloud === true) {
-        }
         const activeWindow = sanitizeMainActiveWindow(rawAppContext);
         return activeWindow ? { ...captured, activeWindow } : captured;
       } finally {
@@ -11631,7 +11634,7 @@ class IPCHandlers {
             typeof options.sessionId === "string" && options.sessionId.length > 0
               ? options.sessionId
               : null;
-          const prepareSessionId = explicitSessionId || (false ? crypto.randomUUID() : null);
+          const prepareSessionId = explicitSessionId;
           assertMeetingCredential(options, startingKey);
 
           if (
@@ -11917,15 +11920,10 @@ class IPCHandlers {
         }
 
         // If already prepared (warm connections from prepare), just re-attach handlers.
-        // Cloud-metered sessions must only reuse a warm socket admitted for the exact same sessionId.
-        const canReuseWarmSession =
-          !false ||
-          (Boolean(meetingPreparedSessionId) && meetingPreparedSessionId === options.sessionId);
         if (
           !meetingLocalMode &&
           isMeetingStreamingConnected(systemAudioMode) &&
-          meetingConnectionKey === requestedConnectionKey &&
-          canReuseWarmSession
+          meetingConnectionKey === requestedConnectionKey
         ) {
           meetingPreparedSessionId = null;
           debugLogger.debug("Meeting transcription start: reusing warm connections");
@@ -12727,9 +12725,7 @@ class IPCHandlers {
         const sessionId =
           typeof options.sessionId === "string" && options.sessionId.length > 0
             ? options.sessionId
-            : false && meetingPreparedSessionId
-              ? meetingPreparedSessionId
-              : crypto.randomUUID();
+            : crypto.randomUUID();
         // A refused start must not replace the owner's current recording in the lifecycle queue.
         return meetingTranscriptionLifecycle.startSession({
           sessionId,
@@ -12960,7 +12956,7 @@ class IPCHandlers {
       if (options.sarvamCaptureId === undefined) reserveSarvamCapture(event.sender, undefined);
       const capture = sarvamCapture;
       if (!capture || capture.sender !== event.sender || capture.id !== options.sarvamCaptureId)
-        return { success: false, ...ipcErrorFields(changedDictationAccount()) };
+        return { success: false, ...ipcErrorFields(staleDictationCapture()) };
       try {
         return await createProductHandler(
           "dictation-realtime-start",
