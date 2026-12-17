@@ -4849,8 +4849,8 @@ class DatabaseManager {
             `INSERT INTO agent_conversations
                (title, note_id, space_id, folder_id, client_conversation_id,
                 parent_conversation_id, parent_client_conversation_id,
-                fork_message_count, fork_context, account_id, device_only)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+                fork_message_count, fork_context)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
           )
           .run(
             source.title,
@@ -4861,12 +4861,7 @@ class DatabaseManager {
             conversationId,
             source.client_conversation_id,
             through.position,
-            forkContext || null,
-            // A fork copies its source's messages, so it stays with the source's
-            // account: signed out, an unattributed copy would show them to the
-            // next account to sign in.
-            source.account_id ?? null,
-            source.device_only
+            forkContext || null
           );
         this.db
           .prepare(
