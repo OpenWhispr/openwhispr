@@ -1039,6 +1039,10 @@
     }
   },
   "transcription": {
+    "unloadWhenIdle": {
+      "label": "空闲时卸载模型",
+      "help": "空闲 15 分钟后释放内存和显存，让笔记本的显卡可以休眠。启动应用或闲置后的首次转录会因重新加载模型而变慢。适用于所有使用本地 Whisper 的功能。"
+    },
     "modelCard": "模型卡",
     "deleteModel": {
       "title": "删除模型",
@@ -4793,14 +4797,14 @@
       "cancel": "取消",
       "pill": {
         "identifying": "正在识别发言者",
-        "notLabeled": "发言者未标记",
         "finalizing": "正在完成发言者识别…",
         "justYou": "只有你",
         "assumedHint": "默认 2 人——如有更多请调整",
         "assumedHintAuto": "默认 2 人——更多发言人会自动识别",
         "speakersLabel": "发言人数",
-        "labelToggle": "标记发言者",
-        "toggleAria": "切换本次录音的发言者识别",
+        "sharedMic": "共享麦克风",
+        "sharedMicAria": "在本次录音中区分共享同一麦克风的多位发言者",
+        "sharedMicTooltip": "适用于同一房间内有两人或更多人的情况：停止录音后区分各自的声音",
         "incAria": "增加预计发言人数",
         "decAria": "减少预计发言人数"
       },
@@ -7672,7 +7676,102 @@
       "customPrompt": "你正在为文本整理使用自定义提示词，因此这些语气不会应用到你的听写中。助手和聊天仍会使用它们。",
       "turnOnCleanup": "开启文本整理",
       "enabled": "启用语气与声音",
-      "enabledDescription": "文本整理、助手和聊天会为每类应用使用你的语气。关闭时使用标准语气。"
+      "enabledDescription": "文本整理、助手和聊天会为每类应用使用你的语气。关闭时使用标准语气。",
+      "customPromptWithRules": "你正在为文本整理使用自定义提示词，因此分类语气不会应用到你的听写中。下方的应用与网站规则仍会优先应用。"
+    },
+    "rules": {
+      "title": "应用与网站规则",
+      "description": "为特定应用和网站自定义写作风格、语言、翻译或粘贴行为。",
+      "addRule": "添加规则",
+      "emptyTitle": "暂无应用或网站规则",
+      "emptyDescription": "为 Cursor、Terminal 等应用或 github.com 等网站添加规则，自定义风格、跳过文本整理或更改输出方式。",
+      "saved": "规则已保存",
+      "deleted": "规则已删除",
+      "toggleRule": "切换 {{name}} 的规则",
+      "kind": {
+        "app": "应用",
+        "site": "网站"
+      },
+      "summary": {
+        "customStyle": "自定义风格",
+        "raw": "原文（不整理）",
+        "defaultStyle": "分类语气",
+        "translationOff": "关闭翻译",
+        "translateTo": "翻译为 {{language}}",
+        "copyOnly": "仅复制",
+        "autoPaste": "自动粘贴",
+        "keepInClipboard": "保留在剪贴板",
+        "autoLanguage": "自动检测"
+      },
+      "styleModes": {
+        "inherit": "默认",
+        "inheritSub": "分类",
+        "preset": "预设",
+        "presetSub": "语气",
+        "custom": "自定义",
+        "customSub": "风格说明",
+        "raw": "原文",
+        "rawSub": "不整理"
+      },
+      "examples": {
+        "technical": "技术文档",
+        "bullets": "要点列表",
+        "concise": "简洁直接"
+      },
+      "overrides": {
+        "title": "更多覆盖项",
+        "summary": "语言、翻译、粘贴",
+        "language": "语言",
+        "translation": "翻译",
+        "delivery": "输出方式",
+        "deliveryDefault": "默认",
+        "deliveryPaste": "粘贴",
+        "deliveryCopyOnly": "仅复制",
+        "keepInClipboard": "粘贴后保留在剪贴板中",
+        "globalDefault": "全局默认",
+        "forceOff": "强制关闭",
+        "translationRunsOn": "翻译运行位置：{{provider}}",
+        "translationUnavailable": "尚未设置翻译，因此此处的听写会保留原语言。请在 设置 → AI 模型 → 翻译 中设置。"
+      },
+      "dialog": {
+        "addTitle": "添加规则",
+        "editTitle": "编辑规则",
+        "subtitle": "为特定应用或网站自定义写作风格与行为。",
+        "targetLabel": "应用或网站",
+        "targetPlaceholder": "搜索应用或输入网站域名（如 github.com）",
+        "clearTarget": "清除选择",
+        "websites": "网站",
+        "installed": "已安装",
+        "matchWebsite": "匹配网站 {{host}}",
+        "matchCustomApp": "匹配应用“{{name}}”",
+        "websiteHint": "在 macOS 上按域名匹配浏览器标签页，在 Windows 和 Linux 上按网页标题匹配。",
+        "writingStyle": "写作风格",
+        "customPlaceholder": "描述在此处的排版或风格要求（在标准文本整理基础上叠加生效）...",
+        "examplesLabel": "示例：",
+        "rawDescription": "跳过文本整理，直接输出原始转写文本。",
+        "saveRule": "保存规则",
+        "duplicateTarget": "已存在针对 {{name}} 的规则。",
+        "cleanupOffHint": "文本整理当前已关闭——开启后预设和自定义风格才会生效。语言、翻译和输出方式覆盖仍会正常生效。",
+        "customEmptyHint": "请输入风格说明，或切换到“默认”以仅保存覆盖项。",
+        "inheritNeedsOverrideHint": "请选择一种写作风格，或在下方设置至少一项覆盖。",
+        "targetNeededHint": "请选择应用或网站以保存此规则。",
+        "customNeededHint": "请描述风格以保存此规则。",
+        "discardTitle": "您有未保存的更改",
+        "discardDescription": "打开现有规则会放弃你在此处输入的内容。",
+        "discard": "放弃",
+        "keepEditing": "继续编辑"
+      },
+      "edit": "编辑",
+      "undo": "撤销",
+      "limitReached": "已达到最多 {{max}} 条规则上限。请先删除一条现有规则后再添加。",
+      "examplePrompts": {
+        "technical": "使用简洁的技术文本风格。原样保留代码标识符、文件路径和命令行参数。",
+        "bullets": "整理为清晰的 Markdown 要点列表，每条简短且可执行。",
+        "concise": "简短直接，去掉冗余词和客套话。"
+      },
+      "cleanupOff": "文本整理已关闭，因此规则的写作风格不会应用。语言、翻译和输出方式仍会应用。",
+      "customPrompt": "设有写作风格的规则会使用该风格，而不是你的自定义文本整理提示词。",
+      "customStyleLimited": "本地文本整理模型可能会忽略自定义风格。请使用预设语气，或选择云端整理模型。"
     }
   },
   "productHelp": {

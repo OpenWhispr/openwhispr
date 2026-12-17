@@ -1,5 +1,5 @@
-import { resolvePrompt, appendLanguageAndDictionary } from "./prompts/index";
-import { appendToneStyleSuffix, buildWritingStyleBlock } from "./prompts/toneStyle";
+import { resolvePrompt, getDefaultPromptText, appendLanguageAndDictionary } from "./prompts/index";
+import { appendDefaultCleanupLines, buildWritingStyleBlock } from "./prompts/toneStyle";
 import type { DictationToneStyle, ToneStyles, ToneAppCategory } from "./toneStyle";
 import type { ChineseScriptTarget } from "../utils/chineseScript";
 import type { EnglishVariantTarget } from "../utils/englishSpelling";
@@ -20,6 +20,7 @@ export {
   appendPlainTextResponseSuffix,
   wrapCleanupTranscript,
 } from "./prompts/index";
+export { resolveCloudCleanupTonePayload } from "./prompts/toneStyle";
 export { PROMPT_KINDS, PROMPT_KIND_LIST, type PromptKind } from "./prompts/registry";
 export function getCleanupSystemPrompt(
   agentName: string | null,
@@ -31,6 +32,7 @@ export function getCleanupSystemPrompt(
   promptTemplate?: string,
   cleanupEnglishVariant?: EnglishVariantTarget
 ): string {
+  const overrideGlobalCustomPrompt = Boolean(toneStyle?.fromAppRule);
   const prompt = resolvePrompt("cleanup", {
     agentName,
     language,
@@ -38,12 +40,39 @@ export function getCleanupSystemPrompt(
     cleanupEnglishVariant,
     customDictionary,
     uiLanguage,
-    promptTemplate,
+    promptTemplate:
+      promptTemplate ??
+      (overrideGlobalCustomPrompt ? getDefaultPromptText("cleanup", uiLanguage) : undefined),
   });
-  // A custom cleanup prompt is the user's own instruction, which the tone's
-  // priority sentence would override; Cloud cleanup skips the tone the same way.
-  if (promptTemplate ?? useSettingsStore.getState().customPrompts.cleanup) return prompt;
+  // A global custom cleanup prompt is the user's own instruction, which a
+  // category tone's priority sentence would override; an explicit per-app rule
+  // takes precedence over the global custom prompt while keeping default cleanup.
+  // An explicit empty promptTemplate ("") selects the shipped default prompt.
+  const usesCustomPrompt =
+    promptTemplate !== undefined
+      ? Boolean(promptTemplate)
+      : !overrideGlobalCustomPrompt && Boolean(useSettingsStore.getState().customPrompts.cleanup);
+  if (usesCustomPrompt) {
+    return prompt;
+  }
   return appendDefaultCleanupLines(prompt, { language, cleanupEnglishVariant, toneStyle });
+}
+
+/**
+ * Whether cleanup is governed by a custom prompt / custom style rather than
+ * standard built-in cleanup (used consistently across local profiles, validation,
+ * and Cloud cleanup). Explicit per-app preset rules override a global custom prompt.
+ */
+export function hasEffectiveCustomCleanupPrompt(
+  config: { cleanupPrompt?: string; toneStyle?: DictationToneStyle | null },
+  globalCustomPrompt: string | undefined
+): boolean {
+  if (config.cleanupPrompt !== undefined) {
+    return Boolean(config.cleanupPrompt) || Boolean(config.toneStyle?.customStyle?.trim());
+  }
+  if (config.toneStyle?.customStyle?.trim()) return true;
+  if (config.toneStyle?.fromAppRule) return false;
+  return Boolean(globalCustomPrompt);
 }
 
 export interface CleanupSuffixOptions {
@@ -53,27 +82,6 @@ export interface CleanupSuffixOptions {
   toneStyle?: DictationToneStyle | null;
   cleanupScript?: ChineseScriptTarget;
   cleanupEnglishVariant?: EnglishVariantTarget;
-}
-
-// British dictation habits that aren't spelling. Cleanup only, and never with a
-// custom cleanup prompt. A verbatim copy of openwhispr-api's
-// BRITISH_DICTATION_INSTRUCTION (lib/prompts.ts); change both together.
-const BRITISH_DICTATION_INSTRUCTION =
-  'In English text, write dates as 15 January 2026, write money in pounds or quid with £, and handle a dictated "full stop" as you would "period".';
-
-function appendDefaultCleanupLines(
-  prompt: string,
-  {
-    language,
-    cleanupEnglishVariant,
-    toneStyle,
-  }: Pick<CleanupSuffixOptions, "language" | "cleanupEnglishVariant" | "toneStyle">
-): string {
-  const isBritish = language === "en-GB" || cleanupEnglishVariant === "en-GB";
-  return appendToneStyleSuffix(
-    isBritish ? `${prompt}\n\n${BRITISH_DICTATION_INSTRUCTION}` : prompt,
-    toneStyle
-  );
 }
 
 /**

@@ -15,7 +15,7 @@ export function resolveGeminiTranscriptionMode(mode) {
  * verbatim for assistant/translation commands, disallowed LLM policies, or when
  * the app's own custom prompt / Tone & Style cleanup pass will run instead.
  * @param {{ geminiTranscriptionMode?: unknown, useCleanupModel?: boolean, customPrompts?: { cleanup?: string }, toneStyleEnabled?: boolean } | null | undefined} settings
- * @param {{ voiceAgentRequested?: boolean, translationRequested?: boolean, providerLlmAllowed?: boolean, cleanupReachable?: boolean }} [options]
+ * @param {{ voiceAgentRequested?: boolean, translationRequested?: boolean, providerLlmAllowed?: boolean, cleanupReachable?: boolean, hasAppRuleStyle?: boolean }} [options]
  * @returns {GeminiTranscriptionMode}
  */
 export function resolveEffectiveGeminiMode(
@@ -25,6 +25,7 @@ export function resolveEffectiveGeminiMode(
     translationRequested = false,
     providerLlmAllowed = true,
     cleanupReachable = false,
+    hasAppRuleStyle = false,
   } = {}
 ) {
   if (voiceAgentRequested || translationRequested || !providerLlmAllowed) {
@@ -36,6 +37,8 @@ export function resolveEffectiveGeminiMode(
   const usesOwnCleanup =
     Boolean(settings?.useCleanupModel) &&
     Boolean(cleanupReachable) &&
-    (Boolean(settings?.customPrompts?.cleanup) || Boolean(settings?.toneStyleEnabled));
+    (Boolean(settings?.customPrompts?.cleanup) ||
+      Boolean(settings?.toneStyleEnabled) ||
+      Boolean(hasAppRuleStyle));
   return usesOwnCleanup ? "verbatim" : "smart";
 }

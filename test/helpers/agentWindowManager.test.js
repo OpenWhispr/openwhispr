@@ -130,7 +130,8 @@ Module._load = function loadWithStubs(request, parent, isMain) {
     const uk = require("../../src/locales/uk/translation.json");
     return {
       i18nMain: {
-        t: (key) => key.split(".").reduce((value, part) => value[part], uiLanguage === "uk" ? uk : en),
+        t: (key) =>
+          key.split(".").reduce((value, part) => value[part], uiLanguage === "uk" ? uk : en),
       },
     };
   }
@@ -754,6 +755,24 @@ test("the dictation window hears when the agent takes and releases the mic", asy
     ["agent-recording-changed", true],
     ["agent-recording-changed", false],
   ]);
+});
+
+test("main hears each step of the agent's take once, including a crash that ends it", async () => {
+  const states = [];
+  const windowManager = createWindowManager({
+    onAgentVoiceStateChanged: (state) => states.push(state),
+  });
+  const { manager, win } = await openedManager({ windowManager });
+
+  manager.setVoiceState(fromAgent(win), "recording", "take-1");
+  manager.setVoiceState(fromAgent(win), "recording", "take-1");
+  manager.setVoiceState(fromAgent(win), "transcribing", "take-1");
+  manager.setVoiceState(fromAgent(win), "idle", "take-1");
+  assert.deepEqual(states, ["recording", "transcribing", "idle"]);
+
+  manager.setVoiceState(fromAgent(win), "recording", "take-2");
+  win.contentsListeners.get("render-process-gone")({}, { reason: "crashed" });
+  assert.equal(states.at(-1), "idle");
 });
 
 test("a crashed renderer releases the mic and the next press recreates the window", async () => {
