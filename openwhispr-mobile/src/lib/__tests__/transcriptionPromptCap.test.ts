@@ -1,6 +1,9 @@
+import fs from 'fs';
+import path from 'path';
 import {
   GROQ_PROMPT_BYTES,
   TRANSCRIBE_PROMPT_CHARS,
+  UNSUPPORTED_PROMPT_ERROR_RE,
   WHISPER_DECODER_PROMPT_CHARS,
   WHISPER_PROMPT_CHARS,
   dictionaryPromptLength,
@@ -325,9 +328,16 @@ describe('isParakeetModel and dictionaryReachesTranscriptionModel', () => {
         modelId: 'openai/gpt-transcribe',
       }),
     ).toBe(false);
+    expect(
+      dictionaryReachesTranscriptionModel({
+        providerId: 'custom',
+        endpoint: 'https://api.openrouter.ai/api/v1',
+        modelId: 'openai/gpt-transcribe',
+      }),
+    ).toBe(false);
   });
 
-  it('keeps prompts enabled for Whisper and GPT transcribe models', (): void => {
+  it('keeps prompts enabled for Whisper, GPT transcribe, and spoofed OpenRouter hosts', (): void => {
     for (const modelId of [
       'whisper-1',
       'gpt-4o-mini-transcribe',
@@ -346,6 +356,19 @@ describe('isParakeetModel and dictionaryReachesTranscriptionModel', () => {
       ).toBe(true);
     }
 
+    for (const endpoint of [
+      'https://openrouter.ai.evil.com/v1',
+      'https://notopenrouter.ai/api/v1',
+    ]) {
+      expect(
+        dictionaryReachesTranscriptionModel({
+          providerId: 'custom',
+          endpoint,
+          modelId: 'whisper-1',
+        }),
+      ).toBe(true);
+    }
+
     expect(isParakeetModel(null)).toBe(false);
     expect(isParakeetModel(undefined)).toBe(false);
   });
@@ -359,6 +382,16 @@ describe('isParakeetModel and dictionaryReachesTranscriptionModel', () => {
 });
 
 describe('isUnsupportedPromptError', () => {
+  it('stays in exact lockstep with Swift ProviderRequestTransport.swift', (): void => {
+    const swiftPath = path.resolve(
+      __dirname,
+      '../../../modules/background-uploader/ios/ProviderRequestTransport.swift',
+    );
+    const swiftSource = fs.readFileSync(swiftPath, 'utf8');
+    const match = swiftSource.match(/let pattern =\s*#"(.+)"#/);
+    expect(match?.[1]).toBe(UNSUPPORTED_PROMPT_ERROR_RE.source);
+  });
+
   it('matches explicit 400/422 prompt rejections only', (): void => {
     for (const [status, body] of [
       [
@@ -367,11 +400,25 @@ describe('isUnsupportedPromptError', () => {
       ],
       [400, '{"error":{"message":"prompt is not supported by this model"}}'],
       [400, "Unsupported parameter: 'prompt'"],
+      [400, 'Unsupported parameters: prompt'],
       [400, "Unknown parameter: 'prompt'"],
-      [400, "Invalid parameter: 'prompt'"],
+      [400, 'Unknown fields: prompt'],
+      [400, "Unknown form field 'prompt'"],
       [400, "got an unexpected keyword argument 'prompt'"],
+      [400, 'Unrecognized request argument supplied: prompt'],
       [400, '{\n  "error": "unsupported parameter",\n  "param": "prompt"\n}'],
+      [400, '{"error":{"code":"unsupported_parameter","param":"prompt"}}'],
+      [400, '{"error":"unknown_field","field":"prompt"}'],
+      [400, 'Unsupported parameter for nvidia/parakeet-tdt-0.6b-v3: prompt'],
+      [400, "Parakeet TDT doesn't support prompt"],
+      [400, 'Parakeet models do not support prompt'],
+      [400, 'Parakeet does not allow a text prompt'],
+      [400, 'prompt is not a supported parameter'],
+      [400, 'UNSUPPORTED PARAMETER: PROMPT'],
       [422, '{"detail":"unexpected field prompt"}'],
+      [422, '{"detail":"Unexpected field: body.prompt"}'],
+      [422, '{"detail":"extra_forbidden: body.prompt"}'],
+      [422, 'Extra inputs are not permitted: prompt'],
       [
         422,
         '{"detail":[{"type":"extra_forbidden","loc":["body","prompt"],"msg":"Extra inputs are not permitted"}]}',
@@ -380,16 +427,33 @@ describe('isUnsupportedPromptError', () => {
         422,
         '{"detail":[{"loc":["body","prompt"],"msg":"extra fields not permitted","type":"value_error.extra"}]}',
       ],
+      [
+        422,
+        '{"detail":[{"type":"value_error.extra","msg":"extra fields not permitted","loc":["body","prompt"]}]}',
+      ],
     ] as const) {
       expect(isUnsupportedPromptError(status, body)).toBe(true);
     }
 
     for (const [status, body] of [
+      [200, 'Parakeet TDT does not take a text prompt or hotwords.'],
+      [401, 'Parakeet TDT does not take a text prompt or hotwords.'],
+      [404, 'Parakeet TDT does not take a text prompt or hotwords.'],
+      [429, 'Parakeet TDT does not take a text prompt or hotwords.'],
       [500, 'Parakeet TDT does not take a text prompt or hotwords.'],
       [400, 'Invalid audio file'],
       [400, 'Model not found'],
       [400, 'Prompt must be less than 896 characters'],
+      [400, "Invalid parameter 'prompt': exceeds maximum length of 896 characters"],
+      [400, 'prompt: invalid input (must be valid UTF-8)'],
       [400, '{"error":"Unknown model","field":"prompt"}'],
+      [400, 'unknown field `foo`, expected one of `file`, `model`, `prompt`'],
+      [400, "Unknown parameter 'foo', allowed: file, model, prompt"],
+      [400, 'prompt is optional, model is not supported'],
+      [400, '{"param":"prompt","error":"model not supported"}'],
+      [400, 'This endpoint does not support streaming when prompt is set'],
+      [400, 'Model does not accept mp3 audio with prompt'],
+      [400, 'Invalid key for prompt service'],
       [400, 'Unsupported audio format; prompt was ignored.'],
       [400, 'Unsupported language for prompt decoding'],
       [400, 'unknown error while processing prompt'],

@@ -53,15 +53,11 @@ export function isParakeetModel(modelId: string | null | undefined): boolean {
 // rejects the `prompt` field. Kept in lockstep with
 // ProviderRequestTransport.swift's unsupportedPromptErrorRegex so native iOS
 // transport can classify while keeping raw error bodies redacted.
-const UNSUPPORTED_PROMPT_ERROR_RE =
-  /\bprompt\b[^{};.]{0,50}\b(?:not\s+(?:supported|accepted|allowed|permitted)|unsupported|unrecognized|forbidden|(?:unknown|unexpected|invalid)\s+(?:field|parameter|param|argument|keyword|input|key))\b|\b(?:does\s+not\s+(?:take|accept|support)|(?:unsupported|unknown|unexpected|unrecognized|invalid|forbidden)\s+(?:field|parameter|param|argument|keyword(?:\s+argument)?|input|key|request\s+argument)|extra_forbidden)\b[^{};.]{0,50}\bprompt\b/i;
+export const UNSUPPORTED_PROMPT_ERROR_RE =
+  /\bprompt\b(?:[^,{};.]|\.(?!\s)){0,40}\b(?:not\s+(?:a\s+)?(?:supported|accepted|allowed|permitted)|unsupported|unrecognized|forbidden)\b|\b(?:does\s+not|do\s+not|doesn't|don't)\s+(?:take|accept|support|allow)\s+(?:(?:a|an|the|any)\s+)?(?:(?:text|initial|transcription|input|custom)\s+)?(?:hotwords\s+or\s+)?['"]?prompt\b|\b(?:extra_forbidden|(?:unsupported|unknown|unexpected|unrecognized|forbidden|extra)(?:[\s_]+(?:form|request|keyword))?[\s_]+(?:field|parameter|param|argument|input|key)s?)\b(?:[^,{};.]|\.(?!\s)){0,45}\bprompt\b|\bprompt["']?\s*\]?\s*,\s*["']?msg["']?\s*:\s*["'][^"{};.]{0,40}not\s+permitted\b|\b(?:extra_forbidden|extra\s+(?:fields|inputs)\s+(?:are\s+)?not\s+permitted)["']?\s*,\s*["']?loc["']?\s*:\s*\[[^\]]{0,30}["']prompt["']|\b(?:unsupported|unknown|unexpected|unrecognized|forbidden)(?:[\s_]+(?:form|request|keyword))?[\s_]+(?:field|parameter|param|argument|input|key)s?["']?\s*,\s*["']?(?:param|field)["']?\s*:\s*["'](?:body\.)?prompt["']/i;
 
 export function isUnsupportedPromptError(status: number, body: string): boolean {
-  return (
-    (status === 400 || status === 422) &&
-    typeof body === 'string' &&
-    UNSUPPORTED_PROMPT_ERROR_RE.test(body)
-  );
+  return (status === 400 || status === 422) && UNSUPPORTED_PROMPT_ERROR_RE.test(body);
 }
 
 // OpenRouter drops `prompt` on multipart /audio/transcriptions, and Parakeet

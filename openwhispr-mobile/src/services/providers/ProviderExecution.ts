@@ -487,7 +487,7 @@ async function transcribe(
   const url =
     (isAzureOpenAIEndpoint(endpoint) && buildAzureTranscriptionUrl(endpoint, route.modelId)) ||
     buildApiUrl(endpoint, '/audio/transcriptions');
-  const promptRouteKey = `${url}\0${route.modelId}`;
+  const promptRouteKey = `${new URL(url).href}\0${route.modelId}`;
   const baseParameters: Record<string, string> = { model: route.modelId };
   if (input.language && input.language !== 'auto') baseParameters.language = input.language;
   const promptToSend =
@@ -499,6 +499,7 @@ async function transcribe(
   const parameters: Record<string, string> = promptToSend
     ? { ...baseParameters, prompt: promptToSend }
     : baseParameters;
+  // The native multipart writer refuses quotes, backslashes and line breaks here.
   const fileName = (input.fileName || input.audioUri.split('/').pop() || 'recording.m4a').replace(
     /["\\\r\n]/g,
     '_',
@@ -511,7 +512,6 @@ async function transcribe(
         fileUri: input.audioUri,
         fileFieldName: 'file',
         fileMimeType: input.mimeType || 'audio/m4a',
-        // The native multipart writer refuses quotes, backslashes and line breaks here.
         fileName,
         parameters: requestParameters,
         headers,
@@ -525,6 +525,7 @@ async function transcribe(
   };
 
   let response = await upload(parameters);
+  let retriedWithoutPrompt = false;
   if (
     route.providerId === 'custom' &&
     promptToSend &&
@@ -536,13 +537,14 @@ async function transcribe(
       isUnsupportedPromptError(response.status, await response.text().catch(() => ''));
     if (promptRejected) {
       response = await upload(baseParameters);
-      if (response.ok && !isRedirectedResponse(url, response)) {
-        promptUnsupportedRoutes.add(promptRouteKey);
-      }
+      retriedWithoutPrompt = true;
     }
   }
   const payload = await parseJson(checkResponse(route, url, response), route.providerId);
   const text = objectValue(payload)?.text;
+  if (retriedWithoutPrompt && typeof text === 'string') {
+    promptUnsupportedRoutes.add(promptRouteKey);
+  }
   // Silence comes back as an empty transcript; report it the way Cloud does.
   if (typeof text === 'string' && !text.trim()) {
     throw new ProviderExecutionError('NO_SPEECH', 'No speech detected');

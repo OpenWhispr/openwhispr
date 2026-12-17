@@ -692,15 +692,117 @@ describe('ProviderExecution batch transcription adapters', () => {
     ]);
   });
 
-  test('does not retry prompt rejection if credential changes or request aborts before retry', async () => {
+  test('does not poison prompt cache when retry returns invalid JSON payload', async () => {
     const fileRequests: FileRequest[] = [];
-    const controller = new AbortController();
+    const execution = createProviderExecution(
+      makeDependencies(
+        [
+          jsonResponse(
+            { error: { message: 'Parakeet TDT does not take a text prompt or hotwords.' } },
+            400,
+          ),
+          new Response('<html>proxy ok</html>', { status: 200 }),
+          jsonResponse({ text: 'subsequent ok' }),
+        ],
+        [],
+        fileRequests,
+      ),
+    );
+    const aliasRoute = route({
+      scope: 'dictation',
+      providerId: 'custom',
+      endpoint: 'https://lan.example/v1',
+      modelId: 'local-stt',
+    });
+
+    await expect(
+      execution.transcribeWithProvider({
+        route: aliasRoute,
+        audioUri: 'file:///audio.m4a',
+        prompt: 'OpenWhispr',
+      }),
+    ).rejects.toMatchObject({ code: 'PROVIDER_RESPONSE_INVALID' });
+
+    await expect(
+      execution.transcribeWithProvider({
+        route: aliasRoute,
+        audioUri: 'file:///audio.m4a',
+        prompt: 'OpenWhispr',
+      }),
+    ).resolves.toMatchObject({ text: 'subsequent ok' });
+
+    expect(fileRequests.map((req) => req.parameters.prompt)).toEqual([
+      'OpenWhispr',
+      undefined,
+      'OpenWhispr',
+    ]);
+  });
+
+  test('preserves language on keyless LAN retry and canonicalizes host casing/default port in cache', async () => {
+    const fileRequests: FileRequest[] = [];
     const execution = createProviderExecution({
-      getCredential: async () => ({ apiKey: 'synthetic-key' }),
+      getCredential: async () => null,
       fileSize: async () => 1024,
       request: async () => jsonResponse({}),
       requestFile: async (request) => {
         fileRequests.push(request);
+        if (fileRequests.length === 1) {
+          return jsonResponse(
+            { error: { message: 'Parakeet TDT does not take a text prompt or hotwords.' } },
+            400,
+          );
+        }
+        return jsonResponse({ text: 'lan ok' });
+      },
+    });
+
+    await expect(
+      execution.transcribeWithProvider({
+        route: {
+          mode: 'providers',
+          scope: 'dictation',
+          providerId: 'custom',
+          endpoint: 'http://192.168.0.217:80/v1',
+          modelId: 'local-stt',
+        },
+        audioUri: 'file:///audio.m4a',
+        language: 'en',
+        prompt: 'OpenWhispr',
+      }),
+    ).resolves.toMatchObject({ text: 'lan ok' });
+
+    // Equivalent URL without default port hits the cached entry.
+    await expect(
+      execution.transcribeWithProvider({
+        route: {
+          mode: 'providers',
+          scope: 'dictation',
+          providerId: 'custom',
+          endpoint: 'http://192.168.0.217/v1',
+          modelId: 'local-stt',
+        },
+        audioUri: 'file:///audio.m4a',
+        language: 'en',
+        prompt: 'OpenWhispr',
+      }),
+    ).resolves.toMatchObject({ text: 'lan ok' });
+
+    expect(fileRequests.map((req) => req.parameters)).toEqual([
+      { model: 'local-stt', language: 'en', prompt: 'OpenWhispr' },
+      { model: 'local-stt', language: 'en' },
+      { model: 'local-stt', language: 'en' },
+    ]);
+  });
+
+  test('does not retry prompt rejection if credential changes or request aborts before retry', async () => {
+    const abortRequests: FileRequest[] = [];
+    const controller = new AbortController();
+    const abortExecution = createProviderExecution({
+      getCredential: async () => ({ apiKey: 'synthetic-key' }),
+      fileSize: async () => 1024,
+      request: async () => jsonResponse({}),
+      requestFile: async (request) => {
+        abortRequests.push(request);
         controller.abort();
         return jsonResponse(
           { error: { message: 'Parakeet TDT does not take a text prompt or hotwords.' } },
@@ -708,20 +810,49 @@ describe('ProviderExecution batch transcription adapters', () => {
         );
       },
     });
+    const customRoute = route({
+      scope: 'dictation',
+      providerId: 'custom',
+      endpoint: 'https://lan.example/v1',
+      modelId: 'local-stt',
+    });
+
     await expect(
-      execution.transcribeWithProvider({
-        route: route({
-          scope: 'dictation',
-          providerId: 'custom',
-          endpoint: 'https://lan.example/v1',
-          modelId: 'local-stt',
-        }),
+      abortExecution.transcribeWithProvider({
+        route: customRoute,
         audioUri: 'file:///audio.m4a',
         prompt: 'OpenWhispr',
         signal: controller.signal,
       }),
     ).rejects.toMatchObject({ name: 'AbortError' });
-    expect(fileRequests).toHaveLength(1);
+    expect(abortRequests).toHaveLength(1);
+
+    const credentialRequests: FileRequest[] = [];
+    const credentialExecution = createProviderExecution({
+      getCredential: async () => ({ apiKey: 'synthetic-key' }),
+      fileSize: async () => 1024,
+      request: async () => jsonResponse({}),
+      requestFile: async (request) => {
+        credentialRequests.push(request);
+        mockCredentialListeners.forEach((listener) => listener('custom.endpoint-fixture'));
+        return jsonResponse(
+          { error: { message: 'Parakeet TDT does not take a text prompt or hotwords.' } },
+          400,
+        );
+      },
+    });
+
+    await expect(
+      credentialExecution.transcribeWithProvider({
+        route: customRoute,
+        audioUri: 'file:///audio.m4a',
+        prompt: 'OpenWhispr',
+      }),
+    ).rejects.toMatchObject({
+      name: 'AbortError',
+      message: 'Your provider key changed during this request. Retry from history.',
+    });
+    expect(credentialRequests).toHaveLength(1);
   });
 
   test('a redirect returned by the native transport is reported as blocked', async () => {

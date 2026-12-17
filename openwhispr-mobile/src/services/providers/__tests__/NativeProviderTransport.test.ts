@@ -68,7 +68,7 @@ it.each(['json', 'file'])('sends the 300 second provider timeout for %s requests
   expect(mockRequest).toHaveBeenCalledWith(expect.objectContaining({ timeoutSeconds: 300 }));
 });
 
-it('tracks native promptUnsupported signal on redacted 400 responses and drives custom retry', async () => {
+it('tracks native promptUnsupported signal on redacted 400 responses', async () => {
   mockRequest
     .mockResolvedValueOnce({
       status: 400,
@@ -79,19 +79,13 @@ it('tracks native promptUnsupported signal on redacted 400 responses and drives 
     })
     .mockResolvedValueOnce({
       status: 200,
-      body: JSON.stringify({ text: 'native redacted retry ok' }),
+      body: JSON.stringify({ text: 'ok' }),
       url: 'https://lan.example/v1/audio/transcriptions',
       headers: { 'content-type': 'application/json' },
       promptUnsupported: false,
-    })
-    .mockResolvedValueOnce({
-      status: 200,
-      body: JSON.stringify({ text: 'native cached ok' }),
-      url: 'https://lan.example/v1/audio/transcriptions',
-      headers: { 'content-type': 'application/json' },
     });
 
-  const probe = await requestProviderFileNative({
+  const rejected = await requestProviderFileNative({
     url: 'https://lan.example/v1/audio/transcriptions',
     fileUri: 'file:///audio.m4a',
     fileFieldName: 'file',
@@ -100,11 +94,11 @@ it('tracks native promptUnsupported signal on redacted 400 responses and drives 
     parameters: { model: 'local-stt', prompt: 'OpenWhispr' },
     headers: {},
   });
-  expect(probe.status).toBe(400);
-  expect(await probe.text()).toBe('');
-  expect(isPromptUnsupportedResponse(probe)).toBe(true);
+  expect(rejected.status).toBe(400);
+  expect(await rejected.text()).toBe('');
+  expect(isPromptUnsupportedResponse(rejected)).toBe(true);
 
-  const okProbe = await requestProviderFileNative({
+  const ok = await requestProviderFileNative({
     url: 'https://lan.example/v1/audio/transcriptions',
     fileUri: 'file:///audio.m4a',
     fileFieldName: 'file',
@@ -113,10 +107,10 @@ it('tracks native promptUnsupported signal on redacted 400 responses and drives 
     parameters: { model: 'local-stt' },
     headers: {},
   });
-  expect(isPromptUnsupportedResponse(okProbe)).toBe(false);
+  expect(isPromptUnsupportedResponse(ok)).toBe(false);
+});
 
-  // Full native -> ProviderExecution retry & cache flow with redacted 400 body.
-  mockRequest.mockReset();
+it('retries and caches custom transcriptions when native transport flags a redacted 400 prompt rejection', async () => {
   mockRequest
     .mockResolvedValueOnce({
       status: 400,
