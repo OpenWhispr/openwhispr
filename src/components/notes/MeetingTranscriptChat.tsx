@@ -1297,6 +1297,10 @@ export function MeetingTranscriptChat({
             </div>
           </div>
         )}
+        {/* On its own line, so turning the toggle on doesn't move it. */}
+        {!isDiarizing && sessionSharedMic && (
+          <p className="basis-full text-secondary">{t("notes.speaker.pill.sharedMicHint")}</p>
+        )}
       </div>
     </div>
   );

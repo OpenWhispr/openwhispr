@@ -4784,6 +4784,7 @@
         "sharedMic": "共用麥克風",
         "sharedMicAria": "在此錄音中區分共用同一麥克風的多位發言者",
         "sharedMicTooltip": "通話時如果房間內有多人共用你的麥克風，請開啟此項",
+        "sharedMicHint": "房間內的發言者會在停止錄音後區分",
         "incAria": "增加預期發言人數",
         "decAria": "減少預期發言人數"
       },

@@ -5368,6 +5368,7 @@
         "sharedMic": "Shared mic",
         "sharedMicAria": "Identify multiple speakers sharing your microphone for this recording",
         "sharedMicTooltip": "Turn on when multiple people in the room share your microphone during a call",
+        "sharedMicHint": "Voices in the room are separated after you stop recording",
         "incAria": "Increase expected speaker count",
         "decAria": "Decrease expected speaker count"
       },

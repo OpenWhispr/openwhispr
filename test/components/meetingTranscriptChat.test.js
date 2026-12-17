@@ -302,6 +302,16 @@ test("the assumed-count hint says more are detected only while the session hears
   assert.ok(!touched.includes("assuming 2"));
 });
 
+test("Shared mic says the room's voices are separated after the recording stops", async () => {
+  const hint = "separated after you stop recording";
+  assert.ok((await renderChat({ isRecording: true, sessionSharedMic: true })).includes(hint));
+  assert.ok(!(await renderChat({ isRecording: true, sessionSharedMic: false })).includes(hint));
+
+  const finalizing = await renderChat({ isDiarizing: true, sessionSharedMic: true });
+  assert.ok(finalizing.includes("Finalizing speakers"));
+  assert.ok(!finalizing.includes(hint));
+});
+
 test("live speaker bar shows the Shared mic toggle instead of Label speakers and stays hidden when speaker detection is disabled", async () => {
   const active = await renderChat({ isRecording: true, sessionSharedMic: false });
   assert.ok(active.includes("Shared mic"));

@@ -5376,6 +5376,7 @@
         "sharedMic": "Micro partagé",
         "sharedMicAria": "Identifier plusieurs personnes partageant votre micro pour cet enregistrement",
         "sharedMicTooltip": "Activez cette option lorsque plusieurs personnes dans la pièce partagent votre micro pendant un appel",
+        "sharedMicHint": "Les voix dans la pièce sont séparées une fois l'enregistrement arrêté",
         "incAria": "Augmenter le nombre d'intervenants attendus",
         "decAria": "Diminuer le nombre d'intervenants attendus"
       },
