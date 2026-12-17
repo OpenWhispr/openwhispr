@@ -40,7 +40,7 @@ const SPEECH_MOCKS = {
     export const useSettingsStore = create(set => ({
       isSignedIn: true, customDictionary: [], meetingDetectionIgnoredApps: [], activationMode: "tap",
       dictationKey: "F8", meetingKey: "F7", voiceAgentKey: "F6", translationKey: "F5",
-      meetingHotkeyLayoutMode: "side-panel",
+      meetingHotkeyLayoutMode: "side-panel", transformHotkeys: {}, customTransforms: [],
       meetingMicChannel: 0,
       setMeetingMicChannel: value => set({ meetingMicChannel: value }),
       setActivationMode: value => set({activationMode: value}),
