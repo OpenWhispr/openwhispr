@@ -255,6 +255,9 @@ test("v8 merges every account's dictionary, snippets, history and Insights into 
   const db = manager.db;
   seedPersonalRows(db);
   const note = manager.saveNote("Undo", "body").note;
+  db.exec(`DROP TABLE assistant_note_undo;
+    CREATE TABLE assistant_note_undo (note_id INTEGER PRIMARY KEY, token TEXT NOT NULL UNIQUE,
+      account_id TEXT, previous TEXT NOT NULL, created_at INTEGER NOT NULL)`);
   db.prepare(
     "INSERT INTO assistant_note_undo(note_id,token,account_id,previous,created_at) VALUES (?,?,?,?,?)"
   ).run(note.id, randomUUID(), "acct-a", "{}", Date.now());
@@ -329,6 +332,34 @@ test("v8 merges every account's dictionary, snippets, history and Insights into 
     assert.equal(rdb.prepare("SELECT COUNT(*) AS n FROM assistant_note_undo").get().n, 0);
     rdb.close();
   }
+});
+
+test("v8 merges casings of a word or trigger beyond ASCII", (t) => {
+  const manager = createDb(t);
+  if (!manager) return;
+  const db = manager.db;
+  const word = db.prepare(
+    "INSERT INTO custom_dictionary(word,source,account_id) VALUES (?,'manual',?)"
+  );
+  word.run("école", "acct-a");
+  word.run("École", "acct-b");
+  word.run("straße", "acct-a");
+  word.run("STRAẞE", "acct-b");
+  const snippet = db.prepare(
+    "INSERT INTO snippets(trigger,replacement,account_id,updated_at) VALUES (?,?,?,?)"
+  );
+  snippet.run("éta", "old", "acct-a", "2026-11-01 10:00:00");
+  snippet.run("ÉTA", "new", "acct-b", "2026-12-01 10:00:00");
+  db.pragma("user_version = 7");
+  db.close();
+
+  const reopened = new DatabaseManager();
+  assert.deepEqual(reopened.getDictionary(), ["école", "straße"]);
+  assert.deepEqual(
+    reopened.getSnippets().map((s) => `${s.trigger}=${s.replacement}`),
+    ["ÉTA=new"]
+  );
+  reopened.db.close();
 });
 
 test("v8 rolls back when the fold fails and leaves the v7 data as it was", (t) => {
