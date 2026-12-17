@@ -338,6 +338,7 @@ const DeepgramStreaming = require("./deepgramStreaming");
 const {
   GeminiLiveStreaming,
   GEMINI_LIVE_MODEL,
+  MAX_WARM_SOCKET_AGE_MS,
   resolveGeminiLiveModel,
 } = require("./geminiLiveStreaming");
 const CortiStreaming = require("./cortiStreaming");
@@ -20115,6 +20116,7 @@ class IPCHandlers {
     });
 
     let geminiStreamingStartInProgress = false;
+    let geminiRecordingActive = false;
     let geminiSendDropCount = 0;
     let geminiStartAudio = [];
     let geminiStartAudioBytes = 0;
@@ -20148,8 +20150,15 @@ class IPCHandlers {
       };
       streaming.onPartialTranscript = (text) => emit("gemini-partial-transcript", text);
       streaming.onFinalTranscript = (text) => emit("gemini-final-transcript", text);
-      streaming.onError = (error) => emit("gemini-error", error.message);
-      streaming.onSessionEnd = (data) => emit("gemini-session-end", data);
+      // An idle warm socket closing is routine, and a failed start reports itself.
+      streaming.onError = (error) => {
+        if (!geminiRecordingActive || geminiStreamingStartInProgress) return;
+        emit("gemini-error", error.message);
+      };
+      streaming.onSessionEnd = (data) => {
+        if (!geminiRecordingActive || geminiStreamingStartInProgress) return;
+        emit("gemini-session-end", data);
+      };
       return streaming;
     };
 
@@ -20275,8 +20284,6 @@ class IPCHandlers {
       return geminiConnectInFlight;
     };
 
-    let geminiRecordingActive = false;
-
     const clearGeminiIdleTimer = () => {
       if (this._geminiIdleTimer) {
         clearTimeout(this._geminiIdleTimer);
@@ -20284,22 +20291,31 @@ class IPCHandlers {
       }
     };
 
-    const startGeminiIdleTimer = (timeoutMs) => {
+    const startGeminiIdleTimer = (timeoutMs = MAX_WARM_SOCKET_AGE_MS) => {
       clearGeminiIdleTimer();
       if (geminiRecordingActive) return;
-      const effectiveTimeout = timeoutMs === undefined ? DICTATION_IDLE_TIMEOUT_MS : timeoutMs;
-      if (effectiveTimeout === null || effectiveTimeout <= 0) return;
-      this._geminiIdleTimer = setTimeout(() => {
-        this._geminiIdleTimer = null;
-        if (geminiRecordingActive || !this.geminiStreaming?.isConnected) return;
-        debugLogger.debug("Closing idle Gemini Live warmup connection", {}, "streaming");
-        this.geminiStreaming.disconnect({ commit: false }).catch(() => {});
-      }, effectiveTimeout);
+      if (timeoutMs === null || timeoutMs <= 0) return;
+      // Counted from the connect, so repeat warmups never extend a socket past
+      // the age it can be reused at.
+      const socketAgeMs = Date.now() - (this.geminiStreaming?.connectedAt ?? Date.now());
+      this._geminiIdleTimer = setTimeout(
+        () => {
+          this._geminiIdleTimer = null;
+          if (geminiRecordingActive || !this.geminiStreaming?.isConnected) return;
+          debugLogger.debug("Closing idle Gemini Live warmup connection", {}, "streaming");
+          this.geminiStreaming.disconnect({ commit: false }).catch(() => {});
+        },
+        Math.min(timeoutMs, MAX_WARM_SOCKET_AGE_MS - socketAgeMs)
+      );
       this._geminiIdleTimer.unref?.();
     };
 
     handleRemoteProduct("gemini-streaming-warmup", async (event, options = {}) => {
       try {
+        // Connecting again would start the recording's transcript over.
+        if (geminiRecordingActive && this.geminiStreaming) {
+          return { success: true, alreadyWarm: true };
+        }
         const isManaged = options.mode !== "byok";
         const current = ownProductStream(this.geminiStreaming);
         if (isGeminiSocketWarm(current)) {
@@ -20315,7 +20331,7 @@ class IPCHandlers {
               : {}),
           };
         }
-        if (!geminiRecordingActive && current?.isConnected) {
+        if (current?.isConnected) {
           await current.disconnect({ commit: false }).catch(() => {});
         }
         await connectGeminiStreaming(event, options);
@@ -20415,6 +20431,8 @@ class IPCHandlers {
         if (!this.geminiStreaming) return;
         const sent = this.geminiStreaming.sendAudio(Buffer.from(audioBuffer));
         if (!sent) {
+          // Held for the next socket, not dropped.
+          if (this.geminiStreaming.isRotating) return;
           geminiSendDropCount++;
           if (geminiSendDropCount <= 3 || geminiSendDropCount % 50 === 0) {
             debugLogger.warn(
@@ -20504,6 +20522,8 @@ class IPCHandlers {
           typeof streaming.finalizeAndWait === "function"
             ? await streaming.finalizeAndWait()
             : { text: streaming.getFullTranscript?.() || "" };
+        // Text from a socket that dropped is missing whatever it hadn't finalized.
+        if (streaming.connectionLost) return { success: false, error: "Connection lost" };
         return formatGeminiFinalizePayload(streaming, result);
       } catch (error) {
         debugLogger.error("Gemini streaming finalize error", { error: error.message });
