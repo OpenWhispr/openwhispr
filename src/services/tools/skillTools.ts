@@ -464,7 +464,6 @@ export function createInspectSkillTool(deps: SkillToolDeps): ToolDefinition {
             valid: skill.valid,
             loadedInChat: active.has(skill.name),
             ...(skill.problem ? { problem: skill.problem } : {}),
-            ...(skill.tooLargeToSync ? { tooLargeToSync: true } : {}),
             lastUsedAt: skill.lastUsedAt,
             updatedAt: skill.updatedAt,
           })),

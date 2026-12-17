@@ -41,9 +41,6 @@ import type {
   NoteAttendeesRequest,
 } from "./connectors";
 import type {
-  CloudSkillEntry,
-  CloudSkillMeta,
-  SkillCloudExport,
   SkillCommitResult,
   SkillCreateInput,
   SkillDetail,
@@ -54,8 +51,6 @@ import type {
   SkillRef,
   SkillSaveResult,
   SkillSummary,
-  SkillSyncRow,
-  SkillSyncUnavailable,
   SkillUpdate,
   SkillUploadItem,
   SkillUploadPreview,
