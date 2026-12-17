@@ -336,6 +336,8 @@ class SelectionManager {
         return { success: false, code: "selection_changed" };
       }
 
+      // AutoLearn would read an AI rewrite of the last dictation as the user's corrections.
+      this.textEditMonitor?.stopMonitoring();
       try {
         const pasteResult = await this.clipboardManager._pasteText(replacement, {
           ...options,

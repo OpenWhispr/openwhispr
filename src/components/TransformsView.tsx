@@ -5,6 +5,7 @@ import { Info, Pencil, Plus, Trash2, Wand2 } from "./icons";
 import { Alert, AlertDescription, AlertTitle } from "./ui/alert";
 import { BIDI_VALUE_TOKEN, BidiInterpolatedText } from "./ui/BidiInterpolatedText";
 import { Button } from "./ui/button";
+import { CopyableCommand } from "./ui/CopyableCommand";
 import { InfoBox } from "./ui/InfoBox";
 import { Input } from "./ui/input";
 import { Label } from "./ui/label";
@@ -29,28 +30,26 @@ import { useDialogs } from "../hooks/useDialogs";
 import { useHotkeyModeInfo } from "../hooks/useHotkeyModeInfo";
 import { useToast } from "./ui/useToast";
 import { useSettingsStore, type CustomTransform } from "../stores/settingsStore";
-import { usePolicySnapshot } from "../hooks/usePolicy";
-import { useManagedScopeResolution } from "../stores/enterpriseIdentityStore";
+import { useTransformModelIssue } from "../hooks/useTransformModelIssue";
 import {
   MAX_CUSTOM_TRANSFORMS,
   MAX_TRANSFORM_INSTRUCTIONS_LENGTH,
   MAX_TRANSFORM_NAME_LENGTH,
   TRANSFORM_PRESETS,
+  buildTransformBindCommand,
   getTransformDisplayDescription,
   getTransformDisplayName,
 } from "../helpers/transforms";
-import { hasCleanupModelForTransforms } from "./toneStyle/dictationCleanup";
 import { validateHotkeyForSlot, type LabeledHotkeySlot } from "../utils/hotkeyValidation";
 import { getCachedPlatform } from "../utils/platform";
 
 interface TransformsViewProps {
   onOpenCleanupSettings: () => void;
   createRequest?: number;
-  onCreateRequestHandled?: () => void;
 }
 
-interface EditorState {
-  mode: "create" | "edit";
+interface TransformDraft {
+  /** Set while editing; a new transform has none. */
   id?: string;
   name: string;
   instructions: string;
@@ -58,17 +57,16 @@ interface EditorState {
   presetId?: string;
 }
 
-type TransformPreset = (typeof TRANSFORM_PRESETS)[number];
+const EMPTY_DRAFT: TransformDraft = { name: "", instructions: "", respectToneStyle: false };
 
 export default function TransformsView({
   onOpenCleanupSettings,
   createRequest = 0,
-  onCreateRequestHandled,
 }: TransformsViewProps): ReactElement {
   const { t } = useTranslation();
   const { toast } = useToast();
   const { alertDialog, showAlertDialog, hideAlertDialog } = useDialogs();
-  const policy = usePolicySnapshot();
+  const modelIssue = useTransformModelIssue();
   const {
     dictationKey,
     meetingKey,
@@ -77,13 +75,7 @@ export default function TransformsView({
     customTransforms,
     transformHotkeys,
     toneStyleEnabled,
-    cleanupMode,
-    cleanupCloudMode,
-    cleanupProvider,
-    cleanupModel,
-    cleanupRemoteUrl,
-    isSignedIn,
-    enterpriseSetupMode,
+    useCleanupModel,
     addCustomTransform,
     updateCustomTransform,
     deleteCustomTransform,
@@ -97,80 +89,49 @@ export default function TransformsView({
       customTransforms: s.customTransforms,
       transformHotkeys: s.transformHotkeys,
       toneStyleEnabled: s.toneStyleEnabled,
-      cleanupMode: s.cleanupMode,
-      cleanupCloudMode: s.cleanupCloudMode,
-      cleanupProvider: s.cleanupProvider,
-      cleanupModel: s.cleanupModel,
-      cleanupRemoteUrl: s.cleanupRemoteUrl,
-      isSignedIn: s.isSignedIn,
-      enterpriseSetupMode: s.enterpriseSetupMode,
+      useCleanupModel: s.useCleanupModel,
       addCustomTransform: s.addCustomTransform,
       updateCustomTransform: s.updateCustomTransform,
       deleteCustomTransform: s.deleteCustomTransform,
       setTransformHotkey: s.setTransformHotkey,
     }))
   );
-  const managedCleanup = useManagedScopeResolution("dictationCleanup", enterpriseSetupMode);
-  const hasModel = useMemo(
-    () => hasCleanupModelForTransforms(),
-    // Re-evaluate whenever cleanup model / mode / provider / cloud / URL / policy / managed scope changes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [
-      policy,
-      cleanupMode,
-      cleanupCloudMode,
-      cleanupProvider,
-      cleanupModel,
-      cleanupRemoteUrl,
-      isSignedIn,
-      enterpriseSetupMode,
-      managedCleanup,
-    ]
+  const { isUsingHyprland, hyprlandConfigStatus, waylandXWaylandOnly } = useHotkeyModeInfo(
+    "transforms",
+    dictationKey
   );
 
-  const { isUsingHyprland, hyprlandConfigStatus, waylandXWaylandOnly, compositorBindCommand } =
-    useHotkeyModeInfo("transforms", dictationKey);
-
   const [committingId, setCommittingId] = useState<string | null>(null);
-  const [editor, setEditor] = useState<EditorState | null>(null);
-  const [deleteTarget, setDeleteTarget] = useState<CustomTransform | null>(null);
-  const lastHandledCreateRequest = useRef(0);
+  // Both dialogs keep their content while they close.
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [editor, setEditor] = useState<TransformDraft>(EMPTY_DRAFT);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState({ id: "", name: "" });
+  const lastCreateRequest = useRef(createRequest);
+  // With cleanup off, Settings shows the model only once a shortcut uses it.
+  const hasShortcut = Object.keys(transformHotkeys).length > 0;
   const atTransformCap = customTransforms.length >= MAX_CUSTOM_TRANSFORMS;
+  const isEditing = editor.id !== undefined;
+  const hasOwnText = !editor.presetId && Boolean(editor.name.trim() || editor.instructions.trim());
 
-  const openCreateEditor = (preset?: TransformPreset) => {
-    if (atTransformCap) return;
-    if (preset) {
-      setEditor({
-        mode: "create",
-        name: t(`transforms.presets.${preset.i18nKey}.name`, { defaultValue: preset.defaultName }),
-        instructions: preset.instructions,
-        respectToneStyle: preset.respectToneStyle,
-        presetId: preset.id,
-      });
-      return;
-    }
-    setEditor({
-      mode: "create",
-      name: "",
-      instructions: "",
-      respectToneStyle: false,
-    });
+  const presetName = (preset: (typeof TRANSFORM_PRESETS)[number]) =>
+    t(`transforms.presets.${preset.i18nKey}.name`, { defaultValue: preset.defaultName });
+  const draftFromPreset = (preset: (typeof TRANSFORM_PRESETS)[number]): TransformDraft => ({
+    name: presetName(preset),
+    instructions: preset.instructions,
+    respectToneStyle: preset.respectToneStyle,
+    presetId: preset.id,
+  });
+
+  const openEditor = (draft: TransformDraft) => {
+    setEditor(draft);
+    setEditorOpen(true);
   };
 
   useEffect(() => {
-    if (createRequest > 0 && createRequest !== lastHandledCreateRequest.current) {
-      lastHandledCreateRequest.current = createRequest;
-      onCreateRequestHandled?.();
-      if (!atTransformCap) {
-        setEditor({
-          mode: "create",
-          name: "",
-          instructions: "",
-          respectToneStyle: false,
-        });
-      }
-    }
-  }, [atTransformCap, createRequest, onCreateRequestHandled]);
+    if (createRequest > lastCreateRequest.current) openEditor(EMPTY_DRAFT);
+    lastCreateRequest.current = createRequest;
+  }, [createRequest]);
 
   const cards = useMemo(
     () =>
@@ -221,40 +182,27 @@ export default function TransformsView({
 
   const handleSaveEditor = (event?: FormEvent) => {
     event?.preventDefault();
-    if (!editor) return;
     const name = editor.name.trim();
     const instructions = editor.instructions.trim();
-    if (!name || !instructions) return;
+    if (!editorOpen || !name || !instructions) return;
 
-    if (editor.mode === "create") {
-      if (atTransformCap) return;
-      addCustomTransform({
-        name,
-        instructions,
-        respectToneStyle: editor.respectToneStyle,
-        ...(editor.presetId ? { presetId: editor.presetId } : {}),
-      });
+    const { id, respectToneStyle, presetId } = editor;
+    const transform = { name, instructions, respectToneStyle, presetId };
+    if (id === undefined) {
+      addCustomTransform(transform);
       toast({ title: t("transforms.toasts.created", { name }) });
-    } else if (editor.id) {
-      updateCustomTransform(editor.id, {
-        name,
-        instructions,
-        respectToneStyle: editor.respectToneStyle,
-        presetId: editor.presetId,
-      });
+    } else {
+      updateCustomTransform(id, transform);
       toast({ title: t("transforms.toasts.updated", { name }) });
     }
-    setEditor(null);
+    setEditorOpen(false);
   };
 
   const handleConfirmDelete = async () => {
-    if (!deleteTarget) return;
-    const target = deleteTarget;
-    const targetName = getTransformDisplayName(target.id, customTransforms, t);
-    setDeleteTarget(null);
-    setCommittingId(target.id);
+    setDeleteOpen(false);
+    setCommittingId(deleteTarget.id);
     try {
-      const result = await deleteCustomTransform(target.id);
+      const result = await deleteCustomTransform(deleteTarget.id);
       if (!result.success) {
         showAlertDialog({
           title: t("hooks.hotkeyRegistration.titles.notRegistered"),
@@ -262,17 +210,14 @@ export default function TransformsView({
         });
         return;
       }
-      toast({ title: t("transforms.toasts.deleted", { name: targetName }) });
+      toast({ title: t("transforms.toasts.deleted", { name: deleteTarget.name }) });
     } finally {
       setCommittingId(null);
     }
   };
 
   const isBusy = committingId !== null;
-  const instructionsLength = editor?.instructions.length ?? 0;
-  const deleteTargetName = deleteTarget
-    ? getTransformDisplayName(deleteTarget.id, customTransforms, t)
-    : "";
+  const instructionsLength = editor.instructions.length;
 
   return (
     <div className={cn(PAGE_CONTENT_WIDTH_CLASS, "px-6 py-5 space-y-5")}>
@@ -301,12 +246,15 @@ export default function TransformsView({
       )}
 
       {getCachedPlatform() === "linux" && waylandXWaylandOnly && (
-        <WaylandShortcutSetupInfo command={compositorBindCommand} />
+        <WaylandShortcutSetupInfo
+          description={t("transforms.waylandBindDescription")}
+          command={null}
+        />
       )}
 
-      {!hasModel && (
+      {modelIssue && hasShortcut && (
         <InfoBox variant="warning" className="flex items-center justify-between gap-4 p-3">
-          <p className="text-[13px] text-primary">{t("transforms.noModelNotice")}</p>
+          <p className="text-[13px] text-primary">{t(modelIssue)}</p>
           <Button variant="outline" size="sm" className="shrink-0" onClick={onOpenCleanupSettings}>
             {t("transforms.configureModel")}
           </Button>
@@ -329,7 +277,7 @@ export default function TransformsView({
             </h3>
             <p className="max-w-sm text-xs text-secondary">{t("transforms.empty.description")}</p>
           </div>
-          <Button size="sm" onClick={() => openCreateEditor()} className="gap-1.5">
+          <Button size="sm" onClick={() => openEditor(EMPTY_DRAFT)} className="gap-1.5">
             <Plus size={14} />
             {t("transforms.newTransform")}
           </Button>
@@ -345,11 +293,9 @@ export default function TransformsView({
                   variant="outline"
                   size="sm"
                   className="h-7 rounded-full px-3 text-xs font-normal"
-                  onClick={() => openCreateEditor(preset)}
+                  onClick={() => openEditor(draftFromPreset(preset))}
                 >
-                  {t(`transforms.presets.${preset.i18nKey}.name`, {
-                    defaultValue: preset.defaultName,
-                  })}
+                  {presetName(preset)}
                 </Button>
               ))}
             </div>
@@ -384,8 +330,7 @@ export default function TransformsView({
                         disabled={isBusy}
                         aria-label={t("transforms.editAction", { name })}
                         onClick={() =>
-                          setEditor({
-                            mode: "edit",
+                          openEditor({
                             id: item.id,
                             name,
                             instructions: item.instructions,
@@ -401,7 +346,10 @@ export default function TransformsView({
                         type="button"
                         disabled={isBusy}
                         aria-label={t("transforms.deleteAction", { name })}
-                        onClick={() => setDeleteTarget(item)}
+                        onClick={() => {
+                          setDeleteTarget({ id: item.id, name });
+                          setDeleteOpen(true);
+                        }}
                         className="grid size-6 place-items-center rounded-md text-primary/45 transition-colors hover:bg-red-solid/10 hover:text-red focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-solid/30 disabled:pointer-events-none disabled:opacity-50"
                       >
                         <Trash2 size={13} />
@@ -434,6 +382,12 @@ export default function TransformsView({
                     disabled={isBusy}
                     maxHotkeys={1}
                   />
+                  {waylandXWaylandOnly && (
+                    <CopyableCommand
+                      command={buildTransformBindCommand(item.id)}
+                      copyLabel={t("transforms.copyBindCommand", { name })}
+                    />
+                  )}
                 </div>
               </div>
             );
@@ -442,7 +396,7 @@ export default function TransformsView({
           {!atTransformCap && (
             <button
               type="button"
-              onClick={() => openCreateEditor()}
+              onClick={() => openEditor(EMPTY_DRAFT)}
               className="flex min-h-[168px] flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-default/80 bg-surface-secondary/30 p-5 text-center transition-colors hover:border-brand-solid/40 hover:bg-surface-secondary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-solid/30"
             >
               <span className="grid size-8 place-items-center rounded-full bg-surface-primary text-brand-solid shadow-sm">
@@ -459,155 +413,142 @@ export default function TransformsView({
         </div>
       )}
 
+      {atTransformCap && (
+        <p className="text-xs text-secondary">
+          {t("transforms.limitReached", { max: MAX_CUSTOM_TRANSFORMS })}
+        </p>
+      )}
+
       <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-secondary">
         <span>{t("transforms.modelFootnote")}</span>
-        <button
-          type="button"
-          onClick={onOpenCleanupSettings}
-          className="font-medium text-brand-solid hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-solid/30 rounded-sm"
-        >
-          {t("transforms.openModelSettings")}
-        </button>
+        {(useCleanupModel || hasShortcut) && (
+          <button
+            type="button"
+            onClick={onOpenCleanupSettings}
+            className="font-medium text-brand-solid hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-solid/30 rounded-sm"
+          >
+            {t("transforms.openModelSettings")}
+          </button>
+        )}
       </div>
 
-      <Dialog
-        open={editor !== null}
-        onOpenChange={(open) => {
-          if (!open) setEditor(null);
-        }}
-      >
+      <Dialog open={editorOpen} onOpenChange={setEditorOpen}>
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>
-              {editor?.mode === "edit"
-                ? t("transforms.editor.editTitle")
-                : t("transforms.editor.createTitle")}
+              {t(isEditing ? "transforms.editor.editTitle" : "transforms.editor.createTitle")}
             </DialogTitle>
             <DialogDescription>{t("transforms.editor.description")}</DialogDescription>
           </DialogHeader>
 
-          {editor && (
-            <form onSubmit={handleSaveEditor} className="space-y-4 py-1">
-              {editor.mode === "create" && (
-                <div className="space-y-1.5">
-                  <span className="block text-xs font-medium text-secondary">
-                    {t("transforms.editor.templatesLabel")}
-                  </span>
-                  <div className="flex flex-wrap gap-1.5">
-                    {TRANSFORM_PRESETS.map((preset) => {
-                      const active = editor.presetId === preset.id;
-                      return (
-                        <button
-                          key={preset.id}
-                          type="button"
-                          onClick={() =>
-                            setEditor({
-                              ...editor,
-                              name: t(`transforms.presets.${preset.i18nKey}.name`, {
-                                defaultValue: preset.defaultName,
-                              }),
-                              instructions: preset.instructions,
-                              respectToneStyle: preset.respectToneStyle,
-                              presetId: preset.id,
-                            })
-                          }
-                          className={cn(
-                            "rounded-full border px-2.5 py-1 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-solid/30",
-                            active
-                              ? "border-brand-solid/40 bg-brand-solid/10 text-brand-solid"
-                              : "border-default bg-surface-secondary/40 text-secondary hover:border-default/90 hover:text-primary"
-                          )}
-                        >
-                          {t(`transforms.presets.${preset.i18nKey}.name`, {
-                            defaultValue: preset.defaultName,
-                          })}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
+          <form onSubmit={handleSaveEditor} className="space-y-4 py-1">
+            {!isEditing && (
               <div className="space-y-1.5">
-                <Label htmlFor="transform-name">{t("transforms.editor.nameLabel")}</Label>
-                <Input
-                  id="transform-name"
-                  dir="auto"
-                  autoFocus
-                  maxLength={MAX_TRANSFORM_NAME_LENGTH}
-                  value={editor.name}
-                  onChange={(e) =>
-                    setEditor({ ...editor, name: e.target.value, presetId: undefined })
-                  }
-                  placeholder={t("transforms.editor.namePlaceholder")}
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <Label htmlFor="transform-instructions">
-                    {t("transforms.editor.instructionsLabel")}
-                  </Label>
-                  {instructionsLength > 3000 && (
-                    <span className="text-[11px] tabular-nums text-secondary">
-                      {instructionsLength} / {MAX_TRANSFORM_INSTRUCTIONS_LENGTH}
-                    </span>
-                  )}
+                <span className="block text-xs font-medium text-secondary">
+                  {t("transforms.editor.templatesLabel")}
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {TRANSFORM_PRESETS.map((preset) => {
+                    const active = editor.presetId === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        aria-pressed={active}
+                        disabled={hasOwnText}
+                        onClick={() => setEditor(draftFromPreset(preset))}
+                        className={cn(
+                          "rounded-full border px-2.5 py-1 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-solid/30 disabled:pointer-events-none disabled:opacity-50",
+                          active
+                            ? "border-brand-solid/40 bg-brand-solid/10 text-brand-solid"
+                            : "border-default bg-surface-secondary/40 text-secondary hover:border-default/90 hover:text-primary"
+                        )}
+                      >
+                        {presetName(preset)}
+                      </button>
+                    );
+                  })}
                 </div>
-                <Textarea
-                  id="transform-instructions"
-                  dir="auto"
-                  rows={5}
-                  maxLength={MAX_TRANSFORM_INSTRUCTIONS_LENGTH}
-                  value={editor.instructions}
-                  onChange={(e) =>
-                    setEditor({ ...editor, instructions: e.target.value, presetId: undefined })
-                  }
-                  onKeyDown={(e) => {
-                    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-                      handleSaveEditor(e);
-                    }
-                  }}
-                  placeholder={t("transforms.editor.instructionsPlaceholder")}
-                />
               </div>
+            )}
 
-              <div className="flex items-center justify-between gap-3 rounded-lg border border-default/70 bg-surface-secondary/40 px-3 py-2.5">
-                <Label htmlFor="transform-tone-style" className="min-w-0 cursor-pointer">
-                  <span className="block text-xs font-medium text-primary">
-                    {t("transforms.editor.respectToneStyle")}
-                  </span>
-                  <span className="block text-[11px] font-normal text-secondary">
-                    {t("transforms.editor.respectToneStyleDescription")}
-                  </span>
+            <div className="space-y-1.5">
+              <Label htmlFor="transform-name">{t("transforms.editor.nameLabel")}</Label>
+              <Input
+                id="transform-name"
+                dir="auto"
+                autoFocus
+                maxLength={MAX_TRANSFORM_NAME_LENGTH}
+                value={editor.name}
+                onChange={(e) =>
+                  setEditor({ ...editor, name: e.target.value, presetId: undefined })
+                }
+                placeholder={t("transforms.editor.namePlaceholder")}
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <Label htmlFor="transform-instructions">
+                  {t("transforms.editor.instructionsLabel")}
                 </Label>
-                <Toggle
-                  id="transform-tone-style"
-                  ariaLabel={t("transforms.editor.respectToneStyle")}
-                  checked={editor.respectToneStyle}
-                  onChange={(checked) => setEditor({ ...editor, respectToneStyle: checked })}
-                />
+                {instructionsLength > 3000 && (
+                  <span className="text-[11px] tabular-nums text-secondary">
+                    {instructionsLength} / {MAX_TRANSFORM_INSTRUCTIONS_LENGTH}
+                  </span>
+                )}
               </div>
+              <Textarea
+                id="transform-instructions"
+                dir="auto"
+                rows={5}
+                maxLength={MAX_TRANSFORM_INSTRUCTIONS_LENGTH}
+                value={editor.instructions}
+                onChange={(e) =>
+                  setEditor({ ...editor, instructions: e.target.value, presetId: undefined })
+                }
+                onKeyDown={(e) => {
+                  if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                    handleSaveEditor(e);
+                  }
+                }}
+                placeholder={t("transforms.editor.instructionsPlaceholder")}
+              />
+            </div>
 
-              <DialogFooter>
-                <Button type="button" variant="ghost" onClick={() => setEditor(null)}>
-                  {t("common.cancel")}
-                </Button>
-                <Button type="submit" disabled={!editor.name.trim() || !editor.instructions.trim()}>
-                  {editor.mode === "edit" ? t("common.save") : t("common.create")}
-                </Button>
-              </DialogFooter>
-            </form>
-          )}
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-default/70 bg-surface-secondary/40 px-3 py-2.5">
+              <Label htmlFor="transform-tone-style" className="min-w-0 cursor-pointer">
+                <span className="block text-xs font-medium text-primary">
+                  {t("transforms.editor.respectToneStyle")}
+                </span>
+                <span className="block text-[11px] font-normal text-secondary">
+                  {t("transforms.editor.respectToneStyleDescription")}
+                </span>
+              </Label>
+              <Toggle
+                id="transform-tone-style"
+                ariaLabel={t("transforms.editor.respectToneStyle")}
+                checked={editor.respectToneStyle}
+                onChange={(checked) => setEditor({ ...editor, respectToneStyle: checked })}
+              />
+            </div>
+
+            <DialogFooter>
+              <Button type="button" variant="ghost" onClick={() => setEditorOpen(false)}>
+                {t("common.cancel")}
+              </Button>
+              <Button type="submit" disabled={!editor.name.trim() || !editor.instructions.trim()}>
+                {t(isEditing ? "common.save" : "common.create")}
+              </Button>
+            </DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
 
       <ConfirmDialog
-        open={deleteTarget !== null}
-        onOpenChange={(open) => {
-          if (!open) setDeleteTarget(null);
-        }}
-        title={t("transforms.deleteDialog.title", { name: deleteTargetName })}
+        open={deleteOpen}
+        onOpenChange={setDeleteOpen}
+        title={t("transforms.deleteDialog.title", { name: deleteTarget.name })}
         description={t("transforms.deleteDialog.description")}
         confirmText={t("common.delete")}
         cancelText={t("common.cancel")}

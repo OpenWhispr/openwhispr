@@ -72,6 +72,22 @@ test("note formatting counts the local model it inherits from cleanup", async (t
   assert.equal(prefs.noteFormattingModel, MODEL);
 });
 
+test("a bound transform keeps the local cleanup model with cleanup off", async (t) => {
+  const s = await loadStore(
+    t,
+    { ...ALL_CLOUD, cleanupMode: "local", cleanupModel: MODEL },
+    "openwhispr-local-server-prefs-transform-test-"
+  );
+  const models = () =>
+    s.resolveLocalServerNeeds(s.selectLocalServerPrefs(s.useSettingsStore.getState(), UNMANAGED))
+      .models;
+
+  s.useSettingsStore.setState({ useCleanupModel: false, transformHotkeys: {} });
+  assert.deepEqual(models(), []);
+  s.useSettingsStore.setState({ transformHotkeys: { polish: "Control+Alt+P" } });
+  assert.deepEqual(models(), [MODEL]);
+});
+
 test("the server stops once the last local scope leaves", async (t) => {
   const s = await loadStore(
     t,

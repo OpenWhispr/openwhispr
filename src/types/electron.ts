@@ -140,6 +140,7 @@ export interface LocalServerPrefs {
   useCleanupModel: boolean;
   cleanupMode: InferenceMode;
   cleanupModel: string;
+  usesTransforms: boolean;
   useDictationAgent: boolean;
   dictationAgentMode: InferenceMode;
   dictationAgentModel: string;

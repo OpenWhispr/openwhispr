@@ -7,6 +7,8 @@ import {
   useSettingsStore,
 } from "../../stores/settingsStore";
 import { getManagedScopeResolution } from "../../stores/enterpriseIdentityStore";
+import { runsOnlyDictationCleanup } from "../../config/cleanupPromptProfiles";
+import { resolveModeReachability } from "../../helpers/dictationRouting.js";
 
 // Tone & Style only changes what cleanup writes, so its entry points turn
 // cleanup on and check that it can run.
@@ -19,18 +21,28 @@ export function dictationCleanupHasModel() {
   return !!getEffectiveCleanupModel() || isCloudCleanupMode();
 }
 
-export function hasCleanupModelForTransforms(): boolean {
-  // getSettings() already applies the active policy overlay.
+/** Why transforms can't run on the Dictation Cleanup model, as a message key; null when they can. */
+export function getTransformModelIssue(): string | null {
   const settings = getSettings();
   const managed = getManagedScopeResolution("dictationCleanup", settings.enterpriseSetupMode);
-  if (managed.kind === "managed") return Boolean(managed.model?.trim());
-  if (managed.kind === "error") return false;
-  const cleanup = selectResolvedLLMConfig(settings, "dictationCleanup");
-  if (cleanup.mode === "openwhispr") {
-    return selectIsCloudCleanupMode(settings);
+  if (managed.kind === "error") return managed.messageKey;
+  if (selectIsCloudCleanupMode(settings)) return null;
+
+  const { mode, provider, model, cloudBaseUrl, remoteUrl } = selectResolvedLLMConfig(
+    settings,
+    "dictationCleanup"
+  );
+  if (mode === "openwhispr" && !settings.isSignedIn) return "hooks.audioRecording.cleanupSignedOut";
+  if (settings.policyBlockedLocalScopes?.includes("dictationCleanup")) {
+    return "models.policy.modelBlocked";
   }
-  if (cleanup.mode === "self-hosted") {
-    return Boolean(cleanup.remoteUrl?.trim());
+  if (mode === "local" && runsOnlyDictationCleanup(model)) {
+    return "transforms.errors.cleanupOnlyModel";
   }
-  return Boolean(cleanup.model?.trim());
+  const isSelfHosted = mode === "self-hosted" && !!remoteUrl?.trim();
+  const hasEndpoint = mode !== "providers" || provider !== "custom" || !!cloudBaseUrl?.trim();
+  return hasEndpoint &&
+    resolveModeReachability({ mode, provider, model, isCloud: false, isSelfHosted })
+    ? null
+    : "transforms.errors.noModel";
 }

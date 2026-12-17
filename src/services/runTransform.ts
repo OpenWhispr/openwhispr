@@ -24,7 +24,11 @@ import { getLlmDictionaryWords } from "../utils/snippets";
 import { getAgentName } from "../utils/agentName";
 import { resolveDictationToneStyle, type ToneAppCategory } from "../config/toneStyle";
 import { transformToneSentence } from "../config/prompts/toneStyle";
+import { getTransformModelIssue } from "../components/toneStyle/dictationCleanup";
 import { assertReasoningAllowedByPolicy } from "./reasoningPolicy";
+
+// The user is watching their selection, so a transform won't wait out another model's answer.
+const MODEL_BUSY_WAIT_MS = 2000;
 
 export interface RunTransformOptions {
   transformId: string;
@@ -32,8 +36,6 @@ export interface RunTransformOptions {
   appCategory?: ToneAppCategory | null;
   signal: AbortSignal;
 }
-
-export { hasCleanupModelForTransforms } from "../components/toneStyle/dictationCleanup";
 
 export async function runTransformOnText({
   transformId,
@@ -82,18 +84,11 @@ export async function runTransformOnText({
 
   assertReasoningAllowedByPolicy(provider || cleanup.provider, effectiveMode, model || undefined);
 
-  const hasRoute =
-    managed.kind === "managed"
-      ? Boolean(model)
-      : cleanup.mode === "openwhispr"
-        ? isCloud
-        : cleanup.mode === "self-hosted"
-          ? Boolean(cleanup.remoteUrl?.trim())
-          : Boolean(model);
-  if (!hasRoute) {
-    throw Object.assign(new Error("No dictation cleanup model configured"), {
+  const modelIssue = getTransformModelIssue();
+  if (modelIssue) {
+    throw Object.assign(new Error("The Dictation Cleanup model can't run transforms"), {
       code: "TRANSFORM_NO_MODEL",
-      settingsTarget: "dictationCleanup",
+      messageKey: modelIssue,
     });
   }
 
@@ -131,6 +126,7 @@ export async function runTransformOnText({
     systemPrompt,
     maxTokens: 8192,
     contextSize: 16384,
+    busyWaitMs: MODEL_BUSY_WAIT_MS,
     temperature: 0.2,
     requireCompleteOutput: true,
     ...(local

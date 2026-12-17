@@ -4,11 +4,14 @@ import { InfoBox } from "./InfoBox";
 import { CopyableCommand } from "./CopyableCommand";
 
 interface WaylandShortcutSetupInfoProps {
-  command?: string;
+  /** Null when the caller shows the commands itself. */
+  command?: string | null;
+  description?: string;
 }
 
 export default function WaylandShortcutSetupInfo({
   command = "open-whispr --toggle-dictation",
+  description,
 }: WaylandShortcutSetupInfoProps) {
   const { t } = useTranslation();
 
@@ -21,9 +24,9 @@ export default function WaylandShortcutSetupInfo({
             {t("settingsPage.general.hotkey.waylandXWaylandOnlyTitle")}
           </h3>
           <p className="text-xs mt-1 text-amber">
-            {t("settingsPage.general.hotkey.waylandXWaylandOnlyDescription")}
+            {description ?? t("settingsPage.general.hotkey.waylandXWaylandOnlyDescription")}
           </p>
-          <CopyableCommand command={command} className="mt-2.5" />
+          {command && <CopyableCommand command={command} className="mt-2.5" />}
           <p className="text-xs mt-3 text-amber">
             {t("settingsPage.general.hotkey.waylandInputGroupOption")}
           </p>

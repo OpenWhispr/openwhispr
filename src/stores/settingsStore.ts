@@ -3778,6 +3778,7 @@ export function selectLocalServerPrefs(
     useCleanupModel: state.useCleanupModel,
     cleanupMode: cleanup.mode,
     cleanupModel: cleanup.model,
+    usesTransforms: Object.keys(state.transformHotkeys).length > 0,
     useDictationAgent: state.useDictationAgent,
     dictationAgentMode: dictationAgent.mode,
     dictationAgentModel: dictationAgent.model,

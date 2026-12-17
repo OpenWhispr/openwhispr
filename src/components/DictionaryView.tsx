@@ -38,9 +38,6 @@ import { useToast } from "./ui/useToast";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "./ui/tabs";
 import SnippetsView from "./SnippetsView";
 import DictionaryEmptyIllustration from "./DictionaryEmptyIllustration";
-
-const TransformsView = lazy(() => import("./TransformsView"));
-const ToneStyleSection = lazy(() => import("./settings/ToneStyleSection"));
 import { DictionaryListPicker } from "./dictionary/DictionaryListPicker";
 import { DictionaryToolbar } from "./dictionary/DictionaryToolbar";
 import { SnippetsToolbar } from "./dictionary/SnippetsToolbar";
@@ -103,6 +100,9 @@ import { useManagedScopeResolution } from "../stores/enterpriseIdentityStore";
 import { isOpenRouterEndpoint, resolveTranscriptionRoute } from "../helpers/transcriptionRoute";
 import { isSelfHostedTranscription } from "../helpers/selfHostedTranscription";
 import { MAX_CUSTOM_TRANSFORMS } from "../helpers/transforms";
+
+const TransformsView = lazy(() => import("./TransformsView"));
+const ToneStyleSection = lazy(() => import("./settings/ToneStyleSection"));
 
 interface DragonImportScope {
   workspaceId: string | null;
@@ -226,9 +226,7 @@ function DictionaryPage({
   const customDictionary = useSettingsStore((settings) => settings.customDictionary);
   const updateStoredDictionary = useSettingsStore((settings) => settings.updateCustomDictionary);
   const snippets = useSettingsStore((settings) => settings.snippets);
-  const customTransformCount = useSettingsStore(
-    (settings) => settings.customTransforms?.length ?? 0
-  );
+  const customTransformCount = useSettingsStore((settings) => settings.customTransforms.length);
   const updateCustomDictionary = useCallback(
     (changes: { add?: string[]; remove?: string[] }): void =>
       updateStoredDictionary(changes, listsOwner),
@@ -1208,7 +1206,6 @@ function DictionaryPage({
             <TransformsView
               onOpenCleanupSettings={() => onOpenCleanupSettings?.()}
               createRequest={createTransformRequest}
-              onCreateRequestHandled={() => setCreateTransformRequest(0)}
             />
           </Suspense>
         )}

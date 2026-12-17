@@ -48,6 +48,7 @@ function makeHarness({
   const reads = [...selections];
   const pastes = [];
   const textEditMonitor = {
+    stopMonitoring() {},
     lastTargetPid: 42,
     activatePid: async (pid) => pid === 42,
     getSelectedText: async () => {
@@ -337,6 +338,15 @@ test("replaces only when target and exact selection still match", async () => {
   assert.equal(pastes.length, 1);
   assert.equal(pastes[0].text, "improved");
   assert.equal(pastes[0].options.restoreClipboard, true);
+});
+
+test("a replacement ends AutoLearn's watch on the last dictation before it pastes", async () => {
+  const { manager, pastes } = makeHarness({ selections: ["original", "original"] });
+  const capture = await manager.captureSelectedText();
+  const pastesWhenStopped = [];
+  manager.textEditMonitor.stopMonitoring = () => pastesWhenStopped.push(pastes.length);
+  await manager.replaceSelectedText(capture.sessionId, "improved");
+  assert.deepEqual(pastesWhenStopped, [0]);
 });
 
 test("does not paste when the selection changed", async () => {

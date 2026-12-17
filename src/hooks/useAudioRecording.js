@@ -16,11 +16,7 @@ import { getSettings } from "../stores/settingsStore";
 import { expandSnippetsWithRuntimeContext } from "../utils/snippetRuntimeContext";
 import { standaloneSnippetTrigger } from "../utils/snippets";
 import { getRecordingErrorTitle, getRecordingErrorDescription } from "../utils/recordingErrors";
-import {
-  describeProviderError,
-  providerErrorActions,
-  providerErrorToastProps,
-} from "../utils/describeProviderError";
+import { providerErrorActions, providerErrorToastProps } from "../utils/describeProviderError";
 import {
   findTransformById,
   getTransformDisplayName,
@@ -58,7 +54,8 @@ import {
 } from "../utils/transcriptionPreview";
 import { canStartDictation } from "../utils/dictationReadiness";
 import { recordCleanupFailure } from "../stores/cleanupFailureStore";
-import { subscribeAuthBoundary } from "../lib/authRequestContext";
+import { describeTransformError } from "../utils/describeTransformError";
+import { subscribeAccountBoundary, subscribeAuthBoundary } from "../lib/authRequestContext";
 
 // Maps a failed selection-replacement code to its `selectionEditing.*` toast
 // detail key; unlisted codes fall back to the generic "unavailable" message.
@@ -74,6 +71,30 @@ const SELECTION_EDIT_DETAIL_KEY_BY_CODE = {
 const WAYLAND_CLIPBOARD_REASON_KEYS = {
   "wl-copy-missing": "wlCopyMissing",
   "wl-copy-failed": "wlCopyFailed",
+};
+// `transforms.errors.*` copy for a selection a transform couldn't read.
+const TRANSFORM_CAPTURE_KEYS = {
+  empty_selection: "selectTextFirst",
+  too_large: "selectionTooLarge",
+  target_changed: "targetChanged",
+  accessibility_unavailable: "accessibilityUnavailable",
+  modifiers_held: "modifiersHeld",
+  capture_failed: "captureFailed",
+};
+// Why a finished rewrite didn't replace the selection. Retry pastes it again where
+// what held it back can clear.
+const REWRITE_NOT_PASTED = {
+  target_changed: { messageKey: "transforms.errors.targetChanged" },
+  selection_changed: { messageKey: "transforms.errors.targetChanged" },
+  modifiers_held: { messageKey: "transforms.errors.heldKeys", canRetry: true },
+  wl_copy_missing: {
+    messageKey: "hooks.audioRecording.selectionEditing.wlCopyMissing",
+    canRetry: true,
+  },
+  wl_copy_failed: {
+    messageKey: "hooks.audioRecording.selectionEditing.wlCopyFailed",
+    canRetry: true,
+  },
 };
 const DEMO_AUDIO_LEVEL_INTERVAL_MS = 80;
 const EXCLUSIVE_MODE_STEPS_DURATION_MS = 15000;
@@ -162,9 +183,9 @@ export const useAudioRecording = (toast, options = {}) => {
   const [partialTranscript, setPartialTranscript] = useState("");
   const audioManagerRef = useRef(null);
   const startLockRef = useRef(false);
-  const transformAbortRef = useRef(null);
-  const activeTransformSessionRef = useRef(null);
-  const activeTransformAttemptRef = useRef(null);
+  // The transform reading the selection or waiting for its rewrite:
+  // `{ name, attempt, controller, sessionId }`.
+  const activeTransformRef = useRef(null);
   // The agent window holds the microphone while it records. Starts from the
   // pill or its menu never pass main's hotkey guard, so they check this.
   const agentRecordingRef = useRef(false);
@@ -307,6 +328,23 @@ export const useAudioRecording = (toast, options = {}) => {
     [reportLifecycle]
   );
 
+  const settleTransform = useCallback(() => {
+    const { attempt } = activeTransformRef.current;
+    activeTransformRef.current = null;
+    window.electronAPI?.unregisterCancelHotkey?.();
+    setIsProcessing(false);
+    reportLifecycle("idle", attempt);
+  }, [reportLifecycle]);
+
+  const cancelTransform = useCallback(() => {
+    const transform = activeTransformRef.current;
+    if (!transform) return false;
+    transform.controller.abort();
+    transform.attempt.abandoned = true;
+    settleTransform();
+    return true;
+  }, [settleTransform]);
+
   // Every weekly Cloud limit pill: a notice rather than a failure, offering the
   // limit dialog where the user is in place of a Retry the limit would refuse.
   const showCloudLimitPill = useCallback(
@@ -330,7 +368,7 @@ export const useAudioRecording = (toast, options = {}) => {
 
   const performStartRecording = useCallback(
     async ({ voiceAgentRequested = false, translationRequested = false } = {}) => {
-      if (startLockRef.current || transformAbortRef.current) return false;
+      if (startLockRef.current || activeTransformRef.current) return false;
       lastStartOptionsRef.current = { voiceAgentRequested, translationRequested };
       startLockRef.current = true;
       stopRequestedDuringStartRef.current = false;
@@ -810,6 +848,17 @@ export const useAudioRecording = (toast, options = {}) => {
       });
     };
 
+    const whilePasting = async (attempt) => {
+      pastesInFlightRef.current += 1;
+      setIsPasting(true);
+      try {
+        return await attempt();
+      } finally {
+        pastesInFlightRef.current -= 1;
+        if (pastesInFlightRef.current === 0) setIsPasting(false);
+      }
+    };
+
     // A dictation on a managed route ends when the route is left; it says so instead of vanishing.
     const reportWorkspaceChanged = (saved = false, kind = saved ? "transcript" : "none") => {
       window.electronAPI?.dismissDictationPreview?.();
@@ -1225,17 +1274,6 @@ export const useAudioRecording = (toast, options = {}) => {
             ...(pasteExactly ? { raw: true } : {}),
           };
 
-          const whilePasting = async (attempt) => {
-            pastesInFlightRef.current += 1;
-            setIsPasting(true);
-            try {
-              return await attempt();
-            } finally {
-              pastesInFlightRef.current -= 1;
-              if (pastesInFlightRef.current === 0) setIsPasting(false);
-            }
-          };
-
           // A paste held back (keys still down, or no Wayland clipboard written) keeps
           // the transcript and says why it did not land. `onRetry`, when given, replaces the
           // pill's record-again Retry. `generation` is the pill
@@ -1489,34 +1527,20 @@ export const useAudioRecording = (toast, options = {}) => {
     const unsubscribePolicy = usePolicyStore.subscribe(() => {
       window.electronAPI.setScreenContextEnabled?.(getSettings().voiceAgentScreenContext);
     });
-    const cancelActiveTransform = () => {
-      const controller = transformAbortRef.current;
-      if (!controller) return false;
-      transformAbortRef.current = null;
-      controller.abort();
-      if (activeTransformSessionRef.current) {
-        void window.electronAPI?.cancelSelectionEdit?.(activeTransformSessionRef.current);
-        activeTransformSessionRef.current = null;
-      }
-      const attempt = activeTransformAttemptRef.current;
-      activeTransformAttemptRef.current = null;
-      if (attempt) {
-        attempt.abandoned = true;
-        reportLifecycle("idle", attempt);
-      }
-      window.electronAPI?.unregisterCancelHotkey?.();
-      setIsProcessing(false);
-      return true;
+    const stopTransformForNewOwner = () => {
+      const transform = activeTransformRef.current;
+      if (!cancelTransform()) return;
+      toast({
+        title: t("transforms.errors.didntRunTitle", { name: transform.name }),
+        description: t("transforms.errors.workspaceChanged"),
+        variant: "destructive",
+      });
     };
 
     const stopIfRecordingOwnerChanged = () => {
-      if (transformAbortRef.current) {
-        const transformAttempt = activeTransformAttemptRef.current;
-        if (transformAttempt && !transformAttempt.abandoned && !transformAttempt.sameOwner()) {
-          cancelActiveTransform();
-          reportWorkspaceChanged(false);
-          return;
-        }
+      if (activeTransformRef.current) {
+        if (!activeTransformRef.current.attempt.sameOwner()) stopTransformForNewOwner();
+        return;
       }
       const attempt = recordingAttemptRef.current;
       if (!attempt || attempt.abandoned || attempt.sameOwner()) return;
@@ -1576,10 +1600,10 @@ export const useAudioRecording = (toast, options = {}) => {
     // An account change is no reason to open the mic.
     const unsubscribeAuthBoundary = subscribeAuthBoundary(() => {
       cloudLimitSeenRef.current = false;
-      cancelActiveTransform();
       audioManagerRef.current.invalidateSttConfig();
       loadAndWarmSttConfig({ warmMic: false });
     });
+    const unsubscribeAccountBoundary = subscribeAccountBoundary(stopTransformForNewOwner);
     const onFourierPreferenceChange = (event) => {
       if (event.newValue === "1" && event.key?.startsWith(FOURIER_PREFERENCE_PREFIX)) {
         audioManagerRef.current.invalidateSttConfig();
@@ -1591,7 +1615,7 @@ export const useAudioRecording = (toast, options = {}) => {
       voiceAgentRequested = false,
       translationRequested = false,
     } = {}) => {
-      if (!audioManagerRef.current || transformAbortRef.current) return;
+      if (!audioManagerRef.current || activeTransformRef.current) return;
       const currentState = audioManagerRef.current.getState();
 
       // A start still awaiting the mic open leaves isRecording false, so without
@@ -1626,220 +1650,152 @@ export const useAudioRecording = (toast, options = {}) => {
       onToggle?.();
     });
 
-    const handleRunTransform = async (payload) => {
-      const transformId = payload?.transformId;
-      if (!transformId || !audioManagerRef.current) {
-        window.electronAPI?.hideWindow?.({ onlyIfIdle: true });
-        return;
+    // History has no row for a rewrite, so one that can't replace its selection
+    // goes to the clipboard, or stays on the pill when that fails too.
+    const pasteRewrite = async (sessionId, rewrite) => {
+      const generation = dictationErrorGenerationRef.current;
+      const pasteOptions = {
+        restoreClipboard: getSettings().keepTranscriptionInClipboard !== true,
+      };
+      const outcome = await whilePasting(async () => {
+        try {
+          return await window.electronAPI.replaceSelectedText(sessionId, rewrite, pasteOptions);
+        } catch (error) {
+          logger.warn("Transform paste failed", { error: error?.message }, "clipboard");
+          return null;
+        }
+      });
+      if (outcome?.success) return;
+
+      let copied = false;
+      try {
+        const result = await window.electronAPI.writeClipboard(rewrite);
+        copied = result?.success === true && !result.xwaylandOnly;
+      } catch (error) {
+        logger.warn("Failed to keep a rewrite on the clipboard", { error: error?.message });
       }
-      if (startLockRef.current || transformAbortRef.current) return;
-      const currentState = audioManagerRef.current.getState();
+      // A dictation or transform started meanwhile owns the pill.
+      if (generation !== dictationErrorGenerationRef.current) return;
+
+      const { messageKey, canRetry } = REWRITE_NOT_PASTED[outcome?.code] ?? {};
+      showDictationError({
+        title: t("transforms.errors.replaceFailedTitle"),
+        description: [
+          messageKey && t(messageKey),
+          copied && t("transforms.errors.copiedToClipboard"),
+          !messageKey && !copied && t("transforms.errors.replaceFailed"),
+        ]
+          .filter(Boolean)
+          .join("\n"),
+        transcript: rewrite,
+        duration: copied ? undefined : 0,
+        retryable: false,
+        onRetry: canRetry
+          ? async () =>
+              (
+                await whilePasting(() =>
+                  audioManagerRef.current.safePaste(rewrite, { ...pasteOptions, raw: true })
+                )
+              ).pasted
+          : undefined,
+      });
+    };
+
+    const handleRunTransform = async ({ transformId }) => {
+      const state = audioManagerRef.current?.getState();
       if (
-        currentState.isRecording ||
-        currentState.isProcessing ||
-        currentState.isPreparing ||
-        currentState.isStreaming
+        startLockRef.current ||
+        activeTransformRef.current ||
+        !canStartDictation(state) ||
+        state.isPreparing
       ) {
         return;
       }
-
       const settings = getSettings();
       const transform = findTransformById(transformId, settings.customTransforms);
       if (!transform) {
-        window.electronAPI?.hideWindow?.({ onlyIfIdle: true });
+        if (settings.floatingIconAutoHide) window.electronAPI.hideWindow?.({ onlyIfIdle: true });
         return;
       }
-      const transformName = getTransformDisplayName(transformId, settings.customTransforms, t);
 
-      const attempt = reserveRecording();
-      const controller = new AbortController();
-      transformAbortRef.current = controller;
-      activeTransformSessionRef.current = null;
-      activeTransformAttemptRef.current = attempt;
-      const isActiveTransform = () =>
-        transformAbortRef.current === controller &&
-        !controller.signal.aborted &&
-        !attempt.abandoned &&
-        attempt.sameOwner();
+      const name = getTransformDisplayName(transformId, settings.customTransforms, t);
+      const run = {
+        name,
+        attempt: reserveRecording(),
+        controller: new AbortController(),
+        sessionId: null,
+      };
+      activeTransformRef.current = run;
+      const isActive = () =>
+        activeTransformRef.current === run && !run.attempt.abandoned && run.attempt.sameOwner();
 
+      dictationErrorGenerationRef.current += 1;
       dismissDictationError?.();
       setIsProcessing(true);
-      window.electronAPI?.registerCancelHotkey?.("Escape");
 
+      let sessionId;
+      let rewrite;
       try {
-        if (!(await attempt.admission) || !isActiveTransform()) {
-          return;
-        }
-        reportLifecycle("processing", attempt);
+        if (!(await run.attempt.admission) || !isActive()) return;
+        window.electronAPI.registerCancelHotkey?.("Escape");
+        reportLifecycle("processing", run.attempt);
 
-        const capture = await window.electronAPI?.captureSelectedText?.();
-        if (!isActiveTransform()) {
-          if (capture?.sessionId) {
-            void window.electronAPI?.cancelSelectionEdit?.(capture.sessionId);
-          }
-          return;
-        }
-        if (!capture || capture.status !== "selected") {
-          const failure = mapTransformCaptureFailure(capture);
-          const isMac = getCachedPlatform() === "darwin";
-          const errorCopy = {
-            empty_selection: {
-              title: t("transforms.errors.didntRunTitle", { name: transformName }),
-              description: t("transforms.errors.selectTextFirst"),
-            },
-            too_large: {
-              title: t("transforms.errors.didntRunTitle", { name: transformName }),
-              description: t("transforms.errors.selectionTooLarge", {
-                max: failure.maxCharacters ?? 6000,
-              }),
-            },
-            target_changed: {
-              title: t("transforms.errors.didntRunTitle", { name: transformName }),
-              description: t("transforms.errors.targetChanged"),
-            },
-            accessibility_unavailable: {
-              title: t("transforms.errors.didntRunTitle", { name: transformName }),
-              description: isMac
-                ? t("transforms.errors.accessibilityUnavailable")
-                : t("transforms.errors.captureFailed"),
-            },
-            modifiers_held: {
-              title: t("transforms.errors.didntRunTitle", { name: transformName }),
-              description: t("transforms.errors.modifiersHeld"),
-            },
-            capture_failed: {
-              title: t("transforms.errors.didntRunTitle", { name: transformName }),
-              description: t("transforms.errors.captureFailed"),
-            },
-          }[failure.kind];
+        const capture = await window.electronAPI.captureSelectedText();
+        run.sessionId = capture?.sessionId ?? null;
+        if (!isActive()) return;
+        if (capture?.status !== "selected") {
+          const { kind, maxCharacters } = mapTransformCaptureFailure(capture);
+          const needsAccessibility =
+            kind === "accessibility_unavailable" && getCachedPlatform() === "darwin";
+          const copyKey =
+            kind === "accessibility_unavailable" && !needsAccessibility
+              ? "captureFailed"
+              : TRANSFORM_CAPTURE_KEYS[kind];
           showDictationError({
-            title: errorCopy.title,
-            description: errorCopy.description,
-            code:
-              isMac && failure.kind === "accessibility_unavailable"
-                ? "ACCESSIBILITY_PERMISSION_REQUIRED"
-                : undefined,
+            title: t("transforms.errors.didntRunTitle", { name }),
+            description: t(`transforms.errors.${copyKey}`, { max: maxCharacters }),
+            code: needsAccessibility ? "ACCESSIBILITY_PERMISSION_REQUIRED" : undefined,
             retryable: false,
             offerTranscript: false,
           });
           return;
         }
 
-        activeTransformSessionRef.current = capture.sessionId;
-        let appCategory = null;
-        if (transform.respectToneStyle && settings.toneStyleEnabled) {
-          try {
-            appCategory = (await window.electronAPI?.captureDictationAppCategory?.()) ?? null;
-          } catch {
-            appCategory = null;
-          }
-        }
-        if (!isActiveTransform()) return;
+        const appCategory =
+          transform.respectToneStyle && settings.toneStyleEnabled
+            ? await window.electronAPI.captureDictationAppCategory?.().catch(() => null)
+            : null;
+        if (!isActive()) return;
 
-        const replacement = await runTransformOnText({
+        rewrite = await runTransformOnText({
           transformId,
           selectedText: capture.text,
           appCategory,
-          signal: controller.signal,
+          signal: run.controller.signal,
         });
-        if (!isActiveTransform()) return;
-
-        const keepInClipboard = getSettings().keepTranscriptionInClipboard === true;
-        const replaceResult = await window.electronAPI?.replaceSelectedText?.(
-          capture.sessionId,
-          replacement,
-          { restoreClipboard: !keepInClipboard }
-        );
-        if (activeTransformSessionRef.current === capture.sessionId) {
-          activeTransformSessionRef.current = null;
-        }
-        if (!isActiveTransform() || replaceResult?.code === "cancelled") return;
-
-        if (!replaceResult?.success) {
-          let keptInClipboard = false;
-          if (keepInClipboard) {
-            try {
-              const copyRes = await window.electronAPI?.writeClipboard?.(replacement);
-              keptInClipboard = copyRes?.success !== false;
-            } catch {
-              keptInClipboard = false;
-            }
-          }
-          const isModifiersHeld = replaceResult?.code === "modifiers_held";
-          const isTargetChanged =
-            replaceResult?.code === "target_changed" || replaceResult?.code === "selection_changed";
-          showDictationError({
-            title: t("transforms.errors.replaceFailedTitle", { name: transformName }),
-            description: isModifiersHeld
-              ? t("transforms.errors.heldKeys")
-              : isTargetChanged
-                ? t("transforms.errors.targetChanged")
-                : keptInClipboard
-                  ? t("transforms.errors.copiedToClipboard")
-                  : t("transforms.errors.replaceFailed"),
-            transcript: replacement,
-            retryable: isModifiersHeld,
-            onRetry: isModifiersHeld
-              ? async () => {
-                  const pasted = await window.electronAPI?.pasteText?.(replacement, {
-                    restoreClipboard: !keepInClipboard,
-                    raw: true,
-                  });
-                  return pasted !== false && pasted?.pasted !== false;
-                }
-              : undefined,
-          });
-        }
+        if (!isActive()) return;
+        sessionId = run.sessionId;
+        run.sessionId = null;
       } catch (error) {
-        if (
-          !isActiveTransform() ||
-          error?.code === "REQUEST_CANCELLED" ||
-          error?.name === "AbortError"
-        ) {
-          return;
-        }
-        if (activeTransformSessionRef.current) {
-          void window.electronAPI?.cancelSelectionEdit?.(activeTransformSessionRef.current);
-          activeTransformSessionRef.current = null;
-        }
-        if (error?.code === "LIMIT_REACHED") {
+        if (!isActive()) return;
+        if (error.code === "LIMIT_REACHED") {
           cloudLimitSeenRef.current = true;
           showCloudLimitPill(getRecordingErrorDescription(error, t));
           return;
         }
-        if (error?.code === "TRANSFORM_NO_MODEL") {
-          showDictationError({
-            title: t("transforms.errors.didntRunTitle", { name: transformName }),
-            description: t("transforms.errors.noModel"),
-            settingsTarget: "dictationCleanup",
-            retryable: false,
-            offerTranscript: false,
-          });
-          return;
-        }
-        const described = describeProviderError(error, t);
         showDictationError({
-          title: t("transforms.errors.failedTitle", { name: transformName }),
-          description:
-            described.description || error?.message || t("transforms.errors.failedGeneric"),
-          settingsTarget: described.settingsTarget,
-          technicalDetails: described.technicalDetails,
+          ...describeTransformError(error, name, t),
           retryable: false,
           offerTranscript: false,
         });
+        return;
       } finally {
-        if (transformAbortRef.current === controller) {
-          transformAbortRef.current = null;
-          if (activeTransformSessionRef.current) {
-            void window.electronAPI?.cancelSelectionEdit?.(activeTransformSessionRef.current);
-            activeTransformSessionRef.current = null;
-          }
-          activeTransformAttemptRef.current = null;
-          window.electronAPI?.unregisterCancelHotkey?.();
-          setIsProcessing(false);
-          reportLifecycle("idle", attempt);
-        }
+        if (run.sessionId) void window.electronAPI.cancelSelectionEdit?.(run.sessionId);
+        // Settled before the paste, as a dictation is, so hotkeys and Escape are
+        // free again while the clipboard is being restored.
+        if (activeTransformRef.current === run) settleTransform();
       }
+      await pasteRewrite(sessionId, rewrite);
     };
 
     const disposeRunTransform = window.electronAPI.onRunTransform?.((payload) => {
@@ -1852,7 +1808,7 @@ export const useAudioRecording = (toast, options = {}) => {
     });
 
     const disposePrepare = window.electronAPI.onPrepareDictation?.(async () => {
-      if (!audioManagerRef.current || startLockRef.current || transformAbortRef.current) return;
+      if (!audioManagerRef.current || startLockRef.current || activeTransformRef.current) return;
       if (!canStartDictation(audioManagerRef.current.getState())) return;
       const manager = audioManagerRef.current;
       const generation = ++preparationGenerationRef.current;
@@ -1913,13 +1869,14 @@ export const useAudioRecording = (toast, options = {}) => {
       if (recordingAttemptRef.current) recordingAttemptRef.current.abandoned = true;
       unsubscribePolicy();
       unsubscribeAuthBoundary();
+      unsubscribeAccountBoundary();
       window.removeEventListener("storage", onFourierPreferenceChange);
       unsubscribeRecordingOwner();
       disposeToggle?.();
       disposeVoiceAgentToggle?.();
       disposeTranslationToggle?.();
       disposeRunTransform?.();
-      cancelActiveTransform();
+      cancelTransform();
       disposeStart?.();
       disposePrepare?.();
       disposeCancelPreparation?.();
@@ -1950,6 +1907,8 @@ export const useAudioRecording = (toast, options = {}) => {
     reportLifecycle,
     reportManagerLifecycle,
     reserveRecording,
+    settleTransform,
+    cancelTransform,
     showCloudLimitPill,
     startMediaPauseSession,
     endMediaPauseSession,
@@ -1979,29 +1938,12 @@ export const useAudioRecording = (toast, options = {}) => {
   }, [endMediaPauseSession, reportManagerLifecycle]);
 
   const cancelProcessing = useCallback(() => {
-    if (transformAbortRef.current) {
-      const controller = transformAbortRef.current;
-      transformAbortRef.current = null;
-      controller.abort();
-      if (activeTransformSessionRef.current) {
-        void window.electronAPI?.cancelSelectionEdit?.(activeTransformSessionRef.current);
-        activeTransformSessionRef.current = null;
-      }
-      const attempt = activeTransformAttemptRef.current;
-      activeTransformAttemptRef.current = null;
-      if (attempt) {
-        attempt.abandoned = true;
-        reportLifecycle("idle", attempt);
-      }
-      window.electronAPI?.unregisterCancelHotkey?.();
-      setIsProcessing(false);
-      return true;
-    }
+    if (cancelTransform()) return true;
     if (audioManagerRef.current) {
       return audioManagerRef.current.cancelProcessing();
     }
     return false;
-  }, [reportLifecycle]);
+  }, [cancelTransform]);
 
   const getAudioLevel = useCallback(
     () => audioManagerRef.current?.getRecordingAudioLevel() ?? null,

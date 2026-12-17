@@ -164,3 +164,16 @@ test("a completed download or deletion updates the notice for the same selected 
   assert.ok(missingNotice(panel));
   assert.equal(panel.state().cleanupModel, "model");
 });
+
+test("with cleanup off, the model shows only while a transform shortcut runs on it", async (t) => {
+  const panel = await mount(t, { props: { ...props, enabled: false } });
+  const notice = () =>
+    panel.find((node) => node.props?.children === "transforms.cleanupOffModelNotice")[0];
+  assert.equal(editor(panel), undefined);
+  assert.equal(notice(), undefined);
+  await panel.setStore({ transformHotkeys: { polish: "Control+Alt+P" } });
+  assert.ok(editor(panel));
+  assert.ok(notice());
+  await panel.setProps({ enabled: true });
+  assert.equal(notice(), undefined);
+});
