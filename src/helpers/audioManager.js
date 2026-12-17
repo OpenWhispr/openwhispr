@@ -38,6 +38,11 @@ import {
   getCleanupLanguageContext,
 } from "../utils/chineseScript";
 import {
+  applyEnglishSpelling,
+  resolveDetectedEnglishOutputLanguage,
+  resolveEnglishVariantTarget,
+} from "../utils/englishSpelling";
+import {
   createLocalSpeechGateState,
   getLocalSpeechGateDecision,
   recordLocalSpeechWindow,
@@ -209,6 +214,7 @@ import {
   getKeytermDictionaryWords,
   limitBatchKeyterms,
   getCloudLlmDictionaryFields,
+  getDictionaryHintWords,
   getKeywordDictionaryWords,
   getLlmDictionaryWords,
   MAX_SHARED_KEYTERMS,
@@ -488,7 +494,8 @@ function resolveReasoningRoute(
     ...getCleanupLanguageContext(
       transcriptLanguage ??
         (translationRequested ? settings.translationSourceLanguage : settings.preferredLanguage),
-      settings.chineseScriptPreference
+      settings.chineseScriptPreference,
+      settings.englishVariantPreference
     ),
     inferenceScope: /** @type {const} */ ("dictationCleanup"),
     disableThinking: settings.cleanupDisableThinking,
@@ -1158,7 +1165,8 @@ class AudioManager {
   getEffectiveCleanupLanguageContext(settings, transcriptLanguage) {
     return getCleanupLanguageContext(
       transcriptLanguage ?? this.getEffectiveSttLanguage(settings),
-      settings.chineseScriptPreference
+      settings.chineseScriptPreference,
+      settings.englishVariantPreference
     );
   }
 
@@ -1178,6 +1186,27 @@ class AudioManager {
     return afterCleanup
       ? applyChineseScriptAfterCleanup(text, target)
       : applyChineseScript(text, target);
+  }
+
+  finalizeEnglishSpelling(
+    text,
+    settings = getSettings(),
+    { transcriptLanguage, detectedLanguage } = {}
+  ) {
+    if (this.pendingSelectionEdit) return text;
+    const outputLanguage = resolveDetectedEnglishOutputLanguage(
+      this.getEffectiveOutputLanguage(settings, transcriptLanguage),
+      detectedLanguage
+    );
+    const target = resolveEnglishVariantTarget(
+      outputLanguage,
+      settings.englishVariantPreference,
+      text
+    );
+    if (!target) return text;
+    return applyEnglishSpelling(text, target, {
+      preserveWords: getDictionaryHintWords(settings),
+    });
   }
 
   // Check the dictionary on its own as well as the full prompt: the echo filter needs
@@ -3963,8 +3992,12 @@ class AudioManager {
         },
       });
       if (wasCancelled()) return result;
-      return this.finalizeChineseScript(result, getSettings(), {
+      const latestSettings = getSettings();
+      const scripted = await this.finalizeChineseScript(result, latestSettings, {
         afterCleanup: scriptHandled,
+        transcriptLanguage: options.transcriptLanguage,
+      });
+      return this.finalizeEnglishSpelling(scripted, latestSettings, {
         transcriptLanguage: options.transcriptLanguage,
       });
     } catch (error) {
@@ -4557,10 +4590,13 @@ class AudioManager {
       timings.reasoningProcessingDurationMs = Math.round(performance.now() - reasoningStart);
     }
 
+    const scriptedText = await this.finalizeChineseScript(processedText, settings, {
+      afterCleanup: scriptHandled,
+    });
     return {
       success: true,
-      text: await this.finalizeChineseScript(processedText, settings, {
-        afterCleanup: scriptHandled,
+      text: this.finalizeEnglishSpelling(scriptedText, settings, {
+        detectedLanguage: result.sttLanguage,
       }),
       rawText,
       source: "openwhispr",
@@ -7625,6 +7661,7 @@ class AudioManager {
           combinedCleanup =
             pipelineFinal?.cleanupStatus === "complete" &&
             pipelineFinal.cleanupOptions?.cleanupScript === context.cleanupScript &&
+            pipelineFinal.cleanupOptions?.cleanupEnglishVariant === context.cleanupEnglishVariant &&
             JSON.stringify(pipelineFinal.cleanupOptions) ===
               JSON.stringify(this._activePipelineOptions) &&
             typeof pipelineFinal.cleanupText === "string" &&
@@ -7896,6 +7933,10 @@ class AudioManager {
         finalText = await this.finalizeChineseScript(finalText, stSettings, {
           afterCleanup: scriptHandled,
           transcriptLanguage,
+        });
+        finalText = this.finalizeEnglishSpelling(finalText, stSettings, {
+          transcriptLanguage,
+          detectedLanguage: detectedLanguageFields.sttDetectedLanguage,
         });
         if (wasCancelled()) return keepFencedTranscript();
       }
