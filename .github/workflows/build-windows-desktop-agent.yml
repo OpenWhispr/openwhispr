@@ -5,6 +5,7 @@ on:
     paths:
       - 'resources/windows-desktop-agent.cpp'
       - 'scripts/build-windows-desktop-agent.js'
+      - 'test/native/windowsDesktopExecutorFixture.cpp'
       - '.github/workflows/build-windows-desktop-agent.yml'
     branches:
       - main
@@ -12,6 +13,7 @@ on:
     paths:
       - 'resources/windows-desktop-agent.cpp'
       - 'scripts/build-windows-desktop-agent.js'
+      - 'test/native/windowsDesktopExecutorFixture.cpp'
       - '.github/workflows/build-windows-desktop-agent.yml'
   workflow_dispatch:
     inputs:
@@ -52,7 +54,7 @@ jobs:
 
           $selfTestRaw = & .\windows-desktop-agent.exe --selftest
           $selfTest = $selfTestRaw | ConvertFrom-Json
-          if (-not $selfTest.ok -or $selfTest.testsPassed -lt 5) {
+          if (-not $selfTest.ok -or $selfTest.testsPassed -lt 7) {
             Write-Error "Native --selftest failed: $selfTestRaw"
             exit 1
           }
@@ -94,6 +96,11 @@ jobs:
           $sw.Stop()
           Write-Host "Daemon exited on stdin EOF in $($sw.ElapsedMilliseconds) ms"
         shell: pwsh
+
+      - name: Compile and run Win32 E2E executor fixture
+        run: |
+          cl /std:c++17 /O2 /MT /EHsc /nologo test/native/windowsDesktopExecutorFixture.cpp /Fe:windows-desktop-executor-fixture.exe user32.lib && windows-desktop-executor-fixture.exe windows-desktop-agent.exe
+        shell: cmd
 
       - name: Create zip archive
         run: |

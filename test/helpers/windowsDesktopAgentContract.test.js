@@ -17,6 +17,7 @@ const {
   DesktopObserver,
   formatElementSummary,
 } = require("../../src/helpers/desktop/desktopObserver");
+const { DesktopExecutor } = require("../../src/helpers/desktop/desktopExecutor");
 
 function createSimulatedWinDaemonSpawner(handler) {
   return () => {
@@ -405,6 +406,126 @@ test("windows-desktop-agent.cpp enforces static CRT, DPI V2, WGC multithreading,
   assert.match(cppSource, /AddProperty\(UIA_IsPasswordPropertyId\)/);
   assert.doesNotMatch(cppSource, /AddProperty\(UIA_ValueValuePropertyId\)/);
   assert.match(cppSource, /applySolidBlackPasswordMasks/);
+
+  // PR 6 Executor protections: UIA pattern cascade, PostMessageW, 15 ms pacing, 8-mod guard, UIPI rollback, WH_LL hooks
+  const fixtureSource = fs.readFileSync(
+    path.join(repoRoot, "test", "native", "windowsDesktopExecutorFixture.cpp"),
+    "utf8"
+  );
+  assert.match(fixtureSource, /#include <cwchar>/);
+  assert.match(cppSource, /runExecutionLoop/);
+  assert.match(cppSource, /drainPendingExecRequests/);
+  assert.match(cppSource, /areHooksActive\(\)/);
+  assert.match(cppSource, /scoped_app_not_foreground/);
+  assert.match(cppSource, /get_CachedNativeWindowHandle/);
+  assert.match(cppSource, /UIA_InvokePatternId/);
+  assert.match(cppSource, /UIA_TogglePatternId/);
+  assert.match(cppSource, /UIA_ValuePatternId/);
+  assert.match(cppSource, /PostMessageW/);
+  assert.match(cppSource, /modifier_requires_control/);
+  assert.match(cppSource, /CONTROL_CHAR_PACING_MS = 15/);
+  assert.match(cppSource, /VkKeyScanExW/);
+  assert.match(cppSource, /rollbackPressedKeys/);
+  assert.match(cppSource, /uipi_elevated/);
+  assert.match(cppSource, /WH_KEYBOARD_LL/);
+  assert.match(cppSource, /WH_MOUSE_LL/);
+  assert.match(cppSource, /0x4F574650/);
+  assert.match(cppSource, /anyUnheldPhysicalModifierDown/);
+  assert.match(cppSource, /isSafeWin32StandardTextControlClass/);
+  assert.match(cppSource, /verifyUiaElementIdentity/);
+  assert.match(cppSource, /setTakeoverArmed/);
+});
+
+test("DesktopExecutor handles Windows Background UIA / PostMessageW and Control UIPI / physical-modifier / takeover outcomes", async () => {
+  let nextExecReply = { ok: true, mechanism: "uia_invoke" };
+  let activeChild = null;
+
+  const spawner = createSimulatedWinDaemonSpawner((msg, reply, child) => {
+    activeChild = child;
+    if (msg.type === "configure") {
+      reply({ ok: true, reqId: msg.reqId });
+      return;
+    }
+    if (msg.type === "execute_step") {
+      reply({ ...nextExecReply, reqId: msg.reqId });
+    }
+  });
+
+  const client = new DesktopAgentClient({
+    platform: "win32",
+    binaryPath: "C:\\OpenWhispr\\resources\\bin\\windows-desktop-agent.exe",
+    spawnProcess: spawner,
+    pidTracker: { write: () => {}, clear: () => {} },
+    now: () => 1_700_002_000,
+  });
+  const observer = new DesktopObserver({
+    client,
+    platform: "win32",
+    now: () => 1_700_002_000,
+  });
+  const executor = new DesktopExecutor({
+    observer,
+    launcher: { openTarget: async () => ({ ok: true }) },
+    platform: "win32",
+    now: () => 1_700_002_000,
+  });
+
+  await observer.start();
+  observer._ingestElements({
+    snapshotId: "e1",
+    frontmostApp: "Notepad",
+    frontmostBundleId: "notepad.exe",
+    elements: [
+      {
+        id: 1,
+        role: "Button",
+        name: "Save",
+        enabled: true,
+        bounds: { x: 40, y: 20, width: 60, height: 24 },
+        screenBounds: { x: 60, y: 30, width: 90, height: 36 },
+      },
+    ],
+  });
+
+  const bgInvoke = await executor.executeStep(
+    { type: "click", elementId: 1 },
+    { mode: "background" }
+  );
+  assert.equal(bgInvoke.ok, true);
+  assert.equal(bgInvoke.mechanism, "uia_invoke");
+
+  nextExecReply = { ok: false, reason: "modifier_requires_control" };
+  const bgChord = await executor.executeStep(
+    { type: "key", key: "s", modifiers: ["ctrl"] },
+    { mode: "background" }
+  );
+  assert.equal(bgChord.ok, false);
+  assert.equal(bgChord.reason, "modifier_requires_control");
+
+  nextExecReply = { ok: false, reason: "uipi_elevated" };
+  const uipiBlocked = await executor.executeStep(
+    { type: "key", key: "s", modifiers: ["ctrl"] },
+    { mode: "control" }
+  );
+  assert.equal(uipiBlocked.ok, false);
+  assert.equal(uipiBlocked.reason, "uipi_elevated");
+
+  nextExecReply = { ok: false, reason: "physical_modifier_held" };
+  const modHeld = await executor.executeStep({ type: "type", text: "notes" }, { mode: "control" });
+  assert.equal(modHeld.ok, false);
+  assert.equal(modHeld.reason, "physical_modifier_held");
+
+  let takeoverDetail = null;
+  executor.once("human_takeover", (ev) => {
+    takeoverDetail = ev.detail;
+  });
+  activeChild.stdout.write(
+    `${JSON.stringify({ type: "user_event", kind: "human_takeover", detail: "key_down" })}\n`
+  );
+  await new Promise((r) => setImmediate(r));
+  assert.equal(takeoverDetail, "key_down");
+
+  await observer.stop();
 });
 
 test(
@@ -437,6 +558,6 @@ test(
 
     const selfTest = await client.runSelfTest();
     assert.equal(selfTest.ok, true);
-    assert.ok(selfTest.testsPassed >= 5);
+    assert.ok(selfTest.testsPassed >= 7);
   }
 );

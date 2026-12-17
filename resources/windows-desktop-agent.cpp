@@ -57,6 +57,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cwchar>
 #include <cwctype>
 #include <deque>
 #include <iostream>
@@ -66,6 +67,7 @@
 #include <string>
 #include <thread>
 #include <type_traits>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -81,6 +83,9 @@ using Microsoft::WRL::ComPtr;
 namespace {
 
 constexpr const char *PROTOCOL_VERSION = "desktop-agent-v1";
+constexpr ULONG_PTR OPENWHISPR_SYNTHETIC_EXTRA_INFO = 0x4F574650;
+constexpr int TAKEOVER_MOVE_THRESHOLD_PX = 14;
+constexpr DWORD CONTROL_CHAR_PACING_MS = 15;
 constexpr int LUMA_COLS = 16;
 constexpr int LUMA_ROWS = 10;
 constexpr int TILE_COLS = 4;
@@ -235,45 +240,98 @@ int64_t epochMillisNow() {
 }
 
 // ---------------------------------------------------------------------------
-// Minimal Single-Line JSON Envelope Extractor
+// Depth-Aware Single-Line JSON Envelope Extractor
 // ---------------------------------------------------------------------------
 
+size_t skipJsonStringLiteral(const std::string &json, size_t openQuoteIdx) {
+    size_t i = openQuoteIdx + 1;
+    while (i < json.size()) {
+        char ch = json[i++];
+        if (ch == '\\') {
+            if (i < json.size()) ++i;
+        } else if (ch == '"') {
+            return i;
+        }
+    }
+    return json.size();
+}
+
+/**
+ * Finds `"key": <value>` strictly at depth == 1 of the provided JSON object string,
+ * preventing nested child objects (such as `step.type` or `from.x`) from colliding
+ * with outer envelope fields.
+ */
 size_t findJsonValueOffset(const std::string &json, const std::string &key) {
-    std::string needle = "\"" + key + "\"";
-    size_t pos = 0;
-    while ((pos = json.find(needle, pos)) != std::string::npos) {
-        size_t after = pos + needle.size();
-        while (after < json.size() && (json[after] == ' ' || json[after] == '\t')) {
-            ++after;
-        }
-        if (after < json.size() && json[after] == ':') {
-            ++after;
-            while (after < json.size() && (json[after] == ' ' || json[after] == '\t')) {
-                ++after;
+    int depth = 0;
+    size_t i = 0;
+    while (i < json.size()) {
+        char ch = json[i];
+        if (ch == '"') {
+            size_t endQuote = skipJsonStringLiteral(json, i);
+            if (depth == 1) {
+                // Compare raw key token inside quotes
+                size_t rawLen = (endQuote > i + 1) ? (endQuote - i - 2) : 0;
+                if (rawLen == key.size() && json.compare(i + 1, rawLen, key) == 0) {
+                    size_t after = endQuote;
+                    while (after < json.size() && (json[after] == ' ' || json[after] == '\t')) {
+                        ++after;
+                    }
+                    if (after < json.size() && json[after] == ':') {
+                        ++after;
+                        while (after < json.size() && (json[after] == ' ' || json[after] == '\t')) {
+                            ++after;
+                        }
+                        return after;
+                    }
+                }
             }
-            return after;
+            i = endQuote;
+            continue;
         }
-        pos += needle.size();
+        if (ch == '{' || ch == '[') {
+            ++depth;
+        } else if (ch == '}' || ch == ']') {
+            --depth;
+        }
+        ++i;
     }
     return std::string::npos;
 }
 
-bool extractJsonString(const std::string &json, const std::string &key, std::string &outValue, bool &isNullOut) {
-    isNullOut = false;
+bool extractJsonObjectSlice(const std::string &json, const std::string &key, std::string &outObjectJson) {
     size_t pos = findJsonValueOffset(json, key);
-    if (pos == std::string::npos || pos >= json.size()) return false;
-    if (json.compare(pos, 4, "null") == 0) {
-        isNullOut = true;
-        outValue.clear();
-        return true;
+    if (pos == std::string::npos || pos >= json.size() || json[pos] != '{') return false;
+    int depth = 0;
+    size_t i = pos;
+    while (i < json.size()) {
+        char ch = json[i];
+        if (ch == '"') {
+            i = skipJsonStringLiteral(json, i);
+            continue;
+        }
+        if (ch == '{') {
+            ++depth;
+        } else if (ch == '}') {
+            --depth;
+            if (depth == 0) {
+                outObjectJson = json.substr(pos, i - pos + 1);
+                return true;
+            }
+        }
+        ++i;
     }
-    if (json[pos] != '"') return false;
-    ++pos;
+    return false;
+}
+
+bool decodeJsonStringAt(const std::string &json, size_t openQuotePos, std::string &outValue, size_t &nextPosOut) {
+    if (openQuotePos >= json.size() || json[openQuotePos] != '"') return false;
+    size_t pos = openQuotePos + 1;
     std::string result;
     while (pos < json.size()) {
         char ch = json[pos++];
         if (ch == '"') {
-            outValue = result;
+            outValue = std::move(result);
+            nextPosOut = pos;
             return true;
         }
         if (ch == '\\' && pos < json.size()) {
@@ -330,6 +388,40 @@ bool extractJsonString(const std::string &json, const std::string &key, std::str
         } else {
             result.push_back(ch);
         }
+    }
+    return false;
+}
+
+bool extractJsonString(const std::string &json, const std::string &key, std::string &outValue, bool &isNullOut) {
+    isNullOut = false;
+    size_t pos = findJsonValueOffset(json, key);
+    if (pos == std::string::npos || pos >= json.size()) return false;
+    if (json.compare(pos, 4, "null") == 0) {
+        isNullOut = true;
+        outValue.clear();
+        return true;
+    }
+    size_t nextPos = 0;
+    return decodeJsonStringAt(json, pos, outValue, nextPos);
+}
+
+bool extractJsonStringArray(const std::string &json, const std::string &key, std::vector<std::string> &outItems) {
+    outItems.clear();
+    size_t pos = findJsonValueOffset(json, key);
+    if (pos == std::string::npos || pos >= json.size() || json[pos] != '[') return false;
+    ++pos;
+    while (pos < json.size()) {
+        while (pos < json.size() && (json[pos] == ' ' || json[pos] == '\t' || json[pos] == ',')) {
+            ++pos;
+        }
+        if (pos >= json.size()) return false;
+        if (json[pos] == ']') return true;
+        if (json[pos] != '"') return false;
+        std::string item;
+        size_t nextPos = 0;
+        if (!decodeJsonStringAt(json, pos, item, nextPos)) return false;
+        outItems.push_back(std::move(item));
+        pos = nextPos;
     }
     return false;
 }
@@ -900,6 +992,7 @@ struct CollectedUiaElement {
     bool focused = false;
     RECT screenRect{};
     int score = 0;
+    ComPtr<IUIAutomationElement> comElement;
 };
 
 struct UiaSnapshotResult {
@@ -909,6 +1002,8 @@ struct UiaSnapshotResult {
     std::string windowTitle;
     int focusedElementId = 0;
     std::vector<CollectedUiaElement> elements;
+    std::unordered_map<int, ComPtr<IUIAutomationElement>> liveElementsById;
+    std::unordered_map<int, RECT> liveScreenRectsById;
     std::vector<PixelRect> passwordScreenRects;
     std::string holdReason;
 };
@@ -1149,6 +1244,7 @@ void walkCachedUiaNode(
         item.enabled = isEnabled != FALSE;
         item.focused = hasFocus != FALSE;
         item.screenRect = rc;
+        item.comElement = node;
 
         int score = 0;
         if (effectiveLayer == "overlay") score += 55;
@@ -1430,6 +1526,10 @@ UiaSnapshotResult collectUiaSnapshot(
         if (cand.focused && res.focusedElementId == 0) {
             res.focusedElementId = cand.id;
         }
+        if (cand.comElement) {
+            res.liveElementsById[cand.id] = cand.comElement;
+        }
+        res.liveScreenRectsById[cand.id] = cand.screenRect;
         res.elements.push_back(std::move(cand));
     }
 
@@ -2132,6 +2232,1826 @@ std::string serializeIntArrayJson(const std::vector<int> &vals) {
 }
 
 // ---------------------------------------------------------------------------
+// Low-Level Keyboard & Mouse Monitor (0x4F574650, Esc x2 & Human Takeover)
+// ---------------------------------------------------------------------------
+
+enum class HookOutEvent : uint8_t {
+    None = 0,
+    EscapeDown = 1,
+    TakeoverKey = 2,
+    TakeoverMouseBtn = 3,
+    TakeoverMouseMove = 4,
+    TakeoverScroll = 5,
+};
+
+enum class HookAbortCode : int {
+    None = 0,
+    HumanTakeover = 1,
+    EmergencyStopped = 2,
+    HookPumpError = 3,
+    ExplicitAbort = 4,
+};
+
+class WinLowLevelHookMonitor {
+  public:
+    WinLowLevelHookMonitor() {
+        s_instance = this;
+    }
+
+    ~WinLowLevelHookMonitor() {
+        stop();
+        if (s_instance == this) {
+            s_instance = nullptr;
+        }
+    }
+
+    void start() {
+        if (m_running.exchange(true)) return;
+        m_hooksActive.store(false, std::memory_order_release);
+        m_readyEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        m_outWakeEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+
+        m_drainThread = std::thread([this] { runOutputDrainLoop(); });
+        m_hookThread = std::thread([this] { runHookPumpThread(); });
+
+        if (m_readyEvent) {
+            WaitForSingleObject(m_readyEvent, 1000);
+        }
+    }
+
+    void stop() {
+        if (!m_running.exchange(false)) return;
+        if (m_readyEvent) {
+            WaitForSingleObject(m_readyEvent, 1000);
+        }
+        DWORD tid = m_hookThreadId.load(std::memory_order_acquire);
+        if (tid != 0) {
+            PostThreadMessageW(tid, WM_QUIT, 0, 0);
+        }
+        if (m_hookThread.joinable()) {
+            m_hookThread.join();
+        }
+        m_hooksActive.store(false, std::memory_order_release);
+        if (m_outWakeEvent) {
+            SetEvent(m_outWakeEvent);
+        }
+        if (m_drainThread.joinable()) {
+            m_drainThread.join();
+        }
+        if (m_readyEvent) {
+            CloseHandle(m_readyEvent);
+            m_readyEvent = nullptr;
+        }
+        if (m_outWakeEvent) {
+            CloseHandle(m_outWakeEvent);
+            m_outWakeEvent = nullptr;
+        }
+    }
+
+    bool areHooksActive() const {
+        return m_hooksActive.load(std::memory_order_acquire);
+    }
+
+    void setTakeoverArmed(bool armed) {
+        if (armed) {
+            POINT curPt{};
+            if (GetCursorPos(&curPt)) {
+                recordSyntheticCursor(curPt.x, curPt.y);
+            }
+            m_takeoverEmittedForStep.store(false, std::memory_order_release);
+            if (areHooksActive()) {
+                m_abortCode.store(static_cast<int>(HookAbortCode::None), std::memory_order_release);
+            }
+        }
+        m_takeoverArmed.store(armed, std::memory_order_release);
+    }
+
+    void beginControlStep() {
+        POINT curPt{};
+        if (GetCursorPos(&curPt)) {
+            recordSyntheticCursor(curPt.x, curPt.y);
+        }
+        m_takeoverEmittedForStep.store(false, std::memory_order_release);
+        HookAbortCode initCode = areHooksActive() ? HookAbortCode::None : HookAbortCode::HookPumpError;
+        m_abortCode.store(static_cast<int>(initCode), std::memory_order_release);
+        m_controlStepDepth.fetch_add(1, std::memory_order_acq_rel);
+    }
+
+    void endControlStep() {
+        int prev = m_controlStepDepth.fetch_sub(1, std::memory_order_acq_rel);
+        if (prev <= 1) {
+            m_controlStepDepth.store(0, std::memory_order_release);
+            m_takeoverEmittedForStep.store(false, std::memory_order_release);
+        }
+    }
+
+    void recordSyntheticCursor(int x, int y) {
+        m_lastSynX.store(x, std::memory_order_relaxed);
+        m_lastSynY.store(y, std::memory_order_relaxed);
+        m_hasSynCursor.store(true, std::memory_order_release);
+    }
+
+    void requestExplicitAbort() {
+        m_abortCode.store(static_cast<int>(HookAbortCode::ExplicitAbort), std::memory_order_release);
+    }
+
+    uint64_t humanInputCount() const {
+        return m_humanInputCounter.load(std::memory_order_acquire);
+    }
+
+    std::string currentAbortReason() const {
+        auto code = static_cast<HookAbortCode>(m_abortCode.load(std::memory_order_acquire));
+        switch (code) {
+        case HookAbortCode::HumanTakeover:
+            return "human_takeover";
+        case HookAbortCode::EmergencyStopped:
+            return "emergency_stopped";
+        case HookAbortCode::HookPumpError:
+            return "hook_pump_error";
+        case HookAbortCode::ExplicitAbort:
+            return "aborted";
+        default:
+            return {};
+        }
+    }
+
+  private:
+    static constexpr LONG kQueueCap = 256;
+
+    void enqueueEventNonBlocking(HookOutEvent ev) {
+        LONG head = m_qHead.load(std::memory_order_relaxed);
+        LONG next = (head + 1) & (kQueueCap - 1);
+        if (next != m_qTail.load(std::memory_order_acquire)) {
+            m_queue[head] = ev;
+            m_qHead.store(next, std::memory_order_release);
+            if (m_outWakeEvent) {
+                SetEvent(m_outWakeEvent);
+            }
+        }
+    }
+
+    void runOutputDrainLoop() {
+        while (m_running.load(std::memory_order_acquire)) {
+            if (m_outWakeEvent) {
+                WaitForSingleObject(m_outWakeEvent, 250);
+            }
+            for (;;) {
+                LONG tail = m_qTail.load(std::memory_order_relaxed);
+                LONG head = m_qHead.load(std::memory_order_acquire);
+                if (tail == head) break;
+                HookOutEvent ev = m_queue[tail];
+                m_qTail.store((tail + 1) & (kQueueCap - 1), std::memory_order_release);
+
+                switch (ev) {
+                case HookOutEvent::EscapeDown:
+                    writeRawJsonLine("{\"type\":\"user_event\",\"kind\":\"escape_down\"}");
+                    break;
+                case HookOutEvent::TakeoverKey:
+                    writeRawJsonLine("{\"type\":\"user_event\",\"kind\":\"human_takeover\",\"detail\":\"key_down\"}");
+                    break;
+                case HookOutEvent::TakeoverMouseBtn:
+                    writeRawJsonLine("{\"type\":\"user_event\",\"kind\":\"human_takeover\",\"detail\":\"mouse_button\"}");
+                    break;
+                case HookOutEvent::TakeoverMouseMove:
+                    writeRawJsonLine("{\"type\":\"user_event\",\"kind\":\"human_takeover\",\"detail\":\"mouse_move\"}");
+                    break;
+                case HookOutEvent::TakeoverScroll:
+                    writeRawJsonLine("{\"type\":\"user_event\",\"kind\":\"human_takeover\",\"detail\":\"scroll\"}");
+                    break;
+                default:
+                    break;
+                }
+            }
+        }
+    }
+
+    void runHookPumpThread() {
+        MSG initMsg{};
+        PeekMessageW(&initMsg, nullptr, WM_USER, WM_USER, PM_NOREMOVE);
+        m_hookThreadId.store(GetCurrentThreadId(), std::memory_order_release);
+
+        HMODULE hMod = GetModuleHandleW(nullptr);
+        HHOOK kbdHook = SetWindowsHookExW(WH_KEYBOARD_LL, lowLevelKeyboardProc, hMod, 0);
+        HHOOK mouseHook = SetWindowsHookExW(WH_MOUSE_LL, lowLevelMouseProc, hMod, 0);
+        bool bothInstalled = (kbdHook != nullptr && mouseHook != nullptr);
+        m_hooksActive.store(bothInstalled, std::memory_order_release);
+        if (!bothInstalled) {
+            m_abortCode.store(static_cast<int>(HookAbortCode::HookPumpError), std::memory_order_release);
+        }
+
+        if (m_readyEvent) {
+            SetEvent(m_readyEvent);
+        }
+
+        if (bothInstalled && m_running.load(std::memory_order_acquire)) {
+            MSG msg{};
+            for (;;) {
+                BOOL gm = GetMessageW(&msg, nullptr, 0, 0);
+                if (gm == 0) {
+                    break;
+                }
+                if (gm == -1) {
+                    // Fail-closed stop on message pump error
+                    m_abortCode.store(static_cast<int>(HookAbortCode::HookPumpError), std::memory_order_release);
+                    break;
+                }
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+
+        m_hooksActive.store(false, std::memory_order_release);
+        if (kbdHook) UnhookWindowsHookEx(kbdHook);
+        if (mouseHook) UnhookWindowsHookEx(mouseHook);
+        m_hookThreadId.store(0, std::memory_order_release);
+    }
+
+    static LRESULT CALLBACK lowLevelKeyboardProc(int nCode, WPARAM wParam, LPARAM lParam) {
+        WinLowLevelHookMonitor *self = s_instance;
+        if (nCode == HC_ACTION && self && lParam) {
+            const auto *kbd = reinterpret_cast<const KBDLLHOOKSTRUCT *>(lParam);
+            if (kbd->dwExtraInfo != OPENWHISPR_SYNTHETIC_EXTRA_INFO) {
+                bool isAltGrSyntheticCtrl = (kbd->vkCode == VK_LCONTROL && (kbd->scanCode & 0x200) != 0);
+                if (!isAltGrSyntheticCtrl) {
+                    bool isDown = (wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN);
+                    bool isUp = (wParam == WM_KEYUP || wParam == WM_SYSKEYUP);
+                    if (kbd->vkCode != VK_ESCAPE &&
+                        self->m_escapePhysicallyDown.load(std::memory_order_acquire) &&
+                        (GetAsyncKeyState(VK_ESCAPE) & 0x8000) == 0) {
+                        self->m_escapePhysicallyDown.store(false, std::memory_order_release);
+                    }
+                    if (isDown) {
+                        bool controlActive =
+                            self->m_controlStepDepth.load(std::memory_order_acquire) > 0 ||
+                            self->m_takeoverArmed.load(std::memory_order_acquire);
+                        bool hasEscapeModifiers =
+                            (kbd->flags & LLKHF_ALTDOWN) != 0 ||
+                            (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0 ||
+                            (GetAsyncKeyState(VK_LWIN) & 0x8000) != 0 ||
+                            (GetAsyncKeyState(VK_RWIN) & 0x8000) != 0;
+                        if (kbd->vkCode == VK_ESCAPE && !hasEscapeModifiers) {
+                            if (!self->m_escapePhysicallyDown.exchange(true, std::memory_order_acq_rel)) {
+                                ULONGLONG nowTick = GetTickCount64();
+                                ULONGLONG prevTick = self->m_lastEscapeTick.exchange(nowTick, std::memory_order_acq_rel);
+                                bool doubleEsc = (prevTick != 0 && (nowTick - prevTick) <= 1000);
+                                if (doubleEsc) {
+                                    self->m_humanInputCounter.fetch_add(1, std::memory_order_acq_rel);
+                                    self->m_abortCode.store(
+                                        static_cast<int>(HookAbortCode::EmergencyStopped),
+                                        std::memory_order_release
+                                    );
+                                } else if (controlActive) {
+                                    self->m_humanInputCounter.fetch_add(1, std::memory_order_acq_rel);
+                                    self->m_abortCode.store(
+                                        static_cast<int>(HookAbortCode::HumanTakeover),
+                                        std::memory_order_release
+                                    );
+                                    if (self->m_controlStepDepth.load(std::memory_order_acquire) == 0) {
+                                        self->m_takeoverArmed.store(false, std::memory_order_release);
+                                    }
+                                    if (!self->m_takeoverEmittedForStep.exchange(true, std::memory_order_acq_rel)) {
+                                        self->enqueueEventNonBlocking(HookOutEvent::TakeoverKey);
+                                    }
+                                }
+                                self->enqueueEventNonBlocking(HookOutEvent::EscapeDown);
+                            }
+                        } else if (controlActive) {
+                            self->m_humanInputCounter.fetch_add(1, std::memory_order_acq_rel);
+                            self->m_abortCode.store(
+                                static_cast<int>(HookAbortCode::HumanTakeover),
+                                std::memory_order_release
+                            );
+                            if (self->m_controlStepDepth.load(std::memory_order_acquire) == 0) {
+                                self->m_takeoverArmed.store(false, std::memory_order_release);
+                            }
+                            if (!self->m_takeoverEmittedForStep.exchange(true, std::memory_order_acq_rel)) {
+                                self->enqueueEventNonBlocking(HookOutEvent::TakeoverKey);
+                            }
+                        }
+                    } else if (isUp && kbd->vkCode == VK_ESCAPE) {
+                        self->m_escapePhysicallyDown.store(false, std::memory_order_release);
+                    }
+                }
+            }
+        }
+        return CallNextHookEx(nullptr, nCode, wParam, lParam);
+    }
+
+    static LRESULT CALLBACK lowLevelMouseProc(int nCode, WPARAM wParam, LPARAM lParam) {
+        WinLowLevelHookMonitor *self = s_instance;
+        if (nCode == HC_ACTION && self && lParam) {
+            const auto *ms = reinterpret_cast<const MSLLHOOKSTRUCT *>(lParam);
+            if (ms->dwExtraInfo != OPENWHISPR_SYNTHETIC_EXTRA_INFO &&
+                (self->m_controlStepDepth.load(std::memory_order_acquire) > 0 ||
+                 self->m_takeoverArmed.load(std::memory_order_acquire))) {
+                HookOutEvent takeoverKind = HookOutEvent::None;
+                if (wParam == WM_LBUTTONDOWN || wParam == WM_RBUTTONDOWN ||
+                    wParam == WM_MBUTTONDOWN || wParam == WM_XBUTTONDOWN) {
+                    takeoverKind = HookOutEvent::TakeoverMouseBtn;
+                } else if (wParam == WM_MOUSEWHEEL || wParam == WM_MOUSEHWHEEL) {
+                    takeoverKind = HookOutEvent::TakeoverScroll;
+                } else if (wParam == WM_MOUSEMOVE && self->m_hasSynCursor.load(std::memory_order_acquire)) {
+                    int dx = ms->pt.x - self->m_lastSynX.load(std::memory_order_relaxed);
+                    int dy = ms->pt.y - self->m_lastSynY.load(std::memory_order_relaxed);
+                    if (dx * dx + dy * dy >= TAKEOVER_MOVE_THRESHOLD_PX * TAKEOVER_MOVE_THRESHOLD_PX) {
+                        takeoverKind = HookOutEvent::TakeoverMouseMove;
+                    }
+                }
+                if (takeoverKind != HookOutEvent::None) {
+                    self->m_humanInputCounter.fetch_add(1, std::memory_order_acq_rel);
+                    self->m_abortCode.store(
+                        static_cast<int>(HookAbortCode::HumanTakeover),
+                        std::memory_order_release
+                    );
+                    if (self->m_controlStepDepth.load(std::memory_order_acquire) == 0) {
+                        self->m_takeoverArmed.store(false, std::memory_order_release);
+                    }
+                    if (!self->m_takeoverEmittedForStep.exchange(true, std::memory_order_acq_rel)) {
+                        self->enqueueEventNonBlocking(takeoverKind);
+                    }
+                }
+            }
+        }
+        return CallNextHookEx(nullptr, nCode, wParam, lParam);
+    }
+
+    static WinLowLevelHookMonitor *s_instance;
+
+    std::atomic<bool> m_running{false};
+    std::atomic<bool> m_hooksActive{false};
+    std::atomic<DWORD> m_hookThreadId{0};
+    HANDLE m_readyEvent = nullptr;
+    HANDLE m_outWakeEvent = nullptr;
+    std::thread m_hookThread;
+    std::thread m_drainThread;
+
+    HookOutEvent m_queue[kQueueCap]{};
+    std::atomic<LONG> m_qHead{0};
+    std::atomic<LONG> m_qTail{0};
+
+    std::atomic<int> m_controlStepDepth{0};
+    std::atomic<bool> m_takeoverArmed{false};
+    std::atomic<bool> m_takeoverEmittedForStep{false};
+    std::atomic<int> m_abortCode{0};
+    std::atomic<uint64_t> m_humanInputCounter{0};
+    std::atomic<bool> m_escapePhysicallyDown{false};
+    std::atomic<ULONGLONG> m_lastEscapeTick{0};
+    std::atomic<bool> m_hasSynCursor{false};
+    std::atomic<int> m_lastSynX{0};
+    std::atomic<int> m_lastSynY{0};
+};
+
+WinLowLevelHookMonitor *WinLowLevelHookMonitor::s_instance = nullptr;
+
+// ---------------------------------------------------------------------------
+// Windows Keyboard Layout Mapping, Background UIA / PostMessageW & Control SendInput
+// ---------------------------------------------------------------------------
+
+struct WinResolvedKey {
+    WORD vk = 0;
+    bool implicitShift = false;
+    bool implicitCtrl = false;
+    bool implicitAlt = false;
+    bool extended = false;
+};
+
+bool isExtendedVirtualKey(WORD vk) {
+    switch (vk) {
+    case VK_UP:
+    case VK_DOWN:
+    case VK_LEFT:
+    case VK_RIGHT:
+    case VK_HOME:
+    case VK_END:
+    case VK_PRIOR:
+    case VK_NEXT:
+    case VK_INSERT:
+    case VK_DELETE:
+    case VK_LWIN:
+    case VK_RWIN:
+    case VK_RCONTROL:
+    case VK_RMENU:
+        return true;
+    default:
+        return false;
+    }
+}
+
+bool resolveWindowsKey(const std::string &rawKey, HKL hkl, WinResolvedKey &out) {
+    std::string k = rawKey;
+    std::transform(k.begin(), k.end(), k.begin(), [](unsigned char c) {
+        return static_cast<char>(std::tolower(c));
+    });
+
+    auto setSpecial = [&](WORD vk) {
+        out = WinResolvedKey{vk, false, false, false, isExtendedVirtualKey(vk)};
+        return true;
+    };
+
+    if (k == "enter" || k == "return") return setSpecial(VK_RETURN);
+    if (k == "escape" || k == "esc") return setSpecial(VK_ESCAPE);
+    if (k == "tab") return setSpecial(VK_TAB);
+    if (k == "space") return setSpecial(VK_SPACE);
+    if (k == "backspace") return setSpecial(VK_BACK);
+    if (k == "delete" || k == "forwarddelete") return setSpecial(VK_DELETE);
+    if (k == "insert") return setSpecial(VK_INSERT);
+    if (k == "home") return setSpecial(VK_HOME);
+    if (k == "end") return setSpecial(VK_END);
+    if (k == "pageup") return setSpecial(VK_PRIOR);
+    if (k == "pagedown") return setSpecial(VK_NEXT);
+    if (k == "up") return setSpecial(VK_UP);
+    if (k == "down") return setSpecial(VK_DOWN);
+    if (k == "left") return setSpecial(VK_LEFT);
+    if (k == "right") return setSpecial(VK_RIGHT);
+    if (k == "capslock") return setSpecial(VK_CAPITAL);
+    if (k == "meta" || k == "win" || k == "super") return setSpecial(VK_LWIN);
+    if (k == "ctrl" || k == "control") return setSpecial(VK_LCONTROL);
+    if (k == "alt" || k == "option") return setSpecial(VK_LMENU);
+    if (k == "shift") return setSpecial(VK_LSHIFT);
+    if (k == "volumeup") return setSpecial(VK_VOLUME_UP);
+    if (k == "volumedown") return setSpecial(VK_VOLUME_DOWN);
+    if (k == "mute") return setSpecial(VK_VOLUME_MUTE);
+
+    if (k.size() >= 2 && k[0] == 'f') {
+        int fnNum = std::atoi(k.c_str() + 1);
+        if (fnNum >= 1 && fnNum <= 12) {
+            return setSpecial(static_cast<WORD>(VK_F1 + (fnNum - 1)));
+        }
+    }
+
+    std::wstring wide = utf8ToWide(rawKey);
+    if (wide.size() == 1) {
+        HKL effectiveHkl = hkl ? hkl : GetKeyboardLayout(0);
+        SHORT scan = VkKeyScanExW(wide[0], effectiveHkl);
+        if (scan != -1) {
+            WORD vk = static_cast<WORD>(LOBYTE(scan));
+            BYTE modBits = HIBYTE(scan);
+            out.vk = vk;
+            out.implicitShift = (modBits & 1) != 0;
+            out.implicitCtrl = (modBits & 2) != 0;
+            out.implicitAlt = (modBits & 4) != 0;
+            out.extended = isExtendedVirtualKey(vk);
+            return true;
+        }
+    }
+    return false;
+}
+
+bool isModifierHeldBySet(const std::unordered_set<WORD> &heldVks, int vk) {
+    if (heldVks.count(static_cast<WORD>(vk)) != 0) return true;
+    switch (vk) {
+    case VK_LCONTROL:
+    case VK_RCONTROL:
+        return heldVks.count(VK_CONTROL) != 0;
+    case VK_LMENU:
+    case VK_RMENU:
+        return heldVks.count(VK_MENU) != 0;
+    case VK_LSHIFT:
+    case VK_RSHIFT:
+        return heldVks.count(VK_SHIFT) != 0;
+    default:
+        return false;
+    }
+}
+
+bool anyPhysicalModifierDown(const std::unordered_set<WORD> &agentHeldVks) {
+    static constexpr int kModifierVks[8] = {
+        VK_LCONTROL,
+        VK_RCONTROL,
+        VK_LMENU,
+        VK_RMENU,
+        VK_LSHIFT,
+        VK_RSHIFT,
+        VK_LWIN,
+        VK_RWIN,
+    };
+    for (int vk : kModifierVks) {
+        if (isModifierHeldBySet(agentHeldVks, vk)) continue;
+        if ((GetAsyncKeyState(vk) & 0x8000) != 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool isSafeWin32StandardTextControlClass(const std::wstring &cls) {
+    if (_wcsicmp(cls.c_str(), L"Edit") == 0) return true;
+    std::wstring low = toLowerWide(cls);
+    return low.rfind(L"richedit", 0) == 0;
+}
+
+bool verifyUiaElementIdentity(IUIAutomationElement *el, const std::string &resolvedObjJson) {
+    if (!el || resolvedObjJson.empty()) return true;
+    bool isNull = false;
+    std::string expRole;
+    if (extractJsonString(resolvedObjJson, "role", expRole, isNull) && !isNull && !expRole.empty()) {
+        CONTROLTYPEID ct = UIA_CustomControlTypeId;
+        if (SUCCEEDED(el->get_CachedControlType(&ct))) {
+            std::string liveRole = mapControlTypeName(ct);
+            if (!liveRole.empty() && liveRole != expRole) {
+                return false;
+            }
+        }
+    }
+    std::string expName;
+    if (extractJsonString(resolvedObjJson, "name", expName, isNull) && !isNull && !expName.empty()) {
+        BSTR nameBstr = nullptr;
+        el->get_CachedName(&nameBstr);
+        std::string liveName = bstrToCleanUtf8(nameBstr, 160);
+        if (nameBstr) SysFreeString(nameBstr);
+        if (liveName.empty()) {
+            BSTR autoBstr = nullptr;
+            el->get_CachedAutomationId(&autoBstr);
+            liveName = bstrToCleanUtf8(autoBstr, 80);
+            if (autoBstr) SysFreeString(autoBstr);
+        }
+        if (!liveName.empty() && liveName != expName) {
+            return false;
+        }
+    }
+    return true;
+}
+
+INPUT makeSyntheticKeyboardInput(WORD vk, bool keyUp, bool extended = false) {
+    INPUT in{};
+    in.type = INPUT_KEYBOARD;
+    in.ki.wVk = vk;
+    in.ki.wScan = static_cast<WORD>(MapVirtualKeyW(vk, MAPVK_VK_TO_VSC));
+    in.ki.dwFlags = (keyUp ? KEYEVENTF_KEYUP : 0) | (extended ? KEYEVENTF_EXTENDEDKEY : 0);
+    in.ki.dwExtraInfo = OPENWHISPR_SYNTHETIC_EXTRA_INFO;
+    return in;
+}
+
+INPUT makeSyntheticUnicodeInput(wchar_t unit, bool keyUp) {
+    INPUT in{};
+    in.type = INPUT_KEYBOARD;
+    in.ki.wVk = 0;
+    in.ki.wScan = static_cast<WORD>(unit);
+    in.ki.dwFlags = KEYEVENTF_UNICODE | (keyUp ? KEYEVENTF_KEYUP : 0);
+    in.ki.dwExtraInfo = OPENWHISPR_SYNTHETIC_EXTRA_INFO;
+    return in;
+}
+
+void normalizeScreenToVirtualDesktop(
+    int sx,
+    int sy,
+    int vx,
+    int vy,
+    int vw,
+    int vh,
+    LONG &normXOut,
+    LONG &normYOut
+) {
+    int safeW = std::max(1, vw - 1);
+    int safeH = std::max(1, vh - 1);
+    int clampedX = std::clamp(sx, vx, vx + safeW);
+    int clampedY = std::clamp(sy, vy, vy + safeH);
+    normXOut = static_cast<LONG>((static_cast<int64_t>(clampedX - vx) * 65535) / safeW);
+    normYOut = static_cast<LONG>((static_cast<int64_t>(clampedY - vy) * 65535) / safeH);
+}
+
+INPUT makeSyntheticMouseMoveInput(int sx, int sy) {
+    int vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
+    int vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
+    int vw = std::max(1, GetSystemMetrics(SM_CXVIRTUALSCREEN));
+    int vh = std::max(1, GetSystemMetrics(SM_CYVIRTUALSCREEN));
+    LONG nx = 0, ny = 0;
+    normalizeScreenToVirtualDesktop(sx, sy, vx, vy, vw, vh, nx, ny);
+
+    INPUT in{};
+    in.type = INPUT_MOUSE;
+    in.mi.dx = nx;
+    in.mi.dy = ny;
+    in.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+    in.mi.dwExtraInfo = OPENWHISPR_SYNTHETIC_EXTRA_INFO;
+    return in;
+}
+
+INPUT makeSyntheticMouseButtonInput(DWORD flag, DWORD mouseData = 0) {
+    INPUT in{};
+    in.type = INPUT_MOUSE;
+    in.mi.mouseData = mouseData;
+    in.mi.dwFlags = flag;
+    in.mi.dwExtraInfo = OPENWHISPR_SYNTHETIC_EXTRA_INFO;
+    return in;
+}
+
+bool isWin32PasswordEditControl(HWND hwnd) {
+    if (!hwnd) return false;
+    LONG_PTR style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+    if ((style & ES_PASSWORD) != 0) return true;
+    DWORD_PTR pwdChar = 0;
+    if (SendMessageTimeoutW(hwnd, EM_GETPASSWORDCHAR, 0, 0, SMTO_ABORTIFHUNG, 40, &pwdChar) &&
+        pwdChar != 0) {
+        return true;
+    }
+    return false;
+}
+
+class WinActionExecutor {
+  public:
+    explicit WinActionExecutor(WinLowLevelHookMonitor &hookMonitor) : m_hook(hookMonitor) {}
+
+    void abortAndRelease() {
+        m_hook.requestExplicitAbort();
+        DWORD activeMouseUp = 0;
+        std::vector<WORD> keysToRelease;
+        {
+            std::lock_guard<std::mutex> lock(m_lock);
+            activeMouseUp = m_activeDragUpFlag;
+            m_activeDragUpFlag = 0;
+            keysToRelease.assign(m_heldVks.begin(), m_heldVks.end());
+            m_heldVks.clear();
+        }
+        if (activeMouseUp != 0) {
+            INPUT up = makeSyntheticMouseButtonInput(activeMouseUp);
+            SendInput(1, &up, sizeof(INPUT));
+        }
+        for (auto it = keysToRelease.rbegin(); it != keysToRelease.rend(); ++it) {
+            INPUT up = makeSyntheticKeyboardInput(*it, true, isExtendedVirtualKey(*it));
+            SendInput(1, &up, sizeof(INPUT));
+        }
+    }
+
+    std::string executeEnvelope(
+        const std::string &envelopeJson,
+        IUIAutomation *uia,
+        DWORD defaultTargetPid,
+        bool strictScopedPid,
+        const std::unordered_map<int, ComPtr<IUIAutomationElement>> &liveElements,
+        const std::unordered_map<int, RECT> &liveRects,
+        const std::vector<PixelRect> &passwordScreenRects,
+        const RECT &monBounds,
+        DWORD excludedParentPid = 0
+    ) {
+        std::string stepJson;
+        if (!extractJsonObjectSlice(envelopeJson, "step", stepJson)) {
+            return "{\"ok\":false,\"reason\":\"invalid_step\"}";
+        }
+        std::string stepType;
+        bool nullFlag = false;
+        if (!extractJsonString(stepJson, "type", stepType, nullFlag) || stepType.empty()) {
+            return "{\"ok\":false,\"reason\":\"invalid_step\"}";
+        }
+
+        std::string mode = "control";
+        extractJsonString(envelopeJson, "mode", mode, nullFlag);
+
+        double fwNum = 1280, fhNum = 720;
+        extractJsonNumber(envelopeJson, "frameWidth", fwNum);
+        extractJsonNumber(envelopeJson, "frameHeight", fhNum);
+        int frameW = std::max(1, static_cast<int>(fwNum));
+        int frameH = std::max(1, static_cast<int>(fhNum));
+
+        std::string resolvedElJson, resolvedFromJson, resolvedToJson;
+        extractJsonObjectSlice(envelopeJson, "resolvedElement", resolvedElJson);
+        extractJsonObjectSlice(envelopeJson, "resolvedFrom", resolvedFromJson);
+        extractJsonObjectSlice(envelopeJson, "resolvedTo", resolvedToJson);
+
+        double checkElId = 0;
+        if (extractJsonNumber(stepJson, "elementId", checkElId) && checkElId > 0) {
+            auto it = liveElements.find(static_cast<int>(checkElId));
+            if (it != liveElements.end() && it->second &&
+                !verifyUiaElementIdentity(it->second.Get(), resolvedElJson)) {
+                return "{\"ok\":false,\"reason\":\"element_identity_changed\"}";
+            }
+        }
+        if (stepType == "drag") {
+            std::string fromCheckJson, toCheckJson;
+            double fromId = 0, toId = 0;
+            if (extractJsonObjectSlice(stepJson, "from", fromCheckJson) &&
+                extractJsonNumber(fromCheckJson, "elementId", fromId) && fromId > 0) {
+                auto it = liveElements.find(static_cast<int>(fromId));
+                if (it != liveElements.end() && it->second &&
+                    !verifyUiaElementIdentity(it->second.Get(), resolvedFromJson)) {
+                    return "{\"ok\":false,\"reason\":\"element_identity_changed\"}";
+                }
+            }
+            if (extractJsonObjectSlice(stepJson, "to", toCheckJson) &&
+                extractJsonNumber(toCheckJson, "elementId", toId) && toId > 0) {
+                auto it = liveElements.find(static_cast<int>(toId));
+                if (it != liveElements.end() && it->second &&
+                    !verifyUiaElementIdentity(it->second.Get(), resolvedToJson)) {
+                    return "{\"ok\":false,\"reason\":\"element_identity_changed\"}";
+                }
+            }
+        }
+
+        HWND explicitTargetHwnd = nullptr;
+        double hwndNum = 0;
+        if (extractJsonNumber(envelopeJson, "targetHwnd", hwndNum) && hwndNum > 0) {
+            explicitTargetHwnd = reinterpret_cast<HWND>(static_cast<uintptr_t>(hwndNum));
+        }
+
+        if (mode == "background") {
+            return executeBackground(
+                stepJson,
+                stepType,
+                uia,
+                defaultTargetPid,
+                strictScopedPid,
+                explicitTargetHwnd,
+                liveElements,
+                liveRects,
+                resolvedElJson,
+                monBounds,
+                frameW,
+                frameH
+            );
+        }
+
+        return executeControl(
+            stepJson,
+            stepType,
+            uia,
+            defaultTargetPid,
+            strictScopedPid,
+            liveElements,
+            liveRects,
+            passwordScreenRects,
+            resolvedElJson,
+            resolvedFromJson,
+            resolvedToJson,
+            monBounds,
+            frameW,
+            frameH,
+            excludedParentPid
+        );
+    }
+
+  private:
+    static bool resolveScreenPoint(
+        const std::string &pointOrStepJson,
+        const std::string &resolvedObjJson,
+        const std::unordered_map<int, RECT> &liveRects,
+        const RECT &monBounds,
+        int frameW,
+        int frameH,
+        POINT &ptOut
+    ) {
+        double elIdNum = 0;
+        if (extractJsonNumber(pointOrStepJson, "elementId", elIdNum) && elIdNum > 0) {
+            int elId = static_cast<int>(elIdNum);
+            auto it = liveRects.find(elId);
+            if (it != liveRects.end()) {
+                ptOut.x = (it->second.left + it->second.right) / 2;
+                ptOut.y = (it->second.top + it->second.bottom) / 2;
+                return true;
+            }
+            std::string sbJson;
+            if (!resolvedObjJson.empty() && extractJsonObjectSlice(resolvedObjJson, "screenBounds", sbJson)) {
+                double sx = 0, sy = 0, sw = 0, sh = 0;
+                if (extractJsonNumber(sbJson, "x", sx) && extractJsonNumber(sbJson, "y", sy) &&
+                    extractJsonNumber(sbJson, "width", sw) && extractJsonNumber(sbJson, "height", sh)) {
+                    ptOut.x = static_cast<LONG>(std::lround(sx + sw / 2.0));
+                    ptOut.y = static_cast<LONG>(std::lround(sy + sh / 2.0));
+                    return true;
+                }
+            }
+            std::string fbJson;
+            if (!resolvedObjJson.empty() && extractJsonObjectSlice(resolvedObjJson, "bounds", fbJson)) {
+                double fx = 0, fy = 0, fw = 0, fh = 0;
+                if (extractJsonNumber(fbJson, "x", fx) && extractJsonNumber(fbJson, "y", fy) &&
+                    extractJsonNumber(fbJson, "width", fw) && extractJsonNumber(fbJson, "height", fh)) {
+                    int monW = std::max<int>(1, monBounds.right - monBounds.left);
+                    int monH = std::max<int>(1, monBounds.bottom - monBounds.top);
+                    ptOut.x = monBounds.left + static_cast<LONG>(std::lround(((fx + fw / 2.0) / frameW) * monW));
+                    ptOut.y = monBounds.top + static_cast<LONG>(std::lround(((fy + fh / 2.0) / frameH) * monH));
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        double xVal = 0, yVal = 0;
+        if (extractJsonNumber(pointOrStepJson, "x", xVal) && extractJsonNumber(pointOrStepJson, "y", yVal)) {
+            int monW = std::max<int>(1, monBounds.right - monBounds.left);
+            int monH = std::max<int>(1, monBounds.bottom - monBounds.top);
+            ptOut.x = monBounds.left + static_cast<LONG>(std::lround((xVal / frameW) * monW));
+            ptOut.y = monBounds.top + static_cast<LONG>(std::lround((yVal / frameH) * monH));
+            return true;
+        }
+        return false;
+    }
+
+    static bool tryInvokeUiaCascade(IUIAutomationElement *el, std::string &usedPatternOut) {
+        if (!el) return false;
+
+        ComPtr<IUIAutomationInvokePattern> invokePat;
+        if (SUCCEEDED(el->GetCurrentPatternAs(UIA_InvokePatternId, IID_PPV_ARGS(&invokePat))) && invokePat) {
+            if (SUCCEEDED(invokePat->Invoke())) {
+                usedPatternOut = "uia_invoke";
+                return true;
+            }
+        }
+
+        ComPtr<IUIAutomationTogglePattern> togglePat;
+        if (SUCCEEDED(el->GetCurrentPatternAs(UIA_TogglePatternId, IID_PPV_ARGS(&togglePat))) && togglePat) {
+            if (SUCCEEDED(togglePat->Toggle())) {
+                usedPatternOut = "uia_toggle";
+                return true;
+            }
+        }
+
+        ComPtr<IUIAutomationSelectionItemPattern> selPat;
+        if (SUCCEEDED(el->GetCurrentPatternAs(UIA_SelectionItemPatternId, IID_PPV_ARGS(&selPat))) && selPat) {
+            if (SUCCEEDED(selPat->Select())) {
+                usedPatternOut = "uia_select";
+                return true;
+            }
+        }
+
+        ComPtr<IUIAutomationExpandCollapsePattern> expPat;
+        if (SUCCEEDED(el->GetCurrentPatternAs(UIA_ExpandCollapsePatternId, IID_PPV_ARGS(&expPat))) && expPat) {
+            ExpandCollapseState state = ExpandCollapseState_Collapsed;
+            expPat->get_CurrentExpandCollapseState(&state);
+            HRESULT hr = (state == ExpandCollapseState_Collapsed) ? expPat->Expand() : expPat->Collapse();
+            if (SUCCEEDED(hr)) {
+                usedPatternOut = "uia_expand_collapse";
+                return true;
+            }
+        }
+
+        ComPtr<IUIAutomationLegacyIAccessiblePattern> legPat;
+        if (SUCCEEDED(el->GetCurrentPatternAs(UIA_LegacyIAccessiblePatternId, IID_PPV_ARGS(&legPat))) && legPat) {
+            if (SUCCEEDED(legPat->DoDefaultAction())) {
+                usedPatternOut = "uia_legacy_default";
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    static HWND resolveChildOrFocusedHwnd(HWND rootHwnd, const POINT *optScreenPt, DWORD expectedPid) {
+        if (!rootHwnd || !IsWindow(rootHwnd)) return nullptr;
+        if (optScreenPt) {
+            POINT clientPt = *optScreenPt;
+            ScreenToClient(rootHwnd, &clientPt);
+            HWND child = ChildWindowFromPointEx(
+                rootHwnd,
+                clientPt,
+                CWP_SKIPINVISIBLE | CWP_SKIPDISABLED
+            );
+            if (child && IsWindow(child)) {
+                DWORD childPid = 0;
+                GetWindowThreadProcessId(child, &childPid);
+                if (expectedPid == 0 || childPid == expectedPid) {
+                    return child;
+                }
+            }
+            return rootHwnd;
+        }
+        DWORD tid = GetWindowThreadProcessId(rootHwnd, nullptr);
+        if (tid != 0) {
+            GUITHREADINFO gti{};
+            gti.cbSize = sizeof(gti);
+            if (GetGUIThreadInfo(tid, &gti) && gti.hwndFocus && IsWindow(gti.hwndFocus)) {
+                DWORD focusPid = 0;
+                GetWindowThreadProcessId(gti.hwndFocus, &focusPid);
+                if (expectedPid == 0 || focusPid == expectedPid) {
+                    return gti.hwndFocus;
+                }
+            }
+        }
+        return rootHwnd;
+    }
+
+    static HWND resolveBackgroundTargetHwnd(
+        IUIAutomationElement *targetEl,
+        HWND explicitHwnd,
+        const POINT *optScreenPt,
+        DWORD expectedPid,
+        bool strictPidMatch
+    ) {
+        if (explicitHwnd && IsWindow(explicitHwnd)) {
+            DWORD expPid = 0;
+            HWND unwrapped = unwrapVerifiedStoreCoreWindow(explicitHwnd, expPid);
+            if (strictPidMatch && expectedPid != 0 && expPid != expectedPid) {
+                return nullptr;
+            }
+            return resolveChildOrFocusedHwnd(unwrapped, optScreenPt, strictPidMatch ? expectedPid : 0);
+        }
+
+        if (targetEl) {
+            UIA_HWND uiaHwnd = nullptr;
+            if (SUCCEEDED(targetEl->get_CachedNativeWindowHandle(&uiaHwnd)) && uiaHwnd) {
+                HWND candidate = static_cast<HWND>(uiaHwnd);
+                if (IsWindow(candidate)) {
+                    DWORD candPid = 0;
+                    GetWindowThreadProcessId(candidate, &candPid);
+                    if (!strictPidMatch || expectedPid == 0 || candPid == expectedPid) {
+                        return candidate;
+                    }
+                }
+            }
+        }
+
+        if (expectedPid != 0) {
+            struct FindPidWindowCtx {
+                DWORD pid;
+                const POINT *pt;
+                HWND matchedAtPt;
+                HWND firstVisible;
+            } ctx{expectedPid, optScreenPt, nullptr, nullptr};
+
+            EnumWindows(
+                [](HWND hwnd, LPARAM lParam) -> BOOL {
+                    auto *c = reinterpret_cast<FindPidWindowCtx *>(lParam);
+                    if (!isWindowUncloakedVisible(hwnd)) return TRUE;
+                    DWORD wPid = 0;
+                    HWND unwrapped = unwrapVerifiedStoreCoreWindow(hwnd, wPid);
+                    if (wPid != c->pid) return TRUE;
+                    if (!c->firstVisible) {
+                        c->firstVisible = unwrapped;
+                    }
+                    if (c->pt) {
+                        RECT rc = getWindowPhysicalBounds(hwnd);
+                        if (PtInRect(&rc, *c->pt)) {
+                            c->matchedAtPt = unwrapped;
+                            return FALSE;
+                        }
+                    } else {
+                        return FALSE;
+                    }
+                    return TRUE;
+                },
+                reinterpret_cast<LPARAM>(&ctx)
+            );
+
+            HWND pidRoot = ctx.matchedAtPt ? ctx.matchedAtPt : (!optScreenPt ? ctx.firstVisible : nullptr);
+            if (pidRoot) {
+                return resolveChildOrFocusedHwnd(pidRoot, optScreenPt, expectedPid);
+            }
+            if (strictPidMatch) {
+                return nullptr;
+            }
+        }
+
+        if (optScreenPt) {
+            HWND hit = WindowFromPoint(*optScreenPt);
+            if (hit) {
+                DWORD hitPid = 0;
+                GetWindowThreadProcessId(hit, &hitPid);
+                if (expectedPid == 0 || hitPid == expectedPid) {
+                    return hit;
+                }
+                return nullptr;
+            }
+        }
+
+        HWND fg = GetForegroundWindow();
+        if (!fg) return nullptr;
+        DWORD fgPid = 0;
+        HWND unwrappedFg = unwrapVerifiedStoreCoreWindow(fg, fgPid);
+        if (expectedPid != 0 && fgPid != expectedPid) {
+            return nullptr;
+        }
+        return resolveChildOrFocusedHwnd(unwrappedFg, nullptr, expectedPid);
+    }
+
+    std::string executeBackground(
+        const std::string &stepJson,
+        const std::string &stepType,
+        IUIAutomation *uia,
+        DWORD expectedPid,
+        bool strictPidMatch,
+        HWND explicitHwnd,
+        const std::unordered_map<int, ComPtr<IUIAutomationElement>> &liveElements,
+        const std::unordered_map<int, RECT> &liveRects,
+        const std::string &resolvedElJson,
+        const RECT &monBounds,
+        int frameW,
+        int frameH
+    ) {
+        if (stepType == "drag") {
+            return "{\"ok\":false,\"reason\":\"drag_requires_control_mode\"}";
+        }
+
+        bool nullFlag = false;
+        double elIdNum = 0;
+        ComPtr<IUIAutomationElement> targetEl;
+        if (extractJsonNumber(stepJson, "elementId", elIdNum) && elIdNum > 0) {
+            auto it = liveElements.find(static_cast<int>(elIdNum));
+            if (it != liveElements.end()) {
+                targetEl = it->second;
+            }
+        }
+
+        if (stepType == "click" || stepType == "doubleClick") {
+            std::string button = "left";
+            extractJsonString(stepJson, "button", button, nullFlag);
+
+            if (targetEl && button == "left" && stepType == "click") {
+                std::string usedPat;
+                if (tryInvokeUiaCascade(targetEl.Get(), usedPat)) {
+                    return "{\"ok\":true,\"mechanism\":\"" + usedPat + "\"}";
+                }
+            }
+
+            POINT screenPt{};
+            bool hasPt = resolveScreenPoint(
+                stepJson,
+                resolvedElJson,
+                liveRects,
+                monBounds,
+                frameW,
+                frameH,
+                screenPt
+            );
+            if (!hasPt && !explicitHwnd && !targetEl) {
+                return "{\"ok\":false,\"reason\":\"target_point_unresolved\"}";
+            }
+
+            HWND hwnd = resolveBackgroundTargetHwnd(
+                targetEl.Get(),
+                explicitHwnd,
+                hasPt ? &screenPt : nullptr,
+                expectedPid,
+                strictPidMatch
+            );
+            if (!hwnd || !IsWindow(hwnd)) {
+                return "{\"ok\":false,\"reason\":\"target_window_unavailable\"}";
+            }
+            DWORD hwndPid = 0;
+            GetWindowThreadProcessId(hwnd, &hwndPid);
+            if (isTargetProcessElevatedBeyondSelf(hwndPid)) {
+                return "{\"ok\":false,\"reason\":\"uipi_elevated\"}";
+            }
+
+            POINT clientPt{0, 0};
+            if (hasPt) {
+                clientPt = screenPt;
+                ScreenToClient(hwnd, &clientPt);
+            } else {
+                RECT rc{};
+                GetClientRect(hwnd, &rc);
+                clientPt.x = (rc.right - rc.left) / 2;
+                clientPt.y = (rc.bottom - rc.top) / 2;
+            }
+            LPARAM lParam = MAKELPARAM(clientPt.x, clientPt.y);
+
+            if (button == "right") {
+                PostMessageW(hwnd, WM_RBUTTONDOWN, MK_RBUTTON, lParam);
+                PostMessageW(hwnd, WM_RBUTTONUP, 0, lParam);
+            } else if (button == "middle") {
+                PostMessageW(hwnd, WM_MBUTTONDOWN, MK_MBUTTON, lParam);
+                PostMessageW(hwnd, WM_MBUTTONUP, 0, lParam);
+            } else {
+                PostMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, lParam);
+                PostMessageW(hwnd, WM_LBUTTONUP, 0, lParam);
+                if (stepType == "doubleClick") {
+                    PostMessageW(hwnd, WM_LBUTTONDBLCLK, MK_LBUTTON, lParam);
+                    PostMessageW(hwnd, WM_LBUTTONUP, 0, lParam);
+                }
+            }
+            return "{\"ok\":true,\"mechanism\":\"post_message\"}";
+        }
+
+        if (stepType == "type") {
+            std::string textUtf8;
+            if (!extractJsonString(stepJson, "text", textUtf8, nullFlag) || textUtf8.empty()) {
+                return "{\"ok\":false,\"reason\":\"empty_text\"}";
+            }
+            bool submit = false;
+            extractJsonBool(stepJson, "submit", submit);
+
+            POINT screenPt{};
+            bool hasPt = resolveScreenPoint(
+                stepJson,
+                resolvedElJson,
+                liveRects,
+                monBounds,
+                frameW,
+                frameH,
+                screenPt
+            );
+
+            HWND hwnd = resolveBackgroundTargetHwnd(
+                targetEl.Get(),
+                explicitHwnd,
+                hasPt ? &screenPt : nullptr,
+                expectedPid,
+                strictPidMatch
+            );
+            if (hwnd) {
+                DWORD hwndPid = 0;
+                GetWindowThreadProcessId(hwnd, &hwndPid);
+                if (isTargetProcessElevatedBeyondSelf(hwndPid)) {
+                    return "{\"ok\":false,\"reason\":\"uipi_elevated\"}";
+                }
+                if (isWin32PasswordEditControl(hwnd)) {
+                    return "{\"ok\":false,\"reason\":\"password_field_blocked\"}";
+                }
+            }
+
+            if (!targetEl && uia && hwnd) {
+                ComPtr<IUIAutomationCacheRequest> req = buildSafeUiaCacheRequest(uia, TreeScope_Element);
+                if (req) {
+                    uia->ElementFromHandleBuildCache(hwnd, req.Get(), &targetEl);
+                }
+            }
+
+            if (targetEl) {
+                BSTR clsBstr = nullptr;
+                targetEl->get_CachedClassName(&clsBstr);
+                std::string cls = bstrToCleanUtf8(clsBstr, 80);
+                if (clsBstr) SysFreeString(clsBstr);
+                std::transform(cls.begin(), cls.end(), cls.begin(), [](unsigned char c) {
+                    return static_cast<char>(std::tolower(c));
+                });
+                if (checkCachedPasswordFailClosed(targetEl.Get(), cls)) {
+                    return "{\"ok\":false,\"reason\":\"password_field_blocked\"}";
+                }
+
+                ComPtr<IUIAutomationValuePattern> valPat;
+                if (SUCCEEDED(targetEl->GetCurrentPatternAs(UIA_ValuePatternId, IID_PPV_ARGS(&valPat))) &&
+                    valPat) {
+                    BOOL readOnly = TRUE;
+                    if (SUCCEEDED(valPat->get_CurrentIsReadOnly(&readOnly)) && readOnly == FALSE) {
+                        std::wstring wideText = utf8ToWide(textUtf8);
+                        BSTR bstr = SysAllocString(wideText.c_str());
+                        HRESULT hr = valPat->SetValue(bstr);
+                        SysFreeString(bstr);
+                        if (SUCCEEDED(hr)) {
+                            if (submit && hwnd) {
+                                PostMessageW(hwnd, WM_KEYDOWN, VK_RETURN, 1);
+                                PostMessageW(hwnd, WM_KEYUP, VK_RETURN, (1u << 30) | (1u << 31) | 1);
+                            }
+                            return "{\"ok\":true,\"mechanism\":\"uia_value_pattern\"}";
+                        }
+                    }
+                }
+            }
+
+            if (!hwnd || !IsWindow(hwnd)) {
+                return "{\"ok\":false,\"reason\":\"target_window_unavailable\"}";
+            }
+
+            // Fail closed if UIA could not verify password status on a non-standard Win32 control
+            if (!targetEl && !isSafeWin32StandardTextControlClass(getWindowClass(hwnd))) {
+                return "{\"ok\":false,\"reason\":\"password_field_blocked\"}";
+            }
+
+            std::wstring wideText = utf8ToWide(textUtf8);
+            for (wchar_t ch : wideText) {
+                PostMessageW(hwnd, WM_CHAR, static_cast<WPARAM>(ch), 1);
+            }
+            if (submit) {
+                PostMessageW(hwnd, WM_KEYDOWN, VK_RETURN, 1);
+                PostMessageW(hwnd, WM_KEYUP, VK_RETURN, (1u << 30) | (1u << 31) | 1);
+            }
+            return "{\"ok\":true,\"mechanism\":\"post_message_char\"}";
+        }
+
+        if (stepType == "key") {
+            std::vector<std::string> mods;
+            extractJsonStringArray(stepJson, "modifiers", mods);
+            if (!mods.empty()) {
+                return "{\"ok\":false,\"reason\":\"modifier_requires_control\"}";
+            }
+
+            std::string keyName;
+            if (!extractJsonString(stepJson, "key", keyName, nullFlag) || keyName.empty()) {
+                return "{\"ok\":false,\"reason\":\"unsupported_key\"}";
+            }
+            HWND hwnd = resolveBackgroundTargetHwnd(
+                targetEl.Get(),
+                explicitHwnd,
+                nullptr,
+                expectedPid,
+                strictPidMatch
+            );
+            if (!hwnd || !IsWindow(hwnd)) {
+                return "{\"ok\":false,\"reason\":\"target_window_unavailable\"}";
+            }
+            DWORD hwndPid = 0;
+            DWORD tid = GetWindowThreadProcessId(hwnd, &hwndPid);
+            if (isTargetProcessElevatedBeyondSelf(hwndPid)) {
+                return "{\"ok\":false,\"reason\":\"uipi_elevated\"}";
+            }
+
+            WinResolvedKey rk{};
+            if (!resolveWindowsKey(keyName, GetKeyboardLayout(tid), rk) ||
+                rk.implicitShift || rk.implicitCtrl || rk.implicitAlt) {
+                return "{\"ok\":false,\"reason\":\"modifier_requires_control\"}";
+            }
+
+            std::string phase = "tap";
+            extractJsonString(stepJson, "phase", phase, nullFlag);
+            if (phase == "down" || phase == "tap") {
+                PostMessageW(hwnd, WM_KEYDOWN, rk.vk, 1);
+            }
+            if (phase == "up" || phase == "tap") {
+                PostMessageW(hwnd, WM_KEYUP, rk.vk, (1u << 30) | (1u << 31) | 1);
+            }
+            return "{\"ok\":true,\"mechanism\":\"post_message_key\"}";
+        }
+
+        if (stepType == "scroll") {
+            double dxNum = 0, dyNum = 0;
+            extractJsonNumber(stepJson, "deltaX", dxNum);
+            extractJsonNumber(stepJson, "deltaY", dyNum);
+            POINT screenPt{};
+            bool hasPt = resolveScreenPoint(
+                stepJson,
+                resolvedElJson,
+                liveRects,
+                monBounds,
+                frameW,
+                frameH,
+                screenPt
+            );
+            HWND hwnd = resolveBackgroundTargetHwnd(
+                targetEl.Get(),
+                explicitHwnd,
+                hasPt ? &screenPt : nullptr,
+                expectedPid,
+                strictPidMatch
+            );
+            if (!hwnd || !IsWindow(hwnd)) {
+                return "{\"ok\":false,\"reason\":\"target_window_unavailable\"}";
+            }
+            DWORD hwndPid = 0;
+            GetWindowThreadProcessId(hwnd, &hwndPid);
+            if (isTargetProcessElevatedBeyondSelf(hwndPid)) {
+                return "{\"ok\":false,\"reason\":\"uipi_elevated\"}";
+            }
+            if (!hasPt) {
+                RECT winRc = getWindowPhysicalBounds(hwnd);
+                screenPt.x = (winRc.left + winRc.right) / 2;
+                screenPt.y = (winRc.top + winRc.bottom) / 2;
+            }
+            LPARAM lParam = MAKELPARAM(screenPt.x, screenPt.y);
+            if (dyNum != 0) {
+                short wheelDelta = static_cast<short>(std::clamp(-dyNum, -1200.0, 1200.0));
+                PostMessageW(hwnd, WM_MOUSEWHEEL, MAKEWPARAM(0, wheelDelta), lParam);
+            }
+            if (dxNum != 0) {
+                short hDelta = static_cast<short>(std::clamp(dxNum, -1200.0, 1200.0));
+                PostMessageW(hwnd, WM_MOUSEHWHEEL, MAKEWPARAM(0, hDelta), lParam);
+            }
+            return "{\"ok\":true,\"mechanism\":\"post_message_wheel\"}";
+        }
+
+        return "{\"ok\":false,\"reason\":\"unsupported_step_type\"}";
+    }
+
+    bool anyUnheldPhysicalModifierDown() {
+        std::unordered_set<WORD> heldSnapshot;
+        {
+            std::lock_guard<std::mutex> lock(m_lock);
+            heldSnapshot = m_heldVks;
+        }
+        return anyPhysicalModifierDown(heldSnapshot);
+    }
+
+    std::string executeControl(
+        const std::string &stepJson,
+        const std::string &stepType,
+        IUIAutomation *uia,
+        DWORD expectedPid,
+        bool strictScopedPid,
+        const std::unordered_map<int, ComPtr<IUIAutomationElement>> &liveElements,
+        const std::unordered_map<int, RECT> &liveRects,
+        const std::vector<PixelRect> &passwordScreenRects,
+        const std::string &resolvedElJson,
+        const std::string &resolvedFromJson,
+        const std::string &resolvedToJson,
+        const RECT &monBounds,
+        int frameW,
+        int frameH,
+        DWORD excludedParentPid = 0
+    ) {
+        if (!isInteractiveDesktopSession()) {
+            return "{\"ok\":false,\"held\":true,\"reason\":\"session_0_unsupported\"}";
+        }
+        if (!isInputDesktopAccessible()) {
+            return "{\"ok\":false,\"held\":true,\"reason\":\"secure_desktop\"}";
+        }
+        if (!m_hook.areHooksActive()) {
+            return "{\"ok\":false,\"reason\":\"hook_pump_error\"}";
+        }
+
+        HWND fgHwnd = GetForegroundWindow();
+        DWORD fgPid = 0;
+        DWORD fgTid = fgHwnd ? GetWindowThreadProcessId(fgHwnd, &fgPid) : 0;
+        DWORD effectiveFgPid = fgPid;
+        if (fgHwnd) {
+            unwrapVerifiedStoreCoreWindow(fgHwnd, effectiveFgPid);
+        }
+        if (isOwnOpenWhisprProcessWin(effectiveFgPid, excludedParentPid)) {
+            HWND targetHwnd = nullptr;
+            if (expectedPid != 0 && !isOwnOpenWhisprProcessWin(expectedPid, excludedParentPid)) {
+                struct FindExpectedCtx {
+                    DWORD pid;
+                    HWND found;
+                } findCtx{expectedPid, nullptr};
+                EnumWindows(
+                    [](HWND hwnd, LPARAM lParam) -> BOOL {
+                        auto *c = reinterpret_cast<FindExpectedCtx *>(lParam);
+                        if (!isWindowUncloakedVisible(hwnd)) return TRUE;
+                        DWORD wPid = 0;
+                        unwrapVerifiedStoreCoreWindow(hwnd, wPid);
+                        if (wPid == c->pid) {
+                            c->found = hwnd;
+                            return FALSE;
+                        }
+                        return TRUE;
+                    },
+                    reinterpret_cast<LPARAM>(&findCtx)
+                );
+                targetHwnd = findCtx.found;
+            }
+            if (!targetHwnd && !strictScopedPid) {
+                targetHwnd = findTopmostNonOwnWindow(excludedParentPid);
+            }
+            if (targetHwnd) {
+                SetForegroundWindow(targetHwnd);
+                for (int i = 0; i < 6; ++i) {
+                    HWND cur = GetForegroundWindow();
+                    if (cur == targetHwnd) break;
+                    Sleep(20);
+                }
+                fgHwnd = GetForegroundWindow();
+                fgPid = 0;
+                fgTid = fgHwnd ? GetWindowThreadProcessId(fgHwnd, &fgPid) : 0;
+                effectiveFgPid = fgPid;
+                if (fgHwnd) {
+                    unwrapVerifiedStoreCoreWindow(fgHwnd, effectiveFgPid);
+                }
+            }
+        }
+        if ((fgPid != 0 && isTargetProcessElevatedBeyondSelf(fgPid)) ||
+            (effectiveFgPid != 0 && isTargetProcessElevatedBeyondSelf(effectiveFgPid))) {
+            return "{\"ok\":false,\"reason\":\"uipi_elevated\"}";
+        }
+        if (strictScopedPid && (expectedPid == 0 || effectiveFgPid != expectedPid)) {
+            return "{\"ok\":false,\"reason\":\"scoped_app_not_foreground\"}";
+        }
+
+        m_hook.beginControlStep();
+        struct ControlScopeGuard {
+            WinLowLevelHookMonitor &hook;
+            ~ControlScopeGuard() { hook.endControlStep(); }
+        } scopeGuard{m_hook};
+
+        bool nullFlag = false;
+
+        if (stepType == "click" || stepType == "doubleClick") {
+            POINT pt{};
+            if (!resolveScreenPoint(stepJson, resolvedElJson, liveRects, monBounds, frameW, frameH, pt)) {
+                return "{\"ok\":false,\"reason\":\"target_point_unresolved\"}";
+            }
+            if (anyUnheldPhysicalModifierDown()) {
+                return "{\"ok\":false,\"reason\":\"physical_modifier_held\"}";
+            }
+
+            std::string button = "left";
+            extractJsonString(stepJson, "button", button, nullFlag);
+            DWORD downFlag = (button == "right") ? MOUSEEVENTF_RIGHTDOWN
+                                                 : (button == "middle" ? MOUSEEVENTF_MIDDLEDOWN : MOUSEEVENTF_LEFTDOWN);
+            DWORD upFlag = (button == "right") ? MOUSEEVENTF_RIGHTUP
+                                               : (button == "middle" ? MOUSEEVENTF_MIDDLEUP : MOUSEEVENTF_LEFTUP);
+
+            std::vector<std::string> mods;
+            extractJsonStringArray(stepJson, "modifiers", mods);
+            std::vector<WORD> modVks = modifiersToVirtualKeys(mods);
+
+            m_hook.recordSyntheticCursor(pt.x, pt.y);
+            INPUT mv = makeSyntheticMouseMoveInput(pt.x, pt.y);
+            if (SendInput(1, &mv, sizeof(INPUT)) != 1) {
+                return "{\"ok\":false,\"reason\":\"uipi_elevated\"}";
+            }
+            Sleep(6);
+
+            std::string abortReason = m_hook.currentAbortReason();
+            if (!abortReason.empty()) {
+                return "{\"ok\":false,\"reason\":\"" + abortReason + "\"}";
+            }
+
+            std::vector<WORD> pressedMods;
+            for (WORD mvk : modVks) {
+                INPUT md = makeSyntheticKeyboardInput(mvk, false, isExtendedVirtualKey(mvk));
+                if (SendInput(1, &md, sizeof(INPUT)) != 1) {
+                    rollbackPressedKeys(pressedMods);
+                    return "{\"ok\":false,\"reason\":\"uipi_elevated\"}";
+                }
+                pressedMods.push_back(mvk);
+            }
+
+            int clicks = (stepType == "doubleClick") ? 2 : 1;
+            for (int c = 0; c < clicks; ++c) {
+                INPUT dn = makeSyntheticMouseButtonInput(downFlag);
+                INPUT up = makeSyntheticMouseButtonInput(upFlag);
+                if (SendInput(1, &dn, sizeof(INPUT)) != 1) {
+                    rollbackPressedKeys(pressedMods);
+                    return "{\"ok\":false,\"reason\":\"uipi_elevated\"}";
+                }
+                Sleep(10);
+                SendInput(1, &up, sizeof(INPUT));
+                if (c + 1 < clicks) {
+                    Sleep(25);
+                }
+            }
+
+            rollbackPressedKeys(pressedMods);
+            return "{\"ok\":true,\"mechanism\":\"send_input\"}";
+        }
+
+        if (stepType == "drag") {
+            std::string fromJson, toJson;
+            POINT fromPt{}, toPt{};
+            if (!extractJsonObjectSlice(stepJson, "from", fromJson) ||
+                !extractJsonObjectSlice(stepJson, "to", toJson) ||
+                !resolveScreenPoint(fromJson, resolvedFromJson, liveRects, monBounds, frameW, frameH, fromPt) ||
+                !resolveScreenPoint(toJson, resolvedToJson, liveRects, monBounds, frameW, frameH, toPt)) {
+                return "{\"ok\":false,\"reason\":\"drag_endpoints_unresolved\"}";
+            }
+            if (anyUnheldPhysicalModifierDown()) {
+                return "{\"ok\":false,\"reason\":\"physical_modifier_held\"}";
+            }
+
+            std::string button = "left";
+            extractJsonString(stepJson, "button", button, nullFlag);
+            DWORD downFlag = (button == "right") ? MOUSEEVENTF_RIGHTDOWN
+                                                 : (button == "middle" ? MOUSEEVENTF_MIDDLEDOWN : MOUSEEVENTF_LEFTDOWN);
+            DWORD upFlag = (button == "right") ? MOUSEEVENTF_RIGHTUP
+                                               : (button == "middle" ? MOUSEEVENTF_MIDDLEUP : MOUSEEVENTF_LEFTUP);
+
+            m_hook.recordSyntheticCursor(fromPt.x, fromPt.y);
+            INPUT mvStart = makeSyntheticMouseMoveInput(fromPt.x, fromPt.y);
+            if (SendInput(1, &mvStart, sizeof(INPUT)) != 1) {
+                return "{\"ok\":false,\"reason\":\"uipi_elevated\"}";
+            }
+            Sleep(10);
+
+            std::string preAbort = m_hook.currentAbortReason();
+            if (!preAbort.empty()) {
+                return "{\"ok\":false,\"reason\":\"" + preAbort + "\"}";
+            }
+
+            INPUT dn = makeSyntheticMouseButtonInput(downFlag);
+            if (SendInput(1, &dn, sizeof(INPUT)) != 1) {
+                return "{\"ok\":false,\"reason\":\"uipi_elevated\"}";
+            }
+
+            {
+                std::lock_guard<std::mutex> lock(m_lock);
+                m_activeDragUpFlag = upFlag;
+            }
+            auto releaseDrag = [&]() {
+                DWORD flagToRelease = 0;
+                {
+                    std::lock_guard<std::mutex> lock(m_lock);
+                    flagToRelease = m_activeDragUpFlag;
+                    m_activeDragUpFlag = 0;
+                }
+                if (flagToRelease != 0) {
+                    INPUT up = makeSyntheticMouseButtonInput(flagToRelease);
+                    SendInput(1, &up, sizeof(INPUT));
+                }
+            };
+
+            constexpr int kSegments = 12;
+            for (int seg = 1; seg <= kSegments; ++seg) {
+                std::string abortReason = m_hook.currentAbortReason();
+                if (!abortReason.empty()) {
+                    releaseDrag();
+                    return "{\"ok\":false,\"reason\":\"" + abortReason + "\"}";
+                }
+                double t = static_cast<double>(seg) / static_cast<double>(kSegments);
+                int cx = static_cast<int>(std::lround(fromPt.x + (toPt.x - fromPt.x) * t));
+                int cy = static_cast<int>(std::lround(fromPt.y + (toPt.y - fromPt.y) * t));
+                m_hook.recordSyntheticCursor(cx, cy);
+                INPUT stepMv = makeSyntheticMouseMoveInput(cx, cy);
+                SendInput(1, &stepMv, sizeof(INPUT));
+                Sleep(10);
+            }
+
+            releaseDrag();
+            return "{\"ok\":true,\"mechanism\":\"send_input\"}";
+        }
+
+        if (stepType == "type") {
+            std::string textUtf8;
+            if (!extractJsonString(stepJson, "text", textUtf8, nullFlag) || textUtf8.empty()) {
+                return "{\"ok\":false,\"reason\":\"empty_text\"}";
+            }
+            if (anyUnheldPhysicalModifierDown()) {
+                return "{\"ok\":false,\"reason\":\"physical_modifier_held\"}";
+            }
+
+            double elIdNum = 0;
+            bool targetElVerifiedNonPassword = false;
+            bool hasFocusPt = false;
+            POINT focusPt{};
+            if (extractJsonNumber(stepJson, "elementId", elIdNum) && elIdNum > 0) {
+                auto it = liveElements.find(static_cast<int>(elIdNum));
+                if (it != liveElements.end() && it->second) {
+                    if (checkCachedPasswordFailClosed(it->second.Get(), "")) {
+                        return "{\"ok\":false,\"reason\":\"password_field_blocked\"}";
+                    }
+                    targetElVerifiedNonPassword = true;
+                }
+                if (resolveScreenPoint(stepJson, resolvedElJson, liveRects, monBounds, frameW, frameH, focusPt)) {
+                    hasFocusPt = true;
+                    m_hook.recordSyntheticCursor(focusPt.x, focusPt.y);
+                    INPUT mv = makeSyntheticMouseMoveInput(focusPt.x, focusPt.y);
+                    INPUT dn = makeSyntheticMouseButtonInput(MOUSEEVENTF_LEFTDOWN);
+                    INPUT up = makeSyntheticMouseButtonInput(MOUSEEVENTF_LEFTUP);
+                    SendInput(1, &mv, sizeof(INPUT));
+                    SendInput(1, &dn, sizeof(INPUT));
+                    SendInput(1, &up, sizeof(INPUT));
+                    Sleep(25);
+                    fgHwnd = GetForegroundWindow();
+                    fgTid = fgHwnd ? GetWindowThreadProcessId(fgHwnd, &fgPid) : 0;
+                }
+            }
+
+            if (fgTid != 0) {
+                GUITHREADINFO gti{};
+                gti.cbSize = sizeof(gti);
+                if (GetGUIThreadInfo(fgTid, &gti) && gti.hwndFocus &&
+                    isWin32PasswordEditControl(gti.hwndFocus)) {
+                    return "{\"ok\":false,\"reason\":\"password_field_blocked\"}";
+                }
+            }
+
+            if (!uia) {
+                return "{\"ok\":false,\"reason\":\"password_field_blocked\"}";
+            }
+            ComPtr<IUIAutomationCacheRequest> fReq = buildSafeUiaCacheRequest(uia, TreeScope_Element);
+            ComPtr<IUIAutomationElement> focEl;
+            if (fReq) {
+                for (int attempt = 0; attempt < 4; ++attempt) {
+                    if (SUCCEEDED(uia->GetFocusedElementBuildCache(fReq.Get(), &focEl)) && focEl) {
+                        break;
+                    }
+                    if (attempt + 1 < 4) {
+                        Sleep(30);
+                    }
+                }
+            }
+            if (focEl) {
+                BSTR focClsBstr = nullptr;
+                focEl->get_CachedClassName(&focClsBstr);
+                std::string focCls = bstrToCleanUtf8(focClsBstr, 80);
+                if (focClsBstr) SysFreeString(focClsBstr);
+                std::transform(focCls.begin(), focCls.end(), focCls.begin(), [](unsigned char c) {
+                    return static_cast<char>(std::tolower(c));
+                });
+                if (checkCachedPasswordFailClosed(focEl.Get(), focCls)) {
+                    return "{\"ok\":false,\"reason\":\"password_field_blocked\"}";
+                }
+            } else {
+                bool overlapsPasswordRect = false;
+                if (hasFocusPt) {
+                    for (const PixelRect &pr : passwordScreenRects) {
+                        if (focusPt.x >= pr.x && focusPt.x <= pr.x + pr.width &&
+                            focusPt.y >= pr.y && focusPt.y <= pr.y + pr.height) {
+                            overlapsPasswordRect = true;
+                            break;
+                        }
+                    }
+                }
+                if (overlapsPasswordRect || (!targetElVerifiedNonPassword && !passwordScreenRects.empty())) {
+                    return "{\"ok\":false,\"reason\":\"password_field_blocked\"}";
+                }
+            }
+
+            uint64_t startHookSeq = m_hook.humanInputCount();
+            HWND pinnedFg = GetForegroundWindow();
+            std::wstring wideText = utf8ToWide(textUtf8);
+
+            // 15 ms per-character SendInput loop checking takeover, modifiers, and target ownership
+            for (size_t idx = 0; idx < wideText.size(); ++idx) {
+                std::string abortReason = m_hook.currentAbortReason();
+                if (!abortReason.empty()) {
+                    return "{\"ok\":false,\"reason\":\"" + abortReason + "\"}";
+                }
+                if (m_hook.humanInputCount() != startHookSeq) {
+                    return "{\"ok\":false,\"reason\":\"human_takeover\"}";
+                }
+                if (anyUnheldPhysicalModifierDown()) {
+                    return "{\"ok\":false,\"reason\":\"physical_modifier_held\"}";
+                }
+                HWND curFg = GetForegroundWindow();
+                if (pinnedFg && curFg != pinnedFg) {
+                    return "{\"ok\":false,\"reason\":\"target_window_changed\"}";
+                }
+                DWORD curPid = 0;
+                if (curFg) GetWindowThreadProcessId(curFg, &curPid);
+                if (curPid != 0 && isTargetProcessElevatedBeyondSelf(curPid)) {
+                    return "{\"ok\":false,\"reason\":\"uipi_elevated\"}";
+                }
+
+                wchar_t w0 = wideText[idx];
+                if (w0 >= 0xD800 && w0 <= 0xDBFF && idx + 1 < wideText.size() &&
+                    wideText[idx + 1] >= 0xDC00 && wideText[idx + 1] <= 0xDFFF) {
+                    wchar_t w1 = wideText[++idx];
+                    INPUT pair[4] = {
+                        makeSyntheticUnicodeInput(w0, false),
+                        makeSyntheticUnicodeInput(w1, false),
+                        makeSyntheticUnicodeInput(w0, true),
+                        makeSyntheticUnicodeInput(w1, true),
+                    };
+                    if (SendInput(4, pair, sizeof(INPUT)) != 4) {
+                        return "{\"ok\":false,\"reason\":\"uipi_elevated\"}";
+                    }
+                } else {
+                    INPUT chEvents[2] = {
+                        makeSyntheticUnicodeInput(w0, false),
+                        makeSyntheticUnicodeInput(w0, true),
+                    };
+                    if (SendInput(2, chEvents, sizeof(INPUT)) != 2) {
+                        return "{\"ok\":false,\"reason\":\"uipi_elevated\"}";
+                    }
+                }
+
+                if (idx + 1 < wideText.size()) {
+                    Sleep(CONTROL_CHAR_PACING_MS);
+                }
+            }
+
+            bool submit = false;
+            if (extractJsonBool(stepJson, "submit", submit) && submit) {
+                std::string abortReason = m_hook.currentAbortReason();
+                if (!abortReason.empty()) {
+                    return "{\"ok\":false,\"reason\":\"" + abortReason + "\"}";
+                }
+                INPUT enterEv[2] = {
+                    makeSyntheticKeyboardInput(VK_RETURN, false),
+                    makeSyntheticKeyboardInput(VK_RETURN, true),
+                };
+                if (SendInput(2, enterEv, sizeof(INPUT)) != 2) {
+                    return "{\"ok\":false,\"reason\":\"uipi_elevated\"}";
+                }
+            }
+
+            return "{\"ok\":true,\"mechanism\":\"send_input_unicode_15ms\"}";
+        }
+
+        if (stepType == "key") {
+            std::string phase = "tap";
+            extractJsonString(stepJson, "phase", phase, nullFlag);
+            if (phase != "up" && anyUnheldPhysicalModifierDown()) {
+                return "{\"ok\":false,\"reason\":\"physical_modifier_held\"}";
+            }
+
+            std::string keyName;
+            if (!extractJsonString(stepJson, "key", keyName, nullFlag) || keyName.empty()) {
+                return "{\"ok\":false,\"reason\":\"unsupported_key\"}";
+            }
+
+            // Pin foreground thread keyboard layout while translating and holding keys
+            HKL pinnedHkl = GetKeyboardLayout(fgTid);
+            WinResolvedKey rk{};
+            if (!resolveWindowsKey(keyName, pinnedHkl, rk)) {
+                return "{\"ok\":false,\"reason\":\"unsupported_key\"}";
+            }
+
+            std::vector<std::string> mods;
+            extractJsonStringArray(stepJson, "modifiers", mods);
+            std::vector<WORD> modVks = modifiersToVirtualKeys(mods);
+            if (rk.implicitCtrl && std::find(modVks.begin(), modVks.end(), VK_LCONTROL) == modVks.end()) {
+                modVks.push_back(VK_LCONTROL);
+            }
+            if (rk.implicitAlt && std::find(modVks.begin(), modVks.end(), VK_LMENU) == modVks.end()) {
+                modVks.push_back(VK_LMENU);
+            }
+            if (rk.implicitShift && std::find(modVks.begin(), modVks.end(), VK_LSHIFT) == modVks.end()) {
+                modVks.push_back(VK_LSHIFT);
+            }
+
+            if (phase == "down") {
+                std::vector<WORD> newlyPressed;
+                for (WORD mvk : modVks) {
+                    if (mvk == rk.vk) continue;
+                    INPUT md = makeSyntheticKeyboardInput(mvk, false, isExtendedVirtualKey(mvk));
+                    if (SendInput(1, &md, sizeof(INPUT)) != 1) {
+                        rollbackPressedKeys(newlyPressed);
+                        return "{\"ok\":false,\"reason\":\"uipi_elevated\"}";
+                    }
+                    newlyPressed.push_back(mvk);
+                }
+                INPUT dn = makeSyntheticKeyboardInput(rk.vk, false, rk.extended);
+                if (SendInput(1, &dn, sizeof(INPUT)) != 1) {
+                    rollbackPressedKeys(newlyPressed);
+                    return "{\"ok\":false,\"reason\":\"uipi_elevated\"}";
+                }
+                newlyPressed.push_back(rk.vk);
+                std::lock_guard<std::mutex> lock(m_lock);
+                for (WORD pvk : newlyPressed) {
+                    m_heldVks.insert(pvk);
+                }
+                return "{\"ok\":true,\"mechanism\":\"send_input\"}";
+            }
+
+            if (phase == "up") {
+                INPUT up = makeSyntheticKeyboardInput(rk.vk, true, rk.extended);
+                SendInput(1, &up, sizeof(INPUT));
+                for (auto it = modVks.rbegin(); it != modVks.rend(); ++it) {
+                    if (*it == rk.vk) continue;
+                    INPUT mup = makeSyntheticKeyboardInput(*it, true, isExtendedVirtualKey(*it));
+                    SendInput(1, &mup, sizeof(INPUT));
+                }
+                std::lock_guard<std::mutex> lock(m_lock);
+                m_heldVks.erase(rk.vk);
+                for (WORD mvk : modVks) {
+                    m_heldVks.erase(mvk);
+                }
+                return "{\"ok\":true,\"mechanism\":\"send_input\"}";
+            }
+
+            // Tap chord with UIPI partial-send key-up rollback
+            std::vector<WORD> pressedVks;
+            for (WORD mvk : modVks) {
+                INPUT md = makeSyntheticKeyboardInput(mvk, false, isExtendedVirtualKey(mvk));
+                if (SendInput(1, &md, sizeof(INPUT)) != 1) {
+                    rollbackPressedKeys(pressedVks);
+                    return "{\"ok\":false,\"reason\":\"uipi_elevated\"}";
+                }
+                pressedVks.push_back(mvk);
+            }
+
+            INPUT mainDown = makeSyntheticKeyboardInput(rk.vk, false, rk.extended);
+            if (SendInput(1, &mainDown, sizeof(INPUT)) != 1) {
+                rollbackPressedKeys(pressedVks);
+                return "{\"ok\":false,\"reason\":\"uipi_elevated\"}";
+            }
+            pressedVks.push_back(rk.vk);
+
+            Sleep(8);
+            rollbackPressedKeys(pressedVks);
+            return "{\"ok\":true,\"mechanism\":\"send_input\"}";
+        }
+
+        if (stepType == "scroll") {
+            POINT anchorPt{};
+            if (resolveScreenPoint(stepJson, resolvedElJson, liveRects, monBounds, frameW, frameH, anchorPt)) {
+                m_hook.recordSyntheticCursor(anchorPt.x, anchorPt.y);
+                INPUT mv = makeSyntheticMouseMoveInput(anchorPt.x, anchorPt.y);
+                SendInput(1, &mv, sizeof(INPUT));
+                Sleep(6);
+            }
+            double dxNum = 0, dyNum = 0;
+            extractJsonNumber(stepJson, "deltaX", dxNum);
+            extractJsonNumber(stepJson, "deltaY", dyNum);
+            if (dyNum != 0) {
+                DWORD wheelData = static_cast<DWORD>(static_cast<int>(std::clamp(-dyNum, -1200.0, 1200.0)));
+                INPUT wv = makeSyntheticMouseButtonInput(MOUSEEVENTF_WHEEL, wheelData);
+                if (SendInput(1, &wv, sizeof(INPUT)) != 1) {
+                    return "{\"ok\":false,\"reason\":\"uipi_elevated\"}";
+                }
+            }
+            if (dxNum != 0) {
+                DWORD hWheelData = static_cast<DWORD>(static_cast<int>(std::clamp(dxNum, -1200.0, 1200.0)));
+                INPUT wh = makeSyntheticMouseButtonInput(MOUSEEVENTF_HWHEEL, hWheelData);
+                if (SendInput(1, &wh, sizeof(INPUT)) != 1) {
+                    return "{\"ok\":false,\"reason\":\"uipi_elevated\"}";
+                }
+            }
+            return "{\"ok\":true,\"mechanism\":\"send_input\"}";
+        }
+
+        return "{\"ok\":false,\"reason\":\"unsupported_step_type\"}";
+    }
+
+    static std::vector<WORD> modifiersToVirtualKeys(const std::vector<std::string> &mods) {
+        std::vector<WORD> vks;
+        for (const std::string &raw : mods) {
+            std::string m = raw;
+            std::transform(m.begin(), m.end(), m.begin(), [](unsigned char c) {
+                return static_cast<char>(std::tolower(c));
+            });
+            WORD vk = 0;
+            if (m == "ctrl" || m == "control") vk = VK_LCONTROL;
+            else if (m == "alt" || m == "option") vk = VK_LMENU;
+            else if (m == "shift") vk = VK_LSHIFT;
+            else if (m == "meta" || m == "win" || m == "super" || m == "cmd") vk = VK_LWIN;
+            if (vk != 0 && std::find(vks.begin(), vks.end(), vk) == vks.end()) {
+                vks.push_back(vk);
+            }
+        }
+        return vks;
+    }
+
+    static void rollbackPressedKeys(std::vector<WORD> &pressedVks) {
+        for (auto it = pressedVks.rbegin(); it != pressedVks.rend(); ++it) {
+            INPUT up = makeSyntheticKeyboardInput(*it, true, isExtendedVirtualKey(*it));
+            SendInput(1, &up, sizeof(INPUT));
+        }
+        pressedVks.clear();
+    }
+
+    WinLowLevelHookMonitor &m_hook;
+    std::mutex m_lock;
+    DWORD m_activeDragUpFlag = 0;
+    std::unordered_set<WORD> m_heldVks;
+};
+
+// ---------------------------------------------------------------------------
 // Persistent Windows Desktop Agent Daemon
 // ---------------------------------------------------------------------------
 
@@ -2161,7 +4081,9 @@ class WinDesktopAgentDaemon {
     }
 
     void startLoops() {
+        m_hookMonitor.start();
         m_workerThread = std::thread([this] { runCaptureLoop(); });
+        m_execThread = std::thread([this] { runExecutionLoop(); });
     }
 
     void shutdown() {
@@ -2169,17 +4091,26 @@ class WinDesktopAgentDaemon {
         if (!m_stopping.compare_exchange_strong(expected, true)) {
             return;
         }
+        drainPendingExecRequests();
+        m_executor.abortAndRelease();
+        m_execCv.notify_all();
         m_loopCv.notify_all();
+        if (m_execThread.joinable()) {
+            m_execThread.join();
+        }
+        m_hookMonitor.stop();
         if (m_workerThread.joinable()) {
             m_workerThread.join();
         }
     }
 
     void handleConfigure(const std::string &json, const std::string &reqId) {
+        std::string cfgObj = json;
+        extractJsonObjectSlice(json, "config", cfgObj);
         {
             std::lock_guard<std::mutex> lock(m_stateMutex);
             double fpsVal = 0;
-            if (extractJsonNumber(json, "fps", fpsVal)) {
+            if (extractJsonNumber(cfgObj, "fps", fpsVal)) {
                 if (fpsVal <= 0.0) {
                     m_fps = 0.0;
                     m_streamingEnabled = false;
@@ -2191,16 +4122,20 @@ class WinDesktopAgentDaemon {
                 m_streamingEnabled = true;
             }
             double edgeVal = 0;
-            if (extractJsonNumber(json, "maxEdge", edgeVal)) {
+            if (extractJsonNumber(cfgObj, "maxEdge", edgeVal)) {
                 m_maxEdge = std::clamp(static_cast<int>(edgeVal), 320, 2560);
             }
             bool incEl = true;
-            if (extractJsonBool(json, "includeElements", incEl)) {
+            if (extractJsonBool(cfgObj, "includeElements", incEl)) {
                 m_includeElements = incEl;
+            }
+            bool armedVal = false;
+            if (extractJsonBool(cfgObj, "takeoverArmed", armedVal)) {
+                m_hookMonitor.setTakeoverArmed(armedVal);
             }
             std::string scopeStr;
             bool scopeNull = false;
-            if (extractJsonString(json, "scopedApp", scopeStr, scopeNull)) {
+            if (extractJsonString(cfgObj, "scopedApp", scopeStr, scopeNull)) {
                 std::string nextScope = scopeNull ? "" : scopeStr;
                 if (nextScope != m_scopedApp) {
                     m_scopedApp = nextScope;
@@ -2244,9 +4179,34 @@ class WinDesktopAgentDaemon {
         m_loopCv.notify_all();
     }
 
+    void handleExecuteStep(const std::string &json, const std::string &reqId) {
+        if (m_stopping.load(std::memory_order_acquire)) {
+            writeRawJsonLine("{\"ok\":false,\"reason\":\"aborted\",\"reqId\":\"" + jsonEscape(reqId) + "\"}");
+            return;
+        }
+        {
+            std::lock_guard<std::mutex> lock(m_execMutex);
+            m_execQueue.push_back(ExecRequest{json, reqId});
+        }
+        m_execCv.notify_one();
+    }
+
+    void handleAbortExecution(const std::string &reqId) {
+        drainPendingExecRequests();
+        m_executor.abortAndRelease();
+        if (!reqId.empty()) {
+            writeRawJsonLine("{\"ok\":true,\"reqId\":\"" + jsonEscape(reqId) + "\"}");
+        }
+    }
+
   private:
     struct CaptureRequest {
         bool elementsOnly = false;
+        std::string json;
+        std::string reqId;
+    };
+
+    struct ExecRequest {
         std::string json;
         std::string reqId;
     };
@@ -2348,6 +4308,16 @@ class WinDesktopAgentDaemon {
             return;
         }
 
+        {
+            std::lock_guard<std::mutex> lock(m_stateMutex);
+            m_latestElementsById = snap.liveElementsById;
+            m_latestScreenRectsById = snap.liveScreenRectsById;
+            m_latestPasswordScreenRects = snap.passwordScreenRects;
+            m_latestFrontmostPid = snap.frontmostPid;
+            m_latestMonitorBounds = monBounds;
+            m_hasLatestMonitorBounds = true;
+        }
+
         uint64_t elIdx = ++m_elementCounter;
         int monW = std::max<int>(1, monBounds.right - monBounds.left);
         int monH = std::max<int>(1, monBounds.bottom - monBounds.top);
@@ -2381,10 +4351,145 @@ class WinDesktopAgentDaemon {
         std::string frameJson;
     };
 
+    void drainPendingExecRequests() {
+        std::deque<ExecRequest> drained;
+        {
+            std::lock_guard<std::mutex> lock(m_execMutex);
+            drained.swap(m_execQueue);
+        }
+        for (const ExecRequest &req : drained) {
+            if (!req.reqId.empty()) {
+                writeRawJsonLine(
+                    "{\"ok\":false,\"reason\":\"aborted\",\"reqId\":\"" + jsonEscape(req.reqId) + "\"}"
+                );
+            }
+        }
+    }
+
+    void runExecutionLoop() {
+        HRESULT coHr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        ComPtr<IUIAutomation> execUia;
+        CoCreateInstance(__uuidof(CUIAutomation), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&execUia));
+
+        for (;;) {
+            ExecRequest req;
+            {
+                std::unique_lock<std::mutex> lock(m_execMutex);
+                m_execCv.wait(lock, [this] {
+                    return m_stopping.load(std::memory_order_acquire) || !m_execQueue.empty();
+                });
+                if (m_stopping.load(std::memory_order_acquire) && m_execQueue.empty()) {
+                    break;
+                }
+                req = std::move(m_execQueue.front());
+                m_execQueue.pop_front();
+            }
+            if (m_stopping.load(std::memory_order_acquire)) {
+                if (!req.reqId.empty()) {
+                    writeRawJsonLine(
+                        "{\"ok\":false,\"reason\":\"aborted\",\"reqId\":\"" + jsonEscape(req.reqId) + "\"}"
+                    );
+                }
+                continue;
+            }
+            executeStepNow(req.json, req.reqId, execUia.Get());
+        }
+
+        execUia.Reset();
+        if (SUCCEEDED(coHr)) {
+            CoUninitialize();
+        }
+    }
+
+    void executeStepNow(const std::string &json, const std::string &reqId, IUIAutomation *execUia) {
+        std::unordered_map<int, ComPtr<IUIAutomationElement>> elementsCopy;
+        std::unordered_map<int, RECT> rectsCopy;
+        std::vector<PixelRect> passwordRectsCopy;
+        DWORD targetPid = 0;
+        std::string scopedApp;
+        RECT savedMonBounds{0, 0, 1920, 1080};
+        bool hasSavedMonBounds = false;
+        {
+            std::lock_guard<std::mutex> lock(m_stateMutex);
+            elementsCopy = m_latestElementsById;
+            rectsCopy = m_latestScreenRectsById;
+            passwordRectsCopy = m_latestPasswordScreenRects;
+            targetPid = m_latestFrontmostPid;
+            scopedApp = m_scopedApp;
+            savedMonBounds = m_latestMonitorBounds;
+            hasSavedMonBounds = m_hasLatestMonitorBounds;
+        }
+
+        std::string overrideScope;
+        bool scopeNull = false;
+        if (extractJsonString(json, "scopedApp", overrideScope, scopeNull)) {
+            scopedApp = scopeNull ? "" : overrideScope;
+        }
+
+        bool strictScopedPid = !scopedApp.empty();
+        HWND monitorRefHwnd = GetForegroundWindow();
+        if (strictScopedPid) {
+            ScopedResolveResult resolved = resolveScopedApplicationWindows(scopedApp);
+            if (!resolved.ok) {
+                writeRawJsonLine(
+                    "{\"ok\":false,\"reason\":\"" + jsonEscape(resolved.errorReason) +
+                    "\",\"reqId\":\"" + jsonEscape(reqId) + "\"}"
+                );
+                return;
+            }
+            targetPid = resolved.verifiedProc.pid;
+            if (!resolved.windowsBottomUp.empty()) {
+                monitorRefHwnd = resolved.windowsBottomUp.back();
+            }
+        }
+
+        RECT monBounds = savedMonBounds;
+        std::string envMonJson;
+        double mbX = 0, mbY = 0, mbW = 0, mbH = 0;
+        if (extractJsonObjectSlice(json, "monitorBounds", envMonJson) &&
+            extractJsonNumber(envMonJson, "x", mbX) &&
+            extractJsonNumber(envMonJson, "y", mbY) &&
+            extractJsonNumber(envMonJson, "width", mbW) &&
+            extractJsonNumber(envMonJson, "height", mbH) &&
+            mbW > 0 && mbH > 0) {
+            monBounds.left = static_cast<LONG>(std::lround(mbX));
+            monBounds.top = static_cast<LONG>(std::lround(mbY));
+            monBounds.right = monBounds.left + static_cast<LONG>(std::lround(mbW));
+            monBounds.bottom = monBounds.top + static_cast<LONG>(std::lround(mbH));
+        } else if (!hasSavedMonBounds) {
+            HMONITOR hMon = MonitorFromWindow(monitorRefHwnd, MONITOR_DEFAULTTOPRIMARY);
+            MONITORINFO mi{};
+            mi.cbSize = sizeof(mi);
+            if (hMon && GetMonitorInfoW(hMon, &mi)) {
+                monBounds = mi.rcMonitor;
+            }
+        }
+
+        std::string resJson = m_executor.executeEnvelope(
+            json,
+            execUia,
+            targetPid,
+            strictScopedPid,
+            elementsCopy,
+            rectsCopy,
+            passwordRectsCopy,
+            monBounds,
+            m_parentPid
+        );
+
+        if (!resJson.empty() && resJson.back() == '}') {
+            resJson.pop_back();
+            resJson += ",\"reqId\":\"" + jsonEscape(reqId) + "\"}";
+        }
+        writeRawJsonLine(resJson);
+    }
+
     void runCaptureLoop() {
         HRESULT coHr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         while (!m_stopping.load(std::memory_order_acquire)) {
             if (m_parentHandle && WaitForSingleObject(m_parentHandle, 0) == WAIT_OBJECT_0) {
+                m_executor.abortAndRelease();
+                m_hookMonitor.stop();
                 ExitProcess(0);
             }
 
@@ -2535,6 +4640,14 @@ class WinDesktopAgentDaemon {
             return out;
         }
 
+        {
+            std::lock_guard<std::mutex> lock(m_stateMutex);
+            m_latestElementsById = uiaSnap.liveElementsById;
+            m_latestScreenRectsById = uiaSnap.liveScreenRectsById;
+            m_latestPasswordScreenRects = uiaSnap.passwordScreenRects;
+            m_latestFrontmostPid = uiaSnap.frontmostPid;
+        }
+
         if (!scopedApp.empty() && !verifyProcessUnchanged(scopedResolved.verifiedProc)) {
             out.holdReason = "scoped_pid_reused";
             return out;
@@ -2650,12 +4763,18 @@ class WinDesktopAgentDaemon {
     ComPtr<IUIAutomation> m_uia;
     ComPtr<IWICImagingFactory> m_wicFactory;
     D3dWgcEngine m_wgc;
+    WinLowLevelHookMonitor m_hookMonitor;
+    WinActionExecutor m_executor{m_hookMonitor};
 
     std::mutex m_stateMutex;
     std::mutex m_captureOpMutex;
+    std::mutex m_execMutex;
     std::condition_variable m_loopCv;
+    std::condition_variable m_execCv;
     std::deque<CaptureRequest> m_captureReqQueue;
+    std::deque<ExecRequest> m_execQueue;
     std::thread m_workerThread;
+    std::thread m_execThread;
     std::atomic<bool> m_stopping{false};
 
     bool m_streamingEnabled = false;
@@ -2667,6 +4786,10 @@ class WinDesktopAgentDaemon {
     std::string m_pinnedScopedStartKey;
     RECT m_latestMonitorBounds{0, 0, 1920, 1080};
     bool m_hasLatestMonitorBounds = false;
+    DWORD m_latestFrontmostPid = 0;
+    std::unordered_map<int, ComPtr<IUIAutomationElement>> m_latestElementsById;
+    std::unordered_map<int, RECT> m_latestScreenRectsById;
+    std::vector<PixelRect> m_latestPasswordScreenRects;
     std::vector<int> m_previousLuma;
     std::atomic<uint64_t> m_frameCounter{0};
     std::atomic<uint64_t> m_elementCounter{0};
@@ -2813,6 +4936,44 @@ int runSelfTest() {
     }
     ++passed;
 
+    // 6. Depth-aware nested JSON extraction (outer envelope type vs inner step.type & drag endpoints)
+    std::string nestedEnvelope =
+        "{\"mode\":\"control\",\"step\":{\"type\":\"drag\",\"from\":{\"x\":12,\"y\":34},"
+        "\"to\":{\"x\":56,\"y\":78},\"modifiers\":[\"ctrl\",\"shift\"]},\"type\":\"execute_step\",\"reqId\":\"r9\"}";
+    std::string outerType, innerStepJson, innerType, fromJson;
+    bool isNull = false;
+    double fromX = 0, toY = 0;
+    std::string toJson;
+    std::vector<std::string> parsedMods;
+    if (!extractJsonString(nestedEnvelope, "type", outerType, isNull) || outerType != "execute_step" ||
+        !extractJsonObjectSlice(nestedEnvelope, "step", innerStepJson) ||
+        !extractJsonString(innerStepJson, "type", innerType, isNull) || innerType != "drag" ||
+        !extractJsonObjectSlice(innerStepJson, "from", fromJson) ||
+        !extractJsonNumber(fromJson, "x", fromX) || fromX != 12 ||
+        !extractJsonObjectSlice(innerStepJson, "to", toJson) ||
+        !extractJsonNumber(toJson, "y", toY) || toY != 78 ||
+        !extractJsonStringArray(innerStepJson, "modifiers", parsedMods) ||
+        parsedMods.size() != 2 || parsedMods[0] != "ctrl" || parsedMods[1] != "shift") {
+        writeRawJsonLine("{\"ok\":false,\"failedTest\":\"depth_aware_json_extract\"}");
+        return 1;
+    }
+    ++passed;
+
+    // 7. VkKeyScanExW layout translation, 0x4F574650 synthetic INPUT tagging, & virtual-desktop normalization
+    WinResolvedKey enterRk{}, escRk{}, charRk{};
+    INPUT synKey = makeSyntheticKeyboardInput(VK_RETURN, false);
+    LONG normX = 0, normY = 0;
+    normalizeScreenToVirtualDesktop(960, 540, 0, 0, 1920, 1080, normX, normY);
+    if (!resolveWindowsKey("enter", GetKeyboardLayout(0), enterRk) || enterRk.vk != VK_RETURN ||
+        !resolveWindowsKey("escape", GetKeyboardLayout(0), escRk) || escRk.vk != VK_ESCAPE ||
+        !resolveWindowsKey("a", GetKeyboardLayout(0), charRk) || charRk.vk == 0 ||
+        synKey.ki.dwExtraInfo != OPENWHISPR_SYNTHETIC_EXTRA_INFO ||
+        normX < 32700 || normX > 32850 || normY < 32700 || normY > 32850) {
+        writeRawJsonLine("{\"ok\":false,\"failedTest\":\"win_key_tag_and_virtual_desk\"}");
+        return 1;
+    }
+    ++passed;
+
     std::ostringstream oss;
     oss << "{\"ok\":true,\"protocol\":\"" << PROTOCOL_VERSION
         << "\",\"platform\":\"windows\",\"testsPassed\":" << passed << '}';
@@ -2838,7 +4999,8 @@ int main(int argc, char *argv[]) {
     if (mode == "--capabilities") {
         std::ostringstream oss;
         oss << "{\"protocol\":\"" << PROTOCOL_VERSION
-            << "\",\"platform\":\"windows\",\"features\":[\"screen_capture\",\"password_mask\",\"uia_elements\",\"scoped_app\"]}";
+            << "\",\"platform\":\"windows\",\"features\":[\"screen_capture\",\"password_mask\","
+            << "\"uia_elements\",\"scoped_app\",\"background_exec\",\"control_exec\",\"takeover_hook\"]}";
         writeRawJsonLine(oss.str());
         return 0;
     }
@@ -2899,6 +5061,12 @@ int main(int argc, char *argv[]) {
                 if (!reqId.empty()) {
                     daemon.handleCollectElements(reqId);
                 }
+            } else if (msgType == "execute_step") {
+                if (!reqId.empty()) {
+                    daemon.handleExecuteStep(line, reqId);
+                }
+            } else if (msgType == "abort_execution") {
+                daemon.handleAbortExecution(reqId);
             } else if (msgType == "shutdown") {
                 daemon.shutdown();
                 if (!reqId.empty()) {
