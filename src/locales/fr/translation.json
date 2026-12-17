@@ -1039,6 +1039,10 @@
     }
   },
   "transcription": {
+    "unloadWhenIdle": {
+      "label": "Décharger le modèle en cas d'inactivité",
+      "help": "Libère la RAM et la mémoire GPU après 15 minutes d'inactivité afin que le GPU d'un ordinateur portable puisse se mettre en veille. La première transcription après le lancement ou une pause sera plus lente le temps de recharger le modèle. S'applique à toutes les fonctionnalités utilisant Whisper local."
+    },
     "modelCard": "Fiche du modèle",
     "deleteModel": {
       "title": "Supprimer le modèle",

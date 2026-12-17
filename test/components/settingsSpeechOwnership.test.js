@@ -785,3 +785,39 @@ test("SettingsPage retains Speech state and current section actions", async (t) 
     }
   );
 });
+
+test("Live Transcription Preview shows once, inside the picker only for local models", async (t) => {
+  const { container, observed, render, navigation, SettingsPage } = await mountSettingsPageOwner(
+    t,
+    {
+      section: "speechToText",
+      speech: true,
+      extraMocks: {
+        "/settings/ProfileSection": "export default function Stub() { return null; }",
+        "/lib/usageStore": `export const highestPlan = () => "free";`,
+        "/settings/FourierPilotOption": "export function FourierPilotOption() { return null; }",
+        "/TranscriptionModelPicker": `
+        import React from "react";
+        export default function Picker({ afterLocalModels }) {
+          return React.createElement("div", { "data-picker": "" }, afterLocalModels);
+        }
+      `,
+      },
+    }
+  );
+  await render(React.createElement(SettingsPage, { navigation }));
+  const name = "settingsPage.transcription.transcriptionPreview";
+  const count = (selector) => container.querySelectorAll(selector).length;
+
+  for (const [mode, total, inside] of [
+    ["local", 1, 1],
+    ["openwhispr", 1, 0],
+    // No live preview for a model that doesn't stream
+    ["providers", 0, 0],
+    ["self-hosted", 0, 0],
+  ]) {
+    await React.act(async () => observed.store.setState({ transcriptionMode: mode }));
+    assert.equal(count(`[aria-label="${name}"]`), total, mode);
+    assert.equal(count(`[data-picker] [aria-label="${name}"]`), inside, `${mode}: in the picker`);
+  }
+});
