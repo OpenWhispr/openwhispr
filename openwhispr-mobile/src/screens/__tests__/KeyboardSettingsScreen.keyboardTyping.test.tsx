@@ -103,6 +103,7 @@ describe('KeyboardSettingsScreen — keyboard typing', () => {
   it.each([
     ['menu-qwerty', 'qwerty'],
     ['menu-qwertz', 'qwertz'],
+    ['menu-qwertz_no_umlauts', 'qwertz_no_umlauts'],
     ['menu-azerty', 'azerty'],
   ] as const)('writes the layout picked with %s', (testID, layout) => {
     render(<KeyboardSettingsScreen />);
@@ -110,6 +111,23 @@ describe('KeyboardSettingsScreen — keyboard typing', () => {
     expect(mockAppGroup.keyboard_typing_layout).toBe(layout);
     expect(mockUpdateConfig).toHaveBeenCalledWith({ keyboardTypingLayout: layout });
   });
+
+  it.each([
+    [null, null, true],
+    ['de', null, true],
+    ['en', null, false],
+    ['es', 'qwerty', false],
+    ['fr', null, false],
+    ['fr_CH', 'qwertz', false],
+    ['en', 'qwertz_no_umlauts', true],
+  ] as const)(
+    'for language %s and layout %s, offers the layout without umlaut keys: %s',
+    (keyboardTypingLanguage, keyboardTypingLayout, offered) => {
+      mockConfig = { defaultMode: 'cloud', keyboardTypingLanguage, keyboardTypingLayout };
+      render(<KeyboardSettingsScreen />);
+      expect(screen.queryByTestId('menu-qwertz_no_umlauts') !== null).toBe(offered);
+    },
+  );
 
   it('removes the keys when Automatic is picked', () => {
     mockConfig = {

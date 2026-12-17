@@ -10,6 +10,7 @@ bar below the keys), scaled to the same width as ours and stacked above it. Uses
 for cropping and scaling and writes PNGs no wider than 1200 px. Standard library only.
 """
 
+import re
 import struct
 import subprocess
 import sys
@@ -117,9 +118,10 @@ def main():
     with tempfile.TemporaryDirectory(prefix="keyboard-compare-") as scratch:
         scratch = Path(scratch)
         for ours in sorted(ours_dir.glob("*.png")):
-            device, rest = ours.stem.split("-", 1)
-            layout = "en-qwertz" if rest.startswith("en-qwertz-") else rest.split("-", 1)[0]
-            appearance, orientation, state = rest[len(layout) + 1 :].split("-", 2)
+            # A layout's name can hold a dash itself ("en-qwertz", "de-no-umlauts").
+            name, appearance, rest = re.split("-(light|dark)-", ours.stem, maxsplit=1)
+            device, layout = name.split("-", 1)
+            orientation, state = rest.split("-", 1)
             width = OUTPUT_WIDTH[orientation]
             ours_scaled = scratch / "ours.png"
             sips("--resampleWidth", width, ours, "--out", ours_scaled)
@@ -136,7 +138,7 @@ def main():
             ]
             apple = next((path for path in candidates if path.exists()), None)
             rows = []
-            if layout != "en-qwertz" and apple is not None:
+            if apple is not None:
                 # sips converts to an uncompressed bitmap; turning and cropping happen here,
                 # since its own crop offsets proved unreliable.
                 bitmap = scratch / "apple.bmp"

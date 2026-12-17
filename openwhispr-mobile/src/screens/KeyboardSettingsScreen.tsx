@@ -24,12 +24,12 @@ import {
 } from '@/lib/keyboardDirectSetting';
 import {
   KEYBOARD_TYPING_LANGUAGES,
-  KEYBOARD_TYPING_LAYOUTS,
   clearKeyboardLearnedWords,
   keyboardHapticsEnabled,
   keyboardSuggestionsEnabled,
   keyboardTypingLanguage,
   keyboardTypingLayout,
+  offeredKeyboardTypingLayouts,
   reconcileKeyboardTypingFromAppGroup,
   setKeyboardHapticsEnabled,
   setKeyboardSuggestionsEnabled,
@@ -80,9 +80,9 @@ function TypingPicker<Value extends string>({
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={`${label}: ${currentLabel}`}
-        className="flex-row items-center gap-1.5"
+        className="max-w-[200px] flex-row items-center gap-1.5"
       >
-        <Text numberOfLines={1} className="text-[15px] text-secondaryLabel">
+        <Text numberOfLines={1} className="shrink text-[15px] text-secondaryLabel">
           {currentLabel}
         </Text>
         <SystemIcon
@@ -288,7 +288,10 @@ export default function KeyboardSettingsScreen() {
             rightElement={
               <TypingPicker
                 label="Layout"
-                options={KEYBOARD_TYPING_LAYOUTS}
+                options={offeredKeyboardTypingLayouts(
+                  keyboardTypingLanguage(config),
+                  keyboardTypingLayout(config),
+                )}
                 value={keyboardTypingLayout(config)}
                 onChange={setKeyboardTypingLayout}
               />
