@@ -1071,6 +1071,7 @@ export const useAudioRecording = (toast, options = {}) => {
         syncStreamingPreview(text);
       },
       onStreamingCommit: () => {
+        setPartialTranscript("");
         syncStreamingPreview("");
       },
       onTranscriptionComplete: async (result, sameOwner) => {

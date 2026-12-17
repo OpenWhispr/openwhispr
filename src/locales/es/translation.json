@@ -1098,6 +1098,14 @@
     },
     "zoom": {
       "premiumNote": "English Pro requiere acceso a los modelos premium de Zoom Scribe."
+    },
+    "gemini": {
+      "mode": "Modo de salida",
+      "verbatim": "Literal",
+      "smart": "Smart",
+      "smartDescription": "Elimina muletillas, aplica autocorrecciones y da formato directamente sin una limpieza adicional. Puede reformular u omitir parte de lo que dijiste.",
+      "cleanupTitle": "Limpieza estándar del dictado",
+      "cleanupDescription": "A cargo de Gemini Smart. Solo se usa un modelo de limpieza adicional para instrucciones personalizadas o Tono y estilo."
     }
   },
   "hooks": {
@@ -4780,28 +4788,6 @@
       "notAdded_one": "No se pudo añadir {{count}} nota",
       "notAdded_other": "No se pudieron añadir {{count}} notas"
     },
-    "onboarding": {
-      "llm": {
-        "title": "Configurar un modelo de IA",
-        "description": "Las acciones usan IA para transformar tus notas. Configura un modelo de lenguaje para comenzar.",
-        "configured": "Modelo de IA configurado"
-      },
-      "templates": {
-        "title": "Plantillas y acciones",
-        "description": "Las plantillas dan forma a tu resumen con IA, desde notas de reunión detalladas hasta secciones que tú defines. Las acciones se ejecutan sobre una nota, como redactar un correo de seguimiento en el chat.",
-        "builtInLabel": "Tus plantillas",
-        "createTitle": "Crea tu propia plantilla",
-        "createDescription": "Describe el resumen que quieres. Puedes añadir secciones, más plantillas y acciones después.",
-        "created": "¡Creada!"
-      },
-      "getStarted": "Comenzar",
-      "systemAudio": {
-        "title": "Audio del sistema",
-        "description": "Captura audio de reuniones y otras aplicaciones junto con tu micrófono.",
-        "grant": "Conceder permiso",
-        "enabled": "Activado"
-      }
-    },
     "realtimeBanner": {
       "message": "Transcripción en tiempo real disponible con Pro",
       "upgrade": "Mejorar"
@@ -4915,6 +4901,16 @@
       "invite": "Invitar",
       "author": {
         "you": "Tú"
+      },
+      "emptyShowcase": {
+        "heading": "Lo que puedes hacer con cada nota",
+        "customize": "Personalizar",
+        "templatesDescription": "Define cómo la IA resume tus notas: elige un formato integrado o crea tus propias secciones.",
+        "browseTemplates": "Ver plantillas",
+        "actionsDescription": "Ejecuta acciones con un clic en cualquier nota para redactar seguimientos, extraer tareas o acortar un resumen.",
+        "browseActions": "Ver acciones",
+        "newTemplate": "Nueva",
+        "newAction": "Nueva"
       }
     },
     "assistantUndo": {
@@ -7760,7 +7756,7 @@
         "installed": "Instaladas",
         "matchWebsite": "Aplicar al sitio {{host}}",
         "matchCustomApp": "Aplicar a la app \"{{name}}\"",
-        "websiteHint": "Coincide con pestañas del navegador por dominio en macOS y por título del sitio en Windows y Linux.",
+        "websiteHint": "Coincide con pestañas del navegador por dominio en macOS y Windows y por título del sitio en Linux.",
         "writingStyle": "Estilo de escritura",
         "customPlaceholder": "Describe cómo dar estilo al texto aquí (se aplica sobre la corrección estándar)...",
         "examplesLabel": "Ejemplos:",

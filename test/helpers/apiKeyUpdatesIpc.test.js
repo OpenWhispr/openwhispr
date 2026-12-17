@@ -1252,6 +1252,41 @@ test("gemini: warmup only vouches for live-partial capability when the warm sock
   assert.equal(ruStart.supportsLivePartials, false);
 });
 
+test("gemini: BYOK start replaces a warm socket when geminiMode changes between verbatim and smart", async () => {
+  target.geminiStreaming = null;
+  const verbatimWarm = await invoke("gemini-streaming-warmup", {
+    mode: "byok",
+    model: "gemini-transcribe-live-1",
+    geminiMode: "verbatim",
+  });
+  assert.equal(verbatimWarm.success, true);
+
+  const smartStart = await invoke("gemini-streaming-start", {
+    mode: "byok",
+    model: "gemini-transcribe-live-1",
+    geminiMode: "smart",
+  });
+  assert.equal(smartStart.success, true);
+  assert.equal(smartStart.usedWarmConnection, false);
+
+  await invoke("gemini-streaming-stop");
+  const smartWarm = await invoke("gemini-streaming-warmup", {
+    mode: "byok",
+    model: "gemini-transcribe-live-1",
+    geminiMode: "smart",
+  });
+  assert.equal(smartWarm.success, true);
+
+  const smartStartWarm = await invoke("gemini-streaming-start", {
+    mode: "byok",
+    model: "gemini-transcribe-live-1",
+    geminiMode: "smart",
+  });
+  assert.equal(smartStartWarm.success, true);
+  assert.equal(smartStartWarm.usedWarmConnection, true);
+  await invoke("gemini-streaming-stop");
+});
+
 test("gemini: stopping during a cold token mint aborts the start immediately without dialing a socket", async (t) => {
   withManagedApi(t);
   target.geminiStreaming = null;

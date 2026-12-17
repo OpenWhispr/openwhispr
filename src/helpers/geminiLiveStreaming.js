@@ -17,6 +17,9 @@ const SAMPLE_RATE = 16000;
 const WEBSOCKET_TIMEOUT_MS = 15000;
 // Budget for an in-flight turn finalization after audioStreamEnd.
 const DISCONNECT_TIMEOUT_MS = 3000;
+// Smart mode rewrites and formats the utterance on turn end, so allow a bit
+// more headroom when waiting on an unfinalized turn (no extra cost on early finish).
+const SMART_DISCONNECT_TIMEOUT_MS = 5000;
 // Regional gateway sessions may route a language to pre-streamed gpt-transcribe
 // or MAI-Transcribe-2-Streaming, so allow a wider finalization ceiling there.
 const GATEWAY_DISCONNECT_TIMEOUT_MS = 7500;
@@ -114,6 +117,10 @@ function isGeminiLiveModelId(candidate) {
   if (typeof candidate !== "string") return false;
   const trimmed = candidate.trim();
   return trimmed.startsWith("gemini-") && /-live(?:-\d+)?$/i.test(trimmed);
+}
+
+function resolveGeminiLiveTranscriptionMode({ mode, geminiMode, meetingMode } = {}) {
+  return mode === "byok" && !meetingMode && geminiMode === "smart" ? "SMART" : "VERBATIM";
 }
 
 function resolveGeminiLiveModel({ model, resolvedModel, mode } = {}) {
@@ -233,6 +240,8 @@ class GeminiLiveStreaming {
     this.bufferingAudio = false;
     this.audioBytesSent = 0;
     this.meetingMode = false;
+    this._smartMode = false;
+    this._smartSegmentOffset = 0;
     this.inputSampleRate = SAMPLE_RATE;
     this.streamLabel = null;
     this.sessionStartedAt = null;
@@ -249,6 +258,7 @@ class GeminiLiveStreaming {
     this._audioStreamEndSentAt = null;
     this._asrFinalMs = null;
     this._turnEnded = false;
+    this._generationCompletedThisTurn = false;
     this._hasCompletedTurn = false;
     this._reopenedWithoutPartial = false;
     this._reopenedLoudFrames = 0;
@@ -322,6 +332,11 @@ class GeminiLiveStreaming {
   // so any contiguous suffix of completedSegments up to the latest turn is stripped.
   _openTurnText() {
     let text = this.openTurnPartial;
+    if (this._smartMode) {
+      // SMART mode finalizes rewritten text while interim partials remain literal
+      // per-turn speech, so verbatim prefix stripping against completedSegments does not apply.
+      return text.trim();
+    }
     if (!this.meetingMode) {
       for (const segment of this.completedSegments) {
         const rest = text.trimStart();
@@ -380,13 +395,24 @@ class GeminiLiveStreaming {
   }
 
   _buildSetupMessage(options = {}) {
-    const { model, resolvedModel, mode, language, targetLanguage, omitLanguage, keyterms } =
-      options;
+    const {
+      model,
+      resolvedModel,
+      mode,
+      geminiMode,
+      language,
+      targetLanguage,
+      omitLanguage,
+      keyterms,
+    } = options;
     const customVocabulary = (keyterms || [])
       .map((term) => String(term).trim())
       .filter(Boolean)
       .slice(-MAX_CUSTOM_VOCABULARY);
-    const inputAudioTranscription = { mode: "VERBATIM" };
+    const isMeeting = Boolean(options.meetingMode ?? this.meetingMode);
+    const inputAudioTranscription = {
+      mode: resolveGeminiLiveTranscriptionMode({ mode, geminiMode, meetingMode: isMeeting }),
+    };
     // `languageCodes` on its own costs punctuation and sentence casing, and an
     // invalid locale is accepted silently — only ever send a language the user
     // picked explicitly ("auto" is stripped upstream).
@@ -449,6 +475,12 @@ class GeminiLiveStreaming {
     }
 
     this.meetingMode = Boolean(options.meetingMode);
+    this._smartMode =
+      resolveGeminiLiveTranscriptionMode({
+        mode: options.mode,
+        geminiMode: options.geminiMode,
+        meetingMode: this.meetingMode,
+      }) === "SMART";
     const requestedRate = options.inputSampleRate ?? (this.meetingMode ? options.sampleRate : null);
     this.inputSampleRate =
       Number.isFinite(requestedRate) && requestedRate > 0 ? requestedRate : SAMPLE_RATE;
@@ -461,6 +493,7 @@ class GeminiLiveStreaming {
     if (!this.bufferingAudio) this.beginConnecting({ inputSampleRate: this.inputSampleRate });
     if (!options.preserveTranscript) {
       this.completedSegments = [];
+      this._smartSegmentOffset = 0;
       this.openTurnPartial = "";
       this.audioBytesSent = 0;
       this._hasRotated = false;
@@ -469,6 +502,10 @@ class GeminiLiveStreaming {
       this.captureClock = this.meetingMode
         ? createMeetingCaptureClock(() => (this.inputSampleRate * 2) / 1000)
         : null;
+    } else if (this._smartMode) {
+      // A rotated Smart socket starts with empty server-side context, so keep
+      // pre-rotation segments fixed and only replace turns produced by this socket.
+      this._smartSegmentOffset = this.completedSegments.length;
     }
     const gatewayEndpoint = resolveGatewayEndpoint(options);
     this.currentModel =
@@ -514,6 +551,7 @@ class GeminiLiveStreaming {
     this._audioStreamEndSentAt = null;
     this._asrFinalMs = null;
     this._turnEnded = false;
+    this._generationCompletedThisTurn = false;
     this._hasCompletedTurn = false;
     this._reopenedWithoutPartial = false;
     this._reopenedLoudFrames = 0;
@@ -777,8 +815,8 @@ class GeminiLiveStreaming {
 
   // The complete server vocabulary is `setupComplete` plus
   // `serverContent.{speechState, interimInputTranscription, inputTranscription,
-  // generationComplete}` (plus `serverContent.cleanup`, `speakerIdentification`,
-  // and `speakerSummary` on our regional gateway).
+  // generationComplete, turnComplete}` (plus `serverContent.cleanup`,
+  // `speakerIdentification`, and `speakerSummary` on our regional gateway).
   handleMessage(data) {
     try {
       const message = JSON.parse(data.toString());
@@ -811,6 +849,7 @@ class GeminiLiveStreaming {
       const partial = serverContent.interimInputTranscription?.text;
       if (partial) {
         this._turnEnded = false;
+        this._generationCompletedThisTurn = false;
         this._reopenedWithoutPartial = false;
         this._reopenedLoudFrames = 0;
         if (this._turnSpeechStartAt === null) {
@@ -830,8 +869,19 @@ class GeminiLiveStreaming {
         }
       }
 
-      const final = serverContent.inputTranscription?.text?.trim();
-      if (final) {
+      const hasInputTranscription =
+        serverContent.inputTranscription != null &&
+        typeof serverContent.inputTranscription === "object";
+      const final =
+        hasInputTranscription && typeof serverContent.inputTranscription.text === "string"
+          ? serverContent.inputTranscription.text.trim()
+          : "";
+      // In SMART mode, inputTranscription carries the complete cumulative session
+      // transcript (replacing prior turns on this socket), and an unset/empty text
+      // clears the current socket's buffer (e.g. after a "Delete everything" edit).
+      const isSmartFinal = this._smartMode && !this.meetingMode;
+      if (isSmartFinal ? hasInputTranscription : Boolean(final)) {
+        this._generationCompletedThisTurn = false;
         this._reopenedWithoutPartial = false;
         this._reopenedLoudFrames = 0;
         const speechStartOffsetMs = serverContent.inputTranscription?.speechStartOffsetMs;
@@ -857,7 +907,12 @@ class GeminiLiveStreaming {
         const sentenceTimings = this.meetingMode ? this._consumeTurnSentenceTimings(final) : null;
         this._turnSpeechStartAt = null;
         this._turnSpeechEndAt = null;
-        this.completedSegments.push(final);
+        if (isSmartFinal) {
+          this.completedSegments.length = this._smartSegmentOffset;
+          if (final) this.completedSegments.push(final);
+        } else {
+          this.completedSegments.push(final);
+        }
         if (this.meetingMode && this.completedSegments.length > MAX_MEETING_COMPLETED_SEGMENTS) {
           this.completedSegments = this.completedSegments.slice(-MAX_MEETING_COMPLETED_SEGMENTS);
         }
@@ -978,9 +1033,27 @@ class GeminiLiveStreaming {
       }
 
       // The server closes a turn on trailing silence, often before the hotkey is
-      // released; that generationComplete already answers the final. Speech
-      // (a loud frame or a new partial) reopens a turn, so a later stop waits again.
-      if (serverContent.generationComplete) {
+      // released; that generationComplete already answers the final. In SMART mode,
+      // some turns end with turnComplete instead; ignore a single trailing
+      // turnComplete after generationComplete so it cannot close a reopened turn.
+      const isTrailingDuplicateTurnComplete =
+        this._smartMode &&
+        !this.meetingMode &&
+        !serverContent.generationComplete &&
+        Boolean(serverContent.turnComplete) &&
+        this._generationCompletedThisTurn;
+      if (isTrailingDuplicateTurnComplete) {
+        this._generationCompletedThisTurn = false;
+      }
+      const isSmartTurnComplete =
+        this._smartMode &&
+        !this.meetingMode &&
+        Boolean(serverContent.turnComplete) &&
+        !isTrailingDuplicateTurnComplete;
+      if (serverContent.generationComplete || isSmartTurnComplete) {
+        if (serverContent.generationComplete) {
+          this._generationCompletedThisTurn = !serverContent.turnComplete;
+        }
         if (this._audioStreamEndSentAt !== null && this._asrFinalMs === null) {
           this._asrFinalMs = Math.max(0, this._now() - this._audioStreamEndSentAt);
         }
@@ -1383,6 +1456,7 @@ class GeminiLiveStreaming {
       this._sendPcm16kWireFrame(this._resampler.flush());
     }
     this._audioStreamEndSentAt = this._now();
+    this._generationCompletedThisTurn = false;
     if (this._turnEnded && !this.openTurnPartial) {
       this._asrFinalMs = 0;
     }
@@ -1480,7 +1554,11 @@ class GeminiLiveStreaming {
   }
 
   async _awaitTurnEnd() {
-    const budgetMs = this._isGatewaySession ? GATEWAY_DISCONNECT_TIMEOUT_MS : DISCONNECT_TIMEOUT_MS;
+    const budgetMs = this._isGatewaySession
+      ? GATEWAY_DISCONNECT_TIMEOUT_MS
+      : this._smartMode
+        ? SMART_DISCONNECT_TIMEOUT_MS
+        : DISCONNECT_TIMEOUT_MS;
     const remaining = budgetMs - (this._now() - this._audioStreamEndSentAt);
     if (remaining <= 0) return;
 
@@ -1557,6 +1635,7 @@ class GeminiLiveStreaming {
     }
     const text = snapshot?.text ?? this.getFullTranscript();
     this.completedSegments = [];
+    this._smartSegmentOffset = 0;
     this.openTurnPartial = "";
     this._resetTurnSentenceAnchors();
     this._finalizedSnapshot = null;
@@ -1605,4 +1684,5 @@ module.exports = {
   SESSION_FORCE_ROTATE_AGE_MS,
   GATEWAY_MEETING_PREEMPT_MS,
   resolveGeminiLiveModel,
+  resolveGeminiLiveTranscriptionMode,
 };

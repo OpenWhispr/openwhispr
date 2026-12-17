@@ -1098,6 +1098,14 @@
     },
     "zoom": {
       "premiumNote": "English Pro 需要 Zoom Scribe 進階模型權限。"
+    },
+    "gemini": {
+      "mode": "輸出模式",
+      "verbatim": "逐字轉錄",
+      "smart": "智慧整理",
+      "smartDescription": "直接去除語氣詞、修正口誤並整理格式，無需額外的文字整理。可能會改寫或省略部分原話。",
+      "cleanupTitle": "標準聽寫整理",
+      "cleanupDescription": "已由 Gemini Smart 處理。僅在啟用自訂提示詞或語氣與風格時使用單獨的整理模型。"
     }
   },
   "hooks": {
@@ -4726,28 +4734,6 @@
       "notAdded_one": "{{count}} 則筆記無法加入",
       "notAdded_other": "{{count}} 則筆記無法加入"
     },
-    "onboarding": {
-      "llm": {
-        "title": "設定 AI 模型",
-        "description": "動作使用 AI 來處理你的筆記。設定語言模型以開始使用。",
-        "configured": "AI 模型已設定"
-      },
-      "templates": {
-        "title": "範本與動作",
-        "description": "範本決定 AI 摘要的樣式，從詳細的會議記錄到你自訂的段落。動作在筆記上執行，例如在聊天中草擬跟進郵件。",
-        "builtInLabel": "你的範本",
-        "createTitle": "建立你的範本",
-        "createDescription": "描述你想要的摘要。你之後可以新增段落、更多範本與動作。",
-        "created": "已建立！"
-      },
-      "getStarted": "開始使用",
-      "systemAudio": {
-        "title": "系統音訊",
-        "description": "在使用麥克風的同時擷取會議和其他應用程式的音訊。",
-        "grant": "授予權限",
-        "enabled": "已啟用"
-      }
-    },
     "realtimeBanner": {
       "message": "Pro 方案可使用即時轉錄",
       "upgrade": "升級"
@@ -4861,6 +4847,16 @@
       "invite": "邀請",
       "author": {
         "you": "你"
+      },
+      "emptyShowcase": {
+        "heading": "每則筆記都能做什麼",
+        "customize": "自訂",
+        "templatesDescription": "自訂 AI 摘要筆記的方式——選擇內建格式，或定義自己的章節。",
+        "browseTemplates": "瀏覽範本",
+        "actionsDescription": "在任何筆記上一鍵執行動作，草擬後續郵件、整理待辦事項或精簡摘要。",
+        "browseActions": "瀏覽動作",
+        "newTemplate": "新增",
+        "newAction": "新增"
       }
     },
     "assistantUndo": {
@@ -7736,7 +7732,7 @@
         "installed": "已安裝",
         "matchWebsite": "套用至網站 {{host}}",
         "matchCustomApp": "符合應用程式「{{name}}」",
-        "websiteHint": "在 macOS 上依網域比對瀏覽器分頁，在 Windows 與 Linux 上依網頁標題比對。",
+        "websiteHint": "在 macOS 與 Windows 上依網域比對瀏覽器分頁，在 Linux 上依網頁標題比對。",
         "writingStyle": "寫作風格",
         "customPlaceholder": "描述在此處的排版或風格要求（於標準文字整理基礎上套用）...",
         "examplesLabel": "範例：",

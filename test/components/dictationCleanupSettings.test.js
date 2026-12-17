@@ -185,3 +185,57 @@ test("with cleanup off, the model shows only while a transform shortcut runs on 
   await panel.setStore({ cleanupMode: "providers" });
   assert.equal(cleanupOnlyModels(), undefined);
 });
+
+test("Gemini Smart collapses advanced cleanup, stays visible when cleanup is off, and respects policy", async (t) => {
+  const geminiSettings = {
+    transcriptionMode: "providers",
+    useLocalWhisper: false,
+    cloudTranscriptionMode: "byok",
+    cloudTranscriptionProvider: "gemini",
+    cloudTranscriptionModel: "gemini-transcribe-live-1",
+    geminiTranscriptionMode: "smart",
+    cleanupMode: "openwhispr",
+    isSignedIn: true,
+  };
+  const panel = await mount(t, { secrets: geminiSettings });
+
+  assert.equal(advanced(panel).props["aria-expanded"], false);
+  assert.equal(editor(panel), undefined);
+  assert.ok(
+    panel.find((node) => node.props?.label === "transcription.gemini.cleanupTitle").length === 1
+  );
+
+  await React.act(() => advanced(panel).props.onClick());
+  assert.equal(editor(panel).props.selectedLabel, copy + ".saved");
+
+  // Turning text cleanup off hides Advanced cleanup but keeps the Gemini Smart status row visible.
+  await panel.setProps({ enabled: false });
+  assert.equal(advanced(panel), undefined);
+  assert.ok(
+    panel.find((node) => node.props?.label === "transcription.gemini.cleanupTitle").length === 1
+  );
+  await panel.setProps({ enabled: true });
+
+  // Missing local cleanup model with Tone & Style expands Advanced cleanup with notice.
+  await panel.setStore({
+    ...geminiSettings,
+    cleanupMode: "local",
+    cleanupModel: "",
+    toneStyleEnabled: true,
+  });
+  assert.equal(advanced(panel).props["aria-expanded"], true);
+  assert.ok(missingNotice(panel));
+
+  // Policy blocking Gemini LLM restores the ordinary editor and hides the Gemini Smart row.
+  await panel.setStore({ ...geminiSettings, toneStyleEnabled: false });
+  await panel.setPolicy({
+    status: "managed",
+    policy: managedPolicy({ llm: { allowedModes: ["local"] } }),
+  });
+  assert.equal(advanced(panel), undefined);
+  assert.equal(
+    panel.find((node) => node.props?.label === "transcription.gemini.cleanupTitle").length,
+    0
+  );
+  assert.equal(editor(panel).props.selectedLabel, undefined);
+});

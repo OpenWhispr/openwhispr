@@ -9,9 +9,9 @@
 //            translate it are listed by their bundle id's token too
 //   Windows: the exe name + window class ("OUTLOOK.EXE rctrl_renwnd32")
 //   Linux:   the WM_CLASS or app id ("org.telegram.desktop")
-// A browser is judged by its page instead: the host when macOS accessibility
-// exposes the page URL and it's a listed site, otherwise the site name its
-// window title ends with ("Inbox (3) - me@gmail.com - Gmail - Google Chrome").
+// A browser is judged by its page instead: the host when accessibility
+// exposes the page URL (macOS, Windows) and it's a listed site, otherwise the
+// site name its window title ends with ("Inbox (3) - me@gmail.com - Gmail - Google Chrome").
 
 const { normalizeSiteHost } = require("../utils/siteHost.js");
 
@@ -315,7 +315,7 @@ function isBrowserSignature(appSignature) {
 const MAX_RULE_MATCHERS = 100;
 
 // Site names page titles end with that the host doesn't carry, for browsers that
-// don't expose the URL (Windows, Linux). SITE_TITLES covers the ones it does.
+// don't expose the URL (Linux, or when no host is read). SITE_TITLES covers the ones it does.
 const RULE_SITE_TITLE_ALIASES = {
   "docs.google.com": ["google docs", "google sheets", "google slides"],
   "mail.google.com": ["gmail"],
@@ -433,7 +433,7 @@ function matchesSiteRule(context, signature, targetHost) {
     );
   }
 
-  // Fallback when urlHost isn't exposed (Windows / Linux / browsers without URL access).
+  // Fallback when urlHost isn't exposed (Linux, or browsers/states without URL access).
   const segments = extractTitleSegments(context.windowTitle);
   const candidates = extractTitleCandidates(context.windowTitle);
   if (candidates.length === 0) return false;

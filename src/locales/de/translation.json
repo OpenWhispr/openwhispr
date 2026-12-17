@@ -1098,6 +1098,14 @@
     },
     "zoom": {
       "premiumNote": "English Pro erfordert Zugriff auf die Premium-Modelle von Zoom Scribe."
+    },
+    "gemini": {
+      "mode": "Ausgabemodus",
+      "verbatim": "Wortgetreu",
+      "smart": "Smart",
+      "smartDescription": "Entfernt Füllwörter, übernimmt Selbstkorrekturen und formatiert direkt ohne separate Bereinigung. Formulierungen können leicht geändert oder gekürzt werden.",
+      "cleanupTitle": "Standardbereinigung für Diktate",
+      "cleanupDescription": "Wird von Gemini Smart übernommen. Ein separates Bereinigungsmodell läuft nur bei eigenen Prompts oder Ton & Stil."
     }
   },
   "hooks": {
@@ -5310,28 +5318,6 @@
       "emptyEditorDescription": "Wählen Sie eine Vorlage aus der Liste oder erstellen Sie eine neue",
       "outputHint": "Eine Vorlage erstellt oder ersetzt die KI-Zusammenfassung anhand deiner Notizen und des Transkripts."
     },
-    "onboarding": {
-      "llm": {
-        "title": "KI-Modell konfigurieren",
-        "description": "Aktionen verwenden KI, um Ihre Notizen zu transformieren. Richten Sie ein Sprachmodell ein, um loszulegen.",
-        "configured": "KI-Modell konfiguriert"
-      },
-      "templates": {
-        "title": "Vorlagen und Aktionen",
-        "description": "Vorlagen bestimmen Ihre KI-Zusammenfassung, von ausführlichen Besprechungsnotizen bis zu eigenen Abschnitten. Aktionen laufen auf einer Notiz, etwa ein Follow-up-E-Mail-Entwurf im Chat.",
-        "builtInLabel": "Ihre Vorlagen",
-        "createTitle": "Eigene Vorlage erstellen",
-        "createDescription": "Beschreiben Sie die gewünschte Zusammenfassung. Abschnitte, weitere Vorlagen und Aktionen können Sie später hinzufügen.",
-        "created": "Erstellt!"
-      },
-      "getStarted": "Loslegen",
-      "systemAudio": {
-        "title": "Systemaudio",
-        "description": "Erfassen Sie Audio aus Meetings und anderen Apps zusätzlich zu Ihrem Mikrofon.",
-        "grant": "Berechtigung erteilen",
-        "enabled": "Aktiviert"
-      }
-    },
     "realtimeBanner": {
       "message": "Echtzeit-Transkription mit Pro verfügbar",
       "upgrade": "Upgraden"
@@ -5445,6 +5431,16 @@
       "invite": "Einladen",
       "author": {
         "you": "Du"
+      },
+      "emptyShowcase": {
+        "heading": "Was du mit jeder Notiz tun kannst",
+        "customize": "Anpassen",
+        "templatesDescription": "Lege fest, wie KI deine Notizen zusammenfasst – wähle ein integriertes Format oder eigene Abschnitte.",
+        "browseTemplates": "Vorlagen durchsuchen",
+        "actionsDescription": "Führe Ein-Klick-Aktionen auf jeder Notiz aus, um Follow-ups zu entwerfen, Aufgaben zu sammeln oder Zusammenfassungen zu kürzen.",
+        "browseActions": "Aktionen durchsuchen",
+        "newTemplate": "Neu",
+        "newAction": "Neu"
       }
     },
     "assistantUndo": {
@@ -7736,7 +7732,7 @@
         "installed": "Installiert",
         "matchWebsite": "Website {{host}} zuordnen",
         "matchCustomApp": "App \"{{name}}\" zuordnen",
-        "websiteHint": "Erkennt Browser-Tabs per Domain unter macOS und per Seitentitel unter Windows und Linux.",
+        "websiteHint": "Erkennt Browser-Tabs per Domain unter macOS und Windows und per Seitentitel unter Linux.",
         "writingStyle": "Schreibstil",
         "customPlaceholder": "Beschreiben Sie den gewünschten Stil (wird zusätzlich zur Standard-Textbereinigung angewendet)...",
         "examplesLabel": "Beispiele:",

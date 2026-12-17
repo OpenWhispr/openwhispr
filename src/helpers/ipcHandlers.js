@@ -8090,17 +8090,20 @@ class IPCHandlers {
     // OpenAI-compatible multipart, so batch transcription is proxied through main.
     handleProviderTranscription(
       "proxy-gemini-transcription",
-      serializeIpcError(async (event, { audioBuffer, model, language, keyterms }, signal) => {
-        return await transcribeWithGemini({
-          signal,
-          audioBuffer: Buffer.from(audioBuffer),
-          model,
-          contentType: "audio/webm",
-          language,
-          keyterms,
-          apiKey: this.environmentManager.getGeminiKey(),
-        });
-      })
+      serializeIpcError(
+        async (event, { audioBuffer, model, language, keyterms, geminiMode }, signal) => {
+          return await transcribeWithGemini({
+            signal,
+            audioBuffer: Buffer.from(audioBuffer),
+            model,
+            contentType: "audio/webm",
+            language,
+            keyterms,
+            geminiMode,
+            apiKey: this.environmentManager.getGeminiKey(),
+          });
+        }
+      )
     );
 
     // ElevenLabs Scribe authenticates with xi-api-key and takes model_id /
@@ -11506,9 +11509,13 @@ class IPCHandlers {
         const { convertBufferToWav, isWavFormat } = require("./ffmpegUtils");
         // Renderer pre-flight owns policy; retry re-routes stored audio through
         // whatever is selected NOW.
+        const retryPolicy = productPolicyState(
+          this.effectivePolicyManager.getCurrent(),
+          app.getVersion()
+        );
         const route = resolveTranscriptionRoute({
           settings: { ...settings, preferredLanguage },
-          policy: productPolicyState(this.effectivePolicyManager.getCurrent(), app.getVersion()),
+          policy: retryPolicy,
           providers: transcriptionProviderBaseUrls(),
           managed: settings?.managed,
         });
@@ -11735,15 +11742,29 @@ class IPCHandlers {
           if (route.sizeCapBytes && buffer.byteLength > route.sizeCapBytes) {
             throw new Error(byokSizeCapError(route.sizeCapBytes));
           }
+          const { isGeminiSmartCleanupAllowedByPolicy } = await import("../stores/policyRules.ts");
+          const geminiMode =
+            recording.route_kind !== "translation" &&
+            settings?.geminiTranscriptionMode === "smart" &&
+            isGeminiSmartCleanupAllowedByPolicy(retryPolicy)
+              ? "smart"
+              : "verbatim";
           const { text } = await transcribeWithGemini({
             signal,
             audioBuffer: buffer,
             model: route.model,
             contentType: "audio/webm",
             language: route.language,
+            keyterms: settings?.keyterms,
+            geminiMode,
             apiKey: this.environmentManager.getGeminiKey(),
           });
-          result = { text, source: "gemini", model: route.model };
+          result = {
+            text,
+            source: "gemini",
+            model: route.model,
+            ...(geminiMode === "smart" ? { geminiSmart: true } : {}),
+          };
         } else if (route.transport === "proxied" && route.provider === "assemblyai") {
           const { text, cleanedText } = await transcribeAssemblyAiDictation(event, {
             signal,
@@ -11948,6 +11969,7 @@ class IPCHandlers {
           transcription: updated,
           ...(result.warning ? { warning: result.warning } : {}),
           ...(result.cleanedText ? { cleanedText: result.cleanedText } : {}),
+          ...(result.geminiSmart ? { geminiSmart: true } : {}),
           ...(result.sttLanguage ? { sttLanguage: result.sttLanguage } : {}),
         };
       } catch (rawError) {
@@ -18175,7 +18197,7 @@ class IPCHandlers {
           return { success: true };
         }
         const trimmed = text.trim();
-        if (!trimmed && !options?.openSession) {
+        if (!trimmed && !options?.openSession && !dictationPreviewSessionActive) {
           return { success: true };
         }
         if (!dictationPreviewSessionActive) {
@@ -20493,6 +20515,7 @@ class IPCHandlers {
       JSON.stringify([
         options.mode === "byok" ? `byok:${credentialGeneration}` : "managed",
         geminiConnectionModel(options),
+        options.mode === "byok" && options.geminiMode === "smart" ? "smart" : "verbatim",
         options.language || "",
         (options.keyterms || [])
           .map((term) => String(term).trim())

@@ -237,7 +237,7 @@ test("website dictation rules match browsers by host, subdomain, and title fallb
     matchAppDictationRule({ appSignature: chrome, urlHost: "openwhispr.atlassian.net" }, matchers),
     "r-jira"
   );
-  // Title fallback when urlHost isn't exposed (Windows / Linux)
+  // Title fallback when urlHost isn't exposed (Linux, or Windows when no host is read)
   assert.equal(
     matchAppDictationRule(
       {

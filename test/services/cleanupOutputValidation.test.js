@@ -156,9 +156,9 @@ test("cleanup validates completed provider output using the request's prompt set
       await vite.ssrLoadModule("/utils/snippets.ts");
     // Supply the real imports the callback closes over in the renderer.
     const { providerCleanupStandsIn } = await vite.ssrLoadModule("/helpers/dictationRouting.js");
-    const { allowsPersonalDictationCleanup, canUseAssemblyAiRewrite } = await vite.ssrLoadModule(
-      "/services/managedTranscription.ts"
-    );
+    const { allowsPersonalDictationCleanup, canUseAssemblyAiRewrite, canUseGeminiSmartCleanup } =
+      await vite.ssrLoadModule("/services/managedTranscription.ts");
+    const { resolveEffectiveGeminiMode } = await vite.ssrLoadModule("/utils/gemini.js");
     const { providerErrorToastProps } = await vite.ssrLoadModule("/utils/describeProviderError.ts");
     const audioManagerModule = await vite.ssrLoadModule("/helpers/audioManager.js");
     const enterpriseIdentityModule = await vite.ssrLoadModule("/stores/enterpriseIdentityStore.ts");
@@ -188,6 +188,9 @@ test("cleanup validates completed provider output using the request's prompt set
       limitBatchKeyterms,
       sarvamTranscriptLanguage: (await vite.ssrLoadModule("/utils/sarvam.js"))
         .sarvamTranscriptLanguage,
+      resolveEffectiveGeminiMode,
+      getEffectiveCleanupModel: settingsModule.getEffectiveCleanupModel,
+      isCloudCleanupMode: settingsModule.isCloudCleanupMode,
       getSettings: settingsModule.getSettings,
       getManagedTranscriptionResolution: () => null,
       isTranscriptionContextAllowed: () => true,
@@ -209,6 +212,7 @@ test("cleanup validates completed provider output using the request's prompt set
       providerCleanupStandsIn,
       allowsPersonalDictationCleanup,
       canUseAssemblyAiRewrite,
+      canUseGeminiSmartCleanup,
       assertValidCleanupOutput: (await vite.ssrLoadModule("/utils/cleanupOutput.ts"))
         .assertValidCleanupOutput,
     });
@@ -495,5 +499,56 @@ test("cleanup validates completed provider output using the request's prompt set
     });
     await retry(row.id);
     assert.equal(displayedRow.text, "My favorite color is at World Trade Center near the centre.");
+
+    // Gemini Smart retry forwards geminiTranscriptionMode and skips redundant standard cleanup
+    // unless a custom cleanup prompt or workspace policy requires the app's own pass.
+    useSettingsStore.setState({
+      cloudTranscriptionMode: "byok",
+      cloudTranscriptionProvider: "gemini",
+      cloudTranscriptionModel: "gemini-transcribe-1",
+      geminiTranscriptionMode: "smart",
+      useCleanupModel: true,
+      toneStyleEnabled: false,
+      customPrompts: { cleanup: "" },
+      preferredLanguage: "en",
+    });
+    let geminiCleanupCalls = 0;
+    window.electronAPI.processLocalReasoning = async () => {
+      geminiCleanupCalls += 1;
+      return { success: true, text: CLEAN };
+    };
+    window.electronAPI.retryTranscription = async (_id, settings) => {
+      retrySettings = settings;
+      return { success: true, transcription: row, geminiSmart: true };
+    };
+    window.electronAPI.updateTranscriptionText = async (_id, text, rawText) => {
+      writes.push([text, rawText]);
+      return { success: true, transcription: { ...row, text, raw_text: rawText } };
+    };
+    writes.length = 0;
+    await retry(row.id);
+    assert.equal(retrySettings.geminiTranscriptionMode, "smart");
+    assert.equal(geminiCleanupCalls, 0);
+    assert.deepEqual(writes, []);
+
+    useSettingsStore.setState({ customPrompts: { cleanup: "Use bullet points." } });
+    await retry(row.id);
+    assert.equal(retrySettings.geminiTranscriptionMode, "verbatim");
+    assert.equal(geminiCleanupCalls, 1);
+    assert.deepEqual(writes, [[CLEAN, RAW]]);
+
+    useSettingsStore.setState({ customPrompts: { cleanup: "" } });
+    usePolicyStore.setState({
+      status: "managed",
+      policy: managedPolicy({
+        llm: { allowedModes: ["local", "providers"], allowedByokProviders: ["openai"] },
+      }),
+    });
+    writes.length = 0;
+    await retry(row.id);
+    assert.equal(retrySettings.geminiTranscriptionMode, "verbatim");
+    assert.equal(geminiCleanupCalls, 2);
+    assert.deepEqual(writes, [[CLEAN, RAW]]);
+    usePolicyStore.setState({ status: "unmanaged", policy: null });
   });
 });

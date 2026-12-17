@@ -948,7 +948,10 @@ test("restoreWinTarget is true only when the captured window is in front afterwa
   assert.equal(await manager.restoreWinTarget(terminal), false, "no helper, no paste");
 });
 
-test("the app context of a win32 target carries its exe, class and window title", async () => {
+test("a win32 target's app context has its exe, class and title, and a browser's page host", async () => {
+  let exeName = "chrome.exe";
+  let windowClass = "Chrome_WidgetWin_1";
+  let returnedHost = "mail.google.com";
   const SpawningSelectionManager = loadSelectionManager({
     spawn: () => {
       const probe = new EventEmitter();
@@ -957,7 +960,7 @@ test("the app context of a win32 target carries its exe, class and window title"
       process.nextTick(() => {
         probe.stdout.emit(
           "data",
-          "TARGET 00001A2B\nWINDOW_CLASS Chrome_WidgetWin_1\nEXE_NAME chrome.exe\n" +
+          `TARGET 00001A2B\nWINDOW_CLASS ${windowClass}\nEXE_NAME ${exeName}\n` +
             "WINDOW_TITLE Inbox - Gmail - Google Chrome\nIS_TERMINAL false\n"
         );
         probe.emit("close", 0);
@@ -965,23 +968,91 @@ test("the app context of a win32 target carries its exe, class and window title"
       return probe;
     },
   });
+  const hostReads = [];
   const manager = new SpawningSelectionManager({
+    clipboardManager: { resolveWindowsFastPasteBinary: () => "/tmp/windows-fast-paste.exe" },
+    textEditMonitor: {
+      getWindowUrlHost: async (windowId) => {
+        hostReads.push(windowId);
+        return returnedHost;
+      },
+    },
+    platform: "win32",
+    now: () => 1000,
+  });
+
+  await manager.captureTarget();
+  assert.deepEqual(hostReads, [], "a capture, which also runs before a paste, never reads it");
+
+  const capture = manager.captureTarget({ force: true });
+  const [contextA, contextB] = await Promise.all([
+    manager.getTargetAppContext(),
+    manager.getTargetAppContext(),
+    capture,
+  ]);
+
+  const expected = {
+    appSignature: "chrome.exe Chrome_WidgetWin_1",
+    windowTitle: "Inbox - Gmail - Google Chrome",
+    urlHost: "mail.google.com",
+  };
+  assert.deepEqual(contextA, expected);
+  assert.deepEqual(contextB, expected);
+  assert.deepEqual(hostReads, ["00001A2B"], "concurrent context reads coalesce into one spawn");
+  // The title stays in the main process: the target itself never carries it.
+  assert.equal(JSON.stringify(manager.lastTarget).includes("Inbox"), false);
+
+  // When no host is returned, urlHost is omitted so title fallback applies.
+  returnedHost = null;
+  await manager.captureTarget({ force: true });
+  assert.deepEqual(await manager.getTargetAppContext(), {
+    appSignature: "chrome.exe Chrome_WidgetWin_1",
+    windowTitle: "Inbox - Gmail - Google Chrome",
+  });
+  assert.equal(hostReads.length, 2);
+
+  // Other browsers (Firefox, Edge, uppercase exe names) also query the page host.
+  returnedHost = "github.com";
+  for (const [nextExe, nextClass] of [
+    ["firefox.exe", "MozillaWindowClass"],
+    ["msedge.exe", "Chrome_WidgetWin_1"],
+    ["CHROME.EXE", "Chrome_WidgetWin_1"],
+  ]) {
+    exeName = nextExe;
+    windowClass = nextClass;
+    await manager.captureTarget({ force: true });
+    assert.equal((await manager.getTargetAppContext()).urlHost, "github.com", nextExe);
+  }
+  assert.equal(hostReads.length, 5);
+
+  // Electron apps and UWP frames share window classes or titles but have no page address.
+  for (const [nextExe, nextClass] of [
+    ["slack.exe", "Chrome_WidgetWin_1"],
+    ["ApplicationFrameHost.exe", "ApplicationFrameWindow"],
+  ]) {
+    exeName = nextExe;
+    windowClass = nextClass;
+    await manager.captureTarget({ force: true });
+    const ctx = await manager.getTargetAppContext();
+    assert.equal(ctx.appSignature, `${nextExe} ${nextClass}`);
+    assert.equal("urlHost" in ctx, false, nextExe);
+  }
+  assert.equal(hostReads.length, 5);
+
+  // Missing or partial textEditMonitor degrades cleanly without throwing.
+  exeName = "chrome.exe";
+  windowClass = "Chrome_WidgetWin_1";
+  const withoutMonitor = new SpawningSelectionManager({
     clipboardManager: { resolveWindowsFastPasteBinary: () => "/tmp/windows-fast-paste.exe" },
     textEditMonitor: {},
     platform: "win32",
     now: () => 1000,
   });
-
-  const capture = manager.captureTarget();
-  const context = manager.getTargetAppContext();
-  await capture;
-
-  assert.deepEqual(await context, {
+  await withoutMonitor.captureTarget({ force: true });
+  assert.deepEqual(await withoutMonitor.getTargetAppContext(), {
     appSignature: "chrome.exe Chrome_WidgetWin_1",
     windowTitle: "Inbox - Gmail - Google Chrome",
   });
-  // The title stays in the main process: the target itself never carries it.
-  assert.equal(JSON.stringify(manager.lastTarget).includes("Inbox"), false);
 });
 
 test("the app context of a macOS target names the app from its pid", async () => {
