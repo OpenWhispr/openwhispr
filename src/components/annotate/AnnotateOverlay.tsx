@@ -29,16 +29,19 @@ import { useSettingsStore } from "../../stores/settingsStore";
 import { getCachedPlatform } from "../../utils/platform";
 import type { AnnotateOpenPayload, AnnotateTarget } from "../../types/electron";
 import {
-  ANNOTATE_COLORS,
+  DEFAULT_STROKE_COLOR,
   DEFAULT_STROKE_WIDTH_PX,
+  applySelectionDrag,
   clamp01,
   drawCleanSelectionOnContext,
   drawStrokesOnContext,
   flattenAnnotatedImage,
+  hitTestSelectionRect,
   isClosedCircleLoop,
   type AnnotateCropMode,
   type AnnotateStroke,
   type AnnotateTool,
+  type CropDragKind,
   type NormalizedPoint,
   type NormalizedRect,
 } from "./annotateGeometry";
@@ -66,6 +69,27 @@ function formatElapsed(seconds: number): string {
   const m = Math.floor(seconds / 60);
   const s = seconds % 60;
   return `${m}:${String(s).padStart(2, "0")}`;
+}
+
+function cursorForCropDrag(kind: CropDragKind): string {
+  switch (kind) {
+    case "nw":
+    case "se":
+      return "nwse-resize";
+    case "ne":
+    case "sw":
+      return "nesw-resize";
+    case "n":
+    case "s":
+      return "ns-resize";
+    case "e":
+    case "w":
+      return "ew-resize";
+    case "move":
+      return "move";
+    case "new":
+      return "crosshair";
+  }
 }
 
 function targetIcon(target: AnnotateTarget) {
@@ -137,7 +161,6 @@ export default function AnnotateOverlay() {
   const [strokes, setStrokes] = useState<AnnotateStroke[]>([]);
   const [activeStroke, setActiveStroke] = useState<AnnotateStroke | null>(null);
   const [tool, setTool] = useState<AnnotateTool>("box");
-  const [color, setColor] = useState<string>(ANNOTATE_COLORS[0].value);
   const [cropMode, setCropMode] = useState<AnnotateCropMode>(
     () => useSettingsStore.getState().annotateCropMode
   );
@@ -153,12 +176,18 @@ export default function AnnotateOverlay() {
   // Clean-crop state for `assistant-attach` mode (native macOS Cmd+Shift+4 feel).
   const [selectionRect, setSelectionRect] = useState<NormalizedRect | null>(null);
   const [annotateDrawerOpen, setAnnotateDrawerOpen] = useState(false);
+  const [cropCursor, setCropCursor] = useState<string>("crosshair");
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const veilCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const paintedSessionIdRef = useRef<string | null>(null);
   const activeStrokeRef = useRef<AnnotateStroke | null>(null);
-  const selectionStartRef = useRef<NormalizedPoint | null>(null);
+  const selectionDragRef = useRef<{
+    kind: CropDragKind;
+    start: NormalizedPoint;
+    initialRect: NormalizedRect | null;
+    clearedOrphans: boolean;
+  } | null>(null);
   const selectionRectRef = useRef<NormalizedRect | null>(null);
   selectionRectRef.current = selectionRect;
   const annotateDrawerOpenRef = useRef(annotateDrawerOpen);
@@ -196,12 +225,13 @@ export default function AnnotateOverlay() {
 
   const resetSessionState = useCallback(() => {
     activeStrokeRef.current = null;
-    selectionStartRef.current = null;
+    selectionDragRef.current = null;
     submittingRef.current = false;
     setActiveStroke(null);
     setStrokes([]);
     setSelectionRect(null);
     setAnnotateDrawerOpen(false);
+    setCropCursor("crosshair");
     setTool("box");
     setTypedNote("");
     setNoteOpen(false);
@@ -415,9 +445,12 @@ export default function AnnotateOverlay() {
         setTypedNote(payload.initialNote);
         setNoteOpen(true);
       }
+      // When a prompt was already dictated via Voice Assistant (initialNote),
+      // start muted so room noise doesn't pollute the pre-filled prompt; the
+      // user can still unmute (M / Mic button) if they want to add more.
       if (voiceRef.current.streamingOnlyProvider) {
         setNoteOpen(true);
-      } else {
+      } else if (!payload.initialNote) {
         void voiceRef.current.start({ queueIfBusy: true });
       }
     });
@@ -465,6 +498,7 @@ export default function AnnotateOverlay() {
     if (session.mode === "assistant-attach") {
       drawCleanSelectionOnContext(ctx, selectionRect, cssWidth, cssHeight, {
         fullScreenSelected: cropMode === "full",
+        showHandles: !annotateDrawerOpen,
         dpr,
         veilCanvas: veilCanvasRef.current,
       });
@@ -481,7 +515,7 @@ export default function AnnotateOverlay() {
         veilCanvas: veilCanvasRef.current,
       });
     }
-  }, [activeStroke, cropMode, selectionRect, session, strokes, viewportTick]);
+  }, [activeStroke, annotateDrawerOpen, cropMode, selectionRect, session, strokes, viewportTick]);
 
   // Global overlay keyboard shortcuts — Escape is ALWAYS active (even while
   // loading or transcribing) so the user can never be trapped behind the overlay.
@@ -598,7 +632,18 @@ export default function AnnotateOverlay() {
     const point = toNormalized(event);
 
     if (sessionRef.current?.mode === "assistant-attach" && !annotateDrawerOpenRef.current) {
-      selectionStartRef.current = point;
+      const rect = event.currentTarget.getBoundingClientRect();
+      const kind =
+        cropModeRef.current === "full"
+          ? "new"
+          : hitTestSelectionRect(point, selectionRectRef.current, rect.width, rect.height);
+      selectionDragRef.current = {
+        kind,
+        start: point,
+        initialRect: selectionRectRef.current,
+        clearedOrphans: false,
+      };
+      setCropCursor(cursorForCropDrag(kind));
       if (cropModeRef.current === "full") setCropMode("region");
       return;
     }
@@ -609,7 +654,7 @@ export default function AnnotateOverlay() {
     const stroke: AnnotateStroke = {
       id: crypto.randomUUID(),
       tool,
-      color,
+      color: DEFAULT_STROKE_COLOR,
       widthPx: DEFAULT_STROKE_WIDTH_PX,
       points: [point],
     };
@@ -618,16 +663,35 @@ export default function AnnotateOverlay() {
   };
 
   const handlePointerMove = (event: React.PointerEvent<HTMLCanvasElement>) => {
-    if (selectionStartRef.current) {
-      const start = selectionStartRef.current;
+    const drag = selectionDragRef.current;
+    if (drag) {
       const point = toNormalized(event);
-      const x = Math.min(start.x, point.x);
-      const y = Math.min(start.y, point.y);
-      const width = Math.abs(point.x - start.x);
-      const height = Math.abs(point.y - start.y);
-      if (width >= 0.004 && height >= 0.004) {
-        setSelectionRect({ x, y, width, height });
+      const next = applySelectionDrag(drag.kind, drag.initialRect, drag.start, point);
+      if (next) {
+        // Starting a fresh crop box elsewhere clears strokes from the old crop
+        // so annotations are never left stranded outside the new region.
+        if (drag.kind === "new" && !drag.clearedOrphans && strokesRef.current.length > 0) {
+          drag.clearedOrphans = true;
+          setStrokes([]);
+        }
+        setSelectionRect(next);
       }
+      return;
+    }
+
+    if (
+      sessionRef.current?.mode === "assistant-attach" &&
+      !annotateDrawerOpenRef.current &&
+      !activeStrokeRef.current
+    ) {
+      const rect = event.currentTarget.getBoundingClientRect();
+      const point = toNormalized(event);
+      const kind =
+        cropModeRef.current === "full"
+          ? "new"
+          : hitTestSelectionRect(point, selectionRectRef.current, rect.width, rect.height);
+      const nextCursor = cursorForCropDrag(kind);
+      setCropCursor((prev) => (prev === nextCursor ? prev : nextCursor));
       return;
     }
 
@@ -646,8 +710,8 @@ export default function AnnotateOverlay() {
   };
 
   const handlePointerUp = (event: React.PointerEvent<HTMLCanvasElement>) => {
-    if (selectionStartRef.current) {
-      selectionStartRef.current = null;
+    if (selectionDragRef.current) {
+      selectionDragRef.current = null;
       if (event.currentTarget.hasPointerCapture(event.pointerId)) {
         event.currentTarget.releasePointerCapture(event.pointerId);
       }
@@ -733,8 +797,12 @@ export default function AnnotateOverlay() {
     const selCenterPx = hasRegion
       ? (selectionRect!.x + selectionRect!.width / 2) * viewW
       : viewW / 2;
-    const anchorBelowSelection = hasRegion && selBottomPx + 76 < viewH && !annotateDrawerOpen;
+    const pillClearanceBottom = session.agentPillElevated ? 76 : 20;
+    const anchorBelowSelection =
+      hasRegion && selBottomPx + 76 < viewH - pillClearanceBottom && !annotateDrawerOpen;
     const barLeft = Math.max(180, Math.min(viewW - 180, selCenterPx));
+    const showOverlayRecordingBadge =
+      Boolean(session.agentRecording) && (!session.agentPillElevated || !isMac);
 
     return (
       <div className={cn(BACKDROP_CLASS, "select-none overflow-hidden")}>
@@ -767,8 +835,21 @@ export default function AnnotateOverlay() {
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerCancel={handlePointerUp}
-          className="fixed inset-0 h-full w-full cursor-crosshair touch-none"
+          style={{ cursor: annotateDrawerOpen ? "crosshair" : cropCursor }}
+          className="fixed inset-0 h-full w-full touch-none"
         />
+
+        {showOverlayRecordingBadge && (
+          <div
+            className={cn(
+              "pointer-events-none fixed top-5 left-5 z-20 flex items-center gap-2 rounded-full px-3 py-1.5 text-xs font-medium text-primary",
+              panel
+            )}
+          >
+            <span className="h-2 w-2 animate-pulse rounded-full bg-red-solid" aria-hidden="true" />
+            <span>{t("annotate.overlay.assistantListening")}</span>
+          </div>
+        )}
 
         {!hasRegion && cropMode === "region" && !submitting && (
           <div
@@ -798,7 +879,7 @@ export default function AnnotateOverlay() {
           style={
             anchorBelowSelection
               ? { left: `${barLeft}px`, top: `${selBottomPx + 12}px` }
-              : { left: "50%", bottom: "20px" }
+              : { left: "50%", bottom: `${pillClearanceBottom}px` }
           }
         >
           {submitFailed && (
@@ -833,33 +914,6 @@ export default function AnnotateOverlay() {
                   </button>
                 );
               })}
-
-              <div className="mx-0.5 h-4 w-px bg-border-default" />
-
-              <div className="flex items-center gap-1 px-0.5">
-                {ANNOTATE_COLORS.map((swatch) => {
-                  const label = t(`annotate.overlay.colors.${swatch.id}`);
-                  return (
-                    <button
-                      key={swatch.id}
-                      type="button"
-                      disabled={submitting}
-                      onMouseDown={preventFocus}
-                      onClick={() => setColor(swatch.value)}
-                      title={label}
-                      aria-label={label}
-                      aria-pressed={color === swatch.value}
-                      className={cn(
-                        "h-3.5 w-3.5 rounded-full transition-transform",
-                        color === swatch.value
-                          ? "scale-115 ring-2 ring-text-primary ring-offset-1 ring-offset-surface-primary"
-                          : "opacity-75 hover:opacity-100"
-                      )}
-                      style={{ backgroundColor: swatch.value }}
-                    />
-                  );
-                })}
-              </div>
 
               <div className="mx-0.5 h-4 w-px bg-border-default" />
 
@@ -1225,32 +1279,6 @@ export default function AnnotateOverlay() {
                 >
                   <Icon className="h-3.5 w-3.5" />
                 </button>
-              );
-            })}
-          </div>
-
-          {/* Color swatches */}
-          <div className="flex items-center gap-1 px-1">
-            {ANNOTATE_COLORS.map((swatch) => {
-              const label = t(`annotate.overlay.colors.${swatch.id}`);
-              return (
-                <button
-                  key={swatch.id}
-                  type="button"
-                  disabled={submitting}
-                  onMouseDown={preventFocus}
-                  onClick={() => setColor(swatch.value)}
-                  title={label}
-                  aria-label={label}
-                  aria-pressed={color === swatch.value}
-                  className={cn(
-                    "h-4 w-4 rounded-full transition-transform",
-                    color === swatch.value
-                      ? "scale-115 ring-2 ring-text-primary ring-offset-1 ring-offset-surface-primary"
-                      : "opacity-75 hover:opacity-100"
-                  )}
-                  style={{ backgroundColor: swatch.value }}
-                />
               );
             })}
           </div>

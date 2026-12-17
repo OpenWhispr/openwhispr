@@ -8063,12 +8063,6 @@
         "box": "Rechteck (R)",
         "arrow": "Pfeil (A)"
       },
-      "colors": {
-        "red": "Rot",
-        "blue": "Blau",
-        "amber": "Bernstein",
-        "green": "Grün"
-      },
       "moreTargets": "Mehr",
       "attachHint": "Ziehen, um einen Bereich auszuwählen · Enter zum Anhängen · Esc zum Abbrechen",
       "attach": "Anhängen",
@@ -8076,7 +8070,8 @@
       "attachFullScreen": "Vollbild anhängen",
       "annotateToggle": "Markieren",
       "fullScreenAction": "Vollbild",
-      "cropRegionAction": "Bereich zuschneiden"
+      "cropRegionAction": "Bereich zuschneiden",
+      "assistantListening": "Hört zu…"
     },
     "targets": {
       "previousApp": "Vorherige App",

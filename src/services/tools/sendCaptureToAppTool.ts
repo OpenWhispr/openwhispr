@@ -51,11 +51,12 @@ export function createSendCaptureToAppTool(deps: ScreenHandoffDeps): ToolDefinit
 
       try {
         const captureId = deps.getActiveCaptureId();
+        const autoSubmit = deps.getAutoSubmit();
         const result = await sendToApp({
           captureId,
           target,
           prompt,
-          autoSubmit: deps.getAutoSubmit(),
+          autoSubmit,
         });
 
         if (!result?.success) {
@@ -114,11 +115,27 @@ export function createSendCaptureToAppTool(deps: ScreenHandoffDeps): ToolDefinit
           };
         }
 
+        if (!autoSubmit && (result.mode === "image-then-text" || result.mode === "path-and-text")) {
+          return {
+            success: true,
+            data: {
+              status: "pasted",
+              target: targetName,
+              autoSubmitted: false,
+              mode: result.mode,
+            },
+            displayText: prompt
+              ? `Pasted screenshot and prompt into ${targetName} (ready to send).`
+              : `Pasted screenshot into ${targetName} (ready to send).`,
+          };
+        }
+
         return {
           success: true,
           data: {
             status: "sent",
             target: targetName,
+            ...(autoSubmit ? { autoSubmitted: true } : {}),
             mode: result.mode ?? null,
           },
           displayText: `Sent screenshot to ${targetName}.`,

@@ -8341,12 +8341,6 @@
         "box": "Прямокутник (R)",
         "arrow": "Стрілка (A)"
       },
-      "colors": {
-        "red": "Червоний",
-        "blue": "Синій",
-        "amber": "Бурштиновий",
-        "green": "Зелений"
-      },
       "moreTargets": "Ще",
       "attachHint": "Потягніть, щоб вибрати область · Enter — прикріпити · Esc — скасувати",
       "attach": "Прикріпити",
@@ -8354,7 +8348,8 @@
       "attachFullScreen": "Прикріпити весь екран",
       "annotateToggle": "Анотувати",
       "fullScreenAction": "Весь екран",
-      "cropRegionAction": "Обрізати область"
+      "cropRegionAction": "Обрізати область",
+      "assistantListening": "Слухаю…"
     },
     "targets": {
       "previousApp": "Попередній застосунок",

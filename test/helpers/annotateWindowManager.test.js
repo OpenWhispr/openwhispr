@@ -416,7 +416,7 @@ test("openForAssistantAttach returns encoded attachment, stashes lossless PNG, a
     focusCount += 1;
   };
   const wm = makeWindowManager({
-    agentWindow: { window: agentWin, isRecording: () => false },
+    agentWindow: { window: agentWin, isRecording: () => false, keyboardFocus: true },
   });
   const manager = new AnnotateWindowManager(wm, {
     databaseManager: { activeAccountId: "acct-1" },
@@ -561,4 +561,86 @@ test("deliverAttachedCapture opens pre-targeted overlay when no capture is stash
   assert.equal(switchedRes.success, true);
   assert.equal(switchedRes.awaitingSelection, true);
   manager.cancel(eventFrom(overlayWin));
+});
+
+test("openForAssistantAttach elevates the live recording pill above the overlay and restores it on exit", async () => {
+  createdWindows.length = 0;
+  const agentWin = new FakeBrowserWindow({});
+  const agentLevels = [];
+  agentWin.setAlwaysOnTop = (_flag, level) => agentLevels.push(level);
+  agentWin.show();
+  const wm = makeWindowManager({
+    agentWindow: {
+      window: agentWin,
+      layout: "pill",
+      isRecording: () => true,
+      keyboardFocus: false,
+    },
+  });
+  const manager = new AnnotateWindowManager(wm, { platform: "darwin" });
+
+  const pendingAttach = manager.openForAssistantAttach(eventFrom(agentWin));
+  await new Promise((r) => setImmediate(r));
+  const overlayWin = createdWindows[1];
+  const overlayLevels = [];
+  overlayWin.setAlwaysOnTop = (_flag, level) => overlayLevels.push(level);
+
+  const overlayEvent = eventFrom(overlayWin);
+  manager.markReady(overlayEvent);
+  const openMsg = overlayWin.sent.find((m) => m.channel === "annotate-window-open");
+  assert.equal(openMsg.payload.agentRecording, true);
+  assert.equal(openMsg.payload.agentPillElevated, true);
+
+  manager.markFrameReady(overlayEvent, openMsg.payload.sessionId);
+  assert.equal(overlayLevels.at(-1), "pop-up-menu");
+  assert.equal(agentLevels.at(-1), "screen-saver");
+
+  manager.cancel(overlayEvent);
+  await pendingAttach;
+  assert.equal(agentLevels.at(-1), "floating");
+});
+
+test("confirmAssistantAttachAndSubmit confirms active crop and flags submitVoice for AgentWindow", async () => {
+  createdWindows.length = 0;
+  const agentWin = new FakeBrowserWindow({});
+  agentWin.show();
+  const wm = makeWindowManager({
+    agentWindow: {
+      window: agentWin,
+      layout: "pill",
+      isRecording: () => true,
+      keyboardFocus: false,
+    },
+  });
+  const manager = new AnnotateWindowManager(wm, { platform: "darwin" });
+
+  const pendingAttach = manager.openForAssistantAttach(eventFrom(agentWin));
+  await new Promise((r) => setImmediate(r));
+  const overlayWin = createdWindows[1];
+  const overlayEvent = eventFrom(overlayWin);
+  manager.markReady(overlayEvent);
+  const openMsg = overlayWin.sent.find((m) => m.channel === "annotate-window-open");
+
+  assert.equal(manager.confirmAssistantAttachAndSubmit(), true);
+  assert.equal(
+    overlayWin.sent.some((m) => m.channel === "annotate-window-confirm"),
+    true
+  );
+
+  await manager.submit(overlayEvent, {
+    sessionId: openMsg.payload.sessionId,
+    pngBase64: PNG_BASE64,
+    width: 500,
+    height: 300,
+    cropMode: "region",
+    annotated: false,
+    transcript: "",
+    targetId: "assistant",
+    autoSubmit: false,
+  });
+
+  const attachResult = await pendingAttach;
+  assert.equal(attachResult.success, true);
+  assert.equal(attachResult.submitVoice, true);
+  assert.equal(attachResult.attachment.width, 500);
 });

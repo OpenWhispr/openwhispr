@@ -8341,12 +8341,6 @@
         "box": "Прямоугольник (R)",
         "arrow": "Стрелка (A)"
       },
-      "colors": {
-        "red": "Красный",
-        "blue": "Синий",
-        "amber": "Янтарный",
-        "green": "Зелёный"
-      },
       "moreTargets": "Ещё",
       "attachHint": "Выделите область мышью · Enter — прикрепить · Esc — отмена",
       "attach": "Прикрепить",
@@ -8354,7 +8348,8 @@
       "attachFullScreen": "Прикрепить весь экран",
       "annotateToggle": "Аннотация",
       "fullScreenAction": "Весь экран",
-      "cropRegionAction": "Обрезать область"
+      "cropRegionAction": "Обрезать область",
+      "assistantListening": "Слушаю…"
     },
     "targets": {
       "previousApp": "Предыдущее приложение",

@@ -85,40 +85,8 @@ export function ForkOriginChip({ title, onOpen }: { title: string; onOpen: () =>
   );
 }
 
-/**
- * Removable screen-region attachment chip shown in the composer/modal before a
- * request is sent. Matches SelectedContextBlock's surface treatment and offers
- * a quick preview lightbox, re-select (Edit), and remove (✕).
- */
-export function AttachedScreenChip({
-  attachment,
-  onEdit,
-  onRemove,
-  compact = false,
-  className,
-}: {
-  attachment: ChatImageAttachment;
-  onEdit?: () => void;
-  onRemove?: () => void;
-  compact?: boolean;
-  className?: string;
-}) {
+function useAttachedScreenMeta(attachment: ChatImageAttachment) {
   const { t } = useTranslation();
-  const [previewOpen, setPreviewOpen] = useState(false);
-
-  useEffect(() => {
-    if (!previewOpen) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopPropagation();
-        setPreviewOpen(false);
-      }
-    };
-    document.addEventListener("keydown", onKeyDown, true);
-    return () => document.removeEventListener("keydown", onKeyDown, true);
-  }, [previewOpen]);
-
   const dataUrl = `data:${attachment.mediaType};base64,${attachment.image}`;
   const title =
     attachment.cropMode === "full"
@@ -130,6 +98,95 @@ export function AttachedScreenChip({
   const dims =
     attachment.width && attachment.height ? `${attachment.width}×${attachment.height}` : null;
   const meta = dims ? `${modeLabel} · ${dims}` : modeLabel;
+  return { dataUrl, title, meta };
+}
+
+/** Full-panel preview dialog for an attached screen capture. */
+export function AttachedScreenLightbox({
+  attachment,
+  onClose,
+}: {
+  attachment: ChatImageAttachment;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation();
+  const { dataUrl, title, meta } = useAttachedScreenMeta(attachment);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        onClose();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => document.removeEventListener("keydown", onKeyDown, true);
+  }, [onClose]);
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={title}
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+    >
+      <div
+        onClick={(event) => event.stopPropagation()}
+        className="relative flex max-h-[calc(100vh-16px)] max-w-[calc(100vw-16px)] flex-col overflow-hidden rounded-2xl border border-default bg-surface-primary shadow-2xl"
+      >
+        <div className="flex items-center justify-between gap-3 border-b border-default/60 px-3 py-2">
+          <div className="min-w-0">
+            <div className="truncate text-xs font-medium text-primary">{title}</div>
+            <div className="truncate text-[11px] text-secondary">{meta}</div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={t("agentWindow.actions.close")}
+            className="flex size-6 items-center justify-center rounded-full text-secondary transition-colors hover:bg-text-primary/10 hover:text-primary"
+          >
+            <X size={13} />
+          </button>
+        </div>
+        <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-black/40 p-2">
+          <img
+            src={dataUrl}
+            alt=""
+            draggable={false}
+            className="max-h-full max-w-full rounded-lg object-contain"
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Removable screen-region attachment chip shown in the composer/modal before a
+ * request is sent. Matches SelectedContextBlock's surface treatment and offers
+ * a quick preview lightbox, re-select (Edit), and remove (✕).
+ */
+export function AttachedScreenChip({
+  attachment,
+  onEdit,
+  onRemove,
+  onRequestPreview,
+  compact = false,
+  className,
+}: {
+  attachment: ChatImageAttachment;
+  onEdit?: () => void;
+  onRemove?: () => void;
+  /** Optional external preview handler (e.g., expand compact window to modal before showing lightbox). */
+  onRequestPreview?: () => void;
+  compact?: boolean;
+  className?: string;
+}) {
+  const { t } = useTranslation();
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const { dataUrl, title, meta } = useAttachedScreenMeta(attachment);
 
   return (
     <>
@@ -144,7 +201,7 @@ export function AttachedScreenChip({
       >
         <button
           type="button"
-          onClick={() => setPreviewOpen(true)}
+          onClick={() => (onRequestPreview ? onRequestPreview() : setPreviewOpen(true))}
           aria-label={t("agentWindow.attachedScreen.preview")}
           title={t("agentWindow.attachedScreen.preview")}
           className={cn(
@@ -186,42 +243,8 @@ export function AttachedScreenChip({
         </div>
       </div>
 
-      {previewOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={title}
-          onClick={() => setPreviewOpen(false)}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
-        >
-          <div
-            onClick={(event) => event.stopPropagation()}
-            className="relative flex max-h-[calc(100vh-16px)] max-w-[calc(100vw-16px)] flex-col overflow-hidden rounded-2xl border border-default bg-surface-primary shadow-2xl"
-          >
-            <div className="flex items-center justify-between gap-3 border-b border-default/60 px-3 py-2">
-              <div className="min-w-0">
-                <div className="truncate text-xs font-medium text-primary">{title}</div>
-                <div className="truncate text-[11px] text-secondary">{meta}</div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setPreviewOpen(false)}
-                aria-label={t("agentWindow.actions.close")}
-                className="flex size-6 items-center justify-center rounded-full text-secondary transition-colors hover:bg-text-primary/10 hover:text-primary"
-              >
-                <X size={13} />
-              </button>
-            </div>
-            <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-black/40 p-2">
-              <img
-                src={dataUrl}
-                alt=""
-                draggable={false}
-                className="max-h-full max-w-full rounded-lg object-contain"
-              />
-            </div>
-          </div>
-        </div>
+      {!onRequestPreview && previewOpen && (
+        <AttachedScreenLightbox attachment={attachment} onClose={() => setPreviewOpen(false)} />
       )}
     </>
   );

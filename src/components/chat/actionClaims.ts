@@ -37,7 +37,8 @@ const KINDS: Record<
       "salesforce_update_fields",
       "send_capture_to_app",
     ],
-    did: wentOut,
+    did: (call) =>
+      wentOut(call) || (call.name === "send_capture_to_app" && resultStatus(call) === "pasted"),
   },
   // "Emailed" names its channel: a Slack message never backs it.
   email: { verbs: "emailed", tools: ["email_draft"], did: wentOut },

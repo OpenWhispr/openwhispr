@@ -181,6 +181,17 @@ test("the pill's controls follow the reference states", async () => {
     "mic",
     "close",
   ]);
+  // While the screen-region overlay is open over the elevated recording pill,
+  // lock out layout-switching buttons so only Close remains active.
+  assert.deepEqual(
+    controls("compact", "listening", { canSelectRegion: true, selectingRegion: true }),
+    {
+      waveform: true,
+      thinking: false,
+      waiting: false,
+      buttons: ["close"],
+    }
+  );
 });
 
 test("in the modal a reply can be stopped before it has anything to show", async () => {

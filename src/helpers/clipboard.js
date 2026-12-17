@@ -1298,9 +1298,15 @@ class ClipboardManager {
     const useFastPaste = !!fastPasteBinary;
     const pasteDelay = options.fromStreaming ? (useFastPaste ? 15 : 50) : PASTE_DELAYS.darwin;
     const text = options.expectedClipboardText;
-    // Only a restore needs to know when the target read the transcript.
+    // A restore or a transient-transcript paste (e.g. image-then-text) hands the
+    // transcript to macos-fast-paste on stdin under a session id so it stays
+    // transient on the pasteboard instead of being skipped or pasting stale data.
     const session =
-      useFastPaste && originalClipboard != null && typeof text === "string" ? randomUUID() : null;
+      useFastPaste &&
+      (originalClipboard != null || options.transientTranscript === true) &&
+      typeof text === "string"
+        ? randomUUID()
+        : null;
 
     return new Promise((resolve, reject) => {
       setTimeout(async () => {
@@ -1348,13 +1354,14 @@ class ClipboardManager {
           });
           resolve({
             method,
+            session,
             restoreComplete: read.then((verdict) => {
               debugLogger.debug(
                 "Fast paste finished",
                 { method, verdict: verdict ?? "none" },
                 "clipboard"
               );
-              return session
+              return session && originalClipboard != null
                 ? this._restoreAfterPasteRead(
                     originalClipboard,
                     { session, expectedText: text },
@@ -3086,9 +3093,10 @@ Would you like to open System Settings now?`;
 
     const cleanTranscript = typeof transcript === "string" ? transcript.trim() : "";
     let textPasted = true;
+    let textResult = null;
     if (cleanTranscript) {
       await new Promise((r) => setTimeout(r, imageSettleMs));
-      const textResult = await this._pasteText(cleanTranscript, {
+      textResult = await this._pasteText(cleanTranscript, {
         restoreClipboard: false,
         transientTranscript: true,
         allowClipboardFallback,
@@ -3096,7 +3104,7 @@ Would you like to open System Settings now?`;
         targetWindow,
         ...(validateTarget ? { validateTarget } : {}),
       });
-      // Wait for macOS Chromium unicode typing / keyUp to finish before pressing Enter.
+      // Wait for macOS Chromium unicode typing / PASTE_READ to finish before pressing Enter.
       await textResult?.restoreComplete;
       if (textResult?.pasted === false) {
         textPasted = false;
@@ -3122,8 +3130,9 @@ Would you like to open System Settings now?`;
             if (originalClipboard) {
               await this._restoreClipboardAfterDelay(originalClipboard, {
                 delayMs: restoreDelay,
-                // Empty for an image alone: text there now is the user's own copy.
-                expectedText: cleanTranscript,
+                expectedSession: textResult?.session ?? undefined,
+                // Empty when typed directly (pasteboard still holds the PNG, not text) or image-only.
+                expectedText: textResult?.method === "typed" ? "" : cleanTranscript,
               });
             } else {
               await new Promise((r) => setTimeout(r, restoreDelay));

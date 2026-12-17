@@ -323,7 +323,7 @@ export interface AgentPillControls {
 export function resolveAgentPillControls(
   placement: AgentPillPlacement,
   status: AgentPillStatus,
-  options: { canSelectRegion?: boolean } = {}
+  options: { canSelectRegion?: boolean; selectingRegion?: boolean } = {}
 ): AgentPillControls {
   const controls = (buttons: AgentPillButton[], shows: Partial<AgentPillControls> = {}) => ({
     waveform: false,
@@ -332,6 +332,12 @@ export function resolveAgentPillControls(
     ...shows,
     buttons,
   });
+  // While the screen-region crop overlay is open over an elevated recording pill,
+  // keep the pill as a minimal live waveform + Close indicator so Expand/Keyboard
+  // can't pop a panel on top of the frozen crop screen.
+  if (options.selectingRegion && status === "listening") {
+    return controls(["close"], { waveform: true });
+  }
   if (placement === "typing") return controls(["expand", "mic", "close"]);
   const expand: AgentPillButton[] = placement === "compact" ? ["expand"] : [];
   const region: AgentPillButton[] = options.canSelectRegion ? ["region"] : [];

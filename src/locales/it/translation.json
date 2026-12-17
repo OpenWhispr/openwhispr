@@ -8087,12 +8087,6 @@
         "box": "Rettangolo (R)",
         "arrow": "Freccia (A)"
       },
-      "colors": {
-        "red": "Rosso",
-        "blue": "Blu",
-        "amber": "Ambra",
-        "green": "Verde"
-      },
       "moreTargets": "Altro",
       "attachHint": "Trascina per selezionare un’area · Invio per allegare · Esc per annullare",
       "attach": "Allega",
@@ -8100,7 +8094,8 @@
       "attachFullScreen": "Allega schermo intero",
       "annotateToggle": "Annota",
       "fullScreenAction": "Schermo intero",
-      "cropRegionAction": "Ritaglia area"
+      "cropRegionAction": "Ritaglia area",
+      "assistantListening": "In ascolto…"
     },
     "targets": {
       "previousApp": "App precedente",

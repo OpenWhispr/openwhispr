@@ -8063,12 +8063,6 @@
         "box": "四角 (R)",
         "arrow": "矢印 (A)"
       },
-      "colors": {
-        "red": "赤",
-        "blue": "青",
-        "amber": "オレンジ",
-        "green": "緑"
-      },
       "moreTargets": "その他",
       "attachHint": "ドラッグして領域を選択 · Enterで添付 · Escでキャンセル",
       "attach": "添付",
@@ -8076,7 +8070,8 @@
       "attachFullScreen": "画面全体を添付",
       "annotateToggle": "注釈",
       "fullScreenAction": "画面全体",
-      "cropRegionAction": "領域を切り抜き"
+      "cropRegionAction": "領域を切り抜き",
+      "assistantListening": "聞き取り中…"
     },
     "targets": {
       "previousApp": "直前のアプリ",

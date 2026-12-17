@@ -82,6 +82,15 @@ class AnnotateWindowManager {
     this.openGeneration = 0;
     this._attachedCapture = null;
     this._pendingAttach = null;
+    this._elevatedAgentWindow = false;
+    this._submitVoiceAfterAttach = false;
+  }
+
+  confirmAssistantAttachAndSubmit() {
+    if (this.activeSession?.mode !== "assistant-attach") return false;
+    this._submitVoiceAfterAttach = true;
+    this._send("annotate-window-confirm");
+    return true;
   }
 
   clearAttachedCapture(captureId = null) {
@@ -293,12 +302,16 @@ class AnnotateWindowManager {
         return { success: false, cancelled: true };
       }
 
+      const agentRecording = Boolean(wm.agentWindow?.isRecording?.());
+      const keepAgentPillAbove = agentRecording && wm.agentWindow?.layout === "pill";
       const sessionId = this._openOverlayWindow({
         mode: "assistant-attach",
         capture,
         targets: [],
         sourceContext: { appName: null, bundleId: null, contextKey: null },
         sourceUrlHost: null,
+        agentRecording,
+        keepAgentPillAbove,
       });
 
       this.opening = false;
@@ -591,8 +604,11 @@ class AnnotateWindowManager {
         accountId: this._getActiveAccountId(),
         createdAt: Date.now(),
       };
+      const submitVoice = this._submitVoiceAfterAttach;
+      this._submitVoiceAfterAttach = false;
       this._settlePendingAttach({
         success: true,
+        ...(submitVoice ? { submitVoice: true } : {}),
         attachment: {
           captureId,
           image: encoded.data,
@@ -949,10 +965,37 @@ class AnnotateWindowManager {
     this.pendingShowSessionId = null;
     const win = this.window;
     if (!win || win.isDestroyed() || this.activeSession?.id !== sessionId) return;
-    WindowPositionUtil.setupAlwaysOnTop(win, { level: "screen-saver" });
+    const elevatePill = Boolean(this.activeSession?.keepAgentPillAbove);
+    // When the compact Voice Assistant recording pill should stay visible on
+    // top of the crop overlay, place the overlay at `pop-up-menu` (still above
+    // the menu bar, Dock, and full-screen apps) and elevate the live recording
+    // pill to `screen-saver` so its live waveform stays visible while cropping.
+    WindowPositionUtil.setupAlwaysOnTop(win, {
+      level: elevatePill && this.platform === "darwin" ? "pop-up-menu" : "screen-saver",
+    });
     win.show();
     win.focus();
     win.moveTop?.();
+    if (elevatePill) {
+      const agentWin = this.windowManager.agentWindow?.window;
+      if (agentWin && !agentWin.isDestroyed()) {
+        if (!agentWin.isVisible()) {
+          agentWin.showInactive?.() ?? agentWin.show();
+        }
+        WindowPositionUtil.setupAlwaysOnTop(agentWin, { level: "screen-saver" });
+        agentWin.moveTop?.();
+        this._elevatedAgentWindow = true;
+      }
+    }
+  }
+
+  _restoreElevatedAgentWindow() {
+    if (!this._elevatedAgentWindow) return;
+    this._elevatedAgentWindow = false;
+    const agentWin = this.windowManager.agentWindow?.window;
+    if (agentWin && !agentWin.isDestroyed()) {
+      WindowPositionUtil.setupAlwaysOnTop(agentWin);
+    }
   }
 
   _getActiveAccountId() {
@@ -972,13 +1015,18 @@ class AnnotateWindowManager {
     const agent = this.windowManager.agentWindow;
     const agentWin = agent?.window;
     if (!agentWin || agentWin.isDestroyed()) return;
+    const wantsFocus = Boolean(focus && (agent?.keyboardFocus || this.platform !== "darwin"));
     if (restoreHidden && !agentWin.isVisible()) {
-      if (focus) agentWin.show();
+      if (wantsFocus) agentWin.show();
       else agentWin.showInactive?.() ?? agentWin.show();
     }
-    if (focus && agentWin.isVisible()) {
-      if (this.platform === "linux") agent._focusLinux?.();
-      else agentWin.focus();
+    if (agentWin.isVisible()) {
+      if (wantsFocus) {
+        if (this.platform === "linux") agent._focusLinux?.();
+        else agentWin.focus();
+      } else {
+        agentWin.moveTop?.();
+      }
     }
   }
 
@@ -998,6 +1046,8 @@ class AnnotateWindowManager {
     sourceUrlHost,
     initialTargetId = null,
     initialNote = null,
+    agentRecording = false,
+    keepAgentPillAbove = false,
   }) {
     const sessionId = crypto.randomUUID();
     this.activeSession = {
@@ -1009,6 +1059,8 @@ class AnnotateWindowManager {
       height: capture.height,
       sourceContext,
       sourceUrlHost,
+      agentRecording,
+      keepAgentPillAbove,
     };
 
     const win = this._ensureWindow();
@@ -1040,6 +1092,8 @@ class AnnotateWindowManager {
       sourceContext,
       ...(initialTargetId ? { initialTargetId } : {}),
       ...(initialNote ? { initialNote } : {}),
+      ...(agentRecording ? { agentRecording: true } : {}),
+      ...(keepAgentPillAbove ? { agentPillElevated: true } : {}),
     };
     if (this.ready) {
       this._showPendingOpen();
@@ -1065,8 +1119,10 @@ class AnnotateWindowManager {
     this.pendingShowSessionId = null;
     this.pendingOpen = null;
     this.activeSession = null;
+    this._submitVoiceAfterAttach = false;
     this._applyVoiceState("idle");
     this._hide();
+    this._restoreElevatedAgentWindow();
     this._settlePendingAttach({ success: false, cancelled: true });
   }
 

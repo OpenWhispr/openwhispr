@@ -1982,6 +1982,10 @@ export interface AnnotateOpenPayload {
   sourceContext: AnnotateSourceContext;
   initialTargetId?: string;
   initialNote?: string;
+  /** True when Voice Assistant is actively recording during assistant-attach mode. */
+  agentRecording?: boolean;
+  /** True when the compact Voice Assistant recording pill is elevated above the crop overlay. */
+  agentPillElevated?: boolean;
 }
 
 export interface AnnotateAssistantAttachment {
@@ -1999,6 +2003,8 @@ export interface AnnotateAssistantAttachResult {
   success: boolean;
   cancelled?: boolean;
   error?: string;
+  /** True when the user pressed the Voice Assistant hotkey while cropping to attach and submit in one step. */
+  submitVoice?: boolean;
   attachment?: AnnotateAssistantAttachment;
 }
 

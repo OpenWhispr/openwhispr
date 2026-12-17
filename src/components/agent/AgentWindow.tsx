@@ -69,7 +69,7 @@ import { AgentModal, type AgentModalGlow } from "./AgentModal";
 import { AgentMessageList } from "./AgentMessages";
 import { ToolCallCard } from "../chat/ChatMessage";
 import { SkillChip } from "../chat/SkillChip";
-import { AttachedScreenChip, SelectedContextBlock } from "./AgentContext";
+import { AttachedScreenChip, AttachedScreenLightbox, SelectedContextBlock } from "./AgentContext";
 
 // How long a spoken request waits for the press-time selection and screenshot.
 const PRESS_CAPTURE_WAIT_MS = 3000;
@@ -228,7 +228,14 @@ export default function AgentWindow() {
   const [refusal, setRefusal] = useState<string | null>(null);
   const [screenCaptureSupported, setScreenCaptureSupported] = useState(true);
   const [selectingRegion, setSelectingRegion] = useState(false);
+  const selectingRegionRef = useRef(false);
+  selectingRegionRef.current = selectingRegion;
+  const [previewAttachmentOpen, setPreviewAttachmentOpen] = useState(false);
   const lastCaptureIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!state.attachment?.manual) setPreviewAttachmentOpen(false);
+  }, [state.attachment]);
 
   useEffect(() => {
     let active = true;
@@ -771,6 +778,8 @@ export default function AgentWindow() {
     },
   });
   const listening = voice.status === "recording" || voice.opening;
+  const listeningRef = useRef(listening);
+  listeningRef.current = listening;
   const transcribing = voice.status === "transcribing";
   // While a turn runs, Mic only answers the card it waits on.
   const micBlocked = (busy && (!replyCard || editingSelection)) || transcribing;
@@ -793,11 +802,22 @@ export default function AgentWindow() {
   });
   const { cancel: cancelNudge } = nudge;
 
+  const pillAttachmentHeight = state.layout === "pill" && state.attachment?.manual ? 54 : 0;
+  const typingExtraHeight =
+    state.layout === "typing"
+      ? Math.min(112, (state.attachment?.manual ? 56 : 0) + (state.selectedContext ? 56 : 0))
+      : 0;
   const surface = useAgentSurface({
     visible: state.visible,
     layout: state.layout,
     focus: surfaceFocus,
-    ...(standalone ? { contentHeight: cardHeight } : {}),
+    ...(standalone
+      ? { contentHeight: cardHeight }
+      : pillAttachmentHeight > 0
+        ? { contentHeight: pillAttachmentHeight }
+        : typingExtraHeight > 0
+          ? { contentHeight: typingExtraHeight }
+          : {}),
     // Only the pill that reads "Waiting for answer", a notice, or the listening
     // pill with the screen-region button needs the wider window.
     wide:
@@ -1063,6 +1083,9 @@ export default function AgentWindow() {
   );
 
   const handleEscape = useCallback(() => {
+    // While the screen-region overlay is open, Esc belongs to the overlay and
+    // must not cancel an active voice take via the global cancel hotkey.
+    if (selectingRegionRef.current) return;
     if (selectionEditRef.current) {
       dropTake();
       return;
@@ -1274,10 +1297,20 @@ export default function AgentWindow() {
     }
   }, [dispatch]);
 
+  const openAttachmentPreview = useCallback(() => {
+    if (!stateRef.current.attachment?.manual) return;
+    setPreviewAttachmentOpen(true);
+    if (stateRef.current.layout !== "modal") {
+      openedByTakeRef.current = false;
+      nudge.cancel();
+      dispatch({ type: "expand" });
+    }
+  }, [dispatch, nudge]);
+
   const handleSelectRegion = useCallback(async () => {
     if (refuseIfRestricted() || !canSelectRegion || selectingRegion || busy) return;
-    // Reuse Keyboard's exact handoff: words spoken so far become the draft.
-    if (listening) voice.stop("draft");
+    // Keep any active voice recording running uninterrupted while the user
+    // selects a screen region; Annotate's assistant-attach mode never touches the mic.
     openedByTakeRef.current = false;
     nudge.cancel();
     setSelectingRegion(true);
@@ -1286,8 +1319,10 @@ export default function AgentWindow() {
       if (result?.success && result.attachment) {
         lastCaptureIdRef.current = result.attachment.captureId;
         dispatch({ type: "setAttachment", attachment: result.attachment });
-        if (stateRef.current.input !== "keyboard") {
-          dispatch({ type: "useKeyboard", pending: Boolean(pendingCardRef.current) });
+        // Pressing the Voice Assistant hotkey while cropping confirms the region
+        // and submits the in-flight voice recording in one seamless step.
+        if (result.submitVoice && listeningRef.current) {
+          voice.stop("submit");
         }
       } else if (result?.error === "needs_relaunch") {
         dispatch({ type: "notice", notice: "agentWindow.notices.screenRecordingRelaunch" });
@@ -1297,18 +1332,11 @@ export default function AgentWindow() {
     } finally {
       setSelectingRegion(false);
     }
-  }, [
-    busy,
-    canSelectRegion,
-    dispatch,
-    listening,
-    nudge,
-    refuseIfRestricted,
-    selectingRegion,
-    voice,
-  ]);
+  }, [busy, canSelectRegion, dispatch, nudge, refuseIfRestricted, selectingRegion, voice]);
 
   const handlePillAction = (button: AgentPillButton) => {
+    // While the full-screen crop overlay is open, the elevated pill only allows Close.
+    if (selectingRegionRef.current && button !== "close") return;
     switch (button) {
       case "expand":
         openedByTakeRef.current = false;
@@ -1395,6 +1423,7 @@ export default function AgentWindow() {
         attachment={state.attachment}
         onEdit={canSelectRegion && !busy ? () => void handleSelectRegion() : undefined}
         onRemove={removeManualAttachment}
+        onRequestPreview={openAttachmentPreview}
         compact={compact}
       />
     ) : null;
@@ -1403,6 +1432,7 @@ export default function AgentWindow() {
     <AgentPill
       controls={resolveAgentPillControls(placement, pillStatus(placement), {
         canSelectRegion,
+        selectingRegion,
       })}
       recording={voice.status === "recording"}
       readLevel={voice.readLevel}
@@ -1498,6 +1528,10 @@ export default function AgentWindow() {
               <div className="pb-2">{pendingContext(true)}</div>
             ) : null}
           </>
+        }
+        draggable={!inModal}
+        style={
+          !inModal && typingExtraHeight > 0 ? { height: `${145 + typingExtraHeight}px` } : undefined
         }
         className={inModal ? "min-h-21" : "agent-panel h-[145px] w-[510px]"}
       />
@@ -1597,10 +1631,30 @@ export default function AgentWindow() {
             </div>
             {pill("compact")}
           </>
+        ) : state.attachment?.manual ? (
+          <div className="flex flex-col items-center gap-2">
+            <div className="w-[280px] shrink-0">
+              <AttachedScreenChip
+                attachment={state.attachment}
+                onEdit={canSelectRegion && !busy ? () => void handleSelectRegion() : undefined}
+                onRemove={removeManualAttachment}
+                onRequestPreview={openAttachmentPreview}
+                compact
+                className="agent-panel border border-default shadow-[var(--shadow-card)]"
+              />
+            </div>
+            {pill("compact")}
+          </div>
         ) : (
           pill("compact")
         )}
       </div>
+      {previewAttachmentOpen && state.attachment?.manual && state.layout === "modal" && (
+        <AttachedScreenLightbox
+          attachment={state.attachment}
+          onClose={() => setPreviewAttachmentOpen(false)}
+        />
+      )}
       {/* The assistant edits notes from here; its Undo shows once this window has focus. */}
       <AssistantNoteUndoListener />
     </div>

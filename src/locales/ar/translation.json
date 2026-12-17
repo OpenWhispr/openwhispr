@@ -8649,12 +8649,6 @@
         "box": "مستطيل (R)",
         "arrow": "سهم (A)"
       },
-      "colors": {
-        "red": "أحمر",
-        "blue": "أزرق",
-        "amber": "كهرماني",
-        "green": "أخضر"
-      },
       "moreTargets": "المزيد",
       "attachHint": "اسحب لتحديد منطقة · Enter للإرفاق · Esc للإلغاء",
       "attach": "إرفاق",
@@ -8662,7 +8656,8 @@
       "attachFullScreen": "إرفاق ملء الشاشة",
       "annotateToggle": "توضيح",
       "fullScreenAction": "ملء الشاشة",
-      "cropRegionAction": "اقتصاص منطقة"
+      "cropRegionAction": "اقتصاص منطقة",
+      "assistantListening": "جارٍ الاستماع…"
     },
     "targets": {
       "previousApp": "التطبيق السابق",

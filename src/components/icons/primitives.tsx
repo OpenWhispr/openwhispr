@@ -474,15 +474,11 @@ const ChevronsUpDownMark = glyph(
   </>
 );
 
-// Voice Assistant screen-region selector: viewfinder corners with a subtle center crosshair.
+// Voice Assistant screen-region selector: classic crop frame, clearly distinct from Maximize.
 const SelectRegionMark = glyph(
   <>
-    <path d="M3.5 8V5.5a2 2 0 0 1 2-2H8" />
-    <path d="M16 3.5h2.5a2 2 0 0 1 2 2V8" />
-    <path d="M20.5 16v2.5a2 2 0 0 1-2 2H16" />
-    <path d="M8 20.5H5.5a2 2 0 0 1-2-2V16" />
-    <path d="M9.5 12h5" />
-    <path d="M12 9.5v5" />
+    <path d="M6 2.5v13.5a2 2 0 0 0 2 2h13.5" />
+    <path d="M18 21.5V8a2 2 0 0 0-2-2H2.5" />
   </>
 );
 

@@ -97,6 +97,19 @@ export function AgentPill({
       {hasStatus && !controls.thinking && (
         <span className="mx-2.5 h-3.5 w-px shrink-0 bg-border-default" aria-hidden="true" />
       )}
+      {!hasStatus && !inModal && (
+        <span
+          aria-hidden="true"
+          className="ms-1 me-0.5 grid shrink-0 grid-cols-2 gap-[2.5px] opacity-35"
+        >
+          <span className="size-[2px] rounded-full bg-current" />
+          <span className="size-[2px] rounded-full bg-current" />
+          <span className="size-[2px] rounded-full bg-current" />
+          <span className="size-[2px] rounded-full bg-current" />
+          <span className="size-[2px] rounded-full bg-current" />
+          <span className="size-[2px] rounded-full bg-current" />
+        </span>
+      )}
       <div className="flex items-center gap-0.5">
         {controls.buttons.map((button) => {
           const { icon: Icon, label } = BUTTONS[button];

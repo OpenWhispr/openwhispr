@@ -8093,12 +8093,6 @@
         "box": "Retângulo (R)",
         "arrow": "Seta (A)"
       },
-      "colors": {
-        "red": "Vermelho",
-        "blue": "Azul",
-        "amber": "Âmbar",
-        "green": "Verde"
-      },
       "moreTargets": "Mais",
       "attachHint": "Arraste para selecionar uma região · Enter para anexar · Esc para cancelar",
       "attach": "Anexar",
@@ -8106,7 +8100,8 @@
       "attachFullScreen": "Anexar tela cheia",
       "annotateToggle": "Anotar",
       "fullScreenAction": "Tela cheia",
-      "cropRegionAction": "Recortar região"
+      "cropRegionAction": "Recortar região",
+      "assistantListening": "Ouvindo…"
     },
     "targets": {
       "previousApp": "App anterior",

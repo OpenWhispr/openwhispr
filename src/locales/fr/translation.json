@@ -8093,12 +8093,6 @@
         "box": "Rectangle (R)",
         "arrow": "Flèche (A)"
       },
-      "colors": {
-        "red": "Rouge",
-        "blue": "Bleu",
-        "amber": "Ambre",
-        "green": "Vert"
-      },
       "moreTargets": "Plus",
       "attachHint": "Faites glisser pour sélectionner une zone · Entrée pour joindre · Échap pour annuler",
       "attach": "Joindre",
@@ -8106,7 +8100,8 @@
       "attachFullScreen": "Joindre le plein écran",
       "annotateToggle": "Annoter",
       "fullScreenAction": "Plein écran",
-      "cropRegionAction": "Recadrer la zone"
+      "cropRegionAction": "Recadrer la zone",
+      "assistantListening": "Écoute en cours…"
     },
     "targets": {
       "previousApp": "App précédente",

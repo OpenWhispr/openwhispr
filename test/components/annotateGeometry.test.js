@@ -4,6 +4,8 @@ const {
   isClosedCircleLoop,
   computeCropRect,
   normalizedRectToPixelRect,
+  hitTestSelectionRect,
+  applySelectionDrag,
   clamp01,
 } = require("../../src/components/annotate/annotateGeometry.ts");
 
@@ -161,4 +163,55 @@ test("normalizedRectToPixelRect converts clean-crop drag rectangles accurately a
     normalizedRectToPixelRect({ x: -0.2, y: 0.9, width: 1.5, height: 0.5 }, 1000, 800),
     { x: 0, y: 720, width: 1000, height: 80 }
   );
+});
+
+test("hitTestSelectionRect distinguishes corners, edges, interior move, and exterior new crop", () => {
+  const rect = { x: 0.2, y: 0.2, width: 0.4, height: 0.4 };
+  assert.equal(hitTestSelectionRect({ x: 0.2, y: 0.2 }, rect, 1000, 1000), "nw");
+  assert.equal(hitTestSelectionRect({ x: 0.6, y: 0.2 }, rect, 1000, 1000), "ne");
+  assert.equal(hitTestSelectionRect({ x: 0.2, y: 0.6 }, rect, 1000, 1000), "sw");
+  assert.equal(hitTestSelectionRect({ x: 0.6, y: 0.6 }, rect, 1000, 1000), "se");
+  assert.equal(hitTestSelectionRect({ x: 0.4, y: 0.2 }, rect, 1000, 1000), "n");
+  assert.equal(hitTestSelectionRect({ x: 0.4, y: 0.6 }, rect, 1000, 1000), "s");
+  assert.equal(hitTestSelectionRect({ x: 0.2, y: 0.4 }, rect, 1000, 1000), "w");
+  assert.equal(hitTestSelectionRect({ x: 0.6, y: 0.4 }, rect, 1000, 1000), "e");
+  assert.equal(hitTestSelectionRect({ x: 0.4, y: 0.4 }, rect, 1000, 1000), "move");
+  assert.equal(hitTestSelectionRect({ x: 0.9, y: 0.9 }, rect, 1000, 1000), "new");
+  assert.equal(hitTestSelectionRect({ x: 0.4, y: 0.4 }, null, 1000, 1000), "new");
+});
+
+test("applySelectionDrag moves, resizes with min-size clamp, and creates new selections cleanly", () => {
+  const initial = { x: 0.2, y: 0.2, width: 0.4, height: 0.4 };
+
+  // Move stays clamped within [0, 1] without shrinking dimensions.
+  const moved = applySelectionDrag("move", initial, { x: 0.4, y: 0.4 }, { x: 0.95, y: 0.95 });
+  assert.ok(Math.abs(moved.x - 0.6) < 1e-9);
+  assert.ok(Math.abs(moved.y - 0.6) < 1e-9);
+  assert.ok(Math.abs(moved.width - 0.4) < 1e-9);
+  assert.ok(Math.abs(moved.height - 0.4) < 1e-9);
+
+  // Resizing NW past SE enforces minimum size rather than collapsing/inverting.
+  const shrunk = applySelectionDrag("nw", initial, { x: 0.2, y: 0.2 }, { x: 0.9, y: 0.9 });
+  assert.ok(shrunk.width >= 0.01);
+  assert.ok(shrunk.height >= 0.01);
+  assert.ok(Math.abs(shrunk.x + shrunk.width - 0.6) < 1e-9);
+  assert.ok(Math.abs(shrunk.y + shrunk.height - 0.6) < 1e-9);
+
+  // Resizing SE expands smoothly.
+  const expanded = applySelectionDrag("se", initial, { x: 0.6, y: 0.6 }, { x: 0.8, y: 0.7 });
+  assert.ok(Math.abs(expanded.x - 0.2) < 1e-9);
+  assert.ok(Math.abs(expanded.y - 0.2) < 1e-9);
+  assert.ok(Math.abs(expanded.width - 0.6) < 1e-9);
+  assert.ok(Math.abs(expanded.height - 0.5) < 1e-9);
+
+  // Tiny accidental clicks in "new" mode return null; deliberate drags return the new rect.
+  assert.equal(
+    applySelectionDrag("new", initial, { x: 0.1, y: 0.1 }, { x: 0.101, y: 0.101 }),
+    null
+  );
+  const fresh = applySelectionDrag("new", initial, { x: 0.8, y: 0.7 }, { x: 0.5, y: 0.3 });
+  assert.ok(Math.abs(fresh.x - 0.5) < 1e-9);
+  assert.ok(Math.abs(fresh.y - 0.3) < 1e-9);
+  assert.ok(Math.abs(fresh.width - 0.3) < 1e-9);
+  assert.ok(Math.abs(fresh.height - 0.4) < 1e-9);
 });

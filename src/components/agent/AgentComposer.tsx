@@ -1,8 +1,9 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, type CSSProperties, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { CornerDownLeft, Mic, SelectRegion, Square, X } from "../icons";
 import { cn } from "../lib/utils";
 import { ICON_BUTTON } from "../chat/interactions/cardStyles";
+import { useAgentWindowDrag } from "./useAgentWindowDrag";
 
 interface AgentComposerProps {
   draft: string;
@@ -33,6 +34,9 @@ interface AgentComposerProps {
   focused: boolean;
   /** Rides above the text (the selected context it will be sent with). */
   header?: ReactNode;
+  /** Floating typing layout: allows moving the assistant window by dragging the panel chrome. */
+  draggable?: boolean;
+  style?: CSSProperties;
   className?: string;
 }
 
@@ -55,9 +59,12 @@ export function AgentComposer({
   micUnavailableHint,
   focused,
   header,
+  draggable = false,
+  style,
   className,
 }: AgentComposerProps) {
   const { t } = useTranslation();
+  const dragHandlers = useAgentWindowDrag();
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const canSend = (answering || !busy) && (draft.trim().length > 0 || hasAttachment);
 
@@ -79,10 +86,13 @@ export function AgentComposer({
 
   return (
     <div
+      style={style}
       className={cn(
         "flex flex-col rounded-[22px] border border-default bg-surface-secondary px-3 pt-3 pb-2 shadow-[var(--shadow-card)]",
+        draggable && "cursor-grab active:cursor-grabbing",
         className
       )}
+      {...(draggable ? dragHandlers : undefined)}
     >
       {header}
       {/* As tall as the draft, up to six lines, then it scrolls; never under one line. */}
@@ -109,7 +119,7 @@ export function AgentComposer({
         }}
         placeholder={placeholder}
         aria-label={placeholder}
-        className="input-inline field-sizing-content max-h-36 min-h-6 flex-1 resize-none border-0 bg-transparent px-1 text-base leading-6 text-primary caret-brand-solid outline-none placeholder:text-secondary/70"
+        className="input-inline field-sizing-content max-h-36 min-h-6 flex-1 cursor-text resize-none border-0 bg-transparent px-1 text-base leading-6 text-primary caret-brand-solid outline-none placeholder:text-secondary/70"
       />
       {micUnavailableHint && (
         <p className="px-1 pb-1 text-[11px] text-secondary">{micUnavailableHint}</p>

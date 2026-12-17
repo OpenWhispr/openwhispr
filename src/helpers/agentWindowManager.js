@@ -84,7 +84,18 @@ class AgentWindowManager {
   handleHotkey() {
     const windowManager = this.windowManager;
     if (windowManager._onboardingActive || windowManager.hotkeyManager.isInListeningMode()) return;
-    if (windowManager.isDictationActive() || windowManager.annotateWindow?.isOpen?.()) return;
+    if (windowManager.isDictationActive()) return;
+    if (windowManager.annotateWindow?.isOpen?.()) {
+      // Pressing the Voice Assistant hotkey while cropping in assistant-attach
+      // mode while actively recording attaches the selection and submits the take.
+      if (
+        this.isRecording() &&
+        windowManager.annotateWindow.activeSession?.mode === "assistant-attach"
+      ) {
+        windowManager.annotateWindow.confirmAssistantAttachAndSubmit?.();
+      }
+      return;
+    }
     const win = this._ensureWindow();
     const external = !(win.isVisible() && win.isFocused());
     let targetPidPromise;
@@ -192,7 +203,13 @@ class AgentWindowManager {
     // the app the user went to.
     const refocus = request.layout !== this.layout || focus !== this.keyboardFocus;
     this.layout = request.layout;
-    this.contentHeight = standalone ? request.contentHeight : 0;
+    this.contentHeight =
+      standalone ||
+      ((request.layout === "pill" || request.layout === "typing") &&
+        Number.isFinite(request.contentHeight) &&
+        request.contentHeight > 0)
+        ? request.contentHeight
+        : 0;
     this.wide = request.layout === "pill" && request.wide === true;
     this._applyBounds();
     if (refocus) this._setKeyboardFocus(focus);
@@ -201,6 +218,9 @@ class AgentWindowManager {
 
   hide(event) {
     if (!isFromWindow(event, this.window)) return false;
+    if (this.windowManager.annotateWindow?.activeSession?.mode === "assistant-attach") {
+      this.windowManager.annotateWindow.dismiss();
+    }
     this._hide();
     return true;
   }
@@ -445,6 +465,7 @@ class AgentWindowManager {
     this._setKeyboardFocus(false);
     // Shrunk while hidden, so the next show never paints a stale modal frame.
     this.layout = "pill";
+    this.contentHeight = 0;
     this.wide = false;
     if (this.anchor) this._applyBounds();
   }

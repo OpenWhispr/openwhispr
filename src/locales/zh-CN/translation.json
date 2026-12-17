@@ -8063,12 +8063,6 @@
         "box": "方框 (R)",
         "arrow": "箭头 (A)"
       },
-      "colors": {
-        "red": "红色",
-        "blue": "蓝色",
-        "amber": "琥珀色",
-        "green": "绿色"
-      },
       "moreTargets": "更多",
       "attachHint": "拖动选择区域 · 按 Enter 附加 · 按 Esc 取消",
       "attach": "附加",
@@ -8076,7 +8070,8 @@
       "attachFullScreen": "附加全屏",
       "annotateToggle": "标注",
       "fullScreenAction": "全屏",
-      "cropRegionAction": "裁剪区域"
+      "cropRegionAction": "裁剪区域",
+      "assistantListening": "正在聆听…"
     },
     "targets": {
       "previousApp": "上一个应用",

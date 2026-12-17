@@ -8063,12 +8063,6 @@
         "box": "Box (R)",
         "arrow": "Arrow (A)"
       },
-      "colors": {
-        "red": "Red",
-        "blue": "Blue",
-        "amber": "Amber",
-        "green": "Green"
-      },
       "moreTargets": "More",
       "attachHint": "Drag to select a region · Enter to attach · Esc to cancel",
       "attach": "Attach",
@@ -8076,7 +8070,8 @@
       "attachFullScreen": "Attach full screen",
       "annotateToggle": "Annotate",
       "fullScreenAction": "Full screen",
-      "cropRegionAction": "Crop region"
+      "cropRegionAction": "Crop region",
+      "assistantListening": "Listening…"
     },
     "targets": {
       "previousApp": "Previous App",

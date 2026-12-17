@@ -3943,3 +3943,50 @@ test("Hyprland detects Cursor through hyprctl pid and uses Shift+Insert without 
     "shift",
   ]);
 });
+
+test("macOS transientTranscript paste without restoreClipboard still passes session and stdin text to macos-fast-paste", async (t) => {
+  withDarwin(t);
+  const spawned = [];
+  const Manager = loadClipboardManager({
+    spawn(command, args) {
+      const { EventEmitter } = require("events");
+      const child = new EventEmitter();
+      child.stdout = new EventEmitter();
+      child.stderr = new EventEmitter();
+      let stdinText = "";
+      child.stdin = {
+        on() {},
+        end(chunk = "") {
+          stdinText += String(chunk);
+        },
+      };
+      child.kill = () => {};
+      const entry = { command, args, getStdin: () => stdinText };
+      spawned.push(entry);
+      setImmediate(() => {
+        child.stdout.emit("data", Buffer.from("PASTE_POSTED\nPASTE_READ 12\n"));
+        child.emit("close", 0);
+      });
+      return child;
+    },
+  });
+  const manager = new Manager();
+  manager.resolveFastPasteBinary = () => "/mock/macos-fast-paste";
+  manager.checkAccessibilityPermissions = async () => true;
+  resetClipboard({ text: "prior-clipboard" });
+
+  const result = await manager._pasteText("Explain this screenshot", {
+    restoreClipboard: false,
+    transientTranscript: true,
+    silentAccessibilityCheck: true,
+  });
+  await result.restoreComplete;
+
+  assert.equal(spawned.length, 1);
+  assert.equal(spawned[0].command, "/mock/macos-fast-paste");
+  assert.equal(spawned[0].args[0], "--await-read");
+  assert.equal(spawned[0].args[2], "--session");
+  assert.ok(spawned[0].args[3]);
+  assert.equal(spawned[0].getStdin(), "Explain this screenshot");
+  assert.equal(result.session, spawned[0].args[3]);
+});

@@ -30,12 +30,93 @@ export interface NormalizedRect {
   height: number;
 }
 
-export const ANNOTATE_COLORS = [
-  { id: "red", value: "#FF3B30" },
-  { id: "blue", value: "#0A84FF" },
-  { id: "amber", value: "#FF9F0A" },
-  { id: "green", value: "#30D158" },
-] as const;
+export type CropDragKind = "new" | "move" | "n" | "s" | "e" | "w" | "nw" | "ne" | "sw" | "se";
+
+const MIN_SELECTION_NORM = 0.015;
+
+export function hitTestSelectionRect(
+  point: NormalizedPoint,
+  rect: NormalizedRect | null,
+  viewWidth: number,
+  viewHeight: number,
+  handleRadiusPx = 10
+): CropDragKind {
+  if (!rect || rect.width <= 0 || rect.height <= 0 || viewWidth <= 0 || viewHeight <= 0) {
+    return "new";
+  }
+  const px = point.x * viewWidth;
+  const py = point.y * viewHeight;
+  const left = rect.x * viewWidth;
+  const top = rect.y * viewHeight;
+  const right = (rect.x + rect.width) * viewWidth;
+  const bottom = (rect.y + rect.height) * viewHeight;
+
+  const nearLeft = Math.abs(px - left) <= handleRadiusPx;
+  const nearRight = Math.abs(px - right) <= handleRadiusPx;
+  const nearTop = Math.abs(py - top) <= handleRadiusPx;
+  const nearBottom = Math.abs(py - bottom) <= handleRadiusPx;
+  const inX = px >= left - handleRadiusPx && px <= right + handleRadiusPx;
+  const inY = py >= top - handleRadiusPx && py <= bottom + handleRadiusPx;
+
+  if (nearLeft && nearTop) return "nw";
+  if (nearRight && nearTop) return "ne";
+  if (nearLeft && nearBottom) return "sw";
+  if (nearRight && nearBottom) return "se";
+  if (nearTop && inX) return "n";
+  if (nearBottom && inX) return "s";
+  if (nearLeft && inY) return "w";
+  if (nearRight && inY) return "e";
+  if (px > left && px < right && py > top && py < bottom) return "move";
+  return "new";
+}
+
+export function applySelectionDrag(
+  kind: CropDragKind,
+  initialRect: NormalizedRect | null,
+  start: NormalizedPoint,
+  current: NormalizedPoint
+): NormalizedRect | null {
+  if (kind === "new" || !initialRect) {
+    const x = Math.min(start.x, current.x);
+    const y = Math.min(start.y, current.y);
+    const width = Math.abs(current.x - start.x);
+    const height = Math.abs(current.y - start.y);
+    if (width < 0.004 || height < 0.004) return null;
+    return { x, y, width, height };
+  }
+
+  if (kind === "move") {
+    const dx = current.x - start.x;
+    const dy = current.y - start.y;
+    const width = Math.min(1, initialRect.width);
+    const height = Math.min(1, initialRect.height);
+    return {
+      x: Math.max(0, Math.min(1 - width, initialRect.x + dx)),
+      y: Math.max(0, Math.min(1 - height, initialRect.y + dy)),
+      width,
+      height,
+    };
+  }
+
+  let left = initialRect.x;
+  let top = initialRect.y;
+  let right = initialRect.x + initialRect.width;
+  let bottom = initialRect.y + initialRect.height;
+
+  if (kind.includes("w")) left = Math.min(right - MIN_SELECTION_NORM, clamp01(current.x));
+  if (kind.includes("e")) right = Math.max(left + MIN_SELECTION_NORM, clamp01(current.x));
+  if (kind.includes("n")) top = Math.min(bottom - MIN_SELECTION_NORM, clamp01(current.y));
+  if (kind.includes("s")) bottom = Math.max(top + MIN_SELECTION_NORM, clamp01(current.y));
+
+  return {
+    x: left,
+    y: top,
+    width: Math.max(MIN_SELECTION_NORM, right - left),
+    height: Math.max(MIN_SELECTION_NORM, bottom - top),
+  };
+}
+
+export const DEFAULT_STROKE_COLOR = "#FF3B30";
 
 export const DEFAULT_STROKE_WIDTH_PX = 4;
 const DEFAULT_CROP_PADDING_PX = 24;
@@ -161,6 +242,7 @@ export function drawCleanSelectionOnContext(
   fullHeight: number,
   options: {
     fullScreenSelected?: boolean;
+    showHandles?: boolean;
     dpr?: number;
     veilCanvas?: HTMLCanvasElement | null;
   } = {}
@@ -223,6 +305,27 @@ export function drawCleanSelectionOnContext(
   ctx.strokeStyle = "rgba(255, 255, 255, 0.94)";
   ctx.lineWidth = 1.25;
   ctx.strokeRect(x, y, w, h);
+  if (options.showHandles !== false && w >= 24 && h >= 24) {
+    const handles: [number, number][] = [
+      [x, y],
+      [x + w / 2, y],
+      [x + w, y],
+      [x + w, y + h / 2],
+      [x + w, y + h],
+      [x + w / 2, y + h],
+      [x, y + h],
+      [x, y + h / 2],
+    ];
+    for (const [hx, hy] of handles) {
+      ctx.beginPath();
+      ctx.arc(hx, hy, 3.5, 0, Math.PI * 2);
+      ctx.fillStyle = "#FFFFFF";
+      ctx.fill();
+      ctx.strokeStyle = "rgba(0, 0, 0, 0.55)";
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+  }
   ctx.restore();
 }
 
